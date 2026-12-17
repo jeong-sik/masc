@@ -4,19 +4,55 @@
  * The list reads the live backlog and leaves out finished rows past its
  * window. The archive pass moves a Task out of the backlog once it has been
  * finished for `task.archive_retention_days`. A link still names such a Task,
- * so the tab asks `GET /api/v1/dashboard/tasks/inspection`, which looks in
- * the backlog first and in the archive second.
+ * so the tab asks `Query.taskInspection`, which looks in the backlog first and
+ * in the archive second.
  */
 
+import { graphql } from 'relay-runtime'
+import type { TaskInspectionQuery } from '../../__generated__/TaskInspectionQuery.graphql'
 import { html } from '../../lib/html'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
+import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet } from '../../core/transport'
+import type { ApiError } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
-import { taskTopics } from './task-sources'
-import { asNonEmptyString, decodeTaskItem, isRecord, type TaskItem } from './types'
+import { err, ok, type Result } from '../../lib/result'
+import { readTaskItem, taskTopics } from './task-sources'
+import { asNonEmptyString, isRecord, type TaskItem } from './types'
 
-const INSPECTION_SCHEMA = 'masc.task-inspection/v1'
+const taskInspectionQuery = graphql`
+  query TaskInspectionQuery($taskId: String!) {
+    taskInspection(taskId: $taskId) {
+      __typename
+      ... on TaskInspectionBacklog {
+        taskId
+        task {
+          ...TaskSourcesTask_task
+        }
+      }
+      ... on TaskInspectionArchive {
+        taskId
+        task {
+          ...TaskSourcesTask_task
+        }
+      }
+      ... on TaskInspectionDeletionRecorded {
+        taskId
+        requestedAt
+        cleanup
+      }
+      ... on TaskInspectionNotObserved {
+        taskId
+      }
+      ... on TaskInspectionInvalidRequest {
+        detail
+      }
+      ... on TaskInspectionUnavailable {
+        detail
+      }
+    }
+  }
+`
 
 export type TaskInspection =
   | { readonly observation: 'backlog'; readonly task: TaskItem }
@@ -24,48 +60,81 @@ export type TaskInspection =
   | { readonly observation: 'deletion_recorded'; readonly requestedAt: string; readonly cleanup: 'required' | 'verified' }
   | { readonly observation: 'not_observed' }
 
+type InspectionAnswer = TaskInspectionQuery['response']['taskInspection']
+
 /** What OCaml's `String.trim` removes: space, tab, line feed, form feed and
  *  carriage return. The server trims the id it is asked for with it and
  *  answers with the trimmed one. JS `trim` removes more, and for those
  *  characters the server answers for the longer id. */
 const SERVER_BLANK_ENDS = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g
 
-/** Every answer carries both `task` and `deletion`, and the server leaves the
- *  one that does not apply `null`. An answer that fills a field its location
- *  has no use for says two things at once and is refused. */
-export function decodeTaskInspection(raw: unknown, taskId: string): TaskInspection {
-  const asked = taskId.replace(SERVER_BLANK_ENDS, '')
-  if (!isRecord(raw) || raw.schema !== INSPECTION_SCHEMA) {
-    throw new Error('Task 조회 응답 형식이 잘못되었습니다.')
-  }
-  if (raw.task_id !== asked) {
-    throw new Error('Task 조회 응답이 다른 Task를 가리킵니다.')
-  }
-  const observation = raw.observation
-  if (observation === 'backlog' || observation === 'archive') {
-    const task = decodeTaskItem(raw.task)
-    if (task === null || task.id !== asked || raw.deletion !== null) {
-      throw new Error('Task 조회 응답의 Task를 읽을 수 없습니다.')
+function decodeFailure(message: string): ApiError {
+  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
+}
+
+/** The server's word for a lookup it could not make, kept as it wrote it. */
+function refused(code: string, detail: string): ApiError {
+  return { kind: 'server', status: 200, code, message: detail, retryable: false }
+}
+
+function cleanupOf(cleanup: Extract<InspectionAnswer, { readonly __typename: 'TaskInspectionDeletionRecorded' }>['cleanup']) {
+  switch (cleanup) {
+    case 'REQUIRED':
+      return 'required'
+    case 'VERIFIED':
+      return 'verified'
+    default: {
+      const unnamed: '%future added value' = cleanup
+      void unnamed
+      return null
     }
-    return { observation, task }
   }
-  if (observation === 'deletion_recorded') {
-    const deletion = isRecord(raw.deletion) ? raw.deletion : null
-    const requestedAt = asNonEmptyString(deletion?.requested_at)
-    const cleanup = deletion?.cleanup
-    // The store takes any request time that is not blank, so this does too.
-    if (raw.task !== null || requestedAt === null || (cleanup !== 'required' && cleanup !== 'verified')) {
-      throw new Error('Task 조회 응답의 삭제 기록을 읽을 수 없습니다.')
+}
+
+function inspectionOf(answer: InspectionAnswer, asked: string): Result<TaskInspection, ApiError> {
+  switch (answer.__typename) {
+    case 'TaskInspectionBacklog':
+    case 'TaskInspectionArchive': {
+      if (answer.taskId !== asked) return err(decodeFailure('Task 조회 응답이 다른 Task를 가리킵니다.'))
+      const task = readTaskItem(answer.task)
+      if (task === null || task.id !== asked) return err(decodeFailure('Task 조회 응답의 Task를 읽을 수 없습니다.'))
+      return ok({ observation: answer.__typename === 'TaskInspectionBacklog' ? 'backlog' : 'archive', task })
     }
-    return { observation, requestedAt, cleanup }
-  }
-  if (observation === 'not_observed') {
-    if (raw.task !== null || raw.deletion !== null) {
-      throw new Error('Task 조회 응답이 없다고 한 Task의 내용을 함께 보냈습니다.')
+    case 'TaskInspectionDeletionRecorded': {
+      if (answer.taskId !== asked) return err(decodeFailure('Task 조회 응답이 다른 Task를 가리킵니다.'))
+      // The store takes any request time that is not blank, so this does too.
+      const requestedAt = asNonEmptyString(answer.requestedAt)
+      const cleanup = cleanupOf(answer.cleanup)
+      if (requestedAt === null || cleanup === null) return err(decodeFailure('Task 조회 응답의 삭제 기록을 읽을 수 없습니다.'))
+      return ok({ observation: 'deletion_recorded', requestedAt, cleanup })
     }
-    return { observation }
+    case 'TaskInspectionNotObserved':
+      if (answer.taskId !== asked) return err(decodeFailure('Task 조회 응답이 다른 Task를 가리킵니다.'))
+      return ok({ observation: 'not_observed' })
+    case 'TaskInspectionInvalidRequest':
+      return err(refused('task_inspection_invalid_request', answer.detail))
+    case 'TaskInspectionUnavailable':
+      return err(refused('task_inspection_unavailable', answer.detail))
+    default: {
+      const unnamed: '%other' = answer.__typename
+      return err(decodeFailure(`Task 조회 응답이 모르는 위치를 말합니다 (${String(unnamed)}).`))
+    }
   }
-  throw new Error('Task 조회 응답이 모르는 위치를 말합니다.')
+}
+
+/** The id goes out as it was given: the server trims it, and answers for the
+ *  trimmed one. */
+export async function readTaskInspection(
+  taskId: string,
+  opts: FetchRelayQueryOptions,
+): Promise<Result<TaskInspection, ApiError>> {
+  const res = await fetchRelaySnapshot<TaskInspectionQuery>(taskInspectionQuery, { taskId }, opts)
+  if (!res.ok) return res
+  // An answer without the union is a broken contract. The check reads an
+  // `unknown` alias so the switch below keeps the generated type.
+  const answered: unknown = res.value.taskInspection
+  if (!isRecord(answered)) return err(decodeFailure('Task 조회 응답 형식이 잘못되었습니다.'))
+  return inspectionOf(res.value.taskInspection, taskId.replace(SERVER_BLANK_ENDS, ''))
 }
 
 export function taskInspectionKey(taskId: string | null): string {
@@ -80,9 +149,7 @@ export function loadTaskInspection(taskId: string, reason: FetchReason) {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch(
     taskInspectionKey(taskId),
-    signal => apiGet(`/api/v1/dashboard/tasks/inspection?task_id=${encodeURIComponent(taskId)}`, {
-      signal, decode: raw => decodeTaskInspection(raw, taskId),
-    }),
+    signal => readTaskInspection(taskId, { signal }),
     { ttlMs: 10_000, topics: taskTopics, reason },
   )
 }

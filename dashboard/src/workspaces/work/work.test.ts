@@ -4232,7 +4232,7 @@ describe('workspaces/work', () => {
       const url = String(input)
       const answered = other?.(url)
       if (answered) return answered
-      if (url.startsWith('/api/v1/dashboard/tasks/inspection')) return inspection()
+      if (isTaskInspectionGql(url)) return inspection()
       if (isTasksGql(url)) {
         return gqlTasks([
           gqlTask({ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
@@ -4244,10 +4244,40 @@ describe('workspaces/work', () => {
     })
   }
 
-  function taskInspectionResponse(taskId: string, observation: string, fields: Record<string, unknown> = {}) {
-    return jsonResponse({
-      schema: 'masc.task-inspection/v1', task_id: taskId, observation, task: null, deletion: null, ...fields,
-    })
+  function isTaskInspectionGql(url: string): boolean {
+    return url.startsWith('/graphql') && url.includes('operationName=TaskInspectionQuery')
+  }
+
+  const INSPECTION_TYPENAMES = {
+    backlog: 'TaskInspectionBacklog',
+    archive: 'TaskInspectionArchive',
+    deletion_recorded: 'TaskInspectionDeletionRecorded',
+    not_observed: 'TaskInspectionNotObserved',
+  } as const
+
+  /** The `Query.taskInspection` answer for `taskId`. */
+  function taskInspectionResponse(
+    taskId: string,
+    observation: keyof typeof INSPECTION_TYPENAMES,
+    fields: Record<string, unknown> = {},
+  ): Response {
+    return jsonResponse({ data: { taskInspection: { __typename: INSPECTION_TYPENAMES[observation], taskId, ...fields } } })
+  }
+
+  /** What the server answers when it cannot read the backlog or the archive. */
+  function taskInspectionUnavailable(): Response {
+    return jsonResponse({ data: { taskInspection: { __typename: 'TaskInspectionUnavailable', detail: 'task detail unavailable' } } })
+  }
+
+  /** The id each inspection read asked for, in order. */
+  function inspectedIds(fetchMock: ReturnType<typeof taskLinkFetch>): unknown[] {
+    return fetchMock.mock.calls
+      .map(([input]) => String(input))
+      .filter(isTaskInspectionGql)
+      .map((url) => {
+        const variables: unknown = JSON.parse(new URL(url, 'http://localhost').searchParams.get('variables') ?? 'null')
+        return typeof variables === 'object' && variables !== null && 'taskId' in variables ? variables.taskId : undefined
+      })
   }
 
   function requestedUrls(fetchMock: ReturnType<typeof taskLinkFetch>, prefix: string): string[] {
@@ -4275,8 +4305,7 @@ describe('workspaces/work', () => {
       .toBe('이 링크가 가리키는 Task(task-gone)는 현재 목록과 보관함 어디에도 없습니다.')
     expect(detail.textContent).not.toContain('First task')
     expect(container.querySelectorAll('.wk-row-btn[data-selected="true"]')).toHaveLength(0)
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection'))
-      .toEqual(['/api/v1/dashboard/tasks/inspection?task_id=task-gone'])
+    expect(inspectedIds(fetchMock)).toEqual(['task-gone'])
 
     // The list is still the reader's: a row picked from it is shown. The row
     // awaits verification, which the Active chip the tab opens on leaves out.
@@ -4291,11 +4320,11 @@ describe('workspaces/work', () => {
   // The archive pass moves finished tasks only. An unfinished row in the
   // archive is one an earlier build stranded there, and the backlog controls
   // would not reach it either.
-  it.each(['done', 'todo', 'claimed', 'in_progress'])('Tasks reads a linked %s task out of the archive and shows it without the backlog controls', async (status) => {
+  it.each(['done', 'todo', 'claimed', 'in_progress'] as const)('Tasks reads a linked %s task out of the archive and shows it without the backlog controls', async (status) => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const fetchMock = taskLinkFetch(
       () => taskInspectionResponse('task-old', 'archive', {
-        task: { id: 'task-old', title: 'Archived task', status, assignee: 'sangsu', priority: 2, goal_id: null },
+        task: gqlTask({ id: 'task-old', title: 'Archived task', status, assignee: 'sangsu', priority: 2, goalId: null }),
       }),
       (url) => parseGateGraphqlRequest(url)?.op === 'TaskHistorySectionQuery'
         ? jsonResponse(gqlTaskHistoryFirstRead('task-old', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-1' } }]), 'TaskInspectionArchive'))
@@ -4326,8 +4355,7 @@ describe('workspaces/work', () => {
     expect(buttons).toContain('원본 검사')
     expect(detail.querySelector('[aria-label="Goal 연결"]')).toBeNull()
     expect(container.querySelectorAll('.wk-row-btn[data-selected="true"]')).toHaveLength(0)
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection'))
-      .toEqual(['/api/v1/dashboard/tasks/inspection?task_id=task-old'])
+    expect(inspectedIds(fetchMock)).toEqual(['task-old'])
     // Its history and verdicts are read by id, like a listed task's.
     toggleTaskHistory(container)
     await flushUi()
@@ -4342,7 +4370,7 @@ describe('workspaces/work', () => {
 
   it('Tasks tells a worker nothing about admin-only controls on an archived task, and keeps them for a backlog one', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
-    const claimed = { id: 'task-old', title: 'Old task', status: 'claimed', assignee: 'sangsu', priority: 2, goal_id: null }
+    const claimed = gqlTask({ id: 'task-old', title: 'Old task', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null })
     globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-old', 'archive', { task: claimed })) as typeof fetch
     render(
       html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
@@ -4376,10 +4404,10 @@ describe('workspaces/work', () => {
     const fetchMock = taskLinkFetch(
       () => (deleted
         ? taskInspectionResponse('task-past', 'deletion_recorded', {
-          deletion: { deletion_id: 'del-1', requested_at: '2026-12-01T00:00:00Z', cleanup: 'verified' },
+          requestedAt: '2026-12-01T00:00:00Z', cleanup: 'VERIFIED',
         })
         : taskInspectionResponse('task-past', 'backlog', {
-          task: { id: 'task-past', title: 'Finished last week', status: 'done', assignee: null, priority: 2, goal_id: null },
+          task: gqlTask({ id: 'task-past', title: 'Finished last week', status: 'done', assignee: null, priority: 2, goalId: null }),
         })),
       (url) => {
         if (!url.startsWith('/api/v1/dashboard/tasks/delete')) return undefined
@@ -4398,7 +4426,7 @@ describe('workspaces/work', () => {
       .find((button) => button.textContent?.trim() === 'Delete Task')!.click()
     await flushUi(12)
 
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(2)
+    expect(inspectedIds(fetchMock)).toHaveLength(2)
     expect(container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')).not.toBeNull()
     expect(container.querySelector('.md-detail')!.textContent).not.toContain('Finished last week')
     expect(detailButtonNames()).not.toContain('Delete Task')
@@ -4407,14 +4435,15 @@ describe('workspaces/work', () => {
   // The transport marks a rate limit, a body cut short and an expired session
   // as not retryable, and each can answer differently the next time.
   it.each([
-    ['a 503', () => jsonResponse({ error: 'task detail unavailable' }, 503)],
+    ['a store the server could not read', taskInspectionUnavailable],
+    ['a 503', () => jsonResponse({ error: 'service unavailable' }, 503)],
     ['a 429', () => jsonResponse({ error: 'rate limited' }, 429)],
     ['a body that is not JSON', () => new Response('<html>', { status: 200, headers: { 'content-type': 'application/json' } })],
   ])('Tasks reads a lookup that failed with %s again when the lists are read again', async (_label, failure) => {
     let storeReadable = false
     const fetchMock = taskLinkFetch(() => (storeReadable
       ? taskInspectionResponse('task-old', 'archive', {
-        task: { id: 'task-old', title: 'Archived task', status: 'done', assignee: null, priority: 2, goal_id: null },
+        task: gqlTask({ id: 'task-old', title: 'Archived task', status: 'done', assignee: null, priority: 2, goalId: null }),
       })
       : failure()))
     globalThis.fetch = fetchMock as typeof fetch
@@ -4425,7 +4454,7 @@ describe('workspaces/work', () => {
     )
     await flushUi(8)
     expect(container.querySelector('.md-detail [data-testid="task-inspection-failed"]')).not.toBeNull()
-    const readsWhileFailing = requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection').length
+    const readsWhileFailing = inspectedIds(fetchMock).length
 
     // What a task event does: the lists are read again. No one presses the button.
     storeReadable = true
@@ -4433,7 +4462,7 @@ describe('workspaces/work', () => {
     await loadTaskSources('sse')
     await flushUi(8)
 
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(readsWhileFailing + 1)
+    expect(inspectedIds(fetchMock)).toHaveLength(readsWhileFailing + 1)
     expect(container.querySelector('.md-detail')!.textContent).toContain('Archived task')
     expect(container.querySelector('[data-testid="task-inspection-failed"]')).toBeNull()
   })
@@ -4441,7 +4470,7 @@ describe('workspaces/work', () => {
   it('Tasks finds the id the route already names after another row was picked', async () => {
     const onNavigate = vi.fn()
     globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-old', 'archive', {
-      task: { id: 'task-old', title: 'Archived task', status: 'done', assignee: null, priority: 2, goal_id: null },
+      task: gqlTask({ id: 'task-old', title: 'Archived task', status: 'done', assignee: null, priority: 2, goalId: null }),
     })) as typeof fetch
     render(
       html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
@@ -4477,7 +4506,7 @@ describe('workspaces/work', () => {
   it('Tasks shows a linked task the list left out, with the controls the backlog still takes', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-past', 'backlog', {
-      task: { id: 'task-past', title: 'Finished last week', status: 'done', assignee: null, priority: 2, goal_id: null },
+      task: gqlTask({ id: 'task-past', title: 'Finished last week', status: 'done', assignee: null, priority: 2, goalId: null }),
     })) as typeof fetch
 
     render(
@@ -4496,7 +4525,7 @@ describe('workspaces/work', () => {
 
   it('Tasks says a linked task was deleted', async () => {
     globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-deleted', 'deletion_recorded', {
-      deletion: { deletion_id: 'del-1', requested_at: '2026-12-01T00:00:00Z', cleanup: 'required' },
+      requestedAt: '2026-12-01T00:00:00Z', cleanup: 'REQUIRED',
     })) as typeof fetch
 
     render(
@@ -4515,9 +4544,9 @@ describe('workspaces/work', () => {
     let storeReadable = false
     const fetchMock = taskLinkFetch(() => (storeReadable
       ? taskInspectionResponse('task-old', 'archive', {
-        task: { id: 'task-old', title: 'Archived task', status: 'cancelled', assignee: null, priority: 2, goal_id: null },
+        task: gqlTask({ id: 'task-old', title: 'Archived task', status: 'cancelled', assignee: null, priority: 2, goalId: null }),
       })
-      : jsonResponse({ error: 'task detail unavailable' }, 503)))
+      : taskInspectionUnavailable()))
     globalThis.fetch = fetchMock as typeof fetch
 
     render(
@@ -4530,13 +4559,13 @@ describe('workspaces/work', () => {
     expect(failed?.textContent).toContain('Task(task-old)가 어디에 있는지 확인하지 못했습니다')
     // A failed lookup is not an answer that the task is gone.
     expect(container.querySelector('[data-testid="task-not-observed"]')).toBeNull()
-    const readsBeforeRetry = requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection').length
+    const readsBeforeRetry = inspectedIds(fetchMock).length
 
     storeReadable = true
     failed!.querySelector('button')!.click()
     await flushUi(6)
 
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(readsBeforeRetry + 1)
+    expect(inspectedIds(fetchMock)).toHaveLength(readsBeforeRetry + 1)
     expect(container.querySelector('.md-detail')!.textContent).toContain('Archived task')
     expect(container.querySelector('[data-testid="task-inspection-failed"]')).toBeNull()
   })

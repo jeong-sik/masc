@@ -69,6 +69,7 @@ import {
 import {
   inspectedTask, loadTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
 } from './task-inspection'
+import { TaskFlawRejectionsSection } from './task-flaw-rejections'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
@@ -1149,6 +1150,8 @@ export function TasksTab(props: TasksTabProps) {
 
               <${WorkMaterials} key=${`${epoch}:${selectedTask.id}`}
                 target=${{ kind: 'task', id: selectedTask.id }} onNavigate=${props.onNavigate} />
+
+              <${TaskFlawRejectionsSection} rejections=${selectedTask.flawRejections} />
 
               ${selectedTask.handoff.kind === 'unreadable' && html`
                 <div className="wk-notice wk-notice--warn" role="note">이 Task에 남은 인계 메모를 읽을 수 없습니다. 원본 검사에서 값을 확인하세요.</div>

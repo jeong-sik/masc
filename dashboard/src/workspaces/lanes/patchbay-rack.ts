@@ -200,6 +200,7 @@ import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } f
 import { refusedReasonLabel } from './patchbay-refused-reason'
 import { onlyReviews, WalkCard } from './patchbay-walk-card'
 import { WalkCreateForm, WalkForm, type WalkChange } from './patchbay-walk-form'
+import { walkLawText, walkRefusalsMessage, type WalkLaw, type WalkRefusal } from './patchbay-walk-law'
 import {
   hiddenIn,
   hiddenModulesByPatch,
@@ -862,6 +863,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // The id of the patch whose new-walk form is open. Opening a stored patch, going back to 보기 and Esc close it.
   const [walkFormFor, setWalkFormFor] = useState<string | null>(null)
   const walkFormOpen = draft !== null && walkFormFor === draft.id
+  // The walk laws the last save was refused for, with the draft that was sent. They are about that draft
+  // only: once it is edited or another patch is opened, no strip shows them.
+  const [walkRefusals, setWalkRefusals] = useState<{
+    readonly draft: PatchbayPatch
+    readonly refusals: readonly WalkRefusal[]
+  } | null>(null)
   const newGroup = groupForm?.open ? groupForm.fields : null
   const creatingGroup = newGroup !== null
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
@@ -2398,6 +2405,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
       case 'authority_denied':
         failPresetApply(presetSave.reason, '')
         return
+      case 'walk_refused':
+        failPresetApply(walkRefusalsMessage(presetSave.refusals), '')
+        return
       case 'storage_failure':
         failPresetApply(storageFailureMessage(presetSave.reason), '')
         return
@@ -2611,6 +2621,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setOpenPopover(null)
     setSaving(true)
     setOpError(null)
+    setWalkRefusals(null)
     const toml = renderPatchToml(draft)
     let res
     try {
@@ -2672,6 +2683,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
         setOpError(res.value.reason)
         pushShellToast(res.value.reason, 'error')
         return false
+      case 'walk_refused': {
+        const message = walkRefusalsMessage(res.value.refusals)
+        setWalkRefusals({ draft, refusals: res.value.refusals })
+        setOpError(message)
+        pushShellToast(message, 'error')
+        return false
+      }
       case 'storage_failure': {
         const message = storageFailureMessage(res.value.reason)
         setOpError(message)
@@ -3194,6 +3212,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
         case 'validation_failure':
         case 'authority_denied':
           return { state: 'failed', message: res.value.reason }
+        case 'walk_refused':
+          return { state: 'failed', message: walkRefusalsMessage(res.value.refusals) }
         case 'storage_failure':
           return { state: 'failed', message: storageFailureMessage(res.value.reason) }
         default: {
@@ -3294,6 +3314,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
         case 'validation_failure':
         case 'authority_denied':
           return { ok: false, message: res.value.reason }
+        case 'walk_refused':
+          return { ok: false, message: walkRefusalsMessage(res.value.refusals) }
         case 'storage_failure':
           return { ok: false, message: storageFailureMessage(res.value.reason) }
         default: {
@@ -3922,6 +3944,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const takesCables = !onlyReviews(walk, walks) || wiredModuleKeys.has(address)
     // A walk another names as its reviewer is in use though no cable touches it.
     const reviews = walks.some((other) => other.id !== walk.id && other.review === walk.id)
+    const refusedFor: readonly WalkLaw[] = walkRefusals !== null && walkRefusals.draft === draft
+      ? [...new Set(walkRefusals.refusals.flatMap((refusal) =>
+        refusal.about.kind === 'walk' && refusal.about.walk === walk.id ? [refusal.law] : []))]
+      : []
     return html`
       <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
         data-unused=${reviews ? 'false' : unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
@@ -3951,6 +3977,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 onChange=${(change: WalkChange) => handleChangeWalk(walk.id, change)}
               />
             `}
+          ${refusedFor.length > 0 && html`
+            <ul className="pb-walk-refusals" data-testid=${`pb-walk-refusals-${walk.id}`}>
+              ${refusedFor.map((law) => html`<li key=${law}>${walkLawText(law)}</li>`)}
+            </ul>
+          `}
         </div>
         ${takesCables && renderJackBay('top', `walk ${walk.id}`, [input], out)}
       </article>`

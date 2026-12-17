@@ -106,6 +106,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 import { WALK_FORM_TEXT } from './patchbay-walk-form'
+import { WALK_REFUSED_LEAD, walkLawText } from './patchbay-walk-law'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import {
   readKeeperIdentityConnections,
@@ -1024,7 +1025,12 @@ describe('PatchbayRack DOM integration', () => {
   const guestVocabulary = { tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['imp'] }
   const mountGuestPatch = async (
     over: Partial<PatchbayPatch> = {},
-    as: { readonly isAdmin?: boolean; readonly snapshot?: Partial<PatchbaySnapshot>; readonly saved?: Array<{ id: string; toml: string }> } = {},
+    as: {
+      readonly isAdmin?: boolean
+      readonly snapshot?: Partial<PatchbaySnapshot>
+      readonly saved?: Array<{ id: string; toml: string }>
+      readonly savePatch?: PatchbayTransport['savePatch']
+    } = {},
   ) => {
     const base = makeFixtureSnapshot()
     const patch: PatchbayPatch = {
@@ -1050,7 +1056,8 @@ describe('PatchbayRack DOM integration', () => {
       outJacks: [...base.outJacks, ...['imp', 'b-1'].map((name) => ({ jack: `keeper:${name}.out.guest_message`, produced: true }))],
       ...as.snapshot,
     }
-    const transport = { ...makeMockTransport(as.saved ?? []), loadSnapshot: vi.fn(async () => ok(snapshot)) }
+    const mock = makeMockTransport(as.saved ?? [])
+    const transport = { ...mock, savePatch: as.savePatch ?? mock.savePatch, loadSnapshot: vi.fn(async () => ok(snapshot)) }
     await act(async () => {
       render(h(PatchbayRack, { isAdmin: as.isAdmin ?? true, canWrite: true, initialSnapshot: snapshot, transport }), { container })
     })
@@ -1197,6 +1204,48 @@ describe('PatchbayRack DOM integration', () => {
     expect(toml).toContain('to = "walk:imp-guest.in.run"')
     expect(toml).toContain('from = "walk:imp-guest.out.answered"')
     expect(toml).toContain('to = "keeper:imp.in.guest_reply"')
+  })
+
+  it('says in Korean which walk laws refused a save, on the walk each is about, until the draft changes', async () => {
+    const savePatch = vi.fn<PatchbayTransport['savePatch']>(async () => ok({
+      kind: 'walk_refused',
+      refusals: [
+        { law: 'GUEST_WALK_UNREVIEWED', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'REPLY_NOT_FROM_GUEST_WALK', about: { kind: 'guest_cables', keeper: 'imp' } },
+        // Two cables that break one law for one walk are one sentence.
+        { law: 'GUEST_ANSWER_ELSEWHERE', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'GUEST_ANSWER_ELSEWHERE', about: { kind: 'walk', walk: 'imp-guest' } },
+      ],
+    }))
+    const rack = await mountGuestPatch({}, { savePatch, snapshot: { walkVocabulary: guestVocabulary } })
+    await startEditing(container)
+    const setReviewer = async (value: string) => {
+      await act(async () => {
+        fireEvent.change(rack.getByTestId('pb-walk-form-imp-guest-review'), { target: { value } })
+      })
+    }
+    await setReviewer('')
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(savePatch).toHaveBeenCalledTimes(1)
+
+    // The alert lists every refusal with what it is about; the walk's strip lists its own.
+    expect(rack.getByTestId('patchbay-error').textContent).toContain([
+      WALK_REFUSED_LEAD,
+      `walk imp-guest · ${walkLawText('GUEST_WALK_UNREVIEWED')}`,
+      `Keeper imp · ${walkLawText('REPLY_NOT_FROM_GUEST_WALK')}`,
+      `walk imp-guest · ${walkLawText('GUEST_ANSWER_ELSEWHERE')}`,
+    ].join(' '))
+    expect([...rack.getByTestId('pb-walk-refusals-imp-guest').querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      walkLawText('GUEST_WALK_UNREVIEWED'),
+      walkLawText('GUEST_ANSWER_ELSEWHERE'),
+    ])
+    expect(rack.queryByTestId('pb-walk-refusals-imp-guest-check')).toBeNull()
+    // The draft was not saved and is still the operator's to fix.
+    expect(rack.getByTestId<HTMLSelectElement>('pb-walk-form-imp-guest-review').value).toBe('')
+
+    // The refusals were about the draft that was sent: an edit takes them off the strip.
+    await setReviewer('imp-guest-check')
+    expect(rack.queryByTestId('pb-walk-refusals-imp-guest')).toBeNull()
   })
 
   it('removes a walk with its cables, and the walk it reviewed says the patch no longer declares it', async () => {
@@ -7922,6 +7971,38 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(saved).toEqual(ok({ kind: 'storage_failure', reason: 'the server could not read the stored patch file' }))
     const deleted = await defaultPatchbayTransport.deletePatch('io-probe')
     expect(deleted).toEqual(ok({ kind: 'storage_failure', reason: 'the server could not read the stored patch file' }))
+  })
+
+  it('decodes the walk laws a refused save names and fails closed on a refusal it cannot read', async () => {
+    const answer = (refusals: unknown) => new Response(
+      JSON.stringify({ data: { savePatch: { __typename: 'PatchWalkLawFailure', refusals } } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const save = () => defaultPatchbayTransport.savePatch('imp-guests', '[patch]\nname="x"\n', false)
+
+    fetchSpy.mockImplementationOnce(async () => answer([
+      { law: 'GUEST_WALK_UNREVIEWED', walk: 'imp-guest', keeper: null },
+      { law: 'GUEST_MESSAGE_TWICE', walk: null, keeper: 'imp' },
+    ]))
+    expect(await save()).toEqual(ok({
+      kind: 'walk_refused',
+      refusals: [
+        { law: 'GUEST_WALK_UNREVIEWED', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'GUEST_MESSAGE_TWICE', about: { kind: 'guest_cables', keeper: 'imp' } },
+      ],
+    }))
+
+    // A law newer than this screen, and a refusal that names neither or both, are not shown as a guess.
+    for (const refusal of [
+      { law: 'NEWER_LAW', walk: 'imp-guest', keeper: null },
+      { law: 'REVIEW_MISSING', walk: null, keeper: null },
+      { law: 'REVIEW_MISSING', walk: 'imp-guest', keeper: 'imp' },
+    ]) {
+      fetchSpy.mockImplementationOnce(async () => answer([refusal]))
+      const res = await save()
+      expect(res.ok).toBe(false)
+    }
   })
 
   it('sends createOnly with Mutation.savePatch and decodes an id that is already used', async () => {

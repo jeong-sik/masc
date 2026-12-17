@@ -44,6 +44,20 @@
   border-left: 3px solid var(--pb-ochre);
 }
 
+/* The walk laws the last save was refused for, under the walk they are about. */
+.pb-walk-refusals {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0 0 0 7px;
+  list-style: none;
+  border-left: 3px solid var(--pb-orange);
+  color: var(--pb-orange);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* The reviewer's declaration, set in from the walk's own so the two are not read as one list. */
 .pb-walk-card-reviewer {
   display: flex;

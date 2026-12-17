@@ -541,12 +541,98 @@ type storage_failure = {
   detail : string;
 }
 
+(* Which walk law a save broke. A refusal of the laws also carries what it is
+   about, so the schema's enum lists the laws here, in the order the laws
+   declare their refusals. [walk_law_of_refusal] names one for every refusal
+   the laws have. *)
+type walk_law =
+  | Law_duplicate_walk
+  | Law_host_not_operator
+  | Law_digest_sends_outside
+  | Law_digest_answer_elsewhere
+  | Law_review_missing
+  | Law_reviewer_has_review
+  | Law_reviewer_sends_outside
+  | Law_reviewer_wired
+  | Law_unknown_walk
+  | Law_guest_message_not_to_walk
+  | Law_guest_message_twice
+  | Law_guest_walk_unreviewed
+  | Law_guest_walk_other_input
+  | Law_guest_answer_twice
+  | Law_guest_walk_unanswered
+  | Law_guest_answer_elsewhere
+  | Law_reply_not_from_guest_walk
+[@@deriving enumerate]
+
+let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
+  | Patch_walk_laws.Duplicate_walk _ -> Law_duplicate_walk
+  | Patch_walk_laws.Host_not_operator _ -> Law_host_not_operator
+  | Patch_walk_laws.Digest_sends_outside _ -> Law_digest_sends_outside
+  | Patch_walk_laws.Digest_answer_elsewhere _ -> Law_digest_answer_elsewhere
+  | Patch_walk_laws.Review_missing _ -> Law_review_missing
+  | Patch_walk_laws.Reviewer_has_review _ -> Law_reviewer_has_review
+  | Patch_walk_laws.Reviewer_sends_outside _ -> Law_reviewer_sends_outside
+  | Patch_walk_laws.Reviewer_wired _ -> Law_reviewer_wired
+  | Patch_walk_laws.Unknown_walk _ -> Law_unknown_walk
+  | Patch_walk_laws.Guest_message_not_to_walk _ -> Law_guest_message_not_to_walk
+  | Patch_walk_laws.Guest_message_twice _ -> Law_guest_message_twice
+  | Patch_walk_laws.Guest_walk_unreviewed _ -> Law_guest_walk_unreviewed
+  | Patch_walk_laws.Guest_walk_other_input _ -> Law_guest_walk_other_input
+  | Patch_walk_laws.Guest_answer_twice _ -> Law_guest_answer_twice
+  | Patch_walk_laws.Guest_walk_unanswered _ -> Law_guest_walk_unanswered
+  | Patch_walk_laws.Guest_answer_elsewhere _ -> Law_guest_answer_elsewhere
+  | Patch_walk_laws.Reply_not_from_guest_walk _ -> Law_reply_not_from_guest_walk
+
+let walk_law_name = function
+  | Law_duplicate_walk -> "DUPLICATE_WALK"
+  | Law_host_not_operator -> "HOST_NOT_OPERATOR"
+  | Law_digest_sends_outside -> "DIGEST_SENDS_OUTSIDE"
+  | Law_digest_answer_elsewhere -> "DIGEST_ANSWER_ELSEWHERE"
+  | Law_review_missing -> "REVIEW_MISSING"
+  | Law_reviewer_has_review -> "REVIEWER_HAS_REVIEW"
+  | Law_reviewer_sends_outside -> "REVIEWER_SENDS_OUTSIDE"
+  | Law_reviewer_wired -> "REVIEWER_WIRED"
+  | Law_unknown_walk -> "UNKNOWN_WALK"
+  | Law_guest_message_not_to_walk -> "GUEST_MESSAGE_NOT_TO_WALK"
+  | Law_guest_message_twice -> "GUEST_MESSAGE_TWICE"
+  | Law_guest_walk_unreviewed -> "GUEST_WALK_UNREVIEWED"
+  | Law_guest_walk_other_input -> "GUEST_WALK_OTHER_INPUT"
+  | Law_guest_answer_twice -> "GUEST_ANSWER_TWICE"
+  | Law_guest_walk_unanswered -> "GUEST_WALK_UNANSWERED"
+  | Law_guest_answer_elsewhere -> "GUEST_ANSWER_ELSEWHERE"
+  | Law_reply_not_from_guest_walk -> "REPLY_NOT_FROM_GUEST_WALK"
+
+(* One refusal as a client reads it: the law, and the walk or the Keeper it
+   is about. A refusal names one of the two. *)
+type walk_refusal_view = {
+  law : walk_law;
+  refused_walk : string option;
+  refused_guest_keeper : string option;
+}
+
+let walk_refusal_view (refusal : Patchbay_walks.refusal) =
+  let law = walk_law_of_refusal refusal in
+  match Patchbay_walks.refused refusal with
+  | Patchbay_walks.Refused_walk ((_ : string), walk) ->
+      {
+        law;
+        refused_walk = Some (Patchbay_first_class.slug_to_string walk);
+        refused_guest_keeper = None;
+      }
+  | Patchbay_walks.Refused_guest_cable
+      { Patchbay_walks.guests_of; patch_id = (_ : string) } ->
+      { law; refused_walk = None; refused_guest_keeper = Some guests_of }
+
 (* [*_storage_failure] is the server's disk: the patches directory, its lock
    or a patch file could not be read or written. [*_validation_failure] is the
-   request: the id or the TOML the caller sent. *)
+   request: the id or the TOML the caller sent. [Save_patch_walk_law_failure]
+   is the request too: the patch is enabled and breaks the walk laws, and
+   each refusal says which law and for which walk or Keeper. *)
 type save_patch_outcome =
   | Save_patch_ok of patch_view
   | Save_patch_validation_failure of string
+  | Save_patch_walk_law_failure of Patchbay_walks.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
   | Save_patch_storage_failure of storage_failure
@@ -2592,11 +2678,7 @@ let save_patch ~(config : Workspace_utils.config)
                                           Patchbay_toml.unproduced_cable_to_string
                                      |> String.concat "; "))
                             | Error (Patchbay_toml.Save_walk_refused refusals) ->
-                                Error
-                                  (Save_patch_validation_failure
-                                     (refusals
-                                     |> List.map Patchbay_walks.refusal_to_string
-                                     |> String.concat "; "))
+                                Error (Save_patch_walk_law_failure refusals)
                             | Error
                                 (Patchbay_toml.Save_storage_failed { step; detail })
                               ->
@@ -4681,6 +4763,52 @@ let make_fields (type ctx)
   let save_patch_as_authority_denied =
     Schema.add_type save_patch_result_typ patch_authority_denied_typ
   in
+  let walk_law_typ =
+    Schema.enum "PatchbayWalkLaw"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (walk_law_name v) ~value:v)
+           all_of_walk_law)
+  in
+  let walk_refusal_typ =
+    Schema.obj "PatchbayWalkRefusal"
+      ~doc:
+        "One walk law an enabled patch breaks. It is about a walk of the \
+         patch (walk) or about the cables the patch plugs into the guest \
+         jacks of a Keeper (keeper): one of the two is set."
+      ~fields:
+        [ Schema.field "law"
+            ~typ:(Schema.non_null walk_law_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : walk_refusal_view) -> r.law)
+        ; Schema.field "walk"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : walk_refusal_view) -> r.refused_walk)
+        ; Schema.field "keeper"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : walk_refusal_view) -> r.refused_guest_keeper)
+        ]
+  in
+  let patch_walk_law_failure_typ =
+    Schema.obj "PatchWalkLawFailure"
+      ~doc:
+        "The patch is enabled and breaks the walk laws. Nothing was written. \
+         A patch that is switched off is saved without this check."
+      ~fields:
+        [ Schema.field "refusals"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null walk_refusal_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (refusals : Patchbay_walks.refusal list) ->
+              List.map walk_refusal_view refusals)
+        ]
+  in
+  let save_patch_as_walk_law_failure =
+    Schema.add_type save_patch_result_typ patch_walk_law_failure_typ
+  in
   let patch_already_exists_typ =
     Schema.obj "PatchAlreadyExists"
       ~doc:
@@ -5235,6 +5363,8 @@ let make_fields (type ctx)
                     save_patch_as_success patch
                 | Save_patch_validation_failure reason ->
                     save_patch_as_validation_failure reason
+                | Save_patch_walk_law_failure refusals ->
+                    save_patch_as_walk_law_failure refusals
                 | Save_patch_authority_denied reason ->
                     save_patch_as_authority_denied reason
                 | Save_patch_already_exists taken_id ->

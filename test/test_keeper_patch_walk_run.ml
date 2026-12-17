@@ -174,6 +174,53 @@ let test_the_memory_block () =
   check bool "and says so" true (String.length (String.trim none.text) > 0)
 ;;
 
+(* The memory a walk is given is read from where the Librarian commits its
+   host's snapshot. A Keeper with no snapshot remembers nothing. A fact read
+   only from the host's personal messages is not in it. A snapshot that does
+   not decode is an error, never an empty memory. *)
+let test_the_memory_is_read_from_the_committed_snapshot () =
+  load_shipped_prompts ();
+  with_temp_dir "patch-walk-memory-read-" (fun base_path ->
+    let config = Workspace.default_config base_path in
+    let path =
+      Keeper_memory_os_current.path_for_keepers_dir
+        ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+        ~keeper_id:host_name
+    in
+    let commit text =
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun out -> output_string out text)
+    in
+    let read label =
+      match Memory.read ~config ~keeper:host_name with
+      | Ok memory -> memory
+      | Error detail -> failf "%s: %s" label detail
+    in
+    check (list string) "no snapshot, no fact" [] (fact_lines (read "no snapshot"));
+    let launch = memory_fact "the launch is on Friday" in
+    let facts = [ launch; personal_fact "PERSONAL: the owner's sister is visiting" ] in
+    let snapshot : Keeper_memory_os_current.t =
+      { revision = 1
+      ; updated_at = 200.0
+      ; source = { kind = Keeper_memory_os_current.Librarian; trace_id = "trace" }
+      ; facts
+      ; change = { added = facts; removed = []; retained = 0; invalidated = [] }
+      }
+    in
+    commit (Yojson.Safe.to_string (Keeper_memory_os_current.to_json snapshot));
+    let memory = read "a committed snapshot" in
+    check (list string) "the committed ordinary fact, and no personal one"
+      [ "- the launch is on Friday" ]
+      (fact_lines memory);
+    check string "the block render gives those facts"
+      (Memory.render ~facts:[ launch ]).rev
+      memory.rev;
+    commit "{ not a snapshot";
+    match Memory.read ~config ~keeper:host_name with
+    | Error (_ : string) -> ()
+    | Ok (_ : Memory.t) -> fail "a snapshot that does not decode read as a memory")
+;;
+
 (* Facts past the bound are counted, not shown, and the block stays inside
    the bound with its last line. *)
 let test_the_memory_block_is_bounded () =
@@ -435,6 +482,8 @@ let () =
         ; test_case "system prompt order" `Quick test_system_prompt_order
         ; test_case "the memory block" `Quick test_the_memory_block
         ; test_case "the memory block is bounded" `Quick test_the_memory_block_is_bounded
+        ; test_case "the memory is read from the committed snapshot" `Quick
+            test_the_memory_is_read_from_the_committed_snapshot
         ; test_case "owner and input pair" `Quick test_owner_and_input_pair
         ; test_case "a full pool waits" `Quick test_a_full_pool_waits
         ; test_case "the run base is removed" `Quick test_the_run_base_is_removed

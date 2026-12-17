@@ -66,10 +66,14 @@ let render ~facts =
   { text; rev = Agent_core_sha256.(to_hex (digest_string text)) }
 ;;
 
-let read ~config ~keeper =
+(* The snapshot is where the Librarian commits it: the folder the memory
+   writers of this workspace are bound to, as a normal turn's digest reads
+   it. *)
+let read ~(config : Workspace.config) ~keeper =
+  let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
   match
     Keeper_memory_os_current.read_classified
-      ~keepers_dir:(Workspace.keepers_runtime_dir config)
+      ~keepers_dir:binding.keepers_dir
       ~keeper_id:keeper
   with
   | Keeper_memory_os_current.No_snapshot -> Ok (render ~facts:[])

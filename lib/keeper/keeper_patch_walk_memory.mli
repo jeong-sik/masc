@@ -25,6 +25,8 @@ val render : facts:Keeper_memory_os_types.fact list -> t
     facts give the same block and [rev]. *)
 
 val read : config:Workspace.config -> keeper:string -> (t, string) result
-(** The block for the current snapshot of [keeper]'s ordinary memory. A
+(** The block for the current snapshot of [keeper]'s ordinary memory, read
+    from the folder this workspace's memory writers commit to
+    ({!Keeper_memory_writers.binding}), as a normal turn's digest is. A
     Keeper without a snapshot remembers nothing. [Error] when the snapshot
     cannot be read or decoded. *)

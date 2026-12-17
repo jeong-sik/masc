@@ -265,12 +265,6 @@ val unregister_thread : thread_id:string -> unit
     receives a THREAD_DELETE dispatch or a THREAD_UPDATE with
     [thread_metadata.archived = true]. No-op for blank or unknown ids. *)
 
-type posted_chunk =
-  { message_id : string
-  ; content : string
-  }
-(** A message of a chunked post that Discord created. *)
-
 (** Typed failure modes for Discord REST actions. Closed sum — adding
     a new variant forces every consumer to handle it. *)
 type send_error =
@@ -280,8 +274,9 @@ type send_error =
     (** Discord REST returned a typed failure and nothing was posted before
         it. *)
   | Partially_posted of
-      { posted : posted_chunk * posted_chunk list
-          (** The earlier chunks, in order; they are in the channel. *)
+      { posted : string * string list
+          (** The ids of the earlier chunks, in order; they are in the
+              channel. *)
       ; error : Discord_rest_client.error
       }
     (** A later chunk of a long post failed. *)
@@ -294,6 +289,7 @@ val send_message :
   content:string ->
   ?reply_to_message_id:string ->
   ?mention_user_ids:string list ->
+  ?on_posted:(string -> unit) ->
   unit ->
   (string, send_error) result
 (** Post a single message to a Discord channel.  When
@@ -303,7 +299,9 @@ val send_message :
     notify; absent means all mention kinds are suppressed. Returns the created
     message id on success. Bot token is resolved from
     [DISCORD_BOT_TOKEN] at call time so a token rotation doesn't
-    require a server restart. With [clock], each request is bounded by the
+    require a server restart. [on_posted] gets the text of each chunk once
+    Discord has created its message and before the next one is sent, so a
+    caller stopped halfway still knows what is in the channel. With [clock], each request is bounded by the
     request timeout and a rate-limited one waits as Discord asks and is sent
     once more ({!Discord_rest_client.with_rate_limit_wait}).
 
@@ -316,13 +314,15 @@ val send_files :
   content:string ->
   ?reply_to_message_id:string ->
   ?mention_user_ids:string list ->
+  ?on_posted:(string -> unit) ->
   files:Discord_rest_client.upload * Discord_rest_client.upload list ->
   unit ->
   (string, send_error) result
 (** Post [content] with [files] attached. [content] and [mention_user_ids]
     are split as {!send_message} splits them; the last chunk carries the
     files ({!Discord_rest_client.send_files}) and earlier chunks are plain
-    messages. Returns the id of the message that carries the files. A failure
+    messages, which [on_posted] hears about as in {!send_message}. Returns the
+    id of the message that carries the files. A failure
     after an earlier chunk was sent returns [Partially_posted]. [clock] as in
     {!send_message}, except that the upload itself has no request timeout. *)
 
@@ -346,6 +346,7 @@ val send_voice_message :
   content:string ->
   ?reply_to_message_id:string ->
   ?mention_user_ids:string list ->
+  ?on_posted:(string -> unit) ->
   clip:Discord_rest_client.voice_clip ->
   unit ->
   (string, post_error) result
@@ -415,6 +416,7 @@ module For_testing : sig
   (** {!send_voice_message}'s order over stand-in senders: each chunk with
       [~first] true on the first only, then the voice message. *)
   val post_text_then_voice :
+    on_posted:(string -> unit) ->
     send_text:(first:bool -> outbound_message -> (string, send_error) result) ->
     send_voice:(unit -> (string, send_error) result) ->
     outbound_message list ->

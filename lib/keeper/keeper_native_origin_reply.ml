@@ -68,7 +68,7 @@ let check_binding ~keeper_name route =
   | Ok (Some owner) when String.equal owner keeper_name -> Ok ()
   | Ok (Some _) | Ok None -> Error "native continuation conversation is no longer bound to this Keeper"
 
-let send ?telegram_post ?imessage_send ~clock route ~content =
+let send ?telegram_post ?imessage_send ?on_posted ~clock route ~content =
   match route with
   | Telegram r ->
     Result.bind (Channel_gate_telegram_state.chunks content
@@ -76,7 +76,7 @@ let send ?telegram_post ?imessage_send ~clock route ~content =
       Channel_gate_telegram_state.send_message ?post:telegram_post ~clock
         ~bot_user_id:r.bot_user_id ~chat_id:r.chat_id ~message_thread_id:r.message_thread_id
         ~direct_messages_topic_id:r.direct_messages_topic_id ~reply_to_message_id:r.reply_to_message_id
-        ~html:false ~messages ()
+        ~html:false ~messages ?on_posted ()
       |> Result.map_error (Format.asprintf "%a" Channel_gate_telegram_state.pp_send_error))
   | Imessage r ->
     match imessage_send with

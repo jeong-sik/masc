@@ -474,7 +474,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ~config
            ~meta
            ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments ~on_posted:_ ->
              check bool "text-only post sends no files" true (Option.is_none attachments);
              Ok "discord-msg-1")
            discord_replay
@@ -516,7 +516,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let file_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id ~mention_user_ids:_ ~attachments ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id ~mention_user_ids:_ ~attachments ~on_posted:_ ->
              check (option string) "the reply target reaches the send"
                (Some "400000000000000001") reply_to_message_id;
              (match attachments with
@@ -573,7 +573,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let half_sent =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted:_ ->
              Error
                (Channel_gate_discord_state.Voice_failed_after_text
                   { text_message_id = "discord-text-7"
@@ -593,15 +593,12 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let first_chunk_only =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted ->
+             on_posted "first";
              Error
                (Channel_gate_discord_state.Send_failed
                   (Channel_gate_discord_state.Partially_posted
-                     { posted =
-                         ( { Channel_gate_discord_state.message_id = "discord-chunk-1"
-                           ; content = "first"
-                           }
-                         , [] )
+                     { posted = "discord-chunk-1", []
                      ; error = Discord_rest_client.Network "timed out"
                      })))
            (file_replay (SP.Files (png_id, [])))
@@ -616,7 +613,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let missing_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted:_ ->
              fail "a post naming a missing file reached Discord")
            (file_replay (SP.Files (png_id, [ missing_id ])))
        in
@@ -633,7 +630,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let midi_voice_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted:_ ->
              fail "a MIDI voice message reached Discord")
            (file_replay (SP.Voice_message midi_id))
        in
@@ -2174,14 +2171,15 @@ let test_a_stopped_post_leaves_its_trace () =
            ; reply_to_message_id = None
            }
        in
-       let stopped_while_sending answer =
+       let stopped_while_sending ?(parts = []) answer =
          match
            Eio.Cancel.sub (fun turn ->
              Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
                ~config ~meta ~continuation_channel
                ~discord_send:
                  (fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
-                      ~attachments:_ ->
+                      ~attachments:_ ~on_posted ->
+                    List.iter on_posted parts;
                     Eio.Cancel.cancel turn Stdlib.Exit;
                     answer ())
                replay)
@@ -2218,7 +2216,15 @@ let test_a_stopped_post_leaves_its_trace () =
        check posted "a message that went out shows what it said"
          [ "confirmed", Some content; "unconfirmed", None ]
          (posts ());
-       check (list string) "and the Keeper remembers saying it" [ content ] (conversation ()))
+       check (list string) "and the Keeper remembers saying it" [ content ] (conversation ());
+       stopped_while_sending ~parts:[ "회의록"; "1장" ] (fun () ->
+         Eio.Fiber.check ();
+         Ok "discord-msg-3");
+       check posted "a long message stopped halfway shows the parts that arrived"
+         [ "confirmed", Some content; "unconfirmed", None; "unconfirmed", Some "회의록\n1장" ]
+         (posts ());
+       check (list string) "and the Keeper remembers those parts"
+         [ content; "회의록\n1장" ] (conversation ()))
 
 let test_blocks_args_decode () =
   check bool "absent decodes to None" true

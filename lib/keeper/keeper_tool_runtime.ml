@@ -420,6 +420,7 @@ let handle_in_process ctx descriptor args =
       (Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
+         ~principal:(Keeper_tool_call_log_context.principal_of ctx.source_context)
          ~args)
   | Tool_surface_post ->
     Some

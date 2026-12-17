@@ -110,6 +110,9 @@ type ctx =
     (* per-run carrier; written by the pre-request hook
        below, read by the post-tool hooks in Keeper_hooks_agent_core. *)
   ; answer_source_ids : string list
+  ; principal : Keeper_turn_principal.principal
+    (* Fixed when the turn opened; every model call's tool context carries
+       it so a read result can say whether the principal wrote a text. *)
   ; receipt_agent_core_turn_count_ref : int option ref
   ; receipt_model_used_ref : string option ref
   ; receipt_stop_reason_ref : Runtime_agent.stop_reason option ref
@@ -308,6 +311,7 @@ let assemble_hooks
   let profile_defaults = ctx.profile_defaults in
   let turn_ctx_cell = ctx.turn_ctx_cell in
   let answer_source_ids = ctx.answer_source_ids in
+  let principal = ctx.principal in
   let receipt_agent_core_turn_count_ref = ctx.receipt_agent_core_turn_count_ref in
   let receipt_model_used_ref = ctx.receipt_model_used_ref in
   let receipt_stop_reason_ref = ctx.receipt_stop_reason_ref in
@@ -958,6 +962,7 @@ let assemble_hooks
                 Keeper_tool_call_log.set_turn_context
                   ~cell:turn_ctx_cell
                   ~answer_source_ids
+                  ~principal
                   ~agent_name:meta.name
                   ~turn_kind
                   ~lane:

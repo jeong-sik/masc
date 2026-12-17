@@ -129,6 +129,7 @@ let read ~base_dir ?cursor ?(limit = 100) () =
     @ (match cursor with None -> [] | Some cursor -> ["cursor", `String cursor]) in
   H.handle_surface_read_with_outcome
     ~config:(Masc.Workspace.default_config base_dir) ~meta:(make_meta ())
+    ~principal:(Masc.Keeper_tool_call_log_context.principal_of None)
     ~args:(`Assoc args)
 
 let body_of execution =

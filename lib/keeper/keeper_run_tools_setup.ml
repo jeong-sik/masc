@@ -234,6 +234,7 @@ let prepare_agent_setup
       ~(start_turn_count : int)
       ~(keeper_turn_id : int)
       ~(approval_admission : Keeper_approval_origin.admission)
+      ~(principal : Keeper_turn_principal.principal)
       ~(turn_kind : Turn_record.turn_kind)
       ~(runtime_id : string)
       ~(config_root : string)
@@ -878,6 +879,7 @@ let prepare_agent_setup
     ; profile_defaults
     ; turn_ctx_cell
     ; answer_source_ids
+    ; principal
     ; receipt_agent_core_turn_count_ref
     ; receipt_model_used_ref
     ; receipt_stop_reason_ref

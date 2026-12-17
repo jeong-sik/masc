@@ -573,6 +573,102 @@ let a_slack_message_names_its_writer () =
   check bool "neither" true (writer () = L.Unknown_writer)
 ;;
 
+(* ---- whom a turn works for: Keeper_turn_principal ---- *)
+
+let principal_label = function
+  | L.Person p -> person p
+  | L.Operator -> "operator"
+  | L.Nobody -> "nobody"
+;;
+
+let slack_speaker account =
+  Keeper_input_speaker.Person
+    (Keeper_input_speaker.External
+       { channel = "slack"; user_id = Some account; user_name = None })
+;;
+
+(* Who spoke decides the principal without a zone. A case that needs
+   neither the console nor a channel's person does not ask for them. *)
+let the_speaker_decides_the_principal () =
+  let owner = get (Authz_types.User_id.of_string "owner-1") in
+  let linked = get (Authz_types.User_id.of_string "linked-1") in
+  let own_keeper =
+    Keeper_turn_driver.Person_keeper_turn
+      { owner
+      ; keeper_id = get (Authz_types.Keeper_id.of_string "keeper-w")
+      ; engine_name = person_keeper
+      ; channel = Authz_types.Channel.Direct
+      ; stored_scope = Authz_types.Authorization_scope.all
+      ; pat = Authz_types.Pat_binding.Not_pat
+      }
+  in
+  let fleet = Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper } in
+  let never () = fail "asked for what this speaker does not need" in
+  let principal ?(accounts_off = never) ?(channel_person = never) walk_owner input_speaker =
+    principal_label
+      (L.principal_of
+         (Keeper_turn_principal.speaker ~walk_owner ~input_speaker ~accounts_off ~channel_person))
+  in
+  let wake = Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake { answered_asks = [] }) in
+  let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
+  let dashboard = Keeper_input_speaker.Person Keeper_input_speaker.Owner in
+  let agent = Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session "codex") in
+  let other_keeper =
+    match Keeper_identity.Keeper_id.of_string "luna" with
+    | Some id -> Keeper_input_speaker.Person (Keeper_input_speaker.Keeper id)
+    | None -> fail "the fixture Keeper id was refused"
+  in
+  List.iter
+    (fun (label, input_speaker) ->
+      check string ("a person's Keeper: " ^ label) (person owner) (principal own_keeper input_speaker))
+    [ "dashboard", dashboard; "Slack", slack_speaker "U0OWNER"; "wake", wake; "resume", resume ];
+  List.iter
+    (fun (label, walk_owner) ->
+      check string (label ^ ": another Keeper") "nobody" (principal walk_owner other_keeper);
+      check string (label ^ ": an agent session") "nobody" (principal walk_owner agent))
+    [ "a person's Keeper", own_keeper; "an Operator Keeper", fleet ];
+  check string "the console of an install without accounts" "operator"
+    (principal ~accounts_off:(fun () -> true) fleet dashboard);
+  check string "a dashboard person the route does not name" "nobody"
+    (principal ~accounts_off:(fun () -> false) fleet dashboard);
+  check string "a linked channel person" (person linked)
+    (principal ~channel_person:(fun () -> Some linked) fleet (slack_speaker "U0LINKED"));
+  check string "an unverified channel person" "nobody"
+    (principal ~channel_person:(fun () -> None) fleet (slack_speaker "U0STRANGER"));
+  check string "an Operator Keeper's wake" "nobody" (principal fleet wake);
+  check string "an Operator Keeper's resume" "nobody" (principal fleet resume)
+;;
+
+let turn_principal ~route ~input_speaker keeper =
+  match
+    Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper ~turn_kind:Turn_record.Direct
+      ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None
+      ~continuation_channel:(Some route)
+  with
+  | Error (_ : Agent_core.Error.t) -> "refused"
+  | Ok walk_owner ->
+    principal_label
+      (Keeper_turn_principal.of_turn ~keeper_name:keeper ~walk_owner ~input_speaker
+         ~continuation_channel:(Some route))
+;;
+
+(* A Slack turn of an Operator Keeper works for the person the link names
+   when that person may talk to the Keeper, and for nobody otherwise. The
+   owner's Slack turn of their own Keeper works for the owner. *)
+let a_slack_turn_works_for_the_linked_person () =
+  with_installation (fun t ->
+    let slack_turn account keeper =
+      turn_principal ~route:(dm_route account) ~input_speaker:(slack_speaker account) keeper
+    in
+    check string "the Admin, an Operator Keeper" (person t.admin_user_id)
+      (slack_turn "U0ADMIN1" operator_keeper);
+    check string "a member the Operator Keeper refuses" "nobody"
+      (slack_turn "U0MEMBER1" operator_keeper);
+    check string "a stranger" "nobody" (slack_turn "U0STRANGER" operator_keeper);
+    check string "the owner, their Keeper" (person t.worker_user_id)
+      (slack_turn "U0MEMBER1" person_keeper))
+;;
+
 let () =
   run
     "slack_sender_access"
@@ -604,6 +700,10 @@ let () =
         ; test_case "a link that may not act" `Quick a_link_that_may_not_act_is_a_stranger
         ; test_case "without accounts" `Quick without_accounts_every_account_is_unknown
         ; test_case "a Slack message's writer" `Quick a_slack_message_names_its_writer
+        ] )
+    ; ( "principal"
+      , [ test_case "who spoke" `Quick the_speaker_decides_the_principal
+        ; test_case "a Slack turn" `Quick a_slack_turn_works_for_the_linked_person
         ] )
     ]
 ;;

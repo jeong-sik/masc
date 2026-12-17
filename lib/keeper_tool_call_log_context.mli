@@ -34,6 +34,10 @@ type turn_context =
   ; answer_source_ids : string list
       (** Canonical answer input identities owned by this run. This is neither
           model-use proof nor a causal claim about a later Tool effect. *)
+  ; principal : Authz_types.User_id.t Outside_text_laws.principal option
+      (** Whom the turn works for, fixed when the turn opened
+          ({!Keeper_turn_principal}). [None] on a call outside a Keeper turn,
+          which reads as [Nobody]: no one was confirmed. *)
   }
 
 type cell
@@ -61,8 +65,14 @@ val set_turn_context :
   ?network_mode:Keeper_types_profile_sandbox.network_mode ->
   ?runtime_profile:string ->
   ?answer_source_ids:string list ->
+  ?principal:Authz_types.User_id.t Outside_text_laws.principal ->
   unit ->
   unit
+
+val principal_of : turn_context option -> Authz_types.User_id.t Outside_text_laws.principal
+(** The principal a tool call's frozen turn context carries. A call outside
+    a Keeper turn, which has none, works for [Nobody]: no one was
+    confirmed. *)
 
 val get_turn_context_record :
   cell:cell ->

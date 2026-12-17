@@ -489,35 +489,18 @@ let person_of_slack_route ~keeper_name
     (route : Keeper_continuation_channel.t option)
   : (Authz_types.User_id.t, Agent_core.Error.t) result
   =
-  match route with
+  match Keeper_turn_principal.slack_route_decision ~keeper_name route with
+  | Some (Slack_sender_access.Linked_and_allowed person) -> Ok person
   | Some
-      (Keeper_continuation_channel.Slack
-         { sender_team_id; user_id; team_id; channel_id; direct_messages_team_id; _ }) ->
-    let place =
-      match direct_messages_team_id with
-      | Some (_ : string) -> Slack_sender_access.Direct_message
-      | None -> Slack_sender_access.Channel { team_id; channel_id }
-    in
-    (match
-       Slack_sender_access.decide
-         (Runtime_account_access.keeper_access_environment ())
-         ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
-     with
-     | Slack_sender_access.Linked_and_allowed person -> Ok person
-     | Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
-     | Slack_sender_access.No_access_environment ->
-       refused_turn Authz_decision.Authorization_uncertain
-     | Slack_sender_access.Guest { grant = _; linked = _ }
-     | Slack_sender_access.Not_linked
-     | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
-     | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
-     | Slack_sender_access.Links_not_in_force ->
-       refused_turn Authz_decision.Invocation_not_allowed)
+      ( Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
+      | Slack_sender_access.No_access_environment ) ->
+    refused_turn Authz_decision.Authorization_uncertain
   | Some
-      ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
-      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
-      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
-      | Keeper_continuation_channel.Unrouted _ )
+      ( Slack_sender_access.Guest { grant = _; linked = _ }
+      | Slack_sender_access.Not_linked
+      | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
+      | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
+      | Slack_sender_access.Links_not_in_force )
   | None -> refused_turn Authz_decision.Invocation_not_allowed
 ;;
 
@@ -742,6 +725,10 @@ let run_turn
   match walk_owner_result with
   | Error e -> Keeper_agent_result.not_dispatched e
   | Ok walk_owner ->
+  let principal =
+    Keeper_turn_principal.of_turn ~keeper_name:meta.name ~walk_owner ~input_speaker
+      ~continuation_channel
+  in
   let native_binding, native_resume = match native_continuation with
     | None -> None, None
     | Some { binding; resumed } -> Some binding, resumed in
@@ -1101,6 +1088,7 @@ let run_turn
       Keeper_run_tools_setup.prepare_agent_setup
       ~workspace_root:ctx.workspace_root
       ~approval_admission
+      ~principal
       ~answer_source_ids:(match world_observation with
         | None -> []
         | Some observation -> List.filter_map (fun (event : Keeper_world_observation.pending_board_event) ->

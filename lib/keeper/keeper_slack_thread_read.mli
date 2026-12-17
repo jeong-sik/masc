@@ -38,10 +38,13 @@ val with_writer_teams :
 val result_fields :
   channel_id:string ->
   thread_ts:thread_ts ->
+  writer:(Slack_rest_client.history_message -> string) ->
   Slack_rest_client.conversations_replies_ok ->
   (string * Yojson.Safe.t) list
 (** The fields of a successful read: the messages in Slack's order with their
-    author, the author's workspace ([team_id], when known), [subtype],
+    author, the author's workspace ([team_id], when known), the author's
+    standing to the turn's principal ([writer], what [writer] gives:
+    [principal] or a standing such as [stranger]), [subtype],
     [thread_ts] and text, their count, whether more remain,
     and the cursor for the next page ([`Null] when there is none). A message
     with files lists each one's [id], [name], [mimetype] and [size], and a

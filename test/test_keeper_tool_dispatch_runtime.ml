@@ -689,7 +689,7 @@ let test_discord_surface_read_remains_available_during_inbox_failure () =
       let handled () =
         let result =
           Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-            ~config ~meta ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
+            ~config ~meta ~principal:(Masc.Keeper_tool_call_log_context.principal_of None) ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
         in
         (match result.disposition with
          | Tool_result.Completed () -> ()
@@ -790,7 +790,7 @@ let test_discord_surface_read_channel_selection_causes () =
       let path = discord_bindings_file ~base_path:config.base_path in
       let run fields =
         Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-          ~config ~meta
+          ~config ~meta ~principal:(Masc.Keeper_tool_call_log_context.principal_of None)
           ~args:(`Assoc (("surface", `String "discord") :: ("mode", `String "channel") :: fields))
       in
       let check_failure label fields expected_code expected_class =
@@ -834,7 +834,7 @@ let test_slack_thread_read_refuses_bad_input_before_any_io () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let run fields =
         Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-          ~config ~meta ~args:(`Assoc (("mode", `String "thread") :: fields))
+          ~config ~meta ~principal:(Masc.Keeper_tool_call_log_context.principal_of None) ~args:(`Assoc (("mode", `String "thread") :: fields))
       in
       let check_refused label fields =
         let result = run fields in
@@ -866,7 +866,7 @@ let test_emoji_read_goes_to_the_surface_it_names () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let refusal surface =
         let result =
-          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome ~config ~meta
+          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome ~config ~meta ~principal:(Masc.Keeper_tool_call_log_context.principal_of None)
             ~args:
               (`Assoc [ "mode", `String "emojis"; "surface", `String surface; "query", `Int 1 ])
         in

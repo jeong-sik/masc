@@ -2297,7 +2297,7 @@ let slack_writer_team_lookup ~token =
   team_of, fun () -> List.rev !missed
 ;;
 
-let handle_slack_thread_read ~(meta : keeper_meta) ~args =
+let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
   match
     ( strict_string_opt "surface" args
     , strict_string_opt "channel_id" args
@@ -2383,12 +2383,34 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~args =
                    channel_id
                    thread_ts_raw
                    (List.length page.Slack_rest_client.messages);
+                 (* The zone is read once for the page. A channel grant names
+                    the channel in the workspace of the app the Keeper reads
+                    through. *)
+                 let facts =
+                   Outside_text_writer.read_facts
+                     (Runtime_account_access.keeper_access_environment ())
+                     ~keeper:meta.name
+                     ~place:
+                       (Slack_sender_access.Channel
+                          { team_id = Slack_apps.workspace_id_for ~keeper_name:meta.name
+                          ; channel_id
+                          })
+                 in
+                 let writer (message : Slack_rest_client.history_message) =
+                   Outside_text_writer.writer_label
+                     (Outside_text_writer.writer facts principal
+                        (Outside_text_writer.slack_writer
+                           ~team_id:message.team_id
+                           ~user_id:message.user_id
+                           ~bot_id:message.bot_id))
+                 in
                  Keeper_tool_execution.success
                    (Yojson.Safe.to_string
                       (Tool_args.ok_assoc
                          (Keeper_slack_thread_read.result_fields
                             ~channel_id
                             ~thread_ts
+                            ~writer
                             page)))))))
 ;;
 
@@ -2465,7 +2487,7 @@ let asks_slack args =
   | Error _ -> false
 ;;
 
-let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
+let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~principal ~args =
   match
     discord_validate_unique_object ~context:"keeper_surface_read arguments" args
   with
@@ -2478,7 +2500,7 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
          (( Discord_channel | Discord_messages | Discord_members | Discord_member
           | Emojis | Discord_roles | Discord_channels ) as mode) ->
        handle_discord_surface_read ~meta ~args ~mode
-     | Ok Slack_thread -> handle_slack_thread_read ~meta ~args
+     | Ok Slack_thread -> handle_slack_thread_read ~meta ~principal ~args
      | Ok Local_lane ->
        let cursor =
          if Option.is_some (Json_util.assoc_member_opt "before" args) then

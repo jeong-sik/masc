@@ -415,17 +415,22 @@ val read_observation : instance_id:string -> seq:int -> max_bytes:int -> t ->
     The exact opened record and parent directory are strictly synced before
     accepting bytes, including when an earlier publication was unconfirmed.
     This does not rewrite or repair corrupted data. *)
-val query_observations : t -> instance_id:string -> expected_seq:int -> max_bytes:int ->
+val query_observations : ?from_seq:int -> t -> instance_id:string -> expected_seq:int -> max_bytes:int ->
   since:float option -> until:float option -> lane_id:string option ->
   (Lane_addon_types.output, string) result
-(** Streams retained sequence files 1 through [expected_seq], the binding's
-    committed sequence, with bounded response and per-record reads. A file
-    above it is not committed and is not read. Matching rows have priority over source coverage. A second pass over the
-    inspected prefix returns coverage for selected records first, then other
-    source coverage, including observations without rows. Each coverage buffer
-    is bounded by the space remaining after rows. The query receipt identifies
-    the inspected prefix and explicitly reports omitted rows, omitted coverage,
-    or unreadable observations; source coverage is not a chronological ledger. *)
+(** Streams retained sequence files [from_seq] through [expected_seq], the
+    binding's committed sequence, with bounded response and per-record reads.
+    [from_seq] defaults to 1. It must be positive and no greater than
+    [expected_seq], except that [expected_seq = 0] with [from_seq = 1] is the
+    complete empty range before the first commit. A file above [expected_seq]
+    is not committed and is not read. Matching rows have priority over source
+    coverage. A second pass over the inspected range returns coverage for
+    selected records first, then other source coverage, including observations
+    without rows. Each coverage buffer is bounded by the space remaining after
+    rows. The query receipt identifies the inspected range and explicitly
+    reports omitted rows, omitted coverage, or unreadable observations. Its
+    completeness covers only the requested sequence range, not earlier history;
+    source coverage is not a chronological ledger. *)
 val freeze : t -> instance_id:string -> binding:Yojson.Safe.t ->
   row_ids:string list -> (Yojson.Safe.t, string) result
 (** Refuses a row whose sequence is above the [binding]'s [observation_seq]:

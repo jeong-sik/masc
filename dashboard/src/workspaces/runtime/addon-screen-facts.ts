@@ -49,67 +49,33 @@ export function screenLane(row: Pick<LaneAddonInstanceRow, 'package'>): string |
 /** The request that reads a screen. The host records a lane under its
  * instance, so the lane is the instance's and the run's. */
 export function screenSlicePath(instanceId: string, runId: string, lane: string): string {
-  const query = new URLSearchParams({ run_id: runId, lane_id: `${instanceId}/${lane}` })
+  const query = new URLSearchParams({
+    run_id: runId, lane_id: `${instanceId}/${lane}`, instance_id: instanceId, latest: 'true',
+  })
   return `/api/v1/lane-addons/slice?${query.toString()}`
 }
 
-function observationSequence(id: unknown, instanceId: string): number | null {
-  if (typeof id !== 'string') return null
-  const prefix = `${instanceId}/`
-  if (!id.startsWith(prefix)) return null
-  const rest = id.slice(prefix.length)
-  const ending = rest.indexOf('/')
-  if (ending <= 0 || ending === rest.length - 1) return null
-  const digits = rest.slice(0, ending)
-  const sequence = Number(digits)
-  return Number.isSafeInteger(sequence) && sequence > 0 && String(sequence) === digits ? sequence : null
-}
-
-function retainedObservationSequence(coverage: readonly unknown[], instanceId: string): number | null {
-  let retained: number | null = null
-  for (const entry of coverage) {
-    if (!isJsonRecord(entry) || entry.source_id !== `retained:${instanceId}` || entry.incarnation !== instanceId) continue
-    if (retained !== null || typeof entry.cursor !== 'string') throw new Error('화면 행을 읽을 수 없습니다.')
-    const match = /^scanned:([0-9]+)\/of:([0-9]+)$/.exec(entry.cursor)
-    if (match === null) throw new Error('화면 행을 읽을 수 없습니다.')
-    const scanned = Number(match[1])
-    const maximum = Number(match[2])
-    if (!Number.isSafeInteger(scanned) || !Number.isSafeInteger(maximum) || scanned < 0 || maximum < 0
-      || scanned !== maximum || String(scanned) !== match[1] || String(maximum) !== match[2]) {
-      throw new Error('화면 행을 읽을 수 없습니다.')
-    }
-    retained = scanned
-  }
-  return retained
-}
-
-/** The lines of the newest complete observation, top first. The retained query
- * cursor names that observation even when it has no screen rows; without one,
- * the newest row generation is used. */
+/** The lines of the host-selected committed observation, top first. Its
+ * structured identity and completeness cover this read; row ids and diagnostic
+ * cursors are not a second generation model. */
 export function decodeScreenLines(value: unknown, instanceId: string): ScreenLine[] {
-  if (!isJsonRecord(value) || value.complete !== true || !Array.isArray(value.rows)
-    || !Array.isArray(value.coverage)
-    || value.coverage.some((entry) => !isJsonRecord(entry) || entry.complete !== true)) {
+  if (!isJsonRecord(value)) throw new Error('화면 행을 읽을 수 없습니다.')
+  const committed = value.observation_seq
+  if (value.instance_id !== instanceId || value.complete !== true
+    || typeof committed !== 'number' || !Number.isSafeInteger(committed) || committed < 0
+    || !Array.isArray(value.rows) || !Array.isArray(value.coverage)
+    || (committed === 0 && value.rows.length > 0)) {
     throw new Error('화면 행을 읽을 수 없습니다.')
   }
-  const committed = retainedObservationSequence(value.coverage, instanceId)
-  let newest = committed ?? 0
   const lines = new Map<number, ScreenLine>()
   const seen = new Map<number, number>()
   for (const row of value.rows) {
     if (!isJsonRecord(row) || !isJsonRecord(row.fields)) continue
     const { line, text, ink } = row.fields
     const at = row.observed_at
-    const generation = observationSequence(row.id, instanceId)
-    if (generation === null || (committed === null ? generation < newest : generation !== committed)) continue
     if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1 || line > SCREEN_MAX_LINES) continue
     if (typeof text !== 'string' || typeof at !== 'number' || !Number.isFinite(at)) continue
     if (ink !== undefined && ink !== null && typeof ink !== 'string') continue
-    if (committed === null && generation > newest) {
-      newest = generation
-      lines.clear()
-      seen.clear()
-    }
     if ((seen.get(line) ?? Number.NEGATIVE_INFINITY) > at) continue
     seen.set(line, at)
     lines.set(line, { line, text, ink: typeof ink === 'string' && ink in INKS ? (ink as Ink) : null })

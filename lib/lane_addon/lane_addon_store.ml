@@ -1467,7 +1467,10 @@ let read_observation_with ~sync_file ~sync_parent ~instance_id ~seq ~max_bytes t
   let* _,output = decode_record bytes in
   Ok output
 let read_observation = read_observation_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
-let query_observations t ~instance_id ~expected_seq ~max_bytes ~since ~until ~lane_id =
+let query_observations ?(from_seq=1) t ~instance_id ~expected_seq ~max_bytes ~since ~until ~lane_id =
+  if expected_seq < 0 || from_seq < 1 || (expected_seq = 0 && from_seq <> 1)
+    || (expected_seq > 0 && from_seq > expected_seq) then Error "invalid retained observation sequence range"
+  else
   let* max_record_bytes = retained_read_limit max_bytes in
   (* [expected_seq] is the binding's committed sequence; a file above it is
      not committed and is not read. *)
@@ -1477,13 +1480,15 @@ let query_observations t ~instance_id ~expected_seq ~max_bytes ~since ~until ~la
     && Option.fold ~none:true ~some:(fun time -> row.observed_at >= time) since
     && Option.fold ~none:true ~some:(fun time -> row.observed_at <= time) until in
   let time = function None -> "unbounded" | Some value -> string_of_float value in
+  let sequence_scope = if from_seq = 1 then ""
+    else Printf.sprintf "sequence window %d..%d; " from_seq maximum in
   let query_coverage ~last ~rows_complete ~coverage_complete ~readable = {
     source_id = "retained:" ^ instance_id; incarnation = instance_id;
     cursor = Some (Printf.sprintf "scanned:%d/of:%d" last maximum);
     complete = rows_complete && coverage_complete && readable;
     detail = Some (Printf.sprintf
-      "window [%s, %s]; rows and source coverage inspected through %d/of:%d; %s; %s; %s"
-      (time since) (time until) last maximum
+      "%swindow [%s, %s]; rows and source coverage inspected through %d/of:%d; %s; %s; %s"
+      sequence_scope (time since) (time until) last maximum
       (if rows_complete then "no matching row records omitted"
        else "matching row records omitted by byte envelope")
       (if coverage_complete then "all inspected source coverage returned"
@@ -1516,7 +1521,7 @@ let query_observations t ~instance_id ~expected_seq ~max_bytes ~since ~until ~la
               else scan_rows (seq + 1) (remaining - bytes)
                 (List.rev_append selected rows) readable in
     let last, remaining, rows, rows_complete, readable =
-      scan_rows 1 (max_bytes - reserve) [] true in
+      scan_rows from_seq (max_bytes - reserve) [] true in
     (* Both buffers are bounded independently by the remaining response space.
        A later selected record can therefore retain its coverage even when old
        diagnostics fill the deferred buffer. Whole JSON envelopes are counted
@@ -1536,7 +1541,7 @@ let query_observations t ~instance_id ~expected_seq ~max_bytes ~since ~until ~la
             else
               scan_coverage (seq + 1) selected (retain_coverage deferred output.coverage) readable in
     let (remaining, selected, selected_complete), (_, deferred, deferred_complete), readable =
-      scan_coverage 1 (remaining, [], true) (remaining, [], true) readable in
+      scan_coverage from_seq (remaining, [], true) (remaining, [], true) readable in
     let _, coverage, coverage_complete = retain_coverage
       (remaining, selected, selected_complete && deferred_complete) (List.rev deferred) in
     Ok { rows = List.rev rows; coverage = List.rev coverage @

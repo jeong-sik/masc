@@ -58,7 +58,7 @@
     "jest-axe": "^9.0.0",
     "jsdom": "^29.1.1",
     "oxlint": "1.98.0",
-    "oxlint-tsgolint": "^7.0.2009",
+    "oxlint-tsgolint": "7.0.2009",
     "playwright": "1.61.1",
     "relay-compiler": "^21.0.1",
     "rollup-plugin-visualizer": "^6.0.5",

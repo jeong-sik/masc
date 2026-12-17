@@ -284,7 +284,7 @@ importers:
         specifier: 1.98.0
         version: 1.98.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint:
-        specifier: ^7.0.2009
+        specifier: 7.0.2009
         version: 7.0.2009
       playwright:
         specifier: 1.61.1

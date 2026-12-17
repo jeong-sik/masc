@@ -1,16 +1,18 @@
-(** Contract tests for [Query.dashboardShell] ([Graphql_dashboard_shell]).
+(** Contract tests for [Query.dashboardShell] and [Query.hostDisk]
+    ([Graphql_dashboard_shell]).
 
     Covers:
     1. [field_permissions] declaration and RBAC enforcement (Worker allowed,
        narrowed Worker lacking [CanReadState] denied, Player denied).
     2. Live fallback path when [Dashboard_snapshot] has not published yet
-       (both full and [light: true] modes, task counts, paths, config
-       resolution, and disk observation).
+       (both full and [light: true] modes, task counts, paths, and config
+       resolution).
     3. Published [Dashboard_snapshot] wait-free fast path with
        physical-identity decode caching (zero re-decode on repeated reads,
        immediate update on new snapshot publication, full vs light isolation,
-       64-bit decimal byte counts, probe-error union branch, and bootstrap
-       initializing payload handling). *)
+       and bootstrap initializing payload handling).
+    4. [Query.hostDisk] reads the workspace's [.masc] directory, the path the
+       host disk observer measures. *)
 
 module Graphql_api = Masc.Graphql_api
 module Graphql_dashboard_shell = Masc.Graphql_dashboard_shell
@@ -148,32 +150,6 @@ let full_shell_query =
         prompts { path exists source }
         keepers { path exists source }
       }
-      diskObservation {
-        mascRoot
-        snapshotTtlSec
-        status
-        healthStatus
-        statusReasons
-        operatorActionRequired
-        exhaustionTotal
-        lastExhaustionTs
-        filesystem {
-          __typename
-          ... on DashboardShellDiskFilesystemMeasured {
-            path
-            filesystem
-            mountedOn
-            totalBytes
-            usedBytes
-            availableBytes
-            capacityPercent
-            availablePercent
-          }
-          ... on DashboardShellDiskFilesystemProbeError {
-            error
-          }
-        }
-      }
     }
   }|}
 
@@ -192,17 +168,6 @@ let light_shell_query =
         boardPosts24h
       }
       configResolution { status }
-      diskObservation {
-        status
-        healthStatus
-        statusReasons
-        operatorActionRequired
-        filesystem {
-          __typename
-          ... on DashboardShellDiskFilesystemMeasured { totalBytes }
-          ... on DashboardShellDiskFilesystemProbeError { error }
-        }
-      }
     }
   }|}
 
@@ -284,10 +249,6 @@ let test_live_fallback_full_and_light () =
     (shell |> member "scorecard24h" |> member "tasksTodo" |> to_int);
   Alcotest.(check bool) "full configResolution present" true
     (match shell |> member "configResolution" with
-     | `Assoc _ -> true
-     | _ -> false);
-  Alcotest.(check bool) "diskObservation present" true
-    (match shell |> member "diskObservation" with
      | `Assoc _ -> true
      | _ -> false);
   let light_resp = exec_ok ~config light_shell_query in
@@ -395,34 +356,9 @@ let make_published_shell_json ~config ~keepers_count =
                 ; "source", `String "local_masc"
                 ] )
           ] )
-    ; ( "runtime_resolution"
-      , `Assoc
-          [ ( "disk_observation"
-            , `Assoc
-                [ "masc_root", `String (Workspace.masc_dir config)
-                ; "snapshot_ttl_sec", `Float 30.0
-                ; "status", `String "warning"
-                ; "health_status", `String "low_space"
-                ; "status_reasons", `List [ `String "low_disk_space" ]
-                ; "operator_action_required", `Bool false
-                ; "storage_space_exhaustion_observations_total", `Int 0
-                ; "last_storage_space_exhaustion_ts", `Null
-                ; ( "filesystem"
-                  , `Assoc
-                      [ "path", `String (Workspace.masc_dir config)
-                      ; "filesystem", `String "/dev/disk3s1s1"
-                      ; "mounted_on", `String "/System/Volumes/Data"
-                      ; "total_bytes", `Intlit "4000000000000"
-                      ; "used_bytes", `Intlit "3500000000000"
-                      ; "available_bytes", `Intlit "500000000000"
-                      ; "capacity_percent", `Float 87.5
-                      ; "available_percent", `Float 12.5
-                      ] )
-                ] )
-          ] )
     ]
 
-let make_published_light_json ~config =
+let make_published_light_json () =
   `Assoc
     [ "generated_at", `String "2026-12-15T00:00:01Z"
     ; ( "status"
@@ -454,21 +390,6 @@ let make_published_light_json ~config =
           ; "board_posts_24h", `Null
           ] )
     ; "config_resolution", `Null
-    ; ( "runtime_resolution"
-      , `Assoc
-          [ ( "disk_observation"
-            , `Assoc
-                [ "masc_root", `String (Workspace.masc_dir config)
-                ; "snapshot_ttl_sec", `Float 30.0
-                ; "status", `String "unavailable"
-                ; "health_status", `String "probe_unavailable"
-                ; "status_reasons", `List [ `String "disk_probe_unavailable" ]
-                ; "operator_action_required", `Bool false
-                ; "storage_space_exhaustion_observations_total", `Int 0
-                ; "last_storage_space_exhaustion_ts", `Null
-                ; "filesystem", `Assoc [ "error", `String "statvfs ENOENT" ]
-                ] )
-          ] )
     ]
 
 let test_published_snapshot_fast_path_and_cache () =
@@ -477,7 +398,7 @@ let test_published_snapshot_fast_path_and_cache () =
   let snap1 =
     Dashboard_snapshot.make_for_test ~config
       ~shell:(make_published_shell_json ~config ~keepers_count:4)
-      ~shell_light:(make_published_light_json ~config)
+      ~shell_light:(make_published_light_json ())
       ~tools:(`Assoc []) ~telemetry_summary:(`Assoc []) ()
   in
   Dashboard_snapshot.publish_for_test snap1;
@@ -514,38 +435,19 @@ let test_published_snapshot_fast_path_and_cache () =
     (shell |> member "capabilities" |> to_list |> List.map to_string);
   Alcotest.(check string) "configResolution.status" "READY"
     (shell |> member "configResolution" |> member "status" |> to_string);
-  let disk = shell |> member "diskObservation" in
-  Alcotest.(check string) "disk.status" "WARNING"
-    (disk |> member "status" |> to_string);
-  Alcotest.(check string) "disk.healthStatus" "LOW_SPACE"
-    (disk |> member "healthStatus" |> to_string);
-  Alcotest.(check (list string)) "disk.statusReasons" [ "LOW_DISK_SPACE" ]
-    (disk |> member "statusReasons" |> to_list |> List.map to_string);
-  let fs = disk |> member "filesystem" in
-  Alcotest.(check string) "measured union branch"
-    "DashboardShellDiskFilesystemMeasured" (fs |> member "__typename" |> to_string);
-  Alcotest.(check string) "64-bit totalBytes preserved as decimal string"
-    "4000000000000" (fs |> member "totalBytes" |> to_string);
   (* Second query hits physical-identity cache without re-decoding. *)
   ignore (exec_ok ~config full_shell_query);
   Alcotest.(check int) "repeat full query does not re-decode" 1
     (Graphql_dashboard_shell.For_testing.snapshot_decode_misses ());
   Alcotest.(check int) "repeat full query hits cache" 1
     (Graphql_dashboard_shell.For_testing.snapshot_decode_hits ());
-  (* Light query decodes shell_light independently and sees ProbeError branch. *)
+  (* Light query decodes shell_light independently. *)
   let l1 = exec_ok ~config light_shell_query in
   let lshell = l1 |> member "data" |> member "dashboardShell" in
   Alcotest.(check string) "light snapshot source" "SNAPSHOT"
     (lshell |> member "source" |> to_string);
   Alcotest.(check bool) "light snapshot flag" true
     (lshell |> member "light" |> to_bool);
-  Alcotest.(check string) "probe error union branch"
-    "DashboardShellDiskFilesystemProbeError"
-    (lshell |> member "diskObservation" |> member "filesystem"
-     |> member "__typename" |> to_string);
-  Alcotest.(check string) "probe error message" "statvfs ENOENT"
-    (lshell |> member "diskObservation" |> member "filesystem"
-     |> member "error" |> to_string);
   ignore (exec_ok ~config light_shell_query);
   Alcotest.(check int) "repeat light query hits cache" 2
     (Graphql_dashboard_shell.For_testing.snapshot_decode_hits ());
@@ -553,7 +455,7 @@ let test_published_snapshot_fast_path_and_cache () =
   let snap2 =
     Dashboard_snapshot.make_for_test ~config
       ~shell:(make_published_shell_json ~config ~keepers_count:7)
-      ~shell_light:(make_published_light_json ~config)
+      ~shell_light:(make_published_light_json ())
       ~tools:(`Assoc []) ~telemetry_summary:(`Assoc []) ()
   in
   Dashboard_snapshot.publish_for_test snap2;
@@ -599,9 +501,53 @@ let test_bootstrap_initializing_snapshot () =
   Alcotest.(check bool) "bootstrap scorecard null" true
     (shell |> member "scorecard24h" = `Null);
   Alcotest.(check bool) "bootstrap configResolution null" true
-    (shell |> member "configResolution" = `Null);
-  Alcotest.(check bool) "bootstrap diskObservation null" true
-    (shell |> member "diskObservation" = `Null)
+    (shell |> member "configResolution" = `Null)
+
+let host_disk_query =
+  {|{
+    hostDisk {
+      mascRoot
+      status
+      healthStatus
+      exhaustionTotal
+      filesystem {
+        __typename
+        ... on DashboardShellDiskFilesystemMeasured { capacityPercent }
+        ... on DashboardShellDiskFilesystemProbeError { error }
+      }
+    }
+  }|}
+
+(* The observer probes [Workspace.masc_dir] and the probe cache is keyed by
+   that path, so the answer has to name the same directory to come from the
+   reading the observer announced. *)
+let test_host_disk_reads_the_observed_directory () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool)
+    "field_permissions declares Query.hostDisk as CanReadState" true
+    (List.exists
+       (fun (parent, field, gate) ->
+         String.equal parent "Query"
+         && String.equal field "hostDisk"
+         && gate = Graphql_api.Holds Masc_domain.CanReadState)
+       Graphql_api.field_permissions);
+  let resp = exec_ok ~config host_disk_query in
+  Alcotest.(check bool) "no errors" true (resp |> member "errors" = `Null);
+  let disk = resp |> member "data" |> member "hostDisk" in
+  Alcotest.(check string) "the observed directory" (Workspace.masc_dir config)
+    (disk |> member "mascRoot" |> to_string);
+  Alcotest.(check bool) "a measurement or the probe's error" true
+    (match disk |> member "filesystem" |> member "__typename" with
+     | `String ("DashboardShellDiskFilesystemMeasured"
+               | "DashboardShellDiskFilesystemProbeError") -> true
+     | _ -> false);
+  let player =
+    make_caller ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed ()
+  in
+  let denied = exec_ok ~config ~caller:player "{ hostDisk { status } }" in
+  Alcotest.(check bool) "player denied" true
+    (List.length (denied |> member "errors" |> to_list) >= 1)
 
 let () =
   Alcotest.run "graphql_dashboard_shell"
@@ -614,5 +560,7 @@ let () =
             test_published_snapshot_fast_path_and_cache
         ; Alcotest.test_case "bootstrap initializing snapshot" `Quick
             test_bootstrap_initializing_snapshot
+        ; Alcotest.test_case "hostDisk reads the observed directory" `Quick
+            test_host_disk_reads_the_observed_directory
         ] )
     ]

@@ -769,7 +769,7 @@ let test_latest_slice_reads_only_the_named_committed_observation () =
     await clock (fun () -> int "observation_seq" (instance config id) = 2);
     let committed = int "observation_seq" (instance config id) in
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
-    write (Filename.concat root "bindings" (Store.digest "broken-sibling" ^ ".json")) "{broken sibling";
+    write (Filename.concat (Filename.concat root "bindings") (Store.digest "broken-sibling" ^ ".json")) "{broken sibling";
     let latest = unwrap (dispatch config Runtime.Slice
       ["instance_id", `String id; "latest", `Bool true]) in
     check string "the host names the selected instance" id (text "instance_id" latest);

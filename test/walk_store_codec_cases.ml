@@ -55,6 +55,10 @@ let test_names () =
   round_trip "walk tool"
     ~stored:(fun L.Web_search -> "masc_web_search")
     ~name:N.walk_tool_name ~of_name:N.walk_tool_of_name L.all_walk_tools;
+  round_trip "memory mode"
+    ~stored:(function L.Memory_none -> "none" | L.Memory_digest -> "digest")
+    ~name:N.memory_name ~of_name:N.memory_of_name
+    [ L.Memory_none; L.Memory_digest ];
   round_trip "block reason" ~stored:block_reason_stored ~name:N.block_reason_name
     ~of_name:N.block_reason_of_name all_block_reasons;
   round_trip "failure" ~stored:failure_stored ~name:N.failure_name

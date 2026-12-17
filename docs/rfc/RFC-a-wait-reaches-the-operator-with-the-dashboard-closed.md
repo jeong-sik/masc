@@ -22,11 +22,13 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   - 3단계 Web Push 는 RFC 를 먼저 쓴다. 이 문서가 그 RFC 다(「진행해요」, 12-17).
 - 근거 기준: 코드는 main `a9621856059` 에서 읽었다. 바깥 사실은 2026-12-17 에 원문으로 확인했다(§2).
 - 독립 리뷰(새 맥락, 읽기만)를 한 번 거쳤다. P1 넷과 P2 여덟을 코드로 다시 확인하고 반영했다.
+- PR 리뷰(#60447)의 P2 셋과 P3 둘을 반영했다. 다시 기다림의 알림, 서버가 지운 구독, 다른 기기의 구독 끊기, 페이지 알림 닫기, 재시작이다.
 
 ## 0. 요약
 
 - 서버가 VAPID 키 한 쌍을 처음 쓸 때 만들어 `<base-path>/.masc/web_push/` 에 둔다. 새 설정 키는 없다.
 - 대시보드 알림 패널에 「이 기기에서도 받기」 버튼을 둔다. 누르면 브라우저가 push 구독을 만들고, 서버가 그 구독을 저장한다.
+- 같은 패널에 「받는 기기」 목록을 둔다. 다른 기기의 구독도 여기서 지운다.
 - 기다림이 시작되면(`Began`) 서버가 구독마다 암호화한 push 를 보낸다. 끝난 기다림(`Ended`)은 push 로 보내지 않는다(§3.5).
 - 대시보드에 service worker(`/dashboard/sw.js`)를 둔다. push 를 받으면 알림을 띄우고, 누르면 그 항목의 Inbox 화면을 연다.
 - 페이지가 띄우는 기다림 알림과 push 알림은 같은 tag 를 쓴다. 한 브라우저에 둘 다 와도 하나만 남는다(§3.6).
@@ -123,17 +125,20 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 
 ### 3.2 구독
 
-- GraphQL 필드 셋을 더한다. 권한 표에 셋 다 `Holds Masc_domain.CanAdmin` 으로 적는다.
+- GraphQL 필드 넷을 더한다. 권한 표에 넷 다 `Holds Masc_domain.CanAdmin` 으로 적는다.
   - `webPushKey: String`: 서버 공개 키(base64url). 브라우저의 `applicationServerKey` 로 쓴다.
-  - `saveWebPushSubscription(endpoint, p256dh, auth): Boolean!`: 구독을 저장한다. 같은 `endpoint` 면 덮어쓴다.
-  - `deleteWebPushSubscription(endpoint): Boolean!`: 구독을 지운다.
+  - `webPushSubscriptions: [WebPushSubscription!]!`: 저장된 구독 목록. 항목마다 `id`, push service origin, `account`, `savedAt`, `endpointDigest` 를 준다. `endpoint` 와 키는 주지 않는다.
+  - `saveWebPushSubscription(endpoint, p256dh, auth): WebPushSubscription!`: 구독을 저장한다. 같은 `endpoint` 면 덮어쓴다.
+  - `deleteWebPushSubscription(id): Boolean!`: 구독을 지운다. `id` 로 지우므로 다른 기기의 구독도 지울 수 있다.
 - 권한이 `CanAdmin` 인 이유: 보내는 기다림이 운영자 자신의 Keeper 것이다(§1.1).
 - 저장할 때 `endpoint` 를 typed 값으로 읽는다. `https` 가 아니면 거절한다.
 - 저장 위치는 `<base-path>/.masc/web_push/subscriptions.json` 이고 0600 이다. 항목은 다음과 같다.
+  - `id`: 서버가 저장할 때 만든 무작위 값
   - `endpoint`, `p256dh`, `auth`
   - `account`: 저장한 계정(GraphQL caller 의 `Principal.Human` id)
   - `key_id`: 그때 서버 공개 키의 지문
   - `saved_at`
+- `endpointDigest` 는 `endpoint` 의 SHA-256 이다. 페이지가 자기 구독의 digest 를 계산해 목록에서 「이 기기」를 찾는다.
 - `endpoint` 와 `auth` 를 가진 사람은 그 기기에 push 를 보낼 수 있다. 둘 다 비밀로 다룬다. 로그에는 `endpoint` 의 origin 만 쓴다.
 - 보내기 전에 구독 하나마다 두 가지를 본다. 하나라도 어긋나면 그 구독을 지운다.
   - `account` 가 아직 `CanAdmin` 을 가졌는가. 로그아웃만으로는 지우지 않는다. 계정이 Admin 이 아니게 되면 지운다.
@@ -185,7 +190,14 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   - tag: `masc.wait:` 뒤에 `path`.
   - `data`: `{ kind: 'wait', source, path }`.
 - 같은 origin 에서 tag 가 같으면 뒤의 알림이 앞의 것을 바꾼다(§2). push 를 구독한 브라우저에서 대시보드가 열려 있어도 기다림 하나에 알림 하나다.
+- service worker 가 등록된 브라우저에서는 페이지도 `registration.showNotification` 으로 띄운다. 그래야 다시 열었을 때 `getNotifications()` 가 그 알림을 돌려준다(§2, §3.5). 등록이 없으면 지금처럼 `new Notification` 을 쓴다.
 - 페이지가 같은 항목을 다시 알릴 때는 `renotify: true` 를 붙인다. 지금 `#<n>` 으로 새 알림을 만들던 동작을 그대로 지킨다.
+- push 알림의 `renotify` 는 그 브라우저에 대시보드 창이 열려 있는지로 정한다(§3.7).
+  - 창이 열려 있으면 `false` 다. 새 기다림과 다시 기다림은 그 창이 알린다. push 는 같은 회차를 조용히 합친다.
+  - 창이 없으면 `true` 다. 끝난 알림이 남아 있던 기기에서 같은 항목이 다시 기다려도 소리·진동으로 알린다.
+  - 같은 tag 의 알림이 없으면 `renotify` 와 상관없이 새 알림으로 알린다.
+  - 회차 값을 본문에 담지 않는 이유: 페이지의 회차(`#<n>`)는 탭마다 세는 값이라 서버와 같은 값을 만들 수 없다. 창이 열려 있는지는 service worker 가 바로 안다.
+  - 한계: 창이 열려 있어도 그 창이 목록을 못 읽는 동안 다시 기다린 항목은 조용히 바뀐다.
 - 페이지 알림은 끄지 않는다. push 가 빠뜨린 기다림이 있어도 열린 대시보드에는 뜬다.
 - `engine.ts` 의 다른 알림(보드, task 등)은 바꾸지 않는다.
 - 차이 하나: Gate 판정 단계가 바뀌면 대시보드는 다시 알리고 서버는 알리지 않는다. 서버는 경로가 새로 생길 때만 `Began` 을 낸다.
@@ -200,7 +212,8 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   - unreached 검사의 진입점에 service worker 를 더한다.
   - `push` 처리와 알림 고르기는 순수 함수로 떼어 vitest 로 본다.
 - service worker 가 하는 일:
-  - `push`: 본문을 읽고 `showNotification(title, { body, tag, data })` 를 반드시 부른다. 본문을 못 읽어도 「masc: 확인할 일이 있습니다」 알림을 띄운다. Safari 가 권한을 거두지 않게 하려는 것이다.
+  - `push`: 본문을 읽고 `showNotification(title, { body, tag, data, renotify })` 를 반드시 부른다. `renotify` 는 §3.6 대로 `clients.matchAll({ type: 'window', includeUncontrolled: true })` 의 결과로 정한다. 본문을 못 읽어도 「masc: 확인할 일이 있습니다」 알림을 띄운다. Safari 가 권한을 거두지 않게 하려는 것이다.
+  - `pushsubscriptionchange`: 같은 `applicationServerKey` 로 다시 구독한다. 서버에 저장하는 일은 하지 않는다. 다음에 대시보드가 열릴 때 페이지가 저장한다(아래). service worker 는 로그인 상태로 서버를 부르지 않는다(§4).
   - `notificationclick`: `clients.matchAll({ type: 'window', includeUncontrolled: true })` 로 대시보드 창을 찾는다.
     - 있으면 그 창을 앞으로 가져오고 `postMessage({ path })` 를 보낸다. 페이지가 hash 를 `path` 로 바꾼다.
     - 없으면 `/dashboard/#` 뒤에 `path` 를 붙여 새 창을 연다.
@@ -210,6 +223,12 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   - 브라우저가 가진 구독의 키가 지금 키와 다르면 먼저 `unsubscribe()` 한다. 그러지 않으면 `subscribe` 가 `InvalidStateError` 로 실패한다.
   - 「이 기기에서 그만 받기」는 `unsubscribe()` 와 `deleteWebPushSubscription` 을 부른다.
   - service worker·PushManager 가 없거나 안전한 origin 이 아니면 버튼 대신 그 이유를 보여 준다.
+- 대시보드가 열릴 때 이 브라우저의 구독을 서버와 맞춘다. 서버는 404·410, 키 변경, 권한 상실 때 구독을 지우지만, 브라우저는 그것을 모른다(§3.2).
+  - 브라우저 구독의 키가 지금 키와 같고 `webPushSubscriptions` 에 그 digest 가 없으면 다시 저장한다. 저장에는 사용자 동작이 필요 없다.
+  - 키가 다르면 `unsubscribe()` 하고 버튼을 보인다. 다시 구독하려면 사용자 동작이 필요하다.
+  - 저장이 거절되면(예: 계정이 Admin 이 아님) 버튼 자리에 그 이유를 보인다.
+- 알림 패널에 「받는 기기」 목록을 둔다. `webPushSubscriptions` 의 push service, 계정, 저장 시각을 보이고 「이 기기」를 표시한다.
+  - 항목마다 「지우기」가 `deleteWebPushSubscription(id)` 를 부른다. 잃어버리거나 넘긴 기기의 구독을 다른 기기에서 끊는 길이다.
 - 다중 계정 모드의 계정 서버는 이 RFC 범위 밖이다. 그쪽은 `sw.js` 와 manifest 를 내주지 않는다. 그 화면에서는 버튼이 보이지 않는다.
 
 ### 3.8 manifest
@@ -232,6 +251,10 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 - 본문 없는 push 를 받고 service worker 가 서버에서 내용을 읽어 오는 방식은 쓰지 않는다. service worker 가 로그인 상태로 서버를 읽어야 해서 길이 하나 더 생긴다. 본문은 이미 기기까지 암호화된다.
 - 보내는 횟수 제한, 쿨다운, 중복 거르기를 두지 않는다. 같은 기다림을 다시 보내는 일은 `Topic` 이 맡는다.
 - 실패한 push 를 다시 보내지 않는다(§3.3).
+- 보낼 push 를 디스크에 두지 않는다. 대기열은 메모리에만 있다.
+  - 서버를 다시 켜면 아직 못 보낸 push 는 오지 않는다.
+  - 꺼져 있는 동안 시작된 기다림도 push 로 오지 않는다. 첫 읽기는 알리지 않는다(`.mli:62-66`). 데스크톱 알림과 같다.
+  - 구독하기 전부터 기다리던 항목은 push 로 오지 않는다. Inbox 에 있다.
 - 데스크톱 알림을 끄는 설정을 더하지 않는다(§6).
 
 ## 5. 단계와 확인
@@ -248,11 +271,15 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
    - 확인: 404·410 이면 구독이 지워지고, 401·403·500 이면 남는다.
    - 확인: 가짜 push service 가 응답하지 않아도 데스크톱 알림 쪽 받는 함수는 바로 불린다.
    - 확인: Admin 이 아닌 계정의 구독과 옛 키의 구독은 보내지 않고 지운다.
+   - 확인: 다른 기기의 세션에서 `id` 를 주면 그 구독이 지워진다. 목록은 `endpoint` 와 키를 내주지 않는다.
    - 확인: `http` endpoint 와 loopback 으로 풀리는 endpoint 는 거절한다.
 3. **대시보드.** `sw.js` 빌드와 route, manifest·아이콘, 버튼, `waiting.ts` 의 tag·`data`·`renotify`, 끝난 알림 닫기, Relay 생성물.
    - 확인: `/dashboard/sw.js` 와 manifest 의 응답 형식·캐시 헤더 시험.
    - 확인: `push`·`notificationclick` 처리와 「닫을 알림 고르기」를 vitest 로 본다. 목록을 못 읽은 source 의 알림은 닫지 않는다.
    - 확인: 기다림 알림의 tag 가 push 알림과 같다.
+   - 확인: 대시보드 창이 없고 같은 tag 의 알림이 남아 있으면 push 알림이 `renotify: true` 로 뜬다. 창이 있으면 `false` 다.
+   - 확인: 브라우저에 구독이 있고 서버 목록에 없으면 열 때 다시 저장한다. 키가 다르면 구독을 풀고 버튼을 보인다.
+   - 확인: service worker 가 등록된 브라우저의 페이지 알림을 다시 연 뒤 `getNotifications()` 로 찾아 닫는다.
 4. **문서.** `docs/KEEPER-USER-MANUAL.md` 와 한국어판의 「When something begins to wait for you」 절에 휴대폰·다른 브라우저에서 받는 법을 더한다.
 
 ## 6. 열린 질문

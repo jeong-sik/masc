@@ -21,7 +21,6 @@
   eio.unix
   unix
   masc_random_id
-  masc.config
   masc_core
   masc_types)
  (preprocess

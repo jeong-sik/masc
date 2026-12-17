@@ -33,7 +33,15 @@ export function wikiLintKindLabel(kind: string): string {
   return isWikiLintKind(kind) ? WIKI_LINT_KIND_LABELS[kind] : kind
 }
 
+export function wikiLintKindTone(kind: string): 'info' | 'warn' {
+  return kind === 'unsupported_link' || kind === 'orphan_unconfirmed' ? 'info' : 'warn'
+}
+
 const DUPLICATE_TITLE_COUNT_KEY = 'duplicate_title_candidates'
+
+export function wikiLintCountTone(key: string): 'info' | 'warn' {
+  return key === DUPLICATE_TITLE_COUNT_KEY ? 'info' : wikiLintKindTone(key)
+}
 
 /** The Korean name of a key of the lint `counts` object. */
 export function wikiLintCountLabel(key: string): string {

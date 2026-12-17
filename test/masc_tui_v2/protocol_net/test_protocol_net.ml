@@ -1870,7 +1870,8 @@ let test_wiki_lint_embed_kinds_and_tally () =
   let counts =
     {|[ { "kind": "BROKEN_LINK", "count": 1 }, { "kind": "BROKEN_MEDIA_EMBED", "count": 2 },
         { "kind": "BROKEN_WIKI_EMBED", "count": 1 }, { "kind": "BROKEN_ARTIFACT_EMBED", "count": 1 },
-        { "kind": "INVALID_EMBED", "count": 1 }, { "kind": "ORPHAN", "count": 1 } ]|}
+        { "kind": "INVALID_EMBED", "count": 1 }, { "kind": "UNSUPPORTED_LINK", "count": 107 },
+        { "kind": "ORPHAN_UNCONFIRMED", "count": 2 }, { "kind": "ORPHAN", "count": 1 } ]|}
   in
   let kinds_json =
     "["
@@ -1900,9 +1901,15 @@ let test_wiki_lint_embed_kinds_and_tally () =
   Alcotest.(check int) "duplicate count is the candidate list's length" 1
     lint.counts.duplicate_title_candidates;
   let tally = Wire_knowledge.wiki_lint_tally lint.counts in
-  Alcotest.(check (list int)) "duplicates, orphans, broken (link and embeds), other"
-    [ 1; 1; 5; 1 ]
-    [ tally.duplicates; tally.orphans; tally.broken; tally.other ];
+  Alcotest.(check (list int)) "duplicates, orphans, broken, other, informational"
+    [ 1; 1; 5; 1; 109 ]
+    [ tally.duplicates; tally.orphans; tally.broken; tally.other; tally.informational ];
+  Alcotest.(check bool) "unsupported links are informational" true
+    (Wire_knowledge.wiki_lint_kind_is_informational Wire_knowledge.Unsupported_link);
+  Alcotest.(check bool) "unconfirmed orphans are informational" true
+    (Wire_knowledge.wiki_lint_kind_is_informational Wire_knowledge.Orphan_unconfirmed);
+  Alcotest.(check bool) "broken links are warnings" false
+    (Wire_knowledge.wiki_lint_kind_is_informational Wire_knowledge.Broken_link);
   (* The shape the server sends: a row for every kind, and findings that carry
      the optional fields of a gap, a hole and an unreadable page. *)
   let all_kinds =

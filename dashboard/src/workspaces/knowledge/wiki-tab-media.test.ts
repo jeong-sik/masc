@@ -173,7 +173,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
             pagesUnreadable: 0,
             pages: allPages,
             unreadablePages: [],
-            lint: { totalFindings: 0 },
+            lint: { totalFindings: 0, logHoleSuppressed: false, orphans: [], counts: [], duplicateTitleCandidates: [], findings: [] },
           },
         },
       })

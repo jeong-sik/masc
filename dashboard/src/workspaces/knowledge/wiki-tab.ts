@@ -4,7 +4,7 @@
  * - `MasterDetail`:
  *   - Clustered page index (`Query.wikiIndex`) with client-side tag/source facets & sort.
  *   - Live search (`Query.wikiSearch`).
- *   - Lint findings panel (`Query.wikiLint`).
+ *   - Lint findings panel (`Query.wikiIndex.lint`).
  *   - Wiki Log timeline (`Query.wikiLog`).
  *   - Safe sanitized Markdown preview (`marked` + `dompurify`).
  *   - CAS Markdown Editor (`PUT /api/v1/wiki/:slug` sending `expected_sha256` & `expected_revision`)
@@ -42,8 +42,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { apiMutateV2, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
-import type { WikiTabLintQuery } from '../../__generated__/WikiTabLintQuery.graphql'
+import { mapWikiLintFinding, mapWikiSource, readWikiIndex, WIKI_INDEX_KEY } from '../../api/wiki'
 import type { WikiTabLogQuery } from '../../__generated__/WikiTabLogQuery.graphql'
 import type { WikiTabPageQuery } from '../../__generated__/WikiTabPageQuery.graphql'
 import type { WikiTabSearchQuery } from '../../__generated__/WikiTabSearchQuery.graphql'
@@ -65,11 +64,10 @@ import {
   filterSlashCommands,
   type SlashCommandOption,
 } from './unified-doc-editor'
-import { wikiLintCountLabel, wikiLintKindLabel } from './wiki-lint-kind'
+import { wikiLintCountLabel, wikiLintCountTone, wikiLintKindLabel, wikiLintKindTone } from './wiki-lint-kind'
 import {
   WIKI_LINK_KINDS,
   WIKI_SOURCES,
-  type WikiDuplicateCandidate,
   type WikiIndexData,
   type WikiLintData,
   type WikiLintFinding,
@@ -88,40 +86,6 @@ import {
 import { WikiBodyWithToc } from './wiki-toc'
 import { ROUTE, entityPath } from '../../routes/paths'
 import { isImeComposing } from '../../lib/keyboard'
-
-const wikiTabIndexQuery = graphql`
-  query WikiTabIndexQuery {
-    wikiIndex {
-      pagesTotal
-      pagesReadable
-      pagesUnreadable
-      pages {
-        slug
-        file
-        title
-        summary
-        source
-        author
-        created
-        updated
-        revision
-        tags
-        backlinkCount
-        outgoingLinkCount
-        sourcesCount
-        hearsayCount
-        sha256
-      }
-      unreadablePages {
-        file
-        reason
-      }
-      lint {
-        totalFindings
-      }
-    }
-  }
-`
 
 const wikiTabPageQuery = graphql`
   query WikiTabPageQuery($slug: String!) {
@@ -149,39 +113,6 @@ const wikiTabPageQuery = graphql`
       }
       backlinks
       lintFindings {
-        kind
-        subject
-        page
-        file
-        line
-        target
-        form
-        reason
-      }
-    }
-  }
-`
-
-const wikiTabLintQuery = graphql`
-  query WikiTabLintQuery {
-    wikiLint {
-      pagesTotal
-      pagesUnreadable
-      logHoleSuppressed
-      logUnknownAction
-      logUnreadableLine
-      counts {
-        kind
-        count
-      }
-      duplicateTitleCandidates {
-        pageA
-        titleA
-        pageB
-        titleB
-        reason
-      }
-      findings {
         kind
         subject
         page
@@ -239,12 +170,8 @@ const wikiTabSearchQuery = graphql`
   }
 `
 
-type RelayWikiSource = WikiTabPageQuery['response']['wikiPage']['source']
-type RelayWikiLintKind = WikiTabLintQuery['response']['wikiLint']['findings'][number]['kind']
 type RelayWikiLinkKind = WikiTabPageQuery['response']['wikiPage']['outgoingLinks'][number]['kind']
 type RelayWikiSearchTier = WikiTabSearchQuery['response']['wikiSearch']['results'][number]['matchTier']
-type RelayWikiLintFinding = WikiTabLintQuery['response']['wikiLint']['findings'][number]
-type RelayWikiDuplicateCandidate = WikiTabLintQuery['response']['wikiLint']['duplicateTitleCandidates'][number]
 
 function isRuntimeArray(v: unknown): boolean {
   return Array.isArray(v)
@@ -262,60 +189,6 @@ function relayDecodeError(message: string): ApiError {
 
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
-}
-
-function mapWikiSource(value: RelayWikiSource): WikiSource {
-  switch (value) {
-    case 'DIRECT_EXPERIENCE':
-      return 'direct_experience'
-    case 'RESEARCH':
-      return 'research'
-    case 'EXPERIMENT':
-      return 'experiment'
-    case 'OBSERVATION':
-      return 'observation'
-    default: {
-      const unnamed: '%future added value' = value
-      throw new Error(`알 수 없는 Wiki 출처 값입니다: ${String(unnamed)}`)
-    }
-  }
-}
-
-function mapWikiLintKind(kind: RelayWikiLintKind): string {
-  switch (kind) {
-    case 'BROKEN_LINK':
-      return 'broken_link'
-    case 'UNSUPPORTED_LINK':
-      return 'unsupported_link'
-    case 'BROKEN_MEDIA_EMBED':
-      return 'broken_media_embed'
-    case 'BROKEN_WIKI_EMBED':
-      return 'broken_wiki_embed'
-    case 'BROKEN_ARTIFACT_EMBED':
-      return 'broken_artifact_embed'
-    case 'INVALID_EMBED':
-      return 'invalid_embed'
-    case 'UNSUPPORTED_EMBED':
-      return 'unsupported_embed'
-    case 'ORPHAN':
-      return 'orphan'
-    case 'ORPHAN_UNCONFIRMED':
-      return 'orphan_unconfirmed'
-    case 'MISSING_SOURCES':
-      return 'missing_sources'
-    case 'HEARSAY_ONLY':
-      return 'hearsay_only'
-    case 'UNREADABLE_PAGE':
-      return 'unreadable_page'
-    case 'REVISION_LOG_GAP':
-      return 'revision_log_gap'
-    case 'REVISION_LOG_HOLE':
-      return 'revision_log_hole'
-    default: {
-      const unnamed: '%future added value' = kind
-      return String(unnamed).toLowerCase()
-    }
-  }
 }
 
 function isWikiLinkKind(value: string): value is WikiLinkKind {
@@ -357,66 +230,24 @@ function mapWikiSearchTier(tier: RelayWikiSearchTier): 'whole_query' | 'every_te
   }
 }
 
-function mapWikiLintFinding(f: RelayWikiLintFinding): WikiLintFinding {
-  return {
-    kind: mapWikiLintKind(f.kind),
-    subject: f.subject,
-    ...(f.page != null ? { page: f.page } : {}),
-    ...(f.file != null ? { file: f.file } : {}),
-    ...(f.line != null ? { line: f.line } : {}),
-    ...(f.target != null ? { target: f.target } : {}),
-    ...(f.form != null ? { form: f.form } : {}),
-    ...(f.reason != null ? { reason: f.reason } : {}),
-  }
-}
-
-function mapWikiDuplicateCandidate(c: RelayWikiDuplicateCandidate): WikiDuplicateCandidate {
-  return {
-    page_a: c.pageA,
-    title_a: c.titleA,
-    page_b: c.pageB,
-    title_b: c.titleB,
-    reason: c.reason,
-  }
-}
-
-function mapWikiLintCounts(
-  counts: readonly { readonly kind: RelayWikiLintKind; readonly count: number }[],
-  duplicateTitleCandidatesCount: number,
-): Readonly<Record<string, number>> {
-  const out: Record<string, number> = {
-    duplicate_title_candidates: duplicateTitleCandidatesCount,
-  }
-  for (const row of counts) {
-    out[mapWikiLintKind(row.kind)] = row.count
-  }
-  return out
-}
-
-function deriveWikiIndexFacets(pages: readonly WikiPageSummary[]): {
-  readonly tags: readonly { readonly tag: string; readonly count: number }[]
-  readonly sources: Readonly<Record<string, number>>
-} {
-  const tagCounts = new Map<string, number>()
-  const sourceCounts: Record<string, number> = {}
-  for (const s of WIKI_SOURCES) {
-    sourceCounts[s] = 0
-  }
-  for (const p of pages) {
-    if (p.source !== null) {
-      sourceCounts[p.source] = (sourceCounts[p.source] ?? 0) + 1
+function summarizeWikiPageLint(findings: readonly WikiLintFinding[]) {
+  const warningCounts = new Map<string, number>()
+  let warningCount = 0
+  let informationalCount = 0
+  for (const finding of findings) {
+    if (wikiLintKindTone(finding.kind) === 'info') {
+      informationalCount += 1
+      continue
     }
-    for (const t of p.tags) {
-      tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1)
-    }
+    warningCount += 1
+    warningCounts.set(finding.kind, (warningCounts.get(finding.kind) ?? 0) + 1)
   }
-  const tags = [...tagCounts.entries()]
-    .map(([tag, count]) => ({ tag, count }))
-    .sort((a, b) => {
-      const c = b.count - a.count
-      return c !== 0 ? c : compareCodeUnits(a.tag, b.tag)
-    })
-  return { tags, sources: sourceCounts }
+  return {
+    warningCount,
+    warningLabels: [...warningCounts].map(([kind, count]) =>
+      `${wikiLintKindLabel(kind)}${count > 1 ? ` ${count}건` : ''}`),
+    informationalCount,
+  }
 }
 
 function filterAndSortWikiPages(
@@ -451,66 +282,6 @@ function filterAndSortWikiPages(
       break
   }
   return sorted
-}
-
-function mapWikiIndexResponse(data: WikiTabIndexQuery['response']): Result<WikiIndexData, ApiError> {
-  const raw = data?.wikiIndex
-  if (!raw) {
-    return err(relayDecodeError('Wiki 인덱스 응답 형식이 올바르지 않습니다.'))
-  }
-  if (!isRuntimeArray(raw.pages)) {
-    return err(relayDecodeError('Wiki 인덱스 응답의 pages 필드가 배열이 아닙니다.'))
-  }
-  if (!isRuntimeArray(raw.unreadablePages)) {
-    return err(relayDecodeError('Wiki 인덱스 응답의 unreadablePages 필드가 배열이 아닙니다.'))
-  }
-  if (!raw.lint) {
-    return err(relayDecodeError('Wiki 인덱스 응답의 lint 필드가 누락되었습니다.'))
-  }
-  try {
-    const pages: WikiPageSummary[] = raw.pages.map((row, index) => {
-      if (!row || typeof row !== 'object') {
-        throw new Error(`Wiki 인덱스 응답의 pages[${index}] 항목은 JSON 객체가 필요합니다.`)
-      }
-      return {
-        slug: row.slug,
-        file: row.file,
-        title: row.title,
-        summary: row.summary,
-        source: mapWikiSource(row.source),
-        author: row.author,
-        created: row.created,
-        updated: row.updated,
-        revision: row.revision,
-        tags: row.tags,
-        backlink_count: row.backlinkCount,
-        outgoing_link_count: row.outgoingLinkCount,
-        sources_count: row.sourcesCount,
-        hearsay_count: row.hearsayCount,
-        sha256: row.sha256,
-      }
-    })
-    const { tags, sources } = deriveWikiIndexFacets(pages)
-    return ok({
-      pages_total: raw.pagesTotal,
-      pages_readable: raw.pagesReadable,
-      pages_unreadable: raw.pagesUnreadable,
-      pages,
-      unreadable_pages: raw.unreadablePages.map((u) => ({ file: u.file, reason: u.reason })),
-      tags,
-      sources,
-      lint: {
-        total_findings: raw.lint.totalFindings,
-        counts: {},
-        log_hole_suppressed: false,
-        orphans: [],
-        duplicate_title_candidates: [],
-        findings: [],
-      },
-    })
-  } catch (cause) {
-    return err(relayDecodeError(cause instanceof Error ? cause.message : 'Wiki 인덱스 응답 해석 실패'))
-  }
 }
 
 function mapWikiPageResponse(data: WikiTabPageQuery['response']): Result<WikiPageData, ApiError> {
@@ -564,32 +335,6 @@ function mapWikiPageResponse(data: WikiTabPageQuery['response']): Result<WikiPag
   } catch (cause) {
     return err(relayDecodeError(cause instanceof Error ? cause.message : 'Wiki 페이지 응답 해석 실패'))
   }
-}
-
-function mapWikiLintResponse(data: WikiTabLintQuery['response']): Result<WikiLintData, ApiError> {
-  const l = data?.wikiLint
-  if (!l) {
-    return err(relayDecodeError('Wiki Lint 응답 형식이 올바르지 않습니다.'))
-  }
-  if (!isRuntimeArray(l.counts)) {
-    return err(relayDecodeError('Wiki Lint 응답의 counts 필드가 배열이 아닙니다.'))
-  }
-  if (!isRuntimeArray(l.duplicateTitleCandidates)) {
-    return err(relayDecodeError('Wiki Lint 응답의 duplicateTitleCandidates 필드가 배열이 아닙니다.'))
-  }
-  if (!isRuntimeArray(l.findings)) {
-    return err(relayDecodeError('Wiki Lint 응답의 findings 필드가 배열이 아닙니다.'))
-  }
-  return ok({
-    pages_total: l.pagesTotal,
-    pages_unreadable: l.pagesUnreadable,
-    log_hole_suppressed: l.logHoleSuppressed,
-    log_unknown_action: l.logUnknownAction,
-    log_unreadable_line: l.logUnreadableLine,
-    counts: mapWikiLintCounts(l.counts, l.duplicateTitleCandidates.length),
-    duplicate_title_candidates: l.duplicateTitleCandidates.map(mapWikiDuplicateCandidate),
-    findings: l.findings.map(mapWikiLintFinding),
-  })
 }
 
 function mapWikiLogResponse(data: WikiTabLogQuery['response']): Result<WikiLogData, ApiError> {
@@ -658,22 +403,7 @@ type WikiLeftView = 'pages' | 'lint' | 'log'
 type WikiEditorViewMode = 'write' | 'split' | 'preview'
 
 const SPLIT_PREVIEW_DEBOUNCE_MS = 150
-const WIKI_INDEX_KEY = 'kn:wiki:index'
 const NO_ALL_PAGES_MESSAGE = '전체 위키 목록을 받지 못했습니다.'
-
-function readWikiIndex(reason: 'mount' | 'manual'): Promise<Observed<WikiIndexData>> {
-  if (!canAccessMemberWorkspace(authSession.peek())) {
-    return Promise.resolve(resourceCache.observe<WikiIndexData>(WIKI_INDEX_KEY).peek())
-  }
-  return resourceCache.fetch<WikiIndexData>(
-    WIKI_INDEX_KEY,
-    async (signal) => {
-      const res = await fetchRelayQuery<WikiTabIndexQuery>(wikiTabIndexQuery, {}, { signal })
-      return res.ok ? mapWikiIndexResponse(res.value) : res
-    },
-    { ttlMs: 12_000, topics: ['wiki', 'wiki_updated'], reason },
-  )
-}
 
 async function readWikiPage(slug: string, signal?: AbortSignal): Promise<Result<WikiPageData, ApiError>> {
   const res = await fetchRelayQuery<WikiTabPageQuery>(wikiTabPageQuery, { slug }, { signal })
@@ -757,12 +487,12 @@ export function WikiTab(props: WorkspaceViewProps) {
   const [requestedLeftView, setLeftView] = useState<WikiLeftView>('pages')
   const leftView = canReadDiagnostics ? requestedLeftView : 'pages'
   const [wikiIndex, setWikiIndex] = useState<WikiIndexData | null>(null)
-  const lintObs = resourceCache.observe<WikiLintData>('kn:wiki:lint').value
   const logObs = resourceCache.observe<WikiLogData>('kn:wiki:log').value
-  const lintData = lintObs.kind === 'value' ? lintObs.data : null
+  const lintData: WikiLintData | null = wikiIndex?.lint ?? null
   const logData = logObs.kind === 'value' ? logObs.data : null
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [searchError, setSearchError] = useState<string | null>(null)
 
   // Filters & Live Search
   const [tagFilter, setTagFilter] = useState('')
@@ -956,6 +686,9 @@ export function WikiTab(props: WorkspaceViewProps) {
     } else if (obs.kind === 'failed') {
       if (obs.error.kind === 'decode') setWikiIndex(null)
       setLoadError(obs.error.message)
+    } else if (obs.kind === 'absent' || obs.kind === 'unreported') {
+      setWikiIndex(null)
+      setLoadError(obs.reason ?? NO_ALL_PAGES_MESSAGE)
     }
   }, [props.entityId])
 
@@ -984,15 +717,8 @@ export function WikiTab(props: WorkspaceViewProps) {
   const loadLint = useCallback((reason: 'mount' | 'manual') => {
     const currentSession = authSession.peek()
     if (!canAccessMemberWorkspace(currentSession) || isSharedWorkspaceReadOnly(currentSession)) return
-    void resourceCache.fetch<WikiLintData>(
-      'kn:wiki:lint',
-      async (signal) => {
-        const res = await fetchRelayQuery<WikiTabLintQuery>(wikiTabLintQuery, {}, { signal })
-        return res.ok ? mapWikiLintResponse(res.value) : res
-      },
-      { reason, topics: ['wiki', 'wiki_updated'] },
-    )
-  }, [])
+    void loadIndex(reason)
+  }, [loadIndex])
   const loadLog = useCallback((reason: 'mount' | 'manual') => {
     const currentSession = authSession.peek()
     if (!canAccessMemberWorkspace(currentSession) || isSharedWorkspaceReadOnly(currentSession)) return Promise.resolve(undefined)
@@ -1020,6 +746,7 @@ export function WikiTab(props: WorkspaceViewProps) {
       return
     }
     const q = qRaw.trim()
+    setSearchError(null)
     if (!q) {
       setSearchResult(null)
       setSearching(false)
@@ -1038,11 +765,11 @@ export function WikiTab(props: WorkspaceViewProps) {
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     setSearching(false)
     if (res.ok) {
-      setLoadError(null)
+      setSearchError(null)
       setSearchResult(res.value)
     } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
       if (res.error.kind === 'decode') setSearchResult(null)
-      setLoadError(`위키 검색 실패: ${res.error.message}`)
+      setSearchError(`위키 검색 실패: ${res.error.message}`)
     }
   }, [])
 
@@ -1468,7 +1195,7 @@ export function WikiTab(props: WorkspaceViewProps) {
           </details>
         </div>
 
-        ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
+        ${(loadError ?? searchError) && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError ?? searchError}</div>`}
 
         ${searchResult
           ? html`
@@ -1547,24 +1274,24 @@ export function WikiTab(props: WorkspaceViewProps) {
             <h3 className="kn-section-title">Wiki Lint Findings</h3>
             <button type="button" className="btn-ghost" onClick=${() => loadLint('manual')}>다시 검사</button>
           </div>
-          ${(lintObs.kind === 'failed' || lintObs.kind === 'absent' || lintObs.kind === 'unreported')
-            ? html`<div className="kn-notice kn-notice--err" role="alert">Lint 보고서 조회 실패: ${lintObs.kind === 'failed' ? lintObs.error.message : lintObs.reason ?? '응답을 확인할 수 없습니다.'}</div>`
+          ${loadError
+            ? html`<div className="kn-notice kn-notice--err" role="alert">Lint 보고서 조회 실패: ${loadError}</div>`
             : !lintData
             ? html`<span className="dtable-absent">Lint 보고서 불러오는 중…</span>`
             : html`
                 <div className="kn-chips">
                   ${Object.entries(lintData.counts ?? {}).map(([k, v]) => html`
-                    <span key=${k} className=${`kn-badge ${v > 0 ? 'kn-badge--warn' : 'kn-badge--ok'}`} title=${k}>
+                    <span key=${k} className=${`kn-badge ${v > 0 ? `kn-badge--${wikiLintCountTone(k)}` : 'kn-badge--ok'}`} title=${k}>
                       ${wikiLintCountLabel(k)}: ${v}
                     </span>
                   `)}
                 </div>
                 ${(lintData.duplicate_title_candidates ?? []).length > 0 && html`
-                  <div className="kn-notice kn-notice--warn">
+                  <div className="kn-notice kn-notice--info">
                     중복 제목 후보 ${(lintData.duplicate_title_candidates ?? []).length}쌍 감지됨
                   </div>
                 `}
-                ${(lintData.findings ?? []).length === 0
+                ${(lintData.findings ?? []).length === 0 && (lintData.duplicate_title_candidates ?? []).length === 0
                   ? html`<div className="kn-notice kn-notice--ok">Lint 경고가 없습니다 (0).</div>`
                   : (lintData.findings ?? []).map((f, idx) => html`
                       <button
@@ -1578,7 +1305,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                         }}
                       >
                         <div className="kn-row-top">
-                          <span className="kn-badge kn-badge--warn" title=${f.kind}>${wikiLintKindLabel(f.kind)}</span>
+                          <span className=${`kn-badge kn-badge--${wikiLintKindTone(f.kind)}`} title=${f.kind}>${wikiLintKindLabel(f.kind)}</span>
                           <span className="mono kn-sub-id">${f.page ?? f.subject}</span>
                         </div>
                         <div className="kn-body-sm">
@@ -1626,6 +1353,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     </div>
   `
 
+  const pageLintSummary = summarizeWikiPageLint(pageDetail?.lint_findings ?? [])
   // Body links the server resolved to an existing page point at that page's
   // route: the server's `raw` is the target as written, which is also the
   // rendered href because page names are [a-z0-9-] plus `.md`. The title shows
@@ -2095,10 +1823,15 @@ export function WikiTab(props: WorkspaceViewProps) {
               ${(pageDetail.frontmatter.tags ?? []).map((tag) => html`<span key=${tag} className="kn-badge">#${tag}</span>`)}
             </div>
 
-            ${(pageDetail.lint_findings ?? []).length > 0 && html`
+            ${pageLintSummary.warningCount > 0 && html`
               <div className="kn-notice kn-notice--warn">
-                이 페이지에 Lint 경고 ${(pageDetail.lint_findings ?? []).length}건이 있습니다:${' '}
-                ${(pageDetail.lint_findings ?? []).map((f) => wikiLintKindLabel(f.kind)).join(', ')}
+                이 페이지에 Lint 경고 ${pageLintSummary.warningCount}건이 있습니다:${' '}
+                ${pageLintSummary.warningLabels.join(', ')}
+              </div>
+            `}
+            ${pageLintSummary.informationalCount > 0 && html`
+              <div className="kn-notice kn-notice--info">
+                정보성 Lint 진단 ${pageLintSummary.informationalCount}건은 전체 Lint에서 확인할 수 있습니다.
               </div>
             `}
 

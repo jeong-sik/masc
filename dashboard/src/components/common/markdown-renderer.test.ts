@@ -24,6 +24,45 @@ const PNG_1X1 = Uint8Array.from(atob(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
 ), byte => byte.charCodeAt(0))
 
+function wikiPageRow(overrides: Record<string, unknown>): Record<string, unknown> {
+  return {
+    slug: 'page',
+    file: 'page.md',
+    title: 'Page',
+    summary: '',
+    source: 'OBSERVATION',
+    author: 'librarian',
+    created: '2026-11-20T00:00:00Z',
+    updated: '2026-11-24T05:00:00Z',
+    revision: 1,
+    tags: [],
+    backlinkCount: 0,
+    outgoingLinkCount: 0,
+    sourcesCount: 0,
+    hearsayCount: 0,
+    sha256: 'sha-page',
+    ...overrides,
+  }
+}
+
+function wikiIndexPayload(pages: readonly Record<string, unknown>[]): Record<string, unknown> {
+  return {
+    pagesTotal: pages.length,
+    pagesReadable: pages.length,
+    pagesUnreadable: 0,
+    pages,
+    unreadablePages: [],
+    lint: {
+      totalFindings: 0,
+      logHoleSuppressed: false,
+      orphans: [],
+      counts: [],
+      duplicateTitleCandidates: [],
+      findings: [],
+    },
+  }
+}
+
 afterEach(() => {
   clearWorkspaceMediaCache()
   clearEmbedMetadataCache()
@@ -574,15 +613,13 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     const artId = `artifact-${'d'.repeat(32)}`
     const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeWikiIndexQuery')) {
+      if (url.startsWith('/graphql') && url.includes('WikiTabIndexQuery')) {
         return Promise.resolve(new Response(JSON.stringify({
           data: {
-            wikiIndex: {
-              pages: [
-                { slug: 'design-guide', title: 'Design Guide Title', summary: 'Core media contract', revision: 4 },
-                { slug: 'ops-runbook', title: 'Ops Runbook', summary: 'Deploy guide', revision: 2 },
-              ],
-            },
+            wikiIndex: wikiIndexPayload([
+              wikiPageRow({ slug: 'design-guide', title: 'Design Guide Title', summary: 'Core media contract', revision: 4 }),
+              wikiPageRow({ slug: 'ops-runbook', title: 'Ops Runbook', summary: 'Deploy guide', revision: 2 }),
+            ]),
           },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
@@ -638,7 +675,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         expect(artCard?.textContent).toContain('HTML · rev 3')
       })
 
-      const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeWikiIndexQuery'))
+      const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('WikiTabIndexQuery'))
       const artCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeArtifactsQuery'))
       expect(wikiCalls).toHaveLength(1)
       expect(artCalls).toHaveLength(1)
@@ -697,12 +734,12 @@ describe('MarkdownContent workspace media & rich embeds', () => {
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeWikiIndexQuery')) {
+      if (url.startsWith('/graphql') && url.includes('WikiTabIndexQuery')) {
         const pages = includeNewItems
-          ? [{ slug: 'brand-new-doc', title: 'Brand New Doc', summary: 'Freshly saved', revision: wikiRevision }]
+          ? [wikiPageRow({ slug: 'brand-new-doc', title: 'Brand New Doc', summary: 'Freshly saved', revision: wikiRevision })]
           : []
         return Promise.resolve(new Response(JSON.stringify({
-          data: { wikiIndex: { pages } },
+          data: { wikiIndex: wikiIndexPayload(pages) },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
       if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeArtifactsQuery')) {

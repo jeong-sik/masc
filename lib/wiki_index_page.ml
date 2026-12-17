@@ -35,15 +35,6 @@ type page_row =
   ; sha256 : string
   }
 
-type lint =
-  { total_findings : int
-  ; counts : (Wiki_lint.kind * int) list
-  ; log_hole_suppressed : bool
-  ; orphans : string list
-  ; duplicate_title_candidates : Wiki_lint_page.duplicate_title_candidate list
-  ; findings : Wiki_lint.finding list
-  }
-
 type t =
   { pages_total : int
   ; pages_readable : int
@@ -52,7 +43,7 @@ type t =
   ; unreadable_pages : unreadable_page list
   ; tags : (string * int) list
   ; sources : (string * int) list
-  ; lint : lint
+  ; lint : Wiki_lint_page.t
   }
 
 type error = Unavailable of string
@@ -182,24 +173,6 @@ let read ?tag ?source ?(sort = Sort_title) ~base_path () =
            in
            k, count)
     in
-    let orphans =
-      List.filter_map
-        (function
-          | Wiki_lint.Orphan { page } | Wiki_lint.Orphan_unconfirmed { page } -> Some page
-          | Wiki_lint.Broken_link _
-          | Wiki_lint.Unsupported_link _
-          | Wiki_lint.Broken_media_embed _
-          | Wiki_lint.Broken_wiki_embed _
-          | Wiki_lint.Broken_artifact_embed _
-          | Wiki_lint.Invalid_embed _
-          | Wiki_lint.Unsupported_embed _
-          | Wiki_lint.Missing_sources _
-          | Wiki_lint.Hearsay_only _
-          | Wiki_lint.Unreadable_page _
-          | Wiki_lint.Revision_log_gap _
-          | Wiki_lint.Revision_log_hole _ -> None)
-        findings
-    in
     Ok
       { pages_total = List.length pages
       ; pages_readable = List.length readable
@@ -209,10 +182,12 @@ let read ?tag ?source ?(sort = Sort_title) ~base_path () =
       ; tags
       ; sources
       ; lint =
-          { total_findings = List.length findings
-          ; counts = Wiki_lint.counts findings
+          { Wiki_lint_page.pages_total = List.length pages
+          ; pages_unreadable = List.length unreadable
           ; log_hole_suppressed = Wiki_lint.log_hole_suppressed log
-          ; orphans
+          ; log_unknown_action = log.unknown_action
+          ; log_unreadable_line = log.unreadable_line
+          ; counts = Wiki_lint.counts findings
           ; duplicate_title_candidates = duplicates
           ; findings
           }
@@ -255,7 +230,7 @@ let to_json t =
     ; "sources", `Assoc (List.map (fun (k, v) -> k, `Int v) t.sources)
     ; ( "lint"
       , `Assoc
-          [ "total_findings", `Int t.lint.total_findings
+          [ "total_findings", `Int (List.length t.lint.findings)
           ; ( "counts"
             , `Assoc
                 (( "duplicate_title_candidates"
@@ -264,7 +239,11 @@ let to_json t =
                       (fun (k, v) -> Wiki_lint.kind_to_string k, `Int v)
                       t.lint.counts) )
           ; "log_hole_suppressed", `Bool t.lint.log_hole_suppressed
-          ; "orphans", `List (List.map (fun p -> `String p) t.lint.orphans)
+          ; ( "orphans"
+            , `List
+                (List.map
+                   (fun p -> `String p)
+                   (Wiki_lint_page.orphans_of_findings t.lint.findings)) )
           ; ( "duplicate_title_candidates"
             , `List
                 (List.map

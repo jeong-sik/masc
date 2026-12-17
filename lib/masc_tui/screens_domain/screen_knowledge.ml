@@ -1504,14 +1504,24 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                            end)
                          (H.safe_take 6 bls));
                   if d.lint_findings <> [] && !ry + 1 < rbot then begin
+                    let has_warning =
+                      List.exists
+                        (fun (lf : Wire_knowledge.wiki_lint_finding) ->
+                          not (Wire_knowledge.wiki_lint_kind_is_informational lf.kind))
+                        d.lint_findings
+                    in
+                    let tone, glyph =
+                      if has_warning then Theme.Status_attention, Glyph.Warning_triangle
+                      else Theme.Status_active, Glyph.Focus_caret
+                    in
                     H.draw_divider ~grid ~rect:rail_rect ~y:!ry ~theme ();
                     incr ry;
                     ignore
                       (H.put_clipped ~grid ~clip:rail_rect ~x:rail_rect.x ~y:!ry
                          ~max_w:rail_rect.w
-                         ~style:(H.status_style ~theme Theme.Status_attention)
+                         ~style:(H.status_style ~theme tone)
                          (Printf.sprintf "%s Lint %d"
-                            (Glyph.to_utf8 Glyph.Warning_triangle)
+                            (Glyph.to_utf8 glyph)
                             (List.length d.lint_findings)))
                   end
                 end
@@ -1729,13 +1739,17 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_store.t) ~cache
               List.iter
                 (fun (lf : Wire_knowledge.wiki_lint_finding) ->
                   if !y < bottom then begin
-                    Card.draw_left_rail ~tone:Theme.Status_attention grid
-                      ~x:side_inner.x ~y:!y ~h:1 ~theme;
+                    let tone, glyph =
+                      if Wire_knowledge.wiki_lint_kind_is_informational lf.kind then
+                        Theme.Status_active, Glyph.Focus_caret
+                      else Theme.Status_attention, Glyph.Warning_triangle
+                    in
+                    Card.draw_left_rail ~tone grid ~x:side_inner.x ~y:!y ~h:1 ~theme;
                     (* The card is about one page, so the row names the
                        finding and what it points at, not the page again. *)
                     let txt =
                       Printf.sprintf "%s %s%s"
-                        (Glyph.to_utf8 Glyph.Warning_triangle)
+                        (Glyph.to_utf8 glyph)
                         (Say.resolve lang (wiki_lint_kind_say lf.kind))
                         (match lf.target with
                          | Some target -> " · " ^ target
@@ -1745,7 +1759,7 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_store.t) ~cache
                       (H.put_clipped ~grid ~clip:side_inner
                          ~x:(side_inner.x + 2) ~y:!y
                          ~max_w:(Int.max 0 (side_inner.w - 2))
-                         ~style:(H.status_style ~theme Theme.Status_attention)
+                         ~style:(H.status_style ~theme tone)
                          txt);
                     incr y
                   end)
@@ -1890,8 +1904,12 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     | None ->
         Say.resolve lang
           (Say.make ~ko:"wiki-lint: 미보고" ~en:"wiki-lint: Unreported")
-    | Some ({ Wire_knowledge.duplicates; orphans; broken; other }, _, _) ->
-        if duplicates + orphans + broken + other = 0 then
+    | Some ({ Wire_knowledge.duplicates; orphans; broken; other; informational }, _, _) ->
+        let confirmed = orphans + broken + other in
+        let glyph =
+          if confirmed > 0 then Glyph.Warning_triangle else Glyph.Focus_caret
+        in
+        if confirmed + duplicates + informational = 0 then
           Printf.sprintf "%s %s"
             (Glyph.to_utf8 Glyph.Check_mark)
             (Say.resolve lang
@@ -1904,7 +1922,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
             else None
           in
           Printf.sprintf "%s lint: %s"
-            (Glyph.to_utf8 Glyph.Warning_triangle)
+            (Glyph.to_utf8 glyph)
             (String.concat " · "
                (List.filter_map Fun.id
                   [
@@ -1912,6 +1930,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                     part ~ko:"고아" ~en:"orphan" orphans;
                     part ~ko:"깨짐" ~en:"broken" broken;
                     part ~ko:"그 밖" ~en:"other" other;
+                    part ~ko:"정보" ~en:"info" informational;
                   ]))
   in
   let wiki_search_label =

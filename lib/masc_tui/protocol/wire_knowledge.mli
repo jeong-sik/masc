@@ -283,6 +283,10 @@ type wiki_lint_kind =
   | Revision_log_gap
   | Revision_log_hole
 
+val wiki_lint_kind_is_informational : wiki_lint_kind -> bool
+(** [true] for diagnostics reported without a confirmed defect: links the lint
+    does not follow and pages whose orphan status is not confirmed. *)
+
 type wiki_lint_finding = {
   kind : wiki_lint_kind;
   subject : string;
@@ -343,12 +347,15 @@ type wiki_lint_counts = {
 
 (** The header's lint numbers. [broken] is what a reader cannot follow: a
     link or an embed to nothing, and a page that does not read. [other] is
-    every other finding but the orphans and the duplicate titles. *)
+    every other confirmed finding. [informational] counts links the lint does
+    not follow and unconfirmed orphans; duplicate-title candidates stay in
+    [duplicates] and are informational in the header decision. *)
 type wiki_lint_tally = {
   duplicates : int;
   orphans : int;
   broken : int;
   other : int;
+  informational : int;
 }
 
 val wiki_lint_tally : wiki_lint_counts -> wiki_lint_tally

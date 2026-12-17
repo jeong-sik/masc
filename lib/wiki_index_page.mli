@@ -30,16 +30,6 @@ type page_row =
   ; sha256 : string
   }
 
-type lint =
-  { total_findings : int
-  ; counts : (Wiki_lint.kind * int) list  (** One row per kind, zero included. *)
-  ; log_hole_suppressed : bool
-  ; orphans : string list
-        (** The pages of an orphan finding, confirmed or not, in finding order. *)
-  ; duplicate_title_candidates : Wiki_lint_page.duplicate_title_candidate list
-  ; findings : Wiki_lint.finding list
-  }
-
 type t =
   { pages_total : int
   ; pages_readable : int
@@ -48,7 +38,7 @@ type t =
   ; unreadable_pages : Wiki_pages.unreadable_page list
   ; tags : (string * int) list  (** Most used first; counts every readable page. *)
   ; sources : (string * int) list  (** One row per source, zero included. *)
-  ; lint : lint
+  ; lint : Wiki_lint_page.t
   }
 
 type error = Unavailable of string  (** The log or the page directory does not read. *)

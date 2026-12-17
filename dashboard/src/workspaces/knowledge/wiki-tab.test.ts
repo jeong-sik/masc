@@ -26,6 +26,15 @@ async function settle(rounds = 8): Promise<void> {
   }
 }
 
+const emptyIndexLint = {
+  totalFindings: 0,
+  logHoleSuppressed: false,
+  orphans: [],
+  counts: [],
+  duplicateTitleCandidates: [],
+  findings: [],
+}
+
 describe('WikiTab body links', () => {
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
@@ -109,7 +118,7 @@ describe('WikiTab body links', () => {
               pagesTotal: 2, pagesReadable: 2, pagesUnreadable: 0,
               pages: [indexPage('page-a', 'Page A', ''), indexPage('page-b', 'Page B', 'The second page')],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))
@@ -191,6 +200,46 @@ describe('WikiTab body links', () => {
     expect(notice).toBe('이 페이지에 Lint 경고 3건이 있습니다: 출처 없음, 없는 그림 임베드, kind_from_a_newer_server')
   })
 
+  it('keeps unsupported-link diagnostics out of page warnings and summarizes their count', async () => {
+    const artifactLinks = Array.from({ length: 72 }, (_, index) => ({
+      kind: 'UNSUPPORTED_LINK',
+      subject: 'page-a',
+      page: 'page-a',
+      file: null,
+      line: index + 5,
+      target: `/dashboard/#/knowledge/artifacts/artifact-${String(index).padStart(32, '0')}`,
+      form: 'anchor',
+      reason: null,
+    }))
+    await openWikiWithPageA(pageALinks, pageABody, [
+      { kind: 'MISSING_SOURCES', subject: 'page-a', page: 'page-a', file: null, line: null, target: null, form: null, reason: null },
+      ...artifactLinks,
+    ])
+
+    const warning = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
+    const information = container.querySelector('.md-detail .kn-notice--info')?.textContent?.replace(/\s+/g, ' ').trim()
+    expect(warning).toBe('이 페이지에 Lint 경고 1건이 있습니다: 출처 없음')
+    expect(information).toBe('정보성 Lint 진단 72건은 전체 Lint에서 확인할 수 있습니다.')
+  })
+
+  it('keeps unconfirmed orphan candidates out of page warnings and summarizes them as information', async () => {
+    await openWikiWithPageA(pageALinks, pageABody, [
+      { kind: 'ORPHAN_UNCONFIRMED', subject: 'page-a', page: 'page-a', file: null, line: null, target: null, form: null, reason: null },
+    ])
+
+    const information = container.querySelector('.md-detail .kn-notice--info')?.textContent?.replace(/\s+/g, ' ').trim()
+    expect(container.querySelector('.md-detail .kn-notice--warn')).toBeNull()
+    expect(information).toBe('정보성 Lint 진단 1건은 전체 Lint에서 확인할 수 있습니다.')
+  })
+
+  it('counts repeated warning kinds once instead of repeating their labels', async () => {
+    const repeated = (kind: string) => ({ kind, subject: 'page-a', page: 'page-a', file: null, line: null, target: null, form: null, reason: null })
+    await openWikiWithPageA(pageALinks, pageABody, [repeated('MISSING_SOURCES'), repeated('BROKEN_LINK'), repeated('MISSING_SOURCES')])
+
+    const warning = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
+    expect(warning).toBe('이 페이지에 Lint 경고 3건이 있습니다: 출처 없음 2건, 깨진 링크')
+  })
+
   it('A page lists its body headings in a table of contents that scrolls the body to each', async () => {
     const scrolled: Element[] = []
     // jsdom has no scrollIntoView.
@@ -257,7 +306,7 @@ describe('WikiTab body links', () => {
                 indexPage('constructor', 'Constructor Guide', 'Prototype key check', '2026-11-24T05:00:00Z'),
               ],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))
@@ -474,7 +523,7 @@ describe('WikiTab body links', () => {
               pagesTotal: 1, pagesReadable: 1, pagesUnreadable: 0,
               pages: [indexPage('page-a', 'Page A', '')],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))
@@ -569,7 +618,7 @@ describe('WikiTab body links', () => {
                 },
               ],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))
@@ -680,7 +729,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
                 sha256: 'a'.repeat(64),
               }],
               unreadablePages: [],
-              lint: { totalFindings: 0 },
+              lint: emptyIndexLint,
             },
           },
         }))

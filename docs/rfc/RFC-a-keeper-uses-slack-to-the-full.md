@@ -378,9 +378,8 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 
 - 시험 앱에 권한을 더하고 다시 설치한다: `emoji:read`(E2), `mpim:history`·`mpim:read`(G1), `search:read.public`·`search:read.files`·`search:read.users`(W2).
 - 이벤트를 더한다: `message.mpim`(G1).
-- 권한과 이벤트를 적은 곳 넷을 같은 층에서 고친다.
+- 권한과 이벤트를 적은 곳 셋을 같은 층에서 고친다. 설정 화면의 안내 문구는 매니페스트에서 수를 센다.
   - `dashboard/src/workspaces/runtime/slack-agent-manifest.ts`: 「앱 설정 템플릿 복사」가 이것을 복사한다.
-  - `dashboard/src/workspaces/settings/connector-slack-section.ts:824`: 「14개 Bot Scope·9개 이벤트」라는 고정 문구가 있다.
   - `docs/guides/slack-keeper-app.ko.md`, `docs/CONNECTOR-CONFIG-SCHEMA.md`.
 
 ## 7. 사용자 답 (12-17)

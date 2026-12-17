@@ -8,7 +8,7 @@
 // edition when it connects and whenever the frames change under it; the page
 // drops what it holds when the name changes, and only the stream changes it.
 import {
-  CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, TRAY_HEIGHT,
+  CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, SPEEDS, TRAY_HEIGHT,
   arrived, cells, coloured, cssOf, deck, face, live, pause, play, rebased, rolled, rolls, screenSize, seek, step,
   themeOf, tick, trayColumns, unit, wideBy, withSpeed,
 } from './play.mjs'
@@ -655,6 +655,7 @@ function followWhileSeen() {
   } else if (source === null) follow()
 }
 
+speed.append(...SPEEDS.map((times) => new Option(`${times}×`, String(times))))
 buttons.first.addEventListener('click', () => move(seek(state, 1)))
 buttons.back.addEventListener('click', () => move(step(state, -1)))
 buttons.forward.addEventListener('click', () => move(step(state, 1)))

@@ -111,11 +111,11 @@ declaration logged. A replay rolls nothing.
   refreshes its frames after it answers each request, and the stream sends
   what is new. A die the newest line rolled tumbles for about a second and
   lands on the value the table rolled.
-- Replay: the deck plays the campaign from its first line, one frame at a time
-  at 1×, 2× or 4×. It steps back and forth and scrubs, and past the newest
-  frame it is live again. A jump shows the dice landed. The page reads the
-  frames it does not hold in pages as long as the worker allows, one request
-  for each page, and keeps them.
+- Replay: the deck plays the campaign from its first line, one frame at a
+  time, at the speed chosen on it. It steps back and forth and scrubs, and
+  past the newest frame it is live again. A jump shows the dice landed. The
+  page reads the frames it does not hold in pages as long as the worker
+  allows, one request for each page, and keeps them.
 
 Keys: space plays and pauses, ← and → step, Home goes to the first frame and
 End goes live.

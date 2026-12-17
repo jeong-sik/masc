@@ -60,6 +60,7 @@ export const DIE_GAP = 18
 export const ROLL_MS = 1100
 /** How long a frame stays while a replay plays, at normal speed. */
 export const FRAME_MS = 1600
+/** The speeds the deck offers, the normal one first. */
 export const SPEEDS = /** @type {const} */ ([1, 2, 4])
 /** How many times a tumbling die shows another face before it lands. */
 const FACE_CHANGES = 14

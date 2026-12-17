@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
-import { cssOf } from '../trpg-table/screen/play.mjs'
+import { SPEEDS, cssOf } from '../trpg-table/screen/play.mjs'
 
 const PAGE = new URL('../trpg-table/screen/screen.mjs', import.meta.url)
 /** The themes as the worker serves them. @type {import('../trpg-table/screen/play.mjs').Themes} */
@@ -36,9 +36,15 @@ class Element {
     this.dataset = {}
     /** @type {Map<string, (event: object) => void>} */
     this.listeners = new Map()
+    /** @type {object[]} */
+    this.children = []
   }
 
   setAttribute() {}
+
+  append(/** @type {object[]} */ ...children) {
+    this.children.push(...children)
+  }
 
   addEventListener(/** @type {string} */ name, /** @type {(event: object) => void} */ listener) {
     this.listeners.set(name, listener)
@@ -116,6 +122,11 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     HTMLInputElement: class extends Element {},
     HTMLSelectElement: class extends Element {},
     HTMLButtonElement: class extends Element {},
+    Option: class {
+      constructor(/** @type {string} */ text, /** @type {string} */ value) {
+        Object.assign(this, { text, value })
+      }
+    },
     document: { getElementById: (/** @type {string} */ id) => elements.get(id) ?? null, documentElement: { lang: '' },
       title: '', visibilityState: seen ? 'visible' : 'hidden',
       body: { dataset: {}, style: {
@@ -175,6 +186,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     made,
     worker,
     canvas: () => elements.get('reader')?.textContent,
+    /** The choices of the speed, as a person reads them and as the page does. */
+    speeds: () => elements.get('speed')?.children.map((option) => ({ ...option })),
     /** The canvas in its own pixels. */
     width: () => canvas.width,
     deck: () => elements.get('where')?.textContent,
@@ -512,6 +525,11 @@ test('a frame under a theme or in an ink the page does not know is said, and the
   await page.answerAll()
   assert.deepEqual([page.canvas(), page.theme(), page.status()],
     ['', THEMES.default, 'this page knows no theme garden: reload the page'])
+})
+
+test('the deck offers every speed it can play at', async () => {
+  const page = await open('speeds', { edition: 'A.0', total: 1 })
+  assert.deepEqual(page.speeds(), SPEEDS.map((times) => ({ text: `${times}×`, value: String(times) })))
 })
 
 test('the page lays the lines out and reads the log as the worker says', async () => {

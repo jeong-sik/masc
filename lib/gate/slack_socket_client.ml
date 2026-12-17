@@ -202,6 +202,31 @@ let deliver ~admit ~send_ack (delivery : Slack_gateway_state.delivery) =
     Ok receipt
 ;;
 
+(* A reaction is taken only after Slack has told who put it on and on what,
+   so it gets its own fiber and the inputs behind it do not wait. Its ACK
+   still follows the host's acceptance. Every other event is taken in the
+   order it came. *)
+let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.delivery) =
+  let take () =
+    match deliver ~admit ~send_ack delivery with
+    | Ok (Slack_gateway_state.Durable_accepted | Slack_gateway_state.Intentionally_ignored _) -> ()
+    | Error (Slack_gateway_state.Retryable_refusal detail) -> refused detail
+  in
+  match delivery.event with
+  | Slack_gateway_state.Reaction_added _ ->
+    Eio.Fiber.fork ~sw (fun () ->
+      (* [deliver] answers for the host's exceptions, so what is caught here
+         is a failed ACK. Left to rise, it would fail the gateway's switch. *)
+      try take () with
+      | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
+      | exn -> refused (Printexc.to_string exn))
+  | Slack_gateway_state.Message_create _ | Slack_gateway_state.App_mention _
+  | Slack_gateway_state.Agent_session_stopped _ | Slack_gateway_state.Feedback_given _
+  | Slack_gateway_state.Tool_approval_action _ | Slack_gateway_state.App_home_opened _
+  | Slack_gateway_state.App_context_changed _ | Slack_gateway_state.Agent_session_title_changed _
+  | Slack_gateway_state.Ignored_event _ -> take ()
+;;
+
 let run ~sw ~env ~identity ~app_token ~trigger_policy ~on_event ~on_ambient
     ~on_thread_message () =
   let app = app_of_identity identity in
@@ -285,14 +310,18 @@ let run ~sw ~env ~identity ~app_token ~trigger_policy ~on_event ~on_ambient
     in
 
     let deliver_to_host admit delivery =
-      let send_ack envelope_id = match !conn_ref with
-        | None -> log_effect `Warn "host accepted Slack event; connection absent before ACK"
-        | Some conn -> Discord_wss_connection.send_text conn (ack_payload envelope_id)
+      (* The connection may be replaced while a reaction is read. *)
+      let received_on = !conn_ref in
+      let send_ack envelope_id =
+        match received_on with
+        | Some conn when connection_is_current conn ->
+          Discord_wss_connection.send_text conn (ack_payload envelope_id)
+        | Some _ | None ->
+          log_effect `Warn "host accepted Slack event; connection absent before ACK"
       in
-      match deliver ~admit ~send_ack delivery with
-      | Ok (Slack_gateway_state.Durable_accepted | Slack_gateway_state.Intentionally_ignored _) -> ()
-      | Error (Slack_gateway_state.Retryable_refusal detail) ->
-        log_effect `Warn ("Slack event not accepted; ACK withheld: " ^ detail)
+      hand_over ~sw ~admit ~send_ack
+        ~refused:(fun detail -> log_effect `Warn ("Slack event left without its ACK: " ^ detail))
+        delivery
     in
 
     let run_effect (eff : Slack_gateway_state.gateway_effect) =
@@ -395,6 +424,7 @@ let run ~sw ~env ~identity ~app_token ~trigger_policy ~on_event ~on_ambient
 
 module For_testing = struct
   let deliver = deliver
+  let hand_over = hand_over
   let step_with_current_policy = step_with_current_policy
   let wss_url_of_response = wss_url_of_response
   let input_to_step = input_to_step

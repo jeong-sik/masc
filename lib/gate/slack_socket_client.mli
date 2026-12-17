@@ -66,6 +66,12 @@ val run :
     the original event ID and reaches the host again. Control envelopes retain
     their ordinary transport ACK. The network ACK is not a domain completion.
 
+    Events are taken one at a time, in the order they came, except a
+    [Reaction_added]: the host asks Slack about it first, so it is taken in
+    its own fiber on [sw] and the events behind it do not wait. Its ACK goes
+    only to the connection it came on; if that one is gone, Slack sends the
+    event again.
+
     Internally:
     1. Create {!Slack_gateway_state.t} with [trigger_policy]. [trigger_policy] is read
        again before every step, so an operator changing it takes effect on the
@@ -102,6 +108,17 @@ module For_testing : sig
   (** The actual delivery boundary used by the socket loop. No ACK on host
       refusal/exception; the ACK function runs only after the host receipt.
       An ACK exception propagates: the durable original remains replayable. *)
+
+  val hand_over :
+    sw:Eio.Switch.t ->
+    admit:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+    send_ack:(string -> unit) ->
+    refused:(string -> unit) ->
+    Slack_gateway_state.delivery ->
+    unit
+  (** [deliver] as the loop calls it: a [Reaction_added] in its own fiber on
+      [sw], any other event before it returns. [refused] hears a host refusal,
+      and a reaction's failed ACK. *)
 
   val input_to_step :
     closed_by_other:(unit -> Slack_app.identity_rejection option) ->

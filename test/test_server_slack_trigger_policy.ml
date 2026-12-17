@@ -753,6 +753,56 @@ let test_transport_refusal_and_exception_withhold_ack () =
    | Error (Gw.Retryable_refusal _) -> () | Ok _ -> fail "exception became ACK success");
   check (list string) "exception adds no ACK" before !acks
 
+let reaction_delivery : Gw.delivery =
+  { envelope_id = Some "reaction"
+  ; event =
+      Gw.Reaction_added
+        { channel_id = "C123"; message_ts = "1710000000.000100"; user_id = "U123"; reaction = "+1"
+        ; message_author_id = Some "UBOT"; conversation = None; event_ts = "1710000001.000100"
+        ; team_id = Some "T123" } }
+
+let message_delivery : Gw.delivery =
+  { envelope_id = Some "message"; event = slack_message ~ts:"1710000002.000100" () }
+
+let test_a_reaction_being_read_holds_up_no_message () =
+  Eio_main.run @@ fun _env ->
+  let acks = ref [] in
+  let send_ack id = acks := id :: !acks in
+  Eio.Switch.run (fun sw ->
+    let slack_answered, answer = Eio.Promise.create () in
+    let admit = function
+      | Gw.Reaction_added _ ->
+        Eio.Promise.await slack_answered;
+        Ok Gw.Durable_accepted
+      | Gw.Message_create _ | Gw.App_mention _ | Gw.Agent_session_stopped _
+      | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+      | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
+      | Gw.Ignored_event _ -> Ok Gw.Durable_accepted
+    in
+    let hand_over = Slack_socket_client.For_testing.hand_over ~sw ~admit ~send_ack ~refused:fail in
+    hand_over reaction_delivery;
+    check (list string) "no ACK before the reaction is taken" [] !acks;
+    hand_over message_delivery;
+    check (list string) "the message behind it is taken" [ "message" ] !acks;
+    Eio.Promise.resolve answer ());
+  check (list string) "then the reaction" [ "reaction"; "message" ] !acks
+
+(* The fiber runs on the gateway's switch, which a raise would fail. *)
+let test_a_reactions_failed_ack_leaves_the_gateway_running () =
+  Eio_main.run @@ fun _env ->
+  let refused = ref 0 and acks = ref [] in
+  Eio.Switch.run (fun sw ->
+    let hand_over send_ack =
+      Slack_socket_client.For_testing.hand_over ~sw
+        ~admit:(fun _ -> Ok Gw.Durable_accepted)
+        ~send_ack
+        ~refused:(fun _ -> incr refused)
+    in
+    hand_over (fun _ -> raise Exit) reaction_delivery;
+    hand_over (fun id -> acks := id :: !acks) message_delivery);
+  check int "the failure is told" 1 !refused;
+  check (list string) "the next event is taken" [ "message" ] !acks
+
 let with_bound_slack f =
   with_temp_base @@ fun () ->
   with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
@@ -3013,6 +3063,8 @@ let () =
         ; test_case "an unreadable attention log withholds the thread ACK" `Quick
             test_an_unreadable_attention_log_withholds_the_thread_ack
         ; test_case "transport refusal and exception withhold ACK" `Quick test_transport_refusal_and_exception_withhold_ack
+        ; test_case "a reaction being read holds up no message" `Quick test_a_reaction_being_read_holds_up_no_message
+        ; test_case "a reaction's failed ACK leaves the gateway running" `Quick test_a_reactions_failed_ack_leaves_the_gateway_running
         ; test_case "ambient original survives lost ACK and consumption" `Quick test_ambient_original_survives_lost_ack_and_consumption
         ; test_case "partial ambient failure keeps original without ACK" `Quick test_partial_ambient_failure_retains_original_without_ack
         ; test_case "triggered unproven reply withholds ACK" `Quick test_triggered_unproven_dispatch_withholds_ack

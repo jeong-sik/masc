@@ -10,7 +10,7 @@ import { ROUTE } from '../../routes/paths'
 import { resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from '../../routes/router'
 import { buildPaletteCommands } from '../../shell/command-palette'
 import { AccountWorkspace } from './index'
-import { SLACK_LINK_START_PATH, SLACK_LINK_UNLINK_PATH, SLACK_LINKS_PATH } from './slack-links-wire'
+import { SLACK_LINK_CODE_PATH, SLACK_LINK_START_PATH, SLACK_LINK_UNLINK_PATH, SLACK_LINKS_PATH } from './slack-links-wire'
 
 const CSRF = 'csrf-slack-1'
 const SLACK_AUTHORIZE = 'https://slack.com/openid/connect/authorize?state=s&nonce=n'
@@ -36,6 +36,7 @@ function slackServer(options: {
   list?: () => Response | Promise<Response>
   start?: () => Response
   unlink?: (linkId: string) => Response
+  code?: () => Response
 } = {}) {
   const links = options.links ?? []
   const sent: Sent[] = []
@@ -59,6 +60,7 @@ function slackServer(options: {
       links.splice(at, 1)
       return new Response(null, { status: 204 })
     }
+    if (url === SLACK_LINK_CODE_PATH && method === 'POST' && options.code) return options.code()
     return jsonResp({ error: `unexpected ${method} ${url}` }, 500)
   })
   return { sent, links }
@@ -243,5 +245,37 @@ describe('Account → Slack (SlackLinksTab)', () => {
     await waitFor(() => expect(container.querySelector('[data-testid="slack-link-read-failed"]')?.textContent).toBe(words))
     expect(container.querySelector('[data-testid="slack-link-empty"]')).toBeNull()
     expect(button(container, 'connect')).toBeNull()
+  })
+
+  it('takes a one-time code with the CSRF header and an empty body, and shows it with its warning, without a Slack client', async () => {
+    const CODE = '0123456789abcdef0123456789abcdef'
+    const { sent } = slackServer({
+      connect: false,
+      code: () => jsonResp({ code: CODE, expires_at_ms: Date.UTC(2026, 11, 17, 12, 10) }),
+    })
+    await openTab()
+    await waitFor(() => expect(button(container, 'take-code')).not.toBeNull())
+    expect(button(container, 'connect')).toBeNull()
+
+    await act(async () => { fireEvent.click(button(container, 'take-code')!) })
+    await waitFor(() => expect(container.querySelector('[data-testid="slack-link-code"]')).not.toBeNull())
+    const shown = container.querySelector('[data-testid="slack-link-code"]')!
+    expect(shown.querySelector('code')?.textContent).toBe(CODE)
+    expect(shown.textContent).toContain('이 코드를 남에게 주지 마세요.')
+    expect(button(container, 'take-code')?.textContent?.trim()).toBe('새 코드 받기')
+    expect(sent.filter(request => request.url === SLACK_LINK_CODE_PATH)).toEqual([
+      { url: SLACK_LINK_CODE_PATH, method: 'POST', csrf: CSRF, body: {} },
+    ])
+  })
+
+  it('says a code it could not take, and shows none', async () => {
+    slackServer({ code: () => jsonResp({ error: 'accounts are off' }, 503) })
+    await openTab()
+    await waitFor(() => expect(button(container, 'take-code')).not.toBeNull())
+    await act(async () => { fireEvent.click(button(container, 'take-code')!) })
+    await waitFor(() => expect(container.querySelector('[data-testid="slack-link-banner"]')?.textContent)
+      .toBe('지금은 서버가 요청을 받을 수 없습니다. 잠시 뒤에 다시 해 보세요.'))
+    expect(container.querySelector('[data-testid="slack-link-code"]')).toBeNull()
+    expect(button(container, 'take-code')?.disabled).toBe(false)
   })
 })

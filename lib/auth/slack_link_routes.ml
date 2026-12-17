@@ -19,24 +19,31 @@ type slack =
 type t =
   { login : Login_routes.t
   ; slack : slack option
+  ; codes : Slack_account.Link_codes.store
   }
 
 let page_path = Page.page_path
 let start_path = page_path ^ "/start"
 let callback_path = page_path ^ "/callback"
 let unlink_path = page_path ^ "/unlink"
+let code_path = page_path ^ "/code"
 let links_path = "/api/v1/auth/slack-links"
 let team_member = "team"
 let return_member = "return"
 let dashboard_return = "dashboard"
 let link_id_member = "link_id"
+let code_member = "code"
+let expires_at_ms_member = "expires_at_ms"
 
 let page_routes =
   { Page.start = start_path
   ; unlink = unlink_path
   ; links = links_path
+  ; code = code_path
   ; team_member
   ; link_id_member
+  ; code_member
+  ; expires_at_ms_member
   }
 ;;
 
@@ -279,4 +286,38 @@ let unlink t request ~body =
              | Failure.Bad_gateway
              | Failure.Unavailable ) as failure ->
              refused (Failure.status failure) (Authz_slack_link.error_to_string error))))
+;;
+
+(* ---- a one-time link code (RFC a-keeper-app-links-its-owners-slack-account, D2) ---- *)
+
+let empty_request body =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
+  | `Assoc [] -> Ok ()
+  | `Assoc (_ :: _) | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "the body is not {}"
+;;
+
+let ms_of_s seconds = Float.to_int (seconds *. 1000.)
+
+(* The person comes from the session alone: the body names no one, so no
+   request can take a code for another person. *)
+let code t request ~body =
+  match R.acting t.login request with
+  | Error answer -> answer
+  | Ok ((_ : Bs.Cookie.t), { Bs.user_id; session_id = _; expires_at_ms = _ }) ->
+    (match empty_request body with
+     | Error text -> refused R.Bad_request_400 text
+     | Ok () ->
+       let now = t.login.R.now () in
+       let link_code = Slack_account.Link_codes.issue t.codes ~now ~person:user_id in
+       let expires_at_ms =
+         ms_of_s (Ptime.to_float_s now) + ms_of_s (Ptime.Span.to_float_s Slack_account.Link_codes.lifetime)
+       in
+       { R.status = R.Ok_200
+       ; headers = [ "content-type", "application/json"; no_store ]
+       ; body =
+           Yojson.Safe.to_string
+             (`Assoc [ code_member, `String link_code; expires_at_ms_member, `Int expires_at_ms ])
+       })
 ;;

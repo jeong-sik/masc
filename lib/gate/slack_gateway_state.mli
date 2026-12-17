@@ -348,6 +348,11 @@ type ignored_reason =
   | Sender_unjudged
       (** The process published no access to judge the writer with, or
           Slack did not say who put a reaction on. *)
+  | Link_code_sent
+      (** A writer whose Slack account had no live link sent a live link
+          code by direct message (RFC a-keeper-app-links-its-owners-slack-account,
+          D6). The account was linked to the code's person, or the link
+          failed; the writer was told which, and no turn ran. *)
 
 type ingress_receipt = Durable_accepted | Intentionally_ignored of ignored_reason
 type ingress_refusal = Retryable_refusal of string

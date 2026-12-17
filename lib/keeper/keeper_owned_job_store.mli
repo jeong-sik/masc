@@ -30,6 +30,10 @@ val start_action : phase -> cancel_requested:bool -> start_action
 (** Extracted decision for an exact repeated Start invocation. Only a fresh,
     uncancelled Prepared record launches; every other record reconciles. *)
 
+val phase_to_laws : phase -> (string, int) Tool_async_laws.phase
+(** Total adapter from the durable journal's handle/exit-code representation
+    to the extracted phase. *)
+
 type reconciliation_hold =
   | Backend_absent
   | Backend_unconfirmed
@@ -58,6 +62,9 @@ type outputs =
 (** [Outputs_unavailable] closes a finished job's result when the exact backend
     inventory proves the original container is absent, so its outputs can never
     be collected. [None] on the record still means "not collected yet". *)
+
+val outputs_to_laws : outputs option -> Tool_async_laws.outputs
+(** Total adapter from optional durable artifacts to the extracted output class. *)
 type record = private
   { job_id : Job_id.t
   ; base_path : string

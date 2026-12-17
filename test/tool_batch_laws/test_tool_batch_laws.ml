@@ -17,6 +17,13 @@ let resource_scopes name =
 let execution_mode_of name = if String.equal name "serial" || String.equal name "terminal" then Serial else Concurrent
 let terminal name = String.equal name "terminal"
 
+let assert_limit_member label limits =
+  match effective_limit limits with
+  | Some chosen -> check bool (label ^ " result is a declared member") true
+      (List.mem (Some chosen) limits)
+  | None -> fail (label ^ " unexpectedly has no declared limit")
+;;
+
 let test_effective_limit () =
   check (option int) "empty" None (effective_limit []);
   check (option int) "all undeclared" None (effective_limit [ None; None ]);
@@ -25,7 +32,10 @@ let test_effective_limit () =
   check (option int) "minimum is order independent" (Some 1)
     (effective_limit [ Some 2; Some 4; Some 1 ]);
   check (option int) "large declared limits do not recurse by value" (Some max_int)
-    (effective_limit [ Some max_int; Some max_int ])
+    (effective_limit [ Some max_int; Some max_int ]);
+  assert_limit_member "mixed declarations" [ None; Some 4; Some 2; None ];
+  assert_limit_member "duplicate declarations" [ Some 2; Some 2; Some 1 ];
+  assert_limit_member "None around a declaration" [ None; Some 7; None ]
 ;;
 
 let test_scoped_group_dag_and_offsets () =

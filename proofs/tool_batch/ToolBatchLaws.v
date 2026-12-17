@@ -250,6 +250,35 @@ Proof.
       exact (IH chosen H other Hin).
 Qed.
 
+Theorem effective_limit_some_member :
+  forall limits chosen,
+    effective_limit limits = Some chosen ->
+    In (Some chosen) limits.
+Proof.
+  induction limits as [|current rest IH]; intros chosen H.
+  - discriminate.
+  - destruct current as [current|]; simpl in H.
+    + destruct (effective_limit rest) as [other_limit|] eqn:E.
+      * injection H as Hchosen. subst chosen. simpl.
+        destruct (Nat.min_dec current other_limit) as [Hmin|Hmin]; rewrite Hmin.
+        -- left; reflexivity.
+        -- right. apply IH. reflexivity.
+      * injection H as Hchosen. subst chosen. left; reflexivity.
+    + right. apply IH. exact H.
+Qed.
+
+Theorem effective_limit_some_positive :
+  forall limits chosen,
+    Forall (fun limit => match limit with Some value => 0 < value | None => True end) limits ->
+    effective_limit limits = Some chosen ->
+    0 < chosen.
+Proof.
+  intros limits chosen Hpositive Hresult.
+  rewrite Forall_forall in Hpositive.
+  apply (Hpositive (Some chosen)).
+  apply effective_limit_some_member. exact Hresult.
+Qed.
+
 Theorem make_node_predecessors_decreasing :
   forall A R conflict index current prior k,
     (forall node, In node prior -> local_index node < index) ->

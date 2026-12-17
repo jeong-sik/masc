@@ -19,9 +19,12 @@ Proof. intros H E current result Hready. unfold guarded_resolve. rewrite Hready.
 Theorem ready_job_resolves_once :
   forall H E current result,
     @A.result_ready H E current result = true ->
-    guarded_resolve true R.Tk_waiting = R.Out_moves_to R.Tk_ready /\
-    guarded_resolve true R.Tk_ready = R.Out_stays.
-Proof. intros. split; reflexivity. Qed.
+    guarded_resolve (@A.result_ready H E current result) R.Tk_waiting = R.Out_moves_to R.Tk_ready /\
+    guarded_resolve (@A.result_ready H E current result) R.Tk_ready = R.Out_stays.
+Proof.
+  intros H E current result Hready.
+  unfold guarded_resolve. rewrite Hready. split; reflexivity.
+Qed.
 
 Theorem terminal_receipt_cannot_reclaim :
   forall H E current result,

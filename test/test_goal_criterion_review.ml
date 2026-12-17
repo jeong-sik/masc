@@ -90,7 +90,7 @@ let test_actual_intake_review_and_proof_separation () = with_workspace (fun conf
 let test_needs_revision_is_not_goal_cancellation () = with_workspace (fun config _ ->
   let goal_id = create config in
   with_reviewer (reviewer config goal_id (ref 0) (fun () -> ())
-    (Some (AR.Reject "The target does not specify comparable units; clarify it."))) (fun () ->
+    (Some (AR.Reject { reason = "The target does not specify comparable units; clarify it."; flaws = None }))) (fun () ->
     get (Agent.For_testing.process config ~goal_id));
   Alcotest.(check string) "semantic refusal is visible" "needs_revision" (state config goal_id);
   Alcotest.(check bool) "Goal remains actor-owned" true ((goal config goal_id).phase = Goal_phase.Executing))

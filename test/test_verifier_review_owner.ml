@@ -424,7 +424,7 @@ let judged_record ~store ~verification_id =
     | Ok retained -> retained
     | Error err -> failwith (string_of_load_error err) in
   let result : AR.review_result =
-    { AR.verdict = Some (AR.Reject "the contract is not met")
+    { AR.verdict = Some (AR.Reject { reason = "the contract is not met"; flaws = None })
     ; evaluator_runtime = "rt-a"
     ; generator_runtime = None
     ; evaluator_execution = None
@@ -611,7 +611,7 @@ let judged ~store ~verification_id ~attempt original =
   let retained = loaded_or_fail
     (O.load_retained ~store ~verification_id ~attempt ~installation_id:"i" ~package_id:"p") in
   let result : AR.review_result =
-    { AR.verdict = Some (AR.Reject "the contract is not met")
+    { AR.verdict = Some (AR.Reject { reason = "the contract is not met"; flaws = None })
     ; evaluator_runtime = "rt-a"
     ; generator_runtime = None
     ; evaluator_execution = None

@@ -211,7 +211,13 @@ let result_to_json (result:AR.review_result) =
   let optional = function None -> `Null | Some value -> `String value in
   let verdict = match result.verdict with None -> `Null
     | Some (AR.Approve reason) -> `Assoc ["decision",`String "approve";"reason",`String reason]
-    | Some (AR.Reject reason) -> `Assoc ["decision",`String "reject";"reason",`String reason] in
+    | Some (AR.Reject {reason; flaws=None}) ->
+      `Assoc ["decision",`String "reject";"reason",`String reason]
+    (* The key is there only with flaws, so a result without them reads as
+       an earlier build wrote it. *)
+    | Some (AR.Reject {reason; flaws=Some flaws}) ->
+      `Assoc ["decision",`String "reject";"reason",`String reason;
+        "flaws",Rejection_flaws.to_yojson flaws] in
   `Assoc ["schema",`String "verifier_review_result/v2";"verdict",verdict;
     "evaluator_runtime",`String result.evaluator_runtime;
     "generator_runtime",optional result.generator_runtime;
@@ -234,10 +240,15 @@ let result_of_json json =
     let optional = function `Null -> None | value -> Some (to_string value) in
     let verdict = match member "verdict" json with
       | `Null -> Ok None
-      | `Assoc fields when List.sort String.compare (List.map fst fields)=["decision";"reason"] ->
-        (match List.assoc "decision" fields,List.assoc "reason" fields with
-         | `String "approve",`String reason -> Ok (Some (AR.Approve reason))
-         | `String "reject",`String reason when String.trim reason <> "" -> Ok (Some (AR.Reject reason))
+      | `Assoc fields ->
+        (match List.sort (fun (left,_) (right,_) -> String.compare left right) fields with
+         | ["decision",`String "approve";"reason",`String reason] -> Ok (Some (AR.Approve reason))
+         | ["decision",`String "reject";"reason",`String reason] when String.trim reason <> "" ->
+           Ok (Some (AR.Reject {reason; flaws=None}))
+         | ["decision",`String "reject";"flaws",flaws;"reason",`String reason]
+           when String.trim reason <> "" ->
+           Rejection_flaws.of_yojson flaws
+           |> Result.map (fun flaws -> Some (AR.Reject {reason; flaws=Some flaws}))
          | _ -> Error "invalid retained verifier decision")
       | _ -> Error "invalid retained verifier verdict" in
     let* verdict = verdict in

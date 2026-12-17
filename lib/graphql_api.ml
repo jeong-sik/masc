@@ -612,7 +612,7 @@ type harness_verdict_decision =
 
 let harness_verdict_decision_and_reason = function
   | Task.Anti_rationalization.Approve reason -> (Hvd_approve, reason)
-  | Task.Anti_rationalization.Reject reason -> (Hvd_reject, reason)
+  | Task.Anti_rationalization.Reject { reason; flaws = _ } -> (Hvd_reject, reason)
 
 let harness_verdict_decision_name = function
   | Hvd_approve -> "APPROVE"
@@ -1145,7 +1145,7 @@ let project_criterion_review records =
                   | Some (Task.Anti_rationalization.Approve r) ->
                       Criterion_review_viable
                         { request_id; criterion_revision; text = Some r }
-                  | Some (Task.Anti_rationalization.Reject r) ->
+                  | Some (Task.Anti_rationalization.Reject { reason = r; flaws = _ }) ->
                       Criterion_review_needs_revision
                         { request_id; criterion_revision; text = Some r }
                   | None ->

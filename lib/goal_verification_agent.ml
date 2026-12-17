@@ -46,6 +46,7 @@ type deferral =
               last candidate's error (2026-10-07 audit F-02). *)
       }
   | Verdict_without_reason
+  | Verdict_with_flaws
   | Commit_refused of { detail : string }
 
 type process_outcome =
@@ -60,6 +61,7 @@ let deferral_gate = function
   | Proof_lookup_unavailable _ -> "Proof_lookup_unavailable"
   | Not_reviewed { gate; _ } -> gate
   | Verdict_without_reason -> "Verdict_without_reason"
+  | Verdict_with_flaws -> "Verdict_with_flaws"
   | Commit_refused _ -> "Commit_refused"
 ;;
 
@@ -77,6 +79,9 @@ let deferral_detail = function
   | Verdict_without_reason ->
     "verdict without a stated reason is not a judgment; the pending row stays \
      durable"
+  | Verdict_with_flaws ->
+    "verdict naming flaws is not a Goal judgment, since only a Task verdict \
+     names flaws; the pending row stays durable"
 ;;
 
 let pending_work_same_goal left right = String.equal left.goal_id right.goal_id
@@ -561,10 +566,15 @@ let process_pending_work ?(sw : Eio.Switch.t option = None)
                  model_absent_runtimes=result.model_absent_runtimes} in
                let* () = publish saved (Registry.Deferred {detail=deferral_detail deferral}) in
                Ok (defer ~goal_id:work.goal_id deferral)
-             | Some (Task.Anti_rationalization.Approve reason | Reject reason) when String.trim reason = "" ->
-               let* () = publish saved (Registry.Deferred {detail=deferral_detail Verdict_without_reason}) in
-               Ok (defer ~goal_id:work.goal_id Verdict_without_reason)
-             | Some (Approve _ | Reject _) -> Ok (commit saved)) in
+             | Some verdict ->
+               (match Task.Anti_rationalization.goal_verdict_fault verdict with
+                | Some fault ->
+                  let deferral = match fault with
+                    | Task.Anti_rationalization.Goal_verdict_without_reason -> Verdict_without_reason
+                    | Goal_verdict_with_flaws -> Verdict_with_flaws in
+                  let* () = publish saved (Registry.Deferred {detail=deferral_detail deferral}) in
+                  Ok (defer ~goal_id:work.goal_id deferral)
+                | None -> Ok (commit saved))) in
         let* outcome = result in
         let outcome = match outcome with
           | Committed | Superseded -> outcome
@@ -876,7 +886,7 @@ let schedule_retry (runtime : runtime) ~goal_id ~request_id deferral =
          if not !entered then ignore (remove_retry runtime entry : bool);
          Printexc.raise_with_backtrace exn bt))
   | Not_reviewed _ | Review_not_bound _ | Proof_lookup_unavailable _
-  | Verdict_without_reason | Commit_refused _ -> ()
+  | Verdict_without_reason | Verdict_with_flaws | Commit_refused _ -> ()
 ;;
 
 (* Resolve the abandon promise of the Goal's claimed review, if one runs.
@@ -1131,6 +1141,7 @@ module For_testing = struct
               last candidate's error (2026-10-07 audit F-02). *)
       }
     | Verdict_without_reason
+    | Verdict_with_flaws
     | Commit_refused of { detail : string }
 
   type nonrec process_outcome = process_outcome =

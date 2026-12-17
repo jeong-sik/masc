@@ -107,7 +107,7 @@ let test_recent_verdicts_list_only_rows_the_writer_produces () =
     { task_title = "listed"; task_description = "review"; task_id = "task-listed"
     ; completion_notes = "filed"; agent_name = "producer"; evidence_refs = []; evidence_images = [] } in
   let result : Review.review_result =
-    { verdict = Some (Review.Reject "no evidence")
+    { verdict = Some (Review.Reject { reason = "no evidence"; flaws = None })
     ; evaluator_runtime = "judge-alias"; generator_runtime = None
     ; evaluator_execution = None
     ; gate = Review.Invalid_verdict; fallback_reason = Some "bad shape"

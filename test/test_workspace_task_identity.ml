@@ -27,6 +27,7 @@ let make_task ~id ~status : D.task =
   ; contract = None
   ; handoff_context = None
   ; cycle_count = 0
+  ; flaw_rejections = []
   ; execution_links = Masc_domain.no_execution_links
   }
 ;;
@@ -259,7 +260,7 @@ let test_interleaved_verdict () =
        when String.equal requested first && String.equal current second -> ()
      | _ -> Alcotest.fail "superseded approval was not refused");
     Alcotest.(check bool) "stale verdict changed nothing" true (read () = before);
-    ignore (require (verdict judge second (D.Verdict_rejected { reason = "missing evidence" })));
+    ignore (require (verdict judge second (D.Verdict_rejected { reason = "missing evidence"; flaws = None })));
     Alcotest.(check bool) "producer and original start reinstated" true (status () = started);
     (match (read ()).pending_completion_rejections with
      | [r] when String.equal r.producer owner && String.equal r.verification_id second -> ()
@@ -348,7 +349,7 @@ let test_verdict_preserves_readable_copies () =
          | Error (D.Task (D.Task_error.InvalidState _)) -> ()
          | _ -> Alcotest.fail "unsafe delivery was not rejected");
         Alcotest.(check bool) "backlog remains readable" true (read_backlog config = snapshot))
-        [D.Verdict_approved; D.Verdict_rejected {reason = "revise"}])
+        [D.Verdict_approved; D.Verdict_rejected { reason = "revise"; flaws = None }])
       ["", "v", []; "  ", "v", []; owner, "", []; owner, " ", []; owner, "v", [pending]])
 ;;
 
@@ -367,7 +368,7 @@ let test_rejection_reconciles_agent_file () =
       Workspace_backlog.write_backlog config
         { (read_backlog config) with tasks = pending :: others; pending_completion_rejections = [] };
       ignore (require (Workspace_task.commit_verdict_r config ~task_id ~verification_id ~authority
-                         ~verdict:(D.Verdict_rejected {reason = "revise"}) ()));
+                         ~verdict:(D.Verdict_rejected { reason = "revise"; flaws = None }) ()));
       (match D.agent_of_yojson (Workspace_utils.read_json config path) with
        | Error detail -> Alcotest.fail detail
        | Ok agent ->

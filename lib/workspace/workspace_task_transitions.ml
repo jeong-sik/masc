@@ -971,7 +971,8 @@ let commit_verdict_r
         :: (match String.trim notes with
             | "" -> []
             | stated -> [ "notes", `String stated ])
-      | Masc_domain.Verdict_rejected { reason } -> [ verdict_word; "reason", `String reason ]
+      | Masc_domain.Verdict_rejected { reason; flaws = _ } ->
+        [ verdict_word; "reason", `String reason ]
     in
     (* The evaluator's evidence stays in private records. The public
        transition subscription receives only the verdict. *)
@@ -1060,7 +1061,7 @@ let commit_verdict_r
              let handoff_context =
                match verdict with
                | Masc_domain.Verdict_approved -> task.handoff_context
-               | Masc_domain.Verdict_rejected { reason } ->
+               | Masc_domain.Verdict_rejected { reason; flaws = _ } ->
                  Some
                    (Masc_domain.Handoff_decoded
                       { Masc_domain.summary = reason
@@ -1081,7 +1082,7 @@ let commit_verdict_r
              let pending_completion_rejections =
                match verdict with
                | Masc_domain.Verdict_approved -> pending_completion_rejections
-               | Masc_domain.Verdict_rejected { reason } ->
+               | Masc_domain.Verdict_rejected { reason; flaws = _ } ->
                  { Masc_domain.task_id; verification_id; producer; reason; authority
                  ; committed_at = now
                  } :: pending_completion_rejections
@@ -1115,7 +1116,27 @@ let commit_verdict_r
                     ]
                   | None -> [])
              in
-             let committed_task = { task with task_status = new_status; handoff_context } in
+             (* The row and its progress are written with the verdict, in one
+                backlog write: every committed rejection that names flaws has a
+                row, and no other rejection has one. *)
+             let* flaw_rejections =
+               match verdict with
+               | Masc_domain.Verdict_approved
+               | Masc_domain.Verdict_rejected { flaws = None; reason = _ } ->
+                 Ok task.flaw_rejections
+               | Masc_domain.Verdict_rejected { flaws = Some flaws; reason = _ } ->
+                 Flaw_rejection_chain.append
+                   task.flaw_rejections
+                   ~verification_id
+                   ~authority
+                   ~flaws
+                   ~rejected_at:now
+                 |> Result.map_error (fun detail ->
+                   Masc_domain.Task (Masc_domain.Task_error.InvalidState detail))
+             in
+             let committed_task =
+               { task with task_status = new_status; handoff_context; flaw_rejections }
+             in
              let new_backlog =
                { backlog with
                  pending_completion_rejections;
@@ -1287,7 +1308,7 @@ let commit_verdict_r
       let decision =
         match verdict with
         | Masc_domain.Verdict_approved -> `Approve notes
-        | Masc_domain.Verdict_rejected { reason } -> `Reject reason
+        | Masc_domain.Verdict_rejected { reason; flaws = _ } -> `Reject reason
       in
       (Atomic.get Workspace_hooks.verification_notify_verdict_fn)
         config

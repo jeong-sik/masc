@@ -124,7 +124,7 @@ let test_commit_gap authority () =
     persist_producer config;
     let verification_id = "vrf-crash-after-commit" in
     prepare_submission config verification_id;
-    commit config ~authority ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority ~verification_id (D.Verdict_rejected { reason; flaws = None });
     (* Reload both configuration and backlog, without retaining a notification. *)
     let recovered = W.default_config config.W.base_path in
     (match (ok (Workspace_backlog.read_backlog_r recovered)).tasks with
@@ -155,7 +155,7 @@ let test_the_reader_carries_a_rejection_until_the_producer_answers () =
     prepare_submission config verification_id;
     let unanswered () = snd (W.get_tasks_with_unanswered_rejections_safe config) in
     Alcotest.(check int) "nothing before the verdict" 0 (List.length (unanswered ()));
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     (match unanswered () with
      | [ W.Rejection_awaiting_delivery rejection ] ->
        Alcotest.(check string) "the rejected Task" task_id rejection.D.task_id;
@@ -185,7 +185,7 @@ let test_the_event_log_measures_the_loop () =
     ignore (workspace_ok (W.transition_task_r config ~agent_name:producer ~task_id
       ~action:D.Start ()));
     let first = submit_repair config in
-    commit config ~authority:system ~verification_id:first (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id:first (D.Verdict_rejected { reason; flaws = None });
     let second = submit_repair config in
     commit config ~authority:system ~verification_id:second D.Verdict_approved;
     let now = Unix.gettimeofday () in
@@ -226,7 +226,7 @@ let test_queue_failure_retains_obligation () =
     persist_producer config;
     let verification_id = "vrf-queue-write-failed" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let path = snapshot_path config in
     Fs_compat.mkdir_p (Filename.dirname path);
     Out_channel.with_open_text path (fun out -> output_string out "{corrupt queue");
@@ -260,7 +260,7 @@ let test_rejection_with_no_keeper_returns_the_task_to_todo () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-producer" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     check_pending config 1;
     (match pending config with
      | [ rejection ] ->
@@ -323,7 +323,7 @@ let test_a_claimed_task_conflict_preserves_the_obligation () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-claimed" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let backlog = ok (Workspace_backlog.read_backlog_r config) in
     let tasks = List.map (fun (task:D.task) -> {task with task_status=
       D.Claimed {assignee=producer;claimed_at="2026-09-09T00:00:00Z"}}) backlog.tasks in
@@ -342,7 +342,7 @@ let test_an_operator_verdict_releases_as_the_operator () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-operator-verdict" in
     prepare_submission config verification_id;
-    commit config ~authority:human ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:human ~verification_id (D.Verdict_rejected { reason; flaws = None });
     reconcile config ~delivered:0 ~unroutable:1 ~retained:0;
     match only_task config with
     | { task_status = D.Todo; handoff_context = Some (D.Handoff_decoded handoff); _ } ->
@@ -359,7 +359,7 @@ let test_a_task_held_by_someone_else_is_not_released () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-handed-over" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let backlog = ok (Workspace_backlog.read_backlog_r config) in
     let tasks =
       List.map
@@ -385,7 +385,7 @@ let test_a_queue_that_appears_before_the_lock_keeps_the_task () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-then-keeper" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let before = only_task config in
     match
       W.release_unroutable_rejected_task_r config ~item:(one_rejection config)
@@ -408,7 +408,7 @@ let test_an_unread_route_under_the_lock_is_its_own_outcome () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-then-unread" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let before = only_task config in
     let route_detail = "the producer's meta does not decode" in
     match
@@ -437,7 +437,7 @@ let test_an_undecodable_meta_that_appears_before_the_lock_keeps_the_task () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-then-undecodable" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let item =
       match pending config with
       | [ item ] -> item
@@ -484,7 +484,7 @@ let test_a_failed_release_keeps_the_obligation () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-unwritable" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let backlog_dir = Filename.dirname (Workspace_backlog.backlog_path config) in
     let mode = (Unix.stat backlog_dir).Unix.st_perm in
     Unix.chmod backlog_dir 0o555;
@@ -514,7 +514,7 @@ let test_a_release_that_can_never_succeed_ends_the_obligation broken_id () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-unusable-id" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let backlog = ok (Workspace_backlog.read_backlog_r config) in
     let broken =
       List.map
@@ -543,7 +543,7 @@ let test_release_leaves_a_task_that_moved_on () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-resubmitted" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     ignore (submit_repair config);
     let before = only_task config in
     reconcile config ~delivered:0 ~unroutable:0 ~retained:0;
@@ -557,7 +557,7 @@ let test_missing_task_preserves_the_conflicting_obligation () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-deleted-task" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     set_tasks config [];
     reconcile config ~delivered:0 ~unroutable:0 ~retained:1;
     check_pending config 1;
@@ -569,7 +569,7 @@ let test_release_before_acknowledgement_replays_idempotently () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-replay" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let obligation = match pending config with
       | [item] -> item | items -> Alcotest.failf "one obligation, found %d" (List.length items) in
     (match Wake.release_unroutable_task ~config obligation with
@@ -608,7 +608,7 @@ let test_undecodable_producer_meta_retains_obligation () =
   with_workspace (fun config ->
     let verification_id = "vrf-undecodable-producer-meta" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let meta_path = Masc.Keeper_types_profile.keeper_meta_path config producer in
     Fs_compat.mkdir_p (Filename.dirname meta_path);
     Out_channel.with_open_text meta_path (fun out -> output_string out "[]");
@@ -624,7 +624,7 @@ let test_enqueue_before_ack_is_idempotent () =
     persist_producer config;
     let verification_id = "vrf-crash-after-enqueue" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     (* Simulate a process stopping after durable enqueue and before outbox ack. *)
     (match Wake.wake_rejected_producer ~config ~item:(one_rejection config) with
      | Wake.Delivery
@@ -891,7 +891,7 @@ let queue_without_ack config ~approved ~verification_id =
   else (
     persist_producer config;
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     ignore (Wake.wake_rejected_producer ~config ~item:(one_rejection config)));
   match queue config with
   | [source] -> source
@@ -1221,18 +1221,18 @@ let test_resubmit_supersedes_and_stale_ack_preserves_new_rejection () =
     let old_id = "vrf-old-rejection" in
     prepare_submission config old_id;
     commit config ~authority:system ~verification_id:old_id
-      (D.Verdict_rejected { reason });
+      (D.Verdict_rejected { reason; flaws = None });
     check_pending config 1;
     let snapshot = one_rejection config in
     let new_id = submit_repair config in
     Alcotest.(check bool) "new submission identity" true (old_id <> new_id);
     check_pending config 0;
     (match W.commit_verdict_r config ~authority:system
-             ~verdict:(D.Verdict_rejected { reason }) ~task_id
+             ~verdict:(D.Verdict_rejected { reason; flaws = None }) ~task_id
              ~verification_id:old_id () with
      | Error _ -> ()
      | Ok _ -> Alcotest.fail "superseded verdict was allowed to commit");
-    commit config ~authority:human ~verification_id:new_id (D.Verdict_rejected { reason });
+    commit config ~authority:human ~verification_id:new_id (D.Verdict_rejected { reason; flaws = None });
     check_rejection_retired config snapshot;
     check_pending config 1;
     reconcile config ~delivered:1 ~retained:0;
@@ -1254,7 +1254,7 @@ let test_stale_rejection_cannot_confirm_a_replacement () =
     persist_producer config;
     let verification_id = "vrf-reused-relation" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let stale = List.hd (pending config) in
     let newer = {stale with authority = human} in
     let backlog = ok (Workspace_backlog.read_backlog_r config) in
@@ -1274,7 +1274,7 @@ let test_rejection_confirmation () =
     persist_producer config;
     let verification_id = "vrf-exact-rejection" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let item = one_rejection config in
     ignore (Wake.wake_rejected_producer ~config ~item);
     check_rejection config ~verification_id ~authority:system;
@@ -1330,7 +1330,7 @@ let test_competing_rejection_ack () =
     persist_producer config;
     let verification_id = "vrf-confirmed-by-peer" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let item = one_rejection config in
     let peer = ref None in
     Fun.protect
@@ -1351,7 +1351,7 @@ let test_rejection_alias () =
   with_workspace (fun config ->
     let verification_id = "vrf-alias" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let row = one_rejection config in
     let item = {row with task_id = " " ^ task_id ^ " "} in
     let read () = ok (Workspace_backlog.read_backlog_r config) in
@@ -1386,7 +1386,7 @@ let test_legacy_producer_alias ?(published=false) approval () =
     persist_producer config;
     prepare_submission config verification_id;
     commit config ~authority:system ~verification_id
-      (if approval then D.Verdict_approved else D.Verdict_rejected {reason});
+      (if approval then D.Verdict_approved else D.Verdict_rejected { reason; flaws = None });
     let read () = ok (Workspace_backlog.read_backlog_r config) in
     let original = read () and task = only_task config in
     let alias = " " ^ producer ^ " " in
@@ -1443,7 +1443,7 @@ let test_retirement_during_delivery approval retire () =
     ok (Masc.Keeper_fs.save_json_atomic path (Masc.Keeper_meta_json.meta_to_json meta));
     prepare_submission config verification_id;
     commit config ~authority:system ~verification_id
-      (if approval then D.Verdict_approved else D.Verdict_rejected {reason});
+      (if approval then D.Verdict_approved else D.Verdict_rejected { reason; flaws = None });
     let backlog = ok (Workspace_backlog.read_backlog_r config) and task = only_task config in
     let other_status = match task.task_status with
       | D.InProgress r -> D.InProgress {r with assignee=other_name}
@@ -1484,7 +1484,7 @@ let test_snapshot_before_resubmit_cannot_enqueue () =
     persist_producer config;
     let old_id = "vrf-snapshot-before-resubmit" in
     prepare_submission config old_id;
-    commit config ~authority:system ~verification_id:old_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id:old_id (D.Verdict_rejected { reason; flaws = None });
     let snapshot = match pending config with
       | [item] -> item | _ -> Alcotest.fail "missing original pending rejection" in
     let new_id = submit_repair config in
@@ -1503,7 +1503,7 @@ let test_delivered_receipt_remains_current_until_resubmit () =
     persist_producer config;
     let old_id = "vrf-delivered-before-resubmit" in
     prepare_submission config old_id;
-    commit config ~authority:system ~verification_id:old_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id:old_id (D.Verdict_rejected { reason; flaws = None });
     let snapshot = one_rejection config in
     reconcile config ~delivered:1 ~retained:0;
     check_pending config 0;
@@ -1523,7 +1523,7 @@ let test_delivered_receipt_remains_current_until_resubmit () =
     let backlog = ok (Workspace_backlog.read_backlog_r config) in
     Alcotest.(check int) "resubmission retires old receipt" 0
       (List.length backlog.delivered_completion_rejections);
-    commit config ~authority:human ~verification_id:new_id (D.Verdict_rejected {reason});
+    commit config ~authority:human ~verification_id:new_id (D.Verdict_rejected { reason; flaws = None });
     check_rejection_retired config snapshot;
     check_pending config 1;
     Alcotest.(check int) "stale ACK cannot install an old receipt" 0
@@ -1535,7 +1535,7 @@ let test_competing_authority_rejection_is_obsolete () =
     persist_producer config;
     let shared_id = "vrf-competing-hitl-and-llm" in
     prepare_submission config shared_id;
-    commit config ~authority:human ~verification_id:shared_id (D.Verdict_rejected {reason = "human rejected first"});
+    commit config ~authority:human ~verification_id:shared_id (D.Verdict_rejected { reason = "human rejected first"; flaws = None });
     Alcotest.(check bool) "human rejection remains current for human authority" true
       (Outbox.standing config ~task_id ~verification_id:shared_id ~producer
          ~reason:"human rejected first" ~authority:human = Ok Outbox.Current);
@@ -1547,11 +1547,11 @@ let test_old_unroutable_snapshot_cannot_release_new_rejection () =
   with_workspace (fun config ->
     let old_id = "vrf-release-snapshot" in
     prepare_submission config old_id;
-    commit config ~authority:system ~verification_id:old_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id:old_id (D.Verdict_rejected { reason; flaws = None });
     let snapshot = match pending config with
       | [item] -> item | _ -> Alcotest.fail "missing original pending rejection" in
     let new_id = submit_repair config in
-    commit config ~authority:human ~verification_id:new_id (D.Verdict_rejected {reason});
+    commit config ~authority:human ~verification_id:new_id (D.Verdict_rejected { reason; flaws = None });
     let before = only_task config in
     (match Wake.release_unroutable_task ~config snapshot with
      | Ok `Superseded -> ()
@@ -1579,7 +1579,7 @@ let test_corrupt_primary_blocks_wake_without_changing_queue () =
     persist_producer config;
     let verification_id = "vrf-corrupt-primary-before-ack" in
     prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
     let item = one_rejection config in
     (match Wake.wake_rejected_producer ~config ~item with
      | Wake.Delivery
@@ -1655,7 +1655,7 @@ let test_daemon_delivery ?(approve=false) ~start_before_commit () =
   with_workspace_runtime (fun ~sw ~domain_mgr:_ ~clock ~process_mgr:_ config ->
     persist_producer config;
     let verification_id = "vrf-native-daemon-repair" in
-    let verdict = if approve then D.Verdict_approved else D.Verdict_rejected { reason } in
+    let verdict = if approve then D.Verdict_approved else D.Verdict_rejected { reason; flaws = None } in
     let check_delivered = if approve then check_approved else check_rejections in
     let reviewer_calls = ref 0 in
     let previous_reviewer =
@@ -1681,7 +1681,7 @@ let test_daemon_delivery ?(approve=false) ~start_before_commit () =
     let boot_id = "vrf-native-daemon-boot-sentinel" in
     if start_before_commit then (
       prepare_submission config boot_id;
-      commit config ~authority:system ~verification_id:boot_id (D.Verdict_rejected { reason });
+      commit config ~authority:system ~verification_id:boot_id (D.Verdict_rejected { reason; flaws = None });
       Masc.Completion_authority_agent.start ~sw ~clock ~config;
       await_delivery 1;
       check_rejection config ~verification_id:boot_id ~authority:system;
@@ -1729,7 +1729,7 @@ let verdict_worker (approval, storage) =
   persist_producer config;
   prepare_submission config verification_id;
   commit config ~authority:system ~verification_id
-    (if approval then D.Verdict_approved else D.Verdict_rejected {reason});
+    (if approval then D.Verdict_approved else D.Verdict_rejected { reason; flaws = None });
   let config =
     if storage = File_store then filesystem
     else (

@@ -139,14 +139,14 @@ let valid_task_action_strings = List.map task_action_to_string all_task_actions
 type completion_authority =
   | Human_operator of { operator_id: string }
   | System_llm_agent of { agent_run_id: string }
-[@@deriving show]
+[@@deriving show, eq]
 
 (** A verdict cannot exist without an authority: both terminal outcomes are
     carried here and consumed only by the verdict decider, which takes an
     [completion_authority] argument. *)
 type completion_verdict =
   | Verdict_approved
-  | Verdict_rejected of { reason: string }
+  | Verdict_rejected of { reason: string; flaws: Rejection_flaws.t option }
 [@@deriving show]
 
 (* The verdict's kind without its reason, and the one word event rows and
@@ -180,6 +180,108 @@ let completion_authority_kind authority =
 let completion_authority_has_identity authority =
   not (String.equal (String.trim (completion_authority_actor authority)) "")
 ;;
+
+(* The authority a stored verdict row names. *)
+let completion_authority_to_yojson authority =
+  `Assoc
+    [ "kind", `String (completion_authority_kind authority)
+    ; "actor", `String (completion_authority_actor authority)
+    ]
+
+let completion_authority_of_yojson = function
+  | `Assoc fields ->
+    (match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+     | [ "actor", `String actor; "kind", `String kind ]
+       when not (String.equal (String.trim actor) "") ->
+       (match Shared_types.Completion_authority_kind.of_string kind with
+        | Some Shared_types.Completion_authority_kind.Human_operator ->
+          Ok (Human_operator { operator_id = actor })
+        | Some Shared_types.Completion_authority_kind.System_llm_agent ->
+          Ok (System_llm_agent { agent_run_id = actor })
+        | None -> Error "an authority has an unknown kind")
+     | _ -> Error "an authority holds exactly a non-blank actor and a kind")
+  | _ -> Error "an authority is not an object"
+
+module Flaw_rejection = struct
+  type progress =
+    | First
+    | Shrunk
+    | Not_shrinking of { previous : Rejection_flaws.t }
+  [@@deriving show, eq]
+
+  type t =
+    { verification_id : string
+    ; authority : completion_authority
+    ; flaws : Rejection_flaws.t
+    ; progress : progress
+    ; rejected_at : string
+    }
+  [@@deriving show, eq]
+
+  let by_name fields = List.sort (fun (a, _) (b, _) -> String.compare a b) fields
+
+  let progress_to_yojson = function
+    | First -> `Assoc [ "kind", `String "first" ]
+    | Shrunk -> `Assoc [ "kind", `String "shrunk" ]
+    | Not_shrinking { previous } ->
+      `Assoc [ "kind", `String "not_shrinking"; "previous", Rejection_flaws.to_yojson previous ]
+
+  let progress_of_yojson = function
+    | `Assoc fields ->
+      (match by_name fields with
+       | [ "kind", `String "first" ] -> Ok First
+       | [ "kind", `String "shrunk" ] -> Ok Shrunk
+       | [ "kind", `String "not_shrinking"; "previous", previous ] ->
+         Result.map (fun previous -> Not_shrinking { previous }) (Rejection_flaws.of_yojson previous)
+       | _ -> Error "a flaw rejection's progress is not first, shrunk or not_shrinking")
+    | _ -> Error "a flaw rejection's progress is not an object"
+
+  let to_yojson row =
+    `Assoc
+      [ "verification_id", `String row.verification_id
+      ; "authority", completion_authority_to_yojson row.authority
+      ; "flaws", Rejection_flaws.to_yojson row.flaws
+      ; "progress", progress_to_yojson row.progress
+      ; "rejected_at", `String row.rejected_at
+      ]
+
+  let of_yojson = function
+    | `Assoc fields ->
+      (match by_name fields with
+       | [ "authority", authority
+         ; "flaws", flaws
+         ; "progress", progress
+         ; "rejected_at", `String rejected_at
+         ; "verification_id", `String verification_id
+         ]
+         when not (String.equal (String.trim verification_id) ""
+                   || String.equal (String.trim rejected_at) "") ->
+         let ( let* ) = Result.bind in
+         let* authority = completion_authority_of_yojson authority in
+         let* flaws = Rejection_flaws.of_yojson flaws in
+         let* progress = progress_of_yojson progress in
+         Ok { verification_id; authority; flaws; progress; rejected_at }
+       | _ ->
+         Error
+           "a flaw rejection holds exactly a non-blank verification_id and rejected_at, \
+            an authority, flaws and a progress")
+    | _ -> Error "a flaw rejection is not an object"
+
+  let list_to_yojson rows = `List (List.map to_yojson rows)
+
+  let list_of_yojson = function
+    | `List values ->
+      let rec read rows = function
+        | [] -> Ok (List.rev rows)
+        | value :: rest ->
+          Result.bind (of_yojson value) (fun row ->
+            if List.exists (fun other -> String.equal other.verification_id row.verification_id) rows
+            then Error ("verification " ^ row.verification_id ^ " has two flaw rejections")
+            else read (row :: rows) rest)
+      in
+      read [] values
+    | _ -> Error "the flaw rejections are not a list"
+end
 
 (** What the producer places before the authority: the evidence references
     of work it believes is finished. The request record the authority reads
@@ -552,6 +654,8 @@ type task = {
   execution_links: task_execution_links; [@default no_execution_links]
   handoff_context: stored_handoff_context option; [@default None]
   cycle_count: int; [@default 0]
+  (* The rejections that named flaws, oldest first. A release keeps them. *)
+  flaw_rejections: Flaw_rejection.t list; [@default []]
 } [@@deriving show, eq]
 
 type task_claim_block =
@@ -648,10 +752,17 @@ let task_to_yojson t =
     if t.cycle_count = 0 then with_handoff_context
     else with_handoff_context @ [(row_key Cycle_count, `Int t.cycle_count)]
   in
+  (* Omitted while no rejection named flaws. *)
+  let with_flaw_rejections = match t.flaw_rejections with
+    | [] -> with_cycle_count
+    | rows ->
+      with_cycle_count
+      @ [ (row_key Flaw_rejections, Flaw_rejection.list_to_yojson rows) ]
+  in
   (* Merge status fields into task *)
   match status_json with
-  | `Assoc status_fields -> `Assoc (with_cycle_count @ status_fields)
-  | _ -> `Assoc with_cycle_count
+  | `Assoc status_fields -> `Assoc (with_flaw_rejections @ status_fields)
+  | _ -> `Assoc with_flaw_rejections
 
 (* Listing row for keeper tools: identity, ordering, and claim state without
    the body. A live backlog row averages 2.0 KB of which handoff_context,
@@ -701,11 +812,18 @@ let task_of_yojson json =
       | handoff_json -> Some (stored_handoff_context_of_yojson handoff_json)
     in
     let cycle_count = Json_util.get_int json (row_key Cycle_count) |> Option.value ~default:0 in
+    (* A Task without the key has no such rejection; a value that does not
+       read refuses the Task, so no chain is read short. *)
+    let flaw_rejections_result =
+      match member (row_key Flaw_rejections) with
+      | None -> Ok []
+      | Some rows_json -> Flaw_rejection.list_of_yojson rows_json
+    in
     match
-      contract_result, execution_links_result,
+      contract_result, execution_links_result, flaw_rejections_result,
       task_status_of_yojson json
     with
-    | Ok contract, Ok execution_links, Ok task_status ->
+    | Ok contract, Ok execution_links, Ok flaw_rejections, Ok task_status ->
         Ok
             {
               id;
@@ -721,10 +839,12 @@ let task_of_yojson json =
               execution_links;
               handoff_context;
               cycle_count;
+              flaw_rejections;
             }
-    | Error error, _, _ -> Error ("task.contract corrupt: " ^ error)
-    | _, Error error, _ -> Error ("task.execution_links corrupt: " ^ error)
-    | _, _, Error error -> Error error
+    | Error error, _, _, _ -> Error ("task.contract corrupt: " ^ error)
+    | _, Error error, _, _ -> Error ("task.execution_links corrupt: " ^ error)
+    | _, _, Error error, _ -> Error ("task.flaw_rejections corrupt: " ^ error)
+    | _, _, _, Error error -> Error error
   with e -> Error (Printexc.to_string e)
 
 
@@ -1108,6 +1228,10 @@ let stored_task_of_yojson json =
       | Some (Status | Assignee | Claimed_at | Started_at | Submitted_at
              | Verification_id | Completed_at | Cancelled_by | Cancelled_at) ->
         if List.mem_assoc name rest then Error ("duplicate Task lifecycle field " ^ name)
+        else check seen_id rest
+      | Some Flaw_rejections ->
+        (* Two would leave the chain to whichever a reader takes first. *)
+        if List.mem_assoc name rest then Error ("duplicate Task field " ^ name)
         else check seen_id rest
       | Some (Title | Description | Priority | Files | Notes | Reason | Created_at | Created_by
              | Predecessor_task_id | Contract | Execution_links | Handoff_context

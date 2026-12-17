@@ -8,6 +8,8 @@ type t =
   | Mcp_outcome_unknown
   | Terminal_tool_completed
   | Reject_verdict_requires_reason
+  | Reject_verdict_flaws_unusable of { detail : string }
+  | Approve_verdict_takes_no_flaws
   | No_metrics_found_for_agent of { agent : string }
   | Invalid_agent_card_action of
       { action_quoted : string
@@ -25,6 +27,10 @@ let key = function
   | Terminal_tool_completed -> Prompt_names.tool_guidance_terminal_tool_completed
   | Reject_verdict_requires_reason ->
     Prompt_names.tool_guidance_reject_verdict_requires_reason
+  | Reject_verdict_flaws_unusable _ ->
+    Prompt_names.tool_guidance_reject_verdict_flaws_unusable
+  | Approve_verdict_takes_no_flaws ->
+    Prompt_names.tool_guidance_approve_verdict_takes_no_flaws
   | No_metrics_found_for_agent _ -> Prompt_names.tool_guidance_no_metrics_found_for_agent
   | Invalid_agent_card_action _ -> Prompt_names.tool_guidance_invalid_agent_card_action
 ;;
@@ -36,6 +42,8 @@ let vars = function
   | Mcp_outcome_unknown -> []
   | Terminal_tool_completed -> []
   | Reject_verdict_requires_reason -> []
+  | Reject_verdict_flaws_unusable { detail } -> [ "detail", detail ]
+  | Approve_verdict_takes_no_flaws -> []
   | No_metrics_found_for_agent { agent } -> [ "agent", agent ]
   | Invalid_agent_card_action { action_quoted; valid_actions } ->
     [ "action_quoted", action_quoted; "valid_actions", valid_actions ]
@@ -52,7 +60,9 @@ let fallback t =
   | Post_execution_hook_failed
   | Mcp_outcome_unknown
   | Terminal_tool_completed
-  | Reject_verdict_requires_reason -> key t
+  | Reject_verdict_requires_reason
+  | Approve_verdict_takes_no_flaws -> key t
+  | Reject_verdict_flaws_unusable { detail } -> "detail=" ^ detail
   | No_metrics_found_for_agent { agent } -> "agent=" ^ agent
   | Invalid_agent_card_action { action_quoted; valid_actions = _ } ->
     "action=" ^ action_quoted

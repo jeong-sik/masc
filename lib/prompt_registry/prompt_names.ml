@@ -756,6 +756,14 @@ let tool_guidance_reject_verdict_requires_reason =
   "tool_guidance.reject_verdict_requires_reason"
 ;;
 
+let tool_guidance_reject_verdict_flaws_unusable =
+  "tool_guidance.reject_verdict_flaws_unusable"
+;;
+
+let tool_guidance_approve_verdict_takes_no_flaws =
+  "tool_guidance.approve_verdict_takes_no_flaws"
+;;
+
 let tool_guidance_no_metrics_found_for_agent = "tool_guidance.no_metrics_found_for_agent"
 let tool_guidance_invalid_agent_card_action = "tool_guidance.invalid_agent_card_action"
 

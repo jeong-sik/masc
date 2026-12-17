@@ -1435,7 +1435,7 @@ let test_actual_partial_proof_and_nonverifying_boot () =
     let subject = V.subject original in
     let calls = ref 0 in
     let reason = "actual target measured" in
-    let decision = if rejected then AR.Reject reason else AR.Approve reason in
+    let decision = if rejected then AR.Reject { reason; flaws = None } else AR.Approve reason in
     let outcome = if rejected then Goal_verification.Refuted {reason} else Goal_verification.Proven in
     with_reviewer (actual_review decision calls) (fun () ->
       let receipt = checked (run store retained authority) in

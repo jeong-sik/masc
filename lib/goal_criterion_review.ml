@@ -77,8 +77,9 @@ let receipt_of_json json =
   let* result = field "result" fields |> decode Verifier_review_owner.result_of_json in
   let* tools = field "tools" fields |> decode (list Verification_run_registry.tool_observation_of_yojson) in
   Ok {original; result; tools}
-let has_reason (result : AR.review_result) = match result.verdict with
-  | Some (AR.Approve reason | AR.Reject reason) -> String.trim reason <> ""
+(* A Goal verdict states its reason and names no flaws. *)
+let admissible (result : AR.review_result) = match result.verdict with
+  | Some verdict -> Option.is_none (AR.goal_verdict_fault verdict)
   | None -> false
 let phase_to_json = function
   | Pending detail -> `Assoc ["state", `String "pending";
@@ -115,8 +116,8 @@ let phase_of_json json =
     let* receipt = field "receipt" fields |> decode receipt_of_json in
     (match state with
      | "judged" -> Ok (Judged receipt)
-     | "reviewed" when has_reason receipt.result -> Ok (Reviewed receipt)
-     | "deferred" when not (has_reason receipt.result) -> Ok (Deferred receipt)
+     | "reviewed" when admissible receipt.result -> Ok (Reviewed receipt)
+     | "deferred" when not (admissible receipt.result) -> Ok (Deferred receipt)
      | "superseded" -> Ok (Superseded receipt)
      | _ -> Error "Review phase disagrees with its structured verdict")
   | _ -> Error "Unknown Goal criterion review phase"
@@ -332,7 +333,7 @@ let settled_verdict ~previous (record : record) =
      | Reviewed receipt ->
        Some (match receipt.result.verdict with
          | Some (AR.Approve reason) -> Goal_event_row.Viable {reason}
-         | Some (AR.Reject reason) -> Goal_event_row.Needs_revision {reason}
+         | Some (AR.Reject {reason; flaws = _}) -> Goal_event_row.Needs_revision {reason}
          | None -> Goal_event_row.Deferred)
      | Deferred _ -> Some Goal_event_row.Deferred
      | Superseded _ -> Some Goal_event_row.Superseded
@@ -346,7 +347,7 @@ let publish config record =
       | Judged receipt ->
         if not (Goal_store.criterion_equal record.criterion (Goal_store.criterion_of_goal goal))
         then Ok (Superseded receipt)
-        else if has_reason receipt.result then Ok (Reviewed receipt) else Ok (Deferred receipt)
+        else if admissible receipt.result then Ok (Reviewed receipt) else Ok (Deferred receipt)
       | Reviewed receipt -> Ok (Reviewed receipt)
       | Deferred receipt -> Ok (Deferred receipt)
       | Superseded receipt -> Ok (Superseded receipt)
@@ -399,14 +400,14 @@ let project_fields current records goal = match records with
         | Superseded receipt -> "superseded", None, Some receipt
         | Reviewed receipt -> (match receipt.result.verdict with
             | Some (AR.Approve reason) -> "viable", Some reason, Some receipt
-            | Some (AR.Reject reason) -> "needs_revision", Some reason, Some receipt
+            | Some (AR.Reject {reason; flaws = _}) -> "needs_revision", Some reason, Some receipt
             | None -> "deferred", receipt.result.fallback_reason, Some receipt) in
       let Goal_store.Criterion {revision; _} = record.criterion in
       ["state", `String state; "request_id", `String record.request_id;
         "criterion_revision", `String revision;
         "reason", (match record.phase with
           | Reviewed receipt -> (match receipt.result.verdict with
-              | Some (AR.Approve reason | AR.Reject reason) -> `String reason
+              | Some (AR.Approve reason | AR.Reject {reason; flaws = _}) -> `String reason
               | None -> `Null)
           | Pending _ | Dispatching _ | Judged _ | Deferred _ | Execution_unknown _ | Superseded _ -> `Null);
         "detail", (match detail with None -> `Null | Some detail -> `String detail)]

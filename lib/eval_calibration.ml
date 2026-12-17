@@ -38,17 +38,20 @@ let label_verdict_of_string s = List.find_opt (fun v -> String.equal (label_verd
 let verdict_to_string = function
   | Task.Anti_rationalization.Approve "" -> "approve"
   | Task.Anti_rationalization.Approve reason -> "approve:" ^ reason
-  | Task.Anti_rationalization.Reject "" -> "reject"
-  | Task.Anti_rationalization.Reject reason -> "reject:" ^ reason
+  | Task.Anti_rationalization.Reject { reason = ""; flaws = _ } -> "reject"
+  | Task.Anti_rationalization.Reject { reason; flaws = _ } -> "reject:" ^ reason
 
 (* Machine verdicts preserve stated reasons for both outcomes:
-   "approve" / "approve:<reason>" and "reject" / "reject:<reason>". *)
+   "approve" / "approve:<reason>" and "reject" / "reject:<reason>". A
+   rejection's flaws are not in the text, so one reads back without them. *)
 let verdict_of_string raw =
   match String.split_on_char ':' raw with
   | "approve" :: reason_parts ->
       Some (Task.Anti_rationalization.Approve (String.concat ":" reason_parts))
   | "reject" :: reason_parts ->
-      Some (Task.Anti_rationalization.Reject (String.concat ":" reason_parts))
+      Some
+        (Task.Anti_rationalization.Reject
+           { reason = String.concat ":" reason_parts; flaws = None })
   | _ -> None
 
 let label_verdict_of_verdict = function

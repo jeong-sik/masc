@@ -1470,8 +1470,12 @@ let test_woken_turn_hears_where_its_text_goes () =
        (render Prompt_names.keeper_context_wake_reply_delivery_posts_to_origin
           [ "origin", Keeper_continuation_channel.describe slack; "surface", "slack" ]
         ^ "\n\n"
-        ^ render Prompt_names.keeper_context_slack_drawing [])
+        ^ render Prompt_names.keeper_context_wake_slack_drawing [])
        (prompt (Some slack)));
+  check bool "wake drawing omits final text channel guidance" false
+    (contains ~needle:"final text" (render Prompt_names.keeper_context_wake_slack_drawing []));
+  check bool "wake drawing makes the skill optional" true
+    (contains ~needle:"If you have keeper_skill" (render Prompt_names.keeper_context_wake_slack_drawing []));
   let keeper_route =
     match Keeper_continuation_channel.keeper ~keeper_name:"asking-keeper" with
     | Ok channel -> channel

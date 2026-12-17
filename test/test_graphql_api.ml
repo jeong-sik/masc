@@ -11930,7 +11930,22 @@ let create_wiki_connection_fixture ~base_path ~config =
     ~body:"needle-beta\n[Gamma](gamma.md)" ();
   put_wiki_page ~config ~now:1_700_172_800. ~slug:"gamma" ~title:"Gamma"
     ~source:"research" ~tags:[ "shared" ] ~body:"needle-gamma" ();
-  alpha_body, Tool_wiki.page_path ~base_path "gamma"
+  let gamma_path =
+    match Wiki_pages.load ~base_path with
+    | Error msg -> Alcotest.fail ("wiki fixture path read failed: " ^ msg)
+    | Ok loaded ->
+      (match
+         List.find_map
+           (function
+             | Wiki_pages.Loaded_readable page when String.equal page.slug "gamma" ->
+                 Some page.file
+             | Wiki_pages.Loaded_readable _ | Wiki_pages.Loaded_unreadable _ -> None)
+           loaded
+       with
+       | Some path -> path
+       | None -> Alcotest.fail "wiki fixture gamma is missing")
+  in
+  alpha_body, gamma_path
 
 let wiki_connection_slugs pages =
   let open Yojson.Safe.Util in

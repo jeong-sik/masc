@@ -2257,6 +2257,46 @@ let names_slack = function
   | None -> false
 ;;
 
+(* The writer's workspace of a thread message that names none, from
+   [users.info]. All lookups of one read share one Slack call's time limit,
+   so a thread of many writers adds at most that much to the read; a writer
+   asked after it runs out, or whose lookup fails, keeps no workspace and no
+   link can find them. [unfilled] lists those writers with the reason. *)
+let slack_writer_team_lookup ~token =
+  let clock = Eio_context.get_clock_opt () in
+  let deadline =
+    Option.map
+      (fun clock -> clock, Eio.Time.now clock +. Slack_rest_client.default_http_timeout_sec)
+      clock
+  in
+  let missed = ref [] in
+  let miss user_id reason =
+    missed := (user_id, reason) :: !missed;
+    None
+  in
+  let team_of ~user_id =
+    let time_left =
+      Option.map (fun (clock, deadline) -> deadline -. Eio.Time.now clock) deadline
+    in
+    match time_left with
+    | Some left when left <= 0. -> miss user_id "the lookup time ran out"
+    | Some _ | None ->
+      (match
+         Slack_rest_client.users_info ?clock ?timeout_sec:time_left ~token ~user_id ()
+       with
+       | Error error ->
+         miss user_id
+           ("users.info: " ^ Format.asprintf "%a" Slack_rest_client.pp_error error)
+       | Ok info ->
+         (match Slack_user_kind.of_user_info info with
+          | Slack_user_kind.Person { team_id } -> Some team_id
+          | Slack_user_kind.Bot -> None
+          | Slack_user_kind.Unknown ->
+            miss user_id "users.info left out is_bot or team_id"))
+  in
+  team_of, fun () -> List.rev !missed
+;;
+
 let handle_slack_thread_read ~(meta : keeper_meta) ~args =
   match
     ( strict_string_opt "surface" args
@@ -2324,6 +2364,19 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~args =
                    (Format.asprintf "%a" Slack_rest_client.pp_error error);
                  slack_read_error ~what:"thread" error
                | Ok page ->
+                 let team_of, unfilled = slack_writer_team_lookup ~token in
+                 let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
+                 (match unfilled () with
+                  | [] -> ()
+                  | (user_id, reason) :: _ as missed ->
+                    Log.Keeper.warn
+                      ~keeper_name:meta.name
+                      "slack_thread_read channel=%s: %d writer(s) without a workspace, \
+                       first user=%s: %s"
+                      channel_id
+                      (List.length missed)
+                      user_id
+                      reason);
                  Log.Keeper.info
                    ~keeper_name:meta.name
                    "slack_thread_read channel=%s thread_ts=%s count=%d"

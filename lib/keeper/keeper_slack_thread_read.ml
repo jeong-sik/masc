@@ -57,10 +57,31 @@ let reaction_json (reaction : Rest.message_reaction) : Yojson.Safe.t =
     ]
 ;;
 
+let with_writer_teams ~team_of (page : Rest.conversations_replies_ok) =
+  let asked = Hashtbl.create 8 in
+  let team_of_writer user_id =
+    match Hashtbl.find_opt asked user_id with
+    | Some team -> team
+    | None ->
+      let team = team_of ~user_id in
+      Hashtbl.replace asked user_id team;
+      team
+  in
+  let fill ({ Rest.message; _ } as item : Rest.thread_message) =
+    match message.Rest.user_id, message.Rest.bot_id, message.Rest.team_id with
+    | Some user_id, None, None when not (String.equal (String.trim user_id) "") ->
+      { item with message = { message with team_id = team_of_writer user_id } }
+    | Some _, None, None | None, (Some _ | None), (Some _ | None)
+    | Some _, Some _, (Some _ | None) | Some _, None, Some _ -> item
+  in
+  { page with Rest.messages = List.map fill page.Rest.messages }
+;;
+
 let message_json { Rest.message; files; reactions } : Yojson.Safe.t =
   `Assoc
     ([ "ts", `String message.Rest.ts ]
      @ optional "user_id" message.Rest.user_id
+     @ optional "team_id" message.Rest.team_id
      @ optional "bot_id" message.Rest.bot_id
      @ optional "subtype" message.Rest.subtype
      @ optional "thread_ts" message.Rest.thread_ts

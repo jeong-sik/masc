@@ -22,7 +22,7 @@ let reaction ?(channel_id = Rig.channel) ?(conversation = Some Gw.Public_channel
 
 let reply : Slack_rest_client.thread_message =
   { message =
-      { ts = message_ts; user_id = Some Rig.own_bot; bot_id = None; subtype = None
+      { ts = message_ts; user_id = Some Rig.own_bot; team_id = None; bot_id = None; subtype = None
       ; thread_ts = Some root_ts; text = "배포할까요?\n지금은 조용해요." }
   ; files = []
   ; reactions = []

@@ -36,7 +36,7 @@ Keeper 앱은 워크스페이스마다 둘 수 있는데, 계정을 확인하는
 | 로그인 클라이언트 | `auth/config.json` 의 slack 항목, `Slack_link_routes.t.slack` | 서버에 하나. 그 앱의 워크스페이스 계정만 로그인된다 |
 | 보낸 사람 판정 | `lib/slack_sender_access.mli` `decide` | `(sender_team_id, sender_user_id)` 로 연결·손님을 찾는다 |
 | 돌려보내는 안내 | `lib/server/server_slack_sender_gate.ml` `not_linked_notice`, `link_page_url` | 턴 길에서만, 보낸 사람에게만 보이는 ephemeral 로 연결 화면 주소를 준다 |
-| 보낸 사람의 워크스페이스 | `Slack_gateway_state.sender_team_id` | 이벤트의 `user_team`(없으면 `team`). Slack Connect 에서는 앱 워크스페이스와 다르다 |
+| 보낸 사람의 워크스페이스 | `Slack_writer_team.of_message` | 이벤트의 `user_team`(없으면 `team`). Slack Connect 에서는 앱 워크스페이스와 다르다 |
 | 연결 규칙 | `lib/auth/authz_slack_link_state.mli` | 활성 사람이 자기 자신에게만 연결한다. Slack 계정 하나에 살아 있는 연결은 하나다 |
 
 ## 2. 결정

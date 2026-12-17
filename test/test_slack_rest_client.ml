@@ -449,6 +449,26 @@ let test_parse_conversations_replies_page () =
            check string "reply text" "reply" reply.R.message.R.text
        | messages -> failf "expected two messages, got %d" (List.length messages))
 
+(* A writer's workspace is [user_team], else [team], of each message; a
+   message naming neither, or only a blank one, has none. *)
+let test_replies_message_carries_writer_team () =
+  let body =
+    {|{"ok":true,"messages":[|}
+    ^ {|{"ts":"1700000000.000100","user":"U1","user_team":"T1","team":"T2","text":"a"},|}
+    ^ {|{"ts":"1700000001.000100","user":"U2","team":"T3","text":"b"},|}
+    ^ {|{"ts":"1700000002.000100","user":"U3","user_team":" ","team":"T4","text":"c"},|}
+    ^ {|{"ts":"1700000003.000100","user":"U4","user_team":"","text":"d"},|}
+    ^ {|{"ts":"1700000004.000100","user":"U5","user_team":7,"text":"e"},|}
+    ^ {|{"ts":"1700000005.000100","bot_id":"B1","text":"f"}],|}
+    ^ {|"has_more":false}|}
+  in
+  match R.parse_conversations_replies_response ~status:200 ~body with
+  | Error e -> failf "expected Ok, got %a" R.pp_error e
+  | Ok page ->
+      check (list (option string)) "writer teams"
+        [ Some "T1"; Some "T3"; Some "T4"; None; None; None ]
+        (List.map (fun m -> m.R.message.R.team_id) page.R.messages)
+
 let test_replies_page_continuation () =
   let replies tail =
     R.parse_conversations_replies_response ~status:200
@@ -836,6 +856,8 @@ let () =
           test_case "request for one message" `Quick test_build_thread_message_request;
           test_case "a page keeps thread_ts, author, text and cursor" `Quick
             test_parse_conversations_replies_page;
+          test_case "a message carries its writer's workspace" `Quick
+            test_replies_message_carries_writer_team;
           test_case "replies follow a usable cursor and preserve history markers" `Quick
             test_replies_page_continuation;
           test_case "unreadable replies are not Slack refusals" `Quick

@@ -91,23 +91,6 @@ type app_context_entity =
 
 val format_app_context_entity : app_context_entity -> string
 
-(** The workspace of the person who wrote a [message] or [app_mention]
-    event: [user_team], else [team], of the event; [None] when it names
-    neither, or names one empty.
-
-    A Slack link holds the team of the Sign in with Slack ID token's
-    [https://slack.com/team_id] claim, the workspace the person signed in to,
-    so the sender's own workspace finds it. Slack documents [user_team] as
-    "the team the user sending the message belongs to" and [team] as "the
-    workspace where the event is happening", which is the writer's own
-    outside a shared channel
-    (https://docs.slack.dev/enterprise/developing-for-enterprise-orgs, The
-    Events API). The wrapper's [team_id] mirrors the first authorization, the
-    workspace the app was installed in
-    (https://docs.slack.dev/apis/slack-connect), and is never read for the
-    sender. *)
-val sender_team_id : Yojson.Safe.t -> string option
-
 (** A Slack event inside an [events_api] envelope ([payload.event]). Closed sum of
     the events this gateway surfaces to the caller; others are {!Ignored_event}.
 
@@ -144,7 +127,7 @@ type slack_event =
               [None] when the wrapper names none, or the event was decoded
               without one. *)
       ; sender_team_id : string option
-          (** The writer's own workspace ({!sender_team_id}). In a Slack
+          (** The writer's own workspace ({!Slack_writer_team.of_message}). In a Slack
               Connect channel it differs from [team_id]. *)
       ; context_entities : app_context_entity list
           (** What the user is viewing in Slack when [app_context_changed] is
@@ -163,7 +146,7 @@ type slack_event =
           (** The workspace the Events API wrapper names ([payload.team_id]),
               as on the [message] event of the same mention. *)
       ; sender_team_id : string option
-          (** The writer's own workspace ({!sender_team_id}). *)
+          (** The writer's own workspace ({!Slack_writer_team.of_message}). *)
       }
   | Reaction_added of
       { channel_id : string

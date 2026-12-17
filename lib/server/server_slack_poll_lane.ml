@@ -143,7 +143,9 @@ let decode_message = function
     let optional key = Result.bind (field key fields) optional_string in
     let* user_id = optional "user" in let* bot_id = optional "bot" in
     let* subtype = optional "subtype" in let* thread_ts = optional "thread" in
-    Ok { Rest.ts; text; user_id; bot_id; subtype; thread_ts }
+    (* The checkpoint keeps no writer's workspace: [publish] puts a message in
+       the recent ring by user id alone, so nothing downstream reads it. *)
+    Ok { Rest.ts; text; user_id; team_id = None; bot_id; subtype; thread_ts }
   | _ -> Error "checkpoint message object expected"
 let messages_field fields =
   let* json = field "messages" fields in match json with

@@ -533,6 +533,7 @@ let bots_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~bot_id ()
 type history_message = {
   ts : string;
   user_id : string option;   (* Absent when the author is an app/bot. *)
+  team_id : string option;   (* The writer's workspace: Slack_writer_team. *)
   bot_id : string option;    (* Present for app/bot authors. *)
   subtype : string option;   (* Present for message_changed, joins, … *)
   thread_ts : string option; (* Present when this is a thread reply. *)
@@ -678,6 +679,7 @@ let parse_messages_page method_ ~decode ~status ~body =
                    let msg =
                      { ts
                      ; user_id = yojson_string_field "user" item
+                     ; team_id = Slack_writer_team.of_message item
                      ; bot_id = yojson_string_field "bot_id" item
                      ; subtype = yojson_string_field "subtype" item
                      ; thread_ts = yojson_string_field "thread_ts" item

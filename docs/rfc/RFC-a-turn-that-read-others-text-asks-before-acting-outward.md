@@ -126,9 +126,11 @@ type identity =
 - 신원은 글을 받은 자리에서 호스트가 적는다. 모델이 고르지 않고, 글에서 읽어 내지 않는다.
 - 상대값을 적지 않는다. 같은 세션에서 X 의 턴에 주인공의 글이던 것이 Y 의 턴에서는 남의 글이다.
 - Slack 글의 workspace
-  - 연결과 손님 허락은 workspace 와 user id 의 쌍으로 찾는다(`lib/slack_sender_access.mli:13-15`). 스레드 메시지 형식에는 workspace 칸이 없다(`lib/gate/slack_rest_client.mli:335-342`).
-  - 1층에서 Slack 메시지의 글쓴이 workspace 칸을 읽는다. 칸 이름은 Slack 문서로 확인한다(확인 필요).
-  - 칸이 없으면 `team = None` 이다. Slack Connect 채널에서 앱이 설치된 workspace 로 채우면 틀린다. 채우지 않는다.
+  - 연결과 손님 허락은 workspace 와 user id 의 쌍으로 찾는다(`lib/slack_sender_access.mli:13-15`).
+  - 글쓴이 workspace 는 메시지의 `user_team`, 없으면 `team` 이다(`Slack_writer_team.of_message`). Events API 문서가 두 칸을 적는다. 턴 길의 이벤트와 스레드 읽기의 메시지가 같은 규칙을 쓴다.
+  - `conversations.replies`·`conversations.history` 문서는 메시지에 workspace 칸을 적지 않는다. 두 칸이 다 없으면 `users.info` 의 `team_id` 로 채운다. 글쓴이마다 한 번 묻는다.
+  - 주인공이 스레드에 쓴 글도 칸이 없을 수 있다. 채우지 않으면 `team = None` 이 되어 주인공의 글이 `Unknown` 으로 읽힌다. user id 만으로 연결을 찾지 않는다. 연결은 workspace 와 user id 의 쌍이기 때문이다.
+  - 물어도 모르면 `team = None` 이다. Slack Connect 채널에서 앱이 설치된 workspace 로 채우면 틀린다. 그 값으로는 채우지 않는다.
 - 대시보드 메시지: 턴 길이 보낸 사람의 masc 사람을 확인했으면 `Masc_person`. 계정 없이 도는 설치는 `Operator_console`. 1층에서 대시보드 턴 길이 보낸 사람을 싣는지 확인한다(확인 필요). 싣지 못하면 `Unknown` 이다.
 - 에이전트 세션의 메시지는 `Unknown` 이다. 이름을 아무도 확인하지 않았다.
 - Keeper 가 쓴 글(위임 메시지, 이 Keeper 의 이전 답)은 신원이 아니다. 그 글은 쓴 세션의 기록에서 나왔고, 그 기록을 함께 싣는다(§3.5).

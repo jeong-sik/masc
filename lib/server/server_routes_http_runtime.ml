@@ -149,13 +149,11 @@ let health_stat_is_settled ~now st =
   now -. st.hf_mtime >= 0.05 && now -. st.hf_ctime >= 0.05
 
 type cached_dashboard_surface_status = {
-  ds_env_key : string option * string option * string option;
+  ds_assets_dir : string option;
   ds_index_path : string;
   ds_index_stat : health_file_stat;
   ds_stamp_path : string option;
   ds_stamp_stat : health_file_stat option;
-  ds_manifest_path : string option;
-  ds_manifest_stat : health_file_stat option;
   ds_identity_stats : (string * health_file_stat option) list;
   ds_json : Yojson.Safe.t;
 }
@@ -170,12 +168,7 @@ let equal_opt_health_stat a b =
   | Some _, None | None, Some _ -> false
 
 let cached_dashboard_surface_status_json () =
-  let manifest_path = Sys.getenv_opt "MASC_INSTALLED_RELEASE_MANIFEST" in
-  let env_key =
-    ( (Host_config.from_env ()).assets_dir
-    , Sys.getenv_opt "MASC_LAUNCH_SOURCE_ROOT"
-    , manifest_path )
-  in
+  let assets_dir = (Host_config.from_env ()).assets_dir in
   let now = Time_compat.now () in
   let identity_paths =
     match Installed_dashboard.current () with
@@ -198,18 +191,15 @@ let cached_dashboard_surface_status_json () =
       Stdlib.Mutex.protect dashboard_surface_status_cache_mu (fun () ->
         !dashboard_surface_status_cache)
     with
-    | Some cached when cached.ds_env_key = env_key ->
+    | Some cached when Option.equal String.equal cached.ds_assets_dir assets_dir ->
       let idx_st = health_stat_regular_opt cached.ds_index_path in
       let stamp_st = stat_opt_of_path cached.ds_stamp_path in
-      let manifest_st = stat_opt_of_path cached.ds_manifest_path in
       (match idx_st with
        | Some st
          when equal_health_file_stat st cached.ds_index_stat
               && health_stat_is_settled ~now st
               && equal_opt_health_stat stamp_st cached.ds_stamp_stat
               && opt_stat_settled ~now stamp_st
-              && equal_opt_health_stat manifest_st cached.ds_manifest_stat
-              && opt_stat_settled ~now manifest_st
               && List.equal
                    (fun (path_a, a) (path_b, b) ->
                       String.equal path_a path_b && equal_opt_health_stat a b)
@@ -235,7 +225,6 @@ let cached_dashboard_surface_status_json () =
     let stamp_path = Json_util.assoc_string_opt "build_stamp_path" json in
     let idx_st = stat_opt_of_path index_path in
     let stamp_st = stat_opt_of_path stamp_path in
-    let manifest_st = stat_opt_of_path manifest_path in
     let identity_st = identity_stats () in
     let now_after = Time_compat.now () in
     let opt_present_and_settled path st =
@@ -249,20 +238,17 @@ let cached_dashboard_surface_status_json () =
        when status_is_ok
             && health_stat_is_settled ~now:now_after idx_stat
             && opt_present_and_settled stamp_path stamp_st
-            && opt_present_and_settled manifest_path manifest_st
             && List.for_all
                  (fun (path, st) -> opt_present_and_settled (Some path) st)
                  identity_st ->
        Stdlib.Mutex.protect dashboard_surface_status_cache_mu (fun () ->
          dashboard_surface_status_cache :=
            Some
-             { ds_env_key = env_key
+             { ds_assets_dir = assets_dir
              ; ds_index_path = idx_path
              ; ds_index_stat = idx_stat
              ; ds_stamp_path = stamp_path
              ; ds_stamp_stat = stamp_st
-             ; ds_manifest_path = manifest_path
-             ; ds_manifest_stat = manifest_st
              ; ds_identity_stats = identity_st
              ; ds_json = json
              })

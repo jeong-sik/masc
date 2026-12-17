@@ -21,9 +21,17 @@ describe('wait notice', () => {
     ['another kind of notice', { kind: 'shell', source: 'asks', path: '/work/inbox/a' }],
     ['an unknown list', { kind: 'wait', source: 'verification', path: '/work/inbox/a' }],
     ['a path off the dashboard', { kind: 'wait', source: 'asks', path: 'https://evil.example/' }],
+    ['a path to another origin', { kind: 'wait', source: 'asks', path: '//evil.example/work/inbox' }],
+    ['a path off the Inbox', { kind: 'wait', source: 'asks', path: '/work/inboxes' }],
     ['no data', undefined],
   ])('leaves %s alone', (_label, value) => {
     expect(readWaitNoticeData(value)).toBeNull()
+  })
+
+  it('takes the Inbox and the items below it as paths', () => {
+    for (const path of ['/work/inbox', '/work/inbox/a', '/work/inbox?source=tool_approval']) {
+      expect(readWaitNoticeData(waitNoticeData('asks', path))?.path).toBe(path)
+    }
   })
 
   it('reads the message a clicked notice sends', () => {

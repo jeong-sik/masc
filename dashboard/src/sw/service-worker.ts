@@ -19,17 +19,19 @@ self.addEventListener('install', () => {
   void self.skipWaiting()
 })
 
-async function windowUrls(): Promise<readonly string[]> {
+/** The open windows of this origin. Without the list a push still shows, and
+ *  sounds, and a click opens a new window. */
+async function windowClients(): Promise<readonly WindowClient[]> {
   try {
-    return (await self.clients.matchAll(WINDOWS)).map((client) => client.url)
+    return await self.clients.matchAll(WINDOWS)
   } catch {
-    // Without the list the push still shows, and sounds.
     return []
   }
 }
 
 async function showPush(text: string | null): Promise<void> {
-  const plan = pushNoticePlan(readPushedWait(text), await windowUrls())
+  const windows = await windowClients()
+  const plan = pushNoticePlan(readPushedWait(text), windows.map((client) => client.url))
   await self.registration.showNotification(plan.title, plan.options)
 }
 
@@ -38,17 +40,17 @@ self.addEventListener('push', (event) => {
 })
 
 async function openNotice(data: unknown): Promise<void> {
-  const plan = clickPlan(data, await self.clients.matchAll(WINDOWS))
-  switch (plan.kind) {
-    case 'focus': {
+  const plan = clickPlan(data, await windowClients())
+  if (plan.kind === 'focus') {
+    try {
       const focused = await plan.window.focus()
       focused.postMessage(plan.message)
       return
+    } catch {
+      // The browser refused to bring the window forward: open the item anew.
     }
-    case 'open':
-      await self.clients.openWindow(plan.url)
-      return
   }
+  await self.clients.openWindow(plan.url)
 }
 
 self.addEventListener('notificationclick', (event) => {

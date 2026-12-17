@@ -2,18 +2,27 @@
  * What a browser notice of one wait carries, whether the page shows it or the
  * service worker shows it for a push. Both use one tag per wait, so a later
  * notice of the wait replaces an earlier one instead of stacking (WHATWG
- * Notifications, "tag"), and one data shape, so a reopened page can find the
- * notices of waits that ended.
+ * Notifications, "tag"; Safari keeps both, https://webkit.org/b/258922), and
+ * one data shape, so a reopened page can find the notices of waits that ended.
  *
  * The path is the item's Inbox address. The server's push carries the same
  * address (`inbox_path` in lib/server/server_operator_waiting.ml) as the page's
  * `inboxItemPath`.
  */
 
-/** The lists whose rows wait for a person, by the dashboard's names. */
-export type WaitSource = 'approvals' | 'asks' | 'gate' | 'planning'
+import { ROUTE } from '../../routes/paths'
 
-const WAIT_SOURCES: readonly WaitSource[] = ['approvals', 'asks', 'gate', 'planning']
+/** The lists whose rows wait for a person, by the dashboard's names. */
+const WAIT_SOURCES = ['approvals', 'asks', 'gate', 'planning'] as const
+export type WaitSource = (typeof WAIT_SOURCES)[number]
+
+/** The dashboard's service worker: the server serves its script at this exact
+ *  path (lib/server/server_routes_http_pages.ml), so its scope is the folder. */
+export const DASHBOARD_WORKER_SCOPE = '/dashboard/'
+export const DASHBOARD_WORKER_URL = `${DASHBOARD_WORKER_SCOPE}sw.js`
+/** The icon of a wait's notice, from the page or from a push. */
+export const WAIT_NOTICE_ICON = `${DASHBOARD_WORKER_SCOPE}assets/icons/icon-192.png`
+
 const WAIT_TAG_PREFIX = 'masc.wait:'
 const WAIT_KIND = 'wait'
 const OPEN_WAIT_KIND = 'open-wait'
@@ -50,9 +59,12 @@ export function readWaitSource(value: unknown): WaitSource | null {
   return WAIT_SOURCES.find((source) => source === value) ?? null
 }
 
-/** The path of an Inbox item: the dashboard's routes all start with a slash. */
+/** The Inbox route or an item below it: the only places a wait leads to. */
 export function readWaitPath(value: unknown): string | null {
-  return typeof value === 'string' && value.startsWith('/') ? value : null
+  if (typeof value !== 'string') return null
+  const rest = value.slice(ROUTE.workInbox.length)
+  const inInbox = value.startsWith(ROUTE.workInbox) && (rest === '' || rest.startsWith('/') || rest.startsWith('?'))
+  return inInbox ? value : null
 }
 
 /** A notice's data when it is a wait's, else null: other notices keep theirs. */

@@ -136,8 +136,8 @@ val dashboard_root_file_path : dashboard_root_file -> string
 val serve_dashboard_root_file :
   dashboard_root_file -> Httpun.Request.t -> Http_reqd.t -> unit
 (** {!serve_dashboard_static} with the file's own content type and
-    {!dashboard_index_cache_control}: a browser reads both again on every
-    visit. *)
+    {!dashboard_index_cache_control}: the name stays when the content
+    changes, so no copy may be kept. *)
 
 (** {1 Server-state helpers} *)
 

@@ -2,7 +2,7 @@
   "name": "MASC Dashboard",
   "short_name": "MASC",
   "start_url": "/dashboard/",
-  "scope": "/dashboard/",
+  "scope": "/dashboard",
   "display": "standalone",
   "background_color": "#35283d",
   "icons": [

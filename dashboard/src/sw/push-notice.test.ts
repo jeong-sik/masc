@@ -33,6 +33,7 @@ describe('readPushedWait', () => {
     ['not JSON', 'not json'],
     ['an unknown list', JSON.stringify({ source: 'mail', path: '/work/inbox/a', title: 't', body: 'b' })],
     ['a path that is not a route', JSON.stringify({ source: 'asks', path: 'https://evil.example/', title: 't', body: 'b' })],
+    ['a path off the Inbox', JSON.stringify({ source: 'asks', path: '/settings', title: 't', body: 'b' })],
     ['no title', JSON.stringify({ source: 'asks', path: '/work/inbox/a', body: 'b' })],
   ])('gives nothing for %s', (_label, text) => {
     expect(readPushedWait(text)).toBeNull()
@@ -81,12 +82,13 @@ describe('pushNoticePlan', () => {
 describe('clickPlan', () => {
   const data = { kind: 'wait', source: 'asks', path: '/work/inbox/ask-1' }
 
-  it('brings a dashboard window forward and tells it the path', () => {
+  it('brings a dashboard window forward and tells it the path, with a new window to fall back to', () => {
     const windows = [{ url: 'https://masc.example/other' }, { url: dashboard }]
     expect(clickPlan(data, windows)).toEqual({
       kind: 'focus',
       window: windows[1],
       message: { kind: 'open-wait', path: '/work/inbox/ask-1' },
+      url: '/dashboard/#/work/inbox/ask-1',
     })
   })
 

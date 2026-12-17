@@ -33,6 +33,9 @@ export function serviceWorkerPlugin(): Plugin {
         configFile: false,
         publicDir: false,
         logLevel: 'warn',
+        // Library mode leaves `process.env` as it is, and a worker has no
+        // `process`: a dependency that reads it would stop the worker loading.
+        define: { 'process.env.NODE_ENV': JSON.stringify('production') },
         build: {
           write: false,
           emptyOutDir: false,

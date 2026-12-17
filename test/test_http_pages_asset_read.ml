@@ -595,6 +595,9 @@ let test_dashboard_root_files_answer_their_own_type_uncached () =
       [ Pages.Service_worker, "application/javascript; charset=utf-8", "addEventListener('push'"
       ; Pages.Web_app_manifest, "application/manifest+json", "MASC Dashboard"
       ];
+    check (pair int bool) "HTTP/2 sends the worker" (200, true)
+      (let status, body = http2_dashboard_asset_response "/dashboard/sw.js" in
+       status, String_util.contains_substring body "addEventListener('push'");
     Unix.unlink (Filename.concat root "sw.js");
     let status, (_ : string) = http1_dashboard_asset_response "/dashboard/sw.js" in
     check int "a missing worker is a 404, not the page shell" 404 status)
@@ -896,8 +899,9 @@ let () =
         ; test_case "links stay refused" `Quick test_load_still_refuses_links
         ] )
     ; ( "dashboard_etag"
-      , [ test_case "body content hash" `Quick test_dashboard_etag_of_body_content_hash
-        ; test_case "the worker and manifest answer their own type, uncached" `Quick
+      , [ test_case "body content hash" `Quick test_dashboard_etag_of_body_content_hash ] )
+    ; ( "dashboard_root_files"
+      , [ test_case "the worker and manifest answer their own type, uncached" `Quick
             test_dashboard_root_files_answer_their_own_type_uncached
         ] )
     ; ( "env_helper"

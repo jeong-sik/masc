@@ -7,6 +7,8 @@
 
 import { ROUTE } from '../routes/paths'
 import {
+  DASHBOARD_WORKER_SCOPE,
+  WAIT_NOTICE_ICON,
   openWaitMessage,
   readWaitNoticeData,
   readWaitPath,
@@ -25,7 +27,7 @@ export interface PushedWait {
 }
 
 /** The options the worker passes to `showNotification`. TypeScript's DOM types
- *  leave out `renotify`, which Chrome and Firefox read. */
+ *  leave out `renotify`; only Chromium reads it. */
 export interface NoticeOptions {
   readonly body: string
   readonly tag: string
@@ -39,13 +41,14 @@ export interface NoticePlan {
   readonly options: NoticeOptions
 }
 
+/** Both kinds carry the URL to open: a window that cannot be focused falls
+ *  back to a new one. */
 export type ClickPlan<Window> =
-  | { readonly kind: 'focus'; readonly window: Window; readonly message: OpenWaitMessage }
+  | { readonly kind: 'focus'; readonly window: Window; readonly message: OpenWaitMessage; readonly url: string }
   | { readonly kind: 'open'; readonly url: string }
 
-const DASHBOARD_PATH = '/dashboard'
-const DASHBOARD_PREFIX = `${DASHBOARD_PATH}/`
-const NOTICE_ICON = `${DASHBOARD_PREFIX}assets/icons/icon-192.png`
+/** The dashboard without its trailing slash: `/` sends a browser there. */
+const DASHBOARD_PATH = DASHBOARD_WORKER_SCOPE.slice(0, -1)
 
 /** Shown when a push cannot be read: a push that shows nothing makes Safari
  *  take the permission back. */
@@ -86,7 +89,7 @@ export function isDashboardWindow(url: string): boolean {
   } catch {
     return false
   }
-  return pathname === DASHBOARD_PATH || pathname.startsWith(DASHBOARD_PREFIX)
+  return pathname === DASHBOARD_PATH || pathname.startsWith(DASHBOARD_WORKER_SCOPE)
 }
 
 /**
@@ -99,7 +102,7 @@ export function pushNoticePlan(wait: PushedWait | null, windowUrls: readonly str
   if (wait === null) {
     return {
       title: UNREADABLE_PUSH_TITLE,
-      options: { body: UNREADABLE_PUSH_BODY, tag: UNREADABLE_PUSH_TAG, icon: NOTICE_ICON, renotify: true },
+      options: { body: UNREADABLE_PUSH_BODY, tag: UNREADABLE_PUSH_TAG, icon: WAIT_NOTICE_ICON, renotify: true },
     }
   }
   return {
@@ -107,7 +110,7 @@ export function pushNoticePlan(wait: PushedWait | null, windowUrls: readonly str
     options: {
       body: wait.body,
       tag: waitNoticeTag(wait.data.path),
-      icon: NOTICE_ICON,
+      icon: WAIT_NOTICE_ICON,
       renotify: !windowUrls.some(isDashboardWindow),
       data: wait.data,
     },
@@ -121,8 +124,7 @@ export function clickPlan<Window extends { readonly url: string }>(
   windows: readonly Window[],
 ): ClickPlan<Window> {
   const path = readWaitNoticeData(data)?.path ?? ROUTE.workInbox
+  const url = `${DASHBOARD_WORKER_SCOPE}#${path}`
   const window = windows.find((candidate) => isDashboardWindow(candidate.url))
-  return window === undefined
-    ? { kind: 'open', url: `${DASHBOARD_PREFIX}#${path}` }
-    : { kind: 'focus', window, message: openWaitMessage(path) }
+  return window === undefined ? { kind: 'open', url } : { kind: 'focus', window, message: openWaitMessage(path), url }
 }

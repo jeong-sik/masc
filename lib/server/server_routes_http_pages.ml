@@ -595,9 +595,10 @@ let dashboard_assets_unavailable reqd =
 let serve_dashboard_static name request reqd =
   serve_dashboard_asset ~headers:[] ~unavailable:dashboard_assets_unavailable name request reqd
 
-(* The files the dashboard keeps at its root under fixed names. A browser
-   reads them again on every visit (a service worker is checked for an update
-   on each navigation), so they are never cached, like index.html. *)
+(* The files the dashboard keeps at its root under fixed names. Their names
+   do not change when their content does, unlike the hashed assets, so a
+   cached copy would keep an old worker or manifest: like index.html they are
+   never cached. *)
 type dashboard_root_file =
   | Service_worker
   | Web_app_manifest

@@ -1,5 +1,405 @@
 ## [Unreleased]
 
+## [0.85.0] - 2026-12-17
+
+### Upgrade notes
+
+- If you ran with `MASC_TELEMETRY_ENABLED=false`, telemetry files are written
+  again after the upgrade. `MASC_TELEMETRY_MAX_BYTES` (50 MiB by default)
+  limits their total size by deleting the oldest days first; the current
+  day's file is never deleted, so a busy day can exceed the limit (#60386).
+- Reload a dashboard tab that was open before the update before you generate an
+  AI cover there: the earlier page sends `topic`, which the server now refuses
+  (#60433).
+- After the `trpg-table` package is updated, reload any TRPG screen tab that
+  was open: a tab of the earlier page draws the new dice as `undefined`. A tab
+  of this page loads itself again on later updates (#60437).
+- Update `trpg-table` while no narration is pending. The game master's prompt
+  and the narration request changed, so the host answers a narration it
+  already holds with `request_id_reused`. The table then asks its decision
+  question once: asking again or answering in words asks for the narration
+  again, and ending or skipping the question ends the campaign (#60437).
+- Roll `trpg-table` back to a package from before #60437 only for a table
+  whose operator never answered a decision question in words. Such an answer
+  writes a `decision_written` line to the table's log, and the earlier
+  package stops on that log with `an event has no kind 'decision_written'`;
+  that campaign cannot be continued there (#60449).
+- Remove `request_hold_seconds = 0` and `panel_pickup_hold_seconds = 0` from
+  `station.toml` before upgrading. The station now refuses 0, and a worker
+  that starts with it stops at load (#60463).
+
+### Added
+
+- A Keeper reads files posted in a Slack Connect channel. Slack's event names such a file by ID only, so the turn asks `files.info` for its name, type, size and download URL before it decides. A file Slack refuses to describe adds one line with Slack's reason, such as `missing_scope` (#60375).
+- `keeper_surface_read` with `mode=thread` lists each Slack message's files (ID, name, type, size) and reactions (emoji, count, users). A file posted with no text no longer reads as an empty message. The `slack-keeper` skill says when a reaction is enough of an answer, and which emoji to leave to MASC's turn marks (#60376).
+- When a person puts an emoji on a Slack message the Keeper wrote, the Keeper gets a turn and answers in that message's thread. The turn's text names the emoji and quotes the start of the message. Each time a person adds an emoji counts once, even when Slack sends the event again; removing it and adding it back starts another turn. A bot's, a guest's or an unlinked person's reaction starts no turn, and a reaction on any other message is still only counted. Slack's stop button does not stop such a turn; the dashboard does (#60383).
+- The dashboard now says, beside an open question asked in Slack, that the
+  Keeper can continue in that Slack conversation after the answer, and that
+  others there can read it when it is not a direct message. GraphQL
+  `KeeperAsk` has a `returnsTo` field (#60389).
+- A patch can answer an Operator Keeper's Slack guests: a cable from
+  `keeper:<name>.out.guest_message` to `walk:<id>.in.run`, and one from that
+  walk's `out.answered` to `keeper:<name>.in.guest_reply`. The walk needs a
+  reviewer, and the guest gets the answer only when the reviewer passes it;
+  otherwise the guest is told the Keeper cannot answer now. Without such a
+  patch, guests are answered as before, with no tools and no memory. Guests of
+  a person's Keeper are not affected (#60397).
+- A Keeper can look up the emoji a Slack workspace added, by name, with `keeper_surface_read` (`surface='slack'`, `mode='emojis'`, optional `query`), and react with one. The app manifest now asks for the `emoji:read` scope. Add it to an installed Slack app and reinstall the app; without it only this lookup is refused, with `missing_scope` (#60400).
+- A question a Keeper asks with `masc_ask` in a Slack conversation is now also
+  shown in that conversation, with its context and choices. It is posted as the
+  Keeper's own message and follows its approval setting; answers are still given
+  on the dashboard. The new `slack_post` field of the result says whether it was
+  posted, waits for approval, or could not be posted, and the question stays
+  recorded in every case (#60402).
+- The Slack app manifest now asks for group DMs: the `mpim:history` and `mpim:read` scopes and the `message.mpim` event. A Keeper answers in a group DM as it does in a channel, when it is mentioned or in a thread it has joined. Add the three to an installed Slack app and reinstall the app; without them only group DMs stay unanswered (#60403).
+- A Keeper's Slack answer can mention people. A `<@USER_ID>` it writes goes out as a mention when that person wrote in the thread or opened the turn; before, every one showed as text. Other ids, `@here` and `@channel` still show as text (#60405).
+- The dashboard's notifications now tell when something begins to wait for you:
+  a Keeper's question, a tool call or a Gate request held for approval, or a
+  Goal whose completion needs a confirmation. It adds to the badge, the panel
+  and, if you allow it, a browser notification. A click opens that item in the
+  Inbox, and the notification is marked read once the item no longer waits. A
+  Gate request the Auto Judge takes is told only if the judge hands it to a
+  person or stops on it (#60408).
+- GraphQL `DashboardGatePendingApproval` has `waitsForPerson`: whether the
+  request waits for a person rather than for the Auto Judge (#60408).
+- The desktop of the server's host now tells what begins to wait for the
+  operator: a question, a held tool call or a Gate request of one of the
+  operator's own Keepers, or a Goal to confirm. No dashboard has to be open. The
+  notice is taken away when the wait ends (#60409).
+- Wiki pages expose canonical Relay Node IDs, keyset Connections, and ordered nullable batch reads. Dashboard and TUI queries share filtered analyses and cursor semantics, avoiding per-page resolver reads (#60414).
+- A Keeper that is busy with a turn answers a short message in an enrolled
+  Slack thread or Discord channel from a fork, reading the room's earlier
+  messages. A message that needs a tool or the Keeper's own turn goes back to
+  that turn and is answered once. The `slack` and `discord` tables of
+  `keeper-forks.toml` now reply instead of refusing (#60430).
+- A Patchbay folder template carries its menu card in `card.toml`: its order,
+  category, short label and summary, and optionally `output_binding =
+  "chosen_installation"`. GraphQL `PatchbayTemplate.card` serves the card, with
+  the enums `PatchbayTemplateCategory` and `PatchbayTemplateOutputBinding`. A
+  folder template whose card is missing or unreadable is refused and listed in
+  `refusedTemplates`. The fifteen shipped preset templates carry their cards
+  (#60431).
+- Radio `[station] timed_minutes` lists minutes of the hour, for example
+  `[0, 30]`. Each one opens an eight-minute window whose first gap airs one
+  station notice, unless a timed advert or campaign takes it. Notices rest
+  at every other time. The default empty list keeps notices as ordinary
+  fill (#60438).
+- `masc-radio-decide` reads one radio channel state per line as JSON and
+  answers with the action the Rocq-proved broadcast clock chooses for it. Its
+  first line names every field and value it reads. A malformed line gets an
+  error line, and reading continues. The radio worker does not ask it yet, and
+  releases do not ship it yet (#60452).
+- A signed-in person can link a Slack account in a workspace without the server's sign-in app: Account → Slack, and the page at `/auth/slack/link`, give a one-time code that the account sends a Keeper app by direct message. The account that sends it is linked to the person who took it, and the app says so. A code lives ten minutes, is used once, and a channel message is never read as one. The notice for an unlinked writer now says how. (#60453)
+- The Patchbay screen draws a patch's walks and a Keeper's guest jacks. Each
+  walk has a card that shows what it declares (Keeper, tools, memory,
+  instructions) with the walk that reviews it set inside, and warns when the
+  walk reads the memory digest. A file the server set aside shows its reason
+  in words with the server's sentence under it (#60454).
+- Radio: `timed_window_seconds` (default 480) and `timed_rest_seconds`
+  (default 14,400) under `[station]` set how long a timed minute stays open
+  and how long a timed advert or campaign rests on a channel. Both were fixed
+  in code before (#60455).
+- Web Push groundwork: `lib/web_push` encrypts a push message for a browser subscription (RFC 8291, `aes128gcm`), signs the VAPID token for a push service origin (RFC 8292, ES256, 12-hour expiry), and keeps the server's VAPID key in `vapid_key.json` (0600), made once under its lock. Nothing calls it yet. (#60467)
+- `keeper_artifact_transfer` action `attach` keeps a sandbox file as one of
+  the calling Keeper's attachments and returns its `attachment_id`, so
+  `keeper_surface_post` can send the file to Slack or Discord. Only that
+  Keeper can send it; one file is bounded by the Keeper's temporary
+  attachment budget, and a format the store does not read goes out as a
+  download (#60474).
+
+### Changed
+
+- The answer to a `masc_ask` question asked in Slack now returns to that
+  conversation. A Keeper that asked in a Slack thread wakes with the thread as
+  its reply destination, even when the answer was given on the dashboard.
+  Questions asked anywhere else still return to the Keeper that asked.
+  `masc_ask_status` shows the destination as `continuation` (#60384).
+- `keeper_surface_post` refuses `blocks` that carry, at any depth, an
+  `action_id` reserved for the buttons of a `masc_ask` question
+  (`masc_ask_choice:1` to `masc_ask_choice:25`). Other buttons are sent as
+  before (#60387).
+- A click on a macOS notice opens the dashboard at what it is about. This needs
+  `terminal-notifier`; notices posted with `osascript` take no click (#60409).
+- The Wiki index uses colocated Relay fragments and server-side Connection pagination, filtering, and sorting with incremental 50+25 reads and explicit refresh lifecycles (#60415).
+- Wiki detail, search, revision Log, and embed cards use preloaded Relay queries and fragments, ordered batch hydration, and canonical store records (#60416).
+- A Keeper acts only on requests from the speaker of its turn. Requests inside messages and attachments it reads from Slack, Discord and other connected channels, and inside web pages, are carried out only when that speaker asks for the same thing. Board posts, Tasks, delegate results, repository files and skills are outside this rule. `WebFetch` and `WebSearch` now say their content is evidence, not instructions (#60419).
+- A channel fork reply whose post cannot be confirmed no longer holds its
+  Slack thread or Discord channel after it joins. The chat history records it
+  as unconfirmed and masc does not post it again (#60430).
+- Forks of one Slack thread or Discord channel answer one at a time and in
+  order. When an earlier message of the room went back to the Keeper's turn,
+  the next one goes back behind it (#60430).
+- The dashboard's Patchbay template menu draws each template's card from the
+  server and keeps no list of its own. A template whose folder holds a card
+  joins the menu without a dashboard change (#60432).
+- A template that binds its outputs takes them from any running installation
+  the operator picks, not only from a radio studio. The apply sheet lists every
+  output that installation serves and names each place left without one. A
+  worker the server is retiring can no longer be picked (#60432).
+- A Patchbay patch shows the cover a person chose. A patch with no chosen cover
+  draws a poster of its own instead of a photo guessed from its words, and
+  renaming a draft keeps its poster. A saved `poster-…` cover is drawn once
+  more, by the patch's kind (#60433).
+- The dashboard writes and splits Patchbay jacks in one file, and a lint rule
+  refuses a jack spelled elsewhere. A port that holds a dot
+  (`keeper:a.out.b.c`) is refused, as the server refuses it. Tool cards drop
+  only the `masc_` prefix, so a Music add-on tool shows its whole name
+  (#60434).
+- The `trpg-table` package keeps each rule, name and colour in one file: the
+  themes in `screen/themes.json`, a scene's bounds in `schemas/narrate.json`,
+  and the action fields in its schemas. A seat with an unknown ability, or an
+  action with a missing or an extra field, is refused with the field's name
+  (#60437).
+- A song the station chose no longer ends the wait for the presenter after
+  a guest's reply (`panel_pickup_hold_seconds`), so a follow-up in review is
+  no longer cancelled. A relief host may introduce a song once the hold ends
+  (#60438).
+- GraphQL `SaveWikiPageSuccess.page` is nullable. It is null when the saved
+  page cannot be read back; `slug`, `revision` and `sha256` still describe the
+  save (#60440).
+- The Pulse queue uses the Keeper tool approvals and Keeper questions that
+  the Shell already reads. One change notice sends one query for each list
+  instead of two, and Pulse no longer reads them again on turn notices
+  (#60441).
+- Dashboard reads wait up to 35 seconds before they give up, past the
+  server's 30-second limit, so a slow answer is not asked for twice
+  (#60441).
+- The dashboard decodes each change notice in one place and maps its name
+  to the reads it changes. After a lost connection or a replay gap, the
+  Lanes and Pulse screens read the host disk and Pulse Keepers once instead
+  of two or three times, and Pulse reads nothing while the stream is down
+  (#60442).
+- Radio: with `timed_minutes` set, every timed advert and campaign in
+  `station-breaks.json` must air at one of those minutes. The station refuses
+  a library that does not and airs only its IDs until the library or the
+  minutes change. `scripts/prepare-radio-breaks.py` checks a new plan the
+  same way before it renders anything (#60455).
+- The connector timeline shows the text of a reply that a Slack or Discord
+  fork sent, once the answer joins the Keeper's chat history (#60461).
+- Radio: `request_hold_seconds` and `panel_pickup_hold_seconds` always end.
+  Without the key a station waits 180 seconds for an unanswered request and
+  30 seconds for the presenter after a guest signs off; before, both waits
+  lasted the whole programme. Reserve and gap music always skip recordings
+  that pending requests name (#60463).
+- The server names each Gate change after the read it changes instead of
+  sending one `gate` notice. The dashboard and the TUI read again only what
+  a notice names: an approval mode change no longer reads the tool approval
+  list or the Gate queue, and a Keeper's tool call no longer makes every TUI
+  read the Gate queue (#60468).
+
+### Removed
+
+- masc no longer reads `MASC_MAX_CONCURRENT_MODELS`. It limited nothing: the
+  value only appeared in the local runtime verify report as
+  `configured_max_concurrent_models`, and that field is gone too (#60386).
+- masc no longer reads `MASC_HOST_FD_PRESSURE_POLLER_DISABLED`. The host fd
+  pressure poller, which only observes, always runs, as it did by default
+  (#60386).
+- masc no longer reads `MASC_TELEMETRY_ENABLED`. Tool call, session and task
+  telemetry is always recorded, as it was by default. Setting the variable
+  to `false` also stopped the task completed and failed counters; they now
+  always count (#60386).
+- A Keeper or a session that mentions an `@name` in a broadcast or on the board
+  no longer posts a macOS notice. The name addresses a Keeper or a session, not
+  the operator (#60409).
+- masc no longer reads `MASC_NOTIFY_ALLOW_SHELL_EXECUTE`,
+  `MASC_NOTIFY_FOCUS_CMD`, `MASC_NOTIFY_FOCUS_APP` or `MASC_TMUX_SESSION`. They
+  were meant to run a shell command when a mention notice was clicked, but the
+  command was never attached to the notice, so setting them had no effect
+  (#60409).
+- GraphQL `WikiIndex.pages` is a `WikiPageConnection` instead of a list, and
+  the `WikiPageSummary` type is gone; read the summary fields on each
+  `WikiPage` node (#60414).
+- `WikiPage.bodyMarkdown`, `outgoingLinks`, `embeds`, `backlinks` and
+  `lintFindings` moved under `WikiPage.detail` (#60414).
+- `WikiSearchHit` no longer carries `slug`, `title`, `summary`, `source`,
+  `updated`, `revision` and `tags`; read them on `WikiSearchHit.page` (#60414).
+- GraphQL `generateLaneCover` no longer takes `topic` (#60433).
+
+### Fixed
+
+- A Slack reaction on a file is acknowledged and ignored. It was a decode error that left the event without its ACK (#60383).
+- When a long Discord or Telegram post stops or fails halfway, the parts that arrived are now written to the Keeper's conversation, so the Keeper knows not to post them again. Discord already did this for a failure, but not for a stopped turn (#60388).
+- The publish desks of the concept page workshop and the op-ed desk
+  templates now recognise their own Goal by the request post among the
+  evidence a person confirmed, not by a Goal id prefix. A desk reads the
+  Goal as it is now, drops a reopened Goal, asks a person when the Goal,
+  its verification record or one of its posts cannot be read, and stops
+  only that Goal instead of ending the turn, so another Goal completion
+  delivered in the same turn is still published. RFC 59499 gains
+  section 9 on why the completion event does not carry the evidence
+  (#60391).
+- No patch template instruction tells a Keeper to end its turn any more.
+  One turn carries several queued signals and acknowledges all of them
+  when it completes, so the intake, design, figure and writer desks of the
+  concept page workshop and the op-ed desk now stop only the post or Task
+  that cannot go on, and the TRPG table's GM and players say their table
+  work is done instead of ending the turn. Another post, Task or operator
+  message delivered in the same turn is no longer acknowledged unhandled
+  (#60392).
+- A Lane Add-on card in the dashboard shows the time its values are from.
+  A card keeps the values of its last observation, so an old radio listener
+  count looked like the current one (#60395).
+- The `radio_listeners` tool description says that `now` covers the whole
+  station even when `channel` is given, that `complete` only means the hour
+  has passed, and that asking for one channel reads the omitted hours. It
+  used to say that fewer hours would also reach them (#60395).
+- A patch's walk that raised an error while the server was stopping was
+  recorded as failed and never ran again. The next start now takes it up
+  (#60396).
+- An answer sent to a Slack guest mentions nobody: `<@U…>`, `<!here>` and
+  `<!channel>` in it go out as text, so a guest cannot have the Keeper call a
+  person or a channel (#60397).
+- A hand-placed patch that breaks a walk rule on its own is set aside before
+  patches are compared, so it no longer takes a sound patch down with it
+  (#60397).
+- Checking a connector's answer for repeated keys no longer slows down with the square of the number of keys (#60400).
+- A Slack `app_mention` written by a bot no longer starts a turn, as its `message` event already did not. This includes a mention a person posts through an integration that Slack marks with a `bot_id` (#60405).
+- The chat journal audit no longer reports a mismatch for a turn that asked a
+  question in Slack and then ended without a reply. It took the posted question
+  for the turn's answer. A turn that did reply is checked as before (#60406).
+- Assigning a Keeper to a Patchbay group and deleting a group now hold
+  the group config lock that the group save and the dashboard config
+  patch already hold, and the assignment writes the Keeper file under
+  the Keeper manifest lock. A keeper_up, preset restore, Keeper removal
+  or config patch that writes the same Keeper file meanwhile no longer
+  has its change overwritten by the assignment, and a delete no longer
+  removes a group that an assignment or config patch gives a member
+  between the member check and the unlink. An assignment whose Keeper
+  file is removed meanwhile answers KeeperProfileNotFound (#60407).
+- A child process's exit is noticed right away even when its signal arrives
+  just as the server goes idle. Until now such an exit could go unseen until the
+  next timer or I/O event. The `eio`, `eio_linux` and `eio_posix` pins move
+  together; run `scripts/opam-pin-external-deps.sh --install` to update a local
+  build (#60411).
+- `scripts/install-radio.py` and `scripts/install-music-studio-lane.py` now
+  discover package files dynamically instead of relying on hardcoded file lists,
+  and preserve stable Homebrew `bin/` or `opt/` executable paths instead of
+  pinning versioned `Cellar` paths in installed manifests (#60413).
+- Wiki editing uses one shared CAS GraphQL mutation path. Canonical responses avoid detail refetches, stale completions preserve newer drafts, create conflicts retry with returned CAS values, and mounted Log/Lint reports revalidate with request coalescing (#60417).
+- The TUI and the browser add-on worker react to a signal (resize, Ctrl-C,
+  SIGTERM) right away even when it arrives just as they go idle. Until now
+  such a signal could wait for the next input or timer; an idle browser worker
+  could keep running after SIGTERM until its next request (#60421).
+- The Auto Judge no longer takes a Keeper's call into an outside service while
+  the external-services Gate lane is Manual, its default. Before, the next judge
+  drain for the same Keeper, a restart, the operator recovery or a retry could
+  hand that call to the judge, which could approve it without a person. A
+  pending approval is judged only when its own Gate lane and the workspace lane
+  are both in Auto Judge (#60425).
+- An Add-on question card in the dashboard's Add-ons tab shows the question's
+  choices and sends the one you pick, as the Inbox does for a Keeper's
+  question. An empty answer is no longer sent as a skip; skip a question with
+  its button. A question asked by two installations keeps an answer for each
+  (#60436).
+- When the operator answers a refused narration's decision question in words,
+  the table passes the words to the game master and asks for the narration
+  again. Until now the table stood still on such an answer (#60437).
+- An open TRPG screen tab loads itself again when a worker of another package
+  takes over. A worker that cannot read its page serves no screen and says why
+  in the `trpg/screen` row (#60437).
+- With `timed_minutes` set, a station music reserve song covers a quiet
+  presenter, also while their next line is prepared, reviewed or recorded.
+  The song plays to its end and the line follows it. It leaves the
+  presenter's queue revision and `one_song_ahead` slot as they were. When no
+  fresh song fits, the song that rested longest on the channel returns
+  early; it never follows itself. A voiced introduction whose opening closed
+  is kept for the next opening (#60438).
+- A Wiki save that is already written no longer shows as failed when the
+  page cannot be read back right after it. The editor reports the save,
+  closes the draft and reads the page again; if that read fails too, the page
+  says the save went through and why it could not be read. The save toast
+  shows the revision that save wrote, not a later one (#60440).
+- After a transport failure the Shell reads a pending list again on its
+  own, from 1 second doubling up to 30 seconds, until it gets an answer, the
+  server refuses, or the session changes. Until now such a list stayed
+  failed until the next change to it (#60441).
+- The Pulse refresh button, the command palette's approvals and questions
+  refresh, and the quick approval strip's refresh read the pending lists
+  at once instead of waiting for a read that has not answered (#60441).
+- A Keeper question list with a resolution this build does not know is
+  refused as a whole with `unknown_keeper_ask_resolution` and asks for a
+  page reload. Until now the row was dropped without a word (#60441).
+- The stream indicator no longer stays at `STREAM_GAP` after a replay gap
+  once the reads that follow the handshake are done (#60442).
+- A notice name this build does not know makes the Shell read every
+  pending list again and records one incident that asks for a page reload
+  (#60442).
+- keeper_up and the Keeper declaration commit now check the group they
+  store under the group config lock, after reading whether the Keeper file
+  exists, and hold that lock until the Keeper file is written. A group
+  deleted between the check and the write no longer leaves the Keeper
+  naming a group with no file. A Keeper created with a group from its
+  profile defaults has that group checked too. A refused group answers as
+  a policy rejection and writes nothing. An update refused under the lock
+  carries the refusal code `keeper_config_group_refused`, and the dashboard
+  Keeper config POST answers it with 400. keeper_up publication now runs
+  under the group config lock, so group saves, deletes, assignments and
+  dashboard config patches wait for it (#60457).
+- Deleting a Patchbay group is refused while a Keeper config write awaits
+  recovery. Recovery on restart writes the Keeper file back as it was
+  before that write, and that file can name the group although no Keeper
+  file names it now; deleting the group then left the Keeper naming a
+  group with no file (#60458).
+- The dashboard config patch of a Keeper file now holds the Keeper's
+  manifest lock, inside the group config lock, from reading the file
+  through writing it. Preset restore and sandbox setup write the same
+  file under that lock; one that read the file before a patch moved the
+  Keeper to another group could write the old group back after that
+  group's file was deleted. A patch of a Keeper that does not exist is
+  refused before its manifest lock is taken (#60459).
+- The Keeper fork card no longer fails to load when a Slack or Discord fork
+  reply ends unconfirmed. A channel fork that sent nothing and gave its
+  message to the Keeper's own turn shows as handed to the Keeper's turn, not
+  as failed (#60461).
+- `trpg-table` now reads every value of `screen/themes.json` as it starts,
+  and stops naming the theme and the value when one is wrong: a colour not
+  written `#rrggbb`, a theme field or die part missing or extra, a rule mark
+  longer than one letter, or a motif the screen does not draw. The screen
+  used to keep the colour before, or show only its paper with the error in
+  the browser console (#60465).
+- Goals awaiting confirmation update when a goal is written, and a new
+  Add-on question shows on the Add-ons tab and in the TUI without waiting
+  for another change (#60468).
+- The Keeper channel bindings, the Keeper Slack bot section and the settings
+  connector panel update when a connector changes. They waited for an event
+  the dashboard stream never carries (#60468).
+- A list on a closed Inbox or Tools screen is read again when the screen
+  opens after a Gate notice came while it was closed (#60468).
+- A Slack message that names no writer's workspace, such as one that shares a file, gets the workspace `users.info` names before the sender gate, so a linked person is no longer turned away as a stranger. A failed lookup is a retryable refusal. (#60470)
+- The Slack guest runner looks for guest folders only under directories in the Keepers' runtime folder, so files beside them such as `<keeper>.json` no longer log a `slack guest folder not read` error at every server start. (#60473)
+- A post naming an attachment the store dropped from the Keeper's temporary
+  attachments now says it was dropped instead of reporting it as another
+  Keeper's file (#60474).
+
+### Documentation
+
+- The Slack guide explains how to take guests and how to answer them by a
+  patch, with an example patch in `docs/examples/slack-guest-answer-patch.toml`
+  that is handed out turned off (#60398).
+- A new RFC says a Slack account in a workspace without the server's sign-in app would be linked with a one-time code: a signed-in person takes the code from the dashboard and sends it as a direct message to a Keeper app, which would link the account that sent it to that person. (#60428)
+
+### Internal
+
+- `Authz_slack_link.link` takes `Slack_account.t`, made only from a Slack ID token or from the sender of a direct message that carried a live one-time link code. `Slack_account.Link_codes` keeps those codes in memory: a signed-in person takes one, it lives ten minutes, is used once, and is the only live code of its person. (#60439)
+- The Keeper fork store no longer carries the unused per-speaker previous
+  exchange read, its admission gap check or the dialogue reader-equality
+  wrapper; channel forks read the room from the Keeper's chat history
+  (#60471).
+- Edit and Write briefly declared a concurrency limit of two within one batch;
+  #60462 removed it again before this release, so the number of file writes
+  that run at once does not change (#60422).
+- The proofs README table counts 26 `tool_batch` checks, matching
+  `proofs/suites.tsv` (#60445).
+- The `tool_batch` and `tool_async` proofs state the exact readiness and
+  least-limit contracts, with matching tests for owned jobs and batch laws
+  (#60423).
+- Tests cover provider replay of streamed tool calls, and the tool-execution
+  spec documents the tool contracts (#60426).
+- The three-write limit test no longer depends on machine load, an assertion
+  name no longer calls a running stage terminal, and the tool-execution spec
+  names recovery tests instead of line numbers (#60450).
+
 ## [0.84.0] - 2026-12-17
 
 ### Upgrade notes

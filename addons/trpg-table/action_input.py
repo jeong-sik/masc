@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from rules import Abilities, Member
-from schemas import PARTY_MEMBER, fields_of
-from strict import abilities_of, array, boolean, keys, obj, text
+from records import LogError
+from schemas import PARTY_MEMBER, problem_of
+from strict import abilities_of, array, boolean, obj, text
 
 
 def party_of_json(value: object) -> tuple[Member, ...]:
@@ -11,7 +12,9 @@ def party_of_json(value: object) -> tuple[Member, ...]:
     party: list[Member] = []
     for member in array(value, "party"):
         fields = obj(member, "party member")
-        keys(fields, tuple(fields_of(PARTY_MEMBER, fields)), "party member")
+        problem = problem_of(PARTY_MEMBER, fields)
+        if problem is not None:
+            raise LogError(f"party member: {problem}")
         party.append(Member(text(fields["seat"], "seat"), text(fields["name"], "name"),
                             boolean(fields["operator"], "operator"), abilities_of(fields["abilities"], "abilities")))
     return tuple(party)

@@ -38,7 +38,7 @@ from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa:
 from projection import rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
 from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Action, Tool,  # noqa: E402
-                     fields_of)
+                     problem_of)
 from strict import ability_of, integer, named  # noqa: E402
 from table import Log, Table, fold  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
@@ -72,7 +72,7 @@ class Unkept(Exception):
 def cabled(action: dict[str, object]) -> dict[str, object]:
     """The action a cable into `in.act:<action_id>` names by its id. It carries
     pointers, never words."""
-    if set(action) != fields_of(CABLED, action) or action["action_id"] != Action.RESOLVE:
+    if problem_of(CABLED, action) is not None or action["action_id"] != Action.RESOLVE:
         raise InvalidInput(f"a cable into this table can only close the round: in.act:{Action.RESOLVE}")
     return {"kind": Action.RESOLVE.value}
 
@@ -114,9 +114,9 @@ def exact(value: object, schema: Mapping[str, object], label: str) -> dict[str, 
     """An object with every field the closed [schema] requires, and none it does
     not describe."""
     typed = object_arg(value, label)
-    fields = fields_of(schema, typed)
-    if set(typed) != fields:
-        raise InvalidInput(f"{label} fields must be exactly {sorted(fields)}")
+    problem = problem_of(schema, typed)
+    if problem is not None:
+        raise InvalidInput(f"{label}: {problem}")
     return typed
 
 

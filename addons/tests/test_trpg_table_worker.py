@@ -295,13 +295,14 @@ class OverStdio(unittest.TestCase):
                                                           "action": {"kind": "retire"}}),
                          "'retire' is not an action of this table")
         # The fields of an action are the ones its schema names for its kind.
-        for action, fields in (({"kind": "resolve", "seat": "brin"}, "['kind']"),
-                               ({"kind": "resolve", "round": 1, "seat": "brin"}, "['kind', 'round']"),
-                               ({"kind": "declare", "seat": "brin"}, "['ability', 'intent', 'kind', 'seat']")):
+        for action, problem in (({"kind": "resolve", "seat": "brin"}, "no such fields: seat"),
+                                ({"kind": "declare", "seat": "brin"}, "missing fields: ability, intent"),
+                                ({"kind": "declare", "seat": "brin", "intent": "문을 찬다", "dice": 20},
+                                 "missing fields: ability; no such fields: dice")):
             with self.subTest(action=action):
                 self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "a-1",
                                                                   "action": action}),
-                                 f"{action['kind']} fields must be exactly {fields}")
+                                 f"{action['kind']}: {problem}")
         bound = self.worker.call("lane_observe", {"context": CONTEXT, "binding": {"sources": []},
                                                   "sources": [{"source_id": "x"}]})
         self.assertEqual((bound["isError"], bound["content"][0]["text"]), (True, "this table binds no sources"))
@@ -418,13 +419,13 @@ class OverStdio(unittest.TestCase):
     def test_what_a_keeper_is_refused(self):
         self.opened_by_a_keeper()
         for tool, arguments, message in (
-                ("trpg_table", {"seat": "kiri"}, "trpg_table arguments fields must be exactly []"),
+                ("trpg_table", {"seat": "kiri"}, "trpg_table arguments: no such fields: seat"),
                 ("trpg_turn", {"round": 1, "intent": "문을 찬다"},
-                 "trpg_turn arguments fields must be exactly ['ability', 'intent', 'round']"),
+                 "trpg_turn arguments: missing fields: ability"),
                 ("trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "luck"},
                  "ability must be one of str, dex, con, int, wis, cha"),
                 ("trpg_open", {"premise": "또 하나의 캠페인", "language": "ko"}, "a campaign is already open at this table"),
-                ("trpg_resolve", {}, "trpg_resolve arguments fields must be exactly ['round']"),
+                ("trpg_resolve", {}, "trpg_resolve arguments: missing fields: round"),
                 ("trpg_resolve", {"round": True}, "round must be an integer"),
                 ("trpg_retire", {}, "'trpg_retire' is not a tool of this table")):
             with self.subTest(tool=tool, arguments=arguments):

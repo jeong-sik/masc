@@ -3,7 +3,7 @@
 Every object in an action schema is closed: the host's checker refuses one
 without `additionalProperties`, so a member another kind uses is refused
 before the worker sees it. The worker checks what reaches it by the same
-schemas (fields_of), so a field is named here and nowhere else."""
+schemas (problem_of), so a field is named here and nowhere else."""
 from __future__ import annotations
 
 from enum import StrEnum
@@ -36,13 +36,13 @@ class Action(StrEnum):
     EXPORT = "export"
 
 
-def fields_of(schema: Mapping[str, object], given: Iterable[str]) -> set[str]:
-    """The fields an object of the closed [schema] holds when it names [given]:
-    every one the schema requires, and of the others it describes the ones
-    given."""
-    required = cast(list[str], schema.get("required", []))
-    described = cast(dict[str, object], schema["properties"])
-    return set(required) | (described.keys() & set(given))
+def problem_of(schema: Mapping[str, object], given: Iterable[str]) -> str | None:
+    """Why an object that holds the fields [given] is not one of the closed
+    [schema], or None when it is."""
+    names = set(given)
+    wrong = {"missing fields": set(cast(list[str], schema.get("required", []))) - names,
+             "no such fields": names - set(cast(dict[str, object], schema["properties"]))}
+    return "; ".join(f"{how}: {', '.join(sorted(which))}" for how, which in wrong.items() if which) or None
 
 
 CONTEXT: dict[str, object] = {

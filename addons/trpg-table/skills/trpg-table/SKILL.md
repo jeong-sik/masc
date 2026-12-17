@@ -14,7 +14,8 @@ In a turn:
 1. Call `trpg_table`. It shows the scene being played, your character, the
    party and what each declared this round.
 2. Act only when `your_turn` is true. Call `trpg_turn` once with what the
-   character sets out to do and the ability it does it with. At a table that
+   character sets out to do and the ability it does it with: the `id` of one
+   of the abilities `ruleset` lists in the `trpg_table` reply. At a table that
    takes seats as they declare, this first call seats you. The reply is the
    table again: your declaration carries the die, the total and `success`.
    Pass the `round` from `trpg_table` to `trpg_turn`.

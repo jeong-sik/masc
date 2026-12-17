@@ -1,6 +1,10 @@
 """Tests for scripts/lib/package.py: the package is published as it is
 in the repository, whole, with the shared modules its worker imports beside it."""
 
+import json
+import subprocess
+import sys
+
 from trpg_table_install_case import ADDONS, PLAYER_SKILL, InstallCase, imported_modules, package_files
 
 
@@ -10,10 +14,13 @@ class Install(InstallCase):
         self.assertEqual(sorted(name for name in files if "/" not in name),
                          ["action_input.py", "answers.py", "asks.py", "events.py", "exports.py", "flow.py", "frames.py",
                           "lane.toml", "narrate.py", "projection.py", "protocol.py", "records.py", "rules.py",
-                          "schemas.py", "screen.py", "server.py", "strict.py", "table.py", "themes.py", "watch.py"])
+                          "rulesets.py", "schemas.py", "screen.py", "server.py", "strict.py", "table.py", "themes.py",
+                          "watch.py"])
         self.assertIn(f"skills/{PLAYER_SKILL}/SKILL.md", files)
         self.assertIn("prompts/narrate.md", files)
         self.assertIn("schemas/narrate.json", files)
+        self.assertEqual(sorted(name for name in files if name.startswith("rulesets/")),
+                         ["rulesets/basic.json", "rulesets/index.json"])
         self.assertFalse(any("Dockerfile" in name or "README" in name or "__pycache__" in name for name in files))
 
     def test_the_player_skill_the_installer_names_is_the_one_the_package_ships(self):
@@ -37,6 +44,34 @@ class Install(InstallCase):
                 with self.assertRaisesRegex(ValueError, message):
                     package_files(self.repo / "addons")
                 manifest.write_text(original, encoding="utf-8")
+
+    def test_a_published_worker_with_a_ruleset_file_that_is_not_a_ruleset_does_not_start(self):
+        rulesets = self.repo / "addons" / "trpg-table" / "rulesets"
+        basic = json.loads((rulesets / "basic.json").read_text(encoding="utf-8"))
+        for name, ruleset, message in (
+            ("basic.json", {**basic, "dc": {"low": 30, "high": 5}}, "basic.dc.low must not be above basic.dc.high"),
+            ("gentle.json", {**basic, "scene_hp": {"low": -10, "high": 2}}, "gentle.scene_hp must not reach above 0"),
+            ("wide.json", {**basic, "dc": {"low": 1, "high": 30}}, "wide.dc 1..30 reaches past narrate.json's dc 5..30"),
+            ("index.json", {"default": "gentle"}, "the default ruleset must be one of basic, not gentle"),
+        ):
+            with self.subTest(name=name, message=message):
+                original = (rulesets / name).read_bytes() if (rulesets / name).exists() else None
+                (rulesets / name).write_text(json.dumps(ruleset), encoding="utf-8")
+                published = self.root / f"published-{name}"
+                for path, body in package_files(self.repo / "addons").items():
+                    (published / path).parent.mkdir(parents=True, exist_ok=True)
+                    (published / path).write_bytes(body)
+                state = published / "state"
+                state.mkdir()
+                worker = subprocess.run([sys.executable, "-B", str(published / "server.py"), "--state-dir", str(state),
+                                         "--screen-port", "0"], input="", capture_output=True, text=True,
+                                        cwd=self.root, timeout=60)
+                self.assertNotEqual(worker.returncode, 0, worker.stderr)
+                self.assertIn(message, worker.stderr)
+                if original is None:
+                    (rulesets / name).unlink()
+                else:
+                    (rulesets / name).write_bytes(original)
 
     def test_a_symlink_in_the_package_is_refused_even_when_dangling(self):
         (self.repo / "addons" / "trpg-table" / "dangling.py").symlink_to(self.root / "nowhere.py")

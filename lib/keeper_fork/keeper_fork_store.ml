@@ -872,8 +872,10 @@ let same_waiter a b =
 
 (* The next fork of a room reads the room from the transcript, and must
    not answer before a message that an earlier fork handed back. A settled
-   channel reply therefore holds its room until it joins: then its line is
-   in the transcript, or its message is in the Keeper's queue. *)
+   channel reply of the present lifetime therefore holds its room until it
+   joins: then its line is in the transcript, or its message is in the
+   Keeper's queue. A retired lifetime never delivers, so its reply holds
+   nothing. *)
 let awaits_join r =
   match r.input.source with
   | Thought _ | Panel _ | Panel_delivery _ -> false
@@ -893,7 +895,9 @@ let reserve t ~keeper ~trace ~uid ~slots ~now ~blocked ~limit ~eligible =
         List.fold_left (fun (busy, holds, reverse) r ->
           let key = Fork.resource r.input in
           let busy = if Laws.occupied r.phase then key :: busy else busy in
-          let holds = if held r || awaits_join r then key :: holds else holds in
+          let holds =
+            if held r || (awaits_join r && Fork.owned ~trace ~uid r.input) then key :: holds
+            else holds in
           match r.phase with
           | Waiting when Fork.owned ~trace ~uid r.input && not (Resources.mem seen key) ->
             (* A later ticket cannot inherit a missing preflight. *)

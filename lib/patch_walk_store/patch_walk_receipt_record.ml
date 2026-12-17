@@ -24,6 +24,7 @@ type claim =
 
 type walk_result =
   | Answered of A.answer_ref
+  | Answered_reviewed of A.answer_ref
   | Blocked of L.block_reason
   | Failed of L.failure
 
@@ -58,8 +59,14 @@ let law_of_stage = function
   | Settled _ -> L.Receipt_settled
   | Emitted _ -> L.Receipt_emitted
 
+let answered (answer : A.answer) =
+  match answer.review with
+  | A.Unreviewed -> Answered answer.answer_ref
+  | A.Passed -> Answered_reviewed answer.answer_ref
+
 let outcome = function
   | Answered r -> L.Answered r
+  | Answered_reviewed r -> L.Answered_reviewed r
   | Blocked reason -> L.Blocked reason
   | Failed failure -> L.Failed failure
 
@@ -88,6 +95,8 @@ let claim_to_yojson c =
 
 let result_to_yojson = function
   | Answered r -> `Assoc [ ("kind", `String "answered"); ("digest", `String r.A.digest) ]
+  | Answered_reviewed r ->
+    `Assoc [ ("kind", `String "answered_reviewed"); ("digest", `String r.A.digest) ]
   | Blocked reason ->
     `Assoc
       [ ("kind", `String "blocked")
@@ -164,6 +173,11 @@ let result_of_yojson ~key json =
     let* digest = J.req_string ~context fields "digest" in
     let* r = A.answer_ref ~key ~digest in
     Ok (Answered r)
+  | "answered_reviewed" ->
+    let* _ = only [ "digest" ] in
+    let* digest = J.req_string ~context fields "digest" in
+    let* r = A.answer_ref ~key ~digest in
+    Ok (Answered_reviewed r)
   | "blocked" ->
     let* _ = only [ "reason" ] in
     let* name = J.req_string ~context fields "reason" in

@@ -24,11 +24,14 @@ type claim =
   ; claimed_at : float
   }
 
-(** What the walk ended with. A plain answer is stored in
-    {!Patch_walk_answer_store} and named here by its ref; [Blocked] and
-    [Failed] carry only a closed code. *)
+(** What the walk ended with. An answer is stored in
+    {!Patch_walk_answer_store} and named here by its ref: [Answered] for a
+    walk that names no reviewer, [Answered_reviewed] for an answer whose
+    review passed it (RFC §3.7). [Blocked] and [Failed] carry only a closed
+    code. *)
 type walk_result =
   | Answered of Patch_walk_answer_store.answer_ref
+  | Answered_reviewed of Patch_walk_answer_store.answer_ref
   | Blocked of Patch_walk_laws.block_reason
   | Failed of Patch_walk_laws.failure
 
@@ -65,6 +68,10 @@ type t =
 (** The stage as the walk laws name it. A stored receipt is never
     [Receipt_absent]. *)
 val law_of_stage : stage -> Patch_walk_laws.receipt
+
+(** The result a stored answer stands for: [Answered_reviewed] for a
+    [Passed] one, [Answered] for an [Unreviewed] one. *)
+val answered : Patch_walk_answer_store.answer -> walk_result
 
 val outcome :
   walk_result -> Patch_walk_answer_store.answer_ref Patch_walk_laws.outcome

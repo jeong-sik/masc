@@ -230,12 +230,15 @@ type dispatched_effect =
     }
   | Trigger_patch_walk of {
       (** A cable woke [walk:<id>.in.run]. [walk] is the declaration of
-          [patch_id], which carries operator authority. Two cables that
-          bring one event into one walk give two of these; the walk's
-          receipt names no cable, so the host runs the walk once. *)
+          [patch_id], which carries operator authority, and [reviewer] the
+          walk that reviews its answers, as the same patch declares it at
+          this step. Two cables that bring one event into one walk give two
+          of these; the walk's receipt names no cable, so the host runs the
+          walk once. *)
       patch_id : string;
       authority : act_authority;
       walk : Patchbay_walks.walk;
+      reviewer : Patchbay_walks.reviewer;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
       ends : Patchbay_signal.cable_ends;

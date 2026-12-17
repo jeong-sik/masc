@@ -152,6 +152,7 @@ type dispatched_effect =
       patch_id : string;
       authority : act_authority;
       walk : Patchbay_walks.walk;
+      reviewer : Patchbay_walks.reviewer;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
       ends : Patchbay_signal.cable_ends;
@@ -1065,7 +1066,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_walk_run ->
             [])
     (* The walk is this patch's own: an address to a walk the patch does not
-       declare is refused when the patch is read. *)
+       declare is refused when the patch is read. So is a walk that names a
+       reviewer the patch does not declare, and none runs for it here. *)
     | Patchbay_first_class.Mod_walk walk_id -> (
         match cable.to_jack.port with
         | Patchbay_first_class.In_walk_run ->
@@ -1074,16 +1076,20 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
               List.filter_map
                 (fun (walk : Patchbay_walks.walk) ->
                   if Patchbay_first_class.equal_slug walk.id walk_id then
-                    Some
-                      (Trigger_patch_walk
-                         {
-                           patch_id = patch.id;
-                           authority = Operator_declared;
-                           walk;
-                           envelope = env;
-                           cable_id = cable.id;
-                           ends = Patchbay_signal.ends_of_cable cable;
-                         })
+                    match Patchbay_walks.reviewer patch.walks walk with
+                    | Error (_ : Patchbay_first_class.slug) -> None
+                    | Ok reviewer ->
+                        Some
+                          (Trigger_patch_walk
+                             {
+                               patch_id = patch.id;
+                               authority = Operator_declared;
+                               walk;
+                               reviewer;
+                               envelope = env;
+                               cable_id = cable.id;
+                               ends = Patchbay_signal.ends_of_cable cable;
+                             })
                   else None)
                 patch.walks
         | Patchbay_first_class.In_keeper_inbox
@@ -1253,6 +1259,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                   patch_id;
                   authority = Operator_declared;
                   walk;
+                  reviewer = _;
                   envelope;
                   cable_id;
                   ends;

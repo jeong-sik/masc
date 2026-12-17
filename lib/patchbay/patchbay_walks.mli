@@ -77,7 +77,20 @@ val declaration_hash : walk -> string
     run offers them ({!Patch_walk_laws.run_tools}). A walk's receipt keeps it
     ({!Patch_walk_key.policy}), so two declarations that run differently never
     share one. The reviewer is named by its id: what the reviewer itself
-    declares is not in this hash. *)
+    declares is not in this hash. A receipt keeps the reviewer's own hash
+    beside this one ({!Patch_walk_key.policy}). *)
+
+(** Who reviews a walk's answers (§3.7). *)
+type reviewer =
+  | Not_reviewed  (** The walk names no reviewer. *)
+  | Reviewed_by of walk
+      (** The walk its [review] names, as the same patch declares it. *)
+
+val reviewer : walk list -> walk -> (reviewer, Patchbay_first_class.slug) result
+(** The reviewer of [walk] among [walks], the walks of its patch. [Error id]
+    when [walk] names a reviewer [walks] does not declare: the laws refuse
+    such a patch when it is saved or read ([Review_missing]), so a caller
+    holding one runs nothing for it. *)
 
 (** A Slack guest app as the law names one. Guest jacks land in §6 layer 3;
     until then no cable names a guest app, and this type has no value. *)
@@ -86,6 +99,8 @@ type guest_app = |
 type law_walk = string * Patchbay_first_class.slug
 (** A walk as the law names it: the id of the patch that declares it, and its
     id there. *)
+
+val equal_law_walk : law_walk -> law_walk -> bool
 
 type refusal = (law_walk, guest_app) Patch_walk_laws.refusal
 

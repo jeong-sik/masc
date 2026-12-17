@@ -4316,16 +4316,16 @@ let test_a_declared_walk_is_placed () =
   | Ok _ -> Alcotest.fail "a mounted walk the patch does not declare was accepted"
 
 (* A patch may carry cables into and out of a walk it declares. An event the
-   cable hears asks for the patch's own walk, with its declaration. *)
+   cable hears asks for the patch's own walk, with its declaration and the
+   walk that reviews it. *)
 let test_a_cable_asks_for_the_walk_its_patch_declares () =
-  let toml =
-    walk_head ^ guest_walk
-    ^ "[[cables]]\nid = \"ask\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
-       to = \"walk:imp-guest.in.run\"\n\
-       [[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
-       to = \"keeper:ana.in.inbox\"\n"
+  let cables =
+    "[[cables]]\nid = \"ask\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"walk:imp-guest.in.run\"\n\
+     [[cables]]\nid = \"answer\"\nfrom = \"walk:imp-guest.out.answered\"\n\
+     to = \"keeper:ana.in.inbox\"\n"
   in
-  let doc = must_parse_patch ~id:"p1" toml in
+  let doc = must_parse_patch ~id:"p1" (walk_head ^ guest_walk ^ cables) in
   with_temp_dir (fun config_root ->
       (match
          Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
@@ -4348,15 +4348,41 @@ let test_a_cable_asks_for_the_walk_its_patch_declares () =
       (envelope_with Patchbay_signal.Task_submitted)
     |> List.map (function
          | Patchbay_engine.Trigger_patch_walk
-             { patch_id; walk; cable_id; authority = Operator_declared; _ } ->
-             Printf.sprintf "%s by %s/%s"
+             { patch_id; walk; reviewer; cable_id; authority = Operator_declared; _ } ->
+             Printf.sprintf "%s by %s/%s%s"
                (Patchbay_first_class.slug_to_string walk.id)
                patch_id cable_id
+               (match reviewer with
+                | Patchbay_walks.Not_reviewed -> ""
+                | Patchbay_walks.Reviewed_by reviewer ->
+                    ", reviewed by "
+                    ^ Patchbay_first_class.slug_to_string reviewer.id)
          | _ -> "another effect")
   in
   Alcotest.(check (list string)) "the event asks for the walk"
     [ "imp-guest by p1/ask" ]
     (asked [ doc ]);
+  let reviewed =
+    must_parse_patch ~id:"p1"
+      (walk_head ^ guest_walk
+     ^ "review = \"check\"\n[[walks]]\nid = \"check\"\nkeeper = \"imp\"\n"
+     ^ cables)
+  in
+  Alcotest.(check (list string))
+    "a walk that names a reviewer is asked for with it"
+    [ "imp-guest by p1/ask, reviewed by check" ]
+    (asked [ reviewed ]);
+  Alcotest.(check (list string))
+    "a walk whose reviewer the patch does not declare is not asked for" []
+    (asked
+       [ { reviewed with
+           walks =
+             List.filter
+               (fun (walk : Patchbay_walks.walk) ->
+                 not (String.equal (Patchbay_first_class.slug_to_string walk.id) "check"))
+               reviewed.walks
+         }
+       ]);
   Alcotest.(check (list string))
     "a patch without operator authority runs no walk" []
     (asked [ { doc with operator_authority = false } ])

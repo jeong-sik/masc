@@ -228,6 +228,18 @@ let declaration_hash walk =
   | Some reviewer ->
       Patch_walk_key.digest_fields [ own; FC.slug_to_string reviewer ]
 
+type reviewer =
+  | Not_reviewed
+  | Reviewed_by of walk
+
+let reviewer walks walk =
+  match walk.review with
+  | None -> Ok Not_reviewed
+  | Some id -> (
+      match List.find_opt (fun other -> FC.equal_slug other.id id) walks with
+      | Some other -> Ok (Reviewed_by other)
+      | None -> Error id)
+
 type guest_app = |
 
 type law_walk = string * FC.slug

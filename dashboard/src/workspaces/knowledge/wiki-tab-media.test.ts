@@ -119,7 +119,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         diagnostics: [],
       }))
     }
-    if (url.startsWith('/graphql') && url.includes('WikiTabPageQuery')) {
+    if (url.startsWith('/graphql') && url.includes('WikiPageDetailQuery')) {
       const parsed = new URL(url, 'http://localhost')
       const vars = parsed.searchParams.get('variables')
       const slug = vars ? (JSON.parse(vars) as { slug?: string }).slug : 'arch-notes'
@@ -168,6 +168,18 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         },
       })
     }
+    if (url.startsWith('/graphql') && url.includes('WikiSearchQuery')) {
+      const parsed = new URL(url, 'http://localhost')
+      const raw = parsed.searchParams.get('variables')
+      const variables = raw ? JSON.parse(raw) as { query?: string } : {}
+      const query = variables.query?.trim().toLowerCase() ?? ''
+      const results = allPages
+        .filter((page) => page.title.toLowerCase().includes(query)
+          || page.slug.includes(query)
+          || page.tags.some((tag) => tag.toLowerCase().includes(query)))
+        .map((page) => ({ ...page, score: 1, matchTier: 'WHOLE_QUERY', snippets: [] }))
+      return jsonResponse({ data: { wikiSearch: { query: variables.query ?? '', limit: 30, results } } })
+    }
     if (url.startsWith('/graphql') && url.includes('WikiPageListPaginationQuery')) {
       const parsed = new URL(url, 'http://localhost')
       const raw = parsed.searchParams.get('variables')
@@ -188,7 +200,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         },
       })
     }
-    if (url.startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(url)) {
+    if (url.startsWith('/graphql') && /Wiki(?:TabIndex|TabLint)Query/.test(url)) {
       return jsonResponse({
         data: {
           wikiIndex: {
@@ -482,7 +494,7 @@ describe('WikiTab authoring productivity UX', () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
   })
 
-  it('keeps unfiltered wiki pages in WikiEmbedPicker even when sidebar tag filter narrows the list', async () => {
+  it('uses the filtered Connection first and finds other pages through picker search', async () => {
     globalThis.fetch = makeWikiMocks()
     render(
       html`<${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
@@ -511,20 +523,32 @@ describe('WikiTab authoring productivity UX', () => {
       expect(btn).not.toBeNull()
       return btn!
     }, { timeout: 5000 })
-    pickerTrigger.click()
+    await act(async () => pickerTrigger.click())
+    await flushUi()
 
+    expect(container.querySelector('[data-testid="wiki-embed-option-wiki-media-guide"]')).toBeNull()
+    const search = container.querySelector<HTMLInputElement>('[data-testid="wiki-embed-picker-search"]')!
+    await act(async () => {
+      search.value = 'media-guide'
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      search.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="wiki-embed-option-wiki-media-guide"]')).not.toBeNull()
     }, { timeout: 5000 })
   })
-  it('shows a failed read of every wiki page in WikiEmbedPicker under a tag filter and reads it again on retry', async () => {
+  it('shows a picker search failure and retries it without another index read', async () => {
     const base = makeWikiMocks()
-    let allPagesReads = 0
+    let indexReads = 0
+    let failSearch = true
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (String(input).startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(String(input))) {
-        allPagesReads += 1
-        // Read 1 is the index on screen before the filter; read 2 is the picker's.
-        if (allPagesReads === 2) return jsonResponse({ error: 'internal', message: 'wiki index unavailable' }, 500)
+      const url = String(input)
+      if (url.startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|PageListPagination)Query/.test(url)) indexReads += 1
+      if (failSearch && url.startsWith('/graphql') && url.includes('WikiSearchQuery')) {
+        failSearch = false
+        return jsonResponse({ error: 'internal', message: 'wiki search unavailable' }, 500)
       }
       return base(input, init)
     })
@@ -535,7 +559,6 @@ describe('WikiTab authoring productivity UX', () => {
     )
 
     await chooseTag('core')
-
     const editBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
         b.textContent?.includes('CAS 편집'),
@@ -543,41 +566,37 @@ describe('WikiTab authoring productivity UX', () => {
       expect(btn).toBeDefined()
       return btn!
     }, { timeout: 5000 })
+    await act(async () => editBtn.click())
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click())
+    await flushUi()
+    const search = container.querySelector<HTMLInputElement>('[data-testid="wiki-embed-picker-search"]')!
     await act(async () => {
-      editBtn.click()
+      search.value = 'media-guide'
+      search.dispatchEvent(new Event('input', { bubbles: true }))
     })
-
-    const pickerTrigger = await vi.waitFor(() => {
-      const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')
-      expect(btn).not.toBeNull()
-      return btn!
-    }, { timeout: 5000 })
-    // Another writer changed the wiki (what a wiki_updated push does), so the
-    // picker reads every page again instead of the cached index.
-    resourceCache.invalidateTopic('wiki')
-    pickerTrigger.click()
+    await act(async () => {
+      search.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
 
     const retry = await vi.waitFor(() => {
       const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-wiki-error-retry"]')
       expect(btn).not.toBeNull()
       return btn!
     }, { timeout: 5000 })
-    expect(allPagesReads).toBe(2)
-    expect(container.querySelector('[data-testid="wiki-embed-option-wiki-media-guide"]')).toBeNull()
-
+    expect(indexReads).toBe(2)
     retry.click()
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="wiki-embed-option-wiki-media-guide"]')).not.toBeNull()
     }, { timeout: 5000 })
-    expect(allPagesReads).toBe(3)
+    expect(indexReads).toBe(2)
     expect(container.querySelector('[data-testid="wiki-embed-picker-wiki-error"]')).toBeNull()
   })
 
-  it('shows a failed unfiltered read in WikiEmbedPicker after the tag filter is cleared, not the filtered pages', async () => {
+  it('keeps picker search usable when a later index refresh fails', async () => {
     const base = makeWikiMocks()
     let failAllPages = false
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (failAllPages && String(input).startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(String(input))) {
+      if (failAllPages && String(input).startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|PageListPagination)Query/.test(String(input))) {
         return jsonResponse({ error: 'internal', message: 'wiki index unavailable' }, 500)
       }
       return base(input, init)
@@ -596,41 +615,47 @@ describe('WikiTab authoring productivity UX', () => {
       expect(btn).toBeDefined()
       return btn!
     }, { timeout: 5000 })
-    await act(async () => {
-      editBtn.click()
-    })
+    await act(async () => editBtn.click())
     await flushUi()
 
-    // The wiki changed elsewhere and the next unfiltered read fails; the index
-    // the tab still holds is the #core one.
     failAllPages = true
     resourceCache.invalidateTopic('wiki')
     await chooseTag('')
     await flushUi()
-    container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
+    let pickerTrigger = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')
+    if (!pickerTrigger) {
+      const reopen = [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.includes('CAS 편집') || button.textContent?.includes('새 페이지'))!
+      await act(async () => reopen.click())
+      pickerTrigger = await vi.waitFor(() => {
+        const trigger = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')
+        expect(trigger).not.toBeNull()
+        return trigger!
+      }, { timeout: 5000 })
+    }
+    await act(async () => pickerTrigger!.click())
+    await flushUi()
 
-    const retry = await vi.waitFor(() => {
-      const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-wiki-error-retry"]')
-      expect(btn).not.toBeNull()
-      return btn!
-    }, { timeout: 5000 })
-    expect(container.querySelector('[data-testid="wiki-embed-option-wiki-arch-notes"]')).toBeNull()
-
-    failAllPages = false
-    retry.click()
+    const search = container.querySelector<HTMLInputElement>('[data-testid="wiki-embed-picker-search"]')!
+    await act(async () => {
+      search.value = 'media-guide'
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      search.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="wiki-embed-option-wiki-media-guide"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="wiki-embed-option-wiki-arch-notes"]')).not.toBeNull()
     }, { timeout: 5000 })
   })
 
-  it('shows an unfiltered index read that ends absent in WikiEmbedPicker with a retry', async () => {
+  it('shows an initial index failure in WikiEmbedPicker and recovers through the shared retry', async () => {
     const base = makeWikiMocks()
     let allPagesReads = 0
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (String(input).startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(String(input))) {
+      if (String(input).startsWith('/graphql') && /Wiki(?:TabIndex|TabLint)Query/.test(String(input))) {
         allPagesReads += 1
-        if (allPagesReads <= 2) return jsonResponse({ error: 'not_found', message: 'no wiki index' }, 404)
+        if (allPagesReads === 1) return jsonResponse({ error: 'not_found', message: 'no wiki index' }, 404)
       }
       return base(input, init)
     })
@@ -648,24 +673,41 @@ describe('WikiTab authoring productivity UX', () => {
       return btn!
     }, { timeout: 5000 })
     await vi.waitFor(() => expect(allPagesReads).toBe(1), { timeout: 5000 })
-    newBtn.click()
+    await act(async () => newBtn.click())
     const pickerTrigger = await vi.waitFor(() => {
       const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')
       expect(btn).not.toBeNull()
       return btn!
     }, { timeout: 5000 })
-    pickerTrigger.click()
+    await act(async () => pickerTrigger.click())
+    await flushUi()
 
     const retry = await vi.waitFor(() => {
       const btn = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-wiki-error-retry"]')
       expect(btn).not.toBeNull()
       return btn!
     }, { timeout: 5000 })
-    retry.click()
+    await act(async () => retry.click())
+    await flushUi()
+    await vi.waitFor(() => expect(allPagesReads).toBe(2), { timeout: 5000 })
+    if (!container.querySelector('[data-testid="wiki-embed-picker-popover"]')) {
+      let recoveredTrigger = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')
+      if (!recoveredTrigger) {
+        const createButton = [...container.querySelectorAll<HTMLButtonElement>('button')]
+          .find((button) => button.textContent?.includes('새 페이지'))!
+        await act(async () => createButton.click())
+        recoveredTrigger = await vi.waitFor(() => {
+          const trigger = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')
+          expect(trigger).not.toBeNull()
+          return trigger!
+        }, { timeout: 5000 })
+      }
+      await act(async () => recoveredTrigger!.click())
+      await flushUi()
+    }
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="wiki-embed-option-wiki-media-guide"]')).not.toBeNull()
     }, { timeout: 5000 })
-    expect(allPagesReads).toBe(3)
   })
 
   it('prevents browser navigation on file dragover/drop when upload dropzone is unavailable (preview mode), preserving unsaved edits with a polite notice', async () => {

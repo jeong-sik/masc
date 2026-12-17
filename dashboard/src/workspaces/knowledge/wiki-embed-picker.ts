@@ -4,9 +4,9 @@
  * Inserts canonical Obsidian-style embed syntax (`![[wiki:<slug>]]` or
  * `![[artifact:<id>]]`) with one click so authors never type raw IDs by hand.
  *
- * - Wiki pages come from the editor that owns the page list (`wikiPages`). The
- *   picker asks it to read the list when the wiki tab opens and from the retry
- *   button, so a failed read is shown and can be read again.
+ * - Wiki pages come from the editor's loaded Connection (`wikiPages`). Empty
+ *   searches filter those nodes locally; submitted searches use `WikiSearchQuery`.
+ *   A failed Connection read retries through the editor's shared recovery path.
  * - Published artifacts lazily read `GET /api/v1/published-artifacts` via the shared
  *   `PUBLISHED_ARTIFACTS_LIST_KEY` `resourceCache` entry, gated by
  *   `canAccessMemberWorkspace(session)` (zero speculative 401/403 calls). The
@@ -15,7 +15,8 @@
 
 import { html } from '../../lib/html'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
-import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
+import { Suspense, useEffect, useMemo, useState, type SyntheticEvent } from 'react'
+import { useFragment, usePreloadedQuery, useQueryLoader, type PreloadedQuery } from 'react-relay'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -23,27 +24,38 @@ import {
 } from '../../core/auth'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { PopoverMenu } from '../../components/primitives'
+import { ErrorBoundary } from '../../components/common/error-boundary'
+import type { WikiSearchQuery } from '../../__generated__/WikiSearchQuery.graphql'
+import type { WikiSearchResult_hit$key } from '../../__generated__/WikiSearchResult_hit.graphql'
+import type { WikiSearchResults_search$key } from '../../__generated__/WikiSearchResults_search.graphql'
+import { wikiSearchHitFragment, wikiSearchQuery, wikiSearchResultsFragment } from './wiki-search-results'
 import {
   PUBLISHED_ARTIFACTS_LIST_KEY,
   readPublishedArtifactsList,
   type ArtifactListBundle,
 } from './artifact-observations'
-import type { PublishedArtifactItem, WikiPageSummary } from './types'
+import type { PublishedArtifactItem } from './types'
 
 type EmbedPickerTab = 'wiki' | 'artifact'
 
-/** The wiki page list the picker offers, as its owner last read it. */
+export interface WikiEmbedPage {
+  readonly slug: string
+  readonly title: string
+  readonly revision: number
+  readonly tags: readonly string[]
+}
+
+/** The canonical Connection nodes already loaded by the Wiki editor. */
 export type WikiEmbedPages =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly pages: readonly WikiPageSummary[] }
+  | { readonly kind: 'ready'; readonly pages: readonly WikiEmbedPage[] }
   | { readonly kind: 'failed'; readonly message: string }
 
 const MAX_PICKER_RESULTS = 40
 
 const NO_ARTIFACT_LIST_MESSAGE = '발행된 아티팩트 목록을 받지 못했습니다.'
 
-// Shared empty lists keep the memoized filters stable while a list is not ready.
-const NO_PAGES: readonly WikiPageSummary[] = []
+const NO_PAGES: readonly WikiEmbedPage[] = []
 const NO_ARTIFACTS: readonly PublishedArtifactItem[] = []
 
 export interface WikiEmbedPickerProps {
@@ -101,6 +113,66 @@ function RetryNotice({ message, testId, onRetry }: {
   `
 }
 
+function WikiEmbedPageOption(props: {
+  readonly page: WikiEmbedPage
+  readonly currentSlug?: string | null
+  readonly onSelectPage: (slug: string) => void
+}) {
+  const { page } = props
+  return html`
+    <div role="listitem">
+      <button
+        type="button"
+        className="kn-embed-picker-item"
+        data-testid=${`wiki-embed-option-wiki-${page.slug}`}
+        onClick=${() => props.onSelectPage(page.slug)}
+      >
+        <span className="kn-embed-picker-title">
+          ${page.title}
+          ${props.currentSlug === page.slug ? ' (현재 페이지)' : ''}
+        </span>
+        <span className="kn-embed-picker-meta">
+          <span className="mono">${page.slug}</span>
+          <span>rev ${page.revision}</span>
+        </span>
+      </button>
+    </div>
+  `
+}
+
+function WikiEmbedSearchHit(props: {
+  readonly hit: WikiSearchResult_hit$key
+  readonly currentSlug?: string | null
+  readonly onSelectPage: (slug: string) => void
+}) {
+  const hit = useFragment<WikiSearchResult_hit$key>(wikiSearchHitFragment, props.hit)
+  return html`<${WikiEmbedPageOption} page=${hit.page} currentSlug=${props.currentSlug} onSelectPage=${props.onSelectPage} />`
+}
+
+function WikiEmbedSearchAnswer(props: {
+  readonly queryRef: PreloadedQuery<WikiSearchQuery>
+  readonly currentSlug?: string | null
+  readonly onSelectPage: (slug: string) => void
+}) {
+  const searchRef = usePreloadedQuery<WikiSearchQuery>(wikiSearchQuery, props.queryRef).wikiSearch
+  const search = useFragment<WikiSearchResults_search$key>(wikiSearchResultsFragment, searchRef)
+  if (search.results.length === 0) {
+    return html`<div className="kn-embed-picker-list"><span className="dtable-absent">일치하는 위키 페이지가 없습니다.</span></div>`
+  }
+  return html`
+    <div className="kn-embed-picker-list" role="list" aria-label="삽입할 위키 페이지 검색 결과">
+      ${search.results.map((hit, index) => html`
+        <${WikiEmbedSearchHit}
+          key=${index}
+          hit=${hit}
+          currentSlug=${props.currentSlug}
+          onSelectPage=${props.onSelectPage}
+        />
+      `)}
+    </div>
+  `
+}
+
 export function WikiEmbedPicker({
   wikiPages,
   onLoadWikiPages,
@@ -116,6 +188,9 @@ export function WikiEmbedPicker({
   const [tab, setTab] = useState<EmbedPickerTab>('wiki')
   const sourceTabs = useManualTabs(tab)
   const [query, setQuery] = useState('')
+  const [submittedSearch, setSubmittedSearch] = useState<{ readonly query: string; readonly version: number } | null>(null)
+  const [searchQueryRef, loadSearchQuery, disposeSearchQuery] = useQueryLoader<WikiSearchQuery>(wikiSearchQuery)
+  const [searchRetryVersion, setSearchRetryVersion] = useState(0)
 
   // Read only while the picker is open, so a closed picker creates no cache entry.
   const artifactsObs = open && canListArtifacts
@@ -128,9 +203,13 @@ export function WikiEmbedPicker({
   }, [disabled])
 
   useEffect(() => {
-    if (!open || tab !== 'wiki') return
-    onLoadWikiPages('mount')
-  }, [open, tab, onLoadWikiPages, epoch])
+    if (!open || tab !== 'wiki' || !submittedSearch) {
+      disposeSearchQuery()
+      return
+    }
+    loadSearchQuery({ query: submittedSearch.query, limit: 30 }, { fetchPolicy: 'store-or-network' })
+    return () => disposeSearchQuery()
+  }, [open, tab, submittedSearch, epoch, loadSearchQuery, disposeSearchQuery])
 
   useEffect(() => {
     if (!open || tab !== 'artifact' || !canListArtifacts) return
@@ -178,6 +257,7 @@ export function WikiEmbedPicker({
   const selectEmbed = (snippet: string) => {
     setOpen(false)
     setQuery('')
+    setSubmittedSearch(null)
     onInsertEmbed(snippet)
   }
 
@@ -195,6 +275,35 @@ export function WikiEmbedPicker({
   }
 
   const renderWikiPages = () => {
+    if (submittedSearch) {
+      return html`
+        <${ErrorBoundary}
+          key=${`${submittedSearch.version}:${searchRetryVersion}`}
+          label="Wiki 임베드 검색"
+          fallback=${(error: Error, reset: () => void) => html`
+            <${RetryNotice}
+              message=${error.message}
+              testId="wiki-embed-picker-wiki-error"
+              onRetry=${() => {
+                loadSearchQuery({ query: submittedSearch.query, limit: 30 }, { fetchPolicy: 'network-only' })
+                setSearchRetryVersion((value) => value + 1)
+                reset()
+              }}
+            />
+          `}
+        >
+          <${Suspense} fallback=${html`<span className="dtable-absent">위키 검색 중…</span>`}>
+            ${searchQueryRef
+              ? html`<${WikiEmbedSearchAnswer}
+                  queryRef=${searchQueryRef}
+                  currentSlug=${currentSlug}
+                  onSelectPage=${(slug: string) => selectEmbed(formatWikiEmbed(slug))}
+                />`
+              : html`<span className="dtable-absent">위키 검색 중…</span>`}
+          <//>
+        <//>
+      `
+    }
     switch (wikiPages.kind) {
       case 'loading':
         return html`<span className="dtable-absent">위키 목록 불러오는 중…</span>`
@@ -215,23 +324,12 @@ export function WikiEmbedPicker({
     return html`
       <div className="kn-embed-picker-list" role="list" aria-label="삽입할 위키 페이지 목록">
         ${filteredPages.map((page) => html`
-          <div key=${page.slug} role="listitem">
-            <button
-              type="button"
-              className="kn-embed-picker-item"
-              data-testid=${`wiki-embed-option-wiki-${page.slug}`}
-              onClick=${() => selectEmbed(formatWikiEmbed(page.slug))}
-            >
-              <span className="kn-embed-picker-title">
-                ${page.title}
-                ${currentSlug === page.slug ? ' (현재 페이지)' : ''}
-              </span>
-              <span className="kn-embed-picker-meta">
-                <span className="mono">${page.slug}</span>
-                <span>rev ${page.revision}</span>
-              </span>
-            </button>
-          </div>
+          <${WikiEmbedPageOption}
+            key=${page.slug}
+            page=${page}
+            currentSlug=${currentSlug}
+            onSelectPage=${(slug: string) => selectEmbed(formatWikiEmbed(slug))}
+          />
         `)}
       </div>
       ${hiddenPagesCount > 0 && html`
@@ -300,7 +398,10 @@ export function WikiEmbedPicker({
       open=${open}
       onOpenChange=${(next: boolean) => {
         setOpen(next)
-        if (!next) setQuery('')
+        if (!next) {
+          setQuery('')
+          setSubmittedSearch(null)
+        }
       }}
       closeOnSelect=${false}
       triggerLabel="위키·아티팩트 삽입 ▾"
@@ -339,15 +440,29 @@ export function WikiEmbedPicker({
         </div>
 
         <div className="kn-stack-2" ...${sourceTabs.panel}>
-          <input
-            type="search"
-            className="kn-input"
-            placeholder=${tab === 'wiki' ? '위키 제목, slug, 태그 검색…' : '아티팩트 제목, ID 검색…'}
-            value=${query}
-            onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-            aria-label=${tab === 'wiki' ? '위키 임베드 검색' : '아티팩트 임베드 검색'}
-            data-testid="wiki-embed-picker-search"
-          />
+          <form
+            onSubmit=${(event: SyntheticEvent) => {
+              event.preventDefault()
+              if (tab !== 'wiki') return
+              const text = query.trim()
+              if (!text) return
+              setSubmittedSearch((previous) => ({ query: text, version: (previous?.version ?? 0) + 1 }))
+              setSearchRetryVersion(0)
+            }}
+          >
+            <input
+              type="search"
+              className="kn-input"
+              placeholder=${tab === 'wiki' ? '위키 제목, slug, 태그 검색…' : '아티팩트 제목, ID 검색…'}
+              value=${query}
+              onInput=${(event: SyntheticEvent) => {
+                setQuery((event.target as HTMLInputElement).value)
+                setSubmittedSearch(null)
+              }}
+              aria-label=${tab === 'wiki' ? '위키 임베드 검색' : '아티팩트 임베드 검색'}
+              data-testid="wiki-embed-picker-search"
+            />
+          </form>
 
           ${tab === 'wiki' ? renderWikiPages() : renderArtifacts()}
         </div>

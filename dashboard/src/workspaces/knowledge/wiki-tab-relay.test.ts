@@ -205,7 +205,7 @@ describe('WikiTab Relay index', () => {
           },
         }))
       }
-      if (call.op === 'WikiTabPageQuery') {
+      if (call.op === 'WikiPageDetailQuery') {
         return Promise.resolve(jsonResponse({
           data: {
             wikiPage: wikiDetail(
@@ -278,7 +278,7 @@ describe('WikiTab Relay index', () => {
         }
         return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload([wikiPage(1)], false) } }))
       }
-      if (call?.op === 'WikiTabPageQuery') {
+      if (call?.op === 'WikiPageDetailQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail('page-001') } }))
       }
       return Promise.resolve(jsonResponse({ data: {} }))
@@ -303,7 +303,7 @@ describe('WikiTab Relay index', () => {
         indexCalls += 1
         return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload([wikiPage(1)], false) } }))
       }
-      if (call?.op === 'WikiTabPageQuery') {
+      if (call?.op === 'WikiPageDetailQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail('page-001') } }))
       }
       return Promise.resolve(jsonResponse({ data: {} }))

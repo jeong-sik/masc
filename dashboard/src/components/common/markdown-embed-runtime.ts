@@ -12,12 +12,13 @@ import {
   isEpochCurrent,
   isSharedWorkspaceReadOnly,
 } from '../../core/auth'
-import { graphql } from 'relay-runtime'
+import { graphql, readInlineData } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import type { MarkdownEmbedRuntimeArtifactsQuery } from '../../__generated__/MarkdownEmbedRuntimeArtifactsQuery.graphql'
-import { readWikiIndex, WIKI_INDEX_KEY } from '../../api/wiki'
+import type { MarkdownEmbedRuntimeWikiPagesQuery } from '../../__generated__/MarkdownEmbedRuntimeWikiPagesQuery.graphql'
+import type { WikiEmbedCard_page$key } from '../../__generated__/WikiEmbedCard_page.graphql'
 import {
   classifyWorkspaceMediaMime,
   extractAttachmentIdFromPath,
@@ -52,7 +53,6 @@ type EmbedMetadata =
   | { readonly status: 'not_found' }
 
 export function clearEmbedMetadataCache(): void {
-  resourceCache.invalidateKey(WIKI_INDEX_KEY)
   resourceCache.invalidateKey(ARTIFACT_EMBED_META_KEY)
 }
 
@@ -155,17 +155,52 @@ async function loadArtifactIndexMetaMap(signal: AbortSignal): Promise<Result<Map
   }
 }
 
-async function fetchWikiEmbedMeta(slug: string, epoch: number, signal: AbortSignal): Promise<EmbedMetadata | null> {
-  if (!canAccessMemberWorkspace(authSession.peek()) || !isEpochCurrent(epoch)) return null
-  const obs = await readWikiIndex('mount')
-  if (obs.kind !== 'value' || signal.aborted || !isEpochCurrent(epoch)) return null
-  const row = obs.data.pages.find((page) => page.slug === slug)
-  if (!row) return { status: 'not_found' }
-  const title = nonEmptyStr(row.title) ?? slug
-  const summary = nonEmptyStr(row.summary)
-  const rev = Number.isFinite(row.revision) ? `rev ${row.revision}` : null
-  const meta = rev ? `${ROUTE.knowledgeWiki}/${slug} · ${rev}` : `${ROUTE.knowledgeWiki}/${slug}`
-  return { status: 'found', title, summary, meta }
+const markdownEmbedRuntimeWikiPagesQuery = graphql`
+  query MarkdownEmbedRuntimeWikiPagesQuery($slugs: [String!]!) {
+    wikiPages(slugs: $slugs) {
+      ...WikiEmbedCard_page
+    }
+  }
+`
+
+const wikiEmbedCardFragment = graphql`
+  fragment WikiEmbedCard_page on WikiPage @inline {
+    slug
+    title
+    summary
+    revision
+  }
+`
+
+async function fetchWikiEmbedMetaMap(
+  slugs: readonly string[],
+  epoch: number,
+  signal: AbortSignal,
+): Promise<ReadonlyMap<string, EmbedMetadata> | null> {
+  if (slugs.length === 0 || !canAccessMemberWorkspace(authSession.peek()) || !isEpochCurrent(epoch)) return null
+  const result = await fetchRelayQuery<MarkdownEmbedRuntimeWikiPagesQuery>(
+    markdownEmbedRuntimeWikiPagesQuery,
+    { slugs: [...slugs] },
+    { signal },
+  )
+  if (!result.ok || signal.aborted || !isEpochCurrent(epoch)) return null
+  const pages = result.value.wikiPages
+  if (!Array.isArray(pages)) return null
+  const metadata = new Map<string, EmbedMetadata>()
+  for (const [index, slug] of slugs.entries()) {
+    const pageRef = pages[index]
+    if (!pageRef) {
+      metadata.set(slug, { status: 'not_found' })
+      continue
+    }
+    const row = readInlineData<WikiEmbedCard_page$key>(wikiEmbedCardFragment, pageRef)
+    const title = nonEmptyStr(row.title) ?? slug
+    const summary = nonEmptyStr(row.summary)
+    const rev = Number.isFinite(row.revision) ? `rev ${row.revision}` : null
+    const meta = rev ? `${ROUTE.knowledgeWiki}/${slug} · ${rev}` : `${ROUTE.knowledgeWiki}/${slug}`
+    metadata.set(slug, { status: 'found', title, summary, meta })
+  }
+  return metadata
 }
 
 async function fetchArtifactEmbedMeta(id: string, epoch: number, signal: AbortSignal): Promise<EmbedMetadata | null> {
@@ -217,6 +252,10 @@ function applyEmbedMetadata(anchor: HTMLAnchorElement, kind: 'wiki' | 'artifact'
 export function hydrateEmbedCards(container: HTMLElement, epoch: number): () => void {
   const controllers: AbortController[] = []
   const pending = new Map<Element, () => void>()
+  const wikiTargets: { readonly anchor: HTMLAnchorElement; readonly slug: string }[] = []
+  const wikiSlugs: string[] = []
+  const seenWikiSlugs = new Set<string>()
+  let wikiMetadataPromise: Promise<ReadonlyMap<string, EmbedMetadata> | null> | null = null
   const observer = typeof IntersectionObserver === 'undefined'
     ? undefined
     : new IntersectionObserver((entries) => {
@@ -228,26 +267,25 @@ export function hydrateEmbedCards(container: HTMLElement, epoch: number): () => 
         }
       }, { rootMargin: MEDIA_OBSERVER_ROOT_MARGIN })
 
+  const loadWikiMetadata = () => {
+    if (wikiMetadataPromise === null) {
+      const controller = new AbortController()
+      controllers.push(controller)
+      wikiMetadataPromise = fetchWikiEmbedMetaMap(wikiSlugs, epoch, controller.signal)
+    }
+    return wikiMetadataPromise
+  }
+
   for (const anchor of container.querySelectorAll<HTMLAnchorElement>('a.masc-embed-card[data-masc-embed-kind]')) {
     const kind = anchor.getAttribute('data-masc-embed-kind')
     const target = anchor.getAttribute('data-masc-embed-target')?.trim() ?? ''
     const href = anchor.getAttribute('href')?.trim() ?? ''
     if (kind === 'wiki' && isValidWikiSlug(target) && href === `#/knowledge/wiki/${encodeURIComponent(target)}`) {
       if (!canAccessMemberWorkspace(authSession.peek())) continue
-      const load = () => {
-        const controller = new AbortController()
-        controllers.push(controller)
-        void fetchWikiEmbedMeta(target, epoch, controller.signal).then((meta) => {
-          if (meta && !controller.signal.aborted && isEpochCurrent(epoch) && anchor.isConnected) {
-            applyEmbedMetadata(anchor, 'wiki', meta)
-          }
-        })
-      }
-      if (observer) {
-        pending.set(anchor, load)
-        observer.observe(anchor)
-      } else {
-        load()
+      wikiTargets.push({ anchor, slug: target })
+      if (!seenWikiSlugs.has(target)) {
+        seenWikiSlugs.add(target)
+        wikiSlugs.push(target)
       }
     } else if (kind === 'artifact' && isValidPublishedArtifactId(target) && href === `#/knowledge/artifacts/${encodeURIComponent(target)}`) {
       if (!canAccessMemberWorkspace(authSession.peek())) continue
@@ -266,6 +304,23 @@ export function hydrateEmbedCards(container: HTMLElement, epoch: number): () => 
       } else {
         load()
       }
+    }
+  }
+
+  for (const { anchor, slug } of wikiTargets) {
+    const load = () => {
+      void loadWikiMetadata().then((metadata) => {
+        const meta = metadata?.get(slug)
+        if (meta && isEpochCurrent(epoch) && anchor.isConnected) {
+          applyEmbedMetadata(anchor, 'wiki', meta)
+        }
+      })
+    }
+    if (observer) {
+      pending.set(anchor, load)
+      observer.observe(anchor)
+    } else {
+      load()
     }
   }
 

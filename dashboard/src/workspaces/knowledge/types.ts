@@ -472,48 +472,6 @@ export interface WikiLintFinding {
   readonly reason?: string
 }
 
-export interface WikiDuplicateCandidate {
-  readonly page_a: string
-  readonly title_a: string
-  readonly page_b: string
-  readonly title_b: string
-  readonly reason: string
-}
-
-/** A row of the page list. */
-export interface WikiPageSummary {
-  readonly slug: string
-  readonly file: string | null
-  readonly title: string
-  readonly summary: string
-  readonly source: WikiSource | null
-  readonly author: string | null
-  readonly created: string | null
-  readonly updated: string | null
-  readonly revision: number
-  readonly tags: readonly string[]
-  readonly backlink_count: number | null
-  readonly outgoing_link_count: number | null
-  readonly sources_count: number | null
-  readonly hearsay_count: number | null
-  readonly sha256: string | null
-}
-
-export interface WikiIndexData {
-  readonly pages_total: number
-  readonly pages_readable: number
-  readonly pages_unreadable: number
-  readonly pages: readonly WikiPageSummary[]
-  readonly unreadable_pages: readonly { readonly file: string; readonly reason: string }[]
-  readonly tags: readonly { readonly tag: string; readonly count: number }[]
-  readonly sources: Readonly<Record<string, number>>
-  readonly lint: WikiLintData & {
-    readonly total_findings: number
-    readonly log_hole_suppressed: boolean
-    readonly orphans: readonly string[]
-  }
-}
-
 /** One page. A shared source sends only `slug`, `sha256`, `body_markdown` and the
  * frontmatter `title`, `revision` and `tags`; the other fields are `null` there,
  * and the page is not editable. */
@@ -536,50 +494,6 @@ export interface WikiPageData {
   readonly outgoing_links: readonly WikiOutgoingLink[] | null
   readonly backlinks: readonly string[] | null
   readonly lint_findings: readonly WikiLintFinding[] | null
-}
-
-export interface WikiLintData {
-  readonly counts: Readonly<Record<string, number>>
-  readonly duplicate_title_candidates: readonly WikiDuplicateCandidate[]
-  readonly findings: readonly WikiLintFinding[]
-}
-
-export interface WikiLogEntry {
-  readonly idx: number
-  readonly written_at_unix: number
-  readonly action: string
-  readonly revision: number
-  readonly page: string
-  readonly author: string | null
-  readonly note: string | null
-}
-
-export interface WikiLogData {
-  readonly total_lines: number
-  readonly unknown_action: number
-  readonly unreadable_line: number
-  readonly limit: number
-  readonly entries: readonly WikiLogEntry[]
-}
-
-export interface WikiSearchResultItem {
-  readonly slug: string
-  readonly title: string
-  readonly summary: string
-  readonly source: string | null
-  readonly updated: string | null
-  readonly revision: number
-  readonly tags: readonly string[]
-  readonly score: number
-  readonly match_tier: 'whole_query' | 'every_term'
-  readonly snippets: readonly { readonly line: number; readonly text: string }[]
-}
-
-export interface WikiSearchData {
-  readonly query: string
-  readonly count: number
-  readonly limit: number
-  readonly results: readonly WikiSearchResultItem[]
 }
 
 export interface WikiPutRespData {

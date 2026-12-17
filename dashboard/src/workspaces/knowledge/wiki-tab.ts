@@ -2,13 +2,12 @@
  * `3 Knowledge > Librarian Wiki` Tab (`wiki-tab.ts` — BRAND NEW!)
  *
  * - `MasterDetail`:
- *   - Clustered page index (`Query.wikiIndex`) with client-side tag/source facets & sort.
- *   - Live search (`Query.wikiSearch`).
- *   - Lint findings panel (`Query.wikiIndex.lint`).
- *   - Wiki Log timeline (`Query.wikiLog`).
+ *   - Server-filtered Wiki Connection with Relay pagination and fragments.
+ *   - Submitted search (`WikiSearchQuery`) and selected revision Log (`WikiLogPanelQuery`).
+ *   - Independent Lint, detail, search and Log query lifetimes.
  *   - Safe sanitized Markdown preview (`marked` + `dompurify`).
  *   - CAS Markdown Editor (`PUT /api/v1/wiki/:slug` sending `expected_sha256` & `expected_revision`)
- *     with explicit **`409 conflict_cas` reload-and-diff recovery** (`Query.wikiPage`)!
+ *     with explicit **`409 conflict_cas` reload-and-diff recovery** (`WikiPageDetailQuery`)!
  */
 
 import { html } from '../../lib/html'
@@ -24,10 +23,9 @@ import {
   type SyntheticEvent,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import './wiki-editor.css'
-import { MarkdownContent, type LinkRewrite } from '../../components/common/markdown-renderer'
+import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -38,28 +36,23 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { extractObserverTopics, markViewSynced, subscribeObserverFrames, subscribeObserverResync } from '../../core/observer'
-import { graphql } from 'relay-runtime'
 import { RelayEnvironmentProvider, useQueryLoader, type PreloadedQuery } from 'react-relay'
 import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
-import { resourceCache, type Observed } from '../../core/resource-cache'
-import { apiMutateV2, type ApiError } from '../../core/transport'
-import { err, ok, type Result } from '../../lib/result'
-import { mapWikiLintFinding, mapWikiSource, readWikiIndex, WIKI_INDEX_KEY } from '../../api/wiki'
+import { resourceCache } from '../../core/resource-cache'
+import { apiMutateV2 } from '../../core/transport'
+import { mapWikiSource } from '../../api/wiki'
 import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
-import type { WikiTabLinkedPageQuery } from '../../__generated__/WikiTabLinkedPageQuery.graphql'
-import type { WikiTabLogQuery } from '../../__generated__/WikiTabLogQuery.graphql'
-import type { WikiTabPageQuery } from '../../__generated__/WikiTabPageQuery.graphql'
-import type { WikiTabSearchQuery } from '../../__generated__/WikiTabSearchQuery.graphql'
-import { KeeperBadge } from '../../components/keeper-badge'
-import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
+import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
 import { formatRelativeTime } from '../../lib/format-time'
 import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
-import { navigate, resolveRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
+import { WikiPageDetail, readWikiPage } from './wiki-page-detail'
+import { WikiSearchResults } from './wiki-search-results'
+import { WikiLogPanel } from './wiki-log-panel'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import {
   EditorFormatBar,
@@ -69,25 +62,13 @@ import {
   type SlashCommandOption,
 } from './unified-doc-editor'
 import {
-  WIKI_LINK_KINDS,
   WIKI_SOURCES,
-  type WikiIndexData,
-  type WikiLintFinding,
-  type WikiLogData,
-  type WikiLinkKind,
-  type WikiLogEntry,
-  type WikiOutgoingLink,
   type WikiPageData,
   type WikiPutRespData,
-  type WikiSearchData,
-  type WikiSearchResultItem,
   type WikiSource,
   type WorkspaceViewProps,
 } from './types'
-import { WikiBodyWithToc } from './wiki-toc'
-import { ROUTE, entityPath } from '../../routes/paths'
 import { isImeComposing } from '../../lib/keyboard'
-import { wikiLintKindLabel, wikiLintKindTone } from './wiki-lint-kind'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { WikiLintPanel } from './wiki-lint-panel'
 import {
@@ -100,316 +81,14 @@ import {
   type WikiPageListNode,
 } from './wiki-page-list'
 
-const wikiTabPageQuery = graphql`
-  query WikiTabPageQuery($slug: String!) {
-    wikiPage(slug: $slug) {
-      id
-      slug
-      file
-      title
-      summary
-      source
-      author
-      created
-      updated
-      revision
-      tags
-      sha256
-      detail {
-        bodyMarkdown
-        outgoingLinks {
-          text
-          kind
-          target
-          raw
-          line
-          exists
-          shape
-        }
-        backlinks
-        lintFindings {
-          kind
-          subject
-          page
-          file
-          line
-          target
-          form
-          reason
-        }
-      }
-    }
-  }
-`
-
-const wikiTabLinkedPageQuery = graphql`
-  query WikiTabLinkedPageQuery($slug: String!) {
-    wikiPages(slugs: [$slug]) {
-      id
-    }
-  }
-`
-
-const wikiTabLogQuery = graphql`
-  query WikiTabLogQuery($limit: Int) {
-    wikiLog(limit: $limit) {
-      totalLines
-      unknownAction
-      unreadableLine
-      limit
-      entries {
-        idx
-        writtenAt
-        action
-        revision
-        page
-        author
-        note
-      }
-    }
-  }
-`
-
-const wikiTabSearchQuery = graphql`
-  query WikiTabSearchQuery($query: String!, $limit: Int) {
-    wikiSearch(query: $query, limit: $limit) {
-      query
-      limit
-      results {
-        page {
-          slug
-          title
-          summary
-          source
-          updated
-          revision
-          tags
-        }
-        score
-        matchTier
-        snippets {
-          line
-          text
-        }
-      }
-    }
-  }
-`
-
-type RelayWikiLinkKind = WikiTabPageQuery['response']['wikiPage']['detail']['outgoingLinks'][number]['kind']
-type RelayWikiSearchTier = WikiTabSearchQuery['response']['wikiSearch']['results'][number]['matchTier']
-
-function isRuntimeArray(v: unknown): boolean {
-  return Array.isArray(v)
-}
-
-function relayDecodeError(message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'decode_failed',
-    message,
-    retryable: false,
-  }
-}
-
-function isWikiLinkKind(value: string): value is WikiLinkKind {
-  return (WIKI_LINK_KINDS as readonly string[]).includes(value)
-}
-
-function mapWikiLinkKind(kind: RelayWikiLinkKind, shape: string | null | undefined): WikiLinkKind {
-  switch (kind) {
-    case 'PAGE':
-      return 'page'
-    case 'OWN_FILE':
-      return 'own_file'
-    case 'EXTERNAL':
-      return 'external'
-    case 'INVALID_NAME':
-      return 'invalid_name'
-    case 'UNSUPPORTED': {
-      const candidate = shape ? `unsupported:${shape}` : ''
-      if (isWikiLinkKind(candidate)) return candidate
-      throw new Error(`알 수 없는 Wiki 링크 형식입니다: ${candidate || 'unsupported'}`)
-    }
-    default: {
-      const unnamed: '%future added value' = kind
-      throw new Error(`알 수 없는 Wiki 링크 종류입니다: ${String(unnamed)}`)
-    }
-  }
-}
-
-function mapWikiSearchTier(tier: RelayWikiSearchTier): 'whole_query' | 'every_term' {
-  switch (tier) {
-    case 'WHOLE_QUERY':
-      return 'whole_query'
-    case 'EVERY_TERM':
-      return 'every_term'
-    default: {
-      const unnamed: '%future added value' = tier
-      throw new Error(`알 수 없는 Wiki 검색 일치 등급입니다: ${String(unnamed)}`)
-    }
-  }
-}
-
-function summarizeWikiPageLint(findings: readonly WikiLintFinding[]) {
-  const warningCounts = new Map<string, number>()
-  let warningCount = 0
-  let informationalCount = 0
-  for (const finding of findings) {
-    if (wikiLintKindTone(finding.kind) === 'info') {
-      informationalCount += 1
-      continue
-    }
-    warningCount += 1
-    warningCounts.set(finding.kind, (warningCounts.get(finding.kind) ?? 0) + 1)
-  }
-  return {
-    warningCount,
-    warningLabels: [...warningCounts].map(([kind, count]) =>
-      `${wikiLintKindLabel(kind)}${count > 1 ? ` ${count}건` : ''}`),
-    informationalCount,
-  }
-}
-
-function mapWikiPageResponse(data: WikiTabPageQuery['response']): Result<WikiPageData, ApiError> {
-  const p = data?.wikiPage
-  if (!p) {
-    return err(relayDecodeError('Wiki 페이지 응답 형식이 올바르지 않습니다.'))
-  }
-  if (typeof p.slug !== 'string' || typeof p.title !== 'string' || typeof p.detail.bodyMarkdown !== 'string') {
-    return err(relayDecodeError(`Wiki 페이지 응답의 필수 필드(slug/title/bodyMarkdown)가 누락되었습니다 (title=${String(p.title)}).`))
-  }
-  if (!isRuntimeArray(p.tags)) {
-    return err(relayDecodeError('Wiki 페이지 응답의 tags 필드가 배열이 아닙니다.'))
-  }
-  if (!isRuntimeArray(p.detail.outgoingLinks)) {
-    return err(relayDecodeError('Wiki 페이지 응답의 detail.outgoingLinks 필드가 배열이 아닙니다.'))
-  }
-  if (!isRuntimeArray(p.detail.backlinks)) {
-    return err(relayDecodeError('Wiki 페이지 응답의 detail.backlinks 필드가 배열이 아닙니다.'))
-  }
-  if (!isRuntimeArray(p.detail.lintFindings)) {
-    return err(relayDecodeError('Wiki 페이지 응답의 detail.lintFindings 필드가 배열이 아닙니다.'))
-  }
-  try {
-    return ok({
-      page: p.slug,
-      slug: p.slug,
-      file: p.file,
-      frontmatter: {
-        title: p.title,
-        summary: p.summary,
-        source: mapWikiSource(p.source),
-        author: p.author,
-        created: p.created,
-        updated: p.updated,
-        revision: p.revision,
-        tags: p.tags,
-      },
-      sha256: p.sha256,
-      body_markdown: p.detail.bodyMarkdown,
-      outgoing_links: p.detail.outgoingLinks.map((link): WikiOutgoingLink => ({
-        text: link.text,
-        kind: mapWikiLinkKind(link.kind, link.shape),
-        target: link.target,
-        raw: link.raw,
-        line: link.line,
-        exists: link.exists ?? null,
-      })),
-      backlinks: p.detail.backlinks,
-      lint_findings: p.detail.lintFindings.map(mapWikiLintFinding),
-    })
-  } catch (cause) {
-    return err(relayDecodeError(cause instanceof Error ? cause.message : 'Wiki 페이지 응답 해석 실패'))
-  }
-}
-
-function mapWikiLogResponse(data: WikiTabLogQuery['response']): Result<WikiLogData, ApiError> {
-  const l = data?.wikiLog
-  if (!l) {
-    return err(relayDecodeError('Wiki 로그 응답 형식이 올바르지 않습니다.'))
-  }
-  if (!isRuntimeArray(l.entries)) {
-    return err(relayDecodeError('Wiki 로그 응답의 entries 필드가 배열이 아닙니다.'))
-  }
-  return ok({
-    total_lines: l.totalLines,
-    unknown_action: l.unknownAction,
-    unreadable_line: l.unreadableLine,
-    limit: l.limit,
-    entries: l.entries.map((entry): WikiLogEntry => ({
-      idx: entry.idx,
-      written_at_unix: entry.writtenAt,
-      action: entry.action,
-      revision: entry.revision,
-      page: entry.page,
-      author: entry.author ?? null,
-      note: entry.note ?? null,
-    })),
-  })
-}
-
-function mapWikiSearchResponse(data: WikiTabSearchQuery['response']): Result<WikiSearchData, ApiError> {
-  const s = data?.wikiSearch
-  if (!s) {
-    return err(relayDecodeError('Wiki 검색 응답 형식이 올바르지 않습니다.'))
-  }
-  if (!isRuntimeArray(s.results)) {
-    return err(relayDecodeError('Wiki 검색 응답의 results 필드가 배열이 아닙니다.'))
-  }
-  try {
-    const results: WikiSearchResultItem[] = s.results.map((r, index) => {
-      if (!r || typeof r !== 'object') {
-        throw new Error(`Wiki 검색 응답의 results[${index}] 항목은 JSON 객체가 필요합니다.`)
-      }
-      return {
-        slug: r.page.slug,
-        title: r.page.title,
-        summary: r.page.summary,
-        source: mapWikiSource(r.page.source),
-        updated: r.page.updated,
-        revision: r.page.revision,
-        tags: r.page.tags,
-        score: r.score,
-        match_tier: mapWikiSearchTier(r.matchTier),
-        snippets: r.snippets.map((sn) => ({ line: sn.line, text: sn.text })),
-      }
-    })
-    return ok({
-      query: s.query,
-      count: results.length,
-      limit: s.limit,
-      results,
-    })
-  } catch (cause) {
-    return err(relayDecodeError(cause instanceof Error ? cause.message : 'Wiki 검색 응답 해석 실패'))
-  }
-}
-
 type WikiLeftView = 'pages' | 'lint' | 'log'
 type WikiEditorViewMode = 'write' | 'split' | 'preview'
 
 const SPLIT_PREVIEW_DEBOUNCE_MS = 150
-const NO_ALL_PAGES_MESSAGE = '전체 위키 목록을 받지 못했습니다.'
-
-async function readWikiPage(slug: string, signal?: AbortSignal): Promise<Result<WikiPageData, ApiError>> {
-  const res = await fetchRelayQuery<WikiTabPageQuery>(wikiTabPageQuery, { slug }, { signal })
-  return res.ok ? mapWikiPageResponse(res.value) : res
-}
-
-function embedPagesOf(obs: Observed<WikiIndexData>): WikiEmbedPages {
-  switch (obs.kind) {
-    case 'loading':
-      return { kind: 'loading' }
-    case 'value':
-      return { kind: 'ready', pages: obs.data.pages }
-    case 'failed':
-      return { kind: 'failed', message: obs.error.message }
-    case 'absent':
-    case 'unreported':
-      return { kind: 'failed', message: obs.reason ?? NO_ALL_PAGES_MESSAGE }
-  }
+function embedPagesOf(indexData: WikiPageListData | null, indexError: string | null): WikiEmbedPages {
+  if (indexData) return { kind: 'ready', pages: indexData.pages }
+  if (indexError) return { kind: 'failed', message: indexError }
+  return { kind: 'loading' }
 }
 
 interface CasConflictState {
@@ -536,25 +215,17 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     loadNextPage: () => undefined,
     paginationError: null,
   }
-  const logObs = resourceCache.observe<WikiLogData>('kn:wiki:log').value
-  const logData = logObs.kind === 'value' ? logObs.data : null
   const loading = props.refreshing
   const loadError = props.refreshError ?? props.indexError ?? paginationError
-  const [searchError, setSearchError] = useState<string | null>(null)
+  const [searchActive, setSearchActive] = useState(false)
 
   const tagFilter = props.filters.tag
   const sourceFilter = props.filters.source
   const sort = props.filters.sort
-  const [searchQuery, setSearchQuery] = useState('')
-  const [searchResult, setSearchResult] = useState<WikiSearchData | null>(null)
-  const [searching, setSearching] = useState(false)
 
   // Active Page & Per-Tab Editor Drafts / CAS Recovery
   const [selectedSlug, setSelectedSlug] = useState<string | null>(props.entityId ?? null)
   const [openSlugs, setOpenSlugs] = useState<readonly string[]>(() => (props.entityId ? [props.entityId] : []))
-  const [pageDetail, setPageDetail] = useState<WikiPageData | null>(null)
-  const [pageError, setPageError] = useState<string | null>(null)
-  const pageAbortRef = useRef<AbortController | null>(null)
 
   const [creatingNew, setCreatingNew] = useState(false)
   const [draftsBySlug, setDraftsBySlug] = useState<ReadonlyMap<string, WikiDraftState>>(() => new Map())
@@ -572,7 +243,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   const savingRef = useRef(false)
   const saveAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
-  const searchAbortRef = useRef<AbortController | null>(null)
   const preserveFeedbackSlugRef = useRef<string | null>(null)
 
   const selectedSlugRef = useRef(selectedSlug)
@@ -658,7 +328,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      searchAbortRef.current?.abort()
       saveAbortRef.current?.abort()
     }
   }, [])
@@ -702,69 +371,8 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   }, [displayedPages, props.entityId])
 
   const loadPickerPages = useCallback((reason: 'mount' | 'manual') => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return
-    if (reason === 'manual') {
-      void readWikiIndex('manual')
-      return
-    }
-    const cur = resourceCache.peek<WikiIndexData>(WIKI_INDEX_KEY)
-    if (!cur || cur.kind !== 'value' || cur.stale) {
-      void readWikiIndex('mount')
-    }
-  }, [props])
-
-  const loadLog = useCallback((reason: 'mount' | 'manual') => {
-    const currentSession = authSession.peek()
-    if (!canAccessMemberWorkspace(currentSession) || isSharedWorkspaceReadOnly(currentSession)) return Promise.resolve(undefined)
-    return resourceCache.fetch<WikiLogData>(
-      'kn:wiki:log',
-      async (signal) => {
-        const res = await fetchRelayQuery<WikiTabLogQuery>(wikiTabLogQuery, { limit: 100 }, { signal })
-        return res.ok ? mapWikiLogResponse(res.value) : res
-      },
-      { reason, topics: ['wiki', 'wiki_updated'] },
-    )
-  }, [])
-
-  useEffect(() => {
-    if (!canReadMember) return
-    if (leftView === 'log') void loadLog('mount')
-  }, [leftView, loadLog, canReadMember, epoch])
-
-  // Live search via Query.wikiSearch
-  const runSearch = useCallback(async (qRaw: string) => {
-    searchAbortRef.current?.abort()
-    if (!canAccessMemberWorkspace(authSession.peek())) {
-      setSearching(false)
-      return
-    }
-    const q = qRaw.trim()
-    setSearchError(null)
-    if (!q) {
-      setSearchResult(null)
-      setSearching(false)
-      return
-    }
-    const ctrl = new AbortController()
-    searchAbortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    setSearching(true)
-    const rawRes = await fetchRelayQuery<WikiTabSearchQuery>(
-      wikiTabSearchQuery,
-      { query: q, limit: 30 },
-      { signal: ctrl.signal },
-    )
-    const res = rawRes.ok ? mapWikiSearchResponse(rawRes.value) : rawRes
-    if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    setSearching(false)
-    if (res.ok) {
-      setSearchError(null)
-      setSearchResult(res.value)
-    } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
-      if (res.error.kind === 'decode') setSearchResult(null)
-      setSearchError(`위키 검색 실패: ${res.error.message}`)
-    }
-  }, [])
+    if (reason === 'manual') void (props.onIndexRetry?.() ?? props.refreshIndex())
+  }, [props.onIndexRetry, props.refreshIndex])
 
   // The address names a page: that page is selected, once for each address.
   useLayoutEffect(() => {
@@ -783,10 +391,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     const bySlug = new Map(displayedPages.map((p) => [p.slug, p]))
     const items: DocumentTabItem[] = openSlugs.map((slug) => {
       const found = bySlug.get(slug)
-      const title =
-        (pageDetail?.slug === slug ? pageDetail.frontmatter.title : null)
-        ?? found?.title
-        ?? slug
+      const title = found?.title ?? slug
       const isDirty = draftsBySlug.has(slug)
       return {
         id: slug,
@@ -806,7 +411,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       })
     }
     return items
-  }, [openSlugs, displayedPages, pageDetail, draftsBySlug, newPageDraft])
+  }, [openSlugs, displayedPages, draftsBySlug, newPageDraft])
 
   const selectWikiTab = useCallback((id: string) => {
     if (id === NEW_WIKI_TAB_ID) {
@@ -861,38 +466,15 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     }
   }, [mediaComposer])
 
-  const loadPage = useCallback(async (slug: string, signal?: AbortSignal) => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return null
-    const startEpoch = currentSessionEpoch()
-    setPageError(null)
-    const res = await readWikiPage(slug, signal)
-    if (!mountedRef.current || signal?.aborted || !isEpochCurrent(startEpoch)) return null
-    if (!res.ok) {
-      if (res.error.kind === 'decode') setPageDetail(null)
-      setPageError(res.error.message)
-      return null
-    }
-    setPageDetail(res.value)
-    return res.value
-  }, [])
-
   useEffect(() => {
-    pageAbortRef.current?.abort()
     if (!selectedSlug || creatingNew || !canReadMember) return
     resetUploadUi()
-    setPageDetail(null)
     if (preserveFeedbackSlugRef.current === selectedSlug) {
       preserveFeedbackSlugRef.current = null
     } else {
       setSaveFeedback(null)
     }
-    const ctrl = new AbortController()
-    pageAbortRef.current = ctrl
-    void loadPage(selectedSlug, ctrl.signal)
-    return () => {
-      ctrl.abort()
-    }
-  }, [selectedSlug, creatingNew, canReadMember, epoch, loadPage, resetUploadUi])
+  }, [selectedSlug, creatingNew, canReadMember, epoch, resetUploadUi])
 
   const refreshByHand = () => props.refreshIndex()
 
@@ -1071,10 +653,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       await props.refreshIndex()
       if (!mountedRef.current || !isEpochCurrent(startEpoch) || saveCtrl.signal.aborted) return
       if (stillOnThisDraft || (wasCreatingNew && selectedSlugRef.current === res.value.slug)) {
-        pageAbortRef.current?.abort()
-        const ctrl = new AbortController()
-        pageAbortRef.current = ctrl
-        await loadPage(res.value.slug, ctrl.signal)
+        await readWikiPage(res.value.slug, saveCtrl.signal)
       }
     } finally {
       if (saveAbortRef.current === saveCtrl) {
@@ -1125,29 +704,11 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
 
       ${leftView === 'pages' && html`
         <div className="kn-filter-bar kn-wiki-filter-bar">
-          <form
-            className="kn-search-row"
-            onSubmit=${(e: SyntheticEvent) => {
-              e.preventDefault()
-              void runSearch(searchQuery)
-            }}
-          >
-            <input
-              type="search"
-              className="kn-input kn-search-input"
-              placeholder="Wiki 전문 검색…"
-              value=${searchQuery}
-              onInput=${(e: SyntheticEvent) => {
-                const val = (e.target as HTMLInputElement).value
-                setSearchQuery(val)
-                if (!val.trim()) setSearchResult(null)
-              }}
-              aria-label="Wiki 검색"
-            />
-            <button type="submit" className="btn-ghost" disabled=${searching}>
-              ${searching ? '검색 중…' : '검색'}
-            </button>
-          </form>
+          <${WikiSearchResults}
+            selectedSlug=${selectedSlug}
+            onSelectPage=${selectWikiTab}
+            onActiveChange=${setSearchActive}
+          />
 
           <details className="kn-wiki-filters">
             <summary className="btn-ghost">필터${activeFilters > 0 ? ` (${activeFilters})` : ''}</summary>
@@ -1183,9 +744,9 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           </details>
         </div>
 
-        ${(loadError ?? searchError) && html`
+        ${loadError && html`
           <div className="kn-notice kn-notice--err kn-inset" role="alert">
-            ${loadError ?? searchError}
+            ${loadError}
             ${props.indexError && html`
               <button type="button" className="btn-ghost" data-testid="wiki-index-retry" onClick=${() => { void (props.onIndexRetry?.() ?? props.refreshIndex()) }}>
                 다시 시도
@@ -1194,41 +755,8 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           </div>
         `}
 
-        ${searchResult
-          ? html`
-              <div className="kn-search-results">
-                <div className="kn-row-meta">
-                  <span>검색 결과: <strong>${searchResult.count}</strong>건 ("${searchResult.query}")</span>
-                  <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => { setSearchQuery(''); setSearchResult(null) }}>
-                    검색 닫기
-                  </button>
-                </div>
-                ${(searchResult.results ?? []).map((r) => html`
-                  <button
-                    key=${r.slug}
-                    type="button"
-                    className="kn-row-btn"
-                    data-selected=${selectedSlug === r.slug ? 'true' : 'false'}
-                    data-opens-detail
-                    onClick=${() => selectWikiTab(r.slug)}
-                  >
-                    <div className="kn-row-top">
-                      <span className="kn-row-title">${r.title}</span>
-                      <span className="kn-badge kn-badge--info">${r.match_tier}</span>
-                    </div>
-                    <div className="kn-row-meta">
-                      <span className="mono">${r.slug}</span>
-                      <span>rev ${r.revision}</span>
-                    </div>
-                    ${r.snippets?.[0] && html`
-                      <div className="kn-sub-line">
-                        L${r.snippets[0].line}: ${r.snippets[0].text}
-                      </div>
-                    `}
-                  </button>
-                `)}
-              </div>
-            `
+        ${searchActive
+          ? null
           : loading && !wikiIndex
             ? html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 인덱스 불러오는 중…</span></div>`
             : loadError && !wikiIndex
@@ -1275,97 +803,10 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       `}
 
       ${leftView === 'log' && html`
-        <div className="kn-detail-pad kn-scroll-pad">
-          <div className="kn-section-head">
-            <h3 className="kn-section-title">Wiki Revision Log</h3>
-            <${RefreshButton} targetLabel="Wiki 로그" onRefresh=${() => loadLog('manual')} />
-          </div>
-          ${(logObs.kind === 'failed' || logObs.kind === 'absent' || logObs.kind === 'unreported')
-            ? html`<div className="kn-notice kn-notice--err" role="alert">Wiki 로그 조회 실패: ${logObs.kind === 'failed' ? logObs.error.message : logObs.reason ?? '응답을 확인할 수 없습니다.'}</div>`
-            : !logData
-            ? html`<span className="dtable-absent">로그 불러오는 중…</span>`
-            : (logData.entries ?? []).length === 0
-              ? html`<span className="dtable-absent">기록된 Wiki 로그가 없습니다.</span>`
-              : (logData.entries ?? []).map((entry) => html`
-                  <button
-                    key=${entry.idx}
-                    type="button"
-                    className="kn-row-btn kn-card-row"
-                    data-opens-detail
-                    onClick=${() => selectWikiTab(entry.page)}
-                  >
-                    <div className="kn-row-top">
-                      <span className="mono">${entry.page}</span>
-                      <span className="kn-badge kn-badge--info">${entry.action} · r${entry.revision}</span>
-                    </div>
-                    <div className="kn-row-meta">
-                      ${entry.author && html`<${KeeperBadge} id=${entry.author} size="sm" />`}
-                      <span>${formatRelativeTime(entry.written_at_unix)}</span>
-                      ${entry.note && html`<span>${entry.note}</span>`}
-                    </div>
-                  </button>
-                `)}
-        </div>
+        <${WikiLogPanel} onSelectPage=${selectWikiTab} />
       `}
     </div>
   `
-
-  const pageLintSummary = summarizeWikiPageLint(pageDetail?.lint_findings ?? [])
-  // Body links the server resolved to an existing page point at that page's
-  // route: the server's `raw` is the target as written, which is also the
-  // rendered href because page names are [a-z0-9-] plus `.md`. The title shows
-  // the target page's summary on hover.
-  const bodyPageLinks = useMemo(() => {
-    const listed = displayedPages
-    const summaries = new Map(listed.map((page) => [page.slug, page.summary]))
-    const rewrites = new Map<string, LinkRewrite>()
-    const slugByHref = new Map<string, string>()
-    const point = (raw: string, target: string) => {
-      const href = `#${resolveRoute(entityPath(ROUTE.knowledgeWiki, target)).path}`
-      rewrites.set(raw, { href, title: summaries.get(target) || undefined })
-      slugByHref.set(href, target)
-    }
-    for (const link of pageDetail?.outgoing_links ?? []) {
-      if (link.kind === 'page' && link.exists === true) point(link.raw, link.target)
-    }
-    return { rewrites, slugByHref }
-  }, [pageDetail, displayedPages])
-  // Picking a page from the list does not change the route, so the history
-  // entry being left may name no page or another page. A plain click first
-  // makes that entry name the page on screen, then pushes the linked page, so
-  // Back returns to the page the link was followed from.
-  const openBodyPageLink = (event: ReactMouseEvent) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null
-    const slug = anchor ? bodyPageLinks.slugByHref.get(anchor.getAttribute('href') ?? '') : undefined
-    if (!slug) return
-    event.preventDefault()
-    if (selectedSlug) navigate(entityPath(ROUTE.knowledgeWiki, selectedSlug), { replace: true })
-    navigate(entityPath(ROUTE.knowledgeWiki, slug))
-    setSelectedSlug(slug)
-  }
-  // A selected page with nothing read of it and no error is one being read:
-  // from the first render, before the effect that reads it has run.
-  const pageLoading = selectedSlug !== null && !creatingNew && pageDetail === null && pageError === null
-  const [linkedPageAbsent, setLinkedPageAbsent] = useState(false)
-  useEffect(() => {
-    if (!props.entityId || !canReadMember) {
-      setLinkedPageAbsent(false)
-      return
-    }
-    const ctrl = new AbortController()
-    const startEpoch = currentSessionEpoch()
-    setLinkedPageAbsent(false)
-    void fetchRelayQuery<WikiTabLinkedPageQuery>(
-      wikiTabLinkedPageQuery,
-      { slug: props.entityId },
-      { signal: ctrl.signal },
-    ).then((result) => {
-      if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-      setLinkedPageAbsent(result.ok && Array.isArray(result.value.wikiPages) && result.value.wikiPages[0] === null)
-    })
-    return () => ctrl.abort()
-  }, [props.entityId, canReadMember, epoch])
 
   const detailPane = editing && !editLocked
     ? html`
@@ -1576,7 +1017,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                 </button>
               `}
               <${WikiEmbedPicker}
-                wikiPages=${embedPagesOf(resourceCache.observe<WikiIndexData>(WIKI_INDEX_KEY).value)}
+                wikiPages=${embedPagesOf(props.indexData, loadError)}
                 onLoadWikiPages=${loadPickerPages}
                 currentSlug=${creatingNew ? null : editSlug}
                 disabled=${saving}
@@ -1751,129 +1192,21 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           </div>
         </div>
       `
-    : pageDetail
+    : selectedSlug
       ? html`
-          <div className="kn-detail-pad">
-            ${saveFeedback && html`<div className="kn-notice kn-notice--err" role="alert">${saveFeedback.message}</div>`}
-            ${pageError && html`<div className="kn-notice kn-notice--err" role="alert">${pageError}</div>`}
-            <div className="kn-section-head">
-              <div className="kn-min-w-0">
-                <div className="kn-row-meta">
-                  <span className="mono">${pageDetail.slug}</span>
-                  ${pageDetail.frontmatter.source !== null && html`<span className="kn-badge">${pageDetail.frontmatter.source}</span>`}
-                  <span className="mono tnum">rev ${pageDetail.frontmatter.revision}</span>
-                  <span className="mono">sha256:${pageDetail.sha256.slice(0, 12)}</span>
-                </div>
-                <h2 className="kn-heading">${pageDetail.frontmatter.title}</h2>
-                ${pageDetail.frontmatter.summary && html`
-                  <${MarkdownContent} class="kn-subcopy" text=${pageDetail.frontmatter.summary} />
-                `}
-              </div>
-              <div className="kn-actions">
-                ${!editLocked && html`
-                  <button type="button" className="btn-primary" onClick=${() => startEdit(pageDetail)}>
-                    CAS 편집
-                  </button>
-                `}
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick=${() => props.onInspect({
-                    title: `Wiki: ${pageDetail.frontmatter.title}`,
-                    subtitle: `${pageDetail.slug} · rev ${pageDetail.frontmatter.revision}`,
-                    kind: 'wiki',
-                    data: pageDetail,
-                  })}
-                >
-                  메타데이터
-                </button>
-              </div>
-            </div>
-
-            <div className="kn-row-meta">
-              ${pageDetail.frontmatter.author !== null && html`<${KeeperBadge} id=${pageDetail.frontmatter.author} size="sm" />`}
-              ${pageDetail.frontmatter.updated !== null && html`<span>수정: ${formatRelativeTime(pageDetail.frontmatter.updated)}</span>`}
-              ${(pageDetail.frontmatter.tags ?? []).map((tag) => html`<span key=${tag} className="kn-badge">#${tag}</span>`)}
-            </div>
-
-            ${pageLintSummary.warningCount > 0 && html`
-              <div className="kn-notice kn-notice--warn">
-                이 페이지에 Lint 경고 ${pageLintSummary.warningCount}건이 있습니다:${' '}
-                ${pageLintSummary.warningLabels.join(', ')}
-              </div>
-            `}
-            ${pageLintSummary.informationalCount > 0 && html`
-              <div className="kn-notice kn-notice--info">
-                정보성 Lint 진단 ${pageLintSummary.informationalCount}건은 전체 Lint에서 확인할 수 있습니다.
-              </div>
-            `}
-
-            <${WikiBodyWithToc} source=${pageDetail.body_markdown}>
-              <article className="kn-md-panel" onClick=${openBodyPageLink}>
-                <${MarkdownContent} text=${pageDetail.body_markdown} document linkRewrites=${bodyPageLinks.rewrites} />
-              </article>
-            </${WikiBodyWithToc}>
-
-            ${pageDetail.backlinks !== null && pageDetail.outgoing_links !== null && html`
-              <details className="ap-disclosure" data-testid="wiki-links-disclosure">
-                <summary className="ap-disclosure-trigger">
-                  <span>연결 문서: Backlinks ${(pageDetail.backlinks ?? []).length} · Outgoing ${(pageDetail.outgoing_links ?? []).length}</span>
-                  <span aria-hidden="true">▸</span>
-                </summary>
-                <div className="ap-disclosure-body">
-                  <div className="kn-grid-links">
-                    <section className="kn-section">
-                      <h3 className="kn-section-title">Backlinks (${(pageDetail.backlinks ?? []).length})</h3>
-                      ${(pageDetail.backlinks ?? []).length === 0
-                        ? html`<span className="dtable-absent">없음</span>`
-                        : html`
-                            <div className="kn-chips">
-                              ${(pageDetail.backlinks ?? []).map((slug) => html`
-                                <button key=${slug} type="button" className="kn-chip mono" onClick=${() => selectWikiTab(slug)}>
-                                  ${slug}
-                                </button>
-                              `)}
-                            </div>
-                          `}
-                    </section>
-                    <section className="kn-section">
-                      <h3 className="kn-section-title">Outgoing Links (${(pageDetail.outgoing_links ?? []).length})</h3>
-                      ${(pageDetail.outgoing_links ?? []).length === 0
-                        ? html`<span className="dtable-absent">없음</span>`
-                        : html`
-                            <div className="kn-chips">
-                              ${(pageDetail.outgoing_links ?? []).map((link, idx) => html`
-                                <button
-                                  key=${`${link.target}-${idx}`}
-                                  type="button"
-                                  className="kn-chip"
-                                  onClick=${() => {
-                                    if (link.kind === 'page' && link.exists) selectWikiTab(link.target)
-                                  }}
-                                >
-                                  ${link.text || link.target}
-                                  ${link.exists === false && html`<span className="kn-badge kn-badge--err">broken</span>`}
-                                </button>
-                              `)}
-                            </div>
-                          `}
-                    </section>
-                  </div>
-                </div>
-              </details>
-            `}
-          </div>
+          <${WikiPageDetail}
+            key=${selectedSlug}
+            slug=${selectedSlug}
+            linked=${props.entityId === selectedSlug}
+            pages=${displayedPages}
+            canEdit=${!editLocked}
+            saveError=${saveFeedback?.message ?? null}
+            onEdit=${startEdit}
+            onInspect=${props.onInspect}
+            onSelectPage=${selectWikiTab}
+          />
         `
-      : pageLoading
-        ? html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 페이지 불러오는 중…</span></div>`
-        : pageError
-          ? html`
-              <div className="kn-detail-pad">
-                ${linkedPageAbsent && html`<${LinkedItemAbsent} kind="Wiki 페이지" id=${selectedSlug} class="kn-notice kn-notice--warn" />`}
-                <div className="kn-notice kn-notice--err" role="alert">${pageError}</div>
-              </div>
-            `
-          : null
+      : null
 
   const detailWithTabs = detailPane
     ? html`
@@ -1900,7 +1233,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       splitId="knowledge-wiki"
       master=${masterPane}
       detail=${detailWithTabs}
-      hasSelection=${editing || pageDetail !== null || pageLoading || pageError !== null}
+      hasSelection=${editing || selectedSlug !== null}
       selectionKey=${creatingNew ? NEW_WIKI_TAB_ID : selectedSlug}
       linkedKey=${props.entityId ?? null}
       masterLabel="Wiki 인덱스"
@@ -1915,62 +1248,14 @@ function WikiIndexErrorFallback(props: {
   readonly message: string
   readonly onRetry: () => void
 }) {
-  const [query, setQuery] = useState('')
-  const [searching, setSearching] = useState(false)
-  const [searchResult, setSearchResult] = useState<WikiSearchData | null>(null)
-  const [searchError, setSearchError] = useState<string | null>(null)
-  const mountedRef = useRef(true)
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-
-  const runSearch = async (event: SyntheticEvent) => {
-    event.preventDefault()
-    const text = query.trim()
-    if (!text || searching) return
-    setSearching(true)
-    setSearchError(null)
-    const startEpoch = currentSessionEpoch()
-    const raw = await fetchRelayQuery<WikiTabSearchQuery>(wikiTabSearchQuery, { query: text, limit: 30 })
-    const result = raw.ok ? mapWikiSearchResponse(raw.value) : raw
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setSearching(false)
-    if (result.ok) {
-      setSearchResult(result.value)
-      return
-    }
-    setSearchResult(null)
-    setSearchError(`위키 검색 실패: ${result.error.message}`)
-  }
-
   return html`
     <div className="kn-pane-col">
       <div className="kn-pane-head kn-wiki-head">
         <strong>Wiki 인덱스</strong>
         <button type="button" className="btn-ghost" data-testid="wiki-index-retry" onClick=${props.onRetry}>다시 시도</button>
       </div>
-      <form className="kn-search-row" onSubmit=${runSearch}>
-        <input
-          type="search"
-          className="kn-input kn-search-input"
-          placeholder="Wiki 전문 검색…"
-          value=${query}
-          onInput=${(event: SyntheticEvent) => setQuery((event.target as HTMLInputElement).value)}
-          aria-label="Wiki 검색"
-        />
-        <button type="submit" className="btn-ghost" disabled=${searching}>${searching ? '검색 중…' : '검색'}</button>
-      </form>
+      <${WikiSearchResults} selectedSlug=${null} onSelectPage=${() => undefined} />
       <div className="kn-notice kn-notice--err" role="alert">Wiki 인덱스 조회 실패: ${props.message}</div>
-      ${searchError && html`<div className="kn-notice kn-notice--warn" role="status">${searchError}</div>`}
-      ${searchResult && searchResult.results.map((result) => html`
-        <div className="kn-search-results" key=${result.slug}>
-          <strong>${result.title}</strong>
-          <span className="mono">${result.slug}</span>
-        </div>
-      `)}
     </div>
   `
 }

@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { act, fireEvent, render } from '@testing-library/react'
+import { RelayEnvironmentProvider } from 'react-relay'
 import { axe } from 'jest-axe'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
+import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
@@ -13,44 +16,22 @@ import {
   WikiEmbedPicker,
   formatArtifactEmbed,
   formatWikiEmbed,
+  type WikiEmbedPage,
   type WikiEmbedPages,
 } from './wiki-embed-picker'
-import type { WikiPageSummary } from './types'
 
-const SAMPLE_PAGES: readonly WikiPageSummary[] = [
+const SAMPLE_PAGES: readonly WikiEmbedPage[] = [
   {
     slug: 'architecture-notes',
-    file: 'architecture-notes.md',
     title: 'Architecture Notes',
-    summary: 'System overview',
-    source: 'observation',
-    author: 'librarian',
-    created: '2026-11-20T00:00:00Z',
-    updated: '2026-11-24T05:00:00Z',
     revision: 3,
     tags: ['core', 'design'],
-    backlink_count: 2,
-    outgoing_link_count: 1,
-    sources_count: 1,
-    hearsay_count: 0,
-    sha256: 'a'.repeat(64),
   },
   {
     slug: 'media-pipeline',
-    file: 'media-pipeline.md',
     title: 'Media Pipeline',
-    summary: 'Upload and serve',
-    source: 'research',
-    author: 'sangsu',
-    created: '2026-11-21T00:00:00Z',
-    updated: '2026-11-25T05:00:00Z',
     revision: 1,
     tags: ['media'],
-    backlink_count: 0,
-    outgoing_link_count: 0,
-    sources_count: 0,
-    hearsay_count: 0,
-    sha256: 'b'.repeat(64),
   },
 ]
 
@@ -81,6 +62,10 @@ async function flushUi(ticks = 4): Promise<void> {
   }
 }
 
+function RelayEnvironmentWrapper({ children }: { readonly children: ReactNode }) {
+  return html`<${RelayEnvironmentProvider} environment=${getRelayEnvironment()}>${children}<//>`
+}
+
 describe('WikiEmbedPicker', () => {
   let container: HTMLDivElement
 
@@ -88,11 +73,12 @@ describe('WikiEmbedPicker', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
-    render(null, { container })
+    render(null, { container, wrapper: RelayEnvironmentWrapper })
     document.body.removeChild(container)
     resourceCache.clearAll()
     vi.restoreAllMocks()
@@ -112,7 +98,7 @@ describe('WikiEmbedPicker', () => {
         currentSlug="architecture-notes"
         onInsertEmbed=${onInsertEmbed}
       />`,
-      { container },
+      { container, wrapper: RelayEnvironmentWrapper },
     )
 
     const trigger = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!
@@ -160,7 +146,7 @@ describe('WikiEmbedPicker', () => {
     const onInsertEmbed = vi.fn()
     render(
       html`<${WikiEmbedPicker} wikiPages=${READY_PAGES} onLoadWikiPages=${vi.fn()} onInsertEmbed=${onInsertEmbed} />`,
-      { container },
+      { container, wrapper: RelayEnvironmentWrapper },
     )
 
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
@@ -219,7 +205,7 @@ describe('WikiEmbedPicker', () => {
 
     render(
       html`<${WikiEmbedPicker} wikiPages=${READY_PAGES} onLoadWikiPages=${vi.fn()} onInsertEmbed=${vi.fn()} />`,
-      { container },
+      { container, wrapper: RelayEnvironmentWrapper },
     )
 
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
@@ -251,7 +237,7 @@ describe('WikiEmbedPicker', () => {
 
     render(
       html`<${WikiEmbedPicker} wikiPages=${READY_PAGES} onLoadWikiPages=${vi.fn()} onInsertEmbed=${vi.fn()} />`,
-      { container },
+      { container, wrapper: RelayEnvironmentWrapper },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
@@ -266,7 +252,7 @@ describe('WikiEmbedPicker', () => {
     expect(container.textContent).not.toContain('Old Workspace Artifact')
   })
 
-  it('asks for the wiki page list on open and reads it again from the retry button after a failed read', async () => {
+  it('uses the loaded Connection and refreshes it only from the retry button after a failed read', async () => {
     const onLoadWikiPages = vi.fn()
     render(
       html`<${WikiEmbedPicker}
@@ -274,12 +260,12 @@ describe('WikiEmbedPicker', () => {
         onLoadWikiPages=${onLoadWikiPages}
         onInsertEmbed=${vi.fn()}
       />`,
-      { container },
+      { container, wrapper: RelayEnvironmentWrapper },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
 
-    expect(onLoadWikiPages).toHaveBeenCalledWith('mount')
+    expect(onLoadWikiPages).not.toHaveBeenCalled()
     expect(container.querySelector('[data-testid="wiki-embed-picker-wiki-error"]')).not.toBeNull()
     expect(container.querySelector('[role="list"]')).toBeNull()
 
@@ -298,7 +284,7 @@ describe('WikiEmbedPicker', () => {
 
     render(
       html`<${WikiEmbedPicker} wikiPages=${READY_PAGES} onLoadWikiPages=${vi.fn()} onInsertEmbed=${vi.fn()} />`,
-      { container },
+      { container, wrapper: RelayEnvironmentWrapper },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
@@ -325,7 +311,7 @@ describe('WikiEmbedPicker', () => {
         currentSlug="architecture-notes"
         onInsertEmbed=${vi.fn()}
       />`,
-      { container },
+      { container, wrapper: RelayEnvironmentWrapper },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
@@ -340,26 +326,15 @@ describe('WikiEmbedPicker', () => {
   })
 
   it('shows overflow indicator when more than 40 wiki pages match', async () => {
-    const manyPages: WikiPageSummary[] = Array.from({ length: 45 }, (_, idx) => ({
+    const manyPages: WikiEmbedPage[] = Array.from({ length: 45 }, (_, idx) => ({
       slug: `page-${String(idx + 1).padStart(2, '0')}`,
-      file: `page-${String(idx + 1).padStart(2, '0')}.md`,
       title: `Page ${idx + 1}`,
-      summary: '',
-      source: 'observation',
-      author: 'librarian',
-      created: '2026-11-20T00:00:00Z',
-      updated: '2026-11-25T00:00:00Z',
       revision: 1,
       tags: [],
-      backlink_count: 0,
-      outgoing_link_count: 0,
-      sources_count: 0,
-      hearsay_count: 0,
-      sha256: 'a'.repeat(64),
     }))
     render(
       html`<${WikiEmbedPicker} wikiPages=${{ kind: 'ready', pages: manyPages }} onLoadWikiPages=${vi.fn()} onInsertEmbed=${vi.fn()} />`,
-      { container },
+      { container, wrapper: RelayEnvironmentWrapper },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()

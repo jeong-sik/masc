@@ -943,11 +943,11 @@ describe('workspaces/knowledge', () => {
     let indexAttempts = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         if (++indexAttempts === 3) return jsonResponse({ error: 'lint denied' }, 403)
         return gqlWikiIndex([])
       }
-      if (gql?.op === 'WikiTabLogQuery') {
+      if (gql?.op === 'WikiLogPanelQuery') {
         return jsonResponse({ error: 'journal unavailable' }, 404)
       }
       return jsonResponse({})
@@ -988,7 +988,7 @@ describe('workspaces/knowledge', () => {
     let indexAttempts = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         indexAttempts += 1
         return indexAttempts === 3 ? jsonResponse({ error: 'wiki index removed' }, 404) : gqlWikiIndex([])
       }
@@ -1012,8 +1012,8 @@ describe('workspaces/knowledge', () => {
     const searchResponse = new Promise<Response>((resolve) => { finishSearch = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabSearchQuery') return searchResponse
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) return gqlWikiIndex([])
+      if (gql?.op === 'WikiSearchQuery') return searchResponse
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) return gqlWikiIndex([])
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1045,8 +1045,8 @@ describe('workspaces/knowledge', () => {
     const searchResponse = new Promise<Response>((resolve) => { finishSearch = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabSearchQuery') return searchResponse
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) return jsonResponse({ error: 'wiki index unavailable' }, 404)
+      if (gql?.op === 'WikiSearchQuery') return searchResponse
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) return jsonResponse({ error: 'wiki index unavailable' }, 404)
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1082,7 +1082,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
       if (gql?.op) operations.push(gql.op)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         const findings = Array.isArray(overrides.findings) ? overrides.findings.length : 0
         return gqlWikiIndex([], { lint: gqlWikiIndexLint({ totalFindings: findings, ...overrides }) })
       }
@@ -1136,19 +1136,19 @@ describe('workspaces/knowledge', () => {
 
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return Promise.resolve(gqlWikiIndex([
           gqlWikiRow('page-a', { title: 'Page A', updated: '2026-11-24T05:01:00Z', sha256: 'sha-a' }),
           gqlWikiRow('page-b', { title: 'Page B', updated: '2026-11-24T05:00:00Z', sha256: 'sha-b' }),
         ]))
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-a') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'page-a') {
         init?.signal?.addEventListener('abort', () => abortedSignals.push('page-a'))
         return new Promise<Response>((resolve) => {
           resolveSlowA = resolve
         })
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-b') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'page-b') {
         return Promise.resolve(makePageResponse('page-b', 'Page B', 'Fresh Body B'))
       }
       return Promise.resolve(jsonResponse({}))
@@ -1210,12 +1210,12 @@ describe('workspaces/knowledge', () => {
         })
       }
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'arch-notes') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'arch-notes') {
         return pageVersion === 1
           ? makePage(1, 'sha-v1', 'Line 1\nOriginal Line 2')
           : makePage(2, 'sha-v2', 'Line 1\nServer Updated Line 2')
       }
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('arch-notes', {
             title: 'Architecture Notes',
@@ -2208,7 +2208,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const gql = parseGraphqlOp(input, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('design-notes', {
             title: 'Design Notes',
@@ -2224,7 +2224,7 @@ describe('workspaces/knowledge', () => {
           }),
         ])
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'design-notes') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'design-notes') {
         return gqlWikiPage('design-notes', {
           title: 'Design Notes',
           summary: 'Summary',
@@ -2345,10 +2345,10 @@ describe('workspaces/knowledge', () => {
   it('Wiki pane switch: a new page given up shows the list, not the page that was selected before it', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([gqlWikiRow('page-a', { title: 'Page A' })])
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-a') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'page-a') {
         return gqlWikiPage('page-a', { title: 'Page A', bodyMarkdown: 'Body of page-a' })
       }
       return jsonResponse({})
@@ -2406,20 +2406,20 @@ describe('workspaces/knowledge', () => {
   it('Wiki opens on the detail for a link to one page', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('page-a', { title: 'Page A' }),
           gqlWikiRow('page-b', { title: 'Page B' }),
         ])
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-b') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'page-b') {
         return gqlWikiPage('page-b', {
           title: 'Page B',
           bodyMarkdown: 'Body of the linked page',
           backlinks: ['page-a'],
         })
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-a') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'page-a') {
         return gqlWikiPage('page-a', {
           title: 'Page A',
           bodyMarkdown: 'Body of the page that links to it',
@@ -2542,10 +2542,10 @@ describe('workspaces/knowledge', () => {
   describe('a link to one item, and the list read again', () => {
     const wikiFetch = (slugs: readonly string[]) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex(slugs.map((slug) => gqlWikiRow(slug, { title: `Title of ${slug}` })))
       }
-      if (gql?.op === 'WikiTabPageQuery' && typeof gql.vars.slug === 'string') {
+      if (gql?.op === 'WikiPageDetailQuery' && typeof gql.vars.slug === 'string') {
         return slugs.includes(gql.vars.slug)
           ? gqlWikiPage(gql.vars.slug, { title: `Title of ${gql.vars.slug}` })
           : jsonResponse({ errors: [{ message: 'no such page' }] })
@@ -2655,7 +2655,7 @@ describe('workspaces/knowledge', () => {
   it('Wiki pane switch: a search result, a lint finding and a log entry each show their page, picked again or not', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabSearchQuery') {
+      if (gql?.op === 'WikiSearchQuery') {
         return gqlWikiSearch([
           {
             slug: 'page-b',
@@ -2671,12 +2671,12 @@ describe('workspaces/knowledge', () => {
           },
         ], { query: 'b' })
       }
-      if (gql?.op === 'WikiTabLogQuery') {
+      if (gql?.op === 'WikiLogPanelQuery') {
         return gqlWikiLog([
           { idx: 0, writtenAt: 1732430000, action: 'updated', revision: 1, page: 'page-b', author: 'librarian', note: null },
         ])
       }
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex(
           [gqlWikiRow('page-a', { title: 'Page A' }), gqlWikiRow('page-b', { title: 'Page B' })],
           { lint: gqlWikiIndexLint({
@@ -2686,8 +2686,8 @@ describe('workspaces/knowledge', () => {
           }) },
         )
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-a') return gqlWikiPage('page-a', { title: 'Page A' })
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-b') return gqlWikiPage('page-b', { title: 'Page B' })
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'page-a') return gqlWikiPage('page-a', { title: 'Page A' })
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'page-b') return gqlWikiPage('page-b', { title: 'Page B' })
       return jsonResponse({})
     }) as typeof fetch
 
@@ -2748,7 +2748,7 @@ describe('workspaces/knowledge', () => {
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'ops-runbook') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'ops-runbook') {
         return gqlWikiPage('ops-runbook', {
           title: 'Ops Runbook',
           summary: 'Summary',
@@ -2760,7 +2760,7 @@ describe('workspaces/knowledge', () => {
           bodyMarkdown: 'Read-only body',
         })
       }
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('ops-runbook', {
             title: 'Ops Runbook',
@@ -2824,7 +2824,7 @@ describe('workspaces/knowledge', () => {
           },
         })
       }
-      if (gql?.op === 'WikiTabLogQuery') {
+      if (gql?.op === 'WikiLogPanelQuery') {
         return jsonResponse({
           data: {
             wikiLog: { totalLines: 0, unknownAction: 0, unreadableLine: 0, limit: 100, entries: 'not-an-array' },
@@ -2877,14 +2877,14 @@ describe('workspaces/knowledge', () => {
         })
       }
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabSearchQuery') {
+      if (gql?.op === 'WikiSearchQuery') {
         return jsonResponse({
           data: {
             wikiSearch: { query: 'ops', limit: 30, results: ['oops'] },
           },
         })
       }
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'ops-runbook') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'ops-runbook') {
         pageCalls += 1
         if (pageCalls === 1) {
           return gqlWikiPage('ops-runbook', {
@@ -2920,7 +2920,7 @@ describe('workspaces/knowledge', () => {
           },
         })
       }
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('ops-runbook', {
             title: 'Ops Runbook',
@@ -2978,7 +2978,7 @@ describe('workspaces/knowledge', () => {
         })
       }
       const gql = parseGraphqlOp(input, init)
-      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'ops-runbook') {
+      if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'ops-runbook') {
         pageCalls += 1
         if (pageCalls === 1) {
           return gqlWikiPage('ops-runbook', {
@@ -3015,7 +3015,7 @@ describe('workspaces/knowledge', () => {
           },
         })
       }
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery' || gql?.op === 'WikiEmbedIndexQuery')) {
+      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
           gqlWikiRow('ops-runbook', {
             title: 'Ops Runbook',

@@ -98,7 +98,11 @@ def _layout(source: str) -> Layout | None:
 
 
 def settings(source: str, document: dict) -> list[dict]:
-    """Only values the save path can rewrite: each on its own line under the one [station] header."""
+    """Values on their own line under the one [station] header, the lines the save rewrites.
+
+    A look-alike line inside another multi-line string can still list a key whose
+    real value spans lines; the whole-document check in edit_settings refuses that save.
+    """
     station = document.get("station")
     layout = _layout(source)
     if not isinstance(station, dict) or layout is None:

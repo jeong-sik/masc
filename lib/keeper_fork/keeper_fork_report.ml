@@ -125,10 +125,18 @@ let pending_page pending before limit =
     page, Some (List.nth page (limit - 1)).S.ticket
 ;;
 
+(* Only the parent queue can open a parent turn. The immutable
+   transcript slot is the final handoff for channel replies. *)
+let opens_parent (r:S.row) =
+  match r.input.source with
+  | Dialogue _ -> false
+  | Thought _ | Panel _ | Panel_delivery _ -> true
+;;
+
 let turn_index rows read =
   let index = Hashtbl.create (List.length rows) in
   let scope =
-    if not (List.exists (fun (r:S.row) -> Option.is_some r.settled) rows)
+    if not (List.exists (fun r -> opens_parent r && Option.is_some r.settled) rows)
     then "not_needed"
     else match read () with
     | Unavailable -> "unavailable"
@@ -140,7 +148,7 @@ let turn_index rows read =
       if partial then "partial" else if from_start then "complete" else "tail"
   in
   let matches (r:S.row) =
-    match S.receipt r with
+    if not (opens_parent r) then [] else match S.receipt r with
     | None -> []
     | Some proof ->
       Hashtbl.find_opt index (r.id,r.input.trace,proof) |> Option.value ~default:[]

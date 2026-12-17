@@ -51,6 +51,13 @@ let only body = match J.member "rows" body with
   | _ -> Alcotest.fail "one row expected"
 ;;
 
+let rec sanitized receipt = function
+  | `List xs -> List.for_all (sanitized receipt) xs
+  | `Assoc xs -> List.for_all (fun (_,x) -> sanitized receipt x) xs
+  | `String s -> not (String.equal s receipt || String.starts_with ~prefix:"private-" s)
+  | _ -> true
+;;
+
 let evidence directory db =
   let a = submit db "private-call" in
   let running = ok (S.claim db ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
@@ -79,12 +86,7 @@ let evidence directory db =
   check "count distinct original turns" (J.member "observed_turns" (only exact) = `Int 2);
   check "latest turn by turn number"
     (J.member "turn" (J.member "latest_opening" (only exact)) = `String "9");
-  let rec sanitized = function
-    | `List xs -> List.for_all sanitized xs
-    | `Assoc xs -> List.for_all (fun (_,x) -> sanitized x) xs
-    | `String s -> not (String.equal s receipt || String.starts_with ~prefix:"private-" s)
-    | _ -> true in
-  check "no original text, identity or raw receipt" (sanitized exact);
+  check "no original text, identity or raw receipt" (sanitized receipt exact);
   Out_channel.with_open_bin path (fun oc -> output_string oc ("broken\n" ^ line ^ "\n"));
   let corrupt = report directory in
   check "malformed rows reported" (J.member "turn_log" corrupt = `String "partial");
@@ -115,8 +117,41 @@ let older directory db =
   check "end is exact" (J.member "next_before" second = `Null)
 ;;
 
+let channel directory db =
+  let module D = Keeper_fork_dialogue in
+  let require = function Ok value -> value | Error why -> Alcotest.fail why in
+  let address = D.address ~workspace:"private-guild" ~channel:"private-channel" ~speaker:"private-user"
+      ~receiver:"private-app" ~message:"private-message" ~route:(Discord {parent=None;binding=Exact})
+    |> require in
+  let d = D.make address ~uid:"private-owner" ~digest:"private-input" ~source:(`Assoc ["member",`String "private"])
+    |> require in
+  let input : Keeper_fork.input = {keeper;trace;parent=D.audience d;source=Dialogue d;task=None;basis=None;
+    route="private-route";persona="private-persona";subject="private-subject";context="private-question"} in
+  let r = match ok (S.submit db ~now:1. input) with Created r | Existing r -> r in
+  let done_ = ok (S.request_cancel db ~now:2. r) in
+  let receipt = Option.get (S.receipt done_) in
+  ignore (ok (S.accept_receipt db ~now:3. done_ receipt));
+  let channel = report directory in
+  check "channel-only pages skip the log" (J.member "turn_log" channel = `String "not_needed");
+  let row = only channel in
+  check "the kind names the channel without disclosing its address"
+    (J.member "kind" row = `String "discord" && J.member "task_id" row = `Null &&
+     sanitized receipt row);
+  let pair = submit db "second" in
+  ignore (ok (S.request_cancel db ~now:4. pair));
+  Out_channel.with_open_bin (Filename.concat directory "openings") (fun oc ->
+    output_string oc (opening ~trace ~turn:8 r.id receipt ^ "\n"));
+  let mixed = report ~limit:2 directory in
+  check "mixed page reads the log" (J.member "turn_log" mixed = `String "complete");
+  let rows = J.member "rows" mixed |> J.to_list in
+  check "a channel cannot acquire a parent opening"
+    (List.length rows=2 && List.for_all (fun item ->
+       J.member "observed_turns" item = `Int 0 && J.member "latest_opening" item = `Null) rows)
+;;
+
 let () =
   let case label f = Alcotest.test_case label `Quick (with_directory f) in
   Alcotest.run "keeper fork dashboard"
-    ["read", [case "match the real turn input" evidence; case "active pagination" older]]
+    ["read", [case "match the real turn input" evidence; case "active pagination" older;
+              case "distinct channel handoff" channel]]
 ;;

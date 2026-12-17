@@ -19,7 +19,7 @@ const Fork = Schema.Struct({
   fork_id: Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/)),
   ticket: Serial,
   sequence: Schema.NullOr(Serial),
-  kind: Schema.Literal('thought', 'panel'),
+  kind: Schema.Literal('thought', 'panel', 'slack', 'discord'),
   task_id: Key,
   installation: Key,
   ask_id: Key,
@@ -70,6 +70,10 @@ export type KeeperFork = Schema.Schema.Type<typeof Fork>
 export type ForkSnapshot = Schema.Schema.Type<typeof Snapshot>
 export type ForkView = ForkSnapshot['view']
 
+export function isChannelReply(row: KeeperFork): boolean {
+  return row.kind === 'slack' || row.kind === 'discord'
+}
+
 const parse = Schema.decodeUnknownSync(Snapshot, { onExcessProperty: 'error' })
 
 export function decodeKeeperForks(raw: unknown, keeper: string, view: ForkView, before: string | null): ForkSnapshot {
@@ -84,6 +88,9 @@ export function decodeKeeperForks(raw: unknown, keeper: string, view: ForkView, 
       || settled !== (row.result !== null) || (row.phase === 'joined') !== (row.joined_at !== null)
       || (row.latest_opening === null) !== (row.observed_turns === 0)
       || (row.latest_opening !== null && (!settled || report.turn_log === 'unavailable' || report.turn_log === 'not_needed'))
+      || (isChannelReply(row) && (row.latest_opening !== null || row.observed_turns !== 0
+        || row.task_id !== null || row.installation !== null || row.ask_id !== null
+        || row.phase === 'awaiting_snapshot' || row.result === 'proposed'))
       || (row.station_state !== null && (row.kind !== 'panel' || row.result !== 'applied'))
       || (view === 'outstanding' && row.joined_at !== null && !row.held)) {
       throw new Error('분기별 기록을 대조할 수 없습니다.')

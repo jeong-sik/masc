@@ -61,6 +61,34 @@ describe('Keeper Fork evidence', () => {
     expect(() => decodeKeeperForks(page(), 'vesper', 'recent', base.ticket)).toThrow()
   })
 
+  it('distinguishes transcript handoff from parent turns across mixed pages', async () => {
+    const slack: KeeperFork = { ...base, kind: 'slack', task_id: null, result: 'applied' }
+    const discord: KeeperFork = {
+      ...slack, kind: 'discord', fork_id: 'c'.repeat(64), ticket: '9', result: 'uncertain', held: true,
+    }
+    for (const invalid of [
+      { ...slack, result: 'proposed' as const },
+      { ...discord, installation: 'station' },
+      { ...slack, observed_turns: 1, latest_opening: { turn: '1', at: 7 } },
+    ]) expect(() => decodeKeeperForks(page({ rows: [invalid] }), 'vesper', 'recent', null)).toThrow()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(page({
+      rows: [slack, discord, { ...base, ticket: '6', fork_id: 'd'.repeat(64) }],
+    }))))
+    const view = render(show())
+    const slackRow = await view.findByRole('button', { name: /Slack/ })
+    expect(slackRow.textContent).toContain('대화 기록 반영')
+    const details = () => view.getByRole('complementary').textContent
+    expect(details()).toContain('전송 확인')
+    expect(details()).not.toContain('부모 큐')
+    expect(details()).not.toContain('턴 입력')
+    fireEvent.click(view.getByRole('button', { name: /Discord/ }))
+    expect(details()).toContain('전송 여부 미확인')
+    expect(details()).not.toContain('턴 입력')
+    fireEvent.click(view.getByRole('button', { name: /outline/ }))
+    expect(details()).toContain('부모 큐')
+    expect(details()).toContain('턴 입력')
+  })
+
   it('never invents execution between attempts or negative wait time', () => {
     expect(spans({ ...base, claim_count: 2, last_claim_at: 4 }, 10)).toEqual([
       { stage: 'wait', start: 1, end: 2 }, { stage: 'retry', start: 2, end: 4 },

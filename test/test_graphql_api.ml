@@ -9245,6 +9245,139 @@ let test_patchbay_configured_keepers_and_set_keeper_group () =
   Alcotest.(check int)
     "snapshot reflects unassign immediately" 0 (List.length members3)
 
+(* 18b. setKeeperGroup and deleteKeeperGroup wait for the locks the other
+        group and Keeper writers hold. The test holds a lock, starts the
+        mutation, and checks after [group_lock_wait_sec] that the mutation
+        has not acted yet. Without the lock the mutation finishes well inside
+        that window. *)
+let group_lock_wait_sec = 0.3
+
+let test_patchbay_group_membership_waits_for_locks () =
+  with_workspace @@ fun ~base_path ~config ->
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p groups_dir;
+  mkdir_p keepers_dir;
+  let group_path = Filename.concat groups_dir "builders.toml" in
+  let write_group () =
+    write_raw group_path
+      "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n"
+  in
+  let keeper_path = Filename.concat keepers_dir "dev-one.toml" in
+  let write_keeper ?group instructions =
+    let group_line =
+      match group with None -> "" | Some id -> Printf.sprintf "group = %S\n" id
+    in
+    write_raw keeper_path
+      (Printf.sprintf "[keeper]\nname = \"dev-one\"\n%sinstructions = %S\n"
+         group_line instructions)
+  in
+  let declared_group () =
+    let snap = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+    match Masc.Keeper_types_profile.snapshot_keeper_declaration snap "dev-one" with
+    | Ok decl -> decl.Masc.Keeper_types_profile.declared_group
+    | Error _ -> Alcotest.fail "dev-one declaration is unreadable"
+  in
+  let declared_instructions () =
+    let snap = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+    match Masc.Keeper_types_profile.snapshot_profile_defaults snap "dev-one" with
+    | Ok defaults -> defaults.Masc.Keeper_types_profile.instructions
+    | Error error ->
+        Alcotest.fail (Masc.Keeper_types_profile.keeper_toml_load_error_to_string error)
+  in
+  let typename field response =
+    response |> gql_member "data" |> gql_member field
+    |> gql_member "__typename" |> gql_string
+  in
+  let delete_group () =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("id", `String "builders") ])
+      {|mutation($id: String!) { deleteKeeperGroup(id: $id) { __typename } }|}
+    |> typename "deleteKeeperGroup"
+  in
+  let assign_group () =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc
+          [ ("keeperName", `String "dev-one"); ("groupId", `String "builders") ])
+      {|mutation($keeperName: String!, $groupId: String) {
+          setKeeperGroup(keeperName: $keeperName, groupId: $groupId) {
+            __typename
+          }
+        }|}
+    |> typename "setKeeperGroup"
+  in
+  let group_lock = Config_dir_resolver.config_patch_lock_path ~base_path in
+  mkdir_p (Filename.dirname group_lock);
+  let holding lock_path body =
+    match File_lock_eio.with_durable_lock_observed ~lock_path body with
+    | File_lock_eio.Lock_not_acquired error ->
+        Alcotest.failf "lock %s: %s" lock_path
+          (File_lock_eio.durable_lock_error_to_string error)
+    | File_lock_eio.Body_completed { value; _ } -> value
+  in
+  let holding_group_lock body = holding group_lock body in
+  (* Only the Keeper manifest lock, not the runtime config lock taken after
+     it, so the phase pins the manifest lock. *)
+  let holding_keeper_lock body =
+    holding (File_lock_eio.lock_file_path keeper_path) body
+  in
+  (* Start [mutation] while [hold] holds its lock, wait, run [meanwhile] still
+     holding it, then let the mutation finish. *)
+  let while_held hold mutation ~meanwhile =
+    Eio.Switch.run @@ fun sw ->
+    hold (fun () ->
+        let pending = Eio.Fiber.fork_promise ~sw mutation in
+        Eio_unix.sleep group_lock_wait_sec;
+        meanwhile ();
+        pending)
+    |> Eio.Promise.await_exn
+  in
+  (* A delete waits for the group lock and sees the Keeper that joined. *)
+  write_group ();
+  write_keeper "Build cleanly";
+  let deleted =
+    while_held holding_group_lock delete_group ~meanwhile:(fun () ->
+        Alcotest.(check bool) "delete waits for the group lock" true
+          (Sys.file_exists group_path);
+        write_keeper ~group:"builders" "Build cleanly")
+  in
+  Alcotest.(check string) "delete sees the Keeper that joined meanwhile"
+    "GroupHasMembers" deleted;
+  Alcotest.(check bool) "the group stays" true (Sys.file_exists group_path);
+  (* An assignment waits for the group lock and sees the group deleted. *)
+  write_keeper "Build cleanly";
+  let assigned_to_deleted =
+    while_held holding_group_lock assign_group ~meanwhile:(fun () ->
+        Alcotest.(check (option string)) "assignment waits for the group lock"
+          None (declared_group ());
+        Unix.unlink group_path)
+  in
+  Alcotest.(check string) "assignment sees the group deleted meanwhile"
+    "KeeperGroupNotFound" assigned_to_deleted;
+  Alcotest.(check (option string)) "the Keeper joins no deleted group" None
+    (declared_group ());
+  (* An assignment waits for the Keeper manifest lock and edits the Keeper
+     file as written meanwhile. *)
+  write_group ();
+  let assigned =
+    while_held holding_keeper_lock assign_group ~meanwhile:(fun () ->
+        Alcotest.(check (option string))
+          "assignment waits for the Keeper manifest lock" None
+          (declared_group ());
+        write_keeper "Changed meanwhile")
+  in
+  Alcotest.(check string) "assignment lands after the other write"
+    "SetKeeperGroupSuccess" assigned;
+  Alcotest.(check (option string)) "the Keeper joins the group"
+    (Some "builders") (declared_group ());
+  Alcotest.(check (option string)) "the write made meanwhile is kept"
+    (Some "Changed meanwhile") (declared_instructions ())
+
 let test_patchbay_archetype_and_cover_roundtrip () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -12013,6 +12146,8 @@ let () =
             `Quick test_patchbay_rbac_and_get_mutation_rejection
         ; test_case "configuredKeeperNames, setKeeperGroup"
             `Quick test_patchbay_configured_keepers_and_set_keeper_group
+        ; test_case "setKeeperGroup and deleteKeeperGroup wait for group and Keeper locks"
+            `Quick test_patchbay_group_membership_waits_for_locks
         ; test_case "patch archetype/cover round-trip, validation, and lock-safe delete"
             `Quick test_patchbay_archetype_and_cover_roundtrip
         ; test_case "patch mounted, pinned bays and stage layout"

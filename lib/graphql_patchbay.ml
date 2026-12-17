@@ -3078,20 +3078,31 @@ let checks_to_store ~kept checks =
       | Ok (Some (existing : Keeper_group_config.t)) -> Ok existing.checks
       | Error _ as err -> err)
 
-(* Hold the lock a config patch of a group holds
-   ([Config_dir_resolver.config_patch_lock_path]) from the read of omitted
-   lists through replacement. Otherwise two saves that set different lists
-   can each write back the other's old list. *)
-let with_group_save_lock ~base_path store =
+(* The GraphQL group save, delete and assignment hold the lock the dashboard
+   config patch holds ([Config_dir_resolver.config_patch_lock_path]) from
+   their read through their write.
+   - A save reads omitted lists inside it, so two saves that set different
+     lists cannot write back each other's old list.
+   - A delete holds it from the member check through the unlink, so a save,
+     a config patch or a GraphQL assignment cannot land in between and bring
+     the group file back or join the group unseen.
+   - An assignment holds it because the config patch writes Keeper files
+     under this lock alone.
+   The lock does not make "every Keeper's group has a file" an invariant.
+   keeper_up and the declaration commit check the group without it, and a
+   file can be edited outside the server. Readers resolve a group with no
+   file as [Keeper_group_config.Missing_group].
+   Lock order: this lock, then the Keeper manifest lock and the runtime config
+   lock ([Runtime.with_manifest_config_lock]). No path takes this lock while
+   holding either of those. *)
+let with_group_config_lock ~base_path f =
   let lock_path = Config_dir_resolver.config_patch_lock_path ~base_path in
   match ensure_dir (Filename.dirname lock_path) with
-  | Error reason -> Error (Save_group_validation_failure reason)
+  | Error reason -> Error reason
   | Ok () -> (
-      match File_lock_eio.with_durable_lock_observed ~lock_path store with
+      match File_lock_eio.with_durable_lock_observed ~lock_path f with
       | File_lock_eio.Lock_not_acquired err ->
-          Error
-            (Save_group_validation_failure
-               (File_lock_eio.durable_lock_error_to_string err))
+          Error (File_lock_eio.durable_lock_error_to_string err)
       | File_lock_eio.Body_completed { value; release_error } ->
           Option.iter
             (fun err ->
@@ -3099,7 +3110,7 @@ let with_group_save_lock ~base_path store =
                 "graphql_patchbay: group lock release warning lock=%s: %s"
                 lock_path (File_lock_eio.durable_lock_error_to_string err))
             release_error;
-          value)
+          Ok value)
 
 let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
     ~instructions ~goals ~required_identities ~checks : save_group_outcome =
@@ -3152,9 +3163,10 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
                   Error (Save_group_created_sync_failed reason)
               | Ok () -> Ok group)
         in
-        (match with_group_save_lock ~base_path store with
-         | Error outcome -> outcome
-         | Ok group ->
+        (match with_group_config_lock ~base_path store with
+         | Error reason -> Save_group_validation_failure reason
+         | Ok (Error outcome) -> outcome
+         | Ok (Ok group) ->
               let normalized =
                 {
                   group with
@@ -3178,35 +3190,41 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
   match Patchbay_first_class.validate_slug id with
   | Error reason -> Delete_group_validation_failure reason
   | Ok valid_id -> (
-      let referenced_by, unreadable =
-        keeper_references_for_group ~exact_slug:false ~base_path valid_id
+      let delete () =
+        let referenced_by, unreadable =
+          keeper_references_for_group ~exact_slug:false ~base_path valid_id
+        in
+        match (referenced_by, unreadable) with
+        | [], _ :: _ ->
+            Delete_group_validation_failure
+              (Printf.sprintf
+                 "cannot verify whether unreadable keeper declarations \
+                  reference group '%s': %s"
+                 (Patchbay_first_class.slug_to_string valid_id)
+                 (String.concat ", " unreadable))
+        | _ :: _, _ | [], [] -> (
+            match
+              Keeper_group_config.delete_group ~config_root ~referenced_by
+                ~id:valid_id
+            with
+            | Ok () ->
+                Delete_group_ok (Patchbay_first_class.slug_to_string valid_id)
+            | Error (Keeper_group_config.Group_not_found gid) ->
+                Delete_group_not_found
+                  (Patchbay_first_class.slug_to_string gid)
+            | Error
+                (Keeper_group_config.Group_has_members { id = gid; members }) ->
+                Delete_group_has_members
+                  {
+                    conflict_group_id = Patchbay_first_class.slug_to_string gid;
+                    conflict_members = members;
+                  }
+            | Error (Keeper_group_config.Delete_io_error msg) ->
+                Delete_group_validation_failure msg)
       in
-      match (referenced_by, unreadable) with
-      | [], _ :: _ ->
-          Delete_group_validation_failure
-            (Printf.sprintf
-               "cannot verify whether unreadable keeper declarations reference \
-                group '%s': %s"
-               (Patchbay_first_class.slug_to_string valid_id)
-               (String.concat ", " unreadable))
-      | _ :: _, _ | [], [] -> (
-          match
-            Keeper_group_config.delete_group ~config_root ~referenced_by
-              ~id:valid_id
-          with
-          | Ok () ->
-              Delete_group_ok (Patchbay_first_class.slug_to_string valid_id)
-          | Error (Keeper_group_config.Group_not_found gid) ->
-              Delete_group_not_found (Patchbay_first_class.slug_to_string gid)
-          | Error (Keeper_group_config.Group_has_members { id = gid; members })
-            ->
-              Delete_group_has_members
-                {
-                  conflict_group_id = Patchbay_first_class.slug_to_string gid;
-                  conflict_members = members;
-                }
-          | Error (Keeper_group_config.Delete_io_error msg) ->
-              Delete_group_validation_failure msg))
+      match with_group_config_lock ~base_path delete with
+      | Error reason -> Delete_group_validation_failure reason
+      | Ok outcome -> outcome)
 
 let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
     set_group_outcome =
@@ -3222,7 +3240,7 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
         Config_dir_resolver.keeper_toml_path_for_base_path ~base_path
           valid_keeper_name
       in
-      let profile_check =
+      let profile_check () =
         match Unix.lstat keeper_path with
         | exception Unix.Unix_error (code, _, _) ->
             if code = Unix.ENOENT then Error `Not_found
@@ -3239,60 +3257,85 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
                      valid_keeper_name))
             else Ok ()
       in
-      match profile_check with
-      | Error `Not_found -> Set_group_profile_not_found valid_keeper_name
-      | Error (`Validation reason) -> Set_group_validation_failure reason
-      | Ok () -> (
-          let edit_res =
-            match group_id with
-            | None -> Ok (("group", Keeper_toml_loader.Remove), None)
-            | Some raw ->
-                if String.equal (String.trim raw) "" then
+      let group_edit () =
+        match group_id with
+        | None -> Ok (("group", Keeper_toml_loader.Remove), None)
+        | Some raw ->
+            if String.equal (String.trim raw) "" then
+              Error
+                (`Validation "groupId must not be blank; pass null to unassign")
+            else (
+              match Keeper_group_config.resolve_stored_group ~config_root raw with
+              | Error (Keeper_group_config.No_group_file gid) ->
+                  Error
+                    (`Group_not_found (Patchbay_first_class.slug_to_string gid))
+              | Error
+                  (( Keeper_group_config.Not_a_group_id _
+                   | Keeper_group_config.Unreadable_group_file _ ) as error) ->
                   Error
                     (`Validation
-                      "groupId must not be blank; pass null to unassign")
-                else (
-                  match Keeper_group_config.resolve_stored_group ~config_root raw with
-                  | Error (Keeper_group_config.No_group_file gid) ->
-                      Error
-                        (`Group_not_found (Patchbay_first_class.slug_to_string gid))
-                  | Error
-                      (( Keeper_group_config.Not_a_group_id _
-                       | Keeper_group_config.Unreadable_group_file _ ) as error) ->
-                      Error
-                        (`Validation
-                          (Keeper_group_config.stored_group_error_to_string error))
-                  | Ok gid ->
-                      let gid_str = Patchbay_first_class.slug_to_string gid in
-                      Ok
-                        ( ( "group"
-                          , Keeper_toml_loader.Set
-                              (Keeper_toml_loader.Toml_string gid_str) )
-                        , Some gid_str ))
-          in
-          match edit_res with
-          | Error (`Group_not_found missing_id) ->
-              Set_group_not_found missing_id
-          | Error (`Validation reason) -> Set_group_validation_failure reason
-          | Ok (field_edit, resolved_group_id) -> (
-              match
-                Keeper_toml_loader.edit_keeper_toml_fields_strict_staged
-                  ~path:keeper_path [ field_edit ]
-              with
-              | Ok () ->
-                  Keeper_types_profile.invalidate_keeper_profile_snapshots ();
-                  Set_group_ok
-                    {
-                      assigned_keeper_name = valid_keeper_name;
-                      assigned_group_id = resolved_group_id;
-                    }
-              | Error failure ->
-                  (match failure.stage with
-                  | Fs_compat.After_rename ->
-                      Keeper_types_profile.invalidate_keeper_profile_snapshots ()
-                  | Fs_compat.Before_rename -> ());
-                  Set_group_validation_failure
-                    (Fs_compat.atomic_replace_failure_to_string failure))))
+                      (Keeper_group_config.stored_group_error_to_string error))
+              | Ok gid ->
+                  let gid_str = Patchbay_first_class.slug_to_string gid in
+                  Ok
+                    ( ( "group"
+                      , Keeper_toml_loader.Set
+                          (Keeper_toml_loader.Toml_string gid_str) )
+                    , Some gid_str ))
+      in
+      (* A manifest-only write takes the Keeper manifest lock and the runtime
+         config lock the way keeper_up, preset restore and removal do, so none
+         of them writes the same file in between. The profile is checked again
+         inside the lock: a removal may have deleted the file since the first
+         check, which runs before the lock so an unknown name leaves no lock
+         file behind. *)
+      let write_group_field field_edit resolved_group_id =
+        match
+          Runtime.with_manifest_config_lock ~manifest_path:keeper_path
+            ~runtime_config_path:
+              (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+            (fun () ->
+              Ok
+                (match profile_check () with
+                | Error missing -> Error missing
+                | Ok () ->
+                    Ok
+                      (Keeper_toml_loader.edit_keeper_toml_fields_strict_staged
+                         ~path:keeper_path [ field_edit ])))
+        with
+        | Error reason -> Set_group_validation_failure reason
+        | Ok (Error `Not_found) -> Set_group_profile_not_found valid_keeper_name
+        | Ok (Error (`Validation reason)) -> Set_group_validation_failure reason
+        | Ok (Ok (Ok ())) ->
+            Keeper_types_profile.invalidate_keeper_profile_snapshots ();
+            Set_group_ok
+              {
+                assigned_keeper_name = valid_keeper_name;
+                assigned_group_id = resolved_group_id;
+              }
+        | Ok (Ok (Error failure)) ->
+            (match failure.stage with
+            | Fs_compat.After_rename ->
+                Keeper_types_profile.invalidate_keeper_profile_snapshots ()
+            | Fs_compat.Before_rename -> ());
+            Set_group_validation_failure
+              (Fs_compat.atomic_replace_failure_to_string failure)
+      in
+      let assign () =
+        match profile_check () with
+        | Error `Not_found -> Set_group_profile_not_found valid_keeper_name
+        | Error (`Validation reason) -> Set_group_validation_failure reason
+        | Ok () -> (
+            match group_edit () with
+            | Error (`Group_not_found missing_id) ->
+                Set_group_not_found missing_id
+            | Error (`Validation reason) -> Set_group_validation_failure reason
+            | Ok (field_edit, resolved_group_id) ->
+                write_group_field field_edit resolved_group_id)
+      in
+      match with_group_config_lock ~base_path assign with
+      | Error reason -> Set_group_validation_failure reason
+      | Ok outcome -> outcome)
 
 (* ------------------------------------------------------------------------- *)
 (* GraphQL schema wiring (invoked once at top level by Graphql_api)          *)

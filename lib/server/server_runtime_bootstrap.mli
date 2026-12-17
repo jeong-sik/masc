@@ -332,9 +332,8 @@ val start_engine
 
 (** What one boot decided about a base path before anything that belongs to
     one kind of server ran: the account mode with the base path it was read
-    from ({!Authz_boot_mode_read.boot}), judged under the auth settings of the
-    environment. Only {!judge} makes one and {!run} takes
-    one, so a boot that skips the judgment does not compile. It keeps the
+    from ({!Authz_boot_mode_read.boot}). Only {!judge} makes one and {!run}
+    takes one, so a boot that skips the judgment does not compile. It keeps the
     lease the judgment was made under: what runs on the base path works under
     that lease. *)
 type judged = private
@@ -351,9 +350,9 @@ type judge_refusal =
 
 val judge_refusal_to_string : judge_refusal -> string
 
-(** Reads the auth settings of the environment and judges the account mode of
-    [base_path]. On a fresh workspace ([Needs_auto_bootstrap]), preflights any
-    existing Keeper TOMLs, runs {!Authz_activation.auto_bootstrap} to enroll
+(** Refuses auth settings that do not parse ({!Auth_config_refused}), then
+    judges the account mode of [base_path]. On a fresh workspace
+    ([Needs_auto_bootstrap]), preflights any existing Keeper TOMLs, runs {!Authz_activation.auto_bootstrap} to enroll
     them as [Operator] Keepers and write [0600] [local-operator.{key,session}],
     and re-reads {!Authz_boot_mode_read.boot} to confirm [Multi_account]. Fails
     closed on any refusal or partial bootstrap. *)

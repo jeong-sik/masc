@@ -70,9 +70,17 @@ let record_terminate_opt t sig_opt =
 
 let record_terminate t ~signal = record_terminate_opt t (Some signal)
 
+(* [Sys.signal] reads the prior disposition. [Eio_unix.set_signal] then
+   installs the same behaviour with a handler that also wakes the Eio
+   scheduler: one installed by [Sys.signal] alone can arrive just before the
+   scheduler blocks and wait for the next input or timer (ocaml/ocaml#13189). *)
 let install_one sig_num behavior =
   match Sys.signal sig_num behavior with
-  | prev -> Some (sig_num, prev)
+  | prev ->
+      (match Eio_unix.set_signal sig_num behavior with
+      | () -> ()
+      | exception Invalid_argument _ -> ());
+      Some (sig_num, prev)
   | exception Invalid_argument _ -> None
 
 let restore_one (sig_num, prev) =

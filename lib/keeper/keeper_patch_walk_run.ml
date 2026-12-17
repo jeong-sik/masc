@@ -178,8 +178,16 @@ let review_end_of_result ~log verdict = function
     log "ended before its turn was done";
     Laws.Review_crashed
   | Error failure ->
-    log (failure_summary failure);
-    Ending.review_of_failure failure
+    (* A reviewer that recorded its verdict and then closed its turn with
+       nothing to add is done. An Agent Core run reports that empty turn as
+       a failure; with a verdict recorded it is the end of the turn. With
+       none, the model answered nothing at all, which stays a failure. *)
+    (match Verdict.verdicts verdict with
+     | _ :: _ as verdicts when Ending.ended_saying_nothing failure ->
+       Laws.Review_verdicts verdicts
+     | [] | _ :: _ ->
+       log (failure_summary failure);
+       Ending.review_of_failure failure)
 ;;
 
 (* One model run on a base of its own, named by a fresh id and removed when

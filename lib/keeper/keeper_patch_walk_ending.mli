@@ -18,6 +18,15 @@ type review_turn =
 
 val review_turn : Keeper_turn_driver.named_run_result -> review_turn
 
+val ended_saying_nothing : Keeper_turn_driver.patch_walk_failure -> bool
+(** The lane ended on a model turn the provider closed with [EndTurn] and no
+    content at all. An Agent Core run reports that turn as a failure, since
+    a turn that answers nothing is usually a fault. A reviewer that had
+    recorded its verdict closes its turn this way when it has nothing to
+    add, so the caller that holds the verdict reads this as {!Turn_ended}.
+    The lane calls no candidate after the one a tool ran on, so the empty
+    turn is the same candidate's. *)
+
 val of_failure : Keeper_turn_driver.patch_walk_failure -> string Patch_walk_laws.walk_end
 (** [Walk_refused] when every candidate the lane called refused the walk and
     the lane reports none left waiting for a time its provider stated. A
@@ -39,4 +48,5 @@ val review_of_failure : Keeper_turn_driver.patch_walk_failure -> Patch_walk_laws
 (** {!of_failure} for the lane a review ran on: [Review_refused] where a walk
     would be [Walk_refused], [Review_crashed] where it would be
     [Walk_crashed]. Never [Review_verdicts]: a review whose lane failed has
-    no verdict that stands, whatever it recorded before. *)
+    no verdict that stands, whatever it recorded before. The caller asks
+    {!ended_saying_nothing} first, which is a turn that ended. *)

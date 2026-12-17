@@ -666,6 +666,12 @@ val apply_accept :
     ordinary checkpoint/requeue path. This does not authorize replay or
     provider rotation after effects. *)
 
+val is_end_turn_empty_completion : Agent_core.Error.t -> bool
+(** Whether the error is a provider turn that ended with [EndTurn] and no
+    content ({!Llm_provider.Error.is_end_turn_empty_completion}). The SDK
+    reports that turn as a failure; a caller that knows a tool of its own ran
+    before it may read it as a turn that ended. *)
+
 val complete_saved_tool_terminal :
   tool_results_saved_in_attempt:bool ->
   observed_provider_turn_ordinal:int option ->

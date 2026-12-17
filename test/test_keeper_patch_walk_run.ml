@@ -574,6 +574,10 @@ let test_what_a_verdict_call_holds () =
   check string "no verdict" "refused" (read (`Assoc []));
   check string "a member the tool does not read" "refused"
     (read (`Assoc [ "verdict", `String "pass"; "draft", `String "REWRITTEN" ]));
+  check string "a pass and a block in one call" "refused"
+    (read (`Assoc [ "verdict", `String "pass"; "verdict", `String "block" ]));
+  check string "the same verdict twice in one call" "refused"
+    (read (`Assoc [ "verdict", `String "pass"; "verdict", `String "pass" ]));
   check string "not an object" "refused" (read (`String "pass"))
 ;;
 
@@ -633,14 +637,36 @@ let test_only_one_pass_sends_the_draft () =
         (ends (judging [ pass; block "secret" ]));
       check string "a pass from a review that was cut" "failed review_error"
         (ends (judging ~ending:Ending.Turn_cut [ pass ]));
-      let after_pass failure ~workspace ~system_prompt ~goal ~tools =
-        ignore (judging [ pass ] ~workspace ~system_prompt ~goal ~tools);
+      let then_failed calls failure ~workspace ~system_prompt ~goal ~tools =
+        ignore (judging calls ~workspace ~system_prompt ~goal ~tools);
         Error failure
       in
       check string "a pass from a review whose lane failed" "failed review_error"
-        (ends (after_pass (lane_failure [ Agent_core.Error.Internal "boom" ])));
+        (ends (then_failed [ pass ] (lane_failure [ Agent_core.Error.Internal "boom" ])));
       check string "every candidate refused the review" "failed review_runtime_refused"
-        (ends (after_pass (lane_failure [ native_none_refused ])));
+        (ends (then_failed [ pass ] (lane_failure [ native_none_refused ])));
+      (* An Agent Core run reports a turn the provider closed with no content
+         as a failure. After a verdict it is the reviewer with nothing to
+         add. *)
+      let empty_turn stop_reason =
+        lane_failure
+          [ Agent_core.Error.Provider
+              (Llm_provider.Error.EmptyCompletion
+                 { provider = "fixture"; stop_reason; detail = "empty assistant turn" })
+          ]
+      in
+      let nothing_said = empty_turn Llm_provider.Types.EndTurn in
+      check string "a pass, then a turn closed with nothing said" "answered_reviewed DRAFT"
+        (ends (then_failed [ pass ] nothing_said));
+      check string "a block, then a turn closed with nothing said" "blocked secret"
+        (ends (then_failed [ block "secret" ] nothing_said));
+      check string "two passes, then a turn closed with nothing said"
+        "failed review_many_verdicts"
+        (ends (then_failed [ pass; pass ] nothing_said));
+      check string "nothing said and no verdict" "failed review_error"
+        (ends (then_failed [] nothing_said));
+      check string "a pass, then an empty turn the provider cut short" "failed review_error"
+        (ends (then_failed [ pass ] (empty_turn Llm_provider.Types.MaxTokens)));
       check (list string) "no run base is left" [] (entries (runs_dir ~base_path))))
 ;;
 

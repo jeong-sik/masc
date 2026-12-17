@@ -36,6 +36,10 @@ let review_turn named =
   | None -> Turn_cut
 ;;
 
+let ended_saying_nothing { Keeper_turn_driver.error; attempt_errors = _; held = _ } =
+  Keeper_turn_driver_try_provider.is_end_turn_empty_completion error
+;;
+
 (* Whether one error says the walk may not run where it was tried. An account
    check that could not decide, a busy account and a request too large for the
    lane say nothing of the kind. *)

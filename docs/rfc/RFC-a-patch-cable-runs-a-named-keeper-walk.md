@@ -164,7 +164,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
   - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판. 선언 해시는 `id`, `keeper`, `instructions`, `memory`, `tools` 를 묶고, 검토자를 적은 walk 는 검토자의 `id` 도 묶는다. 검토자가 선언한 내용은 이 해시에 없다. 기억판은 walk 에 준 기억 블록의 sha256 이다(§3.8). 기억을 읽지 않는 walk 는 기억판이 없다.
     - 검토자를 적은 walk 의 정책에는 검토자의 정책도 들어간다. 검토자의 선언 해시, 도구 목록, 기억판이다. 검토자의 지시문이나 기억이 바뀌면 정책이 달라진다.
   - `result` 는 `Answered of answer_ref | Answered_reviewed of answer_ref | Blocked of block_reason | Failed of failure` 중 하나다.
-  - 답 파일은 일반 답인지 검토를 통과한 답인지 적는다. 검토자를 적은 walk 의 정책으로는 통과한 답만 저장할 수 있다. 검토자가 없는 walk 의 정책으로는 일반 답만 저장할 수 있다. 초안은 저장하지 않는다. 막힌 초안도, 검토가 실패한 초안도 어디에도 남지 않는다.
+  - 답 파일은 일반 답인지 검토를 통과한 답인지 적는다. 검토자를 적은 walk 의 정책으로는 통과한 답만 저장할 수 있다. 검토자가 없는 walk 의 정책으로는 일반 답만 저장할 수 있다. 초안은 저장하지 않는다. 막힌 초안도, 검토가 실패한 초안도 답 저장소와 영수증에 남지 않는다. 검토자 실행의 base 는 실행이 끝나면 지운다. 공식 클라이언트가 자기 쪽에 세션을 남기는지는 클라이언트의 일이다(Claude Code 는 세션을 저장하지 않게 띄운다).
     - 답 파일에는 영수증 키(패치, walk, 사건), 입력 판, 정책, 본문, 통과 표시가 함께 들어가고, ref 의 digest 는 그 전체의 것이다. 그래서 통과 표시는 그 사건, 그 입력, 그 선언과 검토자, 그 본문에만 붙는다.
     - 받는 사람은 답 파일에 따로 적지 않는다. 통과 표시는 사건 하나에 묶인다. 그래서 손님 walk(3층)는 사건 하나가 받는 사람 하나를 정하게 만든다(§3.9).
     - 영수증은 `Answered` 로 끝날 때 일반 답을, `Answered_reviewed` 로 끝날 때 통과한 답을 가리켜야 한다. 어긋나면 `Settled` 를 적지 않는다. 재시작 뒤에도 이 조합을 확인한다.
@@ -208,9 +208,10 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
   - `block_reason` 은 닫힌 합이다: `Private_record | Another_person | Secret | Internal_id | Off_instructions`.
   - 검토를 마칠 때 유효한 판정이 하나 있어야 한다. `Block` 이면 `out.blocked` 에 사유만 싣는다.
   - 판정은 검토자가 턴을 끝냈을 때만 센다. 중간에 끊긴 실행이나 레인이 실패한 실행은 그때까지 `Pass` 를 기록했어도 `out.failed`(`review_error`)다. 후보가 모두 거절했으면 `review_runtime_refused` 다.
-  - 세는 판정은 모두 턴을 끝낸 후보가 적은 것이다. 판정을 기록한 후보가 그 뒤에 실패하면 레인은 다음 후보로 넘어가지 않고 끝나고, 그 검토는 `review_error` 다.
-    - 레인은 어느 후보도 모델의 첫 응답을 받기 전일 때만 다음 후보에게 넘긴다(`Keeper_checkpoint_progress.same_run_retry_allowed`). 판정 도구 호출은 첫 응답 뒤에 온다.
-    - 공식 클라이언트 후보는 판정 도구에 들어간 뒤 실패하면 효과가 있었을 수 있는 실행으로 막힌다(`Effect_attempted`).
+  - 판정을 기록한 검토자가 아무 내용 없이 턴을 끝내도(`end_turn`, 빈 응답) 턴을 끝낸 것으로 센다. 직접 API 실행은 빈 응답을 실패로 돌려주는데, 판정이 기록돼 있으면 그 실패를 턴 종료로 읽는다(`Keeper_patch_walk_ending.ended_saying_nothing`). 판정 없이 빈 응답이면 그대로 `review_error` 다.
+  - 세는 판정은 모두 턴을 끝낸 후보가 적은 것이다. 판정을 기록한 후보가 그 뒤에 실패하면 레인은 다음 후보로 넘어가지 않고 끝나고, 그 검토는 실패다(`review_error`).
+    - 직접 API 후보: 레인은 어느 후보도 모델의 첫 응답을 받기 전일 때만 다음 후보에게 넘긴다(`Keeper_checkpoint_progress.same_run_retry_allowed`). 판정 도구 호출은 첫 응답 뒤에 온다.
+    - 공식 클라이언트 후보: 첫 응답을 받은 뒤에도 도구에 들어가지 않았으면 다음 후보로 넘어갈 수 있다. 판정 도구에 들어간 뒤 실패하면 효과가 있었을 수 있는 실행으로 막힌다(`Effect_attempted`).
   - 판정 누락은 `out.failed`(`review_no_verdict`)다. 판정이 두 번 이상이면 완료 검토의 처리 방식(`workspace_metric_hooks.ml:420-430`)에 따라 검토 전체를 실패로 끝낸다. 첫 판정이 `Pass` 여도 답을 보내지 않는다.
 - 검토를 지정하지 않은 일반 walk 는 답을 저장한 뒤 `out.answered` 로 내보낸다. 이 답에는 검토 통과 표시가 없으며 §3.9 의 손님 답장 잭은 받을 수 없다.
 - `Pass` 는 그 사건, 그 초안에만 붙는다(§3.5). 통과한 답은 `Answered_reviewed` 결과로만 나온다. 이 값은 `after_review` 가 `Pass` 하나를 보았을 때만 만든다. 실행 결과 타입(`Keeper_patch_walk_run.outcome`)은 그 모듈 밖에서 만들 수 없다(§3.11).

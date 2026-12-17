@@ -22,7 +22,7 @@ val tool : t -> Agent_core.Tool.t
     {!Patch_walk_laws.Block} of the reason {!Patch_walk_names} gives that
     name. Any other input records nothing and fails the call with what a
     call must hold: [reason] is required with [block] and refused with
-    [pass], and no other member is read. *)
+    [pass], no other member is read, and none is given twice. *)
 
 val verdicts : t -> Patch_walk_laws.verdict list
 (** Every verdict recorded so far, in the order the calls came.

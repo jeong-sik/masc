@@ -25,6 +25,19 @@ let member_string ~member (fields : (string * Yojson.Safe.t) list) =
     Error (Printf.sprintf "%s must be a string" member)
 ;;
 
+(* JSON lets a member stand twice, and a reader that takes the first would
+   record a pass from a call that also says block. *)
+let each_member_once (fields : (string * Yojson.Safe.t) list) =
+  let rec twice = function
+    | [] -> Ok ()
+    | (key, (_ : Yojson.Safe.t)) :: rest ->
+      if List.mem_assoc key rest
+      then Error (Printf.sprintf "member %S is given twice" key)
+      else twice rest
+  in
+  twice fields
+;;
+
 let verdict_of_input (input : Yojson.Safe.t) =
   let ( let* ) = Result.bind in
   match input with
@@ -34,6 +47,7 @@ let verdict_of_input (input : Yojson.Safe.t) =
     (match List.filter (fun (key, _) -> not (List.mem key [ "verdict"; "reason" ])) fields with
      | (unknown, _) :: _ -> Error (Printf.sprintf "unknown member %S" unknown)
      | [] ->
+       let* () = each_member_once fields in
        let* verdict = member_string ~member:"verdict" fields in
        let* reason = member_string ~member:"reason" fields in
        (match verdict, reason with

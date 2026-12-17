@@ -94,15 +94,22 @@ val run :
       [Failed Review_no_verdict] and more than one is
       [Failed Review_many_verdicts]. They are all the verdicts of the
       candidate that ended the turn: a lane candidate that recorded one and
-      then failed ends the lane, since {!Keeper_turn_driver.run_patch_walk}
-      gives a run to its next candidate only before any candidate's first
-      assistant turn, so that review is [Review_crashed] below.
+      then failed ends the lane, so that review failed, as below. A direct
+      API candidate is followed by another only while no candidate has
+      collected an assistant turn, and a verdict call comes after one. An
+      official client is followed by another only while it has entered no
+      tool whose effect is possible, and the verdict tool is one.
+    - A reviewer that recorded a verdict and then closed its turn with no
+      content ended its turn too
+      ({!Keeper_patch_walk_ending.ended_saying_nothing}), though the run
+      reports that empty turn as a failure: [Review_verdicts] of what it
+      recorded.
     - A reviewer host that is not an operator Keeper or has no runtime, and
       a lane whose every candidate refused: [Review_refused], decided as
       [Failed Review_runtime_refused].
     - Every other ending is [Review_crashed], decided as
       [Failed Review_error]: a run cut before its turn ended, whatever it
-      had recorded; a lane that failed; no [reviewer], or one [walk] does
+      had recorded; a lane that failed otherwise; no [reviewer], or one [walk] does
       not name; a verdict tool or a message that could not be made.
     Must run in an Eio fiber. *)
 

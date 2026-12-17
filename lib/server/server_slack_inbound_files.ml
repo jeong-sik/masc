@@ -20,9 +20,9 @@ let reason = function
   | Download_failed detail -> "download failed: " ^ detail
   | Deadline_exceeded -> "the turn's download time ran out"
   | Over_message_budget { size = Some size; left } ->
-    Printf.sprintf "%d bytes; the message has %d bytes left for this kind of file" size left
+    Printf.sprintf "%d bytes; the message's limit for this kind of file has %d left" size left
   | Over_message_budget { size = None; left } ->
-    Printf.sprintf "the message has %d bytes left for this kind of file" left
+    Printf.sprintf "the message's limit for this kind of file has %d bytes left" left
   | Same_bytes_as file_id -> "the same bytes as " ^ file_id
   | Login_page -> "Slack answered with a web page (200 text/html), not the file"
   | Not_stored detail -> "not stored: " ^ detail

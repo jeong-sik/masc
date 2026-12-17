@@ -96,6 +96,10 @@ These host-recorded fields describe only the named operation. They do not identi
 [Reply delivery]
 Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When keeper_surface_post succeeds, that post ends the turn and no reply text follows. A turn that pauses to wait for a later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.
 
+### context.slack_drawing
+[Slack drawing]
+Slack draws more than text. A markdown table in your final text shows as a table, but keeper_surface_post content is one markdown block and shows a table as plain characters. Sortable tables (data_table, table), charts (data_visualization), link cards (card, carousel), headers and small print (header, context) are Block Kit blocks sent in keeper_surface_post blocks. Slack does not unfurl the links you write, so a link that needs a preview goes in a card. Before you send any of these, read the slack-keeper Skill with keeper_skill: it has the block shapes Slack accepts and Slack's limits.
+
 ### context.wake_reply_delivery_operator_view
 [Reply delivery]
 This turn did not start from a channel message. Your final text stays in the operator view and is not posted to any channel.

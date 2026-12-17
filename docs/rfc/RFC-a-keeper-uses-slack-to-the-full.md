@@ -110,7 +110,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 마크다운 답 | `markdown` 블록, 스트림 | 됨. 표·제목·목록도 그려진다 | — |
 | 정렬·검색 되는 표 | `data_table`(201줄) | Keeper 가 JSON 을 손으로 쓸 때만 | L3 |
 | 차트 | `data_visualization`(메시지당 2개) | ` ```chart ` 울타리가 JSON 코드로 보인다 | R2 |
-| 카드·캐러셀 | `card`, `carousel` | Keeper 가 JSON 을 손으로 쓸 때만 | L3 |
+| 카드·캐러셀 | `card`, `carousel` | 스킬이 링크 카드로 쓰는 법을 준다. Slack 이 예시를 받는 것을 쟀다(12-17) | K1 |
 | 스트림 안 블록 | `appendStream` 의 `chunks` 중 `type: "blocks"` 항목 | 글 조각만 보낸다. 끝낼 때(`stopStream`)는 블록을 붙인다(`lib/gate/slack_chat_stream.ml:195`) | R2 |
 | 템플릿 | Block Kit 템플릿 분류 | 안 됨 | L3 |
 | 거절 이유 | `response_metadata.messages` | #60315(층 1) | L1 |
@@ -130,7 +130,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 
 | 기능 | 지금 | 층 |
 |---|---|---|
-| Slack 쓰는 법을 담은 스킬 | 없다. 내장 스킬 10개 중 Slack API 용은 0개다 | K1 |
+| Slack 쓰는 법을 담은 스킬 | `slack-keeper`(#60348). Slack 턴은 스킬 이름을 듣는다 | K1 |
 | Slack 도구의 늦은 실림 | `keeper_surface_react` 빼고 모두 도구 검색을 거친다 | K1 |
 | LLM 이 쓴 메시지의 링크 펼침 | 끄지 않는다 | S1(#60317) |
 | masc 손님(계정 없는 Slack 사람)의 도구 | 손님 walk 는 도구가 없다 | 범위 밖(손님 RFC) |
@@ -288,7 +288,15 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
   - 언제 반응으로 답하고 언제 글로 답하는지
   - 스레드 읽기, 파일 보내기, 출처 다는 법
   - Slack 이 거절하면 거절 문장을 읽고 고쳐 다시 보내는 법
-- 다른 내장 스킬처럼 `keeper_capability_search` 로 찾는다. 장면 줄에 스킬 이름을 넣어 Keeper 를 이끌지 않는다.
+- Slack 턴은 `[Reply delivery]` 뒤에 `[Slack drawing]` 문단을 듣는다(`config/prompts/keeper.md` 의 `context.slack_drawing`).
+  - 문단은 Slack 이 그리는 블록과 링크를 펼치지 않는다는 사실, 이 스킬 이름을 적는다(609 B).
+  - Slack 에서 온 일을 이어받는 wake 턴도 같은 문단을 듣는다(`Keeper_wake_reply_delivery`).
+  - 다른 surface 는 듣지 않는다. 연결 이름은 `Keeper_continuation_channel.kind_of_channel_word` 로 읽고 빠짐없이 가른다.
+- 처음에는 다른 내장 스킬처럼 `keeper_capability_search` 로 찾게만 두려 했다. 쟀더니 찾지 않았다(12-17, 연습 앱 DM).
+  - 스킬이 없을 때 리더 Keeper 는 Jira 요약에 `section` 목록, `rich_text` 목록을 보냈고, 세 번째 요청에서야 표를 썼다.
+  - 같은 리더에게 스킬 전문을 붙여 준 15건 정리는 첫 시도에 `data_table` 과 `raw_number` 칸으로 갔다.
+- 스킬 전문을 턴마다 넣지 않는다. 이어 쓰는 세션에서는 턴마다 넣은 글이 기록에 쌓인다. 7.3 KB 를 20턴이면 146 KB 다. 문단만 넣고 스킬은 필요할 때 한 번 읽는다.
+- 확인: 스킬을 붙이지 않은 새 세션에서 「15건 정리」 요청이 블록 표로 간다. 안 가면 Slack 앱이 붙은 Keeper 의 시스템 프롬프트에 스킬을 한 번 싣는 안을 RFC 로 쓴다.
 - Slack 도구의 `defer_loading` 은 지금 규칙(잰 호출 수)으로만 바꾼다.
 
 ### 3.10 G1 — 그룹 DM

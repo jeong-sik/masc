@@ -88,7 +88,9 @@ val contextualize_message :
     [quoted] is what the message answers, one line each; it sits between the
     metadata and the message. The [context.reply_delivery] section of
     config/prompts/keeper.md comes last before the message: it tells the
-    Keeper which of its text the channel keeps. *)
+    Keeper which of its text the channel keeps. A Slack [channel] adds the
+    [context.slack_drawing] section after it: what Slack draws beyond text
+    and the Skill that holds the block shapes. *)
 
 val surface_context_for_metadata :
   channel:string -> (string * string) list -> Yojson.Safe.t option

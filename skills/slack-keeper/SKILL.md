@@ -1,11 +1,11 @@
 ---
 name: slack-keeper
-description: "Answers on Slack with what Slack draws: Block Kit tables (data_table, table), charts (data_visualization), headers and small-print context sent through keeper_surface_post blocks, and says which path draws what, the limits Slack enforces, and how to fix a refused block (invalid_blocks, json-pointer). Use when a Slack reply holds a table (Slack 표), a list to compare, numbers, a chart (차트), a status summary, or many rows, or when Slack refused blocks."
+description: "Answers on Slack with what Slack draws: Block Kit tables (data_table, table), charts (data_visualization), link cards (card, carousel) for Jira issues, GitHub pull requests and other links, headers and small-print context sent through keeper_surface_post blocks, and says which path draws what, the limits Slack enforces, and how to fix a refused block (invalid_blocks, json-pointer). Use when a Slack reply holds a table (Slack 표), a list to compare, numbers, a chart (차트), a link that needs a preview (링크 카드), a status summary, or many rows, or when Slack refused blocks."
 ---
 
 # Slack 에 블록으로 답한다
 
-Slack 에서 받은 요청의 답에 표, 숫자 비교, 상태 목록, 차트가 들어가면 블록으로 답한다.
+Slack 에서 받은 요청의 답에 표, 숫자 비교, 상태 목록, 차트, 미리보기가 필요한 링크가 들어가면 블록으로 답한다.
 블록 표는 Slack 이 쪽 넘김·열 정렬·검색을 붙이고, 숫자만 있는 열은 숫자 순서로 정렬한다.
 몇 문장짜리 대화 답은 평소처럼 글로 쓴다.
 
@@ -41,6 +41,8 @@ keeper_surface_post(surface = "slack", content = "기한 지난 작업 2건", bl
 | 정렬·검색이 필요 없는 작은 표 | `table` | 100줄, 20칸. 메시지 안 모든 `table` 칸 글자 합 10,000자 |
 | 줄이 많거나 정렬·검색할 표 | `data_table` | 머리줄 포함 2~201줄, 20칸, `caption` 필수, `page_size` 1~100. 메시지 안 칸 글자 합 20,000자 |
 | 추이·비교·비율 | `data_visualization` 의 `bar`·`line`·`area`·`pie` | 메시지에 2개. 제목 50자, 계열·조각 12개, 점 20개, 이름 20자 |
+| 링크 하나(Jira 이슈, PR, 문서) | `card` | `title`·`subtitle` 150자, `body`·`subtext` 200자, 버튼 3개 |
+| 링크 여럿을 나란히 | `carousel`, `elements` 에 `card` | 카드 1~10장. 옆으로 넘겨 본다 |
 | 구역 나누기 | `divider` | |
 
 한 메시지는 블록 50개까지다.
@@ -93,6 +95,42 @@ keeper_surface_post(surface = "slack", content = "기한 지난 작업 2건", bl
 
 원 차트는 `"chart": {"type": "pie", "segments": [{"label": "열림", "value": 12}, {"label": "닫힘", "value": 30}]}` 이다. `value` 는 0보다 커야 한다.
 
+## 링크 카드
+
+Slack 은 Keeper 가 쓴 메시지의 링크를 펼치지 않는다. 주소를 글에 넣어도 미리보기 카드가 붙지 않는다.
+링크를 펼치면 Slack 이 그 주소를 가져간다. 주소에 비밀이 들어가 있으면 그 순간 밖으로 나가서 masc 가 펼침을 끈다.
+
+미리보기가 필요한 링크는 `card` 로 직접 그린다.
+제목에는 번호와 이름을, 부제에는 출처·상태·기한을, 본문에는 지금 할 일을 쓴다.
+열기 버튼은 `url` 을 단 `button` 이다. 누르면 브라우저에서 열린다.
+`action_id` 는 메시지 안에서 겹치지 않게 짓는다.
+
+```json
+[
+  {"type": "card",
+   "title": {"type": "plain_text", "text": "PROJ-123 로그인 화면 문구 정리"},
+   "subtitle": {"type": "plain_text", "text": "Jira · 검토 중 · 기한 12-18"},
+   "body": {"type": "mrkdwn", "text": "남은 일 2개. *문구 확정*만 남았어요."},
+   "actions": [{"type": "button", "text": {"type": "plain_text", "text": "Jira 에서 열기"}, "action_id": "open_proj_123", "url": "https://example.atlassian.net/browse/PROJ-123"}]}
+]
+```
+
+링크가 여럿이면 `carousel` 에 카드를 담는다:
+
+```json
+[
+  {"type": "carousel", "elements": [
+    {"type": "card", "title": {"type": "plain_text", "text": "#42 결제 오류 안내 문구"}, "subtitle": {"type": "plain_text", "text": "GitHub PR · 리뷰 기다림"},
+     "actions": [{"type": "button", "text": {"type": "plain_text", "text": "PR 열기"}, "action_id": "open_pr_42", "url": "https://github.com/acme/web/pull/42"}]},
+    {"type": "card", "title": {"type": "plain_text", "text": "#43 캘린더 저장 속도"}, "subtitle": {"type": "plain_text", "text": "GitHub PR · 승인 2"},
+     "actions": [{"type": "button", "text": {"type": "plain_text", "text": "PR 열기"}, "action_id": "open_pr_43", "url": "https://github.com/acme/web/pull/43"}]}
+  ]}
+]
+```
+
+카드에 쓰는 글은 그 링크를 읽은 도구 결과에서 가져온다. 읽지 않은 이슈의 상태나 담당자를 지어 쓰지 않는다.
+링크가 10개를 넘으면 카드 대신 `markdown` 블록에 `- [이름](https://주소) · 상태` 목록으로 쓴다. 표 칸 `raw_text` 는 링크 표기를 그대로 글자로 보인다.
+
 ## Slack 이 거절하면
 
 거절된 호출은 턴을 끝내지 않는다. 결과는 이런 모양이다.
@@ -122,3 +160,4 @@ Slack API error: invalid_blocks
 - `keeper_surface_post` 의 `content` 에 마크다운 표를 넣고 `blocks` 없이 보내면 표가 글자로 남는다. 표는 `blocks` 로 보낸다.
 - 블록 메시지를 보내기 전에 글로 길게 설명하지 않는다. 그 글은 도구를 부를 때 지워진다.
 - 숫자 칸 `text` 에는 읽는 모양(`1,250`, `12.5%`)을 쓰고 `value` 에는 숫자만 넣는다.
+- 카드에 `icon`·`hero_image` 를 달지 않는다. Slack 은 그림 주소를 가져가므로, 링크 펼침을 끈 까닭이 그림 주소에도 똑같이 걸린다.

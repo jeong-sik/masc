@@ -21,6 +21,19 @@ let origin_post_surface (channel : Keeper_continuation_channel.t) =
   | Keeper_continuation_channel.Keeper _ | Keeper_continuation_channel.Unrouted _ -> None
 ;;
 
+(* A wake whose work came from Slack may post back there, so it hears what
+   Slack draws, as a Slack channel turn does
+   (Gate_keeper_backend.surface_paragraphs). *)
+let origin_drawing (channel : Keeper_continuation_channel.t) =
+  match channel with
+  | Keeper_continuation_channel.Slack _ ->
+    [ render_fragment Prompt_names.keeper_context_slack_drawing [] ]
+  | Keeper_continuation_channel.Discord _ | Keeper_continuation_channel.Telegram _
+  | Keeper_continuation_channel.Imessage _ | Keeper_continuation_channel.Dashboard _
+  | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+  | Keeper_continuation_channel.Unrouted _ -> []
+;;
+
 let render ~origin_channel =
   match origin_channel with
   | None -> render_fragment Prompt_names.keeper_context_wake_reply_delivery_operator_view []
@@ -28,8 +41,10 @@ let render ~origin_channel =
     let origin = Keeper_continuation_channel.describe channel in
     (match origin_post_surface channel with
      | Some surface ->
-       render_fragment Prompt_names.keeper_context_wake_reply_delivery_posts_to_origin
-         [ "origin", origin; "surface", surface ]
+       String.concat "\n\n"
+         (render_fragment Prompt_names.keeper_context_wake_reply_delivery_posts_to_origin
+            [ "origin", origin; "surface", surface ]
+          :: origin_drawing channel)
      | None ->
        render_fragment Prompt_names.keeper_context_wake_reply_delivery_names_origin
          [ "origin", origin ])

@@ -189,6 +189,42 @@ let reply_delivery () =
   | Ok text -> String.trim text
   | Error detail -> failwith ("context.reply_delivery did not render: " ^ detail)
 
+let slack_drawing () =
+  match
+    Prompt_registry.render_prompt_template
+      Prompt_names.keeper_context_slack_drawing []
+  with
+  | Ok text -> String.trim text
+  | Error detail -> failwith ("context.slack_drawing did not render: " ^ detail)
+
+(* A Slack turn hears what Slack draws right after the delivery paragraph;
+   the Discord envelope above shows the other surfaces do not. *)
+let test_contextualize_message_slack_hears_what_slack_draws () =
+  let rendered =
+    Gate_keeper_backend.contextualize_message
+      ~channel:"slack"
+      ~channel_user_id:"U42"
+      ~channel_user_name:"Alice"
+      ~channel_workspace_id:"T9"
+      ~metadata:[]
+      ~quoted:[]
+      ~content:"표로 정리해 줘"
+  in
+  check string "slack envelope"
+    ({|[External channel context]
+channel: slack
+workspace_id: T9
+user_id: U42
+user_name: Alice
+
+|} ^ reply_delivery () ^ {|
+
+|} ^ slack_drawing () ^ {|
+
+[User message]
+표로 정리해 줘|})
+    rendered
+
 let test_contextualize_message_includes_external_metadata () =
   let rendered =
     Gate_keeper_backend.contextualize_message
@@ -4842,6 +4878,8 @@ let () =
             test_agent_name_for_channel_actor_separates_workspaces;
           test_case "contextualized message keeps external metadata" `Quick
             test_contextualize_message_includes_external_metadata;
+          test_case "a Slack envelope adds what Slack draws" `Quick
+            test_contextualize_message_slack_hears_what_slack_draws;
           test_case "context envelope sanitizes metadata lines" `Quick
             test_contextualize_message_sanitizes_context_lines;
           test_case "context envelope includes channel metadata" `Quick

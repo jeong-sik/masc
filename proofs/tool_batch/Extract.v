@@ -1,0 +1,25 @@
+From Coq Require Import ExtrOcamlBasic.
+From MascToolBatch Require Import ToolBatchLaws.
+
+Unset Extraction Optimize.
+Set Extraction Output Directory ".".
+Extraction Language OCaml.
+
+(* List sizes and validated positive limits are machine integers at the OCaml
+   boundary. The planner never allocates beyond those input bounds. *)
+Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
+  "(fun z s n -> if n = 0 then z () else s (n - 1))".
+Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
+Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
+Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
+Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
+Extract Inlined Constant List.length => "Stdlib.List.length".
+
+Extraction "tool_batch_laws.ml"
+  effective_limit
+  build_scoped_group
+  execution_batches
+  create
+  batch_values
+  plan_values
+  compute_batch_sizes.

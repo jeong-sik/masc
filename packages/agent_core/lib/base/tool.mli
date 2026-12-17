@@ -60,7 +60,10 @@ type call_effect = Read_only | Effect_possible
 type descriptor
 
 val ordinary_descriptor :
-  ?call_effect:(Yojson.Safe.t -> call_effect) -> Tool_contract.execution_mode -> descriptor
+  ?max_concurrency:int ->
+  ?call_effect:(Yojson.Safe.t -> call_effect) ->
+  Tool_contract.execution_mode ->
+  descriptor
 
 (** An ordinary tool whose admission is decided per call input. The
     predicate proves the input read-only, so the same predicate is the tool's
@@ -68,11 +71,13 @@ val ordinary_descriptor :
     [Effect_possible].
 
     @since 0.233.0 *)
-val ordinary_descriptor_concurrent_when : (Yojson.Safe.t -> bool) -> descriptor
+val ordinary_descriptor_concurrent_when : ?max_concurrency:int -> (Yojson.Safe.t -> bool) -> descriptor
 
 val ordinary_descriptor_scoped
-  :  call_effect:(Yojson.Safe.t -> call_effect)
+  :  ?max_concurrency:int
+  -> call_effect:(Yojson.Safe.t -> call_effect)
   -> prepare:(sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
+  -> unit
   -> descriptor
 (** An ordinary call with independent resource and effect contracts. The
     producer's [call_effect] must cover both its prepared and fallback handlers;
@@ -192,6 +197,11 @@ val execute_prepared
     Direct {!execute} retains its ordinary handler and admission behavior. *)
 
 val descriptor : t -> descriptor option
+
+val max_concurrency : t -> int option
+(** The producer-owned positive bound for one call, or [None] for legacy
+    unbounded execution. A batch uses the smallest declared bound without
+    changing durable schedule coordinates. This is not execution permission. *)
 
 (** Execution mode for this call, or [Serial] when no descriptor exists.
 

@@ -663,7 +663,7 @@ let make_tool_bundle_for_capability_surface
                           | [] -> invalid_arg "prepared file producer returned no file footprint")
                  in
                  Some (Agent_core.Tool.ordinary_descriptor_scoped
-                   ~call_effect:(Agent_core.Tool.call_effect ordinary) ~prepare)
+                   ~call_effect:(Agent_core.Tool.call_effect ordinary) ~prepare ())
                | None -> agent_core_descriptor
              in
              ( Agent_core.Tool.of_schema ?descriptor:agent_core_descriptor

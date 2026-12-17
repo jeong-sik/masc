@@ -45,7 +45,7 @@ let test_wiki () =
     decisions := (outcome, result) :: !decisions);
   let module Publication = Keeper_publication_recovery_availability in
   let publication_recovery = { Publication.provider = Publication.non_runtime_provider; keeper_name } in
-  let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler
+  let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:tool ~model_name:tool ~descriptor ~input_schema:descriptor.input_schema
       ~config ~meta ~publication_recovery

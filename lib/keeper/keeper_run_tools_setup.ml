@@ -506,7 +506,7 @@ let prepare_agent_setup
       ~ctx_snapshot
       ~capability_surface
       ?continuation_channel
-      ~principal
+      ~principal:(Some principal)
       ~gate_context
       ?hitl_resolutions
       ?on_gate_deferred

@@ -208,7 +208,7 @@ let runtime_context
       ?net
       ?mcp_session_id
       ?continuation_channel
-      ?principal
+      ~principal
       ?gate_context
       ?turn_ref
       ?gate_grant
@@ -283,7 +283,7 @@ let execute_keeper_tool_descriptor_for_capability_surface_with_outcome
       ?net
       ?mcp_session_id
       ?continuation_channel
-      ?principal
+      ~principal
       ?gate_context
       ?turn_ref
       ?gate_grant
@@ -322,7 +322,7 @@ let execute_keeper_tool_descriptor_for_capability_surface_with_outcome
         ?net
         ?mcp_session_id
         ?continuation_channel
-        ?principal
+        ~principal
         ?gate_context
         ?turn_ref
         ?gate_grant
@@ -373,7 +373,7 @@ let execute_keeper_tool_call_for_capability_surface_with_outcome
       ?net
       ?mcp_session_id
       ?continuation_channel
-      ?principal
+      ~principal
       ?gate_context
       ?turn_ref
       ?gate_grant
@@ -406,7 +406,7 @@ let execute_keeper_tool_call_for_capability_surface_with_outcome
            ?net
            ?mcp_session_id
            ?continuation_channel
-           ?principal
+           ~principal
            ?gate_context
            ?turn_ref
            ?gate_grant

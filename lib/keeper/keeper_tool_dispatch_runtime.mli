@@ -42,7 +42,7 @@ val execute_keeper_tool_descriptor_for_capability_surface_with_outcome
   -> ?net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?mcp_session_id:string
   -> ?continuation_channel:Keeper_continuation_channel.t
-  -> ?principal:Outside_text_writer.principal
+  -> principal:Outside_text_writer.principal option
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
   -> ?turn_ref:Ids.Turn_ref.t
   -> ?gate_grant:Keeper_gate.cycle_grant
@@ -74,7 +74,7 @@ val execute_keeper_tool_call_for_capability_surface_with_outcome
   -> ?net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?mcp_session_id:string
   -> ?continuation_channel:Keeper_continuation_channel.t
-  -> ?principal:Outside_text_writer.principal
+  -> principal:Outside_text_writer.principal option
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
   -> ?turn_ref:Ids.Turn_ref.t
   -> ?gate_grant:Keeper_gate.cycle_grant

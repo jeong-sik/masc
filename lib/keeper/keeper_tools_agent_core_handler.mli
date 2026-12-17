@@ -65,7 +65,7 @@ val make_keeper_tool_handler
   -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
   -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> ?continuation_channel:Keeper_continuation_channel.t
-  -> ?principal:Outside_text_writer.principal
+  -> principal:Outside_text_writer.principal option
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
   -> ?gate_grant:Keeper_gate.cycle_grant
   -> ?execution_scope:Keeper_execution_scope_id.t

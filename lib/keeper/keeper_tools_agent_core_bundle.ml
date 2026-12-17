@@ -250,7 +250,7 @@ let make_tool_bundle_for_capability_surface
       ~(ctx_snapshot : Keeper_types.working_context)
       ?clock
       ?continuation_channel
-      ?principal
+      ~principal
       ?gate_context
       ?(hitl_resolutions = Keeper_hitl_resolution_batch.empty)
       ?on_gate_deferred
@@ -569,7 +569,7 @@ let make_tool_bundle_for_capability_surface
                  ?turn_sandbox_factory
                  ?clock
                  ?continuation_channel
-                 ?principal
+                 ~principal
                  ?gate_context:call_gate_context
                  ?gate_grant
                  ?execution_scope
@@ -1088,6 +1088,7 @@ module For_testing = struct
         ()
     =
     make_tool_bundle_for_capability_surface
+      ~principal:None
       ~config
       ~meta
       ~publication_recovery

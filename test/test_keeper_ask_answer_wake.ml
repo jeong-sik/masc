@@ -316,7 +316,7 @@ let test_ask_producer_keeps_frozen_source_through_answer () =
   set_source "producer-trace" 17;
   let publication_recovery : Keeper_publication_recovery_availability.turn_context =
     {provider=Keeper_publication_recovery_availability.non_runtime_provider;keeper_name="alpha"} in
-  let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler
+  let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:"masc_ask" ~input_schema:Tool_schemas_operator_surface.ask.Masc_domain.input_schema
       ~config ~meta ~publication_recovery
@@ -448,7 +448,7 @@ let answer_as_the_route ~base_path ~keeper_name ~ask_id ~now =
 let ask_result_in_turn ~config ~keeper_name ?continuation_channel () =
   let publication_recovery : Keeper_publication_recovery_availability.turn_context =
     { provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name } in
-  let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler
+  let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:"masc_ask" ~input_schema:Tool_schemas_operator_surface.ask.Masc_domain.input_schema
       ~config ~meta ~publication_recovery

@@ -1720,6 +1720,13 @@
   color: var(--pb-ink-soft);
 }
 
+/* The server's sentence on what it found in a refused file, on its own line under the file's name. */
+.pb-fault-detail {
+  display: block;
+  color: var(--pb-muted);
+  overflow-wrap: anywhere;
+}
+
 /* ── Voice Member List & Footer (Row 2 Teams) ───────────────────────── */
 
 /* The 「Keeper 넣기·빼기」 list in a group card's head. */

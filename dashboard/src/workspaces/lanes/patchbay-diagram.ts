@@ -6,7 +6,7 @@
  * the document's: the k-th edge is `c<k>` and stands for the k-th cable. A cable with a gate is dotted, a cable
  * that runs back to an earlier bay is thick, and every other one is solid.
  *
- * Names come from the rack's own rules (`stageCardName`, `shortPortLabel`, `humanFilterLabel`,
+ * Names come from the rack's own rules (`stageCardName`, `portLabelOn`, `humanFilterLabel`,
  * `humanGateLabel`), and every piece of text passes `mermaidLabel`, so no name can change the text's grammar.
  * The text has no state: the same patch and layout give the same text.
  */
@@ -16,7 +16,7 @@ import { hasGate } from './patchbay-gate'
 import {
   humanFilterLabel,
   humanGateLabel,
-  shortPortLabel,
+  portLabelOn,
   type PatchbayCable,
   type PatchbayModuleKind,
   type PatchbayPatch,
@@ -85,8 +85,10 @@ function utilityOf(module: PatchbayPlacedModule, utilities: readonly PatchbayUti
 
 /** What an edge says: the port it leaves, the port it reaches, and the filter and gate the cable holds. */
 function edgeLabel(cable: PatchbayCable, count: number, groupNameById: ReadonlyMap<string, string>): string {
-  const from = shortPortLabel(splitOutJack(cable.fromJack)?.port ?? cable.fromJack)
-  const to = shortPortLabel(splitInJack(cable.toJack)?.port ?? cable.toJack)
+  const out = splitOutJack(cable.fromJack)
+  const inp = splitInJack(cable.toJack)
+  const from = out === null ? cable.fromJack : portLabelOn(parseModuleAddr(out.module)?.kind ?? null, out.port)
+  const to = inp === null ? cable.toJack : portLabelOn(parseModuleAddr(inp.module)?.kind ?? null, inp.port)
   const filter = cable.whenFilter.trim()
   const parts = [count === 1 ? `${from} → ${to}` : `케이블 ${count}개`]
   if (filter !== '' && filter !== 'any') parts.push(humanFilterLabel(filter))

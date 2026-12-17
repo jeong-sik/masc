@@ -1,0 +1,77 @@
+/* What a walk declares, under its card's title. A stage card is 200 to 280px wide, so a row keeps its
+   label on one line and lets the value wrap. The rows are one grid: every label takes the width of the
+   longest, and the values start on one line down the card. */
+.pb-walk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 7px 9px;
+  border: 1px solid var(--pb-hairline);
+  border-radius: 5px;
+  background: var(--pb-surface-subtle);
+  font-size: 12px;
+  color: var(--pb-ink-soft);
+  min-width: 0;
+}
+
+.pb-walk-card-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 8px;
+  margin: 0;
+}
+
+/* The row only groups a label with its value; the two sit in the grid above. */
+.pb-walk-card-row {
+  display: contents;
+}
+
+.pb-walk-card-row dt {
+  color: var(--pb-muted);
+  white-space: nowrap;
+}
+
+.pb-walk-card-row dd {
+  margin: 0;
+  color: var(--pb-ink);
+  overflow-wrap: anywhere;
+}
+
+.pb-walk-card-warning {
+  margin: 0;
+  padding-left: 7px;
+  border-left: 3px solid var(--pb-ochre);
+}
+
+/* The reviewer's declaration, set in from the walk's own so the two are not read as one list. */
+.pb-walk-card-reviewer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 7px;
+  border-left: 1px solid var(--pb-hairline-strong);
+}
+
+.pb-walk-card-label,
+.pb-walk-card-note {
+  color: var(--pb-muted);
+}
+
+.pb-walk-card-label strong {
+  color: var(--pb-ink);
+  overflow-wrap: anywhere;
+}
+
+.pb-walk-card-instructions summary {
+  color: var(--pb-muted);
+  cursor: pointer;
+}
+
+/* Instructions are written in lines, and the lines are kept. */
+.pb-walk-card-instructions p {
+  margin: 4px 0 0;
+  color: var(--pb-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

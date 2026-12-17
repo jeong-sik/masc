@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import type { ApiError } from '../../core/transport'
 import { h } from '../../lib/html'
 import { err, ok, type Result } from '../../lib/result'
@@ -298,6 +298,43 @@ describe('PatchbayStageView', () => {
     return { calls, viewDraft }
   }
 
+
+  it('shows on a walk\'s card what it declares and names its ports and a Keeper\'s guest ports in words', async () => {
+    const cables = [
+      cable('guest-in', 'keeper:imp.out.guest_message', 'walk:imp-guest.in.run'),
+      cable('guest-out', 'walk:imp-guest.out.answered', 'keeper:imp.in.guest_reply'),
+    ]
+    const layout: PatchbayRackLayout = {
+      bays: [
+        { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'keeper:imp', kind: 'KEEPER', slotIndex: 0 }] },
+        { index: 1, bayId: 'stage-2', title: '2단', pinned: false, modules: [{ address: 'walk:imp-guest', kind: 'WALK', slotIndex: 0 }] },
+      ],
+      cables: [
+        { cableId: 'guest-in', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 },
+        { cableId: 'guest-out', geometry: 'FEEDBACK', fromBay: 1, fromSlot: 0, toBay: 0, toSlot: 0 },
+      ],
+    }
+    const patch: PatchbayPatch = {
+      ...patchOf('imp-guests', cables, layout),
+      walks: [
+        { id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'digest', review: 'imp-guest-check', instructions: 'Answer briefly.' },
+        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'none', review: null, instructions: '' },
+      ],
+    }
+    await mount({ patch })
+
+    const walk = within(q('pb-stage-card-walk:imp-guest') as HTMLElement)
+    expect(walk.getByTestId('pb-walk-card-imp-guest')).toBeTruthy()
+    expect(walk.getByTestId('pb-walk-card-memory-warning-imp-guest')).toBeTruthy()
+    expect(walk.getByTestId('pb-walk-card-reviewer-imp-guest').textContent).toContain('imp-guest-check')
+    expect(walk.getByTestId('pb-stage-jack-walk:imp-guest.in.run').textContent?.trim()).toBe('실행')
+    expect(walk.getByTestId('pb-stage-jack-walk:imp-guest.out.answered').textContent?.trim()).toBe('답함')
+
+    const keeper = within(q('pb-stage-card-keeper:imp') as HTMLElement)
+    expect(keeper.queryByTestId('pb-walk-card-imp-guest')).toBeNull()
+    expect(keeper.getByTestId('pb-stage-jack-keeper:imp.out.guest_message').textContent?.trim()).toBe('손님 메시지')
+    expect(keeper.getByTestId('pb-stage-jack-keeper:imp.in.guest_reply').textContent?.trim()).toBe('손님에게 답장')
+  })
   it('draws a patch the reader has not edited from the layout it came with', async () => {
     const viewDraft = vi.fn<ViewDraft>()
     await mount({ patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), viewDraft })

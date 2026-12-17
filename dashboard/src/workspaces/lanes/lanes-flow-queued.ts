@@ -31,6 +31,7 @@ export function receiverKey(addr: ParsedModuleAddr): string | null {
     case 'utility':
     case 'tool':
     case 'schedule':
+    case 'walk':
       return null
   }
 }

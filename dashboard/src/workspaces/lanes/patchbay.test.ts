@@ -392,6 +392,19 @@ describe('patchbay-model', () => {
       .toEqual({ ok: false, reason: 'incompatible_payload_ref' })
   })
 
+  it('lets a cable start at a rejection whose flaws did not shrink, where a verdict starts', () => {
+    for (const from of ['domain:verifier', 'group:web-desk', 'keeper:page-maker']) {
+      expect(canConnectJacks(`${from}.out.verdict_stopped`, 'keeper:lead.in.inbox', utils), from).toEqual({ ok: true })
+    }
+    // The event names its verification, its Task and the Task's Goals.
+    for (const filter of ['has_ref:verification', 'has_ref:task', 'goal:goal-1']) {
+      expect(canConnectJacks('domain:verifier.out.verdict_stopped', 'keeper:lead.in.inbox', utils, [], filter), filter)
+        .toEqual({ ok: true })
+    }
+    expect(canConnectJacks('domain:tasks.out.verdict_stopped', 'keeper:lead.in.inbox', utils))
+      .toEqual({ ok: false, reason: 'invalid_from_jack' })
+  })
+
   it('validates slugs strictly', () => {
     expect(validatePatchSlug('build-review-1')).toBe(true)
     expect(validatePatchSlug('')).toBe(false)

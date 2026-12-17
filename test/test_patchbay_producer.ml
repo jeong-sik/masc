@@ -71,13 +71,14 @@ let producers : P.t list =
         actor = Some "k";
       }
   in
-  let verdict verdict =
+  let verdict (verdict, flaw_progress) =
     P.Verdict_given
       {
         event_id = "ev-verdict";
         task_id = "task-1";
         verification_id = "ver-1";
         verdict;
+        flaw_progress;
         goals = P.Goals_linked [];
         producer = Some "k";
         actor = Some "run-1";
@@ -104,7 +105,11 @@ let producers : P.t list =
             (fun transition -> P.Transitioned transition)
             S.[ Task_claimed; Task_started; Task_done; Task_cancelled; Task_released ]
        )
-  @ List.map verdict S.[ Verdict_approved; Verdict_rejected ]
+  @ List.map verdict
+      ((S.Verdict_approved, None) :: (S.Verdict_rejected, None)
+      :: List.map
+           (fun progress -> (S.Verdict_rejected, Some progress))
+           S.Flaw_progress.all)
   @ List.map tool P.[ Succeeded; Failed ]
   @ List.map goal
       (P.Criterion_reviewed
@@ -216,6 +221,7 @@ let ports =
       Out_task_cancelled;
       Out_verdict_approved;
       Out_verdict_rejected;
+      Out_verdict_stopped;
 
       Out_group_all_idle;
       Out_goal_phase_changed;
@@ -400,6 +406,12 @@ let test_has_runtime_source_matches_producers_and_engine_jacks () =
       ( "produced check_invalid at a Keeper",
         { FC.owner = FC.Mod_keeper "k"; port = FC.Out_check_invalid },
         true );
+      ( "produced verdict_stopped at the verifier",
+        { FC.owner = FC.Mod_verifier; port = FC.Out_verdict_stopped },
+        true );
+      ( "invalid verdict_stopped on tasks",
+        { FC.owner = FC.Mod_tasks; port = FC.Out_verdict_stopped },
+        false );
       ( "invalid check_failed on tasks",
         { FC.owner = FC.Mod_tasks; port = FC.Out_check_failed },
         false );
@@ -500,6 +512,7 @@ let test_a_submission_and_a_verdict_point_at_the_tasks_goals () =
            task_id = "task-1";
            verification_id = "ver-1";
            verdict = S.Verdict_approved;
+           flaw_progress = None;
            goals = P.Goals_linked goal_ids;
            producer = Some "k";
            actor = Some "run-1";

@@ -948,15 +948,19 @@ describe('Proposal A+ Shell components', () => {
     const topic = (name: string) =>
       ({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: name, scope: ['workspace'] })
     try {
-      expect(await shell.listsReadAfter({ type: 'keeper_asks_changed', keeper_name: 'k1' })).toEqual(['KeeperAsksOpenQuery'])
+      expect(await shell.listsReadAfter(topic('keeper_asks'))).toEqual(['KeeperAsksOpenQuery'])
+      expect(await shell.listsReadAfter(topic('tool_approval_waits'))).toEqual(['KeeperToolApprovalsQuery'])
+      expect(await shell.listsReadAfter(topic('gate_queue'))).toEqual(['DashboardGateQueueQuery'])
       expect(await shell.listsReadAfter({ type: 'workspace_dataset_changed', dataset: 'goals' }))
         .toEqual(['ShellPlanningAwaitingGoalsQuery'])
       expect(await shell.listsReadAfter(topic('verification_requests')))
         .toEqual(['ShellPlanningAwaitingGoalsQuery', 'ShellVerificationRequestsQuery'])
-      expect(await shell.listsReadAfter(topic('gate'))).toEqual(['DashboardGateQueueQuery', 'KeeperToolApprovalsQuery'])
-      // The mode events come with the `gate` topic of the same commit
-      // (lib/server/server_dashboard_observation_broadcast.ml:28-31 for a Keeper's approval mode,
-      // :35 for a lane's Gate mode), so they read nothing themselves.
+      // The rules and the modes name no waiting list. A lane's Gate mode also sends `gate_queue`
+      // (lib/server/server_dashboard_observation_broadcast.ml), and that reads the queue.
+      expect(await shell.listsReadAfter(topic('gate_policy'))).toEqual([])
+      expect(await shell.listsReadAfter(topic('tool_approval_mode'))).toEqual([])
+      // The raw events come with the topics of the same commit, so they read nothing themselves.
+      expect(await shell.listsReadAfter({ type: 'keeper_asks_changed', keeper_name: 'k1' })).toEqual([])
       expect(await shell.listsReadAfter({ type: 'keeper_tool_approval_mode_changed', keeper_name: 'k1' })).toEqual([])
       expect(await shell.listsReadAfter({ type: 'gate_mode_changed' })).toEqual([])
     } finally {

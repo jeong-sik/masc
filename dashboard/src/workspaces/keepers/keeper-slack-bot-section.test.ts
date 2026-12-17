@@ -292,7 +292,7 @@ describe('KeeperSlackBotSection', () => {
 
     await view.findByTestId('keeper-slack-bot-overlap')
     act(() => {
-      resourceCache.invalidateTopics(['gate_connector_changed'])
+      resourceCache.invalidateTopics(['gate_connector'])
     })
     const notice = await view.findByTestId('keeper-slack-bot-refresh-failed')
     expect(within(notice).getByRole('button')).toBeTruthy()

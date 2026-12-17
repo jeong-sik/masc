@@ -1459,6 +1459,60 @@ let test_rocq_unrequested_reply () =
     (match answered.work.verification_rocq with Observed.Unreported -> true | _ -> false)
 ;;
 
+(* The Gate notice is split by the read that follows it (RFC
+   a-notice-names-the-read-that-changed §3.4). A connector change reads the
+   connectors on the Runtime screen, a queue or policy change reads the Gate,
+   a tool events change reads the Gate's event list where it is shown, an
+   Add-on question reads the questions, and a Keeper's own approval notices
+   read nothing: the TUI follows those through the Keeper's events. *)
+let test_gate_notices_read_by_name () =
+  let paths cmds =
+    Cmd.flatten cmds
+    |> List.filter_map (function
+         | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req)
+         | _ -> None)
+  in
+  let runtime = on_workspace Nav.Runtime in
+  let after topic m = observe topic m |> snd |> paths in
+  Alcotest.(check (list string)) "a connector notice reads the connectors"
+    [ Cmd.get_request_path Cmd.Get_connectors ] (after `Gate_connector runtime);
+  Alcotest.(check (list string)) "a policy notice reads the Gate"
+    [ Cmd.get_request_path Cmd.Get_gate_pending ] (after `Gate_policy runtime);
+  Alcotest.(check (list string)) "a queue notice reads the Gate"
+    [ Cmd.get_request_path Cmd.Get_gate_pending ] (after `Gate_queue runtime);
+  List.iter
+    (fun topic ->
+      Alcotest.(check (list string)) "a Keeper's approval notice reads nothing" []
+        (after topic runtime))
+    [ `Tool_approval_waits; `Tool_approval_mode; `Keeper_asks; `Keeper_queue ];
+  let hidden, cmds = observe `Gate_connector (on_workspace Nav.Pulse) in
+  Alcotest.(check (list string)) "a hidden Runtime screen reads nothing" [] (paths cmds);
+  Alcotest.(check bool) "the hidden connectors read again when shown" true
+    (Observed.is_stale hidden.runtime.connectors);
+  (* Every Keeper tool call sends the tool events notice. *)
+  Alcotest.(check (list string)) "a tool events notice off the Gate's event list reads nothing" []
+    (after `Gate_tool_events runtime);
+  let gate_events =
+    { runtime with
+      runtime =
+        { runtime.runtime with
+          active_tab = Nav.Runtime_tools_usage;
+          tools_subview = Runtime_store.Tools_quality_gate } }
+  in
+  let reads_gate_events, reads_gate =
+    let flat = observe `Gate_tool_events gate_events |> snd |> Cmd.flatten in
+    ( List.exists (function Cmd.Http_get { req = Cmd.Get_gate_tool_events _; _ } -> true | _ -> false) flat,
+      List.exists (function Cmd.Http_get { req = Cmd.Get_gate_pending; _ } -> true | _ -> false) flat )
+  in
+  Alcotest.(check bool) "the Gate's event list reads its events again" true reads_gate_events;
+  Alcotest.(check bool) "and the Gate queue is not read" false reads_gate;
+  List.iter
+    (fun ws ->
+      Alcotest.(check (list string)) "an Add-on question notice reads the questions"
+        [ Cmd.get_request_path (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
+        (after `Installation_asks (on_workspace ws)))
+    [ Nav.Pulse; Nav.Runtime ]
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -1557,6 +1611,9 @@ let () =
           Alcotest.test_case "replacement notice owns the result" `Quick test_rocq_replacement;
           Alcotest.test_case "a reply settles an outstanding read once" `Quick test_rocq_repeated_reply;
           Alcotest.test_case "a generation alone cannot start a read" `Quick test_rocq_unrequested_reply ] );
+      ( "gate notices",
+        [ Alcotest.test_case "each Gate notice reads what it names" `Quick
+            test_gate_notices_read_by_name ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

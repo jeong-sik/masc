@@ -35,6 +35,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
+import { followReads, noticeNamesFor } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import {
   expectOptionalRecordArrayField,
@@ -174,6 +175,7 @@ interface PackageCatalogPayload {
 const WHOLE_RACK_KEY = ''
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
+const LANE_ADDON_ASKS_KEY = 'runtime:lane-addons-asks'
 
 interface CreateDeclarationDraft {
   readonly id: string
@@ -203,7 +205,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const rackError = addonsObs.kind === 'value' ? addonsObs.refreshError : undefined
   const isAdmin = canAccessAdmin(session)
   const canAdminAddons = isAdmin && !rackError
-  const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
+  const asksObs = resourceCache.observe<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY).value
   const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   // A click picks a module in the rack, or a record in the past list.
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
@@ -272,6 +274,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const hasAdminAddonAccess = (): boolean => canAccessAdmin(authSession.peek())
 
+  const loadAsks = (reason: 'mount' | 'sse' | 'manual') => resourceCache.fetch<LaneAddonAsksResponse>(
+    LANE_ADDON_ASKS_KEY,
+    (signal) => apiGet<LaneAddonAsksResponse>('/api/v1/lane-addons/asks', {
+      signal,
+      decode: decodeLaneAddonAsksResponse,
+    }),
+    { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed', ...noticeNamesFor(['lane_addon_asks'])], reason },
+  )
+
   const loadAddons = (
     reason: 'mount' | 'sse' | 'manual' = 'mount',
     // How the Keeper subscriptions are read along; null leaves them as they were read.
@@ -282,14 +293,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return Promise.all([
       reason === 'manual' && selectedLiveMusicStudio ? refreshMusicInstallation(startEpoch, reason) : Promise.resolve(),
       readLaneAddons(reason),
-      resourceCache.fetch<LaneAddonAsksResponse>(
-        'runtime:lane-addons-asks',
-        (signal) => apiGet<LaneAddonAsksResponse>('/api/v1/lane-addons/asks', {
-          signal,
-          decode: decodeLaneAddonAsksResponse,
-        }),
-        { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed'], reason },
-      ),
+      loadAsks(reason),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
@@ -384,6 +388,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
     const unsubReconnect = subscribeObserverReconnect(recover)
     const unsubResync = subscribeObserverResync(recover)
+    // The server names a change to the questions `installation_asks`; `recover` reads them after a reconnect.
+    const stopFollowing = followReads(['lane_addon_asks'], (_due, cause) => {
+      if (cause !== 'changed' || !mountedRef.current || !isEpochCurrent(epoch)) return
+      resourceCache.invalidateKey(LANE_ADDON_ASKS_KEY)
+      void loadAsks('sse')
+    })
 
     return () => {
       mountedRef.current = false
@@ -391,6 +401,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       unsubFrames()
       unsubReconnect()
       unsubResync()
+      stopFollowing()
       catalogAbortRef.current?.abort()
       previewAbortRef.current?.abort()
     }

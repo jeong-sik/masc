@@ -81,6 +81,7 @@ import {
   type ApiError,
 } from '../../core/transport'
 import { keeperRosterSources } from '../../core/observer'
+import { followReads } from '../../core/observer-notice'
 import { acquireViewStream } from '../../core/view-stream-slot'
 import {
   observedAbsent,
@@ -1888,6 +1889,8 @@ export function decodeToolApprovalModes(
   })
 }
 
+export const TOOL_APPROVAL_MODES_KEY = 'keepers:tool-approval-modes'
+
 export async function loadKeeperToolApprovalModes(
   reason: FetchReason = 'mount',
 ): Promise<Observed<KeeperToolApprovalModesData>> {
@@ -1895,7 +1898,7 @@ export async function loadKeeperToolApprovalModes(
     return observedAbsent('signed_out')
   }
   return resourceCache.fetch<KeeperToolApprovalModesData>(
-    'keepers:tool-approval-modes',
+    TOOL_APPROVAL_MODES_KEY,
     async (signal) => {
       const res = await fetchRelayQuery<KeepersApiToolApprovalModesQuery>(
         keepersApiToolApprovalModesQuery,
@@ -1908,10 +1911,22 @@ export async function loadKeeperToolApprovalModes(
     },
     {
       ttlMs: 15_000,
-      topics: ['keeper_tool_approval_mode_changed', 'keeper_tool_approval_waits_changed', 'tool_approval'],
+      // A shown header follows the `tool_approval_mode` notice
+      // (followKeeperToolApprovalModes). The Keeper's own event marks this
+      // copy old while no header is shown.
+      topics: ['keeper_tool_approval_mode_changed'],
       reason,
     },
   )
+}
+
+/** Reads the approval modes again on each `tool_approval_mode` notice and
+ *  when the stream may be behind, until the returned stop is called. */
+export function followKeeperToolApprovalModes(): () => void {
+  return followReads(['tool_approval_modes'], () => {
+    resourceCache.invalidateKey(TOOL_APPROVAL_MODES_KEY)
+    void loadKeeperToolApprovalModes('sse')
+  })
 }
 
 // ── Lifecycle Mutations ──────────────────────────────────────────────────

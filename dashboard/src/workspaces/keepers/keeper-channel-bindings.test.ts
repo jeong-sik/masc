@@ -284,21 +284,21 @@ describe('Keeper channel bindings', () => {
     render(html`<${Marks} />`)
     await waitFor(() => expect(asked()).toBe(1))
 
-    // The frame as the server sends it; the observer marks the topics it names stale.
+    // The notice as the server sends it; the observer marks the names it carries stale.
     const announced = observerFrame(
       'message',
-      JSON.stringify({ type: 'gate_connector_changed', connector: 'discord', ts_unix: 1 }),
+      JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate_connector', scope: 'workspace' }),
     )
     resourceCache.invalidateTopics(extractObserverTopics(announced))
     await waitFor(() => expect(asked()).toBe(2))
 
-    // `gate` alone is a Keeper's queue or an approval changing, as the server's dashboard observation
+    // `gate_queue` is a Keeper's queue or an approval changing, as the server's dashboard observation
     // files it. Nothing a connector leads to changed, so the server is not asked.
     const queueChanged = observerFrame(
       'message',
-      JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate', scope: 'workspace' }),
+      JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate_queue', scope: 'workspace' }),
     )
-    expect(extractObserverTopics(queueChanged)).toContain('gate')
+    expect(extractObserverTopics(queueChanged)).toContain('gate_queue')
     resourceCache.invalidateTopics(extractObserverTopics(queueChanged))
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(asked()).toBe(2)
@@ -327,7 +327,7 @@ describe('Keeper channel bindings', () => {
     vi.mocked(fetchRelayQuery).mockImplementation(
       () => (asked() > 5 ? new Promise<never>(() => {}) : Promise.resolve(down as never)),
     )
-    resourceCache.invalidateTopics(['gate_connector_changed'])
+    resourceCache.invalidateTopics(['gate_connector'])
     await waitFor(() => expect(notice()?.textContent).toContain('묶인 채널 표시 · 마지막 조회 · 갱신 실패: Bad Gateway'))
     // The kept answer still says which connector it could not read; the failure does not replace that.
     expect(notice()?.textContent).toContain('Slack 묶인 채널 읽기 실패: bindings: not json')

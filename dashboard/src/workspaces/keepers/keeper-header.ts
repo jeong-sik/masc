@@ -21,7 +21,6 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
-import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect } from '../../core/observer'
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
 import { useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { keeperPortraitUrl, kSigil } from '../../components/keeper-badge'
@@ -42,6 +41,7 @@ import {
   bootKeeperAction,
   contextPillTone,
   deleteKeeperAction,
+  followKeeperToolApprovalModes,
   formatContextDetail,
   interruptKeeperTurnAction,
   isKeeperPathResting,
@@ -51,6 +51,7 @@ import {
   pauseKeeperAction,
   resumeKeeperAction,
   shutdownKeeperAction,
+  TOOL_APPROVAL_MODES_KEY,
   updateKeeperActivationModeAction,
 } from './keepers-api'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
@@ -247,7 +248,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const canAdminLifecycle = canAdminOperatorKeeper(keeper.ownership, session)
   const canEmergencyShutdown = canShutdownKeeper(keeper.ownership, session)
   const epoch = sessionEpoch.value
-  const approvalModesObs = resourceCache.observe<KeeperToolApprovalModesData>('keepers:tool-approval-modes').value
+  const approvalModesObs = resourceCache.observe<KeeperToolApprovalModesData>(TOOL_APPROVAL_MODES_KEY).value
   const setupInventory = readSetupInventory()
   const identityConnections = readKeeperIdentityConnections()
   const channelBindings = readKeeperChannelBindings()
@@ -257,19 +258,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   useEffect(() => {
     if (!isMember) return
     void loadKeeperToolApprovalModes('mount')
-    const unsub = subscribeObserverFrames((frame) => {
-      const topics = extractObserverTopics(frame)
-      if (topics.includes('keeper_tool_approval_mode_changed')) {
-        void loadKeeperToolApprovalModes('sse')
-      }
-    })
-    const unsubReconnect = subscribeObserverReconnect(() => {
-      void loadKeeperToolApprovalModes('sse')
-    })
-    return () => {
-      unsub()
-      unsubReconnect()
-    }
+    return followKeeperToolApprovalModes()
   }, [isMember, epoch])
 
   const approvalMode = isMember && operatorOwned && approvalModesObs.kind === 'value'

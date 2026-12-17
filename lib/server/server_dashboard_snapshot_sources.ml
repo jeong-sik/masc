@@ -14,7 +14,9 @@ let components_of_topic : Sse_event.Types.dashboard_observation_topic -> compone
   | `Runtime_observables | `Scheduled_automation | `Skills | `Async_requests
   | `Skill_activations | `Published_artifacts | `Artifact_checks | `Artifact_draft
   | `Verification_requests | `Verification_rocq | `Activity
-  | `Ide_events | `Gate | `Gate_tool_events | `Chat_operation | `Discord_reply | `Connector_inputs -> []
+  | `Ide_events | `Tool_approval_waits | `Tool_approval_mode | `Keeper_asks | `Keeper_queue
+  | `Gate_queue | `Gate_policy | `Installation_asks | `Gate_connector
+  | `Gate_tool_events | `Chat_operation | `Discord_reply | `Connector_inputs -> []
 ;;
 
 let components_of_input input =

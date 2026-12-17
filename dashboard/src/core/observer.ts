@@ -117,9 +117,9 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   keeper_tool_approval_waits_changed: ['tool_approval', 'approval', 'keeper_turn', keeperRosterSources.turns],
   keeper_tool_approval_mode_changed: ['keeper', 'tool_approval', 'approval'],
   keeper_asks_changed: ['keeper_ask', 'ask'],
-  'approval:pending': ['approval', 'tool_approval', 'gate'],
-  'approval:resolved': ['approval', 'tool_approval', 'gate'],
-  'approval:summary_updated': ['approval', 'tool_approval', 'gate'],
+  'approval:pending': ['approval', 'tool_approval'],
+  'approval:resolved': ['approval', 'tool_approval'],
+  'approval:summary_updated': ['approval', 'tool_approval'],
   pending_confirms_changed: ['goal', 'goals', 'approval'],
   // A schedule change can accompany a backlog change. Only the latter
   // invalidates the shared Task reads.
@@ -135,11 +135,7 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   'notifications/board': ['board', 'board_post', 'board_comment'],
   board_post: ['board', 'board_post'],
   board_comment: ['board', 'board_comment'],
-  gate: ['gate', 'approval'],
-  // A lane's mode decides which queued Gate rows wait for a person.
-  gate_mode_changed: ['gate'],
-  gate_external_mode_changed: ['gate'],
-  channel_gate: ['gate', 'approval'],
+  channel_gate: ['approval'],
   memory: ['memory', 'world_memory'],
   world_memory: ['memory', 'world_memory'],
   workspace_memory: ['memory', 'world_memory'],
@@ -162,7 +158,6 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   lane_addons: ['lane_addon'],
   lane_addon_asks_changed: ['lane_addon', 'lane_addon_asks'],
   lane_addon_exports_changed: ['lane_addon'],
-  gate_connector_changed: ['connectors', 'gate'],
   ide_presence: ['clients', 'ide_presence'],
   tool_metrics: ['tool_metrics', 'tools'],
   model_metrics: ['model_metrics', 'cache_stats', 'keeper_costs', 'keeper_efficiency'],

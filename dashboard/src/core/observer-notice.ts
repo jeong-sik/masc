@@ -15,8 +15,12 @@ export type ServerRead =
   | 'patchbay'
   | 'host_disk'
   | 'tool_approvals'
+  | 'tool_approval_modes'
   | 'keeper_asks'
   | 'gate_queue'
+  | 'gate_policy'
+  | 'gate_connectors'
+  | 'lane_addon_asks'
   | 'goals'
   | 'verification_requests'
 
@@ -53,8 +57,17 @@ export const TOPIC_READS: ReadsByName = {
   activity: [],
   ide_presence: [],
   ide_events: [],
-  // One name for the tool-approval waits, the Channel Gate queue and more. The RFC's L2 splits it.
-  gate: ['tool_approvals', 'gate_queue'],
+  tool_approval_waits: ['tool_approvals'],
+  tool_approval_mode: ['tool_approval_modes'],
+  keeper_asks: ['keeper_asks'],
+  // Always sent with `keeper_composite`, the Keeper read that holds the queue depth.
+  keeper_queue: [],
+  gate_queue: ['gate_queue'],
+  // The approval rules and both Gate modes.
+  gate_policy: ['gate_policy'],
+  // The questions installed Add-ons ask the operator.
+  installation_asks: ['lane_addon_asks'],
+  gate_connector: ['gate_connectors'],
   gate_tool_events: [],
   chat_operation: [],
   discord_reply: [],
@@ -93,9 +106,21 @@ export const DATASET_READS: ReadsByName = {
   patchbay: ['patchbay'],
 }
 
-/** Keeper events whose change has no name of its own above yet. The RFC's L2 gives the questions one. */
-const EVENT_READS: ReadsByName = {
-  keeper_asks_changed: ['keeper_asks'],
+/** Keeper events that change a read no notice above names. Every read followed here has a notice. */
+const EVENT_READS: ReadsByName = {}
+
+/**
+ * The names of the notices that name one of `reads`. `observer.ts` marks every cached answer filed under a
+ * name a frame carries stale, so an answer filed under these is read again when its closed screen opens.
+ */
+export function noticeNamesFor(reads: readonly ServerRead[]): readonly string[] {
+  const names = new Set<string>()
+  for (const table of [TOPIC_READS, DATASET_READS, EVENT_READS]) {
+    for (const [name, named] of Object.entries(table)) {
+      if (named.some((read) => reads.includes(read))) names.add(name)
+    }
+  }
+  return [...names]
 }
 
 export type NoticeReading =

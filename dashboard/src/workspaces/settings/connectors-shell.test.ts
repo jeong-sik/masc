@@ -1272,7 +1272,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     fireEvent.change(draft, { target: { value: '-100222' } })
     const notices = shellToasts.peek()
     await act(async () => { finishUnbind() })
-    expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector_changed'])
+    expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector'])
     await waitFor(() => expect(view.queryByTestId('simple-unbind-btn')).toBeNull())
     expect((view.getByTestId('simple-channel-id-input') as HTMLInputElement).value).toBe('-100222')
     expect(shellToasts.peek()).toEqual(notices)
@@ -1369,7 +1369,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const previousReads = reads
     const notices = shellToasts.peek()
     await act(async () => { finishUnbind(jsonResponse({ ok: true })) })
-    expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector_changed'])
+    expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector'])
     expect(reads).toBe(previousReads)
     expect(shellToasts.peek()).toEqual(notices)
   })

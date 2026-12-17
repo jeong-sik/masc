@@ -129,8 +129,11 @@ import {
   preloadToolsTabMcpClients,
   readMcpClientsAfterChange,
 } from './mcp-clients-reads'
+import { followReads, noticeNamesFor } from '../../core/observer-notice'
 
 type ToolsSubSection = 'catalog' | 'quality' | 'skills' | 'connectors' | 'oauth' | 'clients'
+
+const GATE_CONNECTORS_KEY = 'runtime:gate-connectors'
 
 const toolsTabMcpClientsQuery = graphql`
   query ToolsTabMcpClientsQuery {
@@ -1034,7 +1037,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
   const seriesObs = resourceCache.observe<ToolMetricsSeriesPayload>(seriesKey).value
   const toolsObs = resourceCache.observe<DashboardToolsCatalog>('runtime:dashboard-tools').value
   const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
-  const connectorsObs = resourceCache.observe<GateConnectorsResponse>('runtime:gate-connectors').value
+  const connectorsObs = resourceCache.observe<GateConnectorsResponse>(GATE_CONNECTORS_KEY).value
 
   const utcOffsetMin = localUtcOffsetMin()
 
@@ -1081,9 +1084,9 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     }
     if (targetSection === 'connectors') {
       return resourceCache.fetch<GateConnectorsResponse>(
-        'runtime:gate-connectors',
+        GATE_CONNECTORS_KEY,
         fetchGateConnectors,
-        { ttlMs: 15_000, topics: ['connectors', 'gate', 'gate_connector_changed'], reason },
+        { ttlMs: 15_000, topics: noticeNamesFor(['gate_connectors']), reason },
       )
     }
     if (targetSection === 'clients') {
@@ -1150,9 +1153,6 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       'async_requests',
       'skill_usage',
       'skill_activations',
-      'gate_connector_changed',
-      'gate',
-      'connectors',
       'ide_presence',
       'clients',
       'dataset_invalidation',
@@ -1185,11 +1185,22 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
         }, 400)
       }
     })
+    // The connector list follows the server's notice. The reconnect listener
+    // below reads the shown section again when the stream may be behind.
+    const stopFollowing = followReads(['gate_connectors'], (_due, cause) => {
+      if (cause !== 'changed' || !mountedRef.current || !isEpochCurrent(epoch)) return
+      resourceCache.invalidateKey(GATE_CONNECTORS_KEY)
+      if (section !== 'connectors') return
+      void loadSubSection('connectors', 'sse').then(() => {
+        if (mountedRef.current && isEpochCurrent(epoch)) markViewSynced()
+      })
+    })
     const unsubReconnect = subscribeObserverReconnect(() => refreshActive('reconnect'))
     const unsubResync = subscribeObserverResync(() => refreshActive('resync'))
     return () => {
       if (timer !== null) clearTimeout(timer)
       unsubFrames()
+      stopFollowing()
       unsubReconnect()
       unsubResync()
     }
@@ -1511,7 +1522,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       pushShellToast(`${target.connectorId} 바인딩 완료.`, 'success')
       setBindTarget((draft) => draft === target ? null : draft)
       void resourceCache.fetch<GateConnectorsResponse>(
-        'runtime:gate-connectors',
+        GATE_CONNECTORS_KEY,
         fetchGateConnectors,
         { reason: 'manual' },
       )
@@ -1544,7 +1555,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       pushShellToast(`${connectorId} ${label} 해제됨.`, 'success')
     }
     void resourceCache.fetch<GateConnectorsResponse>(
-      'runtime:gate-connectors',
+      GATE_CONNECTORS_KEY,
       fetchGateConnectors,
       { reason: 'manual' },
     )

@@ -214,7 +214,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
    - `setup_inventory`: `dashboard/src/workspaces/runtime/setup-inventory-read.ts:233`, `host-providers-panel.ts:48`, `quotas-tab.ts:585`
 2. 다리가 버리는 Workspace 사건 이름이다. 모두 Workspace 사건으로 나가고, 다리의 통과 목록(`server_account_dashboard_bridge.ml:144-163`)에 없다.
    - `goal_projection_changed`(`lib/goal_projection_broadcast.ml:1-10`)
-   - `schedule_store_changed`(`lib/server/server_schedule_invalidation.ml:6`)
+   - `schedule_store_invalidated`(`lib/schedule_invalidation_event.ml:2`, 보내는 곳 `lib/server/server_schedule_invalidation.ml:6`). 대시보드와 TUI 가 기다리는 `schedule_store_changed`·`scheduled_automation_changed` 는 서버가 만들지 않는 이름이다.
    - `runtime_config_changed`(`lib/server/server_runtime_config_broadcast.ml:3-4`)
    - `gate_connector_changed`(`lib/server/server_gate_connector_broadcast.ml:1-4`)
    - `lane_addon_asks_changed`(`lib/lane_addon/lane_addon_ask_broadcast.ml:5`)
@@ -429,18 +429,21 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 | `Gate Approvals` (`approval:*`) | `gate`, `gate_tool_events` | `gate_queue`, `gate_tool_events` | ④ |
 | `Keeper_approval_audit` | `keeper_composite`(K), `gate`·`gate_tool_events`·`telemetry`(W) | `gate` 자리만 `gate_queue` | ④ |
 | 외부 활동 Gate 라벨(직접 커밋, `external_activity_capture.ml:29`) | `gate` | `gate_queue` | ④ |
-| `Gate Rules`, `Gate Mode`, `Gate External_mode` | `gate`, `gate_tool_events` | `gate_policy`, `gate_tool_events` | Gate 화면(`dashboard-gate-read.ts:170`) |
+| `Gate Rules` | `gate`, `gate_tool_events` | `gate_policy`, `gate_tool_events` | Gate 화면(`dashboard-gate-read.ts:170`) |
+| `Gate Mode`, `Gate External_mode` | `gate`, `gate_tool_events` | `gate_policy`, `gate_queue`, `gate_tool_events` | Gate 화면, ④ |
 | `Gate Installation_asks` | `gate`, `gate_tool_events` | `installation_asks`, `gate_tool_events` | Add-on 설치 물음 화면 |
 | `Connector` | `gate` | `gate_connector` | `dashboard/src/api/gate-connectors-read.ts:63` |
-| `Store Pending_confirms` | `gate` | `goal_confirmations` | `InboxGoalConfirmationsQuery`(`dashboard/src/workspaces/work/inbox-tab.ts:501`) |
+| `Store Pending_confirms` | `gate` | 없음 | 없음 |
 
+- Gate 모드와 외부 모드는 `gate_queue` 도 낸다. 모드가 대기열 줄 가운데 사람을 기다리는 줄을 정한다(`lib/keeper/keeper_gate_person.ml:8-27`). ④ 가 읽는 `waitsForPerson` 이 그 값이다(`dashboard-gate-read.ts:155`). 운영자 알림도 모드 변경을 Gate 대기 변경으로 본다(`lib/server/server_operator_waiting.ml:198-203`). L2 PR 이 처음 표에 빠져 있던 이 길을 찾아 넣었다.
+- `Store Pending_confirms` 는 알림을 내지 않는다. 이 저장소는 운영자 동작의 확인 토큰이다(`lib/operator/operator_pending_confirm.ml`). 확인 대기 목표는 Goal 저장소의 phase 다(`server_operator_waiting.ml:124-131`). 알림을 따르는 읽기 가운데 확인 토큰을 고르는 것은 없다. 처음 표는 이것을 `goal_confirmations` 로 적었지만, 그 이름은 만들지 않았다. 확인 대기 목표는 아래 dataset `goals` 를 따른다.
 - `keeper_composite` 는 이 층에서 그대로 둔다. L3 이 정한다.
 - 규칙과 두 모드를 `gate_policy` 하나로 묶을지는 §9-5 다. 표는 묶는 쪽으로 적었다.
 - `keeper_queue` 는 만든다. composite 는 대기열 깊이를 담고, REST composite 캐시는 알림 이름으로 비운다(§3.5). 이름이 없으면 그 캐시가 대기열 변경 뒤 TTL 동안 낡는다.
 - `gate_queue` 는 Workspace 다. 대기열은 Keeper 를 가리지 않고 한 목록으로 읽는다(`dashboard-gate-read.ts:141-167`).
 - Keeper scope 이름은 그 Keeper 를 볼 수 없는 사람에게 가지 않는다(§2.1 의 3). 지금 `gate`(W)는 Workspace 사건이라 Keeper 가시성 검사를 받지 않는다(`workspace_dataset_event.ml:293-298`).
 - 같은 커밋이 `approval:*` 와 대기열 승인 종류를 함께 내면 둘 다 `gate_queue`(W) 가 된다. key 가 같아서 둘이 함께 대기 중이면 하나로 합쳐진다(`server_workspace_invalidation.ml:1-25`).
-- 목표 저장소 쓰기 훅(`server_dashboard_http.ml:651-655`)이 dataset `goals` 를 알린다. Shell 의 planning 은 이미 이 이름을 따른다(§3.3). `Store Goals` 의 `telemetry` 는 그대로 둔다.
+- 목표 저장소 쓰기 훅(`server_dashboard_http.ml:651-659`)이 dataset `goals` 를 알린다. 이 훅은 쓰기 잠금 안에서 돈다. 그래서 `goal_projection_changed` 처럼 관찰자 세션에만 보내고 바깥 구독자의 callback 은 부르지 않는다(`goal_projection_broadcast.mli:1-16`, `Workspace_dataset_event.announce_to_observer_sessions`). Shell 의 planning 은 이미 이 이름을 따른다(§3.3). TUI 도 이 이름에 planning 을 다시 읽는다(`lib/masc_tui/store/update_sse.ml:747`). `Store Goals` 의 `telemetry` 는 그대로 둔다.
 - `components_of_topic`(`server_dashboard_snapshot_sources.ml:6-18`)에 새 이름을 `[]` 로 넣는다. 지금 `gate` 도 `[]` 다. Tools 를 다시 만드는 일은 입력 갈래(`:21-24`)가 정하므로 그대로다.
 
 TUI:
@@ -450,13 +453,14 @@ TUI:
 - 나머지 새 이름은 그 질의에 없다. 이름마다 TUI 갈래가 하는 일:
   - `tool_approval_waits`·`tool_approval_mode`·`keeper_asks`·`keeper_queue`: 빈 갈래다. TUI 는 이 읽기를 이미 Keeper 날 사건으로 따른다. 도구 승인 대기(`update_sse.ml:1549-1553`), 승인 모드(`:1554-1563`), 물음(`:1564-1568`), 대기 목록(`:1323`), 사건 대기열(`:1580`)이다. 갈래를 채우면 두 번 읽는다.
   - `gate_connector`: Runtime 화면이면 커넥터를 다시 읽는다. 지금 TUI 의 날 사건 갈래 `Gate_connector_changed`(`update_sse.ml:1570-1579`)는 불리지 않는다. 다리가 그 Workspace 사건을 버린다(§2.3). TUI 도 같은 다리 흐름을 읽는다(`wire_observer.ml:6`). L2 가 이 빈자리를 함께 메운다.
-  - `installation_asks`·`goal_confirmations`: 빈 갈래다. 이 둘을 고르는 TUI 질의가 없다(`lib/masc_tui/protocol` 의 `*_graphql_query.ml`).
+  - `installation_asks`: TUI 는 Add-on 물음을 REST 로 읽는다(`Cmd.Get_lane_addon_asks`, `lib/masc_tui/store/cmd.ml:994`). Runtime 과 Pulse 화면이면 물음만 다시 읽는다.
+  - `gate_tool_events`: Gate 입력마다, 그리고 Keeper 의 도구 호출마다 온다(`server_dashboard_observation_broadcast.ml:71-73`). Gate 질의에는 도구 사건이 없다. 그래서 Gate 질의를 부르지 않고, Runtime → Tools 의 Gate 사건 목록이 보일 때만 그 목록을 다시 읽는다. 전에는 도구 호출마다 모든 TUI 가 Gate 질의를 다시 읽었다.
 - OCaml 의 빠짐없는 `match` 가 빠진 갈래를 컴파일에서 잡는다.
 
 대시보드:
 
 - `TOPIC_READS` 를 ATD 와 같게 고친다. 이름 시험이 빠진 이름과 남은 이름을 짚는다(§4.2).
-- ③ 은 `tool_approval_waits` 만, ④ 는 `gate_queue` 만 따른다. 물음·모드·커넥터·확인 대기 읽기는 자기 이름을 따른다.
+- ③ 은 `tool_approval_waits` 만, ④ 는 `gate_queue` 만 따른다. 물음·모드·커넥터 읽기는 자기 이름을, 확인 대기 읽기는 dataset `goals` 를 따른다.
 - Shell 의 물음 읽기는 `keeper_asks`(K)를 따른다. 날 사건 표(`EVENT_READS`)의 `keeper_asks_changed` 행을 지운다. 두 알림을 모두 따르면 물음이 바뀔 때 두 번 읽는다.
 - `gate` 를 문자열로 듣는 곳은 이름 시험이 짚지 못한다. L2 뒤에는 서버가 `gate` 를 내지 않으므로 이곳들이 알림을 잃는다. 같은 PR 에서 `followReads` 로 옮긴다.
 
@@ -468,8 +472,15 @@ TUI:
   | Inbox 의 도구 승인(`inbox-tab.ts:572`) | `approval`, `tool_approval`, 날 사건 둘 | 없다. `approval` 은 `gate` 별칭(`observer.ts:137`)에서도 나오지만 필요한 알림은 날 사건 별칭으로 온다 | `tool_approval_waits` |
 
   - 목록은 `a7c0ffdd42b` 에서 센 것이다. PR 은 `gate` 와 그 별칭 출력 `approval` 을 듣는 곳을 다시 센다.
-  - 자기 결정 뒤의 `invalidateTopic('gate')`(`inbox-tab.ts:1110-1201`)는 알림을 듣는 곳이 아니다. 캐시 항목의 topic 을 바꾸면 이 줄도 같은 PR 에서 바꾼다. 그대로 두면 아무것도 무효로 하지 못한다.
-  - 별칭 `gate`(`observer.ts:137`)와 `gate_connector_changed`(`:161`)는 L2 뒤에 들어오는 이름이 없다. L2 에서 지운다.
+  - L2 PR 에서 다시 셌다. `gate` 를 알림 문자열로 듣는 곳은 0곳, `connectors` 도 0곳이다. `approval` 은 Inbox 도구 승인 한 곳이 듣는다(`inbox-tab.ts:575`). 그래서 별칭 표의 `gate`·`gate_connector_changed` 줄과 다른 줄의 `gate` 출력을 지웠다. `approval` 출력은 남겼다.
+  - Keeper 헤더의 승인 모드는 `tool_approval_modes` 를 따른다. 그 캐시 항목은 승인 대기 문자열 둘(`keeper_tool_approval_waits_changed`, `tool_approval`)을 더 듣지 않는다. 대기가 바뀌어도 모드는 그대로다.
+  - `followReads` 는 화면이 열려 있을 때만 듣는다. 닫힌 화면의 캐시 항목은 `observer.ts:342` 가 프레임이 담은 이름으로 낡게 한다. 그 이름이 캐시 항목에 없으면, 화면을 TTL 안에 다시 열 때 옛 값이 나온다. 그 값은 다음 알림이 올 때까지 남는다.
+  - 그래서 알림을 따르는 읽기는 캐시 항목을 그 읽기를 가리키는 알림 이름으로도 등록한다. 이름은 이름 표에서 뽑는다(`noticeNamesFor`, `dashboard/src/core/observer-notice.ts`). Inbox 의 목록 넷, Tools 커넥터, Add-on 물음, Keeper 채널 표시, Slack 봇 칸이 그렇다. L7 은 캐시가 읽기 이름으로 직접 등록하게 바꾸고 이 함수를 지운다(§3.9).
+  - 승인 모드 복사본은 Keeper 의 날 사건 `keeper_tool_approval_mode_changed` 를 계속 듣는다. 이 사건은 Keeper 갈래로 나가 다리를 지난다(`keeper_tool_approval_broadcast.ml:4-8`). 그래서 닫힌 동안에도 낡음 표시를 받는다.
+  - Keeper 채널 표시(`keeper-channel-bindings.ts`), Slack 봇 칸(`keeper-slack-bot-read.ts`), 설정의 커넥터 패널(`connectors-panel.ts`)은 날 사건 `gate_connector_changed` 를 들었다. 다리가 이 Workspace 사건을 버려서, 셋은 커넥터가 바뀌어도 다시 읽지 않았다. 셋 모두 `gate_connector` 를 따른다. 화면에서 커넥터를 쓴 뒤 스스로 낡게 하는 key 도 같은 이름이다.
+  - Add-on 물음 카드(`dashboard/src/workspaces/runtime/addons-tab.ts`)는 `lane_addon_asks` 를 따른다. `installation_asks` 가 이 읽기를 가리킨다. 카드가 듣던 날 사건 `lane_addon_asks_changed` 는 Workspace 갈래라 다리가 버린다(`lib/lane_addon/lane_addon_ask_broadcast.ml:3-6`). 그래서 L2 전에는 새 물음이 TTL(15초)이나 다른 변경 뒤에야 보였다.
+  - 자기 결정 뒤의 `invalidateTopic('gate')`(`inbox-tab.ts:1110-1201`)는 알림을 듣는 곳이 아니다. L2 뒤에는 `gate` 로 등록된 항목이 없어서 지운다. 바로 뒤의 `loadInbox('manual', ['channel_gate'])` 가 TTL 을 넘어 읽는다.
+  - 별칭 `gate`(`observer.ts:137`)는 L2 뒤에 들어오는 이름이 없다. `gate_connector_changed`(`:161`)는 다리가 버려서 들어온 적이 없다. 둘 다 L2 에서 지운다.
 
 확인:
 
@@ -745,7 +756,7 @@ TUI:
 - typed 알림이 없는 변경을 기다리는 읽기가 있다. 파일을 옮길 때 하나씩 정한다. 서버가 그 읽기 모델의 이름을 주는 쪽을 먼저 본다. 아니면 그 날 사건의 이름을 날 사건 표(`EVENT_READS`)에 적는다.
   - Board 입력은 typed 알림을 내지 않는다(`server_dashboard_observation_broadcast.ml:47`). Board 알림은 다리가 불투명 프레임으로 바꿔 보낸다(`server_account_dashboard_bridge.ml:167-168`). L1 의 풀이는 이것을 빈 `reads` 로 둔다. Board 를 읽는 곳을 옮길 때 이 프레임을 날 사건 표에 더한다.
 
-TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`).
+TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`). 다리가 버리는 Workspace 날 사건을 푸는 갈래도 지운다. TUI 도 같은 다리 흐름을 읽어서(`wire_observer.ml:6`) 이 갈래들은 불리지 않는다. `gate_connector_changed`, `goal_projection_changed`, `runtime_config_changed`, 그리고 일정 갈래(`schedule_store_changed` 등 세 이름)다(§2.3 의 2, `wire_observer.ml:483-493`).
 
 서버는 고치지 않는다. L3 에서 중복으로 확인된 날 사건이 있고 읽는 곳이 없으면 그 생산자를 지운다.
 

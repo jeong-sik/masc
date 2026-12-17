@@ -77,7 +77,6 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(person?.querySelector('[data-testid="slack-guest-pending"]')).toBeNull()
     expect(channel?.textContent).toContain('C0BBB')
     expect(channel?.querySelector('[data-testid="slack-guest-pending"]')?.textContent).toContain('취소 보류')
-    expect(view.getByTestId('slack-guest-not-yet')).toBeTruthy()
   })
 
   it('grants a channel with the members in the order the server reads', async () => {

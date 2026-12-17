@@ -16,6 +16,10 @@ val subscription_keys :
 
 val subscription_key_error_to_string : subscription_key_error -> string
 
+val p256dh_octets : subscription_keys -> string
+
+val auth_octets : subscription_keys -> string
+
 val max_plaintext_bytes : int
 (** 3993 octets: what a body of 4096 octets holds (RFC 8291 section 4). Every
     push service accepts a body of 4096 octets (RFC 8030 section 7.2). *)

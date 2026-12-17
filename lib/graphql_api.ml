@@ -238,6 +238,12 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "removeSharedStorage", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "registerSharedStorageS3", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "testSharedStorageS3", Holds Masc_domain.CanAdmin)
+  (* Web Push carries the operator's own Keepers' waits, so only an
+     administrator saves, lists or removes a browser. *)
+  ; ("Query", "webPushKey", Holds Masc_domain.CanAdmin)
+  ; ("Query", "webPushSubscriptions", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "saveWebPushSubscription", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "deleteWebPushSubscription", Holds Masc_domain.CanAdmin)
   ]
 
 (* ------------------------------------------------------------------------- *)
@@ -15494,6 +15500,18 @@ let storage_candidate_fields, storage_mutation_fields =
           ; actor = Auth_gate.actor_of_principal live.caller.Auth_gate.principal
           })
 
+let web_push_query_fields, web_push_mutation_fields =
+  Graphql_web_push.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_web_push.dir =
+              Filename.concat (Workspace.masc_dir live.workspace_config)
+                Web_push_file.dir_name
+          ; caller = live.caller.Auth_gate.principal
+          })
+
 let board_query_fields =
   Graphql_board.make_fields ~authorize:(fun ctx ~field ->
     match authorize_entry ctx ~parent:"Query" ~field with
@@ -17736,7 +17754,9 @@ let wrap_skill_catalog = function
 
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
-    ~mutations:(patchbay_mutation_fields @ storage_mutation_fields @ save_wiki_page_mutation_fields)
+    ~mutations:
+      (patchbay_mutation_fields @ storage_mutation_fields @ save_wiki_page_mutation_fields
+      @ web_push_mutation_fields)
     ([ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]
@@ -19649,7 +19669,8 @@ let schema : ctx Schema.schema =
     @ runtime_tools_usage_query_fields
     @ logs_and_keeper_memory_query_fields
     @ ops_core_query_fields
-    @ lane_addons_query_fields)
+    @ lane_addons_query_fields
+    @ web_push_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

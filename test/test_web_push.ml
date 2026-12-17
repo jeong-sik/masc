@@ -314,6 +314,126 @@ let test_unwritable_directory_is_a_store_failure () =
   | Ok (_ : Web_push_vapid.key) -> Alcotest.fail "a key was stored under a regular file"
 ;;
 
+module Store = Web_push_subscription_store
+
+let endpoint_of text =
+  ok_or_fail Web_push_vapid.audience_error_to_string (Web_push_subscription.endpoint_of_string text)
+;;
+
+let store_or_fail result = ok_or_fail Store.error_to_string result
+let apple_endpoint = "https://web.push.apple.com/QF"
+let subscriptions_path dir = Filename.concat dir Store.file_name
+
+let save ~dir endpoint =
+  store_or_fail
+    (Store.save ~dir (endpoint_of endpoint) (appendix_keys ()) ~account:"user-1" ~key_id:"key-1"
+       ~saved_at:1_766_000_000.5)
+;;
+
+let ids subscriptions = List.map (fun (subscription : Web_push_subscription.t) -> subscription.id) subscriptions
+let listed ~dir = store_or_fail (Store.list ~dir)
+
+let test_subscriptions_save_replace_delete () =
+  with_temp_dir
+  @@ fun dir ->
+  Alcotest.(check (list string)) "nothing saved" [] (ids (listed ~dir));
+  let first = save ~dir fcm_endpoint in
+  let other = save ~dir apple_endpoint in
+  let again = save ~dir fcm_endpoint in
+  Alcotest.(check bool) "a save makes a new id" false (String.equal first.id again.id);
+  Alcotest.(check (list string)) "the same endpoint replaces" [ other.id; again.id ] (ids (listed ~dir));
+  Alcotest.(check (list string)) "removes what is there" [ other.id ]
+    (store_or_fail (Store.delete ~dir [ other.id; "missing" ]));
+  let before = read_file (subscriptions_path dir) in
+  Alcotest.(check (list string)) "nothing to remove" [] (store_or_fail (Store.delete ~dir [ "missing" ]));
+  Alcotest.(check string) "writes nothing" before (read_file (subscriptions_path dir));
+  match listed ~dir with
+  | [ kept ] ->
+    Alcotest.(check string) "id" again.id kept.id;
+    Alcotest.(check string) "endpoint" fcm_endpoint (Web_push_subscription.endpoint_to_string kept.endpoint);
+    Alcotest.(check string) "p256dh" (octets Appendix_a.ua_public)
+      (Web_push_encryption.p256dh_octets kept.keys);
+    Alcotest.(check string) "auth" (octets Appendix_a.auth_secret) (Web_push_encryption.auth_octets kept.keys);
+    Alcotest.(check string) "account" "user-1" kept.account;
+    Alcotest.(check string) "key id" "key-1" kept.key_id;
+    Alcotest.(check (float 0.)) "saved at" 1_766_000_000.5 kept.saved_at;
+    Alcotest.(check int) "owner-only file" owner_only
+      ((Unix.stat (subscriptions_path dir)).Unix.st_perm land permission_bits)
+  | kept -> Alcotest.failf "%d subscriptions left, not 1" (List.length kept)
+;;
+
+let concurrent_saves = 8
+
+let test_concurrent_saves_all_land () =
+  with_temp_dir
+  @@ fun dir ->
+  let saved =
+    Eio_main.run
+    @@ fun (_ : Eio_unix.Stdenv.base) ->
+    Eio.Fiber.List.map
+      (fun index -> save ~dir (Printf.sprintf "https://fcm.googleapis.com/fcm/send/%d" index))
+      (List.init concurrent_saves Fun.id)
+  in
+  Alcotest.(check (list string)) "every save is listed"
+    (List.sort String.compare (ids saved))
+    (List.sort String.compare (ids (listed ~dir)))
+;;
+
+let test_malformed_subscriptions_are_kept () =
+  with_temp_dir
+  @@ fun dir ->
+  let malformed = "{}\n" in
+  write_file (subscriptions_path dir) malformed;
+  (match Store.list ~dir with
+   | Error (Store.Malformed { line; path = (_ : string); detail = (_ : string) }) ->
+     Alcotest.(check int) "line" 1 line
+   | Error (Store.Store_failed _ as error) -> Alcotest.fail (Store.error_to_string error)
+   | Ok (_ : Web_push_subscription.t list) -> Alcotest.fail "a malformed log was read");
+  (match Store.save ~dir (endpoint_of fcm_endpoint) (appendix_keys ()) ~account:"user-1" ~key_id:"key-1" ~saved_at:0. with
+   | Error (Store.Malformed _) -> ()
+   | Error (Store.Store_failed _ as error) -> Alcotest.fail (Store.error_to_string error)
+   | Ok (_ : Web_push_subscription.t) -> Alcotest.fail "a save went onto a malformed log");
+  Alcotest.(check string) "file untouched" malformed (read_file (subscriptions_path dir))
+;;
+
+(* A server stopped while writing leaves the last line without its newline. *)
+let test_a_torn_last_line_is_cut () =
+  with_temp_dir
+  @@ fun dir ->
+  let kept = save ~dir fcm_endpoint in
+  let whole = read_file (subscriptions_path dir) in
+  Out_channel.with_open_gen [ Open_wronly; Open_append ] owner_only (subscriptions_path dir) (fun channel ->
+    Out_channel.output_string channel "{\"saved\":{\"id\":\"torn");
+  Alcotest.(check (list string)) "the whole lines are read" [ kept.id ] (ids (listed ~dir));
+  Alcotest.(check string) "the torn line is cut" whole (read_file (subscriptions_path dir))
+;;
+
+(* JSON parse errors quote the text they stop at. *)
+let test_a_line_that_is_not_json_is_not_quoted () =
+  with_temp_dir
+  @@ fun dir ->
+  let secret = "https://fcm.googleapis.com/fcm/send/secret-token" in
+  write_file (subscriptions_path dir) ("{\"saved\": " ^ secret ^ "\n");
+  match Store.list ~dir with
+  | Error (Store.Malformed { detail; line; path = (_ : string) }) ->
+    Alcotest.(check int) "line" 1 line;
+    Alcotest.(check string) "detail" "not JSON" detail
+  | Error (Store.Store_failed _ as error) -> Alcotest.fail (Store.error_to_string error)
+  | Ok (_ : Web_push_subscription.t list) -> Alcotest.fail "a line that is not JSON was read"
+;;
+
+let test_endpoint () =
+  (match Web_push_subscription.endpoint_of_string "http://push.example.net/send" with
+   | Error (Web_push_vapid.Not_https (Some "http")) -> ()
+   | Error error -> Alcotest.fail (Web_push_vapid.audience_error_to_string error)
+   | Ok (_ : Web_push_subscription.endpoint) -> Alcotest.fail "an http endpoint was accepted");
+  (* The dashboard computes the same digest of its own endpoint
+     (crypto.subtle SHA-256, lowercase hex); `shasum -a 256` gives this one. *)
+  Alcotest.(check string) "digest"
+    "4e9bdab8bbe7189c00aebb0922fc49fe40e00594c400f3e1b5dcf97a35c79f85"
+    (Web_push_subscription.endpoint_digest (endpoint_of fcm_endpoint))
+;;
+
 let () =
   Alcotest.run "web_push"
     [ ( "vapid"
@@ -334,6 +454,15 @@ let () =
         ; Alcotest.test_case "malformed files are kept" `Quick test_malformed_files_are_kept
         ; Alcotest.test_case "unwritable directory is a store failure" `Quick
             test_unwritable_directory_is_a_store_failure
+        ] )
+    ; ( "subscriptions"
+      , [ Alcotest.test_case "endpoint" `Quick test_endpoint
+        ; Alcotest.test_case "save, replace and delete" `Quick test_subscriptions_save_replace_delete
+        ; Alcotest.test_case "concurrent saves all land" `Quick test_concurrent_saves_all_land
+        ; Alcotest.test_case "malformed log is kept" `Quick test_malformed_subscriptions_are_kept
+        ; Alcotest.test_case "a torn last line is cut" `Quick test_a_torn_last_line_is_cut
+        ; Alcotest.test_case "a line that is not JSON is not quoted" `Quick
+            test_a_line_that_is_not_json_is_not_quoted
         ] )
     ]
 ;;

@@ -186,6 +186,7 @@
   masc.watched_work
   masc.keeper_sandbox_image
   masc.build_commit
+  masc.web_push
   mirage-crypto-pk
   digestif
   eqaf

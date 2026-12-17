@@ -286,6 +286,9 @@ type verdict_question =
   ; few_shot_block : string
         (** Operator disagreements returned to the judge as examples, filled
             at the review site where the calibration ledger is read. *)
+  ; confirmation : Flaw_rejection_chain.confirmation option
+        (** The flaws that the Task's earlier rejections left to confirm,
+            filled at the review site from the Task's chain. *)
   }
 
 val review

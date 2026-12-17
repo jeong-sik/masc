@@ -132,6 +132,62 @@ let test_each_row_is_compared_with_the_latest_that_shrank () =
     (List.map (fun (row : Row.t) -> row.verification_id) rows)
 ;;
 
+(* {1 What the next review confirms} *)
+
+let confirmation_text rows =
+  match Flaw_rejection_chain.confirmation rows with
+  | None -> "none"
+  | Some { Flaw_rejection_chain.baseline; new_flaws } ->
+    let named (flaw : Rejection_flaws.flaw) = flaw.id ^ "=" ^ flaw.description in
+    String.concat "," (List.map named (Rejection_flaws.to_list baseline))
+    ^ " | "
+    ^ String.concat "," (List.map named new_flaws)
+;;
+
+let reject_with rows verification_id flaws_named =
+  Flaw_rejection_chain.append
+    rows
+    ~verification_id
+    ~authority:system
+    ~flaws:
+      (Rejection_flaws.of_list
+         (List.map (fun (id, description) -> { Rejection_flaws.id; description }) flaws_named)
+       |> Result.map_error Rejection_flaws.refusal_to_string
+       |> ok)
+    ~rejected_at:"2026-12-17T00:00:00Z"
+  |> ok
+  |> fst
+;;
+
+(* The baseline is the row the next rejection is compared with. The rows after
+   it did not shrink; a flaw they named and the baseline does not is new, once,
+   with the words of the newest rejection that named it. *)
+let test_the_next_review_confirms_the_baseline_and_new_flaws () =
+  let steps =
+    [ "vrf-1", [ "a", "fix a"; "b", "fix b"; "c", "fix c" ]
+    ; "vrf-2", [ "a", "fix a"; "b", "fix b"; "d", "fix d" ]
+    ; "vrf-3", [ "d", "still d"; "e", "fix e"; "a", "fix a" ]
+    ; "vrf-4", [ "a", "fix a" ]
+    ]
+  in
+  let _, seen =
+    List.fold_left
+      (fun (rows, seen) (verification_id, named) ->
+         let rows = reject_with rows verification_id named in
+         rows, seen @ [ confirmation_text rows ])
+      ([], [ confirmation_text [] ])
+      steps
+  in
+  Alcotest.(check (list string)) "the confirmation after each rejection"
+    [ "none"
+    ; "a=fix a,b=fix b,c=fix c | "
+    ; "a=fix a,b=fix b,c=fix c | d=fix d"
+    ; "a=fix a,b=fix b,c=fix c | d=still d,e=fix e"
+    ; "a=fix a | "
+    ]
+    seen
+;;
+
 let test_a_verification_has_one_row () =
   let rows = append [] "vrf-1" [ "a" ] in
   Alcotest.(check bool) "the same verification again" true
@@ -476,6 +532,8 @@ let () =
         ; Alcotest.test_case "the baseline outlives many rejections" `Quick
             test_the_baseline_outlives_many_rejections
         ; Alcotest.test_case "a Task keeps its rows" `Quick test_a_task_keeps_its_rows
+        ; Alcotest.test_case "the next review confirms the baseline and new flaws" `Quick
+            test_the_next_review_confirms_the_baseline_and_new_flaws
         ] )
     ; ( "verdict"
       , [ Alcotest.test_case "a REJECT carries its flaws" `Quick test_a_reject_carries_its_flaws

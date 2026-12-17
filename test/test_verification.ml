@@ -5067,13 +5067,16 @@ let test_the_request_asks_the_completion_question () =
       ; required_evidence
       ; evidence_posture
       ; few_shot_block
+      ; confirmation
       } ->
     (* This function maps a request to a question and reads no store. The
-       calibration block and the evidence posture are filled at the review
-       site, where the snapshot and the ledger are opened; a value here would
-       mean this mapping had grown a disk read. *)
+       calibration block, the evidence posture and the confirmation are filled
+       at the review site, where the snapshot, the ledger and the Task are
+       opened; a value here would mean this mapping had grown a disk read. *)
     Alcotest.(check string)
       "the calibration block is not filled by the mapping" "" few_shot_block;
+    Alcotest.(check bool)
+      "the confirmation is not filled by the mapping" true (Option.is_none confirmation);
     Alcotest.(check bool)
       "the posture is the same placeholder, filled at the review site"
       true

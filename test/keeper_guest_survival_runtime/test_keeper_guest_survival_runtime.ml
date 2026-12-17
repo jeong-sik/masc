@@ -868,7 +868,7 @@ let process_step root operation =
           {task_title="T"; task_description="D"; completion_notes="N"; agent_name=keeper;
            task_id; evidence_refs=[]; evidence_images=[]} in
         let question : AR.verdict_question =
-          {completion_contract=None; required_evidence=[]; evidence_posture=AR.Note_only; few_shot_block=""} in
+          {completion_contract=None; required_evidence=[]; evidence_posture=AR.Note_only; few_shot_block=""; confirmation = None} in
         let original = value (V.prepare ~generator_runtime:None ~verification_id ~attempt:0
             ~question ~lookup:(V.lookup_of_authority old) request) in
         let store = Lane_addon_store.create
@@ -970,7 +970,7 @@ let process_step root operation =
           {task_title="T"; task_description="D"; completion_notes="frozen-review-note";
            agent_name=keeper; task_id; evidence_refs=["fusion:fixture-run"]; evidence_images=[]} in
         let question : AR.verdict_question =
-          {completion_contract=None; required_evidence=[]; evidence_posture=AR.Note_only; few_shot_block=""} in
+          {completion_contract=None; required_evidence=[]; evidence_posture=AR.Note_only; few_shot_block=""; confirmation = None} in
         let original = value (V.prepare ~generator_runtime:None ~verification_id ~attempt:0
             ~question ~lookup:(V.lookup_of_authority old) request) in
         let store = Lane_addon_store.create

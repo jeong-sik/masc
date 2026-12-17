@@ -29,6 +29,46 @@ let progress rows flaws =
     Error "the progress laws answered unread for a chain that was read"
 ;;
 
+type confirmation =
+  { baseline : Rejection_flaws.t
+  ; new_flaws : Rejection_flaws.flaw list
+  }
+
+let same_id (left : Rejection_flaws.flaw) (right : Rejection_flaws.flaw) =
+  String.equal left.id right.id
+;;
+
+let with_new_flaws baseline found flaws =
+  List.fold_left
+    (fun found (flaw : Rejection_flaws.flaw) ->
+       if List.exists (String.equal flaw.id) (Rejection_flaws.ids baseline)
+       then found
+       else if List.exists (same_id flaw) found
+       then List.map (fun seen -> if same_id seen flaw then flaw else seen) found
+       else found @ [ flaw ])
+    found
+    (Rejection_flaws.to_list flaws)
+;;
+
+(* The rows after the baseline are the ones the laws did not count, so the
+   entry that moves the baseline also starts the new flaws again. *)
+let confirmation rows =
+  let step current (row : Row.t) =
+    match entry row, current with
+    | Laws.Counted _, (Some _ | None) -> Some { baseline = row.flaws; new_flaws = [] }
+    | Laws.Uncounted, Some { baseline; new_flaws } ->
+      Some { baseline; new_flaws = with_new_flaws baseline new_flaws row.flaws }
+    | Laws.Uncounted, None ->
+      (* No row counted yet, so the laws hold no baseline either. *)
+      None
+    | Laws.Cleared, (Some _ | None) ->
+      (* [entry_of] gives no row of a Task this entry: a Task's chain holds no
+         pass. *)
+      None
+  in
+  List.fold_left step None rows
+;;
+
 let append rows ~verification_id ~authority ~flaws ~rejected_at =
   if List.exists (fun (row : Row.t) -> String.equal row.verification_id verification_id) rows
   then Error (Printf.sprintf "verification %s already has a flaw rejection" verification_id)

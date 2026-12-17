@@ -92,7 +92,7 @@ let judge_link (trusted : Authz_zone.trusted) ~keeper ~sender_team_id ~sender_us
      | Some (team_id, slack_user_id) ->
        (match Authz_slack_link.owner trusted ~team_id ~slack_user_id with
         | Error Authz_slack_link.Not_linked -> Not_linked
-        | Error Authz_slack_link.Link_revocation_pending ->
+        | Error (Authz_slack_link.Link_revocation_pending (_ : Authz_types.User_id.t)) ->
           Linked_not_allowed Link_revocation_pending
         | Error (Authz_slack_link.Principal_inactive person) ->
           Linked_not_allowed (Principal_inactive person)

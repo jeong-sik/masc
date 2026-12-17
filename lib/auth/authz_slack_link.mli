@@ -61,9 +61,9 @@ val unlink
     their account; the others refuse. *)
 type owner_refusal =
   | Not_linked  (** No live link names the Slack account. *)
-  | Link_revocation_pending
+  | Link_revocation_pending of Authz_types.User_id.t
       (** An unlink of the link was given up before it reached the log
-          (design 8.3). *)
+          (design 8.3). The link still names this person. *)
   | Principal_inactive of Authz_types.User_id.t
       (** The owner of the link is disabled. A deleted owner has no live link
           and is [Not_linked]. *)

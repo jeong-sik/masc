@@ -12,7 +12,7 @@ let non_blank = function
 let slack_writer ~team_id ~user_id ~bot_id : identity =
   match non_blank bot_id, non_blank user_id with
   | Some bot, (Some _ | None) -> Laws.Bot_app bot
-  | None, Some user -> Laws.Slack_account (team_id, user)
+  | None, Some user -> Laws.Slack_account (non_blank team_id, user)
   | None, None -> Laws.Unknown_writer
 ;;
 
@@ -68,15 +68,9 @@ let account_fact facts ~team ~user : person Laws.account_fact =
        (match Authz_slack_link.owner trusted ~team_id ~slack_user_id with
         | Ok person -> Laws.Linked (person, true)
         | Error
-            ( Authz_slack_link.Principal_inactive person
+            ( Authz_slack_link.Link_revocation_pending person
+            | Authz_slack_link.Principal_inactive person
             | Authz_slack_link.Principal_revocation_pending person ) -> Laws.Linked (person, false)
-        | Error Authz_slack_link.Link_revocation_pending ->
-          (match
-             Authz_slack_link_state.link_of_account (state_of trusted).Authz_state.slack_links
-               ~team_id ~slack_user_id
-           with
-           | Some ((_ : Authz_types.Slack_link_id.t), person) -> Laws.Linked (person, false)
-           | None -> Laws.Not_read)
         | Error Authz_slack_link.Not_linked ->
           guest_fact trusted ~keeper ~channel ~team_id ~slack_user_id))
 ;;

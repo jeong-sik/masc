@@ -16,8 +16,10 @@ val slack_writer :
   team_id:string option -> user_id:string option -> bot_id:string option -> identity
 (** The writer of one Slack message. A message with a [bot_id] is an app's
     ([Bot_app]). Otherwise a non-blank [user_id] is the Slack account of the
-    workspace [team_id] ({!Slack_writer_team}), [None] when no workspace is
-    known. A message with neither is [Unknown_writer]. *)
+    writer's workspace [team_id] ({!Slack_writer_team.of_message}); a blank
+    or absent workspace is [None], an
+    account no link or grant can find. A message with neither is
+    [Unknown_writer]. *)
 
 type facts
 (** The account facts of one zone snapshot, for one Keeper in one place. *)
@@ -31,19 +33,20 @@ val read_facts :
     no access environment, a zone that could not be trusted, or an
     installation that runs without accounts ([Test_operator_access], or a mode
     of [Off] or [Not_bootstrapped]). [keeper] is the engine name whose guest
-    grants count, and [place] the channel a grant of a channel would name. *)
+    grants count. [place] is where the text read was written, not where the
+    turn came from: a grant of a channel admits the writers of that channel
+    only. *)
 
 val account_fact :
   facts -> team:string -> user:string -> person Outside_text_laws.account_fact
 (** What the snapshot says of one Slack account.
     - A live link whose person may act: [Linked (person, true)].
-    - A live link whose person is disabled or whose revocation is held, and a
-      link whose unlink is held: [Linked (person, false)].
+    - A live link whose unlink is held, or whose person is disabled or has a
+      held revocation: [Linked (person, false)].
     - No link, and a guest grant of the Keeper admits the account in the
       place: [Admitted_guest].
     - No link and no grant, and ids no link or grant can hold: [No_grant].
-    - No snapshot, or a held unlink whose link the state no longer lists:
-      [Not_read]. *)
+    - No snapshot: [Not_read]. *)
 
 type writer =
   | Principal

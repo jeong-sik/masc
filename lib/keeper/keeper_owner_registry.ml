@@ -1450,8 +1450,7 @@ let earlier_message_waits ~base_path (row : Keeper_fork_store.row) address =
   match find_pool ~purpose:Admission base_path with
   | Error error -> Error (lookup_error_to_string error)
   | Ok pool ->
-    Keeper_fork_order.returned_before ~path:(operation_store_path pool row.input.keeper)
-      ~directory:(Common.masc_dir_from_base_path ~base_path) row address
+    Keeper_fork_order.returned_before ~path:(operation_store_path pool row.input.keeper) row address
 ;;
 
 module For_testing = struct

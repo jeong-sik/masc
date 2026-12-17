@@ -62,13 +62,14 @@ let in_room address rows =
    earlier fork handed back, under that fork's operation id, or a later
    message that the idle Keeper took itself. Only the first comes before
    this fork's message. *)
-let returned_before ~path ~directory (row : Store.row) address =
+let returned_before ~path (row : Store.row) address =
   let key = Keeper_fork_dialogue.key address in
   let earlier (op : Keeper_chat_operation.t) =
     if not (Option.exists (Laws.same_conversation String.equal key) (room op)) then Ok false
     else
       let operation = Keeper_chat_operation.Operation_id.to_string op.operation_id in
-      match Store.dialogue_record (Some row.database) ~directory ~keeper:row.input.keeper ~operation with
+      let keeper = row.input.keeper in
+      match Store.get row.database ~keeper ~id:(Keeper_fork.dialogue_id ~keeper ~operation) with
       | Ok (Some fork) -> Ok (Int64.compare fork.ticket row.ticket < 0)
       | Ok None -> Ok false
       | Error error -> Error (Store.describe error) in

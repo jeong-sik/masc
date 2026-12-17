@@ -16,7 +16,7 @@ val pending_turn :
 (** Look for earlier ordinary work, including running and batched operations. *)
 
 val returned_before :
-  path:string -> directory:string -> Keeper_fork_store.row -> Keeper_fork_dialogue.address ->
+  path:string -> Keeper_fork_store.row -> Keeper_fork_dialogue.address ->
   (bool, string) result
 (** Whether the queue at [path] holds a turn of this room that a fork with
     an earlier ticket handed back. A later message that the Keeper took

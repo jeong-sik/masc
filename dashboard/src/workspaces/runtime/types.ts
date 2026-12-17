@@ -4,6 +4,7 @@ import { decodeCachedInput, type CachedInputMetric } from '../../lib/cached-inpu
 import { transientReadStatus } from '../../lib/http-read'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import type { Result } from '../../lib/result'
+import type { AskQuestionItem } from '../work/types'
 import {
   describeWireType,
   expectOptionalArrayField,
@@ -406,27 +407,16 @@ export interface MultiAccountIntegrationsResponse {
   readonly integrations?: readonly MultiAccountIntegration[]
 }
 
-export interface LaneAddonAskQuestion {
-  readonly id?: string
-  readonly question_id?: string
-  readonly prompt?: string
-  readonly text?: string
-  readonly label?: string
-  readonly choices?: readonly { readonly id: string; readonly label?: string }[]
-}
-
 export interface LaneAddonAskRow {
   readonly declaration_id: string
   readonly title: string
   readonly ask_id: string
-  readonly asked_at: number
   readonly context: string | null
-  readonly questions: readonly LaneAddonAskQuestion[]
-  readonly resolution: { readonly state?: string }
+  readonly questions: readonly AskQuestionItem[]
 }
 
 export interface LaneAddonAsksResponse {
-  readonly asks?: readonly LaneAddonAskRow[]
+  readonly asks: readonly LaneAddonAskRow[]
 }
 
 export interface CacheStatsPayload {

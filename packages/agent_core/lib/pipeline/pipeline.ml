@@ -414,11 +414,15 @@ let stage_collect
        in
        if discarded_tool_call_count > 0
        then
-         Log.warn _log (fun m ->
-           m
-             "stop_reason=%s dropped %d unexecuted tool call(s) before history and replay"
-             (Llm_provider.Types.stop_reason_to_metric_label response.stop_reason)
-             discarded_tool_call_count);
+         Log.warn
+           _log
+           "unexecuted tool calls dropped before history and replay"
+           [ Log.S
+               ( "stop_reason"
+               , Llm_provider.Types.stop_reason_to_metric_label response.stop_reason )
+           ; Log.I ("dropped", discarded_tool_call_count)
+           ; Log.I ("turn", turn)
+           ];
        let executable_unreadable_tool_uses =
          if executable then response.unreadable_tool_uses else []
        in

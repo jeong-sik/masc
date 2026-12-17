@@ -3597,11 +3597,15 @@ let task_unanswered_rejection_typ =
 
 (* A Task's committed rejections that named flaws, oldest first, each with
    how its flaws compare with the chain's baseline (RFC
-   a-production-template-brings-qualified-desks-and-typed-checks D5). *)
+   a-production-template-brings-qualified-desks-and-typed-checks D5).
+
+   A flaw's id is the field [flawId]. A TaskFlaw is no Node, and a client
+   store keys an object by its [id] field, while one id names a different
+   flaw on each row that uses it. *)
 let task_flaw_typ =
   Schema.obj "TaskFlaw"
     ~fields:
-      [ Schema.field "id"
+      [ Schema.field "flawId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (flaw : Rejection_flaws.flaw) -> flaw.id)

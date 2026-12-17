@@ -5812,12 +5812,12 @@ let test_task_flaw_rejections_read_as_stored () =
                 verificationId
                 authorityKind
                 authorityActor
-                flaws { id description }
+                flaws { flawId description }
                 progress {
                   __typename
                   ... on TaskFlawProgressFirst { first }
                   ... on TaskFlawProgressShrunk { shrunk }
-                  ... on TaskFlawProgressNotShrinking { previous { id } }
+                  ... on TaskFlawProgressNotShrinking { previous { flawId } }
                 }
                 rejectedAt
               }
@@ -5840,7 +5840,7 @@ let test_task_flaw_rejections_read_as_stored () =
     | Some row -> row |> member "flawRejections" |> to_list
     | None -> Alcotest.failf "no row for %s" task_id
   in
-  let ids json = json |> to_list |> List.map (fun f -> f |> member "id" |> to_string) in
+  let ids json = json |> to_list |> List.map (fun f -> f |> member "flawId" |> to_string) in
   let rows = rejections "t-flaws" in
   Alcotest.(check (list string)) "oldest first"
     [ "vrf-1"; "vrf-2"; "vrf-3" ]

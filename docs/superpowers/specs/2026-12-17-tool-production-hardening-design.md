@@ -6,7 +6,7 @@
 
 The work has four outcomes:
 
-1. A real shipped tool declares and preserves a finite per-batch concurrency limit.
+1. No shipped tool gains a concurrency limit without a measured resource boundary.
 2. The Rocq theorems state the exact readiness and least-limit relations their names imply.
 3. Real OpenAI-compatible wire responses are exercised through canonical admission and the next request, rather than only synthetic content blocks.
 4. The specification separates production guarantees, opt-in behavior, proof-model relations and explicitly unsupported behavior.
@@ -25,8 +25,6 @@ The work has four outcomes:
 
 ### Goals
 
-- Add a fail-closed `max_concurrency` declaration to the existing embedded Tool TOML vocabulary.
-- Activate that declaration in actual Keeper descriptor construction, including reconstructed scoped Edit/Write descriptors.
 - Use direct production-adapter and wire-level tests, not only extracted-model tests.
 - Make `ready_job_resolves_once` depend on the actual `result_ready current result` expression.
 - Prove that a nonempty `effective_limit` result is both a declared member and a lower bound.
@@ -42,40 +40,11 @@ The work has four outcomes:
 - No new schema migration, provider response-schema change or durable journal-version change.
 - No generated-output whitespace/tooling rewrite in this feature stack. The two known Coq-extraction trailing spaces remain explicitly disclosed rather than manually edited and breaking byte parity.
 
-## Stack 1 — Declared and active Tool concurrency
+## Stack 1 — No shipped Tool concurrency limit
 
-### Declaration contract
+Agent Core accepts a positive `max_concurrency` on an ordinary descriptor, and the scheduler applies the smallest limit declared in one plain or scoped batch (#60353). No Keeper tool declares a limit, and Tool TOML has no key for one.
 
-Extend `Tool_definition_toml.loaded` with `max_concurrency : int option`.
-
-- The top-level key is optional. Absent means `None`, never an implicit cap.
-- A present value must be a positive TOML integer. Zero, negative values and non-integer values are load errors.
-- Unknown or misplaced keys remain errors; a declaration under `[[params]]` is not accepted as the Tool-level declaration.
-- Add an eagerly decoded `Tool_concurrency_declarations` lookup, following `Tool_loading_declarations`' existing no-Lazy and fail-closed pattern. Lookup uses the descriptor's `internal_name`, not a public alias.
-- Document the new key in `tool_definition_toml.mli` and add focused declaration tests for absence, a positive value, zero, negative and misplaced declarations.
-
-The new declaration is execution metadata, not part of the provider's input JSON Schema.
-
-### Production wiring
-
-In `Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface`:
-
-- Resolve the declaration once per descriptor and pass it to `ordinary_descriptor` for both Serial and Concurrent ordinary paths.
-- Pass the same value to `ordinary_descriptor_scoped_with_limit` when rebuilding an Edit/Write descriptor. This removes the current possibility of dropping the limit during reconstruction.
-- Keep `ordinary_descriptor_scoped` itself unchanged for existing external callers.
-
-### First shipped declaration
-
-Set `max_concurrency = 2` only for `tool_edit_file` and `tool_write_file`.
-
-This is a deliberate initial external-effect boundary, not a claim that two is a universal optimum. Existing tests already establish safe two-way overlap for disjoint edits. The limit preserves that behavior while making a third write wait. Read tools and undeclared tools do not gain a cap. Cross-batch execution remains outside this declaration.
-
-### Tests
-
-- The real public bundle exposes `Some 2` through `Agent_core.Tool.max_concurrency` for both named tools.
-- Existing two-way disjoint Edit tests still pass without deadlock.
-- A new actual-public-bundle scenario with three disjoint writes observes no more than two active authorization/effect calls and completes all three. It must not fabricate a descriptor or call the extracted planner directly.
-- Descriptor reconstruction retains the declaration through `of_schema`, `with_defaults` and `map_handler` where those existing wrappers are used.
+A numeric limit is allowed only at a provider hard limit or an actual safety or resource boundary (`docs/constitution.xml`, `magic_number` and `budget_gate`). Edit and Write calls that touch the same file are already ordered by their resource scopes. Calls on different files share no resource, and no measurement shows a third concurrent write failing or exhausting anything. A limit on a shipped tool therefore starts from such a measurement, and adds its declaration path with it.
 
 ## Stack 2 — Exact Rocq and adapter contracts
 
@@ -142,7 +111,7 @@ These are characterization tests for behavior already merged. A passing baseline
 Add a concise Tool execution specification linked from `docs/spec/SPEC-INDEX.md`, with four sections:
 
 1. **Production guarantees:** stop-aware canonical admission, resource-ordered planning, owned-job state authority and pending Deferred reads.
-2. **Opt-in behavior:** positive per-tool per-batch limits; only Edit/Write initially declare 2; undeclared tools remain unbounded.
+2. **Concurrency limits:** Agent Core accepts positive per-batch limits; no Keeper tool declares one.
 3. **Proof-model relations:** exact readiness composition and member-and-least limit, plus the distinction between OCaml adapters and extracted decisions.
 4. **Unsupported or unverified:** global/cross-turn caps, generic external exactly-once, readiness-as-success, real provider/Docker/multi-OS claims and any universal boundedness claim.
 
@@ -150,9 +119,8 @@ Also point to the existing owned-job completion/restart integration as the runti
 
 ## Verification and review
 
-- Watch new declaration and adapter tests fail for the missing interface before implementing them.
-- Run existing two-way Edit overlap tests to prove the new limit does not deadlock them.
-- Run focused declaration, prepared Edit, resource-scoped, owned-job, OpenAI codec and Keeper stream tests.
+- Watch new adapter tests fail for the missing interface before implementing them.
+- Run focused prepared Edit, resource-scoped, owned-job, OpenAI codec and Keeper stream tests.
 - Run `bash proofs/verify.sh --bless`, then independent `bash proofs/verify.sh --with-tests` and `bash proofs/verify.sh --composition` on the final head.
 - Report the new member and positivity theorems and unchanged direct-readiness theorem counts exactly; do not claim generated whitespace is clean.
 - Use independent current-head source review for every Native Stack layer. Do not self-approve or merge from the implementation session.
@@ -160,7 +128,5 @@ Also point to the existing owned-job completion/restart integration as the runti
 
 ## Builder choices not made by the user
 
-- The first activated tools are Edit/Write, with a declared limit of 2 to preserve already-tested two-way disjoint behavior while bounding subsequent work.
-- Declaration is embedded Tool TOML metadata, not a new environment variable or a global scheduler setting.
 - Deferred runtime work is limited to adapter coverage and specification; the already-strong recovery implementation remains intact.
 - Provider work adds real wire characterization tests, not another codec or a live-provider claim.

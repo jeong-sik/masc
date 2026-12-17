@@ -30,7 +30,7 @@ A passing model-only test does not prove the shipped path, and an extracted func
 |---|---|
 | Response admission | `packages/agent_core/lib/agent/agent_tools.ml`, `llm_provider/stop_reason_wire.ml`, `pipeline/pipeline.ml` |
 | Stop reconciliation | `packages/agent_core/lib/llm_provider/stop_reason_wire.ml` |
-| Tool declaration | `config/tools/*.toml`, `lib/tool_surface/tool_definition_toml.ml`, `tool_concurrency_declarations.ml` |
+| Tool declaration | `config/tools/*.toml`, `lib/tool_surface/tool_definition_toml.ml` |
 | Descriptor activation | `lib/keeper/keeper_tools_agent_core_bundle.ml`, `packages/agent_core/lib/base/tool.ml` |
 | Batch planning and scheduling | `proofs/tool_batch`, `packages/agent_core/lib/agent/agent_tool_batch_plan.ml`, `agent_tools.ml` |
 | Owned-job authority | `proofs/tool_async`, `lib/keeper/keeper_owned_job_store.ml`, `keeper_owned_job_runtime.ml` |
@@ -59,15 +59,13 @@ A passing model-only test does not prove the shipped path, and an extracted func
 - Unfinished `Read_result` returns `Owned_job_result_wait` with the original job id and no backend effect.
 - Completion recovery uses the existing durable event queue and original continuation channel. Enqueue failure, restart, acknowledgement and cleanup are covered by `test_completion_delivery_failure_and_restart` and `test_completion_consumed_before_producer_ack` in `test/test_keeper_owned_jobs.ml`; no proof-only `guarded_resolve` is a production entry point.
 
-## Opt-In Behavior
+## Concurrency Limits
 
-`max_concurrency` is Tool TOML execution metadata, not a provider input-schema property.
+Agent Core accepts an optional positive `max_concurrency` on an ordinary descriptor (`Agent_core.Tool.ordinary_descriptor`, `ordinary_descriptor_scoped_with_limit`). The scheduler applies the smallest limit declared in one plain or scoped batch.
 
-- Absence means no declared limit. Zero, negative, non-integer and misplaced declarations fail closed at load time.
-- The declaration is looked up by `internal_name` and passed through both ordinary and reconstructed scoped descriptors.
-- `tool_edit_file` and `tool_write_file` declare `max_concurrency = 2`. This preserves tested two-way disjoint overlap while a third write waits and all writes settle.
-- The value applies per plain or scoped batch. It is not a cross-batch, cross-turn or process-wide bound.
-- Other shipped tools remain undeclared and therefore unbounded unless a later change gives them an explicit positive declaration.
+- A nonpositive limit raises `Invalid_argument` when the descriptor is built.
+- The limit applies per plain or scoped batch. It is not a cross-batch, cross-turn or process-wide bound.
+- No Keeper tool declares a limit, and Tool TOML has no key for one. Every shipped tool runs unbounded within its batch; calls that touch the same resource still wait for their conflicting predecessor.
 
 ## Proof-Model Relations
 
@@ -100,16 +98,14 @@ Member-and-least alone cannot exclude `Some 0`. OCaml rejects nonpositive declar
 
 ## Failure Modes
 
-- A parser accepts zero, negative or misplaced `max_concurrency`: the definition must fail loading rather than silently dropping the declaration.
-- Scoped reconstruction drops the declared limit: the actual public descriptor must expose it and the scheduler must enforce it.
-- More calls arrive than the bound: existing two-way overlap may continue, but additional work waits and every call eventually settles or reports its actual failure.
+- More calls arrive than a declared bound: additional calls wait, and every call eventually settles or reports its actual failure.
 - A proof chooses an invented lower value: membership and positivity reject that contract for valid declarations.
 - A provider mislabels complete ToolUse as normal completion: reconciliation upgrades it instead of discarding executable work.
 - A result is ready but the job failed: the original exit code and artifacts remain readable; success is not inferred.
 
 ## Verification Boundaries
 
-- Focused declaration and public-bundle tests establish actual descriptor values and effect concurrency, not just planner output.
+- `packages/agent_core/test/test_resource_scoped_execution.ml` establishes declared limits on actual scheduled calls, not just planner output.
 - Real OpenAI JSON/SSE fixtures establish parser-to-admission and next-request behavior. Synthetic fixtures remain useful for states a provider cannot emit.
 - Rocq verification establishes pure decisions and composition, not Docker/provider availability or wall-clock scheduling.
 - CI results, real provider behavior, real Docker behavior and multi-OS timing require their own evidence and are not asserted by this document.

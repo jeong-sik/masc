@@ -229,6 +229,7 @@ class Codec(unittest.TestCase):
                 e.NarrationRefused("narrate-c-1-1-1", 1, "why", 4.0),
                 e.DecisionAsked("decision-narrate-c-1-1-1", "narrate-c-1-1-1", 5.0),
                 e.DecisionAnswered("decision-narrate-c-1-1-1", True, {"name": "operator"}, 6.0),
+                e.DecisionWritten("decision-narrate-c-1-1-1", "더 짧게 써 주세요", {"name": "operator"}, 6.5),
                 e.Declared(1, "brin", "문을 찬다", Ability.DEX, roll, 7.0),
                 e.Declared(1, "me", SKIPPED, None, None, 8.0),
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),

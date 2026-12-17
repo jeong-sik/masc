@@ -1,5 +1,10 @@
 """What the table asks the operator: the seat's declaration each round, and
-the decision when a narration could not be used."""
+the decision when a narration could not be used.
+
+The host keeps an ask by its id and takes the same id again only with the same
+body. An ask that is open while its wording changes here is answered
+`request_id_reused`: the seat holds back for the round, and a decision ends the
+campaign."""
 from __future__ import annotations
 
 from types import MappingProxyType

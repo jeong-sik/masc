@@ -15,6 +15,9 @@ message is one JSON object:
   modifier, the total, the difficulty class and `success`. A seat that held
   back has nulls. Empty on the opening.
 - `refused`: why your last answer could not be used, or null.
+- `operator_words`: what the operator of the table wrote when they asked you
+  for this scene again, or null. Write it the way the words ask, within the
+  rules below. If they ask for the story to stop, this scene is the last one.
 
 Return one JSON object:
 

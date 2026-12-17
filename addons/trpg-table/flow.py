@@ -306,8 +306,10 @@ class Flow:
         return narration_refused(table.pending, reason, now)
 
     def decided(self, table: Table, result: AskResult, now: float) -> Lines:
-        """The operator asks again, or ends the table where it stalled. A
-        decision the host could not bring ends the table, and the log says how."""
+        """The operator asks again, or ends the table where it stalled. The
+        host takes words in place of a choice from any question: they ask
+        again, and the model reads what they say. A decision the host could
+        not bring ends the table, and the log says how."""
         decision, stall = table.decision, table.stall
         if decision is None or stall is None:
             raise InvalidResult("no decision is asked")
@@ -320,6 +322,9 @@ class Flow:
             case Chose((Choice.RETRY,)):
                 return (e.DecisionAnswered(decision.ask_id, True, responder, at),
                         *self.advance((), stall.round_no, now))
+            case Wrote(words):
+                written = e.DecisionWritten(decision.ask_id, words, responder, at)
+                return (written, *self.advance((written,), stall.round_no, now))
             case Chose((Choice.END,)) | Skipped():
                 return (e.DecisionAnswered(decision.ask_id, False, responder, at), e.Ended(OPERATOR_ENDED, now))
             case other:

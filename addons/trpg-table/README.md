@@ -47,7 +47,9 @@ A table is played like this:
 A round ends the campaign when the model sets `ended`, when the party is at
 zero hit points, or when the operator ends a table where the model's answer
 could not be used. A refused answer is never repaired: the operator chooses
-between asking again, with the reason told to the model, and ending.
+between asking again, with the reason told to the model, and ending. Words
+the operator writes in place of a choice ask again too. The model reads them
+with the reason until the scene is narrated.
 
 ### Two kinds of table
 

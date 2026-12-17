@@ -120,6 +120,7 @@ def payload(table: Table, history: int) -> dict[str, object]:
     scene are told in full."""
     target = target_of(table)
     last = table.scene_of(target - 1)
+    stall = table.stall if table.stall is not None and table.stall.round_no == target else None
     return {"language": table.language, "premise": table.premise, "round": target,
             "party": [{"seat": c.seat, "name": c.name, "operator": c.operator, "hp": c.hp, "max_hp": c.max_hp,
                        "down": c.down, "items": list(c.items), "abilities": c.abilities.to_json()}
@@ -127,7 +128,8 @@ def payload(table: Table, history: int) -> dict[str, object]:
             "history": [_round(table, r) for r in range(max(1, target - 1 - history), target - 1)],
             "last_scene": None if last is None else _scene(last),
             "declarations": [_declaration(d) for d in table.declarations if d.round_no == target - 1],
-            "refused": table.stall.reason if table.stall is not None and table.stall.round_no == target else None}
+            "refused": None if stall is None else stall.reason,
+            "operator_words": None if stall is None else stall.words}
 
 
 def request(table: Table, system: str, fits: Fits) -> dict[str, object]:

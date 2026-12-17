@@ -74,6 +74,17 @@ class DecisionAnswered:
 
 
 @dataclass(frozen=True, slots=True)
+class DecisionWritten:
+    """The operator answered the decision in words. They ask for the narration
+    again and are told to the model with it."""
+
+    ask_id: str
+    words: str
+    responder: dict[str, object]
+    answered_at: float
+
+
+@dataclass(frozen=True, slots=True)
 class Declared:
     """What one seat set out to do. A seat that held back has no roll."""
 
@@ -148,6 +159,7 @@ class Kind(StrEnum):
     NARRATION_REFUSED = "narration_refused"
     DECISION_ASKED = "decision_asked"
     DECISION_ANSWERED = "decision_answered"
+    DECISION_WRITTEN = "decision_written"
     DECLARED = "declared"
     OPERATOR_ASKED = "operator_asked"
     OPERATOR_ANSWERED = "operator_answered"
@@ -158,8 +170,8 @@ class Kind(StrEnum):
 
 
 Event = (CampaignOpened | NarrationRequested | SceneNarrated | NarrationRefused | DecisionAsked
-         | DecisionAnswered | Declared | OperatorAsked | OperatorAnswered | RoundClosed | SeatJoined
-         | ThemeChosen | Ended)
+         | DecisionAnswered | DecisionWritten | Declared | OperatorAsked | OperatorAnswered | RoundClosed
+         | SeatJoined | ThemeChosen | Ended)
 
 
 def check_to_json(roll: Check | None) -> dict[str, object] | None:
@@ -248,6 +260,9 @@ def event_to_json(event: Event) -> dict[str, object]:
         case DecisionAnswered():
             return {"kind": Kind.DECISION_ANSWERED.value, "ask_id": event.ask_id, "retry": event.retry,
                     "responder": event.responder, "answered_at": event.answered_at}
+        case DecisionWritten():
+            return {"kind": Kind.DECISION_WRITTEN.value, "ask_id": event.ask_id, "words": event.words,
+                    "responder": event.responder, "answered_at": event.answered_at}
         case Declared():
             return {"kind": Kind.DECLARED.value, "round_no": event.round_no, "seat": event.seat, "intent": event.intent,
                     "ability": None if event.ability is None else event.ability.value,
@@ -306,6 +321,10 @@ def event_of_json(value: object) -> Event:
             keys(fields, ("kind", "ask_id", "retry", "responder", "answered_at"), "event")
             return DecisionAnswered(text(fields["ask_id"], "ask_id"), boolean(fields["retry"], "retry"),
                                     obj(fields["responder"], "responder"), real(fields["answered_at"], "answered_at"))
+        case Kind.DECISION_WRITTEN:
+            keys(fields, ("kind", "ask_id", "words", "responder", "answered_at"), "event")
+            return DecisionWritten(text(fields["ask_id"], "ask_id"), text(fields["words"], "words"),
+                                   obj(fields["responder"], "responder"), real(fields["answered_at"], "answered_at"))
         case Kind.DECLARED:
             keys(fields, ("kind", "round_no", "seat", "intent", "ability", "roll", "at"), "event")
             ability = None if fields["ability"] is None else ability_of(fields["ability"])

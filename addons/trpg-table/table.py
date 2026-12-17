@@ -12,9 +12,9 @@ from records import Log as AppendOnlyLog
 from themes import DEFAULT_THEME
 from records import LogError
 
-from events import (CampaignOpened, DecisionAnswered, DecisionAsked, Declared, Ended, Event, NarrationRefused,
-                    NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated, SeatJoined, ThemeChosen, Step,
-                    step_of_json, step_to_json)
+from events import (CampaignOpened, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, Ended, Event,
+                    NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated,
+                    SeatJoined, Step, ThemeChosen, step_of_json, step_to_json)
 from rules import Ability, Character, Check, character
 
 FOLDER = "trpg-table"
@@ -55,11 +55,13 @@ class Pending:
 
 @dataclass(frozen=True, slots=True)
 class Stall:
-    """A narration the model answered with something that cannot be a scene."""
+    """A scene that was asked for and has not come: why the last answer was
+    none, and what the operator last wrote about it."""
 
     request_id: str
     round_no: int
     reason: str
+    words: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,12 +164,18 @@ def step(table: Table, event: Event) -> Table:
                                                         event.dc, event.prompt, event.at)),
                            pending=None, refusals=0, stall=None, resolving=False, at=event.at)
         case NarrationRefused():
+            # The operator's words stand until the scene is narrated, as the refusal does.
+            words = None if table.stall is None else table.stall.words
             return replace(table, pending=None, refusals=table.refusals + 1,
-                           stall=Stall(event.request_id, event.round_no, event.reason), at=event.at)
+                           stall=Stall(event.request_id, event.round_no, event.reason, words), at=event.at)
         case DecisionAsked():
             return replace(table, decision=Decision(event.ask_id, event.request_id), at=event.at)
         case DecisionAnswered():
             return replace(table, decision=None, at=event.answered_at)
+        case DecisionWritten():
+            if table.stall is None:
+                raise LogError("the operator wrote about a narration that was not refused")
+            return replace(table, decision=None, stall=replace(table.stall, words=event.words), at=event.answered_at)
         case Declared():
             return replace(table, declarations=(*table.declarations, Declaration(
                 event.round_no, event.seat, event.intent, event.ability, event.roll, event.at)), at=event.at)

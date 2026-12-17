@@ -76,6 +76,8 @@ let ingress () =
     field "operation_id" request in
   let original = Eio.Switch.run @@ fun sw ->
     parked ~sw lab;
+    let alone = address ~channel:"654" (slack "9.0") "9.0" in
+    check "an idle Keeper answers itself" (ordinary (submit alone)=D.operation alone);
     let generic = Gate_keeper_backend.dispatch ~clock:(Option.get (Eio_context.get_clock_opt ()))
       ~config:lab.config ~channel:"web" ~channel_user_id:"789" ~channel_user_name:"Host"
       ~channel_workspace_id:"123" ~keeper_name:keeper ~idempotency_key:"discord-msg-900"

@@ -111,7 +111,7 @@ let conversations db reopen path =
     (S.submit db ~now:104. {first with task=Some "private"}))
 ;;
 
-let held_dialogue db reopen _ =
+let unknown_dialogue db reopen _ =
   let start = create db (fst (dialogue ~discord:true "1")) in
   let same = create db (fst (dialogue ~discord:true ~speaker:"B" "2")) in
   let peer = create db (fst (dialogue ~discord:true ~channel:"independent" "3")) in
@@ -123,9 +123,11 @@ let held_dialogue db reopen _ =
   let recovered = reopen () in
   check "station closure cannot forgive a lost connector receipt"
     (S.confirm_closed recovered ~now:120. (find recovered start.id) "not evidence" = Error Invalid_transition);
-  check "the lost reply holds its channel across restart" (S.held (find recovered start.id));
-  let free = some (claim ~slots:3 recovered) in
-  check "other channels remain usable" (free.id=peer.id && claim ~slots:3 recovered=None);
+  check "nothing waits for the lost reply after a restart"
+    (not (S.held (find recovered start.id))
+     && List.map (fun (r:S.row) -> r.id) (ok (S.pending_for recovered ~keeper)) = [same.id;peer.id]);
+  check "the same channel goes on" ((some (claim ~slots:3 recovered)).id=same.id);
+  check "other channels remain usable" ((some (claim ~slots:3 recovered)).id=peer.id);
   check "the uncertain draft stays out of memory" (ok (S.previous_exchange same) = None)
 ;;
 
@@ -1156,7 +1158,7 @@ let () =
   let case name f = Alcotest.test_case name `Quick (with_store f) in
   Alcotest.run "keeper fork" [
     "conversations", [case "scope, transcript and replay" conversations;
-                      case "uncertain send blocks only one channel" held_dialogue;
+                      case "uncertain reply leaves its channel usable" unknown_dialogue;
                       case "delayed handoff and recovery" interrupted_handoff;
                       case "startup burst with a blocked owner mailbox" handoff_burst;
                       case "resizing an already reserved backlog" resize_handoffs;

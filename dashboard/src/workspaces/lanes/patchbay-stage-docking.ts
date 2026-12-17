@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import { moduleAddrKey } from './patchbay-address'
 import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
 import type {
   DockAnswer,
@@ -31,6 +32,8 @@ export type Carried =
   | { readonly kind: 'cable'; readonly fromAddress: string }
   | { readonly kind: 'module'; readonly address: string }
   | { readonly kind: 'template'; readonly template: DockTemplate }
+  /** A walk the patch declares that has no card on the stages yet. */
+  | { readonly kind: 'walk'; readonly walkId: string }
 
 /** A place the carried thing may be dropped. `key` is how the view finds the
  *  server's answer for it. */
@@ -47,6 +50,9 @@ export function dockSubjectOf(carried: Carried): DockSubject {
       return { kind: 'module', address: carried.address }
     case 'template':
       return { kind: 'template', template: carried.template }
+    // The server places a module it is given by address, on the stages or not.
+    case 'walk':
+      return { kind: 'module', address: moduleAddrKey({ kind: 'walk', id: carried.walkId }) }
   }
 }
 

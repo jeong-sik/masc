@@ -271,9 +271,10 @@ val reconcile_spent_selection
     Admission follows durable queue order, including urgency ordering and
     checkpoint rotation, so batch composition is deterministic and can depend
     on that order. A Slack thread takes only its own inputs. Its approvals
-    have a separate exact-route partition. When reactions are disabled, ready
-    scheduled requests precede an exclusive Slack or fork turn. With both
-    reactions and spontaneous work disabled, carry also precedes it.
+    have a separate exact-route partition. When no existing turn authority
+    can serve an exclusive Slack or fork turn, scheduled requests take
+    precedence. At a periodic boundary this includes carry in queue order.
+    A resumed runtime lane keeps the original order.
     General sources may join other connector attention under the
     existing continuation rule: a default reply route exists only when every
     admitted member has a routable channel in the same conversation. It uses
@@ -306,6 +307,15 @@ val heartbeat_event_intake
   -> meta_after_triage:keeper_meta
   -> pending_board_events:Keeper_world_observation.pending_board_event list
   -> heartbeat_event_intake
+
+val intake_for_wake :
+  wake:Keeper_world_observation.cycle_wake -> ctx:'a context ->
+  meta_after_triage:keeper_meta ->
+  pending_board_events:Keeper_world_observation.pending_board_event list ->
+  heartbeat_event_intake
+(** Use the actual authority of the current cycle. At a periodic boundary
+    a carried row keeps its place relative to scheduled deliveries.
+    [heartbeat_event_intake] above reads at the periodic boundary. *)
 
 (** A [now] or [steer] cable may already have delivered before the Keeper's
     fiber started. This read is a wake hint only and admits no sources. *)

@@ -74,7 +74,7 @@ the product.
 | `tool_async` | `proofs/tool_async/ToolAsyncLaws.v` | `lib/tool_async_laws/tool_async_laws.{ml,mli}` | `lib/keeper/keeper_owned_job_store.ml` | 12 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 55 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 167 |
+| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 176 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` | 59 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
@@ -121,6 +121,20 @@ at most one effect per occurrence. The result cannot change once ready.
 Delivery can fail any number of times. A subsequent confirmed acceptance
 or exact duplicate closes the join. This liveness statement assumes that
 confirmation eventually arrives.
+
+`held` keeps the hold after an unknown send for a radio invitation only
+(`station_hold_unchanged`). A reply in a Slack thread or a Discord channel
+cannot prove that its room closed. Once it joins, its room is free again
+(`unknown_reply_frees_room`), so a late answer may arrive after the next one.
+
+`native_route` starts a channel fork only for a new message that arrives
+while the Keeper is busy and no earlier turn of the same room waits
+(`native_start_iff`). An idle Keeper answers itself (`idle_keeper_answers`).
+A fork that sent nothing is `handed_back`: its message goes to the Keeper's
+own turn under the same operation, and a repeated hand-back or a redelivery
+finds that turn (`returned_message_gets_one_turn`). A send that may have
+reached the room never goes back (`possible_send_stays`), and a handed back
+fork writes no transcript line (`handed_back_has_no_line`).
 
 After an asynchronous reservation check, `model_admission` requires the
 same active owner and station. A revoked reservation stays untouched.
@@ -191,15 +205,15 @@ execution of a parent turn or that a recording reached its audience.
 room to the Owner's turn slot. A room is one Slack thread or one Discord
 channel. A channel fork answers one message of a room beside the Keeper's own
 turns. A fork of the Keeper's present lifetime holds its room until it joins.
-A fork of an earlier lifetime holds it only while it runs or sends. A send
-whose end is unknown keeps the room in both cases
-([Keeper_fork_order](../lib/keeper/keeper_fork_order.ml)). The store passes
-over the turns of a held room. Each reading of the queue takes one snapshot of
-the fork journal.
+A fork of an earlier lifetime holds it only while it runs or sends
+([Keeper_fork_order](../lib/keeper/keeper_fork_order.ml)). A send whose end is
+unknown holds the room until it joins, and no longer. The store passes over
+the turns of a held room. Each reading of the queue takes one snapshot of the
+fork journal.
 
 - `starts_in_a_quiet_room`: a chat turn never starts in a room where an
-  earlier fork can still write. A send whose end is unknown counts as such a
-  fork.
+  earlier fork can still write, nor before a fork of the present lifetime has
+  joined.
 - `skipped_observation`: when [the Owner](../lib/keeper/keeper_owner.ml) looks
   at its retry waits and does not read the queue again, the last reading has
   no chat turn that can start. Each turn that only its room holds back waits
@@ -227,11 +241,10 @@ a claim, and that [the fork runner](../lib/keeper_fork/keeper_fork_runner.ml)
 wakes the Owner when a fork leaves its room. When the Keeper's lifetime
 changes, the Owner reads the queue again without that wake. The theorems do
 not show that a fork ends. While the Keeper has no fork slots, a waiting fork
-of the present lifetime does not start, and it keeps its room. [The fork
-service](../lib/keeper/keeper_fork_service.ml) does not send for a channel
-fork yet, so a fork that starts ends without a send. Once the service sends, a
-send with an unknown end keeps the room: only a radio invitation can [prove
-that its destination closed](../lib/keeper_fork/keeper_fork_store.ml).
+of the present lifetime does not start, and it keeps its room. [The channel
+sender](../lib/server/server_keeper_fork_channel.ml) posts at most once. When
+it cannot tell whether the post arrived, the fork ends uncertain and its room
+goes on after the join (`unknown_send_wakes_room`).
 
 [Grant](keeper_fork/Composition.v) follows a resolved approval that still
 waits in the queue. A [heartbeat](../lib/keeper/keeper_heartbeat_loop.ml) turn

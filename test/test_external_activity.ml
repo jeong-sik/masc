@@ -710,6 +710,73 @@ let chat_messages () =
   check bool "a deleted record takes its text with it" true
     (messages (enrich ()) = List.map (Option.map (fun _ -> `Assoc ["status", `String "missing"])) expected)
 
+(* A reply shows the answer its operation wrote for the turn the channel
+   received; a post shows the row it wrote and the files it sent. *)
+let outgoing_messages () =
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = Filename.temp_dir "external-activity-outgoing-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let directory = Common.masc_dir_from_base_path ~base_path in
+  Unix.mkdir directory 0o700;
+  Unix.putenv Env_config_core.secret_dir_env_key "";
+  let secrets = List.fold_left Filename.concat directory ["secrets"; "studio"; "env"] in
+  Fs_compat.mkdir_p secrets;
+  Out_channel.with_open_bin (Filename.concat secrets "SERVICE_KEY")
+    (fun file -> output_string file "studio.private!");
+  let discord = Surface_ref.Discord { guild_id = Some "G"; channel_id = "C"; channel_name = Some "general";
+                                      parent_channel_id = None; thread_id = None } in
+  let slack = Surface_ref.Slack { team_id = Some "T"; channel_id = "C"; channel_name = Some "general";
+                                  thread_ts = None } in
+  let turn n = Ids.Turn_ref.make ~trace_id:"outgoing" ~absolute_turn:n in
+  let operation = match Keeper_chat_delivery_identity.Request_id.of_string "op-1" with
+    | Ok id -> id
+    | Error detail -> fail detail in
+  (match Keeper_chat_store.append_assistant_message_once ~base_dir:base_path ~keeper_name:"studio"
+           ~delivery_key:(Keeper_chat_delivery_identity.Operation operation)
+           ~content:"the key is studio.private!" ~surface:discord ~turn_ref:(turn 2) () with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  let post ?blocks surface content =
+    match Keeper_chat_store.append_assistant_message_result ~base_dir:base_path ~keeper_name:"studio"
+            ~content ~surface ?blocks () with
+    | Ok id -> id
+    | Error detail -> fail detail in
+  let file name mime_type size_bytes = Keeper_chat_blocks.Attach
+      { name; dims = None; src = None; svg = None; ph = None; via = None; size = None; data = None;
+        mime_type = Some mime_type; size_bytes = Some size_bytes; kind = None } in
+  let with_files = post ~blocks:[file "score.mid" "audio/midi" 14; file "cat.png" "image/png" 68]
+      discord "악보와 그림이에요" in
+  let on_slack = post slack "slack only" in
+  let add key at source interaction =
+    A.observe ~base_path ~owner:keeper ~key ~at ~source
+      (A.Chat { channel = Discord { guild_id = Some "G" }; room = None; interaction }) in
+  add "answer" 1. (A.Operation_reply { operation_id = "op-1"; turn_ref = Ids.Turn_ref.to_string (turn 2) })
+    (Reply Confirmed);
+  add "status" 2. (A.Operation_reply { operation_id = "op-1"; turn_ref = Ids.Turn_ref.to_string (turn 1) })
+    (Reply Confirmed);
+  add "files" 3. (A.Posted_message { message_id = with_files }) (Post Confirmed);
+  add "other service" 4. (A.Posted_message { message_id = on_slack }) (Post Confirmed);
+  add "gone" 5. (A.Posted_message { message_id = "never-written" }) (Post Confirmed);
+  let page = read ~base_path ~readers:[keeper] None |> External_activity_message.enrich_page ~base_path in
+  let status value = `Assoc ["status", `String value] in
+  let shown ?attachments text =
+    `Assoc (["status", `String "shown"; "author", `Null; "author_id", `Null;
+             "text", `String text; "truncated", `Bool false]
+            @ Option.fold ~none:[] ~some:(fun files -> ["attachments", `List files]) attachments) in
+  let attachment name media_type bytes =
+    `Assoc ["name", `String name; "media_type", `String media_type; "bytes", `Int bytes] in
+  check (list string) "each outgoing row says what its own row says"
+    (List.map Yojson.Safe.to_string
+       [ status "missing";
+         status "withheld";
+         shown "악보와 그림이에요"
+           ~attachments:[attachment "score.mid" "audio/midi" 14; attachment "cat.png" "image/png" 68];
+         status "missing";
+         shown "the key is [REDACTED]" ])
+    (List.map (fun entry -> Yojson.Safe.to_string (Yojson.Safe.Util.member "message" entry))
+       (entries page))
+
 let () =
   run "external activity" [
     "timeline", [test_case "latest visible outcomes" `Quick latest_channels;
@@ -731,4 +798,5 @@ let () =
                  test_case "chat sources beside earlier rows" `Quick chat_sources;
                  test_case "first reference table left to older binaries" `Quick first_reference_table_untouched;
                  test_case "chat messages from their record" `Quick chat_messages;
+                 test_case "outgoing messages from the conversation" `Quick outgoing_messages;
                  test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces]]

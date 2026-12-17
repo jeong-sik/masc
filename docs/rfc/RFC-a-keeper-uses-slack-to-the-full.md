@@ -111,7 +111,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 정렬·검색 되는 표 | `data_table`(201줄) | Keeper 가 JSON 을 손으로 쓸 때만 | L3 |
 | 차트 | `data_visualization`(메시지당 2개) | ` ```chart ` 울타리가 JSON 코드로 보인다 | R2 |
 | 카드·캐러셀 | `card`, `carousel` | Keeper 가 JSON 을 손으로 쓸 때만 | L3 |
-| 스트림 안 블록 | `appendStream` 의 `blocks` 조각 | 글 조각만 보낸다. 끝낼 때(`stopStream`)는 블록을 붙인다(`lib/gate/slack_chat_stream.ml:195`) | R2 |
+| 스트림 안 블록 | `appendStream` 의 `chunks` 중 `type: "blocks"` 항목 | 글 조각만 보낸다. 끝낼 때(`stopStream`)는 블록을 붙인다(`lib/gate/slack_chat_stream.ml:195`) | R2 |
 | 템플릿 | Block Kit 템플릿 분류 | 안 됨 | L3 |
 | 거절 이유 | `response_metadata.messages` | #60315(층 1) | L1 |
 
@@ -250,7 +250,7 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 ### 3.6 R2 — 차트를 차트로 그린다
 
 - ` ```chart ` 울타리는 이미 `Chart` 대화 블록이 된다(`keeper_chat_blocks.ml:721-728`). Slack 에서는 이것을 `data_visualization` 블록으로 바꿔 답 끝에 붙인다.
-- 붙이는 길은 둘이다. `chat.stopStream` 이 이미 블록을 받는다. `chat.appendStream` 의 `blocks` 조각은 12-14 실측에서 글과 섞여 보낸 순서대로 그려졌다(리치 RFC §6).
+- 붙이는 길은 둘이다. `chat.stopStream` 이 이미 블록을 받는다. `chat.appendStream` 은 최상위 `blocks` 인자가 아니라 `chunks` 배열의 `type: "blocks"` 항목으로 블록을 받는다. 12-14 실측에서 이 항목은 글 조각과 섞여 보낸 순서대로 그려졌다(리치 RFC §6).
 - 한도: 메시지당 2개. 계열 12개, 계열당 점 20개, 이름표 20자, 축 제목 50자다.
 - 한도를 넘으면 masc 가 자르지 않는다. 그 차트는 지금처럼 코드로 두고 「Slack 차트 한도를 넘어 코드로 보냈다」를 한 줄 붙인다.
 - 표는 바꾸지 않는다. 마크다운 표가 이미 그려진다. 정렬·검색이 되는 `data_table` 은 Keeper 가 템플릿으로 고른다(리치 RFC 층 3).
@@ -278,7 +278,8 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
   - masc 는 도구 결과를 대화 기록·도구 blob·기억에 남긴다.
   - 그래서 이 도구의 결과는 「그 provider 호출에만 보이고, 기록에는 채널·ts·permalink 만 남는」 새 결과 종류가 필요하다.
   - 턴 기록 파이프라인을 바꾸는 일이다. 사용자는 파이프라인을 바꾸지 않기로 했다(12-17). `keeper_fork` 로 우회할 수도 없다. fork 는 도구가 없고, 결과가 durable 턴으로 돌아온다.
-  - **그래서 W2 는 미룬다.** 저장하지 않는 도구 결과가 다른 까닭으로 생기면 다시 본다.
+  - 도구 결과만 막아서는 부족하다. Keeper 가 검색 결과 문장을 답에 그대로 옮기면, 답 글은 대화 기록에 따로 쓰인다(`lib/keeper/keeper_chat_store_turn_append.ml`). 그 답이 Slack 에 게시되고 후속 턴에 다시 읽히는 길도 있다.
+  - **그래서 W2 는 미룬다.** 다시 열려면 두 가지가 먼저 정해져야 한다. 하나는 저장하지 않는 도구 결과이고, 다른 하나는 그 결과를 옮겨 쓴 답 글을 어디까지 남기고 누구에게 보이는가이다.
 
 ### 3.9 K1 — Slack 스킬과 도구 실림
 
@@ -327,7 +328,7 @@ E1 은 operation 상태를 그 메시지의 반응으로 보인다.
 | K1 | Slack 스킬 | `keeper_capability_search` 가 「Slack 표」로 이 스킬을 찾는다 |
 | L3·L4·L6 | 템플릿, 턴을 끝내지 않는 블록 도구, 템플릿 버튼(리치 RFC 층 3·4·6) | 리치 RFC §5 의 확인 줄 |
 | R1b | `rich_text` 읽기 | 잰 결과가 PR 에 있다. 만들면 코드 언어가 Keeper 입력에 있다 |
-| W2 | Slack 안 검색 — 미룸(§3.8) | 저장하지 않는 도구 결과가 생긴 뒤. 검색 결과 본문이 대화 기록·blob 어디에도 남지 않는다 |
+| W2 | Slack 안 검색 — 미룸(§3.8) | 저장하지 않는 도구 결과와 답 글 보관 범위가 정해진 뒤. 검색 결과 문장을 Keeper 가 답에 그대로 옮겨도 대화 기록·blob 어디에도 남지 않는다 |
 | G1 | 그룹 DM | 그룹 DM 의 멘션에 Keeper 가 답한다 |
 
 순서의 까닭:

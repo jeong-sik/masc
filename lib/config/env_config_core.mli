@@ -170,8 +170,6 @@ val host_fd_pressure_poller_disabled : unit -> bool
 
 (** {1 Base path / storage} *)
 
-val secret_dir_env_key : string
-
 type base_path_source =
   | Adopted  (** The workspace the process adopted ({!Adopted_workspace}). *)
   | From_persisted_default of string

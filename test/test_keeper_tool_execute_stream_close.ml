@@ -248,8 +248,6 @@ let test_interrupted_stream_and_command_redaction () =
       ".masc/secrets/stream-close-keeper/env/TOKEN" in
   ensure_dir (Filename.dirname secret_file);
   write_file secret_file (secret ^ "\n");
-  let previous_secret_dir = Sys.getenv_opt "MASC_SECRET_DIR" in
-  Unix.putenv "MASC_SECRET_DIR" "";
   let observed_command = ref None and ends = ref [] in
   Keeper_keepalive_signal.register_record_execute_stream_start
     (fun ~keeper_name:_ ~stream_id:_ ~task_id:_ ~command -> observed_command := Some command);
@@ -257,7 +255,6 @@ let test_interrupted_stream_and_command_redaction () =
     (fun ~keeper_name:_ ~stream_id:_ ~task_id:_ ~status -> ends := status :: !ends);
   Fun.protect
     ~finally:(fun () ->
-      Unix.putenv "MASC_SECRET_DIR" (Option.value previous_secret_dir ~default:"");
       Keeper_tool_execute_runtime.For_testing.dispatch_override := None;
       Keeper_keepalive_signal.register_record_execute_stream_start
         (fun ~keeper_name:_ ~stream_id:_ ~task_id:_ ~command:_ -> ());

@@ -74,8 +74,7 @@ type dashboard_purge_artifact =
           OAuth pending scopes, and the workspace-scoped [secrets/<keeper>/]
           directory removed as one coupled step so a same-name successor
           inherits neither credentials, tools, nor prior off-switches. The
-          shared [secrets/base] scope and an external [MASC_SECRET_DIR] are
-          preserved. *)
+          shared [secrets/base] scope is preserved. *)
   | Agent_artifact_bundle of string list
 
 type completion_receipt =

@@ -3,7 +3,7 @@ rfc: "deleting-a-keeper-removes-what-was-made-for-it"
 title: "Keeper 를 지우면 그 Keeper 를 위해 만든 것이 같이 지워진다"
 status: Draft
 created: 2026-12-09
-updated: 2026-12-13
+updated: 2026-12-17
 author: claude
 related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "storage-cleanup-steps-come-from-one-list-and-leave-a-result", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line"]
 ---
@@ -43,7 +43,6 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 | 서버도 Keeper 폴더를 만든다. GitHub 로그인 lane 이 endpoint 계정으로 `mkdir -p` 한다. 이렇게 만든 로그인은 호스트에 토큰 사본이 없다 | `lib/keeper/keeper_github_login_lane.ml`, `lib/keeper/keeper_sandbox_remote.ml` |
 | 호스트의 토큰 사본은 Keeper 출력에서 그 토큰을 가리는 값의 출처다. 쓰는 곳은 bootstrap 하나다. Keeper 이름마다 파일 하나이고, 어느 기기의 로그인인지는 적지 않는다 | `lib/keeper/keeper_secret_redaction.ml` 의 `sources` |
 | `secrets/base` 는 모든 Keeper 가 읽는 공용 범위다. Keeper 이름 규칙은 `base` 라는 이름을 막지 않는다. 삭제는 secret 폴더를 지우지 않는다 | `lib/keeper/keeper_secret_projection.ml`, `keeper_shutdown_types.ml` |
-| `MASC_SECRET_DIR` 이 있으면 secret 은 `$MASC_SECRET_DIR/<keeper>` 에 있다. 경로에 base path 가 없다. 같은 변수로 뜬 다른 설치의 같은 이름 Keeper 가 같은 폴더를 읽는다 | `keeper_secret_projection.ml` 의 `secret_root_info_of_dir` |
 | 도구 승인 방식은 프로세스 안의 표에서 이름으로 읽는다. 파일은 서버가 뜰 때 한 번 그 표로 읽힌다. 표와 파일을 같이 고치는 길은 `set` 하나다 | `lib/keeper/keeper_tool_approval_mode.ml` |
 | 공식 클라이언트로 도는 Keeper 는 base path 밖에 폴더를 가진다. `<사용자 config 폴더>/official-clients/<base path 해시>/<종류>/<Keeper 이름 해시>` 이고 종류는 작업 폴더 둘(Codex, ACP)과 홈 폴더 둘(Codex, Muse)이다. 지우는 코드는 없다 | `lib/keeper/keeper_native_cwd.ml` |
 | 삭제는 원격 기기에 접속하지 않는다. Keeper 혼자 쓰는 endpoint(`private_home = true`)의 등록 항목과 키 파일만 지운다 | `server_dashboard_http_delete_actions.ml` 의 `release_endpoint_credentials` |
@@ -95,7 +94,7 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 
 삭제가 끝났다고 나오면 다음이 참이다.
 
-1. 같은 이름으로 다시 만든 Keeper 가 자기 것으로 읽을 파일이나 행이 이 설치에 없다. `MASC_SECRET_DIR` 아래의 secret 은 예외다. 그 폴더는 설치를 가르지 않는다(§3.2).
+1. 같은 이름으로 다시 만든 Keeper 가 자기 것으로 읽을 파일이나 행이 이 설치에 없다.
 2. 그 Keeper 를 위해 만든 자격 증명이 호스트에도 집 기기에도 없다. 삭제가 집 기기를 비우지 못했으면 그 사실과 남은 자리가 삭제 기록에 있다. 운영자가 두고 끝내기로 한 때와, 삭제가 집 기기를 알 수 없던 때가 그렇다.
 3. 그 Keeper 이름이 붙은 채 남은 것은 삭제 기록, 집 기기의 빈 폴더 하나, 삭제 기록에 남았다고 적힌 것뿐이다.
 4. 이름이 경로에 보이는 새 저장소가 목록에서 빠지면 시험이 실패한다.
@@ -108,7 +107,7 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 
 | 물음 | 그렇다면 |
 |---|---|
-| 여러 Keeper 나 여러 설치가 같이 읽는 것인가 | 지우지 않는다. 공용 secret 범위 `base` 와 `MASC_SECRET_DIR` 아래가 그렇다 |
+| 여러 Keeper 나 여러 설치가 같이 읽는 것인가 | 지우지 않는다. 공용 secret 범위 `base` 가 그렇다 |
 | 여러 Keeper 의 행이 든 파일인가 | 그 Keeper 의 행만 지운다. 그 파일을 쓰는 저장소의 길로 지운다 |
 | 다른 자격 증명을 가리는 값의 출처인가 | 이 삭제가 그 자격 증명을 지웠을 때만 지운다. 토큰 사본이 그렇다 |
 | 같은 이름의 새 Keeper 가 자기 것으로 읽는가 | 지운다 |
@@ -140,7 +139,6 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 | base path 밖의 공식 클라이언트 폴더 넷(§1.1) | Codex, ACP, Muse 클라이언트가 작업 폴더와 홈으로 쓴다. 이름 해시가 같으면 같은 폴더다 | 그렇다. 옛 작업 폴더의 파일과 옛 홈의 세션을 읽는다 | 지운다. 경로에 base path 해시가 있어 이 설치의 것만 지워진다 |
 | 이름을 해시로 쓰는 저장소 넷(§1.2) | 확인하지 못했다(§7) | 확인하지 못했다 | L1 에서 읽는 쪽을 확인한 뒤 이 표의 기준으로 정한다 |
 | `secrets/<keeper>/` | Keeper 의 secret(외부 서비스 refresh token·access token env 포함) | 그렇다 | `identity/catalogs/<keeper>/`, `identity/clients/<keeper>/` 와 한 묶음으로 Keeper 자기 범위만 지운다. 이름이 공용 범위 `base` 와 같으면 지우지 않는다 |
-| `$MASC_SECRET_DIR/<keeper>/` | Keeper 의 secret. 같은 변수로 뜬 다른 설치의 같은 이름 Keeper 도 읽는다 | 그렇다 | 지우지 않는다. 지우면 다른 설치의 Keeper 것이 같이 지워진다. 확인 창과 runbook 이 이 폴더가 남는다고 적는다 |
 | `ssh/redaction/<keeper>.token` | 그 이름의 Keeper 출력에서 토큰을 가린다 | 가릴 값으로만 쓰인다 | 이 삭제가 집 기기의 폴더를 비웠을 때만 지운다(§3.3). 아니면 남기고 삭제 기록에 적는다 |
 | 위 저장소의 `.lock` 파일, 삭제가 쥐는 선언 잠금 `config/keepers/<keeper>.toml.lock` | flock 만 잡는다. 빈 파일이다 | 내용이 없다 | 저장소와 같이 지운다. 선언 잠금은 놓은 뒤 `unlink_if_unheld` 로 지운다 |
 | `locks/agents/<keeper>.json.fence` | 그 Keeper 키의 lease 울타리다 | 내용이 없다 | 쥔 프로세스가 없을 때 지운다. 낡은 잠금 청소가 쓰는 `unlink_if_unheld` 와 같은 방식이다 |
@@ -225,7 +223,7 @@ OCaml 시험 하나를 둔다. §3.2 의 종류마다 파일을 만든 뒤 삭�
 | 이름을 접어 쓰는 저장소. 점이 있거나 96바이트를 넘는 이름은 `<접은 이름>-<16자>` 가 되고, 이 조각에는 원래 이름이 들어 있지 않다 | 점이 든 이름으로 같은 시험을 한 번 더 돈다. 이때는 접는 함수(`sanitize_namespace_segment`)가 낸 조각도 같이 찾는다 |
 | 여러 Keeper 의 행이 든 파일 | 행을 넣고 삭제 뒤 그 행이 없는지 본다 |
 | 프로세스 안의 표(도구 승인 방식) | 삭제 뒤 서버를 다시 띄우지 않고 그 이름을 읽어 기본값인지 본다 |
-| base path 밖(공식 클라이언트 폴더, 원격 기기) | 시험이 그 자리를 따로 본다. `MASC_SECRET_DIR` 아래는 그대로인지 본다 |
+| base path 밖(공식 클라이언트 폴더, 원격 기기) | 시험이 그 자리를 따로 본다 |
 
 시험을 짤 때 지킬 것이 둘 있다.
 
@@ -246,7 +244,7 @@ OCaml 시험 하나를 둔다. §3.2 의 종류마다 파일을 만든 뒤 삭�
 
 | 층 | 바뀌는 것 | 병합 뒤 되는 것 |
 |---|---|---|
-| L1 | §3.2 에서 "지운다"로 정한 종류를 삭제 목록에 더한다. 토큰 사본은 넣지 않는다. §3.4 의 OCaml 시험. 확인 창의 글 | 지운 뒤 이 설치에 물려받을 파일과 행이 없다. 공용 secret 범위와 `MASC_SECRET_DIR` 아래는 그대로다 |
+| L1 | §3.2 에서 "지운다"로 정한 종류를 삭제 목록에 더한다. 토큰 사본은 넣지 않는다. §3.4 의 OCaml 시험. 확인 창의 글 | 지운 뒤 이 설치에 물려받을 파일과 행이 없다. 공용 secret 범위는 그대로다 |
 | L2 | §3.3 의 단계를 두 삭제 길의 맨 앞에 넣는다. 두 삭제 기록의 결과 칸. "원격은 두고 끝내기". 토큰 사본 지우기. 스크립트의 "전부" 모드와 홈 폴더 검사. smoke 의 삭제와 훑기. runbook 의 삭제 절 | 지운 뒤 집 기기의 작업 폴더가 비어 있다. 삭제가 그 폴더를 비웠으면 호스트의 토큰 사본도 없다. 비우지 못했으면 삭제 기록이 남은 자리를 적는다 |
 
 D1 이 "지운다"이면 기록 넷은 L1 에 든다. D4 는 L1 에 든다.
@@ -264,7 +262,7 @@ D1 이 "지운다"이면 기록 넷은 L1 에 든다. D4 는 L1 에 든다.
   - 압축 기준점, 바깥 채널 주의 기록, Memory 보관 파일이 없다.
   - 임시 첨부의 pin 이 없다.
   - 공식 클라이언트 작업 폴더와 홈이 비어 있다.
-- L1 공용 범위: 이름이 `base` 인 Keeper 를 지운 뒤 `secrets/base` 가 그대로다. `MASC_SECRET_DIR` 을 준 채 지운 뒤 그 아래가 그대로다.
+- L1 공용 범위: 이름이 `base` 인 Keeper 를 지운 뒤 `secrets/base` 가 그대로다.
 - L2: `--backend remote_ssh` smoke 가 끝에서 Keeper 를 지운다. 원격 폴더에 `.tmp` 말고 항목이 없고, 호스트의 토큰 사본이 없고, 삭제 기록의 결과가 「비웠다」이면 통과다.
 - L2 멈춤: endpoint 를 내린 채 지운다. 삭제가 멈추고 삭제 기록의 결과가 「멈췄다」와 이유다. 등록 항목, 키 파일, 토큰 사본과 호스트의 Keeper 파일이 모두 그대로다. 서버를 다시 띄워도 그 기기에 접속하지 않는다. endpoint 를 올리고 다시 시작하면 끝난다.
 - L2 두고 끝내기: 같은 상태에서 "원격은 두고 끝내기"를 고른다. 삭제가 끝난다. 삭제 기록에 남긴 기기와 경로, 고른 사람, 남은 토큰 사본의 경로가 있다.
@@ -306,7 +304,6 @@ D1 이 "지운다"이면 기록 넷은 L1 에 든다. D4 는 L1 에 든다.
 
 - 옮긴 Keeper 의 옛 자리. bootstrap 이 토큰 사본 곁에 그 로그인을 만든 기기와 경로를 적으면, 삭제가 사본을 지워도 되는지 그 자리로 판정할 수 있다. 지금은 사본이 자리를 적지 않아 §3.3 의 한계가 남는다.
 - 집이 아닌 기기에 생긴 작업 폴더. 그 Keeper 가 부른 기기를 도구 장부에서 읽어 그 기기만 비우는 길이 있다.
-- `MASC_SECRET_DIR` 아래의 secret. 경로에 설치를 가르는 조각이 생기면 삭제가 지울 수 있다.
 - microVM 볼륨. 볼륨 이름은 workspace 를 가르지 않는다(`lib/server/server_keeper_volume_maintenance.mli`). 이름만 보고 지우면 다른 base path 의 같은 이름 Keeper 것을 지울 수 있다.
 - `<keeper>.vision/` 을 읽는 옛 길(`lib/keeper/keeper_vision_tool.ml` 의 읽기 전용 fallback)을 지운다. 지금은 쓰는 코드가 없는데 읽는 길이 남아 새 Keeper 가 옛 이미지를 읽는다.
 - Keeper 이름 `base` 를 만들 때 거절한다. 이 RFC 는 삭제가 공용 범위를 지우지 않게만 한다.

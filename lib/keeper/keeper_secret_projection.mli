@@ -3,10 +3,7 @@ type t =
   ; cleanup : unit -> unit
   }
 
-type secret_root_info =
-  { root : string
-  ; source : string
-  }
+type secret_root_info = { root : string }
 
 type secret_scope =
   | Shared_secret
@@ -24,15 +21,10 @@ val secret_roots : base_path:string -> keeper_name:string -> secret_root_info li
       owned solely by this workspace and this Keeper; safe to remove.
     - [Shared_base_scope]: the Keeper name resolves to the shared
       [secrets/base] scope read by every Keeper in the workspace; a purge must
-      leave it untouched.
-    - [External_secret_dir { root; env_key }]: [MASC_SECRET_DIR] redirects
-      secrets outside [<base_path>] without a workspace segment, so another
-      installation using the same directory and Keeper name reads it too; a
-      purge leaves it untouched. *)
+      leave it untouched. *)
 type keeper_secret_purge_target =
   | Workspace_keeper_root of string
   | Shared_base_scope
-  | External_secret_dir of { root : string; env_key : string }
 
 val keeper_secret_purge_target :
   base_path:string -> keeper_name:string -> keeper_secret_purge_target

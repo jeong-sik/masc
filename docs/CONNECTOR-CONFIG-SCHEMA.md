@@ -491,9 +491,12 @@ be remembered once.
   The turn downloads the files when it starts
   (`lib/server/server_slack_inbound_files.ml`) with the app's bot token, taken
   through the same lookup a reply uses: through the shared app, a channel no
-  longer bound to the Keeper reads nothing. Downloads go through a strict HTTPS Slack-host guard
-  (`*.slack.com` / `files.slack.com`, never forwarding the `Authorization`
-  header across non-Slack redirects) under one deadline per message. Images
+  longer bound to the Keeper reads nothing. An event in a Slack Connect
+  channel names a file by ID only (`file_access: check_file_info`); the turn
+  asks `files.info` for the name, type, size and URL before it decides.
+  Downloads go through a strict HTTPS Slack-host guard (`*.slack.com` /
+  `files.slack.com`, never forwarding the `Authorization` header across
+  non-Slack redirects) under one deadline per message. Images
   the model takes (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) are
   bounded by `vision.max_image_bytes` and handed on as images; documents and
   UTF-8 text in a type the attachment store names (`lib/media_format`,

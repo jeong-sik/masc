@@ -1,0 +1,31 @@
+(** Slack's file object, as an event, [files.info] and a message's [files]
+    carry it. *)
+
+(** Whether the app may see a file's metadata. Slack documents [visible] and
+    [check_file_info] but does not enumerate the field, so an unrecognised value
+    is carried through rather than folded into either known case. *)
+type access =
+  | Visible
+  | Check_file_info  (** Slack Connect: metadata needs a separate files.info call. *)
+  | Unknown_access of string
+
+(** Slack guarantees only [id]: [name] may be null for unnamed files, and
+    [permalink]/[url_private]/[url_private_download] need the files:read
+    scope. Everything else is therefore optional rather than required. *)
+type t =
+  { if_id : string
+  ; if_name : string option
+  ; if_mimetype : string option
+  ; if_size : int option  (** Bytes. *)
+  ; if_permalink : string option
+  ; if_access : access option
+  ; if_url_private : string option
+  ; if_url_private_download : string option
+  }
+
+val decode : Yojson.Safe.t -> t option
+(** [None] when the object has no [id]. A file is described with whatever
+    came, never dropped for a missing field. *)
+
+val download_url : t -> string option
+(** [if_url_private_download] when present, otherwise [if_url_private]. *)

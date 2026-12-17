@@ -3,6 +3,7 @@ module Payload = Keeper_chat_operation_payload
 type failure =
   | Not_a_slack_turn
   | Token_unavailable of string
+  | Details_unavailable of string
   | No_download_url
   | Unreadable_format
   | Download_failed of string
@@ -15,6 +16,7 @@ type failure =
 let reason = function
   | Not_a_slack_turn -> "the operation is not a Slack turn"
   | Token_unavailable detail -> "no Slack token for this channel: " ^ detail
+  | Details_unavailable detail -> "Slack did not give the file's details: " ^ detail
   | No_download_url -> "Slack sent no download URL"
   | Unreadable_format -> "not an image, document or text file"
   | Download_failed detail -> "download failed: " ^ detail
@@ -32,6 +34,23 @@ type loaded =
   { files : Keeper_chat_store.attachment list
   ; failures : (Payload.slack_file * failure) list
   }
+
+(* A field Slack left blank is [None]. *)
+let slack_file_of_object (file : Slack_file_object.t) : Payload.slack_file =
+  let present = function
+    | Some value when String.trim value <> "" -> Some value
+    | Some _ | None -> None
+  in
+  { file_id = file.if_id
+  ; name = present file.if_name
+  ; mimetype = present file.if_mimetype
+  ; size =
+      (match file.if_size with
+       | Some bytes when bytes >= 0 -> Some bytes
+       | Some _ | None -> None)
+  ; url = present (Slack_file_object.download_url file)
+  }
+;;
 
 (* What the type the event declared lets the turn read. Slack sends
    [application/octet-stream] for a file it cannot name (a .md, a source
@@ -115,7 +134,7 @@ let expected_kind = function
 
 (* Slack's own error code, never a response body: a failed request can
    answer with a whole web page. *)
-let download_error = function
+let request_error = function
   | Slack_rest_client.Network detail -> "network: " ^ detail
   | Slack_rest_client.Http_status { code; body = _ } -> Printf.sprintf "http %d" code
   | Slack_rest_client.Slack_api { error; _ } -> "slack api: " ^ error
@@ -170,7 +189,19 @@ let attachment_of_meta (file : Payload.slack_file) (meta : Attachment_store.meta
   }
 ;;
 
-let resolve ~token ~download ~store ~created_by (files : Payload.slack_file list) =
+(* An event in a Slack Connect channel names a file by its ID only, and Slack
+   says to ask [files.info] for the rest. A file with a URL, or of a type the
+   turn does not read, is not asked about. *)
+let with_details ~token ~describe (file : Payload.slack_file) =
+  match file.url, expected_kind (reading_of_declared file.mimetype) with
+  | Some _, (Some _ | None) | None, None -> Ok file
+  | None, Some _ ->
+    describe ~token ~file_id:file.file_id
+    |> Result.map (fun described ->
+      { (slack_file_of_object described) with file_id = file.file_id })
+;;
+
+let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack_file list) =
   match files with
   | [] -> { files = []; failures = [] }
   | _ :: _ ->
@@ -181,41 +212,46 @@ let resolve ~token ~download ~store ~created_by (files : Payload.slack_file list
     (* [kept] pairs each store ID with the Slack file that brought it. *)
     let rec collect budget kept attached failures = function
       | [] -> { files = List.rev attached; failures = List.rev failures }
-      | (file : Payload.slack_file) :: rest ->
-        let fail failure = collect budget kept attached ((file, failure) :: failures) rest in
-        let reading = reading_of_declared file.mimetype in
-        (match expected_kind reading, file.url with
-         | None, (Some _ | None) -> fail Unreadable_format
-         | Some _, None -> fail No_download_url
-         | Some expected, Some url ->
-           let left = left_for budget expected in
-           (match file.size with
-            | Some size when size > left -> fail (Over_message_budget { size = Some size; left })
-            | Some _ | None when left <= 0 -> fail (Over_message_budget { size = file.size; left })
-            | Some _ | None ->
-              (match download ~token ~url ~max_bytes:left with
-               | Error failure -> fail failure
-               | Ok ({ content_type; _ } : Slack_rest_client.downloaded_file)
-                 when is_web_page content_type ->
-                 fail Login_page
-               | Ok ({ bytes; _ } : Slack_rest_client.downloaded_file) ->
-                 (match readable_bytes budget bytes with
-                  | Error failure -> fail failure
-                  | Ok held ->
-                    (match
-                       Systhread_host.run ~label:__FUNCTION__ (fun () ->
-                         Attachment_store.put ~max_bytes:(left_for budget held)
-                           ?declared_mime:file.mimetype ?filename:file.name
-                           ~origin:Attachment_store.Connector_inbound ~created_by
-                           ~retention:Attachment_store.Durable store ~bytes)
-                     with
-                     | Error error -> fail (Not_stored (Attachment_store.put_error_to_string error))
-                     | Ok meta ->
-                       (match List.assoc_opt meta.id kept with
-                        | Some (earlier : Payload.slack_file) -> fail (Same_bytes_as earlier.file_id)
-                        | None ->
-                          collect (spend budget held meta.bytes) ((meta.id, file) :: kept)
-                            (attachment_of_meta file meta :: attached) failures rest))))))
+      | event_file :: rest ->
+        (match with_details ~token ~describe event_file with
+         | Error failure ->
+           collect budget kept attached ((event_file, failure) :: failures) rest
+         | Ok file -> collect_file budget kept attached failures file rest)
+    and collect_file budget kept attached failures (file : Payload.slack_file) rest =
+      let fail failure = collect budget kept attached ((file, failure) :: failures) rest in
+      let reading = reading_of_declared file.mimetype in
+      (match expected_kind reading, file.url with
+       | None, (Some _ | None) -> fail Unreadable_format
+       | Some _, None -> fail No_download_url
+       | Some expected, Some url ->
+         let left = left_for budget expected in
+         (match file.size with
+          | Some size when size > left -> fail (Over_message_budget { size = Some size; left })
+          | Some _ | None when left <= 0 -> fail (Over_message_budget { size = file.size; left })
+          | Some _ | None ->
+            (match download ~token ~url ~max_bytes:left with
+             | Error failure -> fail failure
+             | Ok ({ content_type; _ } : Slack_rest_client.downloaded_file)
+               when is_web_page content_type ->
+               fail Login_page
+             | Ok ({ bytes; _ } : Slack_rest_client.downloaded_file) ->
+               (match readable_bytes budget bytes with
+                | Error failure -> fail failure
+                | Ok held ->
+                  (match
+                     Systhread_host.run ~label:__FUNCTION__ (fun () ->
+                       Attachment_store.put ~max_bytes:(left_for budget held)
+                         ?declared_mime:file.mimetype ?filename:file.name
+                         ~origin:Attachment_store.Connector_inbound ~created_by
+                         ~retention:Attachment_store.Durable store ~bytes)
+                   with
+                   | Error error -> fail (Not_stored (Attachment_store.put_error_to_string error))
+                   | Ok meta ->
+                     (match List.assoc_opt meta.id kept with
+                      | Some (earlier : Payload.slack_file) -> fail (Same_bytes_as earlier.file_id)
+                      | None ->
+                        collect (spend budget held meta.bytes) ((meta.id, file) :: kept)
+                          (attachment_of_meta file meta :: attached) failures rest))))))
     in
     collect (full_budget ()) [] [] [] files
 ;;
@@ -250,19 +286,25 @@ let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) 
        in
        (* One deadline for every file of the message, as Discord's loader
           keeps, so a slow file cannot hold the turn once per file. It starts
-          with the first download: waiting for the app's token spends none. *)
+          with the first request: waiting for the app's token spends none. *)
        let deadline =
          lazy (Eio.Time.now clock +. Masc_http_client.default_request_timeout_sec)
        in
-       let download ~token ~url ~max_bytes =
+       let within_deadline request =
          let remaining = Lazy.force deadline -. Eio.Time.now clock in
-         if remaining <= 0. then Error Deadline_exceeded
-         else
-           Slack_rest_client.download_private_file ~clock ~timeout_sec:remaining ~token ~url
-             ~max_bytes ()
-           |> Result.map_error (fun error -> Download_failed (download_error error))
+         if remaining <= 0. then Error Deadline_exceeded else request ~timeout_sec:remaining
        in
-       resolve ~token ~download ~store:(Attachment_store.create ~base_path) ~created_by:user_id
+       let describe ~token ~file_id =
+         within_deadline (fun ~timeout_sec ->
+           Slack_rest_client.files_info ~clock ~timeout_sec ~token ~file_id ()
+           |> Result.map_error (fun error -> Details_unavailable (request_error error)))
+       in
+       let download ~token ~url ~max_bytes =
+         within_deadline (fun ~timeout_sec ->
+           Slack_rest_client.download_private_file ~clock ~timeout_sec ~token ~url ~max_bytes ()
+           |> Result.map_error (fun error -> Download_failed (request_error error)))
+       in
+       resolve ~token ~describe ~download ~store:(Attachment_store.create ~base_path) ~created_by:user_id
          files
      | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _

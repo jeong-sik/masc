@@ -305,6 +305,38 @@ let test_parse_users_info_failures_are_typed () =
   | Error (R.Other _) -> ()
   | Ok _ | Error _ -> fail "missing user.id must be Other"
 
+let test_files_info_request_and_answers () =
+  let url, headers, body = R.build_files_info_request ~token:"xoxb-secret" ~file_id:"F1" in
+  check string "url" "https://slack.com/api/files.info" url;
+  check string "Authorization" "Bearer xoxb-secret" (header_value headers "Authorization");
+  check string "Content-Type" "application/x-www-form-urlencoded; charset=utf-8"
+    (header_value headers "Content-Type");
+  check string "body" "file=F1" body;
+  (match
+     R.parse_files_info_response ~status:200
+       ~body:
+         {|{"ok":true,"file":{"id":"F1","name":"q3.pdf","mimetype":"application/pdf","size":12,
+            "file_access":"visible","url_private":"https://files.slack.com/files-pri/T1-F1/q3.pdf"},
+            "comments":[]}|}
+   with
+  | Ok ({ Slack_file_object.if_id; if_name; if_mimetype; if_size; _ } as file) ->
+      check string "id" "F1" if_id;
+      check (option string) "name" (Some "q3.pdf") if_name;
+      check (option string) "mimetype" (Some "application/pdf") if_mimetype;
+      check (option int) "size" (Some 12) if_size;
+      check (option string) "download URL"
+        (Some "https://files.slack.com/files-pri/T1-F1/q3.pdf")
+        (Slack_file_object.download_url file)
+  | Error e -> failf "unexpected error: %a" R.pp_error e);
+  (match
+     R.parse_files_info_response ~status:200 ~body:{|{"ok":false,"error":"file_deleted"}|}
+   with
+  | Error (R.Slack_api { error; _ }) -> check string "error" "file_deleted" error
+  | Ok _ | Error _ -> fail "ok=false must be Slack_api");
+  match R.parse_files_info_response ~status:200 ~body:{|{"ok":true,"file":{}}|} with
+  | Error (R.Other _) -> ()
+  | Ok _ | Error _ -> fail "missing file.id must be Other"
+
 let test_build_conversations_history_percent_encodes_cursor () =
   let _url, _headers, body =
     R.build_conversations_history_request
@@ -811,6 +843,11 @@ let () =
             test_opening_call_errors_decide_a_retry;
           test_case "apps.connections.open answer" `Quick
             test_apps_connections_open_answer;
+        ] );
+      ( "files_info",
+        [
+          test_case "request shape, file object and refusals" `Quick
+            test_files_info_request_and_answers;
         ] );
       ( "users_info",
         [

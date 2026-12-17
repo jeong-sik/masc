@@ -669,30 +669,16 @@ let schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
 
 (* The files a message carries, as its operation keeps them. The turn
    downloads them when it starts ({!Server_slack_inbound_files}), so the
-   3-second acknowledgement reads no bytes. A field Slack left blank is
-   [None]; a file with a blank ID is not one, and a file Slack named twice
-   is kept once. *)
+   3-second acknowledgement reads no bytes. A file with a blank ID is not
+   one, and a file Slack named twice is kept once. *)
 let slack_file_refs (files : Gw.inbound_file list) =
-  let present = function
-    | Some value when String.trim value <> "" -> Some value
-    | Some _ | None -> None
-  in
-  let size = function
-    | Some bytes when bytes >= 0 -> Some bytes
-    | Some _ | None -> None
-  in
   List.fold_left
     (fun (seen, refs) (file : Gw.inbound_file) ->
        if String.trim file.if_id = "" || List.mem file.if_id seen then (seen, refs)
        else
          ( file.if_id :: seen
          , Keeper_chat_operation_payload.Slack_file
-             { file_id = file.if_id
-             ; name = present file.if_name
-             ; mimetype = present file.if_mimetype
-             ; size = size file.if_size
-             ; url = present (Gw.inbound_file_download_url file)
-             }
+             (Server_slack_inbound_files.slack_file_of_object file)
            :: refs ))
     ([], []) files
   |> snd

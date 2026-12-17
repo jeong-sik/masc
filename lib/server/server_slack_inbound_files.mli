@@ -4,15 +4,20 @@
     The gateway answers Slack within its 3-second window and puts only each
     file's metadata on the operation. The turn downloads the files with the
     app's bot token, stores them, and hands images as images and documents
-    and text as documents, the way a dashboard upload arrives. A file it
-    does not read gets one line saying why. *)
+    and text as documents, the way a dashboard upload arrives. It asks
+    [files.info] first about a file the event gave no URL for, as a Slack
+    Connect event does, unless the event's type already says the turn will
+    not read it. A file it does not read gets one line saying why. *)
 
 type failure =
   | Not_a_slack_turn  (** The operation's continuation is not Slack. *)
   | Token_unavailable of string
       (** No bot token for this channel: the app is gone, or the binding
           no longer names this Keeper. *)
-  | No_download_url  (** The event named the file without a private URL. *)
+  | Details_unavailable of string
+      (** The event gave no private URL, and [files.info] did not answer:
+          Slack's error code, or what the request met. *)
+  | No_download_url  (** Neither the event nor [files.info] gave a private URL. *)
   | Unreadable_format
       (** Not an image the model takes, a document or text. The turn does
           not download a file whose declared type says so, and does not
@@ -38,6 +43,10 @@ type loaded =
   ; failures : (Keeper_chat_operation_payload.slack_file * failure) list
   }
 
+val slack_file_of_object : Slack_file_object.t -> Keeper_chat_operation_payload.slack_file
+(** What an operation keeps of a Slack file object. A blank string, a
+    negative size and an absent field are [None]. *)
+
 val load
   :  base_path:string
   -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t
@@ -46,12 +55,13 @@ val load
   -> loaded
 (** Downloads the source's Slack files. The token comes from
     {!Server_slack_delivery_token.await}, so through the shared app a channel no
-    longer bound to [keeper_name] reads nothing. Each failure is also logged as a warning,
-    with the file's ID and declared type. *)
+    longer bound to [keeper_name] reads nothing. Each failure is also logged
+    as a warning, with the file's ID and declared type. *)
 
 module For_testing : sig
   val resolve
     :  token:(unit -> (string, string) result)
+    -> describe:(token:string -> file_id:string -> (Slack_file_object.t, failure) result)
     -> download:
          (token:string
           -> url:string

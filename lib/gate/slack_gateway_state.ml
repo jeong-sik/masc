@@ -24,12 +24,12 @@ type envelope_kind =
   | Interactive_env
   | Ignored_env of string
 
-type file_access =
+type file_access = Slack_file_object.access =
   | Visible
   | Check_file_info
   | Unknown_access of string
 
-type inbound_file =
+type inbound_file = Slack_file_object.t =
   { if_id : string
   ; if_name : string option
   ; if_mimetype : string option
@@ -39,12 +39,6 @@ type inbound_file =
   ; if_url_private : string option
   ; if_url_private_download : string option
   }
-
-let inbound_file_download_url (file : inbound_file) =
-  match file.if_url_private_download with
-  | Some _ as url -> url
-  | None -> file.if_url_private
-;;
 
 type conversation_kind =
   | Public_channel
@@ -486,50 +480,9 @@ let object_field key json =
   | None -> Error (key ^ " missing")
 ;;
 
-let file_access_of_string = function
-  | "visible" -> Visible
-  | "check_file_info" -> Check_file_info
-  | other -> Unknown_access other
-;;
-
-(* Slack guarantees only [id] on a file object: [name] may be null for unnamed
-   files, and [url_private]/[url_private_download] need the files:read scope.
-   So a file is described with whatever came, never dropped for missing
-   fields the way a Discord attachment is — here missing is the normal case. *)
-let non_blank_string_field_opt key item =
-  match string_field_opt key item with
-  | Some s when String.trim s <> "" -> Some s
-  | Some _ | None -> None
-;;
-
 let decode_inbound_files payload =
   match Json_util.assoc_member_opt "files" payload with
-  | Some (`List items) ->
-    List.filter_map
-      (fun item ->
-        match string_field_opt "id" item with
-        | None -> None
-        | Some if_id ->
-          Some
-            { if_id
-            ; if_name =
-                (match string_field_opt "name" item with
-                 | Some "" | None -> None
-                 | Some n -> Some n)
-            ; if_mimetype = string_field_opt "mimetype" item
-            ; if_size =
-                (match Json_util.assoc_member_opt "size" item with
-                 | Some (`Int n) -> Some n
-                 | Some _ | None -> None)
-            ; if_permalink = string_field_opt "permalink" item
-            ; if_access =
-                Option.map file_access_of_string
-                  (string_field_opt "file_access" item)
-            ; if_url_private = non_blank_string_field_opt "url_private" item
-            ; if_url_private_download =
-                non_blank_string_field_opt "url_private_download" item
-            })
-      items
+  | Some (`List items) -> List.filter_map Slack_file_object.decode items
   | Some _ | None -> []
 ;;
 
@@ -548,9 +501,11 @@ let file_lines files =
       let mime = detail f.if_mimetype in
       let where =
         match f.if_access with
-        (* Slack Connect withholds metadata until the app asks for it; saying
-           so is more use to a reader than a blank. *)
-        | Some Check_file_info -> " \xc2\xb7 details withheld (Slack Connect)"
+        (* Slack Connect sends only the ID until the app asks [files.info];
+           the turn that asks may still read the file, so this line says what
+           the event held and not whether the file is readable. *)
+        | Some Check_file_info ->
+          " \xc2\xb7 from Slack Connect, which first sends only a file's ID"
         | Some Visible | Some (Unknown_access _) | None ->
           (match f.if_permalink with None -> "" | Some url -> " " ^ url)
       in

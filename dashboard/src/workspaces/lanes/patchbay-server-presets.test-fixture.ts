@@ -34,8 +34,9 @@ for template_id, path in sorted(files):
         for group_path in sorted((path.parent / 'groups').glob('*.toml')):
             group = tomllib.loads(group_path.read_text())
             header = group['group']
+            # As the server reads a [check.<name>] table: argv and steps are required, and steps are trimmed.
             checks = [dict(name=name, runner=check.get('runner'), harnessSha256=check.get('harness_sha256'),
-                timeoutSec=check.get('timeout_sec'), argv=check.get('argv', []), steps=check.get('steps', []))
+                timeoutSec=check.get('timeout_sec'), argv=check['argv'], steps=[step.strip() for step in check['steps']])
                 for name, check in group.get('check', {}).items()]
             groups.append(dict(id=group_path.stem, name=header['name'],
                 description=header.get('description', ''), instructions=header.get('instructions', ''),

@@ -7110,7 +7110,7 @@ describe('preset previews', () => {
     expect(preview.previewOnlyGroupIds.has('builders')).toBe(false)
   })
 
-  it('draws a group the server lacks with the checks the template defines, and a stored group with its own', () => {
+  it('gives a preview group the server lacks the checks the template defines, so the rack offers their jacks, and keeps a stored group\'s own', () => {
     const preset = findPatchbayPreset('preset-starter-handoff')!
     const shipped: PatchbayGroupCheck = {
       name: 'page',
@@ -7621,6 +7621,35 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect([await read(), await read(), await read(), await read()])
       .toEqual(['stop_requested', 'already_ended', 'unknown_run', 'decode'])
     expect(sentVariables).toEqual(answers.map(() => ({ runId: 'run-1' })))
+  })
+
+  it('sends Mutation.saveKeeperGroup checks only when the input names them, so a save without them keeps the file\'s', async () => {
+    const sentChecks: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const body: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}')
+      if (typeof body === 'object' && body !== null && 'variables' in body) {
+        const variables: unknown = body.variables
+        if (typeof variables === 'object' && variables !== null && 'checks' in variables) sentChecks.push(variables.checks)
+      }
+      return new Response(
+        JSON.stringify({ data: { saveKeeperGroup: { __typename: 'KeeperGroupValidationFailure', reason: 'held' } } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+    const input = { id: 'design', createOnly: true, name: 'Design', description: '', instructions: '', goals: [] }
+    const shipped: PatchbayGroupCheck = {
+      name: 'page',
+      runner: null,
+      harnessSha256: null,
+      timeoutSec: 600,
+      argv: ['sh', 'check.sh'],
+      steps: ['render'],
+    }
+    await defaultPatchbayTransport.saveGroup(input)
+    await defaultPatchbayTransport.saveGroup({ ...input, checks: [shipped] })
+    await defaultPatchbayTransport.saveGroup({ ...input, checks: [] })
+    // The server reads null as "keep the file's checks" and [] as "clear them".
+    expect(sentChecks).toEqual([null, [shipped], []])
   })
 
   it('sends Mutation.setKeeperGroup via POST /graphql and decodes SetKeeperGroupResult closed union', async () => {

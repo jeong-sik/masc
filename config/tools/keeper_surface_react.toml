@@ -38,7 +38,8 @@ Discord: one Unicode emoji, such as 👍 or ✅, or a server emoji written \
 name:id (the <:name:id> form from a message is accepted). Slack: an emoji \
 name, such as thumbsup or white_check_mark, optionally with a skin tone such \
 as thumbsup::skin-tone-2 (the :thumbsup: form from a message is accepted); \
-Slack takes names, not emoji characters."""
+Slack takes names, not emoji characters. keeper_surface_read with \
+surface='slack' and mode='emojis' lists the names the workspace added."""
 
 [[params]]
 name = "channel_id"

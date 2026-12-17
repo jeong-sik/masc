@@ -396,6 +396,58 @@ let conversations_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_conversations_info_response ~status ~body
 
+type custom_emoji =
+  { emoji_name : string
+  ; alias_of : string option
+  }
+
+let build_emoji_list_request ~token =
+  let headers =
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: auth_headers ~token
+  in
+  ("https://slack.com/api/emoji.list", headers, form_encode [])
+
+(* Slack writes an alias as this and the other emoji's name, where any other
+   emoji has the address of its image. *)
+let emoji_alias_prefix = "alias:"
+
+let custom_emoji_of_field (emoji_name, value) =
+  match value with
+  | `String value when String.starts_with ~prefix:emoji_alias_prefix value ->
+    let start = String.length emoji_alias_prefix in
+    Ok { emoji_name; alias_of = Some (String.sub value start (String.length value - start)) }
+  | `String _ -> Ok { emoji_name; alias_of = None }
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
+    Error (Other (Printf.sprintf "ok=true but emoji %S is neither an image nor an alias" emoji_name))
+
+let parse_emoji_list_response ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s)" msg))
+    | Ok json ->
+      (match Gate_rest_json.bool_field "ok" json with
+       | Some true ->
+         (match
+            Option.map Gate_rest_json.to_yojson (Gate_rest_json.object_field "emoji" json)
+          with
+          | Some (`Assoc fields) ->
+            List.fold_right
+              (fun field rest ->
+                 Result.bind rest (fun rest ->
+                   Result.map (fun emoji -> emoji :: rest) (custom_emoji_of_field field)))
+              fields (Ok [])
+          | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | None ->
+            Error (Other "ok=true but missing 'emoji'"))
+       | Some false | None -> Error (refusal_of_answer json))
+
+let emoji_list ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
+  let (url, headers, body) = build_emoji_list_request ~token in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_emoji_list_response ~status ~body
+
 let build_files_info_request ~token ~file_id =
   let url = "https://slack.com/api/files.info" in
   let headers =

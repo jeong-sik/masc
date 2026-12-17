@@ -36,6 +36,7 @@ export const SLACK_AGENT_MANIFEST_JSON = JSON.stringify(
           'groups:read',
           'reactions:read',
           'reactions:write',
+          'emoji:read',
           'users:read',
           'files:read',
           'files:write',

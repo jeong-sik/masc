@@ -521,6 +521,7 @@ describe('SlackConnectorSection', () => {
     expect(parsed.features.app_home.agent_tasks_enabled).toBe(true)
     expect(parsed.oauth_config.scopes.bot).toContain('files:read')
     expect(parsed.oauth_config.scopes.bot).toContain('files:write')
+    expect(parsed.oauth_config.scopes.bot).toContain('emoji:read')
   })
 
   it('lists dedicated bots read-only, links each to its Keeper settings, and hides a redundant unbind previousKeeper', () => {

@@ -341,8 +341,9 @@ bot_token = "xoxb-..."
    `POST /api/v1/gate/connector/bind?name=slack` refuses `409 Conflict` for an
    `Own_app` Keeper). `keeper_surface_post` and `keeper_surface_react` reach
    every channel or DM the app belongs to by Slack channel/DM ID (`C…`, `G…`,
-   `D…`), while `keeper_surface_read` reads the Keeper's persisted local Slack
-   transcript (`surface: "slack"`) without requiring a shared binding row. A
+   `D…`), while `keeper_surface_read` with `surface: "slack"` reads the
+   Keeper's persisted local Slack transcript without requiring a shared
+   binding row; its `mode` `thread` and `emojis` ask Slack instead. A
    Keeper-app-only server with no `SLACK_APP_TOKEN`/`SLACK_BOT_TOKEN` still
    reports `available: true` once at least one Keeper app opens, and per-app
    status rows appear in `GET /api/v1/gate/connectors` (`slack_apps`), GraphQL
@@ -386,7 +387,7 @@ Slack-specific setup (`features.agent_view`):
 3. **OAuth & Permissions** → Bot Token Scopes: `assistant:write`, `chat:write`,
    `app_mentions:read`, `im:history`, `im:read`, `channels:history`,
    `channels:read`, `groups:history`, `groups:read`, `reactions:read`,
-   `reactions:write`, `users:read`, `files:read`, `files:write` → install →
+   `reactions:write`, `emoji:read`, `users:read`, `files:read`, `files:write` → install →
    `xoxb-…`. Omit `chat:write.public` unless the bot should post to public
    channels it was not invited to; add `im:write` only if the Keeper should open
    new DMs. `reactions:read` authorizes the `reaction_added` bot event: a
@@ -398,6 +399,9 @@ Slack-specific setup (`features.agent_view`):
    or ⏹️ (stopped, or taken off the queue). A refused reaction is logged and
    counted as `turn_state_reaction_error`; the message stays accepted and
    the turn runs.
+   `emoji:read` lets `keeper_surface_read` with `mode='emojis'` list the
+   emoji the workspace added. An app installed without it answers that read
+   with `missing_scope`; nothing else needs it.
    `users:read` lets the gateway call `bots.info` (app ID verification for
    per-Keeper apps) and `users.info` (`Slack_user_directory`), which names a
    writer and says whether whoever reacted is a person and from which

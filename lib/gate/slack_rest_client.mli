@@ -244,6 +244,29 @@ val conversations_info :
     [groups:read] (private) on the token; without them Slack answers
     [missing_scope], which is a typed {!Slack_api} error and not a crash. *)
 
+type custom_emoji =
+  { emoji_name : string  (** Without colons, as [reactions.add] takes it. *)
+  ; alias_of : string option
+      (** The other emoji's name when this one is an alias. *)
+  }
+
+val emoji_list :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  unit ->
+  (custom_emoji list, error) result
+(** [emoji.list]: the emoji the token's workspace added, in Slack's order.
+    Slack's standard ones are not among them. Needs [emoji:read].
+
+    https://docs.slack.dev/reference/methods/emoji.list *)
+
+val build_emoji_list_request : token:string -> string * (string * string) list * string
+
+val parse_emoji_list_response :
+  status:int -> body:string -> (custom_emoji list, error) result
+(** Classifies an [emoji.list] response as {!parse_files_info_response} does. *)
+
 val files_info :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->

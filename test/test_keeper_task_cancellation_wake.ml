@@ -66,6 +66,7 @@ let seed_task ?handoff_context config ~task_id ~created_by ~status =
     ; contract = None
     ; handoff_context
     ; cycle_count = 0
+    ; flaw_rejections = []
     ; execution_links = Masc_domain.no_execution_links
     }
   in

@@ -89,11 +89,16 @@ val valid_task_action_strings : string list
 type completion_authority =
   | Human_operator of { operator_id : string }
   | System_llm_agent of { agent_run_id : string }
-[@@deriving show]
+[@@deriving show, eq]
 
 type completion_verdict =
   | Verdict_approved
-  | Verdict_rejected of { reason : string }
+  | Verdict_rejected of
+      { reason : string
+      ; flaws : Rejection_flaws.t option
+            (** [None] when the rejection names no flaws, as an operator's
+                never does. *)
+      }
 [@@deriving show]
 
 (** The verdict's kind without its reason, and the one word event rows and
@@ -117,6 +122,35 @@ val completion_authority_actor : completion_authority -> string
 val completion_authority_kind : completion_authority -> string
 val completion_authority_has_identity : completion_authority -> bool
 (** Whether the provenance carries a non-empty authenticated identity. *)
+
+(** A rejection that named flaws, as its Task keeps it (RFC
+    a-production-template-brings-qualified-desks-and-typed-checks D5). A
+    Task's rows are oldest first and form its chain of such rejections: a
+    release keeps them, and only deleting the Task removes them.
+    {!Flaw_rejection_chain} adds a row. *)
+module Flaw_rejection : sig
+  (** How the row's flaws compare with the chain's baseline: the latest
+      earlier row that is not [Not_shrinking]. *)
+  type progress =
+    | First  (** No earlier row was the baseline. *)
+    | Shrunk  (** The ids are a proper subset of the baseline's. *)
+    | Not_shrinking of { previous : Rejection_flaws.t }  (** The baseline's flaws. *)
+  [@@deriving show, eq]
+
+  type t =
+    { verification_id : string
+    ; authority : completion_authority
+    ; flaws : Rejection_flaws.t
+    ; progress : progress
+    ; rejected_at : string
+    }
+  [@@deriving show, eq]
+
+  val list_to_yojson : t list -> Yojson.Safe.t
+
+  (** Refuses a row that does not read and a verification id named twice. *)
+  val list_of_yojson : Yojson.Safe.t -> (t list, string) result
+end
 
 (** What the producer places before the authority: the evidence references
     of work it believes is finished. The request record the authority reads
@@ -284,6 +318,8 @@ type task =
             rewrites what counts as done. *)
   ; handoff_context : stored_handoff_context option [@default None]
   ; cycle_count : int [@default 0]
+  ; flaw_rejections : Flaw_rejection.t list [@default []]
+        (** The rejections that named flaws, oldest first. *)
   }
 [@@deriving show, eq]
 

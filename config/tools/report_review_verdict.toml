@@ -13,3 +13,23 @@ description = "APPROVE or REJECT."
 name = "reason"
 type = "string"
 description = "Explain the evidence checked and the result concisely. Task REJECT requires a non-empty reason naming the unmet requirement or lookup error; a Task APPROVE reason is recommended but may be omitted. Goal APPROVE and REJECT both require a non-empty reason."
+
+[[params]]
+name = "flaws"
+type = "array"
+description = "Task verdicts only. On a Task REJECT, the flaws that must be fixed, each once: a short id and a one-line description. Keep a flaw's id when the same flaw is still there in a later review. May be left out; if given, name at least one. A Goal verdict and an APPROVE take no flaws: put a flaw that does not block approval in the reason."
+
+[params.items]
+type = "object"
+
+[[params.items.params]]
+name = "id"
+type = "string"
+required = true
+description = "Short id for the flaw, such as missing-alt-text, with no whitespace at either end."
+
+[[params.items.params]]
+name = "description"
+type = "string"
+required = true
+description = "One line on what is wrong."

@@ -35,6 +35,7 @@ let linked_field : Key.t -> bool = function
   | Execution_links
   | Handoff_context
   | Cycle_count
+  | Flaw_rejections
   | Claimed_at
   | Started_at
   | Submitted_at
@@ -63,6 +64,7 @@ let summary_field : Key.t -> bool = function
   | Execution_links
   | Handoff_context
   | Cycle_count
+  | Flaw_rejections
   | Claimed_at
   | Started_at
   | Submitted_at
@@ -86,6 +88,7 @@ let task_field : Key.t -> bool = function
   | Contract
   | Execution_links
   | Cycle_count
+  | Flaw_rejections
   | Detail_level
   | Description_revision -> false
 

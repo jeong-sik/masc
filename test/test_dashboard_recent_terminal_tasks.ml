@@ -42,6 +42,7 @@ let task ~id ~status =
   ; contract = None
   ; handoff_context = None
   ; cycle_count = 0
+  ; flaw_rejections = []
   ; execution_links = Masc_domain.no_execution_links
   }
 ;;

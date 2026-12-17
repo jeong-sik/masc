@@ -24,6 +24,12 @@ A terminal tool already completed. No further tools are admitted in this turn. P
 ### reject_verdict_requires_reason
 REJECT verdict requires a non-empty reason
 
+### reject_verdict_flaws_unusable (vars: detail)
+REJECT verdict's flaws cannot be used: {{detail}}. Send the REJECT again with each flaw named once by a non-blank id with no whitespace at either end and a one-line description, or without flaws
+
+### approve_verdict_takes_no_flaws
+APPROVE verdict takes no flaws. Name a flaw that does not block in the reason and send APPROVE again without flaws, or send REJECT with the flaws that block
+
 ### no_metrics_found_for_agent (vars: agent)
 no metrics found for agent: {{agent}}
 

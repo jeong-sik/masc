@@ -110,7 +110,7 @@ let test_structured_tool_is_the_only_semantic_verdict () =
          (AR.gate_to_string result.gate);
        match result.verdict with
        | Some (AR.Approve _) -> ()
-       | Some (AR.Reject reason) -> Alcotest.failf "unexpected reject: %s" reason
+       | Some (AR.Reject { reason; flaws = _ }) -> Alcotest.failf "unexpected reject: %s" reason
        | None -> Alcotest.fail "structured verdict was lost")
 ;;
 
@@ -232,7 +232,7 @@ let test_reject_without_reason_is_malformed () =
        match verdict_of_first_call args with
        | Error _ -> ()
        | Ok (AR.Approve _) -> Alcotest.fail "malformed REJECT became APPROVE"
-       | Ok (AR.Reject reason) ->
+       | Ok (AR.Reject { reason; flaws = _ }) ->
          Alcotest.failf "malformed REJECT fabricated a reason: %s" reason)
     malformed
 ;;
@@ -245,7 +245,7 @@ let test_reject_reason_is_preserved () =
           ; "reason", `String " evidence is incomplete "
           ])
   with
-  | Ok (AR.Reject reason) ->
+  | Ok (AR.Reject { reason; flaws = _ }) ->
     Alcotest.(check string) "rejection reason is not rewritten" " evidence is incomplete " reason
   | Ok (AR.Approve _) -> Alcotest.fail "REJECT became APPROVE"
   | Error detail -> Alcotest.fail detail
@@ -359,7 +359,7 @@ let test_note_only_verdict_is_owned_by_the_reviewer () =
        match result.verdict with
        | Some (AR.Approve reason) ->
          Alcotest.(check string) "reviewer reason" "everything looks fine" reason
-       | Some (AR.Reject reason) -> Alcotest.failf "unexpected reject: %s" reason
+       | Some (AR.Reject { reason; flaws = _ }) -> Alcotest.failf "unexpected reject: %s" reason
        | None -> Alcotest.fail "the reviewer verdict was overwritten")
 ;;
 
@@ -427,7 +427,7 @@ let test_successful_lookup_is_exposed_to_the_reviewer () =
          (AR.gate_to_string result.gate);
        match result.verdict with
        | Some (AR.Approve _) -> ()
-       | Some (AR.Reject reason) -> Alcotest.failf "unexpected reject: %s" reason
+       | Some (AR.Reject { reason; flaws = _ }) -> Alcotest.failf "unexpected reject: %s" reason
        | None -> Alcotest.fail "structured verdict was lost")
 ;;
 
@@ -450,7 +450,7 @@ let test_resent_reject_with_reason_is_the_verdict () =
   let call = run_verdict_calls [ verdict_json "REJECT"; verdict_json ~reason:"no test" "REJECT" ] in
   Alcotest.(check bool) "no violation remains" true (Option.is_none call.violation);
   match call.recorded with
-  | Some (AR.Reject "no test") -> ()
+  | Some (AR.Reject { reason = "no test"; flaws = None }) -> ()
   | _ -> Alcotest.fail "the resent REJECT must be the recorded verdict"
 
 let test_resend_that_flips_the_decision_stays_a_violation () =

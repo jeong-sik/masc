@@ -31,6 +31,11 @@ type t =
       refused without another host effect. *)
   | Reject_verdict_requires_reason
   (** A reviewer REJECT verdict arrived with an empty reason. *)
+  | Reject_verdict_flaws_unusable of { detail : string }
+  (** A reviewer REJECT verdict named flaws that make no list; [detail] says
+      why. *)
+  | Approve_verdict_takes_no_flaws
+  (** A reviewer APPROVE verdict named flaws. *)
   | No_metrics_found_for_agent of { agent : string }
   | Invalid_agent_card_action of
       { action_quoted : string (** Already OCaml-quoted ([Printf %S]). *)

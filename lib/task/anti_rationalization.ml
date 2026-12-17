@@ -58,7 +58,10 @@ type lookup_root =
    and turning an approval into a failure is a gate this does not add. *)
 type verdict =
   | Approve of string
-  | Reject of string
+  | Reject of
+      { reason : string
+      ; flaws : Rejection_flaws.t option
+      }
 
 type reviewer_reply =
   { selected_runtime_id : string
@@ -436,7 +439,58 @@ let report_review_verdict_schema : Masc_domain.tool_schema =
 (** Parse review verdict from tool call JSON arguments (deterministic). *)
 type verdict_refusal =
   | Reject_without_reason
+  | Reject_flaws_unusable
+  | Approve_with_flaws
   | Unreadable_verdict
+
+(* [flaws] as the reviewer sent it. Left out or null is no list. A key a flaw
+   holds besides [id] and [description] is ignored. *)
+let flaws_of_args args =
+  let text name fields =
+    match List.assoc_opt name fields with
+    | Some (`String value) -> Some value
+    | Some _ | None -> None
+  in
+  match Json_util.assoc_member_opt "flaws" args with
+  | None | Some `Null -> Ok None
+  | Some (`List values) ->
+    let rec read flaws = function
+      | [] -> Ok (Some (List.rev flaws))
+      | `Assoc fields :: rest ->
+        (match text "id" fields, text "description" fields with
+         | Some id, Some description -> read ({ Rejection_flaws.id; description } :: flaws) rest
+         | (Some _ | None), (Some _ | None) ->
+           Error "each flaw needs a string id and a string description")
+      | _ :: _ -> Error "each flaw is an object with an id and a description"
+    in
+    read [] values
+  | Some _ -> Error "flaws is not a list"
+;;
+
+(* What a Goal lane refuses in a verdict, whole: a Goal verdict states its
+   reason, and only a Task verdict names flaws. *)
+type goal_verdict_fault =
+  | Goal_verdict_without_reason
+  | Goal_verdict_with_flaws
+
+let goal_verdict_fault verdict =
+  let reason, flaws =
+    match verdict with
+    | Approve reason -> reason, None
+    | Reject { reason; flaws } -> reason, flaws
+  in
+  if String.equal (String.trim reason) ""
+  then Some Goal_verdict_without_reason
+  else (
+    match flaws with
+    | Some (_ : Rejection_flaws.t) -> Some Goal_verdict_with_flaws
+    | None -> None)
+;;
+
+let goal_verdict_fault_to_string = function
+  | Goal_verdict_without_reason -> "Goal verdict has no stated reason"
+  | Goal_verdict_with_flaws -> "Goal verdict names flaws, which only a Task verdict takes"
+;;
 
 (* The verdict and, when it is refused, which decision the refused call named:
    one reading of the tool call serves both the error text and the resend rule
@@ -453,18 +507,36 @@ let classify_review_verdict_json (args : Yojson.Safe.t)
       try (match Json_util.assoc_member_opt "reason" args with Some (`String s) -> s | _ -> "") with
       | Yojson.Safe.Util.Type_error _ -> ""
     in
+    (* A tool result the reviewer LLM reads back, so a sentence that guides
+       it is a managed prompt; the pure parse errors stay inline
+       (mechanically-derived validation). *)
     match verdict_str with
-    | "APPROVE" -> Ok (Approve reason)
+    | "APPROVE" ->
+      (match flaws_of_args args with
+       | Ok (None | Some []) -> Ok (Approve reason)
+       | Ok (Some (_ :: _)) | Error (_ : string) ->
+         Error
+           ( Approve_with_flaws
+           , Tool_guidance.to_string Tool_guidance.Approve_verdict_takes_no_flaws ))
     | "REJECT" ->
-      (* A tool result the reviewer LLM reads back, so the sentence is a
-         managed prompt; the pure parse errors below stay inline
-         (mechanically-derived validation). *)
       if String.equal (String.trim reason) ""
       then
         Error
           ( Reject_without_reason
           , Tool_guidance.to_string Tool_guidance.Reject_verdict_requires_reason )
-      else Ok (Reject reason)
+      else (
+        let unusable detail =
+          Error
+            ( Reject_flaws_unusable
+            , Tool_guidance.to_string (Tool_guidance.Reject_verdict_flaws_unusable { detail }) )
+        in
+        match flaws_of_args args with
+        | Ok None -> Ok (Reject { reason; flaws = None })
+        | Ok (Some flaws) ->
+          (match Rejection_flaws.of_list flaws with
+           | Ok flaws -> Ok (Reject { reason; flaws = Some flaws })
+           | Error refusal -> unusable (Rejection_flaws.refusal_to_string refusal))
+        | Error detail -> unusable detail)
     | other -> Error (Unreadable_verdict, sprintf "unexpected review verdict value: %s" other)
   with
   | Yojson.Safe.Util.Type_error (msg, _) ->
@@ -479,14 +551,17 @@ let classify_review_verdict_json (args : Yojson.Safe.t)
 ;;
 
 (* One [report_review_verdict] call against what the review already holds.
-   The verifier may resend a verdict after a parse refusal, and that resend is
-   the verdict only when it carries the decision the refused call named: the
-   one refusal whose decision is known is a REJECT without a reason, so only a
-   REJECT that now carries one is kept. A resend that changes the decision, or
-   follows a refusal whose decision cannot be read, keeps the violation: the
-   evaluator reversed or never stated itself, and the completion gate must not
-   open on that. Only the latest refusal counts: it is the one the resend
-   answers. A second call after a recorded verdict is always a violation. *)
+   The verifier may resend a verdict after a parse refusal. The refusals
+   whose decision is known are a REJECT without a reason or with flaws that
+   cannot be used, and an APPROVE that names flaws; a resend of the same
+   decision is kept. The refusal of an APPROVE that names flaws also offers
+   a REJECT that names the flaws that block, and that resend is kept too: a
+   REJECT leaves the completion gate shut. A refused REJECT resent as
+   APPROVE, or a resend after a refusal whose decision cannot be read, keeps
+   the violation: the evaluator reversed or never stated itself, and the
+   completion gate must not open on that. Only the latest refusal counts: it
+   is the one the resend answers. A second call after a recorded verdict is
+   always a violation. *)
 type verdict_call =
   { recorded : verdict option
   ; refusal : verdict_refusal option
@@ -500,10 +575,12 @@ type verdict_answer =
 
 let empty_verdict_call = { recorded = None; refusal = None; violation = None }
 
-let resend_keeps_refused_decision refusal verdict =
+let resend_answers_refusal refusal verdict =
   match refusal, verdict with
-  | Reject_without_reason, Reject _ -> true
-  | Reject_without_reason, Approve _ | Unreadable_verdict, (Approve _ | Reject _) -> false
+  | (Reject_without_reason | Reject_flaws_unusable), Reject _
+  | Approve_with_flaws, (Approve _ | Reject _) -> true
+  | (Reject_without_reason | Reject_flaws_unusable), Approve _
+  | Unreadable_verdict, (Approve _ | Reject _) -> false
 ;;
 
 let step_verdict_call call args =
@@ -521,7 +598,7 @@ let step_verdict_call call args =
        let violation =
          match call.refusal with
          | None -> call.violation
-         | Some refusal when resend_keeps_refused_decision refusal verdict -> None
+         | Some refusal when resend_answers_refusal refusal verdict -> None
          | Some _ -> call.violation
        in
        { call with recorded = Some verdict; violation }, Verdict_recorded verdict
@@ -941,7 +1018,7 @@ let run_with_execution_policy ~execution_policy
                 "LLM approved runtime=%s reason=%s"
                 slot
                 reason
-            | Reject reason ->
+            | Reject { reason; flaws = _ } ->
               task_info
                 "LLM rejected runtime=%s reason=%s"
                 slot

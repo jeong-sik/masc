@@ -64,6 +64,7 @@ let make_task ~id ~status : D.task =
   ; contract = None
   ; handoff_context = None
   ; cycle_count = 0
+  ; flaw_rejections = []
   ; execution_links = Masc_domain.no_execution_links
   }
 ;;
@@ -729,7 +730,7 @@ let test_verdict_activity_tracks_the_committed_terminal () =
               [ "task.claimed"; "task.started"; "task.submit_for_verification"; terminal_kind ]
               (List.map (fun (event : Activity_graph.event) -> event.kind) events))))
     [ D.Verdict_approved, "done", "task.approved"
-    ; D.Verdict_rejected { reason = "the evidence does not show it" },
+    ; D.Verdict_rejected { reason = "the evidence does not show it"; flaws = None },
         "in_progress", "task.rejected"
     ]
 ;;

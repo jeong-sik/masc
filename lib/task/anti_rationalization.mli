@@ -79,7 +79,13 @@ type lookup_root =
     refused without it. *)
 type verdict =
   | Approve of string
-  | Reject of string
+  | Reject of
+      { reason : string
+      ; flaws : Rejection_flaws.t option
+            (** [None] when the reviewer named no flaws. A Goal verdict names
+                none (RFC a-production-template-brings-qualified-desks-and-typed-checks
+                D5). *)
+      }
 
 type reviewer_reply =
   { selected_runtime_id : string
@@ -365,7 +371,19 @@ val report_tool_name : string
 type verdict_refusal =
   | Reject_without_reason
       (** The refused call named REJECT and gave no reason. *)
+  | Reject_flaws_unusable
+      (** The refused call named REJECT with flaws that make no list: an
+          empty list, a blank id or description, or an id named twice. *)
+  | Approve_with_flaws  (** The refused call named APPROVE and flaws. *)
   | Unreadable_verdict  (** The refused call named no decision that can be read. *)
+
+(** Why a Goal lane refuses a verdict whole. *)
+type goal_verdict_fault =
+  | Goal_verdict_without_reason
+  | Goal_verdict_with_flaws  (** Only a Task verdict names flaws. *)
+
+val goal_verdict_fault : verdict -> goal_verdict_fault option
+val goal_verdict_fault_to_string : goal_verdict_fault -> string
 
 (** What one review's [report_review_verdict] calls have established. *)
 type verdict_call =
@@ -385,7 +403,8 @@ val empty_verdict_call : verdict_call
 val step_verdict_call : verdict_call -> Yojson.Safe.t -> verdict_call * verdict_answer
 (** Apply one verdict call. A verdict sent after a parse refusal clears the
     violation only when it carries the refused call's decision (a REJECT
-    without a reason resent as a REJECT with one). A changed decision, a
+    without a reason, or with flaws that make no list, resent as a REJECT;
+    an APPROVE that named flaws resent as an APPROVE). A changed decision, a
     resend after an unreadable refusal, and any call after a recorded verdict
     keep or set the violation. Only the latest refusal counts. *)
 

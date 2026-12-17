@@ -90,6 +90,7 @@ module For_testing : sig
       ; model_absent_runtimes : string list
         }
     | Verdict_without_reason
+    | Verdict_with_flaws  (** Only a Task verdict names flaws. *)
     | Commit_refused of { detail : string }
 
   (** How one review ended. [Deferred] carries why no verdict was committed;

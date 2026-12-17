@@ -913,7 +913,7 @@ next hourly ad or campaign and before the programme ends:
 1. One clip of the reel with `kind = "ad"`, at any minute: the one aired
    longest ago on that channel, on the hour or between chapters, and one that
    never aired first. It takes no hourly minute and does not start an hourly
-   ad's four-hour rest. An hourly ad or campaign that airs after the chapter's
+   ad's `timed_rest_seconds` rest. An hourly ad or campaign that airs after the chapter's
    end stands for it. If neither the song nor the next unit fits between this
    ad and an hourly one ahead, it is left out and the hourly one stands for it.
 2. The first eight bars of the channel's signal, counted as 4/4 at its `bpm`.
@@ -1139,8 +1139,8 @@ channel. A preview consumes no time. A skipped start still counts across
 restarts. The default is 0 and the maximum is 3,600 seconds.
 
 To air one notice at set times instead, list minutes of the hour under
-`[station]`, for example `timed_minutes = [0, 30]`. Each minute opens an
-eight-minute window. The first gap inside it airs one station ID or promo
+`[station]`, for example `timed_minutes = [0, 30]`. Each minute opens a
+window of `timed_window_seconds` (default 480, from 60 to 1,800). The first gap inside it airs one station ID or promo
 ahead of any song, if the channel has one that fits. A timed advert or campaign that is due or has started in
 that window takes its place. Notices rest at every other time, and
 introduced station originals and the music reserve below cover a quiet
@@ -1155,8 +1155,14 @@ Without notices the station is quiet when nothing fits before a timed spot
 or the end of a programme, and between windows once every song has aired
 and no reserve is set up. Set `panel_pickup_hold_seconds` as well, or a
 guest's reply keeps songs off the air until the presenter returns. Windows
-must be more than eight minutes apart. The default is an empty list, which
+must be further apart than `timed_window_seconds`. The default is an empty list, which
 keeps notices as ordinary fill.
+
+With `timed_minutes`, every timed advert and campaign in `station-breaks.json`
+must name one of those minutes. Otherwise the station refuses the library and
+airs only its IDs until the library or the list changes. After it airs, a
+timed advert or campaign rests on that channel for `timed_rest_seconds`
+(default 14,400, from 0 to 86,400).
 
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than
@@ -1280,15 +1286,15 @@ channel or month filter includes every channel or month. Empty filters are
 invalid. Keep one unrestricted ID in the plan for a short cut to the next
 programme. The clock can shorten that ID at handover.
 
-Within eight minutes of a scheduled minute the desk can use an idle boundary
+Within `timed_window_seconds` of a scheduled minute the desk can use an idle boundary
 or a completed song before a host line. A live conversation, a request from
 the current programme or too little time left defers the insert. Earlier
 requests stay in the inbox and take priority again during review or when a
 reply is queued. This also applies to weather reports. Without scheduled
 handovers, every pending request takes priority. Missed slots expire.
 The ledger prevents double delivery in the same slot across worker restarts.
-The same ad or campaign recording has a four-hour rest between slots per
-channel. Spot selection cannot fix the presenter's choice of the next song.
+The same ad or campaign recording rests `timed_rest_seconds` (four hours by
+default) between slots per channel. Spot selection cannot fix the presenter's choice of the next song.
 
 Run the preparation command with `--stage-only` to review
 `station-breaks.next.json` before replacing the active file on the same
@@ -1394,7 +1400,7 @@ local `first_slot` and `last_slot`, `minute`, material `kinds`, number of
 `slots`, distinct `recordings` and the minimum number `missing`. A campaign
 and ad sharing one minute compete for one slot. The check starts on the
 current local date, carries across programme and month boundaries and allows
-for the whole eight-minute grace period. Only scheduled minutes with an
+for the whole `timed_window_seconds` grace period. Only scheduled minutes with an
 eligible recording that fits at the start count. It makes no assumptions
 about which recording the presenter will hear. An empty list means the
 check found no definite shortage. Check the actual playout log for delivery.

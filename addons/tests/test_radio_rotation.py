@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 from editorial import _preview
+from models import TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS
 from station_breaks import Rotation, StationClip
 
 
@@ -22,7 +23,7 @@ class TimedRotationTests(unittest.TestCase):
     def months(self, clips, *, periods=(), day=date(2026, 12, 14), tz=None, missing=()):
         shows = [SimpleNamespace(start_hour=a, end_hour=b) for a, b in periods]
         station = SimpleNamespace(id="main", shows=shows)
-        return _preview(station, tz or self.seoul, day, clips, {c.filename for c in clips} - set(missing))
+        return _preview(station, tz or self.seoul, TIMED_WINDOW_SECONDS, TIMED_REST_SECONDS, day, clips, {c.filename for c in clips} - set(missing))
 
     def test_quiet_hourly_gap_with_two_approved_campaigns(self):
         clips = [self.clip("winter"), self.clip("december", months=(12,))]

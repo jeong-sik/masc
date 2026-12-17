@@ -7,20 +7,20 @@ from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from models import TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS, PlaybackMode, SignalKind, identity, programme_window
+from models import PlaybackMode, SignalKind, identity, programme_window
 
 
-def _first_slot(clip, channel, begin, end, tz, scheduled, *, continuous):
+def _first_slot(clip, channel, begin, end, tz, window, scheduled, *, continuous):
     """Could one full play fit this programme, before other live obligations?"""
     rule = clip.rotation
     at = max(begin, rule.start) if rule.start is not None else begin
     if at >= end:
         return False
-    if rule.minute is not None and rule.due_at(at, tz) is None:
+    if rule.minute is not None and rule.due_at(at, tz, window) is None:
         # A programme may open inside the grace period. Otherwise try the
         # next real wall-clock slot, even when the offset changes by 30 minutes.
         at = next((slot for slot in scheduled[rule.minute] if slot >= at), end)
-        if at >= end or rule.due_at(at, tz) is None:
+        if at >= end or rule.due_at(at, tz, window) is None:
             return False
     # A continuous channel can finish a play past midnight on the next day.
     # Rotation.eligible still checks the full duration against campaign dates and months.
@@ -71,7 +71,7 @@ def _scheduled_times(day, minute, tz):
     return sorted(instants)
 
 
-def _timed_shortages(ch, tz, scheduled, slots, timed, recent, shortages):
+def _timed_shortages(ch, tz, window, rest, scheduled, slots, timed, recent, shortages):
     """Find groups of scheduled minutes that cannot all be filled, even if every break is free."""
     for minute, clips in timed.items():
         history = recent[minute]
@@ -79,14 +79,14 @@ def _timed_shortages(ch, tz, scheduled, slots, timed, recent, shortages):
             end = next((b for a, b in slots if a <= at < b), None)
             if end is None:
                 continue
-            pool = {c.filename: c for c in clips if c.rotation.due_at(at, tz) == at
+            pool = {c.filename: c for c in clips if c.rotation.due_at(at, tz, window) == at
                     and c.rotation.eligible(ch.id, at, tz, c.duration)}
             if not pool or (ch.shows and all(at + c.duration > end for c in pool.values())):
                 continue
             # Use the full grace period and overestimate the available
             # pool at handover. Even the most favourable timing cannot
             # reuse a recording inside this interval.
-            while history and at + TIMED_WINDOW_SECONDS - history[0][0] > TIMED_REST_SECONDS:
+            while history and at + window - history[0][0] > rest:
                 history.popleft()
             history.append((at, pool))
             choices = {}
@@ -103,7 +103,7 @@ def _timed_shortages(ch, tz, scheduled, slots, timed, recent, shortages):
                 }
 
 
-def _preview(ch, tz, today, library, available):
+def _preview(ch, tz, window, rest, today, library, available):
     clips = [c for c in library if not c.rotation.channels or ch.id in c.rotation.channels]
     expected = {"bumper", "original"} | {c.rotation.kind for c in clips}
     periods = [(s.start_hour, s.end_hour) for s in ch.shows] or [(0, 24)]
@@ -131,7 +131,7 @@ def _preview(ch, tz, today, library, available):
             scheduled = {minute: _scheduled_times(day, minute, tz) for minute in timed}
             kinds = set()
             for clip in candidates:
-                if any(_first_slot(clip, ch.id, a, b, tz, scheduled, continuous=not ch.shows)
+                if any(_first_slot(clip, ch.id, a, b, tz, window, scheduled, continuous=not ch.shows)
                        for a, b in slots):
                     used[clip.filename] = clip.rotation.kind
                     kinds.add(clip.rotation.kind)
@@ -141,7 +141,7 @@ def _preview(ch, tz, today, library, available):
                         else:
                             dates[clip.filename][1] = day.isoformat()
             if day >= today:
-                _timed_shortages(ch, tz, scheduled, slots, timed, recent, shortages)
+                _timed_shortages(ch, tz, window, rest, scheduled, slots, timed, recent, shortages)
                 for kind in sorted(expected - kinds):
                     gaps.setdefault(kind, day.isoformat())
             day += timedelta(days=1)
@@ -201,7 +201,7 @@ def _build(st, now, reel, error):
     for ch in st.channels:
         if not ch.enabled or not (ch.shows or ch.default_host):
             continue
-        forecast = _preview(ch, tz, day, clips, available)
+        forecast = _preview(ch, tz, st.timed_window_seconds, st.timed_rest_seconds, day, clips, available)
         materials = {row["month"]: row["materials"] for row in forecast}
         months = [{k: v for k, v in row.items() if k != "materials"} for row in forecast]
         # An ongoing gap stays one alert as today advances. Counts are a stock

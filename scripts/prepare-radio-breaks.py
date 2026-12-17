@@ -19,9 +19,9 @@ import tomllib
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
 from listening import interval_seconds, master_path
-from models import MAX_CONFIG_BYTES, directory, plain, read_private_file, spoken
+from models import MAX_CONFIG_BYTES, StationConfig, directory, plain, read_private_file, spoken
 from spot_mix import probe_audio_duration
-from station_breaks import Rotation, load_breaks_document
+from station_breaks import Rotation, check_timed_minute, load_breaks_document
 from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
 
 
@@ -139,6 +139,10 @@ async def main():
     if not isinstance(plan, list) or not plan or not all(isinstance(r, dict) for r in plan):
         raise ValueError("Provide a list of station announcements")
     policies = [Rotation.parse(row) for row in plan]
+    # The worker refuses a library whose campaign or ad misses the station's windows.
+    timed_minutes = StationConfig.load(root / "station.toml").timed_minutes
+    for policy in policies:
+        check_timed_minute(policy, timed_minutes)
     clips = []
     active = root / "station-breaks.json"
     stage = args.stage_only or args.stage_additions
@@ -150,7 +154,7 @@ async def main():
         if not isinstance(approved, dict) or approved.get("version") != 2:
             raise ValueError("Additions need an approved version 2 library")
         with tempfile.TemporaryDirectory() as scratch:
-            load_breaks_document(approved, root, Path(scratch))
+            load_breaks_document(approved, root, Path(scratch), timed_minutes=timed_minutes)
         clips.extend(approved["clips"])
         print("Base station-breaks.json SHA-256", hashlib.sha256(previous).hexdigest(), flush=True)
     elif not any(p.evergreen_notice for p in policies) or not any(p.kind == "original" for p in policies):
@@ -228,7 +232,7 @@ async def main():
         # Files can change between the first checks and a long synthesis.
         if args.stage_additions:
             with tempfile.TemporaryDirectory() as scratch:
-                load_breaks_document(candidate, root, Path(scratch))
+                load_breaks_document(candidate, root, Path(scratch), timed_minutes=timed_minutes)
             if read_private_file(active) != previous:
                 raise ValueError("Station library changed during preparation. Review the current files and retry.")
         if review_copy(target_index) != reviewing:

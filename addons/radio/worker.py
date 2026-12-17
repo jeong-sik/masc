@@ -3700,9 +3700,18 @@ def _break_revision(data_dir: Path | None):
 
 async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous):
     # Validate in the background. Mutate the live pointer only on the air loop.
+    # A change of timed_minutes checks the same file again: its minutes must still fit.
+    try:
+        # Reading the station can reload dynamic channels from the store.
+        minutes = air.config.station.timed_minutes
+    except sqlite3.Error as exc:
+        # The reel did not change. The next pass reads the minutes again.
+        LOG.warning("Station settings unread (%s). Station library check waits.", type(exc).__name__)
+        return previous
     try:
         revision = _break_revision(data_dir)
-        if revision == previous and not air.breaks_error and (revision is not None or not air.uses_station_breaks):
+        seen = (revision, minutes)
+        if seen == previous and not air.breaks_error and (revision is not None or not air.uses_station_breaks):
             return previous
         if revision is not None and air.store.get_meta("station_reel_required") != "yes":
             air.store.set_meta("station_reel_required", "yes")
@@ -3712,7 +3721,8 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
         except sqlite3.Error:
             LOG.warning("Duration cache unavailable. Measuring the library again.")
             measurements = {}
-        replacement = await asyncio.to_thread(load_breaks, data_dir, air.store.audio_dir, measurements=measurements)
+        replacement = await asyncio.to_thread(load_breaks, data_dir, air.store.audio_dir, timed_minutes=minutes,
+                                              measurements=measurements)
         if replacement is None and air.uses_station_breaks:
             raise ValueError("Active station library was removed")
         if revision != _break_revision(data_dir):
@@ -3747,7 +3757,7 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
                     LOG.warning("Playing validated station clips without duration cache (%s)", type(exc).__name__)
         air.breaks = replacement
         air.breaks_error = False
-        return revision
+        return seen
     except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError) as exc:
         if not air.breaks_error:
             LOG.error("Station calendar unavailable (%s). Using station IDs.", type(exc).__name__)

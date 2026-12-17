@@ -18,17 +18,17 @@ import re
 import secrets
 import shutil
 
-from models import AIR_TICK_SECONDS, TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS, plain, read_private_file, slug, spoken
+from models import AIR_TICK_SECONDS, plain, read_private_file, slug, spoken
 from spot_mix import probe_audio_duration
 from voice import HandoverTone, MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
 
-def timed_slot(minutes: tuple[int, ...], now: float, tz) -> float | None:
-    """When the booked window open at `now` began, or None between windows."""
+def timed_slot(minutes: tuple[int, ...], now: float, tz, window: int) -> float | None:
+    """When the booked window open at `now` began, or None between windows of `window` seconds."""
     second = math.floor(now)
     local = datetime.fromtimestamp(second, tz)
     elapsed = min(((local.minute - minute) % 60) * 60 + local.second for minute in minutes)
-    return second - elapsed if elapsed < TIMED_WINDOW_SECONDS else None
+    return second - elapsed if elapsed < window else None
 
 
 def _instant(value: str) -> float:
@@ -108,14 +108,15 @@ class Rotation:
                 return False
         return True
 
-    def due_at(self, now: float, tz) -> float | None:
+    def due_at(self, now: float, tz, window: int) -> float | None:
+        """The slot this rule's minute opened, while its window of `window` seconds is open."""
         if self.minute is None:
             return None
         # Use the same whole second for the local minute and the slot key.
         second = math.floor(now)
         local = datetime.fromtimestamp(second, tz)
         elapsed = ((local.minute - self.minute) % 60) * 60 + local.second
-        if elapsed >= TIMED_WINDOW_SECONDS:
+        if elapsed >= window:
             return None
         slot = second - elapsed
         # A late handoff cannot backdate an ad into the previous campaign.
@@ -144,10 +145,11 @@ class TimedOpening:
     slot: float
     spot: StationClip
     programme_end: float
+    window: int
 
     def reachable(self, channel: str, at: float, tz) -> bool:
         return at < self.earliest or (
-            self.spot.rotation.due_at(at, tz) == self.slot
+            self.spot.rotation.due_at(at, tz, self.window) == self.slot
             and at + self.spot.duration <= self.programme_end
             and self.spot.rotation.eligible(channel, at, tz, self.spot.duration)
         )
@@ -246,7 +248,7 @@ class StationBreaks:
             if clip.rotation.eligible(channel, now, tz, clip.duration) and self.available(clip.filename):
                 yield clip
 
-    def next_timed_at(self, channel: str, after: float, tz) -> float | None:
+    def next_timed_at(self, channel: str, after: float, tz, window: int) -> float | None:
         """The next hourly minute, later than `after`, at which a timed spot may air here."""
         if self.suspended:
             return None
@@ -260,7 +262,7 @@ class StationBreaks:
             slot = hour_start + clip.rotation.minute * 60
             if slot <= after:
                 slot += 3600
-            if clip.rotation.due_at(slot, tz) == slot and clip.rotation.eligible(channel, slot, tz, clip.duration):
+            if clip.rotation.due_at(slot, tz, window) == slot and clip.rotation.eligible(channel, slot, tz, clip.duration):
                 slots.append(slot)
         return min(slots, default=None)
 
@@ -291,7 +293,7 @@ class StationBreaks:
         return self.notice_order.setdefault(channel, {})
 
     def select(self, channel: str, *, music: bool, remaining: float | None,
-               now: float, tz, timed: bool = False, last_slot: float | None = None,
+               now: float, tz, timed_window: int | None = None, last_slot: float | None = None,
                recent_timed: set[str] | None = None, preferred: StationClip | None = None,
                recent_notices: set[str] | None = None,
                played_at: Callable[[float], frozenset[str]] | None = None, held: frozenset[str] | None = None,
@@ -299,9 +301,10 @@ class StationBreaks:
         history = self.recent.setdefault((channel, music), [])
         valid = []
         for clip in self.eligible(channel, now, tz):
-            if (clip.music_after is not None) != music or (clip.rotation.minute is not None) != timed:
+            # A timed pick carries its window. Any other pick takes only untimed clips.
+            if (clip.music_after is not None) != music or (clip.rotation.minute is not None) != (timed_window is not None):
                 continue
-            if not music and not timed and recent_notices and clip.filename in recent_notices:
+            if not music and timed_window is None and recent_notices and clip.filename in recent_notices:
                 continue
             if opening and not opening.reachable(channel, now + clip.duration, tz):
                 continue
@@ -315,8 +318,8 @@ class StationBreaks:
                 played = played_at(now + clip.music_after)
                 if clip.filename in played or clip.original_sha256 in played:
                     continue
-            if timed:
-                slot = clip.rotation.due_at(now, tz)
+            if timed_window is not None:
+                slot = clip.rotation.due_at(now, tz, timed_window)
                 if (slot is None or (last_slot is not None and slot <= last_slot)
                         or (recent_timed and clip.filename in recent_timed)):
                     continue
@@ -324,12 +327,12 @@ class StationBreaks:
         if remaining is not None:
             # Only an evergreen ID may be shortened at the exact programme cut.
             fitting = [c for c in valid if c.duration <= remaining]
-            if not fitting and not music and not timed:
+            if not fitting and not music and timed_window is None:
                 fitting = sorted((c for c in valid if c.rotation.evergreen_notice), key=lambda c: c.duration)[:1]
             valid = fitting
         if not valid:
             return None
-        if not music and not timed:
+        if not music and timed_window is None:
             order = self._notices(channel, retry=for_start)
             choices = [c for c in valid if c.filename not in order]
             if not choices:
@@ -360,8 +363,9 @@ class StationBreaks:
         aired = {name: turn for turn, name in enumerate(order(channel, [c.filename for c in ads]))}
         return min(ads, key=lambda c: aired.get(c.filename, -1))
 
-    def missed_opening(self, report: StationClip, *, channel: str, now: float, tz, remaining: float | None,
-                       last_slot: float | None, recent_timed: dict[str, float]) -> TimedOpening | None:
+    def missed_opening(self, report: StationClip, *, channel: str, now: float, tz, window: int, rest: int,
+                       remaining: float | None, last_slot: float | None,
+                       recent_timed: dict[str, float]) -> TimedOpening | None:
         """Return the next opening a report would miss. The normal rotation still picks each clip."""
         after = now + report.duration + AIR_TICK_SECONDS
         end = now + remaining if remaining is not None else math.inf
@@ -373,16 +377,16 @@ class StationBreaks:
             rule = spot.rotation
             if rule.minute is None:
                 continue
-            rested = recent_timed.get(spot.filename, -math.inf) + TIMED_REST_SECONDS
+            rested = recent_timed.get(spot.filename, -math.inf) + rest
             for edge in edges:
                 first = max(edge, rested)
                 if first > after:
                     break
-                slot = rule.due_at(first, tz)
+                slot = rule.due_at(first, tz, window)
                 if (slot is None or (last_slot is not None and slot <= last_slot)
                         or first + spot.duration > end or not rule.eligible(channel, first, tz, spot.duration)):
                     continue
-                opening = TimedOpening(first, slot, spot, end)
+                opening = TimedOpening(first, slot, spot, end, window)
                 if opening.reachable(channel, after, tz):
                     break
                 if (target is None or first < target.earliest) and self.can_supply(spot.filename):
@@ -425,7 +429,13 @@ class StationBreaks:
         del history[:-8]
 
 
-def load_breaks(data_dir: Path | None, audio_dir: Path, *,
+def check_timed_minute(rule: Rotation, timed_minutes: tuple[int, ...]) -> None:
+    """With booked windows, a campaign or ad must air at one of them. Empty books none."""
+    if timed_minutes and rule.minute is not None and rule.minute not in timed_minutes:
+        raise ValueError("A campaign or ad must air at one of the station's timed_minutes")
+
+
+def load_breaks(data_dir: Path | None, audio_dir: Path, *, timed_minutes: tuple[int, ...],
                 measurements: dict[str, float] | None = None,
                 ffmpeg: str | None = None) -> StationBreaks | None:
     if data_dir is None:
@@ -436,14 +446,18 @@ def load_breaks(data_dir: Path | None, audio_dir: Path, *,
     except FileNotFoundError:
         return None
     return load_breaks_document(
-        json.loads(raw), data_dir, audio_dir, measurements=measurements, ffmpeg=ffmpeg,
+        json.loads(raw), data_dir, audio_dir, timed_minutes=timed_minutes, measurements=measurements, ffmpeg=ffmpeg,
     )
 
 
-def load_breaks_document(doc: dict, data_dir: Path, audio_dir: Path, *,
+def load_breaks_document(doc: dict, data_dir: Path, audio_dir: Path, *, timed_minutes: tuple[int, ...],
                          measurements: dict[str, float] | None = None,
                          ffmpeg: str | None = None) -> StationBreaks:
-    """Validate and materialize a single snapshot for the worker or offline editor."""
+    """Validate and materialize a single snapshot for the worker or offline editor.
+
+    With `timed_minutes`, every campaign and ad must air at one of them. Empty
+    means the station books no windows, and each clip keeps its own minute.
+    """
     if (not isinstance(doc, dict) or type(doc.get("version")) is not int
             or doc["version"] not in (1, 2) or not isinstance(doc.get("clips"), list)):
         raise ValueError("Invalid station-breaks.json")
@@ -468,6 +482,7 @@ def load_breaks_document(doc: dict, data_dir: Path, audio_dir: Path, *,
                   else Rotation("original" if offset is not None else "bumper"))
         if (policy.kind == "original") != (offset is not None):
             raise ValueError("Only an introduced original may contain music")
+        check_timed_minute(policy, timed_minutes)
         source = row.get("original_sha256")
         if "original_sha256" in row and (
             offset is None or not isinstance(source, str) or not re.fullmatch(r"[a-f0-9]{64}", source)

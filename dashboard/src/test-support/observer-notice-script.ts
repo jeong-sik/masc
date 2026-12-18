@@ -15,7 +15,7 @@ export type ReadName = (typeof FIVE_READS)[number]
 /** The GraphQL operation each read sends. */
 export const READ_OPERATION: Readonly<Record<ReadName, string>> = {
   patchbay: 'PatchbayRelayQuery',
-  host_disk: 'ShellStateHostDiskObservationQuery',
+  host_disk: 'ShellStateHostDiskQuery',
   tool_approvals: 'KeeperToolApprovalsQuery',
   gate_queue: 'DashboardGateQueueQuery',
   pulse_keepers: 'PulseDataKeepersQuery',

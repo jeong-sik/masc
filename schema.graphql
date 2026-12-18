@@ -1223,7 +1223,6 @@ type DashboardShell {
   groups: [DashboardShellGroup!]!
   capabilities: [String!]!
   configResolution: DashboardShellConfigResolution
-  diskObservation: DashboardShellDiskObservation
 }
 
 type DashboardShellConfigPathItem {
@@ -6352,6 +6351,7 @@ type Query {
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   dashboardShell(light: Boolean): DashboardShell!
+  hostDisk: DashboardShellDiskObservation
   sharedStorage: [SharedStorageFolder!]!
   sharedStorageCandidates: [SharedStorageCandidate!]!
   sharedStorageAddons: [SharedStorageAddon!]!

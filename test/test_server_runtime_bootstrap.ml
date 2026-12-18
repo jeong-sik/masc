@@ -1538,6 +1538,13 @@ let test_fleet_projections_read_each_keeper_meta_once () =
           "one read of the Keeper's metadata per Tools projection" 1.0 tools_reads;
         Alcotest.(check bool) "Tools omits the unconsumed reaction ledger" true
           (not (List.mem_assoc "keeper_reaction_ledger" (to_assoc tools)));
+        (* The disk is read from Query.hostDisk. A projection that carried it
+           would change at every probe, with nothing a Shell reader draws. *)
+        List.iter
+          (fun (name, projection) ->
+            Alcotest.(check bool) (name ^ " carries no disk reading") false
+              (List.mem_assoc "disk_observation" (to_assoc projection)))
+          [ "light", light; "full", full; "Tools", tools ];
         let (_ : Yojson.Safe.t), health_reads =
           reads_during (fun () ->
             Server_routes_http_runtime.make_health_json

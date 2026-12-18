@@ -95,7 +95,6 @@ export interface DashboardRuntimeResolution {
   keeper_runtime: KeeperRuntimeResolved | null
   fleet_safety: DashboardFleetSafetyHealth | null
   fd_accountant: DashboardFdAccountant | null
-  disk_observation: DashboardDiskObservation | null
 }
 
 export interface DashboardFdAccountant {
@@ -114,26 +113,6 @@ export interface DashboardFdResourceError {
   kind: string
   error: string
   count: number
-}
-
-export interface DashboardDiskObservation {
-  mode: string | null
-  masc_root: string | null
-  storage_space_exhaustion_observations_total: number | null
-  last_storage_space_exhaustion_ts: number | null
-  filesystem: DashboardDiskFilesystemObservation | null
-}
-
-export interface DashboardDiskFilesystemObservation {
-  path: string | null
-  filesystem: string | null
-  mounted_on: string | null
-  total_bytes: number | null
-  used_bytes: number | null
-  available_bytes: number | null
-  capacity_percent: number | null
-  available_percent: number | null
-  error: string | null
 }
 
 export interface DashboardFleetSafetyHealth {

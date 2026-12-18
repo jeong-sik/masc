@@ -83,8 +83,7 @@
       "note": "The disk reading crosses a 0.5% step.",
       "inputs": [{"kind": "direct_commit", "producer": "host_disk_observer", "topic": "host_disk"}],
       "frames": [
-        {"kind": "notice", "topic": "host_disk"},
-        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"}
+        {"kind": "notice", "topic": "host_disk"}
       ],
       "reads": {"host_disk": "declared"}
     },
@@ -315,7 +314,7 @@
       "id": "s1.shell_changed_body",
       "at_ms": 58000,
       "change": null,
-      "note": "The Shell is rebuilt and its body changes outside diskObservation.",
+      "note": "The Shell is rebuilt and its body changes.",
       "inputs": [{"kind": "input", "input": {"tag": "Workspace_agent_signal", "agent": "a1"}}],
       "frames": [
         {"kind": "notice", "topic": "ide_presence"},

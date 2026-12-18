@@ -36,9 +36,9 @@ import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/w
 import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
 import type { ShellPlanningAwaitingGoalsQuery } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
 import type {
-  ShellStateHostDiskObservationQuery,
-  ShellStateHostDiskObservationQuery$data,
-} from '../__generated__/ShellStateHostDiskObservationQuery.graphql'
+  ShellStateHostDiskQuery,
+  ShellStateHostDiskQuery$data,
+} from '../__generated__/ShellStateHostDiskQuery.graphql'
 import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerificationRequestsQuery.graphql'
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
@@ -447,6 +447,21 @@ export interface HostDiskObservation {
   readonly filesystem: HostDiskFilesystem | null
 }
 
+/**
+ * The part of a disk observation the top bar draws: the server's judgement, the ENOSPC count, a probe
+ * error and the used share. The top bar asks `hostDisk` for these alone; the Infra screen decodes the
+ * whole observation from its own read.
+ */
+export interface DiskPressureReading {
+  readonly status: CodeRead<DiskStatus>
+  readonly healthStatus: string | null
+  readonly exhaustionTotal: number | null
+  readonly filesystem: {
+    readonly capacityPercent: number | null
+    readonly error: string | null
+  } | null
+}
+
 export type DiskPressureLevel = 'ok' | 'warning' | 'critical' | 'exhausted' | 'unavailable'
 
 export interface DiskPressureSummary {
@@ -511,7 +526,7 @@ export function decodeDiskObservation(raw: unknown): HostDiskObservation | null 
  * owns the window (`Keeper_disk_pressure.classify_health`) and announces when
  * it ends, so the browser does not time it with its own clock.
  */
-export function isEnospcExhausted(obs: HostDiskObservation | null): boolean {
+export function isEnospcExhausted(obs: DiskPressureReading | null): boolean {
   return obs?.healthStatus === 'exhausted_enospc'
 }
 
@@ -523,7 +538,7 @@ export function isEnospcExhausted(obs: HostDiskObservation | null): boolean {
  * when the used capacity crosses a half percent, fine enough for the
  * whole-percent label.
  */
-export function classifyDiskPressure(obs: HostDiskObservation | null): DiskPressureSummary {
+export function classifyDiskPressure(obs: DiskPressureReading | null): DiskPressureSummary {
   if (!obs) {
     return { level: 'ok', label: '', detail: '' }
   }
@@ -583,53 +598,33 @@ export function classifyDiskPressure(obs: HostDiskObservation | null): DiskPress
   }
 }
 
-export const hostDiskObservation = signal<HostDiskObservation | null>(null)
+export const hostDiskReading = signal<DiskPressureReading | null>(null)
 export const diskPressureSummary = computed<DiskPressureSummary>(() =>
-  classifyDiskPressure(hostDiskObservation.value),
+  classifyDiskPressure(hostDiskReading.value),
 )
 
-const shellStateHostDiskObservationQuery = graphql`
-  query ShellStateHostDiskObservationQuery {
-    dashboardShell(light: true) {
-      diskObservation {
-        mascRoot
-        status
-        healthStatus
-        statusReasons
-        exhaustionTotal
-        lastExhaustionTs
-        filesystem {
-          __typename
-          ... on DashboardShellDiskFilesystemMeasured {
-            path
-            filesystem
-            mountedOn
-            totalBytes
-            usedBytes
-            availableBytes
-            capacityPercent
-            availablePercent
-          }
-          ... on DashboardShellDiskFilesystemProbeError {
-            error
-          }
+const shellStateHostDiskQuery = graphql`
+  query ShellStateHostDiskQuery {
+    hostDisk {
+      status
+      healthStatus
+      exhaustionTotal
+      filesystem {
+        __typename
+        ... on DashboardShellDiskFilesystemMeasured {
+          capacityPercent
+        }
+        ... on DashboardShellDiskFilesystemProbeError {
+          error
         }
       }
     }
   }
 `
 
-function parseByteCountString(raw: string | null | undefined): number | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (trimmed.length === 0) return null
-  const n = Number(trimmed)
-  return Number.isFinite(n) && n >= 0 ? n : null
-}
+type RelayHostDisk = NonNullable<ShellStateHostDiskQuery$data['hostDisk']>
 
-function mapRelayDiskStatus(
-  status: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['status'],
-): CodeRead<DiskStatus> {
+function mapRelayDiskStatus(status: RelayHostDisk['status']): CodeRead<DiskStatus> {
   switch (status) {
     case 'OK':
       return { kind: 'known', code: 'ok' }
@@ -649,9 +644,7 @@ function mapRelayDiskStatus(
   }
 }
 
-function mapRelayDiskHealthStatus(
-  health: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['healthStatus'],
-): string | null {
+function mapRelayDiskHealthStatus(health: RelayHostDisk['healthStatus']): string | null {
   switch (health) {
     case 'HEALTHY':
       return 'healthy'
@@ -670,97 +663,36 @@ function mapRelayDiskHealthStatus(
   }
 }
 
-function mapRelayDiskStatusReason(
-  reason: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['statusReasons'][number],
-): SentCode<DiskStatusReason> | null {
-  switch (reason) {
-    case 'LOW_DISK_SPACE':
-      return { kind: 'known', code: 'low_disk_space' }
-    case 'CRITICAL_DISK_SPACE':
-      return { kind: 'known', code: 'critical_disk_space' }
-    case 'DISK_PROBE_UNAVAILABLE':
-      return { kind: 'known', code: 'disk_probe_unavailable' }
-    case 'STORAGE_SPACE_EXHAUSTED_ENOSPC':
-      return { kind: 'known', code: 'storage_space_exhausted_enospc' }
-    default: {
-      const _: '%future added value' = reason
-      const raw = asNonEmptyString(String(_))
-      return raw ? { kind: 'unknown', raw } : null
-    }
-  }
-}
-
 function mapRelayDiskFilesystem(
-  fs: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['filesystem'] | null | undefined,
-): HostDiskFilesystem | null {
-  if (!fs) return null
+  fs: RelayHostDisk['filesystem'],
+): NonNullable<DiskPressureReading['filesystem']> {
   switch (fs.__typename) {
     case 'DashboardShellDiskFilesystemMeasured':
-      return {
-        path: asNonEmptyString(fs.path),
-        filesystem: asNonEmptyString(fs.filesystem),
-        mountedOn: asNonEmptyString(fs.mountedOn),
-        totalBytes: parseByteCountString(fs.totalBytes),
-        usedBytes: parseByteCountString(fs.usedBytes),
-        availableBytes: parseByteCountString(fs.availableBytes),
-        capacityPercent: asFiniteNumber(fs.capacityPercent),
-        availablePercent: asFiniteNumber(fs.availablePercent),
-        error: null,
-      }
+      return { capacityPercent: asFiniteNumber(fs.capacityPercent), error: null }
     case 'DashboardShellDiskFilesystemProbeError':
-      return {
-        path: null,
-        filesystem: null,
-        mountedOn: null,
-        totalBytes: null,
-        usedBytes: null,
-        availableBytes: null,
-        capacityPercent: null,
-        availablePercent: null,
-        error: asNonEmptyString(fs.error) ?? 'disk probe error',
-      }
+      return { capacityPercent: null, error: asNonEmptyString(fs.error) ?? 'disk probe error' }
     default: {
       const _: '%other' = fs.__typename
-      return {
-        path: null,
-        filesystem: null,
-        mountedOn: null,
-        totalBytes: null,
-        usedBytes: null,
-        availableBytes: null,
-        capacityPercent: null,
-        availablePercent: null,
-        error: `Unknown DashboardShellDiskFilesystem union member: ${String(_)}`,
-      }
+      return { capacityPercent: null, error: `Unknown DashboardShellDiskFilesystem union member: ${String(_)}` }
     }
   }
 }
 
-export function mapRelayHostDiskObservation(
-  obs: ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation'] | null | undefined,
-): HostDiskObservation | null {
-  if (!obs) return null
-  const reasons: SentCode<DiskStatusReason>[] = []
-  if (Array.isArray(obs.statusReasons as unknown)) {
-    for (const reason of obs.statusReasons) {
-      const mapped = mapRelayDiskStatusReason(reason)
-      if (mapped) reasons.push(mapped)
-    }
-  }
+export function mapRelayHostDisk(
+  disk: ShellStateHostDiskQuery$data['hostDisk'] | null | undefined,
+): DiskPressureReading | null {
+  if (!disk) return null
   return {
-    mascRoot: asNonEmptyString(obs.mascRoot),
-    status: mapRelayDiskStatus(obs.status),
-    healthStatus: mapRelayDiskHealthStatus(obs.healthStatus),
-    statusReasons: reasons,
-    exhaustionTotal: asFiniteNumber(obs.exhaustionTotal),
-    lastExhaustionTs: asFiniteNumber(obs.lastExhaustionTs),
-    filesystem: mapRelayDiskFilesystem(obs.filesystem),
+    status: mapRelayDiskStatus(disk.status),
+    healthStatus: mapRelayDiskHealthStatus(disk.healthStatus),
+    exhaustionTotal: asFiniteNumber(disk.exhaustionTotal),
+    filesystem: mapRelayDiskFilesystem(disk.filesystem),
   }
 }
 
 export function updateHostDiskObservation(raw: unknown): HostDiskObservation | null {
   const decoded = decodeDiskObservation(raw)
-  hostDiskObservation.value = decoded
+  hostDiskReading.value = decoded
   return decoded
 }
 
@@ -775,12 +707,12 @@ function transportRetryDelayMs(failedReads: number): number {
 
 /**
  * Keep the top bar's reading current while the authenticated shell is visible.
- * The server measures the disk and rebuilds the Shell when what readers see
- * would change, then announces `runtime_resolved`. The reading is taken from
- * the Shell on that announcement, after a reconnect that may have dropped one,
- * and when the page becomes visible again. A read that fails
- * at the transport, or passes its deadline, is read again after the transport
- * backoff.
+ * The server measures the disk and announces `host_disk` when its judgement,
+ * the ENOSPC count, a probe error or the used share in half-percent steps
+ * changes. The reading is taken from `hostDisk` on that announcement, after a
+ * reconnect that may have dropped one, and when the page becomes visible again.
+ * A read that fails at the transport, or passes its deadline, is read again
+ * after the transport backoff.
  */
 export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void {
   let inflight: AbortController | null = null
@@ -819,8 +751,8 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
       // so this read stays out of a flight another caller started before the
       // announcement. The deadline matters: while a read is open, announcements
       // only wait for it, so a stalled read would hold every later one.
-      const result = await fetchRelayQuery<ShellStateHostDiskObservationQuery>(
-        shellStateHostDiskObservationQuery,
+      const result = await fetchRelayQuery<ShellStateHostDiskQuery>(
+        shellStateHostDiskQuery,
         {},
         {
           signal: controller.signal,
@@ -840,7 +772,7 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
         return
       }
       failedReads = 0
-      hostDiskObservation.value = mapRelayHostDiskObservation(result.value.dashboardShell?.diskObservation)
+      hostDiskReading.value = mapRelayHostDisk(result.value.hostDisk)
     } finally {
       if (inflight === controller) {
         inflight = null
@@ -1941,7 +1873,7 @@ export function resetShellStateForTests(): void {
     pendingVerifications.value = []
     hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
     hitlLoading.value = false
-    hostDiskObservation.value = null
+    hostDiskReading.value = null
     toastsSignal.value = []
     clearBuildConnectionInfo()
   })

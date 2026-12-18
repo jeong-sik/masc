@@ -5,10 +5,12 @@ type component = Shell | Tools | Telemetry | Cost_24h
 
 let components_of_topic : Sse_event.Types.dashboard_observation_topic -> component list = function
   | `Runtime_resolved | `Runtime_probe -> [Shell; Tools]
-  | `Ide_presence | `Host_disk -> [Shell]
+  | `Ide_presence -> [Shell]
   | `Tools | `Tool_metrics | `Skill_usage -> [Tools; Telemetry]
   | `Telemetry -> [Telemetry]
   | `Model_metrics -> [Cost_24h]
+  (* The disk has its own read ([Query.hostDisk]); no read model carries it. *)
+  | `Host_disk
   | `Logs | `Health | `Attribution | `Keeper_row | `Keeper_runtime_trace
   | `Keeper_sandbox | `Keeper_turns | `Keeper_memory_health
   | `Runtime_observables | `Scheduled_automation | `Skills | `Async_requests

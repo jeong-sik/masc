@@ -92,3 +92,12 @@ val equal_reading : reading -> reading -> bool
 val reset_for_tests : unit -> unit
 val observation_fields : unit -> (string * Yojson.Safe.t) list
 val snapshot_json : ?now:float -> masc_root:string -> unit -> Yojson.Safe.t
+(** The observation of [masc_root] for a reader that polls, reusing a probe
+    younger than {!snapshot_ttl_sec}. The cache keeps the probe that ended
+    last, so a probe that started first and ended last replaces a newer
+    value. A reader that must see a value measured after a given moment uses
+    {!measured_json}. *)
+
+val measured_json : masc_root:string -> unit -> Yojson.Safe.t
+(** {!snapshot_json} from a new probe of [masc_root]. It neither reads nor
+    fills the probe cache, so the answer is measured during the call. *)

@@ -1216,7 +1216,7 @@ let read_fleet_internal ~base_path : fleet_result =
           let host_storage_json =
             Some
               (Yojson.Safe.to_string
-                 (Keeper_disk_pressure.snapshot_json ~now ~masc_root ()))
+                 (Keeper_disk_pressure.measured_json ~masc_root ()))
           in
           Fleet_ready { base_snap with fs_host_storage_json = host_storage_json })
 

@@ -155,6 +155,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
   ; ("Query", "dashboardShell", Holds Masc_domain.CanReadState)
+  ; ("Query", "hostDisk", Holds Masc_domain.CanReadState)
   ; ("Query", "sharedStorage", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageCandidates", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageAddons", Holds Masc_domain.CanAdmin)
@@ -15477,6 +15478,12 @@ let dashboard_shell_field =
     | Error msg -> Error msg
     | Ok live -> Ok live.workspace_config)
 
+let host_disk_field =
+  Graphql_dashboard_shell.make_host_disk_field ~authorize:(fun ctx ->
+    match authorize_entry ctx ~parent:"Query" ~field:"hostDisk" with
+    | Error msg -> Error msg
+    | Ok live -> Ok live.workspace_config)
+
 let shared_storage_field =
   Graphql_shared_storage.make_field ~read:(fun ctx ->
     match authorize_entry ctx ~parent:"Query" ~field:"sharedStorage" with
@@ -19656,6 +19663,7 @@ let schema : ctx Schema.schema =
     @ [ keeper_identity_connections_field
       ; keeper_addon_subscriptions_field
       ; dashboard_shell_field
+      ; host_disk_field
       ; shared_storage_field
       ]
     @ storage_candidate_fields

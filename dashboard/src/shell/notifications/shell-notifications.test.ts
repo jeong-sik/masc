@@ -244,6 +244,24 @@ describe('shell notifications · feeds to badge to panel', () => {
     }
   })
 
+  it('checks this browser\'s push subscription once the Admin is on this origin\'s own server', async () => {
+    const getRegistration = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: Object.assign(new EventTarget(), { getRegistration }) })
+    workspaceTargets.value = [{ id: 'default', label: 'Default' }, { id: 'b', label: 'B', baseUrl: '/ws/b' }]
+    activeWorkspaceId.value = 'b'
+    authSession.value = makeSignedInSession()
+    const stop = installShellNotifications()
+    try {
+      await Promise.resolve()
+      expect(getRegistration).not.toHaveBeenCalled()
+      activeWorkspaceId.value = 'default'
+      await vi.waitFor(() => expect(getRegistration).toHaveBeenCalledOnce())
+    } finally {
+      stop()
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    }
+  })
+
   it('checks no push subscription for a session that is not an Admin', () => {
     const getRegistration = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: Object.assign(new EventTarget(), { getRegistration }) })

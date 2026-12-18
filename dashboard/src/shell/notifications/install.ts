@@ -8,12 +8,12 @@
  * the check of this browser's push subscription.
  */
 
-import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
+import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, sessionEpoch, workspaceTargets } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames } from '../../core/observer'
 import type { FetchReason } from '../../core/resource-cache'
 import { navigate } from '../../routes/router'
 import { activeOverlay } from '../shell-state'
-import { listenForWorkerOpens, setPushOpener, syncPushPermission } from './push'
+import { listenForWorkerOpens, setPushOpener, syncPushPermission, workspaceReceivesPush } from './push'
 import {
   clearShellNotifications, setNotificationPanelOpenPredicate,
 } from './store'
@@ -105,15 +105,19 @@ export function installShellNotifications(): () => void {
   const stopLead = leadWaitNotices()
   const waiting = watchWaitingNotifications()
   // The server drops a subscription without telling the browser; once an Admin
-  // is signed in, this browser lets go of one the server no longer has. The
-  // session itself is followed: a reload goes from probing to signed in without
-  // a new epoch.
+  // is signed in on the server at this origin's root, this browser lets go of
+  // one the server no longer has. The session itself is followed: a reload
+  // goes from probing to signed in without a new epoch.
   let devicesChecked = false
-  const unsubscribeDevices = authSession.subscribe((session) => {
-    if (devicesChecked || !canAccessAdmin(session)) return
+  const checkDevices = (): void => {
+    if (devicesChecked || !canAccessAdmin(authSession.peek()) || !workspaceReceivesPush()) return
     devicesChecked = true
     void forgetDroppedSubscription()
-  })
+  }
+  const devicesFollows = [authSession.subscribe(checkDevices), activeWorkspaceId.subscribe(checkDevices), workspaceTargets.subscribe(checkDevices)]
+  const unsubscribeDevices = (): void => {
+    for (const stop of devicesFollows) stop()
+  }
 
   let debounce: ReturnType<typeof setTimeout> | null = null
   const pendingFeeds = new Set<NotificationFeedKey>()

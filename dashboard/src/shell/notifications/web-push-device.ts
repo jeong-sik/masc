@@ -92,6 +92,9 @@ async function endpointDigest(endpoint: string): Promise<string> {
  * server no longer has it. A list that cannot be read changes nothing.
  */
 export async function loadPushDevices(signal?: AbortSignal): Promise<Result<PushDevices, PushDevicesMissing>> {
+  // Read before the list: a subscription another tab makes while the list is
+  // on its way cannot be in it, and must not be let go for that.
+  const subscription = await currentSubscription()
   const result = await fetchRelayQuery<WebPushDeviceListQuery>(listQuery, {}, {
     signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS,
   })
@@ -100,7 +103,6 @@ export async function loadPushDevices(signal?: AbortSignal): Promise<Result<Push
     return err(result.error.kind === 'not_found' ? { kind: 'absent' } : { kind: 'failed', message: result.error.message })
   }
   const { webPushKey: key, webPushSubscriptions: devices } = result.value
-  const subscription = await currentSubscription()
   if (subscription === null) return ok({ key, devices, thisDevice: null })
   const digest = await endpointDigest(subscription.endpoint)
   const listed = devices.find((device) => device.endpointDigest === digest) ?? null
@@ -132,16 +134,19 @@ function sameBytes(left: ArrayBuffer | null, right: Uint8Array): boolean {
   return bytes.every((byte, index) => byte === right[index])
 }
 
-/** Whether the subscription was made for `key`, or null when the key cannot
- *  be read: an unknown key is no reason to let a subscription go. */
+/** Whether the subscription was made for `key`, or null when either key
+ *  cannot be read: an unknown key is no reason to let a subscription go. */
 function madeForKey(subscription: PushSubscription, key: string): boolean | null {
+  let held: ArrayBuffer | null
   let bytes: Uint8Array
   try {
+    // Older browsers give no `options`.
+    held = subscription.options.applicationServerKey
     bytes = keyBytes(key)
   } catch {
     return null
   }
-  return sameBytes(subscription.options.applicationServerKey, bytes)
+  return held === null ? null : sameBytes(held, bytes)
 }
 
 /** Resolves when the registration's worker is active: a push subscription
@@ -204,14 +209,16 @@ export async function receiveOnThisDevice(key: string): Promise<Result<string, s
     const applicationServerKey = keyBytes(key)
     const registration = await navigator.serviceWorker.register(DASHBOARD_WORKER_URL, { scope: DASHBOARD_WORKER_SCOPE })
     await whenActive(registration)
-    let subscription = await registration.pushManager.getSubscription()
-    // A subscription made for another key makes `subscribe` fail.
-    if (subscription !== null && !sameBytes(subscription.options.applicationServerKey, applicationServerKey)) {
-      await subscription.unsubscribe()
-      subscription = null
-    }
-    subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
-    return await save(subscription)
+    // The button shows only while the server does not list this browser, so a
+    // subscription still held is dead or was never saved: a new endpoint
+    // replaces it. One made for another key would also make `subscribe` fail.
+    const held = await heldPushSubscription(registration)
+    if (held !== null) await held.unsubscribe()
+    const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
+    const saved = await save(subscription)
+    // Unsaved, it brings no push, and the page would stay quiet for it.
+    if (!saved.ok) await subscription.unsubscribe().catch(() => false)
+    return saved
   } catch (error) {
     return err(errorText(error))
   }

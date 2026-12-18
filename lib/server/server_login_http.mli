@@ -183,12 +183,16 @@ type observer_position =
     runs only inside the scope of that token.
 
     The account server ({!Server_accounts}) and the preview command
-    register them. [env] is the environment of the process, from which a
-    turn starts the client. A signed-in who-am-I answer carries the
+    register them. [sw] is the root switch of the server, whose domain runs
+    the handlers of these routes ({!Http_server_eio.Router.route_target}
+    [Owner]): a [subscriptions/listen] stream the MCP endpoint opens while
+    the engine starts runs on it. [env] is the environment of the process,
+    from which a turn starts the client. A signed-in who-am-I answer carries the
     position [observer_cursor] gives for its request, in the headers of
     {!Sse_wire.observer_cursor_headers}. *)
 val add_person_routes
   :  Login_routes.t
+  -> sw:Eio.Switch.t
   -> env:Eio_unix.Stdenv.base
   -> base_path:string
   -> observer_cursor:observer_position

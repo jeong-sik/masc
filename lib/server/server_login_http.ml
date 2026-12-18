@@ -817,8 +817,8 @@ let mcp_access = Server_route.Self_authenticated Route_access.Person_mcp
 (* The credential is judged via Auth_gate before the body is read; when the
    engine is running, personal tools (masc_my_*, masc_whoami) route through
    Server_person_mcp while workspace tools gate on Tool_catalog permissions. *)
-let person_mcp (t : R.t) ~env ~base_path request reqd =
-  let person_installation = { Server_person_mcp.zone = t.zone; env; base_path } in
+let person_mcp (t : R.t) ~sw ~env ~base_path request reqd =
+  let person_installation = { Server_person_mcp.zone = t.zone; env; base_path; sw } in
   Server_routes_http_common.handle_unified_post_mcp
     ~person_installation
     ~zone_override:(t.zone, fun () -> now_ms t)
@@ -882,7 +882,7 @@ let local_link_page (_ : R.t) (_ : Httpun.Request.t) reqd =
        ())
 ;;
 
-let add_person_routes t ~env ~base_path ~observer_cursor router =
+let add_person_routes t ~sw ~env ~base_path ~observer_cursor router =
   (* The codes of [masc dashboard] live as long as this router: one server. *)
   let links = Local_login_link.create () in
   router
@@ -915,5 +915,5 @@ let add_person_routes t ~env ~base_path ~observer_cursor router =
   |> Server_route.prefix_put access Server_key_account.entry_prefix (replace_key_of_account t ~base_path)
   |> Server_route.prefix_get access Auth_preview.connect_prefix (login_status t ~base_path)
   |> Server_route.prefix_post access Auth_preview.connect_prefix (login_control t ~base_path)
-  |> Server_route.post mcp_access Server_person_mcp.path (person_mcp t ~env ~base_path)
+  |> Server_route.post mcp_access Server_person_mcp.path (person_mcp t ~sw ~env ~base_path)
 ;;

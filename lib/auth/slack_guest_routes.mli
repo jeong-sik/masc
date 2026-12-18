@@ -34,9 +34,10 @@ type reach =
               their names, in the order to show them. *)
       }
   | Not_reached  (** No Slack app reaches the Keeper now. *)
-  | Unreadable of string
+  | Unreadable
       (** How the Keeper reaches Slack could not be read, or an id in it did
-          not parse: why. *)
+          not parse. Why names a path of the server (issue #50018), so the
+          server logs it and the answer does not carry it. *)
 
 (** What the routes share. [may_change state signed_in keeper] says whether
     the person of [signed_in] may change the Keeper of engine name [keeper] in
@@ -76,7 +77,7 @@ val code_path : string
 
     The answer also holds ["reach"], the Keeper's {!reach}:
     [{"state": "reached", "team_id", "channels": [{"channel_id", "name"}]}],
-    [{"state": "not_reached"}] or [{"state": "unreadable", "error"}]. Another
+    [{"state": "not_reached"}] or [{"state": "unreadable"}]. Another
     query is a 400. *)
 val list
   :  t

@@ -10,7 +10,8 @@
     here. *)
 
 val of_keeper : Authz_types.Engine_name.t -> Slack_guest_routes.reach
-(** [Not_reached] when the Keeper has no app that reaches it now: its own
-    app is still opening or closed, or the shared app has not learned its
-    workspace. [Unreadable] when the binding store cannot be read, or when
-    a workspace or channel id Slack gave does not parse. *)
+(** [Not_reached] when no app reaches the Keeper now: its own app is still
+    opening or closed, no channel or direct-messages row names it, or the
+    shared app has not learned its workspace. [Unreadable] when the binding
+    store cannot be read, or when a workspace or channel id Slack gave does
+    not parse; why is logged, not answered. *)

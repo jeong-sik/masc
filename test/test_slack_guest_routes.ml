@@ -408,9 +408,9 @@ let the_list_carries_the_reach_of_the_keeper () =
       {|{"state":"not_reached"}|}
       (listed_reach (answering G.Not_reached) t.worker_session person_keeper);
     Alcotest.(check string)
-      "unreadable"
-      {|{"state":"unreadable","error":"the binding store is unreadable"}|}
-      (listed_reach (answering (G.Unreadable "the binding store is unreadable")) t.worker_session person_keeper);
+      "unreadable, with no reason that names a path of the server"
+      {|{"state":"unreadable"}|}
+      (listed_reach (answering G.Unreadable) t.worker_session person_keeper);
     asked := [];
     let refused =
       G.list (answering reached) (read (Some t.admin_session)) ~query:[ "keeper", person_keeper ]

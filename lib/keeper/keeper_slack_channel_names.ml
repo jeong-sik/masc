@@ -98,21 +98,25 @@ let by_name (id_a, name_a) (id_b, name_b) =
   | order -> order
 
 (* The binding rows are read once for the whole list, not once per
-   channel as [recall] reads them. *)
+   channel as [recall] reads them. A person picks from this list, so a store
+   that cannot be read is said rather than read as no binding. *)
 let channels ~reader =
   let learned = Atomic.get learned in
   let named = Names.bindings (names_of (app_of_reader reader) learned) in
   let nameable =
     match reader with
-    | Own_app _ -> named
+    | Own_app _ -> Ok named
     | Shared_app_keeper { keeper_name } ->
       let reached = reached_of keeper_name learned in
-      let bound = bound_to ~keeper_name in
-      List.filter
-        (fun (channel_id, (_ : string)) -> Channels.mem channel_id reached || bound ~channel_id)
-        named
+      Result.map
+        (fun bindings ->
+           List.filter
+             (fun (channel_id, (_ : string)) ->
+                Channels.mem channel_id reached || bound_in bindings ~keeper_name ~channel_id)
+             named)
+        (Channel_gate_slack_state.read_bindings_result ())
   in
-  List.sort by_name nameable
+  Result.map (List.sort by_name) nameable
 
 let app_label = function
   | Slack_app.Shared -> "the shared Slack app"

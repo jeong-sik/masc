@@ -15,7 +15,7 @@ type reach =
       ; channels : (Slack_channel_id.t * string) list
       }
   | Not_reached
-  | Unreadable of string
+  | Unreadable
 
 type t =
   { login : Login_routes.t
@@ -43,12 +43,11 @@ let reach_member = "reach"
 let state_member = "state"
 let channels_member = "channels"
 let name_member = "name"
-let error_member = "error"
 
 (* ---- answers ---- *)
 
 let no_store = "cache-control", "no-store"
-let refused status text = R.json status [ error_member, `String text ]
+let refused status text = R.json status [ "error", `String text ]
 
 let not_allowed engine_name =
   "this person may not change the Keeper " ^ Engine_name.to_string engine_name
@@ -293,7 +292,7 @@ let reach_json = function
                channels) )
       ]
   | Not_reached -> `Assoc [ state_member, `String "not_reached" ]
-  | Unreadable detail -> `Assoc [ state_member, `String "unreadable"; error_member, `String detail ]
+  | Unreadable -> `Assoc [ state_member, `String "unreadable" ]
 ;;
 
 let list t request ~query =

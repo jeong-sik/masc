@@ -866,7 +866,9 @@ let test_an_app_row_carries_the_scopes_slack_named () =
 (* The guest card of a Keeper's owner reads where the Keeper meets Slack:
    the workspace of the app that reaches it, and the channels that app's bot
    is in and the Keeper may name, by name. A Keeper the shared app reaches
-   sees only its own channels, not another Keeper's. *)
+   sees only its own channels, not another Keeper's, and a Keeper no row
+   names is not reached at all. The operator's connector name store is not
+   read. *)
 let test_guest_reach_names_the_channels_the_keeper_may_name () =
   let engine keeper_name =
     match Authz_types.Engine_name.of_string keeper_name with
@@ -881,7 +883,7 @@ let test_guest_reach_names_the_channels_the_keeper_may_name () =
            (fun (channel_id, name) -> Authz_types.Slack_channel_id.to_string channel_id ^ "=" ^ name)
            channels
     | Slack_guest_routes.Not_reached -> [ "not reached" ]
-    | Slack_guest_routes.Unreadable (_ : string) -> [ "unreadable" ]
+    | Slack_guest_routes.Unreadable -> [ "unreadable" ]
   in
   let forget app =
     Keeper_slack_channel_names.learn ~app ~fetch_page:(fun ~types:_ ~cursor:_ ->
@@ -898,6 +900,9 @@ let test_guest_reach_names_the_channels_the_keeper_may_name () =
         Slack_apps.set_workspace_id Slack_app.Shared None;
         Slack_apps.set_keeper_apps ~folder_problems:[] [])
       (fun () ->
+         Keeper_connector_names.remember ~base_dir:(Env_config_core.base_path ())
+           ~connector:State.channel ~scope:Keeper_connector_names.Channel ~id:"C9DECOY"
+           ~name:"operator-only" ();
          Slack_apps.set_keeper_apps ~folder_problems:[]
            [ own, Slack_apps.Starting { bot_token = "xoxb-sol" } ];
          check (list string) "an own app still opening reaches nobody" [ "not reached" ] (shown own);
@@ -912,15 +917,21 @@ let test_guest_reach_names_the_channels_the_keeper_may_name () =
          Keeper_slack_channel_names.remember ~reader:own_reader ~channel_id:"C1DEV" ~name:"dev";
          check (list string) "the own app's workspace and every channel its bot is in, by name"
            [ "TSOL"; "C1DEV=dev"; "C2RANDOM=random" ] (shown own);
-         check (list string) "the shared app has not learned its workspace" [ "not reached" ] (shown shared);
          Slack_apps.set_workspace_id Slack_app.Shared (Some "TSHARED");
-         Keeper_slack_channel_names.remember
-           ~reader:(Keeper_slack_channel_names.Shared_app_keeper { keeper_name = shared })
-           ~channel_id:"C3OPS" ~name:"ops";
          Keeper_slack_channel_names.remember
            ~reader:(Keeper_slack_channel_names.Shared_app_keeper { keeper_name = other })
            ~channel_id:"C4HR" ~name:"hr";
-         check (list string) "the shared app's workspace and only this Keeper's channels"
+         check (list string) "a Keeper no row names is not reached, the shared workspace known or not"
+           [ "not reached" ] (shown shared);
+         (match State.bind ~channel_id:"C3OPS" ~keeper_name:shared ~actor_name:"test" with
+          | Ok (_ : Yojson.Safe.t) -> ()
+          | Error detail -> fail ("bind: " ^ detail));
+         Keeper_slack_channel_names.learn ~app:Slack_app.Shared ~fetch_page:(fun ~types ~cursor:_ ->
+           match types with
+           | Slack_rest_client.Public_channel ->
+             Ok { Slack_rest_client.channels = [ ("C3OPS", "ops"); ("C4HR", "hr") ]; next_cursor = None }
+           | Slack_rest_client.Private_channel -> Ok { Slack_rest_client.channels = []; next_cursor = None });
+         check (list string) "the shared app's workspace and only the channels bound to this Keeper"
            [ "TSHARED"; "C3OPS=ops" ] (shown shared);
          Keeper_slack_channel_names.remember ~reader:own_reader ~channel_id:"c5lower" ~name:"lower";
          check (list string) "a channel id that does not parse is said, not dropped" [ "unreadable" ]

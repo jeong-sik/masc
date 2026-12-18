@@ -74,7 +74,9 @@ let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
        [ "C1GENERAL"; "C2RANDOM"; "C3DEV"; "G9SECRET" ]);
   check (list (pair string string)) "an own app's Keeper lists every name, ordered by name"
     [ ("C3DEV", "dev"); ("C1GENERAL", "general"); ("C2RANDOM", "random") ]
-    (Keeper_slack_channel_names.channels ~reader:sangsu);
+    (match Keeper_slack_channel_names.channels ~reader:sangsu with
+     | Ok channels -> channels
+     | Error _ -> fail "an own app reads no binding store");
   check string "Slack's label first, then the app's name, else the wire form"
     "#general 와 #dev, #old-name, <#G9SECRET>"
     (render ~reader:sangsu "<#C1GENERAL|> 와 <#C3DEV>, <#C2RANDOM|old-name>, <#G9SECRET>");
@@ -130,7 +132,12 @@ let test_through_the_shared_app_a_keeper_names_only_its_own_channels () =
          [ Some "alpha-room"; None; None ] (names alpha);
        check (list (option string)) "another Keeper does not name it"
          [ None; None; None ] (names beta);
-       let listed reader = Keeper_slack_channel_names.channels ~reader in
+       let listed reader =
+         match Keeper_slack_channel_names.channels ~reader with
+         | Ok channels -> channels
+         | Error error ->
+           fail ("bindings: " ^ Channel_gate_binding_store.binding_store_error_to_string error)
+       in
        let pairs = list (pair string string) in
        check pairs "the list holds the channel bound to the Keeper"
          [ ("C5ALPHA", "alpha-room") ] (listed alpha);

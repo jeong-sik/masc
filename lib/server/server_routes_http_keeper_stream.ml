@@ -572,9 +572,20 @@ let operation_input_of_payload payload =
     ~attachments:payload.attachments
 ;;
 
+(* The person who wrote a dashboard message, as the route's gate verified
+   them. A service credential names no person, and a message a sender Keeper
+   wrote is that Keeper's. *)
+let dashboard_sender_of_request ~(principal : Authz_types.Principal.t) payload =
+  match payload.sender, principal with
+  | Route_speaker, Authz_types.Principal.Human user_id -> Some user_id
+  | Route_speaker, Authz_types.Principal.Service (_ : Authz_types.Service_id.t)
+  | ( (Sender_keeper (_ : Keeper_identity.Keeper_id.t) | Agent_session (_ : string))
+    , (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ) -> None
+;;
+
 let operation_source_of_payload
       ~thread_id
-      ~submitted_by
+      ~principal
       ~user_row_origin
       payload
   =
@@ -594,8 +605,9 @@ let operation_source_of_payload
     | Agent_session _ ->
       Error "an agent session submits through the Keeper tool surface, not the chat route"
   in
-  Keeper_chat_operation_payload.source_to_json
-    ~submitted_by
+  Keeper_chat_operation_payload.source_to_json_with_dashboard_sender
+    ~dashboard_sender:(dashboard_sender_of_request ~principal payload)
+    ~submitted_by:(Auth_gate.actor_of_principal principal)
     ~thread_id
     ~continuation_channel
     ~surface:(chat_surface_of_request payload)
@@ -3903,7 +3915,7 @@ let send_retry_beside_submit ~send ~retry_frame submit =
   Eio.Fiber.pair (fun () -> send retry_frame) submit
 ;;
 
-let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payload =
+let handle_keeper_chat_stream ~sw ~clock ~principal state request reqd payload =
   let operation_id =
     Keeper_owner.Chat_operation.Operation_id.to_string payload.request_id
   in
@@ -4032,7 +4044,7 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
         let* source =
           operation_source_of_payload
             ~thread_id
-            ~submitted_by
+            ~principal
             ~user_row_origin:Keeper_chat_store.Needs_append
             payload
           |> Result.map_error (fun detail -> `Input detail)

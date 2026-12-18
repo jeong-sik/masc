@@ -733,6 +733,11 @@ module Router = struct
       -> (state -> string -> Httpun.Request.t -> Http_reqd.t -> unit)
       -> request_handler
 
+    val with_tool_principal_auth
+      :  tool_name:string
+      -> (state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit)
+      -> request_handler
+
     val with_canonical_loopback_host : request_handler -> request_handler
   end
 
@@ -741,6 +746,8 @@ module Router = struct
     type state_handler = state -> Httpun.Request.t -> Http_reqd.t -> unit
     type token_handler = state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
     type actor_handler = state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
+    type principal_handler =
+      state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit
 
     type _ auth =
       | Always_public : request_handler auth
@@ -756,6 +763,7 @@ module Router = struct
       | Tool : { tool_name : string } -> state_handler auth
       | Tool_observation : { tool_name : string } -> state_handler auth
       | Tool_actor : { tool_name : string } -> actor_handler auth
+      | Tool_principal : { tool_name : string } -> principal_handler auth
       | Self_authenticated :
           Route_access.self_authenticated_reason
           -> request_handler auth
@@ -788,6 +796,8 @@ module Router = struct
     type state_handler = state -> Httpun.Request.t -> Http_reqd.t -> unit
     type token_handler = state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
     type actor_handler = state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
+    type principal_handler =
+      state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit
 
     type _ auth =
       | Always_public : request_handler auth
@@ -803,6 +813,7 @@ module Router = struct
       | Tool : { tool_name : string } -> state_handler auth
       | Tool_observation : { tool_name : string } -> state_handler auth
       | Tool_actor : { tool_name : string } -> actor_handler auth
+      | Tool_principal : { tool_name : string } -> principal_handler auth
       | Self_authenticated :
           Route_access.self_authenticated_reason
           -> request_handler auth
@@ -820,6 +831,7 @@ module Router = struct
       | Tool { tool_name } -> Route_access.Tool { tool_name }
       | Tool_observation { tool_name } -> Route_access.Tool_observation { tool_name }
       | Tool_actor { tool_name } -> Route_access.Tool_actor { tool_name }
+      | Tool_principal { tool_name } -> Route_access.Tool_actor { tool_name }
       | Self_authenticated reason -> Route_access.Self_authenticated reason
 
     (* The handler a route runs: [handler] inside the wrapper the kind names.
@@ -847,6 +859,7 @@ module Router = struct
       | Tool { tool_name } -> W.with_tool_auth ~tool_name handler
       | Tool_observation { tool_name } -> W.with_tool_observation_auth ~tool_name handler
       | Tool_actor { tool_name } -> W.with_tool_actor_auth ~tool_name handler
+      | Tool_principal { tool_name } -> W.with_tool_principal_auth ~tool_name handler
 
     let register auth ~kind ~path ~methods handler routes =
       add_kind kind ~access:(access auth) ~path ~methods

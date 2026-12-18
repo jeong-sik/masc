@@ -29,13 +29,15 @@ val snapshot_rows : int
 val handle :
   sw:Eio.Switch.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  submitted_by:string ->
+  principal:Authz_types.Principal.t ->
   Mcp_server.server_state ->
   Httpun.Request.t ->
   Http_reqd.t ->
   unit
 (** Answers one request under {!path_prefix}. The response runs in a fiber
-    forked on [sw]; its failure is logged and does not fail [sw]. *)
+    forked on [sw]; its failure is logged and does not fail [sw]. The
+    operation a turn submits names [principal], the one the route's gate
+    verified, and a person as the message's [dashboard_sender]. *)
 
 module For_testing : sig
   type item =

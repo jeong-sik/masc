@@ -693,10 +693,12 @@ let the_speaker_decides_the_principal () =
   in
   let fleet = Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper } in
   let never () = fail "asked for what this speaker does not need" in
-  let principal ?(accounts_off = never) ?(channel_person = never) walk_owner input_speaker =
+  let principal ?dashboard_sender ?(accounts_off = never) ?(channel_person = never) walk_owner
+      input_speaker =
     principal_label
       (L.principal_of
-         (Keeper_turn_principal.speaker ~walk_owner ~input_speaker ~accounts_off ~channel_person))
+         (Keeper_turn_principal.speaker ~walk_owner ~input_speaker ~dashboard_sender ~accounts_off
+            ~channel_person))
   in
   let wake = Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake { answered_asks = [] }) in
   let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
@@ -720,6 +722,14 @@ let the_speaker_decides_the_principal () =
     (principal ~accounts_off:(fun () -> true) fleet dashboard);
   check string "a dashboard person the route does not name" "nobody"
     (principal ~accounts_off:(fun () -> false) fleet dashboard);
+  check string "the dashboard person the route verified" (person linked)
+    (principal ~dashboard_sender:linked fleet dashboard);
+  check string "a person's Keeper works for its owner whoever the route names" (person owner)
+    (principal ~dashboard_sender:linked own_keeper dashboard);
+  check string "a route's person is not a channel message's writer" "nobody"
+    (principal ~dashboard_sender:linked ~channel_person:(fun () -> None) fleet
+       (slack_speaker "U0STRANGER"));
+  check string "nor an agent session's" "nobody" (principal ~dashboard_sender:linked fleet agent);
   check string "a linked channel person" (person linked)
     (principal ~channel_person:(fun () -> Some linked) fleet (slack_speaker "U0LINKED"));
   check string "an unverified channel person" "nobody"
@@ -728,7 +738,7 @@ let the_speaker_decides_the_principal () =
   check string "an Operator Keeper's resume" "nobody" (principal fleet resume)
 ;;
 
-let turn_principal ?resumes ~route ~input_speaker keeper =
+let turn_principal ?resumes ?dashboard_sender ~route ~input_speaker keeper =
   match
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper ~turn_kind:Turn_record.Direct
       ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None
@@ -743,15 +753,20 @@ let turn_principal ?resumes ~route ~input_speaker keeper =
     in
     principal_label
       (Keeper_turn_principal.of_turn ~keeper_name:keeper ~walk_owner ~turn_speaker
-         ~continuation_channel:(Some route))
+         ~dashboard_sender ~continuation_channel:(Some route))
 ;;
 
 (* An Operator Keeper's turn whose speaker has no Slack route to judge. *)
-let fleet_principal ~input_speaker =
+let fleet_principal
+    ?dashboard_sender
+    ?(turn_speaker = fun spoke -> Keeper_turn_principal.Spoke spoke)
+    ~input_speaker
+    ()
+  =
   principal_label
     (Keeper_turn_principal.of_turn ~keeper_name:operator_keeper
        ~walk_owner:(Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper })
-       ~turn_speaker:(Keeper_turn_principal.Spoke input_speaker) ~continuation_channel:None)
+       ~turn_speaker:(turn_speaker input_speaker) ~dashboard_sender ~continuation_channel:None)
 ;;
 
 (* A Slack turn of an Operator Keeper works for the person the link names
@@ -777,11 +792,76 @@ let a_slack_turn_works_for_the_linked_person () =
 let the_console_works_for_the_operator_only_without_accounts () =
   with_installation (fun t ->
     let dashboard = Keeper_input_speaker.Person Keeper_input_speaker.Owner in
-    check string "accounts on" "nobody" (fleet_principal ~input_speaker:dashboard);
+    check string "accounts on" "nobody" (fleet_principal ~input_speaker:dashboard ());
+    check string "the person the route verified" (person t.admin_user_id)
+      (fleet_principal ~dashboard_sender:t.admin_user_id ~input_speaker:dashboard ());
+    check string "a resume of that person's message" (person t.admin_user_id)
+      (fleet_principal ~dashboard_sender:t.admin_user_id
+         ~turn_speaker:(fun spoke -> Keeper_turn_principal.Resumes spoke)
+         ~input_speaker:dashboard ());
+    check string "a member" (person t.worker_user_id)
+      (fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ());
+    disable t t.worker_user_id;
+    check string "a person disabled while the message waited" "nobody"
+      (fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ());
     check string "a channel person without a Slack route" "nobody"
-      (fleet_principal ~input_speaker:(slack_speaker "U0ADMIN1"));
+      (fleet_principal ~input_speaker:(slack_speaker "U0ADMIN1") ());
     turn_accounts_off t;
-    check string "accounts off" "operator" (fleet_principal ~input_speaker:dashboard))
+    check string "accounts off" "operator" (fleet_principal ~input_speaker:dashboard ()))
+;;
+
+(* The dashboard person rides in the durable operation, so the turn reads
+   the person the route verified when it opens, after a restart too. Only a
+   dashboard message names one: an agent session's message does not. *)
+let the_dashboard_sender_travels_with_the_operation () =
+  let admin = get (Authz_types.User_id.of_string "admin-1") in
+  let thread_id = "keeper:" ^ operator_keeper in
+  let continuation_channel = get (Keeper_continuation_channel.dashboard ~thread_id) in
+  let source ?dashboard_sender ~surface ~channel () =
+    Keeper_chat_operation_payload.source_to_json_with_dashboard_sender ~dashboard_sender
+      ~submitted_by:"admin-1"
+      ~thread_id ~continuation_channel ~surface ~channel ~channel_user_id:""
+      ~channel_user_name:"" ~channel_workspace_id:"" ~conversation_id:None
+      ~external_message_id:None ~workspace_id:None ~extra_mentions:[] ~sender_keeper:None
+      ~user_row_origin:Keeper_chat_store.Needs_append
+  in
+  let dashboard = Surface_ref.Dashboard { session_id = None } in
+  let read encoded =
+    match Result.bind encoded Keeper_chat_operation_payload.source_of_json with
+    | Ok decoded ->
+      (match decoded.Keeper_chat_operation_payload.dashboard_sender with
+       | Some p -> person p
+       | None -> "-")
+    | Error (_ : string) -> "refused"
+  in
+  check string "a person" (person admin)
+    (read (source ~dashboard_sender:admin ~surface:dashboard ~channel:"" ()));
+  check string "none" "-" (read (source ~surface:dashboard ~channel:"" ()));
+  check string "an agent session's message" "-"
+    (read (source ~surface:Surface_ref.Agent ~channel:"agent" ()));
+  check string "an agent session's message naming a person" "refused"
+    (read (source ~dashboard_sender:admin ~surface:Surface_ref.Agent ~channel:"agent" ()));
+  (* A hard cut: a source without the field, as an older server wrote it,
+     is refused, under its own schema or under this one. *)
+  let without_field ~schema =
+    Result.map
+      (function
+        | `Assoc fields ->
+          `Assoc
+            (List.filter_map
+               (fun (key, value) ->
+                  match key with
+                  | "dashboard_sender" -> None
+                  | "schema" -> Some (key, `String schema)
+                  | _ -> Some (key, value))
+               fields)
+        | (_ : Yojson.Safe.t) -> fail "the source is not an object")
+      (source ~surface:dashboard ~channel:"" ())
+  in
+  check string "an older server's source" "refused"
+    (read (without_field ~schema:"masc.keeper_chat_operation.source.v3"));
+  check string "this schema without the field" "refused"
+    (read (without_field ~schema:"masc.keeper_chat_operation.source.v5"))
 ;;
 
 (* An official-client resume works for the principal of the turn it
@@ -844,6 +924,8 @@ let () =
       , [ test_case "who spoke" `Quick the_speaker_decides_the_principal
         ; test_case "a Slack turn" `Quick a_slack_turn_works_for_the_linked_person
         ; test_case "the console" `Quick the_console_works_for_the_operator_only_without_accounts
+        ; test_case "the dashboard person in the operation" `Quick
+            the_dashboard_sender_travels_with_the_operation
         ; test_case "a resume" `Quick a_resume_works_for_the_turn_it_continues
         ] )
     ]

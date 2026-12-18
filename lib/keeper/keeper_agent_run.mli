@@ -205,6 +205,10 @@ val run_turn
   -> woken_by:Keeper_event_queue.stimulus list
   -> ?wake_reason:Keeper_registry.wake_reason
   -> ?person_caller:Keeper_chat_operation_payload.person_caller
+  -> ?dashboard_sender:Authz_types.User_id.t
+     (** The person the route verified as the writer of the operation's
+         dashboard message ({!Keeper_chat_operation_payload.decoded_source}).
+         A turn no dashboard message opened has none. *)
   -> ?resumes:Keeper_input_speaker.t
      (** The speaker of the turn an official-client resume continues. The
          resume works for that turn's principal ({!Keeper_turn_principal}). *)

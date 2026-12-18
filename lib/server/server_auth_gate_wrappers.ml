@@ -233,25 +233,31 @@ let with_multi ~route_access ~require_ready ~quota ~check_read_precondition hand
         reqd)
 ;;
 
-let with_multi_actor ~route_access ~quota ~check_read_precondition handler request reqd =
+let with_multi_principal ~route_access ~quota ~check_read_precondition handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
   | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
     authorize_on_zone ~zone ~now_ms:(now_ms ()) route_access request reqd (fun allowed authz_state ->
       match allowed with
       | Auth_gate.Authenticated caller ->
-        let actor = Ctx.actor_of_principal caller.Auth_gate.principal in
+        let principal = caller.Auth_gate.principal in
         run_authorized_state
           ~require_ready:false
           ~quota
           ~check_read_precondition
           ~allowed
           ~authz_state
-          (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state actor req reqd)
+          (fun state (_ : Auth_gate.authenticated option) req reqd ->
+             handler state principal req reqd)
           request
           reqd
       | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
         Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Credential_required))
+;;
+
+let with_multi_actor ~route_access ~quota ~check_read_precondition handler =
+  with_multi_principal ~route_access ~quota ~check_read_precondition
+    (fun state principal -> handler state (Ctx.actor_of_principal principal))
 ;;
 
 let with_ready_read_signed_in handler request reqd =
@@ -352,6 +358,16 @@ let with_tool_observation_auth ~tool_name handler request reqd =
 
 let with_tool_actor_auth ~tool_name handler request reqd =
   with_multi_actor
+    ~route_access:(Route_access.Tool_actor { tool_name })
+    ~quota:Server_auth.Metered_operation
+    ~check_read_precondition:false
+    handler
+    request
+    reqd
+;;
+
+let with_tool_principal_auth ~tool_name handler request reqd =
+  with_multi_principal
     ~route_access:(Route_access.Tool_actor { tool_name })
     ~quota:Server_auth.Metered_operation
     ~check_read_precondition:false

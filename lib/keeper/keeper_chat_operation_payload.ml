@@ -50,6 +50,7 @@ type decoded_source =
   ; sender_keeper : Keeper_identity.Keeper_id.t option
   ; user_row_origin : Keeper_chat_store.user_row_origin
   ; person_caller : person_caller option
+  ; dashboard_sender : Authz_types.User_id.t option
   }
 
 type decoded_input =
@@ -60,8 +61,8 @@ type decoded_input =
   ; attachments : Keeper_chat_store.attachment list
   }
 
-let source_schema = "masc.keeper_chat_operation.source.v3"
-let attachment_source_schema = "masc.keeper_chat_operation.source.v4"
+let source_schema = "masc.keeper_chat_operation.source.v5"
+let attachment_source_schema = "masc.keeper_chat_operation.source.v6"
 let input_schema = "masc.keeper_chat_operation.input.v1"
 
 let strict_fields ~context ~expected = function
@@ -296,6 +297,41 @@ let validate_person_caller ~person_caller ~sender_keeper ~continuation_channel ~
         Error "Keeper chat operation person_caller requires a Dashboard continuation channel")
 ;;
 
+(* The route names the person who wrote a dashboard message. Any other
+   speaker beside it would name two writers. *)
+let validate_dashboard_sender ~dashboard_sender ~person_caller ~sender_keeper ~surface
+      ~continuation_channel ~channel_user_id =
+  match dashboard_sender with
+  | None -> Ok ()
+  | Some (_ : Authz_types.User_id.t) ->
+    if Option.is_some person_caller
+    then Error "Keeper chat operation source cannot carry both dashboard_sender and person_caller"
+    else if Option.is_some sender_keeper
+    then Error "Keeper chat operation source cannot carry both dashboard_sender and sender_keeper"
+    else if String.trim channel_user_id <> ""
+    then Error "Keeper chat operation source cannot carry both dashboard_sender and an external speaker"
+    else (
+      match continuation_channel with
+      | Keeper_continuation_channel.Dashboard _ ->
+        (match surface with
+         | Surface_ref.Agent ->
+           Error "Keeper chat operation dashboard_sender cannot name an agent session's message"
+         | Surface_ref.Broadcast
+         | Surface_ref.Dashboard _
+         | Surface_ref.Discord _
+         | Surface_ref.Slack _
+         | Surface_ref.Webhook _
+         | Surface_ref.Gate _ -> Ok ())
+      | Keeper_continuation_channel.Discord _
+      | Keeper_continuation_channel.Slack _
+      | Keeper_continuation_channel.Telegram _
+      | Keeper_continuation_channel.Imessage _
+      | Keeper_continuation_channel.Gate _
+      | Keeper_continuation_channel.Keeper _
+      | Keeper_continuation_channel.Unrouted _ ->
+        Error "Keeper chat operation dashboard_sender requires a Dashboard continuation channel")
+;;
+
 let person_caller_to_json = function
   | None -> Ok `Null
   | Some { user_id; stored_scope } ->
@@ -352,7 +388,7 @@ let person_caller_of_json = function
     Ok (Some { user_id; stored_scope })
 ;;
 
-let encode_source_to_json ~person_caller ~submitted_by ~thread_id ~continuation_channel ~surface
+let encode_source_to_json ~person_caller ~dashboard_sender ~submitted_by ~thread_id ~continuation_channel ~surface
       ~channel ~channel_user_id ~channel_user_name ~channel_workspace_id
       ~conversation_id ~external_message_id ~workspace_id
       ~extra_mentions
@@ -378,6 +414,15 @@ let encode_source_to_json ~person_caller ~submitted_by ~thread_id ~continuation_
     validate_person_caller
       ~person_caller
       ~sender_keeper
+      ~continuation_channel
+      ~channel_user_id
+  in
+  let* () =
+    validate_dashboard_sender
+      ~dashboard_sender
+      ~person_caller
+      ~sender_keeper
+      ~surface
       ~continuation_channel
       ~channel_user_id
   in
@@ -416,11 +461,19 @@ let encode_source_to_json ~person_caller ~submitted_by ~thread_id ~continuation_
            | Some keeper_id -> `String (Keeper_identity.Keeper_id.to_string keeper_id) )
        ; "user_row_origin", `String user_row_origin
        ; "person_caller", person_caller_json
+       ; ( "dashboard_sender"
+         , match dashboard_sender with
+           | None -> `Null
+           | Some user_id -> `String (Authz_types.User_id.to_string user_id) )
        ])
 ;;
 
 let source_to_json_with_person_caller ~person_caller =
-  encode_source_to_json ~person_caller
+  encode_source_to_json ~person_caller ~dashboard_sender:None
+;;
+
+let source_to_json_with_dashboard_sender ~dashboard_sender =
+  encode_source_to_json ~person_caller:None ~dashboard_sender
 ;;
 
 let source_to_json ~submitted_by ~thread_id ~continuation_channel ~surface
@@ -429,6 +482,7 @@ let source_to_json ~submitted_by ~thread_id ~continuation_channel ~surface
       ~sender_keeper ~user_row_origin =
   encode_source_to_json
     ~person_caller:None
+    ~dashboard_sender:None
     ~submitted_by
     ~thread_id
     ~continuation_channel
@@ -549,6 +603,7 @@ let source_of_json json =
         ; "sender_keeper"
         ; "user_row_origin"
         ; "person_caller"
+        ; "dashboard_sender"
         ] @ if has_attachments then [ "connector_attachments" ] else [])
       json
   in
@@ -614,6 +669,16 @@ let source_of_json json =
     | _ -> Error "Keeper chat operation source user_row_origin must be a string"
   in
   let* person_caller = person_caller_of_json (List.assoc "person_caller" fields) in
+  let* dashboard_sender =
+    match List.assoc "dashboard_sender" fields with
+    | `Null -> Ok None
+    | `String value ->
+      Authz_types.User_id.of_string value
+      |> Result.map Option.some
+      |> Result.map_error (fun error ->
+        "Keeper chat operation source dashboard_sender: " ^ Authz_id.error_to_string error)
+    | _ -> Error "Keeper chat operation source dashboard_sender must be a string or null"
+  in
   let* connector_attachments =
     if has_attachments then
       decode_connector_attachments ~continuation_channel ~external_message_id
@@ -639,6 +704,15 @@ let source_of_json json =
       ~continuation_channel
       ~channel_user_id
   in
+  let* () =
+    validate_dashboard_sender
+      ~dashboard_sender
+      ~person_caller
+      ~sender_keeper
+      ~surface
+      ~continuation_channel
+      ~channel_user_id
+  in
   Ok
     { submitted_by
     ; thread_id
@@ -656,6 +730,7 @@ let source_of_json json =
     ; sender_keeper
     ; user_row_origin
     ; person_caller
+    ; dashboard_sender
     }
 ;;
 

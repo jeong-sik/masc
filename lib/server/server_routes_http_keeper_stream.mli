@@ -256,7 +256,7 @@ val submit_refusal_frame :
 val handle_keeper_chat_stream :
   sw:Eio.Switch.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  submitted_by:string ->
+  principal:Authz_types.Principal.t ->
   Mcp_server.server_state ->
   Httpun.Request.t ->
   Http_reqd.t ->
@@ -276,7 +276,11 @@ val handle_keeper_chat_stream :
     queue. The client then reconnects with [since_seq] and gets the
     journaled events back; a queued event whose journal append failed is
     not in the journal and does not come back. A failure of the stream is
-    logged and does not fail [sw]. *)
+    logged and does not fail [sw].
+
+    [principal] is the one the route's gate verified. The operation names
+    it as [submitted_by], and a person as the [dashboard_sender] of a
+    message no other speaker wrote. *)
 
 (** {1 Owner operation turn execution} *)
 

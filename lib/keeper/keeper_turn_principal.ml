@@ -25,7 +25,7 @@ let slack_route_decision ~keeper_name (route : Keeper_continuation_channel.t opt
 ;;
 
 let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
-    ~(input_speaker : Keeper_input_speaker.t) ~accounts_off ~channel_person
+    ~(input_speaker : Keeper_input_speaker.t) ~dashboard_sender ~accounts_off ~channel_person
   : Authz_types.User_id.t Laws.speaker
   =
   match walk_owner with
@@ -49,7 +49,9 @@ let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
      | Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume ->
        Laws.Resumed Laws.Nobody
      | Keeper_input_speaker.Person Keeper_input_speaker.Owner ->
-       Laws.Dashboard (None, accounts_off ())
+       (match dashboard_sender with
+        | Some person -> Laws.Dashboard (Some person, false)
+        | None -> Laws.Dashboard (None, accounts_off ()))
      | Keeper_input_speaker.Person (Keeper_input_speaker.External _) ->
        (match channel_person () with
         | Some person -> Laws.Linked_channel_person person
@@ -72,11 +74,30 @@ let accounts_off () =
         | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) -> false))
 ;;
 
+(* The dashboard person is judged again when the turn opens, as a Slack
+   sender is: a person disabled while the message waited works for nobody.
+   Without a zone to read, nobody is judged active. *)
+let dashboard_sender_now = function
+  | None -> None
+  | Some person ->
+    (match Runtime_account_access.keeper_access_environment () with
+     | Runtime_account_access.Test_operator_access | Runtime_account_access.No_keeper_access ->
+       None
+     | Runtime_account_access.Multi_account_zone zone ->
+       (match Authz_zone.read zone with
+        | Error (_ : Authz_zone.uncertain) -> None
+        | Ok trusted ->
+          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          if Authz_principal_state.is_active state.Authz_state.principals person
+          then Some person
+          else None))
+;;
+
 type turn_speaker =
   | Spoke of Keeper_input_speaker.t
   | Resumes of Keeper_input_speaker.t
 
-let of_turn ~keeper_name ~walk_owner ~turn_speaker ~continuation_channel =
+let of_turn ~keeper_name ~walk_owner ~turn_speaker ~dashboard_sender ~continuation_channel =
   let channel_person () =
     match slack_route_decision ~keeper_name continuation_channel with
     | Some (Slack_sender_access.Linked_and_allowed person) -> Some person
@@ -90,8 +111,10 @@ let of_turn ~keeper_name ~walk_owner ~turn_speaker ~continuation_channel =
         | Slack_sender_access.No_access_environment )
     | None -> None
   in
+  let dashboard_sender = dashboard_sender_now dashboard_sender in
   let principal_of_speaker input_speaker =
-    Laws.principal_of (speaker ~walk_owner ~input_speaker ~accounts_off ~channel_person)
+    Laws.principal_of
+      (speaker ~walk_owner ~input_speaker ~dashboard_sender ~accounts_off ~channel_person)
   in
   match turn_speaker with
   | Spoke input_speaker -> principal_of_speaker input_speaker

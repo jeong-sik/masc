@@ -248,11 +248,17 @@ let close_without_turn ~sw ~clock ~state ~keeper_name ~run_id ~notice request re
 
 (* The operation a RunAgentInput turn submits: a text message on the
    Dashboard surface with no connector, as chat/stream builds for a body
-   with only a message. *)
-let operation_source ~thread_id ~submitted_by =
+   with only a message. The route's principal wrote it. *)
+let operation_source ~thread_id ~(principal : Authz_types.Principal.t) =
   let open Result.Syntax in
   let* continuation_channel = Keeper_continuation_channel.dashboard ~thread_id in
-  Keeper_chat_operation_payload.source_to_json ~submitted_by ~thread_id ~continuation_channel
+  let dashboard_sender =
+    match principal with
+    | Authz_types.Principal.Human user_id -> Some user_id
+    | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> None
+  in
+  Keeper_chat_operation_payload.source_to_json_with_dashboard_sender ~dashboard_sender
+    ~submitted_by:(Auth_gate.actor_of_principal principal) ~thread_id ~continuation_channel
     ~surface:(Surface_ref.Dashboard { session_id = None })
     ~channel:"" ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
     ~conversation_id:None ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
@@ -264,10 +270,10 @@ let operation_input ~text =
     ~turn_instructions:None ~surface_context:None ~attachments:[]
 ;;
 
-let submit ~state ~base_path ~keeper_name ~thread_id ~submitted_by ~operation_id ~text =
+let submit ~state ~base_path ~keeper_name ~thread_id ~principal ~operation_id ~text =
   let open Result.Syntax in
   let* source =
-    operation_source ~thread_id ~submitted_by |> Result.map_error (fun detail -> `Input detail)
+    operation_source ~thread_id ~principal |> Result.map_error (fun detail -> `Input detail)
   in
   let* () = Stream.admit_to_unstarted_keeper ~state ~base_path ~keeper_name operation_id in
   Keeper_owner_registry.submit_operation ~base_path ~keeper_name ~operation_id ~source
@@ -490,7 +496,7 @@ let serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn
      | None -> if opened head then pump (Settled_rows rows))
 ;;
 
-let stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name ~joining turn request reqd =
+let stream_turn ~sw ~clock ~state ~principal ~keeper_name ~joining turn request reqd =
   let base_path = (Mcp_server.workspace_config state).base_path in
   let thread_id = Ag_ui.keeper_thread_id keeper_name in
   let operation_key = Keeper_chat_operation.Operation_id.to_string turn.operation_id in
@@ -518,7 +524,7 @@ let stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name ~joining turn reque
     let accepted =
       match joining with
       | Submitting ->
-        submit ~state ~base_path ~keeper_name ~thread_id ~submitted_by
+        submit ~state ~base_path ~keeper_name ~thread_id ~principal
           ~operation_id:turn.operation_id ~text:turn.text
       | Attaching -> attach ~base_path ~keeper_name turn.operation_id
     in
@@ -532,7 +538,8 @@ let stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name ~joining turn reque
       serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn acceptance)
 ;;
 
-let handle ~sw ~clock ~submitted_by state request reqd =
+let handle ~sw ~clock ~principal state request reqd =
+  let submitted_by = Auth_gate.actor_of_principal principal in
   match keeper_of_path (Http_server_eio.Request.path request) with
   | None ->
     Server_auth.respond_json_value_with_cors ~status:`Not_found request reqd
@@ -573,11 +580,11 @@ let handle ~sw ~clock ~submitted_by state request reqd =
                    (public_error_frame ~keeper_name ~incident_id:client_key Store_unreadable
                       ~detail)
                | Ok Submit ->
-                 stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name ~joining:Submitting
+                 stream_turn ~sw ~clock ~state ~principal ~keeper_name ~joining:Submitting
                    (turn ~operation_id:client_operation_id ~text)
                    request reqd
                | Ok (Attach { operation_id; text = recorded }) ->
-                 stream_turn ~sw ~clock ~state ~submitted_by ~keeper_name ~joining:Attaching
+                 stream_turn ~sw ~clock ~state ~principal ~keeper_name ~joining:Attaching
                    (turn ~operation_id ~text:recorded)
                    request reqd
                | Ok (Edited operation_id) ->

@@ -633,6 +633,7 @@ let run_turn
       ~(woken_by : Keeper_event_queue.stimulus list)
       ?wake_reason
       ?person_caller
+      ?dashboard_sender
       ?resumes
       ~(turn_kind : Turn_record.turn_kind)
       ~(approval_admission : Keeper_approval_origin.admission)
@@ -732,6 +733,7 @@ let run_turn
         (match resumes with
          | Some resumed -> Keeper_turn_principal.Resumes resumed
          | None -> Keeper_turn_principal.Spoke input_speaker)
+      ~dashboard_sender
       ~continuation_channel
   in
   let native_binding, native_resume = match native_continuation with

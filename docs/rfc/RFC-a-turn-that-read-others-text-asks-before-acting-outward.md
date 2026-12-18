@@ -149,7 +149,7 @@ type principal =
 
 | 말한 사람 | 주인공 |
 |---|---|
-| 대시보드(`Owner`) | operation 의 `dashboard_sender` 가 있으면 그 `Person`. 계정 없는 설치면 `Operator`. 그 밖(서비스 자격)은 `Nobody` |
+| 대시보드(`Owner`) | operation 의 `dashboard_sender` 가 턴을 열 때도 활성인 사람이면 그 `Person`. 계정 없는 설치면 `Operator`. 그 밖(서비스 자격, 기다리는 사이 비활성이 된 사람)은 `Nobody` |
 | Slack 사람(`External`), 계정을 쓰는 설치 | 턴을 열 때 게이트와 같은 판정(`Slack_sender_access.decide`)을 다시 해서 `Linked_and_allowed p` 면 `Person p`. 메시지가 기다리는 사이 연결이 풀렸으면 `Nobody` |
 | Slack 사람, 계정 없는 설치. Discord 사람. user id 가 없는 화자 | `Nobody`. 아무도 확인하지 않았다 |
 | 에이전트 세션 | `Nobody` |

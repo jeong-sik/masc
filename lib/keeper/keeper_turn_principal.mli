@@ -59,4 +59,8 @@ val of_turn :
     zone that cannot be read gives neither.
 
     A resume works for the principal of the turn it continues, judged again
-    now ([Resumed]): a link removed in between leaves it [Nobody]. *)
+    now ([Resumed]): a link removed in between leaves it [Nobody].
+
+    [dashboard_sender] is judged again too: a person the zone no longer
+    holds active, or a zone that cannot be read, leaves the message
+    without one. *)

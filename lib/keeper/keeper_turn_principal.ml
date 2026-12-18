@@ -74,6 +74,25 @@ let accounts_off () =
         | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) -> false))
 ;;
 
+(* The dashboard person is judged again when the turn opens, as a Slack
+   sender is: a person disabled while the message waited works for nobody.
+   Without a zone to read, nobody is judged active. *)
+let dashboard_sender_now = function
+  | None -> None
+  | Some person ->
+    (match Runtime_account_access.keeper_access_environment () with
+     | Runtime_account_access.Test_operator_access | Runtime_account_access.No_keeper_access ->
+       None
+     | Runtime_account_access.Multi_account_zone zone ->
+       (match Authz_zone.read zone with
+        | Error (_ : Authz_zone.uncertain) -> None
+        | Ok trusted ->
+          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          if Authz_principal_state.is_active state.Authz_state.principals person
+          then Some person
+          else None))
+;;
+
 type turn_speaker =
   | Spoke of Keeper_input_speaker.t
   | Resumes of Keeper_input_speaker.t
@@ -92,6 +111,7 @@ let of_turn ~keeper_name ~walk_owner ~turn_speaker ~dashboard_sender ~continuati
         | Slack_sender_access.No_access_environment )
     | None -> None
   in
+  let dashboard_sender = dashboard_sender_now dashboard_sender in
   let principal_of_speaker input_speaker =
     Laws.principal_of
       (speaker ~walk_owner ~input_speaker ~dashboard_sender ~accounts_off ~channel_person)

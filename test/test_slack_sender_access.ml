@@ -799,6 +799,11 @@ let the_console_works_for_the_operator_only_without_accounts () =
       (fleet_principal ~dashboard_sender:t.admin_user_id
          ~turn_speaker:(fun spoke -> Keeper_turn_principal.Resumes spoke)
          ~input_speaker:dashboard ());
+    check string "a member" (person t.worker_user_id)
+      (fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ());
+    disable t t.worker_user_id;
+    check string "a person disabled while the message waited" "nobody"
+      (fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ());
     check string "a channel person without a Slack route" "nobody"
       (fleet_principal ~input_speaker:(slack_speaker "U0ADMIN1") ());
     turn_accounts_off t;
@@ -835,7 +840,28 @@ let the_dashboard_sender_travels_with_the_operation () =
   check string "an agent session's message" "-"
     (read (source ~surface:Surface_ref.Agent ~channel:"agent" ()));
   check string "an agent session's message naming a person" "refused"
-    (read (source ~dashboard_sender:admin ~surface:Surface_ref.Agent ~channel:"agent" ()))
+    (read (source ~dashboard_sender:admin ~surface:Surface_ref.Agent ~channel:"agent" ()));
+  (* A hard cut: a source without the field, as an older server wrote it,
+     is refused, under its own schema or under this one. *)
+  let without_field ~schema =
+    Result.map
+      (function
+        | `Assoc fields ->
+          `Assoc
+            (List.filter_map
+               (fun (key, value) ->
+                  match key with
+                  | "dashboard_sender" -> None
+                  | "schema" -> Some (key, `String schema)
+                  | _ -> Some (key, value))
+               fields)
+        | (_ : Yojson.Safe.t) -> fail "the source is not an object")
+      (source ~surface:dashboard ~channel:"" ())
+  in
+  check string "an older server's source" "refused"
+    (read (without_field ~schema:"masc.keeper_chat_operation.source.v3"));
+  check string "this schema without the field" "refused"
+    (read (without_field ~schema:"masc.keeper_chat_operation.source.v5"))
 ;;
 
 (* An official-client resume works for the principal of the turn it

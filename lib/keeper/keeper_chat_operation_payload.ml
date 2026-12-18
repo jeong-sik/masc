@@ -299,12 +299,14 @@ let validate_person_caller ~person_caller ~sender_keeper ~continuation_channel ~
 
 (* The route names the person who wrote a dashboard message. Any other
    speaker beside it would name two writers. *)
-let validate_dashboard_sender ~dashboard_sender ~sender_keeper ~surface ~continuation_channel
-      ~channel_user_id =
+let validate_dashboard_sender ~dashboard_sender ~person_caller ~sender_keeper ~surface
+      ~continuation_channel ~channel_user_id =
   match dashboard_sender with
   | None -> Ok ()
   | Some (_ : Authz_types.User_id.t) ->
-    if Option.is_some sender_keeper
+    if Option.is_some person_caller
+    then Error "Keeper chat operation source cannot carry both dashboard_sender and person_caller"
+    else if Option.is_some sender_keeper
     then Error "Keeper chat operation source cannot carry both dashboard_sender and sender_keeper"
     else if String.trim channel_user_id <> ""
     then Error "Keeper chat operation source cannot carry both dashboard_sender and an external speaker"
@@ -418,6 +420,7 @@ let encode_source_to_json ~person_caller ~dashboard_sender ~submitted_by ~thread
   let* () =
     validate_dashboard_sender
       ~dashboard_sender
+      ~person_caller
       ~sender_keeper
       ~surface
       ~continuation_channel
@@ -704,6 +707,7 @@ let source_of_json json =
   let* () =
     validate_dashboard_sender
       ~dashboard_sender
+      ~person_caller
       ~sender_keeper
       ~surface
       ~continuation_channel

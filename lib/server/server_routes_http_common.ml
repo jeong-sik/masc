@@ -147,6 +147,33 @@ let respond_person_mcp reqd { Server_person_mcp.status; headers; body } =
     (Httpun.Response.create ~headers:(Httpun.Headers.of_list headers) status)
     body
 
+(* A listen stream lives as long as the client keeps it, past the moment the
+   engine is ready, so it runs on its own fiber as the ready transport's does
+   on the runtime switch: the connection that brought it is not held, which on
+   HTTP/2 would hold every other stream of that connection. The switch is the
+   server's root switch, on whose domain this handler runs, so an exception
+   of the stream fails the request and does not end the switch. *)
+let reply_person_mcp (inst : Server_person_mcp.installation) reqd = function
+  | Server_person_mcp.Answer answer -> respond_person_mcp reqd answer
+  | Server_person_mcp.Listen { subscription_id; filter; stream_headers } ->
+    Eio.Fiber.fork ~sw:inst.sw (fun () ->
+      try
+        Server_mcp_listen_stream.serve
+          ~clock:(Eio.Stdenv.clock inst.env)
+          ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
+          ~max_queued_events:Sse.stream_capacity
+          ~subscription_id
+          ~filter
+          ~headers:(Httpun.Headers.of_list stream_headers)
+          reqd
+      with
+      | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
+      | exn ->
+        Log.Server.error
+          "subscriptions/listen of the person MCP endpoint raised: %s"
+          (Printexc.to_string exn);
+        Http_reqd.report_exn reqd exn)
+
 (* [admitted] is the caller [Auth_gate] authenticated for this request; the
    transport serves it and does not authenticate again. *)
 let mcp_transport_http_deps ~admitted ?keeper_caller ?handle_request_override ()
@@ -326,7 +353,7 @@ let handle_unified_post_mcp
                      let person_caller =
                        { Server_person_mcp.trusted; now_ms = now_ms_val; gate = gate_req }
                      in
-                     respond_person_mcp reqd
+                     reply_person_mcp inst reqd
                        (Server_person_mcp.answer inst person_caller request ~body))
                    ~on_error:(function
                      | Http.Request.Too_large max_bytes ->

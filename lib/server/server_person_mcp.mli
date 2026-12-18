@@ -12,11 +12,20 @@
       that request, and no name, header or session id in the request changes
       it. A token that was revoked, or a person who was disabled, is refused
       from the next request on.
-    - It opens no stream. A notification gets a 202 with no body, and no
-      server-to-client message exists.
+    - A notification gets a 202 with no body.
+    - The endpoint answers only while the engine starts
+      ({!Server_routes_http_common}), and once the engine is ready the tool
+      list is the engine's. [initialize] therefore says the list changes, and
+      a [subscriptions/listen] request (MCP 2026-07-28) opens the stream the
+      ready server opens. When the engine is ready it carries
+      [notifications/tools/list_changed], so a client holding it lists the
+      tools again without reconnecting (#60566). A client of an earlier
+      revision has no such stream here: its [GET] stream waits for the
+      engine. [tools/list] carries the cache hint of the engine's own list,
+      not that of a catalogue fixed by the binary.
 
-    The methods are [server/discover], [initialize], [ping], [tools/list]
-    and [tools/call]. A tool calls the function that the person's route
+    The methods are [server/discover], [initialize], [ping], [tools/list],
+    [tools/call] and [subscriptions/listen]. A tool calls the function that the person's route
     calls, with the judgment that route makes, so the endpoint lets nothing
     through that the route refuses.
 
@@ -70,12 +79,15 @@ val tool_definitions_json : unit -> Yojson.Safe.t list
 
 (** The installation the endpoint answers for: the zone, where a tool that
     makes or changes a record of the person commits it, the environment of
-    the process, from which a turn starts the client, and the workspace base
-    path, under which the account homes are. *)
+    the process, from which a turn starts the client, the workspace base
+    path, under which the account homes are, and the switch a
+    [subscriptions/listen] stream runs on, so the stream does not hold the
+    connection that brought it. *)
 type installation =
   { zone : Authz_zone.t
   ; env : Eio_unix.Stdenv.base
   ; base_path : string
+  ; sw : Eio.Switch.t
   }
 
 (** What a request is judged with: one snapshot the zone could be trusted
@@ -115,4 +127,20 @@ val call_tool_jsonrpc
   -> params:Yojson.Safe.t option
   -> Yojson.Safe.t
 
-val answer : installation -> caller -> Httpun.Request.t -> body:string -> answer
+(** A [subscriptions/listen] request the endpoint takes: the subscription id
+    its notifications carry, the notification types it gets
+    ({!Mcp_subscriptions.honoured_filter}), and the headers of the stream. *)
+type listen =
+  { subscription_id : Yojson.Safe.t
+  ; filter : Mcp_transport_protocol.subscription_filter
+  ; stream_headers : (string * string) list
+  }
+
+type reply =
+  | Answer of answer
+  | Listen of listen
+      (** The caller serves the stream with {!Server_mcp_listen_stream.serve}.
+          A listen request whose [notifications] object the specification
+          refuses is an [Answer] with the error. *)
+
+val answer : installation -> caller -> Httpun.Request.t -> body:string -> reply

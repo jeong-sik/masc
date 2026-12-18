@@ -220,10 +220,13 @@ val register_operator_keepers
     ({!Server_account_console.add_routes}). The account server registers
     them, and so does [masc auth preview]. [observer_cursor] gives the position
     a signed-in who-am-I answer carries for the dashboard's first observer
-    stream; [masc auth preview] has no observer stream and gives [None]. *)
+    stream; [masc auth preview] has no observer stream and gives [None].
+    [sw] is the root switch of the server, whose domain runs the handlers
+    of these routes. *)
 val add_routes_of_people
   :  Login_routes.t
   -> slack:Slack_link_routes.slack option
+  -> sw:Eio.Switch.t
   -> env:Eio_unix.Stdenv.base
   -> base_path:string
   -> observer_cursor:Server_login_http.observer_position

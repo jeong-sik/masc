@@ -2081,6 +2081,10 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
       (match mark_owner_state_ready () with
        | Ok () -> ()
        | Error error -> raise (Owner_initialization_failed error));
+      (* Until now [POST /mcp] was answered by the person endpoint, whose
+         tools are not the engine's ([Server_person_mcp]). A client that
+         connected meanwhile and keeps a listen stream lists them again. *)
+      Mcp_server_eio_protocol.broadcast_tools_list_changed ();
       boot_stage "owner_publication.end";
       (* Resolved at readiness, before auxiliaries start: a failing auxiliary
          marks the engine degraded while keeping the ready owner serving. *)

@@ -461,6 +461,7 @@ let serve_preview ~base_path ~store ~port github =
         Server_accounts.add_routes_of_people
           routes
           ~slack:None
+          ~sw
           ~env
           ~base_path
           ~observer_cursor:(fun _ ~now_ms:_ ~request_authority:_ _ -> None)

@@ -1124,6 +1124,12 @@ let test_upload_first_ingress_agui_and_history_attachments () =
        ~dated_store_root ~keeper_name:"alpha" ~execution_id:quoting_exec_id);
 
   (* 5c. Chat store non-mangling of binary PNG containing sk-ant-... pattern + history attachments[] synthesis *)
+  let made_execution = Ids.Execution_id.of_string "exec-made-image" in
+  let quoting_execution = Ids.Execution_id.of_string "exec-quotes-image" in
+  (* Stands in for the tool-call rows: only the first call stored the file. *)
+  let tool_made_attachments execution =
+    if Ids.Execution_id.equal execution made_execution then [ uploaded.id ] else []
+  in
   Keeper_chat_store.append_turn
     ~base_dir
     ~keeper_name:"alpha"
@@ -1141,8 +1147,13 @@ let test_upload_first_ingress_agui_and_history_attachments () =
       ]
     ~tool_calls:
       [ { Keeper_chat_store.call_id = "tc-1"
-        ; execution_id = None
+        ; execution_id = Some made_execution
         ; call_name = "keeper_generate_image"
+        ; args = "{}"
+        }
+      ; { Keeper_chat_store.call_id = "tc-2"
+        ; execution_id = Some quoting_execution
+        ; call_name = "keeper_image_read"
         ; args = Printf.sprintf {|{"attachment_id":%S}|} uploaded.id
         }
       ]
@@ -1162,7 +1173,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   let projected_rows =
     List.map
       (Keeper_chat_projection.message_to_json
-         ~base_dir ~trace_lookup_available:false ~trace_block:None)
+         ~base_dir ~tool_made_attachments ~trace_lookup_available:false ~trace_block:None)
       rows
   in
   let has_att_id row =
@@ -1174,10 +1185,15 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   let row_of_role role =
     List.find (fun r -> json_member "role" r = `String role) projected_rows
   in
+  let tool_row call_id =
+    List.find (fun r -> json_member "tool_call_id" r = `String call_id) projected_rows
+  in
   check bool "user history row exposes canonical AttachmentRef" true
     (has_att_id (row_of_role "user"));
-  check bool "tool history row synthesizes attachments[] from att_<64hex>" true
-    (has_att_id (row_of_role "tool"));
+  check bool "tool history row lists the file its call stored" true
+    (has_att_id (tool_row "tc-1"));
+  check bool "tool history row does not list a file its arguments only quote" false
+    (has_att_id (tool_row "tc-2"));
   check bool "assistant history row synthesizes attachments[] from Image block" true
     (has_att_id (row_of_role "assistant"))
 

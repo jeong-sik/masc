@@ -47,7 +47,10 @@
               "data": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3"
             }
           ],
-          "blocks": [ { "t": "p", "html": "Here is the chart." } ],
+          "blocks": [
+            { "t": "p", "html": "Here is the chart." },
+            { "t": "image", "src": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3" }
+          ],
           "turn_ref": "trace-wire-fixture#1"
         }
       ],
@@ -115,7 +118,10 @@
               "data": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3"
             }
           ],
-          "blocks": [ { "t": "p", "html": "Here is the chart." } ],
+          "blocks": [
+            { "t": "p", "html": "Here is the chart." },
+            { "t": "image", "src": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3" }
+          ],
           "turn_ref": "trace-wire-fixture#1"
         },
         {

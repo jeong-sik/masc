@@ -190,23 +190,6 @@ let native_tool_to_json ?progress ?completion (tool : Keeper_chat_events.native_
      @ json_opt "completion" (Option.map Runtime_native_tools.completion_to_json completion)
      @ json_opt "progress" (Option.map Runtime_native_tools.progress_to_json progress))
 
-let attachment_id_of_url url =
-  let trimmed = String.trim url in
-  let prefix = Attachment_store.url_prefix in
-  let plen = String.length prefix in
-  if String.starts_with ~prefix trimmed
-  then
-    let rest = String.sub trimmed plen (String.length trimmed - plen) in
-    let raw_id =
-      match String.index_opt rest '?' with
-      | Some idx -> String.sub rest 0 idx
-      | None -> rest
-    in
-    match Attachment_store.parse_id raw_id with
-    | Ok _ -> Some raw_id
-    | Error _ -> None
-  else None
-
 let kind_of_mime mime =
   let m = String.lowercase_ascii (String.trim mime) in
   if String.starts_with ~prefix:"image/" m then "image"
@@ -226,7 +209,7 @@ let attachment_event_json
     ()
   =
   let meta_opt =
-    match base_path, attachment_id_of_url url with
+    match base_path, Attachment_store.id_of_reference url with
     | Some bp, Some att_id ->
       (match Attachment_store.get_meta (Attachment_store.create ~base_path:bp) ~id:att_id with
        | Ok (Some meta) -> Some meta
@@ -241,7 +224,7 @@ let attachment_event_json
        | _ -> [])
     | None ->
       let att_id =
-        match attachment_id_of_url url with
+        match Attachment_store.id_of_reference url with
         | Some id -> id
         | None -> url
       in
@@ -433,7 +416,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
                         ; "signature_bytes", `Int signature_bytes
                         ]) ]
   | Agent_core_media_delta media ->
-      (match attachment_id_of_url media.media_ref with
+      (match Attachment_store.id_of_reference media.media_ref with
        | Some _ ->
          let value =
            attachment_event_json

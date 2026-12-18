@@ -851,7 +851,7 @@ let test_put_opaque_and_fail_closed_pins () =
          | Ok _ -> Alcotest.fail "list_all_ephemeral_pins must fail closed on unreadable dir"))
 ;;
 
-let test_extract_att_ids () =
+let test_reference_scan_boundaries () =
   let sha_a = String.make 64 'a' in
   let sha_b = String.make 64 'b' in
   let text =
@@ -862,11 +862,6 @@ let test_extract_att_ids () =
       sha_b
       sha_b
   in
-  let ids = A.extract_att_ids text in
-  Alcotest.(check (list string))
-    "extracts only valid boundary-checked att ids"
-    [ "att_" ^ sha_a; "att_" ^ sha_b ]
-    ids;
   let shas = A.referenced_sha256_of_json_text text in
   Alcotest.(check bool) "contains sha_a" true (Set_util.StringSet.mem sha_a shas);
   Alcotest.(check bool) "contains sha_b" true (Set_util.StringSet.mem sha_b shas);
@@ -1595,7 +1590,7 @@ let () =
         ; Alcotest.test_case "put dedup wire JSON and integrity verification" `Quick test_put_dedup_wire_json_and_integrity
         ; Alcotest.test_case "ephemeral LRU pruning, multi-keeper pins, and promotion" `Quick test_ephemeral_lru_and_promotion
         ; Alcotest.test_case "put_opaque binary preservation and fail-closed pin scan" `Quick test_put_opaque_and_fail_closed_pins
-        ; Alcotest.test_case "extract_att_ids boundary scanning" `Quick test_extract_att_ids
+        ; Alcotest.test_case "reference scan keeps only boundary-checked att ids" `Quick test_reference_scan_boundaries
         ; Alcotest.test_case "image derivatives and non-image refusal" `Quick test_derivatives
         ; Alcotest.test_case "GIF still preview fallback preserves its canvas" `Quick test_gif_still_frame_fallback
         ; Alcotest.test_case "WebP still preview fallback preserves its canvas" `Quick test_webp_still_frame_fallback

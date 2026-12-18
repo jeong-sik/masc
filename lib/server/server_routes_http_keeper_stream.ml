@@ -1544,67 +1544,30 @@ let publish_stream_events ~redact_text ~base_dir ~publish bridge_state scoped_ev
        translated.bridge_state)
     bridge_state scoped_events
 
+(* The stored attachments the asker sent: each request attachment's own id,
+   or the attachment route its data points at. Attachment blocks are already
+   among the request attachments after hydration, and an image URL block is
+   an http(s) location, never a stored attachment. Text is never searched
+   for ids. *)
 let canonical_user_attachment_ids (payload : keeper_chat_stream_request) =
-  let seen = Hashtbl.create 4 in
-  let out = ref [] in
-  let add id =
-    let trimmed = String.trim id in
-    if Result.is_ok (Attachment_store.parse_id trimmed) && not (Hashtbl.mem seen trimmed) then (
-      Hashtbl.add seen trimmed ();
-      out := trimmed :: !out)
-  in
-  List.iter
-    (fun (att : Keeper_chat_store.attachment) ->
-       add att.id;
-       List.iter add (Attachment_store.extract_att_ids att.data))
-    payload.attachments;
-  List.iter
-    (function
-      | Keeper_multimodal_input.User_image (Keeper_multimodal_input.Url_ref { value; _ }) ->
-        List.iter add (Attachment_store.extract_att_ids value)
-      | Keeper_multimodal_input.User_text _
-      | Keeper_multimodal_input.User_image
-          (Keeper_multimodal_input.Attached _ | Keeper_multimodal_input.File_id_ref _)
-      | Keeper_multimodal_input.User_document _
-      | Keeper_multimodal_input.User_audio _
-      | Keeper_multimodal_input.User_attachment _ -> ())
-    payload.user_blocks;
-  List.rev !out
+  List.fold_left
+    (fun ids (att : Keeper_chat_store.attachment) ->
+       let named =
+         match Attachment_store.id_of_reference att.id with
+         | Some _ as id -> id
+         | None -> Attachment_store.id_of_reference att.data
+       in
+       match named with
+       | Some id when not (List.mem id ids) -> ids @ [ id ]
+       | Some _ | None -> ids)
+    [] payload.attachments
 
 (* The attachments a tool call stored, as its committed row's typed
    [made_attachments] field names them. The call's output text is never
    scanned: an id a tool merely quoted is not a file it made. *)
 let tool_result_attachment_ids ~dated_store_root ~keeper_name ~execution_id =
-  let store =
-    Dated_jsonl.open_store
-      (Dated_jsonl.Store.at dated_store_root Dated_jsonl.Store.Root.Tool_calls)
-  in
-  let execution = Ids.Execution_id.to_string execution_id in
-  match
-    Keeper_tool_call_index.by_execution_ids ~store ~keeper_name ~execution_ids:[ execution ]
-  with
-  | Error detail ->
-    Log.Server.warn
-      "keeper %s tool call %s: its row could not be read, so the files it made are not shown: %s"
-      keeper_name execution detail;
-    []
-  | Ok rows ->
-    let seen = Hashtbl.create 4 in
-    List.concat_map
-      (fun row ->
-         match Keeper_tool_call_log.made_attachments_of_row row with
-         | Ok ids -> ids
-         | Error detail ->
-           Log.Server.warn
-             "keeper %s tool call %s: its row names its files wrongly, so they are not shown: %s"
-             keeper_name execution detail;
-           [])
-      rows
-    |> List.filter (fun id ->
-      if Hashtbl.mem seen id then false
-      else (
-        Hashtbl.add seen id ();
-        true))
+  Server_tool_made_attachments.by_execution ~dated_store_root ~keeper_name [ execution_id ]
+    execution_id
 
 (* [user_row_origin] and [submission] are required labelled arguments. Every
    caller presents the typed transcript provenance and execution ownership

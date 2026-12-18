@@ -6,9 +6,11 @@ refused with a reason, never repaired.
 
 The host checks the model's answer against schemas/narrate.json (lane.toml).
 What a scene holds is written there once, and the worker reads it here as it
-starts. How far a scene's numbers go is the ruleset's: the schema's ranges
-hold every ruleset's (covered), and the table's ruleset fills the prompt and
-judges the answer."""
+starts. How far a scene's numbers go is the ruleset's: each request carries
+the schema with the ranges of the table's ruleset (schema_of), which the host
+checks the answer against as well, so the schema file's ranges hold every
+ruleset's (covered). The table's ruleset also fills the prompt and judges the
+answer."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -68,8 +70,25 @@ def covered(rulesets: Iterable[Ruleset], dc: Range, hp_delta: Range) -> None:
                            f"hp_delta {hp_delta}")
 
 
-SCENE_FIELDS, DC, HP_DELTA = bounds_of(json.loads(SCHEMA.read_text(encoding="utf-8")))
+BASE = json.loads(SCHEMA.read_text(encoding="utf-8"))
+SCENE_FIELDS, DC, HP_DELTA = bounds_of(BASE)
 covered(RULESETS.values(), DC, HP_DELTA)
+
+
+def _bounded(number: object, span: Range, label: str) -> None:
+    fields = obj(number, label)
+    fields["minimum"], fields["maximum"] = span.low, span.high
+
+
+def schema_of(ruleset: Ruleset) -> dict[str, object]:
+    """schemas/narrate.json with the ranges of [ruleset]: what a scene at a
+    table played by it holds, as the request tells the host."""
+    schema = obj(json.loads(json.dumps(BASE)), "narrate.json")
+    properties = obj(schema["properties"], "properties")
+    effect = obj(obj(properties["effects"], "effects")["items"], "effects.items")
+    _bounded(properties["dc"], ruleset.dc, "dc")
+    _bounded(obj(effect["properties"], "effects.items.properties")["hp_delta"], ruleset.scene_hp, "hp_delta")
+    return schema
 
 
 # What prompts/narrate.md leaves to the ruleset, each by the token that stands for it. One pass finds
@@ -130,7 +149,7 @@ def _declaration(declaration: Declaration) -> dict[str, object]:
     roll = declaration.roll
     return {"seat": declaration.seat, "intent": declaration.intent,
             "ability": declaration.ability,
-            "die": None if roll is None else roll.die, "modifier": None if roll is None else roll.modifier,
+            "dice": None if roll is None else list(roll.dice), "modifier": None if roll is None else roll.modifier,
             "total": None if roll is None else roll.total, "dc": None if roll is None else roll.dc,
             "success": None if roll is None else roll.success}
 
@@ -171,11 +190,13 @@ def request(table: Table, template: str, fits: Fits) -> dict[str, object]:
         raise ValueError("the table waits for no narration")
     system = prompt_of(template, table.ruleset)
     history = max(0, table.pending.round_no - 2)
+    schema = schema_of(table.ruleset)
     while True:
         body: dict[str, object] = {
             "kind": "exact_output", "request_id": table.pending.request_id, "output": OUTPUT, "system": system,
+            "schema": schema,
             "messages": [{"role": "user", "text": json.dumps(payload(table, history), ensure_ascii=False,
-                                                                sort_keys=True, separators=(",", ":"))}]}
+                                                             sort_keys=True, separators=(",", ":"))}]}
         if fits(body) or history == 0:
             return body
         history -= 1

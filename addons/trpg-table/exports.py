@@ -5,7 +5,8 @@ worker who is calling, and that name is the seat. One call shows a Keeper the
 scene, its character and the round; one call declares."""
 from __future__ import annotations
 
-from rules import Character
+from rules import Character, Check
+from rulesets import DEFAULT_NAME, RULESETS
 from themes import DEFAULT_THEME, THEMES
 from table import Declaration, Scene, Table
 
@@ -21,6 +22,10 @@ PREMISE: dict[str, object] = {**TEXT, "description": "The campaign in a paragrap
 LANGUAGE: dict[str, object] = {**TEXT, "description": "The language every scene is written in, such as ko"}
 THEME: dict[str, object] = {"type": "string", "enum": list(THEMES),
                             "description": f"The look the screen takes. {DEFAULT_THEME} when left out"}
+# A campaign keeps the ruleset it opened with, so naming the package's rulesets here only
+# says which a new campaign may open with.
+RULESET: dict[str, object] = {"type": "string", "enum": list(RULESETS),
+                              "description": f"The rules the campaign is played by. {DEFAULT_NAME} when left out"}
 
 
 def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> dict[str, object]:
@@ -51,8 +56,10 @@ TOOLS = [
                    "will act has declared. If the operator has a seat, the scene waits for their turn.",
           _closed({"round": ROUND}, ("round",)), False),
     _tool(OPEN, "Open a campaign and ask for its first scene. One table holds one campaign. Seats are taken by "
-                "declaring; the operator takes a seat from the Add-ons screen. `theme` picks the look of the screen.",
-          _closed({"premise": PREMISE, "language": LANGUAGE, "theme": THEME}, ("premise", "language")),
+                "declaring; the operator takes a seat from the Add-ons screen. `theme` picks the look of the screen, "
+                "`ruleset` the rules.",
+          _closed({"premise": PREMISE, "language": LANGUAGE, "theme": THEME, "ruleset": RULESET},
+                  ("premise", "language")),
           False),
 ]
 # What a call leaves in the worker's last observation, in the worker's own words.
@@ -76,12 +83,15 @@ def _ruleset(table: Table) -> dict[str, object]:
             "dice": {"count": ruleset.dice.count, "sides": ruleset.dice.sides}}
 
 
+def check_of(roll: Check) -> dict[str, object]:
+    """A roll as a Keeper and the receipt read it: each die, the modifier, and what they came to."""
+    return {"dice": list(roll.dice), "modifier": roll.modifier, "total": roll.total, "dc": roll.dc,
+            "success": roll.success}
+
+
 def _declaration(declaration: Declaration) -> dict[str, object]:
-    roll = declaration.roll
-    return {"seat": declaration.seat, "intent": declaration.intent,
-            "ability": declaration.ability,
-            "die": None if roll is None else roll.die, "total": None if roll is None else roll.total,
-            "dc": None if roll is None else roll.dc, "success": None if roll is None else roll.success}
+    return {"seat": declaration.seat, "intent": declaration.intent, "ability": declaration.ability,
+            "check": None if declaration.roll is None else check_of(declaration.roll)}
 
 
 def _scene(scene: Scene) -> dict[str, object]:

@@ -6517,7 +6517,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           display_name = Printf.sprintf "Conn %d" i;
           connection = Wire_runtime.Connector_connected;
           error = None;
-          configured_bindings = Wire_runtime.Bindings_read [];
+          configured_bindings = Some (Wire_runtime.Bindings_read []);
           gateway = None;
         })
   in
@@ -6558,7 +6558,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
             stance = None;
           })
     in
-    [ { (List.hd conns6) with configured_bindings = Wire_runtime.Bindings_read bindings } ]
+    [ { (List.hd conns6) with configured_bindings = Some (Wire_runtime.Bindings_read bindings) } ]
   in
   let shrunk =
     { (Runtime_store.apply_connectors ~observed_at:t0 (with_bindings 3) Runtime_store.empty) with

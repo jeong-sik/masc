@@ -38,7 +38,6 @@ type directory_phase = [
 type target_kind = [
   | Target_channel <json name="CHANNEL">
   | Target_server <json name="SERVER">
-  | Target_direct_messages <json name="DIRECT_MESSAGES">
 ] <ocaml repr="classic">
 
 type unmentioned = [
@@ -69,8 +68,7 @@ type config_state = {
 
 type gateway = {
   state : gateway_state;
-  bot_token_present <json name="botTokenPresent"> : bool;
-  app_token_present <json name="appTokenPresent"> : bool nullable;
+  bot_token_present <json name="botTokenPresent"> : bool nullable;
   config_state <json name="configState"> : config_state;
   trigger_policy <json name="triggerPolicy"> : string;
   last_ready_at <json name="lastReadyAt"> : string nullable;
@@ -107,7 +105,7 @@ type connector = {
   display_name <json name="displayName"> : string;
   connection : connection;
   error : string nullable;
-  bindings : bindings;
+  bindings : bindings nullable;
   gateway : gateway nullable;
 }
 

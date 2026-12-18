@@ -3463,20 +3463,17 @@ type connector_connection =
 type binding_target =
   | Channel_target of string
   | Server_target of string
-  | Direct_messages_target of string
 
 let binding_target_id = function
-  | Channel_target id | Server_target id | Direct_messages_target id -> id
+  | Channel_target id | Server_target id -> id
 
 let equal_binding_target a b =
   match (a, b) with
   | Channel_target x, Channel_target y
-  | Server_target x, Server_target y
-  | Direct_messages_target x, Direct_messages_target y ->
+  | Server_target x, Server_target y ->
       String.equal x y
-  | Channel_target _, (Server_target _ | Direct_messages_target _)
-  | Server_target _, (Channel_target _ | Direct_messages_target _)
-  | Direct_messages_target _, (Channel_target _ | Server_target _) ->
+  | Channel_target _, Server_target _
+  | Server_target _, Channel_target _ ->
       false
 
 type unmentioned_stance =
@@ -3530,8 +3527,7 @@ type connector_config_state =
 
 type connector_gateway = {
   gateway_state : gateway_state;
-  bot_token_present : bool;
-  app_token_present : bool option;
+  bot_token_present : bool option;
   config_state : connector_config_state;
   trigger_policy : string;
   last_ready_at : string option;
@@ -3543,7 +3539,7 @@ type connector_row = {
   display_name : string;
   connection : connector_connection;
   error : string option;
-  configured_bindings : connector_bindings;
+  configured_bindings : connector_bindings option;
   gateway : connector_gateway option;
 }
 
@@ -3758,7 +3754,6 @@ let decode_connector_gateway (g : Connectors_graphql_t.gateway) =
     {
       gateway_state = gateway_state_of_wire g.state;
       bot_token_present = g.bot_token_present;
-      app_token_present = g.app_token_present;
       config_state;
       trigger_policy;
       last_ready_at = non_blank_opt g.last_ready_at;
@@ -3772,7 +3767,6 @@ let decode_connector_target (t : Connectors_graphql_t.target) =
     match t.kind with
     | Connectors_graphql_t.Target_channel -> Channel_target id
     | Connectors_graphql_t.Target_server -> Server_target id
-    | Connectors_graphql_t.Target_direct_messages -> Direct_messages_target id
   in
   let stance =
     Option.map
@@ -3796,7 +3790,13 @@ let decode_connector_bindings : Connectors_graphql_t.bindings -> _ = function
 let decode_connector_row (c : Connectors_graphql_t.connector) =
   let* connector_id = required_text ~what:"gateConnectors connectorId" c.connector_id in
   let* display_name = required_text ~what:"gateConnectors displayName" c.display_name in
-  let* configured_bindings = decode_connector_bindings c.bindings in
+  let* configured_bindings =
+    match c.bindings with
+    | None -> Ok None
+    | Some bindings ->
+        let* decoded = decode_connector_bindings bindings in
+        Ok (Some decoded)
+  in
   let* gateway =
     match c.gateway with
     | None -> Ok None
@@ -3842,7 +3842,7 @@ type bind_stance = {
 
 let no_bind_stance = { requested_trigger = None; requested_unmentioned = None }
 
-(* [handle_gate_connector_bind] takes [channel_id], or on Discord and Slack
+(* [handle_gate_connector_bind] takes [channel_id], or on Discord
    [target_kind] with [target_id]; Discord also reads [trigger] and
    [unmentioned]. A plain channel with no stance keeps the [channel_id] body
    every connector reads; any other body names its target kind. *)
@@ -3856,8 +3856,6 @@ let encode_connector_bind ~target ~keeper_name ~stance =
         [ ("target_kind", `String "channel"); ("target_id", `String id) ]
     | Server_target id, (Some _ | None), (Some _ | None) ->
         [ ("target_kind", `String "server"); ("target_id", `String id) ]
-    | Direct_messages_target team_id, (Some _ | None), (Some _ | None) ->
-        [ ("target_kind", `String "direct_messages"); ("target_id", `String team_id) ]
   in
   let stance_fields =
     Option.fold ~none:[]
@@ -3872,16 +3870,14 @@ let encode_connector_bind ~target ~keeper_name ~stance =
     (target_fields @ [ ("keeper_name", `String keeper_name) ] @ stance_fields)
 
 (* [handle_gate_connector_unbind] takes [channel_id], or [target_kind] with
-   [target_id] on Discord and Slack. [keeper_name] makes the server refuse a
-   row that has since gone to another Keeper. *)
+   [target_id] on Discord. [keeper_name] makes the server refuse a row that
+   has since gone to another Keeper. *)
 let encode_connector_unbind ~target ~keeper_name =
   let target_fields =
     match target with
     | Channel_target channel_id -> [ ("channel_id", `String channel_id) ]
     | Server_target server_id ->
         [ ("target_kind", `String "server"); ("target_id", `String server_id) ]
-    | Direct_messages_target team_id ->
-        [ ("target_kind", `String "direct_messages"); ("target_id", `String team_id) ]
   in
   `Assoc (target_fields @ [ ("keeper_name", `String keeper_name) ])
 

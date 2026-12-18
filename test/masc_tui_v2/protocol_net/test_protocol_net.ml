@@ -7014,7 +7014,8 @@ let test_connector_server_rows_decode () =
                    "stance":{"trigger":null,"unmentioned":"PASSIVE"}}]|}))
    with
    | Ok
-       (Wire_runtime.Bindings_read
+       (Some
+         (Wire_runtime.Bindings_read
           [
             {
               target = Wire_runtime.Channel_target "C1";
@@ -7039,7 +7040,7 @@ let test_connector_server_rows_decode () =
                 Some
                   { trigger = None; unmentioned = Wire_runtime.Unmentioned_passive };
             };
-          ]) ->
+          ])) ->
        ()
    | Ok _ -> Alcotest.fail "the rows must give channel and server targets"
    | Error message -> Alcotest.fail message);
@@ -7070,20 +7071,27 @@ let test_connector_server_rows_decode () =
             {|{"__typename":"GateConnectorBindingsUnreadable",
                "reason":"store broken"}|})
    with
-   | Ok (Wire_runtime.Bindings_unreadable reason) ->
+   | Ok (Some (Wire_runtime.Bindings_unreadable reason)) ->
        Alcotest.(check string) "an unreadable store keeps its reason"
          "store broken" reason
-   | Ok (Wire_runtime.Bindings_read _) ->
+   | Ok (Some (Wire_runtime.Bindings_read _) | None) ->
        Alcotest.fail "an unreadable store must not read as no bindings"
+   | Error message -> Alcotest.fail message);
+  (* A connector that keeps no binding rows (Slack) answers null, which is
+     not an empty list of rows. *)
+  (match decode_bindings (discord ~bindings:"null") with
+   | Ok None -> ()
+   | Ok (Some (Wire_runtime.Bindings_read _ | Wire_runtime.Bindings_unreadable _)) ->
+       Alcotest.fail "null bindings must read as a connector without rows"
    | Error message -> Alcotest.fail message);
   let slack_gateway config_state =
     parse_json
       (Printf.sprintf
          {|{"data":{"gateConnectors":[{"connectorId":"slack",
             "displayName":"Slack","connection":"OFFLINE","error":null,
-            "bindings":{"__typename":"GateConnectorBindingsRead","targets":[]},
-            "gateway":{"state":"DISCONNECTED","botTokenPresent":false,
-              "appTokenPresent":false,"configState":%s,
+            "bindings":null,
+            "gateway":{"state":"DISCONNECTED","botTokenPresent":null,
+              "configState":%s,
               "triggerPolicy":"mention_or_thread","lastReadyAt":null,
               "directory":null}}]}}|}
          config_state)

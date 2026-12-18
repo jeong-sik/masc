@@ -9065,7 +9065,6 @@ let gate_connector_directory_phase_typ =
 type gate_connector_target_kind =
   | Gtk_channel
   | Gtk_server
-  | Gtk_direct_messages
 [@@deriving enumerate]
 
 let gate_connector_target_kind_of
@@ -9073,12 +9072,10 @@ let gate_connector_target_kind_of
   function
   | Channel_target -> Gtk_channel
   | Server_target -> Gtk_server
-  | Direct_messages_target -> Gtk_direct_messages
 
 let gate_connector_target_kind_name = function
   | Gtk_channel -> "CHANNEL"
   | Gtk_server -> "SERVER"
-  | Gtk_direct_messages -> "DIRECT_MESSAGES"
 
 let gate_connector_target_kind_typ =
   Schema.enum "GateConnectorTargetKind"
@@ -9156,52 +9153,24 @@ let gate_connector_directory_typ =
           ~resolve:(fun _ (d : Channel_gate_connector.directory) -> d.errors)
       ]
 
-type gate_connector_slack_app_kind =
-  | Gsak_shared
-  | Gsak_keeper
-[@@deriving enumerate]
-
-let gate_connector_slack_app_kind_of :
-    Channel_gate_connector.slack_app_status_kind -> gate_connector_slack_app_kind = function
-  | Slack_app_shared -> Gsak_shared
-  | Slack_app_keeper -> Gsak_keeper
-
-let gate_connector_slack_app_kind_name = function
-  | Gsak_shared -> "SHARED"
-  | Gsak_keeper -> "KEEPER"
-
-let gate_connector_slack_app_kind_typ =
-  Schema.enum "GateConnectorSlackAppKind"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (gate_connector_slack_app_kind_name v) ~value:v)
-         all_of_gate_connector_slack_app_kind)
-
 type gate_connector_slack_app_phase =
-  | Gsap_not_configured
   | Gsap_verifying
   | Gsap_open
   | Gsap_closed
-  | Gsap_rows_remain
   | Gsap_refused
 [@@deriving enumerate]
 
 let gate_connector_slack_app_phase_of :
     Channel_gate_connector.slack_app_phase -> gate_connector_slack_app_phase = function
-  | Slack_app_not_configured -> Gsap_not_configured
   | Slack_app_verifying -> Gsap_verifying
   | Slack_app_open -> Gsap_open
   | Slack_app_closed -> Gsap_closed
-  | Slack_app_rows_remain -> Gsap_rows_remain
   | Slack_app_refused -> Gsap_refused
 
 let gate_connector_slack_app_phase_name = function
-  | Gsap_not_configured -> "NOT_CONFIGURED"
   | Gsap_verifying -> "VERIFYING"
   | Gsap_open -> "OPEN"
   | Gsap_closed -> "CLOSED"
-  | Gsap_rows_remain -> "ROWS_REMAIN"
   | Gsap_refused -> "REFUSED"
 
 let gate_connector_slack_app_phase_typ =
@@ -9215,13 +9184,8 @@ let gate_connector_slack_app_phase_typ =
 let gate_connector_slack_app_typ =
   Schema.obj "GateConnectorSlackApp"
     ~fields:
-      [ Schema.field "kind"
-          ~typ:(Schema.non_null gate_connector_slack_app_kind_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
-            gate_connector_slack_app_kind_of row.app_kind)
-      ; Schema.field "keeperName"
-          ~typ:Schema.string
+      [ Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
             row.keeper_name)
@@ -9265,18 +9229,6 @@ let gate_connector_slack_app_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
             Option.bind row.error non_blank)
-      ; Schema.field "remainingChannels"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
-            row.remaining_channels)
-      ; Schema.field "remainingDirectMessages"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
-            row.remaining_direct_messages)
       ; Schema.field "grantedScopes"
           ~typ:(Schema.list (Schema.non_null Schema.string))
           ~args:Arg.[]
@@ -9350,12 +9302,23 @@ let gate_connector_config_state_typ =
                  | None -> "invalid connector configuration"))
       ]
 
-(* [appTokenPresent] answers only for a connector that has an app token.
-   [configState] keeps [DISABLED] apart from [INVALID] (with reason) so
+(* [configState] keeps [DISABLED] apart from [INVALID] (with reason) so
    clients do not infer configuration faults from [enabled] or token flags.
-   [lastReadyAt] is null until the transport has been ready once.
-   [directory] answers only for a connector that lists its servers.
-   [slackApps] answers only for Slack's per-app status table. *)
+   [botTokenPresent], [lastReadyAt] and [directory] answer only for a
+   connector with one bot socket; [lastReadyAt] is null until that socket has
+   been ready once, and [directory] answers only for a connector that lists
+   its servers. [slackApps] answers only for a connector whose sockets are
+   the Keepers' own apps (Slack). *)
+let gateway_bot_socket (g : Channel_gate_connector.gateway) =
+  match g.sockets with
+  | Bot_socket socket -> Some socket
+  | Keeper_app_sockets (_ : Channel_gate_connector.slack_apps_status) -> None
+
+let gateway_keeper_apps (g : Channel_gate_connector.gateway) =
+  match g.sockets with
+  | Bot_socket (_ : Channel_gate_connector.bot_socket) -> None
+  | Keeper_app_sockets apps -> Some apps
+
 let gate_connector_gateway_typ =
   Schema.obj "GateConnectorGateway"
     ~fields:
@@ -9365,15 +9328,13 @@ let gate_connector_gateway_typ =
           ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
             gate_connector_gateway_state_of g.state)
       ; Schema.field "botTokenPresent"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
-            g.bot_token_present)
-      ; Schema.field "appTokenPresent"
           ~typ:Schema.bool
           ~args:Arg.[]
           ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
-            g.app_token_present)
+            Option.map
+              (fun (socket : Channel_gate_connector.bot_socket) ->
+                socket.bot_token_present)
+              (gateway_bot_socket g))
       ; Schema.field "configState"
           ~typ:(Schema.non_null gate_connector_config_state_typ)
           ~args:Arg.[]
@@ -9388,15 +9349,21 @@ let gate_connector_gateway_typ =
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
-            Option.bind g.last_ready_at non_blank)
+            Option.bind (gateway_bot_socket g)
+              (fun (socket : Channel_gate_connector.bot_socket) ->
+                Option.bind socket.last_ready_at non_blank))
       ; Schema.field "directory"
           ~typ:gate_connector_directory_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (g : Channel_gate_connector.gateway) -> g.directory)
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
+            Option.bind (gateway_bot_socket g)
+              (fun (socket : Channel_gate_connector.bot_socket) ->
+                socket.directory))
       ; Schema.field "slackApps"
           ~typ:gate_connector_slack_apps_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (g : Channel_gate_connector.gateway) -> g.slack_apps)
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
+            gateway_keeper_apps g)
       ; Schema.field "enabled"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
@@ -9478,20 +9445,17 @@ let gate_connector_bindings_as_unreadable =
 type gate_connector_binding_shape =
   | Gcbs_channel_only
   | Gcbs_stanced_targets
-  | Gcbs_channel_and_direct_messages
 [@@deriving enumerate]
 
 let gate_connector_binding_shape_name = function
   | Gcbs_channel_only -> "CHANNEL_ONLY"
   | Gcbs_stanced_targets -> "STANCED_TARGETS"
-  | Gcbs_channel_and_direct_messages -> "CHANNEL_AND_DIRECT_MESSAGES"
 
 let gate_connector_binding_shape_of :
     Channel_gate_connector.target_rows -> gate_connector_binding_shape =
   function
   | Channel_rows -> Gcbs_channel_only
   | Stanced_rows _ -> Gcbs_stanced_targets
-  | Channel_and_direct_messages_rows _ -> Gcbs_channel_and_direct_messages
 
 let gate_connector_binding_shape_typ =
   Schema.enum "GateConnectorBindingShape"
@@ -9526,77 +9490,6 @@ let gate_connector_credential_source_typ =
          (fun v ->
            Schema.enum_value (gate_connector_credential_source_name v) ~value:v)
          all_of_gate_connector_credential_source)
-
-let gate_connector_direct_messages_row_typ =
-  Schema.obj "GateConnectorDirectMessagesRow"
-    ~fields:
-      [ Schema.field "teamId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (row : Channel_gate_connector.direct_messages_row) ->
-            row.dm_team_id)
-      ; Schema.field "keeperName"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (row : Channel_gate_connector.direct_messages_row) ->
-            row.dm_keeper_name)
-      ]
-
-let gate_connector_direct_messages_read_typ =
-  Schema.obj "GateConnectorDirectMessagesRead"
-    ~fields:
-      [ Schema.field "rows"
-          ~typ:
-            (Schema.non_null
-               (Schema.list
-                  (Schema.non_null gate_connector_direct_messages_row_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _
-              (rows : Channel_gate_connector.direct_messages_row list) -> rows)
-      ]
-
-let gate_connector_direct_messages_unreadable_typ =
-  Schema.obj "GateConnectorDirectMessagesUnreadable"
-    ~fields:
-      [ Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (reason : string) -> reason)
-      ]
-
-let gate_connector_direct_messages_rows_typ :
-    (ctx, [ `GateConnectorDirectMessagesRows ]) Schema.abstract_typ =
-  Schema.union "GateConnectorDirectMessagesRows"
-
-let gate_connector_direct_messages_as_read =
-  Schema.add_type gate_connector_direct_messages_rows_typ
-    gate_connector_direct_messages_read_typ
-
-let gate_connector_direct_messages_as_unreadable =
-  Schema.add_type gate_connector_direct_messages_rows_typ
-    gate_connector_direct_messages_unreadable_typ
-
-type gate_connector_direct_messages_view =
-  { gcdm_workspace_id : string option
-  ; gcdm_rows : (Channel_gate_connector.direct_messages_row list, string) result
-  }
-
-let gate_connector_direct_messages_typ =
-  Schema.obj "GateConnectorDirectMessages"
-    ~fields:
-      [ Schema.field "workspaceId"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : gate_connector_direct_messages_view) ->
-            Option.bind v.gcdm_workspace_id non_blank)
-      ; Schema.field "rows"
-          ~typ:(Schema.non_null gate_connector_direct_messages_rows_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : gate_connector_direct_messages_view) ->
-            match v.gcdm_rows with
-            | Ok rows -> gate_connector_direct_messages_as_read rows
-            | Error reason -> gate_connector_direct_messages_as_unreadable reason)
-      ]
 
 let gate_connector_imessage_config_typ =
   Schema.obj "GateConnectorImessageConfig"
@@ -9716,104 +9609,100 @@ let gate_connector_imessage_status_typ =
             im.chat_db_readable)
       ]
 
-type gate_connector_row = {
-  gcr_connector_id : string;
-  gcr_display_name : string;
-  gcr_channel : string;
-  gcr_snapshot : Channel_gate_connector.snapshot;
-}
-
+(* [bindings] and [bindingShape] are null for a connector that keeps no
+   binding rows (Slack: each Keeper speaks through its own app). *)
 let gate_connector_typ =
   Schema.obj "GateConnector"
     ~fields:
       [ Schema.field "connectorId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_connector_id)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) -> r.connector_id)
       ; Schema.field "displayName"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_display_name)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) -> r.display_name)
       ; Schema.field "connection"
           ~typ:(Schema.non_null gate_connector_connection_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
             gate_connector_connection_of
               (Channel_gate_connector.connection
-                 ~available:r.gcr_snapshot.available
-                 ~connected:r.gcr_snapshot.connected
-                 ~stale:r.gcr_snapshot.stale))
+                 ~available:r.snapshot.available
+                 ~connected:r.snapshot.connected
+                 ~stale:r.snapshot.stale))
       ; Schema.field "error"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
-            non_blank r.gcr_snapshot.error)
-      ; Schema.field "bindings"
-          ~typ:(Schema.non_null gate_connector_bindings_typ)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
+            non_blank r.snapshot.error)
+      ; Schema.field
+          ~doc:
+            "The connector's binding rows; null for a connector that keeps \
+             none (Slack reaches each Keeper through that Keeper's own app)."
+          "bindings"
+          ~typ:gate_connector_bindings_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
-            match Channel_gate_connector.bindings r.gcr_snapshot with
-            | Bindings_read targets -> gate_connector_bindings_as_read targets
-            | Bindings_unreadable reason ->
-                gate_connector_bindings_as_unreadable reason)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
+            Option.map
+              (fun rows ->
+                match Channel_gate_connector.bindings rows with
+                | Bindings_read targets -> gate_connector_bindings_as_read targets
+                | Bindings_unreadable reason ->
+                    gate_connector_bindings_as_unreadable reason)
+              r.rows)
       ; Schema.field "gateway"
           ~typ:gate_connector_gateway_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) -> Channel_gate_connector.gateway r.gcr_snapshot)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) -> Channel_gate_connector.gateway r.snapshot)
       ; Schema.field "channel"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_channel)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) -> r.channel)
       ; Schema.field "connected"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_snapshot.connected)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) -> r.snapshot.connected)
       ; Schema.field "enabled"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
-            Channel_gate_connector.enabled r.gcr_snapshot)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
+            Channel_gate_connector.enabled r.snapshot)
       ; Schema.field "configState"
           ~typ:(Schema.non_null gate_connector_config_state_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
-            Channel_gate_connector.config_state r.gcr_snapshot)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
+            Channel_gate_connector.config_state r.snapshot)
       ; Schema.field "botTokenPresent"
           ~typ:Schema.bool
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
-            r.gcr_snapshot.bot_token_present)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
+            r.snapshot.bot_token_present)
       ; Schema.field "credentialSource"
           ~typ:gate_connector_credential_source_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
             Option.map gate_connector_credential_source_of
-              r.gcr_snapshot.credential_source)
-      ; Schema.field "bindingShape"
-          ~typ:(Schema.non_null gate_connector_binding_shape_typ)
+              r.snapshot.credential_source)
+      ; Schema.field
+          ~doc:"The shape of the binding rows; null when [bindings] is null."
+          "bindingShape"
+          ~typ:gate_connector_binding_shape_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
-            gate_connector_binding_shape_of r.gcr_snapshot.target_rows)
-      ; Schema.field "directMessages"
-          ~typ:gate_connector_direct_messages_typ
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
-            match r.gcr_snapshot.target_rows with
-            | Channel_and_direct_messages_rows gcdm_rows ->
-                Some
-                  { gcdm_workspace_id = r.gcr_snapshot.workspace_id
-                  ; gcdm_rows
-                  }
-            | Channel_rows | Stanced_rows _ -> None)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
+            Option.map
+              (fun (rows : Channel_gate_connector.rows) ->
+                gate_connector_binding_shape_of rows.target_rows)
+              r.rows)
       ; Schema.field "imessageConfig"
           ~typ:gate_connector_imessage_config_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) ->
-            r.gcr_snapshot.imessage_config)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
+            r.snapshot.imessage_config)
       ; Schema.field "imessage"
           ~typ:gate_connector_imessage_status_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_snapshot.imessage)
+          ~resolve:(fun _ (r : Channel_gate_connector.reading) -> r.snapshot.imessage)
       ]
 
 (* The field does not return the audit rows. One is the smallest read the
@@ -18758,21 +18647,15 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok _live ->
-              (* A snapshot reads the binding store and the audit tail, so it
-                 runs on the I/O pool. The order is the registry's, as on the
-                 REST route. *)
+              (* A reading of a connector with rows reads the binding store
+                 and the audit tail, so it runs on the I/O pool. The order is
+                 the registry's, as on the REST route. *)
               Ok
                 (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                    (fun () ->
                      List.map
-                       (fun (module C : Channel_gate_connector.S) ->
-                         { gcr_connector_id = C.connector_id
-                         ; gcr_display_name = C.display_name
-                         ; gcr_channel = C.channel
-                         ; gcr_snapshot =
-                             C.snapshot ~audit_limit:gate_connector_audit_limit
-                               ()
-                         })
+                       (Channel_gate_connector.read_connector
+                          ~audit_limit:gate_connector_audit_limit)
                        (Channel_gate_connector.all ()))))
     ; Schema.io_field "gateConnectorNames"
         ~typ:(Schema.non_null gate_connector_names_typ)

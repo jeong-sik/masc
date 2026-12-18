@@ -4,8 +4,12 @@
  *
  * The schema lists every declared lane and every enabled runtime, a few
  * hundred values. The field shows the value it holds and a button. The button
- * opens a search over the lanes and runtimes known to answer
- * (runtime-target-offer.ts); nothing else is listed. Standing comes from
+ * opens the lanes and runtimes known to answer (runtime-target-offer.ts), as
+ * #58265 chose, and says how many others a search finds. A search lists them
+ * too, under their readiness group: not answered yet, resting, blocked. After
+ * a restart nothing reads verified, a runtime never called never would, and a
+ * failed one stays blocked until called again, so without the search the
+ * field could not reach them. Standing comes from
  * the server (runtime-resolved), read through the shared `runtime:resolved`
  * cache entry. Until that document is read, the runtime select every other
  * `runtime_target` field uses stands in; it says when the read failed.
@@ -21,7 +25,16 @@ import {
   RuntimeTargetSelect,
   type RuntimeControlLabel,
 } from '../runtime/runtime-target-select'
-import { runtimeTargetOffer } from '../runtime/runtime-target-offer'
+import {
+  LATER_READINESS,
+  readinessLabel,
+  runtimeTargetOffer,
+  targetChoiceId,
+  targetGroupDetail,
+  type LaterReadiness,
+  type RuntimeTargetOffer,
+  type TargetChoice,
+} from '../runtime/runtime-target-offer'
 import { choiceRow, currentValue } from './keeper-runtime-picker-rows'
 import { useRuntimeResolved } from './keeper-runtime-resolved'
 import './keeper-runtime-picker.css'
@@ -61,7 +74,14 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
     [props.choices, resolved, props.value, props.saved, query],
   )
 
-  const first = view?.lanes[0]?.id ?? view?.runtimes[0]?.id ?? ''
+  // What is not known to answer is listed once a name is searched, so the
+  // list a person opens still holds only what works.
+  const searching = query.trim() !== ''
+  const groups = useMemo(() => (view === null || !searching ? [] : laterGroups(view)), [view, searching])
+  const others = view === null ? 0 : laterCount(view)
+
+  const later = groups[0]?.choices[0]
+  const first = view?.lanes[0]?.id ?? view?.runtimes[0]?.id ?? (later === undefined ? '' : targetChoiceId(later))
   const button = useRovingButtons(first, searchRef)
 
   useLayoutEffect(() => {
@@ -122,7 +142,7 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
       focusNavigationControl(event, selector, 'vertical')
     }
   }
-  const nothingVerified = view.lanes.length === 0 && view.runtimes.length === 0
+  const nothingListed = view.lanes.length === 0 && view.runtimes.length === 0 && groups.length === 0
   const refreshFailed = resolvedObs.kind === 'value' && resolvedObs.refreshError !== undefined
 
   return html`
@@ -164,12 +184,12 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
             onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
           />
           <div className="kp-rtpick-sub" id=${`${panelId}-hint`}>
-            ↑↓ 이동 · Enter 선택 · Esc 닫기
+            ${!searching && others > 0 && `응답이 확인되지 않은 레인·런타임 ${others}개는 이름으로 찾으면 나와요 · `}↑↓ 이동 · Enter 선택 · Esc 닫기
           </div>
-          <div role="status" className=${nothingVerified ? 'kp-rtpick-sub' : 'sr-only'}>
-            ${nothingVerified
-              ? query.trim() === '' ? '응답이 확인된 레인·런타임이 없어요.' : '찾는 이름 중 응답이 확인된 것이 없어요.'
-              : `레인 ${view.lanes.length}개 · 런타임 ${view.runtimes.length}개`}
+          <div role="status" className=${nothingListed ? 'kp-rtpick-sub' : 'sr-only'}>
+            ${nothingListed
+              ? searching ? '찾는 이름이 없어요.' : '응답이 확인된 레인·런타임이 없어요.'
+              : [`레인 ${view.lanes.length}개`, `런타임 ${view.runtimes.length}개`, ...groups.map((group) => `${readinessLabel(group.readiness)} ${group.choices.length}개`)].join(' · ')}
           </div>
           <div className="kp-rtpick-scroll" role="toolbar" aria-orientation="vertical" aria-label="런타임 검색 결과">
             ${view.lanes.length > 0 && html`
@@ -184,9 +204,38 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
                 <ul className="kp-rtpick-list">${view.runtimes.map((runtime) => choiceRow({ kind: 'runtime', runtime }, props.value, pick, button))}</ul>
               </section>
             `}
+            ${groups.map((group) => html`
+              <section key=${group.readiness} aria-label=${readinessLabel(group.readiness)}>
+                <h4 className="kp-rtpick-head">${readinessLabel(group.readiness)}</h4>
+                <ul className="kp-rtpick-list">
+                  ${group.choices.map((choice) => choiceRow(choice, props.value, pick, button, true, targetGroupDetail(choice)))}
+                </ul>
+              </section>
+            `)}
           </div>
         </div>
       `}
     </div>
   `
+}
+
+interface LaterGroup {
+  readonly readiness: LaterReadiness
+  readonly choices: readonly TargetChoice[]
+}
+
+/** The readiness groups after what answers that hold anything, lanes first. */
+function laterGroups(view: RuntimeTargetOffer): readonly LaterGroup[] {
+  return LATER_READINESS.flatMap((readiness) => {
+    const group = view[readiness]
+    const choices: TargetChoice[] = [
+      ...group.lanes.map((lane) => ({ kind: 'lane', lane }) as const),
+      ...group.runtimes.map((runtime) => ({ kind: 'runtime', runtime }) as const),
+    ]
+    return choices.length === 0 ? [] : [{ readiness, choices }]
+  })
+}
+
+function laterCount(view: RuntimeTargetOffer): number {
+  return LATER_READINESS.reduce((sum, readiness) => sum + view[readiness].lanes.length + view[readiness].runtimes.length, 0)
 }

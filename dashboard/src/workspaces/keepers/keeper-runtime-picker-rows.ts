@@ -1,25 +1,38 @@
 /**
  * Rows of the Keeper runtime picker (keeper-runtime-picker.ts): the value the
- * field holds, and one line per offered choice. The open list offers only
- * choices known to answer, so a line names its choice and nothing else; the
- * value the field holds says why when it is not known to answer.
+ * field holds, and one line per offered choice. A lane line names the models
+ * it walks, so a lane whose name no longer says what it holds shows it. A
+ * line under a readiness group adds its cause to the group's name; the value
+ * the field holds says why when it is not known to answer.
  */
 
 import type { useRovingButtons } from '../../components/primitives/use-manual-tabs'
 import { html } from '../../lib/html'
 import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
 import {
+  laneModelsLabel,
   targetChoiceId,
   targetChoiceLabel,
   targetNotAnsweringReason,
   type TargetChoice,
+  type TargetLane,
 } from '../runtime/runtime-target-offer'
 
-/** A lane by its name, a runtime by its model and provider. */
-function choiceName(choice: TargetChoice) {
+/** Under a lane's name: the models it walks, and `레인` when `named`: where
+ *  no heading says it is one. */
+function laneSub(lane: TargetLane, named: boolean) {
+  const text = [named ? '레인' : '', laneModelsLabel(lane)].filter((part) => part !== '').join(' · ')
+  return text === '' ? null : html`<span className="kp-rtpick-sub">${text}</span>`
+}
+
+/** A lane by its name and models, a runtime by its model and provider. */
+function choiceName(choice: TargetChoice, named = false) {
   switch (choice.kind) {
     case 'lane':
-      return html`<span className="kp-rtpick-name">${choice.lane.id}</span>`
+      return html`
+        <span className="kp-rtpick-name">${choice.lane.id}</span>
+        ${laneSub(choice.lane, named)}
+      `
     case 'runtime':
       return html`
         <span className="kp-rtpick-name">${choice.runtime.model}</span>
@@ -30,7 +43,17 @@ function choiceName(choice: TargetChoice) {
   }
 }
 
-export function choiceRow(choice: TargetChoice, value: string, onPick: (id: string) => void, button: ReturnType<typeof useRovingButtons>) {
+/** One offered choice. `named` marks a lane as one, for a group that holds
+ *  lanes and runtimes together; `detail` is what the line adds to its
+ *  group's name. */
+export function choiceRow(
+  choice: TargetChoice,
+  value: string,
+  onPick: (id: string) => void,
+  button: ReturnType<typeof useRovingButtons>,
+  named = false,
+  detail: string | null = null,
+) {
   const id = targetChoiceId(choice)
   return html`
     <li key=${id}>
@@ -43,7 +66,8 @@ export function choiceRow(choice: TargetChoice, value: string, onPick: (id: stri
         aria-pressed=${id === value}
         onClick=${() => onPick(id)}
       >
-        ${choiceName(choice)}
+        ${choiceName(choice, named)}
+        ${detail !== null && html`<span className="kp-pill" data-tone="warn">${detail}</span>`}
       </button>
     </li>
   `
@@ -56,8 +80,7 @@ export function currentValue(current: TargetChoice | null, saved: TargetChoice |
     <span className="kp-rtpick-value" id=${id}>
       ${current === null
         ? html`<span className="kp-rtpick-name">${NO_RUNTIME_ASSIGNMENT_LABEL}</span>`
-        : choiceName(current)}
-      ${current?.kind === 'lane' && html`<span className="kp-rtpick-sub">레인</span>`}
+        : choiceName(current, true)}
       ${reason !== null && html`<span className="kp-pill" data-tone="warn">${reason}</span>`}
       ${unsaved && html`<span className="kp-rtpick-sub">저장 전 · 저장된 값 ${saved === null ? NO_RUNTIME_ASSIGNMENT_LABEL : targetChoiceLabel(saved)}</span>`}
     </span>

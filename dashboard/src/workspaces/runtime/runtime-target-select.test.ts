@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resourceCache } from '../../core/resource-cache'
 import { runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { NOTHING_ANSWERED_NOTICE, NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from './runtime-target-select'
+import { standingStateLabel } from './standing-view'
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 
-const runtime = (id: string, state: 'verified' | 'blocked') => ({
+const runtime = (id: string, state: 'verified' | 'unverified' | 'blocked') => ({
   id,
   provider: 'Provider',
   provider_id: 'provider',
@@ -34,12 +35,12 @@ const document = {
   assignments: [],
 }
 
-function drawSelect(value: string) {
+function drawSelect(value: string, values: readonly string[] = ['rt-a', 'rt-b']) {
   return render(html`
     <${RuntimeTargetSelect}
       className="kp-input"
       label="runtime"
-      values=${['rt-a', 'rt-b']}
+      values=${values}
       value=${value}
       emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
       emptySelectable=${false}
@@ -89,6 +90,43 @@ describe('RuntimeTargetSelect', () => {
 
     await waitFor(() => expect(select.querySelector('optgroup')).not.toBeNull())
     expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'rt-b'])
+  })
+
+  // After a restart nothing reads verified. A select has no search, so the
+  // declared lanes not known to answer are offered by readiness; without them
+  // nothing could be assigned here until something had called it. Runtimes
+  // not known to answer, a few hundred, stay out.
+  const restarted = {
+    ...document,
+    runtimes: [runtime('rt-a', 'blocked'), runtime('rt-c', 'unverified')],
+    lanes: [
+      { id: 'lane-new', declared: true, runtime_ids: ['rt-c'] },
+      { id: 'lane-dead', declared: true, runtime_ids: ['rt-a'] },
+    ],
+  }
+  const restartedValues = ['rt-a', 'rt-c', 'lane-new', 'lane-dead']
+
+  it('offers the declared lanes not known to answer in a group per readiness, and needs no notice', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(runtimeResolvedGqlBody(restarted))))
+    const view = drawSelect('', restartedValues)
+    const select = view.getByLabelText('runtime') as HTMLSelectElement
+
+    await waitFor(() => expect(select.querySelector('optgroup option[value="lane-new"]')).not.toBeNull())
+    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'lane-new', 'lane-dead'])
+    const groupOf = (id: string) => select.querySelector(`option[value="${id}"]`)?.parentElement
+    expect(groupOf('lane-new')).not.toBe(groupOf('lane-dead'))
+    expect(view.queryByRole('status')).toBeNull()
+  })
+
+  // A closed select shows only the chosen option, not its group.
+  it('says why on the option of a held lane not answered yet', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(runtimeResolvedGqlBody(restarted))))
+    const view = drawSelect('lane-new', restartedValues)
+    const select = view.getByLabelText('runtime') as HTMLSelectElement
+
+    await waitFor(() => expect(select.querySelector('optgroup option[value="lane-new"]')).not.toBeNull())
+    expect(select.value).toBe('lane-new')
+    expect(select.selectedOptions[0]?.textContent).toContain(standingStateLabel('unverified'))
   })
 
   // The server keeps answers in process memory, so after a restart nothing

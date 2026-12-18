@@ -86,7 +86,7 @@ import {
 import { laneRunCompletionGap, persistenceStateLabel } from './lane-run-view'
 import { causeBadgeStyle } from './quota-rest-groups'
 import { holdsCallsBack, standingBadge } from './standing-view'
-import { runtimeAnswers, runtimeTargetOffer, targetChoiceLabel } from './runtime-target-offer'
+import { LATER_READINESS, runtimeAnswers, runtimeTargetOffer, targetChoiceLabel, targetNotAnsweringReason } from './runtime-target-offer'
 import { probeRefreshLabel, probeStatusView, probeTonePillStyle } from './probe-status-view'
 import { isImeComposing } from '../../lib/keyboard'
 
@@ -400,8 +400,8 @@ interface TargetSuggestion {
   readonly label: string
 }
 
-function laneSuggestionLabel(id: string): string {
-  return `${id} (레인)`
+function laneSuggestionLabel(id: string, reason: string | null = null): string {
+  return reason === null ? `${id} (레인)` : `${id} (레인 · ${reason})`
 }
 
 function suggestionList(id: string, suggestions: readonly TargetSuggestion[]) {
@@ -901,10 +901,11 @@ export function LanesTab(props: WorkspaceViewProps) {
     [availableRuntimeIds, resolvedData?.lanes],
   )
 
-  // The default route, the assignment and the media overrides suggest what is
-  // known to answer (runtime-target-offer.ts); each input still takes any id
-  // typed by hand. Without the runtime document nothing is known, so every
-  // target is suggested.
+  // The default route and the assignment suggest what is known to answer,
+  // then the other declared lanes with their reason (runtime-target-offer.ts);
+  // each input still takes any id typed by hand.
+  // Without the runtime document nothing is known, so every target is
+  // suggested.
   const routingSuggestions = useMemo<readonly TargetSuggestion[]>(() => {
     if (resolvedData === null) {
       return routingTargets.map((target) => ({ value: target.id, label: target.kind === 'lane' ? laneSuggestionLabel(target.id) : target.id }))
@@ -913,6 +914,10 @@ export function LanesTab(props: WorkspaceViewProps) {
     return [
       ...offer.lanes.map((lane) => ({ value: lane.id, label: laneSuggestionLabel(lane.id) })),
       ...offer.runtimes.map((rt) => ({ value: rt.id, label: targetChoiceLabel({ kind: 'runtime', runtime: rt }) })),
+      ...LATER_READINESS.flatMap((readiness) => offer[readiness].lanes).map((lane) => ({
+        value: lane.id,
+        label: laneSuggestionLabel(lane.id, targetNotAnsweringReason({ kind: 'lane', lane })),
+      })),
     ]
   }, [resolvedData, routingTargets])
 

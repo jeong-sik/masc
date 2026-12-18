@@ -1,10 +1,13 @@
 /**
  * The select for a configuration field that names a runtime or a lane (field
- * kind `runtime_target`). Once the runtime document is read it offers only the
- * lanes and runtimes known to answer (runtime-target-offer.ts), and the value
- * the field holds, with its reason when it is not known to answer. While the
- * document is not read it offers the server's values as sent, so the field
- * stays editable.
+ * kind `runtime_target`). Once the runtime document is read it offers the
+ * lanes and runtimes known to answer (runtime-target-offer.ts), then the
+ * other declared lanes, one group per readiness, and the value the field
+ * holds. An option not known to answer names its reason, so a closed select
+ * still says it. A select has no search, so runtimes not known to answer, a
+ * few hundred, stay out; the Keeper runtime picker finds them by name. While
+ * the document is not read it offers the server's values as sent, so the
+ * field stays editable.
  */
 
 import { useEffect, useMemo, type HTMLAttributes, type Ref, type SyntheticEvent } from 'react'
@@ -12,11 +15,15 @@ import { sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import {
+  LATER_READINESS,
+  laneModelsLabel,
+  readinessLabel,
   runtimeTargetOffer,
   targetChoiceId,
   targetChoiceLabel,
   targetNotAnsweringReason,
   type RuntimeTargetOffer,
+  type TargetLane,
 } from './runtime-target-offer'
 import {
   loadRuntimeResolved,
@@ -83,6 +90,7 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
       : resolved.kind === 'value' && resolved.refreshError !== undefined
         ? RUNTIME_REFRESH_FAILED_NOTICE
         : offer !== null && offer.lanes.length === 0 && offer.runtimes.length === 0
+            && LATER_READINESS.every((readiness) => offer[readiness].lanes.length === 0)
           ? NOTHING_ANSWERED_NOTICE
           : null
 
@@ -111,11 +119,31 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
   `
 }
 
-/** The held value when the offer leaves it out, then the offered lanes and
- *  runtimes. A select must hold an option for its value, so a held value not
- *  known to answer stays as one option that says why. */
+/** A lane option: its name, the models it walks when the document knows
+ *  them, and why it is not known to answer when it is not. */
+function laneOptionLabel(lane: TargetLane): string {
+  const reason = targetNotAnsweringReason({ kind: 'lane', lane })
+  return [lane.id, laneModelsLabel(lane), reason ?? ''].filter((part) => part !== '').join(' · ')
+}
+
+function laneGroup(label: string, lanes: readonly TargetLane[]) {
+  return lanes.length > 0 && html`
+    <optgroup label=${label}>
+      ${lanes.map((lane) => html`<option key=${lane.id} value=${lane.id}>${laneOptionLabel(lane)}</option>`)}
+    </optgroup>
+  `
+}
+
+/** The held value when the offer leaves it out, then the lanes and runtimes
+ *  known to answer, then the other declared lanes by readiness. A select must
+ *  hold an option for its value, so a held value the groups leave out stays
+ *  as one option that says why. */
 function offeredOptions(offer: RuntimeTargetOffer) {
-  const offered = new Set([...offer.lanes.map((lane) => lane.id), ...offer.runtimes.map((rt) => rt.id)])
+  const offered = new Set([
+    ...offer.lanes.map((lane) => lane.id),
+    ...offer.runtimes.map((rt) => rt.id),
+    ...LATER_READINESS.flatMap((readiness) => offer[readiness].lanes.map((lane) => lane.id)),
+  ])
   const held = offer.current !== null && !offered.has(targetChoiceId(offer.current)) ? offer.current : null
   const heldReason = held === null ? null : targetNotAnsweringReason(held)
   return html`
@@ -124,11 +152,7 @@ function offeredOptions(offer: RuntimeTargetOffer) {
         ${targetChoiceLabel(held)}${heldReason === null ? '' : ` · ${heldReason}`}
       </option>
     `}
-    ${offer.lanes.length > 0 && html`
-      <optgroup label="레인">
-        ${offer.lanes.map((lane) => html`<option key=${lane.id} value=${lane.id}>${lane.id}</option>`)}
-      </optgroup>
-    `}
+    ${laneGroup('레인', offer.lanes)}
     ${offer.runtimes.length > 0 && html`
       <optgroup label="런타임">
         ${offer.runtimes.map((rt) => html`
@@ -136,5 +160,6 @@ function offeredOptions(offer: RuntimeTargetOffer) {
         `)}
       </optgroup>
     `}
+    ${LATER_READINESS.map((readiness) => laneGroup(`레인 · ${readinessLabel(readiness)}`, offer[readiness].lanes))}
   `
 }

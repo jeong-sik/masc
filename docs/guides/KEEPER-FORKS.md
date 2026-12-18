@@ -1,6 +1,6 @@
 # Let one Keeper handle independent events
 
-[한국어 운영 안내서](KEEPER-FORKS.ko.md) · [Example configuration](../examples/keeper-forks.toml) · [Radio invitations](../../addons/radio/README.md#short-exchanges-between-hosts-and-guests)
+[한국어 운영 안내서](KEEPER-FORKS.ko.md) · [Radio invitations](../../addons/radio/README.md#short-exchanges-between-hosts-and-guests)
 
 A Keeper can draft a reply to an invitation while its current turn is still
 working on a Task. The Keeper keeps one Owner, one conversation history
@@ -16,15 +16,16 @@ collected the listening notes. It asks for two independent interpretations,
 then continues checking the credits. A question from a different programme
 can arrive while the credits are being checked.
 
-| Time | Parent | First slot | Second slot |
+| Time | Parent | First request | Second request |
 | --- | --- | --- | --- |
 | 1 | Submit A and B, then check the credits | Draft A | Draft B |
 | 2 | Keep checking the credits | Continue A | Return B and take invitation C |
 | 3 | Read B | Return A | Prepare the guest decision |
-| 4 | Read A | Free | Return C with the station receipt |
-| 5 | Read C | Free | Free |
+| 4 | Read A | None | Return C with the station receipt |
+| 5 | Read C | None | None |
 
-This is one possible history. Completion order is observable even if the
+This is one possible history on a model route that runs two requests at
+a time. Completion order is observable even if the
 parent stays busy until all three results arrive. The parent picks its next
 work under the usual urgency and fairness rules. New information about the
 credits stays in the parent. It does not silently change the material given
@@ -39,71 +40,84 @@ has fork tools. An unaddressed completion by itself does not establish a
 new reply route. Share the source and
 date of factual claims in the snapshot. A fork cannot fetch new evidence.
 
-Use `keeper_fork_status` with no fields for overall slot usage and the
-private proposals visible in this conversation. For a single such proposal
+Use `keeper_fork_status` with no fields to read `occupied` and `pending`.
+`occupied` counts this Keeper's forks that are running, stopping or
+dispatching. `pending` lists the private proposals visible in this
+conversation. For a single such proposal
 supply its `fork_id`. Its `started_at` is the last claim time.
-`keeper_fork_cancel` takes the same ID. They cannot look up or cancel an individual invitation. They belong
-to an authorized Keeper turn. A new tool call creates new work. Replaying
+`keeper_fork_cancel` takes the same ID. They cannot look up or cancel an
+individual invitation. `keeper_fork` appears for an operator Keeper that
+can fork, when the turn has a single destination. `keeper_fork_status` and
+`keeper_fork_cancel` appear for every operator Keeper, so forks started
+before a model change stay reachable. A new tool call creates new work. Replaying
 the original tool invocation retains the original basis. A different input
 under the same identity is a conflict. The parent continues working after
 admission. Completion arrives as a stimulus.
 
-## Configure a pilot
+## Who can fork and when
 
-Use the workspace configuration directory, `<base-path>/.masc/config`. Merge
-the desired entries into `keeper-forks.toml`.
-Keep the CLI and the engine on the same configuration root.
+A Keeper can fork when it is an active operator Keeper and its assigned
+model route can run isolated work without tools. A person Keeper never
+forks. One check answers this for both the tool list and every new start.
 
-Replace the example ID with `keeper_id` from
-`masc inspect-forks --base-path /path/to/workspace --keeper music-sensei`.
-If it is null, first verify that this Keeper has started in this workspace.
-Recreating a Keeper under the same name requires enrolling its new ID.
-When upgrading, add `keeper_id` to **every** entry, including paused Keepers, before replacing the file. A missing ID makes the entire file `unreadable` and pauses new forks.
-`unbound` means the configured slots cannot be used by this identity.
-When reactive turns are disabled, new invitations stay on the ordinary path.
-
-```toml
-[keepers.music-sensei]
-keeper_id = "keeper-5e9ad70d-e2ca-4ac8-b0e6-f2727dfc4d11"
-slots = 1
-
-[keepers.music-sensei.panels]
-radio = ["panel-music-sensei", "return-music-sensei"]
-```
-
-- The file is optional. A missing entry grants no starts. The engine checks
-  at startup and on maintenance. A turn captures its tool surface once.
-  An already admitted ordinary wake stays on its original path.
-- Each slot is additional to the parent's turn. The count is per Keeper
-  and includes stopping and dispatching work. Reducing capacity does not
-  kill existing requests. Zero pauses new starts and retains status and
-  cancellation for private proposals. Revalidation can refuse pending
-  actions after a configuration change. Drain confirmed work and inspect
-  holds before changing versions or removing an entry.
-- Omit `panels` for private proposals only. Within `panels`, each key names
-  one installation. Values are the exact installed guest output IDs.
-  Check the installer output because some names are shortened and hashed.
-  The installer creates `return-*` only with `--steer`. Omit that output
-  if absent. Only an authenticated, single-event webhook with a `now` or
-  `steer` wake can fork. Batched events, `at_tick` and `carry` stay on the
-  ordinary path. A shared cue never grants an invitation.
-- Only active registered operator Keepers are eligible. Mixed destinations
-  and unroutable reply addresses cannot start a private branch. The current
-  lifetime and original conversation control who may read and cancel it.
 - Use a runtime lane with a candidate supporting `Native_none` and an
   isolated session. Agent Core, Claude Code and eligible ACP candidates can
   run these requests. The adapter excludes ACP drivers that keep sessions
   in the server home and Codex App Server candidates that cannot enforce
   this tool posture. It uses the Keeper's assigned lane and account rules,
-  including eligible fallback candidates. Enrollment does not guarantee an
-  available account, model capacity, or that a given model will follow the
-  decision format. A Keeper without any eligible candidate keeps status
-  and cancellation for existing proposals. The engine excludes new starts
-  from its tool surface and rechecks the route when capturing new work.
+  including eligible fallback candidates. Being able to fork does not
+  guarantee an available account, model capacity, or that a given model
+  will follow the decision format.
+- A channel reply (Slack, Discord) or a radio panel invitation forks only
+  while the Keeper is busy: its own turn is running or an operation is
+  queued. An idle Keeper answers in its ordinary turn or ordinary intake,
+  as before.
+- A channel or station fork also needs the Keeper's own identity (its
+  Keeper ID) and the reactive gate turned on. Without either, the message
+  goes to the ordinary turn. Nothing is refused for this reason.
+- Any channel the Keeper answers in can fork. Any station panel invitation
+  addressed to the Keeper can fork. There is no channel or output list.
+- Only an authenticated, single-event webhook with a `now` or `steer` wake
+  can fork. Batched events, `at_tick` and `carry` stay on the ordinary
+  path. A shared cue never grants an invitation.
+- Mixed destinations and unroutable reply addresses cannot start a private
+  branch. The current lifetime and original conversation control who may
+  read and cancel it.
+- The fork supervisor starts when a fork journal already exists, or when
+  some operator Keeper can fork. A workspace without either gets no
+  journal. The engine checks at startup and on maintenance. A turn
+  captures its tool surface once. An already admitted ordinary wake stays
+  on its original path.
 
-**Pausing forks leaves the station running.** New invitations may reach
-the ordinary queue while paused. A previously claimed invitation stays
-claimed and may run on resume if still valid. To withdraw an open question,
+### How many run at once
+
+The runner does not count forks per Keeper. A fork's model request goes
+through the Keeper's runtime, and that runtime's limit decides how many
+run at once.
+
+- Agent Core runtimes wait in the provider admission queue. The process
+  keeps one queue per endpoint and credential. See
+  [provider admission](provider-admission-fairness.md).
+- Official-client runtimes (Claude Code, ACP, Codex app server) take the
+  same account seats (`max-concurrent`) that exact lanes take.
+- Forks in the same room, conversation or ordering key run one at a time.
+
+### Stop new forks
+
+Turning off reactions stops only new channel and station forks. Private
+thought forks still start, and finished results are still delivered.
+
+Pausing the Keeper stops every new fork, and the runner also stops
+delivering finished results. The same holds while the Keeper's lifecycle
+is changing. Finished results wait in the journal and are delivered after
+the Keeper is active again. Pausing is the only way to stop new private
+forks, and it holds deliveries too. Drain confirmed work and inspect
+holds before changing versions.
+
+**Stopping forks leaves the station running.** New invitations may reach
+the ordinary queue while forks are stopped. A claimed invitation that has
+not started stays claimed. It runs after resume only if it is still valid.
+To withdraw an open question,
 the host or invited guest can call `radio_panel_withdraw` with its original
 `ask_id`. Among participating Keepers, only the invited guest can retract an
 accepted answer. The station operator has separate authority.
@@ -113,20 +127,11 @@ of the broadcast.
 ## Answer in Slack and Discord
 
 A Keeper that is busy with a long turn can answer a short message in a Slack
-thread or a Discord channel at the same time. List the channels for each
-workspace. The key is the Slack team ID or the Discord guild ID, and the
-values are channel IDs. Both tables are optional.
+thread or a Discord channel at the same time. Any channel the Keeper
+answers in can fork.
 
-```toml
-[keepers.music-sensei.slack]
-T0123456789 = ["C0123456789"]
-
-[keepers.music-sensei.discord]
-"123456789012345678" = ["234567890123456789"]
-```
-
-- A fork starts only while the Keeper is busy: a turn runs or another
-  message waits in its queue. An idle Keeper answers in its own turn, as
+- A fork starts only while the Keeper is busy: its own turn runs or an
+  operation waits in its queue. An idle Keeper answers in its own turn, as
   before. A message whose room already has a message waiting for the
   Keeper's turn waits behind it.
 - Forks of one room answer one at a time, in order. The next one starts
@@ -157,14 +162,14 @@ T0123456789 = ["C0123456789"]
 | Private submission | The logical identity includes the original Keeper, lifetime, turn and tool call. The intake fence protects the admission. |
 | Invitation | The authenticated event belongs to the original recipient, installation and output. The event is claimed under the ordinary intake lock, before any remote read. A replay remains claimed through restart. |
 | Snapshot | An addressed `radio_inbox` read binds one open question and its revision. Reads on a station resolve keys in ticket order. A successful capture freezes that question. |
-| Reservation | A transaction replays the journal and reserves available capacity in admission order among eligible resource heads. Overlapping writes to a conversation require the same installation, channel and thread to be free. |
-| Model | A disposable workspace receives persona guidance and the explicit material. There is no parent transcript, open checkpoint, tool set or recursive fork authority. The adapter rechecks ownership, route, policy and the exact reservation before dispatch and retries. |
+| Reservation | A transaction replays the journal and reserves every prepared fork whose resource is free, in admission order. Overlapping writes to a conversation require the same installation, channel and thread to be free. |
+| Model | A disposable workspace receives persona guidance and the explicit material. There is no parent transcript, open checkpoint, tool set or recursive fork authority. The adapter rechecks ownership, route and the exact reservation before dispatch and retries. |
 | Station decision | The worker verifies the original guest, event, question and revision. The host validates a closed decision shape. After recording intent it checks authority again inside the worker dispatch boundary. Only the original station can confirm the outcome. |
 | Join | The parent receives a reference with a fork ID, receipt and destination. The original owner and trace must match. The result includes the subject, original task reference when known, settlement sequence, provenance and outcome. |
 
 A fork checks permission again when a client or provider has waited.
 For a guest this includes a fresh station read of the same event and
-question revision. A temporary station outage returns the slot and waits
+question revision. A temporary station outage releases the reservation and waits
 for a station or maintenance signal. A withdrawal after the last successful
 check can race a model send. The station checks again before committing
 the reply. Claude
@@ -225,10 +230,10 @@ the old answer to that new lifetime.
 
 | Durable phase | Recovery or progress |
 | --- | --- |
-| `awaiting_snapshot` | Only an opaque event address has been captured. Reading the question uses no model slot. |
-| `waiting` | Wait for an active lifetime, free key and slot. A station read can defer admission. A reserved slot can also settle a rejected check without a model call. |
+| `awaiting_snapshot` | Only an opaque event address has been captured. Reading the question calls no model. |
+| `waiting` | Wait for an active lifetime and a free key. A station read can defer admission. A reserved fork can also settle a rejected check without a model call. |
 | `running` | Only pure computation has been authorized. Once the old writer has exited, its reservation can return to waiting. Provider work may be repeated and billed. |
-| `stopping` | Hold capacity and the key until writer exit. A late model result cannot undo the stop. |
+| `stopping` | Hold the key until writer exit. A late model result cannot undo the stop. |
 | `dispatching` | Intent is durable. A lost writer produces an uncertain outcome. Recovery cannot send the action again. |
 | `ready` | The immutable result can be handed to its original parent. A failed or lost confirmation leaves it eligible for delivery. |
 | `joined` | The parent queue has durably accepted this identity and the journal has recorded that acknowledgement. A turn may still be pending. |
@@ -248,11 +253,7 @@ Closing the destination releases the hold and preserves uncertainty. A
 missing reply, transport error or elapsed time supplies no such evidence.
 A call already sent cannot be recalled.
 
-A paused or replaced Owner invalidates an old check. After a successfully
-checked question loses the last slot, one later read can reserve a chance
-to revalidate while other slots remain usable. Its allowance covers the
-previous elapsed check in whole 100 ms intervals and never decreases for
-that waiting revision. Expiry releases only the preference. An unavailable
+A paused or replaced Owner invalidates an old check. An unavailable
 station can defer the read until a new signal. A refused or indeterminate
 preflight and a changed question can instead settle as failures without
 calling a model. A claimed event is never retried as an ordinary wake.
@@ -267,9 +268,11 @@ a broadcast deadline.
 masc inspect-forks --base-path /path/to/workspace --keeper music-sensei --limit 20
 ```
 
-This is a local read-only view. `enrollment` describes the file.
-`journal` describes the workspace store. Neither proves the current server
-has started an eligible provider. `outstanding` covers every lifetime for
+This is a local read-only view. `journal` describes the workspace store.
+It does not prove the current server has started an eligible provider.
+The Keeper's **Fork 흐름** card in the dashboard reads the same journal.
+Its first figure, 실행 중, counts forks that are running, stopping or
+dispatching. `outstanding` covers every lifetime for
 this Keeper, even on a short page. Held destinations and pending handoffs
 can overlap. Rows are newest admissions first. Pass the decimal string
 `next_before` to `--before` until the cursor is null. Treat tickets and
@@ -295,17 +298,17 @@ Distinguish overlap with a pre-existing parent turn. Record creation,
 receipt, first execution, editorial decision, confirmed recording and
 actual playout separately. Report late, missing, withdrawn and rejected
 work. Check parent task acceptance per elapsed hour and per attributable
-token alongside invitation latency. Increasing slots can increase token
-usage and contention. Stop raising capacity when the extra work stops
-improving the outcomes.
+token alongside invitation latency. Raising the runtime's concurrency can
+increase token usage and contention. Stop raising it when the extra work
+stops improving the outcomes.
 
 The optional `test/bench_keeper_fork.exe` takes a request count, simulated
 model latency in milliseconds, repetition count, submission spacing in
 milliseconds and optionally `varied`. Zero spacing preloads a burst. Positive
 spacing uses the live runner and a fixed schedule. The varied fixture uses
 one long request (double the specified latency) then two short ones (half).
-Compare slots within one pattern. Each triplet rotates the order of the
-one, two and four slot runs. Every run uses a new temporary workspace.
+Each repetition runs the independent, paired and serial shapes in turn.
+Every run uses a new temporary workspace.
 
 Wait starts at submission and ends on entry to the worker after reservation
 and revalidation. `queue_ms` integrates this depth. Each p95 is the nearest
@@ -325,8 +328,8 @@ With the compiled timeline test, run this from the source root.
 python3 -B addons/tests/keeper_fork_station.py _build/default/test/test_keeper_fork_timeline.exe
 ```
 
-The same Keeper has two slots. The test holds its first private proposal
-until a panel result is readable in the parent queue. It checks the
+The test holds a private proposal of one Keeper until a panel result of
+the same Keeper is readable in the parent queue. It checks the
 invitation body, model input, MCP calls, recording, review, refusal,
 withdrawal before and after preflight, missing or denied consent and a lost station acknowledgement. It then
 reopens both stores and verifies the two results in reverse ticket order.

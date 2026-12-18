@@ -500,6 +500,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/effective'))).toBe(false)
     expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u) || u.includes('/api/v1/gate/keepers'))).toBe(false)
+    // The learned-name list is the operator's: a member never asks for it.
+    expect(requestedUrls.some(isGateConnectorNamesRead)).toBe(false)
 
     // Left navigation shows ONLY 외부 연결 (no Storage or admin schema categories)
     const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
@@ -861,7 +863,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
   })
 
   it('decodes connector audit logs safely and paginates directory names with strict lexical ordering', async () => {
-    authSession.value = makeSignedInSession({ role: 'worker' })
+    authSession.value = makeSignedInSession({ role: 'admin' })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
@@ -1058,7 +1060,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
   })
 
   it('re-fetches useConnectorNameDirectory automatically while preserving existing mappings during loading and transient errors', async () => {
-    authSession.value = makeSignedInSession({ role: 'worker' })
+    authSession.value = makeSignedInSession({ role: 'admin' })
     let callCount = 0
     let resolveThird!: (res: Response) => void
 

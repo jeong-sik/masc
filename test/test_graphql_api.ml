@@ -1029,7 +1029,7 @@ let test_permission_set_narrowing_denies_reads () =
              && field = field_name
              && perm = Graphql_api.Holds Masc_domain.CanAdmin)
            Graphql_api.field_permissions))
-    [ "dashboardLogs" ];
+    [ "dashboardLogs"; "gateConnectorNames" ];
   Alcotest.(check bool)
     "field_permissions declares Query.sandboxes with CanAdmin"
     true
@@ -11643,7 +11643,21 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
     p2 |> member "mappings" |> to_list
     |> List.map (fun m -> m |> member "id" |> to_string)
   in
-  Alcotest.(check (list string)) "page2 remaining ids" [ "C03" ] p2_ids
+  Alcotest.(check (list string)) "page2 remaining ids" [ "C03" ] p2_ids;
+  (* An invited member is a Worker: the list of every Keeper's learned names
+     is the operator's (RFC
+     the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+     D1). *)
+  let member_read =
+    exec_ok ~config ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ())
+      {|{ gateConnectorNames(connector: "w2d-slack-stub", scope: CHANNEL) {
+            mappings { id name } } }|}
+  in
+  Alcotest.(check bool) "a worker gets no names" true
+    (member "data" member_read = `Null
+     || member "gateConnectorNames" (member "data" member_read) = `Null);
+  Alcotest.(check bool) "a worker is refused" true
+    (List.length (member "errors" member_read |> to_list) >= 1)
 
 let test_preset_detail_query_union_and_cache () =
   let open Yojson.Safe.Util in

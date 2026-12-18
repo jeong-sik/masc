@@ -38,6 +38,7 @@ type inbound_file = Slack_file_object.t =
   ; if_access : file_access option
   ; if_url_private : string option
   ; if_url_private_download : string option
+  ; if_preview_url : string option
   }
 
 type conversation_kind =

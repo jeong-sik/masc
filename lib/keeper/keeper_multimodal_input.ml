@@ -532,16 +532,21 @@ let user_block_of_attachment (att : Keeper_chat_store.attachment) =
     }
   in
   let mime = String.lowercase_ascii (String.trim att.mime_type) in
-  if att.att_type = Attachment_store.Image
-     || String.starts_with ~prefix:"image/" mime
-  then User_image (Attached media)
-  else if
-    att.att_type = Attachment_store.Audio
-    || String.starts_with ~prefix:"audio/" mime
-  then User_audio media
-  else if att.att_type = Attachment_store.Document || mime <> ""
-  then User_document media
-  else User_attachment media
+  match att.att_type with
+  (* A document block refuses a stored video; the attachment block turns it
+     into a text reference with its poster frame. *)
+  | Attachment_store.Video -> User_attachment media
+  | Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document ->
+    if att.att_type = Attachment_store.Image
+       || String.starts_with ~prefix:"image/" mime
+    then User_image (Attached media)
+    else if
+      att.att_type = Attachment_store.Audio
+      || String.starts_with ~prefix:"audio/" mime
+    then User_audio media
+    else if att.att_type = Attachment_store.Document || mime <> ""
+    then User_document media
+    else User_attachment media
 
 let normalize_user_blocks ~attachments blocks =
   let referenced = referenced_attachment_ids blocks in

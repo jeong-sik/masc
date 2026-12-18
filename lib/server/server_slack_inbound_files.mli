@@ -3,11 +3,13 @@
 
     The gateway answers Slack within its 3-second window and puts only each
     file's metadata on the operation. The turn downloads the files with the
-    app's bot token, stores them, and hands images as images and documents
-    and text as documents, the way a dashboard upload arrives. It asks
-    [files.info] first about a file the event gave no URL for, as a Slack
-    Connect event does, unless the event's type already says the turn will
-    not read it. A file it does not read gets one line saying why. *)
+    app's bot token, stores them, and hands them on the way a dashboard
+    upload arrives: images as images, documents and text as documents,
+    sounds as audio, and videos as a stored reference. For a HEIC or HEIF
+    picture it reads Slack's preview image, asked for with [files.info]. It
+    asks [files.info] first about a file the event gave no URL for, as a
+    Slack Connect event does, unless the event's type already says the turn
+    will not read it. A file it does not read gets one line saying why. *)
 
 type failure =
   | Not_a_slack_turn  (** The operation's continuation is not Slack. *)
@@ -19,18 +21,22 @@ type failure =
           Slack's error code, or what the request met. *)
   | No_download_url  (** Neither the event nor [files.info] gave a private URL. *)
   | Unreadable_format
-      (** Not an image the model takes, a document or text. The turn does
-          not download a file whose declared type says so, and does not
-          store one whose bytes show it. *)
+      (** Not an image the model takes, a document, text, a sound or a
+          video; a MIDI score is not read either. The turn does not download
+          a file whose declared type says so, and does not store one whose
+          bytes show it. *)
+  | No_preview_image
+      (** A HEIC or HEIF picture whose [files.info] named no thumbnail, or
+          whose thumbnail's bytes are no image. *)
   | Download_failed of string  (** What the request answered. *)
   | Deadline_exceeded
       (** The message's files share one request timeout; it ran out. *)
   | Login_page
       (** Slack answered [200 text/html]: a web page, not the file. *)
   | Over_message_budget of { size : int option; left : int }
-      (** A message's images share [vision.max_image_bytes] and its
-          documents share one store upload; the files before this one left
-          [left] bytes. *)
+      (** A message's images share [vision.max_image_bytes]; its documents,
+          its sounds and its videos each share one store upload of their
+          kind. The files before this one left [left] bytes. *)
   | Same_bytes_as of string
       (** An earlier file of the message, by Slack file ID, had the same
           bytes; the turn reads them once. *)
@@ -55,8 +61,10 @@ val load
   -> loaded
 (** Downloads the source's Slack files. The token comes from
     {!Server_slack_delivery_token.await}, so through the shared app a channel no
-    longer bound to [keeper_name] reads nothing. Each failure is also logged
-    as a warning, with the file's ID and declared type. *)
+    longer bound to [keeper_name] reads nothing. Every file shares one
+    deadline, so the sounds are read after the other files and the videos
+    last; files of one kind keep the order they were posted in. Each failure
+    is also logged as a warning, with the file's ID and declared type. *)
 
 module For_testing : sig
   val resolve

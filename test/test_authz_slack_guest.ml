@@ -268,6 +268,24 @@ let a_deleted_owner_ends_the_grants () =
          (G.grant t.zone ~author:t.admin_user_id ~engine_name:workers ~subject:person ~draw:(drawing [ "guest-3" ]))))
 ;;
 
+(* The people the zone lets write a grant, whom a refused Slack writer is
+   told to ask: the owner of a Person Keeper while active, every active
+   Admin on an Operator Keeper, and nobody on a Keeper the state does not
+   know. *)
+let the_granters_are_those_the_zone_lets_grant () =
+  with_installation (fun t ->
+    let granters keeper =
+      match Z.read t.zone with
+      | Error uncertain -> Alcotest.failf "the zone is uncertain: %s" (uncertain_name uncertain)
+      | Ok trusted -> List.map User_id.to_string (G.granters trusted ~engine_name:keeper)
+    in
+    Alcotest.(check (list string)) "the owner" [ User_id.to_string t.worker_user_id ] (granters workers);
+    Alcotest.(check (list string)) "the Admin" [ User_id.to_string t.admin_user_id ] (granters luna);
+    Alcotest.(check (list string)) "a Keeper nobody made" [] (granters nowhere);
+    admin_writes t (Pe.Disabled { user_id = t.worker_user_id });
+    Alcotest.(check (list string)) "a disabled owner" [] (granters workers))
+;;
+
 let a_taken_id_is_drawn_again () =
   with_installation (fun t ->
     let first = grant t ~author:t.worker_user_id ~keeper:workers in
@@ -352,6 +370,7 @@ let () =
             `Quick
             a_revocation_is_an_intent_and_the_guest_comes_back_with_a_new_id
         ; Alcotest.test_case "a deleted owner" `Quick a_deleted_owner_ends_the_grants
+        ; Alcotest.test_case "who may grant" `Quick the_granters_are_those_the_zone_lets_grant
         ; Alcotest.test_case "a taken id" `Quick a_taken_id_is_drawn_again
         ; Alcotest.test_case "a blocked revocation" `Quick a_blocked_revocation_holds_the_grant
         ; Alcotest.test_case

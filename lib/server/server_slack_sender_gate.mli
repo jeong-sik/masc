@@ -42,25 +42,55 @@ type _ verdict =
           guest inbox, not to a turn. *)
   | Turned_away :
       { notice : string option
-            (** The ephemeral for the writer: on the turn path, for a writer
-                not linked or not allowed, and no guest. A guest refusal
-                says only that: why no grant lets them in is in the log.
-                For a link code sent by direct message ({!gate}), whether
-                the account was linked. *)
+            (** The ephemeral for the writer, on the turn path only. A
+                writer the Keeper answers neither by a link nor by a guest
+                grant is told whom to ask ({!ask_notice}) when a guest code
+                would let them in ({!gate});
+                why no grant lets them in is in the log. A linked writer a
+                code would not let in is told the Keeper does not talk to
+                them, and an unlinked one that the Keeper answers only the
+                people it allows. For a code sent by direct message, whether
+                it took. *)
       ; receipt : (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
       }
       -> _ verdict
 
-(** The page where the writer links their Slack account, opened on their
-    own workspace ({!Slack_link_routes.page_path}), or [None] without a
-    base URL. A workspace id that is not Slack's is left out of the query. *)
-val link_page_url : base_url:string option -> sender_team_id:string option -> string option
+(** Whom a turned-away writer is told to ask, and how. *)
+type asked =
+  { givers : Slack_sender_access.givers
+  ; by_direct_message : bool
+        (** A direct message to the app the writer wrote through reaches
+            this Keeper, so a guest code sent that way is read for it. *)
+  }
 
-(** What the gateway does for [decision]. Pure. [link_page] goes into the
-    notice for a writer who is not linked. *)
+(** What a writer the Keeper does not answer, and whom a guest code would
+    let in, is told (user decision 2026-12-18): that the Keeper answers only
+    the people it allows, then to ask the givers, named as mentions or as
+    the Keeper's owner, for a guest code to send to the app by direct
+    message, or, when such a message does not reach this Keeper, to be let
+    in. With no one who may grant, only the first part. *)
+val ask_notice : asked -> string
+
+(** Whom to ask, for the Keeper [keeper_name] and a writer in the workspace
+    [sender_team_id] at [place] ({!Slack_sender_access.guest_code_givers}):
+    a direct message reaches the Keeper when [place] is one, or the Keeper
+    has its own app, or the shared app's direct-messages row of the
+    channel's workspace names it. A route that cannot be read now counts as
+    none. Reads the zone and the binding store when called. *)
+val asked
+  :  environment:Runtime_account_access.keeper_access_environment
+  -> keeper_name:string
+  -> sender_team_id:string option
+  -> place:Slack_sender_access.place
+  -> unit
+  -> asked
+
+(** What the gateway does for [decision]. Pure but for [asked], which is
+    called only for a notice on the turn path to a writer a guest code
+    would let in. *)
 val verdict
   :  path:'paths path
-  -> link_page:string option
+  -> asked:(unit -> asked)
   -> Slack_sender_access.decision
   -> 'paths verdict
 
@@ -68,8 +98,9 @@ val verdict
     is bound to, under the access the process published, logs a refusal
     with ids, codes and the authorization reason only, and hands a notice to
     [tell]. [place] is where the event was written, for a guest grant of a
-    channel ({!Slack_sender_access.decide}). The link page uses
-    [transport.http_base_url].
+    channel ({!Slack_sender_access.decide}). The people a refused writer is
+    told to ask are looked up in the writer's own workspace
+    [sender_team_id], where the writer can reach them.
 
     [text] is the text of the message on the turn path, and [None] on the
     others. On the turn path, a direct message from a writer whose account

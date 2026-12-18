@@ -324,7 +324,8 @@ type ignored_reason =
           (RFC a-keeper-has-its-own-slack-app §3.4). *)
   | Sender_not_linked
       (** Accounts are in force and no live link names the writer's Slack
-          account: the writer was asked to link it, and no turn ran. *)
+          account, which is no guest of the Keeper: the writer was told
+          whom to ask to be let in, and no turn ran. *)
   | Sender_not_allowed
       (** The writer's Slack account is linked, and its masc person may not
           send this Keeper a turn. *)

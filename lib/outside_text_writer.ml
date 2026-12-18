@@ -59,7 +59,8 @@ let guest_fact trusted ~keeper ~channel ~team_id ~slack_user_id : person Laws.ac
      | Ok (_ : Authz_types.Slack_guest_grant_id.t) -> Laws.Admitted_guest
      | Error
          ( Authz_slack_guest.Not_a_guest
-         | Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
+         | Authz_slack_guest.Person_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
+         | Authz_slack_guest.Channel_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
          | Authz_slack_guest.Owner_inactive (_ : person)
          | Authz_slack_guest.Owner_revocation_pending (_ : person) ) -> Laws.No_grant)
 ;;

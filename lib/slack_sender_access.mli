@@ -124,6 +124,32 @@ val decide
   -> place:place
   -> decision
 
+(** Whom a writer the Keeper does not answer is told to ask to be let in
+    (user decision 2026-12-18). *)
+type givers =
+  | No_one_grants
+      (** The zone names no one who may grant the Keeper's guests: a Keeper
+          it does not know, whose name is not an engine name, or one whose
+          owner or every Admin is disabled. *)
+  | Granters of Authz_types.Slack_user_id.t list
+      (** Someone may. The list is their accounts the writer can be shown
+          as mentions, and is empty when none can be: none of them linked
+          an account in the writer's workspace, the workspace is not named,
+          or the zone cannot be read now. The writer is then told to ask
+          the Keeper's owner, unnamed. *)
+
+(** For the Keeper of engine name [keeper]: for each person who may grant
+    its guests ({!Authz_slack_guest.granters}), each account in the
+    workspace [team_id] that a live link lets act as them
+    ({!Authz_slack_link.owner}), in the order of those people. A mention
+    names an account of the workspace it is written in, so another
+    workspace's accounts are left out. *)
+val guest_code_givers
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> team_id:string option
+  -> givers
+
 (** The presser of a tool approval button: the {!decide} decision without
     the guest grants, since a guest never settles a tool approval, and
     whether [keeper] is an Operator Keeper, the only Keeper whose tool

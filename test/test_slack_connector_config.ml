@@ -47,12 +47,12 @@ let test_default_enabled () =
          Config.configure ~config_root;
          check bool "enabled" true (Env.connector_state () = Env.Enabled);
          check_tokens true))
-    [ None; Some "[slack]\npoll_enabled = false\n" ]
+    [ None; Some "[slack]\ntrigger_policy = \"all\"\n" ]
 ;;
 
 let test_disabled_blocks_outbound () =
   with_config
-    (Some "[slack]\nenabled = false\npoll_enabled = true\n")
+    (Some "[slack]\nenabled = false\ntrigger_policy = \"all\"\n")
     (fun ~config_root ~path:_ ->
        Config.configure ~config_root;
        check bool "disabled" true (Env.connector_state () = Env.Disabled);

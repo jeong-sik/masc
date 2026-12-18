@@ -83,8 +83,3 @@ val upload_timeout_toml_key : string
 (** Seconds each request of a Slack file upload may take, from
     [slack_files.upload_timeout_sec] in runtime.toml (more than zero). *)
 val upload_timeout_sec : unit -> float
-
-val poll_interval_min_sec : int
-(** The shortest [slack.poll_interval_sec] the polling lane accepts. A shorter
-    cadence spends Slack's [conversations.history] budget. The lane, the
-    dashboard's save check and the settings schema all read it here. *)

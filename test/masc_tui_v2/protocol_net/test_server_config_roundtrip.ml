@@ -880,14 +880,6 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          Alcotest.(check bool) "slack.trigger_policy default & hot_reload" true
            (slack_policy.value = Wc.Val_string "mention_or_thread"
             && slack_policy.reload_scope = Wc.Hot_reload);
-         let slack_poll_enabled = find_field "slack.poll_enabled" in
-         Alcotest.(check bool) "slack.poll_enabled default & restart_required" true
-           (slack_poll_enabled.value = Wc.Val_bool false
-            && slack_poll_enabled.reload_scope = Wc.Restart_required);
-         let slack_poll_interval = find_field "slack.poll_interval_sec" in
-         Alcotest.(check bool) "slack.poll_interval_sec default 900 & restart_required" true
-           (slack_poll_interval.value = Wc.Val_int 900
-            && slack_poll_interval.reload_scope = Wc.Restart_required);
          let discord_enabled = find_field "discord.enabled" in
          Alcotest.(check bool) "discord.enabled default & hot_reload" true
            (discord_enabled.value = Wc.Val_bool true
@@ -935,12 +927,6 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            ; "imessage.self_chat_guid"
            ; "imessage.cursor_path"
            ];
-         Alcotest.(check bool) "classify slack.poll_enabled Restart_required" true
-           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.poll_enabled"
-            = Candle_cfg_api.Restart_required);
-         Alcotest.(check bool) "classify slack.poll_interval_sec Restart_required" true
-           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.poll_interval_sec"
-            = Candle_cfg_api.Restart_required);
          Alcotest.(check bool) "non-canonical slack.trigger-policy is Restart_required" true
            (Candle_cfg_api.classify_runtime_key_reload_scope "slack.trigger-policy"
             = Candle_cfg_api.Restart_required);
@@ -992,8 +978,6 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            [ Wc.Set_scalar { table = "telegram"; key = "enabled"; value = "yes" } ];
          assert_patch_rejected "wrong type imessage.enabled" "imessage.enabled"
            [ Wc.Set_scalar { table = "imessage"; key = "enabled"; value = "yes" } ];
-         assert_patch_rejected "too-small slack.poll_interval_sec" "slack.poll_interval_sec"
-           [ Wc.Set_int { table = "slack"; key = "poll_interval_sec"; value = 30 } ];
          assert_patch_rejected "invalid imessage.reply_mode" "imessage.reply_mode"
            [ Wc.Set_scalar { table = "imessage"; key = "reply_mode"; value = "wrong" } ];
          assert_patch_rejected "control-char imessage.reply_mode" "imessage.reply_mode"

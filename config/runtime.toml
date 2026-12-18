@@ -1872,10 +1872,6 @@ trigger_policy = "mention_or_thread"
 [slack]
 enabled = true
 trigger_policy = "mention_or_thread"
-# The polling lane is a fallback for workspaces without Socket Mode. It reads
-# channel history every poll_interval_sec seconds (60 or more).
-poll_enabled = false
-poll_interval_sec = 900
 
 [telegram]
 enabled = true

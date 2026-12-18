@@ -2799,7 +2799,6 @@
 
 (include stanzas/test_slack_gateway_state.inc)
 
-(include stanzas/test_slack_poll_lane.inc)
 
 (include stanzas/test_slack_connector_config.inc)
 

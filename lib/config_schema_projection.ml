@@ -678,7 +678,6 @@ let human_leaf_label_en ~table ~key : string =
     "Request Timeout (s)"
   | _, ("max-retries" | "max_retries") -> "Max Retries"
   | "slack", "enabled" -> "Slack Enabled"
-  | "slack", "poll_interval_sec" -> "Poll Interval (s)"
   | "discord", "enabled" -> "Discord Enabled"
   | "telegram", "enabled" -> "Telegram Enabled"
   | "imessage", "enabled" -> "iMessage Enabled"
@@ -1096,25 +1095,6 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ~description:
            "When Slack bots reply: mention_or_thread, mention_only, all, or user_only:<USER_ID>."
          ();
-       push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack"
-         ~key:"poll_enabled" ~kind:Config_field_kind.Boolean ~default:Shipped_default
-         ~reload:Restart_required
-         ~description:
-           "Enable the legacy Slack polling lane fallback (requires server restart)." ();
-       push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack"
-         ~key:"poll_interval_sec"
-         ~kind:
-           (Config_field_kind.Integer
-              { min_inclusive = Some Env_config_slack.poll_interval_min_sec
-              ; max_inclusive = None
-              ; unit = Some Shared_types.Number_unit.Seconds_between
-              })
-         ~default:Shipped_default ~reload:Restart_required
-         ~description:
-           (Printf.sprintf
-              "Polling interval in seconds when slack.poll_enabled is true (minimum %d)."
-              Env_config_slack.poll_interval_min_sec)
-         ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"discord" ~key:"enabled"
          ~kind:Config_field_kind.Boolean ~default:Shipped_default ~reload:Hot_reload
          ~description:
@@ -1273,8 +1253,6 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ; "runtime.media.image_generator"
          ; "slack.enabled"
          ; "slack.trigger_policy"
-         ; "slack.poll_enabled"
-         ; "slack.poll_interval_sec"
          ; "discord.enabled"
          ; "discord.trigger_policy"
          ; "telegram.enabled"

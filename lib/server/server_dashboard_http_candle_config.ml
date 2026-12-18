@@ -1276,22 +1276,6 @@ let validate_connector_runtime_ops ~ops toml =
           | Ok _ -> Ok ()
           | Error detail -> Error ("invalid discord.trigger_policy: " ^ detail)))
   in
-  let* () = validate_bool_key ~table:slack_table ~key:"poll_enabled" in
-  let* () =
-    if not (ops_touch_runtime_key ~ops [ "slack"; "poll_interval_sec" ])
-    then Ok ()
-    else (
-      match Field_resolution.resolve_int toml [ slack_table; "poll_interval_sec" ] with
-      | Field_resolution.Missing -> Ok ()
-      | Field_resolution.Type_mismatch { expected; message; _ } ->
-        Error (Printf.sprintf "slack.poll_interval_sec expected %s: %s" expected message)
-      | Field_resolution.Present n when n >= Env_config_slack.poll_interval_min_sec -> Ok ()
-      | Field_resolution.Present n ->
-        Error
-          (Printf.sprintf
-             "invalid slack.poll_interval_sec: must be an int >= %d seconds, got %d"
-             Env_config_slack.poll_interval_min_sec n))
-  in
   let touched_any_imessage_config =
     ops_touch_runtime_key ~ops [ "imessage"; "reply_mode" ]
     || ops_touch_runtime_key ~ops [ "imessage"; "poll_interval_sec" ]

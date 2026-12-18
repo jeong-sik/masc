@@ -1481,17 +1481,6 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                           ~bot_token:("xoxb-" ^ "disabled-race")));
                   check bool "disabled reload_keeper_app leaves no phantom Slack_apps entry" true
                     (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"));
-                  (* Poll lane short-circuits while hot-disabled without touching cursor disk state. *)
-                  check bool "poll lane observes disabled connector state" false
-                    (Server_slack_poll_lane.For_testing.is_connector_enabled ());
-                  Server_slack_poll_lane.For_testing.poll_cycle ~clock
-                    ~token:("xoxb-" ^ "disabled-poll-unused") ~bot_user_id:(Some "U_BOT")
-                    ~base_dir:dir ~capacity:10 ();
-                  check bool "disabled poll_cycle writes no poll-cursor.json" false
-                    (Sys.file_exists
-                       (Filename.concat
-                          (Common.connector_state_dir_of_base ~base_path:dir Common.Connector_slack)
-                          "poll-cursor.json"));
                   (* config/patch hot-syncs slack.trigger_policy and discord.trigger_policy *)
                   let config = Mcp_server.workspace_config state in
                   let current_sha =

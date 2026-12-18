@@ -120,6 +120,7 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
           error: null,
           remainingChannels: [],
           remainingDirectMessages: [],
+          grantedScopes: null,
         },
         {
           kind: 'KEEPER',
@@ -134,6 +135,7 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
           error: null,
           remainingChannels: ['C100'],
           remainingDirectMessages: ['T100'],
+          grantedScopes: null,
         },
       ],
       strayFiles: ['orphan.toml'],

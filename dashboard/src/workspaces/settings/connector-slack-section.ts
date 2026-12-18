@@ -39,7 +39,12 @@ import {
   SLACK_AGENT_BOT_SCOPE_COUNT,
   SLACK_AGENT_MANIFEST_JSON,
 } from '../runtime/slack-agent-manifest'
-import { liveRemainingOverlap, slackAppMeta, slackAppPhaseView } from '../runtime/slack-app-meta'
+import {
+  liveRemainingOverlap,
+  slackAppMeta,
+  slackAppMissingScopesNote,
+  slackAppPhaseView,
+} from '../runtime/slack-app-meta'
 import { keeperSlackBotPath } from '../../routes/paths'
 import {
   useConnectorAudit,
@@ -147,6 +152,7 @@ export function SlackConnectorSection({
     () => slackApps?.apps.filter((app) => app.kind === 'keeper') ?? [],
     [slackApps],
   )
+  const sharedApp = slackApps?.apps.find((app) => app.kind === 'shared') ?? null
   const activeDedicatedCount = useMemo(
     () => keeperApps.filter((app) => app.phase === 'open' && app.connected).length,
     [keeperApps],
@@ -964,6 +970,7 @@ export function SlackConnectorSection({
                               ${app.error}
                             </span>
                           `}
+                          ${slackAppMissingScopesNote(app)}
                         </div>
 
                         ${canAdmin && app.keeper_name !== null && html`
@@ -1003,6 +1010,7 @@ export function SlackConnectorSection({
                   </span>
                 </div>
                 <span className="conn-muted">${sharedSourceDesc}</span>
+                ${sharedApp !== null && slackAppMissingScopesNote(sharedApp)}
               </div>
               ${canAdmin && sharedTokenConfigured && html`
                 <div className="conn-row-actions">

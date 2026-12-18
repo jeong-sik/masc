@@ -13,7 +13,7 @@ import type {
   SlackAppsStatus,
 } from '../../api/schemas/gate-connectors'
 import { MANIFEST_COPY_NOTICE_MS, SLACK_AGENT_MANIFEST_JSON } from './slack-agent-manifest'
-import { slackAppMeta } from './slack-app-meta'
+import { slackAppMeta, slackAppMissingScopesNote } from './slack-app-meta'
 import { formatIsoTime } from './types'
 
 const GATEWAY_STATE_DISPLAY: Record<GatewayState, { readonly label: string; readonly color: string }> = {
@@ -123,6 +123,7 @@ function SlackAppsList({ slackApps, canAdmin }: { readonly slackApps: SlackAppsS
             ${meta.length > 0 && html`<div style=${{ color: 'var(--fg-3)' }} data-testid="slack-app-meta">${meta}</div>`}
             ${remainingParts.length > 0 && html`<div style=${{ color: 'var(--warn-fg)' }}>공유 바인딩 제거 필요: ${remainingParts.join(' / ')}</div>`}
             ${app.error && html`<div style=${{ color: app.phase === 'not_configured' ? 'var(--fg-3)' : 'var(--err-fg)' }}>${app.error}</div>`}
+            ${slackAppMissingScopesNote(app)}
           </div>
         `
       })}

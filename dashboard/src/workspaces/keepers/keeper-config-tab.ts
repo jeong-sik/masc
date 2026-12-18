@@ -718,7 +718,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     data-testid="keeper-config-oauth-register-instead"
                     onClick=${() => {
                       const registerInstead = activeOAuthFlow.registerInstead
-                      if (registerInstead) oauthFlowRef.current = registerInstead()
+                      if (!registerInstead) return
+                      oauthFlowRef.current?.cancel()
+                      oauthFlowRef.current = registerInstead()
                     }}
                   >
                     앱을 등록해 다시 로그인

@@ -1236,7 +1236,7 @@ let client_document_refusal_message = function
   | Not_the_client_document ->
     "this login did not use masc's client document, so there is no refusal to record"
   | No_registration_fallback ->
-    "this provider takes no app registration, so masc has no other client to sign in with"
+    "this provider takes no app registration; save your own app for it in Keeper Identity ('앱 설정') and start the login again"
   | Record_failed detail -> "the refusal was not recorded: " ^ detail
 
 let record_client_document_refused ~base_path ~now ~keeper ~provider_id ~account ~attempt_id =

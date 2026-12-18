@@ -379,10 +379,40 @@ describe('A service that cannot read masc\'s client document', () => {
     expect(settled).toBeNull()
   })
 
+  it('opens the next login window inside the click and closes the waiting one', async () => {
+    transport.start = consent('att-1', { client: 'document' })
+    await start()
+    const registerInstead = registerInsteadOf(states.at(-1))
+    const opened = vi.mocked(window.open)
+    const waitingWindow = opened.mock.results[0]?.value
+    handle = registerInstead()
+    expect(opened).toHaveBeenCalledTimes(2)
+    expect(waitingWindow?.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the account of the waiting login in the report', async () => {
+    transport.start = consent('att-1', { client: 'document' })
+    handle = startKeeperOAuthPopupFlow({
+      keeper: 'sangsu',
+      provider: 'slack',
+      account: 'work',
+      providerLabel: 'Slack',
+      onUpdate: state => { states.push(state) },
+      onSettled: ok => { settled = ok },
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    handle = registerInsteadOf(states.at(-1))()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.writes[1]).toEqual({
+      path: REFUSAL_PATH,
+      body: { keeper: 'sangsu', provider: 'slack', attempt_id: 'att-1', account: 'work' },
+    })
+  })
+
   it('starts no login when the refusal was not recorded', async () => {
     transport.start = consent('att-1', { client: 'document' })
     await start()
-    transport.refusal = { ok: false, error: { kind: 'http', status: 400, message: 'no login with this attempt is waiting' } }
+    transport.refusal = { ok: false, error: { kind: 'http', status: 409, message: 'no login with this attempt is waiting' } }
     handle = registerInsteadOf(states.at(-1))()
     await vi.advanceTimersByTimeAsync(0)
     expect(transport.writes.map(write => write.path)).toEqual([LOGIN_PATH, REFUSAL_PATH])

@@ -118,9 +118,13 @@ While a `document` login waits, the dashboard login panel shows
 **앱을 등록해 다시 로그인**. It sends `POST
 /api/v1/keepers/oauth/client-document-refused` (admin) with
 `{"keeper","provider","attempt_id"}` and an optional `account`, which writes
-the same marker, then starts the login again with DCR. The route refuses an
-attempt that is not waiting, one that did not use the document, and a
-provider without a registration endpoint.
+the same marker, then starts the login again with DCR. The route answers 409
+for an attempt that is not waiting, one that did not use the document, and a
+provider without a registration endpoint. The marker covers every Keeper of
+the install for that provider: until it is cleared, each login registers a
+new app with the provider. To undo a mistaken report, delete
+`.masc/identity/cimd-rejected/<provider>.json`; a disconnect also clears it,
+but deletes that Keeper's tokens too.
 
 ## Figma and other remote MCP clients
 

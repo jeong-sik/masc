@@ -402,7 +402,7 @@ let handle_client_document_refused state _agent_name req reqd =
   Http.Request.read_body_async reqd (fun body_str ->
     let answer =
       match Yojson.Safe.from_string body_str with
-      | exception Yojson.Json_error detail -> Error detail
+      | exception Yojson.Json_error detail -> Error (`Bad_request, detail)
       | `Assoc pairs as body ->
         let field key =
           match List.assoc_opt key pairs with
@@ -411,16 +411,32 @@ let handle_client_document_refused state _agent_name req reqd =
         in
         (match field "keeper", field "provider", field "attempt_id" with
          | Some keeper, Some provider_id, Some attempt_id ->
-           Result.bind (Server_keeper_oauth.account_in_body body) (fun account ->
-             Server_keeper_oauth.record_client_document_refused ~base_path
-               ~now:(Time_compat.now ()) ~keeper ~provider_id ~account ~attempt_id
-             |> Result.map_error Server_keeper_oauth.client_document_refusal_message)
-         | _ -> Error "keeper, provider and attempt_id are required")
-      | _ -> Error "the request body is not an object"
+           (match Server_keeper_oauth.account_in_body body with
+            | Error message -> Error (`Bad_request, message)
+            | Ok account ->
+              (match
+                 Server_keeper_oauth.record_client_document_refused ~base_path
+                   ~now:(Time_compat.now ()) ~keeper ~provider_id ~account ~attempt_id
+               with
+               | Ok () -> Ok ()
+               | Error refusal ->
+                 (* A well-formed report that does not match a waiting
+                    document login conflicts with the login's state; a
+                    record that could not be written is this server's. *)
+                 let status =
+                   match refusal with
+                   | Server_keeper_oauth.No_login_awaiting
+                   | Server_keeper_oauth.Not_the_client_document
+                   | Server_keeper_oauth.No_registration_fallback -> `Conflict
+                   | Server_keeper_oauth.Record_failed _ -> `Internal_server_error
+                 in
+                 Error (status, Server_keeper_oauth.client_document_refusal_message refusal)))
+         | _ -> Error (`Bad_request, "keeper, provider and attempt_id are required"))
+      | _ -> Error (`Bad_request, "the request body is not an object")
     in
     match answer with
-    | Error message ->
-      Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
+    | Error (status, message) ->
+      Http.Response.json_value ~status ~compress:true ~request:req
         (`Assoc [ "error", `String message ])
         reqd
     | Ok () ->

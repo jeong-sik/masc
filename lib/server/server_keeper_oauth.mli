@@ -292,7 +292,12 @@ val record_client_document_refused :
     await consent, use masc's document and come from a provider that offers
     dynamic registration; it is left waiting, and the next start for the
     same Keeper and provider supersedes it. A CIMD login that later completes,
-    or a disconnect, clears the record. *)
+    or a disconnect, clears the record.
+
+    The attempt is read under the pending table's lock and the record is
+    written after it. A callback for the same attempt that completes in
+    between clears the record first and this writes it again; the next login
+    then registers, which still signs in. *)
 
 type revocation =
   | Revoke_not_published

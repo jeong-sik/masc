@@ -110,7 +110,10 @@ PKCE S256을 사용합니다. 동의 시간은 서버 탐색과 필요한 등록
 admin 권한으로 `POST /api/v1/keepers/oauth/client-document-refused`에
 `{"keeper","provider","attempt_id"}`(필요하면 `account`)를 보내 같은 기록을 남기고,
 DCR로 로그인을 다시 시작합니다. 기다리는 중이 아닌 시도, 문서를 쓰지 않은 시도,
-등록 엔드포인트가 없는 서비스는 거절합니다.
+등록 엔드포인트가 없는 서비스는 409로 거절합니다. 이 기록은 그 서비스를 쓰는
+모든 Keeper에 적용됩니다. 기록이 남아 있는 동안 로그인할 때마다 서비스에 앱을
+새로 등록합니다. 잘못 눌렀으면 `.masc/identity/cimd-rejected/<서비스>.json`을
+지우세요. 연결 해제도 기록을 지우지만 그 Keeper의 토큰까지 지웁니다.
 
 ## Figma와 원격 MCP 클라이언트
 

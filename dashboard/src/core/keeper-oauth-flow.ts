@@ -168,6 +168,28 @@ export function isTerminalOAuthAttemptKind(kind: OAuthAttemptKind): boolean {
   return TERMINAL_ATTEMPT_KINDS.has(kind)
 }
 
+/** Which client a login's consent names, as the login start answer says. */
+type SignInClient =
+  | { readonly kind: 'document' }
+  | { readonly kind: 'registered', readonly name: string }
+  | { readonly kind: 'operator_app' }
+
+/** `null` is an answer whose `client` this dashboard does not read: no receipt, no offer. */
+function decodeSignInClient(answer: Record<string, unknown>): SignInClient | null {
+  switch (answer.client) {
+    case 'document':
+      return { kind: 'document' }
+    case 'operator_app':
+      return { kind: 'operator_app' }
+    case 'registered':
+      return typeof answer.registration_client_name === 'string'
+        ? { kind: 'registered', name: answer.registration_client_name }
+        : null
+    default:
+      return null
+  }
+}
+
 /**
  * The account fields of a request: none for the `default` account, which is
  * what the server reads an absent account as, and `account` for any other.
@@ -371,9 +393,10 @@ export function startKeeperOAuthPopupFlow(params: {
       }
     }
 
-    const registration = typeof res.value.registration_client_name === 'string'
-      ? `이번 연결에는 ${res.value.registration_client_name} 이름으로 새 앱을 등록했습니다. ` : ''
-    const documentAttempt = res.value.client === 'document' ? attemptId : null
+    const client = decodeSignInClient(res.value)
+    const registration = client?.kind === 'registered'
+      ? `이번 연결에는 ${client.name} 이름으로 새 앱을 등록했습니다. ` : ''
+    const documentAttempt = client?.kind === 'document' ? attemptId : null
     emit({
       phase: 'awaiting_user',
       authorizeUrl: safeUrl,

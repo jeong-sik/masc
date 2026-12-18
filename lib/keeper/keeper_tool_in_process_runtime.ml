@@ -2311,17 +2311,24 @@ let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_cha
   | Error selection_error -> channel_selection_failure selection_error
   | Ok channel_id ->
     (* The app and its token from one snapshot: the page is read with this
-       app's token, so mentions read by this app's channel names. *)
+       app's token, so mentions read by this app's channel names, as this
+       Keeper may read them. *)
     (match Slack_apps.route_token ~keeper_name:meta.name with
      | Error token_error ->
        discord_tool_error
          ~code:Tool_args.Auth_required
          ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
      | Ok (route, token) ->
-       let app =
+       (* The reader of the page's channel mentions: this Keeper's own app,
+          or this Keeper through the shared app, which names only this
+          Keeper's channels (RFC
+          the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+          D3). *)
+       let name_reader =
          match route with
-         | Slack_app.Own_app -> Slack_app.Keeper_app { keeper_name = meta.name }
-         | Slack_app.Shared_rows -> Slack_app.Shared
+         | Slack_app.Own_app -> Keeper_slack_channel_names.Own_app { keeper_name = meta.name }
+         | Slack_app.Shared_rows ->
+           Keeper_slack_channel_names.Shared_app_keeper { keeper_name = meta.name }
        in
        let limit =
          Keeper_surface_read.normalize_limit
@@ -2386,7 +2393,7 @@ let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_cha
                      ~channel_id
                      ~writer
                      ~channel:(fun ~channel_id ->
-                       Keeper_slack_channel_names.recall ~app ~channel_id)
+                       Keeper_slack_channel_names.recall ~reader:name_reader ~channel_id)
                      page)))))
 ;;
 

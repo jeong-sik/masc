@@ -2124,11 +2124,32 @@ let a_listen_opened_while_the_engine_starts_hears_the_tools_change () =
         200
         (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
       let bearer = [ "Authorization", "Bearer " ^ pat_with router admin ~csrf:(csrf_of t admin) {|["read_state"]|} ] in
-      let refused = mcp ~headers:bearer (fresh_browser ()) router (rpc ~id:7 "subscriptions/listen") in
-      Alcotest.(check int)
+      (* subscriptions/listen exists only in 2026-07-28, so the request names
+         that revision in its headers and in params._meta. *)
+      let revision = Mcp_transport_protocol.protocol_version_2026_07_28 in
+      let routing = [ "MCP-Protocol-Version", revision; "Mcp-Method", "subscriptions/listen" ] in
+      let listen ~id notifications =
+        rpc
+          ~id
+          "subscriptions/listen"
+          ~params:
+            (`Assoc
+                (notifications
+                 @ [ ( "_meta"
+                     , `Assoc
+                         [ Mcp_transport_protocol.protocol_version_meta_key, `String revision
+                         ; Mcp_transport_protocol.client_capabilities_meta_key, `Assoc []
+                         ] )
+                   ]))
+      in
+      let refused = mcp ~headers:(bearer @ routing) (fresh_browser ()) router (listen ~id:7 []) in
+      Alcotest.(check (pair int string))
         ("a listen with no notifications object: " ^ refused.body)
-        (wire Masc.Mcp_error_code.Invalid_params)
-        (error_code refused);
+        (wire Masc.Mcp_error_code.Invalid_params, "notifications must be a unique object")
+        ( error_code refused
+        , match at [ "error"; "message" ] refused with
+          | `String message -> message
+          | _ -> Alcotest.failf "no error message in %S" refused.body );
       let before = Mcp_subscriptions.count () in
       let output, drain =
         open_exchange
@@ -2136,23 +2157,24 @@ let a_listen_opened_while_the_engine_starts_hears_the_tools_change () =
           router
           ~meth:"POST"
           ~path:Server_person_mcp.path
-          ~headers:(mcp_headers @ bearer)
-          ~body:
-            (rpc
-               ~id:8
-               "subscriptions/listen"
-               ~params:(`Assoc [ "notifications", `Assoc [ "toolsListChanged", `Bool true ] ]))
+          ~headers:(mcp_headers @ bearer @ routing)
+          ~body:(listen ~id:8 [ "notifications", `Assoc [ "toolsListChanged", `Bool true ] ])
       in
       let until sub =
-        Eio.Time.with_timeout_exn (Eio.Stdenv.clock t.env) 5.0 (fun () ->
-          let rec loop () =
-            ignore (drain () : bool);
-            if not (contains ~sub (Buffer.contents output))
-            then (
-              Eio.Fiber.yield ();
-              loop ())
-          in
-          loop ())
+        match
+          Eio.Time.with_timeout (Eio.Stdenv.clock t.env) 5.0 (fun () ->
+            let rec loop () =
+              ignore (drain () : bool);
+              if contains ~sub (Buffer.contents output)
+              then Ok ()
+              else (
+                Eio.Fiber.yield ();
+                loop ())
+            in
+            loop ())
+        with
+        | Ok () -> ()
+        | Error `Timeout -> Alcotest.failf "no %s within 5s; the stream wrote %S" sub (Buffer.contents output)
       in
       until "notifications/subscriptions/acknowledged";
       Alcotest.(check int) "the stream is subscribed" (before + 1) (Mcp_subscriptions.count ());

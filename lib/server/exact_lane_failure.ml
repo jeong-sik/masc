@@ -112,6 +112,8 @@ let spawn_refusal refusal =
 
 let codex_error = function
   | Runtime_codex_app_server.Invalid_config _
+  (* The same client started the same way lists its hook the same way. *)
+  | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
   | Runtime_codex_app_server.Subscription_required _
   | Runtime_codex_app_server.Unsupported_server_request _ -> Configuration_refused
   | Runtime_codex_app_server.Context_window_exceeded _ -> Input_refused Context_overflow

@@ -876,8 +876,14 @@ let codex_error_to_core_error = function
     Keeper_internal_error.core_error_of_masc_internal_error
       (Keeper_internal_error.Runtime_connection_closed
          { runtime_id = "codex_app_server"; detail; turn_accepted })
+  (* [Pre_tool_hook_not_in_force] stands where an effort the account does
+     not admit stands: this client did not take the turn and nothing was
+     sent. No Keeper turn passes a hook yet. The change that first passes
+     one reads this arm again, because [Exact_lane_failure.codex_error]
+     calls the same refusal a configuration one. *)
   | (Runtime_codex_app_server.Turn_input_write_failed _
-    | Runtime_codex_app_server.Reasoning_effort_admission_failed _) as error ->
+    | Runtime_codex_app_server.Reasoning_effort_admission_failed _
+    | Runtime_codex_app_server.Pre_tool_hook_not_in_force _) as error ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
          { provider = "codex_app_server"
@@ -986,7 +992,9 @@ let codex_error_to_core_error = function
 ;;
 
 let recovery_failure_of_client_error = function
-  | Runtime_codex_app_server.Reasoning_effort_admission_failed _ ->
+  | Runtime_codex_app_server.Reasoning_effort_admission_failed _
+  (* Found before thread/start: nothing of the turn was sent. *)
+  | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ ->
     Keeper_official_client_session_store.Pre_dispatch_failed
   | Runtime_codex_app_server.Account_read_failed _ ->
     (* The handshake's account/read is refused before thread/resume and
@@ -1049,6 +1057,7 @@ let recovery_failure_of_attempt ~thread_mode ~gate_continuation error =
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Invalid_config _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Spawn_refused _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Reasoning_effort_admission_failed _)
+  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Pre_tool_hook_not_in_force _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Account_read_failed _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Turn_input_write_failed _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Protocol_error _)
@@ -1107,6 +1116,9 @@ let failed_before_turn_start = function
      the client died during initialize, account/read or thread/start, before
      any complete turn/start frame was written (#59302). *)
   | Runtime_codex_app_server.Process_exited { turn_accepted = false; _ } -> true
+  (* The hook is checked before thread/start, so no turn/start was
+     written. *)
+  | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ -> true
   (* A protocol or RPC failure is only pre-turn when the caller has not
      written turn/start yet; the fence at the call site ([turn_start_written])
      is what proves nothing was sent. The same failure after turn/start stays
@@ -1137,6 +1149,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Timeout { turn_accepted = (Some false | None); _ }
   | Runtime_codex_app_server.Process_exited { turn_accepted = false; _ }
   | Runtime_codex_app_server.Reasoning_effort_admission_failed _
+  | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
   | Runtime_codex_app_server.Account_read_failed _
   | Runtime_codex_app_server.Invalid_config _
   | Runtime_codex_app_server.Spawn_refused _
@@ -1503,6 +1516,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       ; model = config.model
       ; context_window
       ; native = native_posture
+      ; pre_tool_hook = None
       ; developer_instructions
       ; admission_timeout_s = config.timeout_s
       (* A keeper turn is a conversation, not a schema contract: nothing
@@ -2003,13 +2017,16 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           , None ) -> settle_host_stop stop)
      | Error
            ( ( Runtime_codex_app_server.Rpc_error _
-             | Runtime_codex_app_server.Account_read_failed _ )
+             | Runtime_codex_app_server.Account_read_failed _
+             | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ )
              as error )
        when not !thread_request_transmitted ->
-       (* Setup-stage refusal (initialize, account/read): no thread request
-          reached the vendor, so the settled session, ordinal and frontier
-          stay exactly as claimed-over. [release_transient] cannot restore
-          the claim frontier, hence the byte-exact revert instead.
+       (* Setup-stage refusal (initialize, account/read, hooks/list): no
+          thread request reached the vendor, so the settled session, ordinal
+          and frontier stay exactly as claimed-over. [release_transient]
+          cannot restore the claim frontier, hence the byte-exact revert
+          instead. The client reads hooks/list before its first thread
+          request, so a hook it does not find in force is refused here.
           [Account_read_failed] joined [Rpc_error] here after #47921 split
           it into its own variant: the account/read handshake refusal is
           still a setup-stage refusal (#47715). The arm's reach is the
@@ -2059,6 +2076,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          (( Runtime_codex_app_server.Invalid_config _
           | Runtime_codex_app_server.Spawn_refused _
           | Runtime_codex_app_server.Reasoning_effort_admission_failed _
+          | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
           | Runtime_codex_app_server.Account_read_failed _
           | Runtime_codex_app_server.Turn_input_write_failed _
           | Runtime_codex_app_server.Protocol_error _

@@ -100,6 +100,7 @@ let codex_config ~runtime ~system_prompt ~output_schema
   ; model = execution.model
   ; context_window = Some (Runtime_instance.max_context_of_runtime runtime)
   ; native = Runtime_native_tools.codex_default
+  ; pre_tool_hook = None
   ; developer_instructions = system_prompt
   ; admission_timeout_s = execution.timeout_s
   ; output_schema
@@ -227,6 +228,7 @@ let panel_failure ~runtime_id = function
       (( Runtime_codex_app_server.Invalid_config _
        | Runtime_codex_app_server.Spawn_refused _
        | Runtime_codex_app_server.Reasoning_effort_admission_failed _
+       | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
        | Runtime_codex_app_server.Account_read_failed _
        | Runtime_codex_app_server.Turn_input_write_failed _
        | Runtime_codex_app_server.Protocol_error _
@@ -440,6 +442,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
             | Unrecognized _); _}
       | Runtime_codex_app_server.Invalid_config _ | Spawn_refused _
       | Reasoning_effort_admission_failed _ | Account_read_failed _
+      | Pre_tool_hook_not_in_force _
       | Turn_input_write_failed _
       | Protocol_error _ | Rpc_error _ | Subscription_required _
       | Unsupported_server_request _ | Context_window_exceeded _ | Stopped_by_host _

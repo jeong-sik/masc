@@ -704,6 +704,7 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
     (match error with
      | Subscription_required _ | Spawn_refused _
      | Reasoning_effort_admission_failed _
+     | Pre_tool_hook_not_in_force _
      | Account_read_failed _
      | Timeout { turn_accepted = (Some false | None); _ }
      (* [None] is unreachable for Codex producers and maps like [Some false].
@@ -759,6 +760,7 @@ let official_failure_effect : Fusion_official_client.failure -> Tool_result.fail
   | Claude_admission_failure (Runtime_claude_code.Timeout _) -> Proven_pre_effect
   | Codex_failure (Invalid_config _ | Subscription_required _ | Spawn_refused _
       | Reasoning_effort_admission_failed _
+      | Pre_tool_hook_not_in_force _
       | Account_read_failed _
       | Timeout { turn_accepted = (Some false | None); _ }
       | Context_window_exceeded { tool_effect_attempted = false; _ }) -> Proven_pre_effect
@@ -1216,6 +1218,7 @@ let execution_of_vision_outcome ?handle = function
           | Runtime_acp_client.Message_over_client_limit _ )
       | Codex_failure
           ( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
+          | Pre_tool_hook_not_in_force _
           | Account_read_failed _
           | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
           | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _

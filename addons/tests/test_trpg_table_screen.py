@@ -83,7 +83,7 @@ class Screen(unittest.TestCase):
         shown = lines(table)
         self.assertTrue(all(screen.width(str(line["text"])) <= WIDTH for line in shown))
         text = [str(line["text"]) for line in shown]
-        self.assertEqual(text[0], "TRPG 탁자  ·  라운드 2")
+        self.assertEqual(text[0], "TRPG 탁자  ·  기본  ·  라운드 2")
         # Each character, its health and what it carries.
         member = table.member("trpg-brin")
         assert member is not None
@@ -110,7 +110,7 @@ class Screen(unittest.TestCase):
             roll = declaration.roll
             assert roll is not None
             signed = f"+{roll.modifier}" if roll.modifier >= 0 else str(roll.modifier)
-            expected = f"        d20 {roll.die:>2} {signed:>3} = {roll.total:>3}   난이도 13   " + (
+            expected = f"        d20 {roll.dice[0]:>2} {signed:>3} = {roll.total:>3}   난이도 13   " + (
                 "성공" if roll.success else "실패")
             self.assertIn(expected, text)
             self.assertEqual(next(line for line in shown if line["text"] == expected)["ink"], "green" if roll.success else "red")
@@ -119,8 +119,9 @@ class Screen(unittest.TestCase):
         for die, declaration in zip(dice(table), (d for d in table.declarations if d.round_no == 1), strict=True):
             roll = declaration.roll
             assert roll is not None
-            self.assertEqual(die, {"sides": 20, "value": roll.die, "round": 1, "seat": declaration.seat, "told": [
-                {"text": f"d20 {roll.die} {roll.modifier:+d} = {roll.total}", "ink": None},
+            self.assertEqual(die, {"sides": 20, "value": roll.dice[0], "round": 1, "seat": declaration.seat,
+                                   "index": 0, "told": [
+                {"text": f"d20 {roll.dice[0]} {roll.modifier:+d} = {roll.total}", "ink": None},
                 {"text": f"난이도 13 {'성공' if roll.success else '실패'}", "ink": "green" if roll.success else "red"}]})
         self.assertEqual(dice(None), [])
         # Nothing is owed and the round is open: no status line, but the seats that still owe one.
@@ -131,8 +132,8 @@ class Screen(unittest.TestCase):
         flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
         flow.log.append(list(flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", (), 1.0)))
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
-        # Before the first scene no round is played, and the title names none.
-        self.assertEqual(lines(flow.table())[0], {"text": "TRPG 탁자", "ink": "cyan"})
+        # Before the first scene no round is played, and the title names the ruleset only.
+        self.assertEqual(lines(flow.table())[0], {"text": "TRPG 탁자  ·  기본", "ink": "cyan"})
         # Why a narration could not be used is said until it is asked for again.
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**OPENING, "dc": 99}), 1.2)
         self.assertEqual(lines(flow.table())[-1], {"text": "◆ dc is an integer in 5..30", "ink": "red"})
@@ -141,7 +142,7 @@ class Screen(unittest.TestCase):
             {"question_id": f"{decision}-choice", "response": {"kind": "chose", "choice_ids": ["retry"]}}]}, 1.4)
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
-        self.assertEqual(lines(flow.table())[0]["text"], "TRPG 탁자  ·  라운드 1")
+        self.assertEqual(lines(flow.table())[0]["text"], "TRPG 탁자  ·  기본  ·  라운드 1")
         # An open round with nothing owed says nothing: the closing rule is the last line.
         self.assertFalse(any(str(line["text"]).startswith("◆") for line in lines(flow.table())))
         flow.log.append(list(flow.sit("me", "나", SCORES, 3.5)))

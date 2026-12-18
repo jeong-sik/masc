@@ -65,7 +65,7 @@ class Element {
  */
 function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme = 'classic', diceFrom = Infinity) {
   const dice = seq < diceFrom ? []
-    : [{ sides: 20, value: 17, round: seq, seat: 'kiri', told: [{ text: LANDED, ink: null }, { text: CAME_OF, ink: 'green' }] }]
+    : [{ sides: 20, value: 17, round: seq, seat: 'kiri', index: 0, told: [{ text: LANDED, ink: null }, { text: CAME_OF, ink: 'green' }] }]
   return { seq, at: seq, theme, language: 'en', lines: [{ text: `${edition}#${seq}`, ink: null }], dice }
 }
 
@@ -458,7 +458,8 @@ async function rolling(/** @type {string} */ name) {
   await page.seek(99)
   await page.press('forward')
   await page.animate()
-  assert.deepEqual([page.canvas(), page.drawn().includes('kiri'), page.drawn().includes(LANDED)],
+  // The tumbling die is labelled with its seat and its sides, and tells nothing yet.
+  assert.deepEqual([page.canvas(), page.drawn().includes('kiri d20'), page.drawn().includes(LANDED)],
     ['A.0#100', true, false])
   return page
 }

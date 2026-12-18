@@ -216,7 +216,7 @@ class Install(InstallCase):
         self.assertEqual(replies[1]["result"]["structuredContent"]["status"], "confirmed", replies[1])
         log = (state / "trpg-table" / "log.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual([event["kind"] for event in json.loads(log[0])["events"]],
-                         ["campaign_opened", "theme_chosen", "narration_requested"])
+                         ["campaign_opened", "narration_requested"])
         self.assertEqual(sorted(path.name for path in published.iterdir() if path.is_dir()),
                          ["prompts", "rulesets", "schemas", "screen", "skills"])
 

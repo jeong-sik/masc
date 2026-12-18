@@ -18,9 +18,14 @@ sys.path.insert(0, str(PACKAGE.parent))
 
 from flow import Flow, Prompts, Refused, dealt  # noqa: E402
 from records import LogError  # noqa: E402
-from rules import Abilities, Ability, Deal, Dice, HitPoints, Member, Said, max_hp, modifier  # noqa: E402
-from rulesets import DEFAULT, DEFAULT_NAME, FOLDER, INDEX, RULESETS, read, ruleset_of, rulesets_of  # noqa: E402
+from rules import Abilities, Ability, Deal, Dice, HitPoints, Member, Said, character, max_hp, modifier  # noqa: E402
+from rulesets import (DEFAULT, DEFAULT_NAME, FOLDER, INDEX, RULESETS, read, ruleset_of, ruleset_to_json,  # noqa: E402
+                      rulesets_of)
+import events as e  # noqa: E402
+import exports  # noqa: E402
+import schemas  # noqa: E402
 import screen  # noqa: E402
+from strict import obj, text  # noqa: E402
 from table import Log, Table  # noqa: E402
 
 BASIC = json.loads((FOLDER / "basic.json").read_text(encoding="utf-8"))
@@ -78,8 +83,8 @@ class Rulesets(unittest.TestCase):
             (("deal", "dropped"), 4, "basic.deal.dropped must leave one die at least"),
             (("deal", "dropped"), -1, "basic.deal.dropped must leave one die at least"),
             (("deal", "sides"), 1, "basic.deal rolls one die of 2 sides at least"),
-            (("dice", "count"), 0, "basic.dice.count must be 1"),
-            (("dice", "sides"), 1, "basic.dice.sides must be 2 at least"),
+            (("dice", "count"), 0, "basic.dice rolls one die of 2 sides at least"),
+            (("dice", "sides"), 1, "basic.dice rolls one die of 2 sides at least"),
             (("score",), {"low": 18, "high": 3}, "basic.score.low must not be above basic.score.high"),
             (("dc",), {"low": 30, "high": 5}, "basic.dc.low must not be above basic.dc.high"),
             (("scene_hp", "high"), 1, "basic.scene_hp must not reach above 0"),
@@ -129,6 +134,18 @@ class Rulesets(unittest.TestCase):
                 read(folder)
 
 
+class Written(unittest.TestCase):
+    """The log holds a ruleset in the shape of its file, so a campaign reads
+    back the rules it was opened with."""
+
+    def test_every_ruleset_of_the_package_is_written_as_its_file_and_reads_back_the_same(self):
+        for name, ruleset in RULESETS.items():
+            with self.subTest(ruleset=name):
+                written = json.loads(json.dumps(ruleset_to_json(ruleset)))
+                self.assertEqual(written, json.loads((FOLDER / f"{name}.json").read_text(encoding="utf-8")))
+                self.assertEqual(ruleset_of(name, written), ruleset)
+
+
 def played() -> Table:
     """A table played by the basic ruleset: a party of one that declared once."""
     scores = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
@@ -165,15 +182,76 @@ class ByTheRuleset(unittest.TestCase):
             rng = random.Random(f"7:scores:brin:{ability}")
             self.assertEqual(scores.score(ability), sum(rng.randrange(1, 7) for _ in range(3)))
 
-    def test_a_check_rolls_the_ruleset_s_die(self):
+    def test_a_check_rolls_the_ruleset_s_dice(self):
         table = played()
         member = table.member("brin")
         assert member is not None
         flow = Flow(Log(Path(tempfile.gettempdir()) / "unused"), Prompts(""), lambda _request: True)
+        three = dataclasses.replace(self.OTHER, dice=Dice(3, 6))
         for seed in range(40):
-            other = dataclasses.replace(table, ruleset=self.OTHER, seed=seed)
-            die = random.Random(f"{seed}:{table.round_no}:brin").randrange(1, 7)
-            self.assertEqual(flow.roll(other, member, "str", 10).die, die)
+            other = dataclasses.replace(table, ruleset=three, seed=seed)
+            rng = random.Random(f"{seed}:{table.round_no}:brin")
+            dice = tuple(rng.randrange(1, 7) for _ in range(3))
+            roll = flow.roll(other, member, "str", 10)
+            self.assertEqual((roll.dice, roll.total), (dice, sum(dice) + roll.modifier))
+            # One die of the same seed lands where the first of the three does.
+            self.assertEqual(flow.roll(dataclasses.replace(other, ruleset=self.OTHER), member, "str", 10).dice,
+                             dice[:1])
+
+    def test_a_campaign_opens_by_the_ruleset_it_names_and_by_no_other(self):
+        with tempfile.TemporaryDirectory() as state:
+            flow = Flow(Log(Path(state)), Prompts(""), lambda _request: True)
+            self.assertEqual(flow.open("request-1", "두 도적", "ko", (), 1.0, ruleset="garden"),
+                             Refused(f"the ruleset is one of {', '.join(RULESETS)}, not garden"))
+            self.assertFalse((Path(state) / "trpg-table" / "log.jsonl").exists())
+            opened = flow.open("request-1", "두 도적", "ko", (), 1.0, ruleset=DEFAULT_NAME)
+            assert not isinstance(opened, Refused), opened
+            first = opened[0]
+            assert isinstance(first, e.CampaignOpened)
+            self.assertEqual(first.ruleset, DEFAULT)
+        # The tool and the operator's action offer the package's rulesets, and name the default.
+        tool = next(tool for tool in exports.TOOLS if tool["name"] == exports.OPEN)
+        by_tool, by_action = (obj(schema["properties"], "properties")["ruleset"]
+                              for schema in (obj(tool["inputSchema"], "inputSchema"), schemas.ACTIONS[schemas.Action.OPEN]))
+        self.assertEqual(by_tool, by_action)
+        offered = obj(by_tool, "ruleset")
+        self.assertEqual(offered["enum"], list(RULESETS))
+        self.assertIn(DEFAULT_NAME, text(offered["description"], "description"))
+
+    def test_a_restarted_table_plays_by_the_ruleset_its_log_holds_and_shows_each_die(self):
+        """A campaign opened by two six-sided dice, in rules the package does
+        not have: a worker started on its log rolls two dice and draws both."""
+        gone = dataclasses.replace(self.OTHER, name="gone", dice=Dice(2, 6))
+        scores = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
+        with tempfile.TemporaryDirectory() as state:
+            Log(Path(state)).append([e.CampaignOpened("c-1", "두 도적", "ko", 7, gone, "dungeon",
+                                                      (character(gone, "brin", "브린", False, scores),), 1.0),
+                                     e.NarrationRequested("narrate-c-1-1-1", 1, 1.0)])
+            flow = Flow(Log(Path(state)), Prompts("You are the game master."), lambda _request: True)
+            opening: dict[str, object] = {"narration": "감옥", "situation": "문", "dc": 12, "prompt": "무엇을",
+                                          "effects": [], "ended": False}
+            assert flow.deliver(str(flow.listing()[0]["request_id"]),
+                                {"status": "answered", "output": opening, "slot": "local.narrator"}, 2.0)
+            lines = flow.declare("brin", "문을 찬다", "str", 3.0)
+            assert not isinstance(lines, Refused), lines
+            flow.log.append(list(lines))
+            table = flow.table()
+        assert table is not None
+        declared = lines[0]
+        assert isinstance(declared, e.Declared) and declared.roll is not None, declared
+        roll = declared.roll
+        rng = random.Random("7:1:brin")
+        self.assertEqual(roll.dice, (rng.randrange(1, 7), rng.randrange(1, 7)))
+        self.assertEqual(table.ruleset, gone)
+        first, second = roll.dice
+        told = f"2d6 {first}+{second} {roll.modifier:+d} = {roll.total}"
+        # Each die is drawn on its own, and the check is told once, under its last die.
+        shown = screen.dice(table)
+        self.assertEqual([(d["sides"], d["value"], d["index"]) for d in shown], [(6, first, 0), (6, second, 1)])
+        self.assertEqual([d["told"] for d in shown], [[], [
+            {"text": told, "ink": None},
+            {"text": f"난이도 12 {'성공' if roll.success else '실패'}", "ink": "green" if roll.success else "red"}]])
+        self.assertTrue(any(str(line["text"]).startswith(f"        2d6 {first}+{second} ") for line in screen.lines(table)))
 
     def test_hit_points_and_the_screen_follow_the_ruleset(self):
         table = played()

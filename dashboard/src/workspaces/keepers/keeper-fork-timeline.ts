@@ -130,7 +130,7 @@ export function ForkTimeline({ report, selected, select }: {
       })}
     </div>
     <div className="kf-legend">
-      <span data-stage="wait">대기</span><span data-stage="run">슬롯 점유</span>
+      <span data-stage="wait">대기</span><span data-stage="run">실행</span>
       ${report.rows.some(r => r.claim_count > 1) && html`<span data-stage="retry">재시도 구간</span>`}
       <span data-stage="handoff">인계</span>
       ${report.rows.some(r => !isChannelReply(r)) && html`<span data-stage="turn">턴 입력</span>`}
@@ -160,7 +160,7 @@ export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnaps
     <dl>
       <dt>접수</dt><dd>${showAt(row.created_at)}</dd>
       <dt>${waiting ? '현재 대기' : '첫 실행까지'}</dt><dd>${elapsed(wait)}</dd>
-      <dt>${row.claim_count > 1 ? '마지막 점유' : '슬롯 점유'}</dt>
+      <dt>${row.claim_count > 1 ? '마지막 실행' : '실행'}</dt>
       <dd>${row.claim_count === 0 ? '시작 전'
         : `${row.claim_count}회 · ${elapsed(occupied)}`}</dd>
       ${row.last_returned_at !== null && html`<dt>재대기</dt><dd>${elapsed((row.settled_at ?? report.sampled_at) - row.last_returned_at)}</dd>`}

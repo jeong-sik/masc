@@ -1,7 +1,6 @@
 open Cmdliner
 
 module Report = Keeper_fork_report
-module Policy = Masc.Keeper_fork_policy
 
 (* Never print a parser exception containing bytes from the journal. *)
 let describe = function
@@ -21,8 +20,7 @@ let inspect base_path keeper_name before limit =
   let base_path = workspace.Workspace_root.root in
   let directory = Common.masc_dir_from_base_path ~base_path in
   let uid = Masc.Keeper_storage.current_uid ~base_path name in
-  let enrollment = Policy.observe ~base_path ~keeper ~uid in
-  let* report = Report.inspect ~directory ~keeper ~enrollment ~before ~limit
+  let* report = Report.inspect ~directory ~keeper ~before ~limit
       |> Result.map_error describe in
   let identity = match uid with
     | Some uid -> `String (Keeper_id.Uid.to_string uid)

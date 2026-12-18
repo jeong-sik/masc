@@ -1,9 +1,6 @@
 From MascKeeperFork Require Import KeeperForkLaws.
 From MascKeeperFork Require Composition.
 
-Print Assumptions eligible_iff.
-Print Assumptions successor_cannot_start.
-Print Assumptions reactions_disabled.
 Print Assumptions pick_first.
 Print Assumptions no_conflict.
 Print Assumptions nothing_free.
@@ -110,7 +107,6 @@ Print Assumptions local_retry_exact.
 Print Assumptions distinct_networks.
 Print Assumptions slack_thread_exact.
 Print Assumptions discord_channel_exact.
-Print Assumptions dialogue_grant_exact.
 Print Assumptions new_dialogue_only.
 Print Assumptions new_turn_only.
 Print Assumptions replay_respects_admission.

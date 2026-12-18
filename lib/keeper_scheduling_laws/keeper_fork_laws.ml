@@ -43,17 +43,6 @@ type scope =
 | Private
 | Scoped
 
-(** val eligible :
-    ('a1 -> 'a1 -> bool) -> scope -> bool -> 'a1 -> 'a1 option -> bool **)
-
-let eligible equal mode reactive expected = function
-| Some live ->
-  (&&) (equal expected live)
-    (match mode with
-     | Private -> true
-     | Scoped -> reactive)
-| None -> false
-
 type clearance =
 | Authorized
 | Revoked
@@ -606,11 +595,6 @@ let route_operation turn fork permitted =
      | Unavailable_record -> Refuse_operation)
   | Conflict -> Refuse_operation
   | Unavailable_record -> Refuse_operation
-
-(** val dialogue_grant : bool -> bool -> bool -> bool -> bool **)
-
-let dialogue_grant eligible0 bound reactive configured =
-  (&&) ((&&) ((&&) eligible0 bound) reactive) configured
 
 type reply_check =
 | Check_step

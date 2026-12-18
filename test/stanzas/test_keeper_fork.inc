@@ -9,8 +9,8 @@
  (libraries alcotest masc.keeper_runtime masc.keeper_registry unix yojson))
 
 (test
- (name test_keeper_fork_policy)
- (modules test_keeper_fork_policy)
+ (name test_keeper_fork_routing)
+ (modules test_keeper_fork_routing)
  (libraries alcotest masc masc.keeper_fork masc.keeper_registry masc.keeper_runtime masc.keeper_scheduling_laws unix yojson))
 
 (test

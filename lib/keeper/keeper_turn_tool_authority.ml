@@ -67,24 +67,13 @@ let retain ~snapshot ~descriptors preparation =
 let live_descriptors ~config ~keeper_name ~exports ~one_destination =
   let base_path = config.Workspace.base_path in
   let available = one_destination && Option.is_some (Keeper_fork_workspace.find ~base_path) in
-  let enrollment = lazy (
-    let keeper = keeper_name in
-    match Keeper_registry.get ~base_path keeper with
-    | None -> None
-    | Some entry ->
-      match Keeper_fork_policy.observe ~base_path ~keeper ~uid:entry.meta.keeper_id with
-      | Configured slots ->
-        (match Runtime_account_access.engine_keeper_admission keeper with
-         | Registered_operator_keeper -> Some slots
-         | Owner_disabled _ | Active_person_keeper _ | Unregistered_keeper | Authz_uncertain -> None)
-      | Unconfigured | Unbound _ | Unreadable -> None) in
+  (* Status and cancel stay with an operator Keeper whose model changed,
+     so it can still reach forks it started before. *)
   let show (d : Keeper_tool_descriptor.t) =
     match Tool_schemas_fork.find_definition d.internal_name with
     | None -> true
-    | Some {action=Start; _} ->
-      available && Option.exists (fun slots -> slots > 0) (Lazy.force enrollment)
-      && Option.is_some (Keeper_isolated_runtime.fork_route ~keeper_name)
-    | Some {action=(Status | Cancel); _} -> available && Option.is_some (Lazy.force enrollment)
+    | Some {action=Start; _} -> available && Keeper_fork_access.can_fork ~keeper:keeper_name
+    | Some {action=(Status | Cancel); _} -> available && Keeper_fork_access.operator keeper_name
   in
   List.filter show (Keeper_tool_descriptor.all_descriptors ())
   @ List.map Keeper_lane_addon_descriptor.create exports
@@ -96,7 +85,7 @@ type t =
   }
 
 let capture_for_destinations ~config ~keeper_name ~snapshot ~exports channels =
-  let one_destination = Keeper_fork_policy.one_destination channels in
+  let one_destination = Keeper_fork_access.one_destination channels in
   let descriptors = live_descriptors ~config ~keeper_name ~exports ~one_destination in
   { descriptors; preparation = prepare ~snapshot ~descriptors }
 ;;

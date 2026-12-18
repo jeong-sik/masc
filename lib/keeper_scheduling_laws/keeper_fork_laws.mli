@@ -18,9 +18,6 @@ type scope =
 | Private
 | Scoped
 
-val eligible :
-  ('a1 -> 'a1 -> bool) -> scope -> bool -> 'a1 -> 'a1 option -> bool
-
 type clearance =
 | Authorized
 | Revoked
@@ -217,8 +214,6 @@ type operation_path =
 
 val route_operation :
   operation_record -> operation_record -> bool -> operation_path
-
-val dialogue_grant : bool -> bool -> bool -> bool -> bool
 
 type reply_check =
 | Check_step

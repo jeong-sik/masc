@@ -619,6 +619,8 @@ let chat_control_token t = Atomic.get t.chat_control_token
 let operation_projection t = Atomic.get t.operation_projection
 
 let turn_in_flight t = Atomic.get t.turn_in_flight
+
+let busy t = Option.is_some (turn_in_flight t) || (operation_projection t).queued_count > 0
 let shutdown_operation_id t = Atomic.get t.shutdown_operation_id
 
 let operation_projection_equal
@@ -1545,8 +1547,7 @@ let submit_channel t ~operation_id ~source ~input origin =
     | `Native offer -> true,offer
     | `Ordinary -> false,None in
   let* () = recover_operation_availability t in
-  let busy = Option.is_some (Atomic.get t.turn_in_flight)
-    || (operation_projection t).queued_count > 0 in
+  let busy = busy t in
   let* route = run_operation_read t ~label:"locate original channel operation" (fun () ->
     Keeper_fork_admission.choose ~base_path:t.base_path ~keeper:t.keeper_name
       ~busy ~offer ~operation_id ~source ~input t.operation_store) in

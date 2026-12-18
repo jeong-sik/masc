@@ -194,16 +194,19 @@ let invitation ~(config : Workspace.config) ~keeper ~event =
     let* found = delivery ~config ~keeper ~event in
     match found with
     | Some d ->
-      let* host = Access.capture ~base_path ~keeper in
-      if not (Access.scoped host) then Ok None
-      else
-      (* A named installation can still be starting when Patchbay
-         replays its event. Retain only the opaque address. A present
-         but disallowed tool surface still refuses the admission. *)
-      let+ _ = panel_tools ~config host d in
-      let source = Keeper_fork.Panel_delivery
-          {installation=d.origin.installation_id; output=d.origin.output_id; event} in
-      Some (Access.input host ~parent:event ~subject:"radio_panel_ask" ~context:event ~source)
+      (* A Keeper that cannot branch now (tools off, no fork route, a
+         changing lifecycle) answers in its own queue, as a channel reply
+         does in Keeper_fork_access.offer_dialogue. *)
+      (match Access.capture ~base_path ~keeper with
+       | Ok host when Access.scoped host ->
+         (* A named installation can still be starting when Patchbay
+            replays its event. Retain only the opaque address. A present
+            but disallowed tool surface still refuses the admission. *)
+         let+ _ = panel_tools ~config host d in
+         let source = Keeper_fork.Panel_delivery
+             {installation=d.origin.installation_id; output=d.origin.output_id; event} in
+         Some (Access.input host ~parent:event ~subject:"radio_panel_ask" ~context:event ~source)
+       | Error _ | Ok _ -> Ok None)
     | None -> Ok None
 ;;
 

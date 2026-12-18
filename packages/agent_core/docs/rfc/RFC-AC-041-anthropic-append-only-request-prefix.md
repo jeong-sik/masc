@@ -105,7 +105,7 @@
 
 - Anthropic wire 의 재생 규칙은 모델 행이 정한다. 행이 `reasoning_replay` 를 적지 않았으면(`Default_reasoning_replay`) 런타임이 `Force_latest_user_turn_tool_calls` 를 강제한다. #42677(병합 `c72b91bc99`, 2026-10-13T03:07:10Z)이 넣은 규칙이다(`lib/runtime/runtime_adapter.ml:608` `with_client_history_replay`, 강제는 `:635`). 찾은 행이 없어 능력 값이 `None` 이면 강제하지 않는다(`:637`). Anthropic 갈래는 행의 선언을 따른다(`reasoning_dialect.ml:523` `apply_replay_override`). 선언이 없을 때의 라이브러리 기본값은 `All_assistant_messages` 다(`:527`).
 - `claude-*` 행(`packages/agent_core/models.toml` 52~303줄)에는 `reasoning_replay` 선언이 없다. 이 파일의 첫 선언은 588줄이다. 그래서 Sonnet 5.5 같은 `claude-*` 모델은 강제 경로를 탄다. `claude_b` 런타임의 설정은 이 저장소 밖이라 읽지 못했다. #42677 본문이 이 런타임을 대상으로 적는다. 행이 스스로 규칙을 적으면 그 규칙이 이긴다(`deepseek-v4-pro` 행 802줄 `latest_user_turn_tool_calls`, `kimi-k2.7-code` 행 929줄 `preserve_always`).
-- 강제가 하는 일: 가장 새 user 메시지 뒤의 도구 루프에서 나온 thinking 만 다시 보내고(`reasoning_history_projection.ml:204-220` `replay_selected`), 이전 턴 assistant 메시지에서는 thinking 블록을 뗀다(같은 파일 303줄 `without_reasoning`). 턴별 문맥 메시지(`message.origin = System_context | Historical_system_context`)는 user 턴으로 세지 않는다(같은 파일 176-202줄). 서명 블록은 글자 그대로 직렬화한다(`api_common.ml:364-379`).
+- 강제가 하는 일: 가장 새 user 메시지 뒤의 도구 루프에서 나온 thinking 만 다시 보내고(`ReasoningReplayLaws.selects_text`), 이전 턴 assistant 메시지에서는 thinking 블록을 뗀다(같은 파일 303줄 `without_reasoning`). 턴별 문맥 메시지(`message.origin = System_context | Historical_system_context`)는 user 턴으로 세지 않는다(같은 파일 176-202줄). 서명 블록은 글자 그대로 직렬화한다(`api_common.ml:364-379`).
 - #42677 본문은 입력 토큰이 줄고 모델이 이전 턴의 추론을 못 보게 된다고 적고, 품질과 비용이 얼마나 달라지는지는 재 보지 않았다고 적는다. 실제 Anthropic API 로 400 이 사라지는지도 확인하지 못했다고 적는다.
 - 남은 결함: 강제가 정하는 것은 어느 블록이 후보인지다. 후보 블록이 만들어질 때와 앞부분이 같은지는 비교하지 않는다. 같은 턴의 도구 라운드 사이에도 앞부분이 바뀌는 경로가 있다. 첫 라운드에만 붙는 턴별 문맥(§1.3-1)이 그렇다. 첫 라운드에서 만든 서명 블록은 문맥 메시지 뒤에 묶이는데, 둘째 라운드 요청에서는 그 블록 앞에 문맥 메시지가 없다. 이것은 코드를 읽고 낸 추론이고 요청 본문으로 확인하지 않았다(Q14).
 
@@ -113,7 +113,7 @@
 
 | 층 | 정하는 것 | 소유 |
 |---|---|---|
-| 정책 | 어느 assistant 메시지의 thinking 이 다시 보낼 후보인가 | 모델 행의 `reasoning_replay` 와 런타임 강제(#42677). 판정 함수는 `replay_selected` |
+| 정책 | 어느 assistant 메시지의 thinking 이 다시 보낼 후보인가 | 모델 행의 `reasoning_replay` 와 런타임 강제(#42677). 판정 함수는 `ReasoningReplayLaws.selects_text` |
 | 지문 | 후보 블록이 만들어질 때와 앞부분(system, tools, 앞선 메시지)이 같은가. 같은 출처·계정인가 | 이 RFC. `Reasoning_history_projection.project` 의 새 판정(§3.4) |
 
 - 정책이 후보로 보지 않는 블록은 지문을 보지 않고 뺀다(§3.4). 후보여도 지문이 안 맞으면 뺀다.
@@ -123,7 +123,7 @@
 
 **출처와 계정.**
 
-- 저장된 블록의 출처 검사는 `Reasoning_source` 가 한다(`types.ml:341-420`). 비교하는 값은 provider 종류, 엔드포인트(`base_url` + `request_path` 해시), 모델 id, 재생 규칙이다. Anthropic 은 `Require_identical_source` 다(`reasoning_dialect.ml:641-658` `rotation_policy`, 649줄). 앞 내용이 같은지는 보지 않는다. 판정 코드는 `reasoning_history_projection.ml:204-220`(`replay_selected`)과 258줄(`rotation_admits`)이다.
+- 저장된 블록의 출처 검사는 `Reasoning_source` 가 한다(`types.ml:341-420`). 비교하는 값은 provider 종류, 엔드포인트(`base_url` + `request_path` 해시), 모델 id, 재생 규칙이다. Anthropic 은 `Require_identical_source` 다(`reasoning_dialect.ml:641-658` `rotation_policy`, 649줄). 앞 내용이 같은지는 보지 않는다. 판정 코드는 `ReasoningReplayLaws.selects_text` 와 `rotation_admits` 다.
 - 같은 엔드포인트에 키만 다른 런타임(`claude`, `claude_b`)은 같은 `Reasoning_source` 로 보인다. 계정이 다른 블록을 걸러 낼 수 없다.
 
 **(5) system 과 tools.**
@@ -158,7 +158,7 @@
 | 앞부분 규칙, `drop_block` 비용, 도구 결과 변경의 효과 | 공식 문서를 읽음 |
 | 턴별 문맥이 이력에 남지 않고 첫 라운드에만 붙는다 | 코드와 manifest 로 확인 |
 | 강등 경계가 턴마다 움직인다 | 코드로 확인. 움직이는 빈도는 못 쟀다 |
-| 다시 보내는 서명 블록에 앞부분 비교가 없다 | 코드로 확인(`replay_selected`, `rotation_admits` 가 지문을 안 본다) |
+| 다시 보내는 서명 블록에 앞부분 비교가 없다 | 코드로 확인(`selects_text`, `rotation_admits` 가 지문을 안 본다) |
 | #42677 이후 Anthropic Default 행은 최신 턴 도구 루프 thinking 만 재생한다 | 코드와 PR 본문으로 확인. 실제 API 에서 400 이 사라지는지는 미확인 |
 | #42677 이후에도 같은 턴 둘째 라운드에서 앞부분이 바뀐다 | 코드 읽기 추론. 요청 본문 대조 없음(Q14) |
 | 서명 사슬: 뺐던 블록을 다시 넣으면 그 동안 만든 블록이 무효가 된다 | 공식 문서를 읽음(§1.2-5). §3.4 의 선행자 검사가 담당한다 |
@@ -294,12 +294,12 @@ type signed_thinking_disposition =
 - `reasoning_history_projection.project` 는 `disposition` 을 `match` 로 다루고 `_ ->` 갈래를 두지 않는다. 지금의 `reasoning_replay_drop_reason`(`reasoning_history_projection.ml:3-8`)에 `Prefix_not_preserved of prefix_change` 와 계정·지문 부재 갈래를 더하는 방향이다. 지금 있는 `Replay_policy_excluded` 는 아래 `Omit_replay_policy_excluded` 에 대응한다.
 - #42677 의 강제(`Force_latest_user_turn_tool_calls`)는 `prefix_change` 변형을 새로 만들지 않는다. 근거 셋:
   1. 강제가 하는 일은 이전 턴 assistant 메시지에서 thinking·redacted_thinking 블록을 떼는 것이다(`reasoning_history_projection.ml:303` `without_reasoning`). 이 블록들은 지문 재료가 아니다(§3.1). 남은 메시지의 `prefix_before` 는 강제가 있든 없든 같다.
-  2. 떼어내는 구간은 시작부터 이어진다. `replay_selected`(같은 파일 214-220줄)가 남기는 것은 가장 새 user 메시지 뒤의 도구 호출을 가진 assistant 메시지의 thinking 이고, 도구 호출 없는 assistant 메시지의 thinking 도 갈래에 따라 빠질 수 있다. 그 중간 빠짐이 시작부터 이어지게 하는 것은 강제가 아니라 아래 걷어내기 규칙이다. 문서가 유효하다고 적은 "시작부터 빼기"다(§1.2-5).
+  2. 떼어내는 구간은 시작부터 이어진다. `ReasoningReplayLaws.selects_text` 가 남기는 것은 가장 새 user 메시지 뒤의 도구 호출을 가진 assistant 메시지의 thinking 이고, 도구 호출 없는 assistant 메시지의 thinking 도 갈래에 따라 빠질 수 있다. 그 중간 빠짐이 시작부터 이어지게 하는 것은 강제가 아니라 아래 걷어내기 규칙이다. 문서가 유효하다고 적은 "시작부터 빼기"다(§1.2-5).
   3. 메시지 목록에 남는 영향은 하나다. thinking 만 있던 assistant 메시지는 thinking 을 떼면 내용이 비어 메시지째 빠진다(`removed_empty_assistant_indices`, 같은 파일 317-321줄. Anthropic 은 내용이 `[]` 이면 빈 것으로 본다, `backend_anthropic.ml:291`). 그 메시지가 서명 블록을 기록한 때는 있었고 지금 요청에는 없으면 뒤 메시지의 지문이 달라져 `History_rewritten` 으로 읽힌다. 그래서 따로 변형을 두지 않고 `History_rewritten` 이 받는다.
 - 정책이 후보로 보지 않는 블록은 `Omit_replay_policy_excluded` 다. 이 블록은 지문을 계산하지 않는다. 앞부분이 바뀐 것이 아니라 정책이 보내지 않기로 한 것이어서 `prefix_change` 가 아니다. 판정 순서는 출처(`rotation_admits`, 지금 그대로), 정책, 그다음 새 검사(키 있음, 계정, 지문)다. 정책을 먼저 보는 이유는 보내지 않을 블록 때문에 `Omit_prefix_changed` 기록이 늘어 끊김 횟수가 부풀려지는 것을 막기 위해서다.
 - 재생할 블록은 이렇게 고른다. 가장 새 서명 블록부터 거슬러 올라가며 `Replay` 인 블록을 모은다. `Replay` 가 아닌 블록(`Omit_replay_policy_excluded` 포함)을 처음 만나면 멈춘다. 그 블록과 그보다 오래된 서명 블록은 전부 뺀다(앞쪽부터 빼기만 한다). 문서가 유효하다고 적은 방식이다(§1.2-5). 정책이 중간 블록만 제외하는 설정(`Tool_call_assistant_messages_all_history` 등)에서도 빠지는 구간은 이 규칙 때문에 시작부터 이어진다.
 - 모은 열로 서명 사슬을 확인한다. 보낼 열의 각 서명 블록에 대해 `thinking_predecessor` 가 실제로 바로 앞에 보내는 블록의 서명 해시와 같은지 본다. 맨 앞(오래된) 블록의 선행자는 `none` 이든 무엇이든 시작부터 빼기라 유효하다. 뒤에서 앞으로 링크를 확인해 끊긴 링크를 찾으면 그 오래된 쪽과 그 앞 전부를 뺀다(`Omit_chain_mismatch`). 정책 제외로 한 번 빠진 블록을 나중에 되살리는 전이가 지문에는 보이지 않는데(지문 재료가 thinking 을 빼므로), 이 검사가 그 전이를 닫는다. 문서의 "Once you remove a block, leave it out" 을 기록된 사실로 지키는 규칙이다(§1.2-5).
-- 사슬이 끊기면 새 구간을 남기고 오래된 구간을 뺀다. 근거 셋. 첫째, 두 쪽 모두 문서가 유효하다고 적은 모양이다. 오래된 쪽을 빼면 "시작부터 빼기"이고 새 쪽을 빼면 "끝에서 빼기"다(§1.2-14 표). 둘째, 새 쪽은 열린 도구 라운드의 마지막 assistant 메시지를 포함할 수 있고, 문제 해결 문서는 그 메시지의 thinking 을 고치면 400 이라고 적는다(아래 열린 도구 라운드 항목). 셋째, 지금 코드도 같은 쪽을 남긴다. `replay_selected` 는 가장 새 user 메시지 뒤의 블록을 남기고 앞의 블록을 뺀다. 둘을 함께 남기는 길은 없다. 되돌린 `T1` 과 그동안 만든 `T2` 는 함께 보낼 수 없기 때문이다(§1.2-14).
+- 사슬이 끊기면 새 구간을 남기고 오래된 구간을 뺀다. 근거 셋. 첫째, 두 쪽 모두 문서가 유효하다고 적은 모양이다. 오래된 쪽을 빼면 "시작부터 빼기"이고 새 쪽을 빼면 "끝에서 빼기"다(§1.2-14 표). 둘째, 새 쪽은 열린 도구 라운드의 마지막 assistant 메시지를 포함할 수 있고, 문제 해결 문서는 그 메시지의 thinking 을 고치면 400 이라고 적는다(아래 열린 도구 라운드 항목). 셋째, 지금 코드도 같은 쪽을 남긴다. `selects_text` 는 가장 새 user 메시지 뒤의 블록을 남기고 앞의 블록을 뺀다. 둘을 함께 남기는 길은 없다. 되돌린 `T1` 과 그동안 만든 `T2` 는 함께 보낼 수 없기 때문이다(§1.2-14).
 - `redacted_thinking` 이 사슬에 드는지는 문서가 말하지 않는다(확인 못 함). 위 정의는 드는 것으로 센다. 실제로 들지 않는 블록이라면 우리 규칙이 필요 이상으로 블록을 뺄 뿐 요청은 거절되지 않는다. 라이브 증명이 확인한다(§3.6).
 - 이 규칙은 한 번 앞부분이 바뀐 뒤에 새로 만든 블록을 영구히 잃지 않는다. 바뀐 뒤의 요청은 새 앞부분으로 지문을 붙이고, 그 블록은 이후 요청이 바뀌지 않는 한 재생된다. 앞쪽의 안 맞는 블록만 계속 빠진다. 안 맞는 블록과 같은 앞부분에 묶인 오래된 블록 중 맞는 것까지 빠지는 것은 보수적인 선택의 비용이다. 맞는 블록만 남기고 중간 블록만 빼는 쪽은 문서가 gap 으로 무효라고 적었다(§1.2-5). 그래서 앞쪽부터 빼기만 한다.
 - 창 시작점이 움직이면 모든 지문이 달라져 서명 블록이 전부 빠진다. 강등도 마커로 바뀐 도구 결과 뒤의 모든 서명 블록을 뺀다.

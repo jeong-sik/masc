@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for reasoning replay
+;; (proofs/reasoning_replay/ReasoningReplayLaws.v).
+
+(library
+ (name masc_reasoning_replay_laws)
+ (public_name masc.reasoning_replay_laws)
+ (wrapped false))

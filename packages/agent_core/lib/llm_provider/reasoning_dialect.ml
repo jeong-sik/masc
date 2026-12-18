@@ -819,13 +819,15 @@ let replay_capability_for_provider_config ?(tools_present = false) config =
        let contract = replay_contract dialect in
        let contract =
          (* Opaque Responses state has its own replay protocol. The tools gate
-            applies to replayable text, never to those provider-held handles. *)
-         match request_tools_policy, tools_present, contract.replay_policy with
-         | true, false, (No_replay | Tool_call_assistant_messages_all_history
-                        | Tool_call_assistant_messages_latest_user_turn | All_assistant_messages) ->
-           { contract with replay_policy = No_replay }
-         | (false, _, _) | (true, true, _) | (true, false, Provider_opaque_state) ->
-           contract
+            applies to replayable text, never to those provider-held handles
+            (ReasoningReplayLaws.gate_keeps_opaque_state). *)
+         { contract with
+           replay_policy =
+             Reasoning_replay_decision.effective_policy
+               ~request_tools_gate:request_tools_policy
+               ~tools_present
+               contract.replay_policy
+         }
        in
        { target; contract
        ; rotation = (match Provider_http_codec.of_config config with

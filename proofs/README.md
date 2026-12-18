@@ -114,6 +114,7 @@ the product.
 | `lane_action` | `proofs/lane_action/LaneActionLaws.v` | `lib/lane_addon/lane_action_laws.{ml,mli}` | None yet. Layer 4 of the [add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#6-순서) makes `lib/lane_addon/lane_addon_runtime.ml` call it for each change to an action receipt | 8 |
 | `patchbay_addon_chain` | `proofs/patchbay_addon_chain/PatchbayAddonChainLaws.v` | `lib/patchbay_addon_chain_laws/patchbay_addon_chain_laws.{ml,mli}` | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to | 21 |
 | `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 14 |
+| `reasoning_replay` | `proofs/reasoning_replay/ReasoningReplayLaws.v` | `lib/reasoning_replay_laws/reasoning_replay_laws.{ml,mli}` | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` | 15 |
 
 ### Keeper fork
 
@@ -2624,6 +2625,33 @@ past each end. The test also hands the six breaking rulesets to
 breaks. One number away from `sound`, from a lone-die ruleset and from each
 shipped ruleset, every ruleset the extraction says breaks an assumption must
 be refused too. Without `ocamlopt` the test fails.
+
+### Reasoning replay
+
+[ReasoningReplayLaws](reasoning_replay/ReasoningReplayLaws.v) decides what
+a provider request does with the reasoning stored on earlier assistant
+messages. `effective_policy` is the request-tools gate of a catalog row that
+declares `reasoning_replay = "preserve_with_request_tools"`. `check_continuity` is
+the continuity check at checkpoint restore and before dispatch, and
+`project_reasoning` is what each message's reasoning becomes on the wire.
+
+Without tools such a row sends no reasoning text. With tools it sends every
+compatible message's reasoning, including turns without a tool call, as
+DeepSeek's thinking-mode docs require. Unless the policy is opaque provider
+state, which sends handles and no text, a request the check admits keeps the
+reasoning of every message the target requires in the open exchange.
+Reasoning goes out only from a compatible source. A closed prior turn may
+lose reasoning from another source whatever the obligation, so
+`Every_selected_message` binds the open exchange only. Under
+`Exclude_unselected`, which Keeper turns use, a row that replays nothing
+never refuses a source change; `Reject_incompatible` still refuses it.
+
+`Reasoning_replay_decision` maps Agent Core's types onto the extraction.
+These stay in OCaml: turning the catalog row's `reasoning_replay` and the
+later dialect steps into a policy (`Reasoning_dialect`), comparing a stored
+source with the target (`rotation_admits`), finding the latest caller query,
+the caller's own exclusion, and giving the check and the projection the same
+request tools.
 
 ## Recording a verification run
 

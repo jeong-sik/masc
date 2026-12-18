@@ -62,7 +62,10 @@ type rotation_policy =
 type replay_obligation =
   | Every_selected_message
   (** The wire refuses or misreads a selected assistant message sent without
-      its reasoning, wherever it sits in the history. *)
+      its reasoning, wherever it sits in the history. The continuity check
+      enforces it in the open exchange only: at dispatch a closed prior turn
+      may still lose reasoning from another source
+      (ReasoningReplayLaws.closed_prior_source_change_is_excluded). *)
   | Open_exchange_messages
   (** The wire requires reasoning back only for assistant messages after the
       latest caller query: the exchange that query opened and the request

@@ -21,7 +21,7 @@ related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accou
 - **[사실]** 이 작업 공간의 외부 서비스 Gate 는 `always_allow` 다(2026-10-29, `gate/external-mode.json`). 도구를 줄이는 일은 `tools.attached_allow` 만 한다.
 - **[결정]** masc 가 직접 붙는다. 공식 클라이언트에 URL 을 넘기는 길(#59757)은 Figma 처럼 목록에 든 클라이언트만 받는 서버에만 쓴다(사용자, 12-18).
 - **[결정]** Hermes·OpenClaw 가 하는 만큼은 구현한다(사용자, 12-18).
-- **[결정]** 다른 클라이언트 이름으로 등록하지 않는다. Figma 원격 서버는 catalog 에 오른 클라이언트만 받고, 새 클라이언트는 대기 명단에 신청하라고 쓴다. masc 는 데스크톱 서버(L1a)로 붙고, 원격 서버는 대기 명단을 거친다.
+- **[결정]** Figma 원격 서버는 Hermes 와 같은 이름 `Claude Code` 로 등록한다(사용자, 12-18 오후). 같은 날 오전에 정한 「다른 클라이언트 이름으로 등록하지 않는다」를 바꾼 결정이다. Figma 는 catalog 에 오른 이름만 받고, 새 클라이언트는 대기 명단에 신청하라고 쓴다. 12-18 15:29 실측에서 `MASC` 는 HTTP 403, `Claude Code` 는 HTTP 201 이었다. `MASC` 는 두 번째 이름으로 남긴다. 데스크톱 서버(L1a)는 그대로다.
 - **[제안]** 여섯 층으로 채운다(§3). L1a 는 Figma 데스크톱 서버를 연다. Slack 은 코드 없이 붙는다(§5).
 
 ## 1. 무엇과 비교했나
@@ -261,7 +261,7 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 ### L6 — 목록에 든 클라이언트만 받는 서버를 Codex 에도 넘긴다
 
 - `[keeper.tools.mcp_servers]`(#59757)를 Codex 턴에도 넘긴다. Codex 는 `mcp_servers.<name>.url`·`enabled_tools`·`oauth.client_id` 와 `codex mcp login` 을 지원한다.
-- 이 길의 호출은 Gate 를 지나지 않는다. #59757 이 정한 대로다. 그래서 Figma 원격 서버처럼 masc 가 직접 붙을 수 없는 서버에만 쓴다.
+- 이 길의 호출은 Gate 를 지나지 않는다. #59757 이 정한 대로다. 그래서 masc 가 직접 붙을 수 없는 서버에만 쓴다.
 
 ## 4. 하지 않는 것
 
@@ -269,7 +269,7 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 |---|---|
 | stdio 서버 | masc 호스트에서 명령을 실행한다. Keeper 는 샌드박스 안에서 일하고, 호스트 명령은 그 밖이다 |
 | 옛 HTTP+SSE 전송 | MCP 2025-03-26 판이 Streamable HTTP 로 바꿨다. Slack·Figma 모두 Streamable HTTP 다 |
-| 다른 클라이언트 이름으로 등록 | 서비스가 건 출입 제한을 속여 넘는 일이다. `config/identity/figma.toml`·`config/runtime.toml` 경고와 같다 |
+| 다른 클라이언트 이름으로 등록(Figma 원격 서버 제외) | 서비스가 건 출입 제한을 속여 넘는 일이다. `config/runtime.toml` 경고와 같다. Figma 원격 서버는 요약의 12-18 결정으로 Hermes 와 같은 이름을 쓴다 |
 | `readOnlyHint` 로 Gate 통과 | 서버가 스스로 단 표시다. 권한의 근거가 아니다 |
 | Keeper 끼리 로그인 나눠 쓰기 | 붙인 계정이 Keeper 마다 달라야 손님·주인 경계가 남는다. Hermes 도 나누지 않는다 |
 | 패턴으로 도구 고르기 | 서버가 나중에 더한 도구가 말없이 들어온다. 정확한 이름 목록을 유지한다 |

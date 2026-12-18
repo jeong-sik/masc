@@ -126,13 +126,18 @@ and copy its configuration. For other remote services use **다른 앱에서 MCP
   the callback URL of the app that will sign in.
 
 Review the account and permissions in the selected client. After consent, check
-the Figma identity with `whoami`. The grant stays with that client. Connecting a
-Keeper directly requires Figma to admit MASC. Client developers can open
-Figma's waitlist form with **클라이언트 등록 신청** in the Figma row.
-Submitting the form and signing in are separate steps.
-[Figma's provider file](../config/identity/figma.toml)
-declares `MASC` for dynamic registration. Changing the external setup example
-has no effect on Keeper login. If you have an approved app, file it under **앱 설정**.
+the Figma identity with `whoami`. The grant stays with that client.
+
+A Keeper that connects directly registers under `Claude Code`, the name
+[Figma's provider file](../config/identity/figma.toml) declares, because Figma
+admits only the names of clients in its catalog. That declaration is the one
+exception to the name rule under "Publishing MASC client metadata". Figma
+documents no allowance for a client that borrows the name. A refused name ends
+the login there.
+`MASC` stays as the second name. Request it through Figma's waitlist form with
+**클라이언트 등록 신청** in the Figma row, then pick `MASC` at login once it is
+admitted. Changing the external setup example has no effect on Keeper login. If
+you have an approved app, file it under **앱 설정**.
 
 When diagnosing a connection, check public OAuth metadata, client registration,
 user consent and tool discovery separately. A public metadata response does

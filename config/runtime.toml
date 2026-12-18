@@ -352,6 +352,8 @@ fd_poll_interval_sec = 1.0
 # WARNING: NEVER change `keeper_oauth.registration_name` to another client's
 # name (e.g. "Claude Code", "Codex") to bypass a provider's DCR allowlist.
 # Spoofing third-party client identity violates provider policy and is strictly forbidden.
+# The shipped Figma declaration is the one that borrows a name; see
+# config/identity/figma.toml for what was measured and what it risks.
 registration_name = "MASC"
 callback_path = "/api/v1/keepers/oauth/callback"
 login_window_sec = 600

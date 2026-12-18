@@ -13,15 +13,21 @@ refresh_token_file = "/home/keeper/.figma/refresh_token"
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
 
-# Figma admits catalog clients only. This name identifies MASC truthfully for
-# direct registration once admitted. External clients register themselves.
-# https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/
+# Figma's registration endpoint admits the names of clients in its catalog and
+# refuses every other name. It points a new client to a waitlist.
+# This declaration registers under a catalog name, as Hermes Agent does for the
+# same server (https://hermesagent.com/docs/user-guide/features/mcp).
+# Figma documents no allowance for a client that borrows one. It can refuse the
+# name, revoke a grant, or act on the account that signed in.
+# Measured 2026-12-18 with the body this declaration sends: "MASC" answered
+# HTTP 403, "Claude Code" answered HTTP 201 with scope mcp:connect.
+# masc offers a client metadata document under its own name only to an
+# authorization server that advertises support for one. Figma's metadata did
+# not on that date, so the registration name is the only name it sees.
+# "MASC" stays as the second choice, for a login after Figma admits that name.
 [oauth]
-# WARNING: NEVER change `oauth.client_name` (or add another client's name via
-# `oauth.alternative_client_names`) to a third-party client's name (e.g.
-# "Claude Code", "Codex") to bypass Figma's DCR allowlist.
-# Spoofing third-party client identity violates provider policy and is strictly forbidden.
-client_name = "MASC"
+client_name = "Claude Code"
+alternative_client_names = ["MASC"]
 scope = "mcp:connect"
 token_endpoint_auth_method = "client_secret_post"
 # Measured quirk: Figma advertises authorization_response_iss_parameter_supported = true

@@ -274,3 +274,26 @@ val replace
   -> generation:Authz_types.Key_generation.t
   -> Runtime_api_key_file.key
   -> (other_keys, make_error) result
+
+(** {1 What {!key_state} reads}
+
+    A key file changes only in the calls above, so a reader that shows
+    {!key_state} hears its changes here (RFC
+    a-notice-names-the-read-that-changed 3.7). *)
+
+(** [subscribe_written written] calls [written] after each write of a key
+    ({!make_for}, {!replace_for}) and after each removal of the folder of the
+    keys ({!remove_for}, {!remove_keys}), whatever the call answers: a write
+    that failed may have left its file, and an exception or a cancellation
+    of the call may have come after the change. It returns the removal of
+    this subscription.
+
+    The making of a home ({!make_home_for}) and the sweep of the files of
+    the other generations ({!remove_other_keys}) do not call it: neither
+    changes the file of the generation that {!key_state} reads.
+
+    [written] runs on the fiber of the call and must not block or suspend.
+    An exception from it is written to the log of the server, and the call
+    answers as it would have. A cancellation and a fatal error are raised
+    again. *)
+val subscribe_written : (unit -> unit) -> unit -> unit

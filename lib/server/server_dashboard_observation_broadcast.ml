@@ -147,10 +147,16 @@ let install ~state ~sw ~mono_clock =
       let unsubscribe_activity = Activity_graph.subscribe_written (fun ~base_path ->
         enqueue (Commit.Workspace {
           base_path; payload = observation `Workspace `Activity })) in
+      (* The list of provider accounts is a person's own, so every list in
+         the workspace reads itself again (RFC
+         a-notice-names-the-read-that-changed 3.7). *)
+      let unsubscribe_accounts = Provider_accounts_view.subscribe_changed
+          (fun () -> enqueue (Commit.Process `Provider_accounts)) in
       Eio.Switch.on_release sw (fun () ->
         unsubscribe_commits ();
         unsubscribe_metrics ();
-        unsubscribe_activity ());
+        unsubscribe_activity ();
+        unsubscribe_accounts ());
       Input.subscribe ~sw ~base_path
         ~observer_instance_id:(Server_observer_scope.instance_id scope)
         (fun input ->

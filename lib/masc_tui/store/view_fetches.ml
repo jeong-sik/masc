@@ -140,6 +140,13 @@ let verification_rocq_read (work : Work_store.t) =
 
 let add_if cond req acc = if cond then req :: acc else acc
 
+(* The person's own provider accounts and integrations: a session that may
+   manage them reads them, and after the server refused it, only a forced
+   read asks again. *)
+let may_read_own_providers ~force (m : Model.t) =
+  Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
+  && (force || Option.is_none m.account.own_provider_forbidden)
+
 (* The operator's account usage, current and history, is admin only (RFC
    operator-quota-under-accounts §4.2). A session that may not read it asks
    for nothing, so no view waits on a GET the RBAC filter would drop; the
@@ -600,10 +607,7 @@ let fetches_for_overlay ~force (m : Model.t) =
       else []
   | Some Nav.Account ->
       let own =
-        if
-          Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
-          && (force || Option.is_none m.account.own_provider_forbidden)
-        then
+        if may_read_own_providers ~force m then
           []
           |> add_if
                (needs_fetch ~force m.account.provider_accounts)
@@ -1285,8 +1289,7 @@ let fetches_for_workspace ~force (m : Model.t) =
         in
         let provider_req =
           if
-            Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
-            && (force || Option.is_none m.account.own_provider_forbidden)
+            may_read_own_providers ~force m
             && needs_fetch ~force m.account.provider_accounts
           then [ Cmd.Get_auth_provider_accounts ]
           else []
@@ -1948,6 +1951,13 @@ let overlay_fetches (m : Model.t) =
     (fun req -> Cmd.Http_get { epoch = m.epoch; req })
     (fetches_for_overlay ~force:false m)
   |> Rbac_policy.filter_cmds m.auth_session
+
+let provider_accounts_fetch (m : Model.t) =
+  if
+    may_read_own_providers ~force:false m
+    && needs_fetch ~force:false m.account.provider_accounts
+  then [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts } ]
+  else []
 
 (* The keeper's Chat transcript is on screen on the Keepers workspace Chat tab
    with no dive open. *)

@@ -466,6 +466,42 @@ let test_registered =
       (holding ~text:the_key root))
 ;;
 
+(* RFC a-notice-names-the-read-that-changed 3.7: the list of the owner
+   changes twice in a registration, with the record and with the key file,
+   and its readers hear each change once it is made. A login session changes
+   no list, and nothing is heard of it. *)
+let test_registration_is_heard_by_the_list =
+  with_zone (fun ~zone ~root ~base_path ->
+    declare ~base_path;
+    let alice = admit zone ~name:"alice" ~hex:'a' in
+    let heard = ref [] in
+    let unsubscribe =
+      Masc.Provider_accounts_view.subscribe_changed (fun () ->
+        let accounts = Accounts.owned_by (state_of alice).Authz_state.provider_accounts alice.user_id in
+        heard := (List.length accounts, List.length (holding ~text:the_key root)) :: !heard)
+    in
+    Fun.protect ~finally:unsubscribe (fun () ->
+      commit
+        zone
+        ~author:(Authz_records.Author.Authenticated (Principal.Human alice.user_id))
+        ~kind:Authz_record.Kind.Session
+        (get
+           (Authz_session_event.to_body
+              (Authz_session_event.Issued
+                 { session_id = get (Session_id.of_string "session-alice")
+                 ; user_id = alice.user_id
+                 ; secret_digest = Authz_session_event.Secret_digest.of_secret "made-up-session-of-alice"
+                 ; replaces = None
+                 })));
+      Alcotest.(check (list (pair int int))) "a login session is not heard" [] (List.rev !heard);
+      let answer = register alice ~base_path (key_body the_key) in
+      answered "a key of a Claude Code provider" answer ~status:200 ~code:None;
+      Alcotest.(check (list (pair int int)))
+        "the record is heard with the account and no key, the key file with both"
+        [ 1, 0; 1, 1 ]
+        (List.rev !heard)))
+;;
+
 (* Query.providerAccounts lists the key account the route above made, as the
    route answers it: a key account whose file reads is [KEY_READABLE]. This is
    the success path of the field. A [Key] account carries its key state in a
@@ -1561,6 +1597,7 @@ let () =
     "server_key_account_registration"
     [ ( "register"
       , [ Alcotest.test_case "the record, the files, and a runtime on them" `Quick test_registered
+        ; Alcotest.test_case "its readers hear the record and the key file" `Quick test_registration_is_heard_by_the_list
         ; Alcotest.test_case "HTTP provider key lifecycle without CLI home" `Quick test_http_provider_key_lifecycle
         ; Alcotest.test_case "Query.providerAccounts lists the key account" `Quick test_graphql_lists_the_key_account
         ; Alcotest.test_case "a refused request leaves nothing" `Quick test_refused

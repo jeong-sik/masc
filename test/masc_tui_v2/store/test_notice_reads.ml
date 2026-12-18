@@ -1112,6 +1112,50 @@ let test_account_emails_notice_elsewhere_only_marks_stale () =
           (on_workspace ~auth_session:Rbac.worker_session Nav.Runtime) );
     ]
 
+(* RFC a-notice-names-the-read-that-changed 3.7: the server sends
+   [provider_accounts] after a write that can change a person's list of
+   provider accounts. The Account overlay and the Keepers of a personal
+   session draw the list and read it again; another screen marks it stale,
+   and the list is read when a screen that draws it opens. *)
+let is_provider_accounts = function Cmd.Get_auth_provider_accounts -> true | _ -> false
+
+let with_fresh_provider_accounts (m : Model.t) =
+  {
+    m with
+    account =
+      {
+        m.account with
+        provider_accounts = fresh { Wire_account.provider_accounts = []; runtimes = [] };
+      };
+  }
+
+let test_provider_accounts_notice_reads_where_the_list_is_drawn () =
+  let account_overlay =
+    let m = on_workspace Nav.Pulse in
+    { m with nav = { m.nav with overlay = Some Nav.Account } }
+  in
+  let personal =
+    let m = on_workspace Nav.Keepers in
+    { m with fleet = { m.fleet with fleet_mode = Nav.Fleet_personal } }
+  in
+  List.iter
+    (fun (label, m) ->
+      let next, cmds = observe `Provider_accounts (with_fresh_provider_accounts m) in
+      Alcotest.(check int) (label ^ " reads the account list once") 1
+        (get_count is_provider_accounts cmds);
+      Alcotest.(check bool) (label ^ " marks the list stale") true
+        (Observed.is_stale next.account.provider_accounts))
+    [ ("the Account overlay", account_overlay); ("personal Keepers", personal) ];
+  let next, cmds =
+    observe `Provider_accounts (with_fresh_provider_accounts (on_workspace Nav.Pulse))
+  in
+  Alcotest.(check int) "Pulse reads nothing" 0 (get_count (fun _ -> true) cmds);
+  Alcotest.(check bool) "Pulse marks the list stale" true
+    (Observed.is_stale next.account.provider_accounts);
+  let opened = { next with nav = { next.nav with overlay = Some Nav.Account } } in
+  Alcotest.(check int) "opening the Account overlay reads the list" 1
+    (get_count is_provider_accounts (View_fetches.fetches_for_current_view opened))
+
 let repository_detail : Wire_infra.repository_observation =
   { repo_id = "repo-1"; git_status = None; sync_currency = None }
 
@@ -1688,7 +1732,9 @@ let () =
           Alcotest.test_case "the observations sent with runtime_metrics outdate the slot"
             `Quick test_observations_sent_with_runtime_metrics_outdate_the_slot;
           Alcotest.test_case "notices that start no read here" `Quick
-            test_notices_that_start_no_read_here ] );
+            test_notices_that_start_no_read_here;
+          Alcotest.test_case "the account list notice reads where the list is drawn" `Quick
+            test_provider_accounts_notice_reads_where_the_list_is_drawn ] );
       ( "Rocq",
         [ Alcotest.test_case "defer hidden reads and honor access" `Quick test_rocq_visibility;
           Alcotest.test_case "replacement notice owns the result" `Quick test_rocq_replacement;

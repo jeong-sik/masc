@@ -401,17 +401,67 @@ let abort_settlement = function
   | Some intent -> H.Abort intent
 ;;
 
+type publication =
+  | Recorded of R.Kind.t
+  | Held
+
+type subscriber = { heard : publication -> unit }
+
+let subscribers : subscriber list Atomic.t = Atomic.make []
+
+let rec update_subscribers f =
+  let before = Atomic.get subscribers in
+  if not (Atomic.compare_and_set subscribers before (f before)) then update_subscribers f
+;;
+
+let subscribe heard =
+  let subscriber = { heard } in
+  update_subscribers (fun before -> subscriber :: before);
+  fun () -> update_subscribers (List.filter (fun current -> current != subscriber))
+;;
+
+(* Each subscriber hears a state the zone has published already, so what one
+   raises is its own defect: it is logged and the commit goes on. A
+   cancellation or a fatal error is raised again, as from any other step of
+   the commit. *)
+let tell publication =
+  List.iter
+    (fun subscriber ->
+      match subscriber.heard publication with
+      | () -> ()
+      | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) ->
+        Printexc.raise_with_backtrace exn (Printexc.get_raw_backtrace ())
+      | exception exn ->
+        Log.Auth.warn
+          "a subscriber of the authorization zone raised on a published state: %s"
+          (Printexc.to_string exn))
+    (Atomic.get subscribers)
+;;
+
 (* Only the zone writes through [t.log], so [head] is the head of the published
    snapshot. *)
 let in_zone t draft store_writer log_writer head settlement =
   let published = Atomic.get t.current in
   (* A reduction that this entry gives up blocks its subject before the record
      is read, so the record cannot spend what the reduction was about. *)
-  let base =
+  let given_up =
     match settlement with
-    | H.Abort intent ->
-      Authz_state.hold_revocations published.state (Option.to_list (Authz_state.held_of_intent intent))
-    | H.Nothing_to_settle | H.Promote (_ : S.intent) -> published.state
+    | H.Abort intent -> Authz_state.held_of_intent intent
+    | H.Nothing_to_settle | H.Promote (_ : S.intent) -> None
+  in
+  let base =
+    match given_up with
+    | None -> published.state
+    | Some held -> Authz_state.hold_revocations published.state [ held ]
+  in
+  (* [hold_revocations] adds only a block the state does not hold, so a
+     longer list is a new block. The block of a try whose append failed is
+     published already, and its retry gives it up with no change. *)
+  let newly_held =
+    List.compare_lengths
+      base.Authz_state.revocation_pending
+      published.state.Authz_state.revocation_pending
+    > 0
   in
   (* The clock is read inside both locks, so no other commit writes between the
      read and the append, and the time is the one the record is written at. *)
@@ -444,6 +494,7 @@ let in_zone t draft store_writer log_writer head settlement =
      store. So the block is published before that write, and a commit that
      fails from here on leaves it in place. *)
   Atomic.set t.current { published with state = base };
+  if newly_held then tell Held;
   let* () = write_settlement t store_writer settlement in
   let record_hash = record.R.hash in
   let intent =
@@ -471,7 +522,8 @@ let in_zone t draft store_writer log_writer head settlement =
          the gate answers that it does not know. *)
       Option.iter
         (fun held ->
-          Atomic.set t.current { published with state = Authz_state.hold_revocations base [ held ] })
+          Atomic.set t.current { published with state = Authz_state.hold_revocations base [ held ] };
+          tell Held)
         (Option.bind intent Authz_state.held_of_intent);
       Error (Record_not_appended error)
   in
@@ -480,6 +532,7 @@ let in_zone t draft store_writer log_writer head settlement =
      ring. [apply] ran before the append, and the append can fail. *)
   let snapshot = { state; head; changes = remember published.changes record } in
   Atomic.set t.current snapshot;
+  tell (Recorded record.R.kind);
   let* () =
     match high_water with
     | None -> Ok ()

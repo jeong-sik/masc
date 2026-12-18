@@ -44,6 +44,12 @@ val overlay_fetches : Model.t -> Cmd.t list
     workspace or dive, so a reply that leaves its slots stale asks for these
     wherever the overlay is. *)
 
+val provider_accounts_fetch : Model.t -> Cmd.t list
+(** The read of the person's provider account list when its slot is not held
+    fresh, for a session that may read it and that the server has not
+    refused. A notice that moves the list marks the slot stale and asks for
+    this where the list is drawn. *)
+
 val candle_account_fetches : Model.t -> Cmd.t list
 (** Refresh the visible Keeper wardrobe and its Candle ledger. *)
 

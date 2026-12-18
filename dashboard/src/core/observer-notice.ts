@@ -75,6 +75,8 @@ export const TOPIC_READS: ReadsByName = {
   connector_inputs: [],
   // The disk observer measured a change; `hostDisk` measures the disk again on each read.
   host_disk: ['host_disk'],
+  // The account list hears this name through its own topic set (`workspaces/account/provider-accounts-read.ts`).
+  provider_accounts: [],
 }
 
 /** `workspace_dataset_named`: a dataset was written. */

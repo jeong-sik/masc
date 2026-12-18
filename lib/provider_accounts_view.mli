@@ -91,3 +91,24 @@ val load_of_person
   -> Authz_state.t
   -> Authz_types.User_id.t
   -> (t, error) result
+
+(** {1 What changes the list}
+
+    The dashboard and the TUI read the list again when the server says it
+    may have changed (RFC a-notice-names-the-read-that-changed 3.7). *)
+
+(** Whether a state the authorization zone published can change what
+    {!load} answers to a person who read it already. A block can: a blocked
+    account hides its Runtimes. So can a record of the accounts, of their
+    removals, of the Runtimes and of the people. *)
+val changes_the_list : Authz_zone.publication -> bool
+
+(** [subscribe_changed changed] calls [changed] after each zone publication
+    for which {!changes_the_list} holds, and after each change of a key file
+    ({!Runtime_key_account_files.subscribe_written}). The model a Runtime
+    shows comes from the runtime.toml, whose change the server announces
+    already. It returns the removal of both subscriptions.
+
+    [changed] runs on the writer, inside the zone or on the fiber of the
+    key file, so it must not block or suspend. *)
+val subscribe_changed : (unit -> unit) -> unit -> unit

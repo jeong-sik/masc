@@ -592,19 +592,27 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   1. 인증 상태. 영역(zone)이 기록을 붙이고 상태를 게시한다(`lib/auth/authz_zone.mli:35-39`, `:56-60`). `Authz_zone.commit` 을 부르는 곳은 여러 곳이지만 게시는 그 모듈 안에서만 한다. 등록·교체·삭제를 따로 고치지 않는다.
   2. 키 파일. 등록은 기록을 먼저 쓰고 파일을 나중에 만든다(`lib/server/server_key_account_registration.mli:13-21`). 기록의 알림만 있으면 화면이 파일보다 먼저 읽고 낡는다. 파일을 만들고 바꾸고 지우는 함수는 `Runtime_key_account_files` 한 모듈에 있다(`lib/runtime/runtime_key_account_files.mli:49-89`, `:125-147`, `:232-271`).
   3. 런타임 설정. `Store Runtime_config`·`Dataset Runtime_config` 가 이미 `runtime_resolved` 를 낸다(`server_dashboard_observation_broadcast.ml:39`, `:68`). 이것은 그대로 따른다.
+     - 대시보드 계정 목록은 그 별칭 `config` 를 듣는다.
+     - TUI 는 runtime config 알림(`Runtime_config_changed`)에 이 목록을 다시 읽는다(`update_sse.ml` 의 `reread_runtime_config`). `runtime_resolved` 는 사용량 보고마다 오므로 이 목록을 읽지 않는다.
   - 서버 시작 때 이어지는 삭제도 1·2 의 길로 쓴다. 끝난 기록은 영역에 붙이고(`lib/auth/authz_purge.ml:36`), 파일은 같은 모듈로 지운다(`server_key_account_purge.ml:71`).
+    - 이 삭제는 엔진과 다른 fiber 에서 돈다(`lib/server/server_accounts.ml:684`). 그래서 관찰 방송을 설치하기 전에 쓸 수 있고, 그 알림은 듣는 곳이 없다.
+    - 목록 읽기(`/graphql`, `Ready_read_signed_in`)와 관찰 스트림(`with_engine_after_auth`)은 엔진 상태가 있어야 답한다. 엔진 상태는 방송을 설치한 뒤에 생긴다(`server_runtime_bootstrap.ml:497`, `:2272-2274`). 그래서 그 쓰기보다 먼저 목록을 읽은 화면은 그 프로세스에 없다.
+    - 앞 프로세스에 붙어 있던 화면은 다시 붙으며 목록을 다시 읽는다. 대시보드는 reconnect 에, TUI 는 서버 instance 가 바뀐 cold resync 에 읽는다.
 - 1·2 는 아래 라이브러리가 구독을 열고 서버가 구독한다. `lib/auth`·`lib/runtime` 은 알림 모듈을 부르지 않는다.
   - 같은 꼴이 있다. `Tool_metrics.subscribe_written`, `Goal_event_observation.subscribe` 다(`server_dashboard_snapshot_sources.ml:190-196`).
   - 구독자는 쓰는 쪽을 막지 않고 신호만 남긴다(`lib/server/proactive_refresh.mli:113-114` 와 같은 약속).
 - 1 의 구독 값은 닫힌 합 `Recorded of Authz_record.Kind.t | Held` 다(종류 `lib/auth/authz_record.mli:47`).
   - 영역은 게시한 상태를 세 자리에서 바꾼다(`lib/auth/authz_zone.ml`). 세 자리 모두 구독에 알린다.
-  - `:446` 은 앞서 포기한 의도의 막힘을 이번 기록보다 먼저 게시한다(`hold_revocations`, `:410-415`). 포기한 의도가 막힘을 남길 때만 상태가 바뀐다. 그때 `Held` 를 낸다.
+  - `:446` 은 앞서 포기한 의도의 막힘을 이번 기록보다 먼저 게시한다(`hold_revocations`, `:410-415`). 상태에 없던 막힘이 생길 때만 `Held` 를 낸다. 붙이지 못한 시도의 막힘은 `:474` 에서 이미 게시됐다. 그 시도를 재시도가 포기해도 상태는 그대로다.
   - `:474` 는 기록을 붙이지 못하면 이번 감소의 막힘을 게시한다. 기록은 없다. 그때 `Held` 를 낸다.
   - `:482` 는 기록이 붙은 상태를 게시한다. 그때 `Recorded` 와 그 기록의 종류를 낸다.
   - 기록의 종류만 받는 구독은 앞의 두 자리를 보지 못한다. 드문 실패 길이지만, 그때 계정 목록이 다음 알림까지 낡는다.
 - 서버는 구독 값을 와일드카드 없이 가른다.
   - `Held` 에는 늘 알린다. 막힌 Runtime 은 사용 중에서 빠지고, 막힘이 목록에 나온다(`lib/provider_accounts_view.ml:149-159`).
-  - `Recorded` 는 계정(`Provider_account`)·삭제(`Purge`)·Runtime·사람·권한 회수처럼 이 목록을 바꿀 수 있는 종류에만 알린다. 로그인 세션처럼 바꿀 수 없는 종류에는 알리지 않는다.
+  - `Recorded` 는 이 목록이 읽는 것을 바꾸는 종류에만 알린다. 계정(`Provider_account`)·삭제(`Purge`)·Runtime·사람(`Principal`)이다. 사람을 지우면 목록이 읽는 membership 이 빠진다. 로그인 세션처럼 바꿀 수 없는 종류에는 알리지 않는다.
+  - 막힘 취소(`Revocation_cancel`)에는 알리지 않는다. 취소는 주인이 있는 대상, 곧 초대·등록·사람의 막힘만 지운다(`Authz_state.owner_behind`, 없으면 `Cancel_owner_unknown`). 목록은 자격 증명(`Credential`)의 막힘만 읽는다(`Authz_state.account_removal`, `key_replacement_given_up`, `Authz_provider_account.availability`).
+  - 권한 회수(`Permission_revocation`)에는 알리지 않는다. 이 기록은 grant 만 받는다(`lib/auth/authz_state.ml:1163-1221`). 목록은 Runtime 을 주인으로 읽고 grant 는 읽지 않는다(`lib/auth/authz_runtime.ml:41-43`).
+  - 가르는 함수는 `Provider_accounts_view.changes_the_list` 다. 관찰 방송이 `Provider_accounts_view.subscribe_changed` 로 듣는다.
 - ATD 에 `provider_accounts` 를 더한다. 비교 기준은 두지 않는다. 쓰기 하나가 알림 하나다.
 - scope 는 §9-9 다. 이 읽기는 사람마다 다른데, 알림 scope 에는 사람이 없다(`lib/sse_event/sse_event.atd:49-54`).
 
@@ -640,7 +648,8 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
     - `setup-inventory-read.ts:233` 은 runtime.toml 과 로그인 파일을 읽는다(`lib/graphql_api.ml:18509-18540`). 로그인 파일이 바뀌면 `Account_emails`(`lib/server/server_setup_account_login.ml:286`) → `runtime_resolved`(`server_dashboard_observation_broadcast.ml:69-70`)다.
     - `host-providers-panel.ts:48` 은 runtime.toml 의 revision 을, `settings/index.ts:261` 은 설정 schema 를 읽는다.
   - 계정 목록(`provider-accounts-read.ts:202`)은 덮이지 않는다. 서버 1 의 `provider_accounts` 를 따른다.
-    - 이 읽기도 위 목록과 같은 PR, 곧 Shell PR 에서 `followReads` 로 옮긴다. 이 읽기의 이름을 표의 `provider_accounts` 와 `runtime_resolved` 행에 적는다. `provider-accounts-read.ts:34` 의 문자열 집합과 `:166` 의 캐시 등록을 함께 바꾼다.
+    - 개인 Keepers 의 Runtime 고르는 칸도 같은 목록을 읽는다(`personal-keepers-workspace.ts`). 지금까지는 처음 열 때만 읽었다. 서버 1 PR 에서 같은 묶음 `PROVIDER_ACCOUNTS_TOPICS` 를 듣게 했다.
+    - 이 두 읽기도 위 목록과 같은 PR, 곧 Shell PR 에서 `followReads` 로 옮긴다. 이 읽기의 이름을 표의 `provider_accounts` 와 `runtime_resolved` 행에 적는다. `PROVIDER_ACCOUNTS_TOPICS` 와 `provider-accounts-read.ts:166` 의 캐시 등록을 함께 바꾼다.
     - 이 이름을 문자열로 듣는 나머지 둘(`integrations-read.ts:157`, `quotas-tab.ts:584`)은 지금 추출 길로 이 이름을 받는다(`observer.ts:305-307`). L7 이 옮긴다.
   - 예: `runtimeResolved` 는 런타임 스냅숏, Keeper 디렉터리, lane runtime id 를 매번 새로 읽는다(`lib/graphql_api.ml:17833-17851`, `lib/runtime_resolved_view.ml:149-161`). 게시된 Shell 을 읽지 않는다.
   - Keeper 이름 목록이 바뀌는 일은 지금 Shell 재빌드의 `runtime_resolved` 가 우연히 덮는다. L5 뒤에는 `keeper_row`(W)를 따른다. Keeper 목록 변경은 `keeper_roster_changed` → `Every_keeper_row` 입력(`server_observation_input.ml:181`) → `keeper_row`(W)로 온다(`server_dashboard_observation_broadcast.ml:34`).
@@ -648,6 +657,8 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
 TUI:
 
 - `Provider_accounts` 갈래를 더한다. 계정 화면이면 계정 목록을 다시 읽는다(`Cmd.Get_auth_provider_accounts`, `lib/masc_tui/app/cmd_executor.ml:1697-1701`).
+  - 목록을 그리는 화면은 계정 overlay 와 개인 세션의 Keepers 둘이다. 다른 화면에서는 낡음으로 두고, 그 화면을 열 때 읽는다.
+  - 목록을 읽는 조건(자기 제공자 관리 권한, 서버가 거절한 적 없음)은 `View_fetches.provider_accounts_fetch` 한 곳에 둔다. 알림 두 갈래(`Provider_accounts`, runtime config)가 이것을 같이 쓴다.
 - `Shell` 갈래를 더하고 Shell 을 다시 읽는다(`Cmd.Get_dashboard_shell`, 지금 `Health` 갈래가 같은 요청을 보낸다 `update_sse.ml:808`).
 - `Runtime_resolved` 갈래는 그대로다. 이 갈래는 Shell 이 아니라 런타임 해석을 다시 읽는다(`update_sse.ml:810`, `:182-192`). L5 뒤에는 Shell 재빌드로는 불리지 않고 런타임 입력으로만 불린다. Keeper 이름 목록은 위 대시보드와 같은 주의가 붙는다.
 

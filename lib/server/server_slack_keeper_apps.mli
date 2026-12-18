@@ -9,11 +9,6 @@ val read_app_file : string -> (tokens, Slack_app.refusal) result
     unreadable or non-TOML file is [Invalid_file]; a missing or empty key is
     [Missing_token]. *)
 
-val read_app_file_if_present : string -> (tokens option, Slack_app.refusal) result
-(** Single-open optional variant of {!read_app_file} for reconciliation paths.
-    Returns [Ok None] only when the path is genuinely absent ([ENOENT] on both
-    [open] and [lstat]). Permission errors, [ENOTDIR], broken symbolic links,
-    and malformed TOML return [Error] rather than looking absent. *)
 
 (** What one app file becomes. *)
 type decision =

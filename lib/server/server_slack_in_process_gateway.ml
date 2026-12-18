@@ -1827,7 +1827,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
       match
         accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~base_dir ~team_id ev
       with
-      | None -> ingress_refusal "expected a person's Slack message"
+      | None -> Ok (Gw.Intentionally_ignored Gw.Bot_echo)
       | Some accepted ->
         let* receipt = match accepted.attention_event_id with
           | Error detail -> ingress_refusal detail

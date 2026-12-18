@@ -48,31 +48,6 @@ let read_app_file path =
   in
   parse_app_tokens content
 
-let read_app_file_if_present path =
-  match Safe_ops.read_file_opt_result path with
-  | Ok (Some content) -> Result.map Option.some (parse_app_tokens content)
-  | Error err -> Error (Slack_app.Invalid_file (Safe_ops.read_file_error_to_string err))
-  | Ok None ->
-    (* [open(2)] returned ENOENT, which also covers a dangling symbolic link.
-       Inspect with [lstat] on a systhread so genuinely absent files return
-       [Ok None] while broken symlinks and permission/directory errors surface
-       as [Invalid_file]. *)
-    (match
-       Eio_guard.run_in_systhread ~label:"slack-app-lstat" (fun () ->
-         try Ok (Some (Unix.lstat path)) with
-         | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
-         | Unix.Unix_error (err, fn, _) ->
-           Error
-             (Printf.sprintf "cannot inspect Slack app file (%s): %s" fn
-                (Unix.error_message err)))
-     with
-     | Ok None -> Ok None
-     | Error detail -> Error (Slack_app.Invalid_file detail)
-     | Ok (Some st) ->
-       if st.Unix.st_kind = Unix.S_LNK then
-         Error (Slack_app.Invalid_file ("broken symbolic link: " ^ path))
-       else Result.map Option.some (read_app_file path))
-
 let shares_a_token a b = String.equal a.app_token b.app_token || String.equal a.bot_token b.bot_token
 
 type decision =

@@ -181,6 +181,16 @@ class Lasting(unittest.TestCase):
         broken["ruleset"]["file"]["dice"]["count"] = 0
         with self.assertRaisesRegex(LogError, "gone.dice rolls one die of 2 sides at least"):
             e.event_of_json(broken)
+        # The host checks a scene against narrate.json whatever the log's ruleset allows, so a logged
+        # ruleset reaching past its ranges is refused as the package would refuse that file.
+        wide = json.loads(json.dumps(line))
+        wide["ruleset"]["file"]["dc"] = {"low": 1, "high": 40}
+        with self.assertRaisesRegex(LogError, r"gone.dc 1..40 reaches past narrate.json's dc 5..30"):
+            e.event_of_json(wide)
+        blank = json.loads(json.dumps(line))
+        blank["ruleset"]["name"] = " "
+        with self.assertRaisesRegex(LogError, "a ruleset's name must not be blank"):
+            e.event_of_json(blank)
 
     def test_a_log_whose_seats_or_declarations_the_ruleset_cannot_play_is_refused(self):
         brin = character(BASIC, "brin", "브린", False, SCORES)

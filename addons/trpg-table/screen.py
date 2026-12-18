@@ -204,11 +204,11 @@ def lines(table: Table | None) -> list[Line]:
         return [said(EN.title, Ink.CYAN), blank(),
                 said(f"No campaign is open. The game master opens one with {OPEN}.", Ink.GREY)]
     words = words_of(table)
-    # Before the first scene no round is being played, so the title names none.
-    # The title names the rules the campaign is played by, and the round once one is played.
+    # The title names the rules the campaign is played by, and the round once one is played: before
+    # the first scene there is none. A ruleset's title has no length of its own, so the title wraps.
     title = f"{words.title}  ·  {table.ruleset.title.in_language(table.language)}"
     title = title if table.scene is None else f"{title}  ·  {words.round} {table.round_no}"
-    out: list[Line] = [said(title, Ink.CYAN), rule(words.party)]
+    out: list[Line] = [*(said(text, Ink.CYAN) for text in fitting("", title)), rule(words.party)]
     for member in table.characters:
         scores = " ".join(f"{a.short.in_language(table.language)}{member.abilities.score(a.id)}"
                           for a in table.ruleset.abilities)

@@ -45,7 +45,7 @@ TOOLS = [
                  f"and what each declared this round. `your_turn` says whether the table waits for your {TURN}.",
           _closed({}), True),
     _tool(TURN, "Declare what your character sets out to do this round, and the ability it does it with. The table "
-                "rolls the die and the reply carries it: do not describe an outcome the reply does not show. Once a "
+                "rolls the dice and the reply carries them: do not describe an outcome the reply does not show. Once a "
                 "round. At a table that takes seats as they declare, your first call seats you.",
           _closed({"round": ROUND,
                    "intent": {**TEXT, "description": "What the character sets out to do, in words"},

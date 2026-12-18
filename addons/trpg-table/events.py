@@ -11,6 +11,7 @@ from typing import assert_never
 from records import LogError
 from rules import Abilities, Character, Check, Effect, Ruleset
 from rulesets import ruleset_of, ruleset_to_json
+from scenes import DC, HP_DELTA, covered
 from themes import THEMES
 from strict import abilities_of, array, boolean, integer, keys, named, obj, real, text
 
@@ -294,10 +295,13 @@ def _theme_of(value: object) -> str:
 
 def _ruleset_of(value: object) -> Ruleset:
     """The ruleset a campaign opened with, read by the same rules as a
-    package file: a log cannot hold a ruleset the package would refuse."""
+    package file, ranges within narrate.json's included: a log cannot hold a
+    ruleset the package would refuse."""
     fields = obj(value, "ruleset")
     keys(fields, ("name", "file"), "ruleset")
-    return ruleset_of(text(fields["name"], "ruleset.name"), fields["file"])
+    ruleset = ruleset_of(text(fields["name"], "ruleset.name"), fields["file"])
+    covered((ruleset,), DC, HP_DELTA)
+    return ruleset
 
 
 def event_of_json(value: object) -> Event:

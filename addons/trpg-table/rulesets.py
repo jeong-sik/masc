@@ -132,6 +132,7 @@ def _rules(value: object, label: str) -> tuple[str, ...]:
 def ruleset_of(name: str, value: object) -> Ruleset:
     """The ruleset [name] that [value] holds. Any other value is an error that
     names the field."""
+    _words(name, "a ruleset's name")
     fields = obj(value, name)
     keys(fields, FIELDS, name)
     labels = obj(fields["labels"], f"{name}.labels")

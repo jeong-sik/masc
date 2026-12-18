@@ -267,6 +267,12 @@ class ByTheRuleset(unittest.TestCase):
         self.assertIn("HP ", party)
         self.assertIn("str!15 dex!12 con!14 int!10 wis!8 cha!13", party)
         self.assertIn(f"/{other.max_hp_of(member)}", party)
+        # The title names the ruleset, and a long title wraps within the screen.
+        long = dataclasses.replace(self.OTHER, title=Said("Rules " * 20, "규칙 " * 30))
+        shown = screen.lines(dataclasses.replace(table, ruleset=long))
+        self.assertTrue(all(screen.width(str(line["text"])) <= screen.WIDTH for line in shown))
+        self.assertTrue(str(shown[0]["text"]).startswith("TRPG 탁자  ·  규칙 규칙"))
+        self.assertTrue(str(shown[1]["text"]).startswith("규칙"))
 
 
 if __name__ == "__main__":

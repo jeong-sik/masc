@@ -82,7 +82,7 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
          "party": {"type": "array", "items": PARTY_MEMBER}},
         ["premise", "language", "party"]),
     Action.DECLARE: action_kind(
-        Action.DECLARE, "What one seat sets out to do this round; the table rolls the die",
+        Action.DECLARE, "What one seat sets out to do this round; the table rolls the dice",
         {"seat": TEXT, "intent": TEXT, "ability": ABILITY}, ["seat", "intent", "ability"]),
     Action.RESOLVE: action_kind(
         Action.RESOLVE, "Close the round and ask for the next scene. A round named is the round closed",
@@ -131,7 +131,7 @@ TOOLS: list[dict[str, object]] = [
      "inputSchema": OBSERVE_SCHEMA, "outputSchema": OUTPUT_SCHEMA, "annotations": WRITES},
     {"name": Tool.ACT.value,
      "description": "open: open a campaign and ask for the first scene; declare: what one seat sets out to do this "
-                    "round, the table rolls the die; resolve: close the round; sit: the operator takes a seat; "
+                    "round, the table rolls the dice; resolve: close the round; sit: the operator takes a seat; "
                     "export: return the whole log.",
      "inputSchema": ACTION_SCHEMA, "annotations": WRITES},
     {"name": Tool.HOST_REQUESTS.value, "description": "The host requests this package waits for.",

@@ -75,7 +75,15 @@ class Screen(unittest.TestCase):
 
     def test_no_campaign_is_a_screen_too(self):
         self.assertEqual([line["text"] for line in lines(None)],
-                         ["TRPG table", "", "No campaign is open. The game master opens one with trpg_open."])
+                         ["TRPG table", "", "No campaign is open. To open one:",
+                          "  - Tell the game master Keeper the premise. It opens it with trpg_open.",
+                          "  - Or choose this table in the Dashboard, Lanes > Add-ons, and run Open.", "",
+                          "How to play: docs/guides/trpg-table.md in the masc repository."])
+
+    def test_the_screen_before_a_campaign_fits_and_names_a_guide_that_exists(self):
+        shown = [str(line["text"]) for line in lines(None)]
+        self.assertTrue(all(screen.width(text) <= WIDTH for text in shown), [screen.width(text) for text in shown])
+        self.assertTrue((PACKAGE.parents[1] / screen.GUIDE).is_file(), screen.GUIDE)
 
     def test_a_played_table_shows_the_party_the_scene_the_dice_and_what_it_waits_for(self):
         table = self.play().table()

@@ -22,6 +22,8 @@ WIDTH = 78
 # its own way, so layout() names them to it.
 RULE, FULL, EMPTY = "─", "█", "░"
 HISTORY = 6
+# The guide for the person who sets the table up and plays at it, as a path in the masc repository.
+GUIDE = "docs/guides/trpg-table.md"
 Line = dict[str, object]
 
 
@@ -200,9 +202,14 @@ def dice(table: Table | None) -> list[dict[str, object]]:
 def lines(table: Table | None) -> list[Line]:
     """The screen of the table as it stands, top line first."""
     if table is None:
-        # No campaign names a language yet.
+        # No campaign names a language yet. The person looking at this screen is the one who opens the
+        # campaign, so it says the two ways to, and where the guide is.
         return [said(EN.title, Ink.CYAN), blank(),
-                said(f"No campaign is open. The game master opens one with {OPEN}.", Ink.GREY)]
+                said("No campaign is open. To open one:", Ink.GREY),
+                said(f"  - Tell the game master Keeper the premise. It opens it with {OPEN}."),
+                said("  - Or choose this table in the Dashboard, Lanes > Add-ons, and run Open."),
+                blank(),
+                said(f"How to play: {GUIDE} in the masc repository.", Ink.GREY)]
     words = words_of(table)
     # The title names the rules the campaign is played by, and the round once one is played: before
     # the first scene there is none. A ruleset's title has no length of its own, so the title wraps.

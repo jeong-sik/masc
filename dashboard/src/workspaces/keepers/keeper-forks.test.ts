@@ -21,7 +21,7 @@ const base: KeeperFork = {
 
 function page(overrides: Partial<ForkSnapshot> = {}): ForkSnapshot {
   return {
-    schema: 'masc.keeper-forks.dashboard.v1', keeper: 'vesper', journal: 'present',
+    schema: 'masc.keeper-forks.dashboard.v2', keeper: 'vesper', journal: 'present',
     view: 'recent', sampled_at: 12, first_waiting_at: null, turn_log: 'tail',
     outstanding: { total: 0, awaiting_snapshot: 0, waiting: 0, occupied: 0, held_destinations: 0, awaiting_handoff: 0 },
     rows: [base], next_before: null, ...overrides,

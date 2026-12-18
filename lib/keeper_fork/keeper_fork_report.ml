@@ -98,7 +98,7 @@ let inspect ~directory ~keeper ~before ~limit =
   S.inspect ~directory ~keeper ~before ~limit
   |> Result.map (fun snapshot ->
     let fields, _, recent, next = overview keeper snapshot in
-    `Assoc (("schema",text "masc.keeper-forks.v1") :: fields @ [
+    `Assoc (("schema",text "masc.keeper-forks.v2") :: fields @ [
       "rows",`List (List.map (fun r -> `Assoc (row_fields r)) recent);
       "next_before",option serial next ]))
 ;;
@@ -182,7 +182,7 @@ let dashboard ~directory ~keeper ~before ~limit ~view ~trace ~evidence ~now =
         let since = Option.value ~default:r.created (Option.bind r.claims (fun c -> c.returned)) in
         Some (Option.fold ~none:since ~some:(Float.min since) earliest)
       | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> earliest) None pending in
-    `Assoc (("schema",text "masc.keeper-forks.dashboard.v1") :: fields @ [
+    `Assoc (("schema",text "masc.keeper-forks.dashboard.v2") :: fields @ [
       "view",text view_name; "sampled_at",`Float (now ()); "turn_log",text coverage;
       "first_waiting_at",timestamp first_waiting;
       "rows",`List (List.map describe rows); "next_before",option serial next ]))

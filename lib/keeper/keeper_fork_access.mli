@@ -28,8 +28,8 @@ val observe_owner : base_path:string -> keeper:string ->
     original lifetime and uninterrupted lifecycle generation. *)
 
 val current_trace : base_path:string -> keeper:string -> (string, string) result
-(** Requires a live, active operator Keeper. Result delivery stays available
-    after the operator stops new starts. *)
+(** Requires a live, active operator Keeper but no fork route. Status and
+    result delivery stay available after its model can no longer fork. *)
 
 val current_profile : base_path:string -> keeper:string ->
   (Keeper_meta_contract.keeper_meta * Keeper_types_profile.keeper_profile_defaults, string) result

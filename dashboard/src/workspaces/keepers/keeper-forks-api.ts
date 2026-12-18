@@ -45,7 +45,7 @@ const Fork = Schema.Struct({
 })
 
 const Snapshot = Schema.Struct({
-  schema: Schema.Literal('masc.keeper-forks.dashboard.v1'),
+  schema: Schema.Literal('masc.keeper-forks.dashboard.v2'),
   keeper: Schema.String,
   journal: Schema.Literal('present', 'absent'),
   outstanding: Schema.Struct({

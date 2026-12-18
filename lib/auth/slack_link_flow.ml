@@ -16,12 +16,12 @@ type started =
    hundred thousand years. *)
 let ms_of instant = Float.to_int (Ptime.to_float_s instant *. 1000.)
 
-let start transactions client ~now ~person ~session ~team ~return_to =
+let start transactions client ~now ~person ~session ~return_to =
   Transaction.Slack_link.start transactions ~now_ms:(ms_of (now ())) ~person ~session ~return_to
   |> Result.map (fun (started : Transaction.Slack_link.started) ->
     { sealed = started.sealed
     ; authorization_url =
-        Exchange.authorization_url client ~state:started.state ~nonce:started.nonce ~team
+        Exchange.authorization_url client ~state:started.state ~nonce:started.nonce
     })
 ;;
 

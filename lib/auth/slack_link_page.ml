@@ -9,7 +9,6 @@ type routes =
   ; unlink : string
   ; links : string
   ; code : string
-  ; team_member : string
   ; link_id_member : string
   ; code_member : string
   ; expires_at_ms_member : string
@@ -96,7 +95,6 @@ let linked ~return_to =
 let script routes =
   Printf.sprintf
     {|const csrfHeader = "%s";
-const team = new URLSearchParams(location.search).get("%s");
 const here = location.pathname + location.search;
 const status = document.getElementById("status");
 const list = document.getElementById("links");
@@ -166,7 +164,7 @@ async function load() {
 }
 connect.addEventListener("click", async () => {
   connect.disabled = true;
-  const answer = await post("%s", team ? { %s: team } : {});
+  const answer = await post("%s", {});
   if (answer && answer.status === 200) {
     const body = await answer.json();
     if (typeof body.authorization_url === "string") {
@@ -199,12 +197,10 @@ takeCode.addEventListener("click", async () => {
 });
 load();|}
     Authz_browser_request.csrf_header
-    routes.team_member
     routes.unlink
     routes.link_id_member
     routes.links
     routes.start
-    routes.team_member
     routes.code
     routes.code_member
     routes.expires_at_ms_member

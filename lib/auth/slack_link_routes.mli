@@ -8,8 +8,7 @@
       session; with none it sends the browser to the sign-in at [/] with a
       return path back here. With one it lists the person's live links, each
       with a button that unlinks it, and a button that starts a link when
-      the server has a Slack client. A [team] query parameter is passed on
-      to the start as the workspace Slack shows first.
+      the server has a Slack client.
     - [GET /api/v1/auth/slack-links] ({!links_path}): the live links of the
       person of the session ({!list}).
     - [POST /auth/slack/link/start] ({!start_path}): {!start}.
@@ -76,8 +75,7 @@ val page : nonce:Csp_nonce.t -> Login_routes.answer
     ({!Login_routes.acting_reading}). *)
 val list : t -> Authz_browser_request.request -> Login_routes.answer
 
-(** [body] is an object with an optional ["team": "<Slack team id>"] and an
-    optional ["return": "dashboard"]. The return names the screen the browser
+(** [body] is an object with an optional ["return": "dashboard"]. The return names the screen the browser
     goes back to after the callback: the Slack tab of the dashboard
     ([/dashboard#/account/slack]) for ["dashboard"], and {!page_path} when it
     is absent. It is sealed as a closed choice

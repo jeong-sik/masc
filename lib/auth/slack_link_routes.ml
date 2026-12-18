@@ -28,7 +28,6 @@ let callback_path = page_path ^ "/callback"
 let unlink_path = page_path ^ "/unlink"
 let code_path = page_path ^ "/code"
 let links_path = "/api/v1/auth/slack-links"
-let team_member = "team"
 let return_member = "return"
 let dashboard_return = "dashboard"
 let link_id_member = "link_id"
@@ -40,7 +39,6 @@ let page_routes =
   ; unlink = unlink_path
   ; links = links_path
   ; code = code_path
-  ; team_member
   ; link_id_member
   ; code_member
   ; expires_at_ms_member
@@ -78,47 +76,19 @@ let list t request =
 
 (* ---- the start ---- *)
 
-let start_shape =
-  {|the body is not {} with an optional "team": "<Slack team id>" and "return": "dashboard"|}
-;;
+let start_shape = {|the body is not {} with an optional "return": "dashboard"|}
 
-let named members name =
-  List.filter_map
-    (fun (key, value) -> if String.equal key name then Some value else None)
-    members
-;;
-
-(* The team and the screen to return to, each named once at most. A return
-   that is not the dashboard is refused, not read as the page: a client that
-   names a screen this server does not know is told so, as a member it does
-   not know is. *)
+(* The screen to return to, named once at most. A return that is not the
+   dashboard is refused, not read as the page: a client that names a screen
+   this server does not know is told so, as a member it does not know is. *)
 let start_request body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
-  | `Assoc members
-    when List.for_all
-           (fun (name, (_ : Yojson.Safe.t)) ->
-             String.equal name team_member || String.equal name return_member)
-           members ->
-    let* team =
-      match named members team_member with
-      | [] -> Ok None
-      | [ `String team ] ->
-        Result.map_error
-          (fun error -> "the team is refused: " ^ Authz_id.error_to_string error)
-          (Result.map Option.some (Authz_types.Slack_team_id.of_string team))
-      | [ (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ]
-      | _ :: _ :: _ -> Error start_shape
-    in
-    let* return_to =
-      match named members return_member with
-      | [] -> Ok T.Slack_link.Page
-      | [ `String label ] when String.equal label dashboard_return -> Ok T.Slack_link.Dashboard
-      | [ `String (_ : string) ] -> Error {|the return is not "dashboard"|}
-      | [ (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ]
-      | _ :: _ :: _ -> Error start_shape
-    in
-    Ok (team, return_to)
+  | `Assoc [] -> Ok T.Slack_link.Page
+  | `Assoc [ (name, `String label) ] when String.equal name return_member ->
+    if String.equal label dashboard_return
+    then Ok T.Slack_link.Dashboard
+    else Error {|the return is not "dashboard"|}
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error start_shape
 ;;
@@ -132,7 +102,7 @@ let start t request ~body =
      | Ok ((_ : Bs.Cookie.t), { Bs.user_id; session_id; expires_at_ms = _ }) ->
        (match start_request body with
         | Error text -> refused R.Bad_request_400 text
-        | Ok (team, return_to) ->
+        | Ok return_to ->
           (match
              Flow.start
                t.login.R.transactions
@@ -140,7 +110,6 @@ let start t request ~body =
                ~now:t.login.R.now
                ~person:user_id
                ~session:session_id
-               ~team
                ~return_to
            with
            | Error T.Too_long -> refused R.Internal_error_500 "the link does not fit its cookie"

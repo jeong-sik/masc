@@ -26,13 +26,23 @@ val find :
     [Error] that says what holds the workspace and that nothing was saved. *)
 
 val post_json :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> timeout_sec:float -> server ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
   path:string -> Yojson.Safe.t -> (int * string, string) result
 (** POST a JSON body to [path] on the server, with the local-operator session.
     Like every request here it asks the kernel first whether [server] still
     holds the workspace, and signs in again once on a 401. [Ok (status, body)]
-    whatever the status; [Error] when nothing came back within [timeout_sec]
-    or the server is no longer the one {!find} named. *)
+    whatever the status; [Error] when the connection fails or closes without
+    an answer, or the server is no longer the one {!find} named.
+
+    It sets no time limit of its own. A route that waits on outside work
+    bounds that work on the server, where the bound is configured, and
+    answers when it ends; a second limit here would only report "unknown"
+    for work the server is still finishing. *)
+
+val refusal : action:string -> status:int -> string -> string
+(** The sentence for a non-success answer: [action] names what was refused
+    ("the save"), and the server's own sentence follows when the body
+    carries one ({!Server_refusal.sentence_of_body}). *)
 
 type voice_error =
   | Server_not_running

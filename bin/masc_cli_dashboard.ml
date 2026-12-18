@@ -15,16 +15,6 @@ let link_failure ~base_path = function
   | status -> Printf.sprintf "the server answered HTTP %d." status
 ;;
 
-let error_of_body body =
-  match Yojson.Safe.from_string body with
-  | `Assoc fields ->
-    (match List.assoc_opt "error" fields with
-     | Some (`String text) -> Some text
-     | Some (_ : Yojson.Safe.t) | None -> None)
-  | (_ : Yojson.Safe.t) -> None
-  | exception Yojson.Json_error (_ : string) -> None
-;;
-
 let code_of_body body =
   match Yojson.Safe.from_string body with
   | `Assoc fields ->
@@ -63,7 +53,7 @@ let request_link ~clock ~origin ~base_path =
   | status ->
     let reason = link_failure ~base_path status in
     Error
-      (match error_of_body response.body with
+      (match Server_refusal.sentence_of_body response.body with
        | Some said -> Printf.sprintf "%s (the server said: %s)" reason said
        | None -> reason)
 ;;

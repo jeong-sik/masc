@@ -247,12 +247,9 @@ let parse_issued_pat_response ~status body =
   if status <> 200
   then (
     let detail =
-      match Yojson.Safe.from_string body with
-      | json ->
-        (match Yojson.Safe.Util.member "error" json with
-         | `String msg -> ": " ^ msg
-         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ -> "")
-      | exception Yojson.Json_error _ -> ""
+      match Server_refusal.sentence_of_body body with
+      | Some sentence -> ": " ^ sentence
+      | None -> ""
     in
     Error (Printf.sprintf "the server refused PAT issuance (HTTP %d)%s" status detail))
   else (

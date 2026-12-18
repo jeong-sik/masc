@@ -18,5 +18,8 @@ val attach : base_path:string -> port:int -> keeper:string -> provider_id:string
     declaration and decides how: a provider that needs a browser sign-in
     answers with the URL to open; any other is attached by the request, and
     the lines name how many tools it has. Returns 0 when the server attached
-    it or started the sign-in, 1 when no server holds the workspace, the
-    server refused, or no answer came back. *)
+    it or started the sign-in; 1 when [keeper] is not a Keeper name, no server
+    holds the workspace, the server refused, or its answer did not arrive or
+    did not read, in which case the lines say the outcome is unknown. The
+    command waits as long as the server works: the server bounds each request
+    it makes to the provider. *)

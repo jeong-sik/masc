@@ -133,14 +133,12 @@ let string_field json name =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
     Error (Printf.sprintf "The server's runtime.toml answer has no %s." name)
 
-let error_of_body ~status body =
-  match Yojson.Safe.from_string body with
-  | json ->
-    (match Yojson.Safe.Util.member "error" json with
-     | `String message -> Printf.sprintf "The server refused the save (HTTP %d): %s" status message
-     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-       Printf.sprintf "The server refused the save (HTTP %d)." status)
-  | exception Yojson.Json_error _ -> Printf.sprintf "The server refused the save (HTTP %d)." status
+let refusal ~action ~status body =
+  match Server_refusal.sentence_of_body body with
+  | Some sentence -> Printf.sprintf "The server refused %s (HTTP %d): %s" action status sentence
+  | None -> Printf.sprintf "The server refused %s (HTTP %d)." action status
+
+let error_of_body ~status body = refusal ~action:"the save" ~status body
 
 (* The runtime.toml text the server reads, with the revision and path it read
    it at. *)
@@ -172,11 +170,10 @@ let get_with_session_refresh ~clock ~url server =
   with_session_refresh ~clock ~status:fst server (fun ~headers ->
     Masc_http_client.get_sync ~clock ~url ~headers ())
 
-let post_json ~clock ~timeout_sec server ~path body =
+let post_json ~clock server ~path body =
   let body = Yojson.Safe.to_string body in
   with_session_refresh ~clock ~status:fst server (fun ~headers ->
-    Masc_http_client.post_sync ~clock ~timeout_sec ~url:(server.origin ^ path)
-      ~headers ~body ())
+    Masc_http_client.post_sync ~clock ~url:(server.origin ^ path) ~headers ~body ())
 
 let render_voice ~clock server ~agent_id ~message =
   let open Result.Syntax in

@@ -1127,13 +1127,24 @@ let expected_workspace error =
 
 let code_field code = ("code", `String (Code.to_string code))
 
+let error_field = "error"
+
+let sentence_of_body body =
+  match Yojson.Safe.from_string body with
+  | `Assoc fields ->
+    (match List.assoc_opt error_field fields with
+     | Some (`String sentence) -> Some sentence
+     | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) | None -> None)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+  | exception Yojson.Json_error (_ : string) -> None
+
 let json ?code ?(fields = []) sentence =
   let code_member =
     match code with
     | None -> []
     | Some code -> [ code_field code ]
   in
-  `Assoc ((("error", `String sentence) :: code_member) @ fields)
+  `Assoc (((error_field, `String sentence) :: code_member) @ fields)
 
 let to_json t = json ?code:t.code ~fields:t.fields t.message
 

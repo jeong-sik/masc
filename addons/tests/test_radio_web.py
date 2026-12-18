@@ -140,7 +140,9 @@ class InstallerAndCliTests(unittest.TestCase):
         # A missing module stops the installed worker at import time, and the CLI start below
         # loads only the receiver. Read imports from the source so lazy imports count too.
         # The worker finds its own folder before addons/, where the installer ships only protocol.py.
-        shipped = {RADIO_DIR / name for name in self.installer.discover_package_files(RADIO_DIR) if "/" not in name and name.endswith(".py")}
+        discovered = self.installer.discover_package_files(RADIO_DIR)
+        self.assertIn("worker.py", discovered)
+        shipped = {RADIO_DIR / name for name in discovered if "/" not in name and name.endswith(".py")}
         shipped.add(ADDONS_DIR / "protocol.py")
         pending, reached = sorted(shipped), set()
         while pending:

@@ -56,6 +56,24 @@ type send_error =
           sends it is fixed: a program or login it lacks, or a request it
           refuses to carry. *)
 
+(** Text the server chose, kept in an error value. The server decides how
+    long its error body or message is, and an error value goes on to logs,
+    screens and a model's input, so it is cut once, here, at a UTF-8
+    character boundary. The type is private: a value is made only by
+    {!Server_text.of_string}, so no error carries a server's text uncut. *)
+module Server_text : sig
+  type t = private String_util.truncation
+
+  val max_bytes : int
+  (** 4096: the most bytes a value holds, the note on a cut included. *)
+
+  val of_string : string -> t
+  (** [s] unchanged when it fits; otherwise its first bytes, ending on a
+      character boundary, and a note of how many bytes [s] had. *)
+
+  val to_string : t -> string
+end
+
 type error =
   | Transport of string
       (** The answer was not read: an [Uncertain] send, or an operation
@@ -73,7 +91,7 @@ type error =
           pointer is the only part worth acting on. *)
   | Http of
       { status : int
-      ; body : string
+      ; body : Server_text.t
       ; www_authenticate : string list
       ; bearer_error : string option
       ; required_scope : string option
@@ -83,7 +101,7 @@ type error =
           challenge; retain it without treating it as a refreshable token. *)
   | Rpc of
       { code : int
-      ; message : string
+      ; message : Server_text.t
       ; data : Yojson.Safe.t option
       ; http_status : int option
       }
@@ -104,7 +122,9 @@ type error =
   | Before_tool_call of error
       (** Catalog discovery, binding validation or header preparation failed
           before the tool request was sent. The inner error preserves the cause. *)
-  | Malformed of string
+  | Malformed of Server_text.t
+      (** What was wrong with the answer. It can quote what the server sent,
+          such as a version string or a parser's view of the body. *)
 
 val error_to_string : error -> string
 

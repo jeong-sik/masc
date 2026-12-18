@@ -16,4 +16,5 @@
  (flags
   (:standard -w +4 -w +33 -w +37))
  (libraries eio yojson masc.build_version masc.http_client masc.monotonic_deadline
-  masc.mcp_transport_protocol mcp_protocol masc.secret_patterns masc.sse_wire))
+  masc.mcp_transport_protocol mcp_protocol masc.secret_patterns masc.sse_wire
+  masc.string_util))

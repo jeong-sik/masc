@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<fd354b767e89fcbf487f2e8e05010b8f>>
+ * @generated SignedSource<<bb3f504659fef1f8a228d3c67b5ed980>>
  * @lightSyntaxTransform
  */
 
@@ -16,6 +16,7 @@ export type KeeperToolApprovalsQuery$data = {
     readonly askedAt: number;
     readonly because: string;
     readonly keeper: string;
+    readonly pushedToOperator: boolean | null | undefined;
     readonly question: string;
     readonly timeoutSec: number;
     readonly tool: string;
@@ -90,6 +91,13 @@ v8 = {
   "kind": "ScalarField",
   "name": "timeoutSec",
   "storageKey": null
+},
+v9 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "pushedToOperator",
+  "storageKey": null
 };
 return {
   "fragment": {
@@ -114,7 +122,8 @@ return {
           (v5/*:: as any*/),
           (v6/*:: as any*/),
           (v7/*:: as any*/),
-          (v8/*:: as any*/)
+          (v8/*:: as any*/),
+          (v9/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -145,6 +154,7 @@ return {
           (v6/*:: as any*/),
           (v7/*:: as any*/),
           (v8/*:: as any*/),
+          (v9/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -158,16 +168,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "1af79ba2ca8150b07b929b88fe094a25",
+    "cacheID": "1b841b444cd4e7f6cb9e8e32af92ebca",
     "id": null,
     "metadata": {},
     "name": "KeeperToolApprovalsQuery",
     "operationKind": "query",
-    "text": "query KeeperToolApprovalsQuery {\n  keeperToolApprovals {\n    approvalId\n    toolCallId\n    keeper\n    tool\n    args\n    question\n    because\n    askedAt\n    timeoutSec\n    id\n  }\n}\n"
+    "text": "query KeeperToolApprovalsQuery {\n  keeperToolApprovals {\n    approvalId\n    toolCallId\n    keeper\n    tool\n    args\n    question\n    because\n    askedAt\n    timeoutSec\n    pushedToOperator\n    id\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "384497b5a25fd2ccd512630d2443e0b2";
+(node as any).hash = "71b9591055cf59447dc1db48abfe27e6";
 
 export default node;

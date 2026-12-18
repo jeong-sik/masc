@@ -62,6 +62,7 @@ const shellAwaitingGoalFragment = graphql`
     goalId
     title
     updatedAt
+    pushedToOperator
     phase {
       kind
     }
@@ -200,6 +201,7 @@ export function mapShellAwaitingGoals(
       title,
       updatedAt: typeof goal.updatedAt === 'string' ? goal.updatedAt.trim() || null : null,
       workspaceId,
+      pushedToOperator: goal.pushedToOperator ?? null,
     })
   }
   return items
@@ -967,6 +969,9 @@ export interface PendingApprovalItem {
   readonly timeoutSec: number
   readonly workspaceId: string
   readonly revision: string
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say whose Keeper asks. */
+  readonly pushedToOperator: boolean | null
 }
 
 /** A wait without a tool call id names no call an operator could answer, so it is not listed. */
@@ -989,6 +994,7 @@ function pendingApprovalsOf(
       timeoutSec: row.timeoutSec,
       workspaceId,
       revision: row.revision,
+      pushedToOperator: row.pushedToOperator,
     })
   }
   return items
@@ -1002,6 +1008,9 @@ export interface PendingAskItem {
   readonly askedAt: number | null
   readonly workspaceId: string
   readonly revision: string
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say whose Keeper asks. */
+  readonly pushedToOperator: boolean | null
 }
 
 export interface PendingGateItem {
@@ -1018,6 +1027,9 @@ export interface PendingGateItem {
    *  this is the instant a clock can count from. */
   readonly requestedAt: number | null
   readonly workspaceId: string
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say whose Keeper asks. */
+  readonly pushedToOperator: boolean | null
 }
 
 export interface PendingGoalConfirmItem {
@@ -1025,6 +1037,9 @@ export interface PendingGoalConfirmItem {
   readonly title: string
   readonly updatedAt: string | null
   readonly workspaceId: string
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say. */
+  readonly pushedToOperator: boolean | null
 }
 
 export interface PendingVerificationItem {
@@ -1265,6 +1280,7 @@ function fetchSingleHitlSource(
             askedAt: ask.askedAt,
             workspaceId,
             revision: ask.revision,
+            pushedToOperator: ask.pushedToOperator,
           }))
           setHitlSourceState('asks', { kind: 'ok' })
         } else {
@@ -1299,6 +1315,7 @@ function fetchSingleHitlSource(
             toolName: row.toolName,
             phase: row.phase ?? 'unknown',
             waitsForPerson: row.waitsForPerson,
+            pushedToOperator: row.pushedToOperator,
             waitingSec: row.waitingSec,
             requestedAt: row.requestedAt,
             workspaceId,

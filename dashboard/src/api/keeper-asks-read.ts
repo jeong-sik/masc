@@ -23,7 +23,12 @@ import type {
   DecodedKeeperAskWire,
 } from './hitl-decoders'
 
-export type OpenKeeperAsk = DecodedKeeperAskWire & { readonly returnsTo: KeeperAskReturnsTo }
+export type OpenKeeperAsk = DecodedKeeperAskWire & {
+  readonly returnsTo: KeeperAskReturnsTo
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say whose Keeper asks. */
+  readonly pushedToOperator: boolean | null
+}
 
 export type RelayAskResolution =
   | { readonly state: 'answered'; readonly at: number | null }
@@ -38,6 +43,7 @@ const keeperAsksOpenQuery = graphql`
           askId
           keeper
           askedAt
+          pushedToOperator
           context
           returnsTo
           questions {
@@ -249,6 +255,7 @@ export function mapRelayOpenKeeperAsksResult(
           questionCount: Math.max(1, rawQuestions.length),
           questions,
           revision: `a-${askedAt ?? 0}`,
+          pushedToOperator: row.pushedToOperator ?? null,
         })
       }
       return ok(asks)

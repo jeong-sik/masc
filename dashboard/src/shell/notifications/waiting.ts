@@ -39,10 +39,17 @@ interface WaitingItem {
   /** The Inbox item: a Gate row keeps it while its phase changes. */
   readonly path: string
   readonly seed: ShellNotificationSeed
+  /** The server pushes it; a row that cannot say counts as not. */
+  readonly pushed: boolean
 }
 
-function waitingItem(key: string, seed: Omit<ShellNotificationSeed, 'href'>, path: string): WaitingItem {
-  return { key, path, seed: { ...seed, href: path } }
+function waitingItem(
+  key: string,
+  seed: Omit<ShellNotificationSeed, 'href'>,
+  path: string,
+  pushedToOperator: boolean | null,
+): WaitingItem {
+  return { key, path, seed: { ...seed, href: path }, pushed: pushedToOperator === true }
 }
 
 const MS_PER_SECOND = 1000
@@ -58,7 +65,7 @@ function askWaiting(ask: PendingAskItem, observedAt: number): WaitingItem {
     title: `새 Ask · ${ask.keeper}`,
     body: clipNotificationText(ask.prompt),
     at: askedAtMs(ask.askedAt, observedAt),
-  }, inboxItemPath('keeper_ask', ask.askId))
+  }, inboxItemPath('keeper_ask', ask.askId), ask.pushedToOperator)
 }
 
 /** Names the tool only. The question and the arguments can carry what the call
@@ -70,7 +77,7 @@ function toolApprovalWaiting(approval: PendingApprovalItem, observedAt: number):
     title: `도구 승인 요청 · ${approval.keeper}`,
     body: `${approval.tool || approval.toolCallId} — 승인이나 거절을 기다립니다.`,
     at: askedAtMs(approval.askedAt, observedAt),
-  }, inboxItemPath('tool_approval', approval.approvalId))
+  }, inboxItemPath('tool_approval', approval.approvalId), approval.pushedToOperator)
 }
 
 function gatePhaseText(phase: Exclude<ApprovalQueuePhase, 'judging'> | null): string {
@@ -98,7 +105,7 @@ function gateWaiting(gate: PendingGateItem, observedAt: number): WaitingItem | n
     body: `${gate.toolName} — ${gatePhaseText(phase)}`,
     // `requestedAt` is when the row was queued, not when a later phase began.
     at: phase === 'queued' ? askedAtMs(gate.requestedAt, observedAt) : observedAt,
-  }, inboxItemPath('channel_gate', gate.id))
+  }, inboxItemPath('channel_gate', gate.id), gate.pushedToOperator)
 }
 
 function goalWaiting(goal: PendingGoalConfirmItem, observedAt: number): WaitingItem {
@@ -108,7 +115,7 @@ function goalWaiting(goal: PendingGoalConfirmItem, observedAt: number): WaitingI
     title: 'Goal 완료 확인 요청',
     body: clipNotificationText(goal.title),
     at: readInstantMs(goal.updatedAt) ?? observedAt,
-  }, inboxItemPath('goal_confirmation', goal.goalId))
+  }, inboxItemPath('goal_confirmation', goal.goalId), goal.pushedToOperator)
 }
 
 export interface WaitingNotifications {
@@ -135,7 +142,8 @@ export function watchWaitingNotifications(): WaitingNotifications {
     const now = new Map<string, string>()
     const arrived: ShellNotificationSeed[] = []
     const pathOf = new Map<string, string>()
-    for (const { key, path, seed } of items) {
+    const pushedOf = new Map<string, boolean>()
+    for (const { key, path, seed, pushed } of items) {
       const known = before?.get(key)
       let id = known
       if (id === undefined) {
@@ -145,6 +153,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
       }
       now.set(key, id)
       pathOf.set(id, path)
+      pushedOf.set(id, pushed)
       if (before !== undefined && known === undefined) arrived.push({ ...seed, id })
     }
     seen.set(source, now)
@@ -170,7 +179,8 @@ export function watchWaitingNotifications(): WaitingNotifications {
     for (const item of addShellNotifications(arrived)) {
       const path = pathOf.get(item.id)
       if (!item.read && path !== undefined) {
-        void showWaitNotification({ source, path, title: item.title, body: item.body }, () => stillWaits(path))
+        const pushed = pushedOf.get(item.id) === true
+        void showWaitNotification({ source, path, title: item.title, body: item.body, pushed }, () => stillWaits(path))
       }
     }
   }

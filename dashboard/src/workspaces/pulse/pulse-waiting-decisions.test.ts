@@ -25,7 +25,7 @@ const gate = (over: Partial<PendingGateItem> = {}): PendingGateItem => ({
   waitsForPerson: true,
   waitingSec: 90,
   requestedAt: T0_SEC,
-  workspaceId: 'default',
+  workspaceId: 'default', pushedToOperator: null,
   ...over,
 })
 
@@ -33,7 +33,7 @@ const goal = (over: Partial<PendingGoalConfirmItem> = {}): PendingGoalConfirmIte
   goalId: 'goal-1',
   title: 'Ship the release',
   updatedAt: '2026-11-25T00:00:00Z',
-  workspaceId: 'default',
+  workspaceId: 'default', pushedToOperator: null,
   ...over,
 })
 
@@ -211,7 +211,7 @@ describe('workspaces/pulse waiting decisions', () => {
     because: '',
     askedAt,
     timeoutSec,
-    workspaceId: 'default',
+    workspaceId: 'default', pushedToOperator: null,
     revision: `${id}:${askedAt}`,
   })
 
@@ -222,7 +222,7 @@ describe('workspaces/pulse waiting decisions', () => {
       prompt: 'Which branch?',
       questionCount: 1,
       askedAt: T0_SEC + 30,
-      workspaceId: 'default',
+      workspaceId: 'default', pushedToOperator: null,
       revision: 'a-1',
     }
     const ordered = orderAttentionRows([

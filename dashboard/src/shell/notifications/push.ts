@@ -150,6 +150,9 @@ export interface WaitNotification {
   readonly path: string
   readonly title: string
   readonly body: string
+  /** The server pushes it, as its row says: a wait of the operator's own
+   *  Keeper, or a Goal confirmation. A row that cannot say is told. */
+  readonly pushed: boolean
 }
 
 /** What a wait's notice is shown with. TypeScript's DOM types leave out
@@ -168,7 +171,7 @@ const pageWaitNotices = new Map<string, { readonly source: WaitSource; readonly 
 
 /**
  * Shows a wait that began, or began again, when permitted and when this tab
- * tells waits: not where pushes tell them, and in one tab only. The wait's
+ * tells waits: not where a push tells it, and in one tab only. The wait's
  * notices are closed first, so the new one sounds on every browser though one
  * is still there. `stillWaits` is asked after each step the browser takes, so
  * a wait that ended meanwhile keeps no notice. False when it was not shown,
@@ -187,7 +190,12 @@ export async function showWaitNotification(wait: WaitNotification, stillWaits: (
   const registration = await waitNoticeRegistration()
   // The server pushes to a subscription while the account that saved it is an
   // Admin; a session that is not one gets no push to stay quiet for.
-  if (registration !== null && canAccessAdmin(authSession.peek()) && (await heldPushSubscription(registration)) !== null) {
+  if (
+    wait.pushed
+    && registration !== null
+    && canAccessAdmin(authSession.peek())
+    && (await heldPushSubscription(registration)) !== null
+  ) {
     return false
   }
   // Only an active worker can show; one still installing leaves it to the page.

@@ -16,10 +16,12 @@ import {
   type PendingGoalConfirmItem,
 } from '../shell-state'
 import { activeWorkspaceId, authSession, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
+import { inboxItemPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import type { ShellNotification } from './model'
 import { leadWaitNotices } from './notice-lead'
 import { pushPermission, setPushOpener } from './push'
+import { waitNoticeTag } from './wait-notice'
 import { shellNotifications } from './store'
 import { watchWaitingNotifications, type WaitingNotifications } from './waiting'
 
@@ -27,23 +29,23 @@ const WORKSPACE = 'ws-1'
 const ASKED_AT = 1_797_000_000
 
 function ask(askId: string): PendingAskItem {
-  return { askId, keeper: 'sangsu', prompt: '이대로 갈까요?', questionCount: 1, askedAt: ASKED_AT, workspaceId: WORKSPACE, revision: 'a-1' }
+  return { askId, keeper: 'sangsu', prompt: '이대로 갈까요?', questionCount: 1, askedAt: ASKED_AT, workspaceId: WORKSPACE, pushedToOperator: true, revision: 'a-1' }
 }
 
 function approval(approvalId: string): PendingApprovalItem {
   return {
     approvalId, keeper: 'sangsu', toolCallId: `call-${approvalId}`, tool: 'tool_execute',
     args: '{"token":"secret-in-args"}', question: 'run with secret-in-question', because: '',
-    askedAt: ASKED_AT, timeoutSec: 600, workspaceId: WORKSPACE, revision: `${approvalId}:${ASKED_AT}`,
+    askedAt: ASKED_AT, timeoutSec: 600, workspaceId: WORKSPACE, pushedToOperator: true, revision: `${approvalId}:${ASKED_AT}`,
   }
 }
 
 function gate(id: string, phase: string, waitsForPerson = true): PendingGateItem {
-  return { id, keeper: 'sangsu', toolName: 'jira_write', phase, waitsForPerson, waitingSec: 3, requestedAt: ASKED_AT, workspaceId: WORKSPACE }
+  return { id, keeper: 'sangsu', toolName: 'jira_write', phase, waitsForPerson, waitingSec: 3, requestedAt: ASKED_AT, workspaceId: WORKSPACE, pushedToOperator: true }
 }
 
 function goal(goalId: string, updatedAt: string): PendingGoalConfirmItem {
-  return { goalId, title: '알림을 제대로', updatedAt, workspaceId: WORKSPACE }
+  return { goalId, title: '알림을 제대로', updatedAt, workspaceId: WORKSPACE, pushedToOperator: true }
 }
 
 /** Commits one read of a list the way the shell does: its rows with its state. */
@@ -282,6 +284,30 @@ describe('what began to wait for a person', () => {
     readAsks(ask('ask-1'), ask('ask-2'))
     await settle()
     expect(worker.shown.map((item) => item.options.tag)).toEqual(['masc.wait:/work/inbox/ask-2'])
+  })
+
+  it('leaves to the push only the waits whose rows say the server pushes them', async () => {
+    const worker = stubWorker([])
+    Object.assign(worker.registration, { pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example/x' }) } })
+    grant()
+    authSession.value = makeSignedInSession()
+    readAsks()
+    readApprovals()
+    readGate()
+    readGoals()
+    // In each list a wait the server pushes, and one of a person's Keeper or
+    // one whose Keeper the server cannot name.
+    readAsks(ask('ask-pushed'), { ...ask('ask-of-a-person'), pushedToOperator: false })
+    readApprovals(approval('ap-pushed'), { ...approval('ap-unsaid'), pushedToOperator: null })
+    readGate(gate('gate-pushed', 'queued'), { ...gate('gate-of-a-person', 'queued'), pushedToOperator: false })
+    readGoals(goal('goal-pushed', '2026-12-18T00:00:00Z'), { ...goal('goal-unsaid', '2026-12-18T00:00:00Z'), pushedToOperator: null })
+    await settle()
+    expect(worker.shown.map((item) => item.options.tag).sort()).toEqual([
+      waitNoticeTag(inboxItemPath('keeper_ask', 'ask-of-a-person')),
+      waitNoticeTag(inboxItemPath('tool_approval', 'ap-unsaid')),
+      waitNoticeTag(inboxItemPath('channel_gate', 'gate-of-a-person')),
+      waitNoticeTag(inboxItemPath('goal_confirmation', 'goal-unsaid')),
+    ].sort())
   })
 
   it('keeps a workspace behind a path prefix to its own tab\'s notices', async () => {

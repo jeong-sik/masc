@@ -123,6 +123,15 @@ describe('this browser and the server\'s list', () => {
     expect(held.unsubscribe).not.toHaveBeenCalled()
   })
 
+  it('lets go of a subscription made for the key before, though the server still lists it', async () => {
+    const held = subscription(ENDPOINT, Uint8Array.from({ length: 65 }, () => 9))
+    stubWorker(held)
+    stubServer(() => listAnswer([device('b', ENDPOINT)]))
+    const result = await loadPushDevices()
+    expect(result.ok && result.value.thisDevice).toBeNull()
+    expect(held.unsubscribe).toHaveBeenCalledOnce()
+  })
+
   it('reads the list on open only when this browser holds a subscription', async () => {
     stubWorker(null)
     const operations = stubServer(() => listAnswer([]))

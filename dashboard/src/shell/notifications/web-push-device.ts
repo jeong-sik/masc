@@ -103,7 +103,10 @@ export async function loadPushDevices(signal?: AbortSignal): Promise<Result<Push
   const subscription = await currentSubscription()
   if (subscription === null) return ok({ key, devices, thisDevice: null })
   const digest = await endpointDigest(subscription.endpoint)
-  const thisDevice = devices.find((device) => device.endpointDigest === digest) ?? null
+  const listed = devices.find((device) => device.endpointDigest === digest) ?? null
+  // A subscription made for an older key is dropped by the server at its next
+  // push, which then never arrives.
+  const thisDevice = listed !== null && madeForKey(subscription, key) !== false ? listed : null
   if (thisDevice === null) {
     try {
       await subscription.unsubscribe()
@@ -127,6 +130,18 @@ function sameBytes(left: ArrayBuffer | null, right: Uint8Array): boolean {
   if (left === null || left.byteLength !== right.byteLength) return false
   const bytes = new Uint8Array(left)
   return bytes.every((byte, index) => byte === right[index])
+}
+
+/** Whether the subscription was made for `key`, or null when the key cannot
+ *  be read: an unknown key is no reason to let a subscription go. */
+function madeForKey(subscription: PushSubscription, key: string): boolean | null {
+  let bytes: Uint8Array
+  try {
+    bytes = keyBytes(key)
+  } catch {
+    return null
+  }
+  return sameBytes(subscription.options.applicationServerKey, bytes)
 }
 
 /** Resolves when the registration's worker is active: a push subscription

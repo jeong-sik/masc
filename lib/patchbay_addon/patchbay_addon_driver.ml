@@ -52,6 +52,12 @@ type dispatch_result =
 let never_reached_worker = "the worker holds no such request"
 let no_longer_held = "the worker no longer holds this request"
 
+let decode_worker (receipt : AC.chain_receipt) json =
+  AC.decode_lane_action_receipt
+    ~expected_instance_id:receipt.instance_id
+    ~expected_request_id:receipt.request_id
+    json
+
 (* Each recursive call follows a phase written one step further on, and the
    phases only move forward, so the walk ends. *)
 let rec advance ~masc_dir ~now ~lane (receipt : AC.chain_receipt) =
@@ -65,47 +71,39 @@ let rec advance ~masc_dir ~now ~lane (receipt : AC.chain_receipt) =
   | Some (AC.Finalize_aborted receipt) ->
     let* closed = AC.mark_emitted ~masc_dir ~request_id:receipt.request_id in
     Ok (Closed closed)
-  | Some (AC.Reconcile_preparing receipt) ->
-    ask_worker ~masc_dir ~now ~lane receipt ~when_not_held:(fun () ->
-      AC.abort_before_worker
+  | Some (AC.Reconcile_preparing receipt | AC.Poll_worker_status receipt) ->
+    let* reading =
+      lane.action_status
+        ~instance_id:receipt.instance_id
+        ~request_id:receipt.request_id
+    in
+    let* worker_state =
+      match reading with
+      | None -> Ok None
+      | Some json -> Result.map Option.some (decode_worker receipt json)
+    in
+    let* settled =
+      AC.read_worker
         ~masc_dir
         ~now
         ~request_id:receipt.request_id
-        ~reason:never_reached_worker)
-  | Some (AC.Poll_worker_status receipt) ->
-    ask_worker ~masc_dir ~now ~lane receipt ~when_not_held:(fun () ->
-      let* settled =
-        AC.settle_from_worker_state
-          ~masc_dir
-          ~now
-          ~request_id:receipt.request_id
-          ~instance_id:receipt.instance_id
-          ~worker_state:(AC.Worker_outcome_unknown (Some no_longer_held))
-      in
-      match settled with
-      | AC.Still_in_progress next | AC.Settled_ready next -> Ok next)
+        ~instance_id:receipt.instance_id
+        ~never_reached:never_reached_worker
+        ~no_longer_held
+        worker_state
+    in
+    after_worker ~masc_dir ~now ~lane settled
   | Some (AC.Unreadable_receipt { file; reason }) ->
     Error (Printf.sprintf "addon chain receipt %s: %s" file reason)
 
-and ask_worker ~masc_dir ~now ~lane (receipt : AC.chain_receipt) ~when_not_held =
-  let* reading =
-    lane.action_status
-      ~instance_id:receipt.instance_id
-      ~request_id:receipt.request_id
-  in
-  match reading with
-  | None ->
-    let* next = when_not_held () in
-    advance ~masc_dir ~now ~lane next
-  | Some json -> apply_worker_answer ~masc_dir ~now ~lane receipt json
+(* A receipt that still waits on its worker ends the walk. *)
+and after_worker ~masc_dir ~now ~lane = function
+  | AC.Still_in_progress next -> Ok (Waiting_on_worker next)
+  | AC.Settled_ready next -> advance ~masc_dir ~now ~lane next
 
-and apply_worker_answer ~masc_dir ~now ~lane (receipt : AC.chain_receipt) json =
-  let* worker_state =
-    AC.decode_lane_action_receipt
-      ~expected_instance_id:receipt.instance_id
-      ~expected_request_id:receipt.request_id
-      json
-  in
+(* The worker's answer to [Act]. *)
+let apply_act_answer ~masc_dir ~now ~lane (receipt : AC.chain_receipt) json =
+  let* worker_state = decode_worker receipt json in
   let* settled =
     AC.settle_from_worker_state
       ~masc_dir
@@ -114,9 +112,7 @@ and apply_worker_answer ~masc_dir ~now ~lane (receipt : AC.chain_receipt) json =
       ~instance_id:receipt.instance_id
       ~worker_state
   in
-  match settled with
-  | AC.Still_in_progress next -> Ok (Waiting_on_worker next)
-  | AC.Settled_ready next -> advance ~masc_dir ~now ~lane next
+  after_worker ~masc_dir ~now ~lane settled
 
 (* What sending [Act] under a new receipt came to. *)
 type sent =
@@ -141,7 +137,7 @@ let send ~masc_dir ~now ~lane (req : request) (receipt : AC.chain_receipt) =
   | Error reason -> reached (abort reason)
   | Ok body ->
     (match lane.act body with
-     | Ok json -> reached (apply_worker_answer ~masc_dir ~now ~lane receipt json)
+     | Ok json -> reached (apply_act_answer ~masc_dir ~now ~lane receipt json)
      | Error Worker_unavailable ->
        (* The Lane stored nothing for the request, so the receipt closes as
           one that never reached a worker. *)

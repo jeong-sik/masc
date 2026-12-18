@@ -88,6 +88,7 @@ describe('parseGateConnectorsResponse', () => {
           error: null,
           remaining_channels: [],
           remaining_direct_messages: [],
+          granted_scopes: null,
         },
         {
           kind: 'keeper',
@@ -102,6 +103,7 @@ describe('parseGateConnectorsResponse', () => {
           error: null,
           remaining_channels: [],
           remaining_direct_messages: [],
+          granted_scopes: null,
         },
       ],
       stray_files: ['ghost.toml'],

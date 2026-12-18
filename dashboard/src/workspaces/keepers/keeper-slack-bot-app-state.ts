@@ -7,7 +7,12 @@
 import type { ReactElement } from 'react'
 import type { GateConnectorRow, SlackAppRow } from '../../api/schemas/gate-connectors'
 import { html } from '../../lib/html'
-import { slackAppMeta, slackAppPhaseView, type SlackAppOverlap } from '../runtime/slack-app-meta'
+import {
+  slackAppMeta,
+  slackAppMissingScopesNote,
+  slackAppPhaseView,
+  type SlackAppOverlap,
+} from '../runtime/slack-app-meta'
 import { configInvalidReason, isConnectorDisabled } from '../settings/connector-status'
 
 function overlapWords(overlap: SlackAppOverlap): string {
@@ -49,6 +54,7 @@ export function slackBotAppState(app: SlackAppRow, overlap: SlackAppOverlap | nu
       ${app.error && app.phase !== 'rows_remain' && html`
         <p className=${app.phase === 'not_configured' ? 'ap-service-note' : 'ap-error'}>${app.error}</p>
       `}
+      ${slackAppMissingScopesNote(app)}
     </div>
   `
 }

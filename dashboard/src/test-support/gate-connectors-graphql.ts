@@ -195,6 +195,7 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
                 remainingDirectMessages: Array.isArray(a.remaining_direct_messages)
                   ? a.remaining_direct_messages
                   : [],
+                grantedScopes: Array.isArray(a.granted_scopes) ? a.granted_scopes : null,
               }))
             : [],
           strayFiles: Array.isArray(rawSlackApps.stray_files) ? rawSlackApps.stray_files : [],

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a37e2c2083f3455b1f3597aea8b945eb>>
+ * @generated SignedSource<<c491e44ebe7e0a7e87ac242423f3413d>>
  * @lightSyntaxTransform
  */
 
@@ -93,6 +93,7 @@ export type GateConnectorsReadQuery$data = {
           readonly connected: boolean;
           readonly error: string | null | undefined;
           readonly gatewayState: GateConnectorGatewayState;
+          readonly grantedScopes: ReadonlyArray<string> | null | undefined;
           readonly keeperName: string | null | undefined;
           readonly kind: GateConnectorSlackAppKind;
           readonly phase: GateConnectorSlackAppPhase;
@@ -560,6 +561,13 @@ v14 = [
                     "kind": "ScalarField",
                     "name": "remainingDirectMessages",
                     "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "grantedScopes",
+                    "storageKey": null
                   }
                 ],
                 "storageKey": null
@@ -681,16 +689,16 @@ return {
     "selections": (v14/*:: as any*/)
   },
   "params": {
-    "cacheID": "da5e3b047218332c8c5f6e950521cdb0",
+    "cacheID": "63804818a91b7efdd2d2c80ab71f690b",
     "id": null,
     "metadata": {},
     "name": "GateConnectorsReadQuery",
     "operationKind": "query",
-    "text": "query GateConnectorsReadQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    channel\n    connection\n    connected\n    enabled\n    configState {\n      state\n      reason\n    }\n    error\n    botTokenPresent\n    credentialSource\n    bindingShape\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          targetId: id\n          keeperName\n          stance {\n            trigger\n            unmentioned\n          }\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    directMessages {\n      workspaceId\n      rows {\n        __typename\n        ... on GateConnectorDirectMessagesRead {\n          rows {\n            teamId\n            keeperName\n          }\n        }\n        ... on GateConnectorDirectMessagesUnreadable {\n          reason\n        }\n      }\n    }\n    gateway {\n      enabled\n      state\n      botTokenPresent\n      appTokenPresent\n      triggerPolicy\n      lastReadyAt\n      directory {\n        phase\n        botUserName\n        guildCount\n        authenticationFailed\n        permissionDenied\n        errors\n      }\n      slackApps {\n        apps {\n          kind\n          keeperName\n          phase\n          connected\n          gatewayState\n          botUserId\n          botName\n          workspaceId\n          workspaceName\n          error\n          remainingChannels\n          remainingDirectMessages\n        }\n        strayFiles\n        folderError\n      }\n    }\n    imessageConfig {\n      replyMode\n      pollIntervalSec\n      chatDbPath\n      selfChatGuid\n      selfChatGuidConfigured\n      cursorPath\n    }\n    imessage {\n      pollState\n      replyMode\n      selfChatGuid\n      cursorRowid\n      chatDbReadable\n    }\n  }\n}\n"
+    "text": "query GateConnectorsReadQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    channel\n    connection\n    connected\n    enabled\n    configState {\n      state\n      reason\n    }\n    error\n    botTokenPresent\n    credentialSource\n    bindingShape\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          targetId: id\n          keeperName\n          stance {\n            trigger\n            unmentioned\n          }\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    directMessages {\n      workspaceId\n      rows {\n        __typename\n        ... on GateConnectorDirectMessagesRead {\n          rows {\n            teamId\n            keeperName\n          }\n        }\n        ... on GateConnectorDirectMessagesUnreadable {\n          reason\n        }\n      }\n    }\n    gateway {\n      enabled\n      state\n      botTokenPresent\n      appTokenPresent\n      triggerPolicy\n      lastReadyAt\n      directory {\n        phase\n        botUserName\n        guildCount\n        authenticationFailed\n        permissionDenied\n        errors\n      }\n      slackApps {\n        apps {\n          kind\n          keeperName\n          phase\n          connected\n          gatewayState\n          botUserId\n          botName\n          workspaceId\n          workspaceName\n          error\n          remainingChannels\n          remainingDirectMessages\n          grantedScopes\n        }\n        strayFiles\n        folderError\n      }\n    }\n    imessageConfig {\n      replyMode\n      pollIntervalSec\n      chatDbPath\n      selfChatGuid\n      selfChatGuidConfigured\n      cursorPath\n    }\n    imessage {\n      pollState\n      replyMode\n      selfChatGuid\n      cursorRowid\n      chatDbReadable\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "65995492843b3f6d9df71ea70cfd4aea";
+(node as any).hash = "313caf5af6b361f62ed1127adefef4b6";
 
 export default node;

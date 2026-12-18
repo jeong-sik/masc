@@ -81,6 +81,7 @@ const SAMPLE_CONNECTORS = [
           error: null,
           remaining_channels: [],
           remaining_direct_messages: [],
+          granted_scopes: null,
         },
         {
           kind: 'keeper',
@@ -95,6 +96,7 @@ const SAMPLE_CONNECTORS = [
           error: null,
           remaining_channels: ['C045OPS99'],
           remaining_direct_messages: [],
+          granted_scopes: null,
         },
       ],
       stray_files: [],

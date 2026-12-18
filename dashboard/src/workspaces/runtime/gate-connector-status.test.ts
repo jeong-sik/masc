@@ -5,6 +5,7 @@ import { cleanup, render } from '@testing-library/react'
 import { html } from '../../lib/html'
 import type { GateConnectorGateway } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
+import { SLACK_AGENT_BOT_SCOPES } from './slack-agent-manifest'
 
 function sampleSlackGateway(): GateConnectorGateway {
   return {
@@ -31,6 +32,7 @@ function sampleSlackGateway(): GateConnectorGateway {
           error: null,
           remaining_channels: [],
           remaining_direct_messages: [],
+          granted_scopes: null,
         },
         {
           kind: 'keeper',
@@ -45,6 +47,7 @@ function sampleSlackGateway(): GateConnectorGateway {
           error: null,
           remaining_channels: [],
           remaining_direct_messages: [],
+          granted_scopes: null,
         },
         {
           kind: 'keeper',
@@ -59,6 +62,7 @@ function sampleSlackGateway(): GateConnectorGateway {
           error: 'shared-app binding rows still name this Keeper (channels C123)',
           remaining_channels: ['C123'],
           remaining_direct_messages: ['T123'],
+          granted_scopes: null,
         },
       ],
       stray_files: ['ghost.toml'],
@@ -121,6 +125,27 @@ describe('GateConnectorStatus', () => {
     ])
   })
 
+  it('names the manifest scopes a Slack app lacks, and says nothing for an app whose scopes are unknown', () => {
+    const base = sampleSlackGateway()
+    const apps = base.slackApps?.apps ?? []
+    const granted = SLACK_AGENT_BOT_SCOPES.filter((scope) => scope !== 'groups:read')
+    const gateway: GateConnectorGateway = {
+      ...base,
+      slackApps: base.slackApps && {
+        ...base.slackApps,
+        apps: apps.map((app) => (app.keeper_name === 'sangsu' ? { ...app, granted_scopes: [...granted] } : app)),
+      },
+    }
+
+    const view = render(html`<${GateConnectorStatus} gateway=${gateway} />`)
+    const notes = view.getAllByTestId('slack-app-row').map(
+      (row) => row.querySelector('[data-testid="slack-app-missing-scopes"]')?.textContent ?? null,
+    )
+    expect(notes[0]).toBeNull()
+    expect(notes[1]).toContain('groups:read')
+    expect(notes[2]).toBeNull()
+  })
+
   it('names the workspace and bot of a Slack app, keeping the ids on hover', () => {
     const base = sampleSlackGateway()
     const apps = base.slackApps?.apps ?? []
@@ -168,6 +193,7 @@ describe('GateConnectorStatus', () => {
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
+            granted_scopes: null,
           },
           {
             kind: 'keeper',
@@ -182,6 +208,7 @@ describe('GateConnectorStatus', () => {
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
+            granted_scopes: null,
           },
         ],
         stray_files: [],
@@ -221,6 +248,7 @@ describe('GateConnectorStatus', () => {
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
+            granted_scopes: null,
           },
         ],
         stray_files: [],

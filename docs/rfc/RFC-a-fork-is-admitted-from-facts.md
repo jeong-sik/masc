@@ -48,22 +48,36 @@ Rocq 모델은 이 허락을 `eligible` 과 `dialogue_grant` 의 bool 입력으�
 
 `keeper-forks.toml` 과 그것을 읽는 `Keeper_fork_policy` 를 지운다.
 갈래를 열지는 지금 코드가 이미 보는 사실로 정한다.
-본래 턴이 바쁜지, 방이 채널인지, 지금 owner 인지, fork 경로가 있는지다.
+본래 턴이 바쁜지, 방이 채널인지, 지금 owner 인지, fork 경로가 있는지, 반응 턴 kill switch 가 켜졌는지다.
 
-동시에 도는 갈래 수는 runtime 의 실행 한도가 정한다.
-갈래의 모델 요청은 본래 턴과 같은 runtime 으로 간다(`Keeper_turn_driver.run_fork` → `run_named ~runtime_id`).
-그 runtime 에 `max-concurrent` 가 있으면 본래 턴과 같은 대기열에 선다. 이것은 코드 경로를 읽은 것이고, 첫 PR 에서 시험으로 확인한다.
-runner 는 기다리는 갈래를 모두 시작한다.
+### 3.1 바쁠 때만 갈라진다
 
-파일을 지운 자리에 세 가지를 채운다.
+Slack·Discord 대화는 이미 바쁠 때만 갈라진다(`native_route`).
+라디오 패널 초대는 지금 바쁜지 보지 않는다. 파일에 적은 출력만 갈래가 되므로 드러나지 않았다.
+파일을 지우면 한가한 Keeper 에게 온 초대도 모두 갈래가 된다.
+패널 초대에도 같은 규칙을 둔다. 한가하면 지금처럼 본래 접수로 간다.
+
+### 3.2 동시 실행 수
+
+갈래의 모델 요청은 그 Keeper 의 lane 경로로 간다(`Keeper_turn_driver.run_fork` → `run_named ~runtime_id`).
+동시 실행 수는 그 runtime 의 실행 한도가 정한다.
+
+- Agent Core runtime 은 이미 공급자 대기열을 거친다. 대기열은 endpoint 와 자격 증명, 또는 admission 계정 단위로 프로세스 전체에 하나다.
+- Claude Code·ACP 같은 공식 클라이언트 runtime 은 지금 갈래가 계정 자리를 잡지 않는다. exact lane 이 잡는 그 자리(`Exact_lane_slots`)를 갈래도 잡게 한다.
+
+runner 의 `slots` 는 상한 없이 둔다. 같은 방, 같은 대화, 같은 순서 키의 갈래는 지금처럼 한 줄로 선다(`held_key_excluded`).
+`schedule`, `reserve`, `handoff_capacity` 는 이 수를 견주기만 해서 정리를 고치지 않아도 된다.
+
+### 3.3 파일을 지운 자리
 
 1. Keeper ID 가 없으면 메시지를 거절하지 않고 본래 턴으로 보낸다.
    지금은 파일의 슬롯이 0 이 되어 본래 턴으로 갔다.
    파일만 지우면 `Keeper_fork_admission.offer` 의 오류가 메시지 거절이 된다.
 2. fork supervisor 는 저널이 이미 있거나, fork 경로가 있는 운영 Keeper 가 있을 때 시작한다.
-   쓰지 않는 workspace 에 저널을 만들지 않는 지금 규칙을 지킨다.
-3. fork 도구는 운영 Keeper 이고 fork 경로가 있을 때 보인다.
-   조회와 취소는 끝나지 않은 갈래가 남아 있을 때도 보인다.
+   운영 Keeper 가 없는 workspace 에는 저널을 만들지 않는다.
+3. fork 도구는 운영 Keeper 에게만 보인다. 시작은 fork 경로가 있을 때, 조회와 취소는 fork 경로가 있거나 끝나지 않은 갈래가 남아 있을 때 보인다.
+4. 반응 턴 kill switch 는 패널과 대화에 지금처럼 걸린다. 지금은 파일 판정(`eligible Scoped`) 안에서 보므로, 파일을 지우면서 밖으로 꺼낸다.
+5. 갈래가 될 수 없는 Keeper(운영 Keeper 가 아니거나 fork 경로가 없음)에게 온 패널 초대는 경고 없이 본래 접수로 간다. 지금은 슬롯 0 이 이 일을 했다.
 
 ## 4. Rocq
 
@@ -76,9 +90,11 @@ runner 는 기다리는 갈래를 모두 시작한다.
 ## 5. PR
 
 1. 파일을 지우는 PR.
-   지운 모듈을 읽던 곳이 함께 바뀌어야 컴파일되므로 OCaml 과 Rocq 를 한 PR 에 담는다.
+   지운 모듈을 읽던 곳이 함께 바뀌어야 컴파일되므로 OCaml, Rocq, 대시보드 Fork 카드를 한 PR 에 담는다.
+   Fork 카드는 지금 `enrollment` 와 `configured_slots` 를 읽으므로 응답 모양이 같은 PR 에서 바뀐다.
    `Keeper_fork_policy.one_destination` 은 허용 목록과 무관한 도우미라 `Keeper_fork_access` 로 옮긴다.
-2. 안내서와 대시보드 Fork 카드를 고치고 `docs/examples/keeper-forks.toml` 을 지우는 PR.
+   runtime 대기열과 계정 자리를 갈래가 거치는지 시험으로 확인한다.
+2. 안내서를 고치고 `docs/examples/keeper-forks.toml` 을 지우는 PR.
 
 ## 6. 운영 전환
 
@@ -91,8 +107,10 @@ hard cut 이다. 새 빌드는 `keeper-forks.toml` 을 읽지 않는다. 옛 파
 
 - 한 연결 안에서 일부 채널만 가르게 좁히지 못한다. 좁히려면 연결 자체를 좁힌다.
 - Keeper 하나만 fork 를 끄지 못한다.
-- Keeper 하나가 동시에 돌리는 갈래 수에 Keeper 단위 상한이 없다.
+- Keeper 단위 상한이 없다. 한도는 runtime 의 계정·endpoint 단위다.
 - fork 경로가 있는 운영 Keeper 는 모두 fork 도구를 본다.
+- 운영 Keeper 가 있는 workspace 는 모두 fork 저널을 갖고, 채널 메시지마다 접수 때 저널을 읽는다.
+- 이 Keeper 에게 라디오 도구를 내보낸 설치라면 어느 출력이든 바쁠 때 초대를 갈래로 받는다.
 
 ## 8. 확인
 

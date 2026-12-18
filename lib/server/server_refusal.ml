@@ -1133,7 +1133,7 @@ let json ?code ?(fields = []) sentence =
     | None -> []
     | Some code -> [ code_field code ]
   in
-  `Assoc ((("error", `String sentence) :: code_member) @ fields)
+  `Assoc (((Refusal_sentence.field, `String sentence) :: code_member) @ fields)
 
 let to_json t = json ?code:t.code ~fields:t.fields t.message
 

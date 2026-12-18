@@ -17,6 +17,13 @@ val attach : base_path:string -> port:int -> keeper:string -> provider_id:string
     local-operator session [masc login] keeps. The server resolves the
     declaration and decides how: a provider that needs a browser sign-in
     answers with the URL to open; any other is attached by the request, and
-    the lines name how many tools it has. Returns 0 when the server attached
-    it or started the sign-in, 1 when no server holds the workspace, the
-    server refused, or no answer came back. *)
+    the lines name how many tools it has. The server takes the sign-in
+    callback from the address the request came in on, and this command
+    reaches it on the loopback address, so the provider sends the browser
+    back to this machine: open the URL in a browser here, as with a Keeper
+    screen opened on [127.0.0.1]. Returns 0 when the server attached
+    it or started the sign-in; 1 when [keeper] is not a Keeper name, no server
+    holds the workspace, the server refused, or its answer did not arrive or
+    did not read, in which case the lines say the outcome is unknown. The
+    command waits as long as the server works: the server bounds each request
+    it makes to the provider. *)

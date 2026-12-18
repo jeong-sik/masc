@@ -224,7 +224,7 @@ let runtime_manifest_public_json row =
   Keeper_runtime_manifest.public_to_json row
 
 let error_json ?ok message =
-  let fields = [ ("error", `String message) ] in
+  let fields = [ (Refusal_sentence.field, `String message) ] in
   let fields =
     match ok with
     | None -> fields

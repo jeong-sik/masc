@@ -4,6 +4,7 @@ module Provider = Keeper_oauth_provider
 module Session = Keeper_oauth_session
 module Store = Keeper_oauth_client_store
 module Declarations = Keeper_oauth_declarations
+module Attach_answer = Keeper_identity_attach_answer
 module Settings = Env_config_runtime.Keeper_oauth
 
 open Result.Syntax
@@ -513,6 +514,13 @@ let start ?request_authority ?registration_client_name ?transports ?registration
     Provider.registration_name provider ~default:(Settings.registration_name.read ())
       ~requested:registration_client_name
   in
+  let subject =
+    { Attach_answer.keeper
+    ; provider = provider.Provider.id
+    ; account
+    ; provider_label = provider.Provider.label
+    }
+  in
   let attach_without_login ~how =
     let attachment =
       Keeper_oauth_pending.capture_attachment (pending_for_base_path base_path)
@@ -524,18 +532,14 @@ let start ?request_authority ?registration_client_name ?transports ?registration
     in
     let tool_count = List.length catalog.Keeper_identity_tools.tools in
     Ok
-      (`Assoc
-        [ "keeper", `String keeper
-        ; "provider", `String provider.Provider.id
-        ; "account", `String (Keeper_oauth_account.to_string account)
-        ; "provider_label", `String provider.Provider.label
-        ; "attached", `Bool true
-        ; "tool_count", `Int tool_count
-        ; ( "message"
-          , `String
-              (Printf.sprintf "%s attached %s %s (%d tools discovered)."
-                 keeper provider.Provider.label how tool_count) )
-        ])
+      (Attach_answer.to_json
+         (Attach_answer.Attached
+            { subject
+            ; tool_count
+            ; message =
+                Printf.sprintf "%s attached %s %s (%d tools discovered)."
+                  keeper provider.Provider.label how tool_count
+            }))
   in
   match provider.Provider.credential_source with
   | Provider.Github_cli { hostname } ->
@@ -562,20 +566,16 @@ let start ?request_authority ?registration_client_name ?transports ?registration
          Keeper_identity_tools.refresh ~attachment ~transports
            ~config ~keeper_name:keeper ~provider ~now:(now ()) ()
        in
+       let tool_count = List.length catalog.Keeper_identity_tools.tools in
        Ok
-         (`Assoc
-           [ "keeper", `String keeper
-           ; "provider", `String provider.Provider.id
-           ; "account", `String (Keeper_oauth_account.to_string account)
-           ; "provider_label", `String provider.Provider.label
-           ; "attached", `Bool true
-           ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
-           ; ( "message"
-             , `String
-                 (Printf.sprintf
-                    "%s GitHub CLI login attached (%d tools discovered)."
-                    keeper (List.length catalog.Keeper_identity_tools.tools)) )
-           ]))
+         (Attach_answer.to_json
+            (Attach_answer.Attached
+               { subject
+               ; tool_count
+               ; message =
+                   Printf.sprintf "%s GitHub CLI login attached (%d tools discovered)."
+                     keeper tool_count
+               })))
   (* No browser leg: the server takes no credential, or one the operator
      already filed, so attaching is the first tool list itself. A server
      that is not running, or a token that is not filed, fails here and the
@@ -610,18 +610,17 @@ let start ?request_authority ?registration_client_name ?transports ?registration
            ~ttl_sec:login_window_sec ())
     in
     Ok
-      (`Assoc
-        ([ "keeper", `String keeper
-        ; "provider", `String provider.Provider.id
-        ; "account", `String (Keeper_oauth_account.to_string account)
-        ; "provider_label", `String provider.Provider.label
-        ; "authorize_url", `String started.Session.authorize_url
-        ; "attempt_id", `String started.Session.attempt_id
-        ; "expires_in", `Float login_window_sec
-        ]
-        @ match started.Session.client with
-          | Store.Registered _ -> [ "registration_client_name", `String client_name ]
-          | Store.Metadata_document _ | Store.Operator_app _ -> []))
+      (Attach_answer.to_json
+         (Attach_answer.Sign_in_at
+            { subject
+            ; authorize_url = started.Session.authorize_url
+            ; attempt_id = started.Session.attempt_id
+            ; expires_in_sec = login_window_sec
+            ; registration_client_name =
+                (match started.Session.client with
+                 | Store.Registered _ -> Some client_name
+                 | Store.Metadata_document _ | Store.Operator_app _ -> None)
+            }))
 ;;
 
 let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now =

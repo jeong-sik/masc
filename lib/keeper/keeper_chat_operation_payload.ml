@@ -476,6 +476,12 @@ let source_to_json_with_dashboard_sender ~dashboard_sender =
   encode_source_to_json ~person_caller:None ~dashboard_sender
 ;;
 
+let dashboard_writer (source : decoded_source) =
+  match source.person_caller with
+  | Some caller -> Some caller.user_id
+  | None -> source.dashboard_sender
+;;
+
 let source_to_json ~submitted_by ~thread_id ~continuation_channel ~surface
       ~channel ~channel_user_id ~channel_user_name ~channel_workspace_id
       ~conversation_id ~external_message_id ~workspace_id ~extra_mentions

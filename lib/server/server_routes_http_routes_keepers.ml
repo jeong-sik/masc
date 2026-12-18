@@ -76,7 +76,7 @@ let add_routes ~sw ~clock router =
        (fun state actor request reqd ->
          Server_discord_operator_reply.handle_status ~state ~actor request reqd)
 
-  |> Server_route.post (Server_route.Tool_principal { tool_name = Keeper_access.turn_tool_name }) "/api/v1/keepers/chat/stream" (fun state principal request reqd ->
+  |> Server_route.post (Server_route.Tool_principal { tool_name = Keeper_access.turn_tool_name }) "/api/v1/keepers/chat/stream" (fun state principal pat_binding request reqd ->
          Http.Request.read_body_async reqd (fun body_str ->
            let admitted_body =
              try
@@ -104,6 +104,7 @@ let add_routes ~sw ~clock router =
                      ~sw
                      ~clock
                      ~principal
+                     ~pat_binding
                      state
                      request
                      reqd
@@ -119,7 +120,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.prefix_post
        (Server_route.Tool_principal { tool_name = Keeper_access.turn_tool_name })
        Server_routes_http_agui_run.path_prefix
-       (fun state principal request reqd ->
+       (fun state principal pat_binding request reqd ->
           match Server_routes_http_agui_run.keeper_of_path (Http.Request.path request) with
           | Some keeper ->
             Server_auth_gate_wrappers.with_keeper_access
@@ -127,9 +128,11 @@ let add_routes ~sw ~clock router =
               ~scope:Server_auth_context.Private_mutate
               ~keeper
               (fun () ->
-                Server_routes_http_agui_run.handle ~sw ~clock ~principal state request reqd)
+                Server_routes_http_agui_run.handle ~sw ~clock ~principal ~pat_binding state request
+                  reqd)
           | None ->
-            Server_routes_http_agui_run.handle ~sw ~clock ~principal state request reqd)
+            Server_routes_http_agui_run.handle ~sw ~clock ~principal ~pat_binding state request
+                  reqd)
 
   (* Keeper GET sub-routes: /config, /chat/history, /trajectory *)
   |> Server_route.prefix_get (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->

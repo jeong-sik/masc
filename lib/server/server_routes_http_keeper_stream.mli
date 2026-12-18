@@ -243,13 +243,62 @@ val admit_to_unstarted_keeper :
     is refused and writes nothing. An operation the store already holds is
     admitted, so a client that sends its id again reads it back. *)
 
+(** Who a dashboard message is from, for the Keeper it goes to. *)
+type dashboard_person =
+  | Person_keeper_caller of Keeper_chat_operation_payload.person_caller
+      (** A person Keeper's owner, admitted as its caller with the scope of
+          the PAT they came with. The turn works for them. *)
+  | Writer of Authz_types.User_id.t
+      (** The person the gate verified, writing to an Operator Keeper (RFC
+          a-turn-that-read-others-text-asks-before-acting-outward §3.1). *)
+  | No_person  (** A service credential, or a sender Keeper's message. *)
+
+val dashboard_person :
+  keeper_name:string ->
+  principal:Authz_types.Principal.t ->
+  pat_binding:Authz_types.Pat_binding.t ->
+  request_sender ->
+  (dashboard_person, Runtime_account_access.refusal) result
+(** A person writing to a person Keeper is admitted as its caller by
+    {!Runtime_account_access.admit_by_engine_name} before anything is queued,
+    so someone who is not its owner, or an owner who may not run it now, is
+    refused at submit. A person writing to any other Keeper is its
+    [Writer]; a Keeper the zone does not name is refused when the turn
+    opens. *)
+
+val source_encoder_of_person :
+  dashboard_person ->
+  submitted_by:string ->
+  thread_id:string ->
+  continuation_channel:Keeper_continuation_channel.t ->
+  surface:Surface_ref.t ->
+  channel:string ->
+  channel_user_id:string ->
+  channel_user_name:string ->
+  channel_workspace_id:string ->
+  conversation_id:string option ->
+  external_message_id:string option ->
+  workspace_id:string option ->
+  extra_mentions:Keeper_identity.Keeper_id.t list ->
+  sender_keeper:Keeper_identity.Keeper_id.t option ->
+  user_row_origin:Keeper_chat_store.user_row_origin ->
+  (Yojson.Safe.t, string) result
+(** The source encoder for that person: the person Keeper's caller as
+    [person_caller], an Operator Keeper's writer as [dashboard_sender]
+    ({!Keeper_chat_operation_payload.source_to_json_with_person_caller},
+    {!Keeper_chat_operation_payload.source_to_json_with_dashboard_sender}). *)
+
 val submit_refusal_frame :
   keeper_name:string ->
   operation_id:string ->
-  [ `Input of string | `Owner of Keeper_owner_registry.command_error | `Not_started ] ->
+  [ `Input of string
+  | `Owner of Keeper_owner_registry.command_error
+  | `Caller of Runtime_account_access.refusal
+  | `Not_started ] ->
   string
 (** The [RUN_ERROR] frame a refused submit answers with: the public failure,
-    with the detail logged under the same incident id. *)
+    with the detail logged under the same incident id. A caller the route
+    could not admit answers [operation_forbidden]. *)
 
 (** {1 SSE handler} *)
 
@@ -257,6 +306,7 @@ val handle_keeper_chat_stream :
   sw:Eio.Switch.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   principal:Authz_types.Principal.t ->
+  pat_binding:Authz_types.Pat_binding.t ->
   Mcp_server.server_state ->
   Httpun.Request.t ->
   Http_reqd.t ->
@@ -278,9 +328,10 @@ val handle_keeper_chat_stream :
     not in the journal and does not come back. A failure of the stream is
     logged and does not fail [sw].
 
-    [principal] is the one the route's gate verified. The operation names
-    it as [submitted_by], and a person as the [dashboard_sender] of a
-    message no other speaker wrote. *)
+    [principal] is the one the route's gate verified, and [pat_binding]
+    the PAT it came with. The operation names the principal as
+    [submitted_by]; a person who wrote the message is named as
+    {!dashboard_person} decides. *)
 
 (** {1 Owner operation turn execution} *)
 
@@ -314,9 +365,9 @@ type turn_submission =
           (** What the turn quoted from its conversation's passive rows; its
               user row records it. *)
       ; dashboard_sender : Authz_types.User_id.t option
-          (** The person the route verified as the message's writer
-              ({!Keeper_chat_operation_payload.decoded_source}); its user row
-              records it. *)
+          (** The person the route admitted as the message's writer
+              ({!Keeper_chat_operation_payload.dashboard_writer}); its user
+              row records it. *)
       }
 
 val process_single_turn :

@@ -529,7 +529,12 @@ module Router : sig
         person or a service. *)
     val with_tool_principal_auth
       :  tool_name:string
-      -> (state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit)
+      -> (state
+          -> Authz_types.Principal.t
+          -> Authz_types.Pat_binding.t
+          -> Httpun.Request.t
+          -> Http_reqd.t
+          -> unit)
       -> request_handler
 
     (** Redirects a request that names a loopback alias to the canonical
@@ -552,9 +557,15 @@ module Router : sig
     type actor_handler =
       state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
 
-    (** The principal that authorised the tool call, as the gate resolved it. *)
+    (** The principal that authorised the tool call, as the gate resolved it,
+        and the PAT it came with ([Not_pat] for a session). *)
     type principal_handler =
-      state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit
+      state
+      -> Authz_types.Principal.t
+      -> Authz_types.Pat_binding.t
+      -> Httpun.Request.t
+      -> Http_reqd.t
+      -> unit
 
     (** The type parameter is the handler the kind wraps. The handler of a kind
         that wraps nothing sees the request itself. *)

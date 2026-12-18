@@ -572,20 +572,52 @@ let operation_input_of_payload payload =
     ~attachments:payload.attachments
 ;;
 
-(* The person who wrote a dashboard message, as the route's gate verified
-   them. A service credential names no person, and a message a sender Keeper
-   wrote is that Keeper's. *)
-let dashboard_sender_of_request ~(principal : Authz_types.Principal.t) payload =
-  match payload.sender, principal with
-  | Route_speaker, Authz_types.Principal.Human user_id -> Some user_id
+type dashboard_person =
+  | Person_keeper_caller of Keeper_chat_operation_payload.person_caller
+  | Writer of Authz_types.User_id.t
+  | No_person
+
+(* A person Keeper's turn works for its owner, and its turn admission reads
+   the caller the operation keeps; nothing else names one for a dashboard
+   message. So the route admits the person here, before anything is queued,
+   with the scope of the PAT they came with
+   ([Runtime_account_access.admit_by_engine_name]): a person who is not the
+   owner, or an owner who may not run it now, is refused at submit. An
+   Operator Keeper's message keeps the person as its writer instead (RFC
+   a-turn-that-read-others-text-asks-before-acting-outward §3.1). A Keeper
+   the zone does not name, or a zone that cannot be read, is refused when
+   the turn opens, so its message only names the writer. *)
+let dashboard_person ~keeper_name ~(principal : Authz_types.Principal.t) ~pat_binding sender =
+  match sender, principal with
+  | Route_speaker, Authz_types.Principal.Human user_id ->
+    (match Runtime_account_access.engine_keeper_admission keeper_name with
+     | Runtime_account_access.Active_person_keeper _ | Runtime_account_access.Owner_disabled _ ->
+       Keeper_chat_operation_payload.admit_person_caller ~engine_name:keeper_name ~user_id
+         ~channel:Authz_types.Channel.Direct ~pat:pat_binding
+       |> Result.map (fun caller -> Person_keeper_caller caller)
+     | Runtime_account_access.Registered_operator_keeper
+     | Runtime_account_access.Unregistered_keeper
+     | Runtime_account_access.Authz_uncertain -> Ok (Writer user_id))
   | Route_speaker, Authz_types.Principal.Service (_ : Authz_types.Service_id.t)
   | ( (Sender_keeper (_ : Keeper_identity.Keeper_id.t) | Agent_session (_ : string))
-    , (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ) -> None
+    , (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ) -> Ok No_person
+;;
+
+let source_encoder_of_person = function
+  | Person_keeper_caller caller ->
+    Keeper_chat_operation_payload.source_to_json_with_person_caller
+      ~person_caller:(Some caller)
+  | Writer person ->
+    Keeper_chat_operation_payload.source_to_json_with_dashboard_sender
+      ~dashboard_sender:(Some person)
+  | No_person ->
+    Keeper_chat_operation_payload.source_to_json_with_dashboard_sender ~dashboard_sender:None
 ;;
 
 let operation_source_of_payload
       ~thread_id
       ~principal
+      ~person
       ~user_row_origin
       payload
   =
@@ -605,8 +637,7 @@ let operation_source_of_payload
     | Agent_session _ ->
       Error "an agent session submits through the Keeper tool surface, not the chat route"
   in
-  Keeper_chat_operation_payload.source_to_json_with_dashboard_sender
-    ~dashboard_sender:(dashboard_sender_of_request ~principal payload)
+  source_encoder_of_person person
     ~submitted_by:(Auth_gate.actor_of_principal principal)
     ~thread_id
     ~continuation_channel
@@ -2991,7 +3022,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
           ?workspace_id:source.workspace_id
           ?sender_workspace_id:
             (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
-          ?dashboard_sender:source.dashboard_sender
+          ?dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
           ~extra_mentions:source.extra_mentions ()
         |> Result.map (fun _ -> included)) (Ok []) members
     |> Result.map (fun included -> Some (List.rev included))
@@ -3494,7 +3525,9 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                      ; workspace_id = operation_payload.source.workspace_id
                      ; extra_mentions = operation_payload.source.extra_mentions
                      ; passive_quote = operation_payload.passive_quote
-                     ; dashboard_sender = operation_payload.source.dashboard_sender
+                     ; dashboard_sender =
+                         Keeper_chat_operation_payload.dashboard_writer
+                           operation_payload.source
                      })
                 ~state
                 ~clock
@@ -3901,6 +3934,14 @@ let submit_refusal_frame ~keeper_name ~operation_id refusal =
         public.incident_id public.code
         (Keeper_owner_registry.command_error_to_string error);
       public
+    | `Caller refusal ->
+      let public =
+        Server_keeper_chat_public_error.make ~incident_id:operation_id Operation_forbidden
+      in
+      Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
+        public.incident_id public.code
+        (Runtime_account_access.refusal_to_string refusal);
+      public
     | `Not_started ->
       let public =
         Server_keeper_chat_public_error.make ~incident_id:operation_id Keeper_not_started
@@ -3923,7 +3964,7 @@ let send_retry_beside_submit ~send ~retry_frame submit =
   Eio.Fiber.pair (fun () -> send retry_frame) submit
 ;;
 
-let handle_keeper_chat_stream ~sw ~clock ~principal state request reqd payload =
+let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request reqd payload =
   let operation_id =
     Keeper_owner.Chat_operation.Operation_id.to_string payload.request_id
   in
@@ -4049,10 +4090,15 @@ let handle_keeper_chat_stream ~sw ~clock ~principal state request reqd payload =
           ~retry_frame:(Sse_wire.retry_frame ~milliseconds:sse_dashboard_retry_backoff_ms)
         @@ fun () ->
         let open Result.Syntax in
+        let* person =
+          dashboard_person ~keeper_name:payload.name ~principal ~pat_binding payload.sender
+          |> Result.map_error (fun refusal -> `Caller refusal)
+        in
         let* source =
           operation_source_of_payload
             ~thread_id
             ~principal
+            ~person
             ~user_row_origin:Keeper_chat_store.Needs_append
             payload
           |> Result.map_error (fun detail -> `Input detail)

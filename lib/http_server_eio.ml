@@ -735,7 +735,12 @@ module Router = struct
 
     val with_tool_principal_auth
       :  tool_name:string
-      -> (state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit)
+      -> (state
+          -> Authz_types.Principal.t
+          -> Authz_types.Pat_binding.t
+          -> Httpun.Request.t
+          -> Http_reqd.t
+          -> unit)
       -> request_handler
 
     val with_canonical_loopback_host : request_handler -> request_handler
@@ -747,7 +752,12 @@ module Router = struct
     type token_handler = state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
     type actor_handler = state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
     type principal_handler =
-      state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit
+      state
+      -> Authz_types.Principal.t
+      -> Authz_types.Pat_binding.t
+      -> Httpun.Request.t
+      -> Http_reqd.t
+      -> unit
 
     type _ auth =
       | Always_public : request_handler auth
@@ -797,7 +807,12 @@ module Router = struct
     type token_handler = state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
     type actor_handler = state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
     type principal_handler =
-      state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit
+      state
+      -> Authz_types.Principal.t
+      -> Authz_types.Pat_binding.t
+      -> Httpun.Request.t
+      -> Http_reqd.t
+      -> unit
 
     type _ auth =
       | Always_public : request_handler auth

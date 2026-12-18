@@ -248,7 +248,8 @@ type chat_message = Keeper_chat_types.chat_message = {
           the gateway found none, and on rows written before this field. *)
   dashboard_sender : Authz_types.User_id.t option;
       (** The masc person the chat or AG-UI route's gate verified as the one
-          who wrote the line ([Keeper_chat_operation_payload.decoded_source]).
+          who wrote the line ([Keeper_chat_operation_payload.dashboard_writer]):
+          an Operator Keeper's writer, or a person Keeper's admitted owner.
           Only an [Owner] line those routes received keeps one: a Dashboard
           line, or a Gate line a dashboard client sent with a channel label.
           [None] for a service credential, on every other line, and on rows

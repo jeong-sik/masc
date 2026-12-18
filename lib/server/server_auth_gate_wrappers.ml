@@ -241,6 +241,7 @@ let with_multi_principal ~route_access ~quota ~check_read_precondition handler r
       match allowed with
       | Auth_gate.Authenticated caller ->
         let principal = caller.Auth_gate.principal in
+        let pat_binding = caller.Auth_gate.pat_binding in
         run_authorized_state
           ~require_ready:false
           ~quota
@@ -248,7 +249,7 @@ let with_multi_principal ~route_access ~quota ~check_read_precondition handler r
           ~allowed
           ~authz_state
           (fun state (_ : Auth_gate.authenticated option) req reqd ->
-             handler state principal req reqd)
+             handler state principal pat_binding req reqd)
           request
           reqd
       | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
@@ -257,7 +258,8 @@ let with_multi_principal ~route_access ~quota ~check_read_precondition handler r
 
 let with_multi_actor ~route_access ~quota ~check_read_precondition handler =
   with_multi_principal ~route_access ~quota ~check_read_precondition
-    (fun state principal -> handler state (Ctx.actor_of_principal principal))
+    (fun state principal (_ : Authz_types.Pat_binding.t) ->
+       handler state (Ctx.actor_of_principal principal))
 ;;
 
 let with_ready_read_signed_in handler request reqd =

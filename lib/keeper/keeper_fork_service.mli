@@ -22,6 +22,10 @@ type channel =
       (** After the transcript holds the result. A restart can repeat it. *)
   }
 
+val publish : instance:string -> keeper:string -> unit
+(** Tell this instance's operator observers that the Keeper's fork view
+    changed. The event carries only the Keeper's name. *)
+
 val start :
   sw:Eio.Switch.t -> base_path:string -> instance:(unit -> string option) -> panel:panel ->
   channel:channel -> (Keeper_fork_runner.t, string) result

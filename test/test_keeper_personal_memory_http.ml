@@ -280,6 +280,83 @@ let test_forks_are_operator_only () =
   check bool "no previous rows" false (contains ~needle:(Keeper_fork.id input) raw)
 ;;
 
+(* The operator turns a Keeper's forks on, changes them and turns them off
+   from the dashboard. The fork engine reads what was saved; another
+   Keeper's hand-written entry stays, and its comments stay in the copy. *)
+let test_fork_settings_are_saved_by_the_operator () =
+  with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
+  let module Policy = Keeper_fork_policy in
+  let open Yojson.Safe.Util in
+  let path = "/api/v1/keepers/" ^ keeper_name ^ "/forks/settings" in
+  let uid = Keeper_id.Uid.generate () and other_uid = Keeper_id.Uid.generate () in
+  let config = Workspace.default_config base_path in
+  let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper_name; "trace_id", `String "fork-settings"
+              ; "keeper_id", `String (Keeper_id.Uid.to_string uid) ])) in
+  let meta_path = Filename.concat (Workspace.keepers_runtime_dir config)
+      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Keeper_runtime_root_entry.Metadata) in
+  Fs_compat.mkdir_p (Filename.dirname meta_path);
+  Fs_compat.save_file meta_path (Keeper_meta_json.meta_to_json meta |> Yojson.Safe.to_string);
+  let file = Policy.path ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname file);
+  Fs_compat.save_file file (Printf.sprintf
+    "# hand-written note\n[keepers.other]\nkeeper_id = %S\nslots = 2\n[keepers.other.discord]\n\"g1\" = [\"c1\"]\n"
+    (Keeper_id.Uid.to_string other_uid));
+  let unsafe = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+  let save ?(headers = unsafe) sha settings =
+    request ~router ~headers "POST" path
+      ~body:(Yojson.Safe.to_string (`Assoc [ "expected_sha256", `String sha; "settings", settings ])) in
+  let settings ?(slots = 1) channels =
+    `Assoc [ "slots", `Int slots; "slack", `Assoc [ "T1", `List (List.map (fun c -> `String c) channels) ]
+           ; "discord", `Assoc []; "panels", `Assoc [] ] in
+  let policy () = require_ok Fun.id (Policy.load ~base_path) in
+  List.iter (fun (label, headers, expected) ->
+      check int label expected (fst (get ~router ~headers path)))
+    [ "no credential", [], 401; "worker", worker, 403
+    ; "admin PAT", Masc_test_rbac_fixture.pat_headers fx.admin_pat, 403 ];
+  let status, raw = get ~router ~headers:admin path in
+  check int "the operator reads" 200 status;
+  let read = json_body raw in
+  check bool "no entry yet" true (member "settings" read = `Null && member "identity" read = `String "absent");
+  let first = read |> member "sha256" |> to_string in
+  check int "a worker cannot save" 403
+    (fst (save ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true fx) first (settings ["C1"])));
+  let status, raw = save first (settings ["C1"; "C2"]) in
+  check int "saved" 200 status;
+  let saved = json_body raw in
+  check bool "written and backed up" true
+    (member "changed" saved = `Bool true && member "identity" saved = `String "bound"
+     && member "snapshot" saved <> `Null);
+  check bool "the engine reads the current lifetime" true
+    (Policy.binding (policy ()) ~keeper:keeper_name ~uid:(Some uid) = Configured 1);
+  check bool "another Keeper's entry stays" true
+    (Policy.binding (policy ()) ~keeper:"other" ~uid:(Some other_uid) = Configured 2);
+  let snapshot = Filename.concat (Filename.concat (Filename.dirname file) "snapshots")
+      (saved |> member "snapshot" |> to_string) in
+  check bool "the copy keeps the comment" true
+    (contains ~needle:"# hand-written note" (Fs_compat.load_file snapshot));
+  let status, raw = save first (settings ["C3"]) in
+  check int "a save over a newer file is refused" 409 status;
+  check bool "and names the current file" true (contains ~needle:"fork_settings_stale" raw);
+  let second = saved |> member "sha256" |> to_string in
+  let status, raw = save second (settings [" C1"]) in
+  check int "a channel the engine would refuse is refused" 400 status;
+  check bool "nothing written" true
+    (contains ~needle:"invalid_fork_settings" raw
+     && Policy.binding (policy ()) ~keeper:keeper_name ~uid:(Some uid) = Configured 1);
+  let status, raw = save second (settings ["C1\"]\n[keepers.injected]\nkeeper_id = \"x"]) in
+  check int "a channel id stays one string" 200 status;
+  check bool "and opens no entry" true
+    (Policy.binding (policy ()) ~keeper:"injected" ~uid:None = Unconfigured);
+  let third = json_body raw |> member "sha256" |> to_string in
+  let status, raw = save third `Null in
+  check int "turned off" 200 status;
+  check bool "the entry is gone and the other stays" true
+    (member "identity" (json_body raw) = `String "absent"
+     && Policy.binding (policy ()) ~keeper:keeper_name ~uid:(Some uid) = Unconfigured
+     && Policy.binding (policy ()) ~keeper:"other" ~uid:(Some other_uid) = Configured 2)
+;;
+
 let test_another_workspace_is_refused () =
   with_fixture @@ fun ~base_path:_ ~router ~fx:_ ~admin ~worker:_ ->
   let status, raw =
@@ -2249,6 +2326,7 @@ let () =
         ; test_case "a damaged journal without a cold archive" `Quick test_damaged_journal_without_archive
         ; test_case "exact searched turns and private query" `Quick test_searches_join_the_turn_that_returned_each_fact
         ; test_case "fork timeline requires the operator session" `Quick test_forks_are_operator_only
+        ; test_case "the operator saves fork settings" `Quick test_fork_settings_are_saved_by_the_operator
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused

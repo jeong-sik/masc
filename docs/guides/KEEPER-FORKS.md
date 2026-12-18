@@ -101,6 +101,17 @@ radio = ["panel-music-sensei", "return-music-sensei"]
   and cancellation for existing proposals. The engine excludes new starts
   from its tool surface and rechecks the route when capturing new work.
 
+An operator administrator can change one Keeper's entry without editing
+the file. `GET /api/v1/keepers/<name>/forks/settings` returns the entry and
+the file's `sha256`. `POST` to the same path with
+`{"expected_sha256": "<sha256>", "settings": {"slots": 1, "slack": {}, "discord": {}, "panels": {}}}`
+replaces the entry, and `"settings": null` removes it. The server fills
+`keeper_id` with the Keeper's current ID, so a save also rebinds an
+`unbound` entry. A save is refused when the file changed after the read, or
+when the file does not parse. The server rewrites the whole file from its
+entries, so comments are lost. The previous file is copied to
+`<base-path>/.masc/config/snapshots/keeper-forks-<time>-<sha>.toml`.
+
 **Pausing forks leaves the station running.** New invitations may reach
 the ordinary queue while paused. A previously claimed invitation stays
 claimed and may run on resume if still valid. To withdraw an open question,

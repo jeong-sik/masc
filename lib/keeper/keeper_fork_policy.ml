@@ -1,12 +1,14 @@
-type enrollment =
+type targets = (string * string list) list
+
+type entry =
   { uid : Keeper_id.Uid.t
   ; slots : int
-  ; panels : (string * string list) list
-  ; slack : (string * string list) list
-  ; discord : (string * string list) list
+  ; panels : targets
+  ; slack : targets
+  ; discord : targets
   }
 
-type t = (string * enrollment) list
+type t = (string * entry) list
 
 let ( let* ) = Result.bind
 let ( let+ ) result f = Result.map f result
@@ -77,11 +79,13 @@ let parse text =
     map_entries parse_enrollment keepers
 ;;
 
+let path ~base_path =
+  Filename.concat (Config_dir_resolver.config_root_path_for_base_path ~base_path)
+    "keeper-forks.toml"
+;;
+
 let load ~base_path =
-  let path =
-    Filename.concat (Config_dir_resolver.config_root_path_for_base_path ~base_path)
-      "keeper-forks.toml" in
-  match Fs_compat.load_file_opt path with
+  match Fs_compat.load_file_opt (path ~base_path) with
   | None -> Ok []
   | Some text -> parse text
   | exception Sys_error detail -> Error detail
@@ -90,6 +94,43 @@ let load ~base_path =
 ;;
 
 let is_empty = List.is_empty
+
+let entry policy ~keeper = List.assoc_opt keeper policy
+
+let set_entry policy ~keeper = function
+  | None -> List.remove_assoc keeper policy
+  | Some row when List.mem_assoc keeper policy ->
+    List.map (fun (name, old) -> name, if String.equal name keeper then row else old) policy
+  | Some row -> policy @ [keeper, row]
+;;
+
+let equal_targets =
+  List.equal (fun (a, xs) (b, ys) -> String.equal a b && List.equal String.equal xs ys)
+;;
+
+let equal =
+  List.equal (fun (a, x) (b, y) ->
+    String.equal a b && Keeper_id.Uid.equal x.uid y.uid && Int.equal x.slots y.slots
+    && equal_targets x.panels y.panels && equal_targets x.slack y.slack
+    && equal_targets x.discord y.discord)
+;;
+
+(* Empty sections are left out: [parse] reads a missing section as empty. *)
+let render policy =
+  let section name = function
+    | [] -> []
+    | rows ->
+      [ name, Otoml.TomlTable (List.map (fun (scope, outputs) ->
+          scope, Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s) outputs)) rows) ] in
+  let keeper (name, row) =
+    name, Otoml.TomlTable
+      ([ "keeper_id", Otoml.TomlString (Keeper_id.Uid.to_string row.uid)
+       ; "slots", Otoml.TomlInteger row.slots ]
+       @ section "panels" row.panels @ section "slack" row.slack @ section "discord" row.discord) in
+  match policy with
+  | [] -> ""
+  | _ :: _ -> Otoml.Printer.to_string (Otoml.TomlTable ["keepers", Otoml.TomlTable (List.map keeper policy)])
+;;
 
 let binding policy ~keeper ~uid =
   match List.assoc_opt keeper policy with

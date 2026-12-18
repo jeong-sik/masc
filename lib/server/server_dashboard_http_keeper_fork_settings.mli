@@ -1,0 +1,13 @@
+(** Read and change one Keeper's entry in [keeper-forks.toml] for operator
+    administrators. The server fills [keeper_id] with the Keeper's current
+    identity, so a save also re-binds an entry left by a replaced Keeper. *)
+
+val route : string -> string option
+(** [/api/v1/keepers/<name>/forks/settings] *)
+
+val handle_get : Mcp_server.server_state -> keeper:string -> Http_reqd.t -> unit
+
+val handle_post :
+  Mcp_server.server_state -> actor:string -> keeper:string -> Http_reqd.t -> string -> unit
+(** Body: [{"expected_sha256": <sha256 from the read>, "settings": null |
+    {"slots", "slack", "discord", "panels"}}]. [null] removes the entry. *)

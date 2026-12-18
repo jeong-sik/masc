@@ -134,6 +134,14 @@ let add_routes ~sw ~clock router =
   (* Keeper GET sub-routes: /config, /chat/history, /trajectory *)
   |> Server_route.prefix_get (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->
        let path = Http.Request.path request in
+       match Server_dashboard_http_keeper_fork_settings.route path with
+       | Some keeper ->
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Operator_admin ~keeper
+           (fun state _actor _req reqd ->
+             Server_dashboard_http_keeper_fork_settings.handle_get state ~keeper reqd)
+           request reqd
+       | None ->
        match Server_dashboard_http_keeper_forks.route path with
        | Some keeper ->
          let scope = Server_auth_context.Operator_admin in
@@ -329,6 +337,15 @@ let add_routes ~sw ~clock router =
   (* Keeper POST sub-routes. *)
   |> Server_route.prefix_post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->
        let path = Http.Request.path request in
+       match Server_dashboard_http_keeper_fork_settings.route path with
+       | Some keeper ->
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Operator_admin ~keeper
+           (fun state actor _req reqd ->
+             Http.Request.read_body_async reqd
+               (Server_dashboard_http_keeper_fork_settings.handle_post state ~actor ~keeper reqd))
+           request reqd
+       | None ->
        match Server_keeper_webhook_credentials.route path with
        | Some keeper ->
            Server_auth_gate_wrappers.with_keeper_subpath_auth

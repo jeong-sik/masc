@@ -62,6 +62,7 @@ let descriptor_admitted ?(image_generation_admitted = true) admission (descripto
   | Keeper_tool_descriptor.Tool_peer_artifact
   | Keeper_tool_descriptor.Tool_artifact_read
   | Keeper_tool_descriptor.Tool_skill_validate
+  | Keeper_tool_descriptor.Tool_identity_link
   | Keeper_tool_descriptor.Tool_artifact_draft
   | Keeper_tool_descriptor.Tool_artifact_publish
   | Keeper_tool_descriptor.Tool_skill_publish

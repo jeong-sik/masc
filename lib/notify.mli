@@ -10,6 +10,11 @@ val notifier_timeout_sec : float
     take under half a second; the bound exists for the notifier that never
     returns, such as one blocked on a permission dialog. *)
 
+val dashboard_url : string -> string option
+(** The full URL of a dashboard route such as ["/keepers/x/config"]: the
+    server's public base URL, then ["/dashboard/#"], then the route. [None]
+    in a process that serves no HTTP. *)
+
 val notify_operator :
   group:string ->
   dashboard_path:string ->

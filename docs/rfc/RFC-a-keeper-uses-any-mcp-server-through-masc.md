@@ -51,7 +51,7 @@ related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accou
 | 고정 헤더·환경변수 bearer | 없다 | L1b(bearer 만) |
 | 켜고 끄기 | Keeper 마다 `identity/disabled.json` 이 있다. 선언에는 없다 | 유지(§4) |
 | 서비스별 시간 제한 | 전역 값만 있다(`config/runtime.toml` `[keeper_oauth]`) | 유지(§4) |
-| 로그인 입구 | 대시보드와 TUI 뿐이다. `Server_keeper_oauth.start` 를 부르는 곳은 대시보드 경로 하나다(`lib/server/server_dashboard_http_keeper_api_post.ml:226`) | L2 |
+| 로그인 입구 | 대시보드와 TUI 뿐이다. `Server_keeper_oauth.start` 를 부르는 곳은 대시보드 경로 하나다(`lib/server/server_dashboard_http_keeper_api_post.ml:226`). 대화에서 그 화면으로 가는 길이 없다 | L2(입구는 그대로, 길만 낸다) |
 | 붙이기 전 검사·CLI | 붙인 뒤 검사(`/oauth/check-tools`)만 있다. CLI 가 없다 | L3 |
 | 오류 안내 | 403 `insufficient_scope` 만 빠진 권한을 말한다. Slack 의 「App is not enabled」는 그대로 모델에게 간다. HTTP 본문 길이 제한이 없다(`lib/mcp_client/mcp_client.ml:63-67`) | L3 |
 | 도구 단위 상시 허가 | 저장한 규칙은 입력 전체가 같을 때만 맞는다 | L4 |
@@ -122,14 +122,25 @@ API 키로만 받는 MCP 서버가 많다. Hermes 는 `headers` 로, OpenClaw �
 
 확인: 선언 파서(https 받음, loopback·외부 http 거절, `[oauth]` 거절, 계정 여럿), 붙이기(넣은 토큰이 모든 요청에 실림, 토큰이 없으면 env 이름을 대고 서버에 요청하지 않음, 떼도 운영자 비밀이 남음).
 
-### L2 — Keeper 가 대화 안에서 로그인 링크를 준다
+### L2 — Keeper 가 대화 안에서 연결 화면 링크를 준다
 
-OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크를 돌려준다.
+OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크를 돌려준다. masc 는 로그인 링크 대신 대시보드의 연결 화면 링크를 준다.
 
-- 새 도구가 선언됐지만 아직 붙지 않은 서비스를 보여 주고, 고른 서비스의 `authorize_url` 을 돌려준다. 안에서는 `Server_keeper_oauth.start` 를 부른다.
-- 주인 턴에서만 준다. 손님 턴·검증 턴·진단 턴에는 주지 않는다.
-  - 링크를 연 사람의 계정이 그 Keeper 에 붙는다. 손님이 자기 계정을 붙이면 그 뒤 모든 턴이 손님 권한으로 돈다.
+- 새 도구 `keeper_identity_link` 는 선언된 서비스를 붙음·안 붙음·꺼짐으로 나눠 보여 준다.
+- 서비스를 고르면 두 가지를 돌려준다.
+  - 그 Keeper 설정 탭의 OAuth 칸 링크. 대시보드의 `keeperToolsPath` 와 같은 주소다.
+  - 붙이는 데 드는 것. 브라우저 로그인, 운영자가 넣을 env 이름, gh 로그인, 없음 가운데 하나다.
+- 도구는 아무것도 붙이지 않고 로그인도 시작하지 않는다.
+  - 링크를 연 사람이 대시보드에 로그인한 뒤 「연결」을 누른다.
+  - 누가 어느 Keeper 에 붙일 수 있는지는 지금 대시보드 경로가 정한 그대로다.
+- 로그인 주소(`authorize_url`)를 대화에 주지 않는다. 이유는 셋이다.
+  - 콜백은 `state` 만 확인한다. 링크를 본 사람은 누구든 10분 안에 로그인을 끝내면 자기 계정을 그 Keeper 에 붙인다. Slack 채널이나 저장된 대화 기록에 남은 링크도 그렇다.
+  - 「주인」 화자는 인증 사실이 아니다. 보낸 이 표시가 없는 요청은 주인으로 읽힌다(`chat_speaker_of_request`).
+  - 사람 Keeper 에는 주인도 붙이지 못하고, 운영자 Keeper 에는 관리자만 붙인다(`Keeper_access`). Keeper 가 만든 로그인 주소는 이 판정을 건너뛴다.
+- 링크에는 권한이 실리지 않으니 턴 종류로 막지 않는다. 손님 턴에서도 준다.
+  - 목록에 계정 이름은 싣지 않는다. 어느 서비스가 붙었는지는 도구 이름으로 이미 보인다.
 - 로그인이 끝나면 다음 턴부터 도구가 보인다. 지금 흐름과 같다.
+- OpenClaw 보다 한 번 더 누른다. 대신 대화에 남은 링크가 계정을 붙이는 열쇠가 되지 않는다.
 
 ### L3 — 붙이기 전 검사, CLI, 오류 안내
 
@@ -189,7 +200,6 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
    - Vin 앱: 12-15 에 정한 「사용자 권한 0」을 뒤집는다.
    - 새 앱: 키즈노트 관리자 승인을 한 번 더 받는다.
 2. Slack 은 Real-time Search 결과를 저장하지 말라고 한다. Slack MCP 의 검색 도구도 같은 규칙을 받는지 확인해야 한다. 받는다면 masc 가 그 도구 결과를 턴 기록에 남기는 것과 부딪힌다. 「Keeper 가 Slack 을 끝까지 쓴다」 RFC §3.8 이 같은 이유로 W2 를 미뤘다.
-3. L2 링크를 Slack DM 같은 바깥 대화에서 줄 때, 주인 확인을 무엇으로 하나. 지금 주인 판정(`Authz_slack_guest_event.subject`)을 그대로 쓰는 것을 제안한다.
 
 ## 7. 출처
 

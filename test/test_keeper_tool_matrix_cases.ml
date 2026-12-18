@@ -524,6 +524,10 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
         [ ("artifact", `Assoc [])
         ; ("package_id", `String "matrix-skill")
         ]
+  | "keeper_identity_link" ->
+      (* No provider: the list of declared services, read from the shipped
+         declarations; nothing is attached in a fresh workspace. *)
+      `Assoc []
   | "keeper_skill_publish" ->
       (* Empty evidence must be refused before anything reaches the
          publisher, so the matrix never writes a Skill. *)
@@ -684,7 +688,7 @@ let keeper_expectation_for_name name =
     Expect_refusal
   | "keeper_voice_listen" -> Expect_no_audio
   | "keeper_artifact_transfer" | "keeper_constitution_write" | "keeper_constitution_remove"
-  | "keeper_constitution_read"
+  | "keeper_constitution_read" | "keeper_identity_link"
   | "tool_execute" | "tool_search_files" | "tool_read_file"
   | "tool_write_file" | "keeper_ide_annotate" -> Expect_success
   | _ -> Expect_success_or_refusal

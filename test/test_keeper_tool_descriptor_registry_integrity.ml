@@ -1609,6 +1609,8 @@ let test_concurrent_execution_opt_ins_are_exact () =
     (* Reads the current owner and policy; fork queries use their own
        read-only WAL connection and transaction. *)
     ; "keeper_fork_status"
+    (* Reads declarations and catalog directories; writes nothing. *)
+    ; "keeper_identity_link"
     (* Reads one file or stored image; the only write keeps the verified bytes
        in the content-addressed vision store, which names a file by the hash of
        its bytes, replaces it atomically and is not pruned on this path. *)

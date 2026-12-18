@@ -598,13 +598,15 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - 구독자는 쓰는 쪽을 막지 않고 신호만 남긴다(`lib/server/proactive_refresh.mli:113-114` 와 같은 약속).
 - 1 의 구독 값은 닫힌 합 `Recorded of Authz_record.Kind.t | Held` 다(종류 `lib/auth/authz_record.mli:47`).
   - 영역은 게시한 상태를 세 자리에서 바꾼다(`lib/auth/authz_zone.ml`). 세 자리 모두 구독에 알린다.
-  - `:446` 은 앞서 포기한 의도의 막힘을 이번 기록보다 먼저 게시한다(`hold_revocations`, `:410-415`). 포기한 의도가 막힘을 남길 때만 상태가 바뀐다. 그때 `Held` 를 낸다.
+  - `:446` 은 앞서 포기한 의도의 막힘을 이번 기록보다 먼저 게시한다(`hold_revocations`, `:410-415`). 상태에 없던 막힘이 생길 때만 `Held` 를 낸다. 붙이지 못한 시도의 막힘은 `:474` 에서 이미 게시됐다. 그 시도를 재시도가 포기해도 상태는 그대로다.
   - `:474` 는 기록을 붙이지 못하면 이번 감소의 막힘을 게시한다. 기록은 없다. 그때 `Held` 를 낸다.
   - `:482` 는 기록이 붙은 상태를 게시한다. 그때 `Recorded` 와 그 기록의 종류를 낸다.
   - 기록의 종류만 받는 구독은 앞의 두 자리를 보지 못한다. 드문 실패 길이지만, 그때 계정 목록이 다음 알림까지 낡는다.
 - 서버는 구독 값을 와일드카드 없이 가른다.
   - `Held` 에는 늘 알린다. 막힌 Runtime 은 사용 중에서 빠지고, 막힘이 목록에 나온다(`lib/provider_accounts_view.ml:149-159`).
-  - `Recorded` 는 계정(`Provider_account`)·삭제(`Purge`)·Runtime·사람·권한 회수처럼 이 목록을 바꿀 수 있는 종류에만 알린다. 로그인 세션처럼 바꿀 수 없는 종류에는 알리지 않는다.
+  - `Recorded` 는 이 목록이 읽는 것을 바꾸는 종류에만 알린다. 계정(`Provider_account`)·삭제(`Purge`)·Runtime·사람(`Principal`)·막힘 취소(`Revocation_cancel`)다. 로그인 세션처럼 바꿀 수 없는 종류에는 알리지 않는다.
+  - 권한 회수(`Permission_revocation`)에는 알리지 않는다. 이 기록은 grant 만 받는다(`lib/auth/authz_state.ml:1163-1221`). 목록은 Runtime 을 주인으로 읽고 grant 는 읽지 않는다(`lib/auth/authz_runtime.ml:41-43`).
+  - 가르는 함수는 `Provider_accounts_view.changes_the_list` 다. 관찰 방송이 `Provider_accounts_view.subscribe_changed` 로 듣는다.
 - ATD 에 `provider_accounts` 를 더한다. 비교 기준은 두지 않는다. 쓰기 하나가 알림 하나다.
 - scope 는 §9-9 다. 이 읽기는 사람마다 다른데, 알림 scope 에는 사람이 없다(`lib/sse_event/sse_event.atd:49-54`).
 

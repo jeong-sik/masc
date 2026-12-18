@@ -65,19 +65,15 @@ let remember ~reader ~channel_id ~name =
               learned.reached
         })
 
-(* The channel's own row, the one the shared app routes the channel's
-   messages by. *)
-let bound_in bindings ~keeper_name ~channel_id =
-  match Channel_gate_binding_store.find_binding_by_channel_id bindings ~channel_id with
+(* Whose a channel is for the shared app. The channel's own row, the one the
+   shared app routes the channel's messages by, decides when there is one:
+   a Keeper that once got a message from the channel loses it when the row
+   moves to another Keeper, at the next read. A channel no row names is the
+   Keeper's that the shared app passed a message from it. *)
+let shared_names ~keeper_name ~reached ~(row : Channel_gate_binding_store.binding option) ~channel_id =
+  match row with
   | Some { Channel_gate_binding_store.keeper_name = bound; _ } -> String.equal bound keeper_name
-  | None -> false
-
-(* A store that cannot be read names nothing here: routing reads the same
-   file for every message and reports the failure there. *)
-let bound_to ~keeper_name =
-  match Channel_gate_slack_state.read_bindings_result () with
-  | Error _ -> fun ~channel_id:_ -> false
-  | Ok bindings -> bound_in bindings ~keeper_name
+  | None -> Channels.mem channel_id reached
 
 let recall ~reader ~channel_id =
   let learned = Atomic.get learned in
@@ -87,8 +83,14 @@ let recall ~reader ~channel_id =
     match reader with
     | Own_app _ -> name
     | Shared_app_keeper { keeper_name } ->
-      if Channels.mem channel_id (reached_of keeper_name learned)
-         || bound_to ~keeper_name ~channel_id
+      (* A store that cannot be read gives no row here: routing reads the
+         same file for every message and reports the failure there. *)
+      let row =
+        match Channel_gate_slack_state.read_bindings_result () with
+        | Error _ -> None
+        | Ok bindings -> Channel_gate_binding_store.find_binding_by_channel_id bindings ~channel_id
+      in
+      if shared_names ~keeper_name ~reached:(reached_of keeper_name learned) ~row ~channel_id
       then name
       else None)
 
@@ -112,7 +114,8 @@ let channels ~reader =
         (fun bindings ->
            List.filter
              (fun (channel_id, (_ : string)) ->
-                Channels.mem channel_id reached || bound_in bindings ~keeper_name ~channel_id)
+                let row = Channel_gate_binding_store.find_binding_by_channel_id bindings ~channel_id in
+                shared_names ~keeper_name ~reached ~row ~channel_id)
              named)
         (Channel_gate_slack_state.read_bindings_result ())
   in

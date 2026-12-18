@@ -149,6 +149,22 @@ let test_through_the_shared_app_a_keeper_names_only_its_own_channels () =
          (Keeper_slack_channel_names.recall ~reader:alpha ~channel_id:"C6BETA");
        check pairs "the list holds a channel that passed the Keeper a message"
          [ ("C6BETA", "beta-room") ] (listed beta);
+       (match
+          Channel_gate_slack_state.bind ~channel_id:"C6BETA" ~keeper_name:"alpha-shared"
+            ~actor_name:"test"
+        with
+        | Ok (_ : Yojson.Safe.t) -> ()
+        | Error detail -> fail ("bind C6BETA: " ^ detail));
+       check (option string) "a row naming another Keeper takes the name a message gave" None
+         (Keeper_slack_channel_names.recall ~reader:beta ~channel_id:"C6BETA");
+       check pairs "and the list drops it" [] (listed beta);
+       check pairs "the Keeper the row names lists it"
+         [ ("C5ALPHA", "alpha-room"); ("C6BETA", "beta-room") ] (listed alpha);
+       (match Channel_gate_slack_state.unbind ~channel_id:"C6BETA" ~actor_name:"test" with
+        | Ok (_ : Yojson.Safe.t) -> ()
+        | Error detail -> fail ("unbind C6BETA: " ^ detail));
+       check (option string) "with no row again, the message names it again" (Some "beta-room")
+         (Keeper_slack_channel_names.recall ~reader:beta ~channel_id:"C6BETA");
        Keeper_slack_channel_names.learn ~app:Slack_app.Shared
          ~fetch_page:(shared_channels [ ("C5ALPHA", "alpha-room"); ("C6BETA", "beta-room") ]);
        check (list (option string)) "a reopened shared app forgets which channels passed whom"

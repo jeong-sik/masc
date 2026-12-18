@@ -359,26 +359,6 @@ let find_latest_user_message_index classified_messages =
     classified_messages
 ;;
 
-let replay_selected
-      replay_policy
-      ~assistant_had_tool_call
-      ~message_index
-      ~latest_user_message_index
-  =
-  match replay_policy with
-  | Reasoning_replay_contract.No_replay | Provider_opaque_state -> false
-  | All_assistant_messages -> true
-  | Tool_call_assistant_messages_all_history -> assistant_had_tool_call
-  | Tool_call_assistant_messages_latest_user_turn ->
-    assistant_had_tool_call
-    &&
-      (match latest_user_message_index with
-      | Some user_message_index -> message_index > user_message_index
-      (* A transmission window may retain the exchange but omit its caller.
-         Missing boundary evidence does not establish a closed exchange. *)
-      | None -> true)
-;;
-
 let validate_replay_continuity_for_provider_config
     ?(source_change_policy = Reject_incompatible)
     ~boundary
@@ -394,34 +374,32 @@ let validate_replay_continuity_for_provider_config
       let latest_user_message_index = find_latest_user_message_index classified in
       let target_dialect = Reasoning_dialect.for_provider_config config in
       let target_replay_policy = target_dialect.replay_policy in
-      let selected message_index (message : _ Types.message_with) =
-        match replay_capability.contract.Reasoning_replay_contract.replay_policy with
-        | Provider_opaque_state -> true
-        | (No_replay | All_assistant_messages
-           | Tool_call_assistant_messages_all_history
-           | Tool_call_assistant_messages_latest_user_turn) as policy ->
-          replay_selected policy ~message_index ~latest_user_message_index
-            ~assistant_had_tool_call:(content_has_tool_use message.content)
-      in
       (* Selection is what the request replays when it can; the obligation is
-         what an active turn may not go without. Closed prior turns (strictly
-         before [latest_user_message_index]) are always admissible to exclude at
+         what an active turn may not go without. Closed prior turns (before
+         [latest_user_message_index]) are always admissible to exclude at
          [Provider_dispatch] under [Exclude_unselected]; missing caller-boundary
          evidence keeps the whole history inside the open exchange, as for
-         selection. *)
-      let is_closed_prior_turn message_index =
-        match latest_user_message_index with
-        | Some idx -> message_index < idx
-        | None -> false
-      in
-      let required message_index message =
-        selected message_index message
-        && (match Reasoning_dialect.replay_obligation target_dialect with
-            | Reasoning_replay_contract.Every_selected_message -> true
-            | Open_exchange_messages ->
-              (match latest_user_message_index with
-               | Some user_message_index -> message_index > user_message_index
-               | None -> true))
+         selection. The decision is [ReasoningReplayLaws.check_continuity]; a request it
+         admits keeps the reasoning of every required message in the open
+         exchange ([admitted_required_open_message_is_replayed]). *)
+      let continuity message_index (message : _ Types.message_with) classification =
+        Reasoning_replay_decision.Laws.check_continuity
+          (match source_change_policy with
+           | Reject_incompatible -> Reasoning_replay_decision.Laws.Reject_incompatible
+           | Exclude_unselected -> Reasoning_replay_decision.Laws.Exclude_unselected)
+          (match boundary with
+           | Checkpoint_restore -> Reasoning_replay_decision.Laws.Checkpoint_restore
+           | Provider_dispatch _ -> Reasoning_replay_decision.Laws.Provider_dispatch)
+          (Reasoning_replay_decision.obligation
+             (Reasoning_dialect.replay_obligation target_dialect))
+          (Reasoning_replay_decision.policy
+             replay_capability.contract.Reasoning_replay_contract.replay_policy)
+          (content_has_tool_use message.content)
+          (Reasoning_replay_decision.position ~message_index ~latest_user_message_index)
+          (Reasoning_replay_decision.stored_source
+             ~rotation_policy:replay_capability.rotation
+             ~target:replay_capability.target
+             classification)
       in
       let caller_excluded = match config.preserve_thinking with
         | Some false ->
@@ -450,30 +428,21 @@ let validate_replay_continuity_for_provider_config
           | System | User | Tool -> Error (Invalid_reasoning_artifact_role {message_index})
           | Assistant ->
             (if caller_excluded then check exclusions rest
-             else match classification with
-             | Types.Reasoning_source.Absent ->
+             else match continuity message_index message classification with
+             | Reasoning_replay_decision.Laws.Admit_compatible -> check exclusions rest
+             | Reasoning_replay_decision.Laws.Admit_excluded stored ->
+               check ({message_index; reason=Incompatible_reasoning_source stored}
+                 :: exclusions) rest
+             | Reasoning_replay_decision.Laws.Refuse_unbound ->
                Error (Unbound_reasoning_artifact {message_index})
-             | Invalid | Duplicate ->
+             | Reasoning_replay_decision.Laws.Refuse_invalid_source ->
                Error (Invalid_reasoning_source {message_index; classification})
-             | Present stored ->
-               if Types.Reasoning_source.rotation_admits
-                   ~rotation_policy:replay_capability.rotation
-                   ~stored ~target:replay_capability.target
-               then check exclusions rest
-               else match source_change_policy with
-                 | Reject_incompatible -> Error (Incompatible_reasoning_artifact
-                     {message_index; stored; target=replay_capability.target})
-                 | Exclude_unselected ->
-                   let admissible = match boundary with
-                     | Checkpoint_restore -> true
-                     | Provider_dispatch _ ->
-                       is_closed_prior_turn message_index
-                       || not (required message_index message) in
-                   if admissible then
-                     check ({message_index; reason=Incompatible_reasoning_source stored}
-                       :: exclusions) rest
-                   else Error (Required_reasoning_unreadable
-                     {message_index; stored; target=replay_capability.target}))
+             | Reasoning_replay_decision.Laws.Refuse_incompatible stored ->
+               Error (Incompatible_reasoning_artifact
+                 {message_index; stored; target=replay_capability.target})
+             | Reasoning_replay_decision.Laws.Refuse_required stored ->
+               Error (Required_reasoning_unreadable
+                 {message_index; stored; target=replay_capability.target}))
       in
       check [] classified)
 ;;
@@ -524,31 +493,34 @@ let project
           }
       | (message_index, (message : _ Types.message_with), source_classification) :: rest ->
         let has_reasoning = content_has_reasoning message.content in
+        (* Continuity across a source change is a declared decision, not an
+           incidental hash comparison: the target dialect's typed
+           [rotation_policy] says which differences a stored artifact may
+           survive (Agent Core contract S3.1). What the message's reasoning
+           becomes is [ReasoningReplayLaws.project_reasoning]. *)
+        let decision =
+          Reasoning_replay_decision.Laws.project_reasoning
+            (Reasoning_replay_decision.policy replay_policy)
+            (content_has_tool_use message.content)
+            (Reasoning_replay_decision.position ~message_index ~latest_user_message_index)
+            (Reasoning_replay_decision.stored_source
+               ~rotation_policy ~target:reasoning_target source_classification)
+        in
         let content_result =
           match message.role, has_reasoning with
           | _, false -> Ok ((message.content, List.mapi (fun index _ -> index) message.content), None)
           | Assistant, true ->
-            (match source_classification with
-             (* Continuity across a source change is a declared decision, not an
-                incidental hash comparison: the target dialect's typed
-                [rotation_policy] says which differences a stored artifact may
-                survive (Agent Core contract S3.1). *)
-             | Types.Reasoning_source.Present source
-               when not
-                      (Types.Reasoning_source.rotation_admits
-                         ~rotation_policy
-                         ~stored:source
-                         ~target:reasoning_target) ->
+            (match decision with
+             | Reasoning_replay_decision.Laws.Drop_incompatible source ->
                Ok
                  ( without_reasoning message.content
                  , Some { message_index; reason = Incompatible_reasoning_source source }
                  )
-             | Types.Reasoning_source.Absent ->
+             | Reasoning_replay_decision.Laws.Drop_missing_source ->
                Ok
                  ( without_reasoning message.content
                  , Some { message_index; reason = Missing_reasoning_source } )
-             | Types.Reasoning_source.Present _
-               when replay_policy = Reasoning_replay_contract.Provider_opaque_state ->
+             | Reasoning_replay_decision.Laws.Strip_opaque_text ->
                let content, retained_indices = without_generic_reasoning message.content in
                Result.map
                  (fun content ->
@@ -564,26 +536,18 @@ let project
                     ~reasoning_block_supported
                     ~message_index
                     content)
-             | Types.Reasoning_source.Present _ ->
-               if
-                 replay_selected
-                   replay_policy
-                   ~assistant_had_tool_call:(content_has_tool_use message.content)
-                   ~message_index
-                   ~latest_user_message_index
-               then
-                 Result.map
-                   (fun content -> (content, List.mapi (fun index _ -> index) content), None)
-                   (validate_supported_reasoning
-                      ~reasoning_block_supported
-                      ~message_index
-                      message.content)
-               else
-                 Ok
-                   ( without_reasoning message.content
-                   , Some { message_index; reason = Replay_policy_excluded replay_policy }
-                   )
-             | Types.Reasoning_source.Invalid | Types.Reasoning_source.Duplicate ->
+             | Reasoning_replay_decision.Laws.Replay_reasoning ->
+               Result.map
+                 (fun content -> (content, List.mapi (fun index _ -> index) content), None)
+                 (validate_supported_reasoning
+                    ~reasoning_block_supported
+                    ~message_index
+                    message.content)
+             | Reasoning_replay_decision.Laws.Drop_by_policy ->
+               Ok
+                 ( without_reasoning message.content
+                 , Some { message_index; reason = Replay_policy_excluded replay_policy } )
+             | Reasoning_replay_decision.Laws.Drop_invalid_source ->
                Ok (without_reasoning message.content, None))
           | (System | User | Tool), true ->
             Ok
@@ -597,12 +561,13 @@ let project
               ~content ~retained_indices message.metadata with
             | Error detail -> Error (Invalid_response_replay {message_index; detail})
             | Ok metadata ->
-           let retain_inline = match source_classification with
-             | Types.Reasoning_source.Present source ->
-               Types.Reasoning_source.rotation_admits ~rotation_policy ~stored:source ~target:reasoning_target
-               && replay_selected replay_policy ~assistant_had_tool_call:(content_has_tool_use message.content)
-                    ~message_index ~latest_user_message_index
-             | Types.Reasoning_source.Absent | Invalid | Duplicate -> false in
+           let retain_inline = match decision with
+             | Reasoning_replay_decision.Laws.Replay_reasoning -> true
+             | Reasoning_replay_decision.Laws.Strip_opaque_text
+             | Reasoning_replay_decision.Laws.Drop_by_policy
+             | Reasoning_replay_decision.Laws.Drop_incompatible _
+             | Reasoning_replay_decision.Laws.Drop_missing_source
+             | Reasoning_replay_decision.Laws.Drop_invalid_source -> false in
            let metadata = if retain_inline then metadata else Inline_content_replay.remove_metadata metadata in
             (match Inline_content_replay.of_metadata ~content metadata with
              | Error detail -> Error (Invalid_response_replay {message_index; detail})

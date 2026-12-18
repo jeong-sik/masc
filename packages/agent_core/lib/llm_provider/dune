@@ -48,9 +48,11 @@
   exact_output_generation_receipt
   exact_output_provider_trace
   exact_output_ready_admission
-  exact_output_plan)
+  exact_output_plan
+  reasoning_replay_decision)
  (libraries
   masc.tool_dispatch_laws
+  masc.reasoning_replay_laws
   agent_core_strings
   base64
   yojson

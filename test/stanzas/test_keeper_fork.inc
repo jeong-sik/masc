@@ -78,6 +78,13 @@
  (libraries masc masc_test_deps masc.keeper_fork goal_measure_fixture masc.goal_measure))
 
 (test
+ (name test_keeper_fork_channel_once)
+ (modules test_keeper_fork_channel_once)
+ (libraries keeper_fork_lab masc masc_test_deps masc.server masc.gate masc.keeper_fork
+   masc.keeper_runtime masc.keeper_chat_operations masc.keeper_scheduling_laws masc.ag_ui
+   alcotest eio yojson))
+
+(test
  (name test_keeper_fork_transcript)
  (modules test_keeper_fork_transcript)
  (libraries masc masc_test_deps masc.keeper_fork masc.keeper_scheduling_laws masc.keeper_runtime masc.keeper_chat_delivery_identity masc.keeper_chat_operations masc.ag_ui yojson unix))

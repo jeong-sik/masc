@@ -23,4 +23,13 @@ module For_testing : sig
 
   val slack_failure : Slack_rest_client.error -> Keeper_fork_runner.effect_result
   val discord_failure : Channel_gate_discord_state.send_error -> Keeper_fork_runner.effect_result
+
+  val reply :
+    base_path:string ->
+    send:(Keeper_fork_dialogue.address -> string -> (string, Keeper_fork_runner.effect_result) result) ->
+    Keeper_fork_store.row -> Keeper_fork_dialogue.t -> Keeper_fork.draft ->
+    (Keeper_fork.draft * (Keeper_fork_store.row -> Keeper_fork_runner.effect_result), string) result
+  (** The channel's [reply] with [send] in place of the Slack or Discord
+      request. It skips only the check that the Discord channel is still
+      bound to the Keeper; everything before and after the send runs. *)
 end

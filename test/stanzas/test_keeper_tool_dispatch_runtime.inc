@@ -5,6 +5,7 @@
   ../bin/masc_native_addon_launcher.exe
   (source_tree %{workspace_root}/config/prompts))
  (libraries masc.goal_measure
+  masc.keeper_approval
   mtime
   mtime.clock.os
   machine_worker_fixture

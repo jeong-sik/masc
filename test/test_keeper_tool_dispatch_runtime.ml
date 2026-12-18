@@ -4654,6 +4654,226 @@ let test_manual_gate_defers_tool_execute_before_process () =
         Yojson.Safe.Util.(data |> member "gate" |> member "decision" |> to_string);
       check bool "Manual Gate starts no process" false (Sys.file_exists marker))
 
+(* RFC a-desk-runs-an-outside-runner-as-its-owner D6: an approved
+   [run_in_background] Execute is started in the background by Gate replay,
+   after its approval is consumed, instead of holding the turn until it ends. *)
+let approval_audit_count ~base_path event =
+  match Keeper_approval.Audit.read_recent ~base_path () with
+  | Error error -> fail (Keeper_approval.Audit.read_error_to_string error)
+  | Ok rows ->
+    List.length
+      (List.filter
+         (fun row -> Yojson.Safe.Util.member "event" row = `String event)
+         rows)
+;;
+
+let pending_approval_ids ~config =
+  match
+    Masc.Keeper_approval_queue.list_pending_entries_for_workspace
+      ~base_path:config.Workspace.base_path
+  with
+  | Ok entries ->
+    List.map (fun (entry : Keeper_approval_queue_rules_types.pending_approval) -> entry.id) entries
+  | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+;;
+
+let wait_until ~what poll =
+  let rec go attempts =
+    match poll () with
+    | Some value -> value
+    | None when attempts = 0 -> failf "timed out waiting for %s" what
+    | None ->
+      Eio_unix.sleep 0.1;
+      go (attempts - 1)
+  in
+  go 600
+;;
+
+let background_command_input ~config ~meta command =
+  `Assoc
+    [ "command", `String command
+    ; "cwd", `String (KES.keeper_playground_root ~config ~meta)
+    ; "timeout_sec", `Float 60.0
+    ; "run_in_background", `Bool true
+    ]
+;;
+
+let test_approved_background_execute_refused_start_settles_failed () =
+  with_exec_fixture "keeper_gate_replay_background_refused"
+    (fun ~config ~meta ~publication_recovery ~ctx_work:_ ->
+      check bool "this fixture's route cannot receive tool-result receipts" false
+        (Masc.Keeper_client_tool_outbox_wake.route_can_consume meta);
+      let marker = playground_file ~config ~meta "background-refused-marker" in
+      let cwd = KES.keeper_playground_root ~config ~meta in
+      let gate_input =
+        Masc.Keeper_tool_execute_runtime.execute_gate_input
+          ~input:(background_command_input ~config ~meta "touch background-refused-marker")
+          ~cwd
+          ~sandbox_profile:"docker"
+          ~sandbox_target:"docker:fixture"
+          ~ssh_endpoint:None
+          ~network_mode:Keeper_types_profile_sandbox.Network_none
+      in
+      let resolution =
+        approve_stored_replay_resolution ~config ~meta ~tool_name:"tool_execute"
+          ~input:gate_input
+      in
+      let approval_id = resolution.approval_id in
+      let grant =
+        match Masc.Keeper_gate.cycle_grant_of_resolution resolution with
+        | Some grant -> grant
+        | None -> fail "approved resolution did not create a grant"
+      in
+      (match
+         Masc.Keeper_gate_replay.replay_approved_effect
+           ~config
+           ~meta
+           ~publication_recovery
+           ~turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
+           ~grant
+           ~approval_id
+           ()
+       with
+       | Masc.Keeper_gate_replay.Failed { detail_ref; _ } ->
+         check bool "the background owner refused the start" true
+           (String_util.contains_substring
+              (fetch_artifact_exn ~base_path:config.base_path detail_ref)
+              "Nothing was started")
+       | outcome ->
+         failf "a refused background start settled as %s"
+           (Masc.Keeper_gate_replay.outcome_to_string outcome));
+      check bool "the approval was consumed before the start" true
+        (Masc.Keeper_approval_queue.approved_resolution_state
+           ~base_path:config.base_path ~id:approval_id
+         = Ok Masc.Keeper_approval_queue_result.Resolution_consumed);
+      check bool "the command did not run" false (Sys.file_exists marker);
+      check (list string) "no second approval was asked" [] (pending_approval_ids ~config);
+      check int "no run was allowed" 0
+        (approval_audit_count ~base_path:config.base_path "gate_allowed"))
+;;
+
+let receipt_route_toml = {|[providers.codex]
+protocol = "codex-app-server"
+command = "/bin/false"
+[models.codex]
+api-name = "gpt-fixture"
+max-context = 400000
+[codex.codex]
+[runtime]
+default = "codex.codex"
+|}
+
+let test_approved_background_execute_starts_on_a_worker () =
+  with_exec_fixture
+    ~require_sandbox:true
+    ~process:true
+    ~bind_eio_context:true
+    "keeper_gate_replay_background_start"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+      let runtime_snapshot = Runtime.For_testing.snapshot () in
+      let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
+      Fun.protect
+        ~finally:(fun () ->
+          Runtime.For_testing.restore runtime_snapshot;
+          Llm_provider.Catalog_snapshot.publish catalog_snapshot)
+      @@ fun () ->
+      let runtime_path = Filename.concat config.Workspace.base_path "runtime.toml" in
+      Fs_compat.save_file runtime_path receipt_route_toml;
+      (match Runtime.init_default ~config_path:runtime_path with
+       | Ok () -> ()
+       | Error detail -> fail detail);
+      check bool "tool-result receipts can reach this Keeper" true
+        (Masc.Keeper_client_tool_outbox_wake.route_can_consume meta);
+      (match Masc.Keeper_gate_mode.set config ~actor:"test" Masc.Keeper_gate_mode.Manual with
+       | Ok _ -> ()
+       | Error detail -> fail detail);
+      let marker = playground_file ~config ~meta "background-replay-marker" in
+      let started_request_id (output : string) =
+        let json = Yojson.Safe.from_string output in
+        check string "the call returns a start record" "started"
+          Yojson.Safe.Util.(json |> member "status" |> member "kind" |> to_string);
+        Yojson.Safe.Util.(json |> member "request_id" |> to_string)
+      in
+      (* The Keeper asks for a background run; the worker's Gate decision
+         parks it for the operator. *)
+      let first =
+        execute_call_on_full_surface
+          ~config
+          ~meta
+          ~publication_recovery
+          ~ctx_work
+          ?turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
+          ~name:"Execute"
+          ~input:
+            (background_command_input ~config ~meta
+               "sleep 5; echo run >> background-replay-marker")
+          ()
+      in
+      ignore (started_request_id first.KTE.raw_output : string);
+      let approval_id =
+        wait_until ~what:"the worker's approval request" (fun () ->
+          match pending_approval_ids ~config with
+          | [ id ] -> Some id
+          | [] | _ :: _ :: _ -> None)
+      in
+      (match
+         Masc.Keeper_approval_queue.resolve_with_policy
+           ~base_path:config.base_path
+           ~id:approval_id
+           ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+           ~source:Keeper_approval_queue_rules_types.Human_operator
+           ()
+       with
+       | Ok _ -> ()
+       | Error error -> fail (Masc.Keeper_approval_queue.resolve_error_to_string error));
+      let grant =
+        match
+          Masc.Keeper_gate.cycle_grant_of_resolution
+            { Keeper_event_queue.approval_id
+            ; decision = Keeper_event_queue.Hitl_approved
+            ; channel = Keeper_continuation_channel.unrouted "background replay test"
+            }
+        with
+        | Some grant -> grant
+        | None -> fail "approved resolution did not create a grant"
+      in
+      let request_id =
+        match
+          Masc.Keeper_gate_replay.replay_approved_effect
+            ~config
+            ~meta
+            ~publication_recovery
+            ~turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
+            ~grant
+            ~approval_id
+            ()
+        with
+        | Masc.Keeper_gate_replay.Applied { output_ref; _ } ->
+          started_request_id (fetch_artifact_exn ~base_path:config.base_path output_ref)
+        | outcome ->
+          failf "an approved background run settled as %s"
+            (Masc.Keeper_gate_replay.outcome_to_string outcome)
+      in
+      check bool "replay returned before the command ended" false (Sys.file_exists marker);
+      wait_until ~what:"the replayed run's receipt" (fun () ->
+        match
+          Masc.Keeper_execute_background.For_testing.holds_receipt
+            ~base_path:config.base_path
+            ~keeper_name:meta.name
+            ~request_id
+        with
+        | Ok true -> Some ()
+        | Ok false -> None
+        | Error detail -> fail detail);
+      check string "the approved command ran exactly once" "run\n"
+        (Fs_compat.load_file marker);
+      check (list string) "no second approval was asked" [] (pending_approval_ids ~config);
+      check int "the approval was consumed once" 1
+        (approval_audit_count ~base_path:config.base_path "grant_consumed");
+      check int "the worker's run was allowed once" 1
+        (approval_audit_count ~base_path:config.base_path "gate_allowed"))
+;;
+
 let test_tool_execute_raw_cmd_requires_typed_shell_ir () =
   with_exec_fixture "tool_execute_raw_cmd_requires_typed_shell_ir"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
@@ -8963,6 +9183,10 @@ let () =
         test_tool_result_does_not_infer_task_fsm_rejections_from_message;
       test_case "Manual Gate defers tool_execute before process" `Quick
         test_manual_gate_defers_tool_execute_before_process;
+      test_case "approved background Execute refused start settles failed" `Quick
+        test_approved_background_execute_refused_start_settles_failed;
+      test_case "approved background Execute starts on a worker" `Quick
+        test_approved_background_execute_starts_on_a_worker;
       test_case "tool_execute raw cmd requires typed Shell IR" `Quick
         test_tool_execute_raw_cmd_requires_typed_shell_ir;
       test_case "tool_execute command form is admitted and runs" `Quick

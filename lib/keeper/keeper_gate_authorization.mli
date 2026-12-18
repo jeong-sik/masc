@@ -35,8 +35,18 @@ val authorization_metadata :
 type cycle_grant_entry =
   { approval_id : string }
 
+type carried_grant_entry =
+  { carried_approval_id : string
+  ; consumption_audit_receipt : Keeper_approval.Audit.receipt
+  ; carried_base_path : string
+  ; carried_keeper_name : string
+  ; carried_operation : string
+  ; carried_input_fingerprint : string
+  }
+
 type cycle_grant_state =
   | Cycle_grant_available of cycle_grant_entry
+  | Cycle_grant_carried of carried_grant_entry
   | Cycle_grant_consumed
 
 type cycle_grant =
@@ -55,6 +65,36 @@ val cycle_grant_of_resolution :
 val take_matching_cycle_grant : cycle_grant -> request -> cycle_grant_take_result
 
 val request_turn_id : request -> int option
+
+val record_cycle_grant_unavailable :
+  base_path:string ->
+  keeper_name:string ->
+  operation:string ->
+  ?turn_id:int ->
+  ?task_id:string ->
+  approval_id:string ->
+  unavailable_reason ->
+  unit
+(** Log, audit ([Gate_grant_unavailable]) and count a one-shot grant whose
+    consumption could not be recorded. *)
+
+type carried_grant_refusal =
+  | Carried_grant_already_consumed
+  | Carried_grant_not_matching
+  | Carried_grant_unavailable of unavailable_reason
+
+val carried_grant_refusal_to_string : carried_grant_refusal -> string
+
+val carry_committed_cycle_grant :
+  cycle_grant ->
+  base_path:string ->
+  keeper_name:string ->
+  operation:string ->
+  input:Yojson.Safe.t ->
+  ?turn_id:int ->
+  ?task_id:string ->
+  unit ->
+  (cycle_grant, carried_grant_refusal) result
 
 val allow :
   request ->

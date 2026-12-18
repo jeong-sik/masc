@@ -4,8 +4,19 @@
 # Figma's remote server (figma.toml) admits catalog clients only. This one is
 # local, takes no sign-in, and Figma's guide tells clients outside its list to
 # add this address. It answers only while the desktop app is open with the
-# server switched on: in a Design file, switch to Dev Mode and press "Enable
-# desktop MCP server" in the MCP server section of the right sidebar.
+# server switched on. Figma replaced the "Enable desktop MCP server" button in
+# Dev Mode's MCP section with "Connect to AI agent" (Figma Community Support,
+# 2026-08-13, forum.figma.com/report-a-problem-6/
+# enable-mcp-mcp-server-section-not-showing-up-on-figma-dev-56962): press
+# Cmd+K (Ctrl+K) in the desktop app and pick "Enable desktop MCP server". The
+# guide above still names the old button. Measured 2026-12-18: the MCP section
+# listed clients and a "+" and had no such button; once the server was
+# switched on, 127.0.0.1:3845 answered initialize without a credential with
+# protocol 2025-11-25 and 10 tools (masc identity probe figmadesktop).
+# It answers tools only while the app's active tab is a Design or FigJam
+# file: with another tab in front, tools/list came back as JSON-RPC -32603
+# "The MCP server is only available if your active tab is a design or FigJam
+# file." (2026-12-18), so attaching and every tool call need that tab.
 #
 # What it cannot do, per the same page: write to the canvas or send UI to
 # Figma. It needs a Dev or Full seat on a Professional, Education,

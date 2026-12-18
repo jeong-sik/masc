@@ -150,6 +150,24 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
   - 붙인 뒤 첫 호출이 JSON-RPC `-32600` 이면, 선언의 `client_setup` 단계를 같이 보여 준다. Slack 의 「MCP 스위치를 켜라」가 여기에 이미 적혀 있다.
 - 서버가 보낸 HTTP 본문은 오류 값·로그·모델 입력에 넣기 전에 길이를 자른다. 4 KiB 를 제안한다.
 
+#### L3a — 서버가 보낸 글을 자른다
+
+- 서버가 고른 글은 `Mcp_client.Server_text.t` 로만 오류 값에 들어간다. 세 칸이다.
+  - `Http.body`: HTTP 본문.
+  - `Rpc.message`: JSON-RPC 오류 메시지.
+  - `Malformed`: 서버가 보낸 버전 문자열이나 파서가 본 본문을 인용할 수 있다.
+- `Server_text.t` 는 private 다. `Server_text.of_string` 만 만든다. 그래서 자르지 않은 글이 오류 값에 들어갈 길이 없다.
+  - 4096 바이트에 맞춘다. UTF-8 글자 중간에서 자르지 않는다(`String_util.utf8_safe`).
+  - 잘랐으면 끝에 ` [cut: N bytes in all]` 을 붙인다.
+- 400·404 안의 JSON-RPC 오류는 자르기 전에 본문 전체에서 읽는다. 오류 `data` 가 길어도 오류 코드를 잃지 않는다.
+- 받는 양은 그대로다. POST 응답은 지금처럼 메모리로 다 받는다(`Masc_http_client.post_response_sync` 에 한도가 없다). 이 층은 오류 값에 담는 길이만 정한다.
+
+확인:
+
+- 긴 503 본문이 4096 바이트 안에서 글자 경계로 잘리고, 전체 길이를 적는다(`test/test_mcp_client.ml`).
+- 짧은 글은 그대로다.
+- 400 의 JSON-RPC 오류는 message 6000 B·data 9000 B 여도 코드로 읽힌다.
+
 ### L4 — 도구 단위 상시 허가
 
 OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달라도 통과시킨다. masc 의 저장 규칙은 입력 전체가 같을 때만 맞는다.

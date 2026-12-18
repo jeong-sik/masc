@@ -2168,7 +2168,12 @@ let test_post_send_errors_do_not_prove_no_effect () =
     | Error result -> check Alcotest.bool "do not offer an automatic retry" false result.Agent_core.Types.recoverable
     | Ok _ -> Alcotest.fail "remote error became success")
     [ Mcp_client.Unauthorized { resource_metadata = None }
-    ; Mcp_client.Rpc { code = -32601; message = "method not found"; data = None; http_status = None } ]
+    ; Mcp_client.Rpc
+        { code = -32601
+        ; message = Mcp_client.Server_text.of_string "method not found"
+        ; data = None
+        ; http_status = None
+        } ]
 
 (* A Remote_ssh Keeper's post says when its request did not leave the
    endpoint. Both kinds prove no effect; only [Unsent] is worth trying again
@@ -2200,7 +2205,7 @@ let test_insufficient_scope_reports_reattach_and_preserves_effect_proof () =
   let scope_err ?required_scope () =
     Mcp_client.Http
       { status = 403
-      ; body = {|{"error":"insufficient_scope"}|}
+      ; body = Mcp_client.Server_text.of_string {|{"error":"insufficient_scope"}|}
       ; www_authenticate = [ {|Bearer error="insufficient_scope"|} ]
       ; bearer_error = Some "insufficient_scope"
       ; required_scope
@@ -2309,7 +2314,7 @@ let test_insufficient_scope_reports_reattach_and_preserves_effect_proof () =
       { phase = Identity_tools.Session_open
       ; error =
           Mcp_client.Http
-            { status = 403; body = "forbidden"; www_authenticate = []; bearer_error = None
+            { status = 403; body = Mcp_client.Server_text.of_string "forbidden"; www_authenticate = []; bearer_error = None
             ; required_scope = None; resource_metadata = None }
       ; credential = Identity_tools.This_host
       }

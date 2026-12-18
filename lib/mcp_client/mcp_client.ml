@@ -173,6 +173,7 @@ type t = {
   tools : tool list option Atomic.t Atomic.t;
   request_ids : request_ids;
   changes : Mcp_client_listen.capabilities;
+  offers : Mcp_client_offer.features;
 }
 
 let negotiated_protocol_version t = t.protocol_version
@@ -473,6 +474,7 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
     ; tools = Atomic.make (Atomic.make None)
     ; request_ids = request_ids ()
     ; changes = Mcp_client_listen.none
+    ; offers = Mcp_client_offer.no_features
     }
   in
   let* response, result =
@@ -504,7 +506,9 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
   let session =
     header_value response.Masc_http_client.headers "mcp-session-id"
   in
-  let connected = { opening with session; protocol_version } in
+  let connected =
+    { opening with session; protocol_version; offers = Mcp_client_offer.features_of_result result }
+  in
   let* () = notify ~post connected ~method_:"notifications/initialized" in
   Ok connected
 
@@ -519,7 +523,7 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
   | None -> fallback ()
   | Some initial_version ->
     let rec probe version tried =
-    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; client_info; user_agent; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none } in
+    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; client_info; user_agent; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none; offers = Mcp_client_offer.no_features } in
     match rpc ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
@@ -535,7 +539,7 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
                   (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
                             && List.mem v versions)
                   Mcp_transport_protocol.supported_protocol_versions with
-          | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result })
+          | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result; offers = Mcp_client_offer.features_of_result result })
           | None when List.exists Mcp_transport_protocol.is_supported_protocol_version versions -> fallback ()
           | None -> Error (malformed "the server offers no supported MCP version"))
        | Some _ | None -> ambiguous (malformed "server/discover returned no supportedVersions"))
@@ -790,6 +794,15 @@ let tool_of_json ~era json =
            | _ -> None)))
   | (Error _ | Ok _), _ -> None
 
+(* Revision 2026-07-28 gives every result a [resultType]; an earlier
+   revision gives none. Only a complete result is read here. *)
+let complete_result t ~method_ result =
+  let* result_type = unique_member "resultType" result in
+  match t.era, result_type with
+  | Legacy, None | (Legacy | Modern), Some (`String "complete") -> Ok ()
+  | Modern, None | (Legacy | Modern), Some _ ->
+    Error (malformed (method_ ^ " did not return a complete result"))
+
 let list_tools_with_deadline ~post ~deadline t =
   let generation = Atomic.get t.tools in
   let current () =
@@ -818,13 +831,7 @@ let list_tools_with_deadline ~post ~deadline t =
         ~params
     in
     let* () = check_deadline deadline in
-    let* result_type = unique_member "resultType" result in
-    let* () =
-      match t.era, result_type with
-      | Legacy, None | (Legacy | Modern), Some (`String "complete") -> Ok ()
-      | Modern, None | (Legacy | Modern), Some _ ->
-        Error (malformed "tools/list did not return a complete result")
-    in
+    let* () = complete_result t ~method_:"tools/list" result in
     let* rows =
       let* tools = unique_member "tools" result in
       match tools with
@@ -849,6 +856,81 @@ let list_tools_with_deadline ~post ~deadline t =
 
 let list_tools ~post t =
   list_tools_with_deadline ~post ~deadline:(operation_deadline post) t
+
+let offers t = t.offers
+
+let ask ~post ~deadline t ~method_ ~params =
+  let id = Atomic.fetch_and_add t.request_ids.next 1 in
+  let* _, result =
+    rpc ~deadline ~extra_headers:[] ~post t ~include_protocol_version:true ~id ~method_ ~params
+  in
+  let* () = check_deadline deadline in
+  let* () = complete_result t ~method_ result in
+  Ok result
+
+(* Every row is read, or the answer is refused naming the method: a list
+   with a row left out would look complete to the Keeper reading it. *)
+let rows_of ~method_ ~key ~read result =
+  let* rows = unique_member key result in
+  match rows with
+  | Some (`List rows) ->
+    List.fold_right
+      (fun row acc ->
+        let* acc = acc in
+        match read row with
+        | Ok value -> Ok (value :: acc)
+        | Error detail -> Error (malformed (Printf.sprintf "%s: %s" method_ detail)))
+      rows (Ok [])
+  | Some _ | None -> Error (malformed (Printf.sprintf "%s carries no %s list" method_ key))
+
+(* Every page, under one operation deadline: a server that keeps handing out
+   cursors cannot hold the caller past it. *)
+let list_pages ~post t ~method_ ~key ~read =
+  let deadline = operation_deadline post in
+  let rec pages cursor acc =
+    let params =
+      match cursor with
+      | None -> `Assoc []
+      | Some cursor -> `Assoc [ "cursor", `String cursor ]
+    in
+    let* result = ask ~post ~deadline t ~method_ ~params in
+    let* rows = rows_of ~method_ ~key ~read result in
+    let acc = List.rev_append rows acc in
+    let* next = unique_member "nextCursor" result in
+    match next with
+    | None | Some `Null -> Ok (List.rev acc)
+    | Some (`String next) -> pages (Some next) acc
+    | Some _ -> Error (malformed (method_ ^ " returned a non-string cursor"))
+  in
+  pages None []
+
+let list_resources ~post t =
+  list_pages ~post t ~method_:"resources/list" ~key:"resources"
+    ~read:Mcp_client_offer.resource_of_json
+
+let read_resource ~post t ~uri =
+  let method_ = "resources/read" in
+  let* result =
+    ask ~post ~deadline:(operation_deadline post) t ~method_ ~params:(`Assoc [ "uri", `String uri ])
+  in
+  rows_of ~method_ ~key:"contents" ~read:Mcp_client_offer.contents_of_json result
+
+let list_prompts ~post t =
+  list_pages ~post t ~method_:"prompts/list" ~key:"prompts" ~read:Mcp_client_offer.prompt_of_json
+
+let get_prompt ~post t ~name ~arguments =
+  let method_ = "prompts/get" in
+  let arguments =
+    match Mcp_client_offer.Prompt_arguments.bindings arguments with
+    | [] -> []
+    | bindings -> [ "arguments", `Assoc (List.map (fun (key, value) -> key, `String value) bindings) ]
+  in
+  let* result =
+    ask ~post ~deadline:(operation_deadline post) t ~method_
+      ~params:(`Assoc (("name", `String name) :: arguments))
+  in
+  Mcp_client_offer.prompt_result_of_json result
+  |> Result.map_error (fun detail -> malformed (method_ ^ ": " ^ detail))
 
 (* Text blocks joined; anything else named by its type. A model shown a
    shorter answer than the one that arrived would reason from a gap it

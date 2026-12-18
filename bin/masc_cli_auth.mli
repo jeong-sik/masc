@@ -20,15 +20,9 @@
     {!Authz_activation.link} once on standard output. The link is printed
     nowhere else.
 
-    Under the lease, between the checks of the activation
-    ({!Authz_activation.prepare}) and its writes ({!Authz_activation.complete}),
-    it puts the runtime.toml this build embeds at
-    {!Server_runtime_setup_actions.config_path} where no entry is
-    ({!Server_runtime_config_root_bootstrap.place_embedded_runtime_toml}): the
-    account server reads what people may connect from that file. An entry
-    that is there is kept. A command that a check refuses has made no file
-    and no directory there. A placement that fails refuses the command with
-    nothing activated, so the same command runs again.
+    The command writes no runtime.toml. The account server reads what people
+    may connect from the file the address came from
+    ({!Server_runtime_setup_actions.config_path}).
 
     Returns the exit code: [0] once the link is printed, [1] otherwise, with
     the reason on standard error. *)

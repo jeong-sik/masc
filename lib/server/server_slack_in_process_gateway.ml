@@ -2616,7 +2616,9 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
           Gate_keeper_backend.accept_connector ~delivery ~clock ~config)
         ~base_dir:config.base_path ev
   in
-  Slack_socket_client.run ~sw ~env ~identity ~app_token ~trigger_policy:current_trigger_policy
+  Slack_socket_client.run ~sw ~env ~identity ~app_token
+    ~ping_every_s:(Env_config_slack.ping_interval_sec ())
+    ~trigger_policy:current_trigger_policy
     ~on_event:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
          submit_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress

@@ -50,11 +50,67 @@ let test_double_close_is_idempotent () =
   D.close conn
 ;;
 
+(* A connection whose peer goes quiet must end its own read. When the host's
+   address changed, two Slack sockets stayed open on the vanished address for
+   hours: nothing was sent on them, so nothing failed, and the read never
+   ended. [Ping_every] pings and fails the read after an interval with no
+   frame; a peer that keeps sending keeps the read waiting, so a live
+   connection is not torn down. *)
+let read_within clock ~seconds conn =
+  match Eio.Time.with_timeout clock seconds (fun () -> Ok (D.read conn)) with
+  | Ok _ -> `Returned
+  | Error `Timeout -> `Waiting
+  | exception Failure detail -> `Failed detail
+;;
+
+let test_silent_peer_fails_the_read () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let conn = D.For_testing.make_test_conn ~sw in
+  D.For_testing.watch_test_conn ~clock ~liveness:(D.Ping_every 0.05) conn;
+  let outcome = read_within clock ~seconds:2.0 conn in
+  D.close conn;
+  match outcome with
+  | `Failed _ -> ()
+  | `Returned -> fail "read returned an event; nothing was sent on this connection"
+  | `Waiting -> fail "read still waiting 2s after a 0.05s ping interval with no frame"
+;;
+
+let test_peer_that_keeps_sending_keeps_the_read () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let conn = D.For_testing.make_test_conn ~sw in
+  let ping_every_s = 0.2 in
+  D.For_testing.watch_test_conn ~clock ~liveness:(D.Ping_every ping_every_s) conn;
+  (* A frame ten times per interval, as Slack's Pongs and Pings would be. *)
+  D.spawn conn (fun () ->
+    let rec hear () =
+      D.For_testing.hear conn;
+      Eio.Time.sleep clock (ping_every_s /. 10.0);
+      hear ()
+    in
+    hear ());
+  let outcome = read_within clock ~seconds:(ping_every_s *. 5.0) conn in
+  D.close conn;
+  match outcome with
+  | `Waiting -> ()
+  | `Failed detail -> fail ("a connection that kept hearing frames was failed: " ^ detail)
+  | `Returned -> fail "read returned an event; nothing was sent on this connection"
+;;
+
 let () =
   run "discord_wss_lifecycle"
     [ ( "reader lifetime"
       , [ test_case "close cancels the spawned reader" `Quick test_close_cancels_spawned_reader
         ; test_case "double close is idempotent" `Quick test_double_close_is_idempotent
+        ] )
+    ; ( "liveness"
+      , [ test_case "a peer that sends nothing fails the read" `Quick
+            test_silent_peer_fails_the_read
+        ; test_case "a peer that keeps sending keeps the read waiting" `Quick
+            test_peer_that_keeps_sending_keeps_the_read
         ] )
     ]
 ;;

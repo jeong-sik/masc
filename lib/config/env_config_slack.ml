@@ -80,6 +80,18 @@ let app_token_opt () =
      | None -> Sys.getenv_opt "SLACK_APP_TOKEN" |> trim_opt)
 ;;
 
+(* Registered as Toml_only: the store name is only the boot store's slot for
+   [slack_socket.ping_interval_sec]. The runtime.toml loader refuses a value
+   that is not more than zero. It sits in its own table, not [slack]: a
+   registered key makes the loader own its whole table, and [slack] already
+   holds keys the connector reads ([enabled], [trigger_policy]). *)
+let ping_interval_store_name = "MASC_SLACK_PING_INTERVAL_SEC"
+let ping_interval_toml_key = "slack_socket.ping_interval_sec"
+
+let ping_interval_sec () =
+  get_float ~default:(Shipped_runtime_toml.float ping_interval_toml_key) ping_interval_store_name
+;;
+
 let bot_token_opt () =
   match connector_state () with
   | Disabled | Invalid_configuration _ -> None

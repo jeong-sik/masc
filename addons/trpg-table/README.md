@@ -199,8 +199,11 @@ A campaign is opened by one ruleset, and its first line, `campaign_opened`,
 holds that ruleset whole. The campaign is played by what the log holds: a
 ruleset file changed or removed later does not change a campaign opened
 before. The log keeps each die of a check, the modifier and the difficulty
-class; the total and the outcome are read from them. A log line that does
-not have this shape stops the worker and names its kind.
+class; the total and the outcome are read from them. The table is not read
+past a line that does not have this shape, or a ruleset the package would
+refuse: the worker keeps running, and every call answers with an error that
+names the line and what is wrong with it. A log written before this shape
+stops at its first line.
 
 The worker reads every ruleset as it starts and does not start when one is
 not a ruleset: a field is missing or unknown, an ability is named twice, the
@@ -208,10 +211,14 @@ modifiers leave a score out or fall as the score rises, the deal reaches
 past the scores, a range is upside down, a check rolls no die or a die of
 fewer than two sides, or a scene could heal. The host checks the model's
 answer against `schemas/narrate.json` too, so its ranges hold those of every
-ruleset; a ruleset reaching past them stops the worker. Each narration
-request also carries that schema with the difficulty class and the hit
-points of a scene narrowed to the campaign's ruleset, and the host checks
-the answer against it.
+ruleset; a ruleset reaching past them stops the worker, and a log whose
+ruleset reaches past them is not read. Narrowing those ranges in a later
+package therefore leaves every campaign opened with wider ones unreadable.
+Each narration request also carries that schema with the difficulty class
+and the hit points of a scene narrowed to the campaign's ruleset, and the
+host checks the answer against it. The schema is part of the request, so a
+change to `schemas/narrate.json` changes the body of a narration still
+pending, as a change to the prompt does.
 
 No tool or action schema names an ability or a score's range: the host keeps
 those schemas from the worker's start. An ability is a non-blank id, scores

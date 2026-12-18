@@ -14,7 +14,7 @@ related: ["an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worke
 
 ## 0. 요약
 
-- Python 으로 쓴 Add-on 워커 20개를 OCaml 로 옮긴다.
+- Python 으로 쓴 Add-on 워커 20개를 OCaml 로 옮긴다. Python 으로 남는 것은 radio 의 음성 합성 자식 하나다(§7).
 - OCaml 워커는 Rocq 에서 뽑은 함수를 직접 부른다. Python 은 그 함수를 못 불러 규칙을 다시 쓴다.
 - PR 하나가 Add-on 하나를 옮기고, 그 Python 코드와 시험을 같이 지운다. 두 벌 실행은 없다.
 - 새 Gate·허용 목록·설정 키·상태·증명을 만들지 않는다. 있는 증명 셋을 부른다.
@@ -104,8 +104,9 @@ act 포트가 있는 7개는 webhook, shared-folders, camera, trpg-table, operat
 - 시험 줄은 그 층에서 지우는 `addons/tests` 파일의 합이다. 다 더하면 72,238 이다.
 - 8층: vst-phrase, output-statistics, msx-observer, web-project, frame-progress, value-difference, music-studio, fusion-compute, fusion-results, fusion-report.
 - 1층은 가장 작은 act 워커로 토대를 시험한다. webhook 의 act 는 늘 `failed_before_effect` 로 답한다(`addons/webhook/server.py:63~71`).
-- 7층은 서버가 이미 싣는 Exact 패키지라 §7 의 3번과 상관없이 옮긴다.
-- 9층은 radio RFC 의 층을 따른다. 그 RFC 는 음성·바깥 가져오기·보관함을 Python 자식으로 남긴다(그 RFC §5 의 표). 음성은 §7 의 1번이다.
+- 7층은 서버가 이미 싣는 Exact 패키지라 쓰는지 따지지 않고 옮긴다.
+- 8층의 첫 일은 운영 설치 목록을 읽는 것이다. 쓰는 것은 옮기고, 쓰지 않는 것은 지운다. 그 목록은 8층을 시작할 때 읽는다.
+- 9층은 radio RFC 의 층을 따른다. 그 RFC 가 Python 자식으로 남긴 것(그 RFC §5 의 표) 가운데 음성 합성만 남고, 판정하거나 상태를 가진 자식은 OCaml 로 옮긴다.
 
 ## 5. 넘기기와 되돌리기
 
@@ -126,10 +127,11 @@ host_process 에서 host_process 로(webhook, camera, signal-triggers, trpg-tabl
 container 에서 host_process 로(나머지 열세 개):
 
 - 서버는 상태가 있는 설치의 실행기 전환만 거절한다(`lib/lane_addon/lane_addon_runtime.ml:4045~4054`). 상태가 없으면 같은 설치 ID 로 바꾼다.
-- 상태가 있는 넷(candle-appraiser, hitl-auto-judge, operator-lesson, operator-quiz)은 새 설치 ID 를 쓴다(`docs/guides/lane-addon-toml.md:127`, `:151`). 옛 볼륨은 둔다.
+- 상태가 있는 넷(candle-appraiser, hitl-auto-judge, operator-lesson, operator-quiz)은 새 설치 ID 의 빈 상태에서 시작한다(`docs/guides/lane-addon-toml.md:127`, `:151`). 옛 볼륨은 둔다.
+- 넘기기: 운영자가 옛 선언을 지우고, 새 `id` 와 `package = "<id>"`, `operator_authority = true` 를 적은 선언을 쓴다.
 - host_process 는 운영자 설정의 선언에서만 뜬다(같은 문서 `:87~88`, `:129`). Keeper 가 저장한 선언은 넘긴 뒤 거절된다.
 - 컨테이너의 CPU·메모리·프로세스 한도는 없어진다(`lib/lane_addon/lane_addon_manifest.ml:479`). `Dockerfile` 은 같은 PR 에서 지운다.
-- 되돌리기: 옛 선언(옛 설치 ID, 옛 이미지)으로 돌아간다. 넘긴 뒤 쌓인 상태는 따라가지 않는다.
+- 되돌리기: 새 선언을 지우고 옛 선언(옛 설치 ID, 옛 이미지)을 되살린다. 넘긴 뒤 쌓인 상태는 따라가지 않는다.
 
 ## 6. 시험
 
@@ -140,18 +142,16 @@ container 에서 host_process 로(나머지 열세 개):
 - act 답이 세 상태 가운데 하나라는 것은 타입이 맡으니 시험을 쓰지 않는다.
 - `scripts/ci/addon-tests-each-file.sh` 와 `stdio_fixture.py` 는 9층에서 지운다. 브라우저 시험 다섯(`.cjs` `.mjs`)은 남는다.
 
-## 7. 사람이 정할 것
+## 7. 정한 것
 
-1. radio 의 음성 합성을 Python 으로 남길까.
+2026-12-18 에 정했다.
+
+1. radio 의 음성 합성은 Python 자식으로 남는다.
    - `supertonic` TTS 와 `numpy` 를 쓴다(`addons/radio/say_live.py:11~12`, `addons/radio/voice_server.py:237`).
-   - OCaml 에서 부를 같은 엔진이 있는지는 확인 못 함.
-   - 제안: 남긴다. 판정이 없는 I/O 다.
-2. 상태가 있는 컨테이너 넷을 어떻게 넘길까.
-   - 가: host_process 로 옮기고 새 설치 ID 에서 빈 상태로 시작한다.
-   - 나: 이미지에 OCaml 실행 파일을 넣어 같은 ID 와 볼륨을 지킨다. 컨테이너 길이 남는다.
-   - 제안: 가. 실행 길이 하나로 준다.
-3. 증명을 부르지 않는 8층 열 개를 옮길까, 지울까.
-   - 운영에서 쓰는지는 이 저장소만으로 알 수 없다. 쓰지 않는 것은 지우는 편이 작다.
+   - 이 자식은 받은 글을 소리로 바꾸는 I/O 일 뿐이고, 판정을 하지 않는다. 모델과 목소리는 방송국과 대시보드가 고른다(`addons/radio/voice_server.py:20`).
+   - 판정하거나 상태를 가진 것은 모두 OCaml 로 간다.
+2. 상태가 있는 컨테이너 넷은 host_process 로 옮기고, 새 설치 ID 의 빈 상태에서 시작한다(`lib/lane_addon/lane_addon_runtime.ml:4045~4054`, §5).
+3. 8층 열 개는 운영에서 쓰는 것만 옮기고, 나머지는 지운다(§4).
 
 ## 8. 대가
 

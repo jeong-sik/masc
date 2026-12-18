@@ -9,10 +9,19 @@ module Gs = Authz_slack_guest_state
 
 let ( let* ) = Result.bind
 
+type reach =
+  | Reached of
+      { team_id : Slack_team_id.t
+      ; channels : (Slack_channel_id.t * string) list
+      }
+  | Not_reached
+  | Unreadable of string
+
 type t =
   { login : Login_routes.t
   ; may_change : Authz_state.t -> Authz_browser_session.signed_in -> Engine_name.t -> bool
   ; codes : Slack_guest_codes.store
+  ; reach : Engine_name.t -> reach
   }
 
 let path = "/api/v1/auth/keepers/slack-guests"
@@ -29,11 +38,17 @@ let code_member = "code"
 let expires_at_ms_member = "expires_at_ms"
 let person_kind = "person"
 let channel_kind = "channel"
+let grants_member = "grants"
+let reach_member = "reach"
+let state_member = "state"
+let channels_member = "channels"
+let name_member = "name"
+let error_member = "error"
 
 (* ---- answers ---- *)
 
 let no_store = "cache-control", "no-store"
-let refused status text = R.json status [ "error", `String text ]
+let refused status text = R.json status [ error_member, `String text ]
 
 let not_allowed engine_name =
   "this person may not change the Keeper " ^ Engine_name.to_string engine_name
@@ -262,6 +277,25 @@ let listed state (grant_id, { Gs.engine_name = _; subject }) =
       ]
 ;;
 
+let reach_json = function
+  | Reached { team_id; channels } ->
+    `Assoc
+      [ state_member, `String "reached"
+      ; team_member, `String (Slack_team_id.to_string team_id)
+      ; ( channels_member
+        , `List
+            (List.map
+               (fun (channel_id, name) ->
+                  `Assoc
+                    [ channel_member, `String (Slack_channel_id.to_string channel_id)
+                    ; name_member, `String name
+                    ])
+               channels) )
+      ]
+  | Not_reached -> `Assoc [ state_member, `String "not_reached" ]
+  | Unreadable detail -> `Assoc [ state_member, `String "unreadable"; error_member, `String detail ]
+;;
+
 let list t request ~query =
   match
     acting_on t request ~parse:(fun () ->
@@ -269,7 +303,11 @@ let list t request ~query =
   with
   | Error answer -> answer
   | Ok ((_ : Bs.signed_in), state, engine_name, ()) ->
-    R.json R.Ok_200 [ "grants", `List (List.map (listed state) (S.slack_guests_of state engine_name)) ]
+    R.json
+      R.Ok_200
+      [ grants_member, `List (List.map (listed state) (S.slack_guests_of state engine_name))
+      ; reach_member, reach_json (t.reach engine_name)
+      ]
 ;;
 
 (* ---- the grant ---- *)

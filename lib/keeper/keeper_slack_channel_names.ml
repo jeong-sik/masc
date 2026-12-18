@@ -66,16 +66,18 @@ let remember ~reader ~channel_id ~name =
         })
 
 (* The channel's own row, the one the shared app routes the channel's
-   messages by. A store that cannot be read names nothing here: routing reads
-   the same file for every message and reports the failure there. *)
-let bound_to ~keeper_name ~channel_id =
+   messages by. *)
+let bound_in bindings ~keeper_name ~channel_id =
+  match Channel_gate_binding_store.find_binding_by_channel_id bindings ~channel_id with
+  | Some { Channel_gate_binding_store.keeper_name = bound; _ } -> String.equal bound keeper_name
+  | None -> false
+
+(* A store that cannot be read names nothing here: routing reads the same
+   file for every message and reports the failure there. *)
+let bound_to ~keeper_name =
   match Channel_gate_slack_state.read_bindings_result () with
-  | Error _ -> false
-  | Ok bindings -> (
-    match Channel_gate_binding_store.find_binding_by_channel_id bindings ~channel_id with
-    | Some { Channel_gate_binding_store.keeper_name = bound; _ } ->
-      String.equal bound keeper_name
-    | None -> false)
+  | Error _ -> fun ~channel_id:_ -> false
+  | Ok bindings -> bound_in bindings ~keeper_name
 
 let recall ~reader ~channel_id =
   let learned = Atomic.get learned in
@@ -89,6 +91,28 @@ let recall ~reader ~channel_id =
          || bound_to ~keeper_name ~channel_id
       then name
       else None)
+
+let by_name (id_a, name_a) (id_b, name_b) =
+  match String.compare name_a name_b with
+  | 0 -> String.compare id_a id_b
+  | order -> order
+
+(* The binding rows are read once for the whole list, not once per
+   channel as [recall] reads them. *)
+let channels ~reader =
+  let learned = Atomic.get learned in
+  let named = Names.bindings (names_of (app_of_reader reader) learned) in
+  let nameable =
+    match reader with
+    | Own_app _ -> named
+    | Shared_app_keeper { keeper_name } ->
+      let reached = reached_of keeper_name learned in
+      let bound = bound_to ~keeper_name in
+      List.filter
+        (fun (channel_id, (_ : string)) -> Channels.mem channel_id reached || bound ~channel_id)
+        named
+  in
+  List.sort by_name nameable
 
 let app_label = function
   | Slack_app.Shared -> "the shared Slack app"

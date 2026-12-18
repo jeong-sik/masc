@@ -46,5 +46,10 @@ val recall : reader:reader -> channel_id:string -> string option
     binding row names that Keeper, read on each call, or the shared app passed
     that Keeper a message from it. *)
 
+val channels : reader:reader -> (string * string) list
+(** Every [(channel id, name)] the reader may name, each as {!recall} would
+    answer it, ordered by name and then by id. A {!Shared_app_keeper} reads
+    the binding rows once for the whole list. *)
+
 val app_label : Slack_app.t -> string
 (** The app as a log line names it. *)

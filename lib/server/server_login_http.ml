@@ -500,6 +500,7 @@ let slack_guest_routes login =
           ~scope:Keeper_access_scope.Private_mutate
           ~keeper:(Authz_types.Engine_name.to_string engine_name))
   ; codes = Server_slack_guest_codes.store
+  ; reach = Server_slack_guest_reach.of_keeper
   }
 ;;
 

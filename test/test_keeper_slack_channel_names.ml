@@ -72,6 +72,9 @@ let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
     (List.map
        (fun channel_id -> Keeper_slack_channel_names.recall ~reader:sangsu ~channel_id)
        [ "C1GENERAL"; "C2RANDOM"; "C3DEV"; "G9SECRET" ]);
+  check (list (pair string string)) "an own app's Keeper lists every name, ordered by name"
+    [ ("C3DEV", "dev"); ("C1GENERAL", "general"); ("C2RANDOM", "random") ]
+    (Keeper_slack_channel_names.channels ~reader:sangsu);
   check string "Slack's label first, then the app's name, else the wire form"
     "#general 와 #dev, #old-name, <#G9SECRET>"
     (render ~reader:sangsu "<#C1GENERAL|> 와 <#C3DEV>, <#C2RANDOM|old-name>, <#G9SECRET>");
@@ -127,11 +130,18 @@ let test_through_the_shared_app_a_keeper_names_only_its_own_channels () =
          [ Some "alpha-room"; None; None ] (names alpha);
        check (list (option string)) "another Keeper does not name it"
          [ None; None; None ] (names beta);
+       let listed reader = Keeper_slack_channel_names.channels ~reader in
+       let pairs = list (pair string string) in
+       check pairs "the list holds the channel bound to the Keeper"
+         [ ("C5ALPHA", "alpha-room") ] (listed alpha);
+       check pairs "and nothing for another Keeper" [] (listed beta);
        Keeper_slack_channel_names.remember ~reader:beta ~channel_id:"C6BETA" ~name:"beta-room";
        check (list (option string)) "a channel that passed the Keeper a message is named"
          [ None; Some "beta-room"; None ] (names beta);
        check (option string) "only for that Keeper" None
          (Keeper_slack_channel_names.recall ~reader:alpha ~channel_id:"C6BETA");
+       check pairs "the list holds a channel that passed the Keeper a message"
+         [ ("C6BETA", "beta-room") ] (listed beta);
        Keeper_slack_channel_names.learn ~app:Slack_app.Shared
          ~fetch_page:(shared_channels [ ("C5ALPHA", "alpha-room"); ("C6BETA", "beta-room") ]);
        check (list (option string)) "a reopened shared app forgets which channels passed whom"
@@ -147,7 +157,10 @@ let test_through_the_shared_app_a_keeper_names_only_its_own_channels () =
        check (list (option string)) "a moved binding moves the name at the next read"
          [ Some "alpha-room"; None; None ] (names beta);
        check (list (option string)) "away from the Keeper it left"
-         [ None; None; None ] (names alpha))
+         [ None; None; None ] (names alpha);
+       check pairs "the list follows the moved binding"
+         [ ("C5ALPHA", "alpha-room") ] (listed beta);
+       check pairs "and leaves the Keeper it left" [] (listed alpha))
 
 let () =
   run "keeper_slack_channel_names"

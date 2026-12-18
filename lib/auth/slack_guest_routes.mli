@@ -21,17 +21,37 @@
 
     Like {!Login_routes}, this module holds no HTTP type. *)
 
+(** Where a Keeper meets Slack now, so that its owner picks a guest channel
+    by its name, not by its id. It is what the process sees when the list is
+    read, not a record: it is read outside the authorization snapshot, and
+    a grant parses the ids it is given again. *)
+type reach =
+  | Reached of
+      { team_id : Authz_types.Slack_team_id.t
+          (** The workspace of the Slack app that reaches the Keeper. *)
+      ; channels : (Authz_types.Slack_channel_id.t * string) list
+          (** The channels that app's bot is in and the Keeper may name, with
+              their names, in the order to show them. *)
+      }
+  | Not_reached  (** No Slack app reaches the Keeper now. *)
+  | Unreadable of string
+      (** How the Keeper reaches Slack could not be read, or an id in it did
+          not parse: why. *)
+
 (** What the routes share. [may_change state signed_in keeper] says whether
     the person of [signed_in] may change the Keeper of engine name [keeper] in
     [state]: the server judges it with [Keeper_access.check] for that browser
     session at [Private_mutate], which admits the owner of a Person Keeper and
     an Admin on an Operator Keeper. [codes] holds the guest codes {!code}
-    issues, the same store the Slack gateway redeems from. *)
+    issues, the same store the Slack gateway redeems from. [reach keeper]
+    says where the Keeper of engine name [keeper] meets Slack now; {!list}
+    asks it only after [may_change] let the person in. *)
 type t =
   { login : Login_routes.t
   ; may_change :
       Authz_state.t -> Authz_browser_session.signed_in -> Authz_types.Engine_name.t -> bool
   ; codes : Slack_guest_codes.store
+  ; reach : Authz_types.Engine_name.t -> reach
   }
 
 (** ["/api/v1/auth/keepers/slack-guests"]. *)
@@ -52,7 +72,11 @@ val code_path : string
     snapshot that judged the session. A grant whose revocation was given up
     before it reached the log is live and listed, with
     ["revocation_pending": true]: it lets nobody in, and revoking it again
-    closes the block (design 8.3). Every other grant has [false]. Another
+    closes the block (design 8.3). Every other grant has [false].
+
+    The answer also holds ["reach"], the Keeper's {!reach}:
+    [{"state": "reached", "team_id", "channels": [{"channel_id", "name"}]}],
+    [{"state": "not_reached"}] or [{"state": "unreadable", "error"}]. Another
     query is a 400. *)
 val list
   :  t

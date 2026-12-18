@@ -242,7 +242,7 @@ TRPG 에는 Rocq 모델이 없다. masc 증명은 `proofs/<suite>` 에 있다. `
 - 2b 는 기록 모양을 바꾼다. 룰셋과 주제를 싣는 `campaign_opened` 와, 주사위 목록을 싣는 `declared` 가 들어간다. `theme_chosen` 은 없어진다.
   - masc 의 hard cut 규칙을 따른다. 옛 기록을 읽는 변환 코드는 만들지 않는다. 새 판은 옛 모양의 줄을 이름 대며 멈춘다.
   - 상태 폴더는 판을 올려도 그대로다. 호스트는 설치 id 와 패키지 id 로 폴더를 정하고, 판 번호(revision)는 쓰지 않는다(`lane_addon_worker_state.ml`). 설치기도 설치 id 를 바꾸지 않는다.
-  - 그래서 새 판은 옛 `log.jsonl` 을 그대로 읽는다. 모든 호출이 `the table's log cannot be read: campaign_opened fields must be exactly [...]` 로 답하고, 화면도 그 이유를 보인다.
+  - 그래서 새 판은 옛 `log.jsonl` 을 그대로 읽는다. 워커는 뜨지만 첫 줄에서 멈춘다. 호출마다 그 줄을 이름 댄 오류(`line 1 of …: campaign_opened fields must be exactly [...]`)로 답하고, 화면도 그 이유를 보인다.
   - 판을 올리기 전에 진행 중인 캠페인을 끝내고, 그 폴더의 `trpg-table/log.jsonl` 을 다른 곳으로 옮긴다. Upgrade notes 에 적는다.
   - 옛 판으로 되돌리면 새 모양의 기록을 읽지 못한다. 이것도 Upgrade notes 에 적는다.
 - 5층은 사건 종류만 더한다(`pictures_chosen`, `picture_requested`, `picture_drawn`, `picture_refused`). 2~4층의 기록은 그대로 읽힌다. 그 캠페인에는 `pictures_chosen` 이 없으므로 그림을 청하지 않는다. 지난 장면의 그림을 한꺼번에 청하는 일도 없다.

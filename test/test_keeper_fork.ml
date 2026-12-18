@@ -147,11 +147,12 @@ let concurrent db _ _ =
     (S.submit db ~now:103. { one.input with context = "replacement" } = Error Input_conflict);
   check "another owner cannot read the input" (ok (S.get db ~keeper:"other" ~id:one.id) = None);
   ignore (create db (input ~owner:"other" "one"));
-  ignore (create db (input "two"));
+  let two = create db (input "two") in
   let claims = parallel (fun () -> claim db) |> Array.to_list |> List.filter_map Fun.id in
-  Alcotest.(check int) "capacity under contention" 1 (List.length claims);
-  check "earliest independent" (String.equal (List.hd claims).id one.id);
-  check "separate owner capacity"
+  let claimed = List.sort String.compare (List.map (fun (r:S.row) -> r.id) claims) in
+  check "each waiting fork is claimed once under contention"
+    (claimed = List.sort String.compare [one.id;two.id]);
+  check "another owner claims its own fork"
     (Option.is_some (ok (S.claim db ~trace:"lifetime" ~keeper:"other" ~now:102.)))
 ;;
 
@@ -233,7 +234,6 @@ let cancellation db reopen _ =
   let stopping = stop () in
   check "start race stops the original worker" (stopping.phase = Stopping);
   check "idempotent while stopping" (stop () = stopping);
-  check "stopping does not free capacity" (claim db = None);
   check "late answer cannot win" (S.change db ~now:103. a (Propose (draft "late")) = Error Stale_revision);
   let stopped = step db stopping Worker_stopped in
   check "worker exit settles cancellation" (stopped.phase = Ready Cancelled);
@@ -262,11 +262,9 @@ module Promise = Eio.Promise
 
 let owner trace : Runner.owner = {trace;uid=Some "u";current=(fun () -> true)}
 
-(* [starts] false is an owner whose lifecycle is changing: results still
-   return, and no new work starts. *)
-let hooks ?(starts=true) ~prepare ~deliver : Runner.hooks =
+let hooks ~prepare ~deliver : Runner.hooks =
   { now = Unix.gettimeofday; io = { run = (fun f -> f ()) };
-    active_owner = (fun ~keeper:_ -> Some {(owner "lifetime") with current=(fun () -> starts)});
+    active_owner = (fun ~keeper:_ -> Some (owner "lifetime"));
     capture = (fun _ -> failwith "unexpected delivery");
     panel = (fun ~owner:_ ~same_station:_ _ -> Runner.Prepared prepare); prepare=(fun ~owner:_ -> prepare); deliver; observe = (fun _ -> None);
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
@@ -291,9 +289,8 @@ let interrupted_handoff db reopen _ =
   let two = parent "two" in
   let run ~outage =
     let db = reopen () in
-    let observed = ref [] and started = ref false in
+    let observed = ref [] and started = ref false and next = ref [] in
     let complete, finish = Promise.create () in
-    let pending = if outage then [one;two;other;discord] else [head] in
     let deliver (r:S.row) ~receipt =
       if r.id = head.id && outage then (
         started := true;
@@ -301,14 +298,21 @@ let interrupted_handoff db reopen _ =
         Error "transcript offline")
       else (observed := r.id :: !observed; Ok receipt) in
     let changed ~keeper:_ =
-      if List.for_all (fun (r:S.row) -> Option.is_some (find db r.id).joined) pending
-         && (not outage || Option.is_some (find db head.id).last_delivery_failure)
+      if outage
+         && List.for_all (fun (r:S.row) -> Option.is_some (find db r.id).joined) [one;two;other;discord]
+         && Option.is_some (find db head.id).last_delivery_failure
       then ignore (Promise.try_resolve finish () : bool) in
-    let prepare _ = Alcotest.fail "a handoff never invokes the model" in
+    (* The room's next speaker can start only after the first answer joins.
+       It stays in the model until the runner stops. *)
+    let prepare (r:S.row) =
+      if outage then Alcotest.fail "a handoff never invokes the model";
+      next := r.id :: !next;
+      ignore (Promise.try_resolve finish () : bool);
+      Eio.Fiber.await_cancel () in
     Eio_main.run (fun env ->
       Eio.Time.with_timeout_exn env#clock 10. (fun () ->
         Eio.Switch.run (fun sw ->
-          let hooks = {(hooks ~starts:false ~prepare ~deliver) with error=(fun ~keeper:_ _ -> ())} in
+          let hooks = {(hooks ~prepare ~deliver) with error=(fun ~keeper:_ _ -> ())} in
           ignore (Runner.start ~changed ~sw db hooks);
           Promise.await complete)));
     let order a b =
@@ -321,7 +325,7 @@ let interrupted_handoff db reopen _ =
         (List.length !observed=4 && List.mem other.id !observed && List.mem discord.id !observed))
     else (
       check "the restarted transcript records the first answer" (List.rev !observed=[head.id]);
-      check "then the next speaker of the room runs" ((some (claim db)).id=follow.id)) in
+      check "then the runner starts the next speaker of the room" (!next=[follow.id])) in
   run ~outage:true;
   run ~outage:false
 ;;
@@ -384,8 +388,8 @@ let observer_is_not_an_owner db _ _ =
 ;;
 
 let retired_waiter db _ _ =
-  let older = create db { (input "old") with trace="retired" } in
-  let live = create db (input "current") in
+  let older = create db { (input ~resource:"playlist" "old") with trace="retired" } in
+  let live = create db (input ~resource:"playlist" "current") in
   check "a new lifetime skips older waiters" ((some (claim db)).id = live.id);
   check "an occupied resource spans lifetimes"
     (ok (S.claim db ~keeper ~trace:"retired" ~now:101.) = None);
@@ -441,10 +445,10 @@ let retired_trace db _ _ =
     ignore (Promise.try_resolve confirm () : bool);
     Ok receipt
   in
-  let prepare _ = Alcotest.fail "a changing owner cannot start work" in
+  let prepare _ = Alcotest.fail "nothing waits to start" in
   Eio_main.run (fun _ ->
     Eio.Switch.run (fun sw ->
-      ignore (Runner.start ~sw db (hooks ~starts:false ~prepare ~deliver));
+      ignore (Runner.start ~sw db (hooks ~prepare ~deliver));
       Promise.await confirmed));
   check "only current lifetime returned" (!delivered = [current.id]);
   check "old outcome remains durable" ((find db retired.id).phase = Ready Cancelled)
@@ -484,18 +488,16 @@ let parallel db _ _ =
 
 let worker_cancel db _ _ =
   let first = create db (input "stop") in
-  let second = create db (input "continue") in
   let entered, started = Promise.create () in
   let done_, finish = Promise.create () in
-  let cleaned = ref false and ran_after_exit = ref false in
+  let cleaned = ref false and cleaned_at_return = ref false in
   let prepare (r : S.row) =
-    if r.id = first.id then (
-      Promise.resolve started r;
-      Fun.protect ~finally:(fun () -> cleaned := true) Eio.Fiber.await_cancel)
-    else (ran_after_exit := !cleaned; Runner.Proposal (draft "next"))
+    Promise.resolve started r;
+    Fun.protect ~finally:(fun () -> cleaned := true) Eio.Fiber.await_cancel
   in
-  let deliver (r : S.row) ~receipt =
-    if r.id = second.id then Promise.resolve finish ();
+  let deliver _ ~receipt =
+    cleaned_at_return := !cleaned;
+    Promise.resolve finish ();
     Ok receipt
   in
   Eio_main.run (fun _ ->
@@ -504,7 +506,7 @@ let worker_cancel db _ _ =
       let r = Promise.await entered in
       ignore (ok (Runner.cancel runner r));
       Promise.await done_));
-  check "slot returned after exact worker cleanup" !ran_after_exit;
+  check "the stop returns after exact worker cleanup" !cleaned_at_return;
   check "one cancelled result" ((find db first.id).phase = Joined Cancelled)
 ;;
 
@@ -557,7 +559,7 @@ let damaged_partition db _ path =
   let r = some (claim db) in
   ignore (step db r (Begin_effect (draft "one", Authorized)));
   hide_record path head;
-  check "an index cannot release the slot" (Result.is_error (S.claim db ~trace:"lifetime" ~keeper ~now:102.));
+  check "an index cannot release the resource" (Result.is_error (S.claim db ~trace:"lifetime" ~keeper ~now:102.));
   let bad, record = Promise.create () and delivered, finish = Promise.create () in
   let prepare _ = Runner.Proposal (draft "ok") in
   let deliver (r : S.row) ~receipt =
@@ -574,14 +576,13 @@ let damaged_partition db _ path =
   check "independent keeper finishes" (ok (S.pending_for db ~keeper:"b") = [])
 ;;
 
-let transient_partition ~defer db _ path =
+let transient_partition db _ path =
   let question = create db (invitation "episode" "first") in
   let other = create db (input "independent") in
   let tail = create db (input "later") in
   let enter,started = Promise.create () and armed,go = Promise.create () in
   let restored,repair = Promise.create () and completed,finish = Promise.create () in
-  let checks = ref 0 and timers = ref 0 and done_ = ref 0 and order = ref [] in
-  let sleep _ = incr timers; Eio.Fiber.await_cancel () in
+  let checks = ref 0 and done_ = ref 0 and order = ref [] in
   let prepare (r:S.row) =
     order := r.id :: !order;
     if r.id = other.id then (Promise.resolve started ();Promise.await armed);
@@ -592,12 +593,11 @@ let transient_partition ~defer db _ path =
       Promise.await enter;
       hide_record path question;
       Promise.resolve go ();
-      if defer then Runner.Wait_for_station
-      else Runner.Prepared (fun _ -> Alcotest.fail "first payload cannot run"))
+      Runner.Wait_for_station)
     else Runner.Prepared prepare in
   let deliver _ ~receipt =
     incr done_;
-    if !done_ = (if defer then 2 else 3) then Promise.resolve finish ();
+    if !done_ = 2 then Promise.resolve finish ();
     Ok receipt in
   let error ~keeper:name why =
     if name = Some keeper && not (Promise.is_resolved restored) then (
@@ -610,16 +610,12 @@ let transient_partition ~defer db _ path =
   in
   Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
     Eio.Switch.run (fun sw ->
-      let runner = Runner.start ~sleep ~sw db {(hooks ~prepare ~deliver) with panel;error} in
+      let runner = Runner.start ~sw db {(hooks ~prepare ~deliver) with panel;error} in
       Promise.await restored;
       Runner.signal runner;
       Promise.await completed)));
-  if defer then (
-    check "unrelated signal cannot retry an unready station" (!checks = 1);
-    check "later work can still run" (List.rev !order = [other.id;tail.id]))
-  else (
-    check "priority survives an unreadable partition" (!checks = 2 && !timers = 1);
-    check "fresh confirmation beats later work" (List.rev !order = [other.id;question.id;tail.id]))
+  check "unrelated signal cannot retry an unready station" (!checks = 1);
+  check "later work can still run" (List.rev !order = [other.id;tail.id])
 ;;
 
 let journal_disappears ~missing db _ path =
@@ -789,7 +785,7 @@ let slow_capture db _ _ =
     Eio.Switch.run (fun sw ->
       ignore (Runner.start ~sw db {(hooks ~prepare ~deliver) with capture});
       Promise.await all)));
-  check "slow station consumes no model capacity" (List.rev !arrivals = [independent.id; original.id; next.id]);
+  check "a slow station read does not hold up independent work" (List.rev !arrivals = [independent.id; original.id; next.id]);
   check "conversation resolved in ticket order" (List.rev !same_thread = ["first snapshot"; "second snapshot"])
 ;;
 
@@ -900,7 +896,7 @@ let restart_readiness db reopen _ =
       Promise.await second;
       Eio.Fiber.yield ();
       let waiting = find db pending.id in
-      check "slot returned" (waiting.phase = Waiting);
+      check "the deferred question waits again" (waiting.phase = Waiting);
       for n=1 to 8 do
         let input = input ~owner:"other" (string_of_int n) in
         let row = match ok (Runner.submit runner input) with
@@ -1096,11 +1092,10 @@ let () =
     "isolation", [case "observer failure cannot own a write" observer_is_not_an_owner;
                   case "damaged live partition and healthy owner" damaged_partition;
                   case "unresolved retirement must match journal" damaged_observation;
-                  case "priority survives a failed scan" (transient_partition ~defer:false);
                   case "lost journal returns before write" (journal_disappears ~missing:1);
                   case "journal returns after failed recovery write" (journal_disappears ~missing:2);
                   case "ongoing outage waits for readiness" (journal_disappears ~missing:3);
-                  case "deferred read survives a failed scan" (transient_partition ~defer:true);
+                  case "deferred read survives a failed scan" transient_partition;
                   case "hook local cancellation" cancellation_isolation;
                   case "workspace incidence" workspace];
     "supervisor", [case "retired unresolved conversation" retired_hold;
@@ -1127,5 +1122,5 @@ let () =
                 case "reverse completion and durable pockets" ordering;
                 case "uncertain remote effect after restart" recovery;
                 case "cancellation and late worker" cancellation;
-                case "damaged journal cannot grant a new slot" damage]]
+                case "damaged journal cannot grant a new claim" damage]]
 ;;

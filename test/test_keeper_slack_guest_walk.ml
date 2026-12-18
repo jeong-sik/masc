@@ -557,7 +557,7 @@ let test_fork_replay_and_delivery () =
             |> Result.map_error Owners.command_error_to_string |> require |> Option.get);
           let store = stored (Store.open_store ~directory:(Common.masc_dir_from_base_path ~base_path)) in
           let hooks : Runner.hooks =
-            { now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 0)
+            { now=Unix.gettimeofday; io={run=(fun f -> f ())}
             ; capture=(fun _ -> fail "unexpected capture")
             ; panel=(fun ~owner:_ ~same_station:_ _ -> fail "unexpected panel preflight")
             ; active_owner=(fun ~keeper:_ -> None); prepare=(fun ~owner:_ _ -> fail "unexpected start")
@@ -665,7 +665,7 @@ let test_fork_replay_and_delivery () =
           refused (call "keeper_fork_status" include_prior);
           refused (call "keeper_fork_status" (`Assoc ["include_proposal",`Bool true]));
           refused (call "keeper_fork_cancel" include_prior);
-          let running = stored (Store.claim store ~keeper ~trace ~slots:1 ~now:3.) |> Option.get in
+          let running = stored (Store.claim store ~keeper ~trace ~now:3.) |> Option.get in
           let prior = stored (Store.change store ~now:4. running
              (Propose {text="the earlier answer"; runtime="test"; input_tokens=None; output_tokens=None})) in
           ignore (stored (Store.change store ~now:5. prior (Acknowledge (Option.get (Store.receipt prior)))));
@@ -674,7 +674,7 @@ let test_fork_replay_and_delivery () =
           Keeper_registry.mark_turn_finished ~observation_token ~base_path keeper;
           check bool "turn progress really changed" true
             (Option.is_some executing && executing <> Keeper_execution_basis.capture ~base_path ~keeper_name:keeper);
-          let running = stored (Store.claim store ~keeper ~trace ~slots:1 ~now:6.) |> Option.get in
+          let running = stored (Store.claim store ~keeper ~trace ~now:6.) |> Option.get in
           let following = stored (Store.change store ~now:7. running
              (Propose {text="later answer";runtime="test";input_tokens=None;output_tokens=None})) in
           let event = require (Keeper_fork_join.stimulus following ~receipt:(Option.get (Store.receipt following))) in

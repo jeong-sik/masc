@@ -2986,11 +2986,11 @@ let keeper_github_cmd =
     [ login; set_token; status; logout ]
 
 let identity_cmd =
+  let provider_arg =
+    let doc = "Declaration id, as in config/identity/<id>.toml." in
+    Arg.(required & pos 0 (some string) None & info [] ~docv:"PROVIDER" ~doc)
+  in
   let probe =
-    let provider_arg =
-      let doc = "Declaration id, as in config/identity/<id>.toml." in
-      Arg.(required & pos 0 (some string) None & info [] ~docv:"PROVIDER" ~doc)
-    in
     Cmd.v
       (Cmd.info "probe"
          ~doc:
@@ -3001,9 +3001,27 @@ let identity_cmd =
         $ base_path
         $ provider_arg)
   in
+  let attach =
+    let keeper_arg =
+      let doc = "Keeper to attach the provider to." in
+      Arg.(required & opt (some string) None & info [ "keeper" ] ~docv:"KEEPER" ~doc)
+    in
+    Cmd.v
+      (Cmd.info "attach"
+         ~doc:
+           "Ask the running server to attach a Keeper to a declared provider, as the Keeper's \
+            screen does. Prints the sign-in URL when the provider needs one.")
+      Term.(
+        const (fun base_path port keeper provider_id ->
+          Masc_cli_identity.attach ~base_path ~port ~keeper ~provider_id)
+        $ base_path
+        $ port
+        $ keeper_arg
+        $ provider_arg)
+  in
   Cmd.group
     (Cmd.info "identity" ~doc:"Outside services a workspace declares for its Keepers.")
-    [ probe ]
+    [ probe; attach ]
 
 let build_commit_cmd_exit () =
   match Build_identity.embedded_commit with

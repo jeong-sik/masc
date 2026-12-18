@@ -172,6 +172,12 @@ let get_with_session_refresh ~clock ~url server =
   with_session_refresh ~clock ~status:fst server (fun ~headers ->
     Masc_http_client.get_sync ~clock ~url ~headers ())
 
+let post_json ~clock ~timeout_sec server ~path body =
+  let body = Yojson.Safe.to_string body in
+  with_session_refresh ~clock ~status:fst server (fun ~headers ->
+    Masc_http_client.post_sync ~clock ~timeout_sec ~url:(server.origin ^ path)
+      ~headers ~body ())
+
 let render_voice ~clock server ~agent_id ~message =
   let open Result.Syntax in
   let body = Yojson.Safe.to_string (`Assoc [ "agent", `String agent_id; "message", `String message ]) in

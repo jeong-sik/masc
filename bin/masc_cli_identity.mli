@@ -10,3 +10,13 @@ val probe : base_path:string -> provider_id:string -> int
     ([sign_in_needed] or [answers_without_credential]), 1 when it did not
     answer or answered something else, 2 when the declaration is missing or
     unreadable. *)
+
+val attach : base_path:string -> port:int -> keeper:string -> provider_id:string -> int
+(** Ask the running server of [base_path] to attach [keeper] to the declared
+    provider, the same request the Keeper's screen sends, signed with the
+    local-operator session [masc login] keeps. The server resolves the
+    declaration and decides how: a provider that needs a browser sign-in
+    answers with the URL to open; any other is attached by the request, and
+    the lines name how many tools it has. Returns 0 when the server attached
+    it or started the sign-in, 1 when no server holds the workspace, the
+    server refused, or no answer came back. *)

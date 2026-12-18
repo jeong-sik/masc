@@ -421,7 +421,9 @@ let subscribe heard =
 ;;
 
 (* Each subscriber hears a state the zone has published already, so what one
-   raises is its own defect and the commit goes on. *)
+   raises is its own defect: it is logged and the commit goes on. A
+   cancellation or a fatal error is raised again, as from any other step of
+   the commit. *)
 let tell publication =
   List.iter
     (fun subscriber ->

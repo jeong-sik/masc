@@ -100,7 +100,7 @@ val load_of_person
 (** Whether a state the authorization zone published can change what
     {!load} answers to a person who read it already. A block can: a blocked
     account hides its Runtimes. So can a record of the accounts, of their
-    removals, of the Runtimes, of the people and of a cancelled block. *)
+    removals, of the Runtimes and of the people. *)
 val changes_the_list : Authz_zone.publication -> bool
 
 (** [subscribe_changed changed] calls [changed] after each zone publication

@@ -37,7 +37,9 @@ let subscribe_written written =
 ;;
 
 (* Each subscriber hears of a change that is on disk already, so what one
-   raises is its own defect and the call answers as it would have. *)
+   raises is its own defect: it is logged and the call answers as it would
+   have. A cancellation or a fatal error is raised again, in place of the
+   answer of the call. *)
 let tell_written () =
   List.iter
     (fun subscriber ->

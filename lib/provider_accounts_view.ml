@@ -202,13 +202,19 @@ let load_of_person ~base_path (state : Authz_state.t) user_id =
 module K = Authz_record.Kind
 
 let changes_the_list = function
+  (* A new block hides the Runtimes of its account when it is on a
+     credential, and the publication does not name the subject. *)
   | Authz_zone.Held -> true
   | Authz_zone.Recorded kind ->
     (match kind with
      (* What [load] reads: the accounts and their owners, the removals, the
-        Runtimes a person owns, the membership and the standing of the
-        person, and the blocks on a credential, which a cancel drops. *)
-     | K.Provider_account | K.Purge | K.Runtime | K.Principal | K.Revocation_cancel -> true
+        Runtimes a person owns and the membership of the person, which a
+        delete of the person drops. *)
+     | K.Provider_account | K.Purge | K.Runtime | K.Principal -> true
+     (* A cancel drops a block only on a subject with an owner behind it, an
+        invite, a registration or a person ([Authz_state.owner_behind]).
+        [load] reads only the blocks on a credential. *)
+     | K.Revocation_cancel -> false
      (* A grant, and its revocation: a permission revocation takes a grant
         and no other subject. [load] reads the Runtimes by their owner. *)
      | K.Runtime_grant | K.Permission_revocation -> false

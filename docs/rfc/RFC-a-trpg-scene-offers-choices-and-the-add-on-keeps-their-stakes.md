@@ -25,7 +25,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 - 자리는 선택지 하나를 고르고, 그 선택지를 어떻게 하는지 자기 말로 적는다.
 - 라운드의 선언이 다 모이면 TRPG Add-on 이 선택지와 주사위로 결과를 계산한다. 모델은 그 결과를 이야기로 쓰고, 결과를 바꾸지 못한다.
 - 캠페인에는 목표 칸과 위험 칸이 있다. 성공은 목표 칸을, 실패는 위험 칸을 채운다. 목표 칸이 차면 목표를 이루고, 위험 칸이 차면 놓친다.
-- 라운드마다 두 칸 중 하나 이상이 반드시 오르므로, 캠페인은 정해진 라운드 수 안에 끝난다. 이것은 Rocq 정리로 둔다.
+- 라운드마다 두 칸 중 하나 이상이 반드시 오르므로, 끝은 정해진 라운드 수 안에 정해진다. 이것은 Rocq 정리로 둔다.
 
 코어(`lib/`·`bin/`·대시보드)는 바뀌지 않는다.
 바뀌는 곳은 `addons/trpg-table/`(사건, 흐름, 질문, 낭독 스키마와 프롬프트, 룰셋, 투영, `lane.toml`, 화면, Skill), 프리셋 그룹 지시문, 안내서, `proofs/trpg_rules/`, `scripts/ci/` 다.
@@ -40,7 +40,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
   - `ended` 가 참이면 이야기가 끝난다(`flow.py:314-315`).
 - Keeper 자리는 `trpg_turn` 으로 `round`, `intent`, `ability` 를 낸다(`exports.py:47-53`). 자리가 능력을 고르고, Add-on 은 장면의 `dc` 로 굴린다(`flow.py:196`). Keeper 자리의 선언은 늘 굴린다.
 - 운영자 자리는 Declare 동작을 쓰지 않는다(`flow.py:187-188`). Add-on 이 묻는 두 질문, 하려는 일과 능력에 답해 선언한다(`asks.py:70-83`, `flow.py:82-91`). 운영자 자리만 물러설 수 있다. 하려는 일을 비워 두면 굴리지 않는다.
-- 캠페인이 끝나는 길은 넷이다. 낭독이 `ended` 를 참으로 답할 때, 캐릭터가 하나 이상 있고 모두 쓰러졌을 때(`flow.py:318`), 거절된 낭독 뒤 운영자가 끝낼 때(`flow.py:346-347`), 낭독 요청이 틀에 맞지 않을 때(`flow.py:401`)다.
+- 캠페인이 끝나는 길은 여섯이다. 낭독이 `ended` 를 참으로 답할 때, 캐릭터가 하나 이상 있고 모두 쓰러졌을 때(`flow.py:318`), 거절된 낭독 뒤 운영자가 「끝」을 고를 때(`flow.py:346-347`), 그 결정 질문이 답 없이 끝날 때(`flow.py:334-336`), 운영자의 답을 기록에 못 쓸 때(`flow.py:296-298`), 낭독 요청이 틀에 맞지 않을 때(`flow.py:401`)다.
 
 ### 1.2 운영 기록에서 센 것
 
@@ -76,7 +76,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 결산 RFC(`a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one`)는 캠페인 폴더, 목표, `then`, 끝 합타입 `Ending`, 결산과 점수, 다음 판을 정한다.
 이 RFC 는 그중 「무엇이 끝을 정하나」를 바꾼다.
 결산 RFC 는 낭독 답의 `story` 로 끝을 정했다. 이 RFC 에서는 목표 칸과 위험 칸이 정한다(§4).
-결산 RFC 의 §0, §3.2, §3.3, §4.1, §4.3, §6.3, §7, §9 를 이 RFC 에 맞춰 같이 고쳤다.
+결산 RFC 의 §0, §2.3, §3.2, §3.3, §4.1, §4.3, §6.3, §7, §9, §11 을 이 RFC 에 맞춰 같이 고쳤다.
 
 ## 2. 선택지
 
@@ -114,7 +114,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 - 선택지는 2개 이상 4개 이하다.
 - 선택지들이 쓰는 능력은 두 가지 이상이다. 한 장면의 모든 선택지가 같은 능력이면, 점수가 높은 자리가 늘 유리한 지금과 같아진다.
 - 두 선택지의 `ability`, `dc`, `gain`, `hp_delta`, `danger`, `item` 이 모두 같으면 답을 거절한다. 글만 다른 선택지는 고를 이유가 없다.
-- 마지막 낭독(§4.3)의 답은 선택지 대신 `epilogue` 하나다.
+- 마지막 낭독(§4.3)의 답은 `narration` 과 `epilogue` 다. 선택지는 없다.
 - 이름은 `options` 다. 패키지에는 이미 운영자 질문의 `Choice` 와 `Chose` 가 있다(`asks.py`, `flow.py:82-91`).
 
 ### 2.2 스키마와 검사
@@ -123,7 +123,9 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 그래서 두 스키마의 몫을 나눈다.
 
 - **패키지 스키마**: 모든 룰셋을 덮는 넓은 모양이다.
-  - 장면 답과 마지막 낭독 답 둘을 다 받는 모양이다. `options` 는 `maxItems: 4` 만 두고 `minItems` 는 두지 않는다. 마지막 낭독의 답이 이 스키마에 걸리지 않게 하기 위해서다.
+  - 최상위 `oneOf` 에 닫힌 객체 둘을 둔다. 장면 답(`narration`, `situation`, `options`)과 마지막 답(`narration`, `epilogue`)이다. 호스트의 패키지 스키마 검사는 `oneOf` 를 받고 `anyOf` 는 받지 않는다(`lib/lane_addon/lane_addon_manifest.ml:113`).
+  - 장면 갈래의 `options` 는 `minItems: 2`, `maxItems: 4` 다.
+  - 지금 `scenes.bounds_of`(`scenes.py:41`)와 `narrate.draft_of`(`narrate.py:145`)는 한 모양만 읽는다. 두 갈래를 읽게 바꾼다.
   - `ability` 는 열거 없는 글이다. 기록에 담긴 룰셋이 패키지에 없는 능력을 쓸 수 있기 때문이다(룰셋 RFC §2.2·§2.5).
   - `scenes.covered` 는 `gain`, `danger`, `hp_delta` 범위까지 덮는지 본다(`scenes.py:48-57`, `events.py:303`).
 - **요청 스키마**: 요청마다 그 캠페인 룰셋으로 채운다. 지금 `scenes.schema_of` 가 `dc` 와 `hp_delta` 범위를 채우는 것과 같다(`scenes.py:70-78`).
@@ -131,7 +133,8 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
   - 마지막 낭독 요청: `narration` 과 `epilogue` 만 받는 모양이다.
 - **Python 검사**: 호스트 스키마로 나타낼 수 없는 것은 답을 읽을 때 Python 이 본다.
   - 같은 선택지 둘, 능력이 한 가지뿐인 선택지 목록
-  - 공백뿐인 `text`·`item`·`epilogue`(스키마의 `minLength` 는 공백을 받는다)
+  - 공백뿐인 `narration`·`situation`·`text`·`item`·`epilogue`(스키마의 `minLength` 는 공백을 받는다)
+  - 선택지의 `dc`, `gain`, `danger`, `hp_delta` 가 기록에 담긴 룰셋 범위 안인지. 지금도 `dc` 와 HP 범위는 Python 이 다시 본다(`narrate.py:153`, `:163`).
   - `ability` 가 기록에 담긴 룰셋에 있는지
 - 틀린 답은 지금처럼 거절된 낭독이 된다. 운영자가 「다시」를 고르면 까닭을 붙여 다시 청한다(`flow.py:94-98`, `flow.py:326-349`).
 
@@ -143,7 +146,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 - `ability` 는 받지 않는다. 고른 선택지가 정한다.
 - Add-on 은 선택지의 `ability` 와 `dc` 로 굴린다. 굴리는 법은 룰셋 그대로다(`rules.check`).
 - 여러 자리가 같은 선택지를 골라도 된다. 자리마다 따로 굴린다.
-- 운영자가 대시보드 Add-ons 의 Declare 동작으로 Keeper 자리 대신 선언할 때도 같은 칸을 쓴다. 양식은 Add-on 의 액션 스키마에서 나오므로 대시보드 코드는 바뀌지 않는다(`dashboard/src/workspaces/runtime/addon-instance-detail.ts:127-200`).
+- 운영자가 대시보드 Add-ons 의 Declare 동작으로 Keeper 자리 대신 선언할 때는 `seat`, `option`, `intent` 를 넣는다. 지금처럼 `round` 는 받지 않는다. 양식은 Add-on 의 액션 스키마에서 나오므로 대시보드 코드는 바뀌지 않는다(`dashboard/src/workspaces/runtime/addon-instance-detail.ts:127-200`).
 
 ### 2.4 운영자 자리
 
@@ -173,7 +176,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 
 라운드 전체로 하나를 더 본다.
 
-- 아무도 굴리지 않은 라운드는 위험 칸이 룰셋 `tracks.idle` 만큼 오른다. 머뭇거린 대가다. 운영자 자리만 물러섰거나, 겜마가 선언 없이 라운드를 닫은 경우다.
+- 아무도 굴리지 않은 라운드는 위험 칸이 룰셋 `tracks.idle` 만큼 오른다. 머뭇거린 대가다. 선언이 운영자 자리의 물러서기뿐이거나, 겜마가 선언 없이 라운드를 닫은 경우다.
 
 같은 선택지를 둘이 골라 둘 다 성공해도 목표 칸은 한 번만 오른다.
 둘이 함께하면 한 사람이라도 성공할 확률이 높아진다.
@@ -186,11 +189,13 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 다시 보기와 결산도 같은 함수로 계산한다.
 
 - `SceneNarrated` 에서 `dc`, `prompt`, `effects`, `ended` 를 빼고 `options` 를 더한다. 언제나 2~4개다.
-- `Declared` 에서 `ability` 를 빼고 `option` 을 더한다. 굴린 선언은 `option` 과 `roll` 을 둘 다 갖고, 물러선 선언은 둘 다 갖지 않는다.
+- `Declared` 의 `ability` 와 `roll` 을 합타입 하나로 바꾼다. `Rolled(option, roll)` 이나 `HeldBack` 이다. 선택지 번호와 굴림 중 하나만 있는 선언은 나타낼 수 없다.
 - 접기는 이런 기록을 거절한다.
   - `roll` 의 난이도가 고른 선택지의 `dc` 와 다른 선언
   - 장면에 없는 번호를 고른 선언
+  - 선택지 숫자가 기록에 담긴 룰셋 범위 밖인 장면
   - 정해진 끝(§4.2)과 다른 갈래의 `Ended`
+  - 끝이 정해진 뒤의 선언, 자리 앉기, 라운드 닫기
 - 리더는 모르는 필드와 빠진 필드를 거절한다. 옛 기록은 읽지 않는다(§7).
 
 ### 3.4 낭독 요청
@@ -241,7 +246,9 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 
 - Add-on 은 마지막 낭독을 청한다. 요청에는 정해진 끝(`goal_met`·`goal_missed`·`party_down`)과 그 라운드의 결과를 싣는다.
 - 답을 받으면 한 줄에 `Epilogue(round_no, narration, epilogue)` 와 `Ended(ending)` 을 쓴다.
-- 마지막 낭독이 거절돼 운영자가 끝내거나, 마지막 요청이 틀에 맞지 않으면, `Epilogue` 없이 정해진 갈래로 `Ended` 를 쓴다. 정해진 끝은 `StoppedByOperator` 나 `Broken` 으로 바뀌지 않는다.
+- 끝이 정해진 뒤에는 `Ended` 를 쓰는 모든 길이 정해진 갈래를 쓴다. 마지막 낭독이 거절된 뒤 운영자가 「끝」을 고를 때, 그 결정 질문이 답 없이 끝날 때, 운영자의 답을 기록에 못 쓸 때, 마지막 요청이 틀에 맞지 않을 때, End 동작(§4.4)이 그 길이다. 이때는 `Epilogue` 없이 `Ended` 만 쓴다. 마지막 이야기가 없는 까닭은 앞의 `narration_refused`·`decision_answered` 줄에 남는다.
+- 그래서 끝이 정해진 캠페인의 `Ended` 는 `StoppedByOperator` 나 `Broken` 이 되지 않는다. 결산 RFC §5.2 의 다음 판 판정도 정해진 갈래를 읽는다. 마지막 요청이 틀에 맞지 않았어도 `then` 이 `next` 면 다음 캠페인이 열린다. 그 캠페인의 첫 요청도 틀에 맞지 않으면 그 캠페인이 `Broken` 으로 끝나 고리가 멈춘다(`flow.py:160`).
+- 끝이 정해진 뒤에는 Sit, Declare, Resolve 를 거절한다. 정해진 `PartyDown` 뒤에 운영자가 앉으면, 결산에 서 있는 캐릭터가 생겨 `survivor` 점수가 붙기 때문이다(`flow.py:221-242`).
 - `SceneNarrated` 는 언제나 선택지를 가진 장면이다. 마지막 이야기는 `Epilogue` 에만 있다.
 
 ### 4.4 운영자가 끝내기
@@ -250,7 +257,9 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 이 RFC 에서는 모델이 끝을 정하지 않는다.
 그래서 운영자의 `End` 동작을 더한다.
 
-- `End` 는 대시보드 Add-ons 의 액션 양식에만 있다. Keeper 도구로 내보내지 않는다.
+- `End` 는 `lane_act` 로 부르는 동작이다. Keeper 도구(`trpg_*`)로는 내보내지 않는다.
+- `act` 요청에는 부른 쪽이 없다(`server.py:224-233`). 대시보드의 액션 양식이든 `masc_lane_act` 든, 부를 수 있으면 누구나 End 를 부른다. Open, Declare, Resolve 도 지금 같은 길이다. 그래서 `StoppedByOperator` 의 뜻은 「운영 동작으로 끝남」이다.
+- 질문이 열려 있는 동안에는 End 를 거절한다. `Ended` 뒤에는 Add-on 이 요청 목록을 비우므로(`flow.py:258-259`), 열린 질문을 둔 채 끝내면 호스트에 질문이 남는다. 결정 질문은 그 질문의 「끝」으로 답하고, 운영자 자리 질문은 답하거나 물러선 뒤 End 를 부른다.
 - 진행 중이고 끝이 정해지지 않았으면 `Ended(StoppedByOperator)` 를 쓴다.
 - 끝이 정해져 마지막 낭독을 기다리는 중이면 정해진 갈래로 `Ended` 를 쓴다.
 - 프롬프트의 「운영자가 이야기를 멈추라고 하면 이 장면이 마지막이다」는 지운다. 운영자의 말은 장면을 어떻게 쓸지만 바꾼다.
@@ -263,7 +272,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 - 아무도 굴리지 않은 라운드는 `idle`(1 이상)을 올린다.
 
 두 칸이 모두 차지 않았으면 두 값의 합은 많아야 `goal + danger - 2` 다.
-그래서 끝은 늦어도 `goal + danger - 1` 번째 라운드를 닫을 때 정해진다. `basic` 이면 11 번째다.
+그래서 끝은 늦어도 `goal + danger - 1` 번째 라운드의 결과를 계산할 때(§3.1) 정해진다. `basic` 이면 11 번째다.
 지금은 낭독이 끝내지 않으면, 모두 쓰러지거나 운영자가 끝낼 때까지 캠페인이 이어진다.
 
 ## 5. 보이는 곳
@@ -285,7 +294,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 
 - `trpg/scene` 행은 `dc`, `prompt` 대신 `options` 를 싣는다(`projection.py:55-57`).
 - 진행 중인 칸 값은 `trpg/table` 행에 싣는다. 라운드마다 바뀌는 값이기 때문이다.
-- `trpg/campaigns` 행에는 끝난 캠페인의 칸 마지막 값만 싣는다. 결산 RFC §4.3 에서 진행 중인 행은 열 때 정해지는 칸만 싣기로 했다. 그래야 겜마를 깨우는 출력이 라운드마다 바뀌지 않는다.
+- `trpg/campaigns` 행에는 끝난 캠페인에만 칸 값을 싣는다. 그 값은 끝났을 때의 값이다. 진행 중인 캠페인의 행에는 칸 값이 없다. 결산 RFC §4.3 에서 진행 중인 행은 열 때 정해지는 칸만 싣기로 했다. 그래야 겜마를 깨우는 출력이 라운드마다 바뀌지 않는다.
 - `lane.toml` 의 readings 에서 `dc`·`prompt` 두 줄을 지우고 `options`, 목표 칸, 위험 칸을 더한다.
 - `End` 동작은 `lane.toml` 의 actions 에 단추로 두지 않는다. 운영자는 액션 양식에서 고른다.
 
@@ -301,17 +310,20 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
   - 캐릭터의 능력과 지금 HP, 두 칸의 값을 보고 고른다.
   - 그 선택지를 어떻게 하는지 `intent` 에 쓴다.
 - 겜마 지시문은 바뀌지 않는다. 겜마는 지금처럼 라운드를 닫는다.
-- 이미 적용한 그룹의 지시문은 판을 올려도 바뀌지 않는다(`lib/patchbay_templates.mli:9-12`). 운영자가 한 번 고친다. 결산 RFC §7 의 겜마 지시문을 고치는 단계에서 함께 한다.
+- 이미 적용한 그룹의 지시문은 패키지를 운영에 올려도 바뀌지 않는다(`lib/patchbay_templates.mli:9-12`). 운영자는 패키지를 올리는 그 자리에서 파티 그룹 지시문을 새 템플릿 문장으로 바꾼다(§7).
+- 옛 파티 지시문은 `ability` 를 보내라고 한다(`config/patch-templates/preset-trpg-table/groups/trpg-party.toml:4`). 그대로 두면 새 `trpg_turn` 이 모든 선언을 거절하고, 굴린 자리가 없는 라운드마다 위험 칸만 오른다.
 
-## 7. 판 올리기
+## 7. 운영에 올리기
 
 `scene_narrated`, `declared` 의 모양과 룰셋 파일이 바뀐다.
 옛 기록은 읽지 않는다(Fresh state required).
 
 결산 RFC 도 기록 모양(층 2)과 룰셋 파일(`points`, 층 3)을 바꾼다.
 기록은 룰셋을 통째로 담고, 룰셋 리더는 키를 정확히 맞춘다(`rulesets.py:27`, `events.py:296-304`).
-그래서 운영 판은 결산 RFC 층 2·3 과 이 RFC 층 2·3 이 모두 main 에 들어간 뒤 한 번 올린다.
-운영자는 옛 기록을 한 번만 치운다.
+그래서 패키지는 결산 RFC 층 2·3 과 이 RFC 층 2·3 이 모두 main 에 들어간 뒤 운영에 한 번 올린다.
+옛 `log.jsonl` 은 그 자리에 남고 읽히지 않는다(결산 RFC §2.3). 기록 모양이 바뀌는 때를 한 번으로 모은다.
+
+운영자는 그 자리에서 파티 그룹 지시문을 새 템플릿 문장으로 바꾼다(§6).
 
 ## 8. Rocq
 
@@ -328,7 +340,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 |---|---|---|
 | R1 | 선언의 순서를 바꿔도 칸 값과 자리마다의 HP 는 같다. 순서가 정하는 것은 `item` 을 받는 자리뿐이다 | |
 | R2 | 닫힌 라운드마다 목표 칸과 위험 칸의 합이 1 이상 오른다 | A7, A8, A9 |
-| R3 | 끝은 늦어도 `goal + danger - 1` 번째 라운드를 닫을 때 정해진다 | A7, A8, A9 |
+| R3 | 끝은 늦어도 `goal + danger - 1` 번째 라운드의 결과를 계산할 때 정해진다 | A7, A8, A9 |
 | R4 | 같은 선택지에서 성공이 여럿이어도 목표 칸은 `gain` 만큼만 오른다 | |
 | R5 | `PartyDown` 과 `GoalMet` 은 같은 라운드에 함께 정해지지 않는다. 캐릭터가 없으면 `PartyDown` 이 아니다 | |
 | L4 | (지금 법칙을 유지) 선택지 결과를 몇 번 적용해도 HP 는 0 이상 최대 HP 이하이고 오르지 않는다. 쓰러진 자리는 다시 일어서지 않는다 | A5 |
@@ -347,7 +359,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 ## 9. 측정
 
 운영에 나간 뒤 캠페인 기록에서 센다. §1.2 와 같은 방법이다.
-지금 코드에는 선택지가 없으므로, 아래 값은 새 코드에서만 나온다.
+처음 세 줄은 선택지가 있어야 나오는 값이다.
 
 | 무엇 | 지금 | 바라는 값 |
 |---|---|---|
@@ -355,7 +367,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 | 고른 선택지 번호의 분포 | 없음 | 한 번호가 80% 를 넘지 않음 |
 | 같은 라운드에 두 자리가 서로 다른 선택지를 고른 비율 | 없음 | 기록만 한다 |
 | 거절된 낭독 수 / 낭독 요청 수 | 12-16 판: 1 / 11 | 늘지 않음 |
-| 끝이 정해진 라운드 | 12-16 판: 낭독이 9 라운드 뒤 끝냄 | 11 이하(R3) |
+| 끝이 정해진 라운드 | 12-16 판: 낭독이 9 라운드 뒤 끝냄 | 구현이 R3 를 지키는지 본다 |
 
 - 한 번호가 80% 를 넘으면 선택지가 서로 다르지 않다는 뜻이다. 프롬프트나 룰셋 범위를 다시 본다.
 - 거절된 낭독은 하나하나가 운영자의 답을 기다리는 멈춤이다. 늘면 모델이 선택지 스키마를 못 맞추는 것이다. 까닭(`narration_refused.reason`)을 모아 본다.
@@ -365,13 +377,15 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 
 | 층 | 내용 | 바뀌는 곳 |
 |---|---|---|
-| 1 | Rocq: R1~R5, L4 수정, A7~A9 와 버그 모델, 추출, 대조 시험 | `proofs/trpg_rules/`, `scripts/ci/` |
-| 2 | 패키지: 낭독 스키마 둘, 사건(`options`, `option`, `Epilogue`), 결과 계산, 끝, 낭독 요청과 프롬프트, 룰셋 `tracks`·`option`, `trpg_turn`, Declare 와 `End` 동작, 운영자 질문, 투영과 readings, 시험 | `addons/trpg-table/` |
+| 1 | Rocq: R1~R5, L4 수정, A7~A9 와 버그 모델, 추출. 룰셋 리더의 `tracks`·`option` 과 하한, `basic.json`, 룰셋 대조 시험 | `proofs/trpg_rules/`, `addons/trpg-table/rulesets.py`, `addons/trpg-table/rulesets/`, `scripts/ci/` |
+| 2 | 패키지: 낭독 스키마 둘, 사건(`options`, `option`, `Epilogue`), 결과 계산, 끝, 낭독 요청과 프롬프트, 룰셋 규칙 문장, `trpg_turn`, Declare 와 `End` 동작, 운영자 질문, 투영과 readings, 시험, 결과 계산 대조 시험 | `addons/trpg-table/`, `scripts/ci/` |
 | 3 | 화면, Skill, 파티 그룹 지시문, 안내서 | `addons/trpg-table/screen*`, `addons/trpg-table/skills/`, `config/patch-templates/preset-trpg-table/`, `docs/guides/trpg-table.md` |
 
 - 층 2 는 결산 RFC 층 2 다음에 연다.
-- 운영 판은 §7 대로 네 층(결산 RFC 2·3, 이 RFC 2·3)이 모두 들어간 뒤 올린다.
+- 층 1 은 룰셋 리더를 같이 바꾼다. 룰셋 대조 시험은 Rocq 의 버그 룰셋마다 Python 리더가 거절하는지 본다(`scripts/ci/tests/test_rocq_trpg_rules.py:36-43`, `:274`). 그래서 Rocq 의 가정을 더하는 층에서 리더도 그 가정을 검사해야 시험이 통과한다.
 - 층 1 은 결산 RFC 층 1 과 따로 연다. 스위트가 다르다.
+- 결과 계산의 대조 시험은 Python 결과 함수가 생기는 층 2 에 둔다.
+- 패키지는 §7 대로 네 층(결산 RFC 2·3, 이 RFC 2·3)이 모두 main 에 들어간 뒤 운영에 올린다. 층 1 만 들어간 main 의 패키지도 룰셋 파일이 바뀌어 옛 기록을 읽지 못한다. 운영에는 올리지 않는다.
 
 ## 11. 이 RFC 밖의 것
 

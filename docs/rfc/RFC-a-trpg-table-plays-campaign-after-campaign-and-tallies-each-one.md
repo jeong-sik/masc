@@ -122,7 +122,7 @@ Add-on 의 상태는 셋이다.
 
 Add-on 은 `log.jsonl` 을 읽지 않는다.
 옮기는 코드도, 옛 꼴을 읽는 리더도 두지 않는다.
-판을 올린 Add-on 은 `Empty` 에서 시작한다.
+운영에 올린 Add-on 은 `Empty` 에서 시작한다.
 옛 파일은 지난 기록으로 그 자리에 남는다.
 changelog 에 `Fresh state required` 로 적는다.
 
@@ -165,10 +165,10 @@ changelog 에 `Fresh state required` 로 적는다.
 
 ```
 Ending =
-  | GoalMet               목표 칸이 참
-  | GoalMissed            위험 칸이 참
+  | GoalMet               목표 칸이 찼다
+  | GoalMissed            위험 칸이 찼다
   | PartyDown             캐릭터가 하나 이상 있고 모두 쓰러짐
-  | StoppedByOperator     운영자가 끝냄: 거절된 낭독 뒤 「끝」, 또는 End 동작
+  | StoppedByOperator     운영 동작으로 끝남: 거절된 낭독 뒤 「끝」, 또는 End 동작
   | Broken(cause, detail) Add-on 이 더 갈 수 없어 끝남
 
 cause =
@@ -352,12 +352,12 @@ wake = "now"
 
 Add-on 을 OCaml 로 옮기면 대조표 대신 워커가 추출한 함수를 바로 부른다.
 
-## 7. 판 올리기
+## 7. 운영에 올리기
 
-- `Fresh state required`: Add-on 은 옛 `log.jsonl` 을 읽지 않는다. 판을 올린 Add-on 은 캠페인 없이(`Empty`) 시작한다.
+- `Fresh state required`: Add-on 은 옛 `log.jsonl` 을 읽지 않는다. 운영에 올린 Add-on 은 캠페인 없이(`Empty`) 시작한다.
 - 운영자가 한 번 할 일: 이미 만든 겜마 그룹의 지시문을 새 지시문으로 바꾼다. 템플릿은 이미 있는 그룹을 그대로 쓰므로(`lib/patchbay_templates.mli:9-12`) 판을 올려도 저장된 지시문은 바뀌지 않는다. 안내서에 이 단계를 적는다.
 - 룰셋 파일에 `points` 가 생긴다. 그래서 룰셋 리더와 룰셋 대조 시험(`scripts/ci/tests/test_rocq_trpg_rules.py`)이 같이 바뀐다. 룰셋 Rocq 모델은 법칙이 읽는 칸만 두므로 바뀌지 않는다.
-- 운영 판은 이 RFC 층 2·3 과 선택지 RFC 층 2·3 이 모두 main 에 들어간 뒤 한 번 올린다. 두 RFC 모두 기록 모양이나 룰셋 파일을 바꾸므로, 운영자는 옛 기록을 한 번만 치운다.
+- 패키지는 이 RFC 층 2·3 과 선택지 RFC 층 2·3 이 모두 main 에 들어간 뒤 운영에 한 번 올린다. 두 RFC 모두 기록 모양이나 룰셋 파일을 바꾸므로, 기록 모양이 바뀌는 때를 한 번으로 모은다.
 - 안내서의 「새 캠페인으로 다시 하기」 절은 「Open 으로 바로 연다」로 바꾼다. 파일을 옮기라는 단계는 지운다.
 
 ## 8. 측정
@@ -381,7 +381,7 @@ Add-on 을 OCaml 로 옮기면 대조표 대신 워커가 추출한 함수를 �
 | 3 | 결산, `points`, `opens_next`, **Then** 동작, 화면의 목록과 카드, `trpg_table` 의 `campaigns`, `trpg/campaigns` 행 | `addons/trpg-table/`, 룰셋 대조 시험 |
 | 4 | `campaigns` 출력, 프리셋 케이블, 겜마 지시문, `trpg_open` 설명, 안내서 | `addons/trpg-table/`, `config/patch-templates/preset-trpg-table/`, `docs/guides/trpg-table.md` |
 
-- 층 2 가 나가면 운영 Add-on 은 캠페인 없이(`Empty`) 다시 시작한다.
+- 패키지를 운영에 올리면(§7) 운영 Add-on 은 캠페인 없이(`Empty`) 다시 시작한다.
 - 층 4 가 나가고 운영자가 겜마 지시문을 바꿔야 겜마가 스스로 연다. 그 사이에는 운영자의 Open 이나 겜마에게 보낸 말로 연다.
 - 룰셋 RFC 의 남은 층(두 번째 룰셋, 그림)은 이 RFC 다음에 간다.
 
@@ -393,7 +393,7 @@ Add-on 을 OCaml 로 옮기면 대조표 대신 워커가 추출한 함수를 �
 
 ## 11. 열린 질문
 
-1. 목표를 꼭 적게 할지. 이 RFC 는 꼭 적게 한다. 목표가 없으면 결과가 `GoalMet`·`GoalMissed` 가 될 수 없다.
+1. 목표를 꼭 적게 할지. 이 RFC 는 꼭 적게 한다. 목표 칸은 Add-on 이 세지만, 무엇을 향해 가는지는 목표 글이 정한다. 낭독 모델은 장면과 선택지를 그 목표에 맞춰 쓴다. 목표 글이 없으면 칸이 차도 무엇을 이뤘는지 말할 수 없다.
 2. `then` 이 없을 때의 값. 이 RFC 는 비용이 덜 드는 `stop` 으로 둔다.
 3. `basic` 룰셋의 `points` 값(100, 5, 20)
 4. `trpg_table` 과 `trpg/campaigns` 에 싣는 결산 수(처음 값 5)

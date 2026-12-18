@@ -96,8 +96,10 @@ val openai_chunk_to_events
   -> sse_event list * Telemetry_event.t option
 
 (** Convert every closed parser outcome into stream events. Malformed payloads
-    become exactly one [SSEParseFailed], provider errors become exactly one
-    [SSEError], and the terminal sentinel becomes [MessageStop]. *)
+    become exactly one [SSEParseFailed], reasoning under a member the row did
+    not declare becomes exactly one [SSEUndeclaredReasoningMember], provider
+    errors become exactly one [SSEError], and the terminal sentinel becomes
+    [MessageStop]. *)
 val openai_sse_parse_result_to_events
   :  openai_stream_state
   -> Openai_wire.openai_sse_parse_result

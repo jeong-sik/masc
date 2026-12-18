@@ -1235,9 +1235,10 @@ type sse_event =
       ; raw : string
       }
   (** The chunk parsed, and it carried reasoning text under [member], a
-      documented reasoning member the catalog row's
-      [reasoning_streaming_format] does not declare ([declared]). The row is
-      wrong for this endpoint, not the stream. Kept apart from
+      documented reasoning member that the catalog row's
+      [reasoning_streaming_format] does not declare. [declared] is the member
+      the row does declare. The row is wrong for this endpoint, not the
+      stream. Kept apart from
       [SSEParseFailed] so a consumer can name the runtime setting to correct.
       The attempt fails exactly as a parse failure does; the stream
       accumulator records it as [Stream_parse_failed] with

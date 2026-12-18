@@ -44,6 +44,10 @@
   from `prover`; `coqc` is gone. A receipt published before the upgrade
   (`masc.rocq.verification.v1`) shows as an invalid report until a new one is
   published (#60506).
+- The 0.84.0 known issue about Slack and Discord forks is resolved. A message
+  in a room that the `slack` or `discord` table of `keeper-forks.toml` grants
+  is answered once: by a fork while the Keeper is busy, otherwise by the
+  Keeper's own turn. Those tables no longer need to be left out (#60430).
 
 ### Added
 

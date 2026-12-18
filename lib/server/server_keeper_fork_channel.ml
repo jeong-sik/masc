@@ -101,10 +101,10 @@ let observer ~base_path (row : Store.row) (d : D.t) =
   Ok (fun ?source:record outcome -> observe ?source:record (External_activity.Reply outcome))
 ;;
 
-let reply ~clock ~base_path (row : Store.row) (d : D.t) (decided : Fork.draft) =
+let reply ~sender ~base_path (row : Store.row) (d : D.t) (decided : Fork.draft) =
   let keeper = row.input.keeper in
   let* text, wire = compose ~base_path ~keeper d.address decided.text in
-  let* binding, send = sender ~clock ~keeper d.address wire in
+  let* binding, send = sender ~keeper d.address wire in
   let* observe = observer ~base_path row d in
   let issue sending =
     match may_send ~base_path sending ~binding with
@@ -148,11 +148,15 @@ let settled reactions (row : Store.row) =
 
 let channel ~sw ~clock ~base_path : Keeper_fork_service.channel =
   let reactions = Reactions.start ~sw ~clock in
-  { reply = reply ~clock ~base_path; settled = settled reactions }
+  { reply = reply ~sender:(sender ~clock) ~base_path; settled = settled reactions }
 ;;
 
 module For_testing = struct
   let compose = compose
   let slack_failure = slack_failure
   let discord_failure = discord_failure
+
+  let reply ~base_path ~send =
+    reply ~base_path ~sender:(fun ~keeper:_ address wire ->
+      Ok ((fun () -> Ok ()), (fun () -> send address wire)))
 end

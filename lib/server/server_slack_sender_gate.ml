@@ -184,22 +184,18 @@ let link_by_code
    its guest with a code. Any other refusal stands: a guest grant would not
    let a held unlink, a disabled person or a person without the turn
    permission in ({!Slack_sender_access}). Nor would a code help a writer
-   to a Person Keeper whose owner is disabled or held: only that owner takes
-   its codes, and the zone refuses them as the author. A held grant is
-   tried: a held grant of the channel leaves the person's own to write,
-   while a held grant of the person is refused as granted. *)
+   to a Person Keeper whose owner is disabled or held, since only that
+   owner takes its codes and the zone refuses them as the author, or a
+   writer whose grant is held: a code is read in a direct message, where
+   the held grant is the writer's own, which still stands, so a second is
+   refused as granted. *)
 let takes_guest_code = function
-  | Access.Not_linked
+  | Access.Not_linked | Access.Guest_refused { linked = _; refusal = Authz_slack_guest.Not_a_guest } -> true
   | Access.Guest_refused
       { linked = _
       ; refusal =
-          ( Authz_slack_guest.Not_a_guest
-          | Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) )
-      } -> true
-  | Access.Guest_refused
-      { linked = _
-      ; refusal =
-          ( Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t)
+          ( Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
+          | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t)
           | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) )
       }
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t)

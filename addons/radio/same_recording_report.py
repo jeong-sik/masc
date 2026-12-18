@@ -97,7 +97,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("db", type=Path, help="radio.sqlite3 from the station's state folder")
     parser.add_argument("--hours", type=int, default=DEFAULT_HOURS)
     args = parser.parse_args(argv)
-    with closing(sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(args.db.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+        # The worker creates the table on its first start after this change.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pick_recordings'").fetchone():
+            print("No host picks recorded yet: this database predates same_recording.")
+            return 1
         print(render(report(db, time.time() - args.hours * HOUR, args.hours)))
     return 0
 

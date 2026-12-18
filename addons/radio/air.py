@@ -5549,7 +5549,8 @@ class AirEngine:
         if decision == ReplyDecision.DECLINE:
             if (consent is True or text is not None or track_id is not None or listen_for is not None
                     or same_recording is not None):
-                raise ValueError("Declining a standby offer must not include consent=true, spoken text, or track_id")
+                raise ValueError("Declining a standby offer must not include consent=true, spoken text, "
+                                 "track_id or same_recording")
             clean_reason = plain(reason, 160) if reason else "passed"
             ok = self.store.resolve_standby_offer(oid, StandbyState.DECLINED, decline_reason=clean_reason, now=ts)
             if not ok:

@@ -1483,7 +1483,8 @@ class RadioStore:
     ) -> Iterator[tuple[dict, str | None]]:
         """The station's [[recordings]] group, then the host's word for this segment's pick."""
         others = [(other, pin) for _, takes in self._recording_sets([track], access.alternatives)
-                  for other, pin in takes if other["id"] != track["id"]]
+                  for other, pin in takes
+                  if other["id"] != track["id"] and other["id"] not in access.unavailable_youtube_embeds]
         if (segment_id is not None and access.same_recording_seconds is not None
                 and (ids := self.declared_recordings(segment_id, track["id"]))):
             # Recheck against today's catalog: a row can be gone or remeasured.
@@ -1491,12 +1492,11 @@ class RadioStore:
             word = same_recording.check(same_recording.take(track), ids,
                                         {tid: same_recording.take(row) for tid, row in catalog.items()},
                                         access.same_recording_seconds)
-            # The operator's group already answers for its services.
+            # The operator's group already answers for the services it can play.
             covered = {other["source"] for other, _ in others}
-            others += [(catalog[tid], None) for tid in word.accepted if catalog[tid]["source"] not in covered]
-        for other, pin in others:
-            if other["id"] not in access.unavailable_youtube_embeds:
-                yield other, pin
+            others += [(catalog[tid], None) for tid in word.accepted
+                       if catalog[tid]["source"] not in covered and tid not in access.unavailable_youtube_embeds]
+        yield from others
 
     def record_pick(self, segment_id: str, track_id: str, word: same_recording.Declaration,
                     declared_by: str, now: float):

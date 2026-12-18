@@ -14,6 +14,7 @@ from inputs import Refusal
 from models import LiveConfig, SignalKind, StationConfig, TrackSource
 from patchbay_signal import event_id
 from same_recording import Refused, Take, check, parse_ids
+from same_recording_report import report
 from search import TrackSearcher
 from store import RadioStore
 from worker import RadioWorker
@@ -94,6 +95,11 @@ class PickTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response["isError"], rejected, response["structuredContent"])
         return response["structuredContent"]
 
+    def latest_copy(self, script_id: object) -> dict:
+        row = self.store.db.execute("SELECT copy_json FROM radio_script_versions WHERE script_id=? "
+                                    "ORDER BY revision DESC LIMIT 1", (script_id,)).fetchone()
+        return json.loads(row[0])
+
     def event(self, ref: dict[str, object]) -> str | None:
         for signal in self.store.due_signals(self.now, limit=50):
             payload = json.loads(signal["payload_json"])
@@ -124,6 +130,17 @@ class PickTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.write_text(STATION + "\n[[recordings")
         self.assertEqual(self.served(seg, self.pick), [])
 
+    async def test_an_unplayable_group_member_leaves_its_service_to_the_host(self):
+        group = '\n[[recordings]]\ntracks = ["%s", "YYYYYYYYYYY"]\n' % APPLE
+        self.cfg.write_text(STATION.replace("[station]", '[station]\nunavailable_youtube_embeds = ["YYYYYYYYYYY"]', 1)
+                            + group)
+        apple = self.store.upsert_track(track_id=APPLE, source=TrackSource.APPLE_MUSIC, artist="하늘",
+                                        title="먼 바다", seconds=181)
+        self.store.upsert_track(track_id="YYYYYYYYYYY", source=TrackSource.YOUTUBE, artist="하늘", title="먼 바다",
+                                seconds=181)
+        said = await self.call("radio_speak", {**SONG_LINE, "track_id": APPLE, "same_recording": [PICK.id]})
+        self.assertEqual(self.served(said["track_segment"]["id"], apple), [PICK.id])
+
     async def test_every_pick_has_a_row_and_a_word_needs_a_song(self):
         no_song = {k: v for k, v in SONG_LINE.items() if k != "track_id"}
         await self.call("radio_speak", {**no_song, "same_recording": [APPLE]}, rejected=True)
@@ -131,6 +148,21 @@ class PickTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("same_recording", said)
         rows = self.store.db.execute("SELECT segment_id, track_id, accepted_json, refused_json FROM pick_recordings")
         self.assertEqual([tuple(r) for r in rows], [(said["track_segment"]["id"], PICK.id, "[]", "[]")])
+        self.store.db.execute("UPDATE segments SET started_at=? WHERE id=?", (self.now, said["track_segment"]["id"]))
+        counted = report(self.store.db, self.now - 3600, 1)
+        self.assertEqual((counted.picks, counted.switchable, counted.with_apple, counted.named), (1, 1, 0, 0))
+
+    async def test_a_rewrite_keeps_the_list_and_dropping_the_song_removes_it(self):
+        scripted = {k: v for k, v in SONG_LINE.items() if k != "delivery"}
+        draft = await self.call("radio_speak", {**scripted, "same_recording": [APPLE]})
+        ref: dict[str, object] = {"script_id": draft["script_id"], "revision": draft["revision"]}
+        await self.call("radio_script_review", {**ref, "decision": "revise", "feedback": "첫 문장을 줄여 주세요."},
+                        who=EDITOR, grant=self.event(ref))
+        edit = {**ref, "text": "먼 바다, 하늘입니다.", "consent": True}
+        refused = await self.call("radio_script_revise", {**edit, "same_recording": [APPLE]}, rejected=True)
+        self.assertIn("same_recording goes with replacement_track_id", json.dumps(refused))
+        await self.call("radio_script_revise", {**edit, "drop_track": True})
+        self.assertNotIn("same_recording", self.latest_copy(ref["script_id"]))
 
     async def test_a_scripted_word_rides_its_copy_and_a_reselect_replaces_it(self):
         scripted = {k: v for k, v in SONG_LINE.items() if k != "delivery"}

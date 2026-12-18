@@ -99,6 +99,7 @@ export function WalkCreateForm(props: WalkCreateFormProps) {
                 type="text"
                 className="pb-quiet-input mono"
                 data-testid="pb-walk-create-id"
+                autoFocus=${true}
                 value=${id}
                 aria-invalid=${problem !== null}
                 onInput=${(e: SyntheticEvent<HTMLInputElement>) => {

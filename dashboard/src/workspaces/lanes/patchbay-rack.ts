@@ -3501,6 +3501,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     (w) => walkKey(w.id),
   )
   const startingWalk = walkVocabulary !== null && walkFormOpen
+  // An operator who edits always has a place on the shelf to start a walk, as the empty 제어 모듈 card shows where a
+  // control goes. It stays after the first walk: a walk that answers a guest needs a second one to review it.
+  // With no operator Keeper to borrow, no walk can be made, so the place is not offered.
+  const walkSlot = walkVocabulary !== null && walkVocabulary.hostKeepers.length > 0
+    && draft !== null && !viewing && !startingWalk
   const shelfGroups = onShelf(rackMode, shelfScope, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
   const shelfKeepers = onShelf(rackMode, shelfScope, directKeepers, (k) => keeperKey(k.name))
   const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, shelfScope, keys) ? 'true' : 'false')
@@ -6547,7 +6552,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             </div>
           `}
 
-          ${(shelfWalks.length > 0 || startingWalk) && html`
+          ${(shelfWalks.length > 0 || startingWalk || walkSlot) && html`
             <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-walks">
               <div className="pb-zone-head">
                 <span>walk</span>
@@ -6563,6 +6568,28 @@ export function PatchbayRack(input: PatchbayRackProps) {
                     onCreate=${handleCreateWalk}
                     onCancel=${() => setWalkFormFor(null)}
                   />
+                `}
+                ${walkSlot && html`
+                  <div className="pb-strip-card pb-strip-card--top pb-strip-card--empty" data-testid="pb-walk-blank">
+                    <div className="pb-strip-body" data-pb-zone="top-control">
+                      <span className="pb-kicker">walk</span>
+                      ${walks.length === 0
+                        ? html`
+                            <h2 className="pb-strip-title">비어 있음</h2>
+                            <p className="pb-strip-sub">운영 Keeper를 빌려 한 번 답합니다</p>
+                            <p className="pb-strip-sub">Slack 손님에게 답할 walk를 여기서 만듭니다</p>
+                          `
+                        : html`<p className="pb-strip-sub">검토하는 walk도 여기서 만듭니다</p>`}
+                      <button
+                        type="button"
+                        className="pb-btn pb-btn--sm"
+                        data-testid="pb-walk-blank-create"
+                        onClick=${() => setWalkFormFor(draft.id)}
+                      >
+                        walk 만들기
+                      </button>
+                    </div>
+                  </div>
                 `}
               </div>
             </div>

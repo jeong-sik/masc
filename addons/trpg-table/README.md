@@ -1,5 +1,7 @@
 # TRPG table
 
+To set the table up and play, read the Korean guide: [TRPG 탁자 사용법](../../docs/guides/trpg-table.md).
+
 A tabletop role-playing table as one Lane Add-on. The table holds the state
 and rolls the dice, a model narrates each scene, and the players and the game
 master are Keepers on the Patchbay rack. Nobody names a seat and nobody reads
@@ -23,8 +25,9 @@ Keeper whose group is `trpg-party`, and the game master is the one Keeper in
 A table is played like this:
 
 1. Apply the preset and set each player Keeper's group to `trpg-party`.
-2. Put one Keeper in `trpg-gm`. A table without one closes a round only when
-   the operator presses **Next scene** on the table's row.
+2. Put one Keeper in `trpg-gm`. Without one, a table opened with its party
+   closes a round once every seat has declared, and a table opened with no
+   party closes one when the operator sends `resolve`.
 3. Tell the game master the premise. It calls `trpg_open`. The operator can
    open the table from the Add-ons screen instead.
 4. To play a character, the operator takes a seat: `sit` on the Add-ons
@@ -73,7 +76,8 @@ If the scene changed, read the new scene before deciding what to do.
 
 The operator acts through `masc_lane_act`: `open`, `sit`, `resolve`, `export`.
 A row action, **Next scene**, on the table's row sends `resolve` for the round
-the row shows.
+the row shows, on a screen that draws row actions. The Dashboard draws no
+row actions; its Add-ons action form sends `resolve`.
 
 ## The screen
 

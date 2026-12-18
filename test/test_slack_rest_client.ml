@@ -159,10 +159,10 @@ let test_bots_info_names_the_app () =
 
 let test_parse_auth_test_response_ok_returns_identity () =
   match
-    R.parse_auth_test_response ~status:200
+    R.parse_auth_test_response ~status:200 ~headers:[]
       ~body:{|{"ok":true,"user_id":"U123","team_id":"T999","team":"Acme Labs","bot_id":"B42"}|}
   with
-  | Ok { R.user_id; team_id; team_name; bot_id } ->
+  | Ok { R.user_id; team_id; team_name; bot_id; granted_scopes = _ } ->
       check string "user_id" "U123" user_id;
       check (option string) "team_id" (Some "T999") team_id;
       check (option string) "team_name" (Some "Acme Labs") team_name;
@@ -172,9 +172,9 @@ let test_parse_auth_test_response_ok_returns_identity () =
 
 let test_parse_auth_test_response_ok_without_team () =
   match
-    R.parse_auth_test_response ~status:200 ~body:{|{"ok":true,"user_id":"U123","team":"   "}|}
+    R.parse_auth_test_response ~status:200 ~headers:[] ~body:{|{"ok":true,"user_id":"U123","team":"   "}|}
   with
-  | Ok { R.user_id; team_id; team_name; bot_id = _ } ->
+  | Ok { R.user_id; team_id; team_name; bot_id = _; granted_scopes = _ } ->
       check string "user_id" "U123" user_id;
       check (option string) "team_id absent" None team_id;
       check (option string) "blank team_name absent" None team_name
@@ -238,7 +238,7 @@ let test_apps_connections_open_answer () =
 
 let test_parse_auth_test_response_slack_error () =
   match
-    R.parse_auth_test_response ~status:200
+    R.parse_auth_test_response ~status:200 ~headers:[]
       ~body:{|{"ok":false,"error":"invalid_auth"}|}
   with
   | Error (R.Slack_api { error = "invalid_auth"; _ }) -> ()
@@ -247,7 +247,7 @@ let test_parse_auth_test_response_slack_error () =
       failf "expected invalid_auth, got %s" (Format.asprintf "%a" R.pp_error err)
 
 let test_parse_auth_test_response_ok_missing_user_id_is_other () =
-  match R.parse_auth_test_response ~status:200 ~body:{|{"ok":true}|} with
+  match R.parse_auth_test_response ~status:200 ~headers:[] ~body:{|{"ok":true}|} with
   | Error (R.Other _) -> ()
   | Ok ok -> failf "expected Other, got Ok user_id=%s" ok.R.user_id
   | Error err ->

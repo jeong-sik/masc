@@ -2531,8 +2531,9 @@ let resolve_shared_identity ~clock ~gateway_base_path =
        Server_slack_open_call.until_settled ~what:"auth.test" ~sleep:(Eio.Time.sleep clock)
          ~call:(fun () -> Slack_rest_client.auth_test ~clock ~token:bot_token ())
      with
-     | Ok { user_id; team_id; team_name; bot_id = _ } ->
+     | Ok { user_id; team_id; team_name; bot_id = _; granted_scopes } ->
        State.record_ready ~bot_user_id:user_id;
+       Slack_apps.set_granted_scopes Slack_app.Shared granted_scopes;
        Option.iter State.record_workspace_id team_id;
        (match team_id, team_name with
         | Some id, Some name ->
@@ -2554,13 +2555,16 @@ let resolve_shared_identity ~clock ~gateway_base_path =
    a-keeper-has-its-own-slack-app §3.3 step 2): [auth.test] for the bot user,
    workspace and bot id and the workspace name, then [bots.info] for the app
    the bot token belongs to and the bot's name. A failure that may pass is
-   retried in the app's own fiber. *)
-let keeper_bot_identity ~clock ~bot_token =
+   retried in the app's own fiber. The scopes Slack names for the token are
+   written before [bots.info]: without [users:read] that call closes the app,
+   and its card should still say what the token holds. *)
+let keeper_bot_identity ~clock ~slack_app ~bot_token =
   let sleep = Eio.Time.sleep clock in
   let* auth =
     Server_slack_open_call.until_settled ~what:"auth.test" ~sleep ~call:(fun () ->
       Slack_rest_client.auth_test ~clock ~token:bot_token ())
   in
+  Slack_apps.set_granted_scopes slack_app auth.granted_scopes;
   let missing field = Slack_app.Malformed_response ("auth.test named no " ^ field) in
   let* team_id = Option.to_result ~none:(missing "team_id") auth.team_id in
   let* bot_id = Option.to_result ~none:(missing "bot_id") auth.bot_id in
@@ -2765,6 +2769,7 @@ let start_supervised_shared_gateway (sup : supervisor) ~app_token =
     if Option.is_some (Eio.Switch.get_error sup.sw) then ()
     else begin
       State.clear_workspace_id ();
+      Slack_apps.set_granted_scopes Slack_app.Shared None;
       Log.Server.info "starting in-process Slack gateway (policy=%s)"
         (Gw.trigger_policy_to_string (current_trigger_policy ()));
       let generation = Atomic.fetch_and_add next_controller_gen 1 + 1 in
@@ -2865,7 +2870,7 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
   let slack_app = Slack_app.Keeper_app { keeper_name } in
   Log.Server.info "starting the Slack app of keeper=%s" keeper_name;
   try
-    match keeper_bot_identity ~clock ~bot_token:tokens.bot_token with
+    match keeper_bot_identity ~clock ~slack_app ~bot_token:tokens.bot_token with
     | Error error ->
       if not (is_stopped ()) then begin
         (* RFC §3.3: a failure that does not pass closes the app. *)

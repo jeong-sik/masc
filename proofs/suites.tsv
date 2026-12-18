@@ -47,3 +47,4 @@ proofs/group_membership	MascGroupMembership	GroupMembershipLaws.v	group_membersh
 proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	63
 proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_addon	8
 proofs/patchbay_addon_chain	MascPatchbayAddonChain	PatchbayAddonChainLaws.v	patchbay_addon_chain_laws	lib/patchbay_addon_chain_laws	21
+proofs/trpg_rules	MascTrpgRules	TrpgRulesLaws.v	trpg_rules_laws	proofs/trpg_rules	14

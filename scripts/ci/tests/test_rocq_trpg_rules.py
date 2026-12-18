@@ -24,6 +24,14 @@ PACKAGE = ROOT / "addons/trpg-table"
 FLAGS = ("-w", "+4+32+69", "-w", "+33+37", "-warn-error", "+a")
 # The order kept_assumptions answers in, A1 to A6 of the RFC.
 ASSUMPTIONS = 6
+# A ruleset whose scores run from 0 to twice a lone die: a deal near it that
+# drops every die deals 0, and one that drops -1 deals 2 to 4, both inside the
+# scores. Only the reader's `dropped` check refuses them, where near sound and
+# the shipped rulesets the reach check refuses them as well. Its numbers are
+# the driver line: abilities, scores 0..4, a deal of 1d2 dropping none, five
+# modifiers, a check of 1d4, hit points 2 + the modifier at least 1, scenes
+# -2..0.
+LONE_DIE = [1, 0, 0, 4, 1, 2, 0, 5, -1, 0, 0, 1, 1, 1, 4, 2, 0, 1, -2, 0]
 # What rulesets.py names when it refuses each ruleset that breaks one assumption.
 REFUSED_FOR = {
     "short_table": "modifiers must hold exactly the scores",
@@ -67,8 +75,8 @@ def flag(value):
 
 def score_maps(ruleset):
     """Scores for each ability: every score of one ability and one past each
-    end, the others at the lowest; then one ability missing, and one more
-    than the ruleset scores."""
+    end, the others at the lowest; then one ability missing, one more than
+    the ruleset scores, and as many with one named wrong."""
     ids = [ability.id for ability in ruleset.abilities]
     low, high = ruleset.score.low, ruleset.score.high
     for place in range(len(ids)):
@@ -77,6 +85,7 @@ def score_maps(ruleset):
     for place in range(len(ids)):
         yield {i: low for i in range(len(ids)) if i != place}
     yield {**{i: low for i in range(len(ids))}, len(ids): low}
+    yield {**{i: low for i in range(1, len(ids))}, len(ids): low}
 
 
 def python_scores(ruleset, scores):
@@ -136,11 +145,23 @@ def questions(ruleset):
 def played(ruleset):
     """[ruleset], and the same ruleset with its floor raised to the base and
     the middle modifier, so the floor decides the most hit points of the
-    lower scores. The package's reader reads the second as it reads a file."""
+    lower scores. The package's reader reads the second as it reads a file;
+    a floor is one at least."""
     yield ruleset
     file = rulesets.ruleset_to_json(ruleset)
-    file["hp"]["floor"] = ruleset.hp.base + ruleset.modifiers[len(ruleset.modifiers) // 2]
+    file["hp"]["floor"] = max(1, ruleset.hp.base + ruleset.modifiers[len(ruleset.modifiers) // 2])
     yield rulesets.ruleset_of(f"{ruleset.name}-floor", file)
+
+
+def nearby(words):
+    """Every ruleset one number away from the driver line [words]: each
+    number of the score range, the deal, the modifiers, the dice, the hit
+    points and the scene range, one down and one up. The abilities and the
+    number of modifiers stay, so each is still a ruleset file."""
+    start = 1 + words[0]
+    for place in (*range(start, start + 5), *range(start + 6, len(words))):
+        for step in (-1, 1):
+            yield [*words[:place], words[place] + step, *words[place + 1:]]
 
 
 def ruleset_file(words):
@@ -165,6 +186,14 @@ def ruleset_file(words):
     }
 
 
+def read(name, words):
+    """The ruleset the package's reader makes of [words], or None when it refuses them."""
+    try:
+        return rulesets.ruleset_of(name, ruleset_file(words))
+    except records.LogError:
+        return None
+
+
 class TrpgRulesComparisonTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -185,21 +214,63 @@ class TrpgRulesComparisonTest(unittest.TestCase):
                                 text=True, check=True)
         return result.stdout.splitlines()
 
-    def test_every_shipped_ruleset_answers_as_the_proved_rules(self):
-        self.assertTrue(rulesets.RULESETS)
-        for ruleset in (variant for shipped in rulesets.RULESETS.values() for variant in played(shipped)):
-            with self.subTest(ruleset=ruleset.name):
-                asked, expected = zip(*questions(ruleset))
-                answers = self.ask([line(*numbers(ruleset)), *asked])
-                self.assertEqual(len(answers), len(expected))
-                for got, want in zip(answers, expected):
-                    self.assertEqual(got, want)
-
-    def test_the_reader_refuses_each_ruleset_that_breaks_one_assumption(self):
+    def fixtures(self):
+        """The rulesets the proof shows each assumption is needed with, by name."""
         fixtures = {}
         for answer in self.ask(["B"]):
             _, name, *words = answer.split(" ")
             fixtures[name] = [int(word) for word in words]
+        return fixtures
+
+    def compare(self, ruleset):
+        asked, expected = zip(*questions(ruleset))
+        answers = self.ask([line(*numbers(ruleset)), *asked])
+        self.assertEqual(len(answers), len(expected))
+        for got, want in zip(answers, expected):
+            self.assertEqual(got, want)
+
+    def test_every_shipped_ruleset_answers_as_the_proved_rules(self):
+        self.assertTrue(rulesets.RULESETS)
+        for ruleset in (variant for shipped in rulesets.RULESETS.values() for variant in played(shipped)):
+            with self.subTest(ruleset=ruleset.name):
+                self.compare(ruleset)
+
+    def test_sound_and_every_ruleset_near_it_answer_as_the_proved_rules(self):
+        """sound drops no die of a deal, and a ruleset one number from it
+        rolls a check with two dice: branches the shipped rulesets may not
+        reach. Each the reader accepts is compared."""
+        sound = self.fixtures()["sound"]
+        compared = 0
+        for words in (sound, *nearby(sound)):
+            ruleset = read("near-sound", words)
+            if ruleset is None:
+                continue
+            with self.subTest(words=words):
+                self.compare(ruleset)
+                compared += 1
+        self.assertGreater(compared, 1)
+
+    def test_the_reader_refuses_every_nearby_ruleset_that_breaks_an_assumption(self):
+        """One number away from sound, from LONE_DIE and from each shipped
+        ruleset, a ruleset that breaks an assumption is refused. The reader
+        may refuse more: a die of one side breaks none of them."""
+        origins = [self.fixtures()["sound"], LONE_DIE,
+                   *(numbers(ruleset)[1:] for ruleset in rulesets.RULESETS.values())]
+        broken = 0
+        for origin in origins:
+            with self.subTest(origin=origin):
+                self.assertEqual(self.ask([line("R", *origin), "L"]), [line("L", *[flag(True)] * ASSUMPTIONS)])
+                self.assertIsNotNone(read("origin", origin))
+            for words in nearby(origin):
+                kept = self.ask([line("R", *words), "L"])[0].split(" ")[1:]
+                if "false" in kept:
+                    broken += 1
+                    with self.subTest(words=words):
+                        self.assertIsNone(read("nearby", words))
+        self.assertGreater(broken, 0)
+
+    def test_the_reader_refuses_each_ruleset_that_breaks_one_assumption(self):
+        fixtures = self.fixtures()
         self.assertEqual(set(fixtures), {"sound", *REFUSED_FOR})
         sound = rulesets.ruleset_of("sound", ruleset_file(fixtures["sound"]))
         self.assertEqual(numbers(sound)[1:], fixtures["sound"])

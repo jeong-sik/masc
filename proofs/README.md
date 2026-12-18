@@ -2580,11 +2580,16 @@ fail.
 The worker is Python, so no OCaml calls the extraction.
 `scripts/ci/tests/test_rocq_trpg_rules.py` builds it with
 [`table_driver.ml`](trpg_rules/table_driver.ml) and asks it and `rules.py`
-the same questions for every shipped ruleset and a variant whose floor
-decides the most hit points. Every score, roll, difficulty, dealt dice and
-scene change in range and one past each end is asked. The test also hands
-the six breaking rulesets to `rulesets.ruleset_of` and expects each to be
-refused for the assumption it breaks. Without `ocamlopt` the test fails.
+the same questions for every shipped ruleset, a variant of each whose floor
+decides the most hit points, and `sound` with every ruleset one number away
+from it that the reader accepts. Scores, difficulties and scene changes are
+asked in range and one past each end, every face of the check and deal dice
+is rolled, and the dice check also gets one die more or fewer and faces one
+past each end. The test also hands the six breaking rulesets to
+`rulesets.ruleset_of` and expects each to be refused for the assumption it
+breaks. One number away from `sound`, from a lone-die ruleset and from each
+shipped ruleset, every ruleset the extraction says breaks an assumption must
+be refused too. Without `ocamlopt` the test fails.
 
 ## Recording a verification run
 

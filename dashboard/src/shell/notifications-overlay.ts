@@ -20,7 +20,7 @@ import {
   type ShellNotificationKind,
 } from './notifications/model'
 import { PushDevicesSection } from './notifications/push-devices'
-import { pushPermission, requestPushPermission } from './notifications/push'
+import { pushPermission, requestPushPermission, workspaceReceivesPush } from './notifications/push'
 import {
   markAllShellNotificationsRead,
   markShellNotificationRead,
@@ -123,7 +123,7 @@ export function NotificationsOverlayBody(): ReactElement {
       </div>
 
       ${pushNotice()}
-      ${admin && html`<${PushDevicesSection} />`}
+      ${admin && workspaceReceivesPush() && html`<${PushDevicesSection} />`}
 
       ${shown.length === 0
         ? html`<p className="ap-muted ap-notif-empty" data-testid="notifications-empty">

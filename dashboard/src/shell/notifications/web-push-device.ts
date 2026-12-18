@@ -18,7 +18,7 @@ import type { WebPushDeviceSaveMutation } from '../../__generated__/WebPushDevic
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
-import { dashboardWorkerRegistration, requestPushPermission } from './push'
+import { dashboardWorkerRegistration, heldPushSubscription, requestPushPermission, workspaceReceivesPush } from './push'
 import { DASHBOARD_WORKER_SCOPE, DASHBOARD_WORKER_URL } from './wait-notice'
 
 const listQuery = graphql`
@@ -75,12 +75,7 @@ export function pushUnavailable(): PushUnavailable | null {
 
 async function currentSubscription(): Promise<PushSubscription | null> {
   const registration = await dashboardWorkerRegistration()
-  if (registration === null) return null
-  try {
-    return await registration.pushManager.getSubscription()
-  } catch {
-    return null
-  }
+  return registration === null ? null : heldPushSubscription(registration)
 }
 
 const HEX_RADIX = 16
@@ -174,9 +169,11 @@ function save(subscription: PushSubscription): Promise<Result<string, string>> {
 }
 
 /** Lets go of this browser's subscription when the server no longer has it,
- *  reading the list only when there is a subscription to compare. */
+ *  reading the list only when there is a subscription to compare. Only the
+ *  server at this origin's root holds it: another workspace's list would
+ *  not name it. */
 export async function forgetDroppedSubscription(): Promise<void> {
-  if ((await currentSubscription()) === null) return
+  if (!workspaceReceivesPush() || (await currentSubscription()) === null) return
   await loadPushDevices()
 }
 

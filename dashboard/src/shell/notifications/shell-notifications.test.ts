@@ -3,7 +3,7 @@ import { batch } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { activeWorkspaceId, authSession, bumpSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -198,6 +198,23 @@ describe('shell notifications · feeds to badge to panel', () => {
       pill().click()
     })
     expect(activeOverlay.value).toBeNull()
+  })
+
+  it('reads the push devices for an Admin of this origin\'s own server only', async () => {
+    const devicesReads = () => vi.mocked(fetch).mock.calls
+      .filter(([input, init]) => parseGateGraphqlRequest(input, init)?.op === 'WebPushDeviceListQuery').length
+    await act(async () => {
+      render(h(NotificationsOverlayBody, {}), { container })
+    })
+    expect(devicesReads()).toBe(1)
+    render(null, { container })
+    workspaceTargets.value = [{ id: 'default', label: 'Default' }, { id: 'b', label: 'B', baseUrl: '/ws/b' }]
+    activeWorkspaceId.value = 'b'
+    await act(async () => {
+      render(h(NotificationsOverlayBody, {}), { container })
+    })
+    expect(devicesReads()).toBe(1)
+    expect(container.querySelector('[data-testid="push-devices"]')).toBeNull()
   })
 
   it('omits the Runtime filter for a worker opening an empty panel', () => {

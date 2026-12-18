@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { activeWorkspaceId, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { pushPermission } from './push'
 import { forgetDroppedSubscription, loadPushDevices, receiveOnThisDevice, stopReceiving } from './web-push-device'
@@ -88,6 +89,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   pushPermission.value = 'unsupported'
   resetRelayEnvironmentForTest()
+  resetAuthStateForTests()
 })
 
 describe('this browser and the server\'s list', () => {
@@ -108,6 +110,17 @@ describe('this browser and the server\'s list', () => {
     expect(result.ok && result.value.thisDevice).toBeNull()
     expect(held.unsubscribe).toHaveBeenCalledOnce()
     expect(operations.map((operation) => operation.name)).toEqual(['WebPushDeviceListQuery'])
+  })
+
+  it('compares nothing from a workspace behind a path prefix, whose server never saved it', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    stubWorker(held)
+    const operations = stubServer(() => listAnswer([]))
+    workspaceTargets.value = [{ id: 'default', label: 'Default' }, { id: 'b', label: 'B', baseUrl: '/ws/b' }]
+    activeWorkspaceId.value = 'b'
+    await forgetDroppedSubscription()
+    expect(operations).toEqual([])
+    expect(held.unsubscribe).not.toHaveBeenCalled()
   })
 
   it('reads the list on open only when this browser holds a subscription', async () => {

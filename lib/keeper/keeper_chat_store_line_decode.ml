@@ -365,7 +365,6 @@ let parse_json_decoded ~file_path json : parsed_line =
       let external_message_id = nonblank_string_of_field scanned.external_message_id in
       let workspace_id = nonblank_string_of_field scanned.workspace_id in
       let sender_workspace_id = nonblank_string_of_field scanned.sender_workspace_id in
-      let dashboard_sender = nonblank_string_of_field scanned.dashboard_sender in
       let speaker, speaker_error =
         let speaker_id = nonblank_string_of_field scanned.speaker_id in
         let speaker_name = nonblank_string_of_field scanned.speaker_name in
@@ -395,10 +394,33 @@ let parse_json_decoded ~file_path json : parsed_line =
                    ~detail:"speaker_id/speaker_name without speaker_authority";
                  None, Some Missing_speaker_authority)
       in
+      let dashboard_sender, dashboard_sender_error =
+        let refuse detail =
+          (* Only the stream writes this field, from a parsed user id, on a
+             line its route received from a person; any other value is a
+             broken writer. The row stays valid. *)
+          let detail = "dashboard_sender " ^ detail in
+          report_persistence_read_drop
+            ~reason:Read_drop_reason.Invalid_payload
+            ~path:file_path
+            ~detail;
+          None, Some (Invalid_row_contract detail)
+        in
+        match scanned.dashboard_sender, speaker with
+        | None, (Some _ | None) -> None, None
+        | Some (`String value), Some { speaker_authority = Owner; _ } ->
+          (match Authz_types.User_id.of_string value with
+           | Ok person -> Some person, None
+           | Error error -> refuse (Authz_id.error_to_string error))
+        | Some (`String (_ : string)), Some { speaker_authority = Keeper | External | Agent_session; _ }
+        | Some (`String (_ : string)), None -> refuse "on a line that is not an owner's"
+        | Some (_ : Yojson.Safe.t), (Some _ | None) -> refuse "is not a string"
+      in
       let strict_decode_error =
-        match surface_error with
-        | Some _ -> surface_error
-        | None -> speaker_error
+        match surface_error, speaker_error with
+        | Some _, (Some _ | None) -> surface_error
+        | None, Some _ -> speaker_error
+        | None, None -> dashboard_sender_error
       in
       let audio =
         match scanned.audio with

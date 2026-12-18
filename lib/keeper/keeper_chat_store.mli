@@ -246,11 +246,14 @@ type chat_message = Keeper_chat_types.chat_message = {
           reactor's. Through Slack Connect it differs from [workspace_id],
           the workspace the delivery named. [None] on other surfaces, when
           the gateway found none, and on rows written before this field. *)
-  dashboard_sender : string option;
-      (** The masc person a dashboard route's gate verified as the one who
-          wrote the line ([Keeper_chat_operation_payload.decoded_source]).
-          [None] on other surfaces and speakers, for a service credential,
-          and on rows written before this field. *)
+  dashboard_sender : Authz_types.User_id.t option;
+      (** The masc person the chat or AG-UI route's gate verified as the one
+          who wrote the line ([Keeper_chat_operation_payload.decoded_source]).
+          Only an [Owner] line those routes received keeps one: a Dashboard
+          line, or a Gate line a dashboard client sent with a channel label.
+          [None] for a service credential, on every other line, and on rows
+          written before this field. A stored value that is not a user id is
+          reported and read as [None]. *)
   speaker : speaker option;
       (** Present on user lines; [None] on lines written before this
           field existed, tool/assistant lines, and lines whose persisted
@@ -668,7 +671,7 @@ val append_user_message_once :
   ?external_message_id:string ->
   ?workspace_id:string ->
   ?sender_workspace_id:string ->
-  ?dashboard_sender:string ->
+  ?dashboard_sender:Authz_types.User_id.t ->
   ?speaker:speaker ->
   ?mention_policy:mention_policy ->
   ?disposition:disposition ->

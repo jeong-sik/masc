@@ -42,7 +42,7 @@ val encode_line :
   ?external_message_id:string ->
   ?workspace_id:string ->
   ?sender_workspace_id:string ->
-  ?dashboard_sender:string ->
+  ?dashboard_sender:Authz_types.User_id.t ->
   ?speaker:speaker ->
   ?audio:audio_clip ->
   ?blocks:chat_block list ->

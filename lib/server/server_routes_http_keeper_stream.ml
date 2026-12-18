@@ -1754,8 +1754,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
   in
   let operation_dashboard_sender =
     match submission with
-    | Owner_operation { dashboard_sender; _ } ->
-      Option.map Authz_types.User_id.to_string dashboard_sender
+    | Owner_operation { dashboard_sender; _ } -> dashboard_sender
   in
   let queue_operation_id () =
     match submission with
@@ -2992,7 +2991,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
           ?workspace_id:source.workspace_id
           ?sender_workspace_id:
             (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
-          ?dashboard_sender:(Option.map Authz_types.User_id.to_string source.dashboard_sender)
+          ?dashboard_sender:source.dashboard_sender
           ~extra_mentions:source.extra_mentions ()
         |> Result.map (fun _ -> included)) (Ok []) members
     |> Result.map (fun included -> Some (List.rev included))

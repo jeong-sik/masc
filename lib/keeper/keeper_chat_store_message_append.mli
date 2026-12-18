@@ -150,7 +150,7 @@ val append_user_message_once :
   ?external_message_id:string ->
   ?workspace_id:string ->
   ?sender_workspace_id:string ->
-  ?dashboard_sender:string ->
+  ?dashboard_sender:Authz_types.User_id.t ->
   ?speaker:speaker ->
   ?mention_policy:mention_policy ->
   ?disposition:disposition ->

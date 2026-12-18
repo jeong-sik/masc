@@ -21,16 +21,15 @@ let opt_string_field key = function
    §3.1), and for a Slack line the room it was written in: a channel grant
    admits its writers there only. A connector row names an account, the Slack
    one with the writer's workspace the row kept. A dashboard row names the
-   masc person its route verified, when it kept one; an id that does not
-   parse names nobody. A Keeper's or an agent session's row has no identity
+   masc person its route verified, when it kept one. A Keeper's or an agent session's row has no identity
    that a link or grant could find. *)
 let row_identity (m : Store.chat_message) =
   match m.speaker with
   | None -> Outside_text_laws.Unknown_writer, None
   | Some { speaker_authority = Store.Owner; _ } ->
-    (match Option.map Authz_types.User_id.of_string m.dashboard_sender with
-     | Some (Ok person) -> Outside_text_laws.Masc_person person, None
-     | Some (Error (_ : Authz_id.error)) | None -> Outside_text_laws.Unknown_writer, None)
+    (match m.dashboard_sender with
+     | Some person -> Outside_text_laws.Masc_person person, None
+     | None -> Outside_text_laws.Unknown_writer, None)
   | Some { speaker_authority = Store.Keeper | Store.Agent_session; _ } ->
     Outside_text_laws.Unknown_writer, None
   | Some { speaker_authority = Store.External; speaker_id; _ } ->

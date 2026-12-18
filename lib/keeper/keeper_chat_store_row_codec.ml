@@ -349,7 +349,8 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
     @ Json_util.string_field_if_present "external_message_id" external_message_id
     @ Json_util.string_field_if_present "workspace_id" workspace_id
     @ Json_util.string_field_if_present "sender_workspace_id" sender_workspace_id
-    @ Json_util.string_field_if_present "dashboard_sender" dashboard_sender
+    @ Json_util.string_field_if_present "dashboard_sender"
+        (Option.map Authz_types.User_id.to_string dashboard_sender)
     @ speaker_fields speaker
     @ audio_fields audio
     @ blocks_fields blocks

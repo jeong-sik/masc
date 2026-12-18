@@ -628,7 +628,7 @@ let a_stored_line_names_its_writer () =
            ; parent_channel_id = None; thread_id = None })
       ~speaker:(connector_speaker "55500001111") ();
     let dashboard ~id ?sender () =
-      append_row t ~id ?dashboard_sender:(Option.map Authz_types.User_id.to_string sender)
+      append_row t ~id ?dashboard_sender:sender
         ~surface:(Surface_ref.Dashboard { session_id = None })
         ~speaker:
           { Keeper_chat_store.speaker_id = None
@@ -671,6 +671,45 @@ let a_stored_line_names_its_writer () =
 ;;
 
 (* ---- whom a turn works for: Keeper_turn_principal ---- *)
+
+(* A stored person is parsed when the line is read. A value that is not a user
+   id, or one on a line that is not an owner's, is a broken writer: the
+   permissive read keeps the line without it, and the fail-closed read refuses
+   the transcript. *)
+let a_stored_dashboard_person_is_parsed () =
+  with_installation (fun t ->
+    let base_dir = t.base_path and keeper_name = "dashboard-rows" in
+    let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name in
+    let line ~authority sender =
+      Yojson.Safe.to_string
+        (`Assoc
+            [ "id", `String "row"; "role", `String "user"; "ts", `Float 1.0
+            ; "content", `String "hi"; "speaker_authority", `String authority
+            ; "dashboard_sender", sender ])
+    in
+    let read_back row =
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun out -> output_string out (row ^ "\n"));
+      ( Keeper_chat_store.load_all ~base_dir ~keeper_name
+      , Keeper_chat_store.load_all_result ~base_dir ~keeper_name )
+    in
+    let admin = Authz_types.User_id.to_string t.admin_user_id in
+    (match read_back (line ~authority:"owner" (`String admin)) with
+     | [ { Keeper_chat_store.dashboard_sender = Some person; _ } ], Ok [ _ ] ->
+       check string "the owner's line keeps its person" admin
+         (Authz_types.User_id.to_string person)
+     | _ -> fail "the owner's line lost its person");
+    List.iter
+      (fun (label, row) ->
+        match read_back row with
+        | [ { Keeper_chat_store.dashboard_sender = None; _ } ]
+          , Error { Keeper_chat_store.cause = Keeper_chat_store.Invalid_row_contract _; _ } -> ()
+        | _ -> failf "%s was not refused" label)
+      [ "an id that does not parse", line ~authority:"owner" (`String "../x")
+      ; "a number", line ~authority:"owner" (`Int 7)
+      ; "an external line", line ~authority:"external" (`String admin)
+      ])
+;;
 
 let principal_label = function
   | L.Person p -> person p
@@ -927,6 +966,7 @@ let () =
         ; test_case "without accounts" `Quick without_accounts_every_account_is_unknown
         ; test_case "a Slack message's writer" `Quick a_slack_message_names_its_writer
         ; test_case "a stored line" `Quick a_stored_line_names_its_writer
+        ; test_case "a stored dashboard person" `Quick a_stored_dashboard_person_is_parsed
         ] )
     ; ( "principal"
       , [ test_case "who spoke" `Quick the_speaker_decides_the_principal

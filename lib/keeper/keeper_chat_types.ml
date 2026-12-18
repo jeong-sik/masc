@@ -175,7 +175,7 @@ type chat_message = {
   external_message_id : string option;
   workspace_id : string option;
   sender_workspace_id : string option;
-  dashboard_sender : string option;
+  dashboard_sender : Authz_types.User_id.t option;
   speaker : speaker option;
   audio : audio_clip option;
   blocks : Keeper_chat_blocks.chat_block list option;

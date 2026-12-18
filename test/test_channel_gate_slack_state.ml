@@ -774,6 +774,56 @@ let test_connector_credentials_store_0600_redaction_and_precedence () =
               (contains_substr ~needle:"\"self_chat_guid_configured\":true" json_str)))
 ;;
 
+(* RFC a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D1:
+   the scopes Slack names in the auth.test answer reach the app's row, a
+   closed app keeps them, an answer without the header leaves them unknown,
+   and a new token starts with none. *)
+let test_an_app_row_carries_the_scopes_slack_named () =
+  without_env "SLACK_APP_TOKEN" (fun () ->
+    without_env "SLACK_BOT_TOKEN" (fun () ->
+      with_temp_base (fun () ->
+        State.clear_startup_error ();
+        Slack_apps.set_keeper_apps ~folder_problems:[]
+          [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" } ];
+        let sol_app = Slack_app.Keeper_app { keeper_name = "sol" } in
+        Fun.protect
+          ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
+          (fun () ->
+             let answered headers =
+               match
+                 Slack_rest_client.parse_auth_test_response ~status:200 ~headers
+                   ~body:{|{"ok":true,"user_id":"USOL","team_id":"TSOL","bot_id":"BSOL"}|}
+               with
+               | Ok auth -> auth.Slack_rest_client.granted_scopes
+               | Error _ -> fail "expected auth.test to answer"
+             in
+             let sol_row () =
+               State.status_json ()
+               |> U.member "slack_apps" |> U.member "apps" |> U.to_list
+               |> List.find (fun row -> U.member "keeper_name" row = `String "sol")
+             in
+             let scopes_of row =
+               row |> U.member "granted_scopes" |> U.to_list |> List.map U.to_string
+             in
+             check bool "an app that has not opened shows no scopes" true
+               (U.member "granted_scopes" (sol_row ()) = `Null);
+             Slack_apps.set_granted_scopes sol_app
+               (answered [ "X-OAuth-Scopes", "chat:write, channels:read,," ]);
+             check (list string) "the scopes Slack named, in its order"
+               [ "chat:write"; "channels:read" ] (scopes_of (sol_row ()));
+             Slack_apps.set_connection sol_app
+               (Slack_gateway_state.Failed Slack_app.Gateway_unavailable);
+             check string "the app closed" "closed"
+               (sol_row () |> U.member "phase" |> U.to_string);
+             check (list string) "a closed app still shows what its token holds"
+               [ "chat:write"; "channels:read" ] (scopes_of (sol_row ()));
+             check bool "an answer without the header is unknown, not empty" true
+               (Option.is_none (answered [ "Content-Type", "application/json" ]));
+             Slack_apps.upsert_keeper_app ~keeper_name:"sol"
+               (Slack_apps.Starting { bot_token = "xoxb-sol-new" });
+             check bool "a new token starts with no scopes" true
+               (U.member "granted_scopes" (sol_row ()) = `Null)))))
+
 let () =
   run "channel_gate_slack_state"
     [ ( "availability"
@@ -812,6 +862,8 @@ let () =
             test_upsert_and_remove_keeper_app_announces_and_resets_stale_state
         ; test_case "atomic 0o600 app file write/delete and immediate redaction" `Quick
             test_write_and_delete_keeper_app_file_0600_and_redaction
+        ; test_case "an app row carries the scopes Slack named" `Quick
+            test_an_app_row_carries_the_scopes_slack_named
         ] )
     ]
 ;;

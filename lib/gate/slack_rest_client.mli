@@ -184,6 +184,10 @@ type auth_test_ok = {
   team_name : string option;
   bot_id : string option;
       (** The bot's [B...] id: {!bots_info} reads its app id from it. *)
+  granted_scopes : string list option;
+      (** The scopes Slack named in the answer's [x-oauth-scopes] header, in
+          its order. [None] when the answer had no such header: unknown, not
+          none. *)
 }
 
 val auth_test :
@@ -205,6 +209,7 @@ val build_auth_test_request :
 
 val parse_auth_test_response :
   status:int ->
+  headers:(string * string) list ->
   body:string ->
   (auth_test_ok, error) result
 (** Classifies an [auth.test] response. Non-2xx HTTP status is [Http_status];

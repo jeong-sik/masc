@@ -228,6 +228,7 @@ let shared_app_row ~app ~shared_opened ~credentials
   ; error
   ; remaining_channels = []
   ; remaining_direct_messages = []
+  ; granted_scopes = app.Slack_apps.granted_scopes
   }
 
 let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
@@ -257,6 +258,7 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; error
     ; remaining_channels = []
     ; remaining_direct_messages = []
+    ; granted_scopes = k.granted_scopes
     }
   | Slack_app.Started (Slack_app.Open { bot; connected }) ->
     { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_keeper
@@ -271,6 +273,7 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; error = None
     ; remaining_channels = []
     ; remaining_direct_messages = []
+    ; granted_scopes = k.granted_scopes
     }
   | Slack_app.Started (Slack_app.Closed reason) ->
     { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_keeper
@@ -285,6 +288,7 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; error = Some (Slack_app.close_reason_to_string reason)
     ; remaining_channels = []
     ; remaining_direct_messages = []
+    ; granted_scopes = k.granted_scopes
     }
   | Slack_app.Not_started
       (Slack_app.Rows_remain { channels; direct_messages } as reason) ->
@@ -300,6 +304,7 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; error = Some (Slack_app.not_started_to_string reason)
     ; remaining_channels = channels
     ; remaining_direct_messages = direct_messages
+    ; granted_scopes = k.granted_scopes
     }
   | Slack_app.Not_started (Slack_app.Refused _ as reason) ->
     { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_keeper
@@ -314,6 +319,7 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; error = Some (Slack_app.not_started_to_string reason)
     ; remaining_channels = []
     ; remaining_direct_messages = []
+    ; granted_scopes = k.granted_scopes
     }
 
 let read_status ~audit_limit =

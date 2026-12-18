@@ -232,7 +232,24 @@ type auth_test_ok = {
   team_id : string option;
   team_name : string option;
   bot_id : string option;
+  granted_scopes : string list option;
 }
+
+(* Slack names a token's scopes in the [x-oauth-scopes] header of its answer,
+   comma-separated. No header is not the same as no scopes, so it stays
+   [None]. *)
+let granted_scopes_of_headers headers =
+  List.find_map
+    (fun (key, value) ->
+       if String.equal (String.lowercase_ascii key) "x-oauth-scopes" then
+         Some
+           (String.split_on_char ',' value
+            |> List.filter_map (fun scope ->
+                 match String.trim scope with
+                 | "" -> None
+                 | scope -> Some scope))
+       else None)
+    headers
 
 let build_auth_test_request ~token =
   let url = "https://slack.com/api/auth.test" in
@@ -242,7 +259,7 @@ let build_auth_test_request ~token =
   in
   (url, headers, "")
 
-let parse_auth_test_response ~status ~body =
+let parse_auth_test_response ~status ~headers ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else
     match parse_json_safe body with
@@ -261,14 +278,22 @@ let parse_auth_test_response ~status ~body =
              | Some name when String.trim name <> "" -> Some (String.trim name)
              | Some _ | None -> None
            in
-           Ok { user_id; team_id; team_name; bot_id = Gate_rest_json.string_field "bot_id" json }
+           Ok
+             { user_id
+             ; team_id
+             ; team_name
+             ; bot_id = Gate_rest_json.string_field "bot_id" json
+             ; granted_scopes = granted_scopes_of_headers headers
+             }
          | None -> Error (Other "ok=true but missing 'user_id'"))
 
 let auth_test ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
   let (url, headers, body) = build_auth_test_request ~token in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  match Masc_http_client.post_response_sync ?clock ~timeout_sec ~url ~headers ~body () with
   | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_auth_test_response ~status ~body
+  | Ok (response : Masc_http_client.response) ->
+    parse_auth_test_response ~status:response.status ~headers:response.headers
+      ~body:response.body
 
 (* users.info — resolve one user's profile names for inbound identity
    rendering (issue #28376). Slack Web API accepts form-encoded POST for this

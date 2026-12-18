@@ -1697,6 +1697,7 @@ type GateConnectorSlackApp {
   error: String
   remainingChannels: [String!]!
   remainingDirectMessages: [String!]!
+  grantedScopes: [String!]
 }
 
 enum GateConnectorSlackAppKind {

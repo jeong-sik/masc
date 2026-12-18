@@ -328,6 +328,7 @@
 
 ### Internal
 
+- Re-lands on main the six pull requests stacked on RFC #60540 (#60546, #60547, #60550, #60568, #60569, #60570) that had merged into a parent branch; their entries above describe the change, and this pull request adds none of its own (#60573).
 - The Rocq proof check runs as the `rocq-proofs` job of the PR type-check
   workflow instead of a path-filtered workflow of its own. Every pull request
   now shows the check, skipped when it changes no proof input, so the check

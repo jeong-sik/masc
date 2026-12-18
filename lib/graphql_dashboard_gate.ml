@@ -1623,6 +1623,21 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) -> p.waits_for_person)
+        ; Schema.field "pushedToOperator"
+            ~doc:
+              "Whether the server pushes this row to the browsers of the \
+               operator's Admin accounts: a row that waits for a person, of \
+               the operator's own Keeper. Null when it cannot say whose \
+               Keeper asks."
+            ~typ:Schema.bool
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : pending_item) ->
+              if not p.waits_for_person
+              then Some false
+              else
+                Result.to_option
+                  (Operator_wait_push.pushed
+                     (Operator_wait_push.Keepers_wait p.entry.keeper_name)))
         ]
   in
   let approval_queue_ready_typ =

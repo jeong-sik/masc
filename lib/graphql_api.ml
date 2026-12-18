@@ -4586,6 +4586,17 @@ let entity_graph : entity_graph_types =
                              (consume_entity_edge_budget live
                                 (List.length
                                    conn.Graphql_relay_connection.edges))))
+            ; Schema.field "pushedToOperator"
+                ~doc:
+                  "Whether the server pushes this Goal's wait for a \
+                   completion confirmation, while it awaits one, to the \
+                   browsers of the operator's Admin accounts."
+                ~typ:Schema.bool
+                ~args:Arg.[]
+                ~resolve:(fun _ (_ : Goal_store.goal) ->
+                  Result.to_option
+                    (Operator_wait_push.pushed
+                       Operator_wait_push.Goal_confirmation))
             ])
       in
       let eg_verification_run_typ =
@@ -7160,6 +7171,17 @@ let keeper_tool_approval_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
             p.timeout_sec)
+      ; Schema.field "pushedToOperator"
+          ~doc:
+            "Whether the server pushes this wait to the browsers of the \
+             operator's Admin accounts; null when it cannot say whose Keeper \
+             asks."
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            Result.to_option
+              (Operator_wait_push.pushed
+                 (Operator_wait_push.Keepers_wait p.keeper_name)))
       ]
 
 let keeper_tool_approval_as_node =

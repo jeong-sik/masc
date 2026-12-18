@@ -55,7 +55,12 @@ let row_fields (r : S.row) =
     | None -> `Null,None
     | Some (Proposed d) -> text "proposed",Some d
     | Some (Applied (d,_)) -> text "applied",Some d
-    | Some (Failed _) -> text "failed",None
+    | Some (Failed _) ->
+      (* A channel fork that sent nothing gives its message to the Keeper's
+         own turn (Laws.handed_back): that is not a failure of the room. *)
+      (match r.input.source with
+       | Dialogue _ -> text "handed_back",None
+       | Thought _ | Panel _ | Panel_delivery _ -> text "failed",None)
     | Some Cancelled -> text "cancelled",None
     | Some (Uncertain (d,_)) -> text "uncertain",Some d in
   let usage (d:F.draft) =

@@ -10,9 +10,9 @@
     The command takes the BasePath lease, so a running server, another
     activation, or a server that starts meanwhile waits on the lease or is
     refused. Before anything is written it reads the public address that the
-    person opens, as a server started on the base path from this shell reads
-    it: [MASC_HTTP_BASE_URL], or else [transport.http_base_url] of the
-    runtime.toml of the base path, which it loads as the server does (settings
+    person opens, as a server started on the base path reads it:
+    [transport.http_base_url] of the runtime.toml of the base path, which it
+    loads as the server does (settings
     that do not load refuse the command). It refuses when the address is not an
     http(s) origin with no path; [MASC_HOST] and [MASC_HTTP_PORT] are not read,
     because the server can listen elsewhere. It then runs the two steps of
@@ -20,15 +20,9 @@
     {!Authz_activation.link} once on standard output. The link is printed
     nowhere else.
 
-    Under the lease, between the checks of the activation
-    ({!Authz_activation.prepare}) and its writes ({!Authz_activation.complete}),
-    it puts the runtime.toml this build embeds at
-    {!Server_runtime_setup_actions.config_path} where no entry is
-    ({!Server_runtime_config_root_bootstrap.place_embedded_runtime_toml}): the
-    account server reads what people may connect from that file. An entry
-    that is there is kept. A command that a check refuses has made no file
-    and no directory there. A placement that fails refuses the command with
-    nothing activated, so the same command runs again.
+    The command writes no runtime.toml. The account server reads what people
+    may connect from the file the address came from
+    ({!Server_runtime_setup_actions.config_path}).
 
     Returns the exit code: [0] once the link is printed, [1] otherwise, with
     the reason on standard error. *)

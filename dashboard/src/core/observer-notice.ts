@@ -1,0 +1,178 @@
+/**
+ * Which server reads a notice on the observer stream says changed, and the one way a read follows them
+ * (RFC a-notice-names-the-read-that-changed §3.3).
+ *
+ * The server announces a change by name and sends no rows. The tables below pair every name it can send
+ * with the reads whose answer that change can alter, so a read cannot listen for a name the server does
+ * not send. `observer-notice.test.ts` holds the names equal to the server's own lists in
+ * `lib/sse_event/sse_event.atd`.
+ */
+
+import { subscribeObserverFrames, subscribeObserverReconnect } from './observer'
+
+/** A server read that is sent again when a notice names it. */
+export type ServerRead =
+  | 'patchbay'
+  | 'host_disk'
+  | 'tool_approvals'
+  | 'tool_approval_modes'
+  | 'keeper_asks'
+  | 'gate_queue'
+  | 'gate_policy'
+  | 'gate_connectors'
+  | 'lane_addon_asks'
+  | 'goals'
+  | 'verification_requests'
+  /** The Keeper rows Pulse lists. */
+  | 'pulse_keepers'
+
+type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
+
+/** `dashboard_observation_topic`: what a commit on the server changed for its readers. */
+export const TOPIC_READS: ReadsByName = {
+  logs: [],
+  health: [],
+  runtime_probe: [],
+  attribution: [],
+  keeper_row: ['pulse_keepers'],
+  keeper_runtime_trace: [],
+  keeper_sandbox: [],
+  keeper_turns: [],
+  keeper_memory_health: [],
+  runtime_resolved: [],
+  model_metrics: [],
+  runtime_observables: [],
+  scheduled_automation: [],
+  tools: [],
+  tool_metrics: [],
+  skills: [],
+  async_requests: [],
+  skill_usage: [],
+  skill_activations: [],
+  telemetry: [],
+  published_artifacts: [],
+  artifact_checks: [],
+  artifact_draft: [],
+  verification_requests: ['verification_requests', 'goals'],
+  verification_rocq: [],
+  activity: [],
+  ide_presence: [],
+  ide_events: [],
+  tool_approval_waits: ['tool_approvals'],
+  tool_approval_mode: ['tool_approval_modes'],
+  keeper_asks: ['keeper_asks'],
+  // The REST composite holds the queue depth. No read here selects it.
+  keeper_queue: [],
+  gate_queue: ['gate_queue'],
+  // The approval rules and both Gate modes.
+  gate_policy: ['gate_policy'],
+  // The questions installed Add-ons ask the operator.
+  installation_asks: ['lane_addon_asks'],
+  gate_connector: ['gate_connectors'],
+  gate_tool_events: [],
+  chat_operation: [],
+  discord_reply: [],
+  connector_inputs: [],
+  // The disk observer measured a change; `hostDisk` measures the disk again on each read.
+  host_disk: ['host_disk'],
+  // The account list hears this name through its own topic set (`workspaces/account/provider-accounts-read.ts`).
+  provider_accounts: [],
+}
+
+/** `workspace_dataset_named`: a dataset was written. */
+export const DATASET_READS: ReadsByName = {
+  repositories: [],
+  candle_ledger: [],
+  candle_shop_receipts: [],
+  backlog: ['goals'],
+  verification_requests: ['verification_requests', 'goals'],
+  keeper_metrics: [],
+  harness_verdicts: [],
+  goals: ['goals'],
+  runtime_config: [],
+  keeper_oauth_attempts: [],
+  clients: [],
+  account_emails: [],
+  provider_usage: [],
+  // A Keeper row reads no standing. The rest it shows moves with a `keeper_row` notice of its own.
+  provider_standing: [],
+  runtime_alerts: [],
+  keeper_costs: [],
+  runtime_probe: [],
+  runtime_metrics: [],
+  lanes: [],
+  machine_live: [],
+  memory_health: [],
+  world_memory: [],
+  play_seats: [],
+  play_room: [],
+  lane_addons: [],
+  browser_observation: [],
+  patchbay: ['patchbay'],
+}
+
+/** Keeper events that change a read no notice above names. Every read followed here has a notice. */
+const EVENT_READS: ReadsByName = {}
+
+/**
+ * The names of the notices that name one of `reads`. `observer.ts` marks every cached answer filed under a
+ * name a frame carries stale, so an answer filed under these is read again when its closed screen opens.
+ */
+export function noticeNamesFor(reads: readonly ServerRead[]): readonly string[] {
+  const names = new Set<string>()
+  for (const table of [TOPIC_READS, DATASET_READS, EVENT_READS]) {
+    for (const [name, named] of Object.entries(table)) {
+      if (named.some((read) => reads.includes(read))) names.add(name)
+    }
+  }
+  return [...names]
+}
+
+export type NoticeReading =
+  /** The reads the frame names: none, for a change no read here answers to and for a frame that is not a notice. */
+  | { readonly kind: 'reads'; readonly reads: readonly ServerRead[] }
+  /** A notice with a name this build does not have: the page is older than the server. */
+  | { readonly kind: 'unknown_name'; readonly name: string }
+
+function readingOf(table: ReadsByName, name: unknown): NoticeReading {
+  const reads = typeof name === 'string' && Object.hasOwn(table, name) ? table[name] : undefined
+  return reads === undefined ? { kind: 'unknown_name', name: String(name) } : { kind: 'reads', reads }
+}
+
+export function readNotice(data: unknown): NoticeReading {
+  if (typeof data === 'object' && data !== null) {
+    const { type, dataset, topic } = data as Readonly<Record<string, unknown>>
+    if (type === 'workspace_dataset_changed') {
+      return dataset === 'dashboard_observation' ? readingOf(TOPIC_READS, topic) : readingOf(DATASET_READS, dataset)
+    }
+    if (typeof type === 'string' && Object.hasOwn(EVENT_READS, type)) return readingOf(EVENT_READS, type)
+  }
+  return { kind: 'reads', reads: [] }
+}
+
+export type RereadCause =
+  /** A notice names the read, or has a name this build cannot place, so any read may be meant. */
+  | 'changed'
+  /** The stream came back without every frame since the last one. */
+  | 'maybe_behind'
+
+/**
+ * Calls `reread` with those of `reads` that may have a new answer. It is not called when the stream drops:
+ * the stream that follows says whether frames were lost, and that is when a read can catch up. The server's
+ * gap frame is not listened for either, since it only comes right after a handshake that said the same.
+ */
+export function followReads(
+  reads: readonly ServerRead[],
+  reread: (due: readonly ServerRead[], cause: RereadCause) => void,
+): () => void {
+  const unsubscribeFrames = subscribeObserverFrames((frame) => {
+    const notice = readNotice(frame.data)
+    const due = notice.kind === 'unknown_name' ? reads : reads.filter((read) => notice.reads.includes(read))
+    if (due.length > 0) reread(due, 'changed')
+  })
+  const unsubscribeReconnect = subscribeObserverReconnect(() => reread(reads, 'maybe_behind'))
+  return () => {
+    unsubscribeFrames()
+    unsubscribeReconnect()
+  }
+}

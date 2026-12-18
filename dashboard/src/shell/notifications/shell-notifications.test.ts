@@ -3,7 +3,7 @@ import { batch } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { activeWorkspaceId, authSession, bumpSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -200,11 +200,76 @@ describe('shell notifications · feeds to badge to panel', () => {
     expect(activeOverlay.value).toBeNull()
   })
 
+  it('reads the push devices for an Admin of this origin\'s own server only', async () => {
+    const devicesReads = () => vi.mocked(fetch).mock.calls
+      .filter(([input, init]) => parseGateGraphqlRequest(input, init)?.op === 'WebPushDeviceListQuery').length
+    await act(async () => {
+      render(h(NotificationsOverlayBody, {}), { container })
+    })
+    expect(devicesReads()).toBe(1)
+    render(null, { container })
+    workspaceTargets.value = [{ id: 'default', label: 'Default' }, { id: 'b', label: 'B', baseUrl: '/ws/b' }]
+    activeWorkspaceId.value = 'b'
+    await act(async () => {
+      render(h(NotificationsOverlayBody, {}), { container })
+    })
+    expect(devicesReads()).toBe(1)
+    expect(container.querySelector('[data-testid="push-devices"]')).toBeNull()
+  })
+
   it('omits the Runtime filter for a worker opening an empty panel', () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     render(h(NotificationsOverlayBody, {}), { container })
     expect(container.querySelector('[data-testid="notifications-filter-runtime"]')).toBeNull()
     expect(container.querySelector('[data-testid="notifications-filter-board"]')).not.toBeNull()
+  })
+
+  it('checks this browser\'s push subscription once an Admin is signed in, also on a reload', async () => {
+    const getRegistration = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: Object.assign(new EventTarget(), { getRegistration }) })
+    authSession.value = { kind: 'probing' }
+    const stop = installShellNotifications()
+    try {
+      expect(getRegistration).not.toHaveBeenCalled()
+      // A reload: probing to signed in moves no epoch.
+      authSession.value = makeSignedInSession()
+      await vi.waitFor(() => expect(getRegistration).toHaveBeenCalledOnce())
+      authSession.value = makeSignedInSession({ role: 'worker' })
+      authSession.value = makeSignedInSession()
+      await Promise.resolve()
+      expect(getRegistration).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    }
+  })
+
+  it('checks this browser\'s push subscription once the Admin is on this origin\'s own server', async () => {
+    const getRegistration = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: Object.assign(new EventTarget(), { getRegistration }) })
+    workspaceTargets.value = [{ id: 'default', label: 'Default' }, { id: 'b', label: 'B', baseUrl: '/ws/b' }]
+    activeWorkspaceId.value = 'b'
+    authSession.value = makeSignedInSession()
+    const stop = installShellNotifications()
+    try {
+      await Promise.resolve()
+      expect(getRegistration).not.toHaveBeenCalled()
+      activeWorkspaceId.value = 'default'
+      await vi.waitFor(() => expect(getRegistration).toHaveBeenCalledOnce())
+    } finally {
+      stop()
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    }
+  })
+
+  it('checks no push subscription for a session that is not an Admin', () => {
+    const getRegistration = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: Object.assign(new EventTarget(), { getRegistration }) })
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const stop = installShellNotifications()
+    stop()
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+    expect(getRegistration).not.toHaveBeenCalled()
   })
 
   it('keeps history on refresh and removes only Runtime when the same account loses Admin', async () => {
@@ -246,7 +311,7 @@ describe('shell notifications · feeds to badge to panel', () => {
     const stop = installShellNotifications()
     const readAsks = (...askIds: string[]) => batch(() => {
       pendingAsks.value = askIds.map((askId) => ({
-        askId, keeper: 'sangsu', prompt: '이대로 갈까요?', askedAt: null, workspaceId: 'default', revision: askId,
+        askId, keeper: 'sangsu', prompt: '이대로 갈까요?', questionCount: 1, askedAt: null, workspaceId: 'default', pushedToOperator: null, revision: askId,
       }))
       hitlSourceStatus.value = { ...hitlSourceStatus.peek(), asks: { kind: 'ok' } }
     })

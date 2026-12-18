@@ -163,7 +163,7 @@ let token_now =
   | None -> Alcotest.fail "the clock left the range of Ptime"
 ;;
 
-let proof account =
+let identity account =
   let claims =
     [ "iss", `String Oidc_slack.issuer
     ; "aud", `String client_id
@@ -185,6 +185,8 @@ let proof account =
   | Ok identity -> identity
   | Error error -> Alcotest.failf "the fixture token was refused: %s" (Oidc_slack.error_to_string error)
 ;;
+
+let proof account = Slack_account.of_id_token (identity account)
 
 let link ?(draw = drawing [ "link-1" ]) ?(account = alice_account) t ~person =
   match Sl.link t.zone ~person ~draw (proof account) with
@@ -377,7 +379,7 @@ let a_blocked_link_acts_as_nobody () =
       "live in the state"
       1
       (List.length (Authz_state.slack_links_of (Z.snapshot t.zone).state t.admin));
-    Alcotest.(check string) "blocked" (refused Sl.Link_revocation_pending) (acts t);
+    Alcotest.(check string) "blocked" (refused (Sl.Link_revocation_pending t.admin)) (acts t);
     unlink t ~person:t.admin link_id;
     Alcotest.(check string) "unlinked at last" (refused Sl.Not_linked) (acts t))
 ;;
@@ -440,7 +442,7 @@ let texts_are_told_apart () =
     List.map
       Sl.owner_refusal_to_string
       [ Sl.Not_linked
-      ; Sl.Link_revocation_pending
+      ; Sl.Link_revocation_pending alice
       ; Sl.Principal_inactive alice
       ; Sl.Principal_revocation_pending alice
       ]

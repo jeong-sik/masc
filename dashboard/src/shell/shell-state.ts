@@ -30,25 +30,21 @@ import { readDashboardGateQueue } from '../api/dashboard-gate-read'
 import { readOpenKeeperAsks } from '../api/keeper-asks-read'
 import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery } from '../core/relay-environment'
-import { apiGet, apiMutate } from '../core/transport'
+import { apiGet, apiMutate, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
 import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
 import type { ShellPlanningAwaitingGoalsQuery } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
 import type {
-  ShellStateHostDiskObservationQuery,
-  ShellStateHostDiskObservationQuery$data,
-} from '../__generated__/ShellStateHostDiskObservationQuery.graphql'
+  ShellStateHostDiskQuery,
+  ShellStateHostDiskQuery$data,
+} from '../__generated__/ShellStateHostDiskQuery.graphql'
 import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerificationRequestsQuery.graphql'
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
 import { resourceCache } from '../core/resource-cache'
-import {
-  extractObserverTopics,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
-} from '../core/observer'
+import { subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
+import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
 import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
@@ -66,6 +62,7 @@ const shellAwaitingGoalFragment = graphql`
     goalId
     title
     updatedAt
+    pushedToOperator
     phase {
       kind
     }
@@ -204,6 +201,7 @@ export function mapShellAwaitingGoals(
       title,
       updatedAt: typeof goal.updatedAt === 'string' ? goal.updatedAt.trim() || null : null,
       workspaceId,
+      pushedToOperator: goal.pushedToOperator ?? null,
     })
   }
   return items
@@ -451,6 +449,21 @@ export interface HostDiskObservation {
   readonly filesystem: HostDiskFilesystem | null
 }
 
+/**
+ * The part of a disk observation the top bar draws: the server's judgement, the ENOSPC count, a probe
+ * error and the used share. The top bar asks `hostDisk` for these alone; the Infra screen decodes the
+ * whole observation from its own read.
+ */
+export interface DiskPressureReading {
+  readonly status: CodeRead<DiskStatus>
+  readonly healthStatus: string | null
+  readonly exhaustionTotal: number | null
+  readonly filesystem: {
+    readonly capacityPercent: number | null
+    readonly error: string | null
+  } | null
+}
+
 export type DiskPressureLevel = 'ok' | 'warning' | 'critical' | 'exhausted' | 'unavailable'
 
 export interface DiskPressureSummary {
@@ -515,7 +528,7 @@ export function decodeDiskObservation(raw: unknown): HostDiskObservation | null 
  * owns the window (`Keeper_disk_pressure.classify_health`) and announces when
  * it ends, so the browser does not time it with its own clock.
  */
-export function isEnospcExhausted(obs: HostDiskObservation | null): boolean {
+export function isEnospcExhausted(obs: DiskPressureReading | null): boolean {
   return obs?.healthStatus === 'exhausted_enospc'
 }
 
@@ -527,7 +540,7 @@ export function isEnospcExhausted(obs: HostDiskObservation | null): boolean {
  * when the used capacity crosses a half percent, fine enough for the
  * whole-percent label.
  */
-export function classifyDiskPressure(obs: HostDiskObservation | null): DiskPressureSummary {
+export function classifyDiskPressure(obs: DiskPressureReading | null): DiskPressureSummary {
   if (!obs) {
     return { level: 'ok', label: '', detail: '' }
   }
@@ -587,53 +600,33 @@ export function classifyDiskPressure(obs: HostDiskObservation | null): DiskPress
   }
 }
 
-export const hostDiskObservation = signal<HostDiskObservation | null>(null)
+export const hostDiskReading = signal<DiskPressureReading | null>(null)
 export const diskPressureSummary = computed<DiskPressureSummary>(() =>
-  classifyDiskPressure(hostDiskObservation.value),
+  classifyDiskPressure(hostDiskReading.value),
 )
 
-const shellStateHostDiskObservationQuery = graphql`
-  query ShellStateHostDiskObservationQuery {
-    dashboardShell(light: true) {
-      diskObservation {
-        mascRoot
-        status
-        healthStatus
-        statusReasons
-        exhaustionTotal
-        lastExhaustionTs
-        filesystem {
-          __typename
-          ... on DashboardShellDiskFilesystemMeasured {
-            path
-            filesystem
-            mountedOn
-            totalBytes
-            usedBytes
-            availableBytes
-            capacityPercent
-            availablePercent
-          }
-          ... on DashboardShellDiskFilesystemProbeError {
-            error
-          }
+const shellStateHostDiskQuery = graphql`
+  query ShellStateHostDiskQuery {
+    hostDisk {
+      status
+      healthStatus
+      exhaustionTotal
+      filesystem {
+        __typename
+        ... on DashboardShellDiskFilesystemMeasured {
+          capacityPercent
+        }
+        ... on DashboardShellDiskFilesystemProbeError {
+          error
         }
       }
     }
   }
 `
 
-function parseByteCountString(raw: string | null | undefined): number | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (trimmed.length === 0) return null
-  const n = Number(trimmed)
-  return Number.isFinite(n) && n >= 0 ? n : null
-}
+type RelayHostDisk = NonNullable<ShellStateHostDiskQuery$data['hostDisk']>
 
-function mapRelayDiskStatus(
-  status: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['status'],
-): CodeRead<DiskStatus> {
+function mapRelayDiskStatus(status: RelayHostDisk['status']): CodeRead<DiskStatus> {
   switch (status) {
     case 'OK':
       return { kind: 'known', code: 'ok' }
@@ -653,9 +646,7 @@ function mapRelayDiskStatus(
   }
 }
 
-function mapRelayDiskHealthStatus(
-  health: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['healthStatus'],
-): string | null {
+function mapRelayDiskHealthStatus(health: RelayHostDisk['healthStatus']): string | null {
   switch (health) {
     case 'HEALTHY':
       return 'healthy'
@@ -674,108 +665,56 @@ function mapRelayDiskHealthStatus(
   }
 }
 
-function mapRelayDiskStatusReason(
-  reason: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['statusReasons'][number],
-): SentCode<DiskStatusReason> | null {
-  switch (reason) {
-    case 'LOW_DISK_SPACE':
-      return { kind: 'known', code: 'low_disk_space' }
-    case 'CRITICAL_DISK_SPACE':
-      return { kind: 'known', code: 'critical_disk_space' }
-    case 'DISK_PROBE_UNAVAILABLE':
-      return { kind: 'known', code: 'disk_probe_unavailable' }
-    case 'STORAGE_SPACE_EXHAUSTED_ENOSPC':
-      return { kind: 'known', code: 'storage_space_exhausted_enospc' }
-    default: {
-      const _: '%future added value' = reason
-      const raw = asNonEmptyString(String(_))
-      return raw ? { kind: 'unknown', raw } : null
-    }
-  }
-}
-
 function mapRelayDiskFilesystem(
-  fs: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['filesystem'] | null | undefined,
-): HostDiskFilesystem | null {
-  if (!fs) return null
+  fs: RelayHostDisk['filesystem'],
+): NonNullable<DiskPressureReading['filesystem']> {
   switch (fs.__typename) {
     case 'DashboardShellDiskFilesystemMeasured':
-      return {
-        path: asNonEmptyString(fs.path),
-        filesystem: asNonEmptyString(fs.filesystem),
-        mountedOn: asNonEmptyString(fs.mountedOn),
-        totalBytes: parseByteCountString(fs.totalBytes),
-        usedBytes: parseByteCountString(fs.usedBytes),
-        availableBytes: parseByteCountString(fs.availableBytes),
-        capacityPercent: asFiniteNumber(fs.capacityPercent),
-        availablePercent: asFiniteNumber(fs.availablePercent),
-        error: null,
-      }
+      return { capacityPercent: asFiniteNumber(fs.capacityPercent), error: null }
     case 'DashboardShellDiskFilesystemProbeError':
-      return {
-        path: null,
-        filesystem: null,
-        mountedOn: null,
-        totalBytes: null,
-        usedBytes: null,
-        availableBytes: null,
-        capacityPercent: null,
-        availablePercent: null,
-        error: asNonEmptyString(fs.error) ?? 'disk probe error',
-      }
+      return { capacityPercent: null, error: asNonEmptyString(fs.error) ?? 'disk probe error' }
     default: {
       const _: '%other' = fs.__typename
-      return {
-        path: null,
-        filesystem: null,
-        mountedOn: null,
-        totalBytes: null,
-        usedBytes: null,
-        availableBytes: null,
-        capacityPercent: null,
-        availablePercent: null,
-        error: `Unknown DashboardShellDiskFilesystem union member: ${String(_)}`,
-      }
+      return { capacityPercent: null, error: `Unknown DashboardShellDiskFilesystem union member: ${String(_)}` }
     }
   }
 }
 
-export function mapRelayHostDiskObservation(
-  obs: ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation'] | null | undefined,
-): HostDiskObservation | null {
-  if (!obs) return null
-  const reasons: SentCode<DiskStatusReason>[] = []
-  if (Array.isArray(obs.statusReasons as unknown)) {
-    for (const reason of obs.statusReasons) {
-      const mapped = mapRelayDiskStatusReason(reason)
-      if (mapped) reasons.push(mapped)
-    }
-  }
+export function mapRelayHostDisk(
+  disk: ShellStateHostDiskQuery$data['hostDisk'] | null | undefined,
+): DiskPressureReading | null {
+  if (!disk) return null
   return {
-    mascRoot: asNonEmptyString(obs.mascRoot),
-    status: mapRelayDiskStatus(obs.status),
-    healthStatus: mapRelayDiskHealthStatus(obs.healthStatus),
-    statusReasons: reasons,
-    exhaustionTotal: asFiniteNumber(obs.exhaustionTotal),
-    lastExhaustionTs: asFiniteNumber(obs.lastExhaustionTs),
-    filesystem: mapRelayDiskFilesystem(obs.filesystem),
+    status: mapRelayDiskStatus(disk.status),
+    healthStatus: mapRelayDiskHealthStatus(disk.healthStatus),
+    exhaustionTotal: asFiniteNumber(disk.exhaustionTotal),
+    filesystem: mapRelayDiskFilesystem(disk.filesystem),
   }
 }
 
 export function updateHostDiskObservation(raw: unknown): HostDiskObservation | null {
   const decoded = decodeDiskObservation(raw)
-  hostDiskObservation.value = decoded
+  hostDiskReading.value = decoded
   return decoded
 }
 
 /**
+ * The wait before the next try of a read that failed at the transport `failedReads` times in a row.
+ * Tabs that failed together spread their next reads over the jitter.
+ */
+function transportRetryDelayMs(failedReads: number): number {
+  const backoffMs = Math.min(TRANSPORT_RETRY_MAX_MS, TRANSPORT_RETRY_BASE_MS * 2 ** (failedReads - 1))
+  return backoffMs + Math.random() * TRANSPORT_RETRY_JITTER_MS
+}
+
+/**
  * Keep the top bar's reading current while the authenticated shell is visible.
- * The server measures the disk and rebuilds the Shell when what readers see
- * would change, then announces `runtime_resolved`. The reading is taken from
- * the Shell on that announcement, after a reconnect or a stream gap that may
- * have dropped one, and when the page becomes visible again. A read that fails
- * at the transport, or passes its deadline, is read again after the transport
- * backoff.
+ * The server measures the disk and announces `host_disk` when its judgement,
+ * the ENOSPC count, a probe error or the used share in half-percent steps
+ * changes. The reading is taken from `hostDisk` on that announcement, after a
+ * reconnect that may have dropped one, and when the page becomes visible again.
+ * A read that fails at the transport, or passes its deadline, is read again
+ * after the transport backoff.
  */
 export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void {
   let inflight: AbortController | null = null
@@ -814,8 +753,8 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
       // so this read stays out of a flight another caller started before the
       // announcement. The deadline matters: while a read is open, announcements
       // only wait for it, so a stalled read would hold every later one.
-      const result = await fetchRelayQuery<ShellStateHostDiskObservationQuery>(
-        shellStateHostDiskObservationQuery,
+      const result = await fetchRelayQuery<ShellStateHostDiskQuery>(
+        shellStateHostDiskQuery,
         {},
         {
           signal: controller.signal,
@@ -827,17 +766,15 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
       if (!result.ok) {
         if (result.error.retryable) {
           failedReads += 1
-          // Tabs that failed together spread their next reads over the jitter.
-          const backoffMs = Math.min(TRANSPORT_RETRY_MAX_MS, TRANSPORT_RETRY_BASE_MS * 2 ** (failedReads - 1))
           retryTimer = setTimeout(() => {
             retryTimer = null
             void refresh()
-          }, backoffMs + Math.random() * TRANSPORT_RETRY_JITTER_MS)
+          }, transportRetryDelayMs(failedReads))
         }
         return
       }
       failedReads = 0
-      hostDiskObservation.value = mapRelayHostDiskObservation(result.value.dashboardShell?.diskObservation)
+      hostDiskReading.value = mapRelayHostDisk(result.value.hostDisk)
     } finally {
       if (inflight === controller) {
         inflight = null
@@ -862,18 +799,12 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
     updateHostDiskObservation(null)
     void refresh()
   })
-  const unsubFrames = subscribeObserverFrames((frame) => {
-    if (extractObserverTopics(frame).includes('runtime_resolved')) void refresh()
-  })
-  const unsubReconnect = subscribeObserverReconnect(onVisible)
-  const unsubResync = subscribeObserverResync(onVisible)
+  const stopFollowing = followReads(['host_disk'], () => { void refresh() })
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
   return () => {
     unsubAuth()
     unsubEpoch()
-    unsubFrames()
-    unsubReconnect()
-    unsubResync()
+    stopFollowing()
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     retireRead()
   }
@@ -1034,8 +965,13 @@ export interface PendingApprovalItem {
   readonly question: string
   readonly because: string
   readonly askedAt: number | null
+  /** Seconds after `askedAt` at which the wait times out. */
+  readonly timeoutSec: number
   readonly workspaceId: string
   readonly revision: string
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say whose Keeper asks. */
+  readonly pushedToOperator: boolean | null
 }
 
 /** A wait without a tool call id names no call an operator could answer, so it is not listed. */
@@ -1055,8 +991,10 @@ function pendingApprovalsOf(
       question: row.question,
       because: row.because,
       askedAt: row.askedAt,
+      timeoutSec: row.timeoutSec,
       workspaceId,
       revision: row.revision,
+      pushedToOperator: row.pushedToOperator,
     })
   }
   return items
@@ -1066,9 +1004,13 @@ export interface PendingAskItem {
   readonly askId: string
   readonly keeper: string
   readonly prompt: string
+  readonly questionCount: number
   readonly askedAt: number | null
   readonly workspaceId: string
   readonly revision: string
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say whose Keeper asks. */
+  readonly pushedToOperator: boolean | null
 }
 
 export interface PendingGateItem {
@@ -1085,6 +1027,9 @@ export interface PendingGateItem {
    *  this is the instant a clock can count from. */
   readonly requestedAt: number | null
   readonly workspaceId: string
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say whose Keeper asks. */
+  readonly pushedToOperator: boolean | null
 }
 
 export interface PendingGoalConfirmItem {
@@ -1092,6 +1037,9 @@ export interface PendingGoalConfirmItem {
   readonly title: string
   readonly updatedAt: string | null
   readonly workspaceId: string
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say. */
+  readonly pushedToOperator: boolean | null
 }
 
 export interface PendingVerificationItem {
@@ -1142,7 +1090,7 @@ export interface HitlUncheckedSource {
   readonly state: Exclude<HitlSourceState, { readonly kind: 'ok' }>
 }
 
-const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
+export const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
   approvals: '도구 승인',
   asks: 'Keeper 질문',
   gate: 'Channel Gate',
@@ -1187,8 +1135,6 @@ export function formatInboxBadge(pending: number, unchecked: boolean): string | 
   return unchecked ? '?' : null
 }
 
-export const HITL_POLL_TIMEOUT_MS = 15_000
-
 export const inboxPendingCount = computed<number>(
   () =>
     pendingApprovals.value.length
@@ -1203,7 +1149,15 @@ export const hasFastApprovalStripContent = computed<boolean>(
     || (canAccessMemberWorkspace(authSession.value) && inboxUncheckedSources.value.length > 0),
 )
 
-const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
+export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
+/** The read behind each list, as the server's notices name it. */
+const HITL_SOURCE_READS: Readonly<Record<HitlSourceKey, ServerRead>> = {
+  approvals: 'tool_approvals',
+  asks: 'keeper_asks',
+  gate: 'gate_queue',
+  planning: 'goals',
+  verification: 'verification_requests',
+}
 interface InflightHitlSource {
   readonly controller: AbortController
   readonly epoch: number
@@ -1218,8 +1172,20 @@ const hitlIncidentLastSig = new Map<string, string>()
 // Event-driven reads skip a rejected source until an explicit retry succeeds
 // or the session changes. Other sources retain their own credentials outcome.
 const rejectedHitlSources = new Map<HitlSourceKey, number>()
+// A list changes on screen only when its own change is announced, so one that
+// failed at the transport is owed another read: nothing else would ask again.
+const owedHitlRetries = new Map<HitlSourceKey, {
+  readonly failedReads: number
+  readonly timer: ReturnType<typeof setTimeout>
+}>()
+
+function dropOwedHitlRetries(): void {
+  for (const { timer } of owedHitlRetries.values()) clearTimeout(timer)
+  owedHitlRetries.clear()
+}
 
 function abortAllHitlSources(): void {
+  dropOwedHitlRetries()
   for (const entry of inflightHitlBySource.values()) {
     entry.dirty = false
     entry.dirtyExplicit = false
@@ -1248,6 +1214,35 @@ function setHitlSourceState(key: HitlSourceKey, state: HitlSourceState): void {
   hitlSourceStatus.value = { ...hitlSourceStatus.peek(), [key]: state }
 }
 
+/** The server answered for [key], whatever the answer holds. */
+function acceptHitlAnswer(key: HitlSourceKey): void {
+  rejectedHitlSources.delete(key)
+  owedHitlRetries.delete(key)
+}
+
+/** The read of [key] brought no answer. The rows last read stay; a read that may pass next time is owed. */
+function recordHitlReadFailure(
+  key: HitlSourceKey,
+  queue: string,
+  error: ApiError,
+  startEpoch: number,
+  fetchImpl: typeof fetch | undefined,
+): void {
+  if (error.kind === 'epoch_stale' || error.kind === 'aborted') return
+  if (error.kind === 'unauthorized') rejectedHitlSources.set(key, startEpoch)
+  setHitlSourceState(key, { kind: 'failed', message: error.message })
+  recordHitlIncidentOnce(key, `${queue} unavailable (${error.status ?? error.kind})`, error.message)
+  if (!error.retryable) {
+    owedHitlRetries.delete(key)
+    return
+  }
+  const failedReads = (owedHitlRetries.get(key)?.failedReads ?? 0) + 1
+  const timer = setTimeout(() => {
+    void refreshPendingHitl(fetchImpl, { sources: [key] })
+  }, transportRetryDelayMs(failedReads))
+  owedHitlRetries.set(key, { failedReads, timer })
+}
+
 function fetchSingleHitlSource(
   key: HitlSourceKey,
   startEpoch: number,
@@ -1260,21 +1255,12 @@ function fetchSingleHitlSource(
       if (!isCurrent()) return
       batch(() => {
         if (approvalsRes.ok) {
-          rejectedHitlSources.delete('approvals')
+          acceptHitlAnswer('approvals')
           clearHitlIncident('approvals')
           pendingApprovals.value = pendingApprovalsOf(approvalsRes.value, workspaceId)
           setHitlSourceState('approvals', { kind: 'ok' })
-        } else if (
-          approvalsRes.error.kind !== 'epoch_stale'
-          && approvalsRes.error.kind !== 'aborted'
-        ) {
-          if (approvalsRes.error.kind === 'unauthorized') rejectedHitlSources.set('approvals', startEpoch)
-          setHitlSourceState('approvals', { kind: 'failed', message: approvalsRes.error.message })
-          recordHitlIncidentOnce(
-            'approvals',
-            `Tool approval queue unavailable (${approvalsRes.error.status ?? approvalsRes.error.kind})`,
-            approvalsRes.error.message,
-          )
+        } else {
+          recordHitlReadFailure('approvals', 'Tool approval queue', approvalsRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
     })
@@ -1284,28 +1270,21 @@ function fetchSingleHitlSource(
       if (!isCurrent()) return
       batch(() => {
         if (asksRes.ok) {
-          rejectedHitlSources.delete('asks')
+          acceptHitlAnswer('asks')
           clearHitlIncident('asks')
           pendingAsks.value = asksRes.value.map((ask) => ({
             askId: ask.askId,
             keeper: ask.keeper,
             prompt: ask.promptSummary ?? 'Keeper awaiting operator answer',
+            questionCount: ask.questionCount,
             askedAt: ask.askedAt,
             workspaceId,
             revision: ask.revision,
+            pushedToOperator: ask.pushedToOperator,
           }))
           setHitlSourceState('asks', { kind: 'ok' })
-        } else if (
-          asksRes.error.kind !== 'epoch_stale'
-          && asksRes.error.kind !== 'aborted'
-        ) {
-          if (asksRes.error.kind === 'unauthorized') rejectedHitlSources.set('asks', startEpoch)
-          setHitlSourceState('asks', { kind: 'failed', message: asksRes.error.message })
-          recordHitlIncidentOnce(
-            'asks',
-            `Keeper asks queue unavailable (${asksRes.error.status ?? asksRes.error.kind})`,
-            asksRes.error.message,
-          )
+        } else {
+          recordHitlReadFailure('asks', 'Keeper asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
     })
@@ -1315,7 +1294,7 @@ function fetchSingleHitlSource(
       if (!isCurrent()) return
       batch(() => {
         if (gateRes.ok) {
-          rejectedHitlSources.delete('gate')
+          acceptHitlAnswer('gate')
           const decoded = gateRes.value
           if (!decoded.ok) {
             setHitlSourceState('gate', { kind: 'failed', message: decoded.error })
@@ -1336,21 +1315,13 @@ function fetchSingleHitlSource(
             toolName: row.toolName,
             phase: row.phase ?? 'unknown',
             waitsForPerson: row.waitsForPerson,
+            pushedToOperator: row.pushedToOperator,
             waitingSec: row.waitingSec,
             requestedAt: row.requestedAt,
             workspaceId,
           }))
-        } else if (
-          gateRes.error.kind !== 'epoch_stale'
-          && gateRes.error.kind !== 'aborted'
-        ) {
-          if (gateRes.error.kind === 'unauthorized') rejectedHitlSources.set('gate', startEpoch)
-          setHitlSourceState('gate', { kind: 'failed', message: gateRes.error.message })
-          recordHitlIncidentOnce(
-            'gate',
-            `Channel gate queue unavailable (${gateRes.error.status ?? gateRes.error.kind})`,
-            gateRes.error.message,
-          )
+        } else {
+          recordHitlReadFailure('gate', 'Channel gate queue', gateRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
     })
@@ -1360,7 +1331,7 @@ function fetchSingleHitlSource(
       if (!isCurrent()) return
       batch(() => {
         if (planRes.ok) {
-          rejectedHitlSources.delete('planning')
+          acceptHitlAnswer('planning')
           try {
             const planning = planRes.value?.planning
             if (!planning) {
@@ -1392,17 +1363,8 @@ function fetchSingleHitlSource(
             setHitlSourceState('planning', { kind: 'failed', message })
             recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
           }
-        } else if (
-          planRes.error.kind !== 'epoch_stale'
-          && planRes.error.kind !== 'aborted'
-        ) {
-          if (planRes.error.kind === 'unauthorized') rejectedHitlSources.set('planning', startEpoch)
-          setHitlSourceState('planning', { kind: 'failed', message: planRes.error.message })
-          recordHitlIncidentOnce(
-            'planning',
-            `Goal confirmation queue unavailable (${planRes.error.status ?? planRes.error.kind})`,
-            planRes.error.message,
-          )
+        } else {
+          recordHitlReadFailure('planning', 'Goal confirmation queue', planRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
     })
@@ -1411,7 +1373,7 @@ function fetchSingleHitlSource(
     if (!isCurrent()) return
     batch(() => {
       if (verifRes.ok) {
-        rejectedHitlSources.delete('verification')
+        acceptHitlAnswer('verification')
         const vr = verifRes.value?.verificationRequests
         if (!vr || !Array.isArray(vr.requests as unknown)) {
           const message = '응답에 검증 목록이 없습니다'
@@ -1466,19 +1428,18 @@ function fetchSingleHitlSource(
           clearHitlIncident('verification')
           setHitlSourceState('verification', { kind: 'ok' })
         }
-      } else if (
-        verifRes.error.kind !== 'epoch_stale'
-        && verifRes.error.kind !== 'aborted'
-      ) {
-        if (verifRes.error.kind === 'unauthorized') rejectedHitlSources.set('verification', startEpoch)
-        setHitlSourceState('verification', { kind: 'failed', message: verifRes.error.message })
-        recordHitlIncidentOnce(
-          'verification',
-          `Verification queue unavailable (${verifRes.error.status ?? verifRes.error.kind})`,
-          verifRes.error.message,
-        )
+      } else {
+        recordHitlReadFailure('verification', 'Verification queue', verifRes.error, startEpoch, reqOpts.fetchImpl)
       }
     })
+  })
+}
+
+/** Settles once [read] has ended and the read of [key] that followed it, if one did, has answered. */
+function untilFollowingRead(key: HitlSourceKey, startEpoch: number, read: Promise<void>): Promise<void> {
+  return read.catch(() => undefined).then(() => {
+    const follow = inflightHitlBySource.get(key)
+    return follow && follow.epoch === startEpoch ? follow.promise : undefined
   })
 }
 
@@ -1491,6 +1452,7 @@ function runHitlSource(
   explicit: boolean,
 ): Promise<void> {
   const existing = inflightHitlBySource.get(key)
+  let owed: Pick<InflightHitlSource, 'dirtyExplicit' | 'dirtyFetchImpl' | 'dirtyTimeoutMs'> | undefined
   if (existing) {
     if (existing.epoch === startEpoch && !existing.controller.signal.aborted) {
       // Coalesce into one trailing pass instead of aborting the in-flight read
@@ -1499,10 +1461,16 @@ function runHitlSource(
       existing.dirtyExplicit = existing.dirtyExplicit || explicit
       existing.dirtyFetchImpl = fetchImpl
       existing.dirtyTimeoutMs = timeoutMs
-      return existing.promise.catch(() => undefined).then(() => {
-        const follow = inflightHitlBySource.get(key)
-        return follow && follow.epoch === startEpoch ? follow.promise : undefined
-      })
+      return untilFollowingRead(key, startEpoch, existing.promise)
+    }
+    // A change announced while the dropped read was out is still owed a read. The read that replaces it
+    // can be answered by the same request when another reader holds it, so it may predate the change.
+    if (existing.epoch === startEpoch && existing.dirty) {
+      owed = {
+        dirtyExplicit: existing.dirtyExplicit,
+        dirtyFetchImpl: existing.dirtyFetchImpl,
+        dirtyTimeoutMs: existing.dirtyTimeoutMs,
+      }
     }
     existing.dirty = false
     existing.dirtyExplicit = false
@@ -1510,15 +1478,16 @@ function runHitlSource(
     inflightHitlBySource.delete(key)
   }
 
+  clearTimeout(owedHitlRetries.get(key)?.timer)
   const ctrl = new AbortController()
   const entry: InflightHitlSource = {
     controller: ctrl,
     epoch: startEpoch,
     promise: Promise.resolve(),
-    dirty: false,
-    dirtyExplicit: false,
-    dirtyFetchImpl: undefined,
-    dirtyTimeoutMs: undefined,
+    dirty: owed !== undefined,
+    dirtyExplicit: owed?.dirtyExplicit ?? false,
+    dirtyFetchImpl: owed?.dirtyFetchImpl,
+    dirtyTimeoutMs: owed?.dirtyTimeoutMs,
   }
   inflightHitlBySource.set(key, entry)
   hitlLoading.value = true
@@ -1528,7 +1497,7 @@ function runHitlSource(
   const reqOpts = {
     fetchImpl,
     signal: ctrl.signal,
-    timeoutMs: timeoutMs ?? HITL_POLL_TIMEOUT_MS,
+    timeoutMs: timeoutMs ?? DEFAULT_GET_TIMEOUT_MS,
   }
 
   const job = fetchSingleHitlSource(key, startEpoch, workspaceId, reqOpts, isCurrent).finally(() => {
@@ -1553,7 +1522,8 @@ function runHitlSource(
     }
   })
   entry.promise = job
-  return job
+  // A caller that replaced a read owing a change is answered by the read that follows, as a coalesced caller is.
+  return owed === undefined ? job : untilFollowingRead(key, startEpoch, job)
 }
 
 /**
@@ -1567,9 +1537,8 @@ export function rereadHitlAfterDecision(keys: readonly HitlSourceKey[], fetchImp
   for (const key of keys) {
     const existing = inflightHitlBySource.get(key)
     if (!existing || existing.epoch !== epoch) continue
-    const { dirtyExplicit } = existing
     existing.controller.abort()
-    void runHitlSource(key, epoch, activeWorkspaceId.peek(), fetchImpl, undefined, dirtyExplicit)
+    void runHitlSource(key, epoch, activeWorkspaceId.peek(), fetchImpl, undefined, false)
   }
 }
 
@@ -1605,6 +1574,19 @@ export async function refreshPendingHitl(
     jobs.push(runHitlSource(key, startEpoch, workspaceId, fetchImpl, opts?.timeoutMs, explicit))
   }
   await Promise.all(jobs)
+}
+
+/**
+ * A person asked to see the five lists now. A read still out may be the one that does not answer, and
+ * waiting for it would hold the answer until its deadline, so it is dropped and every list is read anew.
+ * A list the server refused is read too.
+ */
+export function readPendingHitlNow(fetchImpl?: typeof fetch): Promise<void> {
+  const epoch = currentSessionEpoch()
+  for (const entry of inflightHitlBySource.values()) {
+    if (entry.epoch === epoch) entry.controller.abort()
+  }
+  return refreshPendingHitl(fetchImpl)
 }
 
 export async function submitFastToolApproval(
@@ -1779,42 +1761,29 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     })
   })
 
-  const hitlTopicSources: Readonly<Record<string, readonly HitlSourceKey[]>> = {
-    approval: ['approvals', 'gate'],
-    approvals: ['approvals', 'gate'],
-    'approval:pending': ['approvals', 'gate'],
-    tool_approval: ['approvals'],
-    tool_approvals: ['approvals'],
-    ask: ['asks'],
-    asks: ['asks'],
-    keeper_ask: ['asks'],
-    keeper_asks: ['asks'],
-    gate: ['gate'],
-    gate_approval: ['gate'],
-    goal: ['planning'],
-    goals: ['planning'],
-    goal_projection_changed: ['planning'],
-    planning: ['planning'],
-    verification: ['verification'],
-    verification_requests: ['verification'],
-    pending_confirms_changed: ['approvals', 'planning'],
-  }
+  const unknownNames = new Set<string>()
+  const unsubUnknownNames = subscribeObserverFrames((frame) => {
+    const notice = readNotice(frame.data)
+    if (notice.kind !== 'unknown_name' || unknownNames.has(notice.name)) return
+    unknownNames.add(notice.name)
+    recordIncident({
+      severity: 'warn',
+      source: 'observer',
+      summary: `Observer notice with an unknown name: ${notice.name}`,
+      detail: '서버와 이 화면의 빌드가 다릅니다. 페이지를 다시 불러오세요. 그때까지는 이 알림이 올 때마다 목록을 모두 다시 읽습니다.',
+    })
+  })
+
   let hitlDebounceTimer: ReturnType<typeof setTimeout> | null = null
   const pendingHitlSources = new Set<HitlSourceKey>()
-
-  const unsubFrames = subscribeObserverFrames((frame) => {
-    const topics = extractObserverTopics(frame)
-    let matched = false
-    for (let i = 0; i < topics.length; i++) {
-      const mapped = hitlTopicSources[topics[i]!]
-      if (mapped) {
-        matched = true
-        for (let j = 0; j < mapped.length; j++) {
-          pendingHitlSources.add(mapped[j]!)
-        }
-      }
+  const stopFollowingHitl = followReads(Object.values(HITL_SOURCE_READS), (due, cause) => {
+    if (cause === 'maybe_behind') {
+      if (canAccessMemberWorkspace(authSession.peek())) void refreshPendingHitl(fetchImpl)
+      return
     }
-    if (!matched) return
+    for (const source of ALL_HITL_SOURCES) {
+      if (due.includes(HITL_SOURCE_READS[source])) pendingHitlSources.add(source)
+    }
     if (hitlDebounceTimer) return
     hitlDebounceTimer = setTimeout(() => {
       hitlDebounceTimer = null
@@ -1881,17 +1850,11 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     if (scope.canRead) void probeBuildConnectionInfo()
   })
 
-  const unsubReconnect = subscribeObserverReconnect(() => {
-    if (canAccessMemberWorkspace(authSession.peek())) {
-      void refreshPendingHitl(fetchImpl)
-    }
-  })
-
   return () => {
     stopHostDiskObservation()
     unsubResync()
-    unsubFrames()
-    unsubReconnect()
+    unsubUnknownNames()
+    stopFollowingHitl()
     unsubEpoch()
     unsubAuth()
     unsubBuildScope()
@@ -1899,6 +1862,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       clearTimeout(hitlDebounceTimer)
       hitlDebounceTimer = null
     }
+    dropOwedHitlRetries()
   }
 }
 
@@ -1926,7 +1890,7 @@ export function resetShellStateForTests(): void {
     pendingVerifications.value = []
     hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
     hitlLoading.value = false
-    hostDiskObservation.value = null
+    hostDiskReading.value = null
     toastsSignal.value = []
     clearBuildConnectionInfo()
   })

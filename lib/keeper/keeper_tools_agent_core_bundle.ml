@@ -34,6 +34,7 @@ let runtime_media_gate_of_descriptor (descriptor : Keeper_tool_descriptor.t) =
   | Keeper_tool_descriptor.Tool_peer_artifact
   | Keeper_tool_descriptor.Tool_artifact_read
   | Keeper_tool_descriptor.Tool_skill_validate
+  | Keeper_tool_descriptor.Tool_identity_link
   | Keeper_tool_descriptor.Tool_artifact_draft
   | Keeper_tool_descriptor.Tool_artifact_publish
   | Keeper_tool_descriptor.Tool_skill_publish
@@ -186,6 +187,7 @@ let receipt_wait_on_completed
   | Keeper_tool_descriptor.Tool_peer_artifact
   | Keeper_tool_descriptor.Tool_artifact_read
   | Keeper_tool_descriptor.Tool_skill_validate
+  | Keeper_tool_descriptor.Tool_identity_link
   | Keeper_tool_descriptor.Tool_artifact_draft
   | Keeper_tool_descriptor.Tool_artifact_publish
   | Keeper_tool_descriptor.Tool_skill_publish
@@ -250,6 +252,7 @@ let make_tool_bundle_for_capability_surface
       ~(ctx_snapshot : Keeper_types.working_context)
       ?clock
       ?continuation_channel
+      ~principal
       ?gate_context
       ?(hitl_resolutions = Keeper_hitl_resolution_batch.empty)
       ?on_gate_deferred
@@ -497,11 +500,6 @@ let make_tool_bundle_for_capability_surface
     List.concat_map
       (fun ((descriptor : Keeper_tool_descriptor.t), schema) ->
          let internal = descriptor.internal_name in
-         let max_concurrency =
-           match Tool_concurrency_declarations.declared internal with
-           | None -> None
-           | Some declaration -> declaration
-         in
          (* A static declaration holds even when a hook normalizes the input.
             Input-dependent or missing declarations remain effect-possible. *)
          let call_effect _ =
@@ -513,10 +511,10 @@ let make_tool_bundle_for_capability_surface
            match descriptor.execution with
            | Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Serial ->
              Some
-               (Agent_core.Tool.ordinary_descriptor ?max_concurrency ~call_effect Agent_core.Tool_contract.Serial)
+               (Agent_core.Tool.ordinary_descriptor ~call_effect Agent_core.Tool_contract.Serial)
            | Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Concurrent ->
              Some
-               (Agent_core.Tool.ordinary_descriptor ?max_concurrency ~call_effect
+               (Agent_core.Tool.ordinary_descriptor ~call_effect
                   Agent_core.Tool_contract.Concurrent)
            | Keeper_tool_descriptor.Terminal ->
              Some
@@ -573,6 +571,7 @@ let make_tool_bundle_for_capability_surface
                  ?turn_sandbox_factory
                  ?clock
                  ?continuation_channel
+                 ~principal
                  ?gate_context:call_gate_context
                  ?gate_grant
                  ?execution_scope
@@ -667,8 +666,8 @@ let make_tool_bundle_for_capability_surface
                             Ok (Some (Agent_core.Tool.scoped_call ~scope ~additional_scopes handler))
                           | [] -> invalid_arg "prepared file producer returned no file footprint")
                  in
-                 Some (Agent_core.Tool.ordinary_descriptor_scoped_with_limit
-                   ?max_concurrency ~call_effect:(Agent_core.Tool.call_effect ordinary) ~prepare ())
+                 Some (Agent_core.Tool.ordinary_descriptor_scoped
+                   ~call_effect:(Agent_core.Tool.call_effect ordinary) ~prepare)
                | None -> agent_core_descriptor
              in
              ( Agent_core.Tool.of_schema ?descriptor:agent_core_descriptor
@@ -1091,6 +1090,7 @@ module For_testing = struct
         ()
     =
     make_tool_bundle_for_capability_surface
+      ~principal:None
       ~config
       ~meta
       ~publication_recovery

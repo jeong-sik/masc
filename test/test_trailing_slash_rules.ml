@@ -127,8 +127,8 @@ let test_advertised_host_keeps_the_rest_of_the_range () =
 ;;
 
 let test_advertised_host_leaves_a_remote_name_alone () =
-  check string "a remote host is not rewritten" "masc.crying.pictures"
-    (Host_address.normalize_advertised_host "  masc.crying.pictures  ")
+  check string "a remote host is not rewritten" "masc.example.com"
+    (Host_address.normalize_advertised_host "  masc.example.com  ")
 ;;
 
 let test_base_url_folds_a_wildcard_authority () =

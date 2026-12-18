@@ -30,15 +30,13 @@ val scope : string
 
 (** Where the start of a link sends the browser: {!Oidc_slack.authorization_endpoint}
     with [response_type=code], {!scope}, the client ID, the redirect URI, the
-    state and the nonce of the transaction, and [team] when the start named
-    a workspace (Slack then skips its workspace picker). No PKCE challenge:
+    state and the nonce of the transaction. No PKCE challenge:
     Slack does not document one for this flow, so the state, the nonce, and
     the sealed transaction cookie hold the flow together. *)
 val authorization_url
   :  Login_client.t
   -> state:string
   -> nonce:string
-  -> team:Authz_types.Slack_team_id.t option
   -> string
 
 type error =

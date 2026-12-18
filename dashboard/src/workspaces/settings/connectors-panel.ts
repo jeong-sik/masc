@@ -23,6 +23,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
+import { CONNECTOR_TOPICS } from '../keepers/keeper-channel-bindings'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { connectorSetupPath, connectorTimelinePath, keeperToolsPath, patchbayTriggersPath, ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
@@ -44,9 +45,7 @@ import {
 import './connectors-panel.css'
 import './connector-health.css'
 
-const CONNECTOR_SSE_TOPICS: ReadonlySet<string> = new Set([
-  'gate_connector_changed',
-])
+const CONNECTOR_NOTICES: ReadonlySet<string> = new Set(CONNECTOR_TOPICS)
 
 function renderConnectorDetail(sectionProps: ConnectorSectionProps): ReactElement {
   let body: ReactElement
@@ -199,7 +198,7 @@ function ScopedConnectorPanel({
     }
   }, [canAdmin, epoch, activityRevision])
 
-  useStreamRefresh(CONNECTOR_SSE_TOPICS, () => {
+  useStreamRefresh(CONNECTOR_NOTICES, () => {
     void loadConnectors({ bumpNonce: true })
   })
 
@@ -234,7 +233,7 @@ function ScopedConnectorPanel({
 
   const handleMutated = useCallback(() => {
     // A successful write can outlive its editor or the entire panel; invalidate shared cache regardless.
-    resourceCache.invalidateTopics(['gate_connector_changed'])
+    resourceCache.invalidateTopics(CONNECTOR_TOPICS)
     if (mountedRef.current) void loadConnectors({ bumpNonce: true })
   }, [loadConnectors])
 

@@ -2,7 +2,6 @@
 
 module A = Authz_activation
 module T = Server_startup_takeover
-module Config_root = Server_runtime_config_root_bootstrap
 
 let ( let* ) = Result.bind
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
@@ -32,12 +31,12 @@ let with_lease ~held ~base_path f =
 (* The person opens the link from wherever they are, so its base is the public
    address the operator states, as for a Play invite. MASC_HOST and
    MASC_HTTP_PORT of this shell need not be where the server listens. The
-   address is the one a server started on this base path from this shell
-   reads: MASC_HTTP_BASE_URL, or else transport.http_base_url of the
-   runtime.toml of the base path. The settings are loaded as the server loads
-   them, so settings the server would refuse refuse the link too. *)
+   address is the one a server started on this base path reads:
+   transport.http_base_url of the runtime.toml of the base path. The settings
+   are loaded as the server loads them, so settings the server would refuse
+   refuse the link too. *)
 let public_base_url ~base_path =
-  let names = Env_config_core.http_base_url_setting_names in
+  let setting = Env_config_core.http_base_url_setting in
   let* (_ : int) =
     Result.map_error
       (fun failure ->
@@ -50,7 +49,7 @@ let public_base_url ~base_path =
   | None ->
     Error
       ("no base URL is set ("
-       ^ names
+       ^ setting
        ^ "), so the link has no address; set one to the http(s) address the person opens")
   | Some base ->
     if Masc.Play_invite.is_http_public_base_url base
@@ -59,7 +58,7 @@ let public_base_url ~base_path =
       (* The value is not echoed: a refused URL can carry a password. *)
       Error
         ("the base URL ("
-         ^ names
+         ^ setting
          ^ ") is not an http(s) origin with no user, path, query or fragment, so it \
             cannot carry the link")
 ;;
@@ -160,7 +159,7 @@ let start_step ~base_url ~base_path =
      auth preview in its place (the same guide, \"Try it on this machine first\")."
     base_url
     (Filename.quote base_path)
-    Env_config_core.http_base_url_setting_names
+    Env_config_core.http_base_url_setting
 ;;
 
 let refused command reason =
@@ -169,73 +168,16 @@ let refused command reason =
 ;;
 
 (* What people may connect is read from runtime.toml
-   ([Server_runtime_setup_actions.config]), and a workspace that has none
-   offers nothing: the integrations route answers 503 and every connection is
-   refused. A bootstrap therefore puts the runtime.toml this build embeds at
-   the path the account server reads, where no entry is. An entry that is
-   there is the operator's and is kept.
-
-   The file is placed after a boot is known to ask for the activation and
-   before the activation, which is committed once and is not run twice. A
-   placement that fails refuses the bootstrap with nothing activated, and the
-   same command runs again. *)
-type declaration =
-  { path : string
-  ; placement : Config_root.runtime_toml_placement
-  }
-
-let setup_guide_step_6 = "docs/guides/account-server-setup.md, step 6"
-
-let declare_connections ~base_path =
-  let path = Masc.Server_runtime_setup_actions.config_path ~base_path in
-  match Config_root.place_embedded_runtime_toml ~path with
-  | Ok placement -> Ok { path; placement }
-  | Error (Config_root.Not_published reason) ->
-    Error
-      (Printf.sprintf
-         "%s, which declares what people may connect, could not be made, and nothing \
-          was activated: %s. Put a runtime.toml there (%s), or end what stopped the \
-          command, and run it again."
-         path
-         reason
-         setup_guide_step_6)
-  | Error (Config_root.Not_synced reason) ->
-    Error
-      (Printf.sprintf
-         "%s, which declares what people may connect, is in place, but its directory \
-          could not be synced, and nothing was activated: %s. The next run keeps what \
-          is there and syncs again."
-         path
-         reason)
+   ([Server_runtime_setup_actions.config]): the file the address came from, so
+   a base path without it was refused before anything was written. The
+   command writes no runtime.toml. *)
+let connections_line ~config_path =
+  Printf.sprintf
+    "- The account server reads what people may connect from %s at each request \
+     (docs/guides/account-server-setup.md, step 6).\n"
+    config_path
 ;;
 
-let declaration_line { path; placement } =
-  match placement with
-  | Config_root.Embedded_written ->
-    Printf.sprintf
-      "- %s is the runtime.toml this release ships: no entry was there. It declares \
-       what people may connect, and an edit of it changes that (%s).\n"
-      path
-      setup_guide_step_6
-  | Config_root.Existing_kept ->
-    Printf.sprintf
-      "- An entry was at %s and is left as it is. The account server reads what people \
-       may connect from that path at each request (%s).\n"
-      path
-      setup_guide_step_6
-;;
-
-(* The writes of an activation that stop come after the placement, and
-   leave the file it wrote. *)
-let written_before_the_refusal { path; placement } =
-  match placement with
-  | Config_root.Embedded_written ->
-    Printf.sprintf "; %s now holds the runtime.toml this release ships" path
-  | Config_root.Existing_kept -> ""
-;;
-
-(* Every check of the activation comes before the placement: a command that
-   a check refuses has made no file and no directory for runtime.toml. *)
 let bootstrap ~base_path ~external_store =
   let activate ~base_path ~config_dir ~now_ms =
     let* prepared =
@@ -243,15 +185,14 @@ let bootstrap ~base_path ~external_store =
         A.error_to_string
         (A.prepare ~base_path ~config_dir ~external_store ~now_ms)
     in
-    let* declaration = declare_connections ~base_path in
-    match A.complete prepared with
-    | Ok activated -> Ok (activated, declaration)
-    | Error error ->
-      Error (A.error_to_string error ^ written_before_the_refusal declaration)
+    Result.map
+      (fun activated ->
+         activated, Masc.Server_runtime_setup_actions.config_path ~base_path)
+      (Result.map_error A.error_to_string (A.complete prepared))
   in
   match under_lease ~held:T.base_path_contention_message ~base_path activate with
   | Error reason -> refused "bootstrap" reason
-  | Ok (base_url, ({ A.workspace_id; invitation }, declaration)) ->
+  | Ok (base_url, ({ A.workspace_id; invitation }, config_path)) ->
     Printf.printf
       "Multi-account use is on for workspace %s.\n\
        - From now on %s.\n\
@@ -261,7 +202,7 @@ let bootstrap ~base_path ~external_store =
       (Authz_types.Workspace_id.to_string workspace_id)
       account_server_line
       external_store
-      (declaration_line declaration);
+      (connections_line ~config_path);
     print_link
       ~command:"bootstrap"
       ~base_url
@@ -520,6 +461,7 @@ let serve_preview ~base_path ~store ~port github =
         Server_accounts.add_routes_of_people
           routes
           ~slack:None
+          ~sw
           ~env
           ~base_path
           ~observer_cursor:(fun _ ~now_ms:_ ~request_authority:_ _ -> None)
@@ -539,7 +481,7 @@ let serve_preview ~base_path ~store ~port github =
         let base_url = Printf.sprintf "http://%s:%d" preview_host port in
         Printf.printf
           "The multi-account preview listens on %s. Open %s/ in a browser, or the link of \
-           masc auth invite made with MASC_HTTP_BASE_URL=%s. It serves the login routes \
+           masc auth invite made with transport.http_base_url = \"%s\" in runtime.toml. It serves the login routes \
            and the unified dashboard of a signed-in person at %s, where the person connects their own \
            subscription and runs their Keepers on it. Stop it with Ctrl-C.\n%!"
           base_url

@@ -42,19 +42,24 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 패키지의 `lane.toml`은 image·command·contributions·worker 자원 한도를 정의하는 별도 문서다.
 설치 선언의 `id`는 유지할 설치의 식별자이며, 패키지 ID나 실행 인스턴스 ID와 구분한다.
 
-### 서버가 가진 Exact 패키지
+### 서버가 가진 패키지
 
-`package = "candle-appraiser"`처럼 이름을 적으면 서버 빌드가 함께 가진 Exact worker 패키지를 쓴다.
-이름은 `candle-appraiser`, `hitl-auto-judge` 둘이다.
-서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>/lane.toml`로 바꿔 읽는다.
-`<revision>`은 그 서버 빌드가 가진 manifest의 값이다. 그래서 서버를 새 빌드로 바꾸면
-같은 선언이 새 revision의 폴더를 가리킨다.
+`package = "candle-appraiser"`처럼 이름을 적으면 서버 빌드가 함께 가진 패키지를 쓴다.
+이름은 넷이다.
 
-그 폴더는 저장소의 `addons/<이름>/` 아래 `.toml`·`.json`·`.py` 파일과 `Dockerfile`을 같은 바이트로
-담아야 한다. 서버는 폴더가 이 빌드가 가진 파일과 같을 때만 선언을 받는다.
+| 이름 | 실행 방식 | 싣는 파일 |
+|---|---|---|
+| `candle-appraiser`, `hitl-auto-judge` | Docker 컨테이너 | `addons/<이름>/` 아래 `.toml`·`.json`·`.py` 파일과 `Dockerfile` |
+| `dos-machine-host`, `msx-machine-host` | `host_process` | `addons/dos-machine/`·`addons/msx-machine/`의 `lane.host.toml`과 `skills/` 아래 `.md` 파일 |
 
-`masc exact-addon-setup --base-path <base-path>`가 그 폴더를 쓰고, 각 manifest가 적은 Docker 이미지를
-만든다. `scripts/install-local-build.sh`는 설치 끝에 이 명령을 부른다.
+서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.
+`<revision>`은 그 서버 빌드가 가진 manifest의 값이다.
+`<digest>`는 실은 파일의 경로와 바이트로 만든 SHA-256의 앞 12자다.
+그래서 revision을 올리지 않은 변경도 새 폴더를 쓴다. 내용이 같은 업그레이드는 같은 폴더를 그대로 쓴다.
+서버는 폴더가 이 빌드가 가진 파일과 같을 때만 선언을 받는다.
+
+`masc carried-addon-setup --base-path <base-path>`가 그 폴더를 쓴다. 컨테이너 패키지는 manifest가 적은
+Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에 이 명령을 부른다.
 `--declared`를 주면 workspace의 선언이 `package`로 부르는 package만 설치한다. 선언은 서버와 같은 규칙으로
 읽고, 폴더가 아직 없어도 이름은 센다. 릴리스 설치(`scripts/install.sh`)는 설치마다 이렇게 부른다.
 
@@ -64,6 +69,9 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 - 이미지에 위 세 파일의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
   다시 만들지 않는다.
 - Docker가 없거나 빌드가 실패하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
+- `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
+  worker를 masc 옆에 깐 실행에서만 이 옵션을 준다. 옵션이 없으면 이름만 한 줄 적고 건너뛴다.
+  worker를 깔지 않은 설치가 새 패키지를 옛 worker와 짝짓지 않게 하려는 것이다.
 
 - 폴더가 없으면 패키지가 설치되지 않았다고 거절한다.
 - 파일이 빠졌거나, 더 있거나, 바이트가 다르면 그 파일 이름을 적어 거절한다.
@@ -71,9 +79,15 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 - 서버가 모르는 이름이면 서버가 가진 이름을 나열해 거절한다.
 - worker를 띄울 때 manifest의 이미지 이름이 가리키는 이미지 ID를 풀고, 그 ID의 label
   `masc.lane.carried.digest`가 이 서버의 digest와 같은지 본다. 다르거나 없으면 붙지 않는다.
-  다른 masc 판의 `masc exact-addon-setup`이 같은 태그로 이미지를 다시 만든 경우다.
-  이 서버의 `masc exact-addon-setup`을 다시 돌리면 맞는 이미지가 생긴다.
-- 이 확인은 `package` 선언에만 있다. `manifest_path` 선언은 label을 보지 않고, revision도 그대로다.
+  다른 masc 판의 `masc carried-addon-setup`이 같은 태그로 이미지를 다시 만든 경우다.
+  이 서버의 `masc carried-addon-setup`을 다시 돌리면 맞는 이미지가 생긴다.
+- `host_process` 패키지의 worker는 masc 실행 파일 옆에서만 찾는다. `PATH`는 보지 않는다.
+  옆에 없으면 붙지 않고, 「is not installed beside MASC」로 알린다. 다른 판의 worker가 `PATH`에
+  있어도 쓰지 않는다.
+- `host_process` 패키지는 다른 `host_process` 선언처럼 운영자 설정의 선언에서만 뜬다. Keeper가 저장한 선언은
+  「host_process execution requires operator configuration」으로 거절한다.
+- 이 확인들은 `package` 선언에만 있다. `manifest_path` 선언은 label을 보지 않고 worker를 `PATH`에서 찾으며,
+  revision도 그대로다.
   같은 폴더라도 `manifest_path`를 `package`로 바꾸면 revision이 바뀌어 worker를 새로 띄운다.
 
 `package` 키를 모르는 서버 빌드는 그 선언을 거절한다. 그런 서버로 되돌릴 때는 선언의 `package`를

@@ -64,7 +64,7 @@
       the policy hash that makes a changed declaration run under its new
       policy, and each recipient's own duplicate suppression. *)
 
-From Coq Require Import List Bool Lia.
+From Stdlib Require Import List Bool Lia.
 Import ListNotations.
 
 (** * List facts *)

@@ -459,6 +459,11 @@ let unlink_slack_link t request reqd =
     with_body reqd (fun body -> respond reqd (Slack_link_routes.unlink t browser ~body)))
 ;;
 
+let slack_link_code t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body -> respond reqd (Slack_link_routes.code t browser ~body)))
+;;
+
 let add_slack_link_routes t router =
   router
   |> Server_route.get Server_route.Always_public Slack_link_routes.page_path slack_link_page
@@ -466,6 +471,7 @@ let add_slack_link_routes t router =
   |> Server_route.post access Slack_link_routes.start_path (start_slack_link t)
   |> Server_route.get access Slack_link_routes.callback_path (slack_link_callback t)
   |> Server_route.post access Slack_link_routes.unlink_path (unlink_slack_link t)
+  |> Server_route.post access Slack_link_routes.code_path (slack_link_code t)
 ;;
 
 (* ---- the Slack guests of a Keeper (user decision 2026-12-14) ---- *)
@@ -493,6 +499,7 @@ let slack_guest_routes login =
           ~caller:(session_caller state signed_in)
           ~scope:Keeper_access_scope.Private_mutate
           ~keeper:(Authz_types.Engine_name.to_string engine_name))
+  ; codes = Server_slack_guest_codes.store
   }
 ;;
 
@@ -513,11 +520,17 @@ let revoke_slack_guest t request reqd =
         respond reqd (Slack_guest_routes.revoke t browser ~grant_id ~query:(query_of request)))))
 ;;
 
+let slack_guest_code t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body -> respond reqd (Slack_guest_routes.code t browser ~body)))
+;;
+
 let add_slack_guest_routes t router =
   router
   |> Server_route.get access Slack_guest_routes.path (list_slack_guests t)
   |> Server_route.post access Slack_guest_routes.path (grant_slack_guest t)
   |> Server_route.prefix_delete access Slack_guest_routes.entry_prefix (revoke_slack_guest t)
+  |> Server_route.post access Slack_guest_routes.code_path (slack_guest_code t)
 ;;
 
 (* ---- the pages and the routes of a person (plan, preview scope P3, S1a-3b) ---- *)
@@ -804,8 +817,8 @@ let mcp_access = Server_route.Self_authenticated Route_access.Person_mcp
 (* The credential is judged via Auth_gate before the body is read; when the
    engine is running, personal tools (masc_my_*, masc_whoami) route through
    Server_person_mcp while workspace tools gate on Tool_catalog permissions. *)
-let person_mcp (t : R.t) ~env ~base_path request reqd =
-  let person_installation = { Server_person_mcp.zone = t.zone; env; base_path } in
+let person_mcp (t : R.t) ~sw ~env ~base_path request reqd =
+  let person_installation = { Server_person_mcp.zone = t.zone; env; base_path; sw } in
   Server_routes_http_common.handle_unified_post_mcp
     ~person_installation
     ~zone_override:(t.zone, fun () -> now_ms t)
@@ -869,7 +882,7 @@ let local_link_page (_ : R.t) (_ : Httpun.Request.t) reqd =
        ())
 ;;
 
-let add_person_routes t ~env ~base_path ~observer_cursor router =
+let add_person_routes t ~sw ~env ~base_path ~observer_cursor router =
   (* The codes of [masc dashboard] live as long as this router: one server. *)
   let links = Local_login_link.create () in
   router
@@ -902,5 +915,5 @@ let add_person_routes t ~env ~base_path ~observer_cursor router =
   |> Server_route.prefix_put access Server_key_account.entry_prefix (replace_key_of_account t ~base_path)
   |> Server_route.prefix_get access Auth_preview.connect_prefix (login_status t ~base_path)
   |> Server_route.prefix_post access Auth_preview.connect_prefix (login_control t ~base_path)
-  |> Server_route.post mcp_access Server_person_mcp.path (person_mcp t ~env ~base_path)
+  |> Server_route.post mcp_access Server_person_mcp.path (person_mcp t ~sw ~env ~base_path)
 ;;

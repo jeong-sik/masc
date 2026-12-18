@@ -18,6 +18,7 @@ let plain_handler : Http_server_eio.request_handler = fun _request _reqd -> ()
 let state_handler : Server_route.state_handler = fun _state _request _reqd -> ()
 let token_handler : Server_route.token_handler = fun _state _token _request _reqd -> ()
 let actor_handler : Server_route.actor_handler = fun _state _actor _request _reqd -> ()
+let principal_handler : Server_route.principal_handler = fun _state _principal _request _reqd -> ()
 
 let single_route routes =
   match Router.routes routes with
@@ -80,6 +81,12 @@ let kinds : (string * (Router.t -> Router.t) * Route_access.t) list =
         "/x"
         actor_handler
     , Route_access.Tool_actor { tool_name = "masc_lane_evidence" } )
+  ; ( "tool_principal: the access of tool_actor"
+    , Server_route.post
+        (Server_route.Tool_principal { tool_name = "masc_keeper_turn" })
+        "/x"
+        principal_handler
+    , Route_access.Tool_actor { tool_name = "masc_keeper_turn" } )
   ; ( "self_authenticated"
     , Server_route.get
         (Server_route.Self_authenticated Route_access.Mcp_transport)
@@ -508,11 +515,8 @@ let remove_tree path =
 ;;
 
 let with_http_environment f =
-  let bindings =
-    [ "MASC_HOST", "127.0.0.1"
-    ; "MASC_HTTP_BASE_URL", "http://127.0.0.1:8935"
-    ]
-  in
+  Masc_test_deps.with_http_base_url (Some "http://127.0.0.1:8935") @@ fun () ->
+  let bindings = [ "MASC_HOST", "127.0.0.1" ] in
   let previous = List.map (fun (name, _) -> name, Sys.getenv_opt name) bindings in
   List.iter (fun (name, value) -> Unix.putenv name value) bindings;
   Fun.protect

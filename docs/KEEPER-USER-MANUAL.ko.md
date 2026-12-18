@@ -1148,6 +1148,22 @@ Keeper의 도구 목록에 `keeper_memory_select`가 있으면 `purpose`에
 
 Dashboard나 TUI 의상실에서 **예배당**이나 **일식**을 열면, 이미지 모델이 그 Keeper의 현재 일반 기억에서 한 가지 세부를 골라 방문 시각에 어울리는 장면으로 그립니다. 다시 열 때마다 새로 그리고, 열어 둔 동안에는 매시 00·15·30·45분에 다음 그림을 그립니다. 그릴 기억이 아직 없거나 Keeper가 사용할 이미지 생성 모델이 없으면 의상실에 그 이유가 표시됩니다.
 
+## 샌드박스 파일을 대화로 보내기
+
+Keeper가 샌드박스에서 만든 파일을 Slack이나 Discord로 보낼 때는 두 번 부릅니다.
+먼저 `keeper_artifact_transfer`에 `{"action":"attach","path":"reports/summary.pdf"}`를
+보냅니다. 그 파일이 Keeper의 첨부가 되고 `attachment_id`가 돌아옵니다. 그 id를
+`keeper_surface_post`의 `attachment_ids`에 넣습니다. `name`을 주면 받는 사람이
+보는 파일 이름이 바뀝니다. 서버가 읽지 못하는 형식(압축 파일 등)은 내려받기 파일로
+보냅니다. HTML이나 SVG 마크업으로 시작하는 파일은 거절합니다. 이 첨부는 만든
+Keeper만 보낼 수 있습니다. 아직 보내지 않은 첨부는 Keeper마다 정해진 임시 용량을
+나눠 쓰고, 넘치면 오래된 것부터 지워지므로 보내기 직전에 첨부합니다.
+
+Slack 답에서는 그 턴에 Keeper가 만든 그림·음성·음악이 따로 보내지 않아도 답에
+붙습니다. `keeper_surface_post`로 끝나는 턴은 답이 없으므로, 그 글의
+`attachment_ids`에 파일을 넣어야 합니다. 화면 캡처, 샌드박스 파일, 사람이 보낸
+파일은 `keeper_surface_post`로 보낼 때만 나갑니다.
+
 ## 보고서를 아티팩트로 게시하기
 
 대화 밖에서 다시 열어볼 보고서는 Keeper에게 아티팩트로 게시해 달라고

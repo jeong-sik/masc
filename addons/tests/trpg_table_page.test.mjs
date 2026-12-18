@@ -25,6 +25,8 @@ const LANDED = 'd20 17 +2 = 19'
 const CAME_OF = 'DC 12 success'
 /** A log longer than two pages: the page reads its first and its last page when it opens. */
 const LONG = 400
+/** What the page says when a draw fails because the browser gave it no canvas. */
+const NO_CANVAS = 'the browser gives this page no canvas to draw on'
 
 class Element {
   constructor(/** @type {string} */ id) {
@@ -63,7 +65,7 @@ class Element {
  */
 function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme = 'classic', diceFrom = Infinity) {
   const dice = seq < diceFrom ? []
-    : [{ sides: 20, value: 17, round: seq, seat: 'kiri', told: [{ text: LANDED, ink: null }, { text: CAME_OF, ink: 'green' }] }]
+    : [{ sides: 20, value: 17, round: seq, seat: 'kiri', index: 0, told: [{ text: LANDED, ink: null }, { text: CAME_OF, ink: 'green' }] }]
   return { seq, at: seq, theme, language: 'en', lines: [{ text: `${edition}#${seq}`, ink: null }], dice }
 }
 
@@ -96,6 +98,14 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
   const around = {}
   /** @type {((now: number) => void)[]} */
   let painting = []
+  /**
+   * Whether the browser answers the page's ask for a canvas with none. A real
+   * browser gives a 2D canvas the same context every time: the switch stands
+   * for any draw that throws.
+   */
+  let refused = false
+  /** What the page told the console of. @type {unknown[]} */
+  const logged = []
   /** @type {Map<string, Element>} */
   const elements = new Map()
   const ids = ['reader', 'status', 'where', 'deck', 'first', 'back', 'play', 'forward', 'live', 'scrub', 'speed']
@@ -116,7 +126,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
       return true
     },
   })
-  const canvas = Object.assign(new Element('screen'), { width: 0, height: 0, getContext: () => context })
+  const canvas = Object.assign(new Element('screen'), { width: 0, height: 0, getContext: () => refused ? null : context })
   elements.set('screen', canvas)
   const later = (/** @type {() => void} */ run, /** @type {number} */ ms) => setTimeout(run, ms).unref()
   /** @type {(() => void)[]} */
@@ -141,6 +151,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     // Reduced motion lands a die at once, unless the test wants to see it tumble.
     window: { matchMedia: () => ({ matches: !motion }), devicePixelRatio: 1, setTimeout: later, clearTimeout,
       location: { reload: () => { reloads += 1 } } },
+    console: { ...console, error: (/** @type {unknown} */ error) => logged.push(error) },
     // The browser draws a frame of an animation when the test says so.
     requestAnimationFrame: (/** @type {(now: number) => void} */ run) => painting.push(run),
     fetch: (/** @type {string} */ url) => new Promise((resolve, reject) => {
@@ -212,6 +223,16 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     },
     stream: () => streams[streams.length - 1],
     reloads: () => reloads,
+    /** Every draw of the canvas so far. */
+    drawCount: () => draws.length,
+    logged,
+    /** The browser stops giving the page a canvas to draw on, or gives it one again. */
+    refuseCanvas: (/** @type {boolean} */ refuses) => { refused = refuses },
+    /** The browser gives back the canvas it lost, blank. */
+    restoreCanvas: async () => {
+      canvas.fire('contextrestored')
+      await settle()
+    },
     /** The tab goes into the background, or comes back to the front. */
     look: async (/** @type {'hidden' | 'visible'} */ state) => {
       globalThis.document.visibilityState = state
@@ -437,7 +458,8 @@ async function rolling(/** @type {string} */ name) {
   await page.seek(99)
   await page.press('forward')
   await page.animate()
-  assert.deepEqual([page.canvas(), page.drawn().includes('kiri'), page.drawn().includes(LANDED)],
+  // The tumbling die is labelled with its seat and its sides, and tells nothing yet.
+  assert.deepEqual([page.canvas(), page.drawn().includes('kiri d20'), page.drawn().includes(LANDED)],
     ['A.0#100', true, false])
   return page
 }
@@ -470,6 +492,67 @@ test('two frames forward before the browser draws: the second rolls, and the nex
   await page.press('forward')
   await page.animate()
   assert.deepEqual([page.canvas(), page.drawn().includes(LANDED)], ['A.0#51', false])
+})
+
+test('a draw the canvas does not take is said, and the next move draws the frame again', async () => {
+  const page = await open('draw-refused', { edition: 'A.0', total: 3 })
+  page.refuseCanvas(true)
+  await page.hear('frame', frame('A.0', 4))
+  assert.deepEqual([page.canvas(), page.status()], ['A.0#3', NO_CANVAS])
+  assert.match(page.deck() ?? '', /^Frame 4 \/ 4/)
+  // The console keeps the error itself.
+  assert.deepEqual(page.logged.map((error) => error instanceof Error && error.message), [NO_CANVAS])
+  page.refuseCanvas(false)
+  // The stream names the edition again, which moves the deck to the frame it is on.
+  await page.named('A.0', 4)
+  assert.deepEqual([page.canvas(), page.status()], ['A.0#4', ''])
+})
+
+test('a roll the canvas stops taking ends, is said, and its die lands when the next move draws the frame', async () => {
+  const page = await rolling('roll-refused')
+  page.refuseCanvas(true)
+  await page.animate(50)
+  assert.deepEqual([page.canvas(), page.status()], ['A.0#100', NO_CANVAS])
+  page.refuseCanvas(false)
+  // The roll asked the browser for no more frames.
+  await page.animate(2000)
+  assert.equal(page.drawn().includes(LANDED), false)
+  await page.named('A.0', LONG)
+  assert.deepEqual([page.canvas(), page.status(), page.drawn().slice(-2)], ['A.0#100', 'Replay', [LANDED, CAME_OF]])
+})
+
+test('the landing of a roll a newer frame cut off is said when it fails, and the newer frame drawn clears it',
+  async () => {
+    const page = await rolling('landing-refused')
+    // 101 is on a page the page does not hold: the roll of 100 lands while the read is out.
+    await page.press('forward')
+    page.refuseCanvas(true)
+    await page.animate()
+    assert.deepEqual([page.canvas(), page.status()], ['A.0#100', NO_CANVAS])
+    page.refuseCanvas(false)
+    // 101 rolls its own die from the next animation frame on.
+    await page.answer()
+    await page.animate(2000)
+    assert.deepEqual([page.canvas(), page.status(), page.drawn().includes(LANDED)], ['A.0#101', 'Replay', true])
+  })
+
+test('a failed read is what is said when the blank canvas cannot be drawn either', async () => {
+  const page = await open('blank-refused', { edition: 'A.0', total: 3 })
+  Object.assign(page.worker, { edition: 'B.0', total: 2 })
+  page.refuseCanvas(true)
+  await page.named('B.0', 2)
+  await page.fail()
+  assert.equal(page.status(), 'Failed to fetch')
+  page.refuseCanvas(false)
+  await page.hear('frame', frame('B.0', 3))
+  assert.deepEqual([page.canvas(), page.status()], ['B.0#3', ''])
+})
+
+test('a canvas the browser gives back blank shows the frame the deck is on again', async () => {
+  const page = await open('restored', { edition: 'A.0', total: 3 })
+  const before = page.drawCount()
+  await page.restoreCanvas()
+  assert.deepEqual([page.drawCount(), page.canvas(), page.reads.length], [before + 1, 'A.0#3', 0])
 })
 
 test('a die cut off mid-roll lands on what the log says', async () => {

@@ -109,6 +109,8 @@ describe('Query.dashboardGate Relay contract', () => {
             requestedAt: 1_800_000_000.5,
             waitingSec: 42,
             phase: 'HUMAN_REQUIRED',
+            waitsForPerson: true,
+            pushedToOperator: true,
           },
         ]),
       }),
@@ -127,6 +129,8 @@ describe('Query.dashboardGate Relay contract', () => {
             requestedAt: 1_800_000_000.5,
             waitingSec: 42,
             phase: 'human_required',
+            waitsForPerson: true,
+            pushedToOperator: true,
           },
         ],
       })

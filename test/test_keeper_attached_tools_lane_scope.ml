@@ -158,7 +158,7 @@ let with_bundle
     else None
   in
   let bundle =
-    Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface
+    Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~principal:None
       ~config:(Workspace.default_config dir)
       ~meta
       ~publication_recovery:

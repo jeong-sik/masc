@@ -164,7 +164,7 @@ let with_fixture ?fixture_base_path ?continuation_channel ?(parent_alias=false) 
   let cell = Call_log.create_turn_ctx_cell () in
   let publication_recovery : Masc.Keeper_publication_recovery_availability.turn_context =
     {provider=Masc.Keeper_publication_recovery_availability.non_runtime_provider;keeper_name=keeper} in
-  let make_bundle () = Bundle.make_tool_bundle_for_capability_surface
+  let make_bundle () = Bundle.make_tool_bundle_for_capability_surface ~principal:None
       ~config ~meta ~publication_recovery ~capability_surface:surface
       ?continuation_channel
       ~ctx_snapshot:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"owned job fixture")
@@ -2168,7 +2168,7 @@ let test_start_action_contract () =
     (Store.start_action Store.Prepared ~cancel_requested:true = Store.Reconcile_existing);
   List.iter
     (fun phase ->
-       check bool "terminal phase reconciles without relaunch" true
+       check bool "every phase but uncancelled Prepared reconciles without relaunch" true
          (Store.start_action phase ~cancel_requested:false = Store.Reconcile_existing))
     [ Store.Create_requested
     ; Store.Created "job"

@@ -180,3 +180,16 @@ val with_tool_actor_auth
   -> Httpun.Request.t
   -> Http_reqd.t
   -> unit
+
+(** The check of {!with_tool_actor_auth}. The handler gets the principal the
+    gate resolved, so a route can tell a person from a service. *)
+val with_tool_principal_auth
+  :  tool_name:string
+  -> (Mcp_server.server_state
+      -> Authz_types.Principal.t
+      -> Httpun.Request.t
+      -> Http_reqd.t
+      -> unit)
+  -> Httpun.Request.t
+  -> Http_reqd.t
+  -> unit

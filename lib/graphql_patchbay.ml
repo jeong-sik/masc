@@ -495,6 +495,9 @@ type snapshot_view = {
   goal_throughput : goal_throughput_view;
   goal_producer : Patchbay_goal_producer.stopped option;
   configured_keeper_names : string list;
+  walk_tool_names : string list;
+  walk_memory_names : string list;
+  walk_host_keeper_names : string list;
   ai_cover_available : bool;
   passage_record : passage_record_view;
 }
@@ -538,12 +541,98 @@ type storage_failure = {
   detail : string;
 }
 
+(* Which walk law a save broke. A refusal of the laws also carries what it is
+   about, so the schema's enum lists the laws here, in the order the laws
+   declare their refusals. [walk_law_of_refusal] names one for every refusal
+   the laws have. *)
+type walk_law =
+  | Law_duplicate_walk
+  | Law_host_not_operator
+  | Law_digest_sends_outside
+  | Law_digest_answer_elsewhere
+  | Law_review_missing
+  | Law_reviewer_has_review
+  | Law_reviewer_sends_outside
+  | Law_reviewer_wired
+  | Law_unknown_walk
+  | Law_guest_message_not_to_walk
+  | Law_guest_message_twice
+  | Law_guest_walk_unreviewed
+  | Law_guest_walk_other_input
+  | Law_guest_answer_twice
+  | Law_guest_walk_unanswered
+  | Law_guest_answer_elsewhere
+  | Law_reply_not_from_guest_walk
+[@@deriving enumerate]
+
+let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
+  | Patch_walk_laws.Duplicate_walk _ -> Law_duplicate_walk
+  | Patch_walk_laws.Host_not_operator _ -> Law_host_not_operator
+  | Patch_walk_laws.Digest_sends_outside _ -> Law_digest_sends_outside
+  | Patch_walk_laws.Digest_answer_elsewhere _ -> Law_digest_answer_elsewhere
+  | Patch_walk_laws.Review_missing _ -> Law_review_missing
+  | Patch_walk_laws.Reviewer_has_review _ -> Law_reviewer_has_review
+  | Patch_walk_laws.Reviewer_sends_outside _ -> Law_reviewer_sends_outside
+  | Patch_walk_laws.Reviewer_wired _ -> Law_reviewer_wired
+  | Patch_walk_laws.Unknown_walk _ -> Law_unknown_walk
+  | Patch_walk_laws.Guest_message_not_to_walk _ -> Law_guest_message_not_to_walk
+  | Patch_walk_laws.Guest_message_twice _ -> Law_guest_message_twice
+  | Patch_walk_laws.Guest_walk_unreviewed _ -> Law_guest_walk_unreviewed
+  | Patch_walk_laws.Guest_walk_other_input _ -> Law_guest_walk_other_input
+  | Patch_walk_laws.Guest_answer_twice _ -> Law_guest_answer_twice
+  | Patch_walk_laws.Guest_walk_unanswered _ -> Law_guest_walk_unanswered
+  | Patch_walk_laws.Guest_answer_elsewhere _ -> Law_guest_answer_elsewhere
+  | Patch_walk_laws.Reply_not_from_guest_walk _ -> Law_reply_not_from_guest_walk
+
+let walk_law_name = function
+  | Law_duplicate_walk -> "DUPLICATE_WALK"
+  | Law_host_not_operator -> "HOST_NOT_OPERATOR"
+  | Law_digest_sends_outside -> "DIGEST_SENDS_OUTSIDE"
+  | Law_digest_answer_elsewhere -> "DIGEST_ANSWER_ELSEWHERE"
+  | Law_review_missing -> "REVIEW_MISSING"
+  | Law_reviewer_has_review -> "REVIEWER_HAS_REVIEW"
+  | Law_reviewer_sends_outside -> "REVIEWER_SENDS_OUTSIDE"
+  | Law_reviewer_wired -> "REVIEWER_WIRED"
+  | Law_unknown_walk -> "UNKNOWN_WALK"
+  | Law_guest_message_not_to_walk -> "GUEST_MESSAGE_NOT_TO_WALK"
+  | Law_guest_message_twice -> "GUEST_MESSAGE_TWICE"
+  | Law_guest_walk_unreviewed -> "GUEST_WALK_UNREVIEWED"
+  | Law_guest_walk_other_input -> "GUEST_WALK_OTHER_INPUT"
+  | Law_guest_answer_twice -> "GUEST_ANSWER_TWICE"
+  | Law_guest_walk_unanswered -> "GUEST_WALK_UNANSWERED"
+  | Law_guest_answer_elsewhere -> "GUEST_ANSWER_ELSEWHERE"
+  | Law_reply_not_from_guest_walk -> "REPLY_NOT_FROM_GUEST_WALK"
+
+(* One refusal as a client reads it: the law, and the walk or the Keeper it
+   is about. A refusal names one of the two. *)
+type walk_refusal_view = {
+  law : walk_law;
+  refused_walk : string option;
+  refused_guest_keeper : string option;
+}
+
+let walk_refusal_view (refusal : Patchbay_walks.refusal) =
+  let law = walk_law_of_refusal refusal in
+  match Patchbay_walks.refused refusal with
+  | Patchbay_walks.Refused_walk ((_ : string), walk) ->
+      {
+        law;
+        refused_walk = Some (Patchbay_first_class.slug_to_string walk);
+        refused_guest_keeper = None;
+      }
+  | Patchbay_walks.Refused_guest_cable
+      { Patchbay_walks.guests_of; patch_id = (_ : string) } ->
+      { law; refused_walk = None; refused_guest_keeper = Some guests_of }
+
 (* [*_storage_failure] is the server's disk: the patches directory, its lock
    or a patch file could not be read or written. [*_validation_failure] is the
-   request: the id or the TOML the caller sent. *)
+   request: the id or the TOML the caller sent. [Save_patch_walk_law_failure]
+   is the request too: the patch is enabled and breaks the walk laws, and
+   each refusal says which law and for which walk or Keeper. *)
 type save_patch_outcome =
   | Save_patch_ok of patch_view
   | Save_patch_validation_failure of string
+  | Save_patch_walk_law_failure of Patchbay_walks.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
   | Save_patch_storage_failure of storage_failure
@@ -1695,6 +1784,18 @@ let is_operator_access = function
   | Lane_addon_sources.Operator_configuration -> true
   | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated -> false
 
+(* A walk borrows an Operator Keeper (RFC a-patch-cable-runs-a-named-keeper-walk
+   §3.10). The authorization records decide it, as for a running turn of that
+   Keeper: no record, a Person Keeper, or an unreadable zone is no operator. *)
+let is_operator_keeper keeper_name =
+  match Keeper_access.caller_of_keeper_turn keeper_name with
+  | Keeper_access.Operator_keeper_turn -> true
+  | Keeper_access.Caller (_ : Auth_gate.authenticated)
+  | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+  | Keeper_access.Unresolved_turn
+  | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
+      false
+
 let operator_fusion_policy ~base_path access =
   if is_operator_access access then Fusion_config_loader.load ~base_path
   else Ok Fusion_config.disabled
@@ -2282,6 +2383,14 @@ let load_snapshot ~(config : Workspace_utils.config)
                Patchbay_goal_producer.Unreadable (sanitize detail))
          goal_producer);
     configured_keeper_names = configured_keepers;
+    walk_tool_names = Patchbay_walks.all_tool_names;
+    walk_memory_names = Patchbay_walks.all_memory_names;
+    walk_host_keeper_names =
+      (* Only an operator saves a patch that declares a walk, so only the
+         operator's editor is told which Keepers a walk may borrow. *)
+      (if is_operator_access access
+       then List.filter is_operator_keeper configured_keepers
+       else []);
     ai_cover_available =
       is_operator_access access
       &&
@@ -2479,18 +2588,6 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
                    Fusion_seat_graph.error_to_string error) in
     List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
 
-(* A walk borrows an Operator Keeper (RFC a-patch-cable-runs-a-named-keeper-walk
-   §3.10). The authorization records decide it, as for a running turn of that
-   Keeper: no record, a Person Keeper, or an unreadable zone is no operator. *)
-let is_operator_keeper keeper_name =
-  match Keeper_access.caller_of_keeper_turn keeper_name with
-  | Keeper_access.Operator_keeper_turn -> true
-  | Keeper_access.Caller (_ : Auth_gate.authenticated)
-  | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
-  | Keeper_access.Unresolved_turn
-  | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-      false
-
 let save_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
     ~create_only ~id ~toml : save_patch_outcome =
@@ -2581,11 +2678,7 @@ let save_patch ~(config : Workspace_utils.config)
                                           Patchbay_toml.unproduced_cable_to_string
                                      |> String.concat "; "))
                             | Error (Patchbay_toml.Save_walk_refused refusals) ->
-                                Error
-                                  (Save_patch_validation_failure
-                                     (refusals
-                                     |> List.map Patchbay_walks.refusal_to_string
-                                     |> String.concat "; "))
+                                Error (Save_patch_walk_law_failure refusals)
                             | Error
                                 (Patchbay_toml.Save_storage_failed { step; detail })
                               ->
@@ -3070,39 +3163,31 @@ let checks_to_store ~kept checks =
       | Ok (Some (existing : Keeper_group_config.t)) -> Ok existing.checks
       | Error _ as err -> err)
 
-(* The GraphQL group save, delete and assignment hold the lock the dashboard
-   config patch holds ([Config_dir_resolver.config_patch_lock_path]) from
-   their read through their write.
+(* The GraphQL group save, delete and assignment hold the group config lock
+   ([Keeper_group_config.with_group_config_lock]) from their read through their
+   write.
    - A save reads omitted lists inside it, so two saves that set different
      lists cannot write back each other's old list.
-   - A delete holds it from the member check through the unlink, so a save,
-     a config patch or a GraphQL assignment cannot land in between and bring
-     the group file back or join the group unseen.
-   - An assignment holds it because the config patch writes Keeper files
-     under this lock alone.
-   The lock does not make "every Keeper's group has a file" an invariant.
-   keeper_up and the declaration commit check the group without it, and a
-   file can be edited outside the server. Readers resolve a group with no
-   file as [Keeper_group_config.Missing_group].
-   Lock order: this lock, then the Keeper manifest lock and the runtime config
-   lock ([Runtime.with_manifest_config_lock]). No path takes this lock while
-   holding either of those. *)
+   - A delete holds it from the member check through the unlink, so no save,
+     config patch, assignment, keeper_up or declaration commit can land in
+     between and bring the group file back or join the group unseen. It
+     also refuses while a Keeper config journal awaits recovery, because
+     recovery writes a Keeper file back without this lock.
+   - An assignment holds it from its group check through its write, like
+     keeper_up and the Keeper declaration commit.
+   A Keeper file edited outside the server can still name a group with no
+   file. Readers resolve it as [Keeper_group_config.Missing_group].
+   A failed release is logged here; the write it followed stands. *)
 let with_group_config_lock ~base_path f =
-  let lock_path = Config_dir_resolver.config_patch_lock_path ~base_path in
-  match ensure_dir (Filename.dirname lock_path) with
-  | Error reason -> Error reason
-  | Ok () -> (
-      match File_lock_eio.with_durable_lock_observed ~lock_path f with
-      | File_lock_eio.Lock_not_acquired err ->
-          Error (File_lock_eio.durable_lock_error_to_string err)
-      | File_lock_eio.Body_completed { value; release_error } ->
-          Option.iter
-            (fun err ->
-              Log.Keeper.warn
-                "graphql_patchbay: group lock release warning lock=%s: %s"
-                lock_path (File_lock_eio.durable_lock_error_to_string err))
-            release_error;
-          Ok value)
+  match Keeper_group_config.with_group_config_lock ~base_path f with
+  | Error _ as error -> error
+  | Ok { Keeper_group_config.value; release_error } ->
+      Option.iter
+        (fun detail ->
+          Log.Keeper.warn "graphql_patchbay: group lock release warning: %s"
+            detail)
+        release_error;
+      Ok value
 
 let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
     ~instructions ~goals ~required_identities ~checks : save_group_outcome =
@@ -3182,7 +3267,7 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
   match Patchbay_first_class.validate_slug id with
   | Error reason -> Delete_group_validation_failure reason
   | Ok valid_id -> (
-      let delete () =
+      let delete_unreferenced () =
         let referenced_by, unreadable =
           keeper_references_for_group ~exact_slug:false ~base_path valid_id
         in
@@ -3213,6 +3298,41 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
                   }
             | Error (Keeper_group_config.Delete_io_error msg) ->
                 Delete_group_validation_failure msg)
+      in
+      (* A Keeper config journal that awaits recovery writes its
+         before-image back on restart, and that file can name this group
+         while no Keeper file does now. Every journal is staged by a commit
+         that holds the group config lock, so none appears while this delete
+         holds it. [check_resolved] also confirms that a cleared journal
+         stays cleared. *)
+      let delete () =
+        let refused reason =
+          Delete_group_validation_failure
+            (Printf.sprintf "group '%s' cannot be deleted: %s"
+               (Patchbay_first_class.slug_to_string valid_id)
+               reason)
+        in
+        match
+          Keeper_config_journal.check_resolved
+            ~runtime_config_path:
+              (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+        with
+        | Ok () -> delete_unreferenced ()
+        | Error (Keeper_config_journal.Pending record) ->
+            refused
+              (Printf.sprintf
+                 "a Keeper configuration write awaits recovery (tx=%s \
+                  keeper=%s), and recovery may write that Keeper file back \
+                  naming this group; restart the server to recover"
+                 record.Keeper_config_journal.tx_id
+                 record.Keeper_config_journal.keeper_name)
+        | Error (Keeper_config_journal.Unreadable detail) ->
+            refused
+              ("the Keeper configuration journal cannot be read: " ^ detail)
+        | Error (Keeper_config_journal.Retirement_unconfirmed detail) ->
+            refused
+              ("clearing the Keeper configuration journal is unconfirmed: "
+             ^ detail)
       in
       match with_group_config_lock ~base_path delete with
       | Error reason -> Delete_group_validation_failure reason
@@ -4581,6 +4701,18 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.configured_keeper_names)
+        ; Schema.field "walkToolNames"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.walk_tool_names)
+        ; Schema.field "walkMemoryNames"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.walk_memory_names)
+        ; Schema.field "walkHostKeeperNames"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.walk_host_keeper_names)
         ; Schema.field "aiCoverAvailable"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
@@ -4630,6 +4762,52 @@ let make_fields (type ctx)
   in
   let save_patch_as_authority_denied =
     Schema.add_type save_patch_result_typ patch_authority_denied_typ
+  in
+  let walk_law_typ =
+    Schema.enum "PatchbayWalkLaw"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (walk_law_name v) ~value:v)
+           all_of_walk_law)
+  in
+  let walk_refusal_typ =
+    Schema.obj "PatchbayWalkRefusal"
+      ~doc:
+        "One walk law an enabled patch breaks. It is about a walk of the \
+         patch (walk) or about the cables the patch plugs into the guest \
+         jacks of a Keeper (keeper): one of the two is set."
+      ~fields:
+        [ Schema.field "law"
+            ~typ:(Schema.non_null walk_law_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : walk_refusal_view) -> r.law)
+        ; Schema.field "walk"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : walk_refusal_view) -> r.refused_walk)
+        ; Schema.field "keeper"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : walk_refusal_view) -> r.refused_guest_keeper)
+        ]
+  in
+  let patch_walk_law_failure_typ =
+    Schema.obj "PatchWalkLawFailure"
+      ~doc:
+        "The patch is enabled and breaks the walk laws. Nothing was written. \
+         A patch that is switched off is saved without this check."
+      ~fields:
+        [ Schema.field "refusals"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null walk_refusal_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (refusals : Patchbay_walks.refusal list) ->
+              List.map walk_refusal_view refusals)
+        ]
+  in
+  let save_patch_as_walk_law_failure =
+    Schema.add_type save_patch_result_typ patch_walk_law_failure_typ
   in
   let patch_already_exists_typ =
     Schema.obj "PatchAlreadyExists"
@@ -5185,6 +5363,8 @@ let make_fields (type ctx)
                     save_patch_as_success patch
                 | Save_patch_validation_failure reason ->
                     save_patch_as_validation_failure reason
+                | Save_patch_walk_law_failure refusals ->
+                    save_patch_as_walk_law_failure refusals
                 | Save_patch_authority_denied reason ->
                     save_patch_as_authority_denied reason
                 | Save_patch_already_exists taken_id ->

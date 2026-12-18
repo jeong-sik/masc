@@ -90,8 +90,8 @@ val serve_attachment_by_sha256 :
   bool
 (** Serve an existing attachment by bare 64-hex [sha256] if present in
     {!Attachment_store}. Returns [true] if handled (including [304 Not Modified]
-    or error response for a corrupt entry), or [false] when absent so callers
-    like [/api/v1/media/<token>] can fall back to legacy storage. *)
+    or error response for a corrupt entry), or [false] when absent; the caller
+    then answers [404]. *)
 
 val serve_get_subpath :
   may_read:(Attachment_store.t -> Attachment_store.meta -> bool) ->

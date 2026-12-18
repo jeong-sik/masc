@@ -1,6 +1,6 @@
 (** Owned-job readiness releases a receipt wait only through the existing
     receipt state machine. Ready is readable evidence, not job success. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascToolAsync Require ToolAsyncLaws.
 From MascReceiptWaitState Require ReceiptWaitStateLaws.
 Import ListNotations.

@@ -495,18 +495,24 @@ let browser_tool ?upload_paths ~(config:Workspace.config) ~(meta:keeper_meta) ~t
     ~reserved:(List.map (fun (schema:Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas)
     ~keeper_name:(Some meta.name) ~tool ~tool_name ~start_time:(Tool_timing.start ()) args
 
+let browser_execution ?upload_paths ~config ~meta ~tool ~tool_name args =
+  let result, made = browser_tool ?upload_paths ~config ~meta ~tool ~tool_name args in
+  Keeper_tool_execution.of_tool_result result
+  |> Keeper_tool_execution.with_made_attachments made
+
 let handle_browser_tabs_with_outcome ~config ~meta ~args =
-  browser_tool ~config ~meta ~tool:Browser_capabilities.Tabs ~tool_name:"masc_browser_tabs" args
-  |> Keeper_tool_execution.of_tool_result
+  browser_execution ~config ~meta ~tool:Browser_capabilities.Tabs ~tool_name:"masc_browser_tabs" args
 ;;
 
 let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
   let start_time=Tool_timing.start () in
-  let result=browser_tool ~config ~meta ~tool:Browser_capabilities.Read ~tool_name:"masc_browser_read" args
-    |> Tool_misc_browser_lane.retain_read_result ~base_path:config.base_path
-      ~tool_name:"masc_browser_read" ~start_time args in
+  let result, made = browser_tool ~config ~meta ~tool:Browser_capabilities.Read ~tool_name:"masc_browser_read" args in
+  let result = Tool_misc_browser_lane.retain_read_result ~base_path:config.base_path
+      ~tool_name:"masc_browser_read" ~start_time args result in
   match Tool_bridge.attach_artifact_manifest ~base_path:config.base_path result with
-  | Ok result -> Keeper_tool_execution.of_tool_result result
+  | Ok result ->
+    Keeper_tool_execution.of_tool_result result
+    |> Keeper_tool_execution.with_made_attachments made
   | Error error ->
       Log.Misc.error "browser result manifest persistence failed: %s" error.message;
       Keeper_tool_execution.failure
@@ -515,26 +521,22 @@ let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
 ;;
 
 let handle_browser_session_with_outcome ~config ~meta ~args =
-  browser_tool ~config ~meta ~tool:Browser_capabilities.Session ~tool_name:"masc_browser_session" args
-  |> Keeper_tool_execution.of_tool_result
+  browser_execution ~config ~meta ~tool:Browser_capabilities.Session ~tool_name:"masc_browser_session" args
 ;;
 
 let handle_browser_interact_with_outcome ~config ~meta ~args =
-  browser_tool ~config ~meta ~tool:Browser_capabilities.Interact ~tool_name:"masc_browser_interact" args
-  |> Keeper_tool_execution.of_tool_result
+  browser_execution ~config ~meta ~tool:Browser_capabilities.Interact ~tool_name:"masc_browser_interact" args
 ;;
 
 let handle_browser_goto_with_outcome ~config ~meta ~args =
-  browser_tool ~config ~meta ~tool:Browser_capabilities.Goto ~tool_name:"masc_browser_goto" args
-  |> Keeper_tool_execution.of_tool_result
+  browser_execution ~config ~meta ~tool:Browser_capabilities.Goto ~tool_name:"masc_browser_goto" args
 ;;
 
 
 let handle_browser_act_with_outcome ~turn_sandbox_factory ~(config : Workspace.config) ~meta ~args =
   let invoke ?upload_paths () =
-    browser_tool ?upload_paths ~config ~meta ~tool:Browser_capabilities.Act
-      ~tool_name:"masc_browser_act" args
-    |> Keeper_tool_execution.of_tool_result in
+    browser_execution ?upload_paths ~config ~meta ~tool:Browser_capabilities.Act
+      ~tool_name:"masc_browser_act" args in
   match Browser_lane.Action.parse args with
   | Ok (Browser_lane.Action.On_tab {interaction=Upload {paths;_};_}) ->
     (match Keeper_browser_upload.with_staged_paths ?turn_sandbox_factory
@@ -583,7 +585,7 @@ let handle_wiki_read_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
 type surface_read_mode =
   | Local_lane
   | Discord_channel
-  | Discord_messages
+  | Messages  (* a Discord channel's or a Slack channel's, by [surface] *)
   | Discord_members
   | Discord_member
   | Emojis  (* a Discord server's or the Slack workspace's, by [surface] *)
@@ -608,7 +610,7 @@ let surface_read_mode_of_args args =
     (match raw with
      | "local" -> Ok Local_lane
      | "channel" -> Ok Discord_channel
-     | "messages" -> Ok Discord_messages
+     | "messages" -> Ok Messages
      | "members" -> Ok Discord_members
      | "member" -> Ok Discord_member
      | "emojis" -> Ok Emojis
@@ -880,7 +882,7 @@ let discord_require_shape mode json =
         | Ok _ -> Ok ()
         | Error message -> Error ("Discord member response: " ^ message))
      | _ -> Error "Discord member response is not an object")
-  | Discord_messages ->
+  | Messages ->
     discord_require_items ~kind:"message"
       (fun item -> discord_required_snowflake_field ~field:"id" "id" item)
       json
@@ -919,7 +921,7 @@ let discord_catalog_view mode (json : Yojson.Safe.t) =
   | Emojis -> project [ "id"; "name"; "animated"; "available" ]
   | Discord_roles -> project [ "id"; "name"; "mentionable"; "managed" ]
   | Discord_channels -> project [ "id"; "name"; "type"; "parent_id" ]
-  | Local_lane | Discord_channel | Discord_messages | Discord_members | Discord_member
+  | Local_lane | Discord_channel | Messages | Discord_members | Discord_member
   | Slack_thread ->
     json
 ;;
@@ -927,7 +929,7 @@ let discord_catalog_view mode (json : Yojson.Safe.t) =
 let surface_read_mode_label = function
   | Local_lane -> "local"
   | Discord_channel -> "channel"
-  | Discord_messages -> "messages"
+  | Messages -> "messages"
   | Discord_members -> "members"
   | Discord_member -> "member"
   | Emojis -> "emojis"
@@ -1024,7 +1026,7 @@ let handle_discord_surface_read ~meta ~args ~mode =
               (fun () ->
                  Discord_rest_client.get_channel ?clock ~token ~channel_id ())
               "channel"
-          | Discord_messages ->
+          | Messages ->
             (match
                strict_int_opt "limit" args,
                strict_string_opt "discord_before" args,
@@ -1173,7 +1175,7 @@ let handle_discord_surface_read ~meta ~args ~mode =
                               ?clock ~token ~guild_id ())
                          ~guild_id
                          "channels"
-                     | Local_lane | Discord_channel | Discord_messages | Slack_thread ->
+                     | Local_lane | Discord_channel | Messages | Slack_thread ->
                        discord_tool_error ~code:Tool_args.Internal_error
                          "invalid Discord read mode")))))
   | Ok _ ->
@@ -1181,7 +1183,8 @@ let handle_discord_surface_read ~meta ~args ~mode =
       ~code:Tool_args.Validation_error
       (match mode with
        | Emojis -> "mode='emojis' requires surface='slack' or surface='discord'"
-       | Local_lane | Discord_channel | Discord_messages | Discord_members | Discord_member
+       | Messages -> "mode='messages' requires surface='slack' or surface='discord'"
+       | Local_lane | Discord_channel | Discord_members | Discord_member
        | Discord_roles | Discord_channels | Slack_thread ->
          "Discord live read modes require surface='discord'")
 ;;
@@ -1958,23 +1961,10 @@ let replay_connector_post_with_senders
              fail Keeper_surface_post.slack_label
                ~effect_disposition:Tool_result.Proven_pre_effect detail
            | Ok prepared_files ->
-             let route_matches expected actual =
-               match expected, actual with
-               | Slack_app.Own_app, Slack_app.Own_app
-               | Slack_app.Shared_rows, Slack_app.Shared_rows -> true
-               | Slack_app.Own_app, Slack_app.Shared_rows
-               | Slack_app.Shared_rows, Slack_app.Own_app -> false
-             in
              let validated_token () =
-               match Slack_apps.route_token ~keeper_name:meta.name with
-               | Error token_error ->
-                 Error (Slack_app.token_error_to_string token_error)
-               | Ok (actual_route, token) ->
-                 if route_matches expected_route actual_route then Ok token
-                 else
-                   Error
-                     "Slack route changed between target validation and token \
-                      selection; refusing to send with a mismatched bot token"
+               Result.map_error Slack_apps.chosen_route_error_to_string
+                 (Slack_apps.token_for_chosen_route ~keeper_name:meta.name
+                    ~chosen:expected_route)
              in
              let send_result =
                sending ~stopped:(fun () -> observe Unconfirmed) @@ fun () ->
@@ -2257,86 +2247,227 @@ let names_slack = function
   | None -> false
 ;;
 
-let handle_slack_thread_read ~(meta : keeper_meta) ~args =
+(* The writer's workspace of a thread message that names none, from
+   [users.info]. All lookups of one read share one Slack call's time limit,
+   so a thread of many writers adds at most that much to the read; a writer
+   asked after it runs out, or whose lookup fails, keeps no workspace and no
+   link can find them. [unfilled] lists those writers with the reason. *)
+let slack_writer_team_lookup ~token =
+  let clock = Eio_context.get_clock_opt () in
+  let deadline =
+    Option.map
+      (fun clock -> clock, Eio.Time.now clock +. Slack_rest_client.default_http_timeout_sec)
+      clock
+  in
+  let missed = ref [] in
+  let miss user_id reason =
+    missed := (user_id, reason) :: !missed;
+    None
+  in
+  let team_of ~user_id =
+    let time_left =
+      Option.map (fun (clock, deadline) -> deadline -. Eio.Time.now clock) deadline
+    in
+    match time_left with
+    | Some left when left <= 0. -> miss user_id "the lookup time ran out"
+    | Some _ | None ->
+      (match
+         Slack_rest_client.users_info ?clock ?timeout_sec:time_left ~token ~user_id ()
+       with
+       | Error error ->
+         miss user_id
+           ("users.info: " ^ Format.asprintf "%a" Slack_rest_client.pp_error error)
+       | Ok info ->
+         (match Slack_user_kind.of_user_info info with
+          | Slack_user_kind.Person { team_id } -> Some team_id
+          | Slack_user_kind.Bot -> None
+          | Slack_user_kind.Unknown ->
+            miss user_id "users.info left out is_bot or team_id"))
+  in
+  team_of, fun () -> List.rev !missed
+;;
+
+(* One page of Slack messages for a Keeper: the channel chosen as for a
+   reaction, the bot token of the app it was chosen through, the writers'
+   workspaces filled in,
+   each writer's standing to the turn's [principal], and [fields] of the page.
+   [what] names the read in the log and in the error; [scope] adds what the
+   log line needs beyond the channel. *)
+let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_channel
+    ~limit ~fetch ~fields =
+  match slack_reaction_channel_with_route ~meta requested_channel with
+  | Error selection_error -> channel_selection_failure selection_error
+  | Ok (route, channel_id) ->
+    (* The page is read with the token of the app the channel was chosen
+       through, so mentions read by that app's channel names, as this Keeper
+       may read them. *)
+    (match Slack_apps.token_for_chosen_route ~keeper_name:meta.name ~chosen:route with
+     | Error (Slack_apps.Token_unavailable token_error) ->
+       discord_tool_error
+         ~code:Tool_args.Auth_required
+         ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
+     | Error Slack_apps.Route_changed ->
+       discord_tool_error
+         ~code:Tool_args.Conflict
+         (Slack_apps.chosen_route_error_to_string Slack_apps.Route_changed)
+     | Ok token ->
+       (* The reader of the page's channel mentions: this Keeper's own app,
+          or this Keeper through the shared app, which names only this
+          Keeper's channels (RFC
+          the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+          D3). *)
+       let name_reader =
+         match route with
+         | Slack_app.Own_app -> Keeper_slack_channel_names.Own_app { keeper_name = meta.name }
+         | Slack_app.Shared_rows ->
+           Keeper_slack_channel_names.Shared_app_keeper { keeper_name = meta.name }
+       in
+       let limit =
+         Keeper_surface_read.normalize_limit
+           (Option.value limit ~default:Keeper_surface_read.default_limit)
+       in
+       (match fetch ~token ~channel_id ~limit with
+        | Error error ->
+          Log.Keeper.warn
+            ~keeper_name:meta.name
+            "slack_%s_read failed channel=%s%s: %s"
+            what
+            channel_id
+            scope
+            (Format.asprintf "%a" Slack_rest_client.pp_error error);
+          slack_read_error ~what error
+        | Ok page ->
+          let team_of, unfilled = slack_writer_team_lookup ~token in
+          let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
+          (match unfilled () with
+           | [] -> ()
+           | (user_id, reason) :: _ as missed ->
+             Log.Keeper.warn
+               ~keeper_name:meta.name
+               "slack_%s_read channel=%s: %d writer(s) without a workspace, \
+                first user=%s: %s"
+               what
+               channel_id
+               (List.length missed)
+               user_id
+               reason);
+          Log.Keeper.info
+            ~keeper_name:meta.name
+            "slack_%s_read channel=%s%s count=%d"
+            what
+            channel_id
+            scope
+            (List.length page.Slack_rest_client.messages);
+          (* The zone is read once for the page. A channel grant names the
+             channel in the workspace of the app the Keeper reads through. *)
+          let facts =
+            Outside_text_writer.read_facts
+              (Runtime_account_access.keeper_access_environment ())
+              ~keeper:meta.name
+              ~place:
+                (Slack_sender_access.Channel
+                   { team_id = Slack_apps.workspace_id_for ~keeper_name:meta.name
+                   ; channel_id
+                   })
+          in
+          let writer (message : Slack_rest_client.history_message) =
+            Outside_text_writer.writer_label
+              (Outside_text_writer.writer facts principal
+                 (Outside_text_writer.slack_writer
+                    ~team_id:message.team_id
+                    ~user_id:message.user_id
+                    ~bot_id:message.bot_id))
+          in
+          Keeper_tool_execution.success
+            (Yojson.Safe.to_string
+               (Tool_args.ok_assoc
+                  (fields
+                     ~channel_id
+                     ~writer
+                     ~channel:(fun ~channel_id ->
+                       Keeper_slack_channel_names.recall ~reader:name_reader ~channel_id)
+                     page)))))
+;;
+
+(* What a Slack read of a thread or a channel takes besides its own field:
+   the channel, the page size and the cursor of the page before. *)
+let slack_read_args ~mode args =
   match
     ( strict_string_opt "surface" args
     , strict_string_opt "channel_id" args
-    , strict_string_opt "thread_ts" args
     , strict_int_opt "limit" args
     , strict_string_opt "cursor" args )
   with
-  | Error message, _, _, _, _
-  | _, Error message, _, _, _
-  | _, _, Error message, _, _
-  | _, _, _, Error message, _
-  | _, _, _, _, Error message ->
-    discord_tool_error ~code:Tool_args.Validation_error message
-  | Ok surface, Ok channel_id, Ok thread_ts, Ok limit, Ok cursor ->
+  | Error message, _, _, _
+  | _, Error message, _, _
+  | _, _, Error message, _
+  | _, _, _, Error message -> Error message
+  | Ok surface, Ok channel_id, Ok limit, Ok cursor ->
     if not (names_slack surface)
-    then
-      discord_tool_error
-        ~code:Tool_args.Validation_error
-        "mode='thread' reads a Slack thread and requires surface='slack'"
+    then Error (Printf.sprintf "mode='%s' reads Slack and requires surface='slack'" mode)
     else if cursor = Some ""
-    then
-      discord_tool_error
-        ~code:Tool_args.Validation_error
-        "cursor must not be empty; leave it out to read the first page"
-    else (
-      match Option.map Keeper_slack_thread_read.thread_ts_of_string thread_ts with
-      | None ->
-        discord_tool_error
-          ~code:Tool_args.Validation_error
-          "thread_ts is required for mode='thread'"
-      | Some (Error message) ->
-        discord_tool_error ~code:Tool_args.Validation_error message
-      | Some (Ok thread_ts) ->
-        (match slack_reaction_channel ~meta channel_id with
-         | Error selection_error -> channel_selection_failure selection_error
-         | Ok channel_id ->
-           (match Slack_apps.bot_token_for ~keeper_name:meta.name with
-            | Error token_error ->
-              discord_tool_error
-                ~code:Tool_args.Auth_required
-                ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
-            | Ok token ->
-              let thread_ts_raw = Keeper_slack_thread_read.thread_ts_to_string thread_ts in
-              let limit =
-                Keeper_surface_read.normalize_limit
-                  (Option.value limit ~default:Keeper_surface_read.default_limit)
-              in
-              (match
-                 Slack_rest_client.conversations_replies
-                   ?clock:(Eio_context.get_clock_opt ())
-                   ~token
-                   ~channel_id
-                   ~thread_ts:thread_ts_raw
-                   ~limit
-                   ?cursor
-                   ()
-               with
-               | Error error ->
-                 Log.Keeper.warn
-                   ~keeper_name:meta.name
-                   "slack_thread_read failed channel=%s thread_ts=%s: %s"
-                   channel_id
-                   thread_ts_raw
-                   (Format.asprintf "%a" Slack_rest_client.pp_error error);
-                 slack_read_error ~what:"thread" error
-               | Ok page ->
-                 Log.Keeper.info
-                   ~keeper_name:meta.name
-                   "slack_thread_read channel=%s thread_ts=%s count=%d"
-                   channel_id
-                   thread_ts_raw
-                   (List.length page.Slack_rest_client.messages);
-                 Keeper_tool_execution.success
-                   (Yojson.Safe.to_string
-                      (Tool_args.ok_assoc
-                         (Keeper_slack_thread_read.result_fields
-                            ~channel_id
-                            ~thread_ts
-                            page)))))))
+    then Error "cursor must not be empty; leave it out to read the first page"
+    else Ok (channel_id, limit, cursor)
+;;
+
+let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
+  match slack_read_args ~mode:"thread" args, strict_string_opt "thread_ts" args with
+  | Error message, _ | _, Error message ->
+    discord_tool_error ~code:Tool_args.Validation_error message
+  | Ok (requested_channel, limit, cursor), Ok thread_ts ->
+    (match Option.map Keeper_slack_thread_read.thread_ts_of_string thread_ts with
+     | None ->
+       discord_tool_error
+         ~code:Tool_args.Validation_error
+         "thread_ts is required for mode='thread'"
+     | Some (Error message) -> discord_tool_error ~code:Tool_args.Validation_error message
+     | Some (Ok thread_ts) ->
+       let thread_ts_raw = Keeper_slack_thread_read.thread_ts_to_string thread_ts in
+       slack_page_read
+         ~meta
+         ~principal
+         ~what:"thread"
+         ~scope:(" thread_ts=" ^ thread_ts_raw)
+         ~requested_channel
+         ~limit
+         ~fetch:(fun ~token ~channel_id ~limit ->
+           Slack_rest_client.conversations_replies
+             ?clock:(Eio_context.get_clock_opt ())
+             ~token
+             ~channel_id
+             ~thread_ts:thread_ts_raw
+             ~limit
+             ?cursor
+             ())
+         ~fields:(fun ~channel_id ~writer ~channel page ->
+           Keeper_slack_thread_read.result_fields ~channel_id ~thread_ts ~writer ~channel page))
+;;
+
+(* [keeper_surface_read] with mode "messages" on Slack: a channel's recent
+   messages, newest first, read from Slack when the Keeper asks, as a
+   thread is. A thread's replies stay out of a channel's page; the Keeper
+   reads them with mode "thread". *)
+let handle_slack_channel_read ~(meta : keeper_meta) ~principal ~args =
+  match slack_read_args ~mode:"messages" args with
+  | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
+  | Ok (requested_channel, limit, cursor) ->
+    slack_page_read
+      ~meta
+      ~principal
+      ~what:"channel"
+      ~scope:""
+      ~requested_channel
+      ~limit
+      ~fetch:(fun ~token ~channel_id ~limit ->
+        Slack_rest_client.channel_messages
+          ?clock:(Eio_context.get_clock_opt ())
+          ~token
+          ~channel_id
+          ~limit
+          ?cursor
+          ())
+      ~fields:(fun ~channel_id ~writer ~channel page ->
+        Keeper_slack_thread_read.channel_result_fields ~channel_id ~writer ~channel page)
 ;;
 
 (* The emoji are the workspace's, so no channel is chosen: a Keeper reads
@@ -2412,7 +2543,7 @@ let asks_slack args =
   | Error _ -> false
 ;;
 
-let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
+let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~principal ~args =
   match
     discord_validate_unique_object ~context:"keeper_surface_read arguments" args
   with
@@ -2421,11 +2552,12 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
     (match surface_read_mode_of_args args with
      | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
      | Ok Emojis when asks_slack args -> handle_slack_emoji_read ~meta ~args
+     | Ok Messages when asks_slack args -> handle_slack_channel_read ~meta ~principal ~args
      | Ok
-         (( Discord_channel | Discord_messages | Discord_members | Discord_member
+         (( Discord_channel | Messages | Discord_members | Discord_member
           | Emojis | Discord_roles | Discord_channels ) as mode) ->
        handle_discord_surface_read ~meta ~args ~mode
-     | Ok Slack_thread -> handle_slack_thread_read ~meta ~args
+     | Ok Slack_thread -> handle_slack_thread_read ~meta ~principal ~args
      | Ok Local_lane ->
        let cursor =
          if Option.is_some (Json_util.assoc_member_opt "before" args) then
@@ -2502,9 +2634,18 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
                       discord = bound_discord_channels;
                       discord_servers = bound_discord_servers })
            in
+           (* The zone is read once for the page. Each Slack line is then
+              asked in its own channel ([Keeper_surface_read.row_writer]);
+              the place given here is one no channel grant names. *)
+           let facts =
+             Outside_text_writer.read_facts
+               (Runtime_account_access.keeper_access_environment ())
+               ~keeper:meta.name ~place:Slack_sender_access.Direct_message
+           in
            (match
               Keeper_surface_read.respond ?bindings
                 ?passive_replay_error:(match replay with Ok () -> None | Error detail -> Some detail)
+                ~writer:(Keeper_surface_read.row_writer ~facts ~principal)
                 ~surface ~cursor page
             with
             | Ok body -> Keeper_tool_execution.success body
@@ -2586,16 +2727,24 @@ let replay_connector_reaction_with_outcome
             ~effect_disposition:(discord_single_request_disposition send_error)
             ("discord reaction failed: " ^ detail)))
   | Keeper_surface_reaction.Slack { channel_id; message_ts; emoji } ->
-    (match slack_reaction_channel ~meta ?continuation_channel (Some channel_id) with
+    (match
+       slack_reaction_channel_with_route ~meta ?continuation_channel (Some channel_id)
+     with
      | Error selection_error -> channel_selection_refusal selection_error
-     | Ok (_ : string) ->
-       (match Slack_apps.bot_token_for ~keeper_name:meta.name with
-        | Error token_error ->
+     | Ok (route, (_ : string)) ->
+       (match Slack_apps.token_for_chosen_route ~keeper_name:meta.name ~chosen:route with
+        | Error (Slack_apps.Token_unavailable token_error) ->
           fail
             ~class_:Tool_result.Runtime_failure
             ~effect_disposition:Tool_result.Proven_pre_effect
             ("slack reaction failed: no Slack bot token: "
              ^ Slack_app.token_error_to_string token_error)
+        | Error Slack_apps.Route_changed ->
+          fail
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            ("slack reaction failed: "
+             ^ Slack_apps.chosen_route_error_to_string Slack_apps.Route_changed)
         | Ok token ->
           (match
              Slack_rest_client.add_reaction
@@ -2886,43 +3035,35 @@ let replay_connector_slack_session_impl
   with
   | Error selection_error -> channel_selection_refusal selection_error
   | Ok (expected_route, (_ : string)) ->
-    let route_matches expected actual =
-      match expected, actual with
-      | Slack_app.Own_app, Slack_app.Own_app
-      | Slack_app.Shared_rows, Slack_app.Shared_rows -> true
-      | Slack_app.Own_app, Slack_app.Shared_rows
-      | Slack_app.Shared_rows, Slack_app.Own_app -> false
-    in
-    (match Slack_apps.route_token ~keeper_name:meta.name with
-     | Error token_error ->
+    (match Slack_apps.token_for_chosen_route ~keeper_name:meta.name ~chosen:expected_route with
+     | Error (Slack_apps.Token_unavailable token_error) ->
        fail
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
          ("slack session control failed: no Slack bot token: "
           ^ Slack_app.token_error_to_string token_error)
-     | Ok (actual_route, token) ->
-       if not (route_matches expected_route actual_route) then
-         fail
-           ~class_:Tool_result.Runtime_failure
-           ~effect_disposition:Tool_result.Proven_pre_effect
-           "Slack route changed between target validation and token selection; \
-            refusing to mutate session with a mismatched bot token"
-       else
-         (match exec ~token control with
-          | Ok () ->
-            (match control.action with
-             | Keeper_surface_slack_session.Close ->
-               Keeper_chat_slack.mark_session_closed ~keeper_name:meta.name
-                 ~channel_id:control.channel_id ~thread_ts:control.thread_ts
-             | Keeper_surface_slack_session.Rename _ -> ());
-            Keeper_tool_execution.success
-              (Keeper_surface_slack_session.result_json control)
-          | Error stream_error ->
-            let detail = Slack_chat_stream.keeper_reason stream_error in
-            fail
-              ~class_:Tool_result.Runtime_failure
-              ~effect_disposition:(slack_stream_disposition stream_error)
-              ("slack session control failed: " ^ detail)))
+     | Error Slack_apps.Route_changed ->
+       fail
+         ~class_:Tool_result.Runtime_failure
+         ~effect_disposition:Tool_result.Proven_pre_effect
+         ("slack session control failed: "
+          ^ Slack_apps.chosen_route_error_to_string Slack_apps.Route_changed)
+     | Ok token ->
+       (match exec ~token control with
+        | Ok () ->
+          (match control.action with
+           | Keeper_surface_slack_session.Close ->
+             Keeper_chat_slack.mark_session_closed ~keeper_name:meta.name
+               ~channel_id:control.channel_id ~thread_ts:control.thread_ts
+           | Keeper_surface_slack_session.Rename _ -> ());
+          Keeper_tool_execution.success
+            (Keeper_surface_slack_session.result_json control)
+        | Error stream_error ->
+          let detail = Slack_chat_stream.keeper_reason stream_error in
+          fail
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:(slack_stream_disposition stream_error)
+            ("slack session control failed: " ^ detail)))
 ;;
 
 let replay_connector_slack_session_with_outcome
@@ -3841,8 +3982,10 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
            Error
              "masc_file requires runtime.toml [providers.deepseek] endpoint (or DEEPSEEK_BASE_URL)")
     in
-    match name with
-    | "masc_file_upload" -> (
+    (* The name is parsed once into the closed file vocabulary, so a file
+       operation added to [Tool_name.File_name] is a compile error here. *)
+    match Tool_name.File_name.of_string name with
+    | Some Tool_name.File_name.File_upload -> (
       match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
       | Error msg, _ | _, Error msg -> masc_file_failure msg
       | Ok api_key, Ok base_url ->
@@ -3873,7 +4016,7 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
                       ])
                  ()))
         )
-    | "masc_file_delete" -> (
+    | Some Tool_name.File_name.File_delete -> (
       match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
       | Error msg, _ | _, Error msg -> masc_file_failure msg
       | Ok api_key, Ok base_url ->
@@ -3891,7 +4034,7 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
                  ())
           | Ok false -> masc_file_failure "deletion not confirmed"
       )
-    | "masc_file_list" -> (
+    | Some Tool_name.File_name.File_list -> (
       match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
       | Error msg, _ | _, Error msg -> masc_file_failure msg
       | Ok api_key, Ok base_url ->
@@ -3914,7 +4057,7 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
                 ~start_time
                 ~data:(`Assoc [ ("ok", `Bool true); ("count", `Int (List.length rows)); ("files", `List rows) ])
                 ())))
-    | _ -> masc_file_failure ("unknown file tool " ^ name))
+    | None -> masc_file_failure ("unknown file tool " ^ name))
   | None, _, Ok (_ : Runtime_account_access.host_account)
   | _, None, Ok (_ : Runtime_account_access.host_account) ->
     masc_file_failure "masc_file requires the server root switch + net (unavailable)"
@@ -4055,14 +4198,15 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
                 Keeper_tool_execution.failure ~class_
                   (Yojson.Safe.to_string (`Assoc ["ok", `Bool false;
                     "error", `String code; "failure_class", `String (Tool_result.tool_failure_class_to_string class_); "detail", `String detail]))
-            | Ok handle ->
-                let handle = Multimodal.Vision_artifact_store.to_string handle in
+            | Ok stored ->
+                let handle = Multimodal.Vision_artifact_store.to_string stored.Keeper_vision_tool.handle in
                 let args = `Assoc (("artifact", `String handle) :: List.remove_assoc "path" fields) in
                 let result = Keeper_vision_tool.handle_with_outcome ~base_path:config.base_path ?complete ?tool_use_id ?trace_id ?sw ?clock ?net ~meta ~args () in
                 (match result.disposition, result.data with
                  | Tool_result.Completed (), Some (`Assoc output) ->
                      Keeper_tool_execution.success_data
                        (`Assoc (("artifact", `String handle) :: ("source_path", `String path) :: List.remove_assoc "artifact" output))
+                     |> Keeper_tool_execution.with_made_attachments [ stored.attachment ]
                  | Tool_result.Completed (), (None | Some _) ->
                      Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
                        "Vision result omitted its structured success data."

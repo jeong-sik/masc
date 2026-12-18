@@ -1,4 +1,5 @@
-(** The [Query.dashboardShell] projection and its GraphQL types.
+(** The [Query.dashboardShell] projection, the [Query.hostDisk] reading, and
+    their GraphQL types.
 
     Standalone polymorphic module (zero dependency on [Graphql_api] or
     [masc.server]). On a warm server, reads the immutable
@@ -24,6 +25,17 @@ val make_field :
 (** Build [Query.dashboardShell(light: Boolean): DashboardShell!] once with
     the schema. The caller authorizes every read before accessing any
     snapshot or workspace state. *)
+
+val make_host_disk_field :
+  authorize:('ctx -> (Workspace.config, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field
+(** Build [Query.hostDisk: DashboardShellDiskObservation] once with the
+    schema. Each read probes the workspace's [.masc] directory, the path the
+    host disk observer measures, without the probe cache
+    ({!Keeper_disk_pressure.measured_json}), so a reader that follows
+    [host_disk] reads a measurement taken after the announcement. [null] when
+    the probe's answer does not decode. The caller authorizes every read
+    before the probe. *)
 
 module For_testing : sig
   val reset_decode_cache : unit -> unit

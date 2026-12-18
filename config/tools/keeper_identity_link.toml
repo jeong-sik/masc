@@ -1,0 +1,16 @@
+name = "keeper_identity_link"
+description = """
+List the outside services (MCP servers) this Keeper can attach, and which are \
+attached. Pass provider to get the dashboard link where a person signed in to \
+the dashboard attaches it, and what that takes: a browser login, a token the \
+operator files, the Keeper's gh login, or nothing. This tool attaches nothing \
+itself; the tools of a service appear from the turn after it is attached."""
+# 「Slack 붙여 줘」 같은 말에만 부르는 도구라 정의를 늘 싣지 않는다.
+# 지연돼도 keeper_tool_search 목록에 이름이 남고, 부르면 그 턴에 스키마가 붙는다.
+defer_loading = true
+
+[[params]]
+name = "provider"
+type = "string"
+required = false
+description = "A provider id from the list, such as slack. Omit it to list the services."

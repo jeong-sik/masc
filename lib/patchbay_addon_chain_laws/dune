@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for the ledger the patchbay keeps for one add-on
+;; action (proofs/patchbay_addon_chain/PatchbayAddonChainLaws.v).
+
+(library
+ (name masc_patchbay_addon_chain_laws)
+ (public_name masc.patchbay_addon_chain_laws)
+ (wrapped false))

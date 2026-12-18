@@ -17,12 +17,6 @@ let with_temp_base f =
   let base = Filename.temp_dir "media_store_test" "" in
   f base
 
-let write_file path data =
-  let oc = open_out_bin path in
-  Fun.protect
-    ~finally:(fun () -> close_out_noerr oc)
-    (fun () -> output_string oc data)
-
 let expected_token data =
   Agent_core_sha256.(digest_string data |> to_hex)
 
@@ -46,7 +40,6 @@ let test_persist_round_trip () =
       "url is /api/v1/attachments/att_<token>"
       ("/api/v1/attachments/att_" ^ token)
       url;
-    Alcotest.(check bool) "token has valid shape" true (M.valid_token token);
     Alcotest.(check int) "token is SHA-256 hex" 64 (String.length token);
     let store = Attachment_store.create ~base_path:base_dir in
     match Attachment_store.get_bytes_by_sha256 store ~sha256:token with
@@ -78,56 +71,6 @@ let test_same_bytes_different_media_type_get_distinct_tokens () =
     let sniffed_token, _ = persist_ok ~base_dir ~media_type:"audio/mpeg" ~data:png in
     Alcotest.(check string) "mislabeled png dedups to verified png sha256" image_token sniffed_token)
 
-let test_unknown_token_absent () =
-  with_temp_base (fun base_dir ->
-    Alcotest.(check bool)
-      "malformed token rejected"
-      false
-      (M.valid_token "not a token");
-    Alcotest.(check (option string))
-      "absent token resolves to None"
-      None
-      (M.file_path_of_token ~base_dir ~token:(String.make 64 '0')))
-
-let test_token_lookup_probes_known_extensions_without_scan () =
-  with_temp_base (fun base_dir ->
-    let token = String.make 64 'b' in
-    let unsupported_token = String.make 64 'c' in
-    let media_dir =
-      Filename.concat (Common.masc_dir_from_base_path ~base_path:base_dir) "media"
-    in
-    Fs_compat.mkdir_p media_dir;
-    let bin_path = Filename.concat media_dir (token ^ ".bin") in
-    let png_path = Filename.concat media_dir (token ^ ".png") in
-    let txt_path = Filename.concat media_dir (unsupported_token ^ ".txt") in
-    write_file bin_path "bin";
-    write_file png_path "png";
-    write_file txt_path "txt";
-    Alcotest.(check (option string))
-      "known ext wins over bin fallback"
-      (Some png_path)
-      (M.file_path_of_token ~base_dir ~token);
-    Alcotest.(check (option string))
-      "unsupported extension is not resolved"
-      None
-      (M.file_path_of_token ~base_dir ~token:unsupported_token))
-
-let test_media_type_mapping () =
-  Alcotest.(check string) "png ext" "png" (M.ext_of_media_type "image/png");
-  Alcotest.(check string) "mp3 ext" "mp3" (M.ext_of_media_type "audio/mpeg");
-  Alcotest.(check string)
-    "unknown media type falls back to bin"
-    "bin"
-    (M.ext_of_media_type "application/x-unknown");
-  Alcotest.(check string) "png content-type" "image/png" (M.content_type_of_ext "png");
-  Alcotest.(check string)
-    "unknown ext content-type"
-    "application/octet-stream"
-    (M.content_type_of_ext "bin");
-  (* jpg canonicalizes to image/jpeg, mp3 to audio/mpeg (SSOT table first-wins). *)
-  Alcotest.(check string) "jpg content-type" "image/jpeg" (M.content_type_of_ext "jpg");
-  Alcotest.(check string) "mp3 content-type" "audio/mpeg" (M.content_type_of_ext "mp3")
-
 let test_persist_publishes_current_midi_type () =
   with_temp_base (fun base_dir ->
     let data = valid_midi "\000original MIDI bytes" in
@@ -150,27 +93,6 @@ let test_persist_publishes_current_midi_type () =
        | Error err -> Alcotest.fail (Attachment_store.get_error_to_string err))
     | Ok None -> Alcotest.fail "regenerated MIDI meta missing"
     | Error err -> Alcotest.fail (Attachment_store.get_error_to_string err))
-
-let media_category_testable =
-  Alcotest.testable
-    (fun ppf c ->
-      Format.pp_print_string ppf
-        (match c with
-         | M.Image -> "Image"
-         | M.Audio -> "Audio"
-         | M.Midi -> "Midi"
-         | M.Document -> "Document"
-         | M.Other -> "Other"))
-    ( = )
-
-let test_media_category () =
-  let check = Alcotest.(check media_category_testable) in
-  check "png is Image" M.Image (M.category_of_media_type "image/png");
-  check "jpeg is Image" M.Image (M.category_of_media_type "image/jpeg");
-  check "mp3 is Audio" M.Audio (M.category_of_media_type "audio/mpeg");
-  check "wav is Audio" M.Audio (M.category_of_media_type "audio/wav");
-  check "pdf is Document" M.Document (M.category_of_media_type "application/pdf");
-  check "unknown is Other" M.Other (M.category_of_media_type "application/x-unknown")
 
 let test_base64_source_decoded_before_persist () =
   with_temp_base (fun base_dir ->
@@ -269,13 +191,7 @@ let test_persist_preserves_opaque_non_allowlisted_media () =
            Alcotest.(check string) (label ^ " exact bytes round-trip") expected stored
          | Ok None -> Alcotest.fail (label ^ " bytes missing")
          | Error err -> Alcotest.fail (Attachment_store.get_error_to_string err))
-      [ "flac", flac_token, flac; "unknown", unk_token, unknown ];
-    Alcotest.(check string) "audio/mp4 ext" "m4a" (M.ext_of_media_type "audio/mp4");
-    Alcotest.(check string) "audio/webm ext" "webm" (M.ext_of_media_type "audio/webm");
-    Alcotest.(check media_category_testable) "audio/mp4 is Audio" M.Audio
-      (M.category_of_media_type "audio/mp4");
-    Alcotest.(check media_category_testable) "audio/webm is Audio" M.Audio
-      (M.category_of_media_type "audio/webm"))
+      [ "flac", flac_token, flac; "unknown", unk_token, unknown ])
 
 let test_unsupported_source_type_rejected () =
   with_temp_base (fun base_dir ->
@@ -301,15 +217,8 @@ let () =
             "same bytes different media type"
             `Quick
             test_same_bytes_different_media_type_get_distinct_tokens
-        ; Alcotest.test_case "unknown token absent" `Quick test_unknown_token_absent
-        ; Alcotest.test_case
-            "token lookup probes known extensions"
-            `Quick
-            test_token_lookup_probes_known_extensions_without_scan
-        ; Alcotest.test_case "media_type mapping" `Quick test_media_type_mapping
         ; Alcotest.test_case "regeneration publishes current MIDI type" `Quick
             test_persist_publishes_current_midi_type
-        ; Alcotest.test_case "media category" `Quick test_media_category
         ; Alcotest.test_case
             "base64 source decoded"
             `Quick

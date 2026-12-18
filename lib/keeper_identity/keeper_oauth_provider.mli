@@ -35,13 +35,27 @@ type credential_source =
           registration endpoint but a working credential already exists:
           GitHub is the case this was written for. The credential's
           lifecycle belongs to [gh], so masc never renews it. *)
+  | No_credential
+      (** The server takes no credential: masc sends no [Authorization] and
+          holds nothing to renew. A desktop app's MCP server on this host is
+          the case this was written for. Its [mcp_url] may be [https://], or
+          [http://] on [127.0.0.1], [localhost] or [[::1]], alone or with a
+          port: plain http only where nothing sits on the wire between masc
+          and the server. The token, expiry and refresh-token places are
+          still declared, as for [github_cli], and stay empty. *)
+  | Operator_bearer
+      (** The operator files the server's bearer in the Keeper's secrets at
+          [access_token_env] (or the account's place derived from it), and
+          masc sends it as [Authorization: Bearer]. masc never mints, renews,
+          revokes or deletes it: no expiry is read and a 401 asks the
+          operator to replace it. [mcp_url] is [https://] only. *)
 
 type callback =
   | Server_callback
       (** The provider sends the browser back to the authority the request
           arrived on (so a local loopback request stays on that loopback
-          listener even when [MASC_HTTP_BASE_URL] names a public host), or
-          to [MASC_HTTP_BASE_URL] / the bound loopback address when no
+          listener even when [transport.http_base_url] names a public host), or
+          to [transport.http_base_url] / the bound loopback address when no
           request authority is bound. *)
   | Loopback_callback
       (** The provider accepts only an RFC 8252 loopback redirect URI,
@@ -51,7 +65,7 @@ type callback =
       (** The provider refuses plain [http://] loopback redirects and
           requires an [https://] redirect URI. Declared as
           [callback = "https"]; uses an [https://] request authority on the
-          public host or [MASC_HTTP_BASE_URL] when that is [https://] (with
+          public host or [transport.http_base_url] when that is [https://] (with
           a local [Https] request authority as last resort). *)
   | Https_or_loopback_callback
       (** Prefer the same HTTPS callback as {!Https_callback}. Only when
@@ -208,7 +222,8 @@ val registration_names : t -> string list
 
 val public_mcp_url : t -> string option
 (** A plain, public HTTPS endpoint for the client's own remote MCP setup.
-    Omits other credential sources and URLs carrying additional parameters. *)
+    Omits [github_cli], loopback http addresses, and URLs carrying
+    additional parameters. *)
 
 val registration_name : t -> default:string -> requested:string option -> (string, string) result
 (** Resolve a new registration. An explicit choice must be one of this
@@ -227,11 +242,13 @@ val places : t -> account:Keeper_oauth_account.t -> places
 
 val takes_several_accounts : t -> bool
 (** Whether logins under several account names can be kept apart. A
-    [github_cli] provider reads the Keeper's one gh login for the host, so it
-    does not; every other provider does. *)
+    [github_cli] provider reads the Keeper's one gh login for the host, and a
+    [no_credential] provider has no login at all, so neither does. An
+    [oauth_exchange] or [operator_bearer] provider does: each account's
+    credential has its own place. *)
 
 val accepts_account : t -> Keeper_oauth_account.t -> (unit, string) result
-(** Whether a login under this account can be kept apart from the others. A
-    [github_cli] provider reads the Keeper's one gh login for the host, so it
-    takes {!Keeper_oauth_account.default} only; every other provider takes
-    any account. *)
+(** Whether a login under this account can be kept apart from the others.
+    [github_cli] and [no_credential] providers take
+    {!Keeper_oauth_account.default} only; [oauth_exchange] and
+    [operator_bearer] providers take any account. *)

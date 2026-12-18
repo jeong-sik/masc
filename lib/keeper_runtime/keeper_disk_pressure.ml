@@ -296,13 +296,11 @@ let reading ?now ~masc_root () =
    the equality readers would notice. *)
 let equal_reading (a : reading) (b : reading) = a = b
 
-let snapshot_json ?now ~masc_root () =
-  let now_ts = Option.value ~default:(Time_compat.now ()) now in
-  let snapshot = probe_masc_root ~now:now_ts ~masc_root () in
+let observation_json ~now ~masc_root snapshot =
   let enospc_observations = Atomic.get storage_space_exhaustion_total in
   let last_enospc_ts = Atomic.get last_storage_space_exhaustion_ts in
   let health =
-    classify_health ~now:now_ts ~enospc_observations ~last_enospc_ts snapshot
+    classify_health ~now ~enospc_observations ~last_enospc_ts snapshot
   in
   let reasons = status_reasons_of snapshot health in
   `Assoc
@@ -315,4 +313,14 @@ let snapshot_json ?now ~masc_root () =
      ; "filesystem", snapshot_result_to_json snapshot
      ]
      @ observation_fields ())
+;;
+
+let snapshot_json ?now ~masc_root () =
+  let now = Option.value ~default:(Time_compat.now ()) now in
+  observation_json ~now ~masc_root (probe_masc_root ~now ~masc_root ())
+;;
+
+let measured_json ~masc_root () =
+  let snapshot = probe_directory (nearest_existing_path masc_root) in
+  observation_json ~now:(Time_compat.now ()) ~masc_root snapshot
 ;;

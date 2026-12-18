@@ -60,6 +60,7 @@ type slack_app_row = {
   error : string option;
   remaining_channels : string list;
   remaining_direct_messages : string list;
+  granted_scopes : string list option;
 }
 
 type slack_apps_status = {
@@ -363,6 +364,10 @@ let slack_app_row_json (row : slack_app_row) =
     ; "error", opt_string_json row.error
     ; "remaining_channels", strings row.remaining_channels
     ; "remaining_direct_messages", strings row.remaining_direct_messages
+    ; ( "granted_scopes"
+      , match row.granted_scopes with
+        | None -> `Null
+        | Some scopes -> strings scopes )
     ]
 
 let slack_apps_fields (status : slack_apps_status) =

@@ -306,7 +306,8 @@ module Cadence =
     p.effective
       (match i.first_reaction_at with
        | Some _ -> true
-       | None -> false) i.boundary_stage
+       | None -> false)
+      i.boundary_stage
 
   (** val advance :
       ('a3, 'a4) policy -> 'a2 -> 'a1 -> action -> ('a1, 'a2, 'a3, 'a4) idle
@@ -320,7 +321,8 @@ module Cadence =
         first_reaction_at =
         (match i.first_reaction_at with
          | Some t -> Some t
-         | None -> Some now); since_self_wake = p.reacted }
+         | None -> Some now);
+        since_self_wake = p.reacted }
     | Reaction_at_boundary -> reset completed p.initial p.reacted
     | Schedule_alone -> reset completed p.initial i.since_self_wake
     | Self_wake ->

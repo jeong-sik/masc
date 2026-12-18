@@ -99,10 +99,13 @@ import type {
   PatchbayWakeMode,
 } from './patchbay-model'
 import { decodeUndeliveredReason } from './patchbay-undelivered'
+import { decodeWalkRefusal, type WalkRefusal } from './patchbay-walk-law'
 
 export type SavePatchOutcome =
   | { readonly kind: 'saved'; readonly patch: PatchbayPatch }
   | { readonly kind: 'validation_failure'; readonly reason: string }
+  /** The patch is switched on and breaks the walk laws. Nothing was written. */
+  | { readonly kind: 'walk_refused'; readonly refusals: readonly WalkRefusal[] }
   | { readonly kind: 'authority_denied'; readonly reason: string }
   /** `createOnly` found a patch file that already holds the id. Nothing was written. */
   | { readonly kind: 'already_exists'; readonly id: string }
@@ -516,6 +519,9 @@ const patchbayRelayQuery = graphql`
         unreadableLineCount
       }
       configuredKeeperNames
+      walkToolNames
+      walkMemoryNames
+      walkHostKeeperNames
       aiCoverAvailable
     }
   }
@@ -535,6 +541,13 @@ const patchbaySavePatchMutation = graphql`
       }
       ... on PatchValidationFailure {
         reason
+      }
+      ... on PatchWalkLawFailure {
+        refusals {
+          law
+          walk
+          keeper
+        }
       }
       ... on PatchAuthorityDenied {
         reason
@@ -1134,6 +1147,11 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     availableAddons,
     outJacks: data.outJacks.map(mapOutJack),
     configuredKeeperNames: [...data.configuredKeeperNames],
+    walkVocabulary: {
+      tools: [...data.walkToolNames],
+      memories: [...data.walkMemoryNames],
+      hostKeepers: [...data.walkHostKeeperNames],
+    },
     aiCoverAvailable: data.aiCoverAvailable,
     goalThroughput: {
       linkedGoalIds: [...data.goalThroughput.linkedGoalIds],
@@ -1233,6 +1251,15 @@ export const defaultPatchbayTransport: PatchbayTransport = {
           })
         case 'PatchValidationFailure':
           return ok({ kind: 'validation_failure', reason: payload.reason })
+        case 'PatchWalkLawFailure': {
+          const refusals: WalkRefusal[] = []
+          for (const raw of payload.refusals) {
+            const refusal = decodeWalkRefusal(raw)
+            if (!refusal.ok) return err(failClosedDecode(refusal.error))
+            refusals.push(refusal.value)
+          }
+          return ok({ kind: 'walk_refused', refusals })
+        }
         case 'PatchAuthorityDenied':
           return ok({ kind: 'authority_denied', reason: payload.reason })
         case 'PatchAlreadyExists':

@@ -1,7 +1,7 @@
 (** One Keeper's Memory journal, including the interval between the
     durable append and publication of its snapshot. A snapshot identity
     is the revision decoded from its bytes and the digest of those bytes. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 Set Implicit Arguments.
 

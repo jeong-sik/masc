@@ -18,12 +18,14 @@ import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused, SKIPPED, dealt  # noqa: E402
 from narrate import Fits  # noqa: E402
 from projection import rows  # noqa: E402
-from rules import Ability, Abilities, Member, abilities_problem, max_hp  # noqa: E402
+from rules import Abilities, Member, abilities_problem, max_hp  # noqa: E402
+from rulesets import RULESETS  # noqa: E402
 from table import Log, Table  # noqa: E402
 from themes import DEFAULT_THEME, THEMES  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
-SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
+BASIC = RULESETS["basic"]
+SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
@@ -81,7 +83,7 @@ class Harness:
     def narrate(self, output: object) -> None:
         assert self.flow.deliver(self.listed("exact_output")["request_id"], answered("x", output), 2.0)
 
-    def declare(self, seat: str, ability: Ability = Ability.STR, intent: str = "문을 찬다") -> e.Declared | Refused:
+    def declare(self, seat: str, ability: str = "str", intent: str = "문을 찬다") -> e.Declared | Refused:
         outcome = self.flow.declare(seat, intent, ability, 4.0)
         if isinstance(outcome, Refused):
             return outcome
@@ -119,12 +121,12 @@ class Open(unittest.TestCase):
         self.assertTrue(request["request_id"].endswith("-1-1"))
 
     def test_what_cannot_open_writes_nothing(self):
-        weak = Member("brin", "브린", False, Abilities(str=19, dex=12, con=14, int=10, wis=8, cha=13))
+        weak = Member("brin", "브린", False, Abilities.of(dict(str=19, dex=12, con=14, int=10, wis=8, cha=13)))
         blank = Member("brin", "  ", False, SCORES)
         cases = [("two party members share a seat", (BRIN, BRIN), "premise", "ko"),
                  ("the operator takes one seat at most", (BRIN, ME, Member("guest", "손님", True, SCORES)), "premise",
                   "ko"),
-                 ("brin: str is outside 3..18", (weak,), "premise", "ko"),
+                 ("brin: str is outside basic's scores 3..18", (weak,), "premise", "ko"),
                  ("each party member has a seat and a name", (blank,), "premise", "ko"),
                  ("a campaign opens with a premise", (BRIN,), "  ", "ko"),
                  ("a campaign opens in a language", (BRIN,), "premise", " ")]
@@ -152,9 +154,9 @@ class Theme(unittest.TestCase):
         outcome = table.flow.open("request-1", "premise", "ko", PARTY, 1.0, theme="sea")
         assert not isinstance(outcome, Refused), outcome
         table.flow.log.append(list(outcome))
-        self.assertEqual([type(line).__name__ for line in table.flow.read_events()[:2]],
-                         ["CampaignOpened", "ThemeChosen"])
-        self.assertEqual(table.table().theme, "sea")
+        first = table.flow.read_events()[0]
+        assert isinstance(first, e.CampaignOpened)
+        self.assertEqual((first.theme, table.table().theme), ("sea", "sea"))
 
     def test_a_campaign_that_names_no_theme_is_played_under_the_default_one(self):
         table = Harness(self.state)
@@ -193,33 +195,33 @@ class TakingSeats(unittest.TestCase):
         self.assertEqual([r["kind"] for r in self.table.flow.listing()], ["exact_output"])
 
     def test_the_first_declaration_seats_the_keeper_with_the_scores_it_was_dealt(self):
-        outcome = self.table.flow.declare("brin", "문을 찬다", Ability.STR, 4.0)
+        outcome = self.table.flow.declare("brin", "문을 찬다", "str", 4.0)
         assert not isinstance(outcome, Refused), outcome
         # One line holds the seat and the declaration, each once: two rows of one identity
         # would make the host refuse every later observation of the table.
         self.assertEqual([type(line).__name__ for line in outcome], ["SeatJoined", "Declared"])
         self.table.flow.log.append(list(outcome))
         seed = self.table.table().seed
-        scores = dealt(seed, "brin")
+        scores = dealt(BASIC, seed, "brin")
         self.assertEqual(len(self.table.table().characters), 1)
         rows_of = [row for row in rows(self.table.table()) if row["lane_id"] == "trpg/characters"]
         self.assertEqual([row["subject_id"] for row in rows_of], [f"{self.table.table().campaign_id}/brin"])
         brin = self.table.table().member("brin")
         assert brin is not None
         self.assertEqual((brin.name, brin.operator, brin.abilities, brin.hp, brin.items),
-                         ("brin", False, scores, max_hp(scores), ()))
+                         ("brin", False, scores, max_hp(BASIC, scores), ()))
         # The same campaign and seat are always dealt the same scores, each from four dice with one left out.
-        self.assertEqual(dealt(seed, "brin"), scores)
-        self.assertNotEqual(dealt(seed, "kiri"), scores)
+        self.assertEqual(dealt(BASIC, seed, "brin"), scores)
+        self.assertNotEqual(dealt(BASIC, seed, "kiri"), scores)
 
     def test_every_seat_of_every_campaign_is_dealt_scores_it_could_have_brought_to_the_open(self):
         dealt_scores = [score for seed in range(300) for seat in ("brin", "kiri", "trpg-kiri", "me.2")
-                        for score in dealt(seed, seat).to_json().values()]
+                        for score in dealt(BASIC, seed, seat).to_json().values()]
         # The three highest d6 rolls sum to at least 3 and at most 18.
         self.assertEqual((min(dealt_scores), max(dealt_scores)), (3, 18))
         for seed in range(300):
             for seat in ("brin", "kiri", "trpg-kiri"):
-                self.assertIsNone(abilities_problem(dealt(seed, seat)), (seed, seat))
+                self.assertIsNone(abilities_problem(BASIC, dealt(BASIC, seed, seat)), (seed, seat))
 
     def test_the_first_turn_joins_once_in_the_log_and_the_next_scene(self):
         self.table.declare("brin")
@@ -234,7 +236,7 @@ class TakingSeats(unittest.TestCase):
     def test_each_score_drops_the_lowest_of_four_six_sided_rolls(self):
         # Brin's strength rolls for campaign seed 0 are 1, 1, 6, 5.
         # Drop just one 1. Restarting the generator on every roll gives 3.
-        self.assertEqual(dealt(0, "brin").str, 12)
+        self.assertEqual(dealt(BASIC, 0, "brin").score("str"), 12)
 
     def test_a_table_opened_with_its_party_seats_nobody_else(self):
         with tempfile.TemporaryDirectory() as state:
@@ -330,15 +332,15 @@ class Round(unittest.TestCase):
         self.assertEqual([q["mode"] for q in questions], ["single", "single"])
         self.assertEqual([q["free_text"] for q in questions], [{"kind": "allowed", "hint": None},
                                                                 {"kind": "choices_only"}])
-        self.assertEqual([c["choice_id"] for c in questions[1]["choices"]], [a.value for a in Ability])
+        self.assertEqual([c["choice_id"] for c in questions[1]["choices"]], [a.id for a in BASIC.abilities])
         self.assertEqual(questions[0]["prompt"], "무엇을 합니까\n\n잠긴 문")
         self.assertEqual(questions[1]["choices"][1]["label"], "민첩 (dex)")
 
     def test_the_die_is_decided_by_the_campaign_the_round_and_the_seat(self):
-        declared = self.table.declare("brin", Ability.DEX)
+        declared = self.table.declare("brin", "dex")
         assert isinstance(declared, e.Declared) and declared.roll is not None
         die = random.Random(f"{self.table.table().seed}:1:brin").randrange(1, 21)
-        self.assertEqual(declared.roll.die, die)
+        self.assertEqual(declared.roll.dice, (die,))
         self.assertTrue(1 <= die <= 20)
         self.assertEqual((declared.roll.modifier, declared.roll.dc), (1, 12))
         # The same seat rolls the same die whatever ability it names, and a
@@ -347,12 +349,12 @@ class Round(unittest.TestCase):
             other = Harness(Path(state))
             other.open()
             other.narrate(OPENING)
-            again = other.declare("brin", Ability.INT)
+            again = other.declare("brin", "int")
             assert isinstance(again, e.Declared) and again.roll is not None
-            self.assertEqual((again.roll.die, again.roll.modifier), (die, 0))
+            self.assertEqual((again.roll.dice, again.roll.modifier), ((die,), 0))
             brin = other.table().member("brin")
             assert brin is not None
-            self.assertEqual(Flow(Log(Path(state)), PROMPTS, always).roll(other.table(), brin, Ability.CHA, 12).die, die)
+            self.assertEqual(Flow(Log(Path(state)), PROMPTS, always).roll(other.table(), brin, "cha", 12).dice, (die,))
 
     def test_a_seat_declares_once_a_round_and_the_operator_by_question_only(self):
         self.assertEqual(self.table.declare("no-one"), Refused("no-one is not at the table"))
@@ -371,7 +373,7 @@ class Round(unittest.TestCase):
 
     def test_the_round_closes_when_the_operator_has_answered(self):
         self.table.declare("brin")
-        self.table.declare("kiri", Ability.INT)
+        self.table.declare("kiri", "int")
         self.assertEqual([r["kind"] for r in self.table.flow.listing()], ["ask"])
         assert self.table.flow.deliver(self.table.listed("ask")["request_id"],
                                        said(self.table.listed("ask")["request_id"],

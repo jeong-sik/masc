@@ -103,17 +103,18 @@ let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_t
           | "content", _ -> "content", `List (List.map block kept)
           | field -> field) fields
       in
+      let stored = List.rev !persisted_metas in
       let attachment_fields =
-        match List.rev !persisted_metas with
+        match stored with
         | [] -> []
         | metas ->
           [ "attachments", `List (List.map Attachment_store.meta_to_wire_json metas) ]
       in
-      `Assoc (updated @ attachment_fields)
-  | json -> json
+      `Assoc (updated @ attachment_fields), stored
+  | json -> json, List.rev !persisted_metas
 
 let data_of_worker_result (result : Mcp_protocol.Mcp_types.tool_result) =
-  data_of_worker_result_with_store result
+  fst (data_of_worker_result_with_store result)
 
 (* [data] carries the stored media handles, but a client that sends
    [content_blocks] shows a model only those. One text block names the
@@ -176,7 +177,7 @@ let complete ~config ~keeper_name ~tool_name ~start_time
           | None | Some false ->
             Some (persist_media_block ~base_path:config.Workspace.base_path ~keeper_name)
         in
-        let data = data_of_worker_result_with_store ?persist_media result in
+        let data, stored = data_of_worker_result_with_store ?persist_media result in
         match result.is_error with
         | Some true ->
             let class_, effect_disposition = Lane_addon_tool_result.failure result in
@@ -192,6 +193,7 @@ let complete ~config ~keeper_name ~tool_name ~start_time
               ?metadata:result._meta
               ~content_blocks:(List.map content_block result.content @ stored_media_block data) ()
             |> Keeper_tool_execution.of_tool_result ?already_observed_by
+            |> Keeper_tool_execution.with_made_attachments stored
 
 let call ~config ~keeper_name ~(export:Lane_addon_tool_export.t) ~arguments =
   let start_time = Tool_timing.start () in

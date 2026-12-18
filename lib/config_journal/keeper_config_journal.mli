@@ -86,12 +86,27 @@ val record_of_yojson : Yojson.Safe.t -> (record, string) result
 (** Path of the journal file for a workspace config root. *)
 val journal_path_for_base_path : base_path:string -> string
 
-val require_resolved : runtime_config_path:string -> (unit, string) result
-(** Called under the runtime configuration lock, before any new configuration
-    mutation. An existing or unreadable journal retains recovery authority;
-    no later writer may invalidate its before-images. Observed absence is
+(** Why a journal still holds recovery authority. *)
+type unresolved =
+  | Pending of record
+      (** A record names a write that recovery has not rolled back yet. *)
+  | Unreadable of string
+      (** The journal file is there but cannot be read. *)
+  | Retirement_unconfirmed of string
+      (** The journal is gone, but syncing its folder failed, so a crash
+          could bring it back. *)
+
+val check_resolved : runtime_config_path:string -> (unit, unresolved) result
+(** An existing or unreadable journal retains recovery authority; no later
+    writer may invalidate its before-images. Observed absence is
     synchronized before admitting a writer, including after a failed unlink
-    parent-sync left the journal visibly absent but retirement unconfirmed. *)
+    parent-sync left the journal visibly absent but retirement unconfirmed.
+    The journal is the one next to [runtime_config_path]. *)
+
+val require_resolved : runtime_config_path:string -> (unit, string) result
+(** {!check_resolved} for a writer of configuration, with the reason worded
+    for that write. Called under the runtime configuration lock, before any
+    new configuration mutation. *)
 
 module For_testing : sig
   val require_resolved_with_sync_parent :

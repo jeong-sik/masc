@@ -20,8 +20,24 @@ let authorization_metadata = Keeper_gate_projection.authorization_metadata
 type cycle_grant_entry =
   { approval_id : string }
 
+(* An approval that Gate replay already consumed for a run that starts on a
+   worker after the replay returns. It is made only by
+   [carry_committed_cycle_grant], and only from [Consumption_committed]. The
+   identity is the one consumption matched (workspace, Keeper, operation and
+   the input's request fingerprint), so the worker's request takes it only
+   when it is that same request. *)
+type carried_grant_entry =
+  { carried_approval_id : string
+  ; consumption_audit_receipt : Keeper_approval.Audit.receipt
+  ; carried_base_path : string
+  ; carried_keeper_name : string
+  ; carried_operation : string
+  ; carried_input_fingerprint : string
+  }
+
 type cycle_grant_state =
   | Cycle_grant_available of cycle_grant_entry
+  | Cycle_grant_carried of carried_grant_entry
   | Cycle_grant_consumed
 
 type cycle_grant =
@@ -46,13 +62,32 @@ let cycle_grant_of_resolution (resolution : Keeper_event_queue.hitl_resolution) 
   | Keeper_event_queue.Hitl_rejected _ -> None
 ;;
 
+let carried_grant_matches entry (request : request) =
+  String.equal entry.carried_base_path request.base_path
+  && String.equal entry.carried_keeper_name request.keeper_name
+  && String.equal entry.carried_operation request.operation
+  && String.equal
+       entry.carried_input_fingerprint
+       (Keeper_approval_request_fingerprint.request_fingerprint request.input)
+;;
+
 let take_matching_cycle_grant grant request =
   match Atomic.get grant.state with
   | Cycle_grant_consumed -> Cycle_grant_not_applicable
-  | Cycle_grant_available _ ->
+  | Cycle_grant_available _ | Cycle_grant_carried _ ->
     Cross_context_mutex.with_lock grant.mutex (fun () ->
       match Atomic.get grant.state with
       | Cycle_grant_consumed -> Cycle_grant_not_applicable
+      | Cycle_grant_carried entry ->
+        (* The approval was consumed before this run was handed over. A
+           different request does not take it, as a non-matching
+           consumption leaves an available grant in place. *)
+        if carried_grant_matches entry request
+        then (
+          Atomic.set grant.state Cycle_grant_consumed;
+          Cycle_grant_authorized
+            (entry.carried_approval_id, entry.consumption_audit_receipt))
+        else Cycle_grant_not_applicable
       | Cycle_grant_available entry ->
         (match
            Keeper_approval_queue.consume_approved_resolution
@@ -77,6 +112,112 @@ let take_matching_cycle_grant grant request =
 
 let request_turn_id request =
   Option.bind request.causal_context (fun context -> context.turn_id)
+;;
+
+let record_cycle_grant_unavailable
+      ~base_path
+      ~keeper_name
+      ~operation
+      ?turn_id
+      ?task_id
+      ~approval_id
+      reason
+  =
+  Log.Keeper.warn
+    ~keeper_name
+    "one-shot Gate grant unavailable; this call did not consume it operation=%s reason=%s"
+    operation
+    (unavailable_reason_to_string reason);
+  ignore
+    (Keeper_approval.Audit.record
+       ~base_path
+       ~event_type:Keeper_approval.Audit.Gate_grant_unavailable
+       ~id:approval_id
+       ~keeper_name
+       ~tool_name:operation
+       ?turn_id
+       ?task_id
+       ~source_approval_id:approval_id
+       ());
+  Otel_metric_store.inc_counter
+    Keeper_metrics.(to_string ApprovalQueueFailures)
+    ~labels:[ "keeper", keeper_name; "site", "cycle_grant_lookup" ]
+    ()
+;;
+
+type carried_grant_refusal =
+  | Carried_grant_already_consumed
+  | Carried_grant_not_matching
+  | Carried_grant_unavailable of unavailable_reason
+
+let carried_grant_refusal_to_string = function
+  | Carried_grant_already_consumed -> "approval_already_consumed"
+  | Carried_grant_not_matching -> "approval_not_matching"
+  | Carried_grant_unavailable reason ->
+    "approval_unavailable: " ^ unavailable_reason_to_string reason
+;;
+
+let carry_committed_cycle_grant
+      grant
+      ~base_path
+      ~keeper_name
+      ~operation
+      ~input
+      ?turn_id
+      ?task_id
+      ()
+  =
+  match canonical_base_path base_path with
+  | Error reason ->
+    Error
+      (Carried_grant_unavailable
+         (Queue_storage_unavailable { path = base_path; reason }))
+  | Ok base_path ->
+    Cross_context_mutex.with_lock grant.mutex (fun () ->
+      match Atomic.get grant.state with
+      | Cycle_grant_consumed | Cycle_grant_carried _ ->
+        Error Carried_grant_already_consumed
+      | Cycle_grant_available entry ->
+        (match
+           Keeper_approval_queue.consume_approved_resolution
+             ~base_path
+             ~id:entry.approval_id
+             ~keeper_name
+             ~tool_name:operation
+             ~input
+         with
+         | Error error ->
+           let reason = Approval_grant_unavailable error in
+           record_cycle_grant_unavailable
+             ~base_path
+             ~keeper_name
+             ~operation
+             ?turn_id
+             ?task_id
+             ~approval_id:entry.approval_id
+             reason;
+           Error (Carried_grant_unavailable reason)
+         | Ok Keeper_approval_queue_result.Consumption_not_matching ->
+           Error Carried_grant_not_matching
+         | Ok Keeper_approval_queue_result.Consumption_already_committed ->
+           Atomic.set grant.state Cycle_grant_consumed;
+           Error Carried_grant_already_consumed
+         | Ok (Keeper_approval_queue_result.Consumption_committed audit_receipt) ->
+           Atomic.set grant.state Cycle_grant_consumed;
+           Ok
+             { mutex = Cross_context_mutex.create ()
+             ; state =
+                 Atomic.make
+                   (Cycle_grant_carried
+                      { carried_approval_id = entry.approval_id
+                      ; consumption_audit_receipt = audit_receipt
+                      ; carried_base_path = base_path
+                      ; carried_keeper_name = keeper_name
+                      ; carried_operation = operation
+                      ; carried_input_fingerprint =
+                          Keeper_approval_request_fingerprint.request_fingerprint input
+                      })
+             }))
 ;;
 
 let approval_sse_audit_event = "approval:audit"

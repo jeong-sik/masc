@@ -2,7 +2,7 @@
     The adapter rechecks each raw source against its current authority. The
     text of a pocket can depend on every source it ever summarized. A
     partial retraction therefore makes that text unusable until rewritten. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 Import ListNotations.
 
 Section Projection.

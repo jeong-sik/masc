@@ -557,17 +557,9 @@ let read_dashboard_asset name =
       (Web_dashboard.reload_dashboard_asset ~held:asset.version name)
 ;;
 
-let serve_dashboard_asset ~headers ~unavailable name request reqd =
+let respond_dashboard_asset ~headers ~unavailable ~content_type ~cache_control name request reqd =
   match read_dashboard_asset name with
   | Ok read ->
-      let content_type = asset_content_type name in
-      (* Vite hashed assets are immutable; index.html is not *)
-      let cache_control =
-        if Filename.check_suffix name ".html" then
-          dashboard_index_cache_control
-        else
-          "public, max-age=31536000, immutable"
-      in
       let final_body, encoding_headers =
         dashboard_asset_body
           name
@@ -583,17 +575,48 @@ let serve_dashboard_asset ~headers ~unavailable name request reqd =
      | `Not_found -> Http.Response.not_found reqd
      | `Service_unavailable -> unavailable reqd)
 
-let serve_dashboard_static name request reqd =
-  serve_dashboard_asset
-    ~headers:[]
-    ~unavailable:(fun reqd ->
-      Http.Response.text
-        ~status:`Service_unavailable
-        "Dashboard assets unavailable; inspect /health dashboard_surface.recovery with the workspace credential"
-        reqd)
-    name
-    request
+let serve_dashboard_asset ~headers ~unavailable name request reqd =
+  (* Vite hashed assets are immutable; index.html is not *)
+  let cache_control =
+    if Filename.check_suffix name ".html" then
+      dashboard_index_cache_control
+    else
+      "public, max-age=31536000, immutable"
+  in
+  respond_dashboard_asset ~headers ~unavailable ~content_type:(asset_content_type name)
+    ~cache_control name request reqd
+
+let dashboard_assets_unavailable reqd =
+  Http.Response.text
+    ~status:`Service_unavailable
+    "Dashboard assets unavailable; inspect /health dashboard_surface.recovery with the workspace credential"
     reqd
+
+let serve_dashboard_static name request reqd =
+  serve_dashboard_asset ~headers:[] ~unavailable:dashboard_assets_unavailable name request reqd
+
+(* The files the dashboard keeps at its root under fixed names. Their names
+   do not change when their content does, unlike the hashed assets, so a
+   cached copy would keep an old worker or manifest: like index.html they are
+   never cached. *)
+type dashboard_root_file =
+  | Service_worker
+  | Web_app_manifest
+
+let dashboard_root_file_name = function
+  | Service_worker -> "sw.js"
+  | Web_app_manifest -> "manifest.webmanifest"
+
+let dashboard_root_file_content_type = function
+  | Service_worker -> "application/javascript; charset=utf-8"
+  | Web_app_manifest -> "application/manifest+json"
+
+let dashboard_root_file_path file = "/dashboard/" ^ dashboard_root_file_name file
+
+let serve_dashboard_root_file file request reqd =
+  respond_dashboard_asset ~headers:[] ~unavailable:dashboard_assets_unavailable
+    ~content_type:(dashboard_root_file_content_type file)
+    ~cache_control:dashboard_index_cache_control (dashboard_root_file_name file) request reqd
 
 let favicon_svg = {|
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">

@@ -46,6 +46,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
+import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -92,6 +93,7 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { ApprovalInputPreview } from './approval-input-preview'
+import { answersOf, AskQuestionEditor, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-question-editor'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -120,11 +122,6 @@ const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 
 // session may read, and a new empty array each render would start them again without end.
 const noInboxSources: readonly InboxSource[] = []
 const emptyRows: readonly never[] = []
-
-type AskAnswerDraft =
-  | { readonly kind: 'chose'; readonly choiceIds: readonly string[] }
-  | { readonly kind: 'wrote'; readonly text: string }
-  | { readonly kind: 'skipped' }
 
 type GoalEvidenceRead = {
   readonly epoch: number
@@ -177,7 +174,6 @@ async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<Keep
         header: q.header,
         prompt: q.prompt,
         mode: q.mode,
-        allowFreeText: q.allowFreeText,
         freeTextHint: q.freeTextHint,
         choices: q.choices.map((c) => ({
           choiceId: c.choiceId,
@@ -589,7 +585,7 @@ const inboxReads = {
     key: 'work:inbox:channel-gate',
     label: 'Channel Gate 대기열',
     path: '/graphql',
-    topics: ['gate', 'approval:pending', 'approval:resolved', 'approval:summary_updated'],
+    topics: ['approval:pending', 'approval:resolved', 'approval:summary_updated'],
     decode: (): InboxGatePayload => {
       throw new Error('channel_gate reads via readInboxDashboardGate')
     },
@@ -631,6 +627,19 @@ export function toolApprovalTimeoutText(wait: Pick<ToolApprovalWait, 'askedAt' |
     case 'expired':
       return `${formatDuration(timeout.overdueSec)} 전에 대기 한도 지남 (대기 한도 ${formatDuration(timeout.timeoutSec)})`
   }
+}
+
+/**
+ * The server reads each list follows by the notices that name them (RFC a-notice-names-the-read-that-changed
+ * §3.4). The Channel Gate list reads the queue, the rules and both Gate modes together. The raw events in
+ * `topics` stay as well: their ids mark the rows they changed.
+ */
+const INBOX_SOURCE_READS: Readonly<Record<InboxSource, readonly ServerRead[]>> = {
+  tool_approval: ['tool_approvals'],
+  keeper_ask: ['keeper_asks'],
+  channel_gate: ['gate_queue', 'gate_policy'],
+  goal_confirmation: ['goals'],
+  schedule_failure: [],
 }
 
 const keyPrefixBySource: Readonly<Record<InboxSource, string>> = {
@@ -677,13 +686,16 @@ function inboxEventTarget(source: InboxSource, payload: Record<string, unknown>)
 
 function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   const read = inboxReads[source]
+  // Filed under the names of its notices too: a notice that comes while the Inbox is closed has the
+  // list read again when the Inbox opens.
+  const topics = [...read.topics, ...noticeNamesFor(INBOX_SOURCE_READS[source])]
   return resourceCache.fetch<unknown>(read.key, (signal) => {
     if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
     if (source === 'tool_approval') return readToolApprovalWaits(signal)
     if (source === 'keeper_ask') return readOpenKeeperAsksRelay(signal)
     if (source === 'channel_gate') return readInboxDashboardGate(signal)
     return apiGet<unknown>(read.path, { signal, decode: read.decode })
-  }, { ttlMs: 8_000, topics: read.topics, reason })
+  }, { ttlMs: 8_000, topics, reason })
 }
 
 function isCurrent(observation: Observed<unknown>, problem?: string | null): boolean {
@@ -781,7 +793,7 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const [gateRejectReason, setGateRejectReason] = useState('')
   const [gateRememberRule, setGateRememberRule] = useState(false)
-  const [askDrafts, setAskDrafts] = useState<Record<string, Record<string, AskAnswerDraft>>>({})
+  const [askDrafts, setAskDrafts] = useState<Readonly<Record<string, AskDraft>>>({})
   const [goalRead, setGoalRead] = useState<GoalEvidenceRead | null>(null)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; message: string } | null>(null)
@@ -869,6 +881,14 @@ export function InboxTab(props: WorkspaceViewProps) {
       }
       queueRefresh(sources)
     })
+    const followed = [...new Set(availableSources.flatMap((source) => INBOX_SOURCE_READS[source]))]
+    const stopFollowing = followReads(followed, (due, cause) => {
+      // The reconnect listener below reads every list.
+      if (cause === 'maybe_behind' || !isEpochCurrent(epoch)) return
+      const sources = availableSources.filter((source) => INBOX_SOURCE_READS[source].some((read) => due.includes(read)))
+      for (const source of sources) resourceCache.invalidateKey(inboxReads[source].key)
+      queueRefresh(sources)
+    })
     const unsubResync = subscribeObserverResync((reason) => {
       invalidateSources()
       if (reason === 'observer_resync_required') queueRefresh(availableSources)
@@ -876,6 +896,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     const unsubReconnect = subscribeObserverReconnect(() => queueRefresh(availableSources))
     return () => {
       unsub()
+      stopFollowing()
       unsubResync()
       unsubReconnect()
       if (timer !== null) clearTimeout(timer)
@@ -1134,7 +1155,6 @@ export function InboxTab(props: WorkspaceViewProps) {
         : `Gate ${item.id} (${item.toolName}) → ${gateDecisionLabel(decision)}됨`,
     })
     rereadHitlAfterDecision(['gate'])
-    resourceCache.invalidateTopic('gate')
     await loadInbox('manual', ['channel_gate'])
     void refreshPendingHitl()
   }
@@ -1153,7 +1173,6 @@ export function InboxTab(props: WorkspaceViewProps) {
       })
       if (!isEpochCurrent(epoch)) return
       setFeedback({ kind: 'ok', message: `Gate ${item.id} Auto-Judge 재시도를 요청했습니다.` })
-      resourceCache.invalidateTopic('gate')
       await loadInbox('manual', ['channel_gate'])
     } catch (err) {
       if (!isEpochCurrent(epoch)) return
@@ -1180,7 +1199,6 @@ export function InboxTab(props: WorkspaceViewProps) {
           ? `승인 규칙 ${rule.id} (${rule.tool_name}) 삭제됨 · 감사 기록 저장 실패`
           : `승인 규칙 ${rule.id} (${rule.tool_name}) 삭제됨`,
       })
-      resourceCache.invalidateTopic('gate')
       await loadInbox('manual', ['channel_gate'])
     } catch (err) {
       if (!isEpochCurrent(epoch)) return
@@ -1224,7 +1242,6 @@ export function InboxTab(props: WorkspaceViewProps) {
           message: `${label} Gate 모드: ${gateModeLabel(nextMode)}`,
         })
       }
-      resourceCache.invalidateTopic('gate')
       await loadInbox('manual', ['channel_gate'])
     } catch (err) {
       if (selectEl) selectEl.value = prevMode
@@ -1249,34 +1266,17 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const handleAnswerAsk = async (ask: KeeperAskItem) => {
     if (!canDecide('keeper_ask')) return
-    const draft = askDrafts[ask.askId] ?? {}
-    const missing = ask.questions.filter((q) => {
-      const resp = draft[q.questionId]
-      if (!resp) return true
-      if (resp.kind === 'wrote') return resp.text.trim() === ''
-      if (resp.kind === 'chose') return resp.choiceIds.length === 0
-      return false
-    })
-    if (missing.length > 0) {
-      setFeedback({ kind: 'err', message: `미응답 질문이 ${missing.length}개 있습니다.` })
+    const answered = answersOf(ask.questions, askDrafts[ask.askId] ?? EMPTY_ASK_DRAFT)
+    if (answered.kind === 'missing') {
+      setFeedback({ kind: 'err', message: `미응답 질문이 ${answered.count}개 있습니다.` })
       return
     }
-    const answers = ask.questions.map((q) => {
-      const resp = draft[q.questionId]!
-      if (resp.kind === 'chose') {
-        return { question_id: q.questionId, response: { kind: 'chose', choice_ids: resp.choiceIds } }
-      }
-      if (resp.kind === 'wrote') {
-        return { question_id: q.questionId, response: { kind: 'wrote', text: resp.text.trim() } }
-      }
-      return { question_id: q.questionId, response: { kind: 'skipped' } }
-    })
     setBusy(true)
     setFeedback(null)
     const res = await apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', {
       name: ask.keeper,
       ask_id: ask.askId,
-      answers,
+      answers: answered.answers,
     })
     if (!isEpochCurrent(epoch)) return
     setBusy(false)
@@ -1356,18 +1356,6 @@ export function InboxTab(props: WorkspaceViewProps) {
     resourceCache.invalidateTopic('goals')
     await loadInbox('manual', ['goal_confirmation'])
     void refreshPendingHitl()
-  }
-
-  const setQuestionDraft = (askId: string, questionId: string, next: AskAnswerDraft | null) => {
-    setAskDrafts((prev) => {
-      const currentAsk = { ...(prev[askId] ?? {}) }
-      if (next === null) {
-        delete currentAsk[questionId]
-      } else {
-        currentAsk[questionId] = next
-      }
-      return { ...prev, [askId]: currentAsk }
-    })
   }
 
   const auditColumns = useMemo<readonly DataTableColumn<GateResolvedAuditRow>[]>(() => [
@@ -1635,105 +1623,14 @@ export function InboxTab(props: WorkspaceViewProps) {
             </div>
             ${selectedEntry.item.context && html`<${MarkdownContent} class="wk-notice" text=${selectedEntry.item.context} />`}
             ${askReturnNote(selectedEntry.item.returnsTo) && html`<p className="wk-notice wk-notice--info">${askReturnNote(selectedEntry.item.returnsTo)}</p>`}
-            ${selectedEntry.item.questions.map((q) => {
-              const cur = askDrafts[selectedEntry.item.askId]?.[q.questionId]
-              const chosenIds = cur?.kind === 'chose' ? cur.choiceIds : []
-              const wroteText = cur?.kind === 'wrote' ? cur.text : ''
-              return html`
-                <section key=${q.questionId} className="wk-section">
-                  <div className="wk-section-head">
-                    <strong>${q.header}</strong>
-                    <span className="wk-badge">${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>
-                  </div>
-                  <${MarkdownContent} class="wk-prose" text=${q.prompt} />
-                  ${q.choices.length > 0 && (() => {
-                    const hasDescriptions = q.choices.some((c) => Boolean(c.description))
-                    const toggleChoice = (choiceId: string, active: boolean) => {
-                      const nextIds = q.mode === 'single'
-                        ? (active ? [] : [choiceId])
-                        : active
-                          ? chosenIds.filter((id) => id !== choiceId)
-                          : [...chosenIds, choiceId]
-                      setQuestionDraft(
-                        selectedEntry.item.askId,
-                        q.questionId,
-                        nextIds.length === 0 ? null : { kind: 'chose', choiceIds: nextIds },
-                      )
-                    }
-                    return hasDescriptions
-                      ? html`
-                          <div className="wk-ask-choices">
-                            ${q.choices.map((c) => {
-                              const active = chosenIds.includes(c.choiceId)
-                              return html`
-                                <div key=${c.choiceId} className="wk-ask-choice-card" data-selected=${active ? 'true' : 'false'}>
-                                  <button
-                                    type="button"
-                                    className="wk-chip"
-                                    aria-pressed=${active}
-                                    onClick=${() => toggleChoice(c.choiceId, active)}
-                                  >
-                                    ${c.label}
-                                  </button>
-                                  ${c.description && html`<${MarkdownContent} class="wk-prose" text=${c.description} />`}
-                                </div>
-                              `
-                            })}
-                          </div>
-                        `
-                      : html`
-                          <div className="wk-chips">
-                            ${q.choices.map((c) => {
-                              const active = chosenIds.includes(c.choiceId)
-                              return html`
-                                <button
-                                  key=${c.choiceId}
-                                  type="button"
-                                  className="wk-chip"
-                                  aria-pressed=${active}
-                                  onClick=${() => toggleChoice(c.choiceId, active)}
-                                >
-                                  ${c.label}
-                                </button>
-                              `
-                            })}
-                          </div>
-                        `
-                  })()}
-                  <div className="wk-field">
-                    <label htmlFor=${`ask-text-${q.questionId}`}>직접 입력 ${q.freeTextHint ? `(${q.freeTextHint})` : '(선택)'}</label>
-                    <input
-                      id=${`ask-text-${q.questionId}`}
-                      type="text"
-                      className="wk-input"
-                      value=${wroteText}
-                      onInput=${(e: SyntheticEvent) => {
-                        const val = (e.target as HTMLInputElement).value
-                        setQuestionDraft(
-                          selectedEntry.item.askId,
-                          q.questionId,
-                          val === '' ? null : { kind: 'wrote', text: val },
-                        )
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      aria-pressed=${cur?.kind === 'skipped'}
-                      onClick=${() => setQuestionDraft(
-                        selectedEntry.item.askId,
-                        q.questionId,
-                        cur?.kind === 'skipped' ? null : { kind: 'skipped' },
-                      )}
-                    >
-                      ${cur?.kind === 'skipped' ? '건너뛰기 선택됨' : '이 질문 건너뛰기'}
-                    </button>
-                  </div>
-                </section>
-              `
-            })}
+            <${AskQuestionEditor}
+              questions=${selectedEntry.item.questions}
+              draft=${askDrafts[selectedEntry.item.askId] ?? EMPTY_ASK_DRAFT}
+              onAnswer=${(questionId: string, answer: AskAnswerDraft | null) => {
+                const { askId } = selectedEntry.item
+                setAskDrafts((prev) => ({ ...prev, [askId]: withAnswer(prev[askId] ?? EMPTY_ASK_DRAFT, questionId, answer) }))
+              }}
+            />
             <${TargetLockedAction}
               target=${{
                 workspaceId: wsId,

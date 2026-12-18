@@ -17,13 +17,13 @@ from answers import (Answered, Chose, Narrated, Skipped, Unanswered, Wrote, ask_
                      narration_result_of)
 from flow import Flow, Prompts, SKIPPED  # noqa: E402
 from records import InvalidResult  # noqa: E402
-from rules import Abilities, Ability, Member  # noqa: E402
+from rules import Abilities, Member  # noqa: E402
 from table import Log, Table  # noqa: E402
 
 SLOT = "local.narrator"
 SCENE: dict[str, object] = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까",
                             "effects": [], "ended": False}
-SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
+SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 PARTY = (Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES),
          Member("me", "나", True, SCORES))
 RESPONDER: dict[str, object] = {"surface": {"kind": "dashboard"}, "actor_id": None, "display_name": None}
@@ -124,7 +124,7 @@ def at_the_decision(flow: Flow) -> str:
 def at_the_operator(flow: Flow) -> str:
     flow.deliver(listed(flow, "exact_output"), {"status": "answered", "output": SCENE, "slot": SLOT}, 2.0)
     for seat in ("brin", "kiri"):
-        outcome = flow.declare(seat, "문을 찬다", Ability.STR, 3.0)
+        outcome = flow.declare(seat, "문을 찬다", "str", 3.0)
         assert isinstance(outcome, tuple), outcome
         flow.log.append(list(outcome))
     return listed(flow, "ask")

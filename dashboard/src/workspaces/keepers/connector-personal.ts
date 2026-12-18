@@ -62,8 +62,9 @@ export async function readPersonalCalls(source: TimelineSource, limit: number, s
   if (!isRecord(body) || body.keeper !== name || body.schema !== 'masc.personal_tool_activity.v1'
     || !Array.isArray(body.entries) || typeof body.scanned !== 'number' || !Number.isInteger(body.scanned)
     || body.scanned < body.entries.length || body.scanned > limit) return invalid()
-  const warning = body.health === 'coverage_gap' ? '기록 공백' : body.health === 'stale' ? '오래된 기록'
-    : body.health === 'ok' || body.health === 'empty' ? undefined : invalid()
+  // 'stale' reports only the age of the newest row; rows the log lost arrive as 'coverage_gap'.
+  const warning = body.health === 'coverage_gap' ? '기록 공백'
+    : body.health === 'ok' || body.health === 'empty' || body.health === 'stale' ? undefined : invalid()
   const rows: TimelineCallSummary[] = []
   for (const [index, value] of body.entries.entries()) {
     if (!isRecord(value)) return invalid()

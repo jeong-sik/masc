@@ -211,12 +211,20 @@ chmod 600 /<absolute path>/github-client-secret
 Stop any server on the workspace first. The command takes the workspace
 lease.
 
-```sh
-MASC_HTTP_BASE_URL=https://<host> masc auth bootstrap --base-path <base> --external-store <absolute path of a new file>
+Write the address of the workspace into `<base>/.masc/config/runtime.toml`
+first. The command builds the invitation link on it and reads it before it
+writes anything: with no address it refuses and writes nothing. Copy the
+`config/runtime.toml` this release ships to that path and add the key to its
+`[transport]` table. TOML refuses a second `[transport]` header.
+
+```toml
+[transport]
+http_base_url = "https://<host>"
 ```
 
-- The address goes on the command line here because the workspace has no
-  runtime.toml yet. Step 3 writes it into the file.
+```sh
+masc auth bootstrap --base-path <base> --external-store <absolute path of a new file>
+```
 
 - The external store is a file that the authorization log writes to before
   and after each change. Its path must be absolute and outside the base
@@ -224,11 +232,10 @@ MASC_HTTP_BASE_URL=https://<host> masc auth bootstrap --base-path <base> --exter
   that directory elsewhere. The command refuses any other. Put it outside
   what the backups of the base path copy as well: a backup restored over the
   base path must not take the store back with it.
-- The command puts `<base>/.masc/config/runtime.toml` in place before it
-  activates the workspace, and says what it found there (step 6). When it
-  cannot, it activates nothing and the same command runs again. A command
-  that is refused before that, as for an external store inside the base
-  path, makes no file and no directory there.
+- The command does not write `<base>/.masc/config/runtime.toml`. It names
+  the file as the one the account server reads what people may connect from
+  (step 6). A refused command, as for an external store inside the base path,
+  writes nothing.
 - The command prints the link of the first Admin invitation once,
   `https://<host>/accounts/invite#<token>`. The link works once and expires
   after 24 hours. Only a digest of the token is written, so a lost link
@@ -251,14 +258,7 @@ and [Rocket Loader page exclusion](https://developers.cloudflare.com/speed/optim
 
 ## 3. Start the account server
 
-Add the address of the workspace to the `[transport]` table of
-`<base>/.masc/config/runtime.toml`, the file step 2 put in place. The file
-already has that table, and TOML refuses a second `[transport]` header.
-
-```toml
-[transport]
-http_base_url = "https://<host>"
-```
+The server reads its address from the `http_base_url` that step 2 wrote.
 
 ```sh
 masc start --base-path <base> --port <port>
@@ -277,15 +277,12 @@ masc start --base-path <base> --port <port>
 
 - The server compares the redirect of each login client with
   `http_base_url` and builds invitation links on it. Without it the server
-  uses the address it binds and compares nothing.
+  compares nothing and builds no invitation link.
 - The file stops the boot, and `masc auth`, when `http_base_url` is not an
   http(s) origin with a host and no user, path, query or fragment. An empty
-  value is refused too: remove the key to use the address the server binds.
-- `MASC_HTTP_BASE_URL` in the environment comes before the file. A shell
-  that exports it for another workspace on the same host hands the server
-  that address. The boot then stops with `redirect_uri_origin_mismatch`.
-  Move such an export out of the shell's startup file and give each
-  workspace its own `http_base_url`.
+  value is refused too: remove the key to have no public address.
+- No environment variable sets the address. Each workspace reads its own
+  `http_base_url`.
 
 - Export the secret variable of every login client in `config.json` that
   names one with `client_secret_env`. A `google` client names its own.
@@ -370,14 +367,10 @@ signed in: its Invites, Allowlist and Members tabs
 ## 6. Declare what people connect
 
 - `<base>/.masc/config/runtime.toml` declares what people may connect: a
-  provider for each client, with the models of each. Where no entry is at
-  that path, `masc auth bootstrap` (step 2) writes the file this release
-  ships, readable by its owner only. It keeps an entry that is there, a
-  link or a directory included, and does not read it. The file is published
-  by a rename that replaces nothing. On a file system that has no such
-  rename the command stops with the reason the operating system gives:
-  copy `config/runtime.toml` of the repository at this release to the path
-  and run the command again.
+  provider for each client, with the models of each. It is the file you
+  copied from `config/runtime.toml` of this release and wrote the address
+  into before `masc auth bootstrap` (step 2). The command does not write
+  it.
 - Edit the file to change what people connect. The server reads it at each
   request, so an edit needs no restart, and the
   [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md) lists its rows.
@@ -470,16 +463,14 @@ signed in: its Invites, Allowlist and Members tabs
 the dashboard at `/dashboard` on 127.0.0.1 without TLS. It needs an activated workspace. Write the
 `config.json` of step 1 in a scratch base path, without `github` or
 `google`: the preview makes its own login client from the flags below.
+Put `http_base_url = "http://127.0.0.1:8940"` in the `[transport]` table of
+`<scratch base>/.masc/config/runtime.toml` first, as in step 2.
 
 ```sh
-MASC_HTTP_BASE_URL=http://127.0.0.1:8940 masc auth bootstrap --base-path <scratch base> --external-store <scratch store file>
+masc auth bootstrap --base-path <scratch base> --external-store <scratch store file>
 export MASC_GITHUB_CLIENT_SECRET=<client secret>
 masc auth preview --base-path <scratch base> --github-client-id <client ID>
 ```
-
-- The address goes on the bootstrap command only. Exported, it would stay
-  in the shell and come before the runtime.toml of every server started
-  from it.
 
 - The store file follows the rule of step 2: an absolute path outside the
   scratch base path.

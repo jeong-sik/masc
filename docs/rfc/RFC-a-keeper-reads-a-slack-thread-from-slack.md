@@ -3,7 +3,7 @@ rfc: "a-keeper-reads-a-slack-thread-from-slack"
 title: "A Keeper Reads a Slack Thread from Slack"
 status: Draft
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-18
 author: vincent
 related: ["a-keeper-answers-its-slack-guests", "a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent"]
 ---
@@ -77,7 +77,17 @@ Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종�
 
 이 모드는 Keeper 턴이 부르는 도구에만 열어요. 손님 walk(손님 말에 답하는 일회용 실행)에는 열지 않아요. 스레드 글에는 주인과 다른 손님의 말이 섞여 있어서, 읽은 글이 한 손님의 대화 맥락에 들어가면 그 손님이 쓰지 않은 말이 그 손님의 대화가 돼요. 손님 walk 에 줄 도구를 고르는 쪽(`RFC-a-patch-cable-runs-a-named-keeper-walk`, 아직 병합 전)은 이 도구를 「줄 수 없는 읽기 도구」로 분류해야 해요.
 
-### 2.4 층
+### 2.4 채널의 최근 글
+
+스레드만 읽을 수 있으면 「그 채널에서 오늘 무슨 얘기가 있었나」에 답하지 못해요. 2026-12-17 운영 로그에서 Keeper 가 `surface=slack` 으로 채널 글을 읽으려다 「Discord live read modes require surface='discord'」로 거절됐어요. 그 뒤 브라우저로 Slack 웹을 여는 다른 Keeper 에게 일을 넘겼어요. Discord 는 같은 읽기를 `messages` 모드로 이미 해요.
+
+- `mode=messages` 를 `surface` 로 나눠요. `emojis` 와 같아요. `surface=slack` 이면 Slack 의 채널이나 DM 을, `surface=discord` 면 지금처럼 Discord 채널을 읽어요. 둘이 아니면 「mode='messages' requires surface='slack' or surface='discord'」로 거절해요.
+- Slack 쪽은 `conversations.history` 를 Keeper 가 부를 때 한 쪽 읽어요. 인자와 결과는 §2.1 의 스레드 읽기와 같고 `thread_ts` 만 없어요. 글은 Slack 이 주는 대로 최신 글이 먼저예요. 파일과 반응도 스레드 글처럼 실어요. 글마다 `writer`(글쓴이가 이 턴의 주인공과 어떤 사이인지)도 스레드와 같은 판정으로 실어요. 같은 Slack 글이 읽는 모드에 따라 처지 표시가 있다 없다 하지 않게 하려는 거예요. 판정에 쓰는 자리(`place`)는 읽는 채널이에요.
+- 이어 읽기는 스레드처럼 커서로만 해요. `Slack_rest_client.channel_messages` 가 같은 메서드를 커서 규칙으로 읽어요. 폴 레인이 쓰는 `conversations_history` 의 시간 범위 판정은 그대로 둬요.
+- Slack 은 채널 기록에 스레드 답글을 넣지 않아요. 채널로도 보낸 답글만 예외예요. `thread_ts` 가 자기 `ts` 와 같은 글이 스레드를 연 글이고, Keeper 는 그 `ts` 로 `mode=thread` 를 불러 답글을 읽어요.
+- 채널 선택, 토큰, 쓴 사람의 워크스페이스 채우기, 오류 코드는 §2.2·§2.3 과 같아요. 손님 walk 에 열지 않는 까닭도 같아요.
+
+### 2.5 층
 
 1. 이 RFC.
 2. `Slack_rest_client.conversations_replies` 와 요청·응답 시험.

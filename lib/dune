@@ -186,6 +186,7 @@
   masc.watched_work
   masc.keeper_sandbox_image
   masc.build_commit
+  masc.web_push
   mirage-crypto-pk
   digestif
   eqaf
@@ -381,7 +382,7 @@
   masc.parse_outcome
   masc.embedded_config
   masc.embedded_browser_addon
-  masc.embedded_exact_addons
+  masc.embedded_carried_addons
   masc.fusion_core
   masc.patchbay
   masc.patchbay_loop_laws
@@ -394,7 +395,11 @@
   masc.patch_walk_store
   ; Keeper_check_verdict keeps a failure's steps in its [items], and
   ; Keeper_check_chain asks it whether a failure shrank.
-  masc.failure_progress_laws)
+  masc.failure_progress_laws
+  ; keeper_up and the declaration commit pick the group they check with it.
+  masc.group_membership_laws
+  ; Outside_text_writer judges who wrote what a Keeper reads with it.
+  masc.outside_text_laws)
  (preprocess
   (pps
    ppx_deriving_yojson

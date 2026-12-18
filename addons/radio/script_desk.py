@@ -7,6 +7,7 @@ from datetime import date, datetime
 from enum import StrEnum
 import json
 import secrets
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlsplit
 
@@ -104,6 +105,7 @@ def _without_track(copy: dict) -> dict:
     story.pop("break_note", None)
     story.pop("music_offer", None)
     story.pop("allow_station_music", None)
+    story.pop("same_recording", None)
     return story
 
 
@@ -967,7 +969,7 @@ class ScriptDesk:
             self._withdraw(row, "newsroom_closed")
             self._wake_next(row["programme"], now)
 
-    def _news_item(self, source: dict, script_id: str, *, starting_at: float | None = None) -> dict | None:
+    def _news_item(self, source: dict, script_id: str, *, at: float | None = None, commit: bool = False) -> dict | None:
         if "id" not in source:
             if "created_at" in source or source["kind"] != NewsroomKind.BULLETIN:
                 return source
@@ -981,8 +983,8 @@ class ScriptDesk:
         item = self.store.get_newsroom_item(source["id"])
         if (item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
                 and source.get("edition") == self.store.wire_edition(item)):
-            now = float(self.air.clock()) if starting_at is None else starting_at
-            return selected_article(self.air, item, now, allow_stored=True, commit=starting_at is not None)
+            now = float(self.air.clock()) if at is None else at
+            return selected_article(self.air, item, now, allow_stored=True, commit=commit and at is not None)
         return None
 
     def submit_newsroom(
@@ -1225,7 +1227,7 @@ class ScriptDesk:
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
                drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
                allow_station_music: bool | None = None, self_review: dict | None = None,
-               report: dict | None = None) -> dict:
+               report: dict | None = None, same_recording: Sequence[str] | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -1254,6 +1256,9 @@ class ScriptDesk:
             else:
                 cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
             replacing = Verdict(row["decision"]) == Verdict.RESELECT
+            if same_recording is not None and not replacing:
+                raise ValueError("same_recording goes with replacement_track_id on a reselect")
+            word = None
             if drop_track:
                 if replacing or not copy["track_id"] or copy["request_id"]:
                     raise ValueError("Only a regular rewrite of a presenter pick may drop its song")
@@ -1283,6 +1288,11 @@ class ScriptDesk:
                 copy.pop("allow_station_music", None)
                 copy.update(track_id=replacement_track_id, recording=_recording(track), listen_for=None)
                 copy.pop("music_offer", None)
+                # A word about the rejected song never follows the replacement.
+                copy.pop("same_recording", None)
+                if same_recording:
+                    word = self.air.same_recording_word(track, same_recording)
+                    copy["same_recording"] = list(same_recording)
             elif replacement_track_id is not None:
                 raise ValueError("Only an editorial reselect decision can change the song")
             if proposal := self._music_origin(row, copy, now):
@@ -1351,7 +1361,7 @@ class ScriptDesk:
             result = self._summary(updated)
         if "newsroom" not in copy and "panel_reply" not in copy:
             self.air.host_copy_submitted(row["channel"], row["author"], now)
-        return result
+        return {**result, "same_recording": word.public()} if word else result
 
     def cancel(self, actor: str | None, script_id: str, revision: int) -> dict:
         with self.store.transaction():
@@ -1422,7 +1432,7 @@ class ScriptDesk:
             raise ValueError("This song has a pending or queued introduction. Check radio_scripts before playing it.")
 
     def reserved_requests(self, channel: str, now: float, *, only: str | None = None,
-                          include_queued: bool = True) -> set[str]:
+                          include_queued: bool = True, submitted_since: float | None = None) -> set[str]:
         # On speech-only copy the voice owns the request.
         rows = self.db.execute(
             f"""WITH active(id) AS (
@@ -1438,13 +1448,16 @@ class ScriptDesk:
                CROSS JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.channel=?1 AND json_type(v.copy_json, '$.request_id')='text'
                  AND (?5 IS NULL OR json_extract(v.copy_json, '$.request_id')=?5)
-                 AND (?6 OR s.state IN (?2,?3))""",
-            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, only, include_queued),
+                 AND (?6 OR s.state IN (?2,?3))
+                 AND (?7 IS NULL OR (SELECT f.submitted_at FROM radio_script_versions f
+                                     WHERE f.script_id=s.script_id AND f.revision=1) >= ?7)""",
+            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, only, include_queued, submitted_since),
         )
         return {row["request_id"] for row in rows if self._current(row, now)}
 
-    def has_reserved_request(self, channel: str, now: float, *, include_queued: bool = True) -> bool:
-        ids = self.reserved_requests(channel, now, include_queued=include_queued)
+    def has_reserved_request(self, channel: str, now: float, *, include_queued: bool = True,
+                             submitted_since: float | None = None) -> bool:
+        ids = self.reserved_requests(channel, now, include_queued=include_queued, submitted_since=submitted_since)
         return any(self._request_pending(rid) for rid in ids)
 
     def check_request_available(self, channel: str, request_id: str, now: float):
@@ -1603,9 +1616,13 @@ class ScriptDesk:
             channel, pickup["ask_id"], copy["thread_id"], now, reply_id=copy["panel_reply_id"],
         ))
 
-    def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False,
+    def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False, commit: bool = False,
                       projected_segment: str | None = None) -> str | None:
-        """Validate the pending pair without resolving the air queue recursively."""
+        """Validate the pending pair without resolving the air queue recursively.
+
+        `starting` checks the actual start. `commit` also records the news edition it airs with.
+        """
+
         if row["state"] != State.QUEUED:
             return "withdrawn"
         copy = json.loads(row["copy_json"])
@@ -1624,7 +1641,7 @@ class ScriptDesk:
         channel = row["channel"]
         station = self.air.config.station
         if "newsroom" in copy:
-            item = self._news_item(copy["newsroom"], row["script_id"], starting_at=now if starting else None)
+            item = self._news_item(copy["newsroom"], row["script_id"], at=now if starting else None, commit=commit)
             if not item:
                 return "newsroom_closed"
             deadline = self.store.news_deadline(item)
@@ -1719,26 +1736,45 @@ class ScriptDesk:
                 return row["track_segment_id"]
         return None
 
+    def _repeat_cut(self, seg: dict, now: float) -> tuple[str, ...] | None:
+        """The segments a song repeat limit cancels with this item, or None when it may air.
+
+        The operator may have enabled rotation while an introduction was
+        waiting. Cancel the pair before announcing an unavailable song. With
+        timed notices the reserve applied the rotation when it chose its song,
+        and may have returned one early because nothing fresh was left.
+        """
+        station = self.air.config.station
+        if not station.limits_song_repeats or (station.timed_minutes and self.store.station_songs([seg["id"]])):
+            return None
+        channel = seg["channel"]
+        song = self.store.song_for_intro(channel, seg["id"]) if seg["kind"] == SegmentKind.VOICE else None
+        track_id = song[1] if song else seg["track_id"]
+        if not track_id or not self.played_recently(channel, track_id, now):
+            return None
+        return (seg["id"], song[0]) if song else (seg["id"],)
+
+    def start_refused(self, seg: dict, now: float, *, until: float | None) -> bool:
+        """`start_item` would cancel this item instead of starting it. Reads only."""
+        if self._repeat_cut(seg, now) is not None:
+            return True
+        row = self._queued(seg["id"])
+        if row is None:
+            return (until is not None and seg["kind"] == SegmentKind.VOICE
+                    and self._late_live_song(seg, now, until) is not None)
+        return self._queue_reason(row, now, start_at=now, starting=True, commit=False) is not None
+
     def start_item(self, seg: dict, now: float, *, until: float | None) -> dict | None:
         """Check the exact queue item inside the station's playout transaction."""
         channel = seg["channel"]
         row = self._queued(seg["id"])
-        # The operator may have enabled rotation while an introduction
-        # was waiting. Cancel the pair before announcing an unavailable song.
-        # With timed notices the reserve applied the rotation when it chose its
-        # song, and may have returned one early because nothing fresh was left.
-        station = self.air.config.station
-        if station.limits_song_repeats and not (station.timed_minutes and self.store.station_songs([seg["id"]])):
-            song = (self.store.song_for_intro(channel, seg["id"]) if seg["kind"] == SegmentKind.VOICE else None)
-            track_id = song[1] if song else seg["track_id"]
-            if track_id and self.played_recently(channel, track_id, now):
-                if row:
-                    self._cancel_pair(row, self._repeat_reason(), now)
-                else:
-                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
-                    if song:
-                        self.store.finish_segment(song[0], SegmentStatus.CANCELLED, now)
-                return None
+        if (repeated := self._repeat_cut(seg, now)) is not None:
+            if row:
+                self._cancel_pair(row, self._repeat_reason(), now)
+            else:
+                for segment_id in repeated:
+                    self.store.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
+            return None
         if row is None:
             if (until is not None and seg["kind"] == SegmentKind.VOICE
                     and (song := self._late_live_song(seg, now, until))):
@@ -1746,7 +1782,7 @@ class ScriptDesk:
                 self.store.finish_segment(song, SegmentStatus.CANCELLED, now)
                 return None
             return self.store.start_segment(seg["id"], now, until=until)
-        if reason := self._queue_reason(row, now, start_at=now, starting=True):
+        if reason := self._queue_reason(row, now, start_at=now, starting=True, commit=True):
             self._cancel_pair(row, reason, now)
             return None
         copy = json.loads(row["copy_json"])

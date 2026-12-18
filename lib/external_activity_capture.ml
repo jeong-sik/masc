@@ -26,7 +26,7 @@ let write { base_path; owner; key; at; receipt_id; detail; event } =
     (* Auto-resolution may already have published its Gate event. Refresh
        that same projection once its service label is actually readable. *)
     if A.observe_gate_identity ~base_path ~owner ~approval_id:key ~provider_id ~remote_name
-    then Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Gate
+    then Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Gate_queue
   | Settlement { tool; asked_at; outcome } ->
     A.observe_settlement ~base_path ~owner ~approval_id:key ~tool ~asked_at ~at outcome;
     (* Registry removal can race ahead of the asynchronous write. Readers

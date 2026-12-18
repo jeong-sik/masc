@@ -77,7 +77,7 @@ let run ~root ~fixtures ~count ~window_seconds =
   check_load_error "../invalid" "invalid_artifact";
   check_load_error (String.make 64 '0') "artifact_not_found";
   let corrupt = read (Filename.concat fixtures "0540.png") in
-  let corrupt_handle = get (V.store_kept ~keeper_name:keeper corrupt)
+  let corrupt_handle = (get (V.store_kept ~keeper_name:keeper corrupt)).V.handle
     |> Store.to_string in
   write (Filename.concat kept corrupt_handle) "corrupt";
   check_load_error corrupt_handle "artifact_load_failed";
@@ -121,11 +121,11 @@ let run ~root ~fixtures ~count ~window_seconds =
     ignore (sample ~fixture:first_fixture
       ~verify:(fun handle -> first_name := check_file kept first handle)
       "store_kept_new" kept_new (fun () ->
-        get (V.store_kept ~keeper_name:keeper first)));
+        (get (V.store_kept ~keeper_name:keeper first)).V.handle));
     ignore (sample ~fixture:first_fixture
       ~verify:(fun handle -> ignore (check_file kept first handle))
       "store_kept_repeat" kept_repeat (fun () ->
-        get (V.store_kept ~keeper_name:keeper first)));
+        (get (V.store_kept ~keeper_name:keeper first)).V.handle));
     ignore (sample ~fixture:first_fixture ~verify:verify_load
       "load_kept" load_kept (fun () -> load !first_name));
     for i = 1 to count do
@@ -138,18 +138,18 @@ let run ~root ~fixtures ~count ~window_seconds =
       ignore (sample ~fixture
         ~verify:(fun handle -> name := check_file frames bytes handle)
         "store_frame" frame_samples (fun () ->
-          get (V.store_frame ~keeper_name:keeper bytes)));
+          (get (V.store_frame ~keeper_name:keeper bytes)).V.handle));
       ignore (sample ~fixture ~verify:verify_load
         "load_frame" load_frame (fun () -> load !name));
       let kept_name = ref "" in
       ignore (sample ~fixture
         ~verify:(fun handle -> kept_name := check_file kept bytes handle)
         "store_kept_new" kept_new (fun () ->
-          get (V.store_kept ~keeper_name:keeper bytes)));
+          (get (V.store_kept ~keeper_name:keeper bytes)).V.handle));
       ignore (sample ~fixture
         ~verify:(fun handle -> ignore (check_file kept bytes handle))
         "store_kept_repeat" kept_repeat (fun () ->
-          get (V.store_kept ~keeper_name:keeper bytes)));
+          (get (V.store_kept ~keeper_name:keeper bytes)).V.handle));
       ignore (sample ~fixture ~verify:verify_load
         "load_kept" load_kept (fun () -> load !kept_name))
     done;

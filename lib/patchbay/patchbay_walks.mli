@@ -38,6 +38,13 @@ val memory_name : Patch_walk_laws.memory_mode -> string
 (** The value the [memory] key takes for this mode: ["none"] or
     ["digest"]. *)
 
+val all_tool_names : string list
+(** Every name a [tools] entry may hold: {!walk_tool_name} of each tool the
+    laws list. *)
+
+val all_memory_names : string list
+(** Every value the [memory] key may take: {!memory_name} of each mode. *)
+
 (** Why one [[[walks]]] table was refused. *)
 type parse_error =
   | Unknown_key of string
@@ -150,6 +157,12 @@ val check_written :
     operator Keeper is not written there, and a Keeper can stop being one
     while the file stays as it is. A save decides it for the patch it writes
     ({!check}), and each run of the walk decides it again. *)
+
+(** What a refusal is about: a walk of a patch, or the cables a patch plugs
+    into the guest jacks of a Keeper. *)
+type refused = Refused_walk of law_walk | Refused_guest_cable of guest_keeper
+
+val refused : refusal -> refused
 
 val refused_patch : refusal -> string
 (** The id of the patch the refusal is about: the one whose walk it names, or

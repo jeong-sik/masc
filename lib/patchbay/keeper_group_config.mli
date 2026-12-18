@@ -106,6 +106,41 @@ val resolve_stored_group :
     outside the server, still reads back as [Missing_group] or
     [Unreadable_group]. *)
 
+type 'a held = {
+  value : 'a;
+  release_error : string option;
+      (** Releasing the lock after the body returned failed with this. The
+          body ran to its end and [value] stands. *)
+}
+
+val with_group_config_lock :
+  base_path:string -> (unit -> 'a) -> ('a held, string) result
+(** Run the body holding the group config lock
+    ([Config_dir_resolver.config_patch_lock_path]). [Error] means the lock
+    directory or the lock could not be taken, and the body did not run.
+
+    Every server write that stores a [keeper.group], or saves or deletes a
+    group file, holds this lock from its check through its write: the GraphQL
+    group save, delete and assignment, the dashboard config patch, keeper_up
+    and the Keeper declaration commit. A group a write checked with
+    {!resolve_stored_group} therefore still has its file when the write lands,
+    and a delete that found no member leaves none behind. Startup recovery
+    writes a pending journal's Keeper file back without this lock, so the
+    GraphQL delete also refuses while a journal is pending. Writers that
+    leave the group as they find it, such as preset restore and sandbox
+    setup, do not take this lock. They hold the Keeper's manifest lock while
+    they read the file they write over and while they write, as every
+    server write of a Keeper file's contents but startup recovery does, so
+    none of them writes back a group another write changed.
+    [proofs/group_membership] models this. It shows that a check outside the
+    lock, or a delete that ignores a pending journal, can leave a Keeper
+    naming a group whose file is gone.
+
+    Lock order: a Keeper's intake fence, then this lock, then the Keeper
+    manifest lock, then the runtime config lock. No path takes this lock
+    while it holds either of the last two. The lock is not re-entrant: a body
+    must not call a write that takes it again, such as keeper_up. *)
+
 type directory_scan = {
   groups : (Patchbay_first_class.slug * (t, read_error) result) list;
   invalid_files : (string * string) list;

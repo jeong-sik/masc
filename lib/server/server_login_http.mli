@@ -76,11 +76,13 @@ val add_slack_link_routes
 (** The routes of {!Slack_guest_routes} with the judgment of the server: the
     person of a browser session may change a Keeper when
     [Keeper_access.check] admits that session at [Private_mutate], with the
-    role and the narrowing read in the same state and no PAT. *)
+    role and the narrowing read in the same state and no PAT. Its guest codes
+    are {!Server_slack_guest_codes.store}, which the Slack gateway redeems. *)
 val slack_guest_routes : Login_routes.t -> Slack_guest_routes.t
 
-(** Registers [GET] and [POST] of {!Slack_guest_routes.path} and [DELETE]
-    under {!Slack_guest_routes.entry_prefix}, each as
+(** Registers [GET] and [POST] of {!Slack_guest_routes.path}, [DELETE]
+    under {!Slack_guest_routes.entry_prefix} and [POST] of
+    {!Slack_guest_routes.code_path}, each as
     [Self_authenticated Browser_session]. *)
 val add_slack_guest_routes
   :  Slack_guest_routes.t
@@ -181,12 +183,16 @@ type observer_position =
     runs only inside the scope of that token.
 
     The account server ({!Server_accounts}) and the preview command
-    register them. [env] is the environment of the process, from which a
-    turn starts the client. A signed-in who-am-I answer carries the
+    register them. [sw] is the root switch of the server, whose domain runs
+    the handlers of these routes ({!Http_server_eio.Router.route_target}
+    [Owner]): a [subscriptions/listen] stream the MCP endpoint opens while
+    the engine starts runs on it. [env] is the environment of the process,
+    from which a turn starts the client. A signed-in who-am-I answer carries the
     position [observer_cursor] gives for its request, in the headers of
     {!Sse_wire.observer_cursor_headers}. *)
 val add_person_routes
   :  Login_routes.t
+  -> sw:Eio.Switch.t
   -> env:Eio_unix.Stdenv.base
   -> base_path:string
   -> observer_cursor:observer_position

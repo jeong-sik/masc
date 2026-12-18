@@ -30,5 +30,8 @@
     "vite.config.ts",
     "vitest.config.ts",
     "vitest-setup.ts"
-  ]
+  ],
+  // The service worker runs with WebWorker globals, which clash with DOM's:
+  // tsconfig.sw.json checks it.
+  "exclude": ["src/sw/service-worker.ts", "src/sw/service-worker.test.ts"]
 }

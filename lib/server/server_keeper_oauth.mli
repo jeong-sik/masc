@@ -27,8 +27,8 @@ val callback_json :
     callback of its own: [{url}], or [{problem}] when this server does not
     know its own base URL. When [request_authority] is given, it follows the
     authority the request arrived on so local loopback requests stay local even
-    when [MASC_HTTP_BASE_URL] names a public host; otherwise it follows
-    [MASC_HTTP_BASE_URL], or the address the server bound when that is unset. A
+    when [transport.http_base_url] names a public host; otherwise it follows
+    [transport.http_base_url], or the address the server bound when that is unset. A
     provider declared [callback = "loopback"] or [callback = "https"] carries
     its own in each row. *)
 
@@ -204,9 +204,9 @@ val redirect_uri_for :
   (string, string) result
 (** The redirect URI a login for this provider names:
     - for {!Keeper_oauth_provider.Server_callback}: the admitted
-      [request_authority] when given, otherwise [MASC_HTTP_BASE_URL] when set,
+      [request_authority] when given, otherwise [transport.http_base_url] when set,
       falling back to the local loopback callback ([http://127.0.0.1:<bound port>/...]
-      or [http://[::1]:<bound port>/...]) when [MASC_HTTP_BASE_URL] is unset
+      or [http://[::1]:<bound port>/...]) when [transport.http_base_url] is unset
       and [MASC_HOST] is unset or a wildcard bind;
     - for {!Keeper_oauth_provider.Loopback_callback}: always the RFC 8252
       loopback form ([http://127.0.0.1:<bound port>/...] when the server bound
@@ -214,7 +214,7 @@ val redirect_uri_for :
       ::1, and an [Error] for any other bind, 127.0.0.2 included);
     - for {!Keeper_oauth_provider.Https_callback}: an [https://] callback using
       an [Https] [Explicit_trusted_host] request authority when present, else
-      [MASC_HTTP_BASE_URL] when its parsed origin scheme is [Https], else an
+      [transport.http_base_url] when its parsed origin scheme is [Https], else an
       [Https] [Configured_bind] request authority, or an [Error] when none is
       available.
     - {!Keeper_oauth_provider.Https_or_loopback_callback} prefers this same

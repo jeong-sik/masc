@@ -22,7 +22,7 @@ import {
 /** One jack of a card that at least one cable uses. */
 export interface StageSocket {
   readonly jack: string
-  /** The jack without its module, as `shortPortLabel` takes it. */
+  /** The jack without its module, as `portLabelOn` takes it. */
   readonly port: string
   readonly cableIds: readonly string[]
 }

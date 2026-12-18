@@ -161,7 +161,7 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         return signoff
 
     async def test_an_unanswered_pickup_keeps_the_reading_block_off_air(self):
-        signoff = await self._guest_signoff()
+        signoff = await self._guest_signoff("panel_pickup_hold_seconds = 3600")
         self.assertIsNone(await self.at(signoff + QUIET))
         await self.speak()
         host = present(await self.at(signoff + QUIET))

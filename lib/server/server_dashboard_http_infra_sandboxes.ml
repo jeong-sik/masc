@@ -879,11 +879,12 @@ let fleet_observation ?sw ?clock ~now ~base_path () =
        | None -> Some (Ok (build_snapshot_json ~now ~probe_state:Probe_warming ~base_path ())))
 ;;
 
-(* The disk is not part of the probe. It keeps its own statvfs cache
-   ({!Keeper_disk_pressure.snapshot_ttl_sec}) and announces its changes as
-   [host_disk], and the observer announces from that same cache, so a reader
-   that follows [host_disk] gets the disk it was told about even inside this
-   inventory's 15-second cache. *)
+(* The disk is not part of the probe. The Infra card and the TUI read this
+   fleet again when the disk observer announces [host_disk], so each answer
+   measures the disk itself ({!Keeper_disk_pressure.measured_json}), even
+   inside this inventory's 15-second cache. The probe cache keeps the probe
+   that ended last: one that started before the observer's and ended after it
+   would hold a value older than the announced one. *)
 let with_host_storage ~base_path = function
   | `Assoc fields ->
     `Assoc
@@ -892,7 +893,7 @@ let with_host_storage ~base_path = function
            | "data", `Assoc data ->
              let masc_root = Config_dir_resolver.masc_root ~base_path in
              ( "data"
-             , `Assoc (data @ [ "host_storage", Keeper_disk_pressure.snapshot_json ~masc_root () ]) )
+             , `Assoc (data @ [ "host_storage", Keeper_disk_pressure.measured_json ~masc_root () ]) )
            | field -> field)
          fields)
   | snapshot -> snapshot

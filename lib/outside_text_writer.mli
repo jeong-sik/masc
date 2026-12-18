@@ -1,0 +1,65 @@
+(** Who wrote a piece of text a Keeper reads, and where that writer stands to
+    the turn's principal: RFC a-turn-that-read-others-text-asks-before-acting-outward
+    §3.1, §3.2 and §3.9.
+
+    The standing is {!Outside_text_laws.standing_of}, proved in
+    [proofs/outside_text]. This module gives it masc's persons and the account
+    facts of one zone snapshot. It answers who wrote, not whether the writer
+    may make the Keeper act, so it does not read {!Slack_sender_access.decide}:
+    that one turns a linked colleague away from another person's Keeper. *)
+
+type person = Authz_types.User_id.t
+type identity = (person, string) Outside_text_laws.identity
+type principal = person Outside_text_laws.principal
+
+val slack_writer :
+  team_id:string option -> user_id:string option -> bot_id:string option -> identity
+(** The writer of one Slack message. A message with a [bot_id] is an app's
+    ([Bot_app]). Otherwise a non-blank [user_id] is the Slack account of the
+    writer's workspace [team_id] ({!Slack_writer_team.of_message}); a blank
+    or absent workspace is [None], an
+    account no link or grant can find. A message with neither is
+    [Unknown_writer]. *)
+
+type facts
+(** The account facts of one zone snapshot, for one Keeper in one place. *)
+
+val read_facts :
+  Runtime_account_access.keeper_access_environment ->
+  keeper:string ->
+  place:Slack_sender_access.place ->
+  facts
+(** Reads the zone once. Without a snapshot every account fact is [Not_read]:
+    no access environment, a zone that could not be trusted, or an
+    installation that runs without accounts ([Test_operator_access], or a mode
+    of [Off] or [Not_bootstrapped]). [keeper] is the engine name whose guest
+    grants count. [place] is where the text read was written, not where the
+    turn came from: a grant of a channel admits the writers of that channel
+    only. *)
+
+val at_place : facts -> place:Slack_sender_access.place -> facts
+(** The same snapshot for text written in [place]. A read of rows from many
+    places reads the zone once and asks each row at its own place. *)
+
+val account_fact :
+  facts -> team:string -> user:string -> person Outside_text_laws.account_fact
+(** What the snapshot says of one Slack account.
+    - A live link whose person may act: [Linked (person, true)].
+    - A live link whose unlink is held, or whose person is disabled or has a
+      held revocation: [Linked (person, false)].
+    - No link, and a guest grant of the Keeper admits the account in the
+      place: [Admitted_guest].
+    - No link and no grant, and ids no link or grant can hold: [No_grant].
+    - No snapshot: [Not_read]. *)
+
+type writer =
+  | Principal
+  | Standing of Outside_text_laws.standing
+
+val writer : facts -> principal -> identity -> writer
+(** [Principal] when the identity is the principal; its standing otherwise. *)
+
+val writer_label : writer -> string
+(** [principal], or the standing in snake case: [linked_person], [guest],
+    [stranger], [bot], [web], [addon_outside], [workspace_file], [unknown].
+    The [writer] field of a read result carries it (§3.9). *)

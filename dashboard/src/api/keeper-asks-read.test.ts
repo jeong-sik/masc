@@ -10,7 +10,7 @@ type OpenResult = KeeperAsksOpenQuery['response']['keeperAsks']
 type ResolutionResult = KeeperAskResolutionQuery['response']['keeperAsks']
 
 describe('keeper-asks-read Relay mappers', () => {
-  it('maps KeeperAsksList open rows, skips answered/withdrawn/unknown resolution, and drops unknown mode questions', () => {
+  it('maps KeeperAsksList open rows, skips answered/withdrawn, and drops unknown mode questions', () => {
     const payload: OpenResult = {
       __typename: 'KeeperAsksList',
       asks: [
@@ -18,6 +18,7 @@ describe('keeper-asks-read Relay mappers', () => {
           askId: 'ask-open',
           keeper: 'sangsu',
           askedAt: 1_796_960_000,
+          pushedToOperator: true,
           context: 'Need operator decision',
           returnsTo: 'SLACK_CONVERSATION',
           questions: [
@@ -26,7 +27,7 @@ describe('keeper-asks-read Relay mappers', () => {
               header: 'Target',
               prompt: 'Pick target',
               mode: 'SINGLE',
-              freeText: { allowed: true, hint: 'reason' },
+              freeText: { hint: 'reason' },
               choices: [{ choiceId: 'c1', label: 'A', description: 'First option' }],
             },
             {
@@ -34,7 +35,7 @@ describe('keeper-asks-read Relay mappers', () => {
               header: 'Flags',
               prompt: 'Pick flags',
               mode: 'MULTI',
-              freeText: { allowed: false, hint: null },
+              freeText: { hint: null },
               choices: [],
             },
             {
@@ -42,7 +43,7 @@ describe('keeper-asks-read Relay mappers', () => {
               header: 'Future',
               prompt: 'Future mode',
               mode: '%future added value',
-              freeText: { allowed: false, hint: null },
+              freeText: { hint: null },
               choices: [],
             },
           ],
@@ -52,6 +53,7 @@ describe('keeper-asks-read Relay mappers', () => {
           askId: 'ask-answered',
           keeper: 'sangsu',
           askedAt: 1_796_960_001,
+          pushedToOperator: false,
           context: null,
           returnsTo: 'KEEPER',
           questions: [],
@@ -61,19 +63,11 @@ describe('keeper-asks-read Relay mappers', () => {
           askId: 'ask-withdrawn',
           keeper: 'sangsu',
           askedAt: 1_796_960_002,
+          pushedToOperator: null,
           context: null,
           returnsTo: 'KEEPER',
           questions: [],
           resolution: { __typename: 'KeeperAskWithdrawn', withdrawnAt: 1_796_960_020 },
-        },
-        {
-          askId: 'ask-other',
-          keeper: 'sangsu',
-          askedAt: 1_796_960_003,
-          context: null,
-          returnsTo: 'KEEPER',
-          questions: [],
-          resolution: { __typename: '%other' },
         },
       ],
     }
@@ -87,6 +81,7 @@ describe('keeper-asks-read Relay mappers', () => {
       keeper: 'sangsu',
       askedAt: 1_796_960_000,
       context: 'Need operator decision',
+      pushedToOperator: true,
       returnsTo: 'SLACK_CONVERSATION',
       promptSummary: 'Pick target',
       questionCount: 3,
@@ -96,7 +91,6 @@ describe('keeper-asks-read Relay mappers', () => {
           header: 'Target',
           prompt: 'Pick target',
           mode: 'single',
-          allowFreeText: true,
           freeTextHint: 'reason',
           choices: [{ choiceId: 'c1', label: 'A', description: 'First option' }],
         },
@@ -105,13 +99,32 @@ describe('keeper-asks-read Relay mappers', () => {
           header: 'Flags',
           prompt: 'Pick flags',
           mode: 'multi',
-          allowFreeText: false,
           freeTextHint: null,
           choices: [],
         },
       ],
       revision: 'a-1796960000',
     })
+  })
+
+  it('refuses the list when a question is in a state this build does not know', () => {
+    const res = mapRelayOpenKeeperAsksResult({
+      __typename: 'KeeperAsksList',
+      asks: [{
+        askId: 'ask-later-state',
+        keeper: 'sangsu',
+        askedAt: 1_796_960_003,
+        pushedToOperator: null,
+        context: null,
+        returnsTo: 'KEEPER',
+        questions: [],
+        resolution: { __typename: '%other' },
+      }],
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error).toMatchObject({ kind: 'decode', code: 'unknown_keeper_ask_resolution', retryable: false })
+    }
   })
 
   it('maps KeeperAsksNotFound, KeeperAsksUnavailable, %other, and null fail-closed', () => {

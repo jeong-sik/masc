@@ -33,14 +33,15 @@ from action_input import party_of_json, sit_of_json  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import Frames  # noqa: E402
-from narrate import prompt_of  # noqa: E402
+from narrate import template_of  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
 from projection import rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
 from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Action, Tool,  # noqa: E402
                      problem_of)
-from strict import ability_of, integer, named  # noqa: E402
+from strict import integer, named  # noqa: E402
 from table import Log, Table, fold  # noqa: E402
+from rulesets import DEFAULT_NAME as DEFAULT_RULESET  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
 import exports  # noqa: E402
 from watch import Watch  # noqa: E402
@@ -145,6 +146,12 @@ def theme_of(fields: dict[str, object]) -> str:
     return string(fields["theme"], "theme") if "theme" in fields else DEFAULT_THEME
 
 
+def ruleset_of(fields: dict[str, object]) -> str:
+    """The ruleset a campaign is opened with. One that names none is played by
+    the package's default one."""
+    return string(fields["ruleset"], "ruleset") if "ruleset" in fields else DEFAULT_RULESET
+
+
 def tool_result(output: dict[str, object], summary: str) -> dict[str, object]:
     return {"content": [{"type": "text", "text": summary}], "structuredContent": output, "isError": False}
 
@@ -234,10 +241,11 @@ class Worker:
                 case Action.OPEN:
                     outcome = self.flow.open(request_id, string(fields["premise"], "premise"),
                                              string(fields["language"], "language"),
-                                             party_of_json(fields["party"]), time.time(), theme_of(fields))
+                                             party_of_json(fields["party"]), time.time(), theme_of(fields),
+                                             ruleset_of(fields))
                 case Action.DECLARE:
                     outcome = self.flow.declare(string(fields["seat"], "seat"), string(fields["intent"], "intent"),
-                                                ability_of(fields["ability"]), time.time())
+                                                string(fields["ability"], "ability"), time.time())
                 case Action.RESOLVE:
                     outcome = self.flow.resolve(time.time(), integer(fields["round"], "action.round")
                                                 if "round" in fields else None)
@@ -313,14 +321,14 @@ class Worker:
                 premise, language = string(fields["premise"], "premise"), string(fields["language"], "language")
                 outcome = self.flow.open("keeper-" + hashlib.sha256(
                     f"{seat}\n{language}\n{premise}".encode("utf-8", "surrogatepass")).hexdigest(),
-                    premise, language, (), now, theme_of(fields))
+                    premise, language, (), now, theme_of(fields), ruleset_of(fields))
             case exports.TABLE:
                 arguments_of(exports.TABLE, arguments)
                 return exports.view(self.flow.table(), seat)
             case exports.TURN:
                 fields = arguments_of(exports.TURN, arguments)
-                outcome = self.flow.declare(seat, string(fields["intent"], "intent"),
-                                            argued(ability_of, fields["ability"]), now, argued(round_of, fields["round"]))
+                outcome = self.flow.declare(seat, string(fields["intent"], "intent"), string(fields["ability"], "ability"),
+                                            now, argued(round_of, fields["round"]))
             case exports.RESOLVE:
                 fields = arguments_of(exports.RESOLVE, arguments)
                 outcome = self.flow.resolve(now, argued(round_of, fields["round"]))
@@ -383,9 +391,7 @@ def result_of(lines: tuple[e.Event, ...]) -> dict[str, object]:
     if declared is not None:
         roll = declared.roll
         return {"round": declared.round_no, "seat": declared.seat,
-                "check": None if roll is None else
-                {"die": roll.die, "modifier": roll.modifier, "total": roll.total, "dc": roll.dc,
-                 "success": roll.success}}
+                "check": None if roll is None else exports.check_of(roll)}
     first = lines[0] if lines else None
     if isinstance(first, e.CampaignOpened):
         return {"campaign": first.campaign_id, "round": 1}
@@ -416,7 +422,7 @@ def main() -> None:
     frames.refresh()
     watch = Watch(frames, options.screen_port, time.time)
     watch.start()
-    prompts = Prompts(prompt_of((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")))
+    prompts = Prompts(template_of((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")))
     worker = Worker(options.state_dir, prompts, cast(int, resources["max_reply_bytes"]), watch.observed)
     for line in sys.stdin.buffer:
         request_id = None

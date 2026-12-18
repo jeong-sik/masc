@@ -1279,6 +1279,39 @@ let a_retried_revocation_closes_its_blocks () =
     check_blocked "the replay closes both" [] opened.replay.Z.Replay.state)
 ;;
 
+let publication_name = function
+  | Z.Recorded kind -> "Recorded " ^ R.Kind.to_string kind
+  | Z.Held -> "Held"
+;;
+
+(* RFC a-notice-names-the-read-that-changed 3.7: a reader of a part of the
+   state hears each state the zone publishes, once. A revocation whose append
+   fails publishes its block with no record. Its retry gives the try up with
+   no new block and publishes its own record. *)
+let a_subscriber_hears_each_published_state () =
+  with_dirs (fun dirs ->
+    let (_ : B.completed) = bootstrap dirs in
+    let zone = open_zone dirs in
+    let heard = ref [] in
+    let unsubscribe = Z.subscribe (fun publication -> heard := publication :: !heard) in
+    Fun.protect ~finally:unsubscribe (fun () ->
+      let (_ : Z.committed) = commit_ok zone (invite_draft ()) in
+      fail_append zone dirs (revoke_draft ~at_ms:(at_ms + 2));
+      Alcotest.(check (list string))
+        "the failed try is heard as a block"
+        [ "Recorded " ^ R.Kind.to_string R.Kind.Invite; "Held" ]
+        (List.rev_map publication_name !heard);
+      let (_ : Z.committed) = commit_ok zone (revoke_draft ~at_ms:(at_ms + 3)) in
+      Alcotest.(check (list string))
+        "the retry is heard as its record"
+        [ "Recorded " ^ R.Kind.to_string R.Kind.Invite; "Held"; "Recorded " ^ R.Kind.to_string R.Kind.Invite ]
+        (List.rev_map publication_name !heard));
+    let (_ : Z.committed) =
+      commit_ok zone (invite_draft ~at_ms:(at_ms + 4) ~invite_id:second_invite_id ~token:"token-2" ())
+    in
+    Alcotest.(check int) "a removed subscriber hears nothing more" 3 (List.length !heard))
+;;
+
 (* The zone with a ring of the access changes, as the account server opens it. *)
 let open_zone_keeping dirs =
   match Authz_change_view.create ~capacity:50 with
@@ -2278,6 +2311,10 @@ let () =
             "a retried revocation closes its blocks"
             `Quick
             a_retried_revocation_closes_its_blocks
+        ; Alcotest.test_case
+            "a subscriber hears each published state"
+            `Quick
+            a_subscriber_hears_each_published_state
         ; Alcotest.test_case
             "the ring holds the changes of the log and of a commit"
             `Quick

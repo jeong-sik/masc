@@ -3,7 +3,7 @@
     branches so the extracted module compiles cleanly under MASC's
     [-w +4+32+69 -w +33+37 -warn-error +a] policy. *)
 
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascKeeperStateMachine Require Import KeeperStateMachineLaws.
 
 Unset Extraction Optimize.

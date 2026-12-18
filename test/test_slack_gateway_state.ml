@@ -334,7 +334,10 @@ let test_reaction_on_the_bots_message_is_a_turn () =
   let turn policy = List.mem "emit_event" (effects policy) in
   check bool "under the default policy" true (turn S.Mention_or_thread);
   check bool "only of the user User_only names" false (turn (S.User_only "UOWNER"));
-  check bool "and of that user" true (turn (S.User_only "U1"))
+  check bool "and of that user" true (turn (S.User_only "U1"));
+  check bool "never under Mention_only" false (turn S.Mention_only);
+  check bool "where it is only counted" true
+    (List.mem "emit_ambient" (effects S.Mention_only))
 
 let test_self_reaction_dropped () =
   let t = full_connect_config (cfg ~policy:S.All ~bot_user_id:"UBOT" ()) in

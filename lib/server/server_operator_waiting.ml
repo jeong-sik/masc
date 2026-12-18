@@ -34,24 +34,15 @@ let source_name = function
   | Goal_confirmations -> "Goal confirmations"
 ;;
 
-let is_operators_keeper keeper_name =
-  match Runtime_account_access.engine_keeper_admission keeper_name with
-  | Runtime_account_access.Registered_operator_keeper -> Ok true
-  | Runtime_account_access.Active_person_keeper _
-  | Runtime_account_access.Owner_disabled _
-  | Runtime_account_access.Unregistered_keeper -> Ok false
-  | Runtime_account_access.Authz_uncertain ->
-    Error "the authorization zone cannot say whose Keeper asks"
-;;
-
-(* [read entry] for each entry of the operator's Keepers, in order. *)
-let of_operators_keepers ~keeper_name ~read entries =
+(* [read entry] for each entry whose wait is pushed, in order: the dashboard's
+   rows say the same of each wait. *)
+let pushed_entries ~wait ~read entries =
   let open Result.Syntax in
   List.fold_left
     (fun found entry ->
        let* found = found in
-       let+ operators = is_operators_keeper (keeper_name entry) in
-       if operators then List.rev_append (read entry) found else found)
+       let+ pushed = Operator_wait_push.pushed (wait entry) in
+       if pushed then List.rev_append (read entry) found else found)
     (Ok [])
     entries
   |> Result.map List.rev
@@ -88,14 +79,17 @@ let questions ~base_path =
            Error (Keeper_ask_store.read_error_to_string error))
       (Ok []) logs
   in
-  of_operators_keepers (List.rev owned) ~keeper_name:fst ~read:(fun (keeper_name, rows) ->
+  pushed_entries (List.rev owned)
+    ~wait:(fun (keeper_name, _) -> Operator_wait_push.Keepers_wait keeper_name)
+    ~read:(fun (keeper_name, rows) ->
     List.filter_map (open_question ~keeper_name) rows)
 ;;
 
 let held_tool_calls ~base_path =
   Keeper_tool_approval_registry.pending ~base_path (Keeper_tool_approval_registry.shared ())
-  |> of_operators_keepers
-       ~keeper_name:(fun (held : Keeper_tool_approval_registry.pending) -> held.keeper_name)
+  |> pushed_entries
+       ~wait:(fun (held : Keeper_tool_approval_registry.pending) ->
+         Operator_wait_push.Keepers_wait held.keeper_name)
        ~read:(fun (held : Keeper_tool_approval_registry.pending) ->
          [ Held_tool_call
              { approval_id = held.approval_id
@@ -111,10 +105,12 @@ let gate_requests ~base_path =
     Keeper_approval_queue.list_pending_entries_for_workspace ~base_path
     |> Result.map_error Keeper_approval_queue_result.storage_error_to_string
   in
-  List.filter (Keeper_gate_person.waits_for_person ~base_path) rows
-  |> of_operators_keepers
-       ~keeper_name:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
-         row.keeper_name)
+  let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
+  rows
+  |> pushed_entries
+       ~wait:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
+         Operator_wait_push.Gate_request
+           { keeper_name = row.keeper_name; waits_for_person = waits_for_person row })
        ~read:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
          [ Gate_request
              { approval_id = row.id; keeper_name = row.keeper_name; tool_name = row.tool_name }
@@ -122,12 +118,17 @@ let gate_requests ~base_path =
 ;;
 
 let goal_confirmations ~config =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Goal_store.list_goals_result config ~phase:Goal_phase.Awaiting_confirmation ())
-  |> Result.map_error Goal_store.unavailable_to_string
-  |> Result.map
-       (List.map (fun (goal : Goal_store.goal) ->
-          Goal_confirmation { goal_id = goal.id; title = goal.title }))
+  let open Result.Syntax in
+  let* pushed = Operator_wait_push.pushed Operator_wait_push.Goal_confirmation in
+  if not pushed
+  then Ok []
+  else
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Goal_store.list_goals_result config ~phase:Goal_phase.Awaiting_confirmation ())
+    |> Result.map_error Goal_store.unavailable_to_string
+    |> Result.map
+         (List.map (fun (goal : Goal_store.goal) ->
+            Goal_confirmation { goal_id = goal.id; title = goal.title }))
 ;;
 
 let current ~(config : Workspace.config) source =
@@ -166,8 +167,27 @@ let changes ~before ~after =
   @ List.filter_map (fun item -> if lacks after item then Some (Ended item) else None) before
 ;;
 
+let source_of_item = function
+  | Question { ask_id = (_ : string); keeper_name = (_ : string); prompts = (_ : string list) } ->
+    Questions
+  | Held_tool_call { approval_id = (_ : string); keeper_name = (_ : string); tool_name = (_ : string) }
+    -> Held_tool_calls
+  | Gate_request { approval_id = (_ : string); keeper_name = (_ : string); tool_name = (_ : string) } ->
+    Gate_requests
+  | Goal_confirmation { goal_id = (_ : string); title = (_ : string) } -> Goal_confirmations
+;;
+
+(* [HitlSourceKey] in dashboard/src/shell/shell-state.ts. *)
+let dashboard_source = function
+  | Questions -> "asks"
+  | Held_tool_calls -> "approvals"
+  | Gate_requests -> "gate"
+  | Goal_confirmations -> "planning"
+;;
+
 (* One notice slot per wait, so the end of a wait takes away its own notice. *)
-let group item = "masc-waiting-" ^ Digest.to_hex (Digest.string (inbox_path item))
+let topic item = Digest.to_hex (Digest.string (inbox_path item))
+let group item = "masc-waiting-" ^ topic item
 
 let subtitle = function
   | Question { keeper_name; ask_id = (_ : string); prompts = (_ : string list) } ->
@@ -188,10 +208,22 @@ let message = function
   | Goal_confirmation { title; goal_id = (_ : string) } -> title
 ;;
 
+type notice =
+  { path : string
+  ; title : string
+  ; body : string
+  ; topic : string
+  }
+
+let notice item =
+  { path = inbox_path item; title = subtitle item; body = message item; topic = topic item }
+;;
+
 let tell_operator = function
   | Began item ->
-    Notify.notify_operator ~group:(group item) ~dashboard_path:(inbox_path item)
-      ~subtitle:(subtitle item) ~message:(message item) ~sound:true
+    let { path; title; body; topic = (_ : string) } = notice item in
+    Notify.notify_operator ~group:(group item) ~dashboard_path:path ~subtitle:title ~message:body
+      ~sound:true
   | Ended item -> Notify.withdraw_operator_notice ~group:(group item)
 ;;
 
@@ -230,7 +262,25 @@ let source_of_input : Server_observation_input.t -> source option = function
   | Operator_judgment _ -> None
 ;;
 
-let install ~sw ~(config : Workspace.config) ~tell_operator =
+(* A fiber of its own for each teller: a notifier that runs to its bound
+   holds back neither the next read nor another teller. *)
+let queue_for ~sw teller =
+  let told = Eio.Stream.create max_int in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let rec tell_next () =
+      (match teller (Eio.Stream.take told) with
+       | () -> ()
+       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+       | exception exn ->
+         Log.Server.warn "operator waiting: telling the operator failed: %s"
+           (Printexc.to_string exn));
+      tell_next ()
+    in
+    tell_next ());
+  Eio.Stream.add told
+;;
+
+let install ~sw ~(config : Workspace.config) ~tellers =
   let read source =
     let unread detail =
       Log.Server.warn "operator waiting: %s unread: %s" (source_name source) detail;
@@ -242,20 +292,8 @@ let install ~sw ~(config : Workspace.config) ~tell_operator =
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception exn -> unread (Printexc.to_string exn)
   in
-  (* A fiber of its own: a notifier that runs to its bound does not hold the
-     next read. *)
-  let told = Eio.Stream.create max_int in
-  Eio.Fiber.fork_daemon ~sw (fun () ->
-    let rec tell_next () =
-      (match tell_operator (Eio.Stream.take told) with
-       | () -> ()
-       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-       | exception exn ->
-         Log.Server.warn "operator waiting: telling the operator failed: %s"
-           (Printexc.to_string exn));
-      tell_next ()
-    in
-    tell_next ());
+  let queues = List.map (queue_for ~sw) tellers in
+  let tell change = List.iter (fun add -> add change) queues in
   (* One pending wake per list: changes announced while it is read are read
      together next. An input arrives on the domain that published it and must
      not block, so the check and the add are one step. *)
@@ -276,7 +314,7 @@ let install ~sw ~(config : Workspace.config) ~tell_operator =
        let rec watch before =
          Eio.Stream.take pending;
          let after = Option.value (read source) ~default:before in
-         List.iter (Eio.Stream.add told) (changes ~before ~after);
+         List.iter tell (changes ~before ~after);
          watch after
        in
        let at_start = Option.value (read source) ~default:[] in

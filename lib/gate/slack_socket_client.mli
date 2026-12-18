@@ -24,6 +24,7 @@ val run :
   env:Eio_unix.Stdenv.base ->
   identity:identity ->
   app_token:string ->
+  ping_every_s:float ->
   trigger_policy:(unit -> trigger_policy) ->
   on_event:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
   on_ambient:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
@@ -45,16 +46,21 @@ val run :
     - [app_token] is the Slack app-level token ([xapp-...]) used for
       [apps.connections.open] (the WSS URL fetch). It is never sent over the
       wire to Slack after that — the URL itself carries the credential.
+    - [ping_every_s] (more than zero) is how often each connection sends a
+      WebSocket Ping. When that long passes after a Ping with no frame from
+      Slack, the connection counts as closed and the app reconnects
+      ({!Discord_wss_connection.Ping_every}).
     - The bot's own Slack user id from [identity] gates [mentions_bot] on
       inbound [message] events. The bot token ([xoxb-...]) for outbound REST
       is the senders' concern, not this loop's.
     - [on_event] receives [Message_create] / [App_mention] events that pass the
-      trigger policy, and a [Reaction_added] on a message the bot wrote.
+      trigger policy, and a [Reaction_added] on a message the bot wrote that
+      the policy takes as a turn (none under [Mention_only]).
       Ignored events do not start a turn.
     - [on_ambient] receives the record-only lane (parity with the Discord gateway): human
       [Message_create] events that failed the trigger policy and
-      [Reaction_added] events on other messages from users other than the
-      bot itself. It must
+      [Reaction_added] events from users other than the bot itself that the
+      policy does not take as a turn. It must
       not start a turn.
     - [on_thread_message] receives a person's thread reply that the trigger
       policy left to the host ({!Slack_gateway_state.Emit_thread_message}).

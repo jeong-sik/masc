@@ -33,22 +33,20 @@ val error_to_string : error -> string
 (** Three. *)
 val attempts : int
 
-(** [link zone ~person ~draw identity] links the Slack account of
-    [identity] to [person], as the human principal [person], and gives the id
+(** [link zone ~person ~draw account] links [account] to [person], as the human principal [person], and gives the id
     of the link. [draw ()] gives the text of the id, which {!Authz_id} takes
     when it is 1 to 255 bytes of ASCII letters, digits, [.], [_], [:] and
     [-], and not [.] or [..]. The server draws 64 random lowercase hex
     characters ({!Random_id.hex} of 32 bytes).
 
-    The account comes only from a verified ID token
-    ({!Oidc_slack.verified_identity}): a link lets that Slack account act as
-    [person] through a Slack app, so a team id and a user id that a request
-    wrote must never name it. *)
+    The account is one that Slack vouched for ({!Slack_account.t}): a link
+    lets that Slack account act as [person] through a Slack app, so a team
+    id and a user id that a request wrote must never name it. *)
 val link
   :  Authz_zone.t
   -> person:Authz_types.User_id.t
   -> draw:(unit -> string)
-  -> Oidc_slack.verified_identity
+  -> Slack_account.t
   -> (Authz_types.Slack_link_id.t, error) result
 
 (** [unlink zone ~person link_id] ends a live link of [person], as the human
@@ -63,9 +61,9 @@ val unlink
     their account; the others refuse. *)
 type owner_refusal =
   | Not_linked  (** No live link names the Slack account. *)
-  | Link_revocation_pending
+  | Link_revocation_pending of Authz_types.User_id.t
       (** An unlink of the link was given up before it reached the log
-          (design 8.3). *)
+          (design 8.3). The link still names this person. *)
   | Principal_inactive of Authz_types.User_id.t
       (** The owner of the link is disabled. A deleted owner has no live link
           and is [Not_linked]. *)

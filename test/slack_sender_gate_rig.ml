@@ -19,7 +19,6 @@ let other_keeper = "sol"
 let other_channel = "C456"
 let team = "T0TEAM1"
 let host_team = "T0HOST"
-let base_url = "https://masc.example"
 
 (* ---- the Slack side, as test_slack_sender_access plays it ---- *)
 
@@ -52,7 +51,7 @@ let proof account =
 let link (f : F.t) ~person ~account =
   Authz_slack_link.link f.zone ~person
     ~draw:(fun () -> "link-" ^ String.lowercase_ascii account)
-    (proof account)
+    (Slack_account.of_id_token (proof account))
 ;;
 
 (* ---- the gateway, with what it would send caught ---- *)
@@ -88,6 +87,13 @@ type t =
   ; asked : asked list ref  (** The same turns, newest first. *)
   ; ephemerals : string list ref  (** Newest first. *)
   ; looked_up : string list ref  (** Slack ids [users.info] was asked for. *)
+  ; user_directory : Slack_user_directory.t
+        (** What [users.info] says: [robot] is a bot, [of_no_workspace] has
+            no workspace, everyone else is a person of [team]. *)
+  ; resolve :
+      Slack_user_directory.t option -> Gw.slack_event -> (Gw.slack_event, Gw.ingress_refusal) result
+        (** What every socket event passes before its path
+            ({!G.For_testing.with_sender_team}), with the rig's clock. *)
   ; prompts_sent : int ref
   ; context_cache : Slack_context_cache.t
   ; drain : unit -> unit  (** Runs what both Keepers' lanes hold. *)
@@ -119,7 +125,6 @@ let bind ~channel_id ~keeper_name =
 
 let with_rig f =
   with_temp_base @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some base_url) @@ fun () ->
   Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "") @@ fun () ->
   bind ~channel_id:channel ~keeper_name:keeper;
   bind ~channel_id:other_channel ~keeper_name:other_keeper;
@@ -245,6 +250,9 @@ let with_rig f =
     ; asked
     ; ephemerals
     ; looked_up
+    ; user_directory
+    ; resolve =
+        (fun user_directory ev -> G.For_testing.with_sender_team ~clock ?user_directory ev)
     ; prompts_sent
     ; context_cache
     ; drain = (fun () -> List.iter drain_lane [ keeper; other_keeper ])
@@ -303,6 +311,8 @@ let ignored_label = function
   | Gw.Sender_not_linked -> "sender_not_linked"
   | Gw.Sender_not_allowed -> "sender_not_allowed"
   | Gw.Sender_unjudged -> "sender_unjudged"
+  | Gw.Link_code_sent -> "link_code_sent"
+  | Gw.Guest_code_sent -> "guest_code_sent"
   | Gw.Observational_event -> "observational"
   | Gw.Unbound_channel -> "unbound_channel"
   | Gw.Bot_echo -> "bot_echo"
@@ -324,11 +334,20 @@ let notice_of : type paths. paths Server_slack_sender_gate.verdict -> string = f
   | Server_slack_sender_gate.Guest_admitted _ -> fail "nothing is told"
 ;;
 
-(* What a turned-away writer on the turn path is told for [decision]. *)
-let told decision =
+(* Whom a writer to [keeper] in [team] is told to ask: the Admin, the one
+   Admin there with a linked account. *)
+let keeper_givers =
+  match Authz_types.Slack_user_id.of_string "U0ADMIN1" with
+  | Ok account -> Slack_sender_access.Granters [ account ]
+  | Error (_ : Authz_id.error) -> fail "U0ADMIN1 is no Slack user id"
+;;
+
+(* What a turned-away writer to [keeper] on the turn path is told for
+   [decision]. [by_direct_message]: the writer wrote in a direct message, or
+   the app's direct messages in the channel's workspace reach [keeper]. *)
+let told ~by_direct_message decision =
   notice_of
     (Server_slack_sender_gate.verdict ~path:Server_slack_sender_gate.Turn
-       ~link_page:
-         (Server_slack_sender_gate.link_page_url ~base_url:(Some base_url) ~sender_team_id:(Some team))
+       ~asked:(fun () -> { Server_slack_sender_gate.givers = keeper_givers; by_direct_message })
        decision)
 ;;

@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascTurnLog Require Import TurnLogLaws.
 
 (* Signed input checks belong to the wire and store adapters. *)

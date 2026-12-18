@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<1fa91573fd72aad07464d27c12f289f3>>
+ * @generated SignedSource<<c5a0ee3e78da0a47db635114e4c5c6d3>>
  * @lightSyntaxTransform
  */
 
@@ -72,6 +72,13 @@ v3 = {
 v4 = {
   "alias": null,
   "args": null,
+  "kind": "ScalarField",
+  "name": "pushedToOperator",
+  "storageKey": null
+},
+v5 = {
+  "alias": null,
+  "args": null,
   "concreteType": "GoalPhase",
   "kind": "LinkedField",
   "name": "phase",
@@ -87,7 +94,7 @@ v4 = {
   ],
   "storageKey": null
 },
-v5 = {
+v6 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -181,7 +188,8 @@ return {
                       (v1/*:: as any*/),
                       (v2/*:: as any*/),
                       (v3/*:: as any*/),
-                      (v4/*:: as any*/)
+                      (v4/*:: as any*/),
+                      (v5/*:: as any*/)
                     ],
                     "args": null,
                     "argumentDefinitions": []
@@ -193,7 +201,7 @@ return {
             "type": "PlanningSnapshot",
             "abstractKey": null
           },
-          (v5/*:: as any*/)
+          (v6/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -231,6 +239,7 @@ return {
                   (v2/*:: as any*/),
                   (v3/*:: as any*/),
                   (v4/*:: as any*/),
+                  (v5/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -245,19 +254,19 @@ return {
             "type": "PlanningSnapshot",
             "abstractKey": null
           },
-          (v5/*:: as any*/)
+          (v6/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "c17b5388f2adfb3e01e9d26df8726cad",
+    "cacheID": "e11182efa88cf52a52e08fb0eb724071",
     "id": null,
     "metadata": {},
     "name": "ShellPlanningAwaitingGoalsQuery",
     "operationKind": "query",
-    "text": "query ShellPlanningAwaitingGoalsQuery {\n  planning {\n    __typename\n    ... on PlanningSnapshot {\n      goals {\n        ...ShellAwaitingGoal_goal\n        id\n      }\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n  }\n}\n\nfragment ShellAwaitingGoal_goal on Goal {\n  goalId\n  title\n  updatedAt\n  phase {\n    kind\n  }\n}\n"
+    "text": "query ShellPlanningAwaitingGoalsQuery {\n  planning {\n    __typename\n    ... on PlanningSnapshot {\n      goals {\n        ...ShellAwaitingGoal_goal\n        id\n      }\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n  }\n}\n\nfragment ShellAwaitingGoal_goal on Goal {\n  goalId\n  title\n  updatedAt\n  pushedToOperator\n  phase {\n    kind\n  }\n}\n"
   }
 };
 })();

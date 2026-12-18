@@ -184,6 +184,10 @@ type auth_test_ok = {
   team_name : string option;
   bot_id : string option;
       (** The bot's [B...] id: {!bots_info} reads its app id from it. *)
+  granted_scopes : string list option;
+      (** The scopes Slack named in the answer's [x-oauth-scopes] header, in
+          its order. [None] when the answer had no such header: unknown, not
+          none. *)
 }
 
 val auth_test :
@@ -205,6 +209,7 @@ val build_auth_test_request :
 
 val parse_auth_test_response :
   status:int ->
+  headers:(string * string) list ->
   body:string ->
   (auth_test_ok, error) result
 (** Classifies an [auth.test] response. Non-2xx HTTP status is [Http_status];
@@ -335,6 +340,9 @@ val parse_users_info_response :
 type history_message = {
   ts : string;
   user_id : string option;   (** Absent when the author is an app/bot. *)
+  team_id : string option;
+  (** The writer's workspace when the message names one
+      ({!Slack_writer_team.of_message}); [None] otherwise. *)
   bot_id : string option;    (** Present for app/bot authors. *)
   subtype : string option;   (** Present for message_changed, joins, … *)
   thread_ts : string option; (** Present when this is a thread reply. *)
@@ -445,6 +453,34 @@ val conversations_replies :
   (conversations_replies_ok, error) result
 (** One page of [conversations.replies]. Pagination belongs to the caller,
     using [next_cursor]. *)
+
+(** {1 A channel read for a Keeper}
+
+    [conversations.history] again, read when a Keeper asks for a channel's
+    recent messages: newest first, each message with its files and
+    reactions as {!conversations_replies} gives them. Slack leaves a
+    thread's replies out of the channel's history, except one also sent to
+    the channel; a message whose [thread_ts] is its own [ts] opens a thread.
+    The page continues only by [next_cursor], read strictly as a thread's
+    is, and the poller's time window is not used. *)
+
+type channel_messages_ok = thread_message messages_page
+
+val parse_channel_messages_response :
+  status:int -> body:string -> (channel_messages_ok, error) result
+
+val channel_messages :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  ?limit:int ->
+  ?cursor:string ->
+  unit ->
+  (channel_messages_ok, error) result
+(** One page of a channel's messages. Pagination belongs to the caller,
+    using [next_cursor]. Needs the history scope of the conversation kind,
+    as {!conversations_replies} does. *)
 
 val build_thread_message_request :
   token:string ->
@@ -565,6 +601,43 @@ val parse_remove_reaction_response :
   Masc_http_client.response -> (removal_outcome, add_reaction_error) result
 (** Classifies a [reactions.remove] response, reading [Retry-After] from its
     headers. *)
+
+(** {1 Channels the bot is in ([users.conversations])} *)
+
+type conversation_type =
+  | Public_channel  (** Needs [channels:read]. *)
+  | Private_channel  (** Needs [groups:read]. *)
+
+type users_conversations_ok = {
+  channels : (string * string) list;
+      (** [(id, name)] of each channel on the page that has both. *)
+  next_cursor : string option;  (** [None] on the last page. *)
+}
+
+val build_users_conversations_request :
+  token:string ->
+  types:conversation_type ->
+  cursor:string option ->
+  string * (string * string) list * string
+(** Pure request builder for [users.conversations], exposed for unit tests. *)
+
+val parse_users_conversations_response :
+  status:int -> body:string -> (users_conversations_ok, error) result
+(** Pure response reader for [users.conversations], exposed for unit tests. *)
+
+val users_conversations :
+  ?clock:_ Eio.Time.clock ->
+  ?timeout_sec:float ->
+  token:string ->
+  types:conversation_type ->
+  cursor:string option ->
+  unit ->
+  (users_conversations_ok, error) result
+(** One page of the non-archived channels of one type that the bot is in.
+    A token without that type's read scope gets [missing_scope] as a typed
+    {!Slack_api} error. On HTTP 429 with a [Retry-After] no longer than the
+    default request timeout, it waits that long once and asks again; a second
+    429 is an {!Http_status}. *)
 
 (** {1 Private file download ([files:read])}
 

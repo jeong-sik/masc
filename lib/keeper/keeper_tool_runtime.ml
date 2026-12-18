@@ -27,6 +27,7 @@ type context =
        so async tools (masc_fusion) can route their completion wake back to
        the originating channel. [None] on non-connector turns and on callers
        without turn context (AGENT_CORE handler defaults, tests). *)
+  ; principal : Outside_text_writer.principal option
   ; gate_context : (unit -> Keeper_gate.causal_context) option
     (* Exact outer-turn evidence for contextual Gate judgment. Runtime handlers
        pass it through without inspecting the snapshot. *)
@@ -118,6 +119,7 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   | Tool_peer_artifact
   | Tool_artifact_read
   | Tool_skill_validate
+  | Tool_identity_link
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
   | Tool_skill_update
   | Tool_workspace_memory_read
@@ -231,6 +233,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) descrip
   | Tool_peer_artifact
   | Tool_artifact_read
   | Tool_skill_validate
+  | Tool_identity_link
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
   | Tool_skill_update
   | Tool_workspace_memory_read
@@ -340,11 +343,16 @@ let handle_in_process ctx descriptor args =
          ~draft_context:(Some (ctx.capability_surface, ctx.meta.name))
          ~config:ctx.config
          ~args)
+  | Tool_identity_link ->
+    Some
+      (Keeper_identity_link.handle ~config:ctx.config ~keeper_name:ctx.meta.name
+         ~dashboard_url:Notify.dashboard_url ~args)
   | Tool_artifact_draft ->
-    Some (Keeper_artifact_draft.handle ~base_path:ctx.config.base_path ~keeper:ctx.meta.name ~args ())
+    Some (Keeper_artifact_draft.handle ~base_path:ctx.config.base_path
+      ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~keeper:ctx.meta.name ~args ())
   | Tool_artifact_publish ->
     Some (Keeper_artifact_publish.handle ~base_path:ctx.config.base_path
-      ~author:ctx.meta.name ~args)
+      ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~author:ctx.meta.name ~args)
   | Tool_skill_publish ->
     Some
       (Keeper_skill_publish.handle
@@ -419,6 +427,10 @@ let handle_in_process ctx descriptor args =
       (Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
+         ~principal:
+           (match ctx.principal with
+            | Some principal -> principal
+            | None -> Outside_text_laws.Nobody)
          ~args)
   | Tool_surface_post ->
     Some

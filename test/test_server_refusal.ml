@@ -268,14 +268,14 @@ let test_json_wire_shapes () =
        ])
     body;
   let overridden =
-    R.make ~status:`Conflict C.Not_ready "MASC_HTTP_BASE_URL is not set"
+    R.make ~status:`Conflict C.Not_ready "transport.http_base_url is not set"
   in
   check int "status override honored" 409 (Httpun.Status.to_code overridden.status);
   check
     json_testable
     "overridden refusal JSON"
     (`Assoc
-       [ "error", `String "MASC_HTTP_BASE_URL is not set"
+       [ "error", `String "transport.http_base_url is not set"
        ; "code", `String "not_ready"
        ])
     (R.to_json overridden);
@@ -589,6 +589,26 @@ let test_expected_workspace () =
     "workspace_precondition_failed"
 ;;
 
+(* [Refusal_sentence.of_body] reads what [json] writes: one string member,
+   escaped for a terminal row; anything else is no sentence. *)
+let test_sentence_of_body () =
+  let sentence body = Masc.Refusal_sentence.of_body body in
+  check (option string) "written by json" (Some "no such keeper")
+    (sentence (Yojson.Safe.to_string (Server_refusal.json "no such keeper")));
+  check (option string) "with a code" (Some "busy")
+    (sentence
+       (Yojson.Safe.to_string
+          (Server_refusal.json ~code:Server_refusal.Code.Not_ready "busy")));
+  check (option string) "control characters escaped"
+    (Some (Masc.Tui_terminal_text.sanitize_terminal_text "red\027[31m"))
+    (sentence {|{"error":"red\u001b[31m"}|});
+  check (option string) "two error members" None (sentence {|{"error":"a","error":"b"}|});
+  check (option string) "not a string" None (sentence {|{"error":3}|});
+  check (option string) "no member" None (sentence {|{"code":"x"}|});
+  check (option string) "not an object" None (sentence {|"error"|});
+  check (option string) "not JSON" None (sentence "<html>")
+;;
+
 let () =
   run
     "server_refusal"
@@ -601,6 +621,7 @@ let () =
         ; test_case "of_masc_error exhaustive mapping" `Quick test_of_masc_error
         ; test_case "of_decode_error exhaustive mapping" `Quick test_of_decode_error
         ; test_case "expected_workspace and compat helper" `Quick test_expected_workspace
+        ; test_case "Refusal_sentence reads one string member" `Quick test_sentence_of_body
         ] )
     ]
 ;;

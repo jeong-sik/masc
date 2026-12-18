@@ -386,12 +386,9 @@ let parsed_body body =
    sentence of this command's own would cost the operator the only account of
    the refusal there is. *)
 let server_message body =
-  match parsed_body body with
-  | None -> body
-  | Some json ->
-    (match Json_util.assoc_string_opt "error" json with
-     | None -> body
-     | Some message -> message)
+  match Masc.Refusal_sentence.of_body body with
+  | Some message when not (String.equal (String.trim message) "") -> message
+  | Some (_ : string) | None -> body
 ;;
 
 (* The route names the keeper it acted on in every answer it gives. Without

@@ -102,7 +102,8 @@ describe('Shared HITL wire decoders (SSOT)', () => {
       question: 'Run?',
       because: 'guard',
       askedAt: 1700000000,
-      workspaceId: 'default',
+      timeoutSec: 600,
+      workspaceId: 'default', pushedToOperator: null,
       revision: '1',
     }
     pendingApprovals.value = [item]

@@ -2316,6 +2316,8 @@ id = "lounge"''',
         return offer["speech_only"]
 
     async def test_cover_song_waits_for_the_presenter_after_the_guest(self):
+        self._write_station(STATION_TOML.replace("[station]", "[station]\npanel_pickup_hold_seconds = 3600", 1))
+        self.config.reload_strict()
         invitation = await self._panel_conversation()
         for _ in range(2):
             self.clock.advance(8)
@@ -3260,6 +3262,7 @@ id = "lounge"''',
     def test_continuous_month_end_uses_actual_full_play_window(self):
         from dataclasses import replace
         from editorial import _preview
+        from models import TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS
         from station_breaks import Rotation, StationBreaks
         self._assign_editors()
         self._editor_reel()
@@ -3278,7 +3281,7 @@ id = "lounge"''',
         segment = self.air._start_station_break(continuous, st, boundary - 5, "continuous", boundary)
         self.assertEqual(segment["audio_file"], original.filename)
         self.assertEqual(segment["ends_at"], boundary + 5)
-        dec, jan, _ = _preview(continuous, tz, today, clips, self.air.breaks.library)
+        dec, jan, _ = _preview(continuous, tz, TIMED_WINDOW_SECONDS, TIMED_REST_SECONDS, today, clips, self.air.breaks.library)
         self.assertEqual(dec["inventory"].get("original", 0), 1)
         self.assertNotIn("original", dec["first_day_without_material"])
         self.assertNotIn("original", jan["inventory"])
@@ -3287,10 +3290,10 @@ id = "lounge"''',
         # A scheduled programme cut and a month restriction still apply.
         last = replace(st.channel("main").shows[0], start_hour=23, end_hour=24)
         scheduled = replace(continuous, shows=(last,))
-        dec = _preview(scheduled, tz, today, clips, self.air.breaks.library)[0]
+        dec = _preview(scheduled, tz, TIMED_WINDOW_SECONDS, TIMED_REST_SECONDS, today, clips, self.air.breaks.library)[0]
         self.assertNotIn("original", dec["inventory"])
         clips[index] = replace(clips[index], rotation=replace(clips[index].rotation, months=(12,)))
-        dec = _preview(continuous, tz, today, clips, self.air.breaks.library)[0]
+        dec = _preview(continuous, tz, TIMED_WINDOW_SECONDS, TIMED_REST_SECONDS, today, clips, self.air.breaks.library)[0]
         self.assertNotIn("original", dec["inventory"])
 
     async def test_calendar_notifies_recovery_after_a_delivered_outage(self):

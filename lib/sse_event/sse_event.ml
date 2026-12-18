@@ -27,6 +27,15 @@ let dashboard_observation_changed_payload_of_json json =
       Error detail
 ;;
 
+let dashboard_observation_topic_of_wire name =
+  match
+    Json.dashboard_observation_topic_of_string
+      (Yojson.Safe.to_string (`String name))
+  with
+  | topic -> Some topic
+  | exception (Atdgen_runtime.Oj_run.Error _ | Yojson.Json_error _) -> None
+;;
+
 (** Encode the typed [agent_failed] payload independently from its delivery
     envelope. *)
 let agent_failed_payload

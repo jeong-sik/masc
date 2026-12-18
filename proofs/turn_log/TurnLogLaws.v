@@ -1,7 +1,7 @@
 (** Keeper turn log and the Librarian's reader. A point is a unit
     boundary. A later Opened witnesses the head without consuming it.
     That witness is valid until the next Reset. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 Set Implicit Arguments.
 

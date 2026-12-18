@@ -8,12 +8,21 @@ module Paths = Keeper_chat_store_paths
 
 let ( let* ) = Result.bind
 
+let answer_row ~receipt = "msg-fork-" ^ Keeper_fork.digest (`String receipt)
+
+(* The spoken answer's row is named by the receipt of its send. Other
+   lines get a freshly minted id. *)
+let spoken_row (outcome:Keeper_fork.outcome) = match outcome with
+  | Keeper_fork_laws.Applied (_,receipt) -> Some (answer_row ~receipt)
+  | Proposed _ | Failed _ | Cancelled | Uncertain _ -> None
+;;
+
 let terminal d (outcome:Keeper_fork.outcome) =
   let verified (draft:Keeper_fork.draft) = D.verified d ~answer:draft.text in
   match Keeper_fork_laws.channel_history verified outcome with
-  | Some (Spoken draft) -> Ok (Chat.Role.Assistant,draft.text)
-  | Some Reply_unknown -> Ok (Chat.Role.Request_failure,"채널 답변의 전달 여부를 확인하지 못했습니다.")
-  | Some Reply_cancelled -> Ok (Chat.Role.Request_failure,"채널 답변을 취소했습니다.")
+  | Some (Spoken draft) -> Ok (Chat.Role.Assistant,draft.text,spoken_row outcome)
+  | Some Reply_unknown -> Ok (Chat.Role.Request_failure,"채널 답변의 전달 여부를 확인하지 못했습니다.",None)
+  | Some Reply_cancelled -> Ok (Chat.Role.Request_failure,"채널 답변을 취소했습니다.",None)
   | None -> Error "channel answer has no transcript line"
 ;;
 
@@ -58,8 +67,8 @@ let commit ~before_replay ~base_dir ~keeper_name ~still_current ~receipt
   let redaction = Keeper_chat_store_redaction.redaction_for ~base_dir ~keeper_name in
   let scrub = Keeper_secret_redaction.redact_text redaction in
   let ts = Time_compat.now () in
-  let line transcript_slot render =
-    let row_id = Codec.mint_message_id ~ts in
+  let line ?row_id transcript_slot render =
+    let row_id = match row_id with Some id -> id | None -> Codec.mint_message_id ~ts in
     let provenance = Key.{delivery_key;transcript_slot} in
     Lines.{transcript_slot;row_id;line=lazy (render ~message_id:row_id ~provenance)} in
   let speaker : Chat.speaker =
@@ -70,9 +79,10 @@ let commit ~before_replay ~base_dir ~keeper_name ~still_current ~receipt
     Codec.encode_line ~role:User ~message_id ~ts ~content ~provenance
       ~speaker ~surface:s.surface ?conversation_id:s.conversation_id
       ?workspace_id:s.workspace_id ?external_message_id:s.external_message_id
+      ?sender_workspace_id:(Keeper_continuation_channel.slack_sender_team_id s.continuation_channel)
       ~mentions:[] ~disposition:Fork_exchange ()) in
-  let role,answer = response in
-  let result = line Terminal_result (fun ~message_id ~provenance ->
+  let role,answer,row_id = response in
+  let result = line ?row_id Terminal_result (fun ~message_id ~provenance ->
     Codec.encode_line ~role ~message_id ~ts ~content:(scrub answer) ~provenance
       ~surface:s.surface ?conversation_id:s.conversation_id ~disposition:Fork_exchange ()) in
   if not (still_current ()) then Error "Keeper changed before transcript handoff"

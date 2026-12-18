@@ -929,7 +929,9 @@ let handle_with_outcome_for_owner
                         (Llm_provider.Types.Text (Yojson.Safe.to_string data)
                          :: image_blocks)
                       ()
-                    |> Keeper_tool_execution.of_tool_result))
+                    |> Keeper_tool_execution.of_tool_result
+                    |> Keeper_tool_execution.with_made_attachments
+                         (List.map (fun (meta, _, _) -> meta) persisted)))
           in
           walk None target_list))
 

@@ -40,6 +40,11 @@ type utility_decl = {
   gate_expr : string option;
 }
 
+type walk_decl = {
+  walk_id : FC.slug;
+  host_keeper : string;
+}
+
 type addon_catalog_entry = {
   run_id : string;
   installation_id : string;
@@ -53,6 +58,7 @@ type patch_context = {
   is_admin : bool;
   operator_authority : bool;
   utilities : utility_decl list;
+  walks : walk_decl list;
   mounted : FC.module_addr list;
   bays : BL.bay_pin list;
   cables : BL.cable_edge list;
@@ -271,6 +277,19 @@ let utility_pairs_of (utilities : utility_decl list) =
 let find_utility_decl (utilities : utility_decl list) (uid : FC.slug) =
   List.find_opt (fun (u : utility_decl) -> FC.equal_slug u.id uid) utilities
 
+let walk_ids_of (walks : walk_decl list) =
+  List.map (fun (w : walk_decl) -> w.walk_id) walks
+
+let declares_walk (ctx : patch_context) (wid : FC.slug) =
+  List.exists (fun (w : walk_decl) -> FC.equal_slug w.walk_id wid) ctx.walks
+
+(* A Keeper's guest jacks carry a guest's words to a walk of that Keeper and
+   the walk's answer back (RFC a-patch-cable-runs-a-named-keeper-walk §3.9).
+   A patch that declares no walk of the Keeper has no legal cable for them,
+   so its Keeper card does not offer them. *)
+let hosts_walk (ctx : patch_context) (keeper : string) =
+  List.exists (fun (w : walk_decl) -> String.equal w.host_keeper keeper) ctx.walks
+
 let find_addon_entry (ctx : patch_context) ~run_id ~installation_id =
   List.find_opt
     (fun (e : addon_catalog_entry) ->
@@ -343,14 +362,15 @@ let check_payload_refs (from_j : FC.out_jack) (to_j : FC.in_jack) =
   | Error err ->
       Error (Refuse_incompatible_payload_refs (FC.jack_error_to_string err))
 
-let validate_cable_jacks ~utilities (from_j : FC.out_jack) (to_j : FC.in_jack) =
-  match FC.validate_out_jack ~utilities from_j with
+let validate_cable_jacks ~utilities ~walks (from_j : FC.out_jack)
+    (to_j : FC.in_jack) =
+  match FC.validate_out_jack ~utilities ~walks from_j with
   | Error errs ->
       Error
         (Refuse_no_compatible_ports
            (String.concat "; " (List.map FC.jack_error_to_string errs)))
   | Ok () -> (
-      match FC.validate_in_jack ~utilities to_j with
+      match FC.validate_in_jack ~utilities ~walks to_j with
       | Error errs ->
           Error
             (Refuse_no_compatible_ports
@@ -435,7 +455,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
     (addr : FC.module_addr) : intake_option list =
   let opt p label = { key = FC.out_port_to_string p; label } in
   match addr with
-  | FC.Mod_keeper _ ->
+  | FC.Mod_keeper keeper ->
       if for_splice then
         [ opt FC.Out_turn_closed "턴 종료 (turn_closed)" ]
       else
@@ -451,6 +471,12 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           opt FC.Out_approval_rejected "도구 승인 거절 (approval_rejected)";
         ]
         @ check_out_options
+        (* Last, so the output a Keeper card offers first stays the end of
+           its turn. *)
+        @
+        if hosts_walk ctx keeper then
+          [ opt FC.Out_guest_message "손님 메시지 (guest_message)" ]
+        else []
   | FC.Mod_group _ -> group_out_options
   | FC.Mod_goal _ ->
       [
@@ -528,9 +554,22 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           List.map
             (fun br -> opt (FC.Out_switch_branch br) ("분기: " ^ br))
             branches)
-  (* The dock does not read the patch's walks yet, so a walk card offers no
-     output (RFC a-patch-cable-runs-a-named-keeper-walk §6 layer 4). *)
-  | FC.Mod_walk _ -> []
+  | FC.Mod_walk wid ->
+      if declares_walk ctx wid then
+        [
+          opt FC.Out_walk_answered "답함 (answered)";
+          opt FC.Out_walk_blocked "검토에서 막힘 (blocked)";
+          opt FC.Out_walk_failed "실패 (failed)";
+        ]
+      else []
+
+(* The answer jack is an operator port, like a walk's [in.run]. A Keeper
+   spliced into a cable is woken by it and passes on the end of that turn
+   ([candidate_out_options ~for_splice]); an answer to its guests starts no
+   turn, so a splice takes the inbox only. *)
+let takes_guest_reply ~(for_splice : bool) (ctx : patch_context)
+    (keeper : string) =
+  (not for_splice) && hosts_walk ctx keeper && can_use_operator_ports ctx
 
 type in_candidates_result =
   | In_output_only
@@ -543,14 +582,21 @@ type in_candidates_result =
       is_group : bool;
     }
 
-let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
+let candidate_in_options ~(for_splice : bool) (ctx : patch_context)
+    (addr : FC.module_addr) =
+  let in_opt p label = { key = FC.in_port_to_string p; label } in
   match addr with
-  | FC.Mod_keeper _ ->
+  | FC.Mod_keeper keeper ->
+      let guest_reply =
+        if takes_guest_reply ~for_splice ctx keeper then
+          [ in_opt FC.In_guest_reply "손님에게 답장 (guest_reply)" ]
+        else []
+      in
       In_available
         {
-          options = [ { key = "inbox"; label = "받은함 (inbox)" } ];
+          options = { key = "inbox"; label = "받은함 (inbox)" } :: guest_reply;
           default_key = Some "inbox";
-          has_operator_option = false;
+          has_operator_option = not (List.is_empty guest_reply);
           is_group = false;
         }
   | FC.Mod_group _ ->
@@ -627,8 +673,17 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
               has_operator_option = false;
               is_group = false;
             })
-  (* As its outputs: §6 layer 4 gives the dock the patch's walks. *)
-  | FC.Mod_walk _ -> In_empty
+  | FC.Mod_walk wid ->
+      if not (declares_walk ctx wid) then In_empty
+      else if can_use_operator_ports ctx then
+        In_available
+          {
+            options = [ in_opt FC.In_walk_run "실행 (run)" ];
+            default_key = Some (FC.in_port_to_string FC.In_walk_run);
+            has_operator_option = true;
+            is_group = false;
+          }
+      else In_blocked_by_authority
   | FC.Mod_goal _
   | FC.Mod_tasks
   | FC.Mod_verifier
@@ -657,12 +712,18 @@ type card_in_jacks =
   | Card_in_polyphonic_group
   | Card_in_finite of FC.in_jack list
 
-let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
-    card_in_jacks =
+let concrete_card_in_jacks ~(for_splice : bool) (ctx : patch_context)
+    (dst_addr : FC.module_addr) : card_in_jacks =
   match dst_addr with
   | FC.Mod_group _ -> Card_in_polyphonic_group
-  | FC.Mod_keeper _ ->
-      Card_in_finite [ { FC.target = dst_addr; FC.port = FC.In_keeper_inbox } ]
+  | FC.Mod_keeper keeper ->
+      let guest_reply =
+        if takes_guest_reply ~for_splice ctx keeper then
+          [ { FC.target = dst_addr; FC.port = FC.In_guest_reply } ]
+        else []
+      in
+      Card_in_finite
+        ({ FC.target = dst_addr; FC.port = FC.In_keeper_inbox } :: guest_reply)
   | FC.Mod_fusion _ ->
       if can_use_operator_ports ctx then
         Card_in_finite
@@ -698,8 +759,10 @@ let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
       | Some { kind = FC.Util_gate | FC.Util_switch _ | FC.Util_fusion_seat; _ } ->
           Card_in_finite
             [ { FC.target = dst_addr; FC.port = FC.In_utility_trigger } ])
-  (* As its outputs: §6 layer 4 gives the dock the patch's walks. *)
-  | FC.Mod_walk _ -> Card_in_finite []
+  | FC.Mod_walk wid ->
+      if declares_walk ctx wid && can_use_operator_ports ctx then
+        Card_in_finite [ { FC.target = dst_addr; FC.port = FC.In_walk_run } ]
+      else Card_in_finite []
   | FC.Mod_goal _
   | FC.Mod_tasks
   | FC.Mod_verifier
@@ -758,8 +821,16 @@ let check_candidate_cable_pairs ~(cables : BL.cable_edge list)
                           (FC.out_jack_to_string ok_out)
                           (FC.in_jack_to_string ok_in))))))
 
-let option_is_operator (o : intake_option) =
-  String.equal o.key "deliberate" || String.starts_with ~prefix:"act:" o.key
+(* An option's key is the port name its card's jack parses from, so the port
+   itself says whether it takes operator authority. A key that names no port
+   alone (a group's [quorum], which needs its count) is no operator port. *)
+let option_is_operator (dst_addr : FC.module_addr) (o : intake_option) =
+  match
+    FC.parse_in_jack
+      (Printf.sprintf "%s.in.%s" (FC.module_addr_to_string dst_addr) o.key)
+  with
+  | Ok in_j -> FC.requires_operator_authority_in_port in_j.FC.port
+  | Error _ -> false
 
 let filter_in_options_for_out ~(cables : BL.cable_edge list)
     (out_j : FC.out_jack) (dst_addr : FC.module_addr)
@@ -882,6 +953,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
     Error (Refuse_invalid_subject_target_pair "schedule is unavailable")
   else
   let util_pairs = utility_pairs_of ctx.utilities in
+  let walk_ids = walk_ids_of ctx.walks in
   match subject with
   | Drag_module_bound addr -> (
       match target with
@@ -925,7 +997,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                      (Printf.sprintf "%s cannot splice onto a cable (no In jack)"
                         (FC.module_addr_to_string addr)))
               else (
-                match candidate_in_options ctx addr with
+                match candidate_in_options ~for_splice:true ctx addr with
                 | In_output_only ->
                     Error
                       (Refuse_output_only_target (FC.module_addr_to_string addr))
@@ -951,7 +1023,9 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                               not (String.equal e.BL.id cable_id))
                             ctx.cables
                         in
-                        let card_ins = concrete_card_in_jacks ctx addr in
+                        let card_ins =
+                          concrete_card_in_jacks ~for_splice:true ctx addr
+                        in
                         let splice_outs =
                           concrete_out_jacks ~for_splice:true ctx addr
                         in
@@ -1066,7 +1140,9 @@ let evaluate_target_compatibility ~(ctx : patch_context)
   | Drag_cable_from_jack out_j when legacy_output out_j ->
       Error (Refuse_no_compatible_ports (FC.out_jack_to_string out_j))
   | Drag_cable_from_jack out_j -> (
-      match FC.validate_out_jack ~utilities:util_pairs out_j with
+      match
+        FC.validate_out_jack ~utilities:util_pairs ~walks:walk_ids out_j
+      with
       | Error errs ->
           Error
             (Refuse_no_compatible_ports
@@ -1079,7 +1155,10 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                   (Refuse_output_only_target
                      (FC.module_addr_to_string in_j.FC.target))
               else
-                match FC.validate_in_jack ~utilities:util_pairs in_j with
+                match
+                  FC.validate_in_jack ~utilities:util_pairs ~walks:walk_ids
+                    in_j
+                with
                 | Error errs ->
                     Error
                       (Refuse_no_compatible_ports
@@ -1109,7 +1188,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                           in
                           check_cycles_with_edges ctx edges)
           | Snap_in_card dst_addr -> (
-              match candidate_in_options ctx dst_addr with
+              match candidate_in_options ~for_splice:false ctx dst_addr with
               | In_output_only ->
                   Error
                     (Refuse_output_only_target
@@ -1126,7 +1205,8 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                   match
                     check_candidate_cable_pairs ~cables:ctx.cables
                       ~out_jacks:[ out_j ]
-                      ~card_ins:(concrete_card_in_jacks ctx dst_addr)
+                      ~card_ins:
+                        (concrete_card_in_jacks ~for_splice:false ctx dst_addr)
                   with
                   | Error reason -> Error reason
                   | Ok () ->
@@ -1153,7 +1233,10 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                   (Refuse_output_only_target
                      (FC.module_addr_to_string in_j.FC.target))
               else
-                match FC.validate_in_jack ~utilities:util_pairs in_j with
+                match
+                  FC.validate_in_jack ~utilities:util_pairs ~walks:walk_ids
+                    in_j
+                with
                 | Error errs ->
                     Error
                       (Refuse_no_compatible_ports
@@ -1181,7 +1264,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                           in
                           check_cycles_with_edges ctx edges)
           | Snap_in_card dst_addr -> (
-              match candidate_in_options ctx dst_addr with
+              match candidate_in_options ~for_splice:false ctx dst_addr with
               | In_output_only ->
                   Error
                     (Refuse_output_only_target
@@ -1198,7 +1281,8 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                   match
                     check_candidate_cable_pairs ~cables:ctx.cables
                       ~out_jacks:src_out_jacks
-                      ~card_ins:(concrete_card_in_jacks ctx dst_addr)
+                      ~card_ins:
+                        (concrete_card_in_jacks ~for_splice:false ctx dst_addr)
                   with
                   | Error reason -> Error reason
                   | Ok () ->
@@ -1455,7 +1539,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
           ctx.cables
       in
       let in_qs =
-        match candidate_in_options ctx addr with
+        match candidate_in_options ~for_splice:true ctx addr with
         | In_available { options; default_key; has_operator_option; is_group } ->
             let options, default_key, has_op =
               match orig_opt with
@@ -1465,7 +1549,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
                     filter_in_options_for_out ~cables:kept orig.BL.from_jack addr
                       options default_key
                   in
-                  (f_opts, f_def, List.exists option_is_operator f_opts)
+                  (f_opts, f_def, List.exists (option_is_operator addr) f_opts)
             in
             let port_q =
               if List.length options >= 2 then
@@ -1685,13 +1769,13 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
       auth_q @ fb_qs
   | Drag_cable_from_jack out_j, Snap_in_card dst_addr ->
       let in_qs =
-        match candidate_in_options ctx dst_addr with
+        match candidate_in_options ~for_splice:false ctx dst_addr with
         | In_available { options; default_key; has_operator_option = _; is_group } ->
             let options, default_key =
               filter_in_options_for_out ~cables:ctx.cables out_j dst_addr options
                 default_key
             in
-            let has_op = List.exists option_is_operator options in
+            let has_op = List.exists (option_is_operator dst_addr) options in
             let port_q =
               if List.length options >= 2 then
                 [
@@ -1804,7 +1888,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
           []
       in
       let in_qs =
-        match candidate_in_options ctx dst_addr with
+        match candidate_in_options ~for_splice:false ctx dst_addr with
         | In_available { options; default_key; has_operator_option; is_group } ->
             let port_q =
               if List.length options >= 2 then
@@ -2304,9 +2388,9 @@ let resolve_cable_meta_from_answers ~answers ~use_feedback_answers ~is_feedback
           (fun exclude_actor -> { cable; wake; exclude_actor })
           (get_bool_answer ~default:default_exclude "exclude_actor" answers))
 
-let validate_splice_cables ~utilities (c_in : BL.cable_edge)
+let validate_splice_cables ~utilities ~walks (c_in : BL.cable_edge)
     (c_out : BL.cable_edge) : (unit, intake_error) result =
-  match FC.validate_out_jack ~utilities c_out.BL.from_jack with
+  match FC.validate_out_jack ~utilities ~walks c_out.BL.from_jack with
   | Error errs -> (
       match List.find_opt is_undeclared_switch_branch errs with
       | Some e ->
@@ -2319,11 +2403,15 @@ let validate_splice_cables ~utilities (c_in : BL.cable_edge)
                (Refuse_no_compatible_ports
                   (String.concat "; " (List.map FC.jack_error_to_string errs)))))
   | Ok () -> (
-      match validate_cable_jacks ~utilities c_in.BL.from_jack c_in.BL.to_jack with
+      match
+        validate_cable_jacks ~utilities ~walks c_in.BL.from_jack
+          c_in.BL.to_jack
+      with
       | Error reason -> Error (Commit_refused reason)
       | Ok () -> (
           match
-            validate_cable_jacks ~utilities c_out.BL.from_jack c_out.BL.to_jack
+            validate_cable_jacks ~utilities ~walks c_out.BL.from_jack
+              c_out.BL.to_jack
           with
           | Error reason -> Error (Commit_refused reason)
           | Ok () -> Ok ()))
@@ -2344,7 +2432,7 @@ let commit_splice ~(ctx : patch_context) ~(asked_fields : string list)
         Result.bind resolved (fun (addr, next_utils) ->
             let ctx' = { ctx with utilities = next_utils } in
             let in_res =
-              match candidate_in_options ctx' addr with
+              match candidate_in_options ~for_splice:true ctx' addr with
               | In_available { options; default_key; _ } ->
                   if optional_in_port_default then
                     Result.bind
@@ -2444,8 +2532,8 @@ let commit_splice ~(ctx : patch_context) ~(asked_fields : string list)
                           }
                         in
                         Result.bind
-                          (validate_splice_cables ~utilities:util_pairs c_in
-                             c_out)
+                          (validate_splice_cables ~utilities:util_pairs
+                             ~walks:(walk_ids_of ctx.walks) c_in c_out)
                           (fun () ->
                             if cable_exists kept c_in.BL.from_jack c_in.BL.to_jack
                             then
@@ -2531,7 +2619,10 @@ let commit_direct_cable ~(ctx : patch_context) ~(from_j : FC.out_jack)
                (FC.in_jack_to_string to_j))))
   else
     let util_pairs = utility_pairs_of ctx.utilities in
-    match validate_cable_jacks ~utilities:util_pairs from_j to_j with
+    match
+      validate_cable_jacks ~utilities:util_pairs
+        ~walks:(walk_ids_of ctx.walks) from_j to_j
+    with
     | Error reason -> Error (Commit_refused reason)
     | Ok () ->
         Result.bind (check_operator_promotion ~ctx ~in_j:to_j ~answers)
@@ -2785,7 +2876,7 @@ let commit_drop ~(ctx : patch_context) ~(asked_fields : string list)
           let resolve_dst = function
             | Snap_in_jack j -> Ok j
             | Snap_in_card a -> (
-                match candidate_in_options ctx a with
+                match candidate_in_options ~for_splice:false ctx a with
                 | In_available { options; default_key; _ } -> (
                     let filtered =
                       match subject with

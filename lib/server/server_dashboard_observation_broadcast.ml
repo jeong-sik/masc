@@ -10,13 +10,13 @@ let observations = function
   | Input.Chat_operation { keeper = keeper_name; operation_id } ->
       [observation (`Operation { keeper_name; operation_id }) `Chat_operation]
   | Keeper { keeper = name; change = Phase _ } ->
-      keeper name [`Keeper_composite; `Keeper_sandbox; `Keeper_runtime_trace]
+      keeper name [`Keeper_row; `Keeper_sandbox; `Keeper_runtime_trace]
       @ workspace [`Ide_presence]
   | Keeper { keeper = name; change = Composite | Row } ->
-      keeper name [`Keeper_composite; `Keeper_sandbox; `Keeper_runtime_trace]
+      keeper name [`Keeper_row; `Keeper_sandbox; `Keeper_runtime_trace]
       @ workspace [`Ide_presence]
   | Keeper { keeper = name; change = Turn } ->
-      keeper name [`Keeper_turns; `Keeper_composite; `Keeper_runtime_trace]
+      keeper name [`Keeper_turns; `Keeper_row; `Keeper_runtime_trace]
       @ workspace [`Telemetry]
   | Keeper { change = Turn_preview; _ } -> []
   | Keeper { keeper = name; change = Native_tasks | Child_content } ->
@@ -25,17 +25,32 @@ let observations = function
       keeper name [`Keeper_memory_health]
   | Keeper { keeper = name; change = Async_requests } ->
       keeper name [`Async_requests]
+  (* The Keeper row reads none of these (Keeper_tool_surface_ops.keeper_row_json),
+     so each names only its own read. *)
+  | Keeper { keeper = name; change = Asks } -> keeper name [`Keeper_asks]
+  | Keeper { keeper = name; change = Tool_approval_waits } -> keeper name [`Tool_approval_waits]
+  | Keeper { keeper = name; change = Tool_approval_mode } -> keeper name [`Tool_approval_mode]
   | Keeper { keeper = name; change =
-      Asks | Tool_approval_waits | Tool_approval_mode
-      | Event_queue | Waiting_inventory _ } ->
-      keeper name [`Keeper_composite]
-      @ workspace [`Gate]
+      Event_queue
+      | Waiting_inventory Keeper_waiting_inventory_broadcast.(Event_queue | Chat_operation) } ->
+      keeper name [`Keeper_queue]
+  (* The Gate queue lists every Keeper's waiting approvals in one read. *)
+  | Keeper { keeper = _; change =
+      Waiting_inventory Keeper_waiting_inventory_broadcast.(Approval_count | Approval_detail) } ->
+      workspace [`Gate_queue]
   | Keeper { change = Chat; _ } -> []
-  | Every_keeper_row -> workspace [`Keeper_composite; `Ide_presence]
-  | Gate _ -> workspace [`Gate; `Gate_tool_events]
-  | Connector _ -> workspace [`Gate]
+  | Every_keeper_row -> workspace [`Keeper_row; `Ide_presence]
+  | Gate Approvals -> workspace [`Gate_queue; `Gate_tool_events]
+  | Gate Rules -> workspace [`Gate_policy; `Gate_tool_events]
+  (* A lane's mode decides which queued rows wait for a person
+     (Keeper_gate_person.waits_for_person), so the queue read changes too. *)
+  | Gate (Mode | External_mode) -> workspace [`Gate_policy; `Gate_queue; `Gate_tool_events]
+  | Gate (Installation_asks _) -> workspace [`Installation_asks; `Gate_tool_events]
+  | Connector _ -> workspace [`Gate_connector]
   | Store Schedule -> workspace [`Scheduled_automation]
-  | Store Pending_confirms -> workspace [`Gate]
+  (* No read that follows a notice selects the operator's pending
+     confirmations. *)
+  | Store Pending_confirms -> []
   | Store Runtime_config -> workspace [`Runtime_resolved; `Skills; `Tools]
   | Store Skill_catalog -> workspace [`Skills; `Skill_usage; `Tools; `Tool_metrics]
   | Store (Tools | Lane_addon_exports) -> workspace [`Tools; `Tool_metrics]
@@ -55,9 +70,8 @@ let observations = function
   | Keeper_tool_call { keeper = name } ->
       keeper name [`Keeper_runtime_trace]
       @ workspace [`Tool_metrics; `Gate_tool_events; `Ide_events; `Activity; `Telemetry]
-  | Keeper_approval_audit { keeper = name; event = _ } ->
-      keeper name [`Keeper_composite]
-      @ workspace [`Gate; `Gate_tool_events; `Telemetry]
+  | Keeper_approval_audit { keeper = _; event = _ } ->
+      workspace [`Gate_queue; `Gate_tool_events; `Telemetry]
   | Dataset (Keeper_metrics { keeper = name }) ->
       keeper name [`Keeper_turns]
       @ workspace [`Model_metrics; `Telemetry]
@@ -99,14 +113,17 @@ let install ~state ~sw ~mono_clock =
             Dashboard_snapshot.invalidate_public_activity_events ~base_path;
           (match payload.scope with
            | `Keeper name ->
-               if payload.topic = `Keeper_composite then
+               (* The composite holds the Keeper's queue depth
+                  (Keeper_composite_observer.run_state), which no row notice
+                  follows. *)
+               if payload.topic = `Keeper_row || payload.topic = `Keeper_queue then
                  Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_cache
                    ~base_path ~name;
                if payload.topic = `Keeper_runtime_trace then
                  Server_dashboard_http_keeper_api_types.invalidate_keeper_runtime_traces
                    ~base_path ~name
            | `Workspace ->
-               if payload.topic = `Keeper_composite then
+               if payload.topic = `Keeper_row then
                  Server_dashboard_http_keeper_api_types.invalidate_workspace_keeper_composites ~base_path
            | `Operation _ | `Artifact _ -> ());
           if is_current () then
@@ -130,10 +147,16 @@ let install ~state ~sw ~mono_clock =
       let unsubscribe_activity = Activity_graph.subscribe_written (fun ~base_path ->
         enqueue (Commit.Workspace {
           base_path; payload = observation `Workspace `Activity })) in
+      (* The list of provider accounts is a person's own, so every list in
+         the workspace reads itself again (RFC
+         a-notice-names-the-read-that-changed 3.7). *)
+      let unsubscribe_accounts = Provider_accounts_view.subscribe_changed
+          (fun () -> enqueue (Commit.Process `Provider_accounts)) in
       Eio.Switch.on_release sw (fun () ->
         unsubscribe_commits ();
         unsubscribe_metrics ();
-        unsubscribe_activity ());
+        unsubscribe_activity ();
+        unsubscribe_accounts ());
       Input.subscribe ~sw ~base_path
         ~observer_instance_id:(Server_observer_scope.instance_id scope)
         (fun input ->

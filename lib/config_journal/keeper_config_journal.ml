@@ -252,8 +252,16 @@ let remove_durable ~path =
 
 let clear ~journal_path = remove_durable ~path:journal_path
 
-let require_resolved_with_sync_parent ~sync_parent ~runtime_config_path =
-  let journal_path = Filename.concat (Filename.dirname runtime_config_path) journal_filename in
+type unresolved =
+  | Pending of record
+  | Unreadable of string
+  | Retirement_unconfirmed of string
+
+let journal_path_next_to ~runtime_config_path =
+  Filename.concat (Filename.dirname runtime_config_path) journal_filename
+
+let check_resolved_with_sync_parent ~sync_parent ~runtime_config_path =
+  let journal_path = journal_path_next_to ~runtime_config_path in
   match load ~journal_path with
   | Ok None ->
     (* A previous clear may have unlinked the marker but failed its parent
@@ -261,18 +269,30 @@ let require_resolved_with_sync_parent ~sync_parent ~runtime_config_path =
        before-images that a crash could otherwise resurrect. *)
     Eio_guard.run_in_systhread ~label:"config-journal-retirement" (fun () ->
       try sync_parent (Filename.dirname journal_path); Ok () with
-      | Sys_error detail -> Error ("configuration journal retirement unconfirmed: " ^ detail)
+      | Sys_error detail -> Error (Retirement_unconfirmed detail)
       | Unix.Unix_error (error, action, path) ->
-        Error (Printf.sprintf "configuration journal retirement unconfirmed: %s %s: %s"
-          action path (Unix.error_message error)))
-  | Ok (Some record) ->
-    Error (Printf.sprintf
-      "configuration recovery required before writing %s: journal %s retains tx=%s keeper=%s; restart the owner to recover"
-      runtime_config_path journal_path record.tx_id record.keeper_name)
-  | Error detail ->
-    Error (Printf.sprintf
-      "configuration recovery required before writing %s: cannot read journal %s: %s"
-      runtime_config_path journal_path detail)
+        Error (Retirement_unconfirmed
+          (Printf.sprintf "%s %s: %s" action path (Unix.error_message error))))
+  | Ok (Some record) -> Error (Pending record)
+  | Error detail -> Error (Unreadable detail)
+;;
+
+let check_resolved = check_resolved_with_sync_parent ~sync_parent:sync_directory
+
+let require_resolved_with_sync_parent ~sync_parent ~runtime_config_path =
+  let journal_path = journal_path_next_to ~runtime_config_path in
+  check_resolved_with_sync_parent ~sync_parent ~runtime_config_path
+  |> Result.map_error (function
+    | Retirement_unconfirmed detail ->
+      "configuration journal retirement unconfirmed: " ^ detail
+    | Pending record ->
+      Printf.sprintf
+        "configuration recovery required before writing %s: journal %s retains tx=%s keeper=%s; restart the owner to recover"
+        runtime_config_path journal_path record.tx_id record.keeper_name
+    | Unreadable detail ->
+      Printf.sprintf
+        "configuration recovery required before writing %s: cannot read journal %s: %s"
+        runtime_config_path journal_path detail)
 ;;
 
 let require_resolved = require_resolved_with_sync_parent ~sync_parent:sync_directory

@@ -26,20 +26,11 @@ let test_public_voice_audio_url_strips_trailing_slash () =
   check string "audio URL"
     "https://chat.example.com/api/v1/voice/audio/tok123" url
 
-(* No [Unix.unsetenv] exists in the stdlib, so a variable this helper found
-   absent is restored to "" -- which [Env_config_core.trim_opt] reads as
-   absent, the state the rest of the file expects. *)
-let with_base_url value f =
-  let key = "MASC_HTTP_BASE_URL" in
-  let previous = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect
-    ~finally:(fun () -> Unix.putenv key (Option.value previous ~default:""))
-    f
+let with_base_url value f = Masc_test_deps.with_http_base_url (Some value) f
 
-(* The argument and the env fallback name the same server, so the link must
-   not depend on which branch resolved it. Before #30476 this file folded the
-   argument and took the env value verbatim. *)
+(* The argument and the configured fallback name the same server, so the link
+   must not depend on which branch resolved it. Before #30476 this file folded
+   the argument and took the configured value verbatim. *)
 let test_public_voice_audio_url_agrees_with_the_env_fallback () =
   let base = "http://0.0.0.0:8935" in
   let from_argument = S.public_voice_audio_url ~base_url:base "tok" in
@@ -2006,6 +1997,64 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
        ~external_message_id:None
        ~prompt:"질문")
 
+(* Of the files a tool call named, what the model made goes with the reply; a
+   capture and the asker's own upload stay behind. *)
+let test_tool_made_files_go_with_the_reply () =
+  let tiny_png =
+    Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
+  in
+  let base_path = Filename.temp_dir "keeper-chat-slack-tool-files-" "" in
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree base_path;
+      Fs_compat.clear_fs ())
+    (fun () ->
+       let store = Attachment_store.create ~base_path in
+       let stored ~filename ~origin bytes =
+         match
+           Attachment_store.put ~declared_mime:"image/png" ~filename ~origin
+             ~created_by:feedback_keeper ~retention:Attachment_store.Durable store ~bytes
+         with
+         | Ok (meta : Attachment_store.meta) -> meta
+         | Error err -> fail (Attachment_store.put_error_to_string err)
+       in
+       let generated = stored ~filename:"generated-0.png" ~origin:Attachment_store.Model_generated tiny_png in
+       let capture =
+         stored ~filename:"screen.png" ~origin:Attachment_store.Tool_capture (tiny_png ^ "capture")
+       in
+       let uploaded = stored ~filename:"mine.png" ~origin:Attachment_store.Model_generated (tiny_png ^ "asker") in
+       let uploads = ref [] in
+       let stream = Masc.Keeper_chat_events.create () in
+       let attachment role (meta : Attachment_store.meta) =
+         Masc.Keeper_chat_events.Attachment_emitted
+           { attachment_id = meta.id; role; tool_call_id = Some "tc-1"; caption = None }
+       in
+       List.iter (Masc.Keeper_chat_events.publish stream)
+         [ Masc.Keeper_chat_events.Run_started { run_id = "r1"; thread_id = "t1" }
+         ; attachment Masc.Keeper_chat_events.Attachment_tool generated
+         ; attachment Masc.Keeper_chat_events.Attachment_tool capture
+         ; attachment Masc.Keeper_chat_events.Attachment_user uploaded
+         ; reply_details "Here is the picture."
+         ; Masc.Keeper_chat_events.Run_finished { run_id = "r1" }
+         ];
+       Masc.Keeper_chat_events.close stream;
+       let outcomes = ref [] in
+       S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+         ~send_plain:(fun ~content:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~base_path
+         ~upload_file:(fun ~filename ~title:_ ~content_type:_ ~bytes:_ ->
+           uploads := filename :: !uploads;
+           Ok "F_UP")
+         ~on_send_result:(fun r -> outcomes := r :: !outcomes)
+         ();
+       check bool "turn settled Ok" true (!outcomes = [ Ok () ]);
+       check (list string) "only the file the model made goes with the reply"
+         [ "generated-0.png" ] (List.rev !uploads))
+
 let test_local_media_uploads_and_fallback () =
   let tiny_png =
     Base64.decode_exn
@@ -2275,9 +2324,9 @@ let test_local_media_uploads_and_fallback () =
          false
          (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"")
             other_blocks);
-       (* 6. Tool captures, Connector_inbound images, Attachment_tool events, and
-          traversal audio tokens are never implicitly auto-uploaded or leaked as
-          fallback blocks. *)
+       (* 6. Tool captures (named by a tool call or by the model),
+          Connector_inbound images, and traversal audio tokens are never
+          implicitly auto-uploaded or leaked as fallback blocks. *)
        let tool_capture_meta =
          match
            Attachment_store.put ~declared_mime:"image/png" ~filename:"browser.png"
@@ -2305,7 +2354,7 @@ let test_local_media_uploads_and_fallback () =
              Ok "F_BLOCKED")
            [ Masc.Keeper_chat_events.Run_started { run_id = "r6"; thread_id = "t6" }
            ; Masc.Keeper_chat_events.Attachment_emitted
-               { attachment_id = meta.id
+               { attachment_id = tool_capture_meta.id
                ; role = Masc.Keeper_chat_events.Attachment_tool
                ; tool_call_id = Some "tc-1"
                ; caption = None
@@ -2815,5 +2864,7 @@ let () =
             test_message_body_preserves_reply_thread
         ; test_case "local media uploads directly with graceful URL fallback" `Quick
             test_local_media_uploads_and_fallback
+        ; test_case "a tool's model-made files go with the reply" `Quick
+            test_tool_made_files_go_with_the_reply
         ] )
     ]

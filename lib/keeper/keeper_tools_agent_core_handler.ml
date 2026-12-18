@@ -29,6 +29,7 @@ let make_keeper_tool_handler
       ?turn_sandbox_factory
       ?clock
       ?continuation_channel
+      ~principal
       ?gate_context
       ?gate_grant
       ?execution_scope
@@ -279,6 +280,7 @@ let make_keeper_tool_handler
                 ?proc_mgr
                 ?net
                 ?continuation_channel
+                ~principal
                 ?gate_context
                 ?gate_grant
                 ?execution_scope

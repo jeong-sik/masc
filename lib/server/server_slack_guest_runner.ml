@@ -171,36 +171,56 @@ let directory_here path =
     Error (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message code))
 ;;
 
-(* The Keepers with a guest folder. One whose folder cannot be read is
-   logged and left out; the others are still woken. *)
-let keepers_with_guests ~base_path =
+type guest_folders =
+  { with_guests : string list
+  ; unreadable : (string * string) list
+  }
+
+(* A Keeper's runtime folder is a directory. The files beside them, such
+   as [<keeper>.json] and [<keeper>.decisions.jsonl], name no Keeper
+   folder, so no guest folder is looked for under them. *)
+let guest_folder ~base_path ~keepers_dir engine_name =
+  let* keeper_folder = directory_here (Filename.concat keepers_dir engine_name) in
+  if keeper_folder
+  then directory_here (Conversation.guests_dir ~base_path ~engine_name)
+  else Ok false
+;;
+
+let guest_folders ~base_path =
   let keepers_dir = Common.keepers_runtime_dir_of_base ~base_path in
   let* present = directory_here keepers_dir in
   if not present
-  then Ok []
+  then Ok { with_guests = []; unreadable = [] }
   else (
     match Sys.readdir keepers_dir with
     | exception Sys_error detail -> Error detail
     | names ->
-      Ok
-        (Array.to_list names
-         |> List.sort String.compare
-         |> List.filter (fun engine_name ->
-           match directory_here (Conversation.guests_dir ~base_path ~engine_name) with
-           | Ok present -> present
-           | Error detail ->
-             Log.Keeper.error
-               ~keeper_name:engine_name
-               "slack guest folder not read keeper=%s: %s"
-               engine_name
-               detail;
-             false)))
+      let with_guests, unreadable =
+        Array.to_list names
+        |> List.sort String.compare
+        |> List.fold_left
+             (fun (with_guests, unreadable) engine_name ->
+                match guest_folder ~base_path ~keepers_dir engine_name with
+                | Ok true -> engine_name :: with_guests, unreadable
+                | Ok false -> with_guests, unreadable
+                | Error detail -> with_guests, (engine_name, detail) :: unreadable)
+             ([], [])
+      in
+      Ok { with_guests = List.rev with_guests; unreadable = List.rev unreadable })
 ;;
 
+(* A Keeper whose folder cannot be read is logged and left out; the others
+   are still woken. *)
 let wake_existing t =
-  match keepers_with_guests ~base_path:t.base_path with
+  match guest_folders ~base_path:t.base_path with
   | Error detail -> Log.Keeper.error "slack guest inboxes not listed: %s" detail
-  | Ok engine_names -> List.iter (fun engine_name -> wake t ~engine_name) engine_names
+  | Ok { with_guests; unreadable } ->
+    List.iter
+      (fun (engine_name, detail) ->
+         Log.Keeper.error ~keeper_name:engine_name "slack guest folder not read keeper=%s: %s"
+           engine_name detail)
+      unreadable;
+    List.iter (fun engine_name -> wake t ~engine_name) with_guests
 ;;
 
 (* ---------------------------------------------------------------- *)

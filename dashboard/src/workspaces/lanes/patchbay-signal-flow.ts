@@ -98,6 +98,8 @@ function downstreamCablesFromTarget(
   }
 
   if (!crossAsyncBoundaries) return []
+  // The answer goes to the guest and opens no turn of the Keeper, so nothing leaves the Keeper because of it.
+  if (parsed.port.kind === 'guest_reply') return []
 
   const targetKey = moduleAddrKey(parsed.target)
   return cables.filter((c) => {

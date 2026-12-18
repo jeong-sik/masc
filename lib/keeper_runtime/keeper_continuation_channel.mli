@@ -182,6 +182,12 @@ val kind_label : t -> string
 (** [describe t] is a human-readable one-line summary for logs. *)
 val describe : t -> string
 
+(** [slack_sender_team_id t] is the workspace of the person who wrote a Slack
+    message ([sender_team_id]); [None] when the event named none and for every
+    other channel. A chat row keeps it so a later read can find the writer's
+    link or grant. *)
+val slack_sender_team_id : t -> string option
+
 (** [same_route a b] is [true] when two channels denote the same reply
     destination, used to coalesce continuations without losing routing. Two
     [Unrouted] values are never the same route (an unroutable value has no

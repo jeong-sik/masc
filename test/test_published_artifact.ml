@@ -491,7 +491,7 @@ let publication_data (result : Masc.Keeper_tool_execution.t) =
 let test_keeper_publication () = with_base (fun base_path ->
   let content = "# Keeper 보고서\r\n\r\n정확한 원문 ✅\r\n" in
   let author = "keeper-authenticated-연구" in
-  let result = Masc.Keeper_artifact_publish.handle ~base_path ~author
+  let result = Masc.Keeper_artifact_publish.handle ~public_base:None ~base_path ~author
     ~args:(request_json content) in
   let data = publication_data result in
   check_json "publication schema" (`String "masc.published_artifact.v1")
@@ -504,6 +504,11 @@ let test_keeper_publication () = with_base (fun base_path ->
   check_json "open link" (`String (A.url id)) (json_member "url" summary);
   check_json "immutable revision link" (`String (A.url ~revision:1 id))
     (json_member "revision_url" data);
+  (match data with
+   | `Assoc fields ->
+     Alcotest.(check bool) "no public address, no public link" false
+       (List.mem_assoc "public_url" fields || List.mem_assoc "public_revision_url" fields)
+   | _ -> Alcotest.fail "publication data is not an object");
   let _, stored_revision, actual = S.read ~base_path ~id ~revision:None |> store_ok in
   Alcotest.(check string) "tool persisted exact body" content actual;
   Alcotest.(check string) "durable author identity" author stored_revision.author;
@@ -511,12 +516,20 @@ let test_keeper_publication () = with_base (fun base_path ->
    | [body] -> Alcotest.(check string) "execution retains persisted body"
        stored_revision.body.sha256 body.sha256
    | [] | _ :: _ :: _ -> Alcotest.fail "tool did not retain exactly one body");
-  let revised = Masc.Keeper_artifact_publish.handle ~base_path ~author
+  let revised = Masc.Keeper_artifact_publish.handle
+    ~public_base:(Some "https://masc.example.test") ~base_path ~author
     ~args:(request_json ~id ~expected_revision:1 "updated by Keeper") in
-  let second = publication_data revised |> json_member "artifact" in
+  let revised_data = publication_data revised in
+  check_json "the latest page on the address people open"
+    (`String ("https://masc.example.test/dashboard/#/knowledge/artifacts/" ^ id))
+    (json_member "public_url" revised_data);
+  check_json "the published revision on the address people open"
+    (`String ("https://masc.example.test/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=2"))
+    (json_member "public_revision_url" revised_data);
+  let second = json_member "artifact" revised_data in
   check_json "revision identity" (`String id) (json_member "id" second);
   check_json "version advances" (`Int 2) (json_member "revision" second);
-  let rejected = Masc.Keeper_artifact_publish.handle ~base_path ~author
+  let rejected = Masc.Keeper_artifact_publish.handle ~public_base:None ~base_path ~author
     ~args:(request_json ~id ~expected_revision:1 "stale Keeper content") in
   (match rejected.disposition with
    | Tool_result.Failed Tool_result.Workflow_rejection -> ()
@@ -530,7 +543,8 @@ let test_keeper_publication () = with_base (fun base_path ->
   let spoofed_args = match request_json content with
     | `Assoc fields -> `Assoc (("author", `String "spoofed-author") :: fields)
     | _ -> assert false in
-  let spoofed = Masc.Keeper_artifact_publish.handle ~base_path ~author ~args:spoofed_args in
+  let spoofed = Masc.Keeper_artifact_publish.handle ~public_base:None ~base_path ~author
+    ~args:spoofed_args in
   match spoofed.disposition with
   | Tool_result.Failed Tool_result.Policy_rejection -> ()
   | Tool_result.Completed () | Tool_result.Deferred ()
@@ -587,7 +601,7 @@ let test_keeper_model_publication_receipt () = with_base (fun base_path ->
         | Some descriptor -> descriptor | None -> Alcotest.fail "publication descriptor missing" in
       let publication_recovery = Masc.Keeper_publication_recovery_availability.
           {provider=non_runtime_provider; keeper_name=author} in
-      let handler = Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler
+      let handler = Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~name:descriptor.internal_name ~descriptor ~model_name:"keeper_artifact_publish"
           ~input_schema:descriptor.input_schema ~config:(Masc.Workspace.default_config base_path)
@@ -636,7 +650,8 @@ let test_publication_manifest_failure_recovery () = with_base (fun base_path ->
     Alcotest.(check string) "fault occurs after the actual publication" content stored;
     Error {Tool_bridge.kind=Artifact_storage_failure; message="injected receipt storage failure"} in
   let result = Masc.Keeper_artifact_publish.For_testing.handle_with_manifest
-      ~persist_manifest ~base_path ~author:"published-recovery" ~args:(request_json ~format:"html" content) in
+      ~persist_manifest ~public_base:None ~base_path ~author:"published-recovery"
+      ~args:(request_json ~format:"html" content) in
   Alcotest.(check bool) "manifest failure is a typed runtime failure" true
     (result.disposition = Tool_result.Failed Tool_result.Runtime_failure);
   Alcotest.(check bool) "producer proves that publication committed" true
@@ -926,7 +941,8 @@ let test_exists_and_http_projection () = with_base (fun base_path ->
     | Error msg -> Alcotest.fail msg in
   let missing_token = String.make 64 'e' in
   let md = Printf.sprintf "# Report\n\n![live](%s)\n![[media:%s|missing]]\n" live_url missing_token in
-  let pub_result = Masc.Keeper_artifact_publish.handle ~base_path ~author:"keeper-media"
+  let pub_result = Masc.Keeper_artifact_publish.handle ~public_base:None ~base_path
+    ~author:"keeper-media"
       ~args:(request_json md) in
   let pub_data = publication_data pub_result in
   let expected_refs = List.sort String.compare [ live_token; missing_token ] in
@@ -1055,7 +1071,19 @@ let test_link_addresses_the_artifact_detail_route () =
   Alcotest.(check string) "open link"
     ("/dashboard/#/knowledge/artifacts/" ^ id) (A.url id);
   Alcotest.(check string) "fixed revision link"
-    ("/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=3") (A.url ~revision:3 id)
+    ("/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=3") (A.url ~revision:3 id);
+  (* The address people open goes in front: a Keeper hands these to a person
+     who is not on the server's computer. *)
+  let public_base = "https://masc.example.test" in
+  Alcotest.(check string) "public open link"
+    ("https://masc.example.test/dashboard/#/knowledge/artifacts/" ^ id)
+    (A.public_url ~public_base id);
+  Alcotest.(check string) "public fixed revision link"
+    ("https://masc.example.test/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=3")
+    (A.public_url ~public_base ~revision:3 id);
+  Alcotest.(check string) "share link"
+    ("https://masc.example.test/shared/artifacts/" ^ id)
+    (A.share_url ~public_base id)
 
 let test_catalog_settled_cache_hit_and_tamper_invalidation () = with_base (fun base_path ->
   let artifact, _ = publish ~base_path (request "settled catalog report") in

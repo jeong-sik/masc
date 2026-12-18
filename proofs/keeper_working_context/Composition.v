@@ -3,7 +3,7 @@
     [submission] compares verification and authority. A missing relation
     and an unreadable one both withhold text. They need not permit the
     same writes. A projection does not acknowledge anything. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 From MascTaskLifecycle Require TaskLifecycleLaws.
 From MascEventQueueTransition Require EventQueueTransitionLaws Composition.
 From MascKeeperWorkingContext Require WorkingContextLaws.

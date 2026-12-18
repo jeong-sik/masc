@@ -18,6 +18,9 @@ let walk_tool_of_name = Patch_walk_names.walk_tool_of_name
 let memory_name = Patch_walk_names.memory_name
 let memory_of_name = Patch_walk_names.memory_of_name
 
+let all_tool_names = List.map walk_tool_name Laws.all_walk_tools
+let all_memory_names = List.map memory_name Patch_walk_names.all_memory_modes
+
 type parse_error =
   | Unknown_key of string
   | Duplicate_key of string
@@ -44,12 +47,11 @@ let parse_error_to_string = function
   | Invalid_keeper reason -> "keeper: " ^ reason
   | Unknown_tool name ->
       Printf.sprintf "tools: unknown walk tool '%s' (expected one of: %s)" name
-        (String.concat ", " (List.map walk_tool_name Laws.all_walk_tools))
+        (String.concat ", " all_tool_names)
   | Duplicate_tool name -> Printf.sprintf "tools: '%s' is listed twice" name
   | Unknown_memory name ->
       Printf.sprintf "memory: unknown value '%s' (expected one of: %s)" name
-        (String.concat ", "
-           (List.map memory_name Patch_walk_names.all_memory_modes))
+        (String.concat ", " all_memory_names)
   | Invalid_review reason -> "review: " ^ reason
 
 let value_kind = function

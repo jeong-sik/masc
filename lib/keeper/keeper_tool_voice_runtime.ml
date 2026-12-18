@@ -97,10 +97,10 @@ let voice_not_configured_message =
    attachment_error rather than failing the speak. The store reads the
    format from the bytes. *)
 let with_clip_attachment ~base_dir ~keeper ~audio_file fields =
-  let field =
+  let field, stored =
     match Fs_compat.load_file audio_file with
     | exception Sys_error detail ->
-      ("attachment_error", `String ("clip read failed: " ^ detail))
+      ("attachment_error", `String ("clip read failed: " ^ detail)), []
     | bytes ->
       let store = Attachment_store.create ~base_path:base_dir in
       (match
@@ -108,11 +108,11 @@ let with_clip_attachment ~base_dir ~keeper ~audio_file fields =
            ~origin:Attachment_store.Model_generated ~created_by:keeper
            ~retention:(Attachment_store.Ephemeral { keeper }) store ~bytes
        with
-       | Ok (stored : Attachment_store.meta) -> ("attachment_id", `String stored.id)
+       | Ok (stored : Attachment_store.meta) -> ("attachment_id", `String stored.id), [ stored ]
        | Error error ->
-         ("attachment_error", `String (Attachment_store.put_error_to_string error)))
+         ("attachment_error", `String (Attachment_store.put_error_to_string error)), [])
   in
-  `Assoc (fields @ [ field ])
+  `Assoc (fields @ [ field ]), stored
 
 let handle_speak_with_outcome
       ~(config : Workspace.config)
@@ -181,15 +181,16 @@ let handle_speak_with_outcome
           in
           Keeper_chat_store.append_assistant_message
             ~base_dir ~keeper_name:meta.name ~content:message ~surface ?audio:clip ();
-          let json =
+          let json, stored =
             match json, Json_util.get_string json "audio_file" with
             | `Assoc fields, Some audio_file ->
               with_clip_attachment ~base_dir ~keeper:meta.name ~audio_file fields
             | `Assoc _, None
             | ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
-              | `List _ ), _ -> json
+              | `List _ ), _ -> json, []
           in
           Keeper_tool_execution.success (Yojson.Safe.to_string json)
+          |> Keeper_tool_execution.with_made_attachments stored
         | Ok
             { Voice_bridge.completion = Voice_bridge.Dedup_skipped
             ; payload = json
@@ -370,5 +371,6 @@ let handle_voice_tool ~config ~meta ~authorize_external_effect ~name ~args () =
     .raw_output
 
 module For_testing = struct
-  let with_clip_attachment = with_clip_attachment
+  let with_clip_attachment ~base_dir ~keeper ~audio_file fields =
+    fst (with_clip_attachment ~base_dir ~keeper ~audio_file fields)
 end

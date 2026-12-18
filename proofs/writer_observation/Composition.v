@@ -4,7 +4,7 @@
     or the writer ended. Both facts are stated on the sampled value.
     A turn also stands on one such read while it takes a rejected reply
     back out of its history. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 From MascTurnLog Require TurnLogLaws.
 From MascWriterRegistry Require WriterRegistryLaws.
 From MascWriterObservation Require WriterObservationLaws.
@@ -216,7 +216,7 @@ Inductive run_with (rule : M.event -> V.state -> V.state -> Prop)
     run_with rule q (shut || shuts e) v.
 Arguments Queued {rule m ahead w} _.
 Arguments Later {rule p shut w b e q v} _ _ _.
-Local Notation run := (run_with moves).
+Local Abbreviation run := (run_with moves).
 
 Lemma position p shut w :
   run p shut w ->

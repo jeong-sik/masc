@@ -84,6 +84,25 @@ let test_the_token_travels_as_a_bearer () =
   check (Alcotest.option str) "authorization" (Some "Bearer the-token")
     (header_of sent "Authorization")
 
+(* A server that takes no credential is sent none, on any request of the
+   session: a stray header would hand some other server's token to it. *)
+let test_an_anonymous_session_sends_no_authorization () =
+  let post, sent, answer = recording () in
+  (answer :=
+     fun body ->
+       if String.equal (method_of body) "initialize" then
+         response ~headers:[ ("content-type", "application/json") ]
+           (initialize_answer supported_version)
+       else response "{}");
+  (match Mcp_client.connect_anonymous ~post ~url:"http://127.0.0.1:3845/mcp" () with
+   | Ok _ -> ()
+   | Error err -> Alcotest.failf "connect failed: %s" (Mcp_client.error_to_string err));
+  check Alcotest.bool "requests were sent" true (!sent <> []);
+  List.iter
+    (fun (_, headers, _) ->
+      check (Alcotest.option str) "authorization" None (List.assoc_opt "Authorization" headers))
+    !sent
+
 let test_both_answer_shapes_are_accepted () =
   (* Streamable HTTP lets the server answer either way; refusing one would
      make its choice into our failure. *)
@@ -314,7 +333,7 @@ let test_a_refused_call_is_an_error () =
   match Mcp_client.call_tool ~post client ~name:"nope" ~arguments:(`Assoc []) with
   | Error (Mcp_client.Rpc { code; message; _ }) ->
       check Alcotest.int "code" (-32602) code;
-      check str "message" "unknown tool" message
+      check str "message" "unknown tool" (Mcp_client.Server_text.to_string message)
   | Error err ->
       Alcotest.failf "read a JSON-RPC error as something else: %s"
         (Mcp_client.error_to_string err)
@@ -356,6 +375,52 @@ let test_malformed_error_flag_is_not_success () =
       {|{"content":[],"isError":false,"isError":true}|};
       {|{"content":"not an array"}|} ]
 
+(* A server decides how long its error body is, and an error value goes on to
+   logs and a model's input. The cut lands inside a three-byte character, so
+   the excerpt must stop before that character, not in it. *)
+let test_a_long_refusal_body_is_cut_at_a_character () =
+  let long_body = String.make 4070 'a' ^ String.concat "" (List.init 2000 (fun _ -> "한")) in
+  let refusing ~url:_ ~headers:_ ~body:_ = Ok (response ~status:503 long_body) in
+  match Mcp_client.connect ~post:(bounded refusing) ~url:"https://mcp.example.com"
+          ~access_token:"token" () with
+  | Error (Mcp_client.Http { status = 503; body; _ } as err) ->
+      let kept = Mcp_client.Server_text.to_string body in
+      check Alcotest.bool "at most max_bytes" true
+        (String.length kept <= Mcp_client.Server_text.max_bytes);
+      check Alcotest.bool "whole characters" true (String.is_valid_utf_8 kept);
+      check Alcotest.bool "says how long it was" true
+        (String.ends_with
+           ~suffix:(Printf.sprintf " [cut: %d bytes in all]" (String.length long_body))
+           kept);
+      check Alcotest.bool "the rendered error is bounded too" true
+        (String.length (Mcp_client.error_to_string err)
+         < Mcp_client.Server_text.max_bytes + 100)
+  | Error err -> Alcotest.failf "wrong failure: %s" (Mcp_client.error_to_string err)
+  | Ok _ -> Alcotest.fail "a 503 was accepted"
+
+let test_a_short_text_is_kept_as_sent () =
+  check str "unchanged" {|{"error":"insufficient_scope"}|}
+    (Mcp_client.Server_text.to_string
+       (Mcp_client.Server_text.of_string {|{"error":"insufficient_scope"}|}))
+
+(* The JSON-RPC error in a 400 is read from the whole body. Reading it from
+   the excerpt would lose the code whenever the server sends long data. *)
+let test_a_long_rpc_error_keeps_its_code () =
+  let post, _sent, answer = recording () in
+  let long_message = String.make 6000 'm' in
+  let long_data = String.make 9000 'd' in
+  answer := (fun _ -> response ~status:400
+      (Printf.sprintf
+         {|{"jsonrpc":"2.0","id":1,"error":{"code":-32020,"message":%S,"data":%S}}|}
+         long_message long_data));
+  match Mcp_client.connect ~post ~url:"https://mcp.example.com" ~access_token:"token" () with
+  | Error (Mcp_client.Rpc { code = -32020; http_status = Some 400; message; data = Some _ }) ->
+      check Alcotest.bool "message cut" true
+        (String.length (Mcp_client.Server_text.to_string message)
+         <= Mcp_client.Server_text.max_bytes)
+  | Error error -> Alcotest.failf "wrong failure: %s" (Mcp_client.error_to_string error)
+  | Ok _ -> Alcotest.fail "accepted a rejected modern request"
+
 let test_forbidden_is_not_a_refreshable_401 () =
   let refusing ~url:_ ~headers:_ ~body:_ =
     Ok (response ~status:403
@@ -381,7 +446,7 @@ let test_forbidden_is_not_a_refreshable_401 () =
         (Option.is_none
            (Mcp_client.insufficient_scope_challenge
               (Mcp_client.Http
-                 { status = 403; body = ""; www_authenticate = []; bearer_error = None
+                 { status = 403; body = Mcp_client.Server_text.of_string ""; www_authenticate = []; bearer_error = None
                  ; required_scope = None; resource_metadata = None })))
   | Error err -> Alcotest.failf "wrong failure: %s" (Mcp_client.error_to_string err)
   | Ok _ -> Alcotest.fail "accepted a forbidden request"
@@ -1193,6 +1258,14 @@ let () =
             test_client_name_flows_to_legacy_and_modern_client_info;
           Alcotest.test_case "the token travels as a bearer" `Quick
             test_the_token_travels_as_a_bearer;
+          Alcotest.test_case "a long refusal body is cut at a character" `Quick
+            test_a_long_refusal_body_is_cut_at_a_character;
+          Alcotest.test_case "a short server text is kept as sent" `Quick
+            test_a_short_text_is_kept_as_sent;
+          Alcotest.test_case "a long JSON-RPC error in a 400 keeps its code" `Quick
+            test_a_long_rpc_error_keeps_its_code;
+          Alcotest.test_case "an anonymous session sends no authorization" `Quick
+            test_an_anonymous_session_sends_no_authorization;
           Alcotest.test_case "both answer shapes are accepted" `Quick
             test_both_answer_shapes_are_accepted;
           Alcotest.test_case "a minted session is carried" `Quick

@@ -231,14 +231,15 @@ let with_google_client = with_login_client ~member:"google"
 let https_redirect = "https://masc.example" ^ Server_login_http.github_callback_path
 
 let with_installation ?(auth_config = no_login_client) f =
-  (* No TLS listener, whatever the shell of the run holds: the name is
-     declared file-owned as the boot load of runtime.toml declares it, and
-     the port is where that load puts it. *)
-  Config_boot_overrides.declare_file_owned [ Env_config.Transport.https_port_name ];
+  (* No TLS listener and no base URL, whatever the shell of the run holds: the
+     names are declared file-owned as the boot load of runtime.toml declares
+     them, and the values are where that load puts them. *)
+  Config_boot_overrides.declare_file_owned
+    [ Env_config.Transport.https_port_name; Env_config_core.http_base_url_name ];
   Config_boot_overrides.set_typed
     Env_config.Transport.https_port_name
     (Config_boot_overrides.Int 0);
-  Unix.putenv "MASC_HTTP_BASE_URL" "";
+  Config_boot_overrides.clear Env_config_core.http_base_url_name;
   Unix.putenv "MASC_USE_H2" "auto";
   Eio_main.run (fun env ->
     let root = Filename.temp_dir "server-accounts-" "" in
@@ -580,7 +581,7 @@ let test_keeper_definitions_do_not_stop_the_boot () =
      | Ok () -> ()
      | Error e -> Alcotest.fail (Authz_keeper.error_detail e));
     write_file (Filename.concat folder "stray.toml") "[keeper]\n";
-    Unix.putenv "MASC_HTTP_BASE_URL" "ftp://127.0.0.1";
+    Config_boot_overrides.set Env_config_core.http_base_url_name "ftp://127.0.0.1";
     Alcotest.(check string)
       "named Person and Operator definitions and an unnamed one pass the Keeper checks"
       "trust policy refused"
@@ -952,90 +953,69 @@ let test_compares_a_redirect_with_the_base_url () =
     ]
 ;;
 
-(* The boot makes that comparison before it announces its port. *)
-let test_stops_when_a_redirect_is_not_on_the_base_url () =
-  Unix.putenv github_secret_env "secret-of-the-case";
-  with_installation
-    ~auth_config:
-      (with_github_client ~redirect_uri:https_redirect ~client_secret_env:github_secret_env)
-    (fun env { base; config = _; store = _; multi_account } ->
-      Unix.putenv "MASC_HTTP_BASE_URL" "https://other.example";
-      Fun.protect
-        ~finally:(fun () -> Unix.putenv "MASC_HTTP_BASE_URL" "")
-        (fun () ->
-          Alcotest.(check string)
-            "the boot under a base URL the redirect is not on"
-            "github redirect on https://masc.example, the base URL is on https://other.example"
-            (boot_outcome env ~port:(free_port ()) multi_account);
-          Alcotest.(check (option int)) "no port is recorded for the CLI" None (recorded_port ~base)))
+(* transport.http_base_url as the load of runtime.toml leaves it in the boot
+   store ([None]: absent). A case that has not loaded runtime.toml still reads
+   a variable of the slot's name, so the variable is absent while [f] runs.
+   Both go back afterwards. *)
+let with_base_url value f =
+  let name = Env_config_core.http_base_url_name in
+  let inherited = Sys.getenv_opt name in
+  Unix.unsetenv name;
+  Fun.protect ~finally:(fun () -> Option.iter (Unix.putenv name) inherited) @@ fun () ->
+  let previous = Config_boot_overrides.get_typed_opt name in
+  let install = function
+    | Some typed -> Config_boot_overrides.set_typed name typed
+    | None -> Config_boot_overrides.clear name
+  in
+  install (Option.map (fun url -> Config_boot_overrides.String url) value);
+  Fun.protect ~finally:(fun () -> install previous) f
+
+(* A shell variable of the slot's name ([None]: absent), which no reader of the
+   base URL consults. What the shell had goes back afterwards. *)
+let with_shell_base_url value f =
+  let name = Env_config_core.http_base_url_name in
+  let inherited = Sys.getenv_opt name in
+  let install = function
+    | Some value -> Unix.putenv name value
+    | None -> Unix.unsetenv name
+  in
+  install value;
+  Fun.protect ~finally:(fun () -> install inherited) f
 ;;
 
-(* The shell sets no base URL, and runtime.toml of the base path names one
-   (transport.http_base_url, which the loader leaves in the boot store): the
-   boot compares the redirect with the address of the file. The listener
-   writes neither that address nor the one it bound into the variable, so the
-   settings panel, which reads the layer from the variable, still sees the
-   file's value as the file's. *)
+(* runtime.toml of the base path names the base URL (transport.http_base_url,
+   which the loader leaves in the boot store), and the shell exports a variable
+   of the slot's name: the boot compares the redirect with the address of the
+   file before it announces its port. The variable is not read. *)
 let test_compares_a_redirect_with_the_base_url_of_the_file () =
   Unix.putenv github_secret_env "secret-of-the-case";
   with_installation
     ~auth_config:
       (with_github_client ~redirect_uri:https_redirect ~client_secret_env:github_secret_env)
     (fun env { base; config = _; store = _; multi_account } ->
-      Unix.unsetenv Env_config_core.http_base_url_env_key;
-      Config_boot_overrides.set Env_config_core.http_base_url_env_key "https://other.example";
-      Fun.protect
-        ~finally:(fun () ->
-          Config_boot_overrides.reset_for_tests ();
-          Unix.putenv Env_config_core.http_base_url_env_key "")
-        (fun () ->
-          Alcotest.(check string)
-            "the boot under the base URL of the file"
-            "github redirect on https://masc.example, the base URL is on https://other.example"
-            (boot_outcome env ~port:(free_port ()) multi_account);
-          Alcotest.(check (option string))
-            "the listener left the variable unset"
-            None
-            (Sys.getenv_opt Env_config_core.http_base_url_env_key);
-          Alcotest.(check bool)
-            "the base URL is still the file's"
-            true
-            (match Config_boot_overrides.source Env_config_core.http_base_url_env_key with
-             | Config_boot_overrides.Boot_override -> true
-             | Config_boot_overrides.Env | Config_boot_overrides.Default -> false);
-          Alcotest.(check (option string))
-            "the getter reads the file's base URL"
-            (Some "https://other.example")
-            (Env_config_core.masc_http_base_url_opt ());
-          Alcotest.(check (option int)) "no port is recorded for the CLI" None (recorded_port ~base)))
+      with_shell_base_url (Some "https://shell.example") @@ fun () ->
+      with_base_url (Some "https://other.example") @@ fun () ->
+      Alcotest.(check string)
+        "the boot under the base URL of the file"
+        "github redirect on https://masc.example, the base URL is on https://other.example"
+        (boot_outcome env ~port:(free_port ()) multi_account);
+      Alcotest.(check (option int)) "no port is recorded for the CLI" None (recorded_port ~base))
 ;;
 
-(* With no base URL configured, the listener writes the address it bound and
-   records it as the process's own, so the settings panel does not report it
-   as an export of the shell. *)
-let test_the_bound_address_is_written_by_the_process () =
-  let key = Env_config_core.http_base_url_env_key in
-  let inherited = Sys.getenv_opt key in
-  Unix.unsetenv key;
-  Config_boot_overrides.reset_for_tests ();
-  Fun.protect
-    ~finally:(fun () ->
-      Config_boot_overrides.reset_for_tests ();
-      match inherited with
-      | Some value -> Unix.putenv key value
-      | None -> Unix.unsetenv key)
-    (fun () ->
-      let _http_config = Server_bootstrap_http.make_http_config ~address:loopback ~port:8935 in
-      Alcotest.(check (option string))
-        "the variable holds the bound address"
-        (Some (Server_bootstrap_http.advertised_base_url ~address:loopback ~port:8935))
-        (Sys.getenv_opt key);
-      Alcotest.(check bool)
-        "its source is not the environment"
-        true
-        (match Config_boot_overrides.source key with
-         | Config_boot_overrides.Default -> true
-         | Config_boot_overrides.Env | Config_boot_overrides.Boot_override -> false))
+(* With no base URL in the file, the listener supplies none: the address it
+   bound reaches readers as MASC_HOST and the port, not as a base URL. *)
+let test_the_listener_writes_no_base_url () =
+  with_shell_base_url None @@ fun () ->
+  with_base_url None @@ fun () ->
+  let _http_config = Server_bootstrap_http.make_http_config ~address:loopback ~port:8935 in
+  Alcotest.(check (option string))
+    "no variable of the slot's name is written"
+    None
+    (Sys.getenv_opt Env_config_core.http_base_url_name);
+  Alcotest.(check (option string))
+    "the getter sees no base URL"
+    None
+    (Env_config_core.masc_http_base_url_opt ())
 ;;
 
 let test_stops_on_an_http_mode_outside_its_vocabulary () =
@@ -1100,7 +1080,7 @@ let test_stops_when_the_port_cannot_be_announced () =
    the lease withdraws an announcement. *)
 let test_stops_before_it_announces_when_the_trust_policy_refuses () =
   with_installation (fun env { base; config = _; store = _; multi_account } ->
-    Unix.putenv "MASC_HTTP_BASE_URL" "ftp://127.0.0.1";
+    Config_boot_overrides.set Env_config_core.http_base_url_name "ftp://127.0.0.1";
     let port = free_port () in
     with_lease multi_account
     @@ fun lease ->
@@ -2122,17 +2102,13 @@ let () =
             `Quick
             test_compares_a_redirect_with_the_base_url
         ; Alcotest.test_case
-            "the boot stops when a redirect is not on the base URL"
-            `Quick
-            test_stops_when_a_redirect_is_not_on_the_base_url
-        ; Alcotest.test_case
             "compares a redirect with the base URL of runtime.toml"
             `Quick
             test_compares_a_redirect_with_the_base_url_of_the_file
         ; Alcotest.test_case
-            "the bound address is written by the process"
+            "the listener writes no base URL"
             `Quick
-            test_the_bound_address_is_written_by_the_process
+            test_the_listener_writes_no_base_url
         ; Alcotest.test_case
             "the boot stops when the port cannot be announced"
             `Quick

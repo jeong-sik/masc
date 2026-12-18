@@ -37,7 +37,7 @@ type rocq_snapshot = {
   problem : rocq_problem nullable;
   verified_at <json name="verifiedAt"> : string nullable;
   inputs_sha256 <json name="inputsSha256"> : string nullable;
-  coqc : string nullable;
+  prover : string nullable;
   ocaml : string nullable;
   suites : rocq_suite list;
 }

@@ -58,7 +58,8 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
         question: 'run command?',
         because: 'verify',
         askedAt: 1_700_000_000,
-        workspaceId: ws,
+        timeoutSec: 600,
+        workspaceId: ws, pushedToOperator: null,
         revision: 'r1',
       },
     ]
@@ -216,7 +217,8 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
         question: 'Run command?',
         because: 'policy',
         askedAt: 1_700_000_000,
-        workspaceId: activeWorkspaceId.peek(),
+        timeoutSec: 600,
+        workspaceId: activeWorkspaceId.peek(), pushedToOperator: null,
         revision: '1',
       },
     ]

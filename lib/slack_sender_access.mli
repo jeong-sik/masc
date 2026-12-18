@@ -99,6 +99,17 @@ type place =
       ; channel_id : string
       }
 
+(** The Slack account a link or a grant of a person holds: [None] for a
+    workspace that is [None] and for ids outside Slack's alphabet. *)
+val account :
+  sender_team_id:string option ->
+  sender_user_id:string ->
+  (Authz_types.Slack_team_id.t * Authz_types.Slack_user_id.t) option
+
+(** The channel a grant of a channel names: [None] for a direct message, a
+    workspace that is [None] and ids outside Slack's alphabet. *)
+val granted_channel : place -> Authz_slack_guest.channel option
+
 (** [decide environment ~keeper ~sender_team_id ~sender_user_id ~place]
     judges the sender of one Slack event for the Keeper of engine name
     [keeper]. [sender_team_id] is the sender's own workspace as the event
@@ -112,6 +123,32 @@ val decide
   -> sender_user_id:string
   -> place:place
   -> decision
+
+(** Whom a writer the Keeper does not answer is told to ask to be let in
+    (user decision 2026-12-18). *)
+type givers =
+  | No_one_grants
+      (** The zone names no one who may grant the Keeper's guests: a Keeper
+          it does not know, whose name is not an engine name, or one whose
+          owner or every Admin is disabled. *)
+  | Granters of Authz_types.Slack_user_id.t list
+      (** Someone may. The list is their accounts the writer can be shown
+          as mentions, and is empty when none can be: none of them linked
+          an account in the writer's workspace, the workspace is not named,
+          or the zone cannot be read now. The writer is then told to ask
+          the Keeper's owner, unnamed. *)
+
+(** For the Keeper of engine name [keeper]: for each person who may grant
+    its guests ({!Authz_slack_guest.granters}), each account in the
+    workspace [team_id] that a live link lets act as them
+    ({!Authz_slack_link.owner}), in the order of those people. A mention
+    names an account of the workspace it is written in, so another
+    workspace's accounts are left out. *)
+val guest_code_givers
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> team_id:string option
+  -> givers
 
 (** The presser of a tool approval button: the {!decide} decision without
     the guest grants, since a guest never settles a tool approval, and

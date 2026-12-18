@@ -17,24 +17,20 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { contextSeverityTone } from '../../api/keeper-diagnostics'
-import {
-  formatObserved,
-  resourceCache,
-  type Observed,
-} from '../../core/resource-cache'
+import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
+import { followReads } from '../../core/observer-notice'
 import {
   extractObserverTopics,
   markViewSynced,
   subscribeObserverFrames,
   subscribeObserverReconnect,
-  subscribeObserverResync,
 } from '../../core/observer'
 import {
   timeWindow,
   type TimeWindow,
 } from '../../core/time-window'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch } from '../../core/auth'
-import { useLateRead } from '../../core/late-read'
+import { READ_LATE_AFTER_MS, useLateRead, useStayedTrue } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
@@ -42,7 +38,16 @@ import { ShellIcon, type ShellIconName } from '../../shell/icons'
 import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
 import { PulseObservabilityPanel } from './pulse-observability-panel'
-import { loadPulseBundle, PULSE_OBSERVER_TOPICS, PULSE_TASK_LOOP_TOPICS, readPulseBundle } from './pulse-data'
+import {
+  loadPulseBundle,
+  loadPulseKeepersAfterChange,
+  loadPulseSourcesAfterChange,
+  PULSE_CACHE_KEYS,
+  PULSE_KEEPER_READS,
+  PULSE_OBSERVER_TOPICS,
+  PULSE_TASK_LOOP_TOPICS,
+  readPulseBundle,
+} from './pulse-data'
 import { PulseQuotasLine, type PulseOperatorReads } from './pulse-quotas-line'
 import { ownPulseTabReads } from './pulse-route-reads'
 import { canReadOperatorAccounts } from '../runtime/operator-accounts-read'
@@ -68,10 +73,12 @@ import {
 import {
   effectiveHitlSourceStatus,
   hitlLoading,
+  pendingApprovals,
+  pendingAsks,
   pendingGateApprovals,
   pendingGoalConfirmations,
   pendingVerifications,
-  refreshPendingHitl,
+  readPendingHitlNow,
 } from '../../shell/shell-state'
 import {
   attentionDetailLine,
@@ -126,6 +133,9 @@ const SPARKLINE_SERIES: readonly UPlotSeriesSpec[] = [
     fillAlpha: 0.16,
   },
 ]
+
+/** Notices that come within this window are read once. */
+const PULSE_NOTICE_DELAY_MS = 450
 
 function isPulseKeeperRow(v: unknown): v is PulseKeeperRow {
   return typeof v === 'object' && v !== null && typeof (v as { name?: unknown }).name === 'string'
@@ -253,8 +263,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   // A re-read marks each source stale for as long as it is out; "지연됨" is
   // for a source that stays that way.
   const late = {
-    approvals: useLateRead(bundle.approvals),
-    asks: useLateRead(bundle.asks),
     keepers: useLateRead(bundle.keepers),
     board: useLateRead(bundle.board),
     goals: useLateRead(bundle.goals),
@@ -279,7 +287,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   ) => {
     const startEpoch = currentSessionEpoch()
     const refreshWindow = timeWindow.peek()
-    const reads: Promise<unknown>[] = [loadPulseBundle(reason)]
+    // A notice or a resumed stream reads the sources it may have changed. The Keeper rows follow
+    // their own notice (below), unless their last read failed.
+    const reads: Promise<unknown>[] = [reason === 'sse' ? loadPulseSourcesAfterChange() : loadPulseBundle(reason)]
     // The verification loop card reads when it mounts or shows another
     // window. Here a press reads, and so does a Task change or a stream that
     // was cut, so the button ends with the card's read too.
@@ -305,7 +315,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const refreshAll = useCallback(async () => {
     await Promise.all([
       refresh('manual'),
-      refreshPendingHitl(undefined, { sources: ['gate', 'planning', 'verification'] }),
+      readPendingHitlNow(),
     ])
   }, [refresh])
 
@@ -333,22 +343,47 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         const firedTopics = pendingTopics
         pendingTopics = new Set<string>()
         void refresh('sse', firedTopics)
-      }, 450)
+      }, PULSE_NOTICE_DELAY_MS)
     })
     const unsubReconnect = subscribeObserverReconnect(() => {
-      void refresh('sse')
-    })
-    const unsubResync = subscribeObserverResync(() => {
-      resourceCache.invalidateAll()
       void refresh('sse')
     })
     return () => {
       unsub()
       unsubReconnect()
-      unsubResync()
       if (timer) clearTimeout(timer)
     }
   }, [refresh])
+
+  // The Keeper rows read on their own notice, and once when the stream may have missed one.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const readKeepers = () => {
+      const startEpoch = currentSessionEpoch()
+      void loadPulseKeepersAfterChange().then(() => {
+        if (!mountedRef.current || currentSessionEpoch() !== startEpoch) return
+        setObservedAtSec(Math.floor(Date.now() / 1000))
+        markViewSynced()
+      })
+    }
+    const stopFollowing = followReads(PULSE_KEEPER_READS, (_due, cause) => {
+      if (cause === 'maybe_behind') {
+        readKeepers()
+        return
+      }
+      // A name this build does not have marks no cached answer.
+      resourceCache.invalidateKey(PULSE_CACHE_KEYS.keepers)
+      if (timer) return
+      timer = setTimeout(() => {
+        timer = null
+        readKeepers()
+      }, PULSE_NOTICE_DELAY_MS)
+    })
+    return () => {
+      stopFollowing()
+      if (timer) clearTimeout(timer)
+    }
+  }, [])
 
   const nowSec = observedAtSec
 
@@ -365,9 +400,11 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const keepersList: readonly PulseKeeperRow[] = bundle.keepers.kind === 'value' ? bundle.keepers.data : []
   const knownKeeperSet = useMemo(() => new Set(keepersList.map((k) => k.name)), [keepersList])
 
-  // The shell reads these three for the quick peek and the Inbox; the queue
+  // The shell reads these five for the quick peek and the Inbox; the queue
   // lists them beside its own sources. Only the refresh button asks the shell
   // to read them again.
+  const waitingApprovals = pendingApprovals.value
+  const waitingAsks = pendingAsks.value
   const waitingGates = pendingGateApprovals.value
   const waitingGoalConfirmations = pendingGoalConfirmations.value
   const waitingVerifications = pendingVerifications.value
@@ -375,11 +412,15 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     status: effectiveHitlSourceStatus.value,
     reading: hitlLoading.value,
     held: {
+      approvals: waitingApprovals.length,
+      asks: waitingAsks.length,
       gate: waitingGates.length,
       planning: waitingGoalConfirmations.length,
       verification: waitingVerifications.length,
     },
   })
+  // A first read that is out is loading, not late: there are no rows yet.
+  const waitingLate = useStayedTrue(hitlLoading.value && !waitingDecisionNotes.loading, READ_LATE_AFTER_MS)
 
   const attentionElsewhere = useMemo(
     () => waitingElsewhereNote({ gates: waitingGates, verifications: waitingVerifications }),
@@ -394,8 +435,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     () =>
       orderAttentionRows([
         ...buildAttentionQueue({
-          approvals: bundle.approvals.kind === 'value' ? bundle.approvals.data : [],
-          asks: bundle.asks.kind === 'value' ? bundle.asks.data : [],
+          approvals: waitingApprovals,
+          asks: waitingAsks,
           keepers: keepersList,
         }),
         ...buildWaitingDecisionRows({
@@ -405,7 +446,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         }),
         ...buildUnansweredRejectionRows(bundle.shell.kind === 'value' ? bundle.shell.data.scorecard : null),
       ]),
-    [bundle.approvals, bundle.asks, bundle.shell, keepersList, waitingGates, waitingGoalConfirmations, waitingVerifications],
+    [bundle.shell, keepersList, waitingApprovals, waitingAsks, waitingGates, waitingGoalConfirmations, waitingVerifications],
   )
 
   const fleetGroups = useMemo(
@@ -448,8 +489,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     && (candleDigest.total_events > 0 || candleDigest.circulating_milli !== '0')
 
   const attentionErrors: string[] = []
-  if (bundle.approvals.kind === 'failed') attentionErrors.push(`도구 승인 조회 실패: ${bundle.approvals.error.message}`)
-  if (bundle.asks.kind === 'failed') attentionErrors.push(`Keeper 질문 조회 실패: ${bundle.asks.error.message}`)
   if (bundle.keepers.kind === 'failed') {
     attentionErrors.push(`Keeper 상태 조회 실패: ${bundle.keepers.error.message}`)
   } else if (bundle.keepers.kind === 'value' && bundle.keepers.refreshError) {
@@ -458,12 +497,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   if (bundle.shell.kind === 'failed') attentionErrors.push(`${UNANSWERED_REJECTIONS_LABEL} 조회 실패: ${bundle.shell.error.message}`)
   attentionErrors.push(...waitingDecisionNotes.errors)
   const attentionUnchecked: string[] = []
-  if (bundle.approvals.kind === 'absent' || bundle.approvals.kind === 'unreported') {
-    attentionUnchecked.push('도구 승인 (미확인)')
-  }
-  if (bundle.asks.kind === 'absent' || bundle.asks.kind === 'unreported') {
-    attentionUnchecked.push('Keeper 질문 (미확인)')
-  }
   if (bundle.keepers.kind === 'absent' || bundle.keepers.kind === 'unreported') {
     attentionUnchecked.push('Keeper 상태 (미확인)')
   }
@@ -477,9 +510,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   }
   attentionUnchecked.push(...waitingDecisionNotes.unchecked)
   const attentionLoading =
-    bundle.approvals.kind === 'loading' || bundle.asks.kind === 'loading' || bundle.keepers.kind === 'loading'
-    || bundle.shell.kind === 'loading' || waitingDecisionNotes.loading
-  const attentionStale = late.approvals || late.asks || late.keepers
+    bundle.keepers.kind === 'loading' || bundle.shell.kind === 'loading' || waitingDecisionNotes.loading
+  const attentionStale = late.keepers || waitingLate
   // A row that reports a state and asks nobody for a decision does not turn
   // the pill to a warning on its own.
   const attentionAsksSomeone = attentionItems.some((item) => item.severity !== 'info')

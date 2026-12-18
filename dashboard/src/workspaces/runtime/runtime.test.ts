@@ -1609,6 +1609,60 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('바인딩 해제 실패'))
   })
 
+  it('reads the connectors again on the connector notice, and not on a Gate queue notice', async () => {
+    const listeners = new Set<observer.ObserverListener>()
+    const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    const notice = (topic: string) => {
+      const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['workspace'] }
+      for (const listener of [...listeners]) listener({ id: null, event: 'message', data, raw: JSON.stringify(data) })
+    }
+    let connectorReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isGateConnectorsRead(url)) {
+        connectorReads += 1
+        return jsonResponse(
+          gqlGateConnectorsEnvelope([{
+            connector_id: 'discord', display_name: 'Discord', channel: 'discord',
+            status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
+            configured_bindings: [],
+          }]),
+        )
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)) })
+
+    try {
+      render(
+        html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        { container },
+      )
+      const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === label,
+      ) as HTMLButtonElement
+      await vi.waitFor(() => expect(button('Gate 커넥터')).toBeTruthy())
+      button('Gate 커넥터').click()
+      await vi.waitFor(() => expect(connectorReads).toBeGreaterThan(0))
+      await settle()
+      const before = connectorReads
+
+      notice('gate_queue')
+      await settle()
+      expect(connectorReads).toBe(before)
+
+      notice('gate_connector')
+      await vi.waitFor(() => expect(connectorReads).toBe(before + 1))
+      await settle()
+      expect(connectorReads).toBe(before + 1)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('aborts the outstanding target page when the binding scope changes', async () => {
     const nameReads: Array<{ readonly connector: string; readonly scope: string; readonly afterId: string | null }> = []
     let finishChannelPage = () => {}
@@ -3950,7 +4004,10 @@ describe('workspaces/runtime', () => {
             ask_id: 'ask-9',
             asked_at: 1_700_000_000,
             context: null,
-            questions: [{ id: 'q-space', prompt: '**Workspace** name?' }],
+            questions: [{
+              question_id: 'q-space', header: 'Workspace', prompt: '**Workspace** name?',
+              mode: 'single', free_text: { allowed: true, hint: null }, choices: [],
+            }],
             resolution: { state: 'open' },
           }],
         })
@@ -3970,11 +4027,11 @@ describe('workspaces/runtime', () => {
     )
     const asksPanel = await vi.waitFor(() => {
       const panel = container.querySelector('[data-testid="lane-addon-asks-panel"]')
-      expect(panel?.querySelector('input[aria-labelledby]')).toBeInstanceOf(HTMLInputElement)
+      expect(panel?.querySelector('input[aria-describedby]')).toBeInstanceOf(HTMLInputElement)
       return panel!
     })
-    const input = asksPanel.querySelector('input[aria-labelledby]') as HTMLInputElement
-    const prompt = document.getElementById(input.getAttribute('aria-labelledby')!)
+    const input = asksPanel.querySelector('input[aria-describedby]') as HTMLInputElement
+    const prompt = document.getElementById(input.getAttribute('aria-describedby')!)
     expect(prompt?.querySelector('strong')?.textContent).toBe('Workspace')
     expect(prompt?.textContent?.trim()).toBe('Workspace name?')
     input.value = 'masc-prod'
@@ -5061,7 +5118,11 @@ describe('workspaces/runtime', () => {
       }
       if (url.startsWith('/api/v1/lane-addons/asks')) {
         return jsonResponse({
-          asks: [{ declaration_id: 'decl-1', ask_id: 'ask-1', title: 'Operator Quiz', questions: [{ id: 'q1', prompt: 'Approve?' }] }],
+          asks: [{
+            declaration_id: 'decl-1', ask_id: 'ask-1', title: 'Operator Quiz', asked_at: 1_700_000_000, context: null,
+            questions: [{ question_id: 'q1', header: 'Approve', prompt: 'Approve?', mode: 'single', free_text: { allowed: true }, choices: [] }],
+            resolution: { state: 'open' },
+          }],
         })
       }
       if (url.startsWith('/api/v1/lane-addons')) {

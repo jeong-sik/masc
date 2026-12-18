@@ -1,6 +1,6 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { html } from '../../lib/html'
-import { fireEvent } from '@testing-library/react'
+import { fireEvent, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -30,6 +30,7 @@ import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import {
   observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream, subscribeObserverFrames,
 } from '../../core/observer'
+import * as observerModule from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
@@ -1945,7 +1946,7 @@ describe('workspaces/work', () => {
       .find((button) => button.textContent?.includes('Provide a reason'))!
     row.click()
     await flushUi()
-    const input = container.querySelector<HTMLInputElement>('#ask-text-reason')!
+    const input = container.querySelector<HTMLInputElement>('.wk-field input')!
     input.value = 'Keep this answer'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi()
@@ -1959,8 +1960,89 @@ describe('workspaces/work', () => {
     if (noReload) expect(askReads).toBe(beforeSubmit)
     else expect(askReads).toBeGreaterThan(beforeSubmit)
     expect(container.textContent).toContain(message)
-    const retained = container.querySelector<HTMLInputElement>('#ask-text-reason')
+    const retained = container.querySelector<HTMLInputElement>('.wk-field input')
     expect(retained?.value).toBe(terminal ? '' : 'Keep this answer')
+  })
+
+  it('reads the Channel Gate once on the notices of an approval audit, and not on an approval waits notice', async () => {
+    const listeners = new Set<observerModule.ObserverListener>()
+    const spy = vi.spyOn(observerModule, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    const notice = (topic: string, scope: unknown) => {
+      const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope }
+      for (const listener of [...listeners]) listener({ id: null, event: 'message', data, raw: JSON.stringify(data) })
+    }
+    let gateReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isDashboardGateRead(url)) {
+        gateReads += 1
+        return jsonResponse({ data: gqlDashboardGateData() })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      return jsonResponse({ goals: [] })
+    })
+    // Longer than the Inbox's 450 ms refresh queue.
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 600))
+
+    try {
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await vi.waitFor(() => expect(gateReads).toBeGreaterThan(0))
+      await settle()
+      const before = gateReads
+
+      notice('tool_approval_waits', ['keeper', 'reviewer'])
+      await settle()
+      expect(gateReads).toBe(before)
+
+      // What the server sends for one approval audit input
+      // (server_dashboard_observation_broadcast.ml, Keeper_approval_audit).
+      notice('gate_queue', ['workspace'])
+      notice('gate_tool_events', ['workspace'])
+      notice('telemetry', ['workspace'])
+      await vi.waitFor(() => expect(gateReads).toBe(before + 1))
+      await settle()
+      expect(gateReads).toBe(before + 1)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('reads the Channel Gate again when the Inbox opens after a Gate notice came while it was closed', async () => {
+    let gateReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isDashboardGateRead(url)) {
+        gateReads += 1
+        return jsonResponse({ data: gqlDashboardGateData() })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      return jsonResponse({ goals: [] })
+    })
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 600))
+    const open = () => render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const close = () => render(null, { container })
+
+    open()
+    await vi.waitFor(() => expect(gateReads).toBeGreaterThan(0))
+    await settle()
+    close()
+    const before = gateReads
+
+    // Opened again inside the list's 8 s TTL, the Inbox draws what it read.
+    open()
+    await settle()
+    expect(gateReads).toBe(before)
+    close()
+
+    // Another operator changes a Gate mode. `observer.ts` marks the answers filed under the names a frame
+    // carries stale before any screen hears it.
+    const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate_policy', scope: 'workspace' }
+    resourceCache.invalidateTopics(observerModule.extractObserverTopics({ id: null, event: 'message', data, raw: JSON.stringify(data) }))
+    open()
+    await vi.waitFor(() => expect(gateReads).toBe(before + 1))
   })
 
   it('restores the selected Channel Gate approval when returning from a linked Inbox Ask', async () => {
@@ -2497,7 +2579,7 @@ describe('workspaces/work', () => {
     const optBtn = [...container.querySelectorAll('button.wk-chip')].find((b) =>
       b.textContent?.includes('Option A'),
     ) as HTMLButtonElement
-    const freeInput = container.querySelector('#ask-text-q-free') as HTMLInputElement
+    const freeInput = within(container).getByLabelText('직접 입력 (optional note)') as HTMLInputElement
     expect(optBtn).toBeDefined()
     expect(freeInput).not.toBeNull()
 

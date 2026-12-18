@@ -212,7 +212,8 @@ module Retirement =
   let acknowledged same matches store current delivered item =
     Stdlib.List.exists (fun r ->
       (&&) ((&&) (same store r.location) ((=) current r.revision))
-        (matches item r.notice)) delivered
+        (matches item r.notice))
+      delivered
 
   (** val remaining :
       ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> int -> ('a1,

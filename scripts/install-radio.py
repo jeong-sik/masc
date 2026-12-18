@@ -114,6 +114,48 @@ PACKAGE_FILES = (
     "site/weather.js",
     "site/mark.svg",
 )
+def _packaged(rel: Path) -> bool:
+    """lane.toml is rendered separately; top-level Markdown is documentation."""
+    return rel.as_posix() != "lane.toml" and not (len(rel.parts) == 1 and rel.suffix == ".md")
+
+
+def discover_package_files(pkg_dir: Path = RADIO_PKG_DIR) -> tuple[str, ...]:
+    """List the runtime package files git tracks under addons/radio/.
+
+    Publication admits only what origin/main holds, so an untracked file such
+    as a tool cache stays out of the package and out of its digest. Excludes
+    lane.toml (rendered separately) and top-level Markdown documentation.
+    Refuses a tracked symlink, any other entry that is not a regular file, and
+    an entry left unmerged by a conflict.
+    """
+    try:
+        listed = subprocess.run(
+            ["git", "--no-replace-objects", "-C", str(pkg_dir), "ls-files", "--stage", "-z", "--", "."],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ).stdout
+    except OSError as exc:
+        raise ValueError(f"Cannot list the radio package files git tracks under {pkg_dir}: {exc}") from exc
+    except subprocess.CalledProcessError as exc:
+        reason = os.fsdecode(exc.stderr).strip()
+        raise ValueError(f"Cannot list the radio package files git tracks under {pkg_dir}: {reason}") from exc
+    files: set[str] = set()
+    for entry in listed.split(b"\0"):
+        if not entry:
+            continue
+        meta, name = entry.split(b"\t", 1)
+        mode, _, stage = meta.split(b" ")
+        rel = Path(os.fsdecode(name))
+        if stage != b"0":
+            raise ValueError(f"Refusing an unmerged radio package file: {pkg_dir / rel}")
+        if mode == b"120000":
+            raise ValueError(f"Refusing symlinked radio package file: {pkg_dir / rel}")
+        if mode not in (b"100644", b"100755"):
+            raise ValueError(f"Refusing radio package entry that is not a file: {pkg_dir / rel}")
+        if _packaged(rel):
+            files.add(rel.as_posix())
+    if not files:
+        raise ValueError(f"No radio package files found under {pkg_dir}")
+    return tuple(sorted(files))
 
 
 def _quote(value: str) -> str:
@@ -281,7 +323,7 @@ def _package_digest(staging: Path) -> str:
     return h.hexdigest()
 
 
-def _release_source(staging: Path, manifest_source: bytes) -> str:
+def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[str, ...]) -> str:
     """Admit the exact inputs published by main, including the installer itself."""
     def git(*args: str) -> str:
         try:
@@ -292,16 +334,27 @@ def _release_source(staging: Path, manifest_source: bytes) -> str:
         except (OSError, subprocess.CalledProcessError) as exc:
             raise ValueError("Cannot verify origin/main for radio publication. Use --dry-run to preview.") from exc
 
-    if git("symbolic-ref", "-q", "HEAD") != "refs/heads/main":
+    # rev-parse names a detached HEAD "HEAD"; symbolic-ref would fail there.
+    if git("rev-parse", "--symbolic-full-name", "HEAD") != "refs/heads/main":
         raise ValueError("Publish radio only from main. Use --dry-run in development worktrees.")
     head = git("rev-parse", "--verify", "HEAD")
     if git("ls-remote", "--exit-code", "origin", "refs/heads/main") != f"{head}\trefs/heads/main":
         raise ValueError("The radio publisher must be at the current origin/main commit.")
+    # The list comes from the index; a file removed only from the index would
+    # otherwise leave the package without a file main still holds.
+    committed = {
+        rel.as_posix()
+        for name in git("ls-tree", "-r", "-z", "--name-only", head, "--", "addons/radio").split("\0") if name
+        if _packaged(rel := Path(name).relative_to("addons/radio"))
+    }
+    if committed != set(package_files):
+        changed = sorted(committed.symmetric_difference(package_files))
+        raise ValueError(f"Radio package files differ from origin/main: {', '.join(changed)}")
     inputs = {
         "scripts/install-radio.py": Path(__file__).read_bytes(),
         "addons/protocol.py": (staging / "protocol.py").read_bytes(),
         "addons/radio/lane.toml": manifest_source,
-        **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in PACKAGE_FILES},
+        **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in package_files},
     }
     # Compare the staged bytes, not just the worktree status after copying.
     tree = git("ls-tree", "-r", head, "--", *inputs)
@@ -688,6 +741,7 @@ def _render_manifest(
     dialogue_model: str | None = None,
     dialogue_chime: bool = False,
     station_socket: Path | None = None,
+    decide: str | None = None,
     prepare_panel: bool = False,
 ) -> str:
     parsed = tomllib.loads(source)
@@ -710,6 +764,8 @@ def _render_manifest(
         cmd.extend(["--origin", origin])
     if ffmpeg is not None:
         cmd.extend(["--ffmpeg", ffmpeg])
+    if decide is not None:
+        cmd.extend(["--decide", decide])
     if elevenlabs_key_file is not None:
         cmd.extend(["--elevenlabs-key-file", str(elevenlabs_key_file)])
     if dialogue_model is not None:
@@ -767,14 +823,49 @@ def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
     return raw.resolve()
 
 
-def _preserve_venv_executable(raw_path: str, label: str) -> str:
-    """Return an absolute path without dereferencing a venv python symlink (preserves pyvenv.cfg)."""
-    abs_path = Path(os.path.abspath(raw_path))
-    parent_resolved = abs_path.parent.resolve(strict=True)
+def _normalize_homebrew_cellar(path: Path) -> Path:
+    """Map a versioned Homebrew Cellar executable back to its stable bin/ or opt/ symlink."""
+    # A venv python is a symlink to its base interpreter, so samefile() matches
+    # <prefix>/bin/python3 too. That path has lost pyvenv.cfg, which Python looks
+    # for beside the executable or one directory up (PEP 405). Keep the venv path.
+    if (path.parent / "pyvenv.cfg").is_file() or (path.parent.parent / "pyvenv.cfg").is_file():
+        return path
+    parts = path.parts
+    if len(parts) < 6 or parts[-2] != "bin":
+        return path
+    exe_name = parts[-1]
+    for idx in range(1, len(parts) - 3):
+        if parts[idx] == "Cellar":
+            prefix = Path(*parts[:idx])
+            formula = parts[idx + 1]
+            for stable in (prefix / "bin" / exe_name, prefix / "opt" / formula / "bin" / exe_name):
+                try:
+                    if stable.is_file() and os.access(stable, os.X_OK) and os.path.samefile(stable, path):
+                        return stable
+                except OSError:
+                    continue
+            break
+    return path
+
+
+def _stable_executable_path(raw_path: str, label: str, *, allow_which: bool = False) -> str:
+    """Return an absolute executable path without pinning versioned Homebrew Cellar paths
+    or dereferencing venv python symlinks (which must stay beside pyvenv.cfg)."""
+    candidate = raw_path
+    if allow_which and os.sep not in raw_path and (os.altsep is None or os.altsep not in raw_path):
+        found = shutil.which(raw_path)
+        if not found:
+            raise ValueError(f"{label} binary is not executable: {raw_path}")
+        candidate = found
+    abs_path = Path(os.path.abspath(os.path.expanduser(candidate)))
+    try:
+        parent_resolved = abs_path.parent.resolve(strict=True)
+    except OSError as exc:
+        raise ValueError(f"{label} is not an executable file: {raw_path}") from exc
     preserved = parent_resolved / abs_path.name
     if not preserved.is_file() or not os.access(preserved, os.X_OK):
         raise ValueError(f"{label} is not an executable file: {raw_path}")
-    return str(preserved)
+    return str(_normalize_homebrew_cellar(preserved))
 
 
 def install_radio(args) -> dict:
@@ -786,7 +877,7 @@ def install_radio(args) -> dict:
     origin = _validate_origin(args.origin) if args.origin else None
     local_channel = slug(args.local_channel, "local-channel") if args.local_channel else None
 
-    python_bin = _preserve_venv_executable(args.python or sys.executable, "python")
+    python_bin = _stable_executable_path(args.python or sys.executable, "python")
     station_socket = getattr(args, "station_socket", None)
     if station_socket is not None:
         station_socket = Path(station_socket)
@@ -803,15 +894,16 @@ def install_radio(args) -> dict:
         if len(os.fsencode(station_socket)) > limit:
             raise ValueError(f"Resolved station-socket path exceeds {limit} bytes")
 
-    ffmpeg_bin = None
-    if args.ffmpeg:
-        ff = Path(args.ffmpeg)
-        if not ff.is_file() or not os.access(ff, os.X_OK):
-            raise ValueError(f"ffmpeg binary is not executable: {args.ffmpeg}")
-        ffmpeg_bin = str(ff.resolve())
+    ffmpeg_bin = (
+        _stable_executable_path(args.ffmpeg, "ffmpeg", allow_which=True)
+        if args.ffmpeg
+        else None
+    )
+    decide = getattr(args, "decide", None)
+    decide_bin = _stable_executable_path(decide, "masc-radio-decide", allow_which=True) if decide else None
 
     key_file = _validate_regular_no_symlink(args.elevenlabs_key_file, "elevenlabs-key-file", secret=True) if args.elevenlabs_key_file else None
-    voice_python = _preserve_venv_executable(args.voice_python, "voice-python") if args.voice_python else None
+    voice_python = _stable_executable_path(args.voice_python, "voice-python") if args.voice_python else None
     voice_model_dir = _validate_data_dir(args.voice_model_dir) if args.voice_model_dir else None
     data_dir = _validate_data_dir(args.data_dir) if args.data_dir else None
     music_dir = _validate_data_dir(args.music_dir) if args.music_dir else None
@@ -878,6 +970,7 @@ def install_radio(args) -> dict:
         local_port=local_port,
         origin=origin,
         ffmpeg=ffmpeg_bin,
+        decide=decide_bin,
         elevenlabs_key_file=key_file,
         dialogue_model=getattr(args, "dialogue_model", None),
         dialogue_chime=bool(getattr(args, "dialogue_chime", False)),
@@ -908,10 +1001,11 @@ def install_radio(args) -> dict:
         shutil.copyfile(proto_src, staging / "protocol.py")
         os.chmod(staging / "protocol.py", 0o600)
 
-        for rel in PACKAGE_FILES:
+        package_files = discover_package_files(RADIO_PKG_DIR)
+        for rel in package_files:
             src = RADIO_PKG_DIR / rel
             if not src.is_file() or src.is_symlink():
-                raise ValueError(f"Missing radio package file: {rel}")
+                raise ValueError(f"Radio package file is missing or not a regular file on disk: {rel}")
             dst = staging / rel
             dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             shutil.copyfile(src, dst)
@@ -956,7 +1050,7 @@ def install_radio(args) -> dict:
 
         with _publication_lock(config_dir, dry_run=args.dry_run):
             _keep_clock_owner(decl_path, station_socket, embedded_clock=args.embedded_clock)
-            release = None if args.dry_run else _release_source(staging, manifest_source)
+            release = None if args.dry_run else _release_source(staging, manifest_source, package_files)
             # Resolve the operator's current routing under the publication lock.
             installed = _installed_text(patch_path)
             preserve_patch = installed is not None and not getattr(args, "replace_patch", False)
@@ -1019,6 +1113,8 @@ def build_parser() -> argparse.ArgumentParser:
     clock.add_argument("--embedded-clock", action="store_true",
                        help="Return the clock from a stopped separate station service to MASC")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
+    parser.add_argument("--decide", type=str,
+                        help="Path to masc-radio-decide. The worker records what it would choose beside its own choice")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
     parser.add_argument("--prepare-panel", action="store_true",
                         help="Invite only a directly wired guest to prepare a recorded answer during music")

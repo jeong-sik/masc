@@ -161,6 +161,7 @@ let handler_settles_endpoint = function
   | Descriptor.Tool_peer_artifact
   | Descriptor.Tool_artifact_read
   | Descriptor.Tool_skill_validate
+  | Descriptor.Tool_identity_link
   | Descriptor.Tool_artifact_draft
   | Descriptor.Tool_artifact_publish
   | Descriptor.Tool_skill_publish

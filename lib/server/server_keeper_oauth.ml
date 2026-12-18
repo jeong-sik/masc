@@ -4,6 +4,7 @@ module Provider = Keeper_oauth_provider
 module Session = Keeper_oauth_session
 module Store = Keeper_oauth_client_store
 module Declarations = Keeper_oauth_declarations
+module Attach_answer = Keeper_identity_attach_answer
 module Settings = Env_config_runtime.Keeper_oauth
 
 open Result.Syntax
@@ -119,7 +120,7 @@ let https_redirect_uri ?request_authority () =
      | Some base_url -> Ok (base_url ^ callback_path ())
      | None ->
        Error
-         "this provider requires an https:// callback; set MASC_HTTP_BASE_URL to an https:// URL that reaches this server")
+         "this provider requires an https:// callback; set transport.http_base_url in runtime.toml to an https:// URL that reaches this server")
 ;;
 
 let server_origin ?request_authority () =
@@ -132,7 +133,7 @@ let server_origin ?request_authority () =
     (match Env_config_core.masc_http_base_url_opt () with
      | Some base_url -> Ok base_url
      | None ->
-       (* Zero-config local launch: when MASC_HTTP_BASE_URL is unset and MASC_HOST
+       (* Zero-config local launch: when transport.http_base_url is unset and MASC_HOST
           is unset or a wildcard bind (0.0.0.0 / ::), fall back to the local
           loopback callback so Server_callback providers work locally without
           manual env exports. *)
@@ -513,6 +514,33 @@ let start ?request_authority ?registration_client_name ?transports ?registration
     Provider.registration_name provider ~default:(Settings.registration_name.read ())
       ~requested:registration_client_name
   in
+  let subject =
+    { Attach_answer.keeper
+    ; provider = provider.Provider.id
+    ; account
+    ; provider_label = provider.Provider.label
+    }
+  in
+  let attach_without_login ~how =
+    let attachment =
+      Keeper_oauth_pending.capture_attachment (pending_for_base_path base_path)
+        ~keeper ~provider_id:provider.id ~account
+    in
+    let* catalog =
+      Keeper_identity_tools.refresh ~attachment ~transports
+        ~config ~keeper_name:keeper ~provider ~now:(now ()) ()
+    in
+    let tool_count = List.length catalog.Keeper_identity_tools.tools in
+    Ok
+      (Attach_answer.to_json
+         (Attach_answer.Attached
+            { subject
+            ; tool_count
+            ; message =
+                Printf.sprintf "%s attached %s %s (%d tools discovered)."
+                  keeper provider.Provider.label how tool_count
+            }))
+  in
   match provider.Provider.credential_source with
   | Provider.Github_cli { hostname } ->
     let attachment =
@@ -538,20 +566,22 @@ let start ?request_authority ?registration_client_name ?transports ?registration
          Keeper_identity_tools.refresh ~attachment ~transports
            ~config ~keeper_name:keeper ~provider ~now:(now ()) ()
        in
+       let tool_count = List.length catalog.Keeper_identity_tools.tools in
        Ok
-         (`Assoc
-           [ "keeper", `String keeper
-           ; "provider", `String provider.Provider.id
-           ; "account", `String (Keeper_oauth_account.to_string account)
-           ; "provider_label", `String provider.Provider.label
-           ; "attached", `Bool true
-           ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
-           ; ( "message"
-             , `String
-                 (Printf.sprintf
-                    "%s GitHub CLI login attached (%d tools discovered)."
-                    keeper (List.length catalog.Keeper_identity_tools.tools)) )
-           ]))
+         (Attach_answer.to_json
+            (Attach_answer.Attached
+               { subject
+               ; tool_count
+               ; message =
+                   Printf.sprintf "%s GitHub CLI login attached (%d tools discovered)."
+                     keeper tool_count
+               })))
+  (* No browser leg: the server takes no credential, or one the operator
+     already filed, so attaching is the first tool list itself. A server
+     that is not running, or a token that is not filed, fails here and the
+     error names it, rather than leaving a login waiting. *)
+  | Provider.No_credential -> attach_without_login ~how:"with no sign-in"
+  | Provider.Operator_bearer -> attach_without_login ~how:"with the token filed in its secrets"
   | Provider.Oauth_exchange ->
     let login_window_sec = float_of_int (Settings.login_window_sec.read ()) in
     let* redirect_uri = redirect_uri_for ?request_authority provider in
@@ -580,18 +610,17 @@ let start ?request_authority ?registration_client_name ?transports ?registration
            ~ttl_sec:login_window_sec ())
     in
     Ok
-      (`Assoc
-        ([ "keeper", `String keeper
-        ; "provider", `String provider.Provider.id
-        ; "account", `String (Keeper_oauth_account.to_string account)
-        ; "provider_label", `String provider.Provider.label
-        ; "authorize_url", `String started.Session.authorize_url
-        ; "attempt_id", `String started.Session.attempt_id
-        ; "expires_in", `Float login_window_sec
-        ]
-        @ match started.Session.client with
-          | Store.Registered _ -> [ "registration_client_name", `String client_name ]
-          | Store.Metadata_document _ | Store.Operator_app _ -> []))
+      (Attach_answer.to_json
+         (Attach_answer.Sign_in_at
+            { subject
+            ; authorize_url = started.Session.authorize_url
+            ; attempt_id = started.Session.attempt_id
+            ; expires_in_sec = login_window_sec
+            ; registration_client_name =
+                (match started.Session.client with
+                 | Store.Registered _ -> Some client_name
+                 | Store.Metadata_document _ | Store.Operator_app _ -> None)
+            }))
 ;;
 
 let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now =
@@ -1396,6 +1425,9 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
          its own and cannot revoke one it does not have. Clearing the account
          store is the operator's act, in [gh]. *)
       Revoke_not_published
+    (* No credential was ever issued, or the operator issued it elsewhere
+       and keeps it; masc has nothing of its own to revoke. *)
+    | Provider.No_credential | Provider.Operator_bearer -> Revoke_not_published
     | Provider.Oauth_exchange when not had_refresh_token -> Revoke_not_published
     | Provider.Oauth_exchange ->
       let transports =

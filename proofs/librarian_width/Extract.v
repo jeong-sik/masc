@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascLibrarianWidth Require Import LibrarianWidthLaws.
 
 (* Only nonnegative counts cross this boundary. All differences in the

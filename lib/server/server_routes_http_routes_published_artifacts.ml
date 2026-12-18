@@ -257,8 +257,9 @@ let publish ~config ~actor ~body =
     | Ok (artifact, revision, media_refs, missing_media_refs) ->
       { status = `Created
       ; json =
+          (* The dashboard that sent this opens the link on its own origin. *)
           Published_artifact.publication_to_json
-            ~media_refs ~missing_media_refs ~id:artifact.id revision
+            ~media_refs ~missing_media_refs ~public_base:None ~id:artifact.id revision
       }
 
 let list_checks ~base_path =
@@ -304,7 +305,7 @@ let respond_private request reqd =
           ; message = "Authentication required unless external sharing is enabled for this artifact."
           }))
 
-let shared_view_prefix = "/shared/artifacts/"
+let shared_view_prefix = Published_artifact.shared_view_prefix
 
 let shared_view_headers =
   [ "content-security-policy",

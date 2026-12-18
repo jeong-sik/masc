@@ -38,6 +38,9 @@ type refusal =
   | Profile_resolution_refused of string
       (** [sandbox_profile] or [network_mode] did not resolve. Before the
           write. *)
+  | Group_refused of string
+      (** The group the update stores names no group file. The commit checks
+          it under the group config lock. Before the write. *)
   | Shutdown_preflight_failed of string
       (** The shutdown supersession preflight failed. Before the write. *)
   | Revision_conflict of Keeper_turn_up_config_persistence.conflict

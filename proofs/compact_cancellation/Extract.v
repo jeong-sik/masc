@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascCompactCancellation Require Import CompactCancellationLaws.
 
 Unset Extraction Optimize.

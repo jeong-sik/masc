@@ -78,7 +78,7 @@ related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", 
 
 ### 2.3 Keeper 목록
 
-- `keeper_composite`·`keeper_runtime_trace` 알림은 대부분 `Keeper <이름>` 범위로 와요(`server_dashboard_observation_broadcast.ml:12-31, 48-60`). workspace 범위로 오는 것도 있어요(예: `Every_keeper_row`, 34행).
+- `keeper_row`·`keeper_runtime_trace` 알림은 대부분 `Keeper <이름>` 범위로 와요(`server_dashboard_observation_broadcast.ml:12-23`). workspace 범위로 오는 것도 있어요(예: `Every_keeper_row`, 42행).
 - 서버는 Keeper 범위 알림을 받으면 그 Keeper 의 composite 캐시만 버려요(같은 파일 106-116행).
 - TUI 는 범위를 보지 않고 목록 전체를 읽어요(`update_sse.ml:525-527`). 한 번에 평균 175.5 KB 예요.
 - TUI 는 `fresh=true` 로 읽어요. 이 읽기는 서버의 2초 캐시를 건너뛰고 `masc_keeper_list` 도구를 매번 돌려요(`server_routes_http_routes_channel_gate.ml:581, 671-674`). 1분 257번이 모두 도구 실행이었어요.
@@ -120,7 +120,7 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 
 알림:
 
-- `keeper_composite`·`keeper_runtime_trace` 의 범위가 `Keeper name` 이면 `Get_keeper_row { name }` 만 보낸다.
+- `keeper_row`·`keeper_runtime_trace` 의 범위가 `Keeper name` 이면 `Get_keeper_row { name }` 만 보낸다.
 - 이때 목록 칸은 stale 로 만들지 않는다. 그 Keeper 의 `turn_records` 만 stale 로 만든다. 지금은 모든 Keeper 의 `turn_records` 를 stale 로 만든다(#55983, `fleet_store.ml` `mark_keeper_details_stale`).
 - 범위가 workspace 이면 지금처럼 목록 전체를 읽는다.
 - `keepers` dataset 알림(`update_sse.ml:450-452`)도 지금처럼 목록 전체를 읽는다.
@@ -206,7 +206,7 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 
 3.3절을 쓴 뒤 바뀐 이름:
 
-- 3.3절이 말한 `keepers` dataset 알림은 지금 없다. Keeper 목록 전체를 다시 읽게 하는 것은 이름 없이 오는 `keeper_roster_changed` 프레임과 workspace 범위의 `keeper_composite`·`keeper_runtime_trace` 알림이다. `keeper_row_changed` 프레임은 그 Keeper 한 줄을 읽는다.
+- 3.3절이 말한 `keepers` dataset 알림은 지금 없다. Keeper 목록 전체를 다시 읽게 하는 것은 이름 없이 오는 `keeper_roster_changed` 프레임과 workspace 범위의 `keeper_row`·`keeper_runtime_trace` 알림이다. `keeper_row_changed` 프레임은 그 Keeper 한 줄을 읽는다.
 
 ## 4. 대안
 

@@ -14,7 +14,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import UNOPENED, Frames, Page, Readable, Served, Unreadable  # noqa: E402
-from rules import Ability  # noqa: E402
+
 from screen import dice, lines  # noqa: E402
 from events import Step  # noqa: E402
 from table import Log, fold  # noqa: E402
@@ -45,7 +45,7 @@ def campaign(state: Path, theme: str, rounds: int) -> None:
     for _ in range(rounds):
         for seat in ("trpg-brin", "trpg-kiri"):
             at += 1
-            outcome = flow.declare(seat, "문을 찬다", Ability.STR, at)
+            outcome = flow.declare(seat, "문을 찬다", "str", at)
             assert not isinstance(outcome, Refused), outcome
             flow.log.append(list(outcome))
         at += 1
@@ -69,7 +69,7 @@ class Frame(unittest.TestCase):
         self.flow.log.append(list(opened))
 
     def declare(self, seat: str, at: float) -> None:
-        outcome = self.flow.declare(seat, "문을 찬다", Ability.STR, at)
+        outcome = self.flow.declare(seat, "문을 찬다", "str", at)
         assert not isinstance(outcome, Refused), outcome
         self.flow.log.append(list(outcome))
 
@@ -117,7 +117,8 @@ class Frame(unittest.TestCase):
         self.assertEqual([shown["dice"] for shown in pages[0].frames], [shown["dice"] for shown in pages[1].frames])
         table = self.flow.table()
         assert table is not None
-        self.assertEqual([d["value"] for d in dice(table)], [d.roll.die for d in table.declarations if d.roll])
+        self.assertEqual([d["value"] for d in dice(table)],
+                         [value for d in table.declarations if d.roll for value in d.roll.dice])
 
     def test_a_page_starts_after_the_frame_named_and_stops_at_the_limit(self):
         self.play()

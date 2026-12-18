@@ -93,7 +93,7 @@ let deliver ~base_path (row : Store.row) ~receipt =
   | Thought _ | Panel _ | Panel_delivery _ -> deliver_parent ~base_path row ~receipt
 ;;
 
-let compute ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~authorize =
+let compute ~walk ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~authorize =
   let* runner = Keeper_fork_workspace.find ~base_path
       |> Option.to_result ~none:(Runner.Rejected "fork supervisor unavailable") in
   let recheck () =
@@ -118,7 +118,7 @@ let compute ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~
     | Run -> Ok ()
     | Revalidate -> Error Runner.Revalidate_before_model
     | Released -> Error Runner.Reservation_released in
-  Keeper_fork_walk.run ~base_path ~recheck row.input
+  walk ~base_path ~recheck row.input
 ;;
 
 (* An earlier message of this room went back to the Keeper's own turn. An
@@ -131,9 +131,9 @@ let after_earlier_messages ~base_path (row : Store.row) (d : Keeper_fork_dialogu
   | Error why -> Error (Runner.Rejected ("the order of this room could not be read: " ^ why))
 ;;
 
-let prepare ~base_path ~(channel : channel) ~owner (row : Store.row) =
+let prepare ~walk ~base_path ~(channel : channel) ~owner (row : Store.row) =
   let compute () =
-    compute ~base_path ~owner ~same_station:(fun () -> true) row ~authorize:(fun () -> Ok ()) in
+    compute ~walk ~base_path ~owner ~same_station:(fun () -> true) row ~authorize:(fun () -> Ok ()) in
   match row.input.source with
   | Dialogue d ->
     let plan =
@@ -178,7 +178,7 @@ let offer ~changed ~base_path ~(panel : panel) ~runner ~keeper ~event =
     | Thought _ | Panel _ | Panel_delivery _ | Dialogue _ -> resume "invitation owner mismatch"
 ;;
 
-let start ~sw ~base_path ~instance ~(panel : panel) ~(channel : channel) =
+let start_with ~walk ~sw ~base_path ~instance ~(panel : panel) ~(channel : channel) =
   (* Panel admission holds the queue lock. Never run an observer or any
      external subscriber there. Collapse consecutive hints per Keeper. *)
   let module Names = Set_util.StringMap in
@@ -212,8 +212,8 @@ let start ~sw ~base_path ~instance ~(panel : panel) ~(channel : channel) =
   let hooks : Runner.hooks =
     { now=Time_compat.now; io; slots; active_owner; capture=panel.capture
     ; panel=(fun ~owner ~same_station row -> panel.prepare row
-          ~compute:(fun ~running ~authorize -> compute ~base_path ~owner ~same_station running ~authorize))
-    ; prepare=prepare ~base_path ~channel
+          ~compute:(fun ~running ~authorize -> compute ~walk ~base_path ~owner ~same_station running ~authorize))
+    ; prepare=prepare ~walk ~base_path ~channel
     ; deliver=(fun row ~receipt ->
         let* accepted = deliver ~base_path row ~receipt in
         channel.settled row;
@@ -242,3 +242,9 @@ let start ~sw ~base_path ~instance ~(panel : panel) ~(channel : channel) =
     loop ());
   Ok runner
 ;;
+
+let start = start_with ~walk:Keeper_fork_walk.run
+
+module For_testing = struct
+  let start = start_with
+end

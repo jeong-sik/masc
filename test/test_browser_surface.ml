@@ -334,11 +334,11 @@ let test_scoped_scene_acknowledgement () =
    workspace nothing created there is no browser Add-on, so a request the
    tool accepts fails at that lookup as an unavailable dependency, while one
    it refuses fails earlier as the caller's input. *)
-let addon_tool ?keeper_name tool fields = Masc.Browser_addon_tools.handle
+let addon_tool ?keeper_name tool fields = fst (Masc.Browser_addon_tools.handle
     ~config:(Masc.Workspace.default_config no_workspace)
     ~access:Masc.Lane_addon_sources.Operator_configuration
     ~principal:(Lane_addon_call_context.Host_actor "browser-surface-tester") ~reserved:[]
-    ~keeper_name ~tool ~tool_name:"BrowserTool" ~start_time:(Tool_timing.start ()) (`Assoc fields)
+    ~keeper_name ~tool ~tool_name:"BrowserTool" ~start_time:(Tool_timing.start ()) (`Assoc fields))
 let refused_as_input result =
   Tool_result.failure_class result = Some Tool_result.Policy_rejection
   && (match result with

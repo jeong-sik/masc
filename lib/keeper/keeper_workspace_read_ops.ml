@@ -166,13 +166,15 @@ let try_handle_with_authority
       in
       (match
          (match read_authority with
-          | None -> Keeper_sandbox_remote_lane.declared_endpoint_path_of_args ~config ~meta ~path:(arg "path") ~cwd
+          | None -> Keeper_sandbox_remote_lane.declared_endpoint_lookup_of_args ~config ~meta ~path:(arg "path") ~cwd
           | Some authority ->
             Keeper_sandbox_remote_lane.with_read_authority_endpoint authority ~config ~meta
-              (fun _ -> Ok (Keeper_sandbox_remote_lane.read_authority_declared_path_of_args authority ~path:(arg "path") ~cwd)))
+              (fun _ -> Ok (Keeper_sandbox_remote_lane.read_authority_declared_lookup_of_args authority ~path:(arg "path") ~cwd)))
        with
-       | Ok (Some endpoint_path) -> Ok endpoint_path
-       | Ok None -> Error refusal
+       | Ok (Keeper_sandbox_remote_lane.Declared_path endpoint_path) -> Ok endpoint_path
+       | Ok Keeper_sandbox_remote_lane.Not_an_endpoint_spelling -> Error refusal
+       | Ok (Keeper_sandbox_remote_lane.Outside_declared_roots { declared_roots }) ->
+         Error (Keeper_alerting_path.outside_declared_roots ~tree_refusal:refusal ~declared_roots)
        (* An endpoint that cannot be resolved is the operator's
           configuration, not the caller's path. *)
        | Error endpoint_error ->

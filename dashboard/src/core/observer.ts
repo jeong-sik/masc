@@ -6,8 +6,9 @@
  *   (`admin` | `worker`; `player` is denied).
  * - Enforces observer handshake (`x-masc-sse-instance-id`, `X-Masc-Observer-Replay`,
  *   `X-Masc-Observer-Idle-Timeout-Ms`) and `Last-Event-ID` cursor resumption.
- * - Handles explicit `observer_resync_required` (`STREAM_GAP`) frames by marking
- *   `viewProvenance` honestly and notifying resync subscribers.
+ * - Marks `viewProvenance` as `STREAM_GAP` when the stream is lost, and
+ *   notifies resync subscribers then and on an explicit
+ *   `observer_resync_required` frame.
  * - Exposes honest provenance state: `'LIVE SSE' | 'SYNCED' | 'SNAPSHOT' | 'STREAM_GAP'`.
  */
 
@@ -116,9 +117,9 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   keeper_tool_approval_waits_changed: ['tool_approval', 'approval', 'keeper_turn', keeperRosterSources.turns],
   keeper_tool_approval_mode_changed: ['keeper', 'tool_approval', 'approval'],
   keeper_asks_changed: ['keeper_ask', 'ask'],
-  'approval:pending': ['approval', 'tool_approval', 'gate'],
-  'approval:resolved': ['approval', 'tool_approval', 'gate'],
-  'approval:summary_updated': ['approval', 'tool_approval', 'gate'],
+  'approval:pending': ['approval', 'tool_approval'],
+  'approval:resolved': ['approval', 'tool_approval'],
+  'approval:summary_updated': ['approval', 'tool_approval'],
   pending_confirms_changed: ['goal', 'goals', 'approval'],
   // A schedule change can accompany a backlog change. Only the latter
   // invalidates the shared Task reads.
@@ -134,11 +135,7 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   'notifications/board': ['board', 'board_post', 'board_comment'],
   board_post: ['board', 'board_post'],
   board_comment: ['board', 'board_comment'],
-  gate: ['gate', 'approval'],
-  // A lane's mode decides which queued Gate rows wait for a person.
-  gate_mode_changed: ['gate'],
-  gate_external_mode_changed: ['gate'],
-  channel_gate: ['gate', 'approval'],
+  channel_gate: ['approval'],
   memory: ['memory', 'world_memory'],
   world_memory: ['memory', 'world_memory'],
   workspace_memory: ['memory', 'world_memory'],
@@ -161,7 +158,6 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   lane_addons: ['lane_addon'],
   lane_addon_asks_changed: ['lane_addon', 'lane_addon_asks'],
   lane_addon_exports_changed: ['lane_addon'],
-  gate_connector_changed: ['connectors', 'gate'],
   ide_presence: ['clients', 'ide_presence'],
   tool_metrics: ['tool_metrics', 'tools'],
   model_metrics: ['model_metrics', 'cache_stats', 'keeper_costs', 'keeper_efficiency'],
@@ -225,16 +221,20 @@ export function markViewSnapshot(): void {
   }
 }
 
+function notifyStreamGap(reason: string): void {
+  // A replay gap may skip changes to a cached schedule page or its history
+  // while every ledger reader is closed. Only mounted readers request data.
+  resourceCache.invalidateTopic('schedules')
+  const listeners = getResyncListenersSnapshot()
+  for (let i = 0; i < listeners.length; i++) {
+    try { listeners[i]!(reason) } catch { /* isolate listener */ }
+  }
+}
+
 export function markStreamGap(reason: string): void {
   batch(() => {
     provenanceSignal.value = 'STREAM_GAP'
-    // A replay gap may skip changes to a cached schedule page or its history
-    // while every ledger reader is closed. Only mounted readers request data.
-    resourceCache.invalidateTopic('schedules')
-    const listeners = getResyncListenersSnapshot()
-    for (let i = 0; i < listeners.length; i++) {
-      try { listeners[i]!(reason) } catch { /* isolate listener */ }
-    }
+    notifyStreamGap(reason)
   })
 }
 
@@ -371,7 +371,11 @@ function dispatchFrameBurst(frames: readonly ObserverFrame[]): void {
       if (topics.includes('observer_resync_required')) {
         flushSegment()
         if (frame.id !== null) lastEventIdSignal.value = frame.id || null
-        markStreamGap('observer_resync_required')
+        // The server sends this frame only first on a stream whose handshake
+        // already said a gap was skipped, so the views are reading again and
+        // the state that handshake set stands. A view that read before the
+        // frame came is not marked behind again.
+        notifyStreamGap('observer_resync_required')
         continue
       }
       if (segmentFrames === null) {

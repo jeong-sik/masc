@@ -40,7 +40,7 @@ import { resetWorkflowsTabReadsForTest } from '../workspaces/lanes/workflows-tab
 const RECONNECT_BASE_DELAY_MS = 10
 const MOUNT_SETTLE_MS = 3000
 
-/** The reads each screen mounts (RFC §2.2): the Shell's ②③④ everywhere, ① on Lanes, ③⑤ on Pulse. */
+/** The reads each screen mounts (RFC §2.2): the Shell's ②③④ everywhere, ① on Lanes, ⑤ on Pulse. */
 const MOUNTED: Readonly<Record<ScreenName, ReadonlySet<ReadName>>> = {
   lanes: new Set(['patchbay', 'host_disk', 'tool_approvals', 'gate_queue']),
   pulse: new Set(['host_disk', 'tool_approvals', 'gate_queue', 'pulse_keepers']),

@@ -1,12 +1,14 @@
 open Result.Syntax
 
-type id = Candle_appraiser | Hitl_auto_judge
+type id = Candle_appraiser | Hitl_auto_judge | Dos_machine_host | Msx_machine_host
 
-let all = [Candle_appraiser; Hitl_auto_judge]
+let all = [Candle_appraiser; Hitl_auto_judge; Dos_machine_host; Msx_machine_host]
 
 let name = function
   | Candle_appraiser -> "candle-appraiser"
   | Hitl_auto_judge -> "hitl-auto-judge"
+  | Dos_machine_host -> "dos-machine-host"
+  | Msx_machine_host -> "msx-machine-host"
 
 let of_name value = List.find_opt (fun id -> String.equal (name id) value) all
 
@@ -22,38 +24,82 @@ let files_of file_list read =
 let package_files = function
   | Candle_appraiser -> files_of Embedded_candle_appraiser.file_list Embedded_candle_appraiser.read
   | Hitl_auto_judge -> files_of Embedded_hitl_auto_judge.file_list Embedded_hitl_auto_judge.read
+  | Dos_machine_host -> files_of Embedded_dos_machine_host.file_list Embedded_dos_machine_host.read
+  | Msx_machine_host -> files_of Embedded_msx_machine_host.file_list Embedded_msx_machine_host.read
 
 let shared_files = files_of Embedded_exact_worker_shared.file_list Embedded_exact_worker_shared.read
 
-let manifest_name = "lane.toml"
+(* Length-prefixed, so no two different file lists encode alike. *)
+let digest files =
+  let buffer = Buffer.create 65536 in
+  List.iter (fun file ->
+      Buffer.add_string buffer file.path;
+      Buffer.add_char buffer '\000';
+      Buffer.add_string buffer (string_of_int (String.length file.contents));
+      Buffer.add_char buffer '\000';
+      Buffer.add_string buffer file.contents)
+    files;
+  Agent_core_sha256.(to_hex (digest_string (Buffer.contents buffer)))
+
+let candle_appraiser_package_digest = digest (package_files Candle_appraiser)
+let hitl_auto_judge_package_digest = digest (package_files Hitl_auto_judge)
+let dos_machine_host_package_digest = digest (package_files Dos_machine_host)
+let msx_machine_host_package_digest = digest (package_files Msx_machine_host)
+
+let package_digest = function
+  | Candle_appraiser -> candle_appraiser_package_digest
+  | Hitl_auto_judge -> hitl_auto_judge_package_digest
+  | Dos_machine_host -> dos_machine_host_package_digest
+  | Msx_machine_host -> msx_machine_host_package_digest
+
+(* How many hex digits of {!package_digest} a folder name keeps. *)
+let folder_digest_length = 12
+
+(* The DOS and MSX source folders also hold a container manifest, lane.toml,
+   that this server does not carry. *)
+let manifest_name = function
+  | Candle_appraiser | Hitl_auto_judge -> "lane.toml"
+  | Dos_machine_host | Msx_machine_host -> "lane.host.toml"
 
 let one_segment value =
   value <> "" && value <> Filename.current_dir_name && value <> Filename.parent_dir_name
   && not (String.contains value '/') && not (String.contains value '\000')
 
-let revision id =
+let manifest id =
+  let manifest_name = manifest_name id in
   match List.find_opt (fun file -> String.equal file.path manifest_name) (package_files id) with
   | None -> Error (name id ^ " carries no " ^ manifest_name)
   | Some manifest ->
     match Otoml.Parser.from_string_result manifest.contents with
     | Error message -> Error message
-    | Ok (Otoml.TomlTable fields) ->
-      (match List.assoc_opt "revision" fields with
-       | Some (Otoml.TomlString revision) when one_segment revision -> Ok revision
-       | Some (Otoml.TomlString revision) -> Error (Printf.sprintf "revision %S is not one path segment" revision)
-       | None | Some ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-                     | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
-                     | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-                     | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ) ->
-         Error "revision requires a string")
+    | Ok (Otoml.TomlTable fields as document) -> Ok (document, fields)
     | Ok ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
          | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
          | Otoml.TomlTableArray _ ) -> Error (manifest_name ^ " requires a TOML table")
 
+let revision id =
+  let* _, fields = manifest id in
+  match List.assoc_opt "revision" fields with
+  | Some (Otoml.TomlString revision) when one_segment revision -> Ok revision
+  | Some (Otoml.TomlString revision) -> Error (Printf.sprintf "revision %S is not one path segment" revision)
+  | None | Some ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+                | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+                | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+                | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ) ->
+    Error "revision requires a string"
+
+let runs_on_host id =
+  let* document, _ = manifest id in
+  let+ kind = Lane_addon_manifest.execution_kind document in
+  match kind with
+  | Lane_addon_manifest.Host_runtime -> true
+  | Lane_addon_manifest.Container_runtime _ -> false
+
 let folder ~packages id =
   let+ revision = revision id in
-  Filename.concat packages (name id ^ "-" ^ revision)
+  Filename.concat packages
+    (String.concat "-" [name id; revision; String.sub (package_digest id) 0 folder_digest_length])
 
 type installation_error =
   | Not_installed of { folder : string }
@@ -163,7 +209,7 @@ let installed_manifest ~packages id =
        | Files placed, tracked ->
          match first_difference (package_files id) placed with
          | None ->
-           let manifest_path = Filename.concat folder manifest_name in
+           let manifest_path = Filename.concat folder (manifest_name id) in
            if Int.equal (Atomic.get installed_cache_gen) gen_before
               && tracked <> []
               && tracked_entries_match tracked
@@ -181,10 +227,17 @@ let installed_manifest ~packages id =
              Hashtbl.remove installed_cache key);
            Error (Differs { folder; detail }))
 
+(* A package that runs on the host is written only by an install that put its
+   worker beside MASC (RFC server-carries-its-machine-addon-packages 3.4). *)
+let setup_command id = match runs_on_host id with
+  | Ok true -> "masc carried-addon-setup --host-packages writes it from an install that puts its worker beside masc"
+  | Ok false -> "masc carried-addon-setup writes it"
+  | Error detail -> "this server's copy does not read: " ^ detail
+
 let installation_error_to_string id = function
   | Not_installed { folder } ->
-    Printf.sprintf "the %s package this server carries is not installed: %s does not exist; \
-                    masc exact-addon-setup writes it" (name id) folder
+    Printf.sprintf "the %s package this server carries is not installed: %s does not exist; %s"
+      (name id) folder (setup_command id)
   | Differs { folder; detail } ->
     Printf.sprintf "%s is not the %s package this server carries: %s" folder (name id) detail
   | Carried_package_invalid detail ->
@@ -221,7 +274,7 @@ let install ~packages id =
     Fun.protect
       ~finally:(fun () -> forget_installed_cache ~folder ~id)
       (fun () ->
-        let manifest = Filename.concat folder manifest_name in
+        let manifest = Filename.concat folder (manifest_name id) in
         let placed () = match read_placed folder with
           | Absent -> Error (Folder_unwritable { folder; reason = "it does not exist after it was written" })
           | Unusable detail -> Error (Folder_differs { folder; detail })
@@ -267,25 +320,22 @@ let image_label = "masc.lane.carried.digest"
 
 let dockerfile_name = "Dockerfile"
 
-let image_inputs id =
-  List.filter (fun file -> String.equal file.path dockerfile_name) (package_files id) @ shared_files
-  |> List.sort by_path
+type image = { inputs : file list; image_digest : string }
 
-(* Length-prefixed, so no two different input lists encode alike. *)
-let compute_image_digest id =
-  let buffer = Buffer.create 65536 in
-  List.iter (fun file ->
-      Buffer.add_string buffer file.path;
-      Buffer.add_char buffer '\000';
-      Buffer.add_string buffer (string_of_int (String.length file.contents));
-      Buffer.add_char buffer '\000';
-      Buffer.add_string buffer file.contents)
-    (image_inputs id);
-  Agent_core_sha256.(to_hex (digest_string (Buffer.contents buffer)))
+let image_of id =
+  match List.filter (fun file -> String.equal file.path dockerfile_name) (package_files id) with
+  | [] -> None
+  | dockerfile ->
+    let inputs = List.sort by_path (dockerfile @ shared_files) in
+    Some { inputs; image_digest = digest inputs }
 
-let candle_appraiser_image_digest = compute_image_digest Candle_appraiser
-let hitl_auto_judge_image_digest = compute_image_digest Hitl_auto_judge
+let candle_appraiser_image = image_of Candle_appraiser
+let hitl_auto_judge_image = image_of Hitl_auto_judge
+let dos_machine_host_image = image_of Dos_machine_host
+let msx_machine_host_image = image_of Msx_machine_host
 
-let image_digest = function
-  | Candle_appraiser -> candle_appraiser_image_digest
-  | Hitl_auto_judge -> hitl_auto_judge_image_digest
+let image = function
+  | Candle_appraiser -> candle_appraiser_image
+  | Hitl_auto_judge -> hitl_auto_judge_image
+  | Dos_machine_host -> dos_machine_host_image
+  | Msx_machine_host -> msx_machine_host_image

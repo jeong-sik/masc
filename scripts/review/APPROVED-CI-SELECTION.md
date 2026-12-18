@@ -55,8 +55,8 @@ checks; about two minutes illustrates their intended size, not a fixed cap,
 job timeout or pass/fail boundary. Existing runner hang guards are separate
 resource safeguards. Broad release-profile, dashboard, distribution and full
 behavior checks remain in `release-candidate.yml` on a release branch or version
-tag. `rocq-proofs.yml` verifies proof sources and extracted OCaml on matching
-pull requests or manual dispatch. The leader's work selection is independent
+tag. The `rocq-proofs` job of `pr-type-check.yml` verifies proof sources and
+extracted OCaml on matching pull requests or manual dispatch. The leader's work selection is independent
 of this workflow.
 
 Once this review reader is integrated into main, the runner rechecks current

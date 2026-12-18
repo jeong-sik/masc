@@ -205,7 +205,7 @@ Task에 요약을 남기세요. 공개 PR 링크를 `handoff_context.evidence_re
 [scripts/pr-open.sh](../../scripts/pr-open.sh) 또는 GitHub fork PR 흐름으로 초안을 엽니다.
 [PR 템플릿](../../.github/pull_request_template.md)을 채우고 이슈를 연결합니다.
 diff와 증거가 준비되면 ready for review로 바꿉니다. PR을 열거나 PR에 push하면
-필수 검사 `changes`와 `type-check`가 돕니다
+필수 검사 `changes`, `type-check`, `rocq-proofs`가 돕니다
 ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)). `type-check`는
 `docs/`, `changelog.d/`, `dashboard/` 밖 파일이 바뀌었을 때 `dune build @check`를 실행합니다.
 `dashboard/` 안 파일이나 `schema.graphql`이 바뀌면 `dashboard` 작업이 Relay 검증(`relay:check`),
@@ -214,8 +214,9 @@ vitest(`vitest related`)를 돌립니다. 이 작업은 필수 검사가 아닙�
 
 상태나 사건의 종류가 바뀌면 [Rocq 목록](../../proofs/suites.tsv)에서 관련 결정을 찾고
 추출한 모듈이 제품에서 어디에 쓰이는지 확인하세요. 바뀐 생성자와 정리, OCaml의 분기
-처리를 함께 검토합니다. 증명, 추출 파일, 검증기 시험이나 워크플로가 바뀌면 선택 검사인
-[Rocq 워크플로](../../.github/workflows/rocq-proofs.yml)가 실행됩니다. 호출부만 바뀌면
+처리를 함께 검토합니다. 증명, 추출 파일, 검증기 시험, 워크플로나 그 결정 스크립트가 바뀌면
+[pr-type-check.yml](../../.github/workflows/pr-type-check.yml)의 `rocq-proofs` 작업이 실행됩니다.
+다른 PR에서는 건너뜀으로 표시됩니다. 호출부만 바뀌면
 검증 입력은 그대로일 수 있으므로 실제 호출부도 시험하세요. [결과 확인 안내](ROCQ-VERIFICATION.md)에
 따라 검증한 입력과 리뷰한 PR 커밋, 배포한 프로그램을 구분해 기록합니다.
 

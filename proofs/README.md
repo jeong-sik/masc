@@ -7,12 +7,20 @@ OCaml via `ExtrOcamlBasic`.
 
 - Proof sources live under `proofs/<suite>/` (`*.v`). Root `dune` excludes
   `proofs` from OCaml source discovery so ordinary `opam` / `dune` / release
-  builds never require a Coq/Rocq toolchain.
+  builds never require a Rocq toolchain.
 - Extracted zero-dependency OCaml modules are committed beside their callers
-  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`).
+  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`). A suite
+  whose callers are not OCaml names its own directory as the target and
+  keeps the extraction beside the proof, out of every build
+  (`proofs/trpg_rules/trpg_rules_laws.{ml,mli}`). A test then compares the
+  extraction with those callers.
 - `bash proofs/verify.sh` performs five checks for each suite. The reference
-  container uses Debian trixie, Coq 8.20.1 and OCaml 5.3.0. Direct mode uses
+  container is the official `rocq/rocq-prover` image pinned by digest:
+  Rocq 9.3.1, rocq-stdlib 9.2.0 and OCaml 5.3.0. It is published for
+  linux/amd64 only, so Apple silicon runs it under emulation. Direct mode uses
   the compilers on PATH. The JSON report records their actual versions.
+  Every Rocq compile treats deprecation warnings as errors (`-w +deprecated`),
+  so write `From Stdlib Require` and `Abbreviation`, not the Coq 8 forms.
   1. Check sources for unfinished proofs and declared assumptions, including
      `Admitted`, `admit`, `give_up`, axioms, parameters and conjectures.
   2. The compiler index identifies every named proof in the decision
@@ -74,7 +82,7 @@ the product.
 | `tool_async` | `proofs/tool_async/ToolAsyncLaws.v` | `lib/tool_async_laws/tool_async_laws.{ml,mli}` | `lib/keeper/keeper_owned_job_store.ml` | 12 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 55 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 176 |
+| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 172 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` | 59 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
@@ -100,7 +108,12 @@ the product.
 | `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 79 |
 | `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result | 76 |
 | `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) | 42 |
-| `radio_clock` | `proofs/radio_clock/RadioClockLaws.v` | `lib/radio_clock_laws/radio_clock_laws.{ml,mli}` | None yet. `masc-radio-decide` will be the first caller, in stage 1 of the [radio core RFC](../docs/rfc/RFC-the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state.md#6-이주-순서) | 22 |
+| `radio_clock` | `proofs/radio_clock/RadioClockLaws.v` | `lib/radio_clock_laws/radio_clock_laws.{ml,mli}` | `lib/radio_clock_wire/radio_clock_wire.ml`, run as `masc-radio-decide` (`bin/masc_radio_decide.ml`). The radio worker does not ask it yet; it starts to in a later part of stage 1 of the [radio core RFC](../docs/rfc/RFC-the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state.md#6-이주-순서) | 22 |
+| `group_membership` | `proofs/group_membership/GroupMembershipLaws.v` | `lib/group_membership_laws/group_membership_laws.{ml,mli}` | `lib/keeper/keeper_turn_up_config_persistence.ml` picks the group keeper_up and the Keeper declaration commit check under the group config lock | 14 |
+| `outside_text` | `proofs/outside_text/OutsideTextLaws.v` | `lib/outside_text_laws/outside_text_laws.{ml,mli}` | `lib/outside_text_writer.ml` judges where the writer of a read text stands to the turn's principal. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it | 63 |
+| `lane_action` | `proofs/lane_action/LaneActionLaws.v` | `lib/lane_addon/lane_action_laws.{ml,mli}` | None yet. Layer 4 of the [add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#6-순서) makes `lib/lane_addon/lane_addon_runtime.ml` call it for each change to an action receipt | 8 |
+| `patchbay_addon_chain` | `proofs/patchbay_addon_chain/PatchbayAddonChainLaws.v` | `lib/patchbay_addon_chain_laws/patchbay_addon_chain_laws.{ml,mli}` | None yet. Layer 3 of the [add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#6-순서) makes `lib/patchbay_addon/patchbay_addon_chain.ml` and `lib/patchbay_addon/patchbay_addon_driver.ml` call it for each step of an action ledger | 21 |
+| `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 14 |
 
 ### Keeper fork
 
@@ -2551,6 +2564,33 @@ CAS to a removal and losing it to a second writer have different witnesses.
 The byte-level tests exercise listing failure, rotation with a fragment,
 and refusal of raw line breaks before the commit callback.
 
+### TRPG rulesets
+
+[TrpgRulesLaws](trpg_rules/TrpgRulesLaws.v) models the numbers of a ruleset
+as `addons/trpg-table/rules.py` plays them: modifiers, the most hit points,
+checks, the dice a check rolls, the score a deal gives and what a scene does
+to hit points. Six assumptions are the checks `rulesets.py` makes when it
+reads a ruleset file. Under them a score in range has a modifier, a higher
+roll or score never turns a success into a failure, a seat sits down with one
+hit point at least, scenes never heal and never raise a fallen seat, a dealt
+score is a score, and a roll lies between its dice count and its count times
+the sides. For each assumption a ruleset that breaks only it makes its law
+fail.
+
+The worker is Python, so no OCaml calls the extraction.
+`scripts/ci/tests/test_rocq_trpg_rules.py` builds it with
+[`table_driver.ml`](trpg_rules/table_driver.ml) and asks it and `rules.py`
+the same questions for every shipped ruleset, a variant of each whose floor
+decides the most hit points, and `sound` with every ruleset one number away
+from it that the reader accepts. Scores, difficulties and scene changes are
+asked in range and one past each end, every face of the check and deal dice
+is rolled, and the dice check also gets one die more or fewer and faces one
+past each end. The test also hands the six breaking rulesets to
+`rulesets.ruleset_of` and expects each to be refused for the assumption it
+breaks. One number away from `sound`, from a lone-die ruleset and from each
+shipped ruleset, every ruleset the extraction says breaks an assumption must
+be refused too. Without `ocamlopt` the test fails.
+
 ## Recording a verification run
 
 `proofs/suites.tsv` is the ordered registry shared by verification and its
@@ -2558,7 +2598,7 @@ readers. Each tab-separated line gives the proof directory, Rocq namespace,
 decision file, extraction basename, destination directory and number of
 curated checks. Composition units may use earlier entries.
 
-A read-only run can emit `masc.rocq.verification.v1` JSON on stdout. Diagnostic
+A read-only run can emit `masc.rocq.verification.v2` JSON on stdout. Diagnostic
 output goes to stderr. Publish only after the command succeeds. For example,
 run these commands from the checkout root.
 

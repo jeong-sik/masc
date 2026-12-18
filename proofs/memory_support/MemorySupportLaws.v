@@ -1,7 +1,7 @@
 (** Check the order in which the ordinary facts of an earlier
     inventory became derivable. In particular a set of claims which
     support each other cannot be used as the initial observations. *)
-From Coq Require Import List Bool Arith.
+From Stdlib Require Import List Bool Arith.
 Import ListNotations.
 
 Section Grounding.

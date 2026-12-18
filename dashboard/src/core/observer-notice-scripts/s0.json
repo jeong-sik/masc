@@ -94,8 +94,7 @@
       "inputs": [{"kind": "raw_event", "keeper": "k1", "event": {"type": "keeper_tool_approval_mode_changed", "name": "k1"}}],
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_tool_approval_mode_changed", "name": "k1"}},
-        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "tool_approval_mode", "keeper": "k1"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {}
@@ -107,7 +106,7 @@
       "note": "The event is about the workspace, and the Dashboard's stream passes such an event only by its name (server_account_dashboard_bridge.ml:144-163). Only the notices arrive.",
       "inputs": [{"kind": "raw_event", "event": {"type": "approval_rules_changed"}}],
       "frames": [
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "gate_policy"},
         {"kind": "notice", "topic": "gate_tool_events"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
@@ -120,8 +119,7 @@
       "inputs": [{"kind": "raw_event", "keeper": "k1", "event": {"type": "keeper_asks_changed", "name": "k1"}}],
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_asks_changed", "name": "k1"}},
-        {"kind": "notice", "topic": "keeper_composite", "keeper": "k1"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "keeper_asks", "keeper": "k1"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {}
@@ -137,8 +135,7 @@
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
-        {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {}
@@ -154,8 +151,7 @@
       "frames": [
         {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
-        {"kind": "notice", "topic": "keeper_composite", "keeper": "k2"},
-        {"kind": "notice", "topic": "gate"},
+        {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
         {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {}

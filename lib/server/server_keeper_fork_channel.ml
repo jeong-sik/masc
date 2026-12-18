@@ -98,13 +98,13 @@ let observer ~base_path (row : Store.row) (d : D.t) =
     | Discord _ -> Discord { guild_id = Some d.address.workspace } in
   let observe = Capture.chat ~base_path ~keeper ?room:(Capture.room source.surface)
       ~key:row.id channel in
-  Ok (fun outcome -> observe (External_activity.Reply outcome))
+  Ok (fun ?source:record outcome -> observe ?source:record (External_activity.Reply outcome))
 ;;
 
-let reply ~clock ~base_path (row : Store.row) (d : D.t) (decided : Fork.draft) =
+let reply ~sender ~base_path (row : Store.row) (d : D.t) (decided : Fork.draft) =
   let keeper = row.input.keeper in
   let* text, wire = compose ~base_path ~keeper d.address decided.text in
-  let* binding, send = sender ~clock ~keeper d.address wire in
+  let* binding, send = sender ~keeper d.address wire in
   let* observe = observer ~base_path row d in
   let issue sending =
     match may_send ~base_path sending ~binding with
@@ -114,10 +114,15 @@ let reply ~clock ~base_path (row : Store.row) (d : D.t) (decided : Fork.draft) =
       | Error (Runner.Unconfirmed _ as unknown) -> observe Unconfirmed; unknown
       | Error ((Not_applied _ | Confirmed _) as settled) -> settled
       | Ok posted ->
-        observe Confirmed;
         match D.receipt d ~answer:text ~posted with
-        | Ok receipt -> Runner.Confirmed receipt
-        | Error why -> Runner.Unconfirmed why in
+        | Ok receipt ->
+          (* A fork has no turn to point at. It names the transcript row
+             that this receipt gives the answer, so the timeline shows the
+             text once the row joins. *)
+          let message_id = Keeper_fork_transcript.answer_row ~receipt in
+          observe ~source:(External_activity.Posted_message {message_id}) Confirmed;
+          Runner.Confirmed receipt
+        | Error why -> observe Confirmed; Runner.Unconfirmed why in
   Ok ({decided with text}, issue)
 ;;
 
@@ -143,11 +148,15 @@ let settled reactions (row : Store.row) =
 
 let channel ~sw ~clock ~base_path : Keeper_fork_service.channel =
   let reactions = Reactions.start ~sw ~clock in
-  { reply = reply ~clock ~base_path; settled = settled reactions }
+  { reply = reply ~sender:(sender ~clock) ~base_path; settled = settled reactions }
 ;;
 
 module For_testing = struct
   let compose = compose
   let slack_failure = slack_failure
   let discord_failure = discord_failure
+
+  let reply ~base_path ~send =
+    reply ~base_path ~sender:(fun ~keeper:_ address wire ->
+      Ok ((fun () -> Ok ()), (fun () -> send address wire)))
 end

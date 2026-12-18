@@ -1029,7 +1029,7 @@ let test_permission_set_narrowing_denies_reads () =
              && field = field_name
              && perm = Graphql_api.Holds Masc_domain.CanAdmin)
            Graphql_api.field_permissions))
-    [ "dashboardLogs" ];
+    [ "dashboardLogs"; "gateConnectorNames" ];
   Alcotest.(check bool)
     "field_permissions declares Query.sandboxes with CanAdmin"
     true
@@ -6974,6 +6974,52 @@ system_prompt = "Right lens."
   Alcotest.(check string) "a Keeper cannot edit the protected graph" "PatchAuthorityDenied"
     (gql_string (gql_member "__typename" (save worker)))
 
+(* An enabled patch that breaks a walk law is refused with the law's name and
+   the walk it is about, so a client shows the law in its own words. The same
+   patch switched off is saved: the laws are checked for a patch that runs. *)
+let test_patchbay_save_names_the_walk_laws_it_refuses () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let save_mut =
+    {|mutation SavePatch($id: String!, $toml: String!) {
+        savePatch(id: $id, toml: $toml) {
+          __typename
+          ... on PatchWalkLawFailure { refusals { law walk keeper } }
+          ... on PatchValidationFailure { reason }
+          ... on PatchAuthorityDenied { reason }
+        }
+      }|}
+  in
+  let save ~enabled =
+    let toml =
+      Printf.sprintf
+        "[patch]\nname = \"Walk Law\"\ndescription = \"\"\nenabled = %b\n\
+         operator_authority = true\n\n\
+         [[walks]]\nid = \"solo\"\nkeeper = \"alpha\"\nreview = \"ghost\"\n"
+        enabled
+    in
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc [ ("id", `String "walk-law"); ("toml", `String toml) ])
+      save_mut
+    |> gql_member "data" |> gql_member "savePatch"
+  in
+  let refused = save ~enabled:true in
+  Alcotest.(check string)
+    "an enabled patch whose walk names a reviewer it does not declare"
+    "PatchWalkLawFailure"
+    (gql_string (gql_member "__typename" refused));
+  Alcotest.(check bool)
+    "REVIEW_MISSING names the walk and no Keeper" true
+    (gql_member "refusals" refused |> gql_list
+    |> List.exists (fun refusal ->
+           gql_member "law" refusal = `String "REVIEW_MISSING"
+           && gql_member "walk" refusal = `String "solo"
+           && gql_member "keeper" refusal = `Null));
+  Alcotest.(check string)
+    "the same patch switched off is saved" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" (save ~enabled:false)))
+
 let test_patchbay_save_and_delete_patch_authority () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -9248,11 +9294,11 @@ let test_patchbay_configured_keepers_and_set_keeper_group () =
   Alcotest.(check int)
     "snapshot reflects unassign immediately" 0 (List.length members3)
 
-(* 18b. setKeeperGroup and deleteKeeperGroup wait for the locks the other
-        group and Keeper writers hold. The test holds a lock, starts the
-        mutation, and checks after [group_lock_wait_sec] that the mutation
-        has not acted yet. Without the lock the mutation finishes well inside
-        that window. *)
+(* 18b. setKeeperGroup, deleteKeeperGroup and the dashboard config patch
+        wait for the locks the other group and Keeper writers hold. The
+        test holds a lock, starts the write, and checks after
+        [group_lock_wait_sec] that the write has not acted yet. Without the
+        lock the write finishes well inside that window. *)
 let group_lock_wait_sec = 0.3
 
 let test_patchbay_group_membership_waits_for_locks () =
@@ -9271,13 +9317,15 @@ let test_patchbay_group_membership_waits_for_locks () =
       "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n"
   in
   let keeper_path = Filename.concat keepers_dir "dev-one.toml" in
-  let write_keeper ?group instructions =
+  let keeper_text ?group instructions =
     let group_line =
       match group with None -> "" | Some id -> Printf.sprintf "group = %S\n" id
     in
-    write_raw keeper_path
-      (Printf.sprintf "[keeper]\nname = \"dev-one\"\n%sinstructions = %S\n"
-         group_line instructions)
+    Printf.sprintf "[keeper]\nname = \"dev-one\"\n%sinstructions = %S\n"
+      group_line instructions
+  in
+  let write_keeper ?group instructions =
+    write_raw keeper_path (keeper_text ?group instructions)
   in
   let declared_group () =
     let snap = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
@@ -9379,7 +9427,117 @@ let test_patchbay_group_membership_waits_for_locks () =
   Alcotest.(check (option string)) "the Keeper joins the group"
     (Some "builders") (declared_group ());
   Alcotest.(check (option string)) "the write made meanwhile is kept"
+    (Some "Changed meanwhile") (declared_instructions ());
+  (* A dashboard config patch of the Keeper file waits for the Keeper
+     manifest lock too, and reads the file as written meanwhile. It names
+     the hash of that file, so it lands only when it read the file after the
+     other write. *)
+  write_keeper "Build cleanly";
+  let patch_group () =
+    Server_dashboard_http_candle_config.config_patch_json ~config
+      ~actor:"group-lock-test" ~caller:None
+      ~body_str:
+        (Yojson.Safe.to_string
+           (`Assoc
+             [ ( "target",
+                 `Assoc
+                   [ ("kind", `String "keeper"); ("keeper", `String "dev-one") ] );
+               ("dry_run", `Bool false);
+               ( "expected_sha256",
+                 `String
+                   (Server_dashboard_http_v2_envelope.sha256_hex
+                      (keeper_text "Changed meanwhile")) );
+               ( "changes",
+                 `List
+                   [ `Assoc
+                       [ ("op", `String "set_scalar");
+                         ("table", `String "keeper");
+                         ("key", `String "group");
+                         ("value", `String "builders") ] ] ) ]))
+      ()
+  in
+  let patched =
+    while_held holding_keeper_lock patch_group ~meanwhile:(fun () ->
+        Alcotest.(check (option string))
+          "the config patch waits for the Keeper manifest lock" None
+          (declared_group ());
+        write_keeper "Changed meanwhile")
+  in
+  (match patched with
+   | Ok _ -> ()
+   | Error (_, body) ->
+       Alcotest.failf "the config patch was refused: %s"
+         (Yojson.Safe.to_string body));
+  Alcotest.(check (option string)) "the patch joins the group"
+    (Some "builders") (declared_group ());
+  Alcotest.(check (option string)) "the patch keeps the write made meanwhile"
     (Some "Changed meanwhile") (declared_instructions ())
+
+(* 18c. deleteKeeperGroup refuses while a Keeper config journal awaits
+        recovery. Recovery writes the journal's before-image back on
+        restart, and that file names the group although no Keeper file does
+        now. Once the journal is cleared, the same delete goes through. *)
+let test_delete_keeper_group_waits_for_config_recovery () =
+  with_workspace @@ fun ~base_path ~config ->
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p groups_dir;
+  mkdir_p keepers_dir;
+  let group_path = Filename.concat groups_dir "builders.toml" in
+  write_raw group_path
+    "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  let keeper_path = Filename.concat keepers_dir "dev-one.toml" in
+  write_raw keeper_path "[keeper]\nname = \"dev-one\"\ninstructions = \"after\"\n";
+  let record =
+    { Keeper_config_journal.tx_id = "tx-group-delete-fixture"
+    ; keeper_name = "dev-one"
+    ; manifest_before =
+        Keeper_config_journal.Manifest_bytes
+          "[keeper]\nname = \"dev-one\"\ngroup = \"builders\"\ninstructions = \"before\"\n"
+    ; runtime_before = None
+    ; manifest_path = keeper_path
+    ; runtime_path = None
+    ; started_at_unix = 0.0
+    ; phase = Keeper_config_journal.Manifest_committed
+    }
+  in
+  (match Keeper_config_journal.stage ~base_path record with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  let delete_group () =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("id", `String "builders") ])
+      {|mutation($id: String!) {
+          deleteKeeperGroup(id: $id) {
+            __typename
+            ... on KeeperGroupValidationFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "deleteKeeperGroup"
+  in
+  let refused = delete_group () in
+  Alcotest.(check string) "a pending journal refuses the delete"
+    "KeeperGroupValidationFailure"
+    (gql_string (gql_member "__typename" refused));
+  Alcotest.(check bool) "the refusal names the pending journal" true
+    (Astring.String.is_infix ~affix:"awaits recovery (tx=tx-group-delete-fixture"
+       (gql_string (gql_member "reason" refused)));
+  Alcotest.(check bool) "the group file stays" true (Sys.file_exists group_path);
+  (match
+     Keeper_config_journal.clear
+       ~journal_path:(Keeper_config_journal.journal_path_for_base_path ~base_path)
+   with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  Alcotest.(check string) "the delete goes through once the journal is cleared"
+    "DeleteKeeperGroupSuccess"
+    (gql_string (gql_member "__typename" (delete_group ())));
+  Alcotest.(check bool) "the group file is gone" false
+    (Sys.file_exists group_path)
 
 let test_patchbay_archetype_and_cover_roundtrip () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -11026,8 +11184,8 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
        GoalStoreUnavailable are strictly excluded. *)
     let pure_planning_q =
       "{ planning { __typename ... on PlanningSnapshot { generatedAt goals { \
-       id goalId title phase { kind } } } ... on GoalStoreUnavailable { reason \
-       } } }"
+       id goalId title phase { kind } pushedToOperator } } ... on \
+       GoalStoreUnavailable { reason } } }"
     in
     let hits_p0 = Graphql_api.For_testing.response_cache_hit_count () in
     let p1 =
@@ -11485,7 +11643,21 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
     p2 |> member "mappings" |> to_list
     |> List.map (fun m -> m |> member "id" |> to_string)
   in
-  Alcotest.(check (list string)) "page2 remaining ids" [ "C03" ] p2_ids
+  Alcotest.(check (list string)) "page2 remaining ids" [ "C03" ] p2_ids;
+  (* An invited member is a Worker: the list of every Keeper's learned names
+     is the operator's (RFC
+     the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+     D1). *)
+  let member_read =
+    exec_ok ~config ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ())
+      {|{ gateConnectorNames(connector: "w2d-slack-stub", scope: CHANNEL) {
+            mappings { id name } } }|}
+  in
+  Alcotest.(check bool) "a worker gets no names" true
+    (member "data" member_read = `Null
+     || member "gateConnectorNames" (member "data" member_read) = `Null);
+  Alcotest.(check bool) "a worker is refused" true
+    (List.length (member "errors" member_read |> to_list) >= 1)
 
 let test_preset_detail_query_union_and_cache () =
   let open Yojson.Safe.Util in
@@ -12448,6 +12620,8 @@ let () =
             `Quick test_patchbay_goal_producer_hold
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
+        ; test_case "savePatch names the walk laws an enabled patch breaks"
+            `Quick test_patchbay_save_names_the_walk_laws_it_refuses
       ; Alcotest.test_case "Fusion preset template survives a directed edit and GraphQL save"
             `Quick test_patchbay_fusion_template_edit_and_save
         ; test_case "a patchbay mutation announces only what it stores"
@@ -12492,6 +12666,8 @@ let () =
             `Quick test_patchbay_configured_keepers_and_set_keeper_group
         ; test_case "setKeeperGroup and deleteKeeperGroup wait for group and Keeper locks"
             `Quick test_patchbay_group_membership_waits_for_locks
+        ; test_case "deleteKeeperGroup refuses while a config journal awaits recovery"
+            `Quick test_delete_keeper_group_waits_for_config_recovery
         ; test_case "patch archetype/cover round-trip, validation, and lock-safe delete"
             `Quick test_patchbay_archetype_and_cover_roundtrip
         ; test_case "patch mounted, pinned bays and stage layout"

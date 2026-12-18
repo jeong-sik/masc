@@ -21,9 +21,10 @@ import {
   stopObserverStream,
   viewProvenance,
 } from '../core/observer'
+import * as observer from '../core/observer'
 import { readKeeperToolApprovals } from '../api/keeper-tool-approvals'
 import { resourceCache } from '../core/resource-cache'
-import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
+import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
 import { schedulePagePath } from '../workspaces/work/schedule-observation'
 import { loadSchedulePage } from '../workspaces/work/schedule-read'
 import { readOpenKeeperAsks } from '../api/keeper-asks-read'
@@ -66,6 +67,7 @@ import {
   pushShellToast,
   railExpanded,
   recordIncident,
+  readPendingHitlNow,
   refreshPendingHitl,
   resetShellStateForTests,
   shellToasts,
@@ -126,6 +128,47 @@ const EMPTY_ACTIVE_SCHEDULES = {
 
 function hitlJson(payload: object, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+}
+
+/** The five waiting lists the Shell reads, by operation name. */
+const WAITING_LIST_OPS: ReadonlySet<string> = new Set([
+  'KeeperToolApprovalsQuery',
+  'KeeperAsksOpenQuery',
+  'DashboardGateQueueQuery',
+  'ShellPlanningAwaitingGoalsQuery',
+  'ShellVerificationRequestsQuery',
+])
+
+/** Installs the Shell for a signed-in admin with its frame listeners in hand, on fake timers. */
+async function shellOnNotices() {
+  vi.useFakeTimers()
+  const frames = new Set<observer.ObserverListener>()
+  const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+    frames.add(listener)
+    return () => { frames.delete(listener) }
+  })
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL) =>
+    hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {}))
+  authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+  const stopShell = installShellObservers(fetchImpl)
+  await vi.advanceTimersByTimeAsync(1_000)
+  return {
+    /** Sends one notice and lists, sorted, the waiting lists read in the second after it. */
+    async listsReadAfter(data: unknown): Promise<string[]> {
+      fetchImpl.mockClear()
+      for (const listener of [...frames]) listener({ id: null, event: 'message', raw: '', data })
+      await vi.advanceTimersByTimeAsync(1_000)
+      return fetchImpl.mock.calls
+        .map(([url]) => parseGateGraphqlRequest(String(url))?.op ?? '')
+        .filter((op) => WAITING_LIST_OPS.has(op))
+        .sort()
+    },
+    stop() {
+      stopShell()
+      spy.mockRestore()
+      vi.useRealTimers()
+    },
+  }
 }
 
 /** Counts `GET /api/v1/lane-addons` calls on the mocked fetch. */
@@ -349,7 +392,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('opens the pending Ask by its ID and skips only the answer currently visible in this session', async () => {
-    const ask = { askId: 'first', keeper: 'writer', prompt: 'Review this?', askedAt: 1, workspaceId: 'default', revision: 'r1' }
+    const ask = { askId: 'first', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', pushedToOperator: null, revision: 'r1' }
     const other = { ...ask, askId: 'a/b #2' }
     await act(async () => {
       pendingAsks.value = [ask, other]
@@ -366,7 +409,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('ignores a retired Inbox Ask shortcut before the shell effect updates', async () => {
-    const ask = { askId: 'old-ask', keeper: 'writer', prompt: 'Review this?', askedAt: 1, workspaceId: 'default', revision: 'r1' }
+    const ask = { askId: 'old-ask', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', pushedToOperator: null, revision: 'r1' }
     await act(async () => {
       pendingAsks.value = [ask]
       render(h(FastApprovalStrip, {}), { container })
@@ -404,7 +447,8 @@ describe('Proposal A+ Shell components', () => {
         question: 'Allow git push?',
         because: 'needs approval',
         askedAt: 1700000000,
-        workspaceId: 'default',
+        timeoutSec: 600,
+        workspaceId: 'default', pushedToOperator: null,
         revision: 'rev-7',
       }]
     })
@@ -548,7 +592,8 @@ describe('Proposal A+ Shell components', () => {
       question: 'Allow?',
       because: 'guard',
       askedAt: 1700000000,
-      workspaceId: 'default',
+      timeoutSec: 600,
+      workspaceId: 'default', pushedToOperator: null,
       revision: 'rev-1',
     }]
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
@@ -585,10 +630,10 @@ describe('Proposal A+ Shell components', () => {
   it('unifies Gate, Goal Confirmation, Verification, and Schedules across inboxPendingCount, FastApprovalStrip, and QueueContextOverlayBody', async () => {
     const gates = [{
       id: 'g-1', keeper: 'sangsu', toolName: 'masc_git_push', phase: 'human_required', waitsForPerson: true,
-      waitingSec: 42, requestedAt: null, workspaceId: 'default',
+      waitingSec: 42, requestedAt: null, workspaceId: 'default', pushedToOperator: null,
     }]
     const goals = [
-      { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z', workspaceId: 'default' },
+      { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
     ]
     const verifs = parsePendingVerificationsPayload(
       { requests: [{ request_id: 'vr-1', task_id: 't-1', task_title: 'Verify fix', submitted_by: 'dreamer' }] },
@@ -766,7 +811,7 @@ describe('Proposal A+ Shell components', () => {
                   header: '확인',
                   prompt: 'Proceed?',
                   mode: 'SINGLE',
-                  freeText: { allowed: false, hint: null },
+                  freeText: { hint: null },
                   choices: [],
                 },
               ],
@@ -807,6 +852,134 @@ describe('Proposal A+ Shell components', () => {
     fetchImpl.mockClear()
     await refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
     expect(fetchImpl).toHaveBeenCalledOnce()
+  })
+
+  it('reads a list that failed at the transport again by itself, later each time, until it answers', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+      let offline = true
+      const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (isKeeperAsksOpenRead(url)) return hitlJson({ error: 'not a member' }, 403)
+        if (!isKeeperToolApprovalsRead(url)) return hitlJson(EMPTY_HITL[new URL(url, location.href).pathname] ?? {})
+        return offline
+          ? hitlJson({ error: 'approval store offline' }, 503)
+          : hitlJson({ data: keeperToolApprovalsData([{ approvalId: 'apr-after-outage' }]) })
+      })
+      const operations = () => fetchImpl.mock.calls.map(([url]) => parseGateGraphqlRequest(String(url))?.op)
+      await refreshPendingHitl(fetchImpl)
+      expect(hitlSourceStatus.value).toMatchObject({ approvals: { kind: 'failed' }, asks: { kind: 'failed' } })
+      fetchImpl.mockClear()
+
+      await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_BASE_MS)
+      expect(operations()).toEqual(['KeeperToolApprovalsQuery'])
+      offline = false
+      await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_BASE_MS * 2 - 1)
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(operations()).toEqual(['KeeperToolApprovalsQuery', 'KeeperToolApprovalsQuery'])
+      expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
+      expect(pendingApprovals.value.map(({ approvalId }) => approvalId)).toEqual(['apr-after-outage'])
+
+      // Neither the list that answered nor the one the server refused is read on a timer.
+      await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_MAX_MS * 2)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('drops a read that does not answer when a person asks to read now, and reads at once', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    const signals: AbortSignal[] = []
+    let hang = true
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (!isKeeperAsksOpenRead(url)) return hitlJson(EMPTY_HITL[new URL(url, location.href).pathname] ?? {})
+      if (init?.signal) signals.push(init.signal)
+      if (hang) return new Promise<Response>(() => {})
+      return hitlJson({ data: gqlKeeperAsksListData() })
+    })
+    void refreshPendingHitl(fetchImpl)
+    await waitFor(() => expect(signals).toHaveLength(1))
+
+    hang = false
+    await readPendingHitlNow(fetchImpl)
+    expect(signals).toHaveLength(2)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(hitlSourceStatus.value.asks.kind).toBe('ok')
+    expect(hitlLoading.value).toBe(false)
+  })
+
+  it('reads again after a read now when the list changed during the read it dropped', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    let asksRequests = 0
+    let release!: () => void
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (!isKeeperAsksOpenRead(url)) return hitlJson(EMPTY_HITL[new URL(url, location.href).pathname] ?? {})
+      asksRequests += 1
+      if (asksRequests > 1) return hitlJson({ data: gqlKeeperAsksListData([gqlKeeperAsk({ askId: 'ask-after' })]) })
+      return new Promise<Response>(resolve => {
+        release = () => resolve(hitlJson({ data: gqlKeeperAsksListData([gqlKeeperAsk({ askId: 'ask-before' })]) }))
+      })
+    })
+    // The notification feed and Inbox read the same query with no deadline, so the request the shell
+    // drops stays out, and the shell's next read is answered by it.
+    const held = readOpenKeeperAsks({ fetchImpl })
+    await waitFor(() => expect(asksRequests).toBe(1))
+    void refreshPendingHitl(fetchImpl, { sources: ['asks'] })
+    // The list changes while that request is out.
+    void refreshPendingHitl(fetchImpl, { sources: ['asks'] })
+    const readNow = readPendingHitlNow(fetchImpl)
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    release()
+    await held
+    // The read now settles once the read that follows has answered, as a read coalesced into one does.
+    await readNow
+    expect(pendingAsks.value.map(ask => ask.askId)).toEqual(['ask-after'])
+    expect(asksRequests).toBe(2)
+  })
+
+  it('reads each waiting list again on the notices that name it', async () => {
+    const shell = await shellOnNotices()
+    const topic = (name: string) =>
+      ({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: name, scope: ['workspace'] })
+    try {
+      expect(await shell.listsReadAfter(topic('keeper_asks'))).toEqual(['KeeperAsksOpenQuery'])
+      expect(await shell.listsReadAfter(topic('tool_approval_waits'))).toEqual(['KeeperToolApprovalsQuery'])
+      expect(await shell.listsReadAfter(topic('gate_queue'))).toEqual(['DashboardGateQueueQuery'])
+      expect(await shell.listsReadAfter({ type: 'workspace_dataset_changed', dataset: 'goals' }))
+        .toEqual(['ShellPlanningAwaitingGoalsQuery'])
+      expect(await shell.listsReadAfter(topic('verification_requests')))
+        .toEqual(['ShellPlanningAwaitingGoalsQuery', 'ShellVerificationRequestsQuery'])
+      // The rules and the modes name no waiting list. A lane's Gate mode also sends `gate_queue`
+      // (lib/server/server_dashboard_observation_broadcast.ml), and that reads the queue.
+      expect(await shell.listsReadAfter(topic('gate_policy'))).toEqual([])
+      expect(await shell.listsReadAfter(topic('tool_approval_mode'))).toEqual([])
+      // The raw events come with the topics of the same commit, so they read nothing themselves.
+      expect(await shell.listsReadAfter({ type: 'keeper_asks_changed', keeper_name: 'k1' })).toEqual([])
+      expect(await shell.listsReadAfter({ type: 'keeper_tool_approval_mode_changed', keeper_name: 'k1' })).toEqual([])
+      expect(await shell.listsReadAfter({ type: 'gate_mode_changed' })).toEqual([])
+    } finally {
+      shell.stop()
+    }
+  })
+
+  it('reads every waiting list on a notice with a name this build lacks, and records the name once', async () => {
+    const shell = await shellOnNotices()
+    const unknownTopic = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'lamp_memory', scope: ['workspace'] }
+    const everyList = [...WAITING_LIST_OPS].sort()
+    try {
+      expect(await shell.listsReadAfter(unknownTopic)).toEqual(everyList)
+      expect(await shell.listsReadAfter(unknownTopic)).toEqual(everyList)
+      expect(historicalIncidents.value.filter((incident) =>
+        incident.summary === 'Observer notice with an unknown name: lamp_memory')).toHaveLength(1)
+    } finally {
+      shell.stop()
+    }
   })
 
   it('leaves an in-flight full refresh intact when a rejected source notifies', async () => {
@@ -1361,8 +1534,8 @@ describe('Proposal A+ Shell components', () => {
     viewportWidth.value = 1440
     navigate('/work/goals')
     pendingGoalConfirmations.value = [
-      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
-      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
+      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
+      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
     ]
     expect(inboxPendingCount.value).toBe(2)
 
@@ -1411,8 +1584,8 @@ describe('Proposal A+ Shell components', () => {
     navigate('/work/goals')
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     pendingGoalConfirmations.value = [
-      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
-      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
+      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
+      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
     ]
 
     // Authenticated with unread HITL sources + 2 pending -> ALL 4 badges show "2?"
@@ -1768,7 +1941,8 @@ describe('Proposal A+ Shell components', () => {
       question: 'Allow?',
       because: 'guard',
       askedAt: 1700000000,
-      workspaceId: 'default',
+      timeoutSec: 600,
+      workspaceId: 'default', pushedToOperator: null,
       revision: 'rev-1',
     }
     pendingApprovals.value = [baseApproval]

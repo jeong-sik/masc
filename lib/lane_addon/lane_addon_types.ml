@@ -50,7 +50,10 @@ let check_resources ?(runtime = Docker) r =
       else Ok ()
 type image_label = { label_key : string; label_value : string }
 type container = { runtime : runtime; image : string; resources : resources; image_label : image_label option }
-type execution = Container of container | Host_process of { max_reply_bytes : int }
+type command_lookup = As_written | Beside_masc
+type execution =
+  | Container of container
+  | Host_process of { max_reply_bytes : int; command_lookup : command_lookup }
 type refresh_policy = Every_hint | Source_changes
 type model_access = Model_disabled | Host_sampling
 type state_storage = Ephemeral | Persistent
@@ -302,9 +305,9 @@ let package_to_json (p : package) =
          refresh_policy = _; model_access = _; binding_schema = _; presentation = _;
          skills_directory = _; exact_outputs = _; operator_asks = _; web_search = _;
          shared_storage = _; host_request_listing = _ } : package) = p in
-  (* runtime, image_label, exact_outputs, operator_asks and host_request_pages are written
-     only when they differ from what a package without the key means, so such a package
-     keeps its revision. *)
+  (* runtime, image_label, command_lookup, exact_outputs, operator_asks and
+     host_request_pages are written only when they differ from what a package without
+     the key means, so such a package keeps its revision. *)
   let runtime, image, resources = match p.execution with
     | Container container ->
         (match container.runtime with Docker -> []
@@ -316,7 +319,11 @@ let package_to_json (p : package) =
           "memory_bytes", `Intlit (Int64.to_string container.resources.memory_bytes);
           "pids", optional (fun value -> `Int value) container.resources.pids;
           "max_reply_bytes", `Int container.resources.max_reply_bytes]
-    | Host_process specification -> ["runtime", string "host_process"], [],
+    | Host_process specification ->
+        ["runtime", string "host_process"]
+        @ (match specification.command_lookup with As_written -> []
+           | Beside_masc -> ["command_lookup", string "beside_masc"]),
+        [],
         `Assoc ["max_reply_bytes", `Int specification.max_reply_bytes] in
   `Assoc (runtime
     @ (match p.ui_category with None -> []

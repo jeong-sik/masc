@@ -2786,7 +2786,7 @@ exclude_actor = false
     Fun.protect ~finally:(fun () -> Eio_context.restore_state saved) (fun () ->
       Eio.Switch.run (fun sw ->
         Eio_context.set_switch sw;
-        let result = Keeper_tools_agent_core_handler_exec.execute_with_observers
+        let result = Keeper_tools_agent_core_handler_exec.execute_with_observers ~principal:None
             ~config ~meta ~publication_recovery ~capability_surface ~ctx_snapshot
             ~keeper_turn_id:None ~name ~descriptor ~input:(`Assoc fields) () in
         if not (Tool_result.is_success result.tool_result) then

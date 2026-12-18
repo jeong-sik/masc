@@ -7,11 +7,14 @@ val handle :
   config:Workspace.config -> access:Lane_addon_sources.access ->
   principal:Lane_addon_call_context.principal -> reserved:string list ->
   keeper_name:string option -> tool:Browser_capabilities.tool ->
-  tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t -> Tool_result.result
+  tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t ->
+  Tool_result.result * Attachment_store.meta list
 (** The host-only Goal callback is evaluated solely for identity-free initial
     discovery/open. Explicit browser identities never consult or use it.
 
-    A Keeper's screenshot is persisted to its workspace. With [keeper_name=None]
+    A Keeper's screenshot is persisted to its workspace, and the attachment
+    it was stored as comes back beside the result; every other call stores
+    none. With [keeper_name=None]
     the checked PNG is an image block of the result; it is never persisted
     for an arbitrary owner.
     Scene retention and result manifests remain the verified caller's existing

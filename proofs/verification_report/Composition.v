@@ -2,7 +2,7 @@
     A native notification is an instruction to invalidate a comparison.
     Coverage, a freshly delivered answer and a verified report are three
     separate facts. A pending request is keyed by workspace and generation. *)
-From Coq Require Import Bool List.
+From Stdlib Require Import Bool List.
 From MascRuntimeConcurrency Require RuntimeConcurrencyLaws.
 From MascVerificationReport Require VerificationReportLaws.
 Import ListNotations.

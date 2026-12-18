@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a040b3234272373923e66d0c44fa99ba>>
+ * @generated SignedSource<<fa6392253607abae10d86bbb66016a4d>>
  * @lightSyntaxTransform
  */
 
@@ -22,7 +22,6 @@ export type PulseDataKeepersQuery$data = {
         readonly state: KeeperAttentionState;
         readonly summary: string | null | undefined;
       };
-      readonly candleBalanceMilli: string | null | undefined;
       readonly keepaliveRunning: boolean;
       readonly name: string;
       readonly phase: string;
@@ -33,7 +32,6 @@ export type PulseDataKeepersQuery$data = {
         readonly state: KeeperAttentionState;
         readonly summary: string | null | undefined;
       };
-      readonly candleBalanceMilli: string | null | undefined;
       readonly context: {
         readonly contextMax: number | null | undefined;
         readonly contextRatio: number | null | undefined;
@@ -89,7 +87,6 @@ export type PulseDataKeepersQuery$data = {
       } | null | undefined;
     } | {
       readonly __typename: "KeeperRosterUnreadable";
-      readonly candleBalanceMilli: string | null | undefined;
       readonly effectiveMetaError: {
         readonly message: string;
       };
@@ -187,14 +184,7 @@ v7 = {
   ],
   "storageKey": null
 },
-v8 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "candleBalanceMilli",
-  "storageKey": null
-},
-v9 = [
+v8 = [
   {
     "alias": null,
     "args": [
@@ -527,8 +517,7 @@ v9 = [
                   }
                 ],
                 "storageKey": null
-              },
-              (v8/*:: as any*/)
+              }
             ],
             "type": "KeeperRosterReady",
             "abstractKey": null
@@ -540,8 +529,7 @@ v9 = [
               (v2/*:: as any*/),
               (v3/*:: as any*/),
               (v4/*:: as any*/),
-              (v7/*:: as any*/),
-              (v8/*:: as any*/)
+              (v7/*:: as any*/)
             ],
             "type": "KeeperRosterDeclared",
             "abstractKey": null
@@ -578,8 +566,7 @@ v9 = [
                 "plural": false,
                 "selections": (v6/*:: as any*/),
                 "storageKey": null
-              },
-              (v8/*:: as any*/)
+              }
             ],
             "type": "KeeperRosterUnreadable",
             "abstractKey": null
@@ -597,7 +584,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "PulseDataKeepersQuery",
-    "selections": (v9/*:: as any*/),
+    "selections": (v8/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -606,19 +593,19 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "PulseDataKeepersQuery",
-    "selections": (v9/*:: as any*/)
+    "selections": (v8/*:: as any*/)
   },
   "params": {
-    "cacheID": "51666a7d7458298bf3776b2b9de26496",
+    "cacheID": "a903d0b66de2eb27087937430bb6afb2",
     "id": null,
     "metadata": {},
     "name": "PulseDataKeepersQuery",
     "operationKind": "query",
-    "text": "query PulseDataKeepersQuery(\n  $fresh: Boolean\n) {\n  keepers(fresh: $fresh) {\n    keepers {\n      __typename\n      ... on KeeperRosterReady {\n        name\n        status\n        phase\n        health\n        paused\n        keepaliveRunning\n        runtimeId\n        meta {\n          sandboxProfile\n        }\n        context {\n          contextRatio\n          contextTokens\n          contextMax\n          provenance\n          estimatedContextRatio\n          metricsUnavailableReason\n        }\n        nextAction\n        attention {\n          state\n          summary\n        }\n        runtimeBlockerSummary\n        runtimeBlockerSignature\n        runtimePathRest {\n          status\n          runtimeId\n          releaseAt\n          releaseBasis\n        }\n        operatorDisposition\n        operatorDispositionReason\n        failingSince\n        turnFailureStreak {\n          count\n          since\n        }\n        runtimeLaneObservationJson\n        lastFailure {\n          cause\n          atUnix\n        }\n        recentTurns {\n          knownSince\n          slots {\n            startsAt\n            ok\n            rested\n            failed\n            scheduled\n            reacted\n            chat\n            own\n            unknown\n          }\n        }\n        candleBalanceMilli\n      }\n      ... on KeeperRosterDeclared {\n        name\n        status\n        phase\n        keepaliveRunning\n        attention {\n          state\n          summary\n        }\n        candleBalanceMilli\n      }\n      ... on KeeperRosterUnreadable {\n        name\n        keepaliveRunning\n        effectiveMetaError {\n          message\n        }\n        persistedMeta {\n          sandboxProfile\n        }\n        candleBalanceMilli\n      }\n    }\n  }\n}\n"
+    "text": "query PulseDataKeepersQuery(\n  $fresh: Boolean\n) {\n  keepers(fresh: $fresh) {\n    keepers {\n      __typename\n      ... on KeeperRosterReady {\n        name\n        status\n        phase\n        health\n        paused\n        keepaliveRunning\n        runtimeId\n        meta {\n          sandboxProfile\n        }\n        context {\n          contextRatio\n          contextTokens\n          contextMax\n          provenance\n          estimatedContextRatio\n          metricsUnavailableReason\n        }\n        nextAction\n        attention {\n          state\n          summary\n        }\n        runtimeBlockerSummary\n        runtimeBlockerSignature\n        runtimePathRest {\n          status\n          runtimeId\n          releaseAt\n          releaseBasis\n        }\n        operatorDisposition\n        operatorDispositionReason\n        failingSince\n        turnFailureStreak {\n          count\n          since\n        }\n        runtimeLaneObservationJson\n        lastFailure {\n          cause\n          atUnix\n        }\n        recentTurns {\n          knownSince\n          slots {\n            startsAt\n            ok\n            rested\n            failed\n            scheduled\n            reacted\n            chat\n            own\n            unknown\n          }\n        }\n      }\n      ... on KeeperRosterDeclared {\n        name\n        status\n        phase\n        keepaliveRunning\n        attention {\n          state\n          summary\n        }\n      }\n      ... on KeeperRosterUnreadable {\n        name\n        keepaliveRunning\n        effectiveMetaError {\n          message\n        }\n        persistedMeta {\n          sandboxProfile\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "68aff4bd15e39b223ab64519d0e73326";
+(node as any).hash = "5742b15024aa86265ea0d92897ee2997";
 
 export default node;

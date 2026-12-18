@@ -855,13 +855,30 @@ let with_env name value f =
       | None -> Unix.unsetenv name)
     f
 
+(* transport.http_base_url as the load of runtime.toml leaves it in the boot
+   store ([None]: absent). A case that has not loaded runtime.toml still reads
+   a variable of the slot's name, so the variable is absent while [f] runs.
+   Both go back afterwards. *)
+let with_base_url value f =
+  let name = Env_config_core.http_base_url_name in
+  let inherited = Sys.getenv_opt name in
+  Unix.unsetenv name;
+  Fun.protect ~finally:(fun () -> Option.iter (Unix.putenv name) inherited) @@ fun () ->
+  let previous = Config_boot_overrides.get_typed_opt name in
+  let install = function
+    | Some typed -> Config_boot_overrides.set_typed name typed
+    | None -> Config_boot_overrides.clear name
+  in
+  install (Option.map (fun url -> Config_boot_overrides.String url) value);
+  Fun.protect ~finally:(fun () -> install previous) f
+
 (* The login route's own call: a loopback provider registers and authorizes
    with 127.0.0.1 on the bound port, and a provider without one with the base
    URL. Putting the base URL back at that call site fails here. *)
 let test_a_login_names_the_callback_its_provider_accepts () =
   with_disconnect_router
   @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "55137" @@ fun () ->
   let registered_for = ref [] in
@@ -920,7 +937,7 @@ let test_a_login_names_the_callback_its_provider_accepts () =
 let test_a_login_registers_under_the_name_its_provider_declares () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router ~headers:_ ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "8935" @@ fun () ->
   let cimd = ref false in
@@ -1024,7 +1041,7 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
   login ~account:work "figma" None;
   with_env "MASC_HTTP_PORT" "55137" (fun () ->
     login ~account:default "linear" (Some "MASC"));
-  with_env "MASC_HTTP_BASE_URL" "http://localhost:8935" (fun () ->
+  with_base_url (Some "http://localhost:8935") (fun () ->
     let status, _ = dispatch_response ~meth:"GET" ~router ~path ~body:"" () in
     check int "no document on a local-only installation" 404 status;
     login ~account:default "linear" (Some "MASC"));
@@ -1082,13 +1099,192 @@ let test_a_refused_registration_names_provider_client_and_next_steps () =
     ~expected:[ "Linear"; "client_name=\"MASC\""; "redirect_uri="; "HTTP 404"; "does not support RFC 7591" ]
 ;;
 
+(* An MCP server that answers the handshake and lists one tool, and keeps
+   the URL and headers of every request it was sent. *)
+let fake_mcp_server () =
+  let sent = ref [] in
+  let rpc_field body key =
+    match Yojson.Safe.from_string body with
+    | `Assoc pairs -> List.assoc_opt key pairs
+    | _ -> None
+  in
+  let rpc_id body = match rpc_field body "id" with Some (`Int id) -> id | _ -> 0 in
+  let rpc_method body = match rpc_field body "method" with Some (`String name) -> name | _ -> "" in
+  let json body =
+    Ok { Masc_http_client.status = 200; headers = [ "content-type", "application/json" ]; body }
+  in
+  let send ~deadline:_ ~url ~headers ~body =
+    sent := (url, headers) :: !sent;
+    match rpc_method body with
+    | "initialize" ->
+      json
+        (Printf.sprintf
+           {|{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":%S,"capabilities":{"tools":{}},"serverInfo":{"name":"Fixture","version":"1"}}}|}
+           (rpc_id body) Mcp_transport_protocol.default_protocol_version)
+    | "tools/list" ->
+      json
+        (Printf.sprintf
+           {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"get_screenshot","description":"A screenshot of the selected node.","inputSchema":{"type":"object","properties":{}}}]}}|}
+           (rpc_id body))
+    | _ -> json "{}"
+  in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post = { Mcp_client.deadline_s = 60.; send }
+    ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
+    ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "redeemed a token")
+    ; discover = (fun ~mcp_url:_ -> Alcotest.fail "ran OAuth discovery for a provider with no login")
+    }
+  in
+  transports, sent
+
+let no_registration ~url:_ ~headers:_ ~body:_ =
+  Alcotest.fail "registered a client for a provider with no login"
+
+let attach_without_login ~clock ~transports ~provider_id =
+  Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports
+    ~registration_post:no_registration ~clock ~config:(workspace_config ()) ~keeper
+    ~provider_id ~now:(fun () -> 1_000.) ()
+
+let authorizations sent = List.map (fun (_, headers) -> List.assoc_opt "Authorization" headers) !sent
+
+(* A server that takes no credential is attached by listing its tools: no
+   discovery, no registration, no token, and no Authorization header on any
+   request. The shipped Figma desktop declaration is that case. *)
+let test_a_no_credential_server_attaches_without_a_login () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+  let transports, sent = fake_mcp_server () in
+  let answer =
+    match attach_without_login ~clock ~transports ~provider_id:"figmadesktop" with
+    | Ok answer -> answer
+    | Error message -> Alcotest.failf "attach failed: %s" message
+  in
+  check bool "attached at once" true (member answer "attached" = Some (`Bool true));
+  check bool "one tool listed" true (member answer "tool_count" = Some (`Int 1));
+  check bool "no login link" true (member answer "authorize_url" = None);
+  check bool "the desktop server was asked" true
+    (List.exists (fun (url, _) -> String.equal url "http://127.0.0.1:3845/mcp") !sent);
+  List.iter (check (option string) "authorization" None) (authorizations sent)
+
+(* A provider the operator holds a token for, declared beside the shipped
+   ones the way an operator adds one: a file in the override folder. *)
+let operator_bearer_id = "apikeyfixture"
+let operator_bearer_env = "APIKEYFIXTURE_TOKEN"
+
+let with_operator_bearer_provider f =
+  let root = Filename.temp_dir "masc-operator-bearer-" "" in
+  let overrides_dir = Filename.concat root "identity-overrides" in
+  Unix.mkdir overrides_dir 0o755;
+  let declaration =
+    Printf.sprintf
+      {|
+id = %S
+label = "API Key Fixture"
+mcp_url = "https://mcp.apikey.example/mcp"
+credential_source = "operator_bearer"
+access_token_env = %S
+expires_at_env = "APIKEYFIXTURE_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.apikeyfixture/refresh_token"
+renew_before_sec = 600
+|}
+      operator_bearer_id operator_bearer_env
+  in
+  Out_channel.with_open_bin (Filename.concat overrides_dir (operator_bearer_id ^ ".toml"))
+    (fun channel -> Out_channel.output_string channel declaration);
+  let previous = Keeper_oauth_declarations.runtime_dirs () in
+  Fun.protect
+    ~finally:(fun () ->
+      (match previous with
+       | Some dirs -> Keeper_oauth_declarations.set_runtime_dirs dirs
+       | None -> Keeper_oauth_declarations.clear_runtime_dirs ());
+      remove_tree root)
+    (fun () ->
+      Keeper_oauth_declarations.set_runtime_dirs
+        { Keeper_oauth_declarations.identity_dir = None; overrides_dir; client_setup_dir = None };
+      f ())
+
+let file_operator_token base_path =
+  match
+    Masc.Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:keeper
+      ~scope:Masc.Keeper_secret_projection.Keeper_secret ~name:operator_bearer_env
+      ~value:"the-operators-token"
+  with
+  | Ok () -> ()
+  | Error message -> Alcotest.failf "filing the operator's token failed: %s" message
+
+let operator_token_filed base_path =
+  match Masc.Keeper_secret_projection.local_env_for_keeper ~base_path ~keeper_name:keeper () with
+  | Ok (Some entries) ->
+    Array.exists (String.equal (operator_bearer_env ^ "=the-operators-token")) entries
+  | Ok None -> false
+  | Error message -> Alcotest.failf "reading the Keeper's secrets failed: %s" message
+
+(* The token the operator filed is what every request carries, and attaching
+   needs no browser. *)
+let test_an_operator_bearer_attaches_with_the_filed_token () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
+  with_operator_bearer_provider
+  @@ fun () ->
+  file_operator_token base_path;
+  let transports, sent = fake_mcp_server () in
+  let answer =
+    match attach_without_login ~clock ~transports ~provider_id:operator_bearer_id with
+    | Ok answer -> answer
+    | Error message -> Alcotest.failf "attach failed: %s" message
+  in
+  check bool "attached at once" true (member answer "attached" = Some (`Bool true));
+  check bool "requests were sent" true (!sent <> []);
+  List.iter
+    (check (option string) "authorization" (Some "Bearer the-operators-token"))
+    (authorizations sent)
+
+(* With nothing filed the attach names the place to file it, and the server
+   is not asked anything. *)
+let test_an_operator_bearer_without_a_token_names_where_it_goes () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+  with_operator_bearer_provider
+  @@ fun () ->
+  let transports, sent = fake_mcp_server () in
+  (match attach_without_login ~clock ~transports ~provider_id:operator_bearer_id with
+   | Ok _ -> Alcotest.fail "attached with no token filed"
+   | Error message ->
+     let mentions needle =
+       let n = String.length needle and m = String.length message in
+       let rec from i = i + n <= m && (String.equal (String.sub message i n) needle || from (i + 1)) in
+       from 0
+     in
+     check bool "names the env to file" true (mentions operator_bearer_env));
+  check int "the server was not asked" 0 (List.length !sent)
+
+(* Detaching takes the Keeper's tools away. The token is the operator's, so
+   it stays where the operator put it. *)
+let test_detaching_an_operator_bearer_keeps_the_operators_token () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
+  with_operator_bearer_provider
+  @@ fun () ->
+  file_operator_token base_path;
+  let transports, _ = fake_mcp_server () in
+  (match attach_without_login ~clock ~transports ~provider_id:operator_bearer_id with
+   | Ok _ -> ()
+   | Error message -> Alcotest.failf "attach failed: %s" message);
+  (match
+     Server_keeper_oauth.disconnect ~transports ~clock ~config:(workspace_config ()) ~keeper
+       ~provider_id:operator_bearer_id ~account:Keeper_oauth_account.default ~now:2_000. ()
+   with
+   | Ok _ -> ()
+   | Error message -> Alcotest.failf "disconnect failed: %s" message);
+  check bool "the operator's token is still filed" true (operator_token_filed base_path)
+
 (* The consent window is also given as the seconds left, so a reader on
    another clock waits it out without comparing clocks; once it has passed,
    the attempt reads as expired. *)
 let test_a_login_gives_the_seconds_left_to_consent () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   let started_at = 1_000. in
   let now = ref 0. in
   let registration_post ~url:_ ~headers:_ ~body:_ =
@@ -1148,7 +1344,7 @@ let test_a_login_gives_the_seconds_left_to_consent () =
 let test_a_login_starts_with_the_app_filed_for_its_account () =
   with_disconnect_router
   @@ fun ~base_path:_ ~clock ~router ~headers ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   let file fields =
     dispatch_json ~router ~headers ~path:"/api/v1/keepers/oauth/client"
       ~body:(Yojson.Safe.to_string (`Assoc ((("provider", `String "linear")) :: fields)))
@@ -1471,7 +1667,7 @@ let test_google_drive_quota_401_refreshes_and_rbac_enforced () =
 let test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router ~headers:_ ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "8935" @@ fun () ->
   let dcr_calls = ref 0 in
@@ -1693,6 +1889,14 @@ let () =
             test_a_login_registers_under_the_name_its_provider_declares;
           Alcotest.test_case "a refused registration names provider, client and next steps" `Quick
             test_a_refused_registration_names_provider_client_and_next_steps;
+          Alcotest.test_case "a no-credential server attaches without a login" `Quick
+            test_a_no_credential_server_attaches_without_a_login;
+          Alcotest.test_case "an operator bearer attaches with the filed token" `Quick
+            test_an_operator_bearer_attaches_with_the_filed_token;
+          Alcotest.test_case "an operator bearer without a token names where it goes" `Quick
+            test_an_operator_bearer_without_a_token_names_where_it_goes;
+          Alcotest.test_case "detaching an operator bearer keeps the operator's token" `Quick
+            test_detaching_an_operator_bearer_keeps_the_operators_token;
           Alcotest.test_case "a login gives the seconds left to consent" `Quick
             test_a_login_gives_the_seconds_left_to_consent;
           Alcotest.test_case "a login starts with the app filed for its account" `Quick

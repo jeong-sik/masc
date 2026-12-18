@@ -4,73 +4,56 @@ A request is a function of the table, so the worker lists the same body after
 a restart. The answer is read strictly: a scene the rules cannot apply is
 refused with a reason, never repaired.
 
-The host checks the model's answer against schemas/narrate.json (lane.toml).
-What a scene holds and how far its numbers go is written there once: the
-worker reads it here as it starts, and fills it into the prompt."""
+What a scene holds, and how far its numbers go, is in scenes.py. The
+table's ruleset fills the prompt and judges the answer."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-from pathlib import Path
-from types import MappingProxyType
-from typing import Callable, Mapping, cast
+import re
+from typing import Callable, cast
 
 from records import InvalidResult, LogError
 
 from events import Effect, effect_of_json
-from rules import Character, Range, effects_problem
-from strict import array, integer, obj, text
+from rules import Character, Ruleset, effects_problem
+from scenes import SCENE_FIELDS, schema_of
 from table import Declaration, Scene, Table
 
 OUTPUT = "narrate"
-SCHEMA = Path(__file__).resolve().parent / "schemas" / "narrate.json"
 Fits = Callable[[dict[str, object]], bool]
 
 
-# -- what the schema says of a scene --------------------------------------------
-
-def _range_of(schema: object, label: str) -> Range:
-    number = obj(schema, label)
-    low = integer(number.get("minimum"), f"{label}.minimum")
-    high = integer(number.get("maximum"), f"{label}.maximum")
-    if low > high:
-        raise LogError(f"{label} has a minimum above its maximum")
-    return Range(low, high)
+# What prompts/narrate.md leaves to the ruleset, each by the token that stands for it. One pass finds
+# them all, so neither what fills a token nor what is left around one is read as another token.
+TOKENS = ("{{dc_min}}", "{{dc_max}}", "{{hp_delta_min}}", "{{hp_delta_max}}", "{{rules}}")
+TOKEN = re.compile("|".join(re.escape(token) for token in TOKENS))
 
 
-def bounds_of(schema: object) -> tuple[tuple[str, ...], Range, Range]:
-    """The fields of a scene, how hard its check may be, and by how much it may
-    change a seat's hit points. The table reads every field of a scene, so one
-    the schema does not require is an error, and so is a number without a
-    minimum and a maximum."""
-    scene = obj(schema, "narrate.json")
-    properties = obj(scene.get("properties"), "properties")
-    fields = tuple(text(name, "required[]") for name in array(scene.get("required"), "required"))
-    if sorted(fields) != sorted(properties):
-        raise LogError(f"narrate.json requires {sorted(fields)} of a scene that holds {sorted(properties)}")
-    effect = obj(obj(properties.get("effects"), "effects").get("items"), "effects.items")
-    return (fields, _range_of(properties.get("dc"), "dc"),
-            _range_of(obj(effect.get("properties"), "effects.items.properties").get("hp_delta"), "hp_delta"))
+def _said(ruleset: Ruleset) -> tuple[str, ...]:
+    """What [ruleset] puts where each of TOKENS stands, in their order."""
+    return (str(ruleset.dc.low), str(ruleset.dc.high), str(ruleset.scene_hp.low), str(ruleset.scene_hp.high),
+            "\n".join(f"- {rule}" for rule in ruleset.rules))
 
 
-SCENE_FIELDS, DC, HP_DELTA = bounds_of(json.loads(SCHEMA.read_text(encoding="utf-8")))
-# The numbers prompts/narrate.md leaves to the schema, each by the token that stands for it.
-TOKENS: Mapping[str, int] = MappingProxyType({
-    "{{dc_min}}": DC.low, "{{dc_max}}": DC.high, "{{hp_delta_min}}": HP_DELTA.low, "{{hp_delta_max}}": HP_DELTA.high})
-
-
-def prompt_of(source: str) -> str:
-    """The prompt, with the numbers of the schema where its tokens stand. A
-    token the source does not name is an error, and so is one that is left
-    because it stands for nothing."""
-    prompt = source
-    for token, number in TOKENS.items():
+def template_of(source: str) -> str:
+    """The prompt source, once it names every token and no other. Any other
+    source is an error as the worker starts, not when a campaign first asks
+    for a scene. Every ruleset fills the same tokens, so one that fills for
+    one ruleset fills for all."""
+    for token in TOKENS:
         if token not in source:
             raise LogError(f"the narrate prompt names no {token}")
-        prompt = prompt.replace(token, str(number))
-    if "{{" in prompt or "}}" in prompt:
+    rest = TOKEN.sub("", source)
+    if "{{" in rest or "}}" in rest:
         raise LogError("the narrate prompt has a token that stands for nothing")
-    return prompt
+    return source
+
+
+def prompt_of(template: str, ruleset: Ruleset) -> str:
+    """The prompt [template] gives at a table played by [ruleset]."""
+    said: dict[str, str] = dict(zip(TOKENS, _said(ruleset), strict=True))
+    return TOKEN.sub(lambda match: said[match.group(0)], template)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,8 +81,8 @@ def _scene(scene: Scene) -> dict[str, object]:
 def _declaration(declaration: Declaration) -> dict[str, object]:
     roll = declaration.roll
     return {"seat": declaration.seat, "intent": declaration.intent,
-            "ability": None if declaration.ability is None else declaration.ability.value,
-            "die": None if roll is None else roll.die, "modifier": None if roll is None else roll.modifier,
+            "ability": declaration.ability,
+            "dice": None if roll is None else list(roll.dice), "modifier": None if roll is None else roll.modifier,
             "total": None if roll is None else roll.total, "dc": None if roll is None else roll.dc,
             "success": None if roll is None else roll.success}
 
@@ -122,7 +105,7 @@ def payload(table: Table, history: int) -> dict[str, object]:
     last = table.scene_of(target - 1)
     stall = table.stall if table.stall is not None and table.stall.round_no == target else None
     return {"language": table.language, "premise": table.premise, "round": target,
-            "party": [{"seat": c.seat, "name": c.name, "operator": c.operator, "hp": c.hp, "max_hp": c.max_hp,
+            "party": [{"seat": c.seat, "name": c.name, "operator": c.operator, "hp": c.hp, "max_hp": table.max_hp_of(c),
                        "down": c.down, "items": list(c.items), "abilities": c.abilities.to_json()}
                       for c in _party(table)],
             "history": [_round(table, r) for r in range(max(1, target - 1 - history), target - 1)],
@@ -132,17 +115,21 @@ def payload(table: Table, history: int) -> dict[str, object]:
             "operator_words": None if stall is None else stall.words}
 
 
-def request(table: Table, system: str, fits: Fits) -> dict[str, object]:
-    """The host request for the table's pending narration. Rounds are left
-    out of the history, oldest first, until the request fits the frame."""
+def request(table: Table, template: str, fits: Fits) -> dict[str, object]:
+    """The host request for the table's pending narration, its prompt filled
+    from [template] by the table's ruleset. Rounds are left out of the
+    history, oldest first, until the request fits the frame."""
     if table.pending is None:
         raise ValueError("the table waits for no narration")
+    system = prompt_of(template, table.ruleset)
     history = max(0, table.pending.round_no - 2)
+    schema = schema_of(table.ruleset)
     while True:
         body: dict[str, object] = {
             "kind": "exact_output", "request_id": table.pending.request_id, "output": OUTPUT, "system": system,
+            "schema": schema,
             "messages": [{"role": "user", "text": json.dumps(payload(table, history), ensure_ascii=False,
-                                                                sort_keys=True, separators=(",", ":"))}]}
+                                                             sort_keys=True, separators=(",", ":"))}]}
         if fits(body) or history == 0:
             return body
         history -= 1
@@ -163,8 +150,8 @@ def draft_of(output: object, table: Table) -> Draft | str:
         return "narration, situation and prompt are text"
     if not all(t.strip() for t in (narration, situation, prompt)):
         return "narration, situation and prompt are non-blank text"
-    if isinstance(dc, bool) or not isinstance(dc, int) or not DC.holds(dc):
-        return f"dc is an integer in {DC}"
+    if isinstance(dc, bool) or not isinstance(dc, int) or not table.ruleset.dc.holds(dc):
+        return f"dc is an integer in {table.ruleset.dc}"
     if not isinstance(ended, bool):
         return "ended is true or false"
     if not isinstance(effects, list):
@@ -173,7 +160,7 @@ def draft_of(output: object, table: Table) -> Draft | str:
         applied = tuple(effect_of_json(effect) for effect in cast(list[object], effects))
     except (LogError, ValueError) as error:
         return str(error)
-    problem = effects_problem(applied, _party(table), HP_DELTA, opening=target_of(table) == 1)
+    problem = effects_problem(applied, _party(table), table.ruleset.scene_hp, opening=target_of(table) == 1)
     if problem is not None:
         return problem
     return Draft(narration.strip(), situation.strip(), dc, prompt.strip(), ended, applied)

@@ -35,9 +35,15 @@ val approval_lifecycle_fields : approval_lifecycle option -> (string * Yojson.Sa
     [stream_contract] object is left out: the keeper-chat page route serves
     only the TUI, which never reads that object, and it is about a quarter
     of a page's bytes (#42200). The transcript route keeps it -- the
-    dashboard reads it there. *)
+    dashboard reads it there.
+
+    With [base_dir] a row also lists the stored files it carries that it does
+    not already name: the files its picture, voice and attachment blocks
+    point at, and for a tool row the files [tool_made_attachments] says its
+    call stored. Without that lookup a tool row lists none. *)
 val message_to_json :
   ?base_dir:string ->
+  ?tool_made_attachments:(Ids.Execution_id.t -> string list) ->
   ?omit_stream_contract:bool ->
   trace_lookup_available:bool -> trace_block:chat_block option ->
   chat_message -> Yojson.Safe.t

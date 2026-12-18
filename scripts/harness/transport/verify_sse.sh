@@ -15,7 +15,7 @@ require_server
 
 # Test 1: Health check
 echo "--- SSE Transport E2E ---"
-if curl -sf "${MASC_HTTP_BASE_URL}/health/ready" >/dev/null 2>&1; then
+if curl -sf "${TRANSPORT_BASE_URL}/health/ready" >/dev/null 2>&1; then
   pass "readiness endpoint responds"
 else
   fail "readiness endpoint" "no response"

@@ -5,16 +5,21 @@ type component = Shell | Tools | Telemetry | Cost_24h
 
 let components_of_topic : Sse_event.Types.dashboard_observation_topic -> component list = function
   | `Runtime_resolved | `Runtime_probe -> [Shell; Tools]
-  | `Ide_presence | `Host_disk -> [Shell]
+  | `Ide_presence -> [Shell]
   | `Tools | `Tool_metrics | `Skill_usage -> [Tools; Telemetry]
   | `Telemetry -> [Telemetry]
   | `Model_metrics -> [Cost_24h]
-  | `Logs | `Health | `Attribution | `Keeper_composite | `Keeper_runtime_trace
+  (* The disk has its own read ([Query.hostDisk]); no read model carries it. *)
+  | `Host_disk
+  | `Logs | `Health | `Attribution | `Keeper_row | `Keeper_runtime_trace
   | `Keeper_sandbox | `Keeper_turns | `Keeper_memory_health
   | `Runtime_observables | `Scheduled_automation | `Skills | `Async_requests
   | `Skill_activations | `Published_artifacts | `Artifact_checks | `Artifact_draft
   | `Verification_requests | `Verification_rocq | `Activity
-  | `Ide_events | `Gate | `Gate_tool_events | `Chat_operation | `Discord_reply | `Connector_inputs -> []
+  | `Ide_events | `Tool_approval_waits | `Tool_approval_mode | `Keeper_asks | `Keeper_queue
+  | `Gate_queue | `Gate_policy | `Installation_asks | `Gate_connector
+  | `Gate_tool_events | `Chat_operation | `Discord_reply | `Connector_inputs
+  | `Provider_accounts -> []
 ;;
 
 let components_of_input input =

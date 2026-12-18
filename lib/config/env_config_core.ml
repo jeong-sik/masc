@@ -314,14 +314,12 @@ let masc_http_port () =
 let masc_host_opt () =
   raw_value_opt host_env_key |> trim_opt
 
-(** SSOT for the MASC_HTTP_BASE_URL env-var name (issue 8352).
-    Defined here (above [masc_http_base_url]) so the constant is in scope
-    before first use. *)
-let http_base_url_env_key = "MASC_HTTP_BASE_URL"
+(* [Toml_only]: the name is only where the boot load stores the runtime.toml
+   value. A process variable of the same name is not read. *)
+let http_base_url_name = "MASC_HTTP_BASE_URL"
 let http_base_url_toml_key = "transport.http_base_url"
 
-let http_base_url_setting_names =
-  Printf.sprintf "%s, else %s of runtime.toml" http_base_url_env_key http_base_url_toml_key
+let http_base_url_setting = Printf.sprintf "%s of runtime.toml" http_base_url_toml_key
 let mcp_url_env_key = "MASC_URL"
 
 let rec masc_http_base_url () =
@@ -338,7 +336,9 @@ and masc_http_base_url_result () =
         | Some value -> Ok value
         | None ->
             Error
-              "MASC_HTTP_BASE_URL is required (or set MASC_HOST with MASC_HTTP_PORT)"
+              (Printf.sprintf
+                 "%s is required (or set MASC_HOST with MASC_HTTP_PORT)"
+                 http_base_url_setting)
       in
       Result.map
         (fun host ->
@@ -349,14 +349,11 @@ and masc_http_base_url_result () =
         host
 
 and masc_http_base_url_opt () =
-  raw_value_opt http_base_url_env_key
+  raw_value_opt http_base_url_name
   |> trim_opt
   |> Option.map strip_trailing_slashes
 
 (** {1 Core Path / Storage} *)
-
-(* http_base_url_env_key is defined above (before masc_http_base_url) so the
-   SSOT constant is in scope at first use. *)
 
 (* Where the installer records the workspace it prepared, so a later bare
    `masc` can find it. It cannot live inside the workspace: a caller that does

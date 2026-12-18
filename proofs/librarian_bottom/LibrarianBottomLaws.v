@@ -1,7 +1,7 @@
 (** A Librarian's last unread item. The question identifier and the
     Memory basis serve different purposes. Slot identity covers the
     target and its window as well as the configured name. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 Set Implicit Arguments.
 
@@ -597,7 +597,7 @@ Record walk := {
   observed : Key -> option Observation
 }.
 
-Local Notation store := (@memory Key Fact Question).
+Local Abbreviation store := (@memory Key Fact Question).
 Definition prior (m : store) a := known same m (kind a) (asked a).
 Definition scheduled m a := call_list eq_key (prior m a) (issued a).
 Definition results m a :=

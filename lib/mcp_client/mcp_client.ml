@@ -21,6 +21,19 @@ type send_error =
   | Unsent of string
   | Unsendable of string
 
+module Server_text = struct
+  type t = String_util.truncation
+
+  let max_bytes = 4096
+
+  let of_string text =
+    String_util.utf8_safe ~max_bytes
+      ~suffix:(Printf.sprintf " [cut: %d bytes in all]" (String.length text))
+      text
+
+  let to_string = String_util.to_string
+end
+
 type error =
   | Transport of string
   | Unsent of string
@@ -28,7 +41,7 @@ type error =
   | Unauthorized of { resource_metadata : string option }
   | Http of
       { status : int
-      ; body : string
+      ; body : Server_text.t
       ; www_authenticate : string list
       ; bearer_error : string option
       ; required_scope : string option
@@ -36,7 +49,7 @@ type error =
       }
   | Rpc of
       { code : int
-      ; message : string
+      ; message : Server_text.t
       ; data : Yojson.Safe.t option
       ; http_status : int option
       }
@@ -47,7 +60,7 @@ type error =
   | Tool_schema_changed
   | Tool_not_in_catalog
   | Before_tool_call of error
-  | Malformed of string
+  | Malformed of Server_text.t
 
 let rec error_to_string = function
   | Transport detail -> Printf.sprintf "the request did not complete: %s" detail
@@ -63,10 +76,12 @@ let rec error_to_string = function
   | Http { status; body; required_scope; _ } ->
     (match required_scope with
      | Some scope ->
-       Printf.sprintf "the server answered HTTP %d (required scope: %s): %s" status scope body
-     | None -> Printf.sprintf "the server answered HTTP %d: %s" status body)
+       Printf.sprintf "the server answered HTTP %d (required scope: %s): %s" status scope
+         (Server_text.to_string body)
+     | None ->
+       Printf.sprintf "the server answered HTTP %d: %s" status (Server_text.to_string body))
   | Rpc { code; message; _ } ->
-    Printf.sprintf "the server refused the call (%d): %s" code message
+    Printf.sprintf "the server refused the call (%d): %s" code (Server_text.to_string message)
   | Input_required _ ->
     "the server requires additional input; the operation has not completed"
   | Tool_schema_changed ->
@@ -76,7 +91,9 @@ let rec error_to_string = function
   | Before_tool_call error ->
     "the tool request was not sent: " ^ error_to_string error
   | Malformed detail ->
-    Printf.sprintf "the server's answer could not be read: %s" detail
+    Printf.sprintf "the server's answer could not be read: %s" (Server_text.to_string detail)
+
+let malformed detail = Malformed (Server_text.of_string detail)
 
 type scope_challenge = { required_scope : string option }
 
@@ -119,8 +136,9 @@ let http_post ~clock ~deadline_s : post =
   }
 
 (* Who writes the Authorization header: this client from a token it holds,
-   or the post, which keeps the credential where the request is sent from. *)
-type authorization = Bearer of string | By_transport
+   the post, which keeps the credential where the request is sent from, or
+   nobody, because the server asks for no credential at all. *)
+type authorization = Bearer of string | By_transport | Anonymous
 
 type era = Legacy | Modern
 
@@ -155,6 +173,7 @@ type t = {
   tools : tool list option Atomic.t Atomic.t;
   request_ids : request_ids;
   changes : Mcp_client_listen.capabilities;
+  offers : Mcp_client_offer.features;
 }
 
 let negotiated_protocol_version t = t.protocol_version
@@ -222,8 +241,8 @@ let unique_member key json =
     (match List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) fields with
      | [] -> Ok None
      | [ value ] -> Ok (Some value)
-     | _ :: _ :: _ -> Error (Malformed ("the response repeats " ^ key)))
-  | _ -> Error (Malformed "the result is not an object")
+     | _ :: _ :: _ -> Error (malformed ("the response repeats " ^ key)))
+  | _ -> Error (malformed "the result is not an object")
 
 let result_of_rpc ~id json =
   let* version = unique_member "jsonrpc" json in
@@ -239,9 +258,9 @@ let result_of_rpc ~id json =
     let* data = unique_member "data" error in
     (match code, message with
      | Some (`Int code), Some (`String message) ->
-       Error (Rpc { code; message; data; http_status = None })
-     | _ -> Error (Malformed "the JSON-RPC error has no valid code or message"))
-  | _ -> Error (Malformed "the JSON-RPC response does not match the request")
+       Error (Rpc { code; message = Server_text.of_string message; data; http_status = None })
+     | _ -> Error (malformed "the JSON-RPC error has no valid code or message"))
+  | _ -> Error (malformed "the JSON-RPC response does not match the request")
 
 let headers_for t ~include_protocol_version ~method_ ~name ~extra_headers =
   [ "Content-Type", "application/json"
@@ -251,7 +270,7 @@ let headers_for t ~include_protocol_version ~method_ ~name ~extra_headers =
   ]
   @ (match t.authorization with
      | Bearer token -> [ "Authorization", "Bearer " ^ token ]
-     | By_transport -> [])
+     | By_transport | Anonymous -> [])
   @ (if include_protocol_version
      then [ "MCP-Protocol-Version", t.protocol_version ]
      else [])
@@ -270,7 +289,10 @@ let headers_for t ~include_protocol_version ~method_ ~name ~extra_headers =
      | None -> [])
   @ extra_headers
 
-let request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body =
+(* The answer as it arrived. A refused answer keeps its whole body here, so
+   [rpc] can read a JSON-RPC error out of a 400 or 404; [refusal] is where the
+   body becomes a bounded excerpt. *)
+let send_request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body =
   let deadline = match deadline with
     | Some deadline -> deadline
     | None -> operation_deadline post
@@ -281,43 +303,52 @@ let request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_he
   | Error (Uncertain detail) -> Error (Transport detail)
   | Error (Unsent detail : send_error) -> Error (Unsent detail : error)
   | Error (Unsendable detail : send_error) -> Error (Unsendable detail : error)
-  | Ok response ->
-    let status = response.Masc_http_client.status in
-    if status = 401
-    then
-      Error
-        (Unauthorized
-           { resource_metadata =
-               (* RFC 9728 5.1: the Bearer challenge names where this
-                  server's protected-resource metadata lives. Worth carrying
-                  up, because it is what an OAuth client would go read
-                  next. *)
-               Masc_http_client.Www_authenticate.resource_metadata_of_headers
-                 response.Masc_http_client.headers
-           })
-    else if status < 200 || status >= 300
-    then
-      let headers = response.Masc_http_client.headers in
-      let www_authenticate =
-        List.filter_map
-          (fun (name, value) ->
-            if String.equal (String.lowercase_ascii name) "www-authenticate"
-            then Some value else None)
-          headers
-      in
-      let bearer_error, required_scope, resource_metadata =
-        bearer_challenge_parameters headers
-      in
-      Error
-        (Http
-           { status
-           ; body = response.Masc_http_client.body
-           ; www_authenticate
-           ; bearer_error
-           ; required_scope
-           ; resource_metadata
-           })
-    else Ok response
+  | Ok response -> Ok response
+
+let answered response =
+  let status = response.Masc_http_client.status in
+  status >= 200 && status < 300
+
+(* A non-2xx answer as an error value. *)
+let refusal response =
+  let status = response.Masc_http_client.status in
+  if status = 401
+  then
+    Unauthorized
+      { resource_metadata =
+          (* RFC 9728 5.1: the Bearer challenge names where this
+             server's protected-resource metadata lives. Worth carrying
+             up, because it is what an OAuth client would go read
+             next. *)
+          Masc_http_client.Www_authenticate.resource_metadata_of_headers
+            response.Masc_http_client.headers
+      }
+  else
+    let headers = response.Masc_http_client.headers in
+    let www_authenticate =
+      List.filter_map
+        (fun (name, value) ->
+          if String.equal (String.lowercase_ascii name) "www-authenticate"
+          then Some value else None)
+        headers
+    in
+    let bearer_error, required_scope, resource_metadata =
+      bearer_challenge_parameters headers
+    in
+    Http
+      { status
+      ; body = Server_text.of_string response.Masc_http_client.body
+      ; www_authenticate
+      ; bearer_error
+      ; required_scope
+      ; resource_metadata
+      }
+
+let request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body =
+  let* response =
+    send_request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body
+  in
+  if answered response then Ok response else Error (refusal response)
 
 let default_client_name = "MASC"
 let default_client_title = "MASC"
@@ -363,7 +394,7 @@ let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event t =
   let module Feed = Mcp_client_listen in
   let requested = Feed.select t.changes ~resources in
   match t.era, t.authorization with
-  | Legacy, _ | Modern, By_transport -> Feed.Unsupported
+  | Legacy, _ | Modern, (By_transport | Anonymous) -> Feed.Unsupported
   | Modern, Bearer _ ->
     if requested = Mcp_transport_protocol.empty_subscription_filter then Feed.Unsupported else
     let id = Atomic.fetch_and_add t.request_ids.next 1 in
@@ -387,30 +418,36 @@ let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_pr
     | _ -> None
   in
   let body = rpc_body t ~capabilities ~id ~method_ ~params in
-  match request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body with
-  | Ok response ->
+  let* response =
+    send_request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body
+  in
+  if answered response
+  then
     let* json =
       Mcp_transport_protocol.decode_http_response ~id:(`Int id)
         ~headers:response.Masc_http_client.headers response.body
-      |> Result.map_error (fun detail -> Malformed detail)
+      |> Result.map_error (fun detail -> malformed detail)
     in
     let* result = result_of_rpc ~id json in
     Ok (response, result)
-  | Error (Http { status = (400 | 404) as status; body; _ } as original)
-    when t.era = Modern ->
-    (match Yojson.Safe.from_string body with
-     | json ->
-       (match result_of_rpc ~id json with
-        | Error (Rpc { code; message; data; _ })
-          when (status = 400 && List.mem code
-                  [ -32700; -32600; -32601; -32602; -32603; -32020; -32021; -32022 ])
-               || (status = 404 && code = -32601) ->
-          Error (Rpc { code; message; data; http_status = Some status })
-        | Ok _ | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
-                        | Input_required _ | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) -> Error original)
-     | exception Yojson.Json_error _ -> Error original)
-  | Error ((Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
-           | Input_required _ | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) as error) -> Error error
+  else
+    (* A 400 or 404 can carry a JSON-RPC error. It is read from the whole
+       body, before [refusal] cuts it. *)
+    match response.Masc_http_client.status, t.era with
+    | ((400 | 404) as status), Modern ->
+      (match Yojson.Safe.from_string response.Masc_http_client.body with
+       | json ->
+         (match result_of_rpc ~id json with
+          | Error (Rpc { code; message; data; _ })
+            when (status = 400 && List.mem code
+                    [ -32700; -32600; -32601; -32602; -32603; -32020; -32021; -32022 ])
+                 || (status = 404 && code = -32601) ->
+            Error (Rpc { code; message; data; http_status = Some status })
+          | Ok _ | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
+                          | Input_required _ | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) ->
+            Error (refusal response))
+       | exception Yojson.Json_error _ -> Error (refusal response))
+    | _, (Legacy | Modern) -> Error (refusal response)
 
 let notify ~post t ~method_ =
   let body =
@@ -437,6 +474,7 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
     ; tools = Atomic.make (Atomic.make None)
     ; request_ids = request_ids ()
     ; changes = Mcp_client_listen.none
+    ; offers = Mcp_client_offer.no_features
     }
   in
   let* response, result =
@@ -459,16 +497,18 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
       Ok version
     | Some (`String version) ->
       Error
-        (Malformed
+        (malformed
            (Printf.sprintf "the server negotiated %S, which this build does not speak"
               version))
     | Some _ | None ->
-      Error (Malformed "the initialize answer carries no protocolVersion")
+      Error (malformed "the initialize answer carries no protocolVersion")
   in
   let session =
     header_value response.Masc_http_client.headers "mcp-session-id"
   in
-  let connected = { opening with session; protocol_version } in
+  let connected =
+    { opening with session; protocol_version; offers = Mcp_client_offer.features_of_result result }
+  in
   let* () = notify ~post connected ~method_:"notifications/initialized" in
   Ok connected
 
@@ -483,7 +523,7 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
   | None -> fallback ()
   | Some initial_version ->
     let rec probe version tried =
-    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; client_info; user_agent; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none } in
+    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; client_info; user_agent; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none; offers = Mcp_client_offer.no_features } in
     match rpc ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
@@ -492,17 +532,17 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
          let* () =
            match member "resultType" result, member "capabilities" result with
            | Some (`String "complete"), Some (`Assoc _) -> Ok ()
-           | _ -> Error (Malformed "server/discover returned an invalid result")
+           | _ -> Error (malformed "server/discover returned an invalid result")
          in
          let versions = List.filter_map (function `String v -> Some v | _ -> None) versions in
          (match List.find_opt
                   (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
                             && List.mem v versions)
                   Mcp_transport_protocol.supported_protocol_versions with
-          | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result })
+          | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result; offers = Mcp_client_offer.features_of_result result })
           | None when List.exists Mcp_transport_protocol.is_supported_protocol_version versions -> fallback ()
-          | None -> Error (Malformed "the server offers no supported MCP version"))
-       | Some _ | None -> ambiguous (Malformed "server/discover returned no supportedVersions"))
+          | None -> Error (malformed "the server offers no supported MCP version"))
+       | Some _ | None -> ambiguous (malformed "server/discover returned no supportedVersions"))
     | Error (Rpc { code = -32022; data; _ } as error) ->
       (match Option.bind data (member "supported") with
        | Some (`List versions) ->
@@ -554,6 +594,11 @@ let connect_authorized_by_transport ?(client_name = default_client_name)
     ?(client_title = default_client_title) ?user_agent ~post ~url () =
   connect_with ~client_name ~client_title ~user_agent ~post ~url
     ~authorization:By_transport ()
+
+let connect_anonymous ?(client_name = default_client_name)
+    ?(client_title = default_client_title) ?user_agent ~post ~url () =
+  connect_with ~client_name ~client_title ~user_agent ~post ~url
+    ~authorization:Anonymous ()
 
 type header_kind = Header_string | Header_integer | Header_boolean
 
@@ -749,6 +794,15 @@ let tool_of_json ~era json =
            | _ -> None)))
   | (Error _ | Ok _), _ -> None
 
+(* Revision 2026-07-28 gives every result a [resultType]; an earlier
+   revision gives none. Only a complete result is read here. *)
+let complete_result t ~method_ result =
+  let* result_type = unique_member "resultType" result in
+  match t.era, result_type with
+  | Legacy, None | (Legacy | Modern), Some (`String "complete") -> Ok ()
+  | Modern, None | (Legacy | Modern), Some _ ->
+    Error (malformed (method_ ^ " did not return a complete result"))
+
 let list_tools_with_deadline ~post ~deadline t =
   let generation = Atomic.get t.tools in
   let current () =
@@ -777,18 +831,12 @@ let list_tools_with_deadline ~post ~deadline t =
         ~params
     in
     let* () = check_deadline deadline in
-    let* result_type = unique_member "resultType" result in
-    let* () =
-      match t.era, result_type with
-      | Legacy, None | (Legacy | Modern), Some (`String "complete") -> Ok ()
-      | Modern, None | (Legacy | Modern), Some _ ->
-        Error (Malformed "tools/list did not return a complete result")
-    in
+    let* () = complete_result t ~method_:"tools/list" result in
     let* rows =
       let* tools = unique_member "tools" result in
       match tools with
       | Some (`List rows) -> Ok rows
-      | Some _ | None -> Error (Malformed "the answer carries no tools list")
+      | Some _ | None -> Error (malformed "the answer carries no tools list")
     in
     List.iter observe rows;
     let acc = List.rev_append (List.filter_map (tool_of_json ~era:t.era) rows) acc in
@@ -797,7 +845,7 @@ let list_tools_with_deadline ~post ~deadline t =
     | None | Some `Null -> Ok (List.rev acc)
     | Some (`String next) ->
       pages (Some next) acc
-    | Some _ -> Error (Malformed "tools/list returned a non-string cursor")
+    | Some _ -> Error (malformed "tools/list returned a non-string cursor")
   in
   let* tools = pages None [] in
   let tools = List.filter (fun tool -> Hashtbl.find_opt names tool.name = Some true) tools in
@@ -808,6 +856,81 @@ let list_tools_with_deadline ~post ~deadline t =
 
 let list_tools ~post t =
   list_tools_with_deadline ~post ~deadline:(operation_deadline post) t
+
+let offers t = t.offers
+
+let ask ~post ~deadline t ~method_ ~params =
+  let id = Atomic.fetch_and_add t.request_ids.next 1 in
+  let* _, result =
+    rpc ~deadline ~extra_headers:[] ~post t ~include_protocol_version:true ~id ~method_ ~params
+  in
+  let* () = check_deadline deadline in
+  let* () = complete_result t ~method_ result in
+  Ok result
+
+(* Every row is read, or the answer is refused naming the method: a list
+   with a row left out would look complete to the Keeper reading it. *)
+let rows_of ~method_ ~key ~read result =
+  let* rows = unique_member key result in
+  match rows with
+  | Some (`List rows) ->
+    List.fold_right
+      (fun row acc ->
+        let* acc = acc in
+        match read row with
+        | Ok value -> Ok (value :: acc)
+        | Error detail -> Error (malformed (Printf.sprintf "%s: %s" method_ detail)))
+      rows (Ok [])
+  | Some _ | None -> Error (malformed (Printf.sprintf "%s carries no %s list" method_ key))
+
+(* Every page, under one operation deadline: a server that keeps handing out
+   cursors cannot hold the caller past it. *)
+let list_pages ~post t ~method_ ~key ~read =
+  let deadline = operation_deadline post in
+  let rec pages cursor acc =
+    let params =
+      match cursor with
+      | None -> `Assoc []
+      | Some cursor -> `Assoc [ "cursor", `String cursor ]
+    in
+    let* result = ask ~post ~deadline t ~method_ ~params in
+    let* rows = rows_of ~method_ ~key ~read result in
+    let acc = List.rev_append rows acc in
+    let* next = unique_member "nextCursor" result in
+    match next with
+    | None | Some `Null -> Ok (List.rev acc)
+    | Some (`String next) -> pages (Some next) acc
+    | Some _ -> Error (malformed (method_ ^ " returned a non-string cursor"))
+  in
+  pages None []
+
+let list_resources ~post t =
+  list_pages ~post t ~method_:"resources/list" ~key:"resources"
+    ~read:Mcp_client_offer.resource_of_json
+
+let read_resource ~post t ~uri =
+  let method_ = "resources/read" in
+  let* result =
+    ask ~post ~deadline:(operation_deadline post) t ~method_ ~params:(`Assoc [ "uri", `String uri ])
+  in
+  rows_of ~method_ ~key:"contents" ~read:Mcp_client_offer.contents_of_json result
+
+let list_prompts ~post t =
+  list_pages ~post t ~method_:"prompts/list" ~key:"prompts" ~read:Mcp_client_offer.prompt_of_json
+
+let get_prompt ~post t ~name ~arguments =
+  let method_ = "prompts/get" in
+  let arguments =
+    match Mcp_client_offer.Prompt_arguments.bindings arguments with
+    | [] -> []
+    | bindings -> [ "arguments", `Assoc (List.map (fun (key, value) -> key, `String value) bindings) ]
+  in
+  let* result =
+    ask ~post ~deadline:(operation_deadline post) t ~method_
+      ~params:(`Assoc (("name", `String name) :: arguments))
+  in
+  Mcp_client_offer.prompt_result_of_json result
+  |> Result.map_error (fun detail -> malformed (method_ ^ ": " ^ detail))
 
 (* Text blocks joined; anything else named by its type. A model shown a
    shorter answer than the one that arrived would reason from a gap it
@@ -842,7 +965,7 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
       let* () =
         match catalog_authority with
         | Unbound | Bound (Some _) -> Ok ()
-        | Bound None -> Error (Malformed "the approval does not bind a tool schema")
+        | Bound None -> Error (malformed "the approval does not bind a tool schema")
       in
       let* tools =
         match refresh_catalog, Atomic.get generation with
@@ -859,13 +982,13 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
              when same_json expected.input_schema tool.input_schema
                   && expected.read_only = tool.read_only -> Ok ()
            | Bound (Some _) -> Error Tool_schema_changed
-           | Bound None -> Error (Malformed "the approval does not bind a tool schema")
+           | Bound None -> Error (malformed "the approval does not bind a tool schema")
          in
          let* headers = match t.era with
            | Legacy -> Ok []
            | Modern ->
-             let* bindings = Result.map_error (fun detail -> Malformed detail) (header_bindings tool.input_schema) in
-             Result.map_error (fun detail -> Malformed detail) (headers_for_arguments bindings arguments)
+             let* bindings = Result.map_error (fun detail -> malformed detail) (header_bindings tool.input_schema) in
+             Result.map_error (fun detail -> malformed detail) (headers_for_arguments bindings arguments)
          in
          observe_tool tool;
          Ok (headers, tool.output))
@@ -876,7 +999,7 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
     if generation != Atomic.get t.tools then
       Error (Before_tool_call (Unsent "the remote tool list changed before the tool request"))
     else if claim_send () then Ok ()
-    else Error (Before_tool_call (Malformed "the continuation was already consumed"))
+    else Error (Before_tool_call (malformed "the continuation was already consumed"))
   in
   let id = next_request_id t.request_ids ~slot:t.request_ids.call_used ~primary:3 in
   let params =
@@ -899,33 +1022,33 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
         match input_requests_field with
         | None -> Ok None
         | Some (`Assoc _ as requests) -> Ok (Some requests)
-        | Some _ -> Error (Malformed "inputRequests must be an object")
+        | Some _ -> Error (malformed "inputRequests must be an object")
       in
       let* request_state_field = unique_member "requestState" result in
       let* request_state =
         match request_state_field with
         | None -> Ok None
         | Some (`String state) -> Ok (Some state)
-        | Some _ -> Error (Malformed "requestState must be a string")
+        | Some _ -> Error (malformed "requestState must be a string")
       in
       (match input_requests, request_state with
-       | None, None -> Error (Malformed "input-required result has no input or state")
+       | None, None -> Error (malformed "input-required result has no input or state")
        | _ -> Error (Input_required { input_requests; request_state }))
-    | Modern, None | (Legacy | Modern), Some _ -> Error (Malformed "the resultType is not supported")
+    | Modern, None | (Legacy | Modern), Some _ -> Error (malformed "the resultType is not supported")
   in
   let* content_field = unique_member "content" result in
   let* content =
     match content_field with
     | Some (`List _ as content) -> Ok content
     | None when t.era = Legacy -> Ok (`List [])
-    | Some _ | None -> Error (Malformed "the tool result has no content array")
+    | Some _ | None -> Error (malformed "the tool result has no content array")
   in
   let* is_error_field = unique_member "isError" result in
   let* is_error =
     match is_error_field with
     | Some (`Bool value) -> Ok value
     | None -> Ok false
-    | Some _ -> Error (Malformed "the tool result has a non-boolean isError")
+    | Some _ -> Error (malformed "the tool result has a non-boolean isError")
   in
   let* structured_content = unique_member "structuredContent" result in
   let text = text_of_content content in
@@ -964,7 +1087,7 @@ let next_step ~forms ~deadline ~client ~name ~arguments ~catalog_authority = fun
        Ok (Tool_continuation
              { client; name; arguments; catalog_authority; request_state; input_requests
              ; consumed = Atomic.make false; deadline })
-     | Modern, (Unbound | Bound None) -> Error (Malformed "the original tool schema was not observed")
+     | Modern, (Unbound | Bound None) -> Error (malformed "the original tool schema was not observed")
      | Legacy, (Unbound | Bound _) -> Error error)
   | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _ | Input_required _
           | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _ as error) -> Error error

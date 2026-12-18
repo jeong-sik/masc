@@ -139,10 +139,10 @@ let truncate_to ~max_len s =
 
 (* ── Rich block delivery helpers ─────────────────────────────────── *)
 
-(* Fold after resolving, not inside one branch. The env value is a base URL
-   the same way the argument is, and it arrives unfolded: MASC_HTTP_BASE_URL
-   is taken verbatim, and [Server_bootstrap_http.make_http_config] leaves an
-   existing one alone. Folding only the argument made the two branches answer
+(* Fold after resolving, not inside one branch. The configured value is a base
+   URL the same way the argument is, and it arrives unfolded:
+   transport.http_base_url is taken verbatim. Folding only the argument made
+   the two branches answer
    differently for one server, and made this file disagree with its Slack
    sibling (#30476). *)
 let public_voice_audio_url ?base_url token =
@@ -597,8 +597,11 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | (Agent_core_thinking_delta _ | Agent_core_thinking_snapshot _)
     | Agent_core_thinking_signature_delta _ -> continue ()
     | Agent_core_media_delta { media_type; media_ref; _ } ->
-        (match Keeper_chat_media_store.category_of_media_type media_type with
-         | Keeper_chat_media_store.Image ->
+        (match
+           Option.map Attachment_store.media_kind_of_mime
+             (Attachment_store.mime_of_string media_type)
+         with
+         | Some Attachment_store.Image ->
            let url =
              if String.starts_with ~prefix:"/" media_ref
              then
@@ -609,10 +612,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
              else media_ref
            in
            send_rich_embed (Discord_rest_client.image_embed ~url ~caption:None)
-         | Keeper_chat_media_store.Audio
-         | Keeper_chat_media_store.Midi
-         | Keeper_chat_media_store.Document
-         | Keeper_chat_media_store.Other -> ());
+         | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
+         | None -> ());
         continue ()
     | Agent_core_stream_protocol_error error ->
         ignore

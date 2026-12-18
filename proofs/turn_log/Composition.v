@@ -3,7 +3,7 @@
     the same way across the intervening switch releases. The two writes
     are best effort. We prove instructions and permissions, conditional
     on faithful reads and exception decoding. *)
-From Coq Require Import List Bool PeanoNat.
+From Stdlib Require Import List Bool PeanoNat.
 From MascTurnFsm Require TurnFsmLaws.
 From MascTurnLog Require TurnLogLaws.
 Import ListNotations.

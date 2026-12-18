@@ -135,12 +135,13 @@ let readiness ~engine zone (_ : Httpun.Request.t) reqd =
     | Error (_ : Authz_zone.uncertain) -> not_ready ())
 ;;
 
-let add_routes_of_people login ~slack ~env ~base_path ~observer_cursor router =
+let add_routes_of_people login ~slack ~sw ~env ~base_path ~observer_cursor router =
   router
   |> Server_login_http.add_routes login
-  |> Server_login_http.add_slack_link_routes { Slack_link_routes.login; slack }
+  |> Server_login_http.add_slack_link_routes
+       { Slack_link_routes.login; slack; codes = Server_slack_link_codes.store }
   |> Server_login_http.add_slack_guest_routes (Server_login_http.slack_guest_routes login)
-  |> Server_login_http.add_person_routes login ~env ~base_path ~observer_cursor
+  |> Server_login_http.add_person_routes login ~sw ~env ~base_path ~observer_cursor
   |> Server_account_console.add_routes
 ;;
 
@@ -170,6 +171,7 @@ let register
     |> add_routes_of_people
          login
          ~slack
+         ~sw
          ~env
          ~base_path
          ~observer_cursor:
@@ -597,7 +599,7 @@ let run
            Log.Server.info
              "no base URL is set (%s): the redirect_uri of a client in config.json is not \
               compared with the address of this server"
-             Env_config_core.http_base_url_setting_names);
+             Env_config_core.http_base_url_setting);
         Ok ()
     in
     (match login_clients with

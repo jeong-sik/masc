@@ -113,7 +113,11 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "skills", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeMetrics", Holds Masc_domain.CanAdmin)
   ; ("Query", "gateConnectors", Holds Masc_domain.CanReadState)
-  ; ("Query", "gateConnectorNames", Holds Masc_domain.CanReadState)
+  (* Every Keeper's learned names, private channels included, with no record
+     of who saw them: only the operator who binds channels reads them (RFC
+     the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+     D1). *)
+  ; ("Query", "gateConnectorNames", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperBoardAttention", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperWaitingInventory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolStats", Holds Masc_domain.CanReadState)
@@ -155,6 +159,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
   ; ("Query", "dashboardShell", Holds Masc_domain.CanReadState)
+  ; ("Query", "hostDisk", Holds Masc_domain.CanReadState)
   ; ("Query", "sharedStorage", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageCandidates", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageAddons", Holds Masc_domain.CanAdmin)
@@ -238,6 +243,12 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "removeSharedStorage", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "registerSharedStorageS3", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "testSharedStorageS3", Holds Masc_domain.CanAdmin)
+  (* Web Push carries the operator's own Keepers' waits, so only an
+     administrator saves, lists or removes a browser. *)
+  ; ("Query", "webPushKey", Holds Masc_domain.CanAdmin)
+  ; ("Query", "webPushSubscriptions", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "saveWebPushSubscription", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "deleteWebPushSubscription", Holds Masc_domain.CanAdmin)
   ]
 
 (* ------------------------------------------------------------------------- *)
@@ -4579,6 +4590,17 @@ let entity_graph : entity_graph_types =
                              (consume_entity_edge_budget live
                                 (List.length
                                    conn.Graphql_relay_connection.edges))))
+            ; Schema.field "pushedToOperator"
+                ~doc:
+                  "Whether the server pushes this Goal's wait for a \
+                   completion confirmation, while it awaits one, to the \
+                   browsers of the operator's Admin accounts."
+                ~typ:Schema.bool
+                ~args:Arg.[]
+                ~resolve:(fun _ (_ : Goal_store.goal) ->
+                  Result.to_option
+                    (Operator_wait_push.pushed
+                       Operator_wait_push.Goal_confirmation))
             ])
       in
       let eg_verification_run_typ =
@@ -7153,6 +7175,17 @@ let keeper_tool_approval_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
             p.timeout_sec)
+      ; Schema.field "pushedToOperator"
+          ~doc:
+            "Whether the server pushes this wait to the browsers of the \
+             operator's Admin accounts; null when it cannot say whose Keeper \
+             asks."
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            Result.to_option
+              (Operator_wait_push.pushed
+                 (Operator_wait_push.Keepers_wait p.keeper_name)))
       ]
 
 let keeper_tool_approval_as_node =
@@ -9244,6 +9277,11 @@ let gate_connector_slack_app_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
             row.remaining_direct_messages)
+      ; Schema.field "grantedScopes"
+          ~typ:(Schema.list (Schema.non_null Schema.string))
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            row.granted_scopes)
       ]
 
 let gate_connector_slack_apps_typ =
@@ -15471,6 +15509,12 @@ let dashboard_shell_field =
     | Error msg -> Error msg
     | Ok live -> Ok live.workspace_config)
 
+let host_disk_field =
+  Graphql_dashboard_shell.make_host_disk_field ~authorize:(fun ctx ->
+    match authorize_entry ctx ~parent:"Query" ~field:"hostDisk" with
+    | Error msg -> Error msg
+    | Ok live -> Ok live.workspace_config)
+
 let shared_storage_field =
   Graphql_shared_storage.make_field ~read:(fun ctx ->
     match authorize_entry ctx ~parent:"Query" ~field:"sharedStorage" with
@@ -15492,6 +15536,18 @@ let storage_candidate_fields, storage_mutation_fields =
           { Graphql_shared_storage.config = live.workspace_config
           ; reads_keeper = live.reads_keeper
           ; actor = Auth_gate.actor_of_principal live.caller.Auth_gate.principal
+          })
+
+let web_push_query_fields, web_push_mutation_fields =
+  Graphql_web_push.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_web_push.dir =
+              Filename.concat (Workspace.masc_dir live.workspace_config)
+                Web_push_file.dir_name
+          ; caller = live.caller.Auth_gate.principal
           })
 
 let board_query_fields =
@@ -17736,7 +17792,9 @@ let wrap_skill_catalog = function
 
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
-    ~mutations:(patchbay_mutation_fields @ storage_mutation_fields @ save_wiki_page_mutation_fields)
+    ~mutations:
+      (patchbay_mutation_fields @ storage_mutation_fields @ save_wiki_page_mutation_fields
+      @ web_push_mutation_fields)
     ([ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]
@@ -19636,6 +19694,7 @@ let schema : ctx Schema.schema =
     @ [ keeper_identity_connections_field
       ; keeper_addon_subscriptions_field
       ; dashboard_shell_field
+      ; host_disk_field
       ; shared_storage_field
       ]
     @ storage_candidate_fields
@@ -19649,7 +19708,8 @@ let schema : ctx Schema.schema =
     @ runtime_tools_usage_query_fields
     @ logs_and_keeper_memory_query_fields
     @ ops_core_query_fields
-    @ lane_addons_query_fields)
+    @ lane_addons_query_fields
+    @ web_push_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)
@@ -19750,6 +19810,10 @@ let pure_goal_snapshot_fields : StringSet.t =
       "lastReviewAt";
       "createdAt";
       "updatedAt";
+      (* Constant for a Goal ([Operator_wait_push.pushed Goal_confirmation]).
+         It leaves this set if that judgment ever reads state the planning
+         stamp does not cover, such as the authorization zone. *)
+      "pushedToOperator";
     ]
 
 let pure_planning_leaf_fields : StringSet.t =

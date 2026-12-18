@@ -1447,6 +1447,25 @@ description/schema. A source file change or prompt API readback does not establi
 that a selected skill or tool description changed, or that a model received image
 pixels. Record the specific runtime and actual pixel-reading result separately.
 
+## Send a sandbox file to a chat
+
+A Keeper sends a file from its sandbox to Slack or Discord in two calls. First
+it calls `keeper_artifact_transfer` with `{"action":"attach","path":"reports/summary.pdf"}`.
+The file becomes one of the Keeper's attachments and the result carries its
+`attachment_id`. The Keeper then puts that id in `keeper_surface_post`
+`attachment_ids`. `name` changes the file name people see. A format the server
+does not read, such as an archive, goes out as a download. A file that opens
+as HTML or SVG markup is refused. Only the Keeper that attached the file can
+send it. A Keeper's unposted attachments share one temporary budget and the
+oldest is dropped when it overflows, so the Keeper attaches right before
+posting.
+
+In a Slack reply, the images, voice clips and music a Keeper makes in that
+turn go with its reply without a post. A turn that ends with
+`keeper_surface_post` has no reply, so that post must name them in
+`attachment_ids`. Screenshots, sandbox files and files people sent stay behind
+until the Keeper posts them with `keeper_surface_post`.
+
 ## Publish a report as an artifact
 
 Ask a Keeper to publish a report when you want to reopen it outside the

@@ -3,13 +3,12 @@ import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
 import {
   mapRelayPulseBoardPosts,
   mapRelayPulseGoals,
-  mapRelayPulseKeeperAsks,
   mapRelayPulseShell,
   mapRelayPulseWorldMemory,
   mapRelayRuntimeMetrics24h,
-  pulseApprovalsOf,
 } from './pulse-data'
 import { buildAttentionQueue, formatApprovalExpiry } from './pulse-model'
+import type { PendingApprovalItem } from '../../shell/shell-state'
 
 const NOW = 1_700_000_000
 
@@ -92,17 +91,15 @@ describe('mapRelayPulseGoals', () => {
 })
 
 describe('tool approvals', () => {
-  it('keeps because and timeout, and an empty because as null', () => {
-    const decoded = pulseApprovalsOf([
-      { approvalId: 'ap', toolCallId: 'tc', keeper: 'k', tool: 'bash', args: '{}', question: 'Run?', because: 'writes outside sandbox', askedAt: NOW - 30, timeoutSec: 300, revision: 'ap:1' },
-      { approvalId: 'ap2', toolCallId: 'tc2', keeper: 'k', tool: 'bash', args: '{}', question: 'Run?', because: '', askedAt: NOW - 30, timeoutSec: 600, revision: 'ap2:1' },
-    ])
-    expect(decoded.map((d) => [d.because, d.timeout_sec])).toEqual([['writes outside sandbox', 300], [null, 600]])
+  const approval = (over: Partial<PendingApprovalItem>): PendingApprovalItem => ({
+    approvalId: 'ap', toolCallId: 'tc', keeper: 'k', tool: 'bash', args: '{}', question: 'Run?',
+    because: '', askedAt: NOW - 30, timeoutSec: 300, workspaceId: 'default', pushedToOperator: null, revision: 'ap:1',
+    ...over,
   })
 
   it('shows why a call was held and when it times out', () => {
     const [item] = buildAttentionQueue({
-      approvals: [{ approval_id: 'ap', keeper: 'k', tool_call_id: 'tc', tool: 'bash', question: 'Run?', because: 'writes outside sandbox', asked_at: NOW - 30, timeout_sec: 300 }],
+      approvals: [approval({ because: 'writes outside sandbox' })],
       asks: [],
       keepers: [],
     })
@@ -112,9 +109,9 @@ describe('tool approvals', () => {
     expect(formatApprovalExpiry(-5)).toBe('만료 시각 지남')
   })
 
-  it('leaves the timeout unknown when asked_at or timeout_sec is missing', () => {
+  it('leaves the timeout unknown when the call has no asked time, and says no reason when none was given', () => {
     const [item] = buildAttentionQueue({
-      approvals: [{ approval_id: 'ap', keeper: 'k', tool_call_id: 'tc', tool: 'bash', question: 'Run?', because: null, asked_at: NOW - 30, timeout_sec: null }],
+      approvals: [approval({ askedAt: null })],
       asks: [],
       keepers: [],
     })
@@ -473,113 +470,5 @@ describe('mapRelayPulseBoardPosts', () => {
       ],
     })
     expect(mapRelayPulseBoardPosts(null).ok).toBe(false)
-  })
-})
-
-describe('mapRelayPulseKeeperAsks', () => {
-  it('maps open asks, filters answered/withdrawn asks, falls back on empty prompts, and preserves question counts', () => {
-    const res = mapRelayPulseKeeperAsks({
-      __typename: 'KeeperAsksList',
-      asks: [
-        {
-          askId: 'ask-open-1',
-          keeper: 'alpha',
-          askedAt: NOW - 120,
-          questions: [{ prompt: '   ' }, { prompt: 'Approve deploy?' }],
-          resolution: { __typename: 'KeeperAskOpen', open: true },
-        },
-        {
-          askId: 'ask-open-empty',
-          keeper: 'beta',
-          askedAt: NOW - 60,
-          questions: [],
-          resolution: { __typename: 'KeeperAskOpen', open: true },
-        },
-        {
-          askId: 'ask-answered',
-          keeper: 'gamma',
-          askedAt: NOW - 300,
-          questions: [{ prompt: 'Done?' }],
-          resolution: { __typename: 'KeeperAskAnswered', answeredAt: NOW - 10 },
-        },
-        {
-          askId: 'ask-withdrawn',
-          keeper: 'delta',
-          askedAt: NOW - 400,
-          questions: [{ prompt: 'Nevermind' }],
-          resolution: { __typename: 'KeeperAskWithdrawn', withdrawnAt: NOW - 20 },
-        },
-      ],
-    })
-    expect(res).toEqual({
-      ok: true,
-      value: [
-        {
-          ask_id: 'ask-open-1',
-          keeper: 'alpha',
-          summary: 'Approve deploy?',
-          created_at: NOW - 120,
-          question_count: 2,
-        },
-        {
-          ask_id: 'ask-open-empty',
-          keeper: 'beta',
-          summary: 'Keeper 응답 대기',
-          created_at: NOW - 60,
-          question_count: 1,
-        },
-      ],
-    })
-  })
-
-  it('maps KeeperAsksUnavailable (retryable 503), KeeperAsksNotFound (404), and fails closed on %other union/resolution', () => {
-    const unavailable = mapRelayPulseKeeperAsks({
-      __typename: 'KeeperAsksUnavailable',
-      detail: 'asks log unreadable',
-    })
-    expect(unavailable.ok).toBe(false)
-    if (!unavailable.ok) {
-      expect(unavailable.error).toMatchObject({
-        kind: 'server',
-        status: 503,
-        code: 'keeper_asks_unavailable',
-        message: 'asks log unreadable',
-        retryable: true,
-      })
-    }
-
-    const notFound = mapRelayPulseKeeperAsks({
-      __typename: 'KeeperAsksNotFound',
-      keeperName: 'ghost',
-      detail: 'keeper has no recorded questions',
-    })
-    expect(notFound.ok).toBe(false)
-    if (!notFound.ok) {
-      expect(notFound.error).toMatchObject({
-        kind: 'not_found',
-        status: 404,
-        code: 'keeper_asks_not_found',
-        retryable: false,
-      })
-    }
-
-    const unknownResult = mapRelayPulseKeeperAsks({ __typename: '%other' })
-    expect(unknownResult.ok).toBe(false)
-    if (!unknownResult.ok) expect(unknownResult.error.code).toBe('invalid_keeper_asks')
-
-    const unknownResolution = mapRelayPulseKeeperAsks({
-      __typename: 'KeeperAsksList',
-      asks: [{
-        askId: 'ask-future',
-        keeper: 'alpha',
-        askedAt: NOW,
-        questions: [{ prompt: 'Q?' }],
-        resolution: { __typename: '%other' },
-      }],
-    })
-    expect(unknownResolution.ok).toBe(false)
-    if (!unknownResolution.ok) expect(unknownResolution.error.code).toBe('invalid_keeper_asks')
-
-    expect(mapRelayPulseKeeperAsks(null).ok).toBe(false)
   })
 })

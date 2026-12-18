@@ -139,8 +139,8 @@ let test_canonical_keeper_commit_keeps_its_reader_scope () =
     Eio.Switch.run (fun sw ->
       subscribe ~sw (fun event ->
         match observation event with
-        | Some { topic = (`Keeper_composite | `Keeper_runtime_trace) as topic; _ } as payload ->
-            let keys = if topic = `Keeper_composite then [composite] else traces in
+        | Some { topic = (`Keeper_row | `Keeper_runtime_trace) as topic; _ } as payload ->
+            let keys = if topic = `Keeper_row then [composite] else traces in
             List.iter (fun key -> check bool "every affected cache selection is retired first"
               true (Option.is_none (Dashboard_cache.peek key))) keys;
             Eio.Stream.add notices payload
@@ -153,6 +153,34 @@ let test_canonical_keeper_commit_keeps_its_reader_scope () =
         (List.for_all (function
           | Some { Sse_event.Types.scope = `Keeper "exact-keeper"; _ } -> true
           | Some _ | None -> false) [first; second])))
+;;
+
+(* A queue write sends no row notice (RFC a-notice-names-the-read-that-changed
+   §3.5), and the composite holds the queue depth, so the queue notice is the
+   one that retires the Keeper's composite before its reader wakes. *)
+let test_queue_notice_retires_the_composite_first () =
+  with_workspace (fun env state ->
+    let config = Mcp_server.workspace_config state in
+    let composite = Server_dashboard_http_keeper_api_types.keeper_composite_cache_key
+        ~base_path:config.base_path "exact-keeper" in
+    ignore (Dashboard_cache.get_or_compute composite ~ttl:60.0
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `String "old queue depth")));
+    let notices = Eio.Stream.create 1 in
+    Eio.Switch.run (fun sw ->
+      subscribe ~sw (fun event ->
+        match observation event with
+        | Some { topic = `Keeper_queue; scope = `Keeper "exact-keeper" } ->
+            check bool "the composite is retired before the queue notice" true
+              (Option.is_none (Dashboard_cache.peek composite));
+            Eio.Stream.add notices ()
+        | Some _ | None -> ());
+      Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+      Option.iter
+        (fun about ->
+          Sse.broadcast_to ~about Sse.Observers
+            (Keeper_event_queue_changed_event.to_json ~keeper_name:"exact-keeper"))
+        (Keeper_event_topic.of_keeper_name "exact-keeper");
+      Eio.Stream.take notices))
 ;;
 
 let test_only_scheduled_writes_publish_schedule_notice () =
@@ -316,6 +344,24 @@ let test_only_scheduled_writes_publish_schedule_notice () =
       check int "each scheduled change publishes once and replay remains quiet" 8 !notices))
 ;;
 
+(* A lane's mode decides which queued rows wait for a person, so a mode change
+   names the queue read as well as the policy read. A rule change does not. *)
+let test_gate_mode_names_the_queue_read () =
+  let names change =
+    List.map
+      (fun (payload : Sse_event.Types.dashboard_observation_changed_payload) -> payload.topic)
+      (Broadcast.observations (Server_observation_input.Gate change))
+  in
+  List.iter
+    (fun (label, change) ->
+      check bool (label ^ " names the queue read") true (List.mem `Gate_queue (names change));
+      check bool (label ^ " names the policy read") true (List.mem `Gate_policy (names change)))
+    [ ("the workspace lane's mode", Server_observation_input.Mode);
+      ("the external lane's mode", Server_observation_input.External_mode) ];
+  check bool "a rule change leaves the queue read alone" false
+    (List.mem `Gate_queue (names Server_observation_input.Rules))
+;;
+
 let () = run "dashboard commit observation"
   ["production paths", [
     test_case "leaf commit retires the dependent REST cache" `Quick
@@ -326,6 +372,11 @@ let () = run "dashboard commit observation"
       test_actual_activity_and_runtime_sample_wake_their_readers;
     test_case "canonical Keeper row retains its scope" `Quick
       test_canonical_keeper_commit_keeps_its_reader_scope;
+    test_case "a queue notice retires the Keeper's composite first" `Quick
+      test_queue_notice_retires_the_composite_first;
     test_case "scheduled writes alone wake Inbox after cache invalidation" `Quick
-      test_only_scheduled_writes_publish_schedule_notice]]
+      test_only_scheduled_writes_publish_schedule_notice];
+   "notice names", [
+    test_case "a Gate mode change names the queue read" `Quick
+      test_gate_mode_names_the_queue_read]]
 ;;

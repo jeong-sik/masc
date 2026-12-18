@@ -10,6 +10,11 @@
  (libraries alcotest masc masc.keeper_approval masc_test_deps))
 
 (test
+ (name test_keeper_gate_carried_grant)
+ (modules test_keeper_gate_carried_grant)
+ (libraries alcotest masc masc.keeper_approval masc_test_deps))
+
+(test
  (name test_keeper_gate_judge_lanes)
  (modules test_keeper_gate_judge_lanes)
  (libraries alcotest masc masc.keeper_approval masc_test_deps unix))

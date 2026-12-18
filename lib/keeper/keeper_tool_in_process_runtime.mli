@@ -185,9 +185,12 @@ val handle_wiki_read_with_outcome
 val handle_surface_read_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta
+  -> principal:Outside_text_writer.principal
   -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t
-(** A refusal is a failed outcome whose class comes from its error code
+(** [principal] is whom the turn works for: a Slack thread read marks each
+    message with its writer's standing to it ({!Outside_text_writer}). A
+    refusal is a failed outcome whose class comes from its error code
     ({!Tool_args.failure_class_of_error_code}); a lane label the caller can
     correct is a [Policy_rejection]. Local pages use the chat store's physical
     cursor and apply the existing row limit before reading. Invalid/stale

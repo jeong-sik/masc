@@ -23,8 +23,11 @@ let fixture_cursor =
     | Ok { next_cursor = Some cursor; _ } -> cursor
     | Ok _ | Error _ -> fail "fixture must produce a physical cursor")
 
-let respond ?bindings ?passive_replay_error ~surface ~cursor ~next_cursor history_messages =
-  SR.respond ?bindings ?passive_replay_error ~surface ~cursor
+let no_writer (_ : Store.chat_message) = None
+
+let respond ?bindings ?passive_replay_error ?(writer = no_writer) ~surface ~cursor ~next_cursor
+    history_messages =
+  SR.respond ?bindings ?passive_replay_error ~writer ~surface ~cursor
     { Store.history_messages; next_cursor }
 
 let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
@@ -46,6 +49,8 @@ let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
     conversation_id = None;
     external_message_id = None;
     workspace_id = None;
+    sender_workspace_id = None;
+    dashboard_sender = None;
     speaker;
     audio = None;
     blocks = None;
@@ -120,6 +125,30 @@ let test_replay_failure_keeps_committed_rows () =
   check int "already committed rows remain readable" 4 (to_int (member "returned" json));
   check string "the missing context is visible" "writing receipt failed"
     (to_string_j (member "passive_replay_error" json))
+;;
+
+(* The runtime judges each line ([SR.row_writer]); the read only writes what
+   it hears, next to the speaker fields, and leaves lines it is not told of. *)
+let test_lines_carry_the_writer_they_are_given () =
+  let writer (m : Store.chat_message) =
+    match m.speaker with
+    | Some { speaker_id = Some "55500001111"; _ } -> Some Masc.Outside_text_writer.Principal
+    | Some { speaker_id = Some _; _ } ->
+      Some (Masc.Outside_text_writer.Standing Outside_text_laws.Stranger)
+    | Some { speaker_id = None; _ } | None -> None
+  in
+  let json =
+    answered (respond ~writer ~surface:"discord" ~cursor:None ~next_cursor:None discord_fixture)
+  in
+  let writers =
+    to_list (member "messages" json)
+    |> List.map (fun m ->
+      match member "writer" m with
+      | `String label -> label
+      | `Null -> "-"
+      | other -> failf "writer must be a string, got %s" (Yojson.Safe.to_string other))
+  in
+  check (list string) "each line's writer" [ "stranger"; "-"; "stranger"; "principal" ] writers
 ;;
 
 let test_roster_groups_by_id_latest_name_wins () =
@@ -454,13 +483,23 @@ let test_thread_ts_refuses_anything_else () =
 let thread_page_body =
   {|{"ok":true,"messages":[{"ts":"1700000000.000100","user":"U1","text":"root","thread_ts":"1700000000.000100"},{"ts":"1700000001.000200","bot_id":"B9","subtype":"bot_message","text":"reply","thread_ts":"1700000000.000100"}],"has_more":true,"response_metadata":{"next_cursor":"abc="}}|}
 
+(* A writer the test names: the author's user id, or [app] for a bot. *)
+let writer (message : Rest.history_message) =
+  match message.Rest.bot_id, message.Rest.user_id with
+  | Some _, (Some _ | None) -> "app"
+  | None, Some user -> "by-" ^ user
+  | None, None -> "nobody"
+;;
+
 let thread_result_json ~body =
   match
     ( Rest.parse_conversations_replies_response ~status:200 ~body
     , TR.thread_ts_of_string "1700000000.000100" )
   with
   | Ok page, Ok thread_ts ->
-    `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts page)
+    `Assoc
+      (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer
+         ~channel:(fun ~channel_id:_ -> None) page)
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
@@ -476,6 +515,9 @@ let test_thread_result_keeps_authors_and_cursor () =
   match to_list (member "data" json) with
   | [ root; reply ] ->
     check string "root user" "U1" (to_string_j (member "user_id" root));
+    check string "each message says what the writer function gave" "by-U1"
+      (to_string_j (member "writer" root));
+    check string "a bot's message too" "app" (to_string_j (member "writer" reply));
     check bool "a human message carries no bot_id" true (member "bot_id" root = `Null);
     check string "reply bot" "B9" (to_string_j (member "bot_id" reply));
     check string "reply subtype" "bot_message" (to_string_j (member "subtype" reply));
@@ -524,6 +566,83 @@ let test_thread_result_of_the_last_page_has_a_null_cursor () =
   check bool "has_more" false (Yojson.Safe.Util.to_bool (member "has_more" json));
   check bool "next_cursor is null" true (member "next_cursor" json = `Null)
 
+(* A person's message naming no workspace takes the one users.info gives,
+   asked once per writer; a message that names one, a bot's message and a
+   message without a user are not asked about. A lookup that finds nothing
+   leaves the message without a workspace. *)
+let test_thread_result_fills_writer_workspaces () =
+  let body =
+    {|{"ok":true,"has_more":false,"messages":[
+       {"ts":"1700000000.000100","user":"U1","text":"root"},
+       {"ts":"1700000001.000100","user":"U1","text":"again"},
+       {"ts":"1700000002.000100","user":"U2","user_team":"T2","text":"named"},
+       {"ts":"1700000003.000100","user":"U3","text":"unknown"},
+       {"ts":"1700000004.000100","user":"U4","bot_id":"B4","text":"bot"},
+       {"ts":"1700000005.000100","bot_id":"B5","text":"app"},
+       {"ts":"1700000006.000100","user":" ","text":"blank"}]}|}
+  in
+  match
+    ( Rest.parse_conversations_replies_response ~status:200 ~body
+    , TR.thread_ts_of_string "1700000000.000100" )
+  with
+  | Ok page, Ok thread_ts ->
+    let asked = ref [] in
+    let team_of ~user_id =
+      asked := user_id :: !asked;
+      match user_id with
+      | "U1" -> Some "T1"
+      | _ -> None
+    in
+    let filled = TR.with_writer_teams ~team_of page in
+    check (list string) "each unnamed writer is asked once" [ "U1"; "U3" ]
+      (List.rev !asked);
+    let json =
+      `Assoc
+        (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer
+           ~channel:(fun ~channel_id:_ -> None) filled)
+    in
+    let team message =
+      match member "team_id" message with
+      | `String team -> Some team
+      | _ -> None
+    in
+    check (list (option string)) "workspaces"
+      [ Some "T1"; Some "T1"; Some "T2"; None; None; None; None ]
+      (List.map team (to_list (member "data" json)))
+  | Error error, _ -> failf "page: %a" Rest.pp_error error
+  | _, Error message -> failf "thread_ts: %s" message
+
+(* mode = "messages" on Slack: a channel's page has the fields of a
+   thread's but names no thread, and keeps Slack's newest-first order. *)
+let test_channel_result_names_no_thread () =
+  let body =
+    {|{"ok":true,"messages":[{"ts":"1700000002.000100","user":"U2","text":"see <#C3DEV>"},{"ts":"1700000001.000100","user":"U1","text":"root","thread_ts":"1700000001.000100"}],"has_more":true,"response_metadata":{"next_cursor":"abc="}}|}
+  in
+  match Rest.parse_channel_messages_response ~status:200 ~body with
+  | Error error -> failf "page: %a" Rest.pp_error error
+  | Ok page ->
+    let channel ~channel_id =
+      match channel_id with
+      | "C3DEV" -> Some "dev"
+      | _ -> None
+    in
+    let json = `Assoc (TR.channel_result_fields ~channel_id:"C123" ~writer ~channel page) in
+    check string "surface" "slack" (to_string_j (member "surface" json));
+    check string "mode" "messages" (to_string_j (member "mode" json));
+    check string "channel" "C123" (to_string_j (member "channel_id" json));
+    check bool "no thread_ts" true (member "thread_ts" json = `Null);
+    check int "count" 2 (to_int (member "data_count" json));
+    check string "next cursor" "abc=" (to_string_j (member "next_cursor" json));
+    check (list string) "Slack's order"
+      [ "1700000002.000100"; "1700000001.000100" ]
+      (List.map (fun m -> to_string_j (member "ts" m)) (to_list (member "data" json)));
+    check (list string) "each message says what the writer function gave, as in a thread"
+      [ "by-U2"; "by-U1" ]
+      (List.map (fun m -> to_string_j (member "writer" m)) (to_list (member "data" json)));
+    check string "a channel mention reads by the app's channel name, as in a thread"
+      "see #dev"
+      (to_string_j (member "text" (List.hd (to_list (member "data" json)))))
+
 (* mode = "emojis" on Slack: what the Keeper gets of the workspace's list. *)
 let test_emoji_result_lists_names_and_aliases () =
   let emojis : Rest.custom_emoji list =
@@ -569,6 +688,8 @@ let () =
       ( "lane filter",
         [
           test_case "a replay failure keeps committed rows" `Quick test_replay_failure_keeps_committed_rows;
+          test_case "lines carry the writer they are given" `Quick
+            test_lines_carry_the_writer_they_are_given;
           test_case "excludes other surfaces and unscoped rows" `Quick
             test_lane_filter_excludes_other_surfaces_and_unscoped;
           test_case "page rows are never hidden from the cursor" `Quick
@@ -622,5 +743,9 @@ let () =
             test_thread_result_lists_files_and_reactions;
           test_case "the last page has a null cursor" `Quick
             test_thread_result_of_the_last_page_has_a_null_cursor;
+          test_case "a person's message takes its writer's workspace" `Quick
+            test_thread_result_fills_writer_workspaces;
+          test_case "a channel's page names no thread" `Quick
+            test_channel_result_names_no_thread;
         ] );
     ]

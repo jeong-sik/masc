@@ -209,6 +209,10 @@ let kind_label = function
   | Keeper _ -> "keeper"
   | Unrouted _ -> "unrouted"
 
+let slack_sender_team_id = function
+  | Slack { sender_team_id; _ } -> sender_team_id
+  | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ -> None
+
 let describe = function
   | Dashboard { thread_id } -> Printf.sprintf "dashboard thread=%s" thread_id
   | Discord

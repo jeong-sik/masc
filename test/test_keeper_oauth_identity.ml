@@ -140,6 +140,8 @@ renew_before_sec = 600
 let credential_source_to_string = function
   | Keeper_oauth_provider.Oauth_exchange -> "oauth_exchange"
   | Keeper_oauth_provider.Github_cli { hostname } -> "github_cli:" ^ hostname
+  | Keeper_oauth_provider.No_credential -> "no_credential"
+  | Keeper_oauth_provider.Operator_bearer -> "operator_bearer"
 
 (* GitHub publishes no registration endpoint, and the Keeper's gh CLI already
    holds a token for github.com. The shipped file says so; if that line is
@@ -158,6 +160,166 @@ let test_absent_credential_source_is_the_oauth_exchange () =
   check str "credential source" "oauth_exchange"
     (credential_source_to_string
        provider.Keeper_oauth_provider.credential_source)
+
+let contains_text ~sub text =
+  let n = String.length sub and m = String.length text in
+  let rec from i = i + n <= m && (String.equal (String.sub text i n) sub || from (i + 1)) in
+  from 0
+
+(* A server that takes no credential, such as the one the Figma desktop app
+   opens on this host. Only the URL changes between cases. *)
+let no_credential_toml ?(extra = "") ~mcp_url () =
+  Printf.sprintf
+    {|
+id = "figmadesktop"
+label = "Figma Desktop"
+mcp_url = "%s"
+credential_source = "no_credential"
+access_token_env = "FIGMA_DESKTOP_ACCESS_TOKEN"
+expires_at_env = "FIGMA_DESKTOP_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.figmadesktop/refresh_token"
+renew_before_sec = 600
+%s|}
+    mcp_url extra
+
+let shipped_figma_desktop () =
+  match Embedded_config.read "identity/figmadesktop.toml" with
+  | Some contents -> contents
+  | None ->
+      Alcotest.fail
+        "config/identity/figmadesktop.toml is not in the embedded config tree"
+
+(* The shipped file names the desktop app's loopback address and asks for no
+   sign-in; if either line goes, attaching it starts an OAuth login against a
+   server that has no authorization server. *)
+let test_shipped_figma_desktop_takes_no_credential () =
+  let provider = load_or_fail ~file_name:"figmadesktop" (shipped_figma_desktop ()) in
+  check str "credential source" "no_credential"
+    (credential_source_to_string provider.Keeper_oauth_provider.credential_source);
+  check str "desktop server address" "http://127.0.0.1:3845/mcp"
+    provider.Keeper_oauth_provider.mcp_url;
+  check Alcotest.bool "one account only" false
+    (Keeper_oauth_provider.takes_several_accounts provider)
+
+(* Plain http is admitted on this host only, where nothing sits on the wire;
+   a loopback address is not a public endpoint to copy into a client. *)
+let test_no_credential_admits_loopback_http () =
+  List.iter
+    (fun url ->
+      let provider =
+        load_or_fail ~file_name:"figmadesktop" (no_credential_toml ~mcp_url:url ())
+      in
+      check str ("credential source for " ^ url) "no_credential"
+        (credential_source_to_string provider.Keeper_oauth_provider.credential_source);
+      check (Alcotest.option str) ("no public URL for " ^ url) None
+        (Keeper_oauth_provider.public_mcp_url provider))
+    [ "http://127.0.0.1:3845/mcp"; "http://localhost:3845/mcp"; "http://[::1]:3845/mcp" ]
+
+(* Off this host a plain http answer can be replaced on the way, credential
+   or not. A host that merely starts with a loopback address is another host. *)
+let test_no_credential_refuses_http_off_this_host () =
+  List.iter
+    (fun url ->
+      expect_rejected ~why:("reaches " ^ url ^ " in the clear") ~file_name:"figmadesktop"
+        (no_credential_toml ~mcp_url:url ()))
+    [ "http://mcp.example.com/mcp"
+    ; "http://10.0.0.5:3845/mcp"
+    ; "http://127.0.0.1.example.com/mcp"
+    ; "ftp://127.0.0.1/mcp"
+    ; "127.0.0.1:3845/mcp"
+    ; "http://evil.example@127.0.0.1/mcp"
+    ; "http://localhost:/mcp"
+    ]
+
+(* A public server that takes no credential is reached over https like any
+   other, and can be copied into a client's own setup. *)
+let test_no_credential_admits_https_anywhere () =
+  let url = "https://mcp.example.com/mcp" in
+  let provider = load_or_fail ~file_name:"figmadesktop" (no_credential_toml ~mcp_url:url ()) in
+  check (Alcotest.option str) "public URL" (Some url)
+    (Keeper_oauth_provider.public_mcp_url provider)
+
+(* Registration settings for a server nobody signs in to would be read as a
+   login that never happens. *)
+let test_no_credential_refuses_an_oauth_table () =
+  expect_rejected ~why:"asks for no credential and declares an OAuth client"
+    ~file_name:"figmadesktop"
+    (no_credential_toml ~mcp_url:"http://127.0.0.1:3845/mcp"
+       ~extra:"\n[oauth]\nclient_name = \"MASC\"\n" ())
+
+(* The loopback exception belongs to the no-credential source: an OAuth
+   bearer still never travels over plain http, loopback or not. *)
+let test_oauth_exchange_still_refuses_loopback_http () =
+  expect_rejected ~why:"sends an OAuth bearer over plain http"
+    {|
+id = "atlassian"
+label = "Atlassian"
+mcp_url = "http://127.0.0.1:3845/mcp"
+access_token_env = "ATLASSIAN_ACCESS_TOKEN"
+expires_at_env = "ATLASSIAN_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.atlassian/refresh_token"
+renew_before_sec = 600
+|}
+
+(* Neither the gh login nor no login at all can be kept apart under a second
+   account name, and the refusal says which of the two it is. *)
+let test_no_credential_takes_the_default_account_only () =
+  let provider =
+    load_or_fail ~file_name:"figmadesktop"
+      (no_credential_toml ~mcp_url:"http://127.0.0.1:3845/mcp" ())
+  in
+  (match Keeper_oauth_provider.accepts_account provider Keeper_oauth_account.default with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "refused the default account: %s" message);
+  match Keeper_oauth_account.of_string "work" with
+  | Error message -> Alcotest.failf "fixture account name rejected: %s" message
+  | Ok second ->
+      (match Keeper_oauth_provider.accepts_account provider second with
+       | Ok () -> Alcotest.fail "accepted a second account for a server with no sign-in"
+       | Error message ->
+           check Alcotest.bool "names the missing sign-in" true
+             (contains_text ~sub:"no sign-in" message))
+
+(* A server that takes an API key the operator files in the Keeper's
+   secrets. Only the URL and an optional tail change between cases. *)
+let operator_bearer_toml ?(extra = "") ~mcp_url () =
+  Printf.sprintf
+    {|
+id = "apikeyfixture"
+label = "API Key Fixture"
+mcp_url = "%s"
+credential_source = "operator_bearer"
+access_token_env = "APIKEYFIXTURE_TOKEN"
+expires_at_env = "APIKEYFIXTURE_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.apikeyfixture/refresh_token"
+renew_before_sec = 600
+%s|}
+    mcp_url extra
+
+let test_operator_bearer_reads_over_https () =
+  let provider =
+    load_or_fail ~file_name:"apikeyfixture"
+      (operator_bearer_toml ~mcp_url:"https://mcp.apikey.example/mcp" ())
+  in
+  check str "credential source" "operator_bearer"
+    (credential_source_to_string provider.Keeper_oauth_provider.credential_source);
+  check Alcotest.bool "each account files its own token" true
+    (Keeper_oauth_provider.takes_several_accounts provider)
+
+(* The loopback exception is for a server with nothing to steal. A bearer
+   never travels over plain http. *)
+let test_operator_bearer_refuses_plain_http () =
+  List.iter
+    (fun url ->
+      expect_rejected ~why:("sends an operator's bearer to " ^ url) ~file_name:"apikeyfixture"
+        (operator_bearer_toml ~mcp_url:url ()))
+    [ "http://127.0.0.1:3845/mcp"; "http://mcp.apikey.example/mcp" ]
+
+let test_operator_bearer_refuses_an_oauth_table () =
+  expect_rejected ~why:"takes the operator's token and declares an OAuth client"
+    ~file_name:"apikeyfixture"
+    (operator_bearer_toml ~mcp_url:"https://mcp.apikey.example/mcp"
+       ~extra:"\n[oauth]\nclient_name = \"MASC\"\n" ())
 
 (* Appended after [authorize_params] a bare key lands inside that table, not
    at the top level, and the declaration would parse as if nothing was said.
@@ -3699,6 +3861,26 @@ let () =
             `Quick test_a_declaration_may_name_the_registered_client;
           Alcotest.test_case "absent credential source is the OAuth exchange"
             `Quick test_absent_credential_source_is_the_oauth_exchange;
+          Alcotest.test_case "shipped Figma desktop file takes no credential"
+            `Quick test_shipped_figma_desktop_takes_no_credential;
+          Alcotest.test_case "no_credential admits loopback http"
+            `Quick test_no_credential_admits_loopback_http;
+          Alcotest.test_case "no_credential refuses http off this host"
+            `Quick test_no_credential_refuses_http_off_this_host;
+          Alcotest.test_case "no_credential admits https anywhere"
+            `Quick test_no_credential_admits_https_anywhere;
+          Alcotest.test_case "no_credential refuses an [oauth] table"
+            `Quick test_no_credential_refuses_an_oauth_table;
+          Alcotest.test_case "oauth_exchange still refuses loopback http"
+            `Quick test_oauth_exchange_still_refuses_loopback_http;
+          Alcotest.test_case "no_credential takes the default account only"
+            `Quick test_no_credential_takes_the_default_account_only;
+          Alcotest.test_case "operator_bearer reads over https"
+            `Quick test_operator_bearer_reads_over_https;
+          Alcotest.test_case "operator_bearer refuses plain http"
+            `Quick test_operator_bearer_refuses_plain_http;
+          Alcotest.test_case "operator_bearer refuses an [oauth] table"
+            `Quick test_operator_bearer_refuses_an_oauth_table;
           Alcotest.test_case "unknown credential source is rejected"
             `Quick test_unknown_credential_source_is_rejected;
           Alcotest.test_case "github_cli source requires a host"

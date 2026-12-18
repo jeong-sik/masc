@@ -146,6 +146,7 @@
 (include stanzas/test_oidc_slack.inc)
 (include stanzas/test_slack_link_routes.inc)
 (include stanzas/test_slack_guest_routes.inc)
+(include stanzas/test_slack_account_link_codes.inc)
 (include stanzas/test_slack_sender_access.inc)
 (include stanzas/test_keeper_slack_guest_conversation.inc)
 (include stanzas/test_keeper_slack_guest_walk_parts.inc)
@@ -283,6 +284,10 @@
  (libraries masc_test_deps masc.skill_snapshot masc.skill_snapshot_service))
 
 (include stanzas/test_keeper_skill_publish.inc)
+
+(include stanzas/test_keeper_identity_link.inc)
+(include stanzas/test_keeper_identity_probe.inc)
+(include stanzas/test_keeper_identity_attach_answer.inc)
 
 (test
  (name test_keeper_request_failure)
@@ -479,9 +484,11 @@
    ; A bootstrap mode of the shell (skip, empty) would change the config root
    ; of every case that boots a server. The empty value reads as unset.
    (MASC_CONFIG_BOOTSTRAP "")
-   ; A public MASC_HTTP_BASE_URL exported in the shell turns strict HTTP auth
-   ; on in every case that serves routes or boots main_eio. The empty value
-   ; reads as unset; cases that test a public URL set it themselves.
+   ; A process that never loads runtime.toml, as most cases are, still reads
+   ; a variable named like the base URL slot. A public one exported in the
+   ; shell would turn strict HTTP auth on in every case that serves routes. The
+   ; empty value reads as unset; cases that need a base URL put it where the
+   ; load of runtime.toml does.
    (MASC_HTTP_BASE_URL "")
    (MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED false))))
 
@@ -1232,6 +1239,9 @@
  ;; test_artifacts_endpoint reads generated media at the media path the
  ;; server registers its route under.
  masc.media_ref_scan
+ ;; test_fact_retention_reachability reads a thread as a call outside a turn,
+ ;; whose principal is the proved laws' Nobody.
+ masc.outside_text_laws
  masc.agent_core))
 
 
@@ -2596,6 +2606,9 @@
 ; Typed catalog query bridge (RFC-0143 Phase 1).
 
 (include stanzas/test_web_dashboard_coverage.inc)
+(include stanzas/test_web_push.inc)
+(include stanzas/test_graphql_web_push.inc)
+(include stanzas/test_web_push_send.inc)
 (include stanzas/test_wiki_link.inc)
 (include stanzas/test_wiki_lint.inc)
 (include stanzas/test_wiki_rank.inc)
@@ -2761,6 +2774,7 @@
 
 (include stanzas/test_channel_gate_discord_state.inc)
 (include stanzas/test_channel_gate_slack_state.inc)
+(include stanzas/test_keeper_slack_channel_names.inc)
 
 (include stanzas/test_channel_gate_metrics.inc)
 
@@ -3240,8 +3254,6 @@
 (include stanzas/test_keeper_attached_tools_lane_scope.inc)
 (include stanzas/test_keeper_tool_surface_on_the_wire.inc)
 (include stanzas/test_tool_loading_declarations.inc)
-
-(include stanzas/test_tool_concurrency_declarations.inc)
 
 (include stanzas/test_keeper_approval_queue_rules.inc)
 (include stanzas/test_gate_rules_announce.inc)
@@ -4240,6 +4252,7 @@
 (include stanzas/test_keeper_oauth_pending_cross_context.inc)
 
 (include stanzas/test_mcp_client.inc)
+(include stanzas/test_mcp_client_offer.inc)
 (include stanzas/test_mcp_elicitation.inc)
 (include stanzas/test_mcp_task_store.inc)
 (include stanzas/test_mcp_skill_methods.inc)
@@ -4945,7 +4958,7 @@
 (include stanzas/test_sandbox_prerequisites.inc)
 (include stanzas/test_native_addon_program.inc)
 (include stanzas/test_browser_addon_setup.inc)
-(include stanzas/test_exact_addon_setup.inc)
+(include stanzas/test_carried_addon_setup.inc)
 (include stanzas/test_browser_lane_ego_setup.inc)
 
 (include stanzas/test_apple_container_install.inc)
@@ -5934,3 +5947,5 @@
   masc.patch_walk_laws
   masc.patchbay_stage
   masc.patch_walk_store))
+
+(include stanzas/test_radio_clock_wire.inc)

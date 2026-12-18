@@ -22,7 +22,7 @@
       arrival conservation, cross-Keeper concurrency reachability, and
       [BypassLane] refutation. *)
 
-From Coq Require Import Bool List Arith Lia.
+From Stdlib Require Import Bool List Arith Lia.
 Import ListNotations.
 
 (** * 1. Stimulus wake policy domain and 11x5 total matrix *)

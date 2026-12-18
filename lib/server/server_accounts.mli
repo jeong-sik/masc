@@ -54,8 +54,8 @@
     member nobody logs in, and the boot says so in the log. A redirect whose
     path is not the callback of its provider stops the boot too
     ({!Server_account_login.Redirect_not_the_callback}). When the operator
-    configured the base URL of the server ([MASC_HTTP_BASE_URL], or else
-    [transport.http_base_url] of runtime.toml), a redirect
+    configured the base URL of the server ([transport.http_base_url] of
+    runtime.toml), a redirect
     whose origin (scheme, host and port) is not that of the base URL stops
     the boot as well ({!Server_account_login.Redirect_not_on_the_base_url}).
     Without a base URL the server knows no public address of its own: it
@@ -220,10 +220,13 @@ val register_operator_keepers
     ({!Server_account_console.add_routes}). The account server registers
     them, and so does [masc auth preview]. [observer_cursor] gives the position
     a signed-in who-am-I answer carries for the dashboard's first observer
-    stream; [masc auth preview] has no observer stream and gives [None]. *)
+    stream; [masc auth preview] has no observer stream and gives [None].
+    [sw] is the root switch of the server, whose domain runs the handlers
+    of these routes. *)
 val add_routes_of_people
   :  Login_routes.t
   -> slack:Slack_link_routes.slack option
+  -> sw:Eio.Switch.t
   -> env:Eio_unix.Stdenv.base
   -> base_path:string
   -> observer_cursor:Server_login_http.observer_position

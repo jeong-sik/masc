@@ -5,6 +5,7 @@
   ../bin/masc_native_addon_launcher.exe
   (source_tree %{workspace_root}/config/prompts))
  (libraries masc.goal_measure
+  masc.keeper_approval
   mtime
   mtime.clock.os
   machine_worker_fixture
@@ -15,6 +16,8 @@
   masc.keeper_runtime
   masc.gate
   fs_compat_test_support
+  ; Surface reads outside a turn work for the proved laws' Nobody.
+  masc.outside_text_laws
   masc.skill_config
   masc.skill_snapshot))
 

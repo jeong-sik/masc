@@ -141,10 +141,26 @@ let a_held_grant_alone_lets_nobody_in () =
     let t = revoked_blocked t ~author:t.worker_user_id person_grant in
     Alcotest.(check string)
       "held"
-      (refused (G.Grant_revocation_pending (grant_of "guest-1")))
+      (refused (G.Person_grant_revocation_pending (grant_of "guest-1")))
       (admitted ~channel:in_general t);
     revoke t ~author:t.worker_user_id person_grant;
     Alcotest.(check string) "revoked again" (refused G.Not_a_guest) (admitted t))
+;;
+
+(* A held channel grant with no grant of the person's own is named as the
+   channel's. It holds no other grant back: one that names the person can
+   still be written, and lets them in. *)
+let a_held_channel_grant_leaves_room_for_the_person_s_own () =
+  skip_for_superuser ();
+  with_installation (fun t ->
+    let channel_grant = grant t ~author:t.worker_user_id ~subject:channel "guest-1" in
+    let t = revoked_blocked t ~author:t.worker_user_id channel_grant in
+    Alcotest.(check string)
+      "held"
+      (refused (G.Channel_grant_revocation_pending (grant_of "guest-1")))
+      (admitted ~channel:in_general t);
+    let (_ : Slack_guest_grant_id.t) = grant t ~author:t.worker_user_id "guest-2" in
+    Alcotest.(check string) "the person's own" "guest-2" (admitted ~channel:in_general t))
 ;;
 
 (* The owner of a Person Keeper answers for its guests: while disabled, they
@@ -193,6 +209,7 @@ let () =
       , [ Alcotest.test_case "a person before a channel" `Quick a_person_grant_comes_before_a_channel_grant
         ; Alcotest.test_case "a held person grant" `Quick a_held_person_grant_falls_back_to_the_channel
         ; Alcotest.test_case "a held grant alone" `Quick a_held_grant_alone_lets_nobody_in
+        ; Alcotest.test_case "a held channel grant" `Quick a_held_channel_grant_leaves_room_for_the_person_s_own
         ; Alcotest.test_case "a disabled owner" `Quick a_disabled_owner_lets_nobody_in
         ; Alcotest.test_case "an owner held" `Quick an_owner_whose_revocation_is_held_lets_nobody_in
         ; Alcotest.test_case "an Operator Keeper" `Quick an_operator_keeper_grant_lets_the_person_in

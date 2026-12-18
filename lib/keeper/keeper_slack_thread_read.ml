@@ -57,37 +57,77 @@ let reaction_json (reaction : Rest.message_reaction) : Yojson.Safe.t =
     ]
 ;;
 
-let message_json { Rest.message; files; reactions } : Yojson.Safe.t =
+let with_writer_teams ~team_of (page : Rest.conversations_replies_ok) =
+  let asked = Hashtbl.create 8 in
+  let team_of_writer user_id =
+    match Hashtbl.find_opt asked user_id with
+    | Some team -> team
+    | None ->
+      let team = team_of ~user_id in
+      Hashtbl.replace asked user_id team;
+      team
+  in
+  let fill ({ Rest.message; _ } as item : Rest.thread_message) =
+    match message.Rest.user_id, message.Rest.bot_id, message.Rest.team_id with
+    | Some user_id, None, None when not (String.equal (String.trim user_id) "") ->
+      { item with message = { message with team_id = team_of_writer user_id } }
+    | Some _, None, None | None, (Some _ | None), (Some _ | None)
+    | Some _, Some _, (Some _ | None) | Some _, None, Some _ -> item
+  in
+  { page with Rest.messages = List.map fill page.Rest.messages }
+;;
+
+let message_json ~writer ~channel { Rest.message; files; reactions } : Yojson.Safe.t =
   `Assoc
     ([ "ts", `String message.Rest.ts ]
      @ optional "user_id" message.Rest.user_id
+     @ optional "team_id" message.Rest.team_id
+     @ [ "writer", `String (writer message) ]
      @ optional "bot_id" message.Rest.bot_id
      @ optional "subtype" message.Rest.subtype
      @ optional "thread_ts" message.Rest.thread_ts
      (* As a person reads it in Slack, entities decoded and links as Markdown.
         A mention Slack labelled reads as [@label]; one without a label keeps
-        its wire form, so the mentioned user's id stays readable. *)
+        its wire form, so the mentioned user's id stays readable. A channel
+        mention without a label reads by the name [channel] knows. *)
      @ [ ( "text"
          , `String
-             (Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label)
+             (Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label) ~channel
                 message.Rest.text) ) ]
      @ list_field "files" file_json files
      @ list_field "reactions" reaction_json reactions)
 ;;
 
-let result_fields ~channel_id ~thread_ts (page : Rest.conversations_replies_ok)
+(* A thread page and a channel page share every field but the one naming
+   the thread. *)
+let page_fields ~mode ~channel_id ~read_of ~writer ~channel
+    (page : Rest.conversations_replies_ok) =
+  [ "surface", `String "slack"; "mode", `String mode; "channel_id", `String channel_id ]
+  @ read_of
+  @ [ "data", `List (List.map (message_json ~writer ~channel) page.Rest.messages)
+    ; "data_count", `Int (List.length page.Rest.messages)
+    ; "has_more", `Bool page.Rest.has_more
+    ; ( "next_cursor"
+      , match page.Rest.next_cursor with
+        | Some cursor -> `String cursor
+        | None -> `Null )
+    ]
+;;
+
+let result_fields ~channel_id ~thread_ts ~writer ~channel page
   : (string * Yojson.Safe.t) list
   =
-  [ "surface", `String "slack"
-  ; "mode", `String "thread"
-  ; "channel_id", `String channel_id
-  ; "thread_ts", `String (thread_ts_to_string thread_ts)
-  ; "data", `List (List.map message_json page.Rest.messages)
-  ; "data_count", `Int (List.length page.Rest.messages)
-  ; "has_more", `Bool page.Rest.has_more
-  ; ( "next_cursor"
-    , match page.Rest.next_cursor with
-      | Some cursor -> `String cursor
-      | None -> `Null )
-  ]
+  page_fields
+    ~mode:"thread"
+    ~channel_id
+    ~read_of:[ "thread_ts", `String (thread_ts_to_string thread_ts) ]
+    ~writer
+    ~channel
+    page
+;;
+
+let channel_result_fields ~channel_id ~writer ~channel (page : Rest.channel_messages_ok)
+  : (string * Yojson.Safe.t) list
+  =
+  page_fields ~mode:"messages" ~channel_id ~read_of:[] ~writer ~channel page
 ;;

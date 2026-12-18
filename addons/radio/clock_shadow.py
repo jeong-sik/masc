@@ -1,0 +1,190 @@
+"""Stage 1 of the radio core RFC (#60381 §6): record the model's choice beside the clock's.
+
+Nothing here starts, stops or delays audio. At each channel's decision point
+the shadow builds the channel state and sends it to masc-radio-decide. After
+the tick it reads what the Python clock did and writes one JSON line to the
+state folder whenever the pair of choices changes. It also writes a line when
+the segment on air changed between two ticks, which is a tool's cut or start.
+"""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+import json
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING, TextIO
+
+from clock_decider import Decider, Unanswered
+from clock_model import Action, Deadline, Refusal, Request, World
+from clock_state import QUEUE_LOOKAHEAD, playing, taken, world
+from programme_music import MusicKind
+
+if TYPE_CHECKING:
+    from air import AirEngine
+    from models import ChannelConfig, StationConfig
+
+LOG = logging.getLogger("radio.clock")
+LOG_NAME = "clock-shadow.jsonl"
+
+
+@dataclass(frozen=True, slots=True)
+class Asked:
+    served: int
+    world: World
+    asked_ahead: bool
+    bound: Deadline
+    before: dict | None
+    # The queue at the decision point. A start from it is the model's `queue` or `panel`.
+    queued: frozenset[str]
+    answer: asyncio.Task[Action | Refusal | Unanswered]
+
+
+def _model(answer: Action | Refusal | Unanswered) -> str | dict[str, str]:
+    if isinstance(answer, Refusal):
+        return {"refused": answer.reason}
+    if isinstance(answer, Unanswered):
+        return {"unanswered": answer.value}
+    return answer.value
+
+
+class ClockShadow:
+    """Three calls per channel tick: `between` at its start, `before` at the decision point, `after` at its end.
+
+    The shadow only observes. A fault in it is recorded once and never stops the tick,
+    so each call catches every exception. The tick never waits for the decider:
+    `after` leaves the answer to a task that writes the line when it arrives.
+    """
+
+    def __init__(self, decider: Decider, state_dir: Path) -> None:
+        self.decider = decider
+        self.path = state_dir / LOG_NAME
+        self._file: TextIO | None = None
+        # The last line written per channel: a pair of choices or an error.
+        self._last: dict[str, str] = {}
+        self._after: dict[str, str | None] = {}
+        # Each channel's segment on air and its end when this shadow first saw it.
+        # Only `AirEngine._music_exit` moves a playing segment's end earlier.
+        self._first_end: dict[str, tuple[str, float | None]] = {}
+        self._asked: dict[str, Asked] = {}
+        self._records: set[asyncio.Task[None]] = set()
+
+    def _write(self, line: dict[str, object]) -> None:
+        if self._file is None:
+            self._file = self.path.open("a", encoding="utf-8")
+        self._file.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
+        self._file.flush()
+
+    def _error(self, now: float, channel: str, step: str, exc: Exception) -> None:
+        key = f"error:{step}:{type(exc).__name__}"
+        if self._last.get(channel) == key:
+            return
+        self._last[channel] = key
+        LOG.warning("Clock shadow could not %s on %s (%s)", step, channel, type(exc).__name__)
+        try:
+            self._write({"at": now, "channel": channel, "state_error": type(exc).__name__, "step": step})
+        except OSError:
+            pass
+
+    def _see(self, channel: str, segment: dict | None) -> None:
+        if segment is not None and self._first_end.get(channel, ("", None))[0] != segment["id"]:
+            self._first_end[channel] = (segment["id"], segment["ends_at"])
+
+    def _cut_short(self, air: AirEngine, channel: str, ended: dict | None) -> dict | None:
+        """A `[[gap]]` song that ended in this tick because the clock had moved its end earlier.
+
+        The opening and the signal keep their beat exits under the model (RFC #60381 §3.5).
+        """
+        if ended is None or (first := self._first_end.get(channel)) is None or first[0] != ended["id"]:
+            return None
+        planned, end = first[1], ended["ends_at"]
+        play = air.store.station_play(ended["id"])
+        return (ended if planned is not None and end is not None and end < planned
+                and play is not None and play[0] == MusicKind.GAP.value else None)
+
+    def between(self, air: AirEngine, channel: str, now: float) -> None:
+        """At the start of the tick: record a segment that changed since the last tick ended."""
+        try:
+            current = air.store.current_segment(channel)
+            self._see(channel, current)
+            now_id = current["id"] if current else None
+            seen = self._after.get(channel, now_id)
+            if now_id != seen:
+                self._write({"at": now, "channel": channel, "between_ticks": {
+                    "was": seen, "now": now_id, "air": playing(air, current).value if current else None}})
+        except Exception as exc:  # noqa: BLE001
+            self._error(now, channel, "between", exc)
+
+    def before(self, air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, ended: dict | None) -> None:
+        """At the decision point, after what had to end has ended: build the state and send it."""
+        self._asked.pop(ch.id, None)
+        try:
+            kept = self._cut_short(air, ch.id, ended)
+            reading = world(air, ch, st, now, ended, kept)
+            queued = frozenset(seg["id"] for seg in air.store.queued_segments(ch.id, limit=QUEUE_LOOKAHEAD))
+            request = Request(reading.served, reading.world)
+            self._asked[ch.id] = Asked(
+                reading.served, reading.world, reading.asked_ahead, reading.bound,
+                air.store.current_segment(ch.id) or kept, queued,
+                asyncio.create_task(self.decider.ask(request, st.decide_timeout_seconds)))
+        except Exception as exc:  # noqa: BLE001
+            self._error(now, ch.id, "read", exc)
+
+    def after(self, air: AirEngine, channel: str, now: float) -> None:
+        """At the end of the tick: read what the clock did and leave the answer to a recording task."""
+        asked = self._asked.pop(channel, None)
+        try:
+            current = air.store.current_segment(channel)
+            self._see(channel, current)
+            self._after[channel] = current["id"] if current else None
+            if asked is None:
+                return
+            python = taken(air, asked.before, current, now, asked.queued)
+            line: dict[str, object] = {"at": now, "channel": channel, "served": asked.served,
+                                       "world": asked.world.as_json(), "bound": asked.bound.value,
+                                       "python": python.value}
+            if current is not None and python not in (Action.CONTINUE, Action.STOP, Action.SILENCE):
+                play = air.store.station_play(current["id"])
+                line["started"] = {"id": current["id"], "kind": current["kind"], "title": current["title"],
+                                   "air": playing(air, current).value, "station": play[0] if play else None}
+            if asked.before is not None and python is not Action.CONTINUE:
+                line["cut"] = asked.before["id"]
+            if asked.asked_ahead:
+                line["asked_ahead"] = True
+            evidence = json.dumps({**{name: value for name, value in line.items() if name != "at"},
+                                   "world": {**asked.world.as_json(), "left": None}}, sort_keys=True)
+        except Exception as exc:  # noqa: BLE001
+            self._error(now, channel, "record", exc)
+            return
+        task = asyncio.create_task(self._record(channel, asked.answer, python, line, evidence, now))
+        self._records.add(task)
+        task.add_done_callback(self._records.discard)
+
+    async def _record(self, channel: str, answer: asyncio.Task[Action | Refusal | Unanswered],
+                      python: Action, line: dict[str, object], evidence: str, now: float) -> None:
+        try:
+            model = _model(await answer)
+            # The same choice is written once per run. A difference is written again whenever
+            # what explains it may change: anything but the time and the seconds left.
+            key = json.dumps([python.value, model, None if model == python.value else evidence])
+            if self._last.get(channel) == key:
+                return
+            self._last[channel] = key
+            self._write({**line, "model": model})
+        except Exception as exc:  # noqa: BLE001
+            self._error(now, channel, "record", exc)
+
+    async def settled(self) -> None:
+        """Wait until every answer already asked for is written."""
+        while self._records:
+            await asyncio.gather(*self._records, return_exceptions=True)
+
+    async def close(self) -> None:
+        for asked in self._asked.values():
+            asked.answer.cancel()
+        self._asked.clear()
+        await self.settled()
+        await self.decider.close()
+        if self._file is not None:
+            self._file.close()
+            self._file = None

@@ -3,7 +3,7 @@
 (using menhir 3.0)
 
 (name masc)
-(version 0.84.0)
+(version 0.85.0)
 
 ; Local-sandbox-only: vendor/ocaml-msx carries a copy of the pinned
 ; ocaml-msx package so sandboxes whose opam switch lacks the pin can still
@@ -149,9 +149,9 @@
   ; (OSEC-2026-17), and the HTTPS listener signs every TLS 1.3 handshake with
   ; its default self-signed P-256 key. 2.2.0 and 2.3.0 fixed OSEC-2026-12 (AEAD plaintext before the
   ; tag check), -13 and -15 (ECDSA public keys) and -14 (RSA Invalid_argument).
-  ; masc calls no Mirage_crypto_ec function. tls does for key exchange, and
-  ; x509 does for signatures, so the floor is named here. The four packages
-  ; pin one another at {=version}.
+  ; masc calls Mirage_crypto_ec for Web Push (lib/web_push: P-256 key exchange
+  ; and ES256 signatures). tls does for key exchange and x509 for signatures
+  ; too. The four packages pin one another at {=version}.
   (mirage-crypto (>= 2.4.1))
   (mirage-crypto-rng (>= 2.4.1))
   (mirage-crypto-pk (>= 2.4.1))

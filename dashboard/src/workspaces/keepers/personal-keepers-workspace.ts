@@ -6,7 +6,7 @@
  * - `POST /api/v1/auth/keepers`
  * - `POST /api/v1/auth/keepers/assign`
  * - `POST /api/v1/auth/keepers/readers`
- * - `GET /api/v1/auth/provider-accounts`
+ * - GraphQL `providerAccounts`, read again when the observer names the list
  * - `GET/POST/DELETE /api/v1/auth/keepers/conversation*`
  * - `POST /api/v1/auth/keepers/turn`
  * - Shared Observer SSE (`GET /api/v1/auth/events`) via `core/observer`
@@ -57,6 +57,8 @@ import {
 } from './keeper-access'
 import { PersonalKeeperChatPanel } from './personal-keeper-chat'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
+import { useStreamRefresh } from '../provider-credentials/stream-refresh'
+import { PROVIDER_ACCOUNTS_TOPICS } from '../account/provider-accounts-read'
 import type { MultiAccountIntegrationsResponse } from '../runtime/types'
 import { heldRuntime, menuChoices, runtimeList, type RuntimeMenu } from './personal-runtime-choices'
 import { heldWords, menuWords } from './personal-runtime-words'
@@ -207,6 +209,8 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   useEffect(() => {
     void refreshAll()
   }, [refreshAll])
+  // The Runtimes a Keeper can be put on come from this list.
+  useStreamRefresh(PROVIDER_ACCOUNTS_TOPICS, () => void loadProviderAccounts())
 
   // Subscribe cleanly to shared `GET /api/v1/auth/events` keeper chat/preview/lifecycle events.
   useEffect(() => {

@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascToolBatch Require Import ToolBatchLaws.
 
 Unset Extraction Optimize.

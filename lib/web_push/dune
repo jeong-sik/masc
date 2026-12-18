@@ -1,0 +1,13 @@
+(include_subdirs no)
+
+; Web Push for the operator's waits: the message encryption of RFC 8291, the
+; VAPID token of RFC 8292 and the server's VAPID key file.
+; docs/rfc/RFC-a-wait-reaches-the-operator-with-the-dashboard-closed.md
+(library
+ (name masc_web_push)
+ (public_name masc.web_push)
+ (wrapped false)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries base64 digestif mirage-crypto mirage-crypto-ec uri yojson
+  unix masc.crypto_rng masc.fs_compat masc.masc_log))

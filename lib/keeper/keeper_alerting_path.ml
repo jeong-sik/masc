@@ -93,6 +93,23 @@ let endpoint_unresolved ~tree_refusal ~endpoint_error =
         endpoint_error tree_refusal.message
   }
 
+(* The tree's refusal says a path is "not under a permitted root" without
+   naming the endpoint's declared roots, so a keeper that guessed their parent
+   could not see which child to name. *)
+let outside_declared_roots ~tree_refusal ~declared_roots =
+  match declared_roots with
+  | [] -> tree_refusal
+  | _ :: _ ->
+    { tree_refusal with
+      message =
+        Printf.sprintf
+          "%s; this Keeper's endpoint also permits paths at or under its \
+           declared roots: %s"
+          tree_refusal.message
+          (String.concat ", " declared_roots)
+    }
+;;
+
 let project_root_of_config (config : Workspace.config) : string =
   let base = config.base_path in
   if Filename.basename base = Common.masc_dirname then Filename.dirname base else base

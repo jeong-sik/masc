@@ -236,7 +236,6 @@ type snapshot =
   ; ds_groups : shell_group list
   ; ds_capabilities : string list
   ; ds_config_resolution : config_resolution option
-  ; ds_disk_observation : disk_observation option
   }
 
 (* ------------------------------------------------------------------------- *)
@@ -591,18 +590,6 @@ let decode_snapshot_json ~(config : Workspace.config) ~light json =
           (Json_util.get_object json "config_resolution")
           decode_config_resolution
       in
-      let disk_json_opt =
-        match
-          Option.bind
-            (Json_util.get_object json "runtime_resolution")
-            (fun rt -> Json_util.get_object rt "disk_observation")
-        with
-        | Some _ as d -> d
-        | None -> Json_util.get_object json "disk_observation"
-      in
-      let ds_disk_observation =
-        Option.bind disk_json_opt decode_disk_observation
-      in
       Some
         { ds_generated_at
         ; ds_light = light
@@ -614,7 +601,6 @@ let decode_snapshot_json ~(config : Workspace.config) ~light json =
         ; ds_groups = decode_groups json
         ; ds_capabilities = string_list_preserve_nonempty json "capabilities"
         ; ds_config_resolution
-        ; ds_disk_observation
         }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       None
@@ -932,10 +918,6 @@ let read_live_fallback ~light (config : Workspace.config) : snapshot =
            (Config_dir_resolver.resolve_for_base_path
               ~base_path:config.base_path))
   in
-  let disk_observation =
-    Keeper_disk_pressure.snapshot_json ~now ~masc_root ()
-    |> decode_disk_observation
-  in
   { ds_generated_at = Masc_domain.now_iso ()
   ; ds_light = light
   ; ds_source = Source_live_fallback
@@ -981,7 +963,6 @@ let read_live_fallback ~light (config : Workspace.config) : snapshot =
   ; ds_groups = groups
   ; ds_capabilities = []
   ; ds_config_resolution = config_resolution
-  ; ds_disk_observation = disk_observation
   }
 
 let read ~light config =
@@ -1436,10 +1417,6 @@ let make_field ~authorize =
             ~typ:(config_resolution_typ ())
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot) -> s.ds_config_resolution)
-        ; Schema.field "diskObservation"
-            ~typ:(disk_observation_typ ())
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : snapshot) -> s.ds_disk_observation)
         ]
   in
   Schema.io_field "dashboardShell"
@@ -1451,6 +1428,19 @@ let make_field ~authorize =
       | Ok config ->
           let light = Option.value ~default:false light_opt in
           Ok (read ~light config))
+
+let make_host_disk_field ~authorize =
+  Schema.io_field "hostDisk"
+    ~typ:(disk_observation_typ ())
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match authorize info.Schema.ctx with
+      | Error msg -> Error msg
+      | Ok config ->
+          Ok
+            (Keeper_disk_pressure.measured_json
+               ~masc_root:(Workspace.masc_dir config) ()
+             |> decode_disk_observation))
 
 module For_testing = struct
   let reset_decode_cache () =

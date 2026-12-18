@@ -367,7 +367,8 @@ class EmergencyMusic(ReserveStation):
         self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, spot])
         self.assertEqual((await self.boundary())["title"], "bumper")
         self.assertEqual(self.store.get_segment(song["id"])["status"], SegmentStatus.CANCELLED)
-        self.now = self.air.breaks.next_timed_at("main", self.now, self.config.station.tz())
+        self.now = self.air.breaks.next_timed_at("main", self.now, self.config.station.tz(),
+                                                 self.config.station.timed_window_seconds)
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["title"], "Campaign")
 

@@ -1072,6 +1072,7 @@ type DashboardGatePendingApproval {
   summaryAttemptDisposition: DashboardGateSummaryAttemptDisposition!
   phase: DashboardGateApprovalQueuePhase!
   waitsForPerson: Boolean!
+  pushedToOperator: Boolean
 }
 
 enum DashboardGatePreWorkerUnavailableCode {
@@ -1223,7 +1224,6 @@ type DashboardShell {
   groups: [DashboardShellGroup!]!
   capabilities: [String!]!
   configResolution: DashboardShellConfigResolution
-  diskObservation: DashboardShellDiskObservation
 }
 
 type DashboardShellConfigPathItem {
@@ -1698,6 +1698,7 @@ type GateConnectorSlackApp {
   error: String
   remainingChannels: [String!]!
   remainingDirectMessages: [String!]!
+  grantedScopes: [String!]
 }
 
 enum GateConnectorSlackAppKind {
@@ -1788,6 +1789,7 @@ type Goal implements Node {
   tasks: [Task!]!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
   verificationRuns(after: String, first: Int): GoalVerificationReviewRunConnection!
+  pushedToOperator: Boolean
 }
 
 union GoalActivity = GoalActivityObserved | GoalActivityUnavailable
@@ -2542,6 +2544,7 @@ type KeeperAsk {
   goalId: String
   questions: [KeeperAskQuestion!]!
   resolution: KeeperAskResolution!
+  pushedToOperator: Boolean
 }
 
 type KeeperAskAnswered {
@@ -3899,6 +3902,7 @@ type KeeperToolApproval implements Node {
   because: String!
   askedAt: Float!
   timeoutSec: Float!
+  pushedToOperator: Boolean
 }
 
 enum KeeperToolApprovalMode {
@@ -4893,6 +4897,8 @@ type Mutation {
   registerSharedStorageS3(accessKeyId: String!, bucket: String!, endpoint: String!, name: String!, pathStyle: Boolean, prefix: String, provider: SharedStorageS3Provider!, region: String!, secretAccessKey: String!): SharedStorageS3ConnectResult!
   testSharedStorageS3(storage: String!): SharedStorageS3ProbeResult!
   saveWikiPage(input: SaveWikiPageInput!): SaveWikiPageResult!
+  saveWebPushSubscription(auth: String!, endpoint: String!, p256dh: String!): WebPushSubscription!
+  deleteWebPushSubscription(id: String!): Boolean!
 }
 
 interface Node {
@@ -4924,6 +4930,10 @@ type PatchStorageFailure {
 
 type PatchValidationFailure {
   reason: String!
+}
+
+type PatchWalkLawFailure {
+  refusals: [PatchbayWalkRefusal!]!
 }
 
 type PatchbayAddonPort {
@@ -5470,6 +5480,9 @@ type PatchbaySnapshot {
   goalThroughput: PatchbayGoalThroughput!
   goalProducerHold: PatchbayGoalProducerHold
   configuredKeeperNames: [String!]!
+  walkToolNames: [String!]!
+  walkMemoryNames: [String!]!
+  walkHostKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
   passageRecord: PatchbayPassageRecord!
 }
@@ -5624,6 +5637,32 @@ type PatchbayWalk {
   memory: String!
   review: String
   instructions: String!
+}
+
+enum PatchbayWalkLaw {
+  DUPLICATE_WALK
+  HOST_NOT_OPERATOR
+  DIGEST_SENDS_OUTSIDE
+  DIGEST_ANSWER_ELSEWHERE
+  REVIEW_MISSING
+  REVIEWER_HAS_REVIEW
+  REVIEWER_SENDS_OUTSIDE
+  REVIEWER_WIRED
+  UNKNOWN_WALK
+  GUEST_MESSAGE_NOT_TO_WALK
+  GUEST_MESSAGE_TWICE
+  GUEST_WALK_UNREVIEWED
+  GUEST_WALK_OTHER_INPUT
+  GUEST_ANSWER_TWICE
+  GUEST_WALK_UNANSWERED
+  GUEST_ANSWER_ELSEWHERE
+  REPLY_NOT_FROM_GUEST_WALK
+}
+
+type PatchbayWalkRefusal {
+  law: PatchbayWalkLaw!
+  walk: String
+  keeper: String
 }
 
 enum PersonConnectMethod {
@@ -6317,6 +6356,7 @@ type Query {
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   dashboardShell(light: Boolean): DashboardShell!
+  hostDisk: DashboardShellDiskObservation
   sharedStorage: [SharedStorageFolder!]!
   sharedStorageCandidates: [SharedStorageCandidate!]!
   sharedStorageAddons: [SharedStorageAddon!]!
@@ -6357,6 +6397,8 @@ type Query {
   laneAddonDeclaration(sourcePath: String!): LaneAddonDeclarationResult!
   laneAddonSlice(laneId: String, runId: String, since: Float, until: Float): LaneAddonSliceResult!
   laneAddonActionStatus(instanceId: String!, requestId: String!): LaneAddonActionStatusResult!
+  webPushKey: String!
+  webPushSubscriptions: [WebPushSubscription!]!
 }
 
 type Repository {
@@ -7224,7 +7266,7 @@ type SaveKeeperGroupSuccess {
   group: PatchbayGroup!
 }
 
-union SavePatchResult = PatchAlreadyExists | PatchAuthorityDenied | PatchStorageFailure | PatchValidationFailure | SavePatchSuccess
+union SavePatchResult = PatchAlreadyExists | PatchAuthorityDenied | PatchStorageFailure | PatchValidationFailure | PatchWalkLawFailure | SavePatchSuccess
 
 type SavePatchSuccess {
   patch: PatchbayPatch!
@@ -8658,7 +8700,7 @@ type VerificationRocqSnapshot {
   status: VerificationRocqStatus!
   problem: VerificationRocqProblem
   verifiedAt: String
-  coqc: String
+  prover: String
   ocaml: String
   inputsSha256: String
   suites: [VerificationRocqSuite!]!
@@ -8782,6 +8824,14 @@ type VerificationUncomparedFile {
 type VerificationUnreadableRequest {
   path: String!
   detail: String!
+}
+
+type WebPushSubscription {
+  id: String!
+  origin: String!
+  account: String!
+  savedAt: Float!
+  endpointDigest: String!
 }
 
 type WikiDuplicateTitleCandidate {

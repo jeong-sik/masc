@@ -396,26 +396,14 @@ let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode
   | Cycle_grant_not_applicable ->
     decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request
   | Cycle_grant_temporarily_unavailable (approval_id, reason) ->
-    Log.Keeper.warn
+    record_cycle_grant_unavailable
+      ~base_path:request.base_path
       ~keeper_name:request.keeper_name
-      "one-shot Gate grant unavailable; preserving the unconsumed grant operation=%s reason=%s"
-      request.operation
-      (unavailable_reason_to_string reason);
-    ignore
-      (Keeper_approval.Audit.record
-         ~base_path:request.base_path
-         ~event_type:Keeper_approval.Audit.Gate_grant_unavailable
-         ~id:approval_id
-         ~keeper_name:request.keeper_name
-         ~tool_name:request.operation
-         ?turn_id:(request_turn_id request)
-         ?task_id:request.task_id
-         ~source_approval_id:approval_id
-         ());
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string ApprovalQueueFailures)
-      ~labels:[ "keeper", request.keeper_name; "site", "cycle_grant_lookup" ]
-      ();
+      ~operation:request.operation
+      ?turn_id:(request_turn_id request)
+      ?task_id:request.task_id
+      ~approval_id
+      reason;
     Unavailable reason
 ;;
 

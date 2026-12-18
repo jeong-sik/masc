@@ -22,6 +22,7 @@ val conversation_rows : chat_message list -> chat_message list
 
 val to_json_array :
   ?base_dir:string ->
+  ?tool_made_attachments:(Ids.Execution_id.t -> string list) ->
   ?trace_block_by_turn_ref:(Ids.Turn_ref.t -> chat_block option) ->
   ?omit_stream_contract:bool ->
   chat_message list ->

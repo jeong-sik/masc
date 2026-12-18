@@ -1095,9 +1095,8 @@ let auth_cmd =
            server first."
       ; `P
           "The base URL must be the http(s) address the person opens; the link \
-           is built on it. It is MASC_HTTP_BASE_URL when this shell sets it, \
-           else transport.http_base_url of the runtime.toml of the base path, \
-           which the server reads the same way."
+           is built on it. It is transport.http_base_url of the runtime.toml \
+           of the base path, which the server reads the same way."
       ; `P
           "The link carries the invitation token after #, so a browser keeps \
            it out of the request URL. Only a digest of the token is written. \
@@ -1208,8 +1207,8 @@ let auth_cmd =
            Board route. It takes the workspace lease until it stops."
       ; `P
           "The workspace must be activated with masc auth bootstrap. Make the \
-           invitation link with MASC_HTTP_BASE_URL=http://127.0.0.1:PORT so it \
-           opens the preview."
+           invitation link with transport.http_base_url = \"http://127.0.0.1:PORT\" \
+           in runtime.toml so it opens the preview."
       ; `P
           ("The GitHub OAuth App needs the callback URL \
             http://127.0.0.1/auth/github/callback; GitHub takes a loopback \
@@ -1950,19 +1949,24 @@ let document_renderer_setup_cmd =
          ])
     Term.(const (fun () -> Masc_cli_document_renderer_setup.run ()) $ const ())
 
-let exact_addon_setup_cmd =
+let carried_addon_setup_cmd =
   Cmd.v
     (Cmd.info
-       "exact-addon-setup"
-       ~doc:"Install the Exact worker packages this masc carries."
+       "carried-addon-setup"
+       ~doc:"Install the Lane Add-on packages this masc carries."
        ~man:
          [ `S Manpage.s_description
          ; `P
-             "For candle-appraiser and hitl-auto-judge, it writes the package this masc carries to \
-              .masc/packages/<name>-<revision> when that folder does not exist, and \
-              builds the Docker image the package names. An existing folder is never \
+             "For each package this masc carries, it writes the package to \
+              .masc/packages/<name>-<revision>-<digest> when that folder does not exist, \
+              where <digest> names its contents. For candle-appraiser and hitl-auto-judge \
+              it builds the Docker image the package names. An existing folder is never \
               rewritten; one that holds other files is reported. An image that already \
               has the label of these files is not built again."
+         ; `P
+             "dos-machine-host and msx-machine-host run on the host. They are written only \
+              with --host-packages, which an install passes when it put their workers \
+              beside this masc. A declaration that names one finds its worker there."
          ; `P
              "A declaration uses one of these packages with package = \"<name>\". This \
               writes no declaration and starts nothing. A package that fails does not \
@@ -1972,16 +1976,22 @@ let exact_addon_setup_cmd =
               name with package. The release installer runs it so on every install."
          ])
     Term.(
-      const (fun base_path declared ->
-        Masc_cli_exact_addon_setup.run
+      const (fun base_path declared host_packages ->
+        Masc_cli_carried_addon_setup.run
           ~base_path:(Env_config.normalize_masc_base_path_input base_path)
-          ~declared)
+          ~declared ~host_packages)
       $ base_path
       $ Arg.(
           value
           & flag
           & info [ "declared" ]
-              ~doc:"Install only the packages the workspace's Lane declarations name with package."))
+              ~doc:"Install only the packages the workspace's Lane declarations name with package.")
+      $ Arg.(
+          value
+          & flag
+          & info [ "host-packages" ]
+              ~doc:"Also write the packages that run on the host. Pass it only when their \
+                    workers are installed beside this masc."))
 
 let voice_local_setup_cmd =
   let voice =
@@ -2975,6 +2985,44 @@ let keeper_github_cmd =
     (Cmd.info "keeper-github" ~doc:"Manage Keeper-specific GitHub CLI identity.")
     [ login; set_token; status; logout ]
 
+let identity_cmd =
+  let provider_arg =
+    let doc = "Declaration id, as in config/identity/<id>.toml." in
+    Arg.(required & pos 0 (some string) None & info [] ~docv:"PROVIDER" ~doc)
+  in
+  let probe =
+    Cmd.v
+      (Cmd.info "probe"
+         ~doc:
+           "Ask a declared provider's MCP server, with no credential and from this host, what \
+            it would take to attach.")
+      Term.(
+        const (fun base_path provider_id -> Masc_cli_identity.probe ~base_path ~provider_id)
+        $ base_path
+        $ provider_arg)
+  in
+  let attach =
+    let keeper_arg =
+      let doc = "Keeper to attach the provider to." in
+      Arg.(required & opt (some string) None & info [ "keeper" ] ~docv:"KEEPER" ~doc)
+    in
+    Cmd.v
+      (Cmd.info "attach"
+         ~doc:
+           "Ask the running server to attach a Keeper to a declared provider, as the Keeper's \
+            screen does. Prints the sign-in URL when the provider needs one.")
+      Term.(
+        const (fun base_path port keeper provider_id ->
+          Masc_cli_identity.attach ~base_path ~port ~keeper ~provider_id)
+        $ base_path
+        $ port
+        $ keeper_arg
+        $ provider_arg)
+  in
+  Cmd.group
+    (Cmd.info "identity" ~doc:"Outside services a workspace declares for its Keepers.")
+    [ probe; attach ]
+
 let build_commit_cmd_exit () =
   match Build_identity.embedded_commit with
   | Some commit ->
@@ -3539,7 +3587,7 @@ let cmd =
     ; Masc_cli_voice.voice_render_cmd ~base_path ~port
     ; browser_lane_setup_cmd
     ; document_renderer_setup_cmd
-    ; exact_addon_setup_cmd
+    ; carried_addon_setup_cmd
     ; voice_local_setup_cmd
     ; web_search_setup_cmd
     ; config_cmd
@@ -3556,6 +3604,7 @@ let cmd =
     ; schedule_prune_cmd
     ; keeper_create_cmd
     ; keeper_github_cmd
+    ; identity_cmd
     ; Masc_cli_sandbox_image.sandbox_image_cmd ~base_path
     ; sandbox_install_apple_verified_cmd
     ; sandbox_install_docker_verified_cmd

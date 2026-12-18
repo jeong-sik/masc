@@ -176,8 +176,8 @@ let test_invalid_source_writes_nothing () = with_receiver (fun config ->
 
 (* A declaration is the whole file the commit stores, so a group it declares
    is a group the commit stores. One with no group file, or a text that is no
-   id, is refused before the journal is staged; the same declaration is
-   committed once the group file exists. *)
+   id, is refused under the group config lock before the journal is staged;
+   the same declaration is committed once the group file exists. *)
 let test_a_group_with_no_group_file_writes_nothing () = with_receiver (fun config ->
   let expected_revision = observe config "alpha" in
   let published = ref false in
@@ -190,7 +190,8 @@ let test_a_group_with_no_group_file_writes_nothing () = with_receiver (fun confi
       P.commit_declaration ~config ~keeper_name:"alpha" ~expected_revision ~content
         ~publish ()
     with
-    | Error (P.Invalid_group error) -> P.declaration_error_to_string (P.Invalid_group error)
+    | Error (P.Configuration_error (P.Group_refused _) as error) ->
+      P.declaration_error_to_string error
     | Error error -> Alcotest.fail (P.declaration_error_to_string error)
     | Ok _ -> Alcotest.fail "a declaration naming an unreadable group was committed"
   in
@@ -270,7 +271,7 @@ let test_a_stored_declaration_announces_the_patchbay () = with_receiver (fun con
            ~expected_revision:(observe config "alpha")
            ~content:(declaring ~group:"ghost" "third") ~publish:(fun _ _ -> ()) ()
        with
-       | Error (P.Invalid_group _) -> ()
+       | Error (P.Configuration_error (P.Group_refused _)) -> ()
        | Error error -> Alcotest.fail (P.declaration_error_to_string error)
        | Ok _ -> Alcotest.fail "a declaration naming a missing group was committed")))
 

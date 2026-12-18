@@ -13,7 +13,7 @@
     A log pairs each committed event with the flaws that a rejection named.
     Only a rejection's flaws are read. The Task's chain starts empty when the
     Task is created. A release keeps it, and so does a new claim. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 From MascTaskLifecycle Require TaskLifecycleLaws.
 From MascPatchbayHeardAt Require PatchbayHeardAtLaws.
 From MascPatchbayLoop Require PatchbayLoopLaws.
@@ -29,9 +29,9 @@ Variable key : A -> K.
 Variable eqb : K -> K -> bool.
 Hypothesis eqb_spec : forall x y, eqb x y = true <-> x = y.
 
-Local Notation task_step := (T.step actor task_id stamp verification text).
-Local Notation task_trace := (T.trace actor task_id stamp verification text).
-Local Notation written := (F.written A K key eqb).
+Local Abbreviation task_step := (T.step actor task_id stamp verification text).
+Local Abbreviation task_trace := (T.trace actor task_id stamp verification text).
+Local Abbreviation written := (F.written A K key eqb).
 
 (** The chain with the approval as its pass. *)
 Definition with_pass (e : T.lifecycle_event) (flaws : option (F.items A))
@@ -244,13 +244,13 @@ Variable same :
 Hypothesis exact : forall a b, same a b = true <-> a = b.
 
 (** A step is its own key. *)
-Local Notation own := (fun s : Step => s).
-Local Notation progress_at := (progress_of Step Step own eqb).
-Local Notation next := (write Step Step own eqb).
-Local Notation later := (after Step Step own eqb).
-Local Notation decided := (written Step Step own eqb).
-Local Notation keys_of := (keys Step Step own).
-Local Notation size_of := (size Step Step own eqb step_exact).
+Local Abbreviation own := (fun s : Step => s).
+Local Abbreviation progress_at := (progress_of Step Step own eqb).
+Local Abbreviation next := (write Step Step own eqb).
+Local Abbreviation later := (after Step Step own eqb).
+Local Abbreviation decided := (written Step Step own eqb).
+Local Abbreviation keys_of := (keys Step Step own).
+Local Abbreviation size_of := (size Step Step own eqb step_exact).
 
 (** The steps of the check's definition. *)
 Variable steps : list Step.

@@ -47,6 +47,23 @@ type connector_bindings =
             lanes to read. *)
   }
 
+val row_writer :
+  facts:Outside_text_writer.facts ->
+  principal:Outside_text_writer.principal ->
+  Keeper_chat_store.chat_message ->
+  Outside_text_writer.writer option
+(** Where the writer of one user line stands to the turn's principal (RFC
+    a-turn-that-read-others-text-asks-before-acting-outward §3.9); [None] for
+    the Keeper's own lines, tool lines and host lines.
+    - A Slack connector line is the Slack account of the workspace the row
+      kept ([sender_workspace_id]), asked in the line's own channel. A row
+      without that workspace reads as [unknown].
+    - A Discord connector line is its Discord account.
+    - A dashboard line is the masc person its route verified, which the row
+      kept ([dashboard_sender]). A dashboard line without one, a Keeper's
+      line, an agent session's line and a line without a speaker read as
+      [unknown]. *)
+
 (** [respond] filters [page.history_messages] to
     rows whose typed [surface] ([Surface_ref.lane_label]) equals
     [surface] (trimmed, exact),
@@ -57,7 +74,8 @@ type connector_bindings =
       role/content/ts and speaker fields when present, plus a [source]
       response field holding the row's [Surface_ref.lane_label] — the
       same field vocabulary as the REST history endpoint. A reaction row also
-      has [reaction] [{emoji, message_id}].
+      has [reaction] [{emoji, message_id}]. A line [writer] judges also has
+      [writer], next to [speaker_authority] ({!row_writer}).
     - [participants]: roster folded over the loaded lane rows that are not
       reaction rows, sorted by [last_seen] descending.
     - [next_cursor] is the store page's opaque cursor, or JSON null when
@@ -77,6 +95,7 @@ type connector_bindings =
 val respond :
   ?bindings:connector_bindings ->
   ?passive_replay_error:string ->
+  writer:(Keeper_chat_store.chat_message -> Outside_text_writer.writer option) ->
   surface:string ->
   cursor:Keeper_chat_history_page.cursor option ->
   Keeper_chat_store.history_page ->

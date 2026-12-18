@@ -188,7 +188,7 @@ describe('core/observer & core/time-window', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const gate = vi.fn(async () => ok('gate snapshot'))
     const fleet = vi.fn(async () => ok('fleet slots'))
-    const gateRead = () => resourceCache.fetch('gate:queue', gate, { topics: ['gate'], reason: 'sse' })
+    const gateRead = () => resourceCache.fetch('gate:queue', gate, { topics: ['gate_queue'], reason: 'sse' })
     const fleetRead = () => resourceCache.fetch('keepers:roster', fleet, { topics: ['keeper', 'keeper_turn'], reason: 'sse' })
     // The stream is live before the reads, and each later batch resumes it from
     // its cursor, so only the frames themselves invalidate.
@@ -196,7 +196,7 @@ describe('core/observer & core/time-window', () => {
     await vi.waitFor(() => expect(observerLastEventId.value).toBe('1'))
     await Promise.all([gateRead(), fleetRead()])
 
-    const observation = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate', scope: 'workspace' }
+    const observation = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate_queue', scope: 'workspace' }
     const preview = { type: 'keeper_turn_preview_changed', name: 'alpha', observation: { owner_key: 'owner', preview: { revision: 3 } } }
     let lastId = 1
     const send = async (...payloads: unknown[]) => {
@@ -279,7 +279,7 @@ describe('core/observer & core/time-window', () => {
     expect(resolveObserverEndpoint(makeSignedOutSession())).toBeNull()
   })
 
-  it('parses SSE frames and transitions provenance to STREAM_GAP on observer_resync_required', async () => {
+  it('parses SSE frames, hands the gap frame to resync listeners, and shows STREAM_GAP once the stream ends', async () => {
     const parsed = observerFrame('board_changed', '{"type":"board_changed"}', '99')
     expect(parsed?.id).toBe('99')
     expect(parsed?.event).toBe('board_changed')
@@ -752,10 +752,10 @@ describe('core/observer & core/time-window', () => {
     expect(viewProvenance.value).toBe('STREAM_GAP')
 
     const frame = observerFrame(
-      'workspace_dataset_changed', '{"datasets":["runtime_resolved","lane_addon_asks_changed","gate_connector_changed","ide_presence","model_metrics"]}',
+      'workspace_dataset_changed', '{"datasets":["runtime_resolved","lane_addon_asks_changed","ide_presence","model_metrics"]}',
     )
     expect(extractObserverTopics(frame)).toEqual(
-      expect.arrayContaining(['runtime', 'config', 'lane_addon', 'connectors', 'clients', 'keeper_costs']),
+      expect.arrayContaining(['runtime', 'config', 'lane_addon', 'clients', 'keeper_costs']),
     )
   })
 

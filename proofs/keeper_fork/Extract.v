@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascKeeperFork Require Import KeeperForkLaws.
 
 (* Counts are positive slot counts, lengths of in-memory lists or elapsed
@@ -21,7 +21,7 @@ Extraction "keeper_fork_laws.ml" original_turn turn_record new_turn_key
   channel_history handed_back
   shares_destination
   check_reply
-  same_conversation same_reader route_operation dialogue_grant
+  same_conversation route_operation dialogue_grant
   body_decision local_retry
   unique_goal seal_evidence
   observe_round tool_followup

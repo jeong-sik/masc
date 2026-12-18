@@ -1112,6 +1112,50 @@ let test_account_emails_notice_elsewhere_only_marks_stale () =
           (on_workspace ~auth_session:Rbac.worker_session Nav.Runtime) );
     ]
 
+(* RFC a-notice-names-the-read-that-changed 3.7: the server sends
+   [provider_accounts] after a write that can change a person's list of
+   provider accounts. The Account overlay and the Keepers of a personal
+   session draw the list and read it again; another screen marks it stale,
+   and the list is read when a screen that draws it opens. *)
+let is_provider_accounts = function Cmd.Get_auth_provider_accounts -> true | _ -> false
+
+let with_fresh_provider_accounts (m : Model.t) =
+  {
+    m with
+    account =
+      {
+        m.account with
+        provider_accounts = fresh { Wire_account.provider_accounts = []; runtimes = [] };
+      };
+  }
+
+let test_provider_accounts_notice_reads_where_the_list_is_drawn () =
+  let account_overlay =
+    let m = on_workspace Nav.Pulse in
+    { m with nav = { m.nav with overlay = Some Nav.Account } }
+  in
+  let personal =
+    let m = on_workspace Nav.Keepers in
+    { m with fleet = { m.fleet with fleet_mode = Nav.Fleet_personal } }
+  in
+  List.iter
+    (fun (label, m) ->
+      let next, cmds = observe `Provider_accounts (with_fresh_provider_accounts m) in
+      Alcotest.(check int) (label ^ " reads the account list once") 1
+        (get_count is_provider_accounts cmds);
+      Alcotest.(check bool) (label ^ " marks the list stale") true
+        (Observed.is_stale next.account.provider_accounts))
+    [ ("the Account overlay", account_overlay); ("personal Keepers", personal) ];
+  let next, cmds =
+    observe `Provider_accounts (with_fresh_provider_accounts (on_workspace Nav.Pulse))
+  in
+  Alcotest.(check int) "Pulse reads nothing" 0 (get_count (fun _ -> true) cmds);
+  Alcotest.(check bool) "Pulse marks the list stale" true
+    (Observed.is_stale next.account.provider_accounts);
+  let opened = { next with nav = { next.nav with overlay = Some Nav.Account } } in
+  Alcotest.(check int) "opening the Account overlay reads the list" 1
+    (get_count is_provider_accounts (View_fetches.fetches_for_current_view opened))
+
 let repository_detail : Wire_infra.repository_observation =
   { repo_id = "repo-1"; git_status = None; sync_currency = None }
 
@@ -1419,7 +1463,7 @@ let verified_receipt =
     Rocq_registry.of_fields ~name:"demo" ~namespace:"Demo" ~proof:"proofs/demo/Demo.v"
       ~extraction:"lib/demo/demo_laws" ~listed:2 |> Result.get_ok in
   { receipt with rocq = Wire_work.Rocq.Verified {
-      verified_at = receipt.updated_at; coqc = "Coq 8.20.1"; ocaml = "5.3.0";
+      verified_at = receipt.updated_at; prover = "The Rocq Prover, version 9.3.1"; ocaml = "5.3.0";
       inputs_sha256 = String.make 64 'a'; results = [suite, 3] } }
 ;;
 
@@ -1458,6 +1502,143 @@ let test_rocq_unrequested_reply () =
   check bool "no reply before the first read" true
     (match answered.work.verification_rocq with Observed.Unreported -> true | _ -> false)
 ;;
+
+(* The Gate notice is split by the read that follows it (RFC
+   a-notice-names-the-read-that-changed §3.4). A connector change reads the
+   connectors on the Runtime screen, a queue or policy change reads the Gate,
+   a tool events change reads the Gate's event list where it is shown, an
+   Add-on question reads the questions, and a Keeper's own approval notices
+   read nothing: the TUI follows those through the Keeper's events. *)
+let test_gate_notices_read_by_name () =
+  let paths cmds =
+    Cmd.flatten cmds
+    |> List.filter_map (function
+         | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req)
+         | _ -> None)
+  in
+  let runtime = on_workspace Nav.Runtime in
+  let after topic m = observe topic m |> snd |> paths in
+  Alcotest.(check (list string)) "a connector notice reads the connectors"
+    [ Cmd.get_request_path Cmd.Get_connectors ] (after `Gate_connector runtime);
+  Alcotest.(check (list string)) "a policy notice reads the Gate"
+    [ Cmd.get_request_path Cmd.Get_gate_pending ] (after `Gate_policy runtime);
+  Alcotest.(check (list string)) "a queue notice reads the Gate"
+    [ Cmd.get_request_path Cmd.Get_gate_pending ] (after `Gate_queue runtime);
+  List.iter
+    (fun topic ->
+      Alcotest.(check (list string)) "a Keeper's approval notice reads nothing" []
+        (after topic runtime))
+    [ `Tool_approval_waits; `Tool_approval_mode; `Keeper_asks; `Keeper_queue ];
+  (* Connectors never read are read when the screen opens anyway. The notice
+     has to mark the ones already held. *)
+  let pulse = on_workspace Nav.Pulse in
+  let pulse =
+    { pulse with
+      runtime = Runtime_store.apply_connectors ~observed_at:t0 [] pulse.runtime }
+  in
+  let hidden, cmds = observe `Gate_connector pulse in
+  Alcotest.(check (list string)) "a hidden Runtime screen reads nothing" [] (paths cmds);
+  Alcotest.(check bool) "the hidden connectors read again when shown" true
+    (Observed.is_stale hidden.runtime.connectors);
+  (* Every Keeper tool call sends the tool events notice. *)
+  Alcotest.(check (list string)) "a tool events notice off the Gate's event list reads nothing" []
+    (after `Gate_tool_events runtime);
+  let gate_events =
+    { runtime with
+      runtime =
+        { runtime.runtime with
+          active_tab = Nav.Runtime_tools_usage;
+          tools_subview = Runtime_store.Tools_quality_gate } }
+  in
+  let reads_gate_events, reads_gate =
+    let flat = observe `Gate_tool_events gate_events |> snd |> Cmd.flatten in
+    ( List.exists (function Cmd.Http_get { req = Cmd.Get_gate_tool_events _; _ } -> true | _ -> false) flat,
+      List.exists (function Cmd.Http_get { req = Cmd.Get_gate_pending; _ } -> true | _ -> false) flat )
+  in
+  Alcotest.(check bool) "the Gate's event list reads its events again" true reads_gate_events;
+  Alcotest.(check bool) "and the Gate queue is not read" false reads_gate;
+  List.iter
+    (fun ws ->
+      Alcotest.(check (list string)) "an Add-on question notice reads the questions"
+        [ Cmd.get_request_path (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
+        (after `Installation_asks (on_workspace ws)))
+    [ Nav.Pulse; Nav.Runtime ]
+
+(* RFC a-notice-names-the-read-that-changed §4.5: a notice whose topic this
+   build does not know still says that something changed. The screen reads
+   what it shows again, even a slot that was fresh, and the ledger names each
+   such topic once. *)
+let test_unknown_topic_rereads_the_screen_and_records_the_name_once () =
+  let full_path = Cmd.get_request_path Cmd.Get_keepers_roster in
+  let settled, _ =
+    receive (on_workspace Nav.Pulse)
+      (roster_response t0 (roster_body ~total:1 [ keeper_record "alpha" "old" ]))
+  in
+  Alcotest.(check (list string)) "the settled roster plans no read" []
+    (roster_requests (View_fetches.fetches_for_current_view settled));
+  let named topic (m : Model.t) =
+    let detail = Printf.sprintf "dashboard_observation topic %S" topic in
+    List.length
+      (List.filter
+         (fun (incident : Health.incident) ->
+           Health.equal_incident_source incident.source Health.Source_stream
+           && String.equal incident.detail detail)
+         m.incidents.entries)
+  in
+  let unknown topic = Wire_observer.Observation_topic_unknown topic in
+  let once, first = deliver_notice (unknown "no_such_topic") settled in
+  Alcotest.(check (list string)) "the notice reads the shown roster again"
+    [ full_path ] (roster_requests first);
+  Alcotest.(check bool) "the rows stay shown, not stale, while the read is out"
+    false (Observed.is_stale once.fleet.keepers);
+  Alcotest.(check (option string)) "the rows keep their values while the read is out"
+    (Some "old") (runtime_of "alpha" once);
+  Alcotest.(check int) "the ledger names the topic" 1 (named "no_such_topic" once);
+  let answered, _ =
+    receive once
+      (roster_response (Clock.Mono.of_ns 11_000_000_000L)
+         (roster_body ~total:1 [ keeper_record "alpha" "new" ]))
+  in
+  Alcotest.(check (option string)) "the read's answer replaces the rows"
+    (Some "new") (runtime_of "alpha" answered);
+  let twice, again = deliver_notice (unknown "no_such_topic") once in
+  Alcotest.(check (list string)) "the same name reads again" [ full_path ]
+    (roster_requests again);
+  Alcotest.(check int) "the same name adds no entry" 1
+    (named "no_such_topic" twice);
+  let other, _ = deliver_notice (unknown "another_topic") twice in
+  Alcotest.(check int) "another name gets its own entry" 1
+    (named "another_topic" other);
+  Alcotest.(check int) "the first entry stays" 1 (named "no_such_topic" other)
+
+(* The rail's attention count is drawn on every screen. An unknown name reads
+   its four lists wherever the person is, each once. *)
+let test_unknown_topic_reads_the_rail_on_every_screen () =
+  let rail =
+    List.map Cmd.get_request_path
+      [ Cmd.Get_asks { keeper = None; include_resolved = false };
+        Cmd.Get_tool_approvals; Cmd.Get_gate_pending; Cmd.Get_planning ]
+  in
+  List.iter
+    (fun (label, ws) ->
+      let _, cmds =
+        deliver_notice (Wire_observer.Observation_topic_unknown "no_such_topic")
+          (on_workspace ws)
+      in
+      let paths =
+        Cmd.flatten cmds
+        |> List.filter_map (function
+             | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req)
+             | _ -> None)
+      in
+      List.iter
+        (fun path ->
+          Alcotest.(check int)
+            (Printf.sprintf "%s reads %s once" label path)
+            1
+            (List.length (List.filter (String.equal path) paths)))
+        rail)
+    [ ("Keepers", Nav.Keepers); ("Pulse", Nav.Pulse) ]
 
 let () =
   Alcotest.run "notice_reads"
@@ -1551,12 +1732,22 @@ let () =
           Alcotest.test_case "the observations sent with runtime_metrics outdate the slot"
             `Quick test_observations_sent_with_runtime_metrics_outdate_the_slot;
           Alcotest.test_case "notices that start no read here" `Quick
-            test_notices_that_start_no_read_here ] );
+            test_notices_that_start_no_read_here;
+          Alcotest.test_case "the account list notice reads where the list is drawn" `Quick
+            test_provider_accounts_notice_reads_where_the_list_is_drawn ] );
       ( "Rocq",
         [ Alcotest.test_case "defer hidden reads and honor access" `Quick test_rocq_visibility;
           Alcotest.test_case "replacement notice owns the result" `Quick test_rocq_replacement;
           Alcotest.test_case "a reply settles an outstanding read once" `Quick test_rocq_repeated_reply;
           Alcotest.test_case "a generation alone cannot start a read" `Quick test_rocq_unrequested_reply ] );
+      ( "gate notices",
+        [ Alcotest.test_case "each Gate notice reads what it names" `Quick
+            test_gate_notices_read_by_name ] );
+      ( "notice names this build lacks",
+        [ Alcotest.test_case "re-read the screen and record each name once" `Quick
+            test_unknown_topic_rereads_the_screen_and_records_the_name_once;
+          Alcotest.test_case "read the rail's lists on every screen" `Quick
+            test_unknown_topic_reads_the_rail_on_every_screen ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

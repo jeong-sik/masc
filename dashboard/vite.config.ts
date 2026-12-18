@@ -7,6 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { sourceContextPlugin } from './dev/source-context-plugin'
 import { dashboardRelayPlugin } from './dev/relay-plugin'
 import { remoteMcpPlugin } from './dev/remote-mcp'
+import { serviceWorkerPlugin } from './dev/service-worker-plugin'
 import { visualizer } from 'rollup-plugin-visualizer'
 
 const dashboardBasePath = '/dashboard/'
@@ -211,6 +212,7 @@ export default defineConfig(({ command }) => {
       ...reportPlugins,
       dashboardModulePreloadContractPlugin(),
       dashboardBuildStampPlugin(),
+      serviceWorkerPlugin(),
     ],
     base: dashboardBasePath,
     build: {

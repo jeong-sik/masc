@@ -19,7 +19,8 @@ import {
 import { Sparkles, Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
-import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
+import { moduleAddrKey, parseModuleAddr } from './patchbay-address'
+import { portLabelOn, shortJackLabel, type PatchbayPatch } from './patchbay-model'
 import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayWirePacket } from './patchbay-wire-packet'
 import {
@@ -53,6 +54,7 @@ import { STAGE_FLOOR_ROOM_PX, STAGE_ROW_GAP_PX, useStageGeometry } from './patch
 import type { PatchbayTransport } from './patchbay-relay'
 import { StageCardReseat, useStageReseat, type SeatOccupant } from './patchbay-stage-reseat'
 import { useStageReading } from './patchbay-stage-reading'
+import { onlyReviews, WalkCard } from './patchbay-walk-card'
 import {
   buildStageModel,
   STAGE_GUTTER_ROOM_PX,
@@ -207,6 +209,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   })()
 
   const utilities = drawn?.patch.utilities ?? []
+  const walks = drawn?.patch.walks ?? []
   const utilById = useMemo(() => new Map(utilities.map((u) => [u.id, u])), [utilities])
 
   // ── Carrying a cable, a card or a new module ────────────────────
@@ -246,6 +249,8 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         return `${cardTitle(carried.address)} 카드`
       case 'template':
         return `새 ${TEMPLATE_LABEL[carried.template]} 모듈`
+      case 'walk':
+        return `walk ${carried.walkId}`
     }
   }
   const doneText = (carried: Carried, place: DropPlace): string => {
@@ -256,6 +261,8 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         return `${cardTitle(carried.address)} 카드를 옮겼습니다 (${placeText(place)})`
       case 'template':
         return `새 ${TEMPLATE_LABEL[carried.template]} 모듈을 꽂았습니다 (${placeText(place)})`
+      case 'walk':
+        return `walk ${carried.walkId} 카드를 꽂았습니다 (${placeText(place)})`
     }
   }
   // The card a drop put on the rack or moved, in the patch it was dropped on.
@@ -282,6 +289,15 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     && !drawn.behind
     && (props.connectBlockedReason ?? null) === null
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // A walk gets a card with its first cable. Until then the drawer offers it,
+  // so that a cable can be drawn to it here. A walk that only reviews takes
+  // no cable, as on the shelf, so it is not offered.
+  const walksOffStage = (() => {
+    const onStage = new Set(model?.columns.flatMap((column) => column.cards.map((card) => card.address)) ?? [])
+    return walks.filter(
+      (walk) => !onlyReviews(walk, walks) && !onStage.has(moduleAddrKey({ kind: 'walk', id: walk.id })),
+    )
+  })()
   const carriesModule = held !== null && held.carried.kind !== 'cable'
   // The card a drop put on the rack or moved is brought into view once it is drawn.
   useEffect(() => {
@@ -340,7 +356,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     return box === undefined ? null : { x: box.right, y: (box.top + box.bottom) / 2 }
   })()
 
-  const renderSocket = (socket: StageSocket, side: 'in' | 'out') => html`
+  const renderSocket = (card: StageCard, socket: StageSocket, side: 'in' | 'out') => html`
     <li
       key=${socket.jack}
       className=${`pb-stage-socket pb-stage-socket--${side}`}
@@ -348,7 +364,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       title=${socket.jack}
     >
       <span className="pb-stage-dot" data-pb-stage-jack=${socket.jack} aria-hidden="true"></span>
-      <span className="pb-stage-port">${shortPortLabel(socket.port)}</span>
+      <span className="pb-stage-port">${portLabelOn(parseModuleAddr(card.address)?.kind ?? null, socket.port)}</span>
     </li>
   `
 
@@ -387,6 +403,9 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       ? [...new Set(webhookDecl.bindings.map((b) => protocolShortLabel(b.protocol)))]
       : []
     const displayKind = isWebhookCard ? 'Webhook' : kind
+    const stageWalk = card.kind === 'WALK'
+      ? walks.find((walk) => moduleAddrKey({ kind: 'walk', id: walk.id }) === card.address) ?? null
+      : null
     return html`
       <article
         key=${card.address}
@@ -404,7 +423,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       >
         ${card.inSockets.length > 0 && html`
           <ul className="pb-stage-sockets pb-stage-sockets--in" aria-label="받음 잭">
-            ${card.inSockets.map((socket) => renderSocket(socket, 'in'))}
+            ${card.inSockets.map((socket) => renderSocket(card, socket, 'in'))}
           </ul>
         `}
         <div className="pb-stage-face">
@@ -424,6 +443,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               : name.title}
           </h3>
           ${name.sub !== null && html`<p className="pb-stage-sub mono">${name.sub}</p>`}
+          ${stageWalk !== null && html`<${WalkCard} walk=${stageWalk} walks=${walks} />`}
           ${isWebhookCard && webhookDecl !== null && html`
             <div className="pb-stage-wh-meta">
               ${!webhookDecl.operatorAuthority
@@ -452,7 +472,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         </div>
         ${card.outSockets.length > 0 && html`
           <ul className="pb-stage-sockets pb-stage-sockets--out" aria-label="내보냄 잭">
-            ${card.outSockets.map((socket) => renderSocket(socket, 'out'))}
+            ${card.outSockets.map((socket) => renderSocket(card, socket, 'out'))}
           </ul>
         `}
         ${roster !== undefined && group !== null && html`
@@ -687,6 +707,19 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                 >
                   <span className="pb-stage-drawer-label">${TEMPLATE_LABEL[entry.template]}</span>
                   <span className="pb-stage-drawer-note">${entry.note}</span>
+                </button>
+              `)}
+              ${walksOffStage.map((walk) => html`
+                <button
+                  key=${`walk:${walk.id}`}
+                  type="button"
+                  className="pb-stage-drawer-item"
+                  data-testid=${`pb-stage-walk-${walk.id}`}
+                  onPointerDown=${press({ kind: 'walk', walkId: walk.id })}
+                  onClick=${() => pickUp({ kind: 'walk', walkId: walk.id })}
+                >
+                  <span className="pb-stage-drawer-label">walk ${walk.id}</span>
+                  <span className="pb-stage-drawer-note">이 패치의 walk입니다. 맡은 Keeper: ${walk.keeper}</span>
                 </button>
               `)}
             </div>

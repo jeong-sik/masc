@@ -507,9 +507,6 @@ let () = run "dashboard snapshot sources" ["production input", [
     test_shell_inputs_expire_after_one_publication;
   test_case "actual writers, independent components and in-flight debt" `Quick
     test_actual_writes_keep_independent_and_trailing_read_debt;
-  test_case "host_disk commit republishes the Shell before announcing it" `Quick
-    (check_shell_republication (fun ~base_path ->
-       Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Host_disk));
   test_case "a backlog announcement alone republishes the Shell" `Quick
     (check_shell_republication (fun ~base_path:_ ->
        Workspace_dataset_event.announce Workspace_dataset_event.Backlog));

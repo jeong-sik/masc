@@ -86,8 +86,7 @@ sets `clientInfo` for ACP and Codex app-server hosts. Restart the server after
 editing. With the example settings, a signed-out
 GET of `https://masc.example.org/oauth/masc-client.json` must return HTTP 200
 and JSON with that exact URL as `client_id`. Check the proxy for redirects or
-a sign-in page. Keep the existing `MASC_HTTP_BASE_URL` override in mind if it
-is set. With no public HTTPS DNS origin or with `cimd_enabled = false`, the
+a sign-in page. With no public HTTPS DNS origin or with `cimd_enabled = false`, the
 document route returns 404. Local-only installs can still use saved apps or DCR.
 
 The document advertises the configured public callback. With `cimd_loopback`
@@ -228,16 +227,17 @@ With the default `keeper_oauth.callback_path`, use
 For ordinary services, masc builds the callback on the address your request
 arrived on: opening the dashboard or TUI on `http://127.0.0.1:<port>` uses
 `http://127.0.0.1:<port>/api/v1/keepers/oauth/callback` even when
-`MASC_HTTP_BASE_URL` names a public tunnel, while opening the public `https://`
+`transport.http_base_url` of `runtime.toml` names a public tunnel, while opening the public `https://`
 address uses that public callback. Without a live request context,
-`MASC_HTTP_BASE_URL` decides the base URL (or the bind address when unset).
+`transport.http_base_url` decides the base URL (or the bind address when unset).
 The app-setup drawer shows the exact callback URL for that provider.
 
 **Slack prefers the configured HTTPS callback.** If none is available, open
 the dashboard on this machine using `http://127.0.0.1` or `http://localhost`.
 Slack distinguishes those hosts. Copy the exact callback including the port
 and path. Calendly still requires HTTPS. For remote access set
-`MASC_HTTP_BASE_URL` to an HTTPS address that reaches this server.
+`[transport] http_base_url` of `runtime.toml` to an HTTPS address that
+reaches this server.
 
 **1. Slack**
 

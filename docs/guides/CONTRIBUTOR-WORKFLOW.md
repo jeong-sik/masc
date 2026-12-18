@@ -230,8 +230,8 @@ approval gates.
 Open a draft using [scripts/pr-open.sh](../../scripts/pr-open.sh) or GitHub's fork
 PR flow. Fill the [PR template](../../.github/pull_request_template.md), including
 an issue link. Mark the PR ready when its diff and evidence are ready for review.
-Opening a PR and pushing to it start the required `changes` and `type-check`
-checks ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)).
+Opening a PR and pushing to it start the required `changes`, `type-check` and
+`rocq-proofs` checks ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)).
 `type-check` runs `dune build @check` when a file outside `docs/`,
 `changelog.d/` and `dashboard/` changed. When a file under `dashboard/` or
 `schema.graphql` changed, the `dashboard` job validates Relay compiler artifacts
@@ -241,8 +241,9 @@ checks ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)).
 
 If a variant changes a modeled decision, locate its [Rocq suite](../../proofs/suites.tsv)
 and trace its extracted module into the product. Check any updated constructors,
-theorems and OCaml matches together. The optional [Rocq workflow](../../.github/workflows/rocq-proofs.yml)
-runs on changes to proofs, extractions, verifier tests or the workflow. A change
+theorems and OCaml matches together. The `rocq-proofs` job of [pr-type-check.yml](../../.github/workflows/pr-type-check.yml)
+runs on changes to proofs, extractions, verifier tests, that workflow or its
+decision script; other pull requests show it as skipped. A change
 to a caller alone may leave those inputs unchanged. Test the actual caller too.
 Use the [report guide](ROCQ-VERIFICATION.md) to distinguish the verified inputs
 from the reviewed PR head and the deployed program.

@@ -1,4 +1,4 @@
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascTurnDelivery Require Import TurnDeliveryLaws.
 
 (* Counts and offsets have been validated before arithmetic. *)

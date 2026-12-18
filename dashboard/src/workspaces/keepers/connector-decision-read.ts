@@ -4,6 +4,7 @@ import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-
 import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { followReads, type ServerRead } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
@@ -20,7 +21,11 @@ const topics = {
   history: ['tool_approval', 'keeper_tool_approval_waits_changed'],
   asks: ['ask', 'keeper_ask', 'keeper_asks_changed'],
   approvals: ['tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_waiting_inventory_changed'],
-  gate: ['gate', 'approval:pending', 'approval:resolved', 'approval:summary_updated'],
+  gate: ['approval:pending', 'approval:resolved', 'approval:summary_updated'],
+}
+/** The server reads a source follows by the notices that name them. The Gate list is the Gate queue. */
+const followedReads: Readonly<Record<ReadSource, readonly ServerRead[]>> = {
+  inputs: [], history: [], asks: [], approvals: [], gate: ['gate_queue'],
 }
 const labels = { inputs: 'MCP 입력', history: '도구 결정', asks: 'AskUser', approvals: '도구 승인', gate: 'Gate' }
 
@@ -153,6 +158,10 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
         && frame.data.scope[0] === 'keeper' && !readers.has(frame.data.scope[1])) return
       refreshHead()
     })
+    // The reconnect listener below reads the head again.
+    const stopFollowing = followReads(followedReads[source], (_due, cause) => {
+      if (cause === 'changed') refreshHead()
+    })
     const resync = subscribeObserverResync(refreshHead)
     const reconnect = subscribeObserverReconnect(refreshHead)
     void read(false)
@@ -161,6 +170,7 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
       clearTimeout(expiryTimer)
       ctrl.abort()
       unsubscribe()
+      stopFollowing()
       reconnect()
       resync()
     }

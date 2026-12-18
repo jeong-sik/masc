@@ -56,6 +56,24 @@ type send_error =
           sends it is fixed: a program or login it lacks, or a request it
           refuses to carry. *)
 
+(** Text the server chose, kept in an error value. The server decides how
+    long its error body or message is, and an error value goes on to logs,
+    screens and a model's input, so it is cut once, here, at a UTF-8
+    character boundary. The type is private: a value is made only by
+    {!Server_text.of_string}, so no error carries a server's text uncut. *)
+module Server_text : sig
+  type t = private String_util.truncation
+
+  val max_bytes : int
+  (** 4096: the most bytes a value holds, the note on a cut included. *)
+
+  val of_string : string -> t
+  (** [s] unchanged when it fits; otherwise its first bytes, ending on a
+      character boundary, and a note of how many bytes [s] had. *)
+
+  val to_string : t -> string
+end
+
 type error =
   | Transport of string
       (** The answer was not read: an [Uncertain] send, or an operation
@@ -73,7 +91,7 @@ type error =
           pointer is the only part worth acting on. *)
   | Http of
       { status : int
-      ; body : string
+      ; body : Server_text.t
       ; www_authenticate : string list
       ; bearer_error : string option
       ; required_scope : string option
@@ -83,7 +101,7 @@ type error =
           challenge; retain it without treating it as a refreshable token. *)
   | Rpc of
       { code : int
-      ; message : string
+      ; message : Server_text.t
       ; data : Yojson.Safe.t option
       ; http_status : int option
       }
@@ -104,7 +122,9 @@ type error =
   | Before_tool_call of error
       (** Catalog discovery, binding validation or header preparation failed
           before the tool request was sent. The inner error preserves the cause. *)
-  | Malformed of string
+  | Malformed of Server_text.t
+      (** What was wrong with the answer. It can quote what the server sent,
+          such as a version string or a parser's view of the body. *)
 
 val error_to_string : error -> string
 
@@ -190,6 +210,17 @@ val connect_authorized_by_transport :
     on this connection carry no [Authorization] of their own: sent through
     {!http_post}, they reach the server without one and it refuses them. *)
 
+val connect_anonymous :
+  ?client_name:string ->
+  ?client_title:string ->
+  ?user_agent:string ->
+  post:post -> url:string -> unit -> (t, error) result
+(** {!connect} for a server that takes no credential, such as the one a
+    desktop app opens on a loopback address. No request on this connection
+    carries [Authorization], and nothing on it can be renewed: a 401 from
+    such a server means it wants a credential this declaration does not
+    hold. *)
+
 val negotiated_protocol_version : t -> string
 (** The version the {e server} named, not the one this offered. A server
     that names one this build does not speak is refused at {!connect}
@@ -228,6 +259,29 @@ val list_tools : post:post -> t -> (tool list, error) result
 (** Read every page, treating cursors as opaque, including empty strings. A
     single deadline covers the entire enumeration. Expiry returns [Transport]
     without caching a partial catalog; there is no page-count limit. *)
+
+val offers : t -> Mcp_client_offer.features
+(** Which of resources and prompts the server declared when the session
+    opened. The four requests below send whatever this says; a caller that
+    shows them to a model offers only what the server declared. *)
+
+val list_resources : post:post -> t -> (Mcp_client_offer.resource list, error) result
+(** Every page of [resources/list] under one deadline. A row that does not
+    read refuses the whole answer as [Malformed]. *)
+
+val read_resource :
+  post:post -> t -> uri:string -> (Mcp_client_offer.contents list, error) result
+
+val list_prompts : post:post -> t -> (Mcp_client_offer.prompt list, error) result
+(** Every page of [prompts/list], as {!list_resources}. *)
+
+val get_prompt :
+  post:post ->
+  t ->
+  name:string ->
+  arguments:string Mcp_client_offer.Prompt_arguments.t ->
+  (Mcp_client_offer.prompt_result, error) result
+(** [arguments] is left out of the request when empty. *)
 
 val call_tool :
   post:post ->

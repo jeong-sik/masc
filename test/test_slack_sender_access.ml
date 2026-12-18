@@ -54,7 +54,7 @@ let proof account =
 ;;
 
 let link (t : F.t) ~person ~account =
-  match Authz_slack_link.link t.zone ~person ~draw:(fun () -> "link-" ^ String.lowercase_ascii account) (proof account) with
+  match Authz_slack_link.link t.zone ~person ~draw:(fun () -> "link-" ^ String.lowercase_ascii account) (Slack_account.of_id_token (proof account)) with
   | Ok (_ : Authz_types.Slack_link_id.t) -> ()
   | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error)
 ;;
@@ -462,6 +462,478 @@ let an_operator_keeper_s_turn_does_not_read_the_route () =
     check string "the Admin's DM" "fleet" (turn_owner ~route:(dm_route "U0ADMIN1") operator_keeper))
 ;;
 
+(* ---- who wrote: Outside_text_writer on the same zone ---- *)
+
+module W = Outside_text_writer
+module L = Outside_text_laws
+
+let slack account : W.identity = L.Slack_account (Some team, account)
+
+let writers (t : F.t) ?(environment = Runtime_account_access.Multi_account_zone t.zone) ~keeper
+    principal identities =
+  let facts = W.read_facts environment ~keeper ~place:in_general in
+  List.map (fun identity -> W.writer_label (W.writer facts principal identity)) identities
+;;
+
+(* One thread the member's Person Keeper reads for the member: the member's
+   own account, a linked colleague, the Keeper's guest, a stranger, the
+   member's account without a workspace, an app, the member and the Admin as
+   masc persons, and the console of an install that ran without accounts. *)
+let a_mixed_thread_names_each_writer () =
+  with_installation (fun t ->
+    grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0GUEST1");
+    check (list string) "for the member"
+      [ "principal"; "linked_person"; "guest"; "stranger"; "unknown"; "bot"; "principal"
+      ; "linked_person"; "linked_person" ]
+      (writers t ~keeper:person_keeper (L.Person t.worker_user_id)
+         [ slack "U0MEMBER1"; slack "U0ADMIN1"; slack "U0GUEST1"; slack "U0STRANGER"
+         ; L.Slack_account (None, "U0MEMBER1"); L.Bot_app "B0APP"
+         ; L.Masc_person t.worker_user_id; L.Masc_person t.admin_user_id; L.Operator_console ]);
+    (* The grant is the Person Keeper's: the Operator Keeper has no guest. *)
+    check (list string) "a grant of another Keeper" [ "stranger" ]
+      (writers t ~keeper:operator_keeper (L.Person t.worker_user_id) [ slack "U0GUEST1" ]))
+;;
+
+(* The same writers under another principal stand elsewhere, and with no
+   principal everyone has a standing. *)
+let the_principal_decides_who_stands_where () =
+  with_installation (fun t ->
+    let thread = [ slack "U0MEMBER1"; slack "U0ADMIN1"; L.Operator_console ] in
+    check (list string) "for the Admin" [ "linked_person"; "principal"; "linked_person" ]
+      (writers t ~keeper:operator_keeper (L.Person t.admin_user_id) thread);
+    check (list string) "for the console" [ "linked_person"; "linked_person"; "principal" ]
+      (writers t ~keeper:operator_keeper L.Operator thread);
+    check (list string) "for nobody" [ "linked_person"; "linked_person"; "linked_person" ]
+      (writers t ~keeper:operator_keeper L.Nobody thread))
+;;
+
+let names_person facts ~user person =
+  match W.account_fact facts ~team ~user with
+  | L.Linked (named, false) -> Authz_types.User_id.equal named person
+  | L.Linked (_, true) | L.Admitted_guest | L.No_grant | L.Not_read -> false
+;;
+
+(* A disabled person's account, and one whose unlink is held, still name
+   their person, who may not act: a stranger even to that person. *)
+let a_link_that_may_not_act_is_a_stranger () =
+  with_installation (fun t ->
+    disable t t.player_user_id;
+    check (list string) "a disabled person" [ "stranger" ]
+      (writers t ~keeper:operator_keeper (L.Person t.player_user_id) [ slack "U0PLAYER1" ]);
+    let facts =
+      W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
+        ~place:in_general
+    in
+    check bool "and the fact names them" true
+      (names_person facts ~user:"U0PLAYER1" t.player_user_id));
+  skip_for_superuser ();
+  with_installation (fun t ->
+    let t =
+      blocked t (fun t ->
+        Result.is_ok
+          (Authz_slack_link.unlink t.zone ~person:t.worker_user_id
+             (get (Authz_types.Slack_link_id.of_string "link-u0member1"))))
+    in
+    let facts =
+      W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:person_keeper
+        ~place:in_general
+    in
+    check bool "a held unlink names its person" true
+      (names_person facts ~user:"U0MEMBER1" t.worker_user_id);
+    check (list string) "a held unlink" [ "stranger" ]
+      (writers t ~keeper:person_keeper (L.Person t.worker_user_id) [ slack "U0MEMBER1" ]))
+;;
+
+(* Without a snapshot of accounts no Slack account is known, the principal's
+   own included. *)
+let without_accounts_every_account_is_unknown () =
+  with_installation (fun t ->
+    turn_accounts_off t;
+    check (list string) "accounts off" [ "unknown"; "unknown" ]
+      (writers t ~keeper:operator_keeper (L.Person t.admin_user_id)
+         [ slack "U0ADMIN1"; slack "U0STRANGER" ]));
+  with_installation (fun t ->
+    List.iter
+      (fun (label, environment) ->
+        check (list string) label [ "unknown"; "bot" ]
+          (writers t ~environment ~keeper:operator_keeper (L.Person t.admin_user_id)
+             [ slack "U0ADMIN1"; L.Bot_app "B0APP" ]))
+      [ "a test with operator access", Runtime_account_access.Test_operator_access
+      ; "no access published", Runtime_account_access.No_keeper_access
+      ])
+;;
+
+let a_slack_message_names_its_writer () =
+  let writer ?team_id ?user_id ?bot_id () = W.slack_writer ~team_id ~user_id ~bot_id in
+  check bool "an app" true (writer ~user_id:"U1" ~bot_id:"B1" () = L.Bot_app "B1");
+  check bool "a person" true
+    (writer ~team_id:team ~user_id:"U1" () = L.Slack_account (Some team, "U1"));
+  check bool "no workspace" true (writer ~user_id:"U1" () = L.Slack_account (None, "U1"));
+  check bool "a blank user" true (writer ~user_id:" " () = L.Unknown_writer);
+  check bool "neither" true (writer () = L.Unknown_writer)
+;;
+
+(* ---- who wrote a stored line: Keeper_surface_read.row_writer ---- *)
+
+let append_row (t : F.t) ~id ?sender_workspace_id ?dashboard_sender ~surface ~speaker () =
+  let delivery_key =
+    match Keeper_chat_delivery_identity.Request_id.of_string id with
+    | Ok request -> Keeper_chat_delivery_identity.Operation request
+    | Error detail -> fail detail
+  in
+  match
+    Keeper_chat_store.append_user_message_once ~base_dir:t.base_path ~keeper_name:operator_keeper
+      ~delivery_key ~content:id ~surface ~speaker ?sender_workspace_id ?dashboard_sender ()
+  with
+  | Ok (_ : Keeper_chat_store.append_once_result) -> ()
+  | Error detail -> failf "the row %s was not written: %s" id detail
+;;
+
+let connector_speaker account =
+  { Keeper_chat_store.speaker_id = Some account
+  ; speaker_name = None
+  ; speaker_authority = Keeper_chat_store.External
+  }
+;;
+
+let in_slack channel_id =
+  Surface_ref.Slack { team_id = Some team; channel_id; channel_name = None; thread_ts = None }
+;;
+
+(* Lines the Admin's turn reads back from the Keeper's chat history: the row
+   keeps the writer's workspace, and each Slack line is asked in its own
+   channel, so the channel's guest is a guest there only. The Admin's user id
+   written from another workspace (Slack Connect), in a channel no grant names,
+   is no link of the Admin. A dashboard line names the person its route
+   verified: the Admin's is the principal's, a member's a linked person's. A
+   line written without the writer's workspace, a dashboard line that kept no
+   person and the Keeper's own line name nobody a link could find. *)
+let a_stored_line_names_its_writer () =
+  with_installation (fun t ->
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
+    let slack ~id ?(channel = general) ?(sender = Some team) account =
+      append_row t ~id ?sender_workspace_id:sender ~surface:(in_slack channel)
+        ~speaker:(connector_speaker account) ()
+    in
+    slack ~id:"admin" "U0ADMIN1";
+    slack ~id:"member" "U0MEMBER1";
+    slack ~id:"guest-here" "U0STRANGER";
+    slack ~id:"guest-elsewhere" ~channel:"C0OTHER" "U0STRANGER";
+    slack ~id:"admin-no-workspace" ~sender:None "U0ADMIN1";
+    slack ~id:"admin-connect" ~channel:"C0OTHER" ~sender:(Some "T0OTHER") "U0ADMIN1";
+    append_row t ~id:"discord"
+      ~surface:
+        (Surface_ref.Discord
+           { guild_id = Some "1000"; channel_id = "2000"; channel_name = None
+           ; parent_channel_id = None; thread_id = None })
+      ~speaker:(connector_speaker "55500001111") ();
+    let dashboard ~id ?sender () =
+      append_row t ~id ?dashboard_sender:sender
+        ~surface:(Surface_ref.Dashboard { session_id = None })
+        ~speaker:
+          { Keeper_chat_store.speaker_id = None
+          ; speaker_name = None
+          ; speaker_authority = Keeper_chat_store.Owner
+          }
+        ()
+    in
+    dashboard ~id:"dashboard" ();
+    dashboard ~id:"dashboard-admin" ~sender:t.admin_user_id ();
+    dashboard ~id:"dashboard-member" ~sender:t.worker_user_id ();
+    let rows =
+      match
+        Keeper_chat_store.load_history_page_result ~base_dir:t.base_path
+          ~keeper_name:operator_keeper ()
+      with
+      | Ok page -> page.Keeper_chat_store.history_messages
+      | Error error -> fail (Keeper_chat_history_page.error_to_string error)
+    in
+    let facts =
+      W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
+        ~place:A.Direct_message
+    in
+    let writer (m : Keeper_chat_store.chat_message) =
+      match Keeper_surface_read.row_writer ~facts ~principal:(L.Person t.admin_user_id) m with
+      | Some writer -> m.content ^ "=" ^ W.writer_label writer
+      | None -> m.content ^ "=-"
+    in
+    check (list string) "each line"
+      [ "admin=principal"; "member=linked_person"; "guest-here=guest"
+      ; "guest-elsewhere=stranger"; "admin-no-workspace=unknown"; "admin-connect=stranger"
+      ; "discord=stranger"; "dashboard=unknown"; "dashboard-admin=principal"
+      ; "dashboard-member=linked_person" ]
+      (List.map writer rows);
+    match rows with
+    | first :: _ ->
+      check string "the Keeper's own line" "admin=-"
+        (writer { first with Keeper_chat_store.role = Keeper_chat_store.Role.Assistant })
+    | [] -> fail "no row was read back")
+;;
+
+(* ---- whom a turn works for: Keeper_turn_principal ---- *)
+
+(* A stored person is parsed when the line is read. A value that is not a user
+   id, or one on a line that is not an owner's, is a broken writer: the
+   permissive read keeps the line without it, and the fail-closed read refuses
+   the transcript. *)
+let a_stored_dashboard_person_is_parsed () =
+  with_installation (fun t ->
+    let base_dir = t.base_path and keeper_name = "dashboard-rows" in
+    let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name in
+    let line ~authority sender =
+      Yojson.Safe.to_string
+        (`Assoc
+            [ "id", `String "row"; "role", `String "user"; "ts", `Float 1.0
+            ; "content", `String "hi"; "speaker_authority", `String authority
+            ; "dashboard_sender", sender ])
+    in
+    let read_back row =
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun out -> output_string out (row ^ "\n"));
+      ( Keeper_chat_store.load_all ~base_dir ~keeper_name
+      , Keeper_chat_store.load_all_result ~base_dir ~keeper_name )
+    in
+    let admin = Authz_types.User_id.to_string t.admin_user_id in
+    (match read_back (line ~authority:"owner" (`String admin)) with
+     | [ { Keeper_chat_store.dashboard_sender = Some person; _ } ], Ok [ _ ] ->
+       check string "the owner's line keeps its person" admin
+         (Authz_types.User_id.to_string person)
+     | _ -> fail "the owner's line lost its person");
+    List.iter
+      (fun (label, row) ->
+        match read_back row with
+        | [ { Keeper_chat_store.dashboard_sender = None; _ } ]
+          , Error { Keeper_chat_store.cause = Keeper_chat_store.Invalid_row_contract _; _ } -> ()
+        | _ -> failf "%s was not refused" label)
+      [ "an id that does not parse", line ~authority:"owner" (`String "../x")
+      ; "a number", line ~authority:"owner" (`Int 7)
+      ; "an external line", line ~authority:"external" (`String admin)
+      ])
+;;
+
+let principal_label = function
+  | L.Person p -> person p
+  | L.Operator -> "operator"
+  | L.Nobody -> "nobody"
+;;
+
+let slack_speaker account =
+  Keeper_input_speaker.Person
+    (Keeper_input_speaker.External
+       { channel = "slack"; user_id = Some account; user_name = None })
+;;
+
+(* Who spoke decides the principal without a zone. A case that needs
+   neither the console nor a channel's person does not ask for them. *)
+let the_speaker_decides_the_principal () =
+  let owner = get (Authz_types.User_id.of_string "owner-1") in
+  let linked = get (Authz_types.User_id.of_string "linked-1") in
+  let own_keeper =
+    Keeper_turn_driver.Person_keeper_turn
+      { owner
+      ; keeper_id = get (Authz_types.Keeper_id.of_string "keeper-w")
+      ; engine_name = person_keeper
+      ; channel = Authz_types.Channel.Direct
+      ; stored_scope = Authz_types.Authorization_scope.all
+      ; pat = Authz_types.Pat_binding.Not_pat
+      }
+  in
+  let fleet = Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper } in
+  let never () = fail "asked for what this speaker does not need" in
+  let principal ?dashboard_sender ?(accounts_off = never) ?(channel_person = never) walk_owner
+      input_speaker =
+    principal_label
+      (L.principal_of
+         (Keeper_turn_principal.speaker ~walk_owner ~input_speaker ~dashboard_sender ~accounts_off
+            ~channel_person))
+  in
+  let wake = Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake { answered_asks = [] }) in
+  let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
+  let dashboard = Keeper_input_speaker.Person Keeper_input_speaker.Owner in
+  let agent = Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session "codex") in
+  let other_keeper =
+    match Keeper_identity.Keeper_id.of_string "luna" with
+    | Some id -> Keeper_input_speaker.Person (Keeper_input_speaker.Keeper id)
+    | None -> fail "the fixture Keeper id was refused"
+  in
+  List.iter
+    (fun (label, input_speaker) ->
+      check string ("a person's Keeper: " ^ label) (person owner) (principal own_keeper input_speaker))
+    [ "dashboard", dashboard; "Slack", slack_speaker "U0OWNER"; "wake", wake; "resume", resume ];
+  List.iter
+    (fun (label, walk_owner) ->
+      check string (label ^ ": another Keeper") "nobody" (principal walk_owner other_keeper);
+      check string (label ^ ": an agent session") "nobody" (principal walk_owner agent))
+    [ "a person's Keeper", own_keeper; "an Operator Keeper", fleet ];
+  check string "the console of an install without accounts" "operator"
+    (principal ~accounts_off:(fun () -> true) fleet dashboard);
+  check string "a dashboard person the route does not name" "nobody"
+    (principal ~accounts_off:(fun () -> false) fleet dashboard);
+  check string "the dashboard person the route verified" (person linked)
+    (principal ~dashboard_sender:linked fleet dashboard);
+  check string "a person's Keeper works for its owner whoever the route names" (person owner)
+    (principal ~dashboard_sender:linked own_keeper dashboard);
+  check string "a route's person is not a channel message's writer" "nobody"
+    (principal ~dashboard_sender:linked ~channel_person:(fun () -> None) fleet
+       (slack_speaker "U0STRANGER"));
+  check string "nor an agent session's" "nobody" (principal ~dashboard_sender:linked fleet agent);
+  check string "a linked channel person" (person linked)
+    (principal ~channel_person:(fun () -> Some linked) fleet (slack_speaker "U0LINKED"));
+  check string "an unverified channel person" "nobody"
+    (principal ~channel_person:(fun () -> None) fleet (slack_speaker "U0STRANGER"));
+  check string "an Operator Keeper's wake" "nobody" (principal fleet wake);
+  check string "an Operator Keeper's resume" "nobody" (principal fleet resume)
+;;
+
+let turn_principal ?resumes ?dashboard_sender ~route ~input_speaker keeper =
+  match
+    Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper ~turn_kind:Turn_record.Direct
+      ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None
+      ~continuation_channel:(Some route)
+  with
+  | Error (_ : Agent_core.Error.t) -> "refused"
+  | Ok walk_owner ->
+    let turn_speaker =
+      match resumes with
+      | Some resumed -> Keeper_turn_principal.Resumes resumed
+      | None -> Keeper_turn_principal.Spoke input_speaker
+    in
+    principal_label
+      (Keeper_turn_principal.of_turn ~keeper_name:keeper ~walk_owner ~turn_speaker
+         ~dashboard_sender ~continuation_channel:(Some route))
+;;
+
+(* An Operator Keeper's turn whose speaker has no Slack route to judge. *)
+let fleet_principal
+    ?dashboard_sender
+    ?(turn_speaker = fun spoke -> Keeper_turn_principal.Spoke spoke)
+    ~input_speaker
+    ()
+  =
+  principal_label
+    (Keeper_turn_principal.of_turn ~keeper_name:operator_keeper
+       ~walk_owner:(Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper })
+       ~turn_speaker:(turn_speaker input_speaker) ~dashboard_sender ~continuation_channel:None)
+;;
+
+(* A Slack turn of an Operator Keeper works for the person the link names
+   when that person may talk to the Keeper, and for nobody otherwise. The
+   owner's Slack turn of their own Keeper works for the owner. *)
+let a_slack_turn_works_for_the_linked_person () =
+  with_installation (fun t ->
+    let slack_turn account keeper =
+      turn_principal ~route:(dm_route account) ~input_speaker:(slack_speaker account) keeper
+    in
+    check string "the Admin, an Operator Keeper" (person t.admin_user_id)
+      (slack_turn "U0ADMIN1" operator_keeper);
+    check string "a member the Operator Keeper refuses" "nobody"
+      (slack_turn "U0MEMBER1" operator_keeper);
+    check string "a stranger" "nobody" (slack_turn "U0STRANGER" operator_keeper);
+    check string "the owner, their Keeper" (person t.worker_user_id)
+      (slack_turn "U0MEMBER1" person_keeper))
+;;
+
+(* The console works for the operator only while the installation runs
+   without accounts. A person's channel message without a Slack route has no
+   judgment to name them. *)
+let the_console_works_for_the_operator_only_without_accounts () =
+  with_installation (fun t ->
+    let dashboard = Keeper_input_speaker.Person Keeper_input_speaker.Owner in
+    check string "accounts on" "nobody" (fleet_principal ~input_speaker:dashboard ());
+    check string "the person the route verified" (person t.admin_user_id)
+      (fleet_principal ~dashboard_sender:t.admin_user_id ~input_speaker:dashboard ());
+    check string "a resume of that person's message" (person t.admin_user_id)
+      (fleet_principal ~dashboard_sender:t.admin_user_id
+         ~turn_speaker:(fun spoke -> Keeper_turn_principal.Resumes spoke)
+         ~input_speaker:dashboard ());
+    check string "a member" (person t.worker_user_id)
+      (fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ());
+    disable t t.worker_user_id;
+    check string "a person disabled while the message waited" "nobody"
+      (fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ());
+    check string "a channel person without a Slack route" "nobody"
+      (fleet_principal ~input_speaker:(slack_speaker "U0ADMIN1") ());
+    turn_accounts_off t;
+    check string "accounts off" "operator" (fleet_principal ~input_speaker:dashboard ()))
+;;
+
+(* The dashboard person rides in the durable operation, so the turn reads
+   the person the route verified when it opens, after a restart too. Only a
+   dashboard message names one: an agent session's message does not. *)
+let the_dashboard_sender_travels_with_the_operation () =
+  let admin = get (Authz_types.User_id.of_string "admin-1") in
+  let thread_id = "keeper:" ^ operator_keeper in
+  let continuation_channel = get (Keeper_continuation_channel.dashboard ~thread_id) in
+  let source ?dashboard_sender ~surface ~channel () =
+    Keeper_chat_operation_payload.source_to_json_with_dashboard_sender ~dashboard_sender
+      ~submitted_by:"admin-1"
+      ~thread_id ~continuation_channel ~surface ~channel ~channel_user_id:""
+      ~channel_user_name:"" ~channel_workspace_id:"" ~conversation_id:None
+      ~external_message_id:None ~workspace_id:None ~extra_mentions:[] ~sender_keeper:None
+      ~user_row_origin:Keeper_chat_store.Needs_append
+  in
+  let dashboard = Surface_ref.Dashboard { session_id = None } in
+  let read encoded =
+    match Result.bind encoded Keeper_chat_operation_payload.source_of_json with
+    | Ok decoded ->
+      (match decoded.Keeper_chat_operation_payload.dashboard_sender with
+       | Some p -> person p
+       | None -> "-")
+    | Error (_ : string) -> "refused"
+  in
+  check string "a person" (person admin)
+    (read (source ~dashboard_sender:admin ~surface:dashboard ~channel:"" ()));
+  check string "none" "-" (read (source ~surface:dashboard ~channel:"" ()));
+  check string "an agent session's message" "-"
+    (read (source ~surface:Surface_ref.Agent ~channel:"agent" ()));
+  check string "an agent session's message naming a person" "refused"
+    (read (source ~dashboard_sender:admin ~surface:Surface_ref.Agent ~channel:"agent" ()));
+  (* A hard cut: a source without the field, as an older server wrote it,
+     is refused, under its own schema or under this one. *)
+  let without_field ~schema =
+    Result.map
+      (function
+        | `Assoc fields ->
+          `Assoc
+            (List.filter_map
+               (fun (key, value) ->
+                  match key with
+                  | "dashboard_sender" -> None
+                  | "schema" -> Some (key, `String schema)
+                  | _ -> Some (key, value))
+               fields)
+        | (_ : Yojson.Safe.t) -> fail "the source is not an object")
+      (source ~surface:dashboard ~channel:"" ())
+  in
+  check string "an older server's source" "refused"
+    (read (without_field ~schema:"masc.keeper_chat_operation.source.v3"));
+  check string "this schema without the field" "refused"
+    (read (without_field ~schema:"masc.keeper_chat_operation.source.v5"))
+;;
+
+(* An official-client resume works for the principal of the turn it
+   continues, judged again: a link removed in between leaves it nobody.
+   Without that turn's speaker it works for nobody. *)
+let a_resume_works_for_the_turn_it_continues () =
+  with_installation (fun t ->
+    let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
+    let admin_route = dm_route "U0ADMIN1" in
+    let resume_admin () =
+      turn_principal ~resumes:(slack_speaker "U0ADMIN1") ~route:admin_route ~input_speaker:resume
+        operator_keeper
+    in
+    check string "the Admin's Slack turn" (person t.admin_user_id) (resume_admin ());
+    check string "no turn to continue" "nobody"
+      (turn_principal ~route:admin_route ~input_speaker:resume operator_keeper);
+    (match
+       Authz_slack_link.unlink t.zone ~person:t.admin_user_id
+         (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))
+     with
+     | Ok () -> ()
+     | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
+    check string "the Admin unlinked before the resume" "nobody" (resume_admin ()))
+;;
+
 let () =
   run
     "slack_sender_access"
@@ -486,6 +958,23 @@ let () =
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
         ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_does_not_read_the_route
+        ] )
+    ; ( "writer"
+      , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer
+        ; test_case "the principal decides" `Quick the_principal_decides_who_stands_where
+        ; test_case "a link that may not act" `Quick a_link_that_may_not_act_is_a_stranger
+        ; test_case "without accounts" `Quick without_accounts_every_account_is_unknown
+        ; test_case "a Slack message's writer" `Quick a_slack_message_names_its_writer
+        ; test_case "a stored line" `Quick a_stored_line_names_its_writer
+        ; test_case "a stored dashboard person" `Quick a_stored_dashboard_person_is_parsed
+        ] )
+    ; ( "principal"
+      , [ test_case "who spoke" `Quick the_speaker_decides_the_principal
+        ; test_case "a Slack turn" `Quick a_slack_turn_works_for_the_linked_person
+        ; test_case "the console" `Quick the_console_works_for_the_operator_only_without_accounts
+        ; test_case "the dashboard person in the operation" `Quick
+            the_dashboard_sender_travels_with_the_operation
+        ; test_case "a resume" `Quick a_resume_works_for_the_turn_it_continues
         ] )
     ]
 ;;

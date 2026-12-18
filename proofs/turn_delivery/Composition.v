@@ -2,7 +2,7 @@
     These are the same modules from which the OCaml decisions are
     extracted. All row coordinates below are abstract increasing
     positions. The examples use consecutive numbers for clarity. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 From MascTurnLog Require TurnLogLaws.
 From MascTurnReader Require TurnReaderLaws.
 From MascLibrarianWidth Require LibrarianWidthLaws.

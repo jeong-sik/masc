@@ -8,6 +8,8 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
+module String_set : Set.S with type elt = string
+
 type viewport = {
   cols : int;
   rows : int;
@@ -328,6 +330,11 @@ type t = {
           check settles or the connection scope changes. *)
   attention : Attention.t;
   incidents : Incidents.t;
+  unknown_observation_topics : String_set.t;
+      (** Notice names this build lacks that this process has already put
+          in [incidents] once. The ledger may have dropped the entry since;
+          the name is not put there again. Every notice with one still reads
+          the screen again. *)
   drafts : Drafts.t;
   fleet : Fleet_store.t;
   keeper_context : Keeper_context_store.t;

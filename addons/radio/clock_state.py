@@ -1,0 +1,332 @@
+"""The channel state the broadcast clock decides on, read from the station without writing.
+
+Stage 1 of the radio core RFC (#60381 §3.5). Each field reads the material
+the station has now, not the conditions the Python clock adds before it
+starts something: those conditions are the expected differences of §6.1.
+The queue head goes through `AirEngine.head_cut` and `ScriptDesk.start_refused`,
+the same checks `_next_air` runs before it starts an item.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+import math
+from typing import TYPE_CHECKING
+
+from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World
+from models import PlaybackMode, PlayPurpose, SegmentKind, SlotFormat, SegmentStatus
+from song_rotation import used_in_rotation
+from station_breaks import timed_slot
+from voice import voice_stamp
+
+if TYPE_CHECKING:
+    from air import AirEngine
+    from models import ChannelConfig, StationConfig, ShowSlot
+
+# How far down the queue the state looks for an item `_next_air` would start.
+QUEUE_LOOKAHEAD = 100
+
+
+def elapsed(seg: dict, now: float) -> bool:
+    """A segment whose end has passed is off the air, even before the tick finishes it."""
+    return seg["ends_at"] is None or now >= seg["ends_at"]
+
+
+def playing(air: AirEngine, seg: dict) -> Air:
+    """What a started segment is, from what the station recorded when it started it."""
+    store = air.store
+    channel = seg["channel"]
+    reading_intro = (store.get_meta(f"reading_song:{channel}") or "").split(":", 1)[0]
+    if store.reading_play(seg["id"]) is not None or air._is_reading_song(seg) or seg["id"] == reading_intro:
+        return Air.READING
+    if (play := store.station_play(seg["id"])) is not None:
+        category, slot, purpose = play
+        if purpose is PlayPurpose.READING_BREAK:
+            return Air.READING
+        match category:
+            case "ad" | "campaign":
+                # A chapter's ad has no hourly slot.
+                return Air.TIMED if slot is not None else Air.READING
+            case "weather" | "traffic":
+                return Air.REPORT
+            case "opening":
+                return Air.OPENING
+            case "reserve" | "original" | "gap" | "signal":
+                return Air.SONG
+            case _:
+                # Notices, promos and the handover sound. The model has no other place for them.
+                return Air.TIMED
+    if store.segment_news(seg["id"]) is not None or store.segment_roles([seg["id"]]).get(seg["id"]) == "newsroom":
+        return Air.NEWS
+    if seg["is_panel"]:
+        return Air.PANEL
+    if seg["kind"] == SegmentKind.TRACK:
+        return Air.SONG
+    if seg["kind"] == SegmentKind.SPOT and seg["speaker"] == "station" and seg["audio_file"] != f"{seg['id']}.mp3":
+        # A standby spot from spots.json: the old idle fill. A question's chime is named after its own segment.
+        return Air.TIMED
+    return Air.QUEUE
+
+
+def action_of(started: Air) -> Action:
+    match started:
+        case Air.NOTHING:
+            return Action.SILENCE
+        case Air.AMBIENCE:
+            return Action.AMBIENCE
+        case Air.OPENING:
+            return Action.OPENING
+        case Air.QUEUE:
+            return Action.QUEUE
+        case Air.PANEL:
+            return Action.PANEL
+        case Air.SONG:
+            return Action.SONG
+        case Air.TIMED:
+            return Action.TIMED
+        case Air.NEWS:
+            return Action.NEWS
+        case Air.READING:
+            return Action.READ
+        case Air.REPORT:
+            return Action.REPORT
+
+
+def taken(air: AirEngine, before: dict | None, after: dict | None, now: float, queued: frozenset[str]) -> Action:
+    """What the Python clock did on this tick, from the segment at its decision point and after it.
+
+    An item taken from the queue is the model's `queue`, or `panel` for a guest's reply,
+    whatever it holds. Only what the station started itself is named by its content.
+    """
+    live = before is not None and not elapsed(before, now)
+    if after is None:
+        return Action.STOP if live else Action.SILENCE
+    if live and before is not None and after["id"] == before["id"]:
+        return Action.CONTINUE
+    if after["id"] in queued:
+        return Action.PANEL if after["is_panel"] else Action.QUEUE
+    return action_of(playing(air, after))
+
+
+def _regime(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot | None, now: float) -> Regime:
+    if air.store.mode() != PlaybackMode.LIVE:
+        return Regime.OFF
+    if (air._stop_grace(air.store.stopped_at(ch.id), st, now)
+            or (air.stage_active_fn is not None and air.stage_active_fn(ch.id, now))
+            or (ch.shows and show is None)):
+        return Regime.HELD
+    return Regime.LIVE
+
+
+def _listener(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot | None,
+              slot_start: int, now: float) -> bool:
+    """A listener's request holds the presenter's turn (RFC §4). Never in a reading slot."""
+    store = air.store
+    if (show is not None and show.format is SlotFormat.READING) or not store.has_pending_listener_request(ch.id):
+        return False
+    if air._rendering_request(ch, now):
+        return True
+    since = air._request_start(slot_start if ch.shows else 0, now, st.request_hold_seconds)
+    return (store.has_pending_listener_request(ch.id, since=since)
+            or air.scripts.has_reserved_request(ch.id, now, include_queued=True, submitted_since=since))
+
+
+def _continues(air: AirEngine, seg: dict, now: float) -> bool:
+    """The item follows what just aired: a song after its introduction, or an introduction after its song."""
+    last = air.store.last_aired(seg["channel"], now)
+    if last is None or last["status"] != SegmentStatus.FINISHED:
+        return False
+    if seg["kind"] == SegmentKind.TRACK:
+        return air.store.intro_of(seg["id"]) == last["id"]
+    return air.scripts.needs_previous_song(seg["id"])
+
+
+def _chime_follows(air: AirEngine, ch: ChannelConfig, ended: dict | None, host: str | None,
+                   slot_start: int, slot_end: int, now: float) -> bool:
+    """`_start_reply_chime` would mark the end of a live question now."""
+    cue = air.dialogue_chime
+    return (cue is not None and ended is not None and host is not None
+            and ended["kind"] == SegmentKind.VOICE and not ended["is_panel"] and ended["thread_id"]
+            and ended["speaker"] == host and ended["started_at"] is not None
+            and not (ch.shows and (ended["started_at"] < slot_start or now + cue.duration > slot_end))
+            and air.store.pending_reply_for(ch.id, ended["id"], host)
+            and air.store.get_segment(cue.segment_id(ended["id"])) is None)
+
+
+def _head(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | None, host: str | None,
+          slot_start: int, slot_end: int, now: float) -> tuple[Head, Panel, float | None, bool]:
+    """The first item `_next_air` would start, and the panel answer window it waits in.
+
+    A presenter's question asked of the panel in advance is not on air yet, so the
+    panel stays `none` and the window is a deadline: the station fills what fits in
+    it (RFC #60381 §3.5, §6.1). `waiting` is a question already on air.
+    """
+    until = slot_end if ch.shows else None
+    for seg in air.store.queued_segments(ch.id, limit=QUEUE_LOOKAHEAD):
+        window = None
+        if host and key and seg["thread_id"] and not seg["is_panel"]:
+            window = air._panel_window(ch, st, seg, host, key, now, slot_end).seconds or None
+            if window is not None and not air._answer_ready(seg, ch, key, now, now, slot_end):
+                return Head.NONE, Panel.NONE, window, True
+        if (air.head_cut(seg, ch, key, now, slot_end, slot_start) is not None
+                or air.scripts.start_refused(seg, now, until=until)):
+            continue
+        head = Head.CONTINUES if _continues(air, seg, now) else Head.READY
+        return head, Panel.ANSWER_READY if seg["is_panel"] else Panel.NONE, window, False
+    return Head.NONE, Panel.NONE, None, False
+
+
+def _occurrence(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[int, Occurrence | None]:
+    """The open timed window and what the last aired window was, as whole seconds."""
+    store = air.store
+    last = store.last_station_slot(ch.id)
+    served = int(last) if last is not None else 0
+    reel = air.breaks
+    if not st.timed_minutes or reel is None or reel.suspended:
+        return served, None
+    slot = timed_slot(st.timed_minutes, now, st.tz(), st.timed_window_seconds)
+    if slot is None:
+        return served, None
+    before = math.nextafter(slot, -math.inf)
+    if store.recent_notices(ch.id, before) or store.recent_timed_starts(ch.id, before):
+        # The window has had its clip. A notice records no slot, so its start says so.
+        served = max(served, int(slot))
+    if air.reserve.due_spot(air, ch, now, None) is not None:
+        return served, Occurrence(int(slot), True)
+    notices = [clip for clip in reel.eligible(ch.id, now, st.tz())
+               if clip.music_after is None and clip.rotation.minute is None]
+    return served, Occurrence(int(slot), False) if notices else None
+
+
+def _next_timed_minute(st: StationConfig, now: float) -> float | None:
+    """The first timed minute after `now`. Every one is a window: a notice airs when no ad is due (RFC §4)."""
+    if not st.timed_minutes:
+        return None
+    second = math.floor(now)
+    wall = datetime.fromtimestamp(second, st.tz())
+    hour_start = second - wall.minute * 60 - wall.second
+    return min(slot if slot > now else slot + 3600 for slot in (hour_start + minute * 60 for minute in st.timed_minutes))
+
+
+def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> int | None:
+    """A song the station can play now: its prepared reserve pick, else an original not aired today (RFC §4)."""
+    pick = air.reserve.prepared.get(ch.id)
+    if pick is not None and air.reserve.hint(air, ch.id, now) == pick.clip:
+        return math.ceil(pick.clip.duration + pick.recording.seconds)
+    reel = air.breaks
+    if reel is None or reel.suspended:
+        return None
+    used = used_in_rotation(air.store, st, reel, ch.id, now, include_today=True,
+                            reserved=air.pending_music(ch.id, now)).originals
+    lengths = [clip.duration for clip in reel.eligible(ch.id, now, st.tz())
+               if clip.rotation.kind == "original" and clip.original_sha256 not in used and clip.filename not in used
+               and reel.available(clip.filename)]
+    return math.ceil(min(lengths)) if lengths else None
+
+
+def _report(air: AirEngine, ch: ChannelConfig, now: float) -> int | None:
+    clip = air.weather.fill(air.store, ch.id, now, None) or air.traffic.fill(air.store, ch.id, now, None, request=False)
+    return math.ceil(clip.duration) if clip else None
+
+
+def _part(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot | None, slot_start: int,
+          key: str | None, now: float) -> int | None:
+    """The next reading unit with a playback copy: in a reading slot, or after the presenter's silence."""
+    readings = air.readings
+    if show is None or key is None or readings is None:
+        return None
+    if show.format is not SlotFormat.READING:
+        last = air.store.last_presenter_output(ch.id, slot_start)
+        if now - (slot_start if last is None else last) < st.reading_after_silence_seconds:
+            return None
+    cue = air._reading_cue(ch, readings.books, key, now)
+    if cue is None or any(voice_stamp(air.store.audio_dir, piece.filename) is None for piece in cue.unit):
+        return None
+    return math.ceil(cue.unit_seconds)
+
+
+def _opening(air: AirEngine, ch: ChannelConfig, show: ShowSlot | None, host: str | None,
+             listener: bool, slot_start: int, slot_end: int, key: str | None, now: float) -> int | None:
+    """The programme's opening music, offered only at an observed start and to a presenter's own first line.
+
+    Like `AirEngine._opening`, the queue is read from this programme's first item:
+    the clock cancels a previous programme's lines before it weighs the opening.
+    """
+    if show is None or show.format is not SlotFormat.HOSTED or host is None or key is None or listener:
+        return None
+    head = next((seg for seg in air.store.queued_segments(ch.id, limit=QUEUE_LOOKAHEAD)
+                 if air._belongs_to_programme(seg, ch, key, now)), None)
+    if head is not None and (head["speaker"] != host or head["is_panel"] or not air._voice_ready(head)):
+        return None
+    cue = air.music.opening(ch, show, slot_start, slot_end, now, air._programme_tick_at.get(ch.id))
+    return math.ceil(cue.seconds) if cue else None
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """The state the model is asked about, with what the analysis needs to name a difference."""
+
+    served: int
+    world: World
+    # A presenter's question waits for the panel's answer before it airs (RFC §6.1, the report row).
+    asked_ahead: bool
+    # The end that set `world.left`.
+    bound: Deadline
+
+
+def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
+          ended: dict | None, kept: dict | None) -> Reading:
+    """`served` and the channel state at the clock's decision point.
+
+    The tick has finished what had to end (`ended` is the segment that ended in
+    this tick) and has not started anything new (RFC #60381 §3.5). `kept` is
+    a `[[gap]]` song the clock ended at a beat to hand over to a line
+    (`AirEngine._music_exit`). The model plays a station song to its end (RFC
+    §6.1, B6), so for the model it is still on air. The opening and the signal
+    keep their beat exits (§3.5), so they are never kept.
+    """
+    tz = st.tz()
+    show, slot_start, slot_end = ch.current_show(now, tz)
+    host = air.effective_host(ch, now, tz)[0]
+    key = air._programme_key(ch, now)
+    cur = air.store.current_segment(ch.id)
+    on_air = (playing(air, cur) if cur is not None and not elapsed(cur, now)
+              else playing(air, kept) if kept is not None else Air.NOTHING)
+    head, panel, window, asked_ahead = _head(air, ch, st, key, host, slot_start, slot_end, now)
+    if head is Head.NONE and _chime_follows(air, ch, ended, host, slot_start, slot_end, now):
+        head = Head.CONTINUES
+    if panel is Panel.NONE:
+        if air._has_live_question(ch.id, now) and air._panel_blocks_programming(ch.id):
+            panel = Panel.WAITING
+        elif key is not None and air.pickup_holds_floor(ch.id, key, now):
+            panel = Panel.PICKUP
+    deadlines: list[tuple[float, Deadline]] = [(st.broadcast_day(now)[1], Deadline.DAY_END)]
+    if ch.shows:
+        deadlines.append((slot_end, Deadline.SLOT_END))
+    if (timed := _next_timed_minute(st, now)) is not None:
+        deadlines.append((timed, Deadline.TIMED_MINUTE))
+    if window is not None:
+        deadlines.append((now + window, Deadline.ANSWER_WINDOW))
+    deadline, bound = min(deadlines, key=lambda end: end[0])
+    listener = _listener(air, ch, st, show, slot_start, now)
+    served, occurrence = _occurrence(air, ch, st, now)
+    return Reading(served, World(
+        regime=_regime(air, ch, st, show, now),
+        occurrence=occurrence,
+        slot=(Slot.READING if show is not None and show.format is SlotFormat.READING
+              else Slot.HOSTED if host is not None else Slot.HOSTLESS),
+        head=head,
+        turn=(turn := air._host_turns.get(ch.id)) is not None and turn.lock.locked(),
+        panel=panel,
+        air=on_air,
+        left=max(0, math.floor(deadline - now)),
+        opening=_opening(air, ch, show, host, listener, slot_start, slot_end, key, now),
+        song=_song(air, ch, st, now),
+        # The station has no edited news to fill with yet (RFC §6.1, last row).
+        news=None,
+        report=_report(air, ch, now),
+        part=_part(air, ch, st, show, slot_start, key, now),
+        # No [[ambience]] recordings yet (RFC §4). A later stage adds them.
+        ambience=False,
+        listener=listener,
+    ), asked_ahead, bound)

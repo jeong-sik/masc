@@ -8,6 +8,11 @@ find searches title, summary, all revision authors, Task and Goal references,
 returning candidate ids and current revisions. Follow next_cursor with the same
 query; if matching artifacts or catalog diagnostics change, restart the search.
 published reads the latest immutable publication.
+url is a dashboard path, not a link a person can open. When the workspace has
+a public address, find, published and publish also return public_url: the
+dashboard page on that address, which asks for a login. published also reports
+shared, and while the artifact is shared, share_url, which opens without a
+login. Give a person public_url or share_url.
 open creates or returns the shared block draft for a Markdown publication
 revision (HTML publications and unsupported Markdown structures are refused).
 read returns the current blocks and derived thread anchor states, optionally

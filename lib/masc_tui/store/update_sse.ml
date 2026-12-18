@@ -167,6 +167,31 @@ let apply_host_disk_invalidation (m : Model.t) =
   let infra = Infra_store.invalidate_sandbox_list m.infra in
   ({ m with infra }, sandbox_list_read m infra)
 
+(* The server announces [provider_accounts] after a write that can change
+   the provider account list of a person. Two views draw the list: the
+   account overlay and the Keepers of a personal session. *)
+let shows_provider_accounts (m : Model.t) =
+  match m.nav.overlay with
+  | Some Nav.Account -> true
+  | Some
+      ( Nav.System_gate _ | Nav.Palette | Nav.Settings _ | Nav.Incidents
+      | Nav.Queue_context _ | Nav.Inline_action _ | Nav.Ask_answer | Nav.Help )
+  | None ->
+      Nav.equal_workspace m.nav.workspace Nav.Keepers
+      && Model.is_personal_keepers_mode m
+
+let reread_provider_accounts (m : Model.t) =
+  let account =
+    {
+      m.account with
+      provider_accounts = Observed.invalidate m.account.provider_accounts;
+    }
+  in
+  let next = { m with account } in
+  ( next,
+    if shows_provider_accounts next then View_fetches.provider_accounts_fetch next
+    else [] )
+
 (* A read of each pending login an announcement or a reconnect may have
    changed; the reply settles it or sets when to read next. *)
 let read_oauth_attempts ?keeper (m : Model.t) =
@@ -387,7 +412,10 @@ let reread_runtime_config (m : Model.t) =
         | Nav.System_gate _ )
     | None -> view_cmds
   in
-  refresh_scene ({ m with runtime; config }, cmds)
+  (* The runtime.toml also names the model of each Runtime in the provider
+     account list. *)
+  let next, account_cmds = reread_provider_accounts { m with runtime; config } in
+  refresh_scene (next, cmds @ account_cmds)
 
 let reread_provider_usage (m : Model.t) =
   let e = m.epoch in
@@ -538,6 +566,56 @@ let reread_gate (m : Model.t) =
   (* Global attention surface always stays fresh. *)
   let work = Work_store.invalidate_gate m.work in
   ({ m with work }, [ get_cmd e Cmd.Get_gate_pending ])
+
+let reread_connectors (m : Model.t) =
+  let runtime =
+    { m.runtime with connectors = Observed.invalidate m.runtime.connectors }
+  in
+  let cmds =
+    match m.nav.workspace with
+    | Nav.Runtime -> [ get_cmd m.epoch Cmd.Get_connectors ]
+    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+  in
+  ({ m with runtime }, cmds)
+
+(* Every Gate input and every Keeper tool call sends this. Only the Gate's
+   event list on the Runtime tools screen shows those events. *)
+let reread_gate_tool_events (m : Model.t) =
+  let runtime =
+    {
+      m.runtime with
+      gate_tool_events = Observed.invalidate m.runtime.gate_tool_events;
+    }
+  in
+  let next = { m with runtime } in
+  let shown =
+    Nav.equal_workspace next.nav.workspace Nav.Runtime
+    && Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_tools_usage
+    &&
+    match runtime.tools_subview with
+    | Runtime_store.Tools_quality_gate -> true
+    | Runtime_store.Tools_keeper_skills | Runtime_store.Tools_usage_calls
+    | Runtime_store.Tools_catalog_tree | Runtime_store.Tools_prompts_presets ->
+        false
+  in
+  (next, if shown then View_fetches.fetches_for_current_view next else [])
+
+(* The questions installed Add-ons ask the operator. Runtime and Pulse list
+   them. *)
+let reread_lane_addon_asks (m : Model.t) =
+  let runtime =
+    {
+      m.runtime with
+      lane_addon_asks = Observed.invalidate m.runtime.lane_addon_asks;
+    }
+  in
+  let cmds =
+    match m.nav.workspace with
+    | Nav.Runtime | Nav.Pulse ->
+        [ get_cmd m.epoch (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
+    | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+  in
+  ({ m with runtime }, cmds)
 
 let reread_lane_addons (m : Model.t) =
   let e = m.epoch in
@@ -847,7 +925,7 @@ let apply_observation_changed ~now (m : Model.t)
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
-  | `Keeper_composite | `Keeper_runtime_trace ->
+  | `Keeper_row | `Keeper_runtime_trace ->
       (match payload.scope with
        | `Keeper keeper -> keeper_row_changed ~now ~keeper ~may_end_turn:false m
        | `Workspace | `Operation _ | `Artifact _ ->
@@ -879,6 +957,7 @@ let apply_observation_changed ~now (m : Model.t)
       | `Workspace -> apply_sandbox_invalidation m
       | `Artifact _ -> (m, []))
   | `Host_disk -> apply_host_disk_invalidation m
+  | `Provider_accounts -> reread_provider_accounts m
   | `Keeper_memory_health -> reread_memory_health m
   | `Scheduled_automation -> reread_scheduled_automation m
   | `Tools | `Tool_metrics -> reread_tool_metrics m
@@ -906,7 +985,16 @@ let apply_observation_changed ~now (m : Model.t)
         if visible && Rbac_policy.can_fetch_get m.auth_session req then [get_cmd e req] else []
       in
       ({ m with work }, cmds)
-  | `Gate | `Gate_tool_events -> reread_gate m
+  (* The Gate query reads the queue, the rules and both modes at once. *)
+  | `Gate_queue | `Gate_policy -> reread_gate m
+  | `Gate_tool_events -> reread_gate_tool_events m
+  | `Gate_connector -> reread_connectors m
+  | `Installation_asks -> reread_lane_addon_asks m
+  (* The TUI follows these through the Keeper's own events (tool approval
+     waits, approval mode, asks, waiting list, event queue); reading on the
+     notice too would read twice. *)
+  | `Tool_approval_waits | `Tool_approval_mode | `Keeper_asks | `Keeper_queue ->
+      (m, [])
   | `Chat_operation -> (
       match payload.scope with
       | `Operation { keeper_name; _ } | `Keeper keeper_name ->
@@ -1181,9 +1269,48 @@ let apply_internal_agent_runs_changed (m : Model.t)
   let next = { m with runtime = rt } in
   (next, queue_cmds @ View_fetches.internal_agent_run_fetches next)
 
+(* A notice named a topic this build does not know: the server comes from
+   another build. The notice still says that something changed and not what, so
+   the screen reads what it shows again. The ledger names the topic once, so a
+   mismatch does not hide behind the reads and does not crowd the ledger on
+   every notice (RFC a-notice-names-the-read-that-changed §4.5). Either side
+   can be the older one, so the summary asks for one build on both. *)
+let unknown_topic_summary =
+  Say.make ~ko:"서버와 TUI 의 빌드가 다름 · 둘을 같은 빌드로 다시 띄우세요"
+    ~en:"Server and TUI builds differ · restart both from one build"
+
+(* The name comes from the wire, so %S keeps control characters escaped. *)
+let unknown_topic_detail name =
+  Printf.sprintf "%s topic %S"
+    (Sse_event.Workspace_dataset.kind_to_wire `Dashboard_observation)
+    name
+
+(* Every read the screen shows is asked again, with nothing marked stale.
+   Marking the domains stale also closes what the person opened and resets
+   paging, and a server of another build sends such names with most changes.
+   The rail's attention count is on every screen, so its reads go out on
+   every screen too. A hidden screen keeps what it last read until a notice
+   comes while it is shown. *)
+let apply_unknown_observation_topic (m : Model.t) name =
+  let m =
+    if Model.String_set.mem name m.unknown_observation_topics then m
+    else
+      Model.with_incident ~source:Health.Source_stream
+        ~summary:unknown_topic_summary ~detail:(unknown_topic_detail name)
+        ~status:Health.Retried
+        {
+          m with
+          unknown_observation_topics =
+            Model.String_set.add name m.unknown_observation_topics;
+        }
+  in
+  (m, View_fetches.fetches_for_whole_screen m)
+
 let apply_observer_event ~now (m : Model.t) = function
   | Wire_observer.Observation_changed payload ->
       apply_observation_changed ~now m payload
+  | Wire_observer.Observation_topic_unknown name ->
+      apply_unknown_observation_topic m name
   | Wire_observer.Dataset_changed notice -> apply_dataset_notice m notice
   | Wire_observer.Tui_dataset_changed dataset -> apply_tui_dataset m dataset
   | Wire_observer.Agent_core ev -> apply_agent_core m ev
@@ -1567,16 +1694,7 @@ let apply_observer_event ~now (m : Model.t) = function
               get_cmd m.epoch
                 (Cmd.Get_asks { keeper = None; include_resolved = false });
             ] ))
-  | Wire_observer.Gate_connector_changed _ ->
-      let runtime =
-        { m.runtime with connectors = Observed.invalidate m.runtime.connectors }
-      in
-      let cmds =
-        match m.nav.workspace with
-        | Nav.Runtime -> [ get_cmd m.epoch Cmd.Get_connectors ]
-        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
-      in
-      ({ m with runtime }, cmds)
+  | Wire_observer.Gate_connector_changed _ -> reread_connectors m
   | Wire_observer.Keeper_event_queue_changed _ ->
       (* A retained run can belong to a Keeper that is no longer the
          schedule's target. Keep the observation stale even off-screen. *)

@@ -7014,7 +7014,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       ~extraction:"lib/demo/demo_laws" ~listed:1 |> Result.get_ok
   in
   let old = { sample with rocq = R.Verified {
-      verified_at = sample.updated_at; coqc = "Coq"; ocaml = "5.3";
+      verified_at = sample.updated_at; prover = "Rocq"; ocaml = "5.3";
       inputs_sha256 = String.make 64 'a'; results = [suite, 2] } } in
   let newer = { sample with rocq = R.Stale (INPUTS_CHANGED, [suite]) } in
   let pending = deliver (deliver refreshed first (Ok old)) second (Error (Msg.Decode_error "old")) in

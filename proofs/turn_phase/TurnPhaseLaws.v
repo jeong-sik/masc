@@ -22,7 +22,7 @@
       The extracted resolver also covers routing, exhaustion, and the
       terminal error transition from prompting to finalizing. *)
 
-From Coq Require Import List.
+From Stdlib Require Import List.
 Import ListNotations.
 
 (* ── Extracted domain types ────────────────────────────────────────── *)

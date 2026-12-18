@@ -1,0 +1,187 @@
+"""What the broadcast clock asks masc-radio-decide, and what it answers.
+
+Stage 1 of the radio core RFC (#60381). The types mirror
+lib/radio_clock_wire: each enum lists the OCaml constructors in order, and
+each dataclass field is a key of the JSON line. `names()` is built from these
+types, so it equals the decider's first line only while both sides agree.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, fields
+from enum import StrEnum
+
+
+class Regime(StrEnum):
+    LIVE = "live"
+    HELD = "held"
+    OFF = "off"
+
+
+class Slot(StrEnum):
+    HOSTED = "hosted"
+    READING = "reading"
+    HOSTLESS = "hostless"
+
+
+class Head(StrEnum):
+    NONE = "none"
+    READY = "ready"
+    CONTINUES = "continues"
+
+
+class Panel(StrEnum):
+    NONE = "none"
+    WAITING = "waiting"
+    ANSWER_READY = "answer_ready"
+    PICKUP = "pickup"
+
+
+class Air(StrEnum):
+    NOTHING = "nothing"
+    AMBIENCE = "ambience"
+    OPENING = "opening"
+    QUEUE = "queue"
+    PANEL = "panel"
+    SONG = "song"
+    TIMED = "timed"
+    NEWS = "news"
+    READING = "reading"
+    REPORT = "report"
+
+
+class Action(StrEnum):
+    CONTINUE = "continue"
+    STOP = "stop"
+    SILENCE = "silence"
+    AMBIENCE = "ambience"
+    OPENING = "opening"
+    TIMED = "timed"
+    QUEUE = "queue"
+    PANEL = "panel"
+    REPORT = "report"
+    SONG = "song"
+    NEWS = "news"
+    READ = "read"
+
+
+class Deadline(StrEnum):
+    """Which end set `left` (RFC #60381 §3.1). Not sent to the model; the shadow log records it."""
+
+    DAY_END = "day_end"
+    SLOT_END = "slot_end"
+    TIMED_MINUTE = "timed_minute"
+    ANSWER_WINDOW = "answer_window"
+
+
+def _seconds(value: int | None, name: str) -> None:
+    if value is not None and value < 0:
+        raise ValueError(f"{name} is negative")
+
+
+@dataclass(frozen=True, slots=True)
+class Occurrence:
+    """A timed window that is open now and has a clip due."""
+
+    slot: int
+    paid: bool
+
+    def __post_init__(self) -> None:
+        _seconds(self.slot, "occurrence.slot")
+
+
+@dataclass(frozen=True, slots=True)
+class World:
+    """One channel at the moment the clock chooses. Lengths and `left` are whole seconds."""
+
+    regime: Regime
+    occurrence: Occurrence | None
+    slot: Slot
+    head: Head
+    turn: bool
+    panel: Panel
+    air: Air
+    left: int
+    opening: int | None
+    song: int | None
+    news: int | None
+    report: int | None
+    part: int | None
+    ambience: bool
+    listener: bool
+
+    def __post_init__(self) -> None:
+        for name, value in (("left", self.left), ("opening", self.opening), ("song", self.song),
+                            ("news", self.news), ("report", self.report), ("part", self.part)):
+            _seconds(value, f"world.{name}")
+
+    def as_json(self) -> dict[str, object]:
+        occurrence = None if self.occurrence is None else {"slot": self.occurrence.slot, "paid": self.occurrence.paid}
+        return {"regime": self.regime.value, "occurrence": occurrence, "slot": self.slot.value,
+                "head": self.head.value, "turn": self.turn, "panel": self.panel.value, "air": self.air.value,
+                "left": self.left, "opening": self.opening, "song": self.song, "news": self.news,
+                "report": self.report, "part": self.part, "ambience": self.ambience, "listener": self.listener}
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    served: int
+    world: World
+
+    def __post_init__(self) -> None:
+        _seconds(self.served, "served")
+
+    def line(self) -> str:
+        return json.dumps({"served": self.served, "world": self.world.as_json()}, separators=(",", ":"))
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    """The decider read the line and refused it, or answered something this side cannot read."""
+
+    reason: str
+
+
+def names() -> dict[str, list[str]]:
+    return {
+        "request": [f.name for f in fields(Request)],
+        "world": [f.name for f in fields(World)],
+        "occurrence": [f.name for f in fields(Occurrence)],
+        "regime": [m.value for m in Regime],
+        "slot": [m.value for m in Slot],
+        "head": [m.value for m in Head],
+        "panel": [m.value for m in Panel],
+        "air": [m.value for m in Air],
+        "action": [m.value for m in Action],
+    }
+
+
+def names_line() -> str:
+    return json.dumps({"names": names()}, separators=(",", ":"))
+
+
+def same_names(line: str) -> bool:
+    """True when the decider's first line names exactly the keys and values this side writes."""
+    try:
+        return json.loads(line) == {"names": names()}
+    except ValueError:
+        return False
+
+
+_ACTIONS = {action.value: action for action in Action}
+
+
+def answer(line: str) -> Action | Refusal:
+    try:
+        reply: object = json.loads(line)
+    except ValueError:
+        return Refusal("the answer is not JSON")
+    if isinstance(reply, dict) and len(reply) == 1:
+        match next(iter(reply.items())):
+            case ("action", str(name)) if name in _ACTIONS:
+                return _ACTIONS[name]
+            case ("error", str(reason)):
+                return Refusal(reason)
+            case _:
+                pass
+    return Refusal("the answer is neither an action nor an error")

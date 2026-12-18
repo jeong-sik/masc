@@ -62,9 +62,22 @@ type container = {
           manifest sets [None]. A declaration that names a package this server
           carries sets this server's digest of that package's image inputs
           ({!Lane_addon_config}), so its worker starts only from the image this
-          server's [masc exact-addon-setup] builds. *)
+          server's [masc carried-addon-setup] builds. *)
 }
-type execution = Container of container | Host_process of { max_reply_bytes : int }
+(** Where a [host_process] package's worker executable, the first word of its
+    command, is found. *)
+type command_lookup =
+  | As_written
+      (** A word with a [/] is read from the package folder; a bare name is
+          looked up on [PATH]. A manifest sets this. *)
+  | Beside_masc
+      (** Only a file of that name beside the MASC executable; [PATH] is not
+          read. A declaration that names a package this server carries sets
+          this ({!Lane_addon_config}), so the worker is the one installed with
+          this server (RFC server-carries-its-machine-addon-packages 3.4). *)
+type execution =
+  | Container of container
+  | Host_process of { max_reply_bytes : int; command_lookup : command_lookup }
 type refresh_policy = Every_hint | Source_changes
 type model_access = Model_disabled | Host_sampling
 type state_storage = Ephemeral | Persistent

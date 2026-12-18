@@ -707,8 +707,8 @@ module KeeperGeneratedMedia = struct
   let max_bytes_toml_key = "generated_media.max_bytes"
   let max_bytes_ceiling = 50 * 1024 * 1024
 
-  (** Maximum raw generated-media bytes accepted by the durable store and serve
-      route. Range: [1, 50 MiB]. The default is in the runtime.toml this build
+  (** Maximum raw generated-media bytes accepted by the durable store.
+      Range: [1, 50 MiB]. The default is in the runtime.toml this build
       carries, under [[generated_media]].
 
       @category Policies @ops_class operator *)

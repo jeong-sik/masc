@@ -723,6 +723,10 @@ let keeper_gate_replay_replay_outcome_before_consumption =
 
 let keeper_gate_replay_replay_effect_raised = "keeper.gate_replay.replay_effect_raised"
 
+let keeper_gate_replay_background_start_not_authorized =
+  "keeper.gate_replay.background_start_not_authorized"
+;;
+
 (* exec_policy.* — the short block reasons surfaced via
    [Exec_policy.block_reason_to_string] and the cwd sibling-dirs hint. *)
 let exec_policy_block_reason_empty_command = "exec_policy.block_reason.empty_command"

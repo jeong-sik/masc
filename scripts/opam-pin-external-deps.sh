@@ -269,7 +269,10 @@ readonly H2_SHA="d7601f201da809857f3878172eea513aaea498ac"
 # move together; eio_main has no change and stays the released one. Pinned as
 # version 1.3 so the lock constraints still hold. Remove the pins when masc
 # moves to an Eio release that carries both fixes.
-readonly EIO_SHA="3e27abc8e5384c623d27c8973f032990a0af510a"
+# The fork's eio_linux.opam also keeps opam-repository's `uring < 2.14.0` cap:
+# without it a fresh Linux switch takes uring 2.15.x and sched.ml in 1.3 does
+# not compile (Uring.Res.t vs int; RC run 50107616029).
+readonly EIO_SHA="aac006b27511da219861f62baf2b71a10e4aecbc"
 # tls-eio 2.1.5 + one commit: a TLS session hands its ciphertext to the flow
 # under it with a write. tls-eio 2.1.5 copies it from a string source, and a
 # socket takes such a source through Eio.Flow.Pi.simple_copy, 4096 bytes a

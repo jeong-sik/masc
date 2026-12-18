@@ -31,6 +31,8 @@ if not (HERE / "protocol.py").is_file():
 import airplay
 import report_excerpt
 from air import HANDOVER_SECONDS, THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
+from clock_decider import Decider
+from clock_shadow import ClockShadow
 from editorial import desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
@@ -107,6 +109,7 @@ from daily_studio import daily_loop
 from traffic import traffic_loop
 from weather_desk import weather_loop
 from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
+import same_recording
 from voice import DialogueChime, DialogueModel, DialogueVoices, HandoverTone, VoiceSynthesizer
 from voice_desk import VoiceDesk
 
@@ -152,6 +155,13 @@ ALLOW_STATION_MUSIC = {
         "scripted picks and replacements. A wording edit keeps "
         "the choice. After reselect, opt in again for the new recording if appropriate."
     ),
+}
+SAME_RECORDING = {
+    "type": "array", "items": {**STR, "maxLength": same_recording.ID_MAX_LEN},
+    "minItems": 1, "maxItems": same_recording.MAX_IDS,
+    "description": "Catalog IDs from radio_search of this same recording on Apple Music or YouTube, one per "
+                   "service. Apple Music listeners hear it in place of your pick. Omit live, video or "
+                   "remastered versions unless you are sure they are this recording.",
 }
 BREAK_NOTE = {
     **STR, "maxLength": 600,
@@ -329,6 +339,7 @@ TOOL_SPECS = {
                 "panel_report": PANEL_REPORT,
                 "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,
                 "break_note": BREAK_NOTE, "drop_invitation": BOOL, "drop_track": BOOL, "replacement_track_id": STR,
+                "same_recording": SAME_RECORDING,
                 "allow_station_music": ALLOW_STATION_MUSIC, "self_review": SELF_REVIEW},
                ("script_id", "revision", "text", "consent")),
     ),
@@ -449,6 +460,7 @@ TOOL_SPECS = {
             "consent": BOOL,
             "channel": STR,
             "track_id": STR,
+            "same_recording": SAME_RECORDING,
             "listen_for": {**STR, "maxLength": 180},
             "break_note": BREAK_NOTE,
             "self_review": SELF_REVIEW,
@@ -471,6 +483,7 @@ TOOL_SPECS = {
         "An intro accepts {song} and {previous_song} as in radio_speak and requires consent=true.",
         closed({
             "track_id": STR,
+            "same_recording": SAME_RECORDING,
             "channel": STR,
             "queue_revision": QUEUE_REVISION,
             "intro": {**STR, "maxLength": 600},
@@ -549,6 +562,7 @@ TOOL_SPECS = {
             "consent": BOOL,
             "text": {**STR, "maxLength": 600},
             "track_id": STR,
+            "same_recording": SAME_RECORDING,
             "listen_for": {**STR, "maxLength": 180},
             "reason": {**STR, "maxLength": 160},
         }, ("offer_id", "decision")),
@@ -2774,6 +2788,7 @@ class RadioWorker:
                            "observation": plain(note["observation"]), "change": plain(note["change"])}
         allow_station_music = (require_bool(args["allow_station_music"], "allow_station_music")
                                if "allow_station_music" in args else None)
+        same = same_recording.parse_ids(args["same_recording"]) if "same_recording" in args else None
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
 
         st = self.config.station
@@ -2834,6 +2849,7 @@ class RadioWorker:
                     drop_listen_for=require_bool(args.get("drop_listen_for", False), "drop_listen_for"),
                     replacement_track_id=require_str(args["replacement_track_id"], "replacement_track_id")
                     if "replacement_track_id" in args else None,
+                    same_recording=same,
                 )
             else:
                 result = self.air.scripts.cancel(actor, sid, revision)
@@ -2925,7 +2941,7 @@ class RadioWorker:
                     panel_reply_id=token(args["panel_reply_id"]) if "panel_reply_id" in args else None,
                     self_review=self_review,
                     break_note=break_note, report=report, allow_station_music=allow_station_music,
-                    queue_revision=revision,
+                    queue_revision=revision, same_recording=same,
                     mark_effect=mark_effect,
                 )
 
@@ -2939,7 +2955,7 @@ class RadioWorker:
                     actor=actor, track_id=track_id, channel=ch_id, intro=intro, queue_revision=revision,
                     break_note=break_note, allow_station_music=allow_station_music,
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
-                    consent=consent, request_id=request_id, mark_effect=mark_effect,
+                    consent=consent, request_id=request_id, same_recording=same, mark_effect=mark_effect,
                 )
 
             case "radio_inbox":
@@ -3014,6 +3030,7 @@ class RadioWorker:
                     track_id=track_id,
                     listen_for=listen_for,
                     reason=reason,
+                    same_recording=same,
                     mark_effect=mark_effect,
                 )
 
@@ -3723,9 +3740,18 @@ def _break_revision(data_dir: Path | None):
 
 async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous):
     # Validate in the background. Mutate the live pointer only on the air loop.
+    # A change of timed_minutes checks the same file again: its minutes must still fit.
+    try:
+        # Reading the station can reload dynamic channels from the store.
+        minutes = air.config.station.timed_minutes
+    except sqlite3.Error as exc:
+        # The reel did not change. The next pass reads the minutes again.
+        LOG.warning("Station settings unread (%s). Station library check waits.", type(exc).__name__)
+        return previous
     try:
         revision = _break_revision(data_dir)
-        if revision == previous and not air.breaks_error and (revision is not None or not air.uses_station_breaks):
+        seen = (revision, minutes)
+        if seen == previous and not air.breaks_error and (revision is not None or not air.uses_station_breaks):
             return previous
         if revision is not None and air.store.get_meta("station_reel_required") != "yes":
             air.store.set_meta("station_reel_required", "yes")
@@ -3735,7 +3761,8 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
         except sqlite3.Error:
             LOG.warning("Duration cache unavailable. Measuring the library again.")
             measurements = {}
-        replacement = await asyncio.to_thread(load_breaks, data_dir, air.store.audio_dir, measurements=measurements)
+        replacement = await asyncio.to_thread(load_breaks, data_dir, air.store.audio_dir, timed_minutes=minutes,
+                                              measurements=measurements)
         if replacement is None and air.uses_station_breaks:
             raise ValueError("Active station library was removed")
         if revision != _break_revision(data_dir):
@@ -3770,7 +3797,7 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
                     LOG.warning("Playing validated station clips without duration cache (%s)", type(exc).__name__)
         air.breaks = replacement
         air.breaks_error = False
-        return revision
+        return seen
     except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError) as exc:
         if not air.breaks_error:
             LOG.error("Station calendar unavailable (%s). Using station IDs.", type(exc).__name__)
@@ -4019,6 +4046,8 @@ async def run_station(args, sock):
         await air.music.refresh()
         revision = await reload_station_breaks(air, args.data_dir, None)
         reading_revision = await reload_readings(air, args.data_dir, None)
+        if decide := getattr(args, "decide", None):
+            air.shadow = ClockShadow(Decider(decide), args.state_dir)
         # Bind the installed media capabilities before reconciling any reviewed excerpts.
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes)
         air.reconcile_on_boot()
@@ -4107,6 +4136,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--media-dir", type=Path, help="Optional local images/video/audio folder allowed for Keeper vault registration")
     parser.add_argument("--mode", choices=("live", "rehearsal", "off"), default=None)
     parser.add_argument("--ffmpeg", type=str)
+    parser.add_argument("--decide", type=str,
+                        help="masc-radio-decide. The clock records the model's choice beside its own (RFC #60381 stage 1)")
     parser.add_argument("--elevenlabs-key-file", type=Path)
     parser.add_argument("--dialogue-chime", action="store_true",
                         help="Use station chimes for late guest replies and notices too long for a show change")

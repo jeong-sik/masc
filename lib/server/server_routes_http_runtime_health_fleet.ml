@@ -612,14 +612,6 @@ let keeper_fleet_runtime_resolution_base_fields
       ~paused_keepers_json
       ()
   in
-  let disk_observation =
-    match base_path with
-    | Some base_path ->
-      Keeper_disk_pressure.snapshot_json
-        ~masc_root:(Common.masc_dir_from_base_path ~base_path)
-        ()
-    | None -> `Null
-  in
   let fields =
     [ "keeper_fibers", `Int keeper_fibers
     ; "paused_keepers", `Int (paused_keeper_count paused_keepers_json)
@@ -627,7 +619,6 @@ let keeper_fleet_runtime_resolution_base_fields
     ; ( "fd_observation"
       , Keeper_fd_pressure.runtime_state_json ~active_keepers:keeper_fibers
           () )
-    ; "disk_observation", disk_observation
     ; "keeper_fleet_safety", fleet_safety
     ; "keeper_owner", keeper_owner_health_json ()
     ; "keeper_board_event_collection", keeper_board_event_collection_health_json ()

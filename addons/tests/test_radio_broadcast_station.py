@@ -3539,7 +3539,7 @@ const sandbox = {
   fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(16) }),
   document: { getElementById: (id) => elements[id] || null, head: { appendChild() {} } },
   window: {
-    location: { origin: "https://radio.crying.pictures" },
+    location: { origin: "https://radio.example.com" },
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (id) => clearTimeout(id),
     requestAnimationFrame: () => 1,
@@ -3791,7 +3791,7 @@ const sandbox = {
   clearTimeout,
   requestAnimationFrame: () => 0,
   addEventListener() {},
-  location: { origin: "https://radio.crying.pictures" },
+  location: { origin: "https://radio.example.com" },
 };
 sandbox.window = sandbox;
 vm.runInNewContext(PLAYER_JS, sandbox);

@@ -2,7 +2,7 @@
     Automatic turn completions and schedule withdrawals have canonical
     addresses. Only an operator can claim or replay an external request.
     A retired id alone cannot prove a replay. *)
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 Import ListNotations.
 
 Inductive issuer := Operator | Scheduled | Turn.

@@ -1,5 +1,6 @@
 (** What each running Slack app's gateway has learned: its connection phase,
-    the bot identity from [auth.test], its workspace id and its startup error
+    the bot identity from [auth.test], its workspace id, the scopes Slack
+    granted its bot token, and its startup error
     (RFC a-keeper-has-its-own-slack-app §3.2, §3.3).
 
     In-memory only, so every app starts each process with no entry. An app
@@ -16,6 +17,10 @@ type entry = private {
   ready : Channel_gate_connector.ready_info option;
   workspace_id : string option;
   startup_error : string option;
+  granted_scopes : string list option;
+      (** The scopes Slack named for the bot token when the app last opened
+          ({!Slack_rest_client.auth_test_ok.granted_scopes}). [None] until
+          then, or when the answer had no [x-oauth-scopes] header. *)
 }
 
 val find : Slack_app.t -> entry
@@ -38,9 +43,16 @@ val set_workspace_id : Slack_app.t -> string option -> unit
 val set_startup_error : Slack_app.t -> string option -> unit
 (** Announces when the value differs from the stored one. *)
 
+val set_granted_scopes : Slack_app.t -> string list option -> unit
+(** Announces when the value differs from the stored one. The shared app
+    clears it with [None] when it starts to open. A Keeper app needs no clear:
+    {!upsert_keeper_app} and {!begin_keeper_app_load} drop its entry before it
+    opens. Either way a new token never shows the old token's scopes. *)
+
 val reset_shared_app : unit -> unit
 (** Atomically clear the shared app's live socket observation ([connection],
-    [ready], [workspace_id]), [shared_app_id], and [shared_opened] while
+    [ready], [workspace_id], [granted_scopes]), [shared_app_id], and
+    [shared_opened] while
     preserving any recorded [startup_error] and all dedicated Keeper apps,
     then announce ({!Gate_connector_announce.changed}). Called when shared
     credentials are rotated/deleted or the Slack connector is disabled so
@@ -154,6 +166,7 @@ type keeper_app_snapshot = {
   entry : Slack_app.keeper_app_entry;
   gateway_state : Slack_gateway_state.connection_state;
   workspace_id : string option;
+  granted_scopes : string list option;
 }
 
 (** One atomic observation of the shared Slack app, every Keeper app file,
@@ -198,9 +211,28 @@ val route_token :
   keeper_name:string ->
   (Slack_app.keeper_route * string, Slack_app.token_error) result
 (** Atomic single-snapshot read of the Keeper's current route and the bot
-    token belonging to that route. Callers that validate a destination against
-    {!Channel_gate_slack_state.of_keeper} use this so token selection cannot
-    silently cross between {!Slack_app.Own_app} and {!Slack_app.Shared_rows}. *)
+    token belonging to that route. A caller that chose its destination through
+    {!Channel_gate_slack_state.of_keeper} asks {!token_for_chosen_route}
+    instead, so token selection cannot silently cross between
+    {!Slack_app.Own_app} and {!Slack_app.Shared_rows}. *)
+
+type chosen_route_error =
+  | Token_unavailable of Slack_app.token_error  (** {!route_token} gave no token. *)
+  | Route_changed
+      (** The Keeper's route is no longer the one its target was chosen under. *)
+
+val token_for_chosen_route :
+  keeper_name:string ->
+  chosen:Slack_app.keeper_route ->
+  (string, chosen_route_error) result
+(** The bot token for a Slack target chosen under [chosen] by
+    {!Channel_gate_slack_state.of_keeper}, read as {!route_token} reads it.
+    The target and the token come from two readings, and an app file added or
+    removed between them ({!upsert_keeper_app}, {!remove_keeper_app}) changes
+    the route. The target would then go out with the other app's bot token, so
+    [Route_changed] refuses it. *)
+
+val chosen_route_error_to_string : chosen_route_error -> string
 
 val keeper_app_problems : unit -> string list
 (** The folder problems, then one line per Keeper app file that did not

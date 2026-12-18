@@ -195,7 +195,8 @@ class Install(InstallCase):
         published = Path(str(self.declaration()[1]["manifest_path"])).parent
         state = self.root / "state"   # the host names and creates this directory before it starts the worker
         state.mkdir()
-        abilities = {"str": 15, "dex": 12, "con": 14, "int": 10, "wis": 8, "cha": 13}
+        abilities = [{"ability": ability, "score": score}
+                     for ability, score in {"str": 15, "dex": 12, "con": 14, "int": 10, "wis": 8, "cha": 13}.items()]
         requests = "".join(json.dumps(request) + "\n" for request in (
             {"jsonrpc": "2.0", "id": 1, "method": "initialize",
              "params": {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -215,9 +216,9 @@ class Install(InstallCase):
         self.assertEqual(replies[1]["result"]["structuredContent"]["status"], "confirmed", replies[1])
         log = (state / "trpg-table" / "log.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual([event["kind"] for event in json.loads(log[0])["events"]],
-                         ["campaign_opened", "theme_chosen", "narration_requested"])
+                         ["campaign_opened", "narration_requested"])
         self.assertEqual(sorted(path.name for path in published.iterdir() if path.is_dir()),
-                         ["prompts", "schemas", "screen", "skills"])
+                         ["prompts", "rulesets", "schemas", "screen", "skills"])
 
     def test_an_unreadable_neighbour_declaration_does_not_hide_this_one(self):
         (self.config / "lane-addons").mkdir()

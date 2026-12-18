@@ -26,10 +26,8 @@ function makeAsk(declarationId: string, askId: string): LaneAddonAskRow {
     declaration_id: declarationId,
     ask_id: askId,
     title: `Ask ${askId}`,
-    asked_at: 1_700_000_000,
     context: null,
-    questions: [{ id: 'q1', prompt: 'Continue?' }],
-    resolution: { state: 'open' },
+    questions: [{ questionId: 'q1', header: 'Continue', prompt: 'Continue?', mode: 'single', freeTextHint: null, choices: [] }],
   }
 }
 

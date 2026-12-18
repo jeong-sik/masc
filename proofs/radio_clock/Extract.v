@@ -1,7 +1,7 @@
 (** Durations are nonnegative seconds, so [nat] becomes [int]. The proof-only
     enumeration stays out of the extracted module. *)
 
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascRadioClock Require Import RadioClockLaws.
 
 Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f98802e129111ddd30dd8e525749edab>>
+ * @generated SignedSource<<0186ad42363f2ce4b9fd2db8ebde9674>>
  * @lightSyntaxTransform
  */
 
@@ -19,6 +19,7 @@ export type KeeperAsksOpenQuery$data = {
       readonly askedAt: number;
       readonly context: string | null | undefined;
       readonly keeper: string;
+      readonly pushedToOperator: boolean | null | undefined;
       readonly questions: ReadonlyArray<{
         readonly choices: ReadonlyArray<{
           readonly choiceId: string;
@@ -26,7 +27,6 @@ export type KeeperAsksOpenQuery$data = {
           readonly label: string;
         }>;
         readonly freeText: {
-          readonly allowed: boolean;
           readonly hint: string | null | undefined;
         };
         readonly header: string;
@@ -135,6 +135,13 @@ v2 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "pushedToOperator",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "context",
                 "storageKey": null
               },
@@ -189,13 +196,6 @@ v2 = [
                     "name": "freeText",
                     "plural": false,
                     "selections": [
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "allowed",
-                        "storageKey": null
-                      },
                       {
                         "alias": null,
                         "args": null,
@@ -347,16 +347,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "66a4483507c849a176c496641e0f4e65",
+    "cacheID": "ac151155b14ef21c9944d21afd4edc3d",
     "id": null,
     "metadata": {},
     "name": "KeeperAsksOpenQuery",
     "operationKind": "query",
-    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeper\n        askedAt\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeper\n        askedAt\n        pushedToOperator\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "dba7a2d623b8ba52bf81af0dfe73c5a5";
+(node as any).hash = "df095dd19630e90077b57b84a74bd4e6";
 
 export default node;

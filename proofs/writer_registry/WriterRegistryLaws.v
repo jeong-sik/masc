@@ -1,7 +1,7 @@
 (** One Keeper in the process writer registry. Membership is sampled
     independently of the table. A candidate does not own files until
     its reservation is visible AND a subsequent sample succeeds. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 Set Implicit Arguments.
 

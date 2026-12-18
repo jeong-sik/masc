@@ -82,6 +82,7 @@ type runtime_handler =
   | Tool_peer_artifact
   | Tool_artifact_read
   | Tool_skill_validate
+  | Tool_identity_link
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish
@@ -222,6 +223,7 @@ let runtime_handler_to_string = function
   | Tool_peer_artifact -> "keeper_artifact_transfer"
   | Tool_artifact_read -> "tool_artifact_read"
   | Tool_skill_validate -> "tool_skill_validate"
+  | Tool_identity_link -> "tool_identity_link"
   | Tool_artifact_draft -> "tool_artifact_draft"
   | Tool_artifact_publish -> "tool_artifact_publish"
   | Tool_skill_publish -> "tool_skill_publish"
@@ -293,6 +295,7 @@ let lane_addon_export = function
   | Tool_peer_artifact
   | Tool_artifact_read
   | Tool_skill_validate
+  | Tool_identity_link
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish
@@ -380,7 +383,7 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   | Tool_keeper_code_query_dispatch -> Some Keeper_tool_reach.Sandbox
   (* Projections of what the process holds, and stores under the base path. *)
   | Tool_lane_status | Tool_tools_list | Tool_capability_search | Tool_context_status
-  | Tool_artifact_read | Tool_skill_validate | Tool_artifact_draft | Tool_artifact_publish
+  | Tool_artifact_read | Tool_skill_validate | Tool_identity_link | Tool_artifact_draft | Tool_artifact_publish
   | Tool_skill_publish | Tool_skill_update | Tool_workspace_memory_read | Tool_memory_search | Tool_memory_select
   | Tool_memory_retract | Tool_memory_write | Tool_constitution_write
   | Tool_constitution_read | Tool_constitution_remove | Tool_wiki_search | Tool_wiki_read
@@ -646,6 +649,7 @@ let descriptor
       | Tool_peer_artifact
   | Tool_artifact_read
       | Tool_skill_validate
+      | Tool_identity_link
       | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
       | Tool_skill_update
       | Tool_workspace_memory_read
@@ -1973,6 +1977,20 @@ let internal_descriptors : t list =
       ~ordinary_execution_mode:Concurrent
       ~policy:(read_only_in_process_policy ())
       ~handler:Tool_skill_validate
+      ()
+  ; in_process_descriptor_with_schema_source
+      ~capability_identity:Internal_name_identity
+      ~keeper_model_projection:Internal_name
+      ~input_schema_source:Canonical_registry
+      ~id:"keeper.identity.link"
+      ~name:Keeper_runtime_schemas_toml.identity_link.name
+      ~description:Keeper_runtime_schemas_toml.identity_link.description
+      ~input_schema:Keeper_runtime_schemas_toml.identity_link.input_schema
+      (* Concurrent: it reads declarations and catalog directories and
+         writes nothing. *)
+      ~ordinary_execution_mode:Concurrent
+      ~policy:(read_only_in_process_policy ())
+      ~handler:Tool_identity_link
       ()
   ; in_process_descriptor_with_schema_source
       ~capability_identity:Internal_name_identity

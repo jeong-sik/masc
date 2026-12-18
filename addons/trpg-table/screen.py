@@ -12,7 +12,7 @@ import unicodedata
 from typing import Mapping
 
 from exports import OPEN
-from rules import DIE, Ability, Check
+from rules import Check
 from table import Table
 from themes import Ink
 
@@ -22,6 +22,8 @@ WIDTH = 78
 # its own way, so layout() names them to it.
 RULE, FULL, EMPTY = "─", "█", "░"
 HISTORY = 6
+# The guide for the person who sets the table up and plays at it, as a path in the masc repository.
+GUIDE = "docs/guides/trpg-table.md"
 Line = dict[str, object]
 
 
@@ -46,7 +48,6 @@ class Words:
     success: str
     failure: str
     waiting_for: str
-    abilities: Mapping[str, str]
 
 
 KO = Words(
@@ -54,16 +55,14 @@ KO = Words(
     down="쓰러짐", operator="운영자",
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",
-    success="성공", failure="실패", waiting_for="선언을 기다리는 자리",
-    abilities={"str": "힘", "dex": "민", "con": "체", "int": "지", "wis": "지혜", "cha": "매력"})
+    success="성공", failure="실패", waiting_for="선언을 기다리는 자리")
 EN = Words(
     title="TRPG table", round="round", situation="Situation", question="Question", difficulty="DC", party="Party",
     down="down", operator="operator",
     items="Items", declarations="Declarations and dice", history="Earlier scenes",
     waiting="Waiting for the operator's answer", narrating="The next scene is being narrated",
     opening="The first scene is being narrated", ended="ended", success="success",
-    failure="failure", waiting_for="Still to declare",
-    abilities={"str": "STR", "dex": "DEX", "con": "CON", "int": "INT", "wis": "WIS", "cha": "CHA"})
+    failure="failure", waiting_for="Still to declare")
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
 
 
@@ -169,13 +168,21 @@ def shown_rounds(table: Table) -> list[int]:
     return sorted({d.round_no for d in table.declarations if d.round_no >= table.round_no - 1})
 
 
+def rolled(table: Table, roll: Check) -> tuple[str, str]:
+    """What a check rolled, as dice are written: the dice (d20, 2d6) and the face of each."""
+    dice = table.ruleset.dice
+    return (f"d{dice.sides}" if dice.count == 1 else f"{dice.count}d{dice.sides}",
+            "+".join(str(value) for value in roll.dice))
+
+
 def dice(table: Table | None) -> list[dict[str, object]]:
     """Every die the screen shows, for the page to draw under the lines: the
-    value it landed on, whose roll of which round it is, and the lines that
-    tell what came of it. A seat that held back rolled nothing."""
+    value it landed on, whose roll of which round it is and which of its dice,
+    and the lines that tell what came of it, under the last die of the roll.
+    A seat that held back rolled nothing."""
     if table is None:
         return []
-    words = words_of(table)
+    words, sides = words_of(table), table.ruleset.dice.sides
     out: list[dict[str, object]] = []
     for round_no in shown_rounds(table):
         for declaration in (d for d in table.declarations if d.round_no == round_no):
@@ -183,28 +190,39 @@ def dice(table: Table | None) -> list[dict[str, object]]:
             if roll is None:
                 continue
             word, ink = came_of(words, roll)
-            out.append({"sides": DIE, "value": roll.die, "round": round_no, "seat": declaration.seat,
-                        "told": [said(f"d{DIE} {roll.die} {roll.modifier:+d} = {roll.total}"),
-                                 said(f"{words.difficulty} {roll.dc} {word}", ink)]})
+            notation, faces = rolled(table, roll)
+            told = [said(f"{notation} {faces} {roll.modifier:+d} = {roll.total}"),
+                    said(f"{words.difficulty} {roll.dc} {word}", ink)]
+            out.extend({"sides": sides, "value": value, "round": round_no, "seat": declaration.seat, "index": index,
+                        "told": told if index == len(roll.dice) - 1 else []}
+                       for index, value in enumerate(roll.dice))
     return out
 
 
 def lines(table: Table | None) -> list[Line]:
     """The screen of the table as it stands, top line first."""
     if table is None:
-        # No campaign names a language yet.
+        # No campaign names a language yet. The person looking at this screen is the one who opens the
+        # campaign, so it says the two ways to, and where the guide is.
         return [said(EN.title, Ink.CYAN), blank(),
-                said(f"No campaign is open. The game master opens one with {OPEN}.", Ink.GREY)]
+                said("No campaign is open. To open one:", Ink.GREY),
+                said(f"  - Tell the game master Keeper the premise. It opens it with {OPEN}."),
+                said("  - Or choose this table in the Dashboard, Lanes > Add-ons, and run Open."),
+                blank(),
+                said(f"How to play: {GUIDE} in the masc repository.", Ink.GREY)]
     words = words_of(table)
-    # Before the first scene no round is being played, so the title names none.
-    title = words.title if table.scene is None else f"{words.title}  ·  {words.round} {table.round_no}"
-    out: list[Line] = [said(title, Ink.CYAN), rule(words.party)]
+    # The title names the rules the campaign is played by, and the round once one is played: before
+    # the first scene there is none. A ruleset's title has no length of its own, so the title wraps.
+    title = f"{words.title}  ·  {table.ruleset.title.in_language(table.language)}"
+    title = title if table.scene is None else f"{title}  ·  {words.round} {table.round_no}"
+    out: list[Line] = [*(said(text, Ink.CYAN) for text in fitting("", title)), rule(words.party)]
     for member in table.characters:
-        scores = " ".join(f"{words.abilities[a.value]}{member.abilities.score(a)}" for a in Ability)
+        scores = " ".join(f"{a.short.in_language(table.language)}{member.abilities.score(a.id)}"
+                          for a in table.ruleset.abilities)
         state = words.down if member.down else words.operator if member.operator else ""
+        most = table.max_hp_of(member)
         out.extend(said(text, Ink.RED if member.down else None) for text in fitting(
-            f"  {member.name}  ", f"HP {health(member.hp, member.max_hp)} {member.hp}/{member.max_hp}"
-            f"  {scores}  {state}"))
+            f"  {member.name}  ", f"HP {health(member.hp, most)} {member.hp}/{most}  {scores}  {state}"))
         if member.items:
             out.extend(said(text, Ink.GREY) for text in fitting(f"      {words.items}: ", ", ".join(member.items)))
     out.append(rule(words.history))
@@ -234,7 +252,8 @@ def lines(table: Table | None) -> list[Line]:
                 # The operator's seat holds back with the reason in its declaration.
                 continue
             word, ink = came_of(words, roll)
-            out.append(said(f"        d{DIE} {roll.die:>2} {roll.modifier:>+3d} = {roll.total:>3}"
+            notation, faces = rolled(table, roll)
+            out.append(said(f"        {notation} {faces:>2} {roll.modifier:>+3d} = {roll.total:>3}"
                             f"   {words.difficulty} {roll.dc}   {word}", ink))
     owing = table.undeclared()
     if owing:

@@ -148,6 +148,8 @@ let is_allowed_row_field = function
   | "conversation_id"
   | "external_message_id"
   | "workspace_id"
+  | "sender_workspace_id"
+  | "dashboard_sender"
   | "speaker_id"
   | "speaker_name"
   | "speaker_authority"
@@ -269,7 +271,7 @@ let check_passive_quote quote =
 
 let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_call_id
     ?execution_id ?tool_call_name ?surface ?conversation_id ?external_message_id ?workspace_id
-    ?speaker
+    ?sender_workspace_id ?dashboard_sender ?speaker
     ?audio ?blocks ?mentions ?turn_ref ?reply_capture ?failure_kind
     ?stream_lifecycle ?approval_lifecycle ?provenance ?(disposition = Conversation)
     ?passive_quote ()
@@ -346,6 +348,9 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
     @ Json_util.string_field_if_present "conversation_id" conversation_id
     @ Json_util.string_field_if_present "external_message_id" external_message_id
     @ Json_util.string_field_if_present "workspace_id" workspace_id
+    @ Json_util.string_field_if_present "sender_workspace_id" sender_workspace_id
+    @ Json_util.string_field_if_present "dashboard_sender"
+        (Option.map Authz_types.User_id.to_string dashboard_sender)
     @ speaker_fields speaker
     @ audio_fields audio
     @ blocks_fields blocks

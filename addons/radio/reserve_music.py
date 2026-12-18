@@ -17,7 +17,7 @@ from string import Formatter
 
 import reserve_desk
 from audio_files import AudioStamp
-from models import (AIR_TICK_SECONDS, TIMED_REST_SECONDS, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
+from models import (AIR_TICK_SECONDS, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
                     TrackSource, handle, plain, read_private_file, slug, speech_label, spoken)
 from song_rotation import expand, used_in_rotation
 from station_breaks import Rotation, StationClip
@@ -233,7 +233,7 @@ class MusicReserve:
             return None
         day, midnight = st.broadcast_day(now)
         deadline = min(end if ch.shows else midnight, midnight)
-        if timed := air.breaks.next_timed_at(ch.id, now, tz):
+        if timed := air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds):
             deadline = min(deadline, timed)
         head = air.store.next_queued(ch.id)
         if head:
@@ -276,10 +276,7 @@ class MusicReserve:
 
     @staticmethod
     def _reserved(air, channel, now):
-        reserved = air.scripts.pending_tracks(channel, now)
-        if air.config.station.request_hold_seconds:
-            reserved = reserved | air.store.pending_request_tracks(channel)
-        return reserved
+        return air.scripts.pending_tracks(channel, now) | air.store.pending_request_tracks(channel)
 
     @staticmethod
     def _held(air, channel, now):
@@ -474,10 +471,11 @@ class MusicReserve:
 
     @staticmethod
     def due_spot(air, ch, now, remaining):
+        st = air.config.station
         return air.breaks.select(
-            ch.id, music=False, timed=True, now=now, tz=air.config.station.tz(), remaining=remaining,
+            ch.id, music=False, timed_window=st.timed_window_seconds, now=now, tz=st.tz(), remaining=remaining,
             last_slot=air.store.last_station_slot(ch.id),
-            recent_timed=air.store.recent_timed_clips(ch.id, now - TIMED_REST_SECONDS),
+            recent_timed=air.store.recent_timed_clips(ch.id, now - st.timed_rest_seconds),
         )
 
     @staticmethod
@@ -490,9 +488,10 @@ class MusicReserve:
         if not air.breaks or deadline is None or now + duration > min(end, deadline):
             return False
         return not air.breaks.missed_opening(
-            StationClip("", "", "", duration, None), channel=ch.id, now=now, tz=tz, remaining=end - now,
+            StationClip("", "", "", duration, None), channel=ch.id, now=now, tz=tz,
+            window=st.timed_window_seconds, rest=st.timed_rest_seconds, remaining=end - now,
             last_slot=air.store.last_station_slot(ch.id),
-            recent_timed=air.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS),
+            recent_timed=air.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds),
         )
 
     def expired(self, air, ch, seg, now):
@@ -508,7 +507,8 @@ class MusicReserve:
         if air.breaks and air.store.is_panel_reserve(ch.id, seg["id"]):
             # The private conversation still holds the mic after the song.
             # A spot added during the intro cannot rely on that later cut.
-            timed = air.breaks.next_timed_at(ch.id, now, air.config.station.tz())
+            st = air.config.station
+            timed = air.breaks.next_timed_at(ch.id, now, st.tz(), st.timed_window_seconds)
             if (timed is not None and now + seg["duration"] + AIR_TICK_SECONDS > timed
                     or self.due_spot(air, ch, now, row[0] - now)):
                 return True

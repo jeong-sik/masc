@@ -34,9 +34,9 @@ let commit zone ~person event =
 (* An id that the snapshot already names, live or unlinked, is drawn again. On
    the last attempt it goes to the zone all the same, which refuses it as
    used. *)
-let link zone ~person ~draw identity =
-  let team_id = Oidc_slack.team_id identity in
-  let slack_user_id = Oidc_slack.slack_user_id identity in
+let link zone ~person ~draw account =
+  let team_id = Slack_account.team_id account in
+  let slack_user_id = Slack_account.slack_user_id account in
   let rec go left =
     let* link_id =
       Result.map_error (fun error -> Id_not_drawn error) (Slack_link_id.of_string (draw ()))
@@ -63,14 +63,17 @@ let unlink zone ~person link_id =
 
 type owner_refusal =
   | Not_linked
-  | Link_revocation_pending
+  | Link_revocation_pending of User_id.t
   | Principal_inactive of User_id.t
   | Principal_revocation_pending of User_id.t
 
 let owner_refusal_to_string = function
   | Not_linked -> "no live link names the Slack account"
-  | Link_revocation_pending ->
-    "an unlink of the link of the Slack account was given up before it reached the log"
+  | Link_revocation_pending user_id ->
+    Printf.sprintf
+      "an unlink of the link of the Slack account to the person %s was given up before it \
+       reached the log"
+      (User_id.to_string user_id)
   | Principal_inactive user_id ->
     Printf.sprintf "the person %s of the Slack account is disabled" (User_id.to_string user_id)
   | Principal_revocation_pending user_id ->
@@ -85,7 +88,7 @@ let owner (trusted : Authz_zone.trusted) ~team_id ~slack_user_id =
   | None -> Error Not_linked
   | Some (link_id, user_id) ->
     (match Authz_state.revocation state (Subject.Slack_link link_id) with
-     | Revocation_state.Pending -> Error Link_revocation_pending
+     | Revocation_state.Pending -> Error (Link_revocation_pending user_id)
      | Revocation_state.Not_pending ->
        if not (Authz_principal_state.is_active state.principals user_id)
        then Error (Principal_inactive user_id)

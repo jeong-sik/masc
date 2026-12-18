@@ -38,7 +38,7 @@ class CompositionReportTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, b"")
 
-    @unittest.skipUnless(shutil.which("coqc") and shutil.which("ocamlopt"),
+    @unittest.skipUnless(shutil.which("rocq") and shutil.which("ocamlopt"),
                          "requires the verifier toolchain")
     def test_only_listed_joint_proofs_count(self):
         scratch = TemporaryDirectory()
@@ -72,7 +72,7 @@ class CompositionReportTest(unittest.TestCase):
             (directory / "Assumptions.v").write_text(
                 f"From {logical} Require Import Rules.\nPrint Assumptions ok.\n")
             (directory / "Extract.v").write_text(
-                "From Coq Require Import ExtrOcamlBasic.\n"
+                "From Stdlib Require Import ExtrOcamlBasic.\n"
                 f"From {logical} Require Import Rules.\n"
                 f'Extraction "{suite}_laws.ml" accept.\n')
         registry.write_text("".join(rows[:-1]) + rows[-1].replace("\t1\n", "\t4\n"))
@@ -130,8 +130,8 @@ class CompositionReportTest(unittest.TestCase):
 
         select("from_body", "from_statement")
         result = json.loads(verify("--composition"))
-        self.assertEqual(result["schema"], "masc.rocq.composition.v1")
-        self.assertEqual(result["verification"]["schema"], "masc.rocq.verification.v1")
+        self.assertEqual(result["schema"], "masc.rocq.composition.v2")
+        self.assertEqual(result["verification"]["schema"], "masc.rocq.verification.v2")
         self.assertNotEqual(result["verification"]["inputs_sha256"],
                             partial["verification"]["inputs_sha256"])
         self.assertEqual(result["listed_composition_proofs"], 3)

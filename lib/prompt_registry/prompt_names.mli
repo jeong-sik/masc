@@ -467,6 +467,7 @@ val keeper_gate_replay_approval_consumption_mismatch : string
 val keeper_gate_replay_replay_outcome_missing_after_restart : string
 val keeper_gate_replay_replay_outcome_before_consumption : string
 val keeper_gate_replay_replay_effect_raised : string
+val keeper_gate_replay_background_start_not_authorized : string
 
 (** exec_policy.* — the short block reasons surfaced via
     [Exec_policy.block_reason_to_string] and the cwd sibling-dirs hint. *)

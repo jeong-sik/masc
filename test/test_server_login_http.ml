@@ -289,6 +289,7 @@ type installation =
   ; github : github
   ; base : string
   ; env : Eio_unix.Stdenv.base
+  ; sw : Eio.Switch.t
   }
 
 let start_instant =
@@ -303,6 +304,7 @@ let config_home = "XDG_CONFIG_HOME"
 
 let with_installation f =
   Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
     let root = Filename.temp_dir "server-login-http-" "" in
     let previous = Sys.getenv_opt config_home in
     Fun.protect
@@ -375,7 +377,8 @@ let with_installation f =
             ; github
             ; base
             ; env
-            }))
+            ; sw
+            })))
 ;;
 
 (* ---- a login, as a browser does it ---- *)
@@ -916,7 +919,7 @@ disable-parallel-tool-use = true
 
 [claude_code.claude-thinking-policy]
 |});
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
@@ -1002,7 +1005,7 @@ let spoil_receipt login_id =
 
 let the_preview_follows_a_login () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     let home = send admin router ~meth:"GET" ~path:"/" in
@@ -1072,6 +1075,7 @@ let the_preview_follows_a_login () =
     (let no_github =
        Server_login_http.add_person_routes
          { t.routes with Login_routes.github = None }
+         ~sw:t.sw
          ~env:t.env
          ~base_path:t.base
          ~observer_cursor:no_observer_position
@@ -1436,7 +1440,7 @@ let the_preview_follows_a_login () =
    so a PAT issues no other PAT. *)
 let a_pat_acts_until_it_is_revoked () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
@@ -1540,7 +1544,7 @@ let call_whoami ?(arguments = `Assoc []) ~id () =
 
 let a_person_calls_mcp () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
@@ -1590,8 +1594,8 @@ let a_person_calls_mcp () =
     in
     Alcotest.(check int) ("initialize: " ^ initialized.body) 200 initialized.status;
     Alcotest.(check string)
-      "tools and nothing else"
-      {|{"tools":{"listChanged":false}}|}
+      "tools, whose list changes when the engine is ready"
+      {|{"tools":{"listChanged":true}}|}
       (Yojson.Safe.to_string (at [ "result"; "capabilities" ] initialized));
     Alcotest.(check (list string)) "no session id" [] (all "mcp-session-id" initialized);
     let notified = as_pat {|{"jsonrpc":"2.0","method":"notifications/initialized"}|} in
@@ -1757,7 +1761,7 @@ let route_error ~code text =
 
 let a_person_keeps_keepers_over_mcp () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
@@ -2102,6 +2106,85 @@ let pat_with router browser ~csrf effects =
   | _ -> Alcotest.failf "no PAT in %S" issued.body
 ;;
 
+(* #60566: while the engine starts, [POST /mcp] is answered by the person
+   endpoint, whose tools are not the engine's. A client that connected then
+   keeps a [subscriptions/listen] stream. When the engine is ready
+   ([Server_runtime_bootstrap.start_engine] broadcasts) the stream carries
+   [notifications/tools/list_changed], and the client lists the tools again
+   without reconnecting. A listen request with no [notifications] object is
+   answered with the error. *)
+let a_listen_opened_while_the_engine_starts_hears_the_tools_change () =
+  with_installation (fun t ->
+    Fun.protect ~finally:Mcp_subscriptions.reset_for_test (fun () ->
+      let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+        ~observer_cursor:no_observer_position t.router in
+      let admin = fresh_browser () in
+      Alcotest.(check int)
+        "the Admin joins"
+        200
+        (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+      let bearer = [ "Authorization", "Bearer " ^ pat_with router admin ~csrf:(csrf_of t admin) {|["read_state"]|} ] in
+      (* subscriptions/listen exists only in 2026-07-28, so the request names
+         that revision in its headers and in params._meta. *)
+      let revision = Mcp_transport_protocol.protocol_version_2026_07_28 in
+      let routing = [ "MCP-Protocol-Version", revision; "Mcp-Method", "subscriptions/listen" ] in
+      let listen ~id notifications =
+        rpc
+          ~id
+          "subscriptions/listen"
+          ~params:
+            (`Assoc
+                (notifications
+                 @ [ ( "_meta"
+                     , `Assoc
+                         [ Mcp_transport_protocol.protocol_version_meta_key, `String revision
+                         ; Mcp_transport_protocol.client_capabilities_meta_key, `Assoc []
+                         ] )
+                   ]))
+      in
+      let refused = mcp ~headers:(bearer @ routing) (fresh_browser ()) router (listen ~id:7 []) in
+      Alcotest.(check (pair int string))
+        ("a listen with no notifications object: " ^ refused.body)
+        (wire Masc.Mcp_error_code.Invalid_params, "notifications must be a unique object")
+        ( error_code refused
+        , match at [ "error"; "message" ] refused with
+          | `String message -> message
+          | _ -> Alcotest.failf "no error message in %S" refused.body );
+      let before = Mcp_subscriptions.count () in
+      let output, drain =
+        open_exchange
+          ~authority
+          router
+          ~meth:"POST"
+          ~path:Server_person_mcp.path
+          ~headers:(mcp_headers @ bearer @ routing)
+          ~body:(listen ~id:8 [ "notifications", `Assoc [ "toolsListChanged", `Bool true ] ])
+      in
+      let until sub =
+        match
+          Eio.Time.with_timeout (Eio.Stdenv.clock t.env) 5.0 (fun () ->
+            let rec loop () =
+              ignore (drain () : bool);
+              if contains ~sub (Buffer.contents output)
+              then Ok ()
+              else (
+                Eio.Fiber.yield ();
+                loop ())
+            in
+            loop ())
+        with
+        | Ok () -> ()
+        | Error `Timeout -> Alcotest.failf "no %s within 5s; the stream wrote %S" sub (Buffer.contents output)
+      in
+      until "notifications/subscriptions/acknowledged";
+      Alcotest.(check int) "the stream is subscribed" (before + 1) (Mcp_subscriptions.count ());
+      Masc.Mcp_server_eio_protocol.broadcast_tools_list_changed ();
+      until "notifications/tools/list_changed";
+      let ended = Mcp_subscriptions.shut_down ~reason:"test end" in
+      Alcotest.(check int) "the stream took its closing messages" 1 ended.Mcp_subscriptions.closed;
+      until {|"resultType":"complete"|}))
+;;
+
 (* The status of the answer, and its code when it has one. *)
 let told (reply : reply) =
   ( reply.status
@@ -2116,7 +2199,7 @@ let told (reply : reply) =
    log is tested in test_server_key_account_purge. *)
 let a_person_removes_a_key_account () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
@@ -2190,7 +2273,7 @@ let a_person_removes_a_key_account () =
 let a_person_registers_a_key () =
   with_installation (fun t ->
     declare_providers t;
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
@@ -2371,7 +2454,7 @@ streaming = true
 
 [custom_http.custom-notools]
 |});
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     Alcotest.(check int)
@@ -2525,7 +2608,7 @@ streaming = true
    keeps its cookie for when the files are read again. *)
 let a_stopped_zone_answers_no_person () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let admin = fresh_browser () in
     let back = sign_in t admin ~user_id:583231 ~fields:[ "invite", admin_token; "return_to", "/" ] in
@@ -2964,7 +3047,7 @@ let with_unified_router ~t ~sw ?state f =
                   ~base_path:t.base
                   ~login:t.routes)
           |> Server_login_http.add_routes t.routes
-          |> Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+          |> Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
                ~observer_cursor:
                  (Server_account_dashboard_bridge.observer_cursor
                     ~engine_state:(fun () -> state))
@@ -4124,7 +4207,7 @@ let whoami_carries_the_observer_position () =
       let engine_state () = Some state in
       let router =
         t.router
-        |> Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+        |> Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
              ~observer_cursor:(Server_account_dashboard_bridge.observer_cursor ~engine_state)
         |> Server_account_dashboard_bridge.add_routes ~sw ~clock ~login:t.routes ~engine_state
       in
@@ -5138,7 +5221,7 @@ let a_member_keeper_receives_a_direct_post () =
 
 let preview_return_to_and_http_diagnostic () =
   with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let browser = fresh_browser () in
     let dashboard_home = send browser router ~meth:"GET" ~path:"/?return_to=%2Fdashboard" in
@@ -6184,16 +6267,17 @@ let local_operator_setup_resume_imp_directory_authorization () =
             ; draw
             }
           in
-          let t =
-            { router = Http.Router.create ()
-            ; routes
-            ; github = { grants = Hashtbl.create 1; tokens = Hashtbl.create 1; issued = ref 0 }
-            ; base
-            ; env
-            }
-          in
           with_unbound_board @@ fun () ->
           Eio.Switch.run (fun sw ->
+            let t =
+              { router = Http.Router.create ()
+              ; routes
+              ; github = { grants = Hashtbl.create 1; tokens = Hashtbl.create 1; issued = ref 0 }
+              ; base
+              ; env
+              ; sw
+              }
+            in
             let clock = Eio.Stdenv.clock env in
             let mono_clock = Eio.Stdenv.mono_clock env in
             let net = Eio.Stdenv.net env in
@@ -6672,6 +6756,10 @@ let () =
             cookie_diagnostic_uses_browser_origin
         ; Alcotest.test_case "a PAT acts until it is revoked" `Quick a_pat_acts_until_it_is_revoked
         ; Alcotest.test_case "a person calls MCP" `Quick a_person_calls_mcp
+        ; Alcotest.test_case
+            "a listen opened while the engine starts hears the tools change"
+            `Quick
+            a_listen_opened_while_the_engine_starts_hears_the_tools_change
         ; Alcotest.test_case "a person keeps Keepers over MCP" `Quick a_person_keeps_keepers_over_mcp
         ; Alcotest.test_case "a person removes a key account" `Quick a_person_removes_a_key_account
         ; Alcotest.test_case "a person registers a key" `Quick a_person_registers_a_key

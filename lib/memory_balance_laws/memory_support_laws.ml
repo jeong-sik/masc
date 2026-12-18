@@ -186,5 +186,6 @@ module Missing =
   let collect put held premises empty rules =
     (fun f keys seed -> Stdlib.List.fold_left f seed keys) (fun s d ->
       (fun f keys seed -> Stdlib.List.fold_left f seed keys) (mark put held)
-        (premises d) s) rules empty
+        (premises d) s)
+      rules empty
  end

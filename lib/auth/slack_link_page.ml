@@ -8,8 +8,10 @@ type routes =
   { start : string
   ; unlink : string
   ; links : string
-  ; team_member : string
+  ; code : string
   ; link_id_member : string
+  ; code_member : string
+  ; expires_at_ms_member : string
   }
 
 let page_path = "/auth/slack/link"
@@ -93,7 +95,6 @@ let linked ~return_to =
 let script routes =
   Printf.sprintf
     {|const csrfHeader = "%s";
-const team = new URLSearchParams(location.search).get("%s");
 const here = location.pathname + location.search;
 const status = document.getElementById("status");
 const list = document.getElementById("links");
@@ -149,6 +150,7 @@ async function load() {
     return;
   }
   csrf = session.csrf;
+  document.getElementById("take-code").hidden = false;
   const answer = await fetch("%s").catch(() => null);
   if (!answer || answer.status !== 200) {
     status.textContent = "연결된 Slack 계정을 읽지 못했어요. 잠시 뒤에 다시 열어 주세요.";
@@ -162,7 +164,7 @@ async function load() {
 }
 connect.addEventListener("click", async () => {
   connect.disabled = true;
-  const answer = await post("%s", team ? { %s: team } : {});
+  const answer = await post("%s", {});
   if (answer && answer.status === 200) {
     const body = await answer.json();
     if (typeof body.authorization_url === "string") {
@@ -173,14 +175,35 @@ connect.addEventListener("click", async () => {
   connect.disabled = false;
   status.textContent = "Slack 연결을 시작하지 못했어요. 잠시 뒤에 다시 눌러 주세요.";
 });
+const takeCode = document.getElementById("take-code");
+const codeBox = document.getElementById("code-box");
+takeCode.addEventListener("click", async () => {
+  takeCode.disabled = true;
+  const answer = await post("%s", {});
+  if (answer && answer.status === 200) {
+    const body = await answer.json();
+    const code = body["%s"];
+    const until = body["%s"];
+    if (typeof code === "string" && typeof until === "number") {
+      document.getElementById("code").textContent = code;
+      document.getElementById("code-until").textContent = new Date(until).toLocaleTimeString();
+      codeBox.hidden = false;
+      takeCode.disabled = false;
+      return;
+    }
+  }
+  takeCode.disabled = false;
+  status.textContent = "연결 코드를 받지 못했어요. 잠시 뒤에 다시 눌러 주세요.";
+});
 load();|}
     Authz_browser_request.csrf_header
-    routes.team_member
     routes.unlink
     routes.link_id_member
     routes.links
     routes.start
-    routes.team_member
+    routes.code
+    routes.code_member
+    routes.expires_at_ms_member
 ;;
 
 (* Under no-referrer a browser may send "Origin: null" with a request that
@@ -209,6 +232,11 @@ let page routes ~nonce =
                ; "<p id=\"none\" class=\"hint\">연결된 Slack 계정이 없어요.</p>"
                ; "<ul id=\"links\" class=\"notes\"></ul>"
                ; "<p><button id=\"connect\" type=\"button\" class=\"primary block\" hidden>Slack 계정 연결하기</button></p>"
+               ; "<h2>다른 워크스페이스의 Slack 계정</h2>"
+               ; "<p>위 버튼으로 연결되지 않는 워크스페이스라면, 코드를 받아 그 워크스페이스의 Keeper 앱에 DM으로 보내 주세요.</p>"
+               ; "<p><button id=\"take-code\" type=\"button\" class=\"block\" hidden>연결 코드 받기</button></p>"
+               ; "<div id=\"code-box\" hidden><p><code id=\"code\"></code></p>"
+               ; "<p class=\"hint\"><span id=\"code-until\"></span>까지 한 번 쓸 수 있어요. 이 코드를 남에게 주지 마세요. 받은 사람의 Slack 계정이 내 계정으로 Keeper에게 말하게 돼요.</p></div>"
                ; "<p id=\"status\" class=\"hint\" role=\"status\"></p>"
                ]
            ; Printf.sprintf "<script %s>%s</script>" (Csp_nonce.attribute nonce) (script routes)

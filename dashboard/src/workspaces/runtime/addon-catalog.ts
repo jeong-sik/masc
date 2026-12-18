@@ -65,7 +65,11 @@ export function visibleMachineStreamSources(
   return spectator !== null ? [spectator] : []
 }
 
-/** Mirrors `Lane_addon_carried.all` / `Lane_addon_carried.name`. */
+/**
+ * The container packages in `Lane_addon_carried.all`, by `Lane_addon_carried.name`.
+ * The host packages there (`dos-machine-host`, `msx-machine-host`) run only with
+ * `operator_authority`, which this form never writes, so it does not offer them.
+ */
 export const CARRIED_PACKAGES = ['candle-appraiser', 'hitl-auto-judge'] as const
 export type CarriedPackageName = (typeof CARRIED_PACKAGES)[number]
 

@@ -29,6 +29,16 @@ val start :
     before allowing admissions. The engine periodically pulses this
     supervisor to retry unconfirmed deliveries and read back destinations. *)
 
+module For_testing : sig
+  val start :
+    walk:(base_path:string -> recheck:(unit -> (unit, Keeper_fork_runner.failure) result) ->
+          Keeper_fork.input -> (Keeper_fork.draft, Keeper_fork_runner.failure) result) ->
+    sw:Eio.Switch.t -> base_path:string -> instance:(unit -> string option) -> panel:panel ->
+    channel:channel -> (Keeper_fork_runner.t, string) result
+  (** [start] with [walk] in place of the model request. Every check before
+      and after the request still runs; [walk] must call [recheck] first. *)
+end
+
 val deliver :
   base_path:string -> Keeper_fork_store.row -> receipt:string -> (string, string) result
 (** Durable handoff under the original owner's shutdown fence.

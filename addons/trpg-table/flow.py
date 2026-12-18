@@ -17,7 +17,8 @@ from asks import Choice, decision_ask, decision_questions, operator_ask, operato
 from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, narration_result_of, responses_to)
 from records import InvalidResult
-from rules import DIE, ABILITY_VALUES, Ability, Abilities, Character, Check, Member, abilities_problem, character, check
+from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
+from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS
 from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Pending, Table, fold, step
 from themes import DEFAULT_THEME, THEMES
 import events as e
@@ -25,20 +26,27 @@ import events as e
 SKIPPED = "holds back and does nothing this round"
 # The status the log gives an answer it could not keep.
 UNKEEPABLE = "unkeepable"
-ABILITY_DICE = 4
-ABILITY_DIE = 6
 
 
-def dealt(seed: int, seat: str) -> Abilities:
+def dealt(ruleset: Ruleset, seed: int, seat: str) -> Abilities:
     """The scores a seat is dealt when it sits down after the open: for each
-    ability, four dice with the lowest left out. The same campaign and seat
-    are always dealt the same scores."""
-    def score(ability: Ability) -> int:
-        rng = random.Random(f"{seed}:scores:{seat}:{ability.value}")
-        dice = sorted(rng.randrange(1, ABILITY_DIE + 1) for _ in range(ABILITY_DICE))
-        return sum(dice[1:])
+    ability of [ruleset], its deal of dice with the lowest `dropped` of them
+    left out. The same campaign and seat are always dealt the same scores."""
+    deal = ruleset.deal
 
-    return Abilities(**{ability.value: score(ability) for ability in Ability})
+    def score(ability: str) -> int:
+        rng = random.Random(f"{seed}:scores:{seat}:{ability}")
+        return kept(deal, tuple(rng.randrange(1, deal.sides + 1) for _ in range(deal.count)))
+
+    return Abilities.of({ability.id: score(ability.id) for ability in ruleset.abilities})
+
+
+def not_scored(ruleset: Ruleset, ability: str) -> str | None:
+    """Why [ability] cannot be declared at a table played by [ruleset], or None when it can."""
+    if ruleset.ability(ability) is not None:
+        return None
+    return f"{ability} is not an ability of the {ruleset.name} ruleset: " \
+           f"{', '.join(known.id for known in ruleset.abilities)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,15 +79,15 @@ def _unkeepable(lines: Lines) -> str | None:
     return None
 
 
-def declaration(words: Response, choice: Response) -> tuple[str, Ability] | str:
+def declaration(ruleset: Ruleset, words: Response, choice: Response) -> tuple[str, str] | str:
     """What the operator's seat declares from its two answers: the intent and
     the ability, or why it holds back. A seat declares only with what to do in
-    words and one ability of the table."""
+    words and one ability of the table's ruleset."""
     said = words.text.strip() if isinstance(words, Wrote) else ""
     if not isinstance(choice, Chose) or len(choice.choice_ids) != 1 \
-            or choice.choice_ids[0] not in ABILITY_VALUES:
+            or not_scored(ruleset, choice.choice_ids[0]) is not None:
         return f"{SKIPPED}: the answer named no ability of the table" if said else SKIPPED
-    return (said, Ability(choice.choice_ids[0])) if said \
+    return (said, choice.choice_ids[0]) if said \
         else f"{SKIPPED}: the answer named an ability but not what to do"
 
 
@@ -115,14 +123,19 @@ class Flow:
     # -- actions ------------------------------------------------------------
 
     def open(self, request_id: str, premise: str, language: str, party: tuple[Member, ...], now: float,
-             theme: str = DEFAULT_THEME) -> Outcome:
+             theme: str = DEFAULT_THEME, ruleset: str = DEFAULT_RULESET) -> Outcome:
         """Open a campaign. A party that names a character, the operator's
         included, is the whole party, and the table closes a round once every
         seat has acted. An empty party leaves the seats to whoever declares
         first, and a round closes when a Keeper or the operator closes it.
-        The theme is the look the screen takes from then on."""
+        The theme is the look the screen takes from then on, and the ruleset,
+        one of the package's by name, the rules the campaign is played by:
+        the log keeps it whole."""
         if self.log.read():
             return Refused("a campaign is already open at this table")
+        rules = RULESETS.get(ruleset)
+        if rules is None:
+            return Refused(f"the ruleset is one of {', '.join(RULESETS)}, not {ruleset}")
         seats = [member.seat for member in party]
         if len(set(seats)) != len(seats):
             return Refused("two party members share a seat")
@@ -131,7 +144,7 @@ class Flow:
         for member in party:
             if not member.seat.strip() or not member.name.strip():
                 return Refused("each party member has a seat and a name")
-            problem = abilities_problem(member.abilities)
+            problem = abilities_problem(rules, member.abilities)
             if problem is not None:
                 return Refused(f"{member.seat}: {problem}")
         if not premise.strip():
@@ -141,13 +154,12 @@ class Flow:
         if theme not in THEMES:
             return Refused(f"the theme is one of {', '.join(THEMES)}")
         campaign_id = "c-" + _digest(request_id)[:16]
-        characters = tuple(character(m.seat, m.name.strip(), m.operator, m.abilities) for m in party)
+        characters = tuple(character(rules, m.seat, m.name.strip(), m.operator, m.abilities) for m in party)
         opened = e.CampaignOpened(campaign_id, premise.strip(), language, int(_digest("seed", request_id)[:12], 16),
-                                  characters, now)
-        chosen = e.ThemeChosen(theme, now)
-        return (opened, chosen, *self.advance((opened, chosen), 1, now))
+                                  rules, theme, characters, now)
+        return (opened, *self.advance((opened,), 1, now))
 
-    def declare(self, seat: str, intent: str, ability: Ability, now: float, round_no: int | None = None) -> Outcome:
+    def declare(self, seat: str, intent: str, ability: str, now: float, round_no: int | None = None) -> Outcome:
         """What one seat sets out to do this round. At a table opened with no
         party, a seat that is not at the table sits down as it declares."""
         table = self.table()
@@ -161,14 +173,17 @@ class Flow:
             return Refused(f"the table is at round {table.round_no}, not {round_no}")
         if table.resolving:
             return Refused(f"round {table.round_no} is closed: declare in the next scene")
+        unknown = not_scored(table.ruleset, ability)
+        if unknown is not None:
+            return Refused(unknown)
         member = table.member(seat)
         joined: Lines = ()
         if member is None:
             if table.closed:
                 return Refused(f"{seat} is not at the table")
-            abilities = dealt(table.seed, seat)
+            abilities = dealt(table.ruleset, table.seed, seat)
             joined = (e.SeatJoined(table.round_no, seat, seat, False, abilities, now),)
-            member = character(seat, seat, False, abilities)
+            member = character(table.ruleset, seat, seat, False, abilities)
         if member.operator:
             return Refused("the operator's seat declares by answering its question")
         if member.down:
@@ -217,7 +232,7 @@ class Flow:
             return Refused("the operator's seat has a seat and a name")
         if table.member(seat) is not None:
             return Refused(f"{seat} is already at the table")
-        problem = abilities_problem(abilities)
+        problem = abilities_problem(table.ruleset, abilities)
         if problem is not None:
             return Refused(f"{seat}: {problem}")
         joined = e.SeatJoined(table.round_no, seat, name.strip(), True, abilities, now)
@@ -226,10 +241,13 @@ class Flow:
             return (joined,)
         return (joined, operator_asked(table, table.round_no, now))
 
-    def roll(self, table: Table, member: Character, ability: Ability, dc: int) -> Check:
-        """The same campaign, round and seat always rolls the same die."""
-        die = random.Random(f"{table.seed}:{table.round_no}:{member.seat}").randrange(1, DIE + 1)
-        return check(die, member.abilities.score(ability), dc)
+    def roll(self, table: Table, member: Character, ability: str, dc: int) -> Check:
+        """The same campaign, round and seat always rolls the same dice, one
+        after another from one random source."""
+        dice = table.ruleset.dice
+        rng = random.Random(f"{table.seed}:{table.round_no}:{member.seat}")
+        return check(table.ruleset, tuple(rng.randrange(1, dice.sides + 1) for _ in range(dice.count)),
+                     member.abilities.score(ability), dc)
 
     # -- what the worker waits for ------------------------------------------
 
@@ -342,7 +360,7 @@ class Flow:
         if isinstance(result, Answered):
             responder, at = result.responder, result.answered_at
             words, choice = responses_to(result, operator_questions(ask.ask_id))
-            answered = declaration(words, choice)
+            answered = declaration(table.ruleset, words, choice)
             if isinstance(answered, tuple):
                 intent, ability = answered
                 roll = self.roll(table, member, ability, scene.dc)

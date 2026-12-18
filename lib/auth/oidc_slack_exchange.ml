@@ -16,21 +16,17 @@ type cache =
 let cache () = { mutex = Mutex.create (); jwks = None }
 let scope = "openid profile"
 
-let authorization_url client ~state ~nonce ~team =
+let authorization_url client ~state ~nonce =
   Oidc_slack.authorization_endpoint
   ^ "?"
   ^ Login_transport.form
-      ([ "response_type", "code"
-       ; "scope", scope
-       ; "client_id", Login_client.client_id client
-       ; "redirect_uri", Login_client.redirect_uri client
-       ; "state", state
-       ; "nonce", nonce
-       ]
-       @
-       match team with
-       | None -> []
-       | Some team -> [ "team", Authz_types.Slack_team_id.to_string team ])
+      [ "response_type", "code"
+      ; "scope", scope
+      ; "client_id", Login_client.client_id client
+      ; "redirect_uri", Login_client.redirect_uri client
+      ; "state", state
+      ; "nonce", nonce
+      ]
 ;;
 
 type error =

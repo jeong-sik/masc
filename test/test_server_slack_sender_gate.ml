@@ -28,14 +28,14 @@ let named (rig : Rig.t) account =
 
 (* ---- the turn path ---- *)
 
-let an_unlinked_writer_is_told_to_link_and_no_turn_runs () =
+let an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs () =
   Rig.with_rig @@ fun rig ->
   check string "turned away" "sender_not_linked"
     (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0STRANGER" ~ts:"1710000000.000002" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "nothing of the message is kept" (0, 0) (rig.kept ());
-  check (list string) "told to link on their workspace's page" [ told Access.Not_linked ]
+  check (list string) "told to ask the Admin to be let in" [ told ~by_direct_message:false Access.Not_linked ]
     !(rig.ephemerals);
   nothing_kept_of rig "U0STRANGER"
 ;;
@@ -50,14 +50,39 @@ let a_linked_allowed_writer_reaches_a_turn () =
   named rig "U0ADMIN1"
 ;;
 
+(* Channel admission keeps a Slack turn under the name its workspace, channel
+   and timestamp give it. The request carries that same name, so the receipt
+   the gateway holds finds the turn when it takes its 👀 back. *)
+let a_turn_is_asked_for_under_the_name_admission_keeps () =
+  Rig.with_rig @@ fun rig ->
+  check string "admitted" "durable"
+    (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0ADMIN1" ~ts:"1710000000.000007" ())));
+  rig.drain ();
+  match !(rig.asked) with
+  | [ { Rig.operation_id; delivery; _ } ] ->
+    (match delivery.Gate_keeper_backend.continuation_channel, delivery.external_message_id with
+     | Keeper_continuation_channel.Slack { team_id = Some team; channel_id; _ }, Some message ->
+       check string "the turn's own name"
+         (Keeper_fork_dialogue.slack_operation ~team ~channel:channel_id ~message)
+         operation_id
+     | Keeper_continuation_channel.Slack { team_id = None; _ }, (Some _ | None)
+     | Keeper_continuation_channel.Slack { team_id = Some _; _ }, None ->
+       fail "the Slack turn names no workspace or no message"
+     | ( Keeper_continuation_channel.Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _
+       | Keeper _ | Unrouted _ ),
+       (Some _ | None) ->
+       fail "not a Slack turn")
+  | [] | _ :: _ :: _ -> fail "expected one turn"
+;;
+
 let a_linked_writer_who_may_not_talk_is_told_so () =
   Rig.with_rig @@ fun rig ->
   check string "turned away" "sender_not_allowed"
     (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0MEMBER1" ~ts:"1710000000.000004" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
-  check (list string) "told the Keeper does not talk to them"
-    [ told (Access.Linked_not_allowed (Access.Keeper_refuses rig.fixture.worker_user_id)) ]
+  check (list string) "told to ask the Admin to be let in"
+    [ told ~by_direct_message:false (Access.Guest_refused { linked = true; refusal = Authz_slack_guest.Not_a_guest }) ]
     !(rig.ephemerals);
   nothing_kept_of rig "U0MEMBER1"
 ;;
@@ -123,6 +148,25 @@ let a_mention_is_judged_by_the_writers_own_workspace () =
 
 (* ---- the ambient path ---- *)
 
+(* The writer's workspace each chat row of [account] keeps. *)
+let kept_writer_workspaces account =
+  match
+    Keeper_chat_store.load_history_page_result ~base_dir:(Env_config_core.base_path ())
+      ~keeper_name:Rig.keeper ()
+  with
+  | Error error -> fail (Keeper_chat_history_page.error_to_string error)
+  | Ok page ->
+    List.filter_map
+      (fun (m : Keeper_chat_store.chat_message) ->
+        match m.speaker with
+        | Some { speaker_id = Some id; _ } when String.equal id account ->
+          Some (Option.value m.sender_workspace_id ~default:"-")
+        | Some _ | None -> None)
+      page.Keeper_chat_store.history_messages
+;;
+
+(* The Admin's row also keeps the writer's workspace, which is not the
+   workspace the delivery named, so a later read finds the Admin's link. *)
 let ambient_writers_are_kept_only_when_admitted () =
   Rig.with_rig @@ fun rig ->
   let sat_in ~user_id ~ts = rig.ambient (Rig.message ~mentions_bot:false ~user_id ~ts ()) in
@@ -139,6 +183,7 @@ let ambient_writers_are_kept_only_when_admitted () =
     (Rig.receipt_label (sat_in ~user_id:"U0ADMIN1" ~ts:"1710000000.000008"));
   check (pair int int) "one row and one stimulus" (1, 1) (rig.kept ());
   check int "no turn" 0 !(rig.turns);
+  check (list string) "the writer's workspace" [ Rig.team ] (kept_writer_workspaces "U0ADMIN1");
   named rig "U0ADMIN1"
 ;;
 
@@ -230,8 +275,10 @@ let () =
     "server_slack_sender_gate"
     [ "verdict", Slack_sender_gate_verdict_cases.cases
     ; ( "turn"
-      , [ test_case "an unlinked writer" `Quick an_unlinked_writer_is_told_to_link_and_no_turn_runs
+      , [ test_case "an unlinked writer" `Quick an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs
         ; test_case "a linked allowed writer" `Quick a_linked_allowed_writer_reaches_a_turn
+        ; test_case "named as admission keeps it" `Quick
+            a_turn_is_asked_for_under_the_name_admission_keeps
         ; test_case "a linked writer not allowed" `Quick a_linked_writer_who_may_not_talk_is_told_so
         ; test_case "the writer's own workspace" `Quick
             a_mention_is_judged_by_the_writers_own_workspace
@@ -240,6 +287,9 @@ let () =
         ] )
     ; "reaction", Slack_reaction_turn_cases.cases
     ; "guest", Slack_guest_gateway_cases.cases
+    ; "link code", Slack_link_code_gateway_cases.cases
+    ; "guest code", Slack_guest_code_gateway_cases.cases
+    ; "writer's workspace", Slack_sender_team_lookup_cases.cases
     ; "guest reply token", Slack_guest_gateway_cases.reply_token_cases
     ; ( "ambient"
       , [ test_case "kept only when admitted" `Quick ambient_writers_are_kept_only_when_admitted ] )

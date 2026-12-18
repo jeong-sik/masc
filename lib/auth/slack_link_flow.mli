@@ -19,17 +19,14 @@ type started =
   ; authorization_url : string
   }
 
-(** Seals a Slack link of [person] started by their browser [session].
-    [team] is the workspace Slack shows first, when the start named one. It
-    is a hint for Slack's picker and nothing more: the account that is
-    linked is the one the ID token names. *)
+(** Seals a Slack link of [person] started by their browser [session]. The
+    account that is linked is the one the ID token names. *)
 val start
   :  Oidc_login_transaction.t
   -> Login_client.t
   -> now:(unit -> Ptime.t)
   -> person:Authz_types.User_id.t
   -> session:Authz_types.Session_id.t
-  -> team:Authz_types.Slack_team_id.t option
   -> return_to:Oidc_login_transaction.Slack_link.return_to
   -> (started, Oidc_login_transaction.start_error) result
 

@@ -1,15 +1,9 @@
-(** Keeper_chat_media_store — content-addressed store for model-generated media.
+(** Keeper_chat_media_store — where model-generated media is stored.
 
-    model-generated media (image / audio / document) streamed by AGENT_CORE as
-    [MediaDelta { media_type; source }] is persisted here and surfaced in keeper chat
-    by URL token, instead of being reduced to a byte count at the bridge. This
-    generalizes the voice-clip token/serve pattern
-    ([/api/v1/voice/audio/<token>]) to an arbitrary [media_type].
-
-    Generated media is stored durably in {!Attachment_store} under
-    [<masc_dir>/attachments/] and surfaced via canonical
-    [/api/v1/attachments/att_<sha256>] URLs (with read compatibility on
-    [/api/v1/media/<token>]). Non-allowlisted model-generated formats (e.g.
+    Model-generated media streamed by AGENT_CORE as
+    [MediaDelta { media_type; source }] is stored durably in
+    {!Attachment_store} under [<masc_dir>/attachments/] and surfaced via
+    canonical [/api/v1/attachments/att_<sha256>] URLs. Non-allowlisted model-generated formats (e.g.
     FLAC, AAC, PCM, video) are preserved via {!Attachment_store.put_opaque} as
     downloadable evidence rather than dropped.
     {!Tool_blob_sweep.sweep_attachments} (also run by
@@ -17,105 +11,13 @@
     sweep runs neither ([Server_tool_blob_sweep]). The voice-clip TTL sweep
     only owns [<masc_dir>/audio]. *)
 
-let media_subdir = "media"
-
 type persist_error =
   | Unsupported_source_type of Agent_core.Types.media_source_kind
   | Invalid_base64 of string
   | Media_too_large of { size_bytes : int; max_bytes : int }
   | Write_failed of string
 
-(* Broad category of a media type, driving the keeper-chat block type used when the
-   generated media is persisted for reload. Unknown types are
-   [Other] and are stored/served opaquely rather than dropped. *)
-type media_category =
-  | Image
-  | Audio
-  | Midi
-  | Document
-  | Other
-
-(* Single source of truth for the media types the store names, serves, and
-   classifies: [ext] is the on-disk extension, [content_type] the canonical IANA
-   type served for that ext, and [category] the reload block type. Deriving
-   [ext_of_media_type] / [content_type_of_ext] / [category_of_media_type] from one
-   table avoids three parallel media-type match arms drifting apart. *)
-type known_media = {
-  media_type : string;
-  ext : string;
-  content_type : string;
-  category : media_category;
-}
-
-let known_media =
-  [ { media_type = "image/png"; ext = "png"; content_type = "image/png"; category = Image }
-  ; { media_type = "image/jpeg"; ext = "jpg"; content_type = "image/jpeg"; category = Image }
-  ; { media_type = "image/jpg"; ext = "jpg"; content_type = "image/jpeg"; category = Image }
-  ; { media_type = "image/gif"; ext = "gif"; content_type = "image/gif"; category = Image }
-  ; { media_type = "image/webp"; ext = "webp"; content_type = "image/webp"; category = Image }
-  ; { media_type = "audio/mpeg"; ext = "mp3"; content_type = "audio/mpeg"; category = Audio }
-  ; { media_type = "audio/mp3"; ext = "mp3"; content_type = "audio/mpeg"; category = Audio }
-  ; { media_type = "audio/wav"; ext = "wav"; content_type = "audio/wav"; category = Audio }
-  ; { media_type = "audio/x-wav"; ext = "wav"; content_type = "audio/wav"; category = Audio }
-  ; { media_type = "audio/ogg"; ext = "ogg"; content_type = "audio/ogg"; category = Audio }
-  ; { media_type = "audio/midi"; ext = "mid"; content_type = "audio/midi"; category = Midi }
-  ; { media_type = "audio/x-midi"; ext = "mid"; content_type = "audio/midi"; category = Midi }
-  ; { media_type = "audio/mp4"; ext = "m4a"; content_type = "audio/mp4"; category = Audio }
-  ; { media_type = "audio/m4a"; ext = "m4a"; content_type = "audio/mp4"; category = Audio }
-  ; { media_type = "audio/webm"; ext = "webm"; content_type = "audio/webm"; category = Audio }
-  ; { media_type = "application/pdf"; ext = "pdf"; content_type = "application/pdf"; category = Document }
-  ]
-
-module String_set = Set.Make (String)
-
-let known_storage_exts =
-  let dedup_preserving_first entries =
-    entries
-    |> List.fold_left
-         (fun (seen, acc) entry ->
-            if String_set.mem entry seen then seen, acc
-            else String_set.add entry seen, entry :: acc)
-         (String_set.empty, [])
-    |> snd
-    |> List.rev
-  in
-  let exts =
-    known_media |> List.map (fun media -> media.ext) |> dedup_preserving_first
-  in
-  if List.exists (String.equal "bin") exts then exts else exts @ [ "bin" ]
-
 let normalize s = String.lowercase_ascii (String.trim s)
-
-(* [media_type] (an IANA type from the AGENT_CORE media block) -> file extension. Unknown
-   types fall back to [bin]; the content-type served is re-derived from the ext so
-   the two stay consistent. *)
-let ext_of_media_type media_type =
-  let m = normalize media_type in
-  match List.find_opt (fun k -> String.equal k.media_type m) known_media with
-  | Some k -> k.ext
-  | None -> "bin"
-
-let category_of_media_type media_type =
-  let m = normalize media_type in
-  match List.find_opt (fun k -> String.equal k.media_type m) known_media with
-  | Some k -> k.category
-  | None -> Other
-
-(* [ext] -> canonical content-type. The first table entry for an ext wins, so
-   ["jpg"] canonicalizes to ["image/jpeg"] and ["mp3"] to ["audio/mpeg"]. *)
-let content_type_of_ext ext =
-  let e = normalize ext in
-  match List.find_opt (fun k -> String.equal k.ext e) known_media with
-  | Some k -> k.content_type
-  | None -> "application/octet-stream"
-
-let media_dir ~base_dir =
-  Filename.concat (Common.masc_dir_from_base_path ~base_path:base_dir) media_subdir
-
-let token_re = Re.compile (Re.Pcre.re "^[a-f0-9]{64}$")
-
-let valid_token token =
-  Re.execp token_re token
 
 let max_raw_bytes () =
   Env_config_keeper.KeeperGeneratedMedia.max_bytes ()
@@ -130,32 +32,6 @@ let validate_raw_size data =
   if size_bytes > max_bytes
   then Error (size_bytes, max_bytes)
   else Ok ()
-
-let regular_file_exists path =
-  try (Unix.stat path).st_kind = Unix.S_REG with
-  | Sys_error _ | Unix.Unix_error _ -> false
-
-(* Resolve a token to its on-disk path by probing the extensions this module can
-   write. [bin] is last, so known content types win over the opaque fallback. *)
-let file_path_of_token ~base_dir ~token =
-  if not (valid_token token)
-  then None
-  else
-    let dir = media_dir ~base_dir in
-    List.find_map
-      (fun ext ->
-        let path = Filename.concat dir (token ^ "." ^ ext) in
-        if regular_file_exists path then Some path else None)
-      known_storage_exts
-
-let content_type_of_path path =
-  let ext = Filename.extension path in
-  let ext =
-    if String.length ext > 0 && Char.equal ext.[0] '.'
-    then String.sub ext 1 (String.length ext - 1)
-    else ext
-  in
-  content_type_of_ext (String.lowercase_ascii ext)
 
 let put_attachment_meta ~base_dir ~media_type ~data =
   let store = Attachment_store.create ~base_path:base_dir in

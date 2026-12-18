@@ -78,7 +78,6 @@ export interface PulseKeeperRow {
   readonly runtime_lane_failures?: readonly PulseKeeperLaneFailure[]
   readonly last_failure: { readonly cause: string; readonly at_unix: number | null } | null
   readonly recent_turns: { readonly known_since: number; readonly slots: readonly PulseTurnSlot[] } | null
-  readonly candle_balance_milli: string | number | null
   readonly directory_issue?: string | null
 }
 
@@ -117,27 +116,6 @@ export interface PulseKeeperCostRow {
   readonly cost_unreported_samples: number
   readonly total_tokens: number | null
   readonly sample_count: number
-}
-
-export interface PulseApprovalItem {
-  readonly approval_id: string
-  readonly keeper: string
-  readonly tool_call_id: string
-  readonly tool: string
-  readonly question: string
-  /** Why the call was held for approval; `null` when the server sent none. */
-  readonly because: string | null
-  readonly asked_at: number | null
-  /** Seconds after `asked_at` the wait times out; `null` when not sent. */
-  readonly timeout_sec: number | null
-}
-
-export interface PulseAskItem {
-  readonly ask_id: string
-  readonly keeper: string
-  readonly summary: string
-  readonly created_at: number | null
-  readonly question_count: number
 }
 
 export interface PulseGoalSummary {

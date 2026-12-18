@@ -38,7 +38,7 @@ mkdir -p artifacts/rocq
 bash proofs/verify.sh --with-tests --composition >artifacts/rocq/composition.json
 ```
 
-The separate `masc.rocq.composition.v1` file embeds the usual report
+The separate `masc.rocq.composition.v2` file embeds the usual report
 under `verification`. Keep `verified.json` for the server's ordinary
 `--json` report. Both modes bind the bytes of `composition_report.py`.
 Changing that file invalidates an older receipt.
@@ -72,8 +72,9 @@ while some of its operations are outside these theorems.
 
 ## Read the report from a workflow run
 
-The [Rocq workflow](../../.github/workflows/rocq-proofs.yml) runs on
-matching pull requests and manual dispatch. It runs the verifier tests
+The `rocq-proofs` job of the [PR type-check workflow](../../.github/workflows/pr-type-check.yml)
+runs on matching pull requests and manual dispatch. A native stack is
+verified once, at its top pull request. The job runs the verifier tests
 and publishes a single `verified.json` after verification succeeds. Open
 the successful job's run and select `rocq-verification-<sha>-<attempt>`.
 Check the repository, workflow revision, run, attempt and checkout commit
@@ -142,7 +143,7 @@ Without a pending request, use the same GraphQL field with read-state access.
 ```graphql
 query RocqEvidence {
   verificationRocq {
-    generatedAt status problem verifiedAt coqc ocaml inputsSha256
+    generatedAt status problem verifiedAt prover ocaml inputsSha256
     suites { name namespace proof extraction listed closed }
   }
 }

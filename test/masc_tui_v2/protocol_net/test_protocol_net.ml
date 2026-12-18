@@ -2569,6 +2569,43 @@ let test_wire_observer_dataset_names () =
       {|{"type":"tui_v2_dataset_changed"}|};
     ]
 
+(* RFC a-notice-names-the-read-that-changed §4.5: a [dashboard_observation]
+   notice whose topic this build does not know is told apart from a malformed
+   one, under either frame type and with any scope. It keeps the name for the
+   ledger. A known topic with a malformed scope, a blank topic, a topic that is
+   not a string, or no topic stays undecodable. *)
+let test_wire_observer_unknown_observation_topic () =
+  let decode data =
+    (Wire_observer.decode_frame { Sse_wire.id = Some "10"; data }).decoded
+  in
+  List.iter
+    (fun data ->
+      match decode data with
+      | Wire_observer.Event (Wire_observer.Observation_topic_unknown name) ->
+          Alcotest.(check string) "the notice keeps the topic name" "no_such_topic"
+            name
+      | _ -> Alcotest.fail ("expected a topic this build does not know: " ^ data))
+    [
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"no_such_topic","scope":"workspace"}|};
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"no_such_topic","scope":["keeper","alpha"]}|};
+      {|{"type":"dashboard_observation_changed","payload":{"topic":"no_such_topic","scope":"workspace"}}|};
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"no_such_topic","scope":["keeper",""]}|};
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"no_such_topic","scope":["person","alice"]}|};
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"no_such_topic","scope":7}|};
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"no_such_topic"}|};
+    ];
+  List.iter
+    (fun data ->
+      match decode data with
+      | Wire_observer.Undecodable _ -> ()
+      | _ -> Alcotest.fail ("expected an undecodable frame for " ^ data))
+    [
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"health","scope":["keeper",""]}|};
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":" ","scope":"workspace"}|};
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":7,"scope":"workspace"}|};
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","scope":"workspace"}|};
+    ]
+
 let test_wire_observer_keeper_chat_operation_event () =
   let decode_op ?(cursor = "10") ~seq ag_ui_json =
     let data =
@@ -7292,7 +7329,7 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "data": { "verificationRocq": {
            "generatedAt": "2026-11-23T08:00:00Z", "status": "UNAVAILABLE",
            "problem": "NO_REGISTRY", "suites": [], "verifiedAt": null,
-           "inputsSha256": null, "coqc": null, "ocaml": null } } }|}))
+           "inputsSha256": null, "prover": null, "ocaml": null } } }|}))
   in
   Alcotest.(check bool) "the source is unavailable" true
     (match observation.rocq with
@@ -11579,6 +11616,8 @@ let () =
           Alcotest.test_case "wire_observer" `Quick test_wire_observer;
           Alcotest.test_case "wire_observer dataset names" `Quick
             test_wire_observer_dataset_names;
+          Alcotest.test_case "wire_observer observation topic this build lacks"
+            `Quick test_wire_observer_unknown_observation_topic;
           Alcotest.test_case "wire_observer keeper_chat_operation_event" `Quick
             test_wire_observer_keeper_chat_operation_event;
           Alcotest.test_case "wire_observer agent_core payload shapes" `Quick

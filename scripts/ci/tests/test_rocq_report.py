@@ -62,14 +62,14 @@ class VerificationReportTest(unittest.TestCase):
 
     def receipt(self):
         return reports.report(self.source, self.work, self.suites, self.original,
-                              coqc="Coq", ocaml="OCaml", now=10)
+                              prover="Rocq", ocaml="OCaml", now=10)
 
-    def assert_report(self, result, *, verified_at, coqc, ocaml, closed):
+    def assert_report(self, result, *, verified_at, prover, ocaml, closed):
         self.assertEqual(result, {
-            "schema": "masc.rocq.verification.v1",
+            "schema": "masc.rocq.verification.v2",
             "verified_at": verified_at,
             "inputs_sha256": reports.fingerprint(self.root, self.suites),
-            "coqc": coqc,
+            "prover": prover,
             "ocaml": ocaml,
             "suites": [{
                 "suite": "sample",
@@ -83,7 +83,7 @@ class VerificationReportTest(unittest.TestCase):
 
     def test_report_is_bound_to_the_verified_snapshot(self):
         result = self.receipt()
-        self.assert_report(result, verified_at=10, coqc="Coq", ocaml="OCaml", closed=3)
+        self.assert_report(result, verified_at=10, prover="Rocq", ocaml="OCaml", closed=3)
         for name in ("proofs/sample/Composition.v", "proofs/proof_inventory.py", "lib/demo/sample_laws.mli"):
             with self.subTest(name=name):
                 path = self.root / name
@@ -177,12 +177,12 @@ class VerificationReportTest(unittest.TestCase):
     def test_an_old_verifier_cannot_emit_an_empty_or_unrelated_receipt(self):
         shutil.copyfile(ROOT / "proofs/proof_inventory.py", self.root / "proofs/proof_inventory.py")
         for script in ("exit 0", "echo ok", "echo '{}'",
-                       """echo '{"schema":"masc.rocq.verification.v1","suites":[null]}'"""):
+                       """echo '{"schema":"masc.rocq.verification.v2","suites":[null]}'"""):
             (self.root / "proofs/verify.sh").write_text(script + "\n")
             with self.assertRaises(ValueError):
                 reports.run(self.root, self.suites)
 
-    @unittest.skipUnless(shutil.which("coqc") and shutil.which("ocamlopt"),
+    @unittest.skipUnless(shutil.which("rocq") and shutil.which("ocamlopt"),
                          "requires the verifier toolchain")
     def test_each_mode_through_real_extraction(self):
         for name in reports.CONTROL[1:]:
@@ -201,7 +201,7 @@ class VerificationReportTest(unittest.TestCase):
             "From Sample Require Import Sample.\nFrom Sample Require Import Composition.\n"
             "Print Assumptions ok.\nPrint Assumptions other.\n")
         (directory / "Extract.v").write_text(
-            "From Coq Require Import ExtrOcamlBasic.\nFrom Sample Require Import Sample.\n"
+            "From Stdlib Require Import ExtrOcamlBasic.\nFrom Sample Require Import Sample.\n"
             'Extraction "sample_laws.ml" accept.\n')
 
         def verify(*args, success=True):
@@ -237,7 +237,7 @@ class VerificationReportTest(unittest.TestCase):
         self.assertGreater(receipt["verified_at"], 0)
         self.assert_report(
             receipt, verified_at=receipt["verified_at"], closed=5,
-            coqc=subprocess.check_output(["coqc", "--version"], text=True).splitlines()[0],
+            prover=subprocess.check_output(["rocq", "--version"], text=True).splitlines()[0],
             ocaml=subprocess.check_output(["ocamlopt", "-version"], text=True).splitlines()[0],
         )
         good = target.read_bytes()

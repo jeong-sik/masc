@@ -293,7 +293,7 @@ let kind_of_row ~(handler : Keeper_tool_descriptor.runtime_handler) row =
          A shared folder is another host source. Do not project its contents. *)
       match Keeper_peer_artifact_request.of_json input with
       | Error detail -> Error (Malformed detail)
-      | Ok (Keeper_peer_artifact_request.Export _ | Storage_list | Host_list _ | To_host _) -> Ok None
+      | Ok (Keeper_peer_artifact_request.Export _ | Attach _ | Storage_list | Host_list _ | To_host _) -> Ok None
       | Ok (From_host _) -> Ok (Some (keeper, Received_from_host))
       | Ok (Keeper_peer_artifact_request.Materialize { artifact; _ }) ->
         Ok
@@ -309,6 +309,7 @@ let kind_of_row ~(handler : Keeper_tool_descriptor.runtime_handler) row =
   | Keeper_tool_descriptor.Tool_context_status
   | Keeper_tool_descriptor.Tool_artifact_read
   | Keeper_tool_descriptor.Tool_skill_validate
+  | Keeper_tool_descriptor.Tool_identity_link
   | Keeper_tool_descriptor.Tool_artifact_draft | Keeper_tool_descriptor.Tool_artifact_publish | Keeper_tool_descriptor.Tool_skill_publish
   | Keeper_tool_descriptor.Tool_skill_update
   | Keeper_tool_descriptor.Tool_workspace_memory_read

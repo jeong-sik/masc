@@ -309,7 +309,12 @@
   cursor: pointer;
 }
 
-.wk-chip:hover {
+.wk-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wk-chip:hover:where(:not(:disabled)) {
   background: var(--bg-3);
   color: var(--fg-1);
 }
@@ -345,6 +350,13 @@
   color: var(--input-fg);
   font-size: var(--fs-13);
   min-width: 0;
+}
+
+.wk-input:disabled,
+.wk-select:disabled,
+.wk-textarea:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .wk-input:focus,

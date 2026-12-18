@@ -152,10 +152,13 @@ Slack API error: invalid_blocks
 ## 그 밖의 Slack 일
 
 - 불려 온 스레드의 앞 대화는 `keeper_surface_read` 에 `surface = "slack"`, `mode = "thread"`, `channel_id`, `thread_ts` 를 주어 읽는다. 메시지마다 붙은 파일의 이름·종류·크기와 반응도 나온다. 파일 내용은 나오지 않는다.
+- 채널이나 DM 의 최근 글은 `keeper_surface_read` 에 `surface = "slack"`, `mode = "messages"`, `channel_id` 를 주어 Slack 에서 읽는다. 최신 글이 먼저 온다. 더 오래된 글은 `next_cursor` 를 그대로 넘겨 읽는다. 스레드 답글은 나오지 않는다. `thread_ts` 가 자기 `ts` 와 같은 글이 스레드를 연 글이고, 답글은 그 `ts` 로 `mode = "thread"` 를 불러 읽는다. 브라우저로 Slack 웹을 열지 않는다.
+- 앱이 들어가 있지 않은 채널은 Slack 이 `not_in_channel` 로 거절한다. 그 채널에서 앱을 초대해 달라고 요청한 사람에게 알린다.
 - 고맙다거나 알겠다는 말처럼 글이 필요 없는 메시지에는 `keeper_surface_react` 로 이모지만 달아도 된다. 묻거나 시킨 말에는 글로 답한다.
 - 워크스페이스가 직접 만든 이모지는 `keeper_surface_read` 에 `surface = "slack"`, `mode = "emojis"` 를 주어 찾는다. 많으면 `query` 에 이름 일부를 준다. `missing_scope` 로 거절되면 앱에 `emoji:read` 권한이 없는 것이다. 기본 이모지 이름으로 달고, 운영자에게 권한을 더해 앱을 다시 설치해야 한다고 알린다.
 - 👀·⏳·✅·❌·⏹️ 는 답의 뜻으로 달지 않는다. masc 가 받은 메시지에 턴 상태를 보이려고 스스로 달고 뗀다.
-- 파일은 `attachment_ids` 로 올린다. Slack 에서는 파일과 직접 만든 `blocks` 를 한 메시지에 넣지 못한다. 답의 중심이 파일이면 파일로 보내고, 표가 중심이면 블록으로 보낸다.
+- 이 턴에 내가 만든 그림·음성·음악은 답에 저절로 붙는다. 그 파일만 보내려고 `keeper_surface_post` 를 부르지 않아도 된다. `keeper_surface_post` 로 턴을 끝내면 답이 없으니, 그 글의 `attachment_ids` 에 넣는다.
+- 파일은 `attachment_ids` 로 올린다. 내 샌드박스에서 만든 파일은 `keeper_artifact_transfer` 에 `action = "attach"`, `path` 를 주어 받은 `attachment_id` 를 넣는다. Slack 에서는 파일과 직접 만든 `blocks` 를 한 메시지에 넣지 못한다. 답의 중심이 파일이면 파일로 보내고, 표가 중심이면 블록으로 보낸다.
 - 출처는 `context` 의 `mrkdwn` 글에 `<https://주소|이름>` 으로 단다. `markdown` 블록 안에서는 `[이름](https://주소)` 다.
 - 답 글에 `<@U…>` 를 쓰면 이 스레드에 글을 쓴 사람만 멘션되고, 그 사람에게 알림이 간다. 다른 사람과 `@here`·`@channel` 은 글자로 보인다. 오래전에 쓴 사람은 대화 기록에서 밀려나 글자로 보일 수 있다.
 - 블록 안의 멘션은 글에 `<@U…>` 를 직접 쓴다. id 는 `keeper_surface_read` 의 참여자 목록에서 가져오고, 이름으로 짐작하지 않는다.

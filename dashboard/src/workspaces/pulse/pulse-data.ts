@@ -5,14 +5,15 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  * Respects all 3 wire envelopes from #36:
  * - Relay GraphQL (`fetchRelayQuery` / `fetchRelaySnapshot`): `Query.goals` (`PulseGoalsQuery`),
  *   `Query.candleLedger` (`PulseCandleLedgerQuery`),
- *   `Query.keeperToolApprovals` (`KeeperToolApprovalsQuery`),
  *   `Query.keeperCosts` (`PulseDataKeeperCostsQuery`),
  *   `Query.runtimeMetrics` (`PulseDataRuntimeMetricsQuery`),
  *   `Query.worldMemory` (`PulseDataWorldMemoryQuery`),
  *   `Query.dashboardShell` (`PulseDataShellQuery`),
  *   `Query.boardPosts` (`PulseDataBoardPostsQuery`),
- *   `Query.keeperAsks` (`PulseDataKeeperAsksQuery`),
  *   `Query.keepers` (`PulseDataKeepersQuery`)
+ *
+ * The tool approvals, Keeper asks, Gate rows, Goal confirmations and
+ * verifications the screen lists are the shell's (`../../shell/shell-state.ts`).
  *
  * The operator accounts (`/api/v1/runtime/accounts`) are an Admin read
  * (`../runtime/operator-accounts-read.ts`): another session sends no request
@@ -26,7 +27,6 @@ import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
-import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
 import type { DashboardShellGroup } from '../../types/dashboard-execution'
@@ -37,10 +37,6 @@ import type {
   PulseDataBoardPostsQuery,
   PulseDataBoardPostsQuery$data,
 } from '../../__generated__/PulseDataBoardPostsQuery.graphql'
-import type {
-  PulseDataKeeperAsksQuery,
-  PulseDataKeeperAsksQuery$data,
-} from '../../__generated__/PulseDataKeeperAsksQuery.graphql'
 import type {
   PulseDataKeepersQuery,
   PulseDataKeepersQuery$data,
@@ -77,10 +73,9 @@ import {
   readRuntimeAccounts,
   RUNTIME_ACCOUNTS_TOPICS,
 } from '../runtime/operator-accounts-read'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type {
-  PulseApprovalItem,
-  PulseAskItem,
   PulseBoardPost,
   PulseCandleDigest,
   PulseGoalSummary,
@@ -277,9 +272,6 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
     const lastFailure = lastFailureRaw && asStr(lastFailureRaw.cause)
       ? { cause: asStr(lastFailureRaw.cause)!, at_unix: asNum(lastFailureRaw.at_unix) }
       : null
-    const candleVal = typeof item.candle_balance_milli === 'string' || typeof item.candle_balance_milli === 'number'
-      ? item.candle_balance_milli
-      : null
     const ctxProvRaw = asStr(item.context_provenance)
     const contextProvenance = ctxProvRaw === 'measured' || ctxProvRaw === 'estimated' || ctxProvRaw === 'unavailable'
       ? ctxProvRaw
@@ -313,7 +305,6 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
       runtime_lane_failures: decodeKeeperLaneFailures(item.runtime_lane_observation),
       last_failure: lastFailure,
       recent_turns: decodeTurnSlots(item.recent_turns),
-      candle_balance_milli: candleVal,
       directory_issue: issue,
     })
   }
@@ -383,7 +374,6 @@ const pulseDataKeepersQuery = graphql`
               unknown
             }
           }
-          candleBalanceMilli
         }
         ... on KeeperRosterDeclared {
           name
@@ -394,7 +384,6 @@ const pulseDataKeepersQuery = graphql`
             state
             summary
           }
-          candleBalanceMilli
         }
         ... on KeeperRosterUnreadable {
           name
@@ -405,7 +394,6 @@ const pulseDataKeepersQuery = graphql`
           persistedMeta {
             sandboxProfile
           }
-          candleBalanceMilli
         }
       }
     }
@@ -579,7 +567,6 @@ export function mapRelayPulseKeepers(
           runtime_lane_failures: decodeKeeperLaneFailures(laneObs),
           last_failure: lastFailure,
           recent_turns: recentTurns,
-          candle_balance_milli: item.candleBalanceMilli ?? null,
           directory_issue: null,
         })
         break
@@ -617,7 +604,6 @@ export function mapRelayPulseKeepers(
           runtime_lane_failures: [],
           last_failure: null,
           recent_turns: null,
-          candle_balance_milli: item.candleBalanceMilli ?? null,
           directory_issue: null,
         })
         break
@@ -654,7 +640,6 @@ export function mapRelayPulseKeepers(
           runtime_lane_failures: [],
           last_failure: null,
           recent_turns: null,
-          candle_balance_milli: item.candleBalanceMilli ?? null,
           directory_issue: issue,
         })
         break
@@ -741,170 +726,6 @@ async function fetchPulseKeeperCosts(
     })
   }
   return ok(out)
-}
-
-export function pulseApprovalsOf(rows: readonly KeeperToolApprovalRow[]): PulseApprovalItem[] {
-  return rows.map((row) => ({
-    approval_id: row.approvalId,
-    keeper: row.keeper,
-    tool_call_id: row.toolCallId,
-    tool: row.tool,
-    question: row.question,
-    because: row.because === '' ? null : row.because,
-    asked_at: row.askedAt,
-    timeout_sec: row.timeoutSec,
-  }))
-}
-
-async function fetchPulseApprovals(signal: AbortSignal): Promise<Result<readonly PulseApprovalItem[], ApiError>> {
-  const res = await readKeeperToolApprovals({ signal })
-  return res.ok ? ok(pulseApprovalsOf(res.value)) : res
-}
-
-const pulseDataKeeperAsksQuery = graphql`
-  query PulseDataKeeperAsksQuery {
-    keeperAsks(includeResolved: false) {
-      __typename
-      ... on KeeperAsksList {
-        asks {
-          askId
-          keeper
-          askedAt
-          questions {
-            prompt
-          }
-          resolution {
-            __typename
-            ... on KeeperAskOpen {
-              open
-            }
-            ... on KeeperAskAnswered {
-              answeredAt
-            }
-            ... on KeeperAskWithdrawn {
-              withdrawnAt
-            }
-          }
-        }
-      }
-      ... on KeeperAsksNotFound {
-        keeperName
-        detail
-      }
-      ... on KeeperAsksUnavailable {
-        detail
-      }
-    }
-  }
-`
-
-export function mapRelayPulseKeeperAsks(
-  result: PulseDataKeeperAsksQuery$data['keeperAsks'] | null | undefined,
-): Result<readonly PulseAskItem[], ApiError> {
-  if (!result) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_keeper_asks',
-      message: 'Query.keeperAsks 응답이 비어 있습니다.',
-      retryable: false,
-    })
-  }
-  switch (result.__typename) {
-    case 'KeeperAsksList': {
-      if (!Array.isArray(result.asks as unknown)) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'invalid_keeper_asks',
-          message: 'Keeper 질문 응답에서 질문 목록을 확인할 수 없습니다.',
-          retryable: false,
-        })
-      }
-      const out: PulseAskItem[] = []
-      for (const ask of result.asks) {
-        if (!isRecord(ask) || !isRecord(ask.resolution)) {
-          return err({
-            kind: 'decode',
-            status: 200,
-            code: 'invalid_keeper_asks',
-            message: 'Query.keeperAsks: 질문 행 형식이 잘못되었습니다.',
-            retryable: false,
-          })
-        }
-        switch (ask.resolution.__typename) {
-          case 'KeeperAskOpen':
-            break
-          case 'KeeperAskAnswered':
-          case 'KeeperAskWithdrawn':
-            continue
-          default: {
-            const unknownResolution: '%other' = ask.resolution.__typename
-            return err({
-              kind: 'decode',
-              status: 200,
-              code: 'invalid_keeper_asks',
-              message: `Query.keeperAsks: 알 수 없는 KeeperAskResolution 분기: ${String(unknownResolution)}`,
-              retryable: false,
-            })
-          }
-        }
-        const askId = asStr(ask.askId)
-        const keeper = asStr(ask.keeper)
-        if (!askId || !keeper) continue
-        const rawQuestions = Array.isArray(ask.questions as unknown) ? ask.questions : []
-        let promptSummary: string | null = null
-        for (const q of rawQuestions) {
-          if (!isRecord(q)) continue
-          const prompt = asStr(q.prompt)
-          if (prompt) {
-            promptSummary = prompt
-            break
-          }
-        }
-        out.push({
-          ask_id: askId,
-          keeper,
-          summary: promptSummary ?? 'Keeper 응답 대기',
-          created_at: asNum(ask.askedAt),
-          question_count: Math.max(1, rawQuestions.length),
-        })
-      }
-      return ok(out)
-    }
-    case 'KeeperAsksUnavailable':
-      return err({
-        kind: 'server',
-        status: 503,
-        code: 'keeper_asks_unavailable',
-        message: asStr(result.detail) ?? 'Keeper 질문 저장소를 읽을 수 없습니다.',
-        retryable: true,
-      })
-    case 'KeeperAsksNotFound':
-      return err({
-        kind: 'not_found',
-        status: 404,
-        code: 'keeper_asks_not_found',
-        message: asStr(result.detail) ?? 'Keeper 질문을 찾을 수 없습니다.',
-        retryable: false,
-      })
-    default: {
-      const unknownResult: '%other' = result.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_keeper_asks',
-        message: `Query.keeperAsks: 알 수 없는 KeeperAsksResult 분기: ${String(unknownResult)}`,
-        retryable: false,
-      })
-    }
-  }
-}
-
-async function fetchPulseAsks(signal: AbortSignal): Promise<Result<readonly PulseAskItem[], ApiError>> {
-  const res = await fetchRelayQuery<PulseDataKeeperAsksQuery>(pulseDataKeeperAsksQuery, {}, { signal })
-  if (!res.ok) return res
-  return mapRelayPulseKeeperAsks(res.value.keeperAsks)
 }
 
 const pulseGoalRowFragment = graphql`
@@ -1433,8 +1254,6 @@ export const PULSE_CACHE_KEYS = {
   costs: 'pulse:costs:24h',
   runtimeResolved: 'runtime:resolved',
   runtimeMetrics24h: 'runtime:metrics:24h',
-  approvals: 'pulse:approvals',
-  asks: 'pulse:asks',
   goals: 'pulse:goals',
   board: 'pulse:board',
   worldMemory: 'pulse:world-memory',
@@ -1452,8 +1271,6 @@ export interface PulseLoadBundle {
   readonly runtimeResolved: Observed<RuntimeResolvedPayload>
   readonly runtimeAccounts: Observed<RuntimeAccountsPayload>
   readonly runtimeMetrics24h: Observed<RuntimeMetrics24hSnapshot>
-  readonly approvals: Observed<readonly PulseApprovalItem[]>
-  readonly asks: Observed<readonly PulseAskItem[]>
   readonly goals: Observed<PulseGoalsSnapshot>
   readonly board: Observed<readonly PulseBoardPost[]>
   readonly worldMemory: Observed<PulseWorldMemoryDigest>
@@ -1475,8 +1292,6 @@ export function readPulseBundle(): PulseLoadBundle {
     runtimeMetrics24h: canReadOperatorReads
       ? resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>(PULSE_CACHE_KEYS.runtimeMetrics24h).value
       : observedAbsent<RuntimeMetrics24hSnapshot>('admin_locked'),
-    approvals: resourceCache.observe<readonly PulseApprovalItem[]>(PULSE_CACHE_KEYS.approvals).value,
-    asks: resourceCache.observe<readonly PulseAskItem[]>(PULSE_CACHE_KEYS.asks).value,
     goals: resourceCache.observe<PulseGoalsSnapshot>(PULSE_CACHE_KEYS.goals).value,
     board: resourceCache.observe<readonly PulseBoardPost[]>(PULSE_CACHE_KEYS.board).value,
     worldMemory: resourceCache.observe<PulseWorldMemoryDigest>(PULSE_CACHE_KEYS.worldMemory).value,
@@ -1484,15 +1299,20 @@ export function readPulseBundle(): PulseLoadBundle {
   }
 }
 
+/**
+ * The Keeper rows follow their own notice (RFC a-notice-names-the-read-that-changed §3.5). A notice for
+ * another Pulse source does not read them, even after their TTL. The cache files them under the notice
+ * names, so a closed Pulse reads them again when it opens.
+ */
+export const PULSE_KEEPER_READS: readonly ServerRead[] = ['pulse_keepers']
+const PULSE_KEEPER_NOTICES = noticeNamesFor(PULSE_KEEPER_READS)
+
 const PULSE_RESOURCE_TOPICS = {
   shell: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'task', 'goal', 'goal_projection_changed', 'shell', 'runtime_resolved'],
-  keepers: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'keeper_turn_complete', 'provider_standing', 'keeper_turn', 'keeper_lifecycle'],
   costs: ['keeper_turn', 'keeper_turn_complete', 'cost'],
   runtimeResolved: RUNTIME_RESOLVED_TOPICS,
   runtimeAccounts: RUNTIME_ACCOUNTS_TOPICS,
   runtimeMetrics24h: ['runtime_metrics', 'model_metrics', 'telemetry'],
-  approvals: ['tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_turn'],
-  asks: ['keeper_ask', 'keeper_asks_changed', 'ask'],
   goals: ['goal', 'goals', 'goal_projection_changed', 'verification_requests', 'task'],
   board: ['board', 'board_changed', 'board_post', 'board_comment'],
   worldMemory: ['memory', 'world_memory'],
@@ -1506,13 +1326,10 @@ export const PULSE_TASK_LOOP_TOPICS: ReadonlySet<string> = new Set<string>(
 
 export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.shell,
-  ...PULSE_RESOURCE_TOPICS.keepers,
   ...PULSE_RESOURCE_TOPICS.costs,
   ...PULSE_RESOURCE_TOPICS.runtimeResolved,
   ...PULSE_RESOURCE_TOPICS.runtimeAccounts,
   ...PULSE_RESOURCE_TOPICS.runtimeMetrics24h,
-  ...PULSE_RESOURCE_TOPICS.approvals,
-  ...PULSE_RESOURCE_TOPICS.asks,
   ...PULSE_RESOURCE_TOPICS.goals,
   ...PULSE_RESOURCE_TOPICS.board,
   ...PULSE_RESOURCE_TOPICS.worldMemory,
@@ -1520,21 +1337,21 @@ export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.candle,
 ])
 
-export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<void> {
-  const cur = authSession.peek()
-  if (!canAccessMemberWorkspace(cur)) return
-  const canReadOperatorReads = canAccessAdmin(cur)
+function readPulseKeepers(reason: FetchReason): Promise<Observed<readonly PulseKeeperRow[]>> {
+  return resourceCache.fetch<readonly PulseKeeperRow[]>(
+    PULSE_CACHE_KEYS.keepers,
+    (signal) => wrapResult(fetchPulseKeepers(signal)),
+    { ttlMs: 12_000, topics: PULSE_KEEPER_NOTICES, reason, retainOnRetryableError: true },
+  )
+}
 
-  const tasks = batch(() => [
+/** Every Pulse source but the Keeper rows. */
+function readPulseSources(reason: FetchReason, canReadOperatorReads: boolean): Promise<unknown>[] {
+  return [
     resourceCache.fetch<PulseShellSnapshot>(
       PULSE_CACHE_KEYS.shell,
       (signal) => wrapResult(fetchPulseShell(signal)),
       { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.shell, reason },
-    ),
-    resourceCache.fetch<readonly PulseKeeperRow[]>(
-      PULSE_CACHE_KEYS.keepers,
-      (signal) => wrapResult(fetchPulseKeepers(signal)),
-      { ttlMs: 12_000, topics: PULSE_RESOURCE_TOPICS.keepers, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<readonly PulseKeeperCostRow[]>(
       PULSE_CACHE_KEYS.costs,
@@ -1556,16 +1373,6 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
           { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.runtimeMetrics24h, reason },
         )
       : Promise.resolve(observedAbsent<RuntimeMetrics24hSnapshot>('admin_locked')),
-    resourceCache.fetch<readonly PulseApprovalItem[]>(
-      PULSE_CACHE_KEYS.approvals,
-      (signal) => wrapResult(fetchPulseApprovals(signal)),
-      { ttlMs: 10_000, topics: PULSE_RESOURCE_TOPICS.approvals, reason },
-    ),
-    resourceCache.fetch<readonly PulseAskItem[]>(
-      PULSE_CACHE_KEYS.asks,
-      (signal) => wrapResult(fetchPulseAsks(signal)),
-      { ttlMs: 10_000, topics: PULSE_RESOURCE_TOPICS.asks, reason },
-    ),
     resourceCache.fetch<PulseGoalsSnapshot>(
       PULSE_CACHE_KEYS.goals,
       (signal) => wrapResult(fetchPulseGoals(signal)),
@@ -1586,6 +1393,41 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
       (signal) => wrapResult(fetchPulseCandleDigest(signal, 20)),
       { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.candle, reason },
     ),
-  ])
-  await Promise.all(tasks)
+  ]
+}
+
+/** Reads every Pulse source: when the tab opens, and when the operator asks. */
+export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<void> {
+  const cur = authSession.peek()
+  if (!canAccessMemberWorkspace(cur)) return
+  const canReadOperatorReads = canAccessAdmin(cur)
+  await Promise.all(batch(() => [readPulseKeepers(reason), ...readPulseSources(reason, canReadOperatorReads)]))
+}
+
+// A failed read leaves the rows without a fresh answer until their next notice,
+// which a quiet workspace may not send for a long time.
+function keeperRowsReadFailed(): boolean {
+  const rows = resourceCache.peek<readonly PulseKeeperRow[]>(PULSE_CACHE_KEYS.keepers)
+  if (rows === undefined) return false
+  return rows.kind === 'failed' || (rows.kind === 'value' && rows.refreshError !== undefined)
+}
+
+/**
+ * Reads the sources a Pulse notice or a resumed stream may have changed. The Keeper rows follow
+ * their own notice; a read of them that failed is read again here.
+ */
+export async function loadPulseSourcesAfterChange(): Promise<void> {
+  const cur = authSession.peek()
+  if (!canAccessMemberWorkspace(cur)) return
+  const readKeepersAgain = keeperRowsReadFailed()
+  await Promise.all(batch(() => {
+    const reads = readPulseSources('sse', canAccessAdmin(cur))
+    return readKeepersAgain ? [readPulseKeepers('sse'), ...reads] : reads
+  }))
+}
+
+/** Reads the Keeper rows after their notice, or after the stream may have missed one. */
+export async function loadPulseKeepersAfterChange(): Promise<void> {
+  if (!canAccessMemberWorkspace(authSession.peek())) return
+  await readPulseKeepers('sse')
 }

@@ -3,7 +3,7 @@ rfc: "a-notice-names-the-read-that-changed"
 title: "알림은 바뀐 읽기를 이름으로 말하고, 대시보드는 그 읽기만 다시 한다"
 status: Draft
 created: 2026-12-16
-updated: 2026-12-17
+updated: 2026-12-18
 author: claude
 supersedes: []
 superseded_by: null
@@ -25,7 +25,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
   - 대시보드는 그 이름을 문자열 별칭 표로 한 번 더 넓힌다(§2).
 - 제안 A(§3):
   - 서버는 읽기 모델 하나에 알림 이름 하나를 붙인다.
-  - 대시보드는 알림을 한 번만 풀어 닫힌 합타입(closed union)으로 만든다. 읽기마다 모든 이름을 `switch` 로 빠짐없이 가른다.
+  - 대시보드는 알림을 한 곳에서 푼다. 서버 이름마다 답이 바뀌는 읽기를 표에 빠짐없이 적는다.
   - 별칭 표, 문자열 집합, 죽은 키는 hard cut 으로 지운다. 호환 reader 는 두지 않는다.
 - 층은 일곱이다. 층마다 따로 착지하고, 어느 층에서 멈춰도 그 층 때문에 놓치는 갱신은 없다(§3, §4). 지금도 놓치는 passage 날 파일 삭제는 L6 이 고친다(§2.2).
 - 확인은 고정된 이벤트 흐름을 재생하는 하네스로 한다. 운영 서버는 쓰지 않는다(§5).
@@ -127,16 +127,19 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
   - 검사 실행이 바뀌면 검사 서비스가 낸다(`lib/server/server_bootstrap_maintenance.ml:495-496`). 실행의 첫 줄을 쓴 뒤, 첫 멈춤 요청 뒤, 끝을 적은 뒤, 끝을 처음 못 적었을 때다(`lib/keeper/keeper_check_run_service.mli:66-70`).
 - Lanes 흐름 탭은 Keeper 카드를 새로 읽을 때마다 패치 목록도 묻는다(`dashboard/src/workspaces/lanes/workflows-tab.ts:481-484`, 설명 `:470-472`). 카드를 부르는 문자열 집합에는 Task·Goal·검증 이름도 있다(`workflows-tab.ts:84-103`).
 - 어긋남: 패치베이 줄과 무관한 Keeper 카드 갱신과 Task·Goal 변경은 답을 바꾸지 못한다. Task·Goal 행은 view 에 없다(`graphql_patchbay.ml:470-487`). 질의가 고르는 Goal 칸은 `goalThroughput.linkedGoalIds` 하나다(`patchbay-relay.ts:482-484`). 이 값은 켜진 패치의 유틸리티·케이블에 적힌 필터·Gate 와 그룹의 goal 목록에서 온다(`graphql_patchbay.ml:2103-2159`). Goal 저장소는 질의가 고르지 않는 칸에만 쓴다(`:2161-2171`).
-- 빈자리 셋: 아래 세 변경은 ① 의 답을 바꾸지만 서버가 `patchbay` 를 내지 않는다.
+- 빈자리 넷: 아래 네 변경은 ① 의 답을 바꾸지만 서버가 `patchbay` 를 내지 않는다.
   - 구성원 램프가 바뀔 때.
   - 대기열에서 케이블 줄이 빠질 때. turn 이 줄을 가져가면 대기열 커밋은 `keeper_waiting_inventory_changed`(`queue_kind = event_queue`)와 `keeper_event_queue_changed` 만 낸다(`lib/keeper/keeper_registry_event_queue.ml:10-24`, `lib/server/server_keeper_event_queue_broadcast.ml:1-19`). typed 알림은 `keeper_composite`(K)와 `gate`(W)다(`server_dashboard_observation_broadcast.ml:28-32`).
   - passage 날 파일을 지울 때. ① 은 기록의 가장 오래된 시각(`passageRecord.oldestAt`)을 고른다(`lib/patchbay_passage_store.mli:18-19`). 지운 날에 들어와 아직 대기열에 있는 줄은 어느 케이블의 줄도 아니게 된다(`:76-77`). 날 파일은 운영자 기간이 지나면 지운다(`lib/dated_jsonl/dated_jsonl_store.ml:164-166`). 지운 뒤 부르는 자리는 Keeper turn 기록만 가른다(`lib/server/server_runtime_startup_maintenance.ml:47-62`).
+  - Add-on 선언이 바뀔 때. ① 의 Add-on 칸(`availableAddons`)은 부를 때마다 선언 폴더를 다시 읽는다(`graphql_patchbay.ml:1568-1577`). 선언 맞추기는 유지보수 박자마다 돌고(`lib/lane_addon/lane_addon_runtime.ml:6582-6592`), 끝에 `Configuration_changed` 하나만 낸다(`:6535`). 그 처리는 Lanes 표시가 바뀐 때만 dataset `lanes` 를 낸다(`lib/lane_registry/lane_inventory.ml:345-351`, `:376-382`).
   - 지금은 흐름 탭의 넓은 다시 읽기가 앞의 둘을 우연히 메운다. 흐름 탭은 `keeper`·`keeper_turn` 으로 카드와 패치 목록을 함께 다시 읽는다(`workflows-tab.ts:698-710`, `:726-727`).
     - 램프: Phase 가 바뀌면 registry 가 항목을 바꿔 넣으며 `keeper_row_changed` 를 낸다(`lib/keeper/keeper_registry_setup.ml:59-76`). 그 별칭이 `keeper` 를 만든다(`observer.ts:107`).
     - 빠진 줄: `keeper_waiting_inventory_changed` 별칭이 `keeper`·`keeper_turn` 을 만든다(`observer.ts:115`).
     - L1 하네스의 램프 단계와 대기열 단계가 둘을 잰다(§5.3). `keeper_row_changed` 별칭을 비우면 램프 단계의 ① 요청이 사라진다.
   - 날 파일 삭제는 지금도 놓친다. 지운 뒤에는 직접 커밋 `telemetry`(W) 하나만 나간다(`server_runtime_startup_maintenance.ml:113-122`). 서버 시작 때와 24시간마다 같은 함수가 돈다(`:110-112`).
   - 대시보드는 `telemetry` 를 `model_metrics`·`tool_metrics`·`keeper_costs`·`keeper_efficiency` 로 넓힌다(`observer.ts:165`). 흐름 탭은 이 넷을 듣지 않는다(`workflows-tab.ts:84-103`).
+  - 선언 변경은 흐름 탭이 일부만 메운다. 흐름 탭은 `lanes`·`lane_addons` 도 듣는다(`workflows-tab.ts:84-87`). 둘 중 하나가 뒤따를 때만 메운다. 패치베이 화면의 읽기는 `patchbay` 만 들어(`patchbay-live.ts:33-38`) 놓친다.
+  - `lane_addons` 는 ① 을 바꾸지 못한다. 이 dataset 은 Add-on 관찰을 커밋할 때마다 나간다(`lane_addon_runtime.ml:982-987`). ① 의 Add-on 칸은 선언에서만 오고, 울림 칸(`rings`)은 Add-on 종류의 고정 능력이다(`graphql_patchbay.ml:706-707`, `lib/patchbay/patchbay_jack_rings.mli:69`). 관찰 커밋은 둘 다 바꾸지 않는다.
 - 시각 칸: 없다. 「…부터」는 화면이 `oldestAt` 으로 센다(화면이 센다). 검사 실행의 `startedAt`·`endedAt` 은 적힌 시각이라 시간이 흘러도 바뀌지 않는다.
 
 **② `ShellStateHostDiskObservationQuery` (모든 화면)**
@@ -154,14 +157,13 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 - 주석은 「읽는 사람이 볼 것이 바뀔 때 Shell 을 다시 만든다」고 적는다(`shell-state.ts:772-780`). 서버는 비교하지 않으므로 이 주석은 틀렸다.
 - 시각 칸: 바이트와 실수 퍼센트는 probe TTL 마다 바뀐다(`keeper_disk_pressure.ml:224-251`). 화면은 그리지 않는다. 그리는 칸은 관찰자가 TTL 마다 재서 바뀔 때 알린다(때맞춘 알림).
 
-**③ `KeeperToolApprovalsQuery` (모든 화면의 Shell, Pulse)**
+**③ `KeeperToolApprovalsQuery` (모든 화면의 Shell)**
 
 - 읽는 것: Keeper 도구 승인 대기 목록이다(`dashboard/src/api/keeper-tool-approvals.ts:16-30`). 원천은 메모리의 승인 registry 다. registry 는 대기열이 아니다(`lib/keeper/keeper_tool_approval_registry.mli:1-18`).
 - 답을 바꾸는 사건은 `keeper_tool_approval_waits_changed` 하나다(`lib/keeper/keeper_tool_approval_broadcast.mli:1-14`).
 - 부르는 알림:
   - Shell 의 HITL(사람 확인이 필요한 일) 표가 `approval`, `approvals`, `approval:pending`, `tool_approval` 을 이 읽기로 보낸다(`shell-state.ts:1779-1798`).
   - 별칭 표는 대기 목록 변경, 대기열(waiting inventory) 변경, 승인 모드 변경, durable Gate 대기열 사건 `approval:*`, 확인 대기 변경을 `approval` 로 바꾼다(`observer.ts:115-122`). 알림 `gate` 도 `approval` 이 된다(`observer.ts:137-138`).
-  - Pulse 는 `keeper_turn` 에도 다시 읽는다(`dashboard/src/workspaces/pulse/pulse-data.ts:1494`).
 - 서버의 `gate` 는 입력 13가지와 직접 커밋 하나에서 나온다(`server_dashboard_observation_broadcast.ml:28-32`, `:35-36`, `:38`, `:58-60`, `external_activity_capture.ml:29`).
 - 어긋남: 그중 이 답을 바꾸는 것은 `Tool_approval_waits` 하나다.
 - 시각 칸: 없다. 고르는 칸은 물은 시각과 제한 시간 같은 고정 값이다(`keeper-tool-approvals.ts:16-30`).
@@ -188,11 +190,13 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 - Pulse 는 자기 이름 하나만 맞아도 묶음 전체를 다시 부른다(`dashboard/src/workspaces/pulse/index.ts:316-337`). 12초 TTL 이 지난 항목은 그때 다시 읽는다(`pulse-data.ts:1534-1538`).
 - 어긋남: 승인 모드, memory 건강, 대기열, 대기 목록 변경은 행을 바꾸지 않는다. TTL 이 지난 뒤에는 Board·memory 알림도 이 읽기를 부른다.
   - 행 JSON 에는 이 넷에서 오는 칸이 없다(`lib/keeper/keeper_tool_surface_ops.ml:641-666`, `meta` 는 `:231-245`). context 칸은 turn 기록에서 온다(`lib/keeper/keeper_context_observation_projection.ml:169`, `:314`).
-  - ⑤ 가 고르는 다른 칸(예: `candleBalanceMilli`)의 원천은 모두 따라가지 않았다 **(추정)**.
-- candle 알림은 어긋남이 아니다. ⑤ 는 `candleBalanceMilli` 를 고른다(`pulse-data.ts:386`, `:397`, `:408`). 잔액은 원장이 늘 때와 읽는 시각에 감쇠할 때 바뀐다(`lib/candle_runtime/candle_observe.mli:1-4`, `:34-38`). 원장 추가는 dataset `candle_ledger` 만 내고 typed 알림은 없다(`server_dashboard_observation_broadcast.ml:74`). 다만 Pulse 는 이 칸을 매핑만 하고 그리지 않는다(`pulse-data.ts:582`, `:620`, `:657`, 행 타입 `dashboard/src/workspaces/pulse/types.ts:81`).
+  - ⑤ 가 고르는 다른 칸의 원천은 L3 에서 따라갔다(§3.5). 알림 없이 시각으로 바뀌는 칸은 아래 「시각 칸」에 적는다.
+- candle 알림은 어긋남이 아니다. ⑤ 는 `candleBalanceMilli` 를 고른다(`pulse-data.ts:386`, `:397`, `:408`). 잔액은 원장이 늘 때와 읽는 시각에 감쇠할 때 바뀐다(`lib/candle_runtime/candle_observe.mli:1-4`, `:34-38`). 원장 추가는 dataset `candle_ledger` 를 내고, 건드린 Keeper 마다 `keeper_row_changed` 도 낸다(모든 Keeper 면 `keeper_roster_changed`, `lib/server/server_candle_broadcast.ml:1-9`). 다만 Pulse 는 이 칸을 매핑만 하고 그리지 않는다(`pulse-data.ts:582`, `:620`, `:657`, 행 타입 `dashboard/src/workspaces/pulse/types.ts:81`).
 - 시각 칸:
   - 경로 휴식 `runtimePathRest` 는 시각으로 바뀐다(`lib/keeper/keeper_tool_surface_ops.ml:337-340`). 서버가 다음 해제 시각에 깨어나 바뀐 Keeper 마다 `keeper_row_changed` 를 낸다(`server_provider_rest_broadcast.ml:177-182`). 때맞춘 알림이다.
-  - `candleBalanceMilli` 는 감쇠로 바뀐다. 그리지 않으므로 L1 에서 질의에서 뺀다.
+  - `candleBalanceMilli` 는 감쇠로 바뀐다. 그리지 않으므로 질의에서 뺀다. L1b 가 L3 으로 미뤘다(§3.3, §3.5).
+  - 다음 행동 `next_action` 은 시각으로 바뀐다. 행은 diagnostic 의 `next_action_path` 를 옮긴다(`lib/keeper/keeper_tool_surface_ops.ml:630-633`). 한 번도 돌지 않은 Keeper 는 만든 지 120초 안이면 `startup`, 그 뒤면 `never_started` 다(`lib/keeper/keeper_status_runtime.ml:11`, `:230-243`). 행은 이 마감 시각을 버리는 `keeper_diagnostic_json` 을 쓴다(`keeper_tool_surface_ops.ml:412`). 그래서 이 바뀜에는 알림이 없다. Pulse 는 이 칸을 `keeper_failure` 항목의 오류 상세에서만 보여 준다(`dashboard/src/workspaces/pulse/index.ts:144`, `:862-868`).
+  - 최근 turn 칸 `recent_turns` 는 서버가 읽을 때 24시간으로 자른다. 스파크라인은 화면 시각으로 다시 자른다(`dashboard/src/workspaces/pulse/pulse-model.ts:465-`). Shell 점수표가 없을 때 쓰는 KPI 대체값은 자르지 않고 더한다(`pulse-model.ts:271-282`).
 
 **Pulse 의 다른 자원**
 
@@ -212,7 +216,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
    - `setup_inventory`: `dashboard/src/workspaces/runtime/setup-inventory-read.ts:233`, `host-providers-panel.ts:48`, `quotas-tab.ts:585`
 2. 다리가 버리는 Workspace 사건 이름이다. 모두 Workspace 사건으로 나가고, 다리의 통과 목록(`server_account_dashboard_bridge.ml:144-163`)에 없다.
    - `goal_projection_changed`(`lib/goal_projection_broadcast.ml:1-10`)
-   - `schedule_store_changed`(`lib/server/server_schedule_invalidation.ml:6`)
+   - `schedule_store_invalidated`(`lib/schedule_invalidation_event.ml:2`, 보내는 곳 `lib/server/server_schedule_invalidation.ml:6`). 대시보드와 TUI 가 기다리는 `schedule_store_changed`·`scheduled_automation_changed` 는 서버가 만들지 않는 이름이다.
    - `runtime_config_changed`(`lib/server/server_runtime_config_broadcast.ml:3-4`)
    - `gate_connector_changed`(`lib/server/server_gate_connector_broadcast.ml:1-4`)
    - `lane_addon_asks_changed`(`lib/lane_addon/lane_addon_ask_broadcast.ml:5`)
@@ -260,7 +264,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 
 1. 알림 이름 하나는 읽기 모델 하나를 가리킨다. 뜻은 「이 읽기의 답이 바뀌었을 수 있다」 하나다.
 2. 서버는 입력과 이름의 짝을 `observations` 한 곳에서 빠짐없이 정한다. 와일드카드 갈래를 쓰지 않는다.
-3. 대시보드는 프레임을 한 곳에서 한 번 푼다. 읽기마다 모든 이름을 `switch` 로 가른다. `default` 갈래는 `never` 검사만 한다.
+3. 대시보드는 프레임을 한 곳에서 푼다. 서버 이름마다 답이 바뀌는 읽기를 표에 적는다. 표의 이름이 ATD 와 같은지는 시험이 본다(§4.2).
 4. 알림은 projection 이다. 받았다는 확인(ack), 순서, 재시도 의무를 만들지 않는다. 놓친 알림은 「뒤처졌을 수 있다」 handshake 에서 다시 읽어 메운다. 전송 손실과, handshake 가 이미 말한 틈 프레임에서는 따로 읽지 않는다(§3.3, §4.4).
 5. 새로 저장하는 상태는 없다. 서버 메모리에 비교 기준을 두는 곳이 셋 생긴다. L5 Shell 과 L6 램프는 마지막으로 알린 값을 둔다. L6 케이블 줄 감시는 빠진 줄 모음을 둔다(§3.8). 셋 다 파생 값이다. 서버를 다시 띄우거나 workspace scope 를 다시 설치하면 빈 채로 시작한다. 첫 계산이 한 번 알린다. 케이블 줄 감시는 빠진 줄이 있을 때 알린다. 그 감시를 위해 passage 저장소는 기록 전체의 줄 색인도 프로세스 메모리에 둔다. 이 색인도 날 파일에서 다시 쌓는 파생 값이다(§3.8).
 6. 이름을 바꾸면 hard cut 이다. 옛 이름을 읽는 reader 를 두지 않는다. 서버와 대시보드 번들은 같은 빌드로 나간다. 열려 있던 옛 탭은 §4.5 가 다룬다.
@@ -269,136 +273,146 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 
 | 층 | 서버 | 대시보드 | TUI | 먼저 실패하는 시험 |
 |---|---|---|---|---|
-| L1 알림을 한 번 푼다 | 없음 | 디코더(틈 갈래 포함), 다섯 읽기의 `switch` | 모르는 topic 에 기록하고 다시 읽기 | 연결 손실 한 번, replay gap 한 번 → 디스크·Pulse·패치베이 요청 각 1 (지금 2) |
+| L1 알림을 한 곳에서 푼다 | 없음 | 이름 표와 `followReads`. ①~④ 와 Shell 대기 목록 다섯을 옮긴다 | 모르는 topic 에 기록하고 다시 읽기 | 연결 손실 한 번, replay gap 한 번 → 디스크·Pulse 요청 각 1 (지금 2~3) |
 | L2 `gate` 를 읽기 모델별로 나눈다 | ATD, `observations` | 새 이름의 갈래 | 갈래 | 모드 변경 → 승인·대기열 알림 0 (지금 `gate`) |
 | L3 Keeper 행 알림을 좁힌다 | `keeper_composite` → `keeper_row` | Pulse Keepers | 갈래 이름 | 물음 변경 → 행 알림 0 (지금 있음) |
 | L4 디스크는 자기 필드로 읽는다 | GraphQL `hostDisk` | 디스크 읽기가 `host_disk` 를 따른다 | 없음 | `runtime_resolved` → 디스크 요청 0 (지금 1) |
 | L5 Shell 은 바뀐 때만 알린다 | 계정 목록 알림 `provider_accounts`, `shell` 이름과 비교 | 계정 목록이 `provider_accounts` 를, Shell 읽기가 `shell` 을 따른다 | 갈래 | 계정 기록 → `provider_accounts` 1 (지금 0). 같은 Shell 두 번 → 알림 1 (지금 2) |
-| L6 ① 의 빈자리를 서버가 알린다 | 램프 감시, 케이블 줄 감시, passage 날 파일 삭제 알림 | 흐름 탭이 카드마다 패치 목록을 묻지 않는다 | 없음 | 구성원 아닌 Keeper 가 패치베이 줄을 가져감 → `patchbay` 알림 1 (지금 0) |
+| L6 ① 의 빈자리를 서버가 알린다 | 램프 감시, 케이블 줄 감시, passage 날 파일 삭제 알림, Add-on 선언 변경 알림 | 흐름 탭이 카드마다 패치 목록을 묻지 않는다 | 없음 | 구성원 아닌 Keeper 가 패치베이 줄을 가져감 → `patchbay` 알림 1 (지금 0) |
 | L7 문자열 길을 지운다 | 없음 | 별칭 표·문자열 집합·죽은 키 삭제, 나머지 파일 이전 | 옛 갈래 삭제 | 없음(삭제 층) |
 
 순서를 이렇게 둔 이유다.
 
-- L1 이 먼저다. 닫힌 합타입이 있어야 L2~L6 에서 이름을 바꿀 때 `tsc` 가 판단 함수로 옮긴 곳을 짚는다. 문자열로 듣는 곳은 `tsc` 가 짚지 못한다. 그래서 이름을 바꾸는 층은 그 이름을 문자열로 듣는 곳을 목록으로 적고 같은 PR 에서 판단 함수로 옮긴다(§3.4, §3.5, §3.7). L1 없이 이름을 바꾸면 문자열 표를 또 고쳐야 한다. 그것이 대안 B 의 병이다(§6.1).
+- L1 이 먼저다. 이름 표가 있어야 L2~L6 에서 이름을 바꿀 때 이름 시험이 표에서 빠진 이름을 짚는다(§4.2). 문자열로 듣는 곳은 시험이 짚지 못한다. 그래서 이름을 바꾸는 층은 그 이름을 문자열로 듣는 곳을 목록으로 적고 같은 PR 에서 `followReads` 로 옮긴다(§3.4, §3.5, §3.7). L1 없이 이름을 바꾸면 문자열 표를 또 고쳐야 한다. 그것이 대안 B 의 병이다(§6.1).
 - L2·L3 은 어휘만 바꾼다. 다섯 읽기 중 ③④⑤ 의 어긋남이 여기서 끝난다.
 - L4 는 L5 와 따로 선다. 디스크가 Shell 을 거치지 않으면 ② 의 어긋남이 끝난다.
 - L5 는 Shell 을 읽는 다른 화면과 TUI 의 낭비를 줄인다. Shell 알림을 걷기 전에, 그 알림이 우연히 덮던 계정 목록에 제 알림을 준다(§3.7).
-- L6 은 ① 을 끝낸다. ① 의 빈자리는 셋이다(§2.2). 흐름 탭의 넓은 다시 읽기가 램프와 대기열에서 빠진 줄을 우연히 메운다. 서버가 이 둘을 알린 뒤에야 그 다시 읽기를 걷을 수 있다. 날 파일 삭제는 지금도 놓치는 것이라 따로 고친다. 레지스트리 원자값 위험(§4.6)이 여기 걸려 있어 L6 을 따로 둔다.
+- L6 은 ① 을 끝낸다. ① 의 빈자리는 넷이다(§2.2). 흐름 탭의 넓은 다시 읽기가 램프와 대기열에서 빠진 줄을 우연히 메우고, Add-on 선언 변경은 일부 메운다. 서버가 이 셋을 알린 뒤에야 그 다시 읽기를 걷을 수 있다. 날 파일 삭제는 지금도 놓치는 것이라 따로 고친다. 레지스트리 원자값 위험(§4.6)이 여기 걸려 있어 L6 을 따로 둔다.
 - L7 은 남은 문자열 길을 지운다. 파일이 많아 5파일씩 여러 PR 로 나눈다.
 - 층마다 짧은 native stack 하나로 main 에 착지한다(`docs/constitution.xml:301-322`, `:361-365`). 층 하나가 서버·TUI·대시보드를 함께 고치면 한 PR 에 둔다. 이름을 바꾼 PR 이 그 이름의 모든 갈래를 같이 고친다.
 - L3 은 ⑤ 때문에 따로 둔다. L2 만으로는 ⑤ 가 남는다. `keeper_composite` 가 승인·물음·대기열 변경에도 나가기 때문이다(`server_dashboard_observation_broadcast.ml:28-32`, `:58-60`).
 
-### 3.3 L1 — 대시보드가 알림을 한 번 푼다
+### 3.3 L1 — 대시보드가 알림을 한 곳에서 푼다
 
 서버는 바꾸지 않는다.
 
-TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 오류와 가른다. 사건 기록을 남기고 지금 화면의 읽기를 다시 한다(§4.5). 지금은 건너뛰기만 한다(`lib/masc_tui/store/update_sse.ml:1671-1680`). L2 의 첫 hard cut 보다 먼저 착지해야 한다.
+TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 오류와 가른다. 사건 기록을 남기고 지금 화면의 읽기를 다시 한다(§4.5). 지금은 건너뛰기만 한다(`lib/masc_tui/store/update_sse.ml:1671-1680`). L2 의 첫 hard cut 보다 먼저 착지해야 한다. 대시보드와 PR 을 나눈다.
 
 대시보드:
 
-1. 새 파일 `dashboard/src/core/observer-notice.ts` 에 닫힌 합타입과 디코더를 둔다.
+1. 새 파일 `dashboard/src/core/observer-notice.ts` 에 읽기 이름과 이름 표를 둔다.
 
    ```ts
-   // sse_event.atd:7-42 와 같은 34개. 같은지는 §4.2 의 시험이 본다.
-   export const OBSERVATION_TOPICS = ['logs', 'health', /* … */ 'host_disk'] as const
-   export type ObservationTopic = (typeof OBSERVATION_TOPICS)[number]
+   // 알림을 받아 다시 읽는 서버 읽기. L1 이 옮긴 읽기만 이름이 있다.
+   export type ServerRead =
+     | 'patchbay' | 'host_disk' | 'tool_approvals' | 'keeper_asks'
+     | 'gate_queue' | 'goals' | 'verification_requests'
 
-   export type ObserverNotice =
-     | { kind: 'observation'; topic: ObservationTopic; scope: ObservationScope }
-     | { kind: 'dataset'; dataset: DatasetName; keeper: string | null }
-     | { kind: 'keeper_event'; event: KeeperEventName; keeper: string }
-     | { kind: 'board' } // 다리가 바꿔 보내는 불투명 Board 프레임
+   type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 
-   // observer_resync_required 프레임의 reason
-   export type ServerGapReason = 'replay_gap' | 'unscoped_cursor'
+   // 서버 이름마다 답이 바뀔 수 있는 읽기. 바뀌는 읽기가 없는 이름도 빈 행으로 둔다.
+   export const TOPIC_READS: ReadsByName = {     // dashboard_observation_topic 34개
+     gate: ['tool_approvals', 'gate_queue'],     // L2 가 나눈다
+     runtime_resolved: ['host_disk'],            // Shell 을 다시 만들 때마다 온다. L4 가 바꾼다
+     verification_requests: ['verification_requests', 'goals'],
+     logs: [], /* … */
+   }
+   export const DATASET_READS: ReadsByName = {   // workspace_dataset_named 27개
+     patchbay: ['patchbay'], goals: ['goals'], backlog: ['goals'],
+     verification_requests: ['verification_requests', 'goals'],
+     lane_addons: [], /* … */
+   }
+   const EVENT_READS: ReadsByName = {            // 아직 typed 이름이 없는 날 사건
+     keeper_asks_changed: ['keeper_asks'],
+   }
 
-   export type DecodedFrame =
-     | { kind: 'notice'; notice: ObserverNotice }
-     | { kind: 'server_gap'; reason: ServerGapReason }
-     | { kind: 'unknown_name'; field: 'topic' | 'dataset' | 'gap_reason' } // 아는 꼴인데 모르는 이름
-     | { kind: 'not_a_notice' }                                             // 다시 읽기와 무관한 프레임
+   export type NoticeReading =
+     | { kind: 'reads'; reads: readonly ServerRead[] }
+     | { kind: 'unknown_name'; name: string }    // 아는 꼴인데 표에 없는 이름
 
-   // 틈의 원인. 서버 틈은 프레임에서, 전송 손실은 연결 코드에서 온다.
-   export type GapCause =
-     | { side: 'server'; reason: ServerGapReason }
-     | { side: 'transport'; reason: 'http_status'; status: number }
-     | { side: 'transport'; reason: 'invalid_handshake' | 'eof' | 'disconnected' }
+   export function readNotice(data: unknown): NoticeReading
    ```
 
-   - `ObservationScope` 는 ATD 의 scope 를 그대로 옮긴다(`sse_event.atd:49-54`). `DatasetName` 은 `workspace_dataset_named` 를 옮긴다(`sse_event.atd:176-203`).
-   - `KeeperEventName` 은 아직 typed 입력이 없는데 읽기가 기다리는 날 사건만 담는다. L1 에서는 `keeper_turn_succeeded`, `keeper_turn_complete` 둘이다(§3.5). 내용을 그리는 화면(채팅, 미리보기)은 이 합타입을 거치지 않는다.
-   - `board` 는 다리가 Board 알림마다 보내는 내용 없는 프레임이다(`server_account_dashboard_bridge.ml:124-131`, `:167-168`).
-   - `ServerGapReason` 은 서버가 보내는 둘이다(`server_account_dashboard_bridge.ml:238`, `:373`). `GapCause` 의 전송 손실 넷은 지금 문자열 이유 넷과 같다(`observer.ts:489`, `:503`, `:644`, `:663`).
+   - 표의 키가 ATD 와 같은지는 시험이 본다(§4.2). 행의 값은 닫힌 합타입이라 `tsc` 가 본다.
+   - 읽기마다 `switch` 를 두지 않고 표를 둔 이유와 단점은 §4.2 에 있다.
    - 모르는 이름은 기본값으로 바꾸지 않는다(`docs/constitution.xml:206-210`). `unknown_name` 은 사건 기록을 남기고 다시 읽는다(§4.5).
-   - 디코드는 `observer.ts` 가 프레임마다 한 번 한다. listener 는 푼 값을 받는다.
-   - 지금의 문자열 길(`extractObserverTopics`, `markStreamGap(reason: string)`, resync listener)은 L7 까지 그대로 둔다. 두 길이 같은 프레임을 함께 읽는다. L7 이 옛 길을 지운다(§3.9).
+   - 다른 꼴의 프레임(Board, 표에 없는 날 사건)은 빈 `reads` 다. 내용을 그리는 화면(채팅, 미리보기)은 이 풀이를 거치지 않는다.
+   - 물음 목록이 따를 typed 알림은 묶음 이름 `gate` 뿐이다. 그래서 날 사건 `keeper_asks_changed` 를 표에 둔다. L2 가 물음에 제 이름을 주면 이 행을 지운다(§3.4).
+   - 지금의 문자열 길(`extractObserverTopics`, 별칭 표, resync listener)은 L7 까지 둔다. 옮기지 않은 읽기가 쓴다(§3.9).
 
 2. 읽기가 쓰는 구독 함수 하나를 둔다.
 
    ```ts
-   export function onNotice(
-     decide: (notice: ObserverNotice) => boolean,
-     reread: () => void,
+   export type RereadCause = 'changed' | 'maybe_behind'
+
+   export function followReads(
+     reads: readonly ServerRead[],
+     reread: (due: readonly ServerRead[], cause: RereadCause) => void,
    ): () => void
    ```
 
-   `reread` 를 부르는 때는 셋이다. 늦춤 창 안의 여러 번은 한 번으로 합친다. 늦춤 값은 화면의 지금 값을 그대로 쓴다(§7).
+   `reread` 를 부르는 때는 둘이다.
 
-   - `decide` 가 참인 알림.
-   - 「읽는 쪽이 뒤처졌을 수 있다」 handshake(`observer.ts:512-514`). 지금 reconnect listener 를 부르는 자리다. 전송 손실 뒤 다시 연결과 서버 replay gap 이 모두 여기로 온다(§2.5). 캐시 전체 무효도 지금처럼 여기서 한다(`:527-528`).
-   - `unknown_name`, 그리고 그 연결의 handshake 가 말하지 않은 서버 틈(§4.5).
+   - 알림이 `reads` 중 어느 것을 이름 댈 때(`changed`). `due` 는 그 읽기들이다. 모르는 이름이면 `reads` 모두다.
+   - 「읽는 쪽이 뒤처졌을 수 있다」 handshake 때(`maybe_behind`, `observer.ts:512-514`). 지금 reconnect listener 를 부르는 자리다. 전송 손실 뒤 다시 연결과 서버 replay gap 이 모두 여기로 온다(§2.5). 캐시 전체 무효도 지금처럼 여기서 한다(`:527-528`).
 
-   `reread` 를 부르지 않는 때도 정한다.
+   `reread` 를 부르지 않는 때:
 
-   - 전송 손실(`side: 'transport'`)에서는 읽지 않는다. 다음 연결의 handshake 가 읽는다. 지금은 손실 때 한 번, 다시 연결 때 한 번 읽는다(§2.5).
-   - `resumed-after-gap` handshake 를 받은 연결의 `replay_gap` 프레임에서는 읽지 않는다. 두 신호는 같은 replay 결과에서 나온 틈 하나다(`server_observer_scope.ml:33-39`, 다리 `:376-382`). handshake 가 이미 읽었다. 연결은 handshake 의 replay 값을 기억해 이것을 가른다.
+   - 전송 손실. 다음 연결의 handshake 가 읽는다. 지금은 손실 때 한 번, 다시 연결 때 한 번 읽는다(§2.5).
+   - 서버 틈 프레임. 서버는 이 프레임을 연결의 첫 프레임으로만 보낸다(§2.5).
+     - `replay_gap` 은 `resumed-after-gap` handshake 와 같은 replay 결과에서 나온다(`server_observer_scope.ml:33-39`). 그 handshake 가 이미 읽었다.
+     - `unscoped_cursor` 의 handshake 는 대시보드가 받지 않고 다시 연결한다. 다음 handshake 가 읽는다.
+     - 그래서 틈의 이유를 가르는 갈래가 없다. 연결마다 handshake 를 기억하지도 않는다.
 
-   지금은 화면마다 프레임·다시 연결·틈 구독 셋을 손으로 달고, 틈의 이유를 문자열로 가른다(§2.5). 한 함수가 셋을 함께 달면 읽는 때가 한 곳에서 정해진다.
+   늦춤은 읽기마다 지금 값을 그대로 쓴다(§7). Shell 대기 목록은 350ms 안의 알림을 한 번으로 합친다. 패치베이와 디스크는 읽는 중에 온 요청을 끝난 뒤 한 번 더 읽는다.
 
-3. 다섯 읽기를 판단 함수로 옮긴다. 판단 함수는 모든 이름을 적는다. 갈래를 빠뜨리면 `tsc` 가 깨진다.
+   지금은 화면마다 프레임·다시 연결·틈 구독 셋을 손으로 달고, 틈의 이유를 문자열로 가른다(§2.5). 한 함수가 구독을 달면 읽는 때가 한 곳에서 정해진다.
 
-   ```ts
-   function approvalsTopic(topic: ObservationTopic): boolean {
-     switch (topic) {
-       case 'gate': return true // L1: 대기 목록 변경은 아직 gate 로만 온다
-       case 'logs': case 'health': /* … 나머지 33개 … */ return false
-       default: return assertNever(topic)
-     }
-   }
-   ```
+3. 서버 틈 프레임은 흐름 표시를 바꾸지 않는다.
 
-   L1 에서 각 읽기가 따르는 것(지금 서버 이름 기준):
+   - 프레임은 지금처럼 남은 resync listener 에 이유를 넘긴다. 이유를 비교하는 여섯 곳이 아직 쓴다(§2.5, §3.9).
+   - `viewProvenance` 는 handshake 가 둔 `SYNCED` 에서 시작한다. 프레임은 묶여 다음 그림 때 풀린다(`observer.ts` 의 `dispatchFrameBurst`). 그 사이 끝난 읽기가 표시를 `LIVE SSE` 로 바꾼다.
+   - 늦게 풀린 프레임이 그 표시를 `STREAM_GAP` 으로 덮으면 표시가 거기 멈춘다. 틈 listener 를 걷은 읽기는 다시 읽지 않아 표시를 되돌리지 않는다.
+   - 전송 손실은 지금처럼 `STREAM_GAP` 을 놓는다(`markStreamGap`).
+
+4. 읽기를 옮긴다. 각 읽기가 따르는 것(지금 서버 이름 기준):
 
    | 읽기 | 따르는 것 | 끊는 것 |
    |---|---|---|
-   | ① 패치베이 | dataset `patchbay`, `lane_addons` | 없음. 흐름 탭의 카드 연동은 L6 까지 둔다 |
-   | ② 디스크 | `runtime_resolved` | 없음. L4 에서 바뀐다 |
-   | ③ 도구 승인 | `gate` | 날 사건 별칭(`observer.ts:115-122`), Pulse 의 `keeper_turn`(`pulse-data.ts:1494`) |
+   | ① 패치베이 | dataset `patchbay` | 틈 listener. 흐름 탭의 카드 연동은 L6 까지 둔다 |
+   | ② 디스크 | `runtime_resolved` | 틈 listener. 따를 이름은 L4 에서 바뀐다 |
+   | ③ 도구 승인 | `gate` | 날 사건 별칭(`observer.ts:115-122`) |
    | ④ Gate 대기열 | `gate` | 대기 목록·모드·대기열 날 사건 별칭(`observer.ts:115-117`) |
-   | ⑤ Pulse Keepers | `keeper_composite`, `keeper_turns`, dataset `provider_standing`, 날 사건 `keeper_turn_succeeded`·`keeper_turn_complete` | memory 건강·모드·대기열·대기 목록 별칭(`observer.ts:114-117`), 다른 자원의 알림 |
+   | Shell 의 물음 | 날 사건 `keeper_asks_changed` | 없음 |
+   | Shell 의 planning | dataset `goals`·`backlog`·`verification_requests`, topic `verification_requests` | 없음 |
+   | Shell 의 검증 | dataset·topic `verification_requests` | 없음 |
+   | ⑤ Pulse Keepers | 지금과 같다 | 틈 listener 만 |
 
-   - 끊는 날 사건은 모두 같은 커밋의 typed 알림이 있다. 서버가 그 이름을 입력으로 풀고(`of_event`, `server_observation_input.mli:96`, 안쪽 `of_fields` `server_observation_input.ml:158-230`), `observations` 가 알림을 낸다(`server_dashboard_observation_broadcast.ml:9-77`).
-   - Shell 의 HITL 다리는 원천 다섯을 문자열 표 하나로 고른다(`shell-state.ts:1779-1798`). L1 은 그중 approvals(③)와 gate(④)만 `onNotice` 로 옮긴다. asks·planning·verification 은 L7 까지 표에 남는다(§3.9). 다리의 다시 연결 listener(`shell-state.ts:1881-1885`)는 남은 셋만 다시 읽는다. 옮긴 둘은 `onNotice` 가 읽는다.
-   - Pulse 는 묶음 전체 대신 판단이 참인 자원만 다시 읽는다(`pulse/index.ts:316-337` 를 바꾼다).
-     - 사건 칸만 가진 자원은 TTL 이 지나도 자기 알림이 없으면 읽지 않는다.
-     - 시각 칸을 가진 자원 셋(비용 창, 24시간 지표, candle 요약, §2.2)은 지금 동작을 이름 붙여 남긴다. 판단 함수가 Pulse 가 듣는 알림 모두에 참이다. TTL 이 지나지 않았으면 캐시가 답한다. 셋을 때맞춘 알림이나 화면 셈으로 바꾸는 일은 이 RFC 밖이다(§7).
-   - ⑤ 질의에서 그리지 않는 `candleBalanceMilli` 를 뺀다(§2.2).
+   - 끊는 날 사건은 모두 같은 커밋의 typed 알림이 있다. 서버가 그 이름을 입력으로 풀고(`of_event`, `server_observation_input.mli:96`, 안쪽 `of_fields` `server_observation_input.ml:158-230`), `observations` 가 알림을 낸다(`server_dashboard_observation_broadcast.ml:9-77`). 예: 승인 모드가 바뀌면 `keeper_composite`(K)와 `gate`(W)가 나간다(`:28-31`).
+     - #60408 이 이 기준 커밋 뒤에 더한 Gate 모드 별칭 둘(`gate_mode_changed`, `gate_external_mode_changed` → `gate`)도 같다. 서버는 이 둘을 `Gate Mode`·`Gate External_mode` 입력으로 풀고(`server_observation_input.ml:203-204`), 같은 커밋에 `gate` 를 낸다(`server_dashboard_observation_broadcast.ml:35`). 그래서 Shell 은 이 별칭 없이도 Gate 대기열을 다시 읽는다.
+   - Shell 대기 목록은 다섯 원천을 모두 옮긴다. 문자열 표(`shell-state.ts:1779-1798`)와 다리의 다시 연결 listener(`:1881-1885`)를 지운다. 표에 있던 죽은 키 셋(§2.3 의 1)도 같이 사라진다.
+     - 물음·planning·검증이 따르는 이름은 옛 표와 별칭이 고르던 것과 같다(`observer.ts:118`, `:131`, `:144`, `:146`). 읽는 때는 그대로이고, 문자열 길만 걷는다.
+     - planning 이 따르는 dataset `goals` 는 서버가 내지 않는다(`Workspace_dataset_event.announce` 를 부르는 곳에 없다). 목표가 확인 대기로 들고 나는 쓰기는 `telemetry`(W) 로만 온다(`server_dashboard_observation_broadcast.ml:42`, 훅 `server_dashboard_http.ml:651-655`). `telemetry` 는 turn 마다 나가므로(`:18-20`) planning 은 이것을 따르지 않는다. 옛 표도 목표 쓰기에 planning 을 다시 읽지 않았다. 옛 표의 `goal_projection_changed` 키(`shell-state.ts:1796`)는 다리가 버리는 이름이라 한 번도 맞지 않았다(§2.3 의 2). L2 가 이 빈자리를 메운다(§3.4).
+     - `maybe_behind` 에서는 지금처럼 다섯을 모두 읽는다. 구성원 workspace 를 볼 수 있는 세션에서만 읽는다.
+   - ① 은 `lane_addons` 를 따르지 않는다. 관찰 커밋은 ① 을 바꾸지 못한다(§2.2). 선언 변경은 넷째 빈자리라 L6 이 다룬다(§3.8).
+   - ⑤ 는 틈 listener 만 걷는다. 자원마다 판단을 나누는 일과, 그리지 않는 `candleBalanceMilli` 를 빼는 일은 L3 으로 미룬다. L3 이 `keeper_composite` 를 `keeper_row` 로 바꾸고 좁힌 뒤 ⑤ 를 그 이름에 붙인다(§3.5). 그 전까지 ⑤ 는 이 이름을 따르지 않는다. 지금 판단을 적으면 L3 이 다시 적는다.
 
 확인:
 
-- 먼저 실패하는 시험(기능 면: 화면이 보낸 요청).
-  - 디스크·Pulse·패치베이를 띄우고 전송 손실(`eof`) 한 번 뒤 다시 연결한다. 읽기마다 요청이 한 번 나간다. 지금은 두 번이다(`shell-state.ts:869-870`, `pulse/index.ts:338-344`, `patchbay-live.ts:131-132`).
-  - 같은 셋을 띄우고 replay gap 한 번(`resumed-after-gap` handshake 와 `replay_gap` 프레임)을 넣는다. 읽기마다 요청이 한 번 나간다. 지금은 두 번이다.
-    - handshake 가 캐시를 비우고 다시 연결 listener 를 부른다(`observer.ts:527-532`). 뒤따르는 틈 프레임이 resync listener 를 또 부른다(`observer.ts:365-373`).
-    - 디스크와 패치베이는 둘 다 듣는다. 읽는 중에 온 두 번째 요청은 끝난 뒤 한 번 더 읽는다(`shell-state.ts:843-846`, `:869-870`, `patchbay-live.ts:98`, `:105-107`, `:131-132`).
-    - Pulse 는 두 listener 가 모두 `refresh` 를 부른다(`pulse/index.ts:338-344`). 읽는 중에 무효가 된 항목은 끝난 뒤 한 번 더 읽는다(`resource-cache.ts:335-342`).
-  - 두 시험의 패치베이는 ① 의 읽기(`patchbay-live.ts`)만 띄운다. 흐름 탭의 카드 연동은 L6 까지 남아, 끊김 한 번에 ① 을 두 번 넘게 읽는다(§5.5 T6).
-  - Pulse 를 띄우고 TTL 을 넘긴 뒤 Board 알림 하나를 넣는다. `PulseDataKeepersQuery` 요청이 0번이다. 지금은 1번이다(`pulse/index.ts:316-337`, `pulse-data.ts:1534-1538`). 비용 창 요청은 지금처럼 1번이다.
-  - 날 사건 `keeper_tool_approval_mode_changed` 하나만 넣는다. 승인·대기열 요청이 0번이다. 지금은 별칭으로 나간다(`observer.ts:117`).
+- 먼저 실패하는 시험(기능 면: 화면이 보낸 요청). 하네스 S2 가 잰다(§5.3).
+  - 전송 손실(`eof`) 한 번 뒤 다시 연결한다. 디스크와 Pulse Keepers 가 한 번씩 읽는다. 전에는 두 번이었다.
+  - replay gap 한 번(`resumed-after-gap` handshake 와 `replay_gap` 프레임)을 넣는다. 디스크와 Pulse Keepers 가 한 번씩 읽는다. 전에는 세 번이었다.
+    - handshake 가 캐시를 비우고 다시 연결 listener 를 부른다(`observer.ts:527-532`). 뒤따르는 틈 프레임이 resync listener 를 또 불렀다(`observer.ts:365-373`).
+    - 디스크와 패치베이는 둘 다 들었다. 읽는 중에 온 두 번째 요청은 끝난 뒤 한 번 더 읽는다(`shell-state.ts:843-846`, `:869-870`, `patchbay-live.ts:98`, `:105-107`, `:131-132`).
+    - Pulse 는 두 listener 가 모두 `refresh` 를 불렀다(`pulse/index.ts:338-344`). 읽는 중에 무효가 된 항목은 끝난 뒤 한 번 더 읽는다(`resource-cache.ts:335-342`).
+  - Lanes 의 ① 은 줄지만 1 이 되지 않는다. 전송 손실 3→2, replay gap 5→3 이다. 흐름 탭의 카드 연동이 L6 까지 남는다(§5.5 T6).
+  - 패치베이 화면 시험: 흐름이 끊길 때는 읽지 않고, 돌아오면 한 번 읽는다.
+  - Shell 시험: 알림마다 그 이름이 고른 목록만 읽는다. 날 사건 `keeper_tool_approval_mode_changed` 하나만 넣으면 다섯 목록 요청이 0번이다. 전에는 별칭으로 승인·대기열을 읽었다(`observer.ts:117`).
+  - 흐름 표시 시험: replay gap 의 handshake 뒤에 읽기가 끝나고, 그다음 틈 프레임이 풀린다. 표시는 `LIVE SSE` 다. 틈 프레임이 `STREAM_GAP` 을 놓던 줄에서는 실패한다.
   - TUI(OCaml, 보낸 요청·저장한 상태): 모르는 topic 의 `dashboard_observation` 프레임 하나에 사건 기록이 하나 남고 지금 화면의 읽기 요청이 나간다. 지금은 요청이 0번이다(`update_sse.ml:1671-1680`).
-- 바뀌지 않아야 하는 것: replay gap 한 번 뒤 HITL 다섯 원천이 한 번씩 읽는다. 지금도 한 번이다. 틈 listener 는 기록만 하고(`shell-state.ts:1768-1777`), 다시 연결 listener 가 다섯을 읽는다(`:1881-1885`).
-- 디코더 시험: `OBSERVATION_TOPICS` 가 ATD 와 같다(§4.2). 모르는 topic 과 모르는 틈 reason 은 `unknown_name` 이다. `unknown_name` 하나에 사건 기록이 하나 남는다(§4.5).
-- `tsc`: 다섯 판단 함수에서 이름 하나를 빼면 컴파일이 깨진다.
+- 바뀌지 않아야 하는 것: replay gap 한 번 뒤 HITL 다섯 원천이 한 번씩 읽는다. 하네스의 승인·대기열 수는 그대로다.
+- 이름 시험: 표의 키가 ATD 와 같다(§4.2). 모르는 topic·dataset 은 `unknown_name` 이다. 모르는 이름의 알림마다 Shell 이 다섯 목록을 읽고, 사건 기록은 이름마다 하나만 남는다(§4.5).
+- L3 으로 미룬 시험: Pulse 를 띄우고 TTL 을 넘긴 뒤 Board 알림 하나를 넣으면 `PulseDataKeepersQuery` 요청이 0번이다. 지금은 1번이다(`pulse/index.ts:316-337`, `pulse-data.ts:1534-1538`).
 
 ### 3.4 L2 — `gate` 를 읽기 모델별로 나눈다
 
@@ -417,17 +431,21 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 | `Gate Approvals` (`approval:*`) | `gate`, `gate_tool_events` | `gate_queue`, `gate_tool_events` | ④ |
 | `Keeper_approval_audit` | `keeper_composite`(K), `gate`·`gate_tool_events`·`telemetry`(W) | `gate` 자리만 `gate_queue` | ④ |
 | 외부 활동 Gate 라벨(직접 커밋, `external_activity_capture.ml:29`) | `gate` | `gate_queue` | ④ |
-| `Gate Rules`, `Gate Mode`, `Gate External_mode` | `gate`, `gate_tool_events` | `gate_policy`, `gate_tool_events` | Gate 화면(`dashboard-gate-read.ts:170`) |
+| `Gate Rules` | `gate`, `gate_tool_events` | `gate_policy`, `gate_tool_events` | Gate 화면(`dashboard-gate-read.ts:170`) |
+| `Gate Mode`, `Gate External_mode` | `gate`, `gate_tool_events` | `gate_policy`, `gate_queue`, `gate_tool_events` | Gate 화면, ④ |
 | `Gate Installation_asks` | `gate`, `gate_tool_events` | `installation_asks`, `gate_tool_events` | Add-on 설치 물음 화면 |
 | `Connector` | `gate` | `gate_connector` | `dashboard/src/api/gate-connectors-read.ts:63` |
-| `Store Pending_confirms` | `gate` | `goal_confirmations` | `InboxGoalConfirmationsQuery`(`dashboard/src/workspaces/work/inbox-tab.ts:501`) |
+| `Store Pending_confirms` | `gate` | 없음 | 없음 |
 
+- Gate 모드와 외부 모드는 `gate_queue` 도 낸다. 모드가 대기열 줄 가운데 사람을 기다리는 줄을 정한다(`lib/keeper/keeper_gate_person.ml:8-27`). ④ 가 읽는 `waitsForPerson` 이 그 값이다(`dashboard-gate-read.ts:155`). 운영자 알림도 모드 변경을 Gate 대기 변경으로 본다(`lib/server/server_operator_waiting.ml:198-203`). L2 PR 이 처음 표에 빠져 있던 이 길을 찾아 넣었다.
+- `Store Pending_confirms` 는 알림을 내지 않는다. 이 저장소는 운영자 동작의 확인 토큰이다(`lib/operator/operator_pending_confirm.ml`). 확인 대기 목표는 Goal 저장소의 phase 다(`server_operator_waiting.ml:124-131`). 알림을 따르는 읽기 가운데 확인 토큰을 고르는 것은 없다. 처음 표는 이것을 `goal_confirmations` 로 적었지만, 그 이름은 만들지 않았다. 확인 대기 목표는 아래 dataset `goals` 를 따른다.
 - `keeper_composite` 는 이 층에서 그대로 둔다. L3 이 정한다.
 - 규칙과 두 모드를 `gate_policy` 하나로 묶을지는 §9-5 다. 표는 묶는 쪽으로 적었다.
 - `keeper_queue` 는 만든다. composite 는 대기열 깊이를 담고, REST composite 캐시는 알림 이름으로 비운다(§3.5). 이름이 없으면 그 캐시가 대기열 변경 뒤 TTL 동안 낡는다.
 - `gate_queue` 는 Workspace 다. 대기열은 Keeper 를 가리지 않고 한 목록으로 읽는다(`dashboard-gate-read.ts:141-167`).
 - Keeper scope 이름은 그 Keeper 를 볼 수 없는 사람에게 가지 않는다(§2.1 의 3). 지금 `gate`(W)는 Workspace 사건이라 Keeper 가시성 검사를 받지 않는다(`workspace_dataset_event.ml:293-298`).
 - 같은 커밋이 `approval:*` 와 대기열 승인 종류를 함께 내면 둘 다 `gate_queue`(W) 가 된다. key 가 같아서 둘이 함께 대기 중이면 하나로 합쳐진다(`server_workspace_invalidation.ml:1-25`).
+- 목표 저장소 쓰기 훅(`server_dashboard_http.ml:651-659`)이 dataset `goals` 를 알린다. 이 훅은 쓰기 잠금 안에서 돈다. 그래서 `goal_projection_changed` 처럼 관찰자 세션에만 보내고 바깥 구독자의 callback 은 부르지 않는다(`goal_projection_broadcast.mli:1-16`, `Workspace_dataset_event.announce_to_observer_sessions`). Shell 의 planning 은 이미 이 이름을 따른다(§3.3). TUI 도 이 이름에 planning 을 다시 읽는다(`lib/masc_tui/store/update_sse.ml:747`). `Store Goals` 의 `telemetry` 는 그대로 둔다.
 - `components_of_topic`(`server_dashboard_snapshot_sources.ml:6-18`)에 새 이름을 `[]` 로 넣는다. 지금 `gate` 도 `[]` 다. Tools 를 다시 만드는 일은 입력 갈래(`:21-24`)가 정하므로 그대로다.
 
 TUI:
@@ -437,14 +455,16 @@ TUI:
 - 나머지 새 이름은 그 질의에 없다. 이름마다 TUI 갈래가 하는 일:
   - `tool_approval_waits`·`tool_approval_mode`·`keeper_asks`·`keeper_queue`: 빈 갈래다. TUI 는 이 읽기를 이미 Keeper 날 사건으로 따른다. 도구 승인 대기(`update_sse.ml:1549-1553`), 승인 모드(`:1554-1563`), 물음(`:1564-1568`), 대기 목록(`:1323`), 사건 대기열(`:1580`)이다. 갈래를 채우면 두 번 읽는다.
   - `gate_connector`: Runtime 화면이면 커넥터를 다시 읽는다. 지금 TUI 의 날 사건 갈래 `Gate_connector_changed`(`update_sse.ml:1570-1579`)는 불리지 않는다. 다리가 그 Workspace 사건을 버린다(§2.3). TUI 도 같은 다리 흐름을 읽는다(`wire_observer.ml:6`). L2 가 이 빈자리를 함께 메운다.
-  - `installation_asks`·`goal_confirmations`: 빈 갈래다. 이 둘을 고르는 TUI 질의가 없다(`lib/masc_tui/protocol` 의 `*_graphql_query.ml`).
+  - `installation_asks`: TUI 는 Add-on 물음을 REST 로 읽는다(`Cmd.Get_lane_addon_asks`, `lib/masc_tui/store/cmd.ml:994`). Runtime 과 Pulse 화면이면 물음만 다시 읽는다.
+  - `gate_tool_events`: Gate 입력마다, 그리고 Keeper 의 도구 호출마다 온다(`server_dashboard_observation_broadcast.ml:71-73`). Gate 질의에는 도구 사건이 없다. 그래서 Gate 질의를 부르지 않고, Runtime → Tools 의 Gate 사건 목록이 보일 때만 그 목록을 다시 읽는다. 전에는 도구 호출마다 모든 TUI 가 Gate 질의를 다시 읽었다.
 - OCaml 의 빠짐없는 `match` 가 빠진 갈래를 컴파일에서 잡는다.
 
 대시보드:
 
-- `OBSERVATION_TOPICS` 를 ATD 와 같게 고친다. `tsc` 는 판단 함수로 옮긴 곳(L1 의 다섯 읽기)만 짚는다.
-- ③ 은 `tool_approval_waits` 만, ④ 는 `gate_queue` 만 따른다. 물음·모드·커넥터·확인 대기 읽기는 자기 이름을 따른다.
-- `gate` 를 문자열로 듣는 곳은 `tsc` 가 짚지 못한다. L2 뒤에는 서버가 `gate` 를 내지 않으므로 이곳들이 알림을 잃는다. 같은 PR 에서 판단 함수로 옮긴다.
+- `TOPIC_READS` 를 ATD 와 같게 고친다. 이름 시험이 빠진 이름과 남은 이름을 짚는다(§4.2).
+- ③ 은 `tool_approval_waits` 만, ④ 는 `gate_queue` 만 따른다. 물음·모드·커넥터 읽기는 자기 이름을, 확인 대기 읽기는 dataset `goals` 를 따른다.
+- Shell 의 물음 읽기는 `keeper_asks`(K)를 따른다. 날 사건 표(`EVENT_READS`)의 `keeper_asks_changed` 행을 지운다. 두 알림을 모두 따르면 물음이 바뀔 때 두 번 읽는다.
+- `gate` 를 문자열로 듣는 곳은 이름 시험이 짚지 못한다. L2 뒤에는 서버가 `gate` 를 내지 않으므로 이곳들이 알림을 잃는다. 같은 PR 에서 `followReads` 로 옮긴다.
 
   | 듣는 곳 | 듣는 문자열 | L2 뒤 잃는 알림 | 따를 이름 |
   |---|---|---|---|
@@ -454,18 +474,26 @@ TUI:
   | Inbox 의 도구 승인(`inbox-tab.ts:572`) | `approval`, `tool_approval`, 날 사건 둘 | 없다. `approval` 은 `gate` 별칭(`observer.ts:137`)에서도 나오지만 필요한 알림은 날 사건 별칭으로 온다 | `tool_approval_waits` |
 
   - 목록은 `a7c0ffdd42b` 에서 센 것이다. PR 은 `gate` 와 그 별칭 출력 `approval` 을 듣는 곳을 다시 센다.
-  - 자기 결정 뒤의 `invalidateTopic('gate')`(`inbox-tab.ts:1110-1201`)는 알림을 듣는 곳이 아니다. 캐시 항목의 topic 을 바꾸면 이 줄도 같은 PR 에서 바꾼다. 그대로 두면 아무것도 무효로 하지 못한다.
-  - 별칭 `gate`(`observer.ts:137`)와 `gate_connector_changed`(`:161`)는 L2 뒤에 들어오는 이름이 없다. L2 에서 지운다.
+  - L2 PR 에서 다시 셌다. `gate` 를 알림 문자열로 듣는 곳은 0곳, `connectors` 도 0곳이다. `approval` 은 Inbox 도구 승인 한 곳이 듣는다(`inbox-tab.ts:575`). 그래서 별칭 표의 `gate`·`gate_connector_changed` 줄과 다른 줄의 `gate` 출력을 지웠다. `approval` 출력은 남겼다.
+  - Keeper 헤더의 승인 모드는 `tool_approval_modes` 를 따른다. 그 캐시 항목은 승인 대기 문자열 둘(`keeper_tool_approval_waits_changed`, `tool_approval`)을 더 듣지 않는다. 대기가 바뀌어도 모드는 그대로다.
+  - `followReads` 는 화면이 열려 있을 때만 듣는다. 닫힌 화면의 캐시 항목은 `observer.ts:342` 가 프레임이 담은 이름으로 낡게 한다. 그 이름이 캐시 항목에 없으면, 화면을 TTL 안에 다시 열 때 옛 값이 나온다. 그 값은 다음 알림이 올 때까지 남는다.
+  - 그래서 알림을 따르는 읽기는 캐시 항목을 그 읽기를 가리키는 알림 이름으로도 등록한다. 이름은 이름 표에서 뽑는다(`noticeNamesFor`, `dashboard/src/core/observer-notice.ts`). Inbox 의 목록 넷, Tools 커넥터, Add-on 물음, Keeper 채널 표시, Slack 봇 칸이 그렇다. L7 은 캐시가 읽기 이름으로 직접 등록하게 바꾸고 이 함수를 지운다(§3.9).
+  - 승인 모드 복사본은 Keeper 의 날 사건 `keeper_tool_approval_mode_changed` 를 계속 듣는다. 이 사건은 Keeper 갈래로 나가 다리를 지난다(`keeper_tool_approval_broadcast.ml:4-8`). 그래서 닫힌 동안에도 낡음 표시를 받는다.
+  - Keeper 채널 표시(`keeper-channel-bindings.ts`), Slack 봇 칸(`keeper-slack-bot-read.ts`), 설정의 커넥터 패널(`connectors-panel.ts`)은 날 사건 `gate_connector_changed` 를 들었다. 다리가 이 Workspace 사건을 버려서, 셋은 커넥터가 바뀌어도 다시 읽지 않았다. 셋 모두 `gate_connector` 를 따른다. 화면에서 커넥터를 쓴 뒤 스스로 낡게 하는 key 도 같은 이름이다.
+  - Add-on 물음 카드(`dashboard/src/workspaces/runtime/addons-tab.ts`)는 `lane_addon_asks` 를 따른다. `installation_asks` 가 이 읽기를 가리킨다. 카드가 듣던 날 사건 `lane_addon_asks_changed` 는 Workspace 갈래라 다리가 버린다(`lib/lane_addon/lane_addon_ask_broadcast.ml:3-6`). 그래서 L2 전에는 새 물음이 TTL(15초)이나 다른 변경 뒤에야 보였다.
+  - 자기 결정 뒤의 `invalidateTopic('gate')`(`inbox-tab.ts:1110-1201`)는 알림을 듣는 곳이 아니다. L2 뒤에는 `gate` 로 등록된 항목이 없어서 지운다. 바로 뒤의 `loadInbox('manual', ['channel_gate'])` 가 TTL 을 넘어 읽는다.
+  - 별칭 `gate`(`observer.ts:137`)는 L2 뒤에 들어오는 이름이 없다. `gate_connector_changed`(`:161`)는 다리가 버려서 들어온 적이 없다. 둘 다 L2 에서 지운다.
 
 확인:
 
 - 먼저 실패하는 시험(OCaml, §5.2 의 공유 fixture): 입력 `Keeper Tool_approval_mode` 의 알림 목록에 `gate_queue`·`tool_approval_waits` 가 없다. 지금은 `gate` 가 있어 실패한다.
 - 대시보드 시험: 알림 `tool_approval_mode`(K) 를 넣으면 승인·대기열 요청은 0번, 모드 요청은 1번이다.
 - 대시보드 시험: 알림 `gate_connector` 를 넣으면 Tools 커넥터 요청이 1번이다. 승인 감사 입력의 알림을 넣으면 Channel Gate 대기열 요청이 1번이다.
+- 먼저 실패하는 시험(OCaml): 목표를 확인 대기로 옮기면 dataset `goals` 알림이 하나 나간다. 지금은 0개다.
 
 ### 3.5 L3 — Keeper 행 알림을 좁힌다
 
-이 층을 이 RFC 에 둘지는 §9-7 이다. 떼어도 다른 층은 선다.
+§9-7 의 답대로 이 층을 이 RFC 에 둔다.
 
 지금 `keeper_composite` 는 TUI 에서 「Keeper 행」으로 읽힌다. Keeper scope 면 그 행을, Workspace scope 면 목록 전체를 다시 읽는다(`update_sse.ml:850-855`). 대시보드에는 이 이름을 따르는 읽기가 없다(`rg`, 시험·생성 파일 제외). 그런데 서버는 행을 바꾸지 않는 입력에도 이 이름을 낸다(`server_dashboard_observation_broadcast.ml:28-32`, `:58-60`).
 
@@ -478,35 +506,58 @@ TUI:
   - `keeper_turn_succeeded`(`lib/keeper/keeper_turn_broadcast.ml:2`, `:38`)
   - `keeper_turn_complete`(`lib/keeper/keeper_hooks_agent_core.ml:29`, `:65`)
   - turn 이 시작할 때와 끝날 때 Owner 가 `turn_in_flight` 를 바꾸고 `keeper_turn_changed` 를 낸다(`lib/keeper/keeper_owner.ml:658-665`, 시작 `:2151`, `:2257`, 끝 `:3592`). 이 사건은 `Turn` 입력이 되어 `keeper_row` 를 낸다(`server_observation_input.ml:182`). 그래서 날 사건 둘을 `Turn` 으로 푸는 갈래는 더하지 않는다.
-  - 남은 확인은 순서 하나다. ⑤ 가 고르는 turn 칸이 turn 끝의 알림 전에 쓰이는지 PR 에서 본다. 확인되면 대시보드는 L3 에서 이 날 사건 둘을 끊는다.
-- provider standing: 행의 경로 휴식은 해제 시각의 알림이 덮는다(`server_provider_rest_broadcast.ml:177-182`). blocker 요약은 provider 가 말한 보류 시각을 옮긴다(`lib/keeper/keeper_status_bridge_blocker.ml:123-130`). 이 시각이 standing 변경 때 바뀌는지는 따라가지 않았다. 그래서 ⑤ 는 dataset `provider_standing` 을 계속 따른다.
+  - 순서도 맞다. ⑤ 가 고르는 turn 칸은 turn 끝의 알림보다 먼저 쓰인다. 박자 turn 은 칸을 적은 뒤 `keeper_row_changed` 를 낸다(`lib/keeper/keeper_heartbeat_loop_cycle.ml:139-148`). Direct lane 은 turn 안에서 칸을 적는다(`lib/keeper/keeper_unified_turn_success.ml:692-697`). Owner 는 그 뒤에 turn 끝을 알린다(`lib/keeper/keeper_owner.ml:3708`, 알림 `:670-677`). 그래서 대시보드는 이 날 사건 둘을 따르지 않는다.
+- provider standing: 행은 standing 을 읽지 않는다. ⑤ 는 dataset `provider_standing` 을 따르지 않는다.
+  - 행의 경로 휴식은 rest 감시가 덮는다. 감시는 보여 줄 쉼이 바뀐 Keeper 마다 `keeper_row_changed` 를 낸다(`server_provider_rest_broadcast.ml:181`). standing 문서가 바뀐 때는 dataset 을 따로 낸다(`:188-190`).
+  - blocker 요약의 보류 시각은 마지막 영수증의 walk 근거에 적힌 값이다(`lib/keeper/keeper_status_bridge_blocker.ml:123-130`, 글 `lib/runtime/runtime_candidate_standing.ml:110-115`). 영수증을 쓰면 행 알림이 나간다(`lib/keeper/keeper_execution_receipt.ml:568-569`).
+- candle: 원장 쓰기도 건드린 Keeper 의 `keeper_row_changed` 를 낸다(`lib/server/server_candle_broadcast.ml:5-8`). Keepers 작업 공간의 질의가 행에서 잔액을 고른다(`dashboard/src/workspaces/keepers/keepers-api.ts:464`, `:498`, `:532`). ⑤ 는 잔액을 그리지 않으므로 질의에서 뺀다. 그래도 원장 쓰기 뒤 ⑤ 의 요청은 남고 304 로 끝난다(§7).
 - REST composite 캐시: 서버는 알림을 낼 때 `keeper_composite` 이면 그 Keeper(또는 전체)의 composite 캐시를 비운다(`server_dashboard_observation_broadcast.ml:100-111`). composite 는 대기열 깊이를 담는다(`lib/keeper/keeper_composite_observer.ml:211-218`). 그래서 이 비우기는 `keeper_row` 와 `keeper_queue`(K) 둘에서 한다. `keeper_row` 하나로 줄이면 대기열 변경 뒤 캐시가 TTL(5초, `lib/server/server_dashboard_http_keeper_api.ml:14`) 동안 낡는다.
 
 TUI: `Keeper_composite` 갈래(`update_sse.ml:850-855`)의 이름만 바꾼다. 동작은 같다.
 
-대시보드: ⑤ 는 `keeper_row`(모든 scope)와 dataset `provider_standing` 을 따른다. 대시보드에는 `keeper_composite` 를 문자열로 듣는 곳도 별칭도 없다(`rg`). 옮길 청취자가 없다.
+대시보드: ⑤ 는 `keeper_row`(모든 scope)만 따른다. 대시보드에는 `keeper_composite` 를 문자열로 듣는 곳도 별칭도 없다(`rg`). 옮길 청취자가 없다.
+
+- Pulse 는 ⑤ 를 묶음에서 떼어 `followReads(['pulse_keepers'])` 로 읽는다. 450 ms 안에 온 알림은 한 번에 읽고, 프레임을 놓쳤을 수 있으면 한 번 읽는다.
+- 다른 원천의 알림과 다시 연결은 ⑤ 를 뺀 나머지만 읽는다. 탭을 열 때와 새로 고침 버튼은 전부 읽는다.
+- 캐시는 ⑤ 를 알림 이름으로 적어 둔다. 닫혀 있던 Pulse 도 다시 열 때 그사이 온 알림 뒤의 행을 읽는다.
+- ⑤ 를 읽다 실패하면, 다음 Pulse 알림 때 다른 원천과 함께 다시 읽는다. L3 전에는 아무 알림 뒤의 읽기가 실패를 풀었다. 이 길이 없으면 조용한 작업 공간에서 실패한 행이 다음 행 알림까지 남는다.
+
+L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤ 를 아무 Pulse 알림 뒤에 다시 읽었고, 그때 이것도 맞춰졌다. 이제는 다음 행 알림까지 남는다.
+
+- `next_action` 의 120초 바뀜(§2.2 ⑤). Pulse 는 `keeper_failure` 항목의 오류 상세에서만 보여 준다.
+- Shell 점수표가 없을 때의 KPI 대체값. 24시간이 지난 칸을 다음 행 알림까지 더한다.
+- 원격 lane 의 standing. probe 와 명령 전달이 standing 을 바꾸고(`lib/keeper/keeper_sandbox_remote.ml:936-947`, `:970-976`, `:1013-1015`), 행의 blocker 요약이 그 값을 읽는다(`lib/keeper/keeper_tool_surface_ops.ml:549`, `lib/keeper/keeper_status_bridge.ml:125-140`). 바꾸는 쪽은 알리지 않는다. turn 안이면 turn 끝의 행 알림이 덮는다. turn 밖의 probe(예: GitHub 로그인 lane 의 사전 확인, `lib/keeper/keeper_github_login_lane.ml:170`)는 덮이지 않는다.
+- 선언만 있는 Keeper. ⑤ 는 선언만 있는 행도 읽는다(`KeeperRosterDeclared`). 선언을 쓰면 dataset `patchbay` 만 나간다(`lib/workspace_dataset_event.ml:345-346`). ⑤ 가 이 dataset 을 따르지 않는 까닭은 patchbay 효과(`lib/patchbay_runtime.ml:431-432`)와 그룹 검사 실행(`lib/server/server_bootstrap_maintenance.ml:495-496`)도 같은 dataset 을 내기 때문이다. 대본 s1 의 `cable_line_in` 에서 행은 바뀌지 않는다. 따르면 L3 이 지운 304 가 돌아온다.
 
 확인:
 
-- 먼저 실패하는 시험(OCaml fixture): 입력 `Keeper Asks` 의 알림 목록에 행 알림이 없다. 지금은 `keeper_composite` 가 있어 실패한다.
-- OCaml 시험: 입력 `Keeper Event_queue` 의 알림 뒤 그 Keeper 의 composite 캐시가 비었다.
-- 대시보드 시험: 알림 `keeper_asks`(K) 를 넣으면 Pulse Keepers 요청이 0번이다.
-- TUI 시험: 같은 알림 뒤 roster 요청이 0번이다. TUI 검사는 보낸 요청만 본다(`docs/constitution.xml:343`).
+- OCaml 대본 시험: 각 단계의 알림이 입력에서 다시 계산한 알림과 같다. 물음·승인·대기열·Gate 입력만 있는 열한 단계에는 행 알림이 없다(`test/test_observer_notice_script.ml`).
+- OCaml 시험: 입력 `Keeper Event_queue` 의 알림이 나가기 전에 그 Keeper 의 composite 캐시가 비었다.
+- 대시보드 하네스: S0 에서 ⑤ 요청이 0번이다. S1·S2 에서 ⑤ 는 행을 바꾸는 여섯 단계에서만 읽는다. 놓친 갱신은 0, 끊김마다 한 번이다.
+- TUI 시험: 물음·승인·대기열 알림 뒤 요청이 0번이다(L2 의 `test_gate_notices_read_by_name`). TUI 검사는 보낸 요청만 본다(`docs/constitution.xml:343`).
 
 ### 3.6 L4 — 디스크는 자기 필드로 읽는다
 
 서버:
 
 - GraphQL 루트 필드 `hostDisk: DashboardShellDiskObservation` 을 더한다. 권한은 `dashboardShell` 과 같은 `CanReadState` 다(`lib/graphql_api.ml:157`).
-- 값은 `Keeper_disk_pressure.snapshot_json`(`keeper_disk_pressure.ml:302-304`)에서 읽고 `decode_disk_observation`(`graphql_dashboard_shell.ml:329`)으로 푼다.
-  - 디스크 관찰자와 같은 probe 캐시를 쓴다. 캐시가 TTL 안이면 새 probe 를 부르지 않는다(`keeper_disk_pressure.ml:224-236`).
-  - 같은 코드가 이미 Shell 이 없을 때의 대체 경로로 있다(`graphql_dashboard_shell.ml:935-938`). `hostDisk` 가 이 코드를 가져간다.
+- 값은 읽을 때마다 새로 잰다(`Keeper_disk_pressure.measured_json`). 경로는 관찰자와 같은 `Workspace.masc_dir` 다(`host_disk_observer.ml:15`). 푸는 함수는 `decode_disk_observation`(`graphql_dashboard_shell.ml:329`)이다.
+  - probe 캐시는 거치지 않는다. 캐시는 probe 전에 시각을 적고, 끝난 뒤 칸을 조건 없이 덮는다(`keeper_disk_pressure.ml:224-236`). 두 probe 가 겹치면 먼저 시작해 늦게 끝난 쪽이 관찰자가 알린 값을 덮는다. 그러면 알림을 따른 읽기가 TTL 동안 알린 값보다 낡은 값을 읽는다.
+  - 읽을 때마다 재면 알림 뒤에 잰 값을 읽는다. 읽기 한 번에 statvfs 한 번이다.
+  - 위 막대는 처음 붙을 때, 세션이 바뀔 때, 알림이 오거나 다시 연결될 때 읽는다. 탭이 보이거나 숨을 때와 실패한 전송을 다시 보낼 때도 읽는다. 시계로 묻지는 않는다.
+  - Shell 이 없을 때의 대체 경로에 있던 probe(`graphql_dashboard_shell.ml:935-938`)는 지운다.
+- Infra 카드와 TUI 도 `host_disk` 를 따라 sandbox fleet 을 다시 읽는다(`sandboxes-tab.ts:306`, `lib/masc_tui/store/update_sse.ml:881`). fleet 답에 붙는 디스크(`server_dashboard_http_infra_sandboxes.ml:887-895`)도 같은 까닭으로 읽을 때마다 잰다.
+  - probe 캐시는 시계에 맞춰 읽는 두 곳만 쓴다. `/health`(`server_routes_http_runtime.ml:596`)와 관찰자(`host_disk_observer.ml:30`)다. 늦게 끝난 probe 가 덮어 쓴 값도 TTL 이 지나면 새로 잰 값으로 바뀐다.
 - Shell 의 `disk_observation` 칸을 지운다.
   - 이 칸은 Shell·light·Tools 가 함께 쓰는 fleet 필드에서 나온다(`lib/server/server_routes_http_runtime_health_fleet.ml:615-630`, 묶는 곳 `:747-788`).
   - 읽는 곳은 GraphQL `dashboardShell.diskObservation` 하나다(`graphql_dashboard_shell.ml:594-605`, 필드 `:1439-1442`). 그것을 고르는 질의는 ② 하나다(`shell-state.ts:599`). TUI 는 고르지 않는다(`lib/masc_tui` 0건).
+  - 저장 공간 정리 RFC(`RFC-storage-cleanup-steps-come-from-one-list-and-leave-a-result.md` §2.5)는 TUI 가 이 칸을 읽는다고 적었다. 그 읽기(`ts_storage`)는 지금 코드에 없다(`rg` 0건). 그 RFC 는 `hostDisk` 를 읽게 고친다.
   - 그래서 `dashboardShell.diskObservation` 필드와, 읽는 곳 없는 대시보드 타입 칸(`dashboard/src/types/dashboard-execution.ts:98`)도 함께 지운다(`docs/constitution.xml:422-429`).
   - 남겨 두면 바이트 값이 probe TTL 마다 바뀌어(`keeper_disk_pressure.ml:240-251`) L5 의 비교가 「다르다」고 답한다.
   - REST 런타임 경로의 `disk_observation`(`lib/server/server_routes_http_runtime.ml:594-598`, `:689`)은 따로 된 생산자다. Shell 을 거치지 않는다. 그대로 둔다.
+- `host_disk` 입력은 Shell 을 다시 만들지 않는다. `components_of_topic` 에서 `Host_disk` 를 `[Shell]` 에서 뺀다(`lib/server/server_dashboard_snapshot_sources.ml:8`).
+  - Shell 에 디스크가 없으니 다시 만들 까닭이 없다.
+  - 다시 만들면 `runtime_resolved` 만 한 번 더 나간다. TUI 는 그 이름에 런타임 문서를 다시 읽는다(`update_sse.ml:810`).
 - `schema.graphql` 을 고친다. 바이트 일치 시험이 있다(`test/test_graphql_api.ml:108-112`).
 - 인터페이스 주석을 고친다. `host_disk_observer.mli:9-12` 는 「Shell 이 다시 만들어져 `runtime_resolved` 로 알리고, 읽는 쪽은 그것을 따른다」고 적는다. L4 뒤에는 읽는 쪽이 `host_disk` 를 바로 따른다. TUI 는 이미 `host_disk` 로 샌드박스 목록을 다시 읽는다(`update_sse.ml:161-168`).
 
@@ -514,13 +565,17 @@ TUI: `Keeper_composite` 갈래(`update_sse.ml:850-855`)의 이름만 바꾼다. 
 
 - 디스크 질의(`shell-state.ts:596-625`)를 `hostDisk` 로 바꾼다. 그리는 칸만 고른다. 판정(`status`, `healthStatus`), ENOSPC 횟수(`exhaustionTotal`), probe 오류(`filesystem.error`), 사용률(`filesystem.capacityPercent`)이다(`shell-state.ts:531-589`). 바이트 칸은 고르지 않는다(§2.2 ②).
 - 다시 읽는 때: 알림 `host_disk`, 「뒤처졌을 수 있다」 handshake, 탭이 다시 보일 때다(`shell-state.ts:850`, `:869-871`). `runtime_resolved` 로는 읽지 않는다.
-- 지금 `host_disk` 를 따르면 Shell 을 다시 만들기 전의 낡은 값을 읽는다. 값이 게시된 Shell 에서 오기 때문이다. `hostDisk` 는 그 함정이 없다. 관찰자는 probe 캐시를 거쳐 reading 을 만들고 다를 때 알린다(`host_disk_observer.ml:4-5`, `keeper_disk_pressure.ml:224-236`). 알림이 나갈 때 캐시에는 이미 새 값이 있다.
+- 지금 `host_disk` 를 따르면 Shell 을 다시 만들기 전의 낡은 값을 읽는다. 값이 게시된 Shell 에서 오기 때문이다. `hostDisk` 는 그 함정이 없다. 관찰자는 잰 값이 다를 때 알리고(`host_disk_observer.ml:4-5`), `hostDisk` 는 알림 뒤에 다시 잰다.
 - 틀린 주석(`shell-state.ts:772-780`)을 지운다.
 
 확인:
 
 - 먼저 실패하는 시험: Shell 을 띄우고 알림 `runtime_resolved` 를 넣으면 디스크 요청이 0번, `host_disk` 를 넣으면 1번이다. 지금은 반대라 실패한다(`shell-state.ts:866-868`).
-- OCaml 시험: 게시된 Shell 본문에 `disk_observation` 이 없다.
+- OCaml 시험: Shell·light·Tools 투영에 `disk_observation` 이 없다(`test/test_server_runtime_bootstrap.ml`).
+- OCaml 시험: `hostDisk` 는 관찰자가 재는 디렉터리를 읽고, `CanReadState` 가 없는 호출을 거절한다(`test/test_graphql_dashboard_shell.ml`).
+- 대시보드 하네스: 디스크 요청은 화면마다 S0 1 → 0, S1 8 → 1, S2 10 → 3 이다. Lanes 와 Pulse 가 같다.
+  - 빠진 요청은 모두 Shell 을 다시 만들 때마다 나가 304 로 끝나던 읽기다.
+  - 남은 요청은 디스크가 바뀐 단계 하나와 끊김마다 한 번이다. 놓친 갱신은 0 이다.
 
 ### 3.7 L5 — Shell 은 바뀐 때만 `shell` 로 알린다
 
@@ -537,19 +592,27 @@ TUI: `Keeper_composite` 갈래(`update_sse.ml:850-855`)의 이름만 바꾼다. 
   1. 인증 상태. 영역(zone)이 기록을 붙이고 상태를 게시한다(`lib/auth/authz_zone.mli:35-39`, `:56-60`). `Authz_zone.commit` 을 부르는 곳은 여러 곳이지만 게시는 그 모듈 안에서만 한다. 등록·교체·삭제를 따로 고치지 않는다.
   2. 키 파일. 등록은 기록을 먼저 쓰고 파일을 나중에 만든다(`lib/server/server_key_account_registration.mli:13-21`). 기록의 알림만 있으면 화면이 파일보다 먼저 읽고 낡는다. 파일을 만들고 바꾸고 지우는 함수는 `Runtime_key_account_files` 한 모듈에 있다(`lib/runtime/runtime_key_account_files.mli:49-89`, `:125-147`, `:232-271`).
   3. 런타임 설정. `Store Runtime_config`·`Dataset Runtime_config` 가 이미 `runtime_resolved` 를 낸다(`server_dashboard_observation_broadcast.ml:39`, `:68`). 이것은 그대로 따른다.
+     - 대시보드 계정 목록은 그 별칭 `config` 를 듣는다.
+     - TUI 는 runtime config 알림(`Runtime_config_changed`)에 이 목록을 다시 읽는다(`update_sse.ml` 의 `reread_runtime_config`). `runtime_resolved` 는 사용량 보고마다 오므로 이 목록을 읽지 않는다.
   - 서버 시작 때 이어지는 삭제도 1·2 의 길로 쓴다. 끝난 기록은 영역에 붙이고(`lib/auth/authz_purge.ml:36`), 파일은 같은 모듈로 지운다(`server_key_account_purge.ml:71`).
+    - 이 삭제는 엔진과 다른 fiber 에서 돈다(`lib/server/server_accounts.ml:684`). 그래서 관찰 방송을 설치하기 전에 쓸 수 있고, 그 알림은 듣는 곳이 없다.
+    - 목록 읽기(`/graphql`, `Ready_read_signed_in`)와 관찰 스트림(`with_engine_after_auth`)은 엔진 상태가 있어야 답한다. 엔진 상태는 방송을 설치한 뒤에 생긴다(`server_runtime_bootstrap.ml:497`, `:2272-2274`). 그래서 그 쓰기보다 먼저 목록을 읽은 화면은 그 프로세스에 없다.
+    - 앞 프로세스에 붙어 있던 화면은 다시 붙으며 목록을 다시 읽는다. 대시보드는 reconnect 에, TUI 는 서버 instance 가 바뀐 cold resync 에 읽는다.
 - 1·2 는 아래 라이브러리가 구독을 열고 서버가 구독한다. `lib/auth`·`lib/runtime` 은 알림 모듈을 부르지 않는다.
   - 같은 꼴이 있다. `Tool_metrics.subscribe_written`, `Goal_event_observation.subscribe` 다(`server_dashboard_snapshot_sources.ml:190-196`).
   - 구독자는 쓰는 쪽을 막지 않고 신호만 남긴다(`lib/server/proactive_refresh.mli:113-114` 와 같은 약속).
 - 1 의 구독 값은 닫힌 합 `Recorded of Authz_record.Kind.t | Held` 다(종류 `lib/auth/authz_record.mli:47`).
   - 영역은 게시한 상태를 세 자리에서 바꾼다(`lib/auth/authz_zone.ml`). 세 자리 모두 구독에 알린다.
-  - `:446` 은 앞서 포기한 의도의 막힘을 이번 기록보다 먼저 게시한다(`hold_revocations`, `:410-415`). 포기한 의도가 막힘을 남길 때만 상태가 바뀐다. 그때 `Held` 를 낸다.
+  - `:446` 은 앞서 포기한 의도의 막힘을 이번 기록보다 먼저 게시한다(`hold_revocations`, `:410-415`). 상태에 없던 막힘이 생길 때만 `Held` 를 낸다. 붙이지 못한 시도의 막힘은 `:474` 에서 이미 게시됐다. 그 시도를 재시도가 포기해도 상태는 그대로다.
   - `:474` 는 기록을 붙이지 못하면 이번 감소의 막힘을 게시한다. 기록은 없다. 그때 `Held` 를 낸다.
   - `:482` 는 기록이 붙은 상태를 게시한다. 그때 `Recorded` 와 그 기록의 종류를 낸다.
   - 기록의 종류만 받는 구독은 앞의 두 자리를 보지 못한다. 드문 실패 길이지만, 그때 계정 목록이 다음 알림까지 낡는다.
 - 서버는 구독 값을 와일드카드 없이 가른다.
   - `Held` 에는 늘 알린다. 막힌 Runtime 은 사용 중에서 빠지고, 막힘이 목록에 나온다(`lib/provider_accounts_view.ml:149-159`).
-  - `Recorded` 는 계정(`Provider_account`)·삭제(`Purge`)·Runtime·사람·권한 회수처럼 이 목록을 바꿀 수 있는 종류에만 알린다. 로그인 세션처럼 바꿀 수 없는 종류에는 알리지 않는다.
+  - `Recorded` 는 이 목록이 읽는 것을 바꾸는 종류에만 알린다. 계정(`Provider_account`)·삭제(`Purge`)·Runtime·사람(`Principal`)이다. 사람을 지우면 목록이 읽는 membership 이 빠진다. 로그인 세션처럼 바꿀 수 없는 종류에는 알리지 않는다.
+  - 막힘 취소(`Revocation_cancel`)에는 알리지 않는다. 취소는 주인이 있는 대상, 곧 초대·등록·사람의 막힘만 지운다(`Authz_state.owner_behind`, 없으면 `Cancel_owner_unknown`). 목록은 자격 증명(`Credential`)의 막힘만 읽는다(`Authz_state.account_removal`, `key_replacement_given_up`, `Authz_provider_account.availability`).
+  - 권한 회수(`Permission_revocation`)에는 알리지 않는다. 이 기록은 grant 만 받는다(`lib/auth/authz_state.ml:1163-1221`). 목록은 Runtime 을 주인으로 읽고 grant 는 읽지 않는다(`lib/auth/authz_runtime.ml:41-43`).
+  - 가르는 함수는 `Provider_accounts_view.changes_the_list` 다. 관찰 방송이 `Provider_accounts_view.subscribe_changed` 로 듣는다.
 - ATD 에 `provider_accounts` 를 더한다. 비교 기준은 두지 않는다. 쓰기 하나가 알림 하나다.
 - scope 는 §9-9 다. 이 읽기는 사람마다 다른데, 알림 scope 에는 사람이 없다(`lib/sse_event/sse_event.atd:49-54`).
 
@@ -575,7 +638,7 @@ TUI: `Keeper_composite` 갈래(`update_sse.ml:850-855`)의 이름만 바꾼다. 
 대시보드:
 
 - Shell 을 읽는 곳은 `shell` 을 따른다. `dashboardShell` 읽기, `dashboard/src/api/dashboard-shell-paths.ts:9`, Pulse 의 Shell 자원(`pulse-data.ts:1488`)이다.
-- `runtime_resolved` 를 문자열로 듣는 곳은 `tsc` 가 짚지 못한다. 같은 PR 에서 판단 함수로 옮기고, 그 읽기가 무엇을 읽는지 하나씩 가른다.
+- `runtime_resolved` 를 문자열로 듣는 곳은 이름 시험이 짚지 못한다. 같은 PR 에서 `followReads` 로 옮기고, 그 읽기가 무엇을 읽는지 하나씩 가른다.
   - 바로 듣는 곳: `shell-state.ts:867`, `dashboard/src/workspaces/keepers/keeper-memory-scene.ts:311`, `pulse-data.ts:1488`, `dashboard/src/workspaces/runtime/efficiency-tab.ts:1000`, `dashboard/src/workspaces/runtime/lanes-tab.ts:565`, `:715`, `dashboard/src/workspaces/runtime/quotas-tab.ts:577`.
   - 묶음 `RUNTIME_RESOLVED_TOPICS`(`dashboard/src/workspaces/runtime/types.ts:331-337`)를 쓰는 곳: `dashboard/src/workspaces/keepers/keeper-runtime-resolved.ts:30`, `:49`, `dashboard/src/workspaces/runtime/runtime-target-select.ts:71`, `quotas-tab.ts:500`, `pulse-data.ts:1491`.
   - 별칭 출력 `config`(`observer.ts:151`)만 듣는 곳: `dashboard/src/workspaces/account/provider-accounts-read.ts:34`, `dashboard/src/workspaces/provider-credentials/integrations-read.ts:157`, `dashboard/src/workspaces/runtime/setup-inventory-read.ts:233`, `dashboard/src/workspaces/settings/host-providers-panel.ts:48`, `dashboard/src/workspaces/settings/index.ts:261`, `dashboard/src/workspaces/work/types.ts:194`. 별칭 출력 `runtime` 을 듣는 곳은 위 두 목록 밖에 없다(`git grep`, main `a7c0ffdd42b`).
@@ -585,7 +648,8 @@ TUI: `Keeper_composite` 갈래(`update_sse.ml:850-855`)의 이름만 바꾼다. 
     - `setup-inventory-read.ts:233` 은 runtime.toml 과 로그인 파일을 읽는다(`lib/graphql_api.ml:18509-18540`). 로그인 파일이 바뀌면 `Account_emails`(`lib/server/server_setup_account_login.ml:286`) → `runtime_resolved`(`server_dashboard_observation_broadcast.ml:69-70`)다.
     - `host-providers-panel.ts:48` 은 runtime.toml 의 revision 을, `settings/index.ts:261` 은 설정 schema 를 읽는다.
   - 계정 목록(`provider-accounts-read.ts:202`)은 덮이지 않는다. 서버 1 의 `provider_accounts` 를 따른다.
-    - 이 읽기도 위 목록과 같은 PR, 곧 Shell PR 에서 판단 함수로 옮긴다. 판단은 `provider_accounts` 와 `runtime_resolved` 에 참이다. `provider-accounts-read.ts:34` 의 문자열 집합과 `:166` 의 캐시 등록을 함께 바꾼다.
+    - 개인 Keepers 의 Runtime 고르는 칸도 같은 목록을 읽는다(`personal-keepers-workspace.ts`). 지금까지는 처음 열 때만 읽었다. 서버 1 PR 에서 같은 묶음 `PROVIDER_ACCOUNTS_TOPICS` 를 듣게 했다.
+    - 이 두 읽기도 위 목록과 같은 PR, 곧 Shell PR 에서 `followReads` 로 옮긴다. 이 읽기의 이름을 표의 `provider_accounts` 와 `runtime_resolved` 행에 적는다. `PROVIDER_ACCOUNTS_TOPICS` 와 `provider-accounts-read.ts:166` 의 캐시 등록을 함께 바꾼다.
     - 이 이름을 문자열로 듣는 나머지 둘(`integrations-read.ts:157`, `quotas-tab.ts:584`)은 지금 추출 길로 이 이름을 받는다(`observer.ts:305-307`). L7 이 옮긴다.
   - 예: `runtimeResolved` 는 런타임 스냅숏, Keeper 디렉터리, lane runtime id 를 매번 새로 읽는다(`lib/graphql_api.ml:17833-17851`, `lib/runtime_resolved_view.ml:149-161`). 게시된 Shell 을 읽지 않는다.
   - Keeper 이름 목록이 바뀌는 일은 지금 Shell 재빌드의 `runtime_resolved` 가 우연히 덮는다. L5 뒤에는 `keeper_row`(W)를 따른다. Keeper 목록 변경은 `keeper_roster_changed` → `Every_keeper_row` 입력(`server_observation_input.ml:181`) → `keeper_row`(W)로 온다(`server_dashboard_observation_broadcast.ml:34`).
@@ -593,6 +657,8 @@ TUI: `Keeper_composite` 갈래(`update_sse.ml:850-855`)의 이름만 바꾼다. 
 TUI:
 
 - `Provider_accounts` 갈래를 더한다. 계정 화면이면 계정 목록을 다시 읽는다(`Cmd.Get_auth_provider_accounts`, `lib/masc_tui/app/cmd_executor.ml:1697-1701`).
+  - 목록을 그리는 화면은 계정 overlay 와 개인 세션의 Keepers 둘이다. 다른 화면에서는 낡음으로 두고, 그 화면을 열 때 읽는다.
+  - 목록을 읽는 조건(자기 제공자 관리 권한, 서버가 거절한 적 없음)은 `View_fetches.provider_accounts_fetch` 한 곳에 둔다. 알림 두 갈래(`Provider_accounts`, runtime config)가 이것을 같이 쓴다.
 - `Shell` 갈래를 더하고 Shell 을 다시 읽는다(`Cmd.Get_dashboard_shell`, 지금 `Health` 갈래가 같은 요청을 보낸다 `update_sse.ml:808`).
 - `Runtime_resolved` 갈래는 그대로다. 이 갈래는 Shell 이 아니라 런타임 해석을 다시 읽는다(`update_sse.ml:810`, `:182-192`). L5 뒤에는 Shell 재빌드로는 불리지 않고 런타임 입력으로만 불린다. Keeper 이름 목록은 위 대시보드와 같은 주의가 붙는다.
 
@@ -609,9 +675,9 @@ TUI:
   - 디스크 바이트는 L4 가 지운다(§3.6).
   - PR 은 같은 입력으로 Shell 을 두 번 만들어 다른 칸을 OCaml 시험으로 뽑고, 그 목록을 본문에 적는다. 시각 칸을 때맞춘 알림이나 화면 셈으로 옮길지는 이 RFC 밖이다(§7).
 
-### 3.8 L6 — ① 의 빈자리 셋을 서버가 알린다
+### 3.8 L6 — ① 의 빈자리 넷을 서버가 알린다
 
-① 의 빈자리는 셋이다(§2.2). 앞의 둘(램프, 대기열에서 빠진 줄)은 지금 흐름 탭의 넓은 다시 읽기가 우연히 메운다. 서버 1·2 가 둘을 알린 뒤에야 그 다시 읽기를 걷을 수 있다. 셋째(날 파일 삭제)는 지금도 놓친다. 서버 3 은 걷기의 조건이 아니라 지금의 손실을 고친다. 스택은 서버 셋 → 대시보드 순이다.
+① 의 빈자리는 넷이다(§2.2). 앞의 둘(램프, 대기열에서 빠진 줄)은 지금 흐름 탭의 넓은 다시 읽기가 우연히 메운다. 서버 1·2 가 둘을 알린 뒤에야 그 다시 읽기를 걷을 수 있다. 셋째(날 파일 삭제)는 지금도 놓친다. 서버 3 은 걷기의 조건이 아니라 지금의 손실을 고친다. 넷째(Add-on 선언 변경)는 흐름 탭이 일부만 메우고 패치베이 화면은 놓친다. 서버 4 가 알린다. 스택은 서버 넷 → 대시보드 순이다.
 
 서버 1 — 램프 감시(lamp watcher):
 
@@ -680,14 +746,21 @@ TUI:
 - passage 저장소(`Root Patchbay_passages`)면 dataset `patchbay` 를 알린다. 이 자리는 날 파일을 지운 저장소마다 한 번, 잠금을 푼 뒤에 불린다(`lib/dated_jsonl/dated_jsonl.mli:667-673`).
 - 비교 기준은 두지 않는다. 지우기는 가장 오래된 날부터 지우므로 ① 의 `passageRecord.oldestAt` 이 바뀐다.
 
+서버 4 — Add-on 선언 변경:
+
+- 선언 맞추기(`reconcile_configuration`, `lib/lane_addon/lane_addon_runtime.ml:6077`)가 바뀐 package 를 찾으면 dataset `patchbay` 를 알린다.
+- 바뀐 package 는 맞추기가 이미 센다(`configuration_event_packages`, `:6065-6076`). 선언의 id·경로·revision·켜짐이 앞 읽기와 다르면 바뀐 것이다. 새 비교 기준은 두지 않는다.
+- 맞추기는 유지보수 박자마다 돌고(`:6582-6592`), 끝날 때마다 `Configuration_changed` 를 낸다(`:6535`). 바뀐 package 가 없으면 `patchbay` 는 내지 않는다.
+- 선언을 저장한 때부터 알림까지 박자 하나만큼 늦을 수 있다. 파일을 손으로 고친 변경도 같은 길로 잡힌다.
+
 서버 1·2 의 두 감시에 같은 규칙:
 
 - 알림이 실패하면 기준을 바꾸지 않는다. 기준은 workspace scope 마다 두고, scope 를 다시 설치하면 빈 채로 시작한다(L5 와 같다).
 - 레지스트리 원자값 위험은 §4.6 이 다룬다.
 
-대시보드(스택 맨 위, 서버 셋이 main 에 들어간 뒤):
+대시보드(스택 맨 위, 서버 넷이 main 에 들어간 뒤):
 
-- 흐름 탭은 Keeper 카드를 새로 읽을 때 패치 목록을 묻지 않는다(`workflows-tab.ts:481-484`). ① 은 dataset `patchbay`·`lane_addons` 와 「뒤처졌을 수 있다」 handshake 에서만 읽는다.
+- 흐름 탭은 Keeper 카드를 새로 읽을 때 패치 목록을 묻지 않는다(`workflows-tab.ts:481-484`). ① 은 dataset `patchbay` 와 「뒤처졌을 수 있다」 handshake 에서만 읽는다.
 - 램프와 Keeper 카드를 묶어 둔 설명(`workflows-tab.ts:470-472`, `:486-492`)을 지운다.
 
 확인:
@@ -703,6 +776,7 @@ TUI:
 - OCaml 시험: passage 기록을 못 읽은 계산은 알리지 않고 기준도 그대로다. 다시 읽히는 계산에서 그사이 빠진 줄을 알린다.
 - 비교 함수 시험: 기준의 줄 하나가 사라지고(날 파일 삭제) 새로 줄 하나가 빠지면 알린다.
 - 먼저 실패하는 시험(OCaml, 서버 3): passage 날 파일을 지우면 `patchbay` 가 한 번 나간다. 지금은 0번이다(`server_runtime_startup_maintenance.ml:50-62`).
+- 먼저 실패하는 시험(OCaml, 서버 4): Add-on 선언 하나를 켜고 맞추기를 부르면 `patchbay` 가 한 번 나간다. 지금은 0번이다. 바뀐 것 없이 다시 부르면 나가지 않는다.
 - OCaml 시험: 구성원의 Phase 가 바뀌어 램프가 IDLE 에서 BUSY 가 되면 `patchbay` 가 한 번 나간다. 램프가 그대로면 나가지 않는다.
 - 대시보드 시험: Lanes 를 띄우고 구성원이 아닌 Keeper 의 카드 알림을 넣는다. 패치베이 요청이 0번이다. 지금은 카드 갱신이 패치 목록을 물어 1번이다.
 
@@ -711,19 +785,18 @@ TUI:
 대시보드에서 지운다.
 
 - `SERVER_TOPIC_ALIASES`(`observer.ts:103-169`), `addTopic`(`observer.ts:270-284`), `extractObserverTopics`(`observer.ts:291-328`).
-- 문자열 무효화 `invalidateTopic`·`invalidateTopics`(`resource-cache.ts:559-605`)와 `topics: [` 등록 61곳. 캐시 항목은 L1 의 판단 함수로 다시 읽는다.
-- 문자열 집합: `hitlTopicSources`(`shell-state.ts:1779-1798`), `RELEVANT_TOPICS`(`workflows-tab.ts:84-103`), `PULSE_RESOURCE_TOPICS`·`PULSE_OBSERVER_TOPICS`(`pulse-data.ts:1487-1521`), `RUNTIME_RESOLVED_TOPICS`(`runtime/types.ts:331-337`), `isPatchbayChange`(`patchbay-live.ts:33-38`).
-- HITL 의 남은 원천 셋(asks·planning·verification)을 `onNotice` 로 옮긴다. 다리의 다시 연결 listener(`shell-state.ts:1881-1885`)도 지운다.
-- 틈의 문자열 길: `markStreamGap(reason: string)`(`observer.ts:225-236`)과 resync listener 를 지운다. 틈은 L1 의 `GapCause` 로만 전한다. 서버 틈 프레임은 디코더의 `server_gap` 이 받는다. 지금 `extractObserverTopics` 로 찾는 자리(`observer.ts:365-373`)가 사라지기 때문이다.
-- 이유 문자열 `'observer_resync_required'` 를 비교하는 여섯 곳을 `onNotice` 로 옮긴다. `dashboard/src/workspaces/work/work-read.ts:29`, `work/inbox-tab.ts:848`, `work/task-sources.ts:444`, `work/goals-tab-reads.ts:502`, `dashboard/src/workspaces/knowledge/memory-tab.ts:748`, `dashboard/src/workspaces/keepers/keeper-memory-tab.ts:252` 다. 파일 머리 설명(`observer.ts:9-10`)도 고친다.
-- §2.3 의 죽은 키 모두. L5 가 typed 이름으로 만든 `provider_accounts` 는 지우지 않고, 남은 문자열 listener 만 판단 함수로 옮긴다.
+- 문자열 무효화 `invalidateTopic`·`invalidateTopics`(`resource-cache.ts:559-605`)와 `topics: [` 등록 61곳. 캐시 항목은 topic 대신 읽기 이름(`ServerRead`)으로 등록하고, 이름 표가 고른 이름으로 무효로 한다.
+- 문자열 집합: `RELEVANT_TOPICS`(`workflows-tab.ts:84-103`), `PULSE_RESOURCE_TOPICS`·`PULSE_OBSERVER_TOPICS`(`pulse-data.ts:1487-1521`), `RUNTIME_RESOLVED_TOPICS`(`runtime/types.ts:331-337`).
+- 틈의 문자열 길: resync listener(`subscribeObserverResync`)와 이유 문자열을 지운다. 읽기는 모두 「뒤처졌을 수 있다」 handshake 에서 읽는다(§3.3). 서버 틈 프레임은 그 연결의 handshake 가 이미 말한 틈이라(§2.5) 받을 곳이 없다. 그 프레임을 `extractObserverTopics` 로 찾는 자리(`observer.ts:365-373`)도 지운다. 전송 손실은 `STREAM_GAP` 표시만 남긴다. Shell 의 틈 사건 기록(`shell-state.ts:1768-1777`)은 그 표시를 읽는다. 틈 때 `schedules` 를 무효로 하는 줄(`observer.ts:228-230`)도 지운다. handshake 가 캐시 전체를 무효로 한다(`:527-528`).
+- 이유 문자열 `'observer_resync_required'` 를 비교하는 여섯 곳을 `followReads` 로 옮긴다. `dashboard/src/workspaces/work/work-read.ts:29`, `work/inbox-tab.ts:848`, `work/task-sources.ts:444`, `work/goals-tab-reads.ts:502`, `dashboard/src/workspaces/knowledge/memory-tab.ts:748`, `dashboard/src/workspaces/keepers/keeper-memory-tab.ts:252` 다. 파일 머리 설명(`observer.ts:9-10`)도 고친다.
+- §2.3 의 남은 죽은 키 모두. L5 가 typed 이름으로 만든 `provider_accounts` 는 지우지 않고, 남은 문자열 listener 만 `followReads` 로 옮긴다.
 - 별칭을 시험하던 시험. 옛 회귀 시험은 지운다(`docs/constitution.xml:458-459`).
-- 남은 listener 파일(42개 중 L1~L6 이 옮기지 않은 것)을 판단 함수로 옮긴다. 5파일씩 PR 을 나눈다.
+- 남은 listener 파일(42개 중 L1~L6 이 옮기지 않은 것)을 `followReads` 로 옮긴다. 5파일씩 PR 을 나눈다.
 - 날 Keeper 사건은 그 내용을 그리는 화면만 받는다(채팅, 미리보기). 다시 읽기를 정하는 데 쓰지 않는다.
-- typed 알림이 없는 변경을 기다리는 읽기가 있다. 파일을 옮길 때 하나씩 정한다. 서버가 그 읽기 모델의 이름을 주는 쪽을 먼저 본다. 아니면 디코더가 그 날 사건을 닫힌 종류로 받는다.
-  - Board 입력은 typed 알림을 내지 않는다(`server_dashboard_observation_broadcast.ml:47`). Board 알림은 다리가 불투명 프레임으로 바꿔 보낸다(`server_account_dashboard_bridge.ml:167-168`). 디코더는 이것을 L1 의 `board` 갈래로 받는다. Board 를 읽는 곳은 그 갈래를 따른다.
+- typed 알림이 없는 변경을 기다리는 읽기가 있다. 파일을 옮길 때 하나씩 정한다. 서버가 그 읽기 모델의 이름을 주는 쪽을 먼저 본다. 아니면 그 날 사건의 이름을 날 사건 표(`EVENT_READS`)에 적는다.
+  - Board 입력은 typed 알림을 내지 않는다(`server_dashboard_observation_broadcast.ml:47`). Board 알림은 다리가 불투명 프레임으로 바꿔 보낸다(`server_account_dashboard_bridge.ml:167-168`). L1 의 풀이는 이것을 빈 `reads` 로 둔다. Board 를 읽는 곳을 옮길 때 이 프레임을 날 사건 표에 더한다.
 
-TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`).
+TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`). 다리가 버리는 Workspace 날 사건을 푸는 갈래도 지운다. TUI 도 같은 다리 흐름을 읽어서(`wire_observer.ml:6`) 이 갈래들은 불리지 않는다. `gate_connector_changed`, `goal_projection_changed`, `runtime_config_changed`, 그리고 일정 갈래(`schedule_store_changed` 등 세 이름)다(§2.3 의 2, `wire_observer.ml:483-493`).
 
 서버는 고치지 않는다. L3 에서 중복으로 확인된 날 사건이 있고 읽는 곳이 없으면 그 생산자를 지운다.
 
@@ -742,20 +815,24 @@ TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`).
   - passage 날 파일 삭제도 입력 없이 ① 을 바꾸었다(§2.2). L6 이 지운 자리에서 알린다(§3.8 서버 3).
   - 인증 기록과 키 파일도 입력 없이 계정 목록을 바꾸었다. L5 가 두 구독으로 알린다(§3.7 서버 1).
 
-### 4.2 대시보드: 읽기마다 이름을 빠짐없이 가른다
+### 4.2 대시보드: 이름마다 바뀌는 읽기를 빠짐없이 적는다
 
-- 판단 함수는 모든 이름을 적고 `default` 에서 `assertNever` 를 부른다. 이름을 더하면 판단 함수마다 `tsc` 가 깨진다.
-- `OBSERVATION_TOPICS` 와 ATD 를 같게 두는 시험을 둔다.
-  - 대시보드 시험 하나가 `lib/sse_event/sse_event.atd` 의 `dashboard_observation_topic` 블록에서 `<json name="…">` 를 뽑아 `OBSERVATION_TOPICS` 와 견준다.
+- 이름 표 셋(`TOPIC_READS`, `DATASET_READS`, `EVENT_READS`)이 서버 이름마다 답이 바뀌는 읽기를 적는다. 바뀌는 읽기가 없는 이름도 빈 행으로 둔다. 행의 값은 닫힌 합타입 `ServerRead` 라 `tsc` 가 본다.
+- 읽기마다 `switch` 를 두지 않고 표를 둔다.
+  - 장점: 이름 목록이 표의 키 하나뿐이다. `switch` 는 TS 이름 목록과 견줄 뿐이라, 그 목록을 ATD 와 견주는 시험이 따로 있어야 한다. 표는 시험 하나가 ATD 와 바로 견준다.
+  - 장점: 이름 하나를 더할 때 고칠 곳이 표의 행 하나다. `switch` 면 읽기마다 `case` 를 하나씩 더한다.
+  - 단점: 표의 키는 `string` 이라 `tsc` 가 빠진 이름을 짚지 못한다. 아래 이름 시험이 짚는다. 그래서 이 시험이 언제 도는지가 더 무겁다.
+- 표의 키와 ATD 를 같게 두는 시험을 둔다(`dashboard/src/core/observer-notice.test.ts`).
+  - 대시보드 시험 하나가 `lib/sse_event/sse_event.atd` 의 `dashboard_observation_topic` 블록에서 `<json name="…">` 를 뽑아 `TOPIC_READS` 의 키와 견준다.
   - 블록의 variant 줄(`| X`)마다 이름이 하나씩 나와야 통과한다. 줄 수와 이름 수가 다르면 실패한다. 블록 모양이 바뀌어 이름을 덜 뽑으면 시험이 적은 이름으로 그냥 통과하는 일을 막는다.
-  - dataset 이름(`workspace_dataset_named`, `sse_event.atd:176-203`)도 같은 방식으로 본다.
+  - dataset 이름(`workspace_dataset_named`, `sse_event.atd:176-203`)도 같은 방식으로 `DATASET_READS` 의 키와 견준다.
   - 저장소 밖 파일을 대시보드 시험이 읽는 선례가 있다(`dashboard/src/workspaces/keepers/connector-input.test.ts:71-78`).
   - 코드 생성기는 들이지 않는다. 이름이 수십 개이고 시험 하나로 맞는지 볼 수 있다. 건강 낱말 RFC 도 같은 판단을 했다(`docs/rfc/RFC-health-wire-words-are-one-closed-set.md` §4).
 - 이 시험이 언제 도는지가 걸린다.
   - PR CI 의 대시보드 검사는 `dashboard/` 나 `schema.graphql` 이 바뀔 때만 돈다(`docs/constitution.xml:326-328`). 바뀐 대시보드 파일을 import 하는 시험만 돈다(`vitest related`, `.github/workflows/pr-type-check.yml:374-390`). ATD 만 바꾼 PR 에서는 돌지 않는다.
   - 이 검사는 아직 필수 검사가 아니다(`pr-type-check.yml:41-43`).
   - 출시 전 검사(`.github/workflows/full-check.yml:113-124`)는 정해진 시험 파일 아홉 개만 돈다. 전체 vitest 가 아니다. 이 시험은 그 목록에 없다.
-  - 그래서 규칙을 둔다. 이름을 바꾸는 PR 은 대시보드 갈래를 같이 고친다. 그러면 디코더 파일이 바뀌고 `vitest related` 가 이 시험을 돌린다.
+  - 그래서 규칙을 둔다. 이름을 바꾸는 PR 은 대시보드 표를 같이 고친다. 그러면 표 파일이 바뀌고 `vitest related` 가 이 시험을 돌린다.
   - 경로 조건을 넓힐지, 이 검사를 필수로 할지, 출시 전 목록에 넣을지는 §9-2 다. PR 마다 도는 검사는 운영자 요청 없이 늘리지 않는다(`docs/constitution.xml:329`).
 - TUI 는 이미 빠짐없다. ATD 디코더가 모르는 이름을 거절하고(`wire_observer.ml:275-282`), 갈래가 이름을 모두 적는다(`update_sse.ml:803-909`). 서버가 이름을 더하면 TUI 가 먼저 컴파일에서 깨진다.
 
@@ -768,24 +845,27 @@ TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`).
 
 ### 4.4 다시 연결과 틈
 
-- `onNotice` 로 단 읽기는 「뒤처졌을 수 있다」 handshake 에서 다시 읽는다(§3.3). 전송 손실 뒤 다시 연결과 서버 replay gap 이 모두 그 handshake 를 거친다(§2.5). 화면마다 손으로 달지 않는다.
+- `followReads` 로 단 읽기는 「뒤처졌을 수 있다」 handshake 에서 다시 읽는다(§3.3). 전송 손실 뒤 다시 연결과 서버 replay gap 이 모두 그 handshake 를 거친다(§2.5). 화면마다 손으로 달지 않는다.
 - 캐시 전체 무효도 그 handshake 가 지금처럼 한다(`observer.ts:527-528`). 마운트되지 않았던 항목은 다음 마운트 때 읽는다.
 - 지금도 틈 뒤에 다시 읽지 않는 읽기는 없다. Shell HITL 은 틈 listener 에서 읽지 않지만 다시 연결 listener 가 다섯 원천을 모두 읽는다(`shell-state.ts:1770-1777`, `:1881-1885`). 틈마다 그 handshake 가 함께 온다(§2.5).
 - A 가 바꾸는 것은 둘이다. 읽는 때를 한 곳으로 모은다. 전송 손실 한 번에 두 번 읽던 화면이 한 번 읽는다.
+- 서버 틈 프레임은 흐름 표시를 바꾸지 않는다(§3.3 의 3). handshake 가 둔 `SYNCED` 를 읽기가 끝나며 `LIVE SSE` 로 바꾼다. 늦게 풀린 틈 프레임이 그것을 `STREAM_GAP` 으로 덮지 않는다.
 
 ### 4.5 모르는 이름과 빌드가 다른 탭·TUI
 
 - 같은 빌드의 서버와 번들이면 모르는 이름이 없다(§4.2).
 - 서버를 올린 뒤 열려 있던 탭은 다르다. 흐름은 다시 연결되지만(`observer.ts:512-514`) 번들은 옛것이다. hard cut 뒤 새 이름은 `unknown_name` 으로 풀린다.
 - 규칙은 셋이다.
-  1. `unknown_name` 은 사건 기록을 남기고 마운트된 읽기를 모두 다시 읽는다. 갱신은 놓치지 않는다. 기록은 지금 틈 기록과 같은 `recordIncident` 를 쓴다(`shell-state.ts:1771-1776`). 기록이 있어야 같은 빌드 안의 어긋남이 「전부 다시 읽기」 뒤에 숨지 않는다.
-  2. handshake 가 말하지 않은 서버 틈 프레임도 같다. 서버와 약속이 어긋난 것이므로 기록하고 다시 읽는다(§3.3).
+  1. `unknown_name` 은 사건 기록을 남기고 `followReads` 로 단 읽기를 모두 다시 읽는다. 갱신은 놓치지 않는다. 기록은 지금 틈 기록과 같은 `recordIncident` 를 쓴다(`shell-state.ts:1771-1776`). Shell 이 이름마다 한 번 남기고, 다시 읽기는 알림마다 한다. 기록이 있어야 같은 빌드 안의 어긋남이 「전부 다시 읽기」 뒤에 숨지 않는다. 문자열로 듣는 읽기는 L7 까지 자기 문자열만 본다.
+  2. handshake 가 말하지 않은 서버 틈은 생기지 않는다. 서버는 틈 프레임을 연결의 첫 프레임으로만 보낸다(§2.5). `replay_gap` 의 handshake 는 `resumed-after-gap` 이라 읽기가 이미 다시 읽는다. `unscoped_cursor` 의 handshake 는 대시보드가 받지 않고 다시 연결한다. 그래서 대시보드는 이 경우를 따로 가르지 않는다(§3.3). 서버가 흐름 가운데 틈 프레임을 보내게 바꾸면 이 규칙을 다시 정한다(§4.7).
   3. 빌드가 다른 탭은 다시 불러올 때까지 알림마다 전부 다시 읽는다. 그래서 handshake 에서 빌드를 견준다. 다리는 이미 빌드 정보를 헤더로 보낸다(`server_account_dashboard_bridge.ml:319-326`). 빌드 commit 은 없을 수 있다(`sse_wire.ml:232`). 없으면 견주지 않고 1 만 따른다. 다르면 화면이 다시 불러오기를 안내한다.
 - 번들이 자기 빌드 commit 을 아는지는 확인하지 않았다 **(추정)**. 안내만 할지 바로 다시 불러올지는 §9-3 이다.
 - TUI 도 같은 규칙을 둔다.
   - 지금 TUI 는 모르는 topic 을 디코드 오류로 받는다(`lib/masc_tui/net/sse_hub.ml:216`, `wire_observer.ml:525-535`). 사건 기록만 남기고 그 프레임을 건너뛴다(`update_sse.ml:1671-1680`). hard cut 뒤 서버보다 오래된 TUI 는 `keeper_row`·`gate_queue` 에 다시 읽지 않는다.
-  - L1 에서 TUI 가 `dashboard_observation` 프레임의 모르는 topic 을 따로 가른다. 기록과 함께 지금 화면의 읽기를 다시 한다. 이 변경이 L2 의 첫 hard cut 보다 먼저 착지해야 한다.
+  - L1 에서 TUI 가 `dashboard_observation` 프레임의 모르는 topic 을 따로 가른다. 기록과 함께 지금 화면의 읽기를 다시 한다. 칸을 낡음으로 두지는 않는다. 모든 칸을 낡음으로 두는 함수(`Model.mark_all_domains_stale`)는 사람이 연 화면 상태도 닫는다. 이 변경이 L2 의 첫 hard cut 보다 먼저 착지해야 한다.
+  - 그래서 TUI 는 빌드가 다른 동안 규칙 1 의 「놓치지 않는다」를 다 지키지 못한다. 숨은 화면은 보이는 동안 다음 알림이 올 때까지 옛 값이다. 읽는 중이면 다시 묻지 않는 칸 셋(영수증, 옷장, Keeper 샌드박스)은 변경 전 답이 그대로 앉을 수 있다. 칸마다 `mark_stale_all` 이 낡음 표시와 화면 상태 초기화를 함께 하기 때문이다. 둘을 나누면 닫힌다(§7).
   - L1 보다 오래된 TUI 는 이 규칙이 없다. 다시 띄워야 새 이름을 따른다. 오래된 탭을 다시 불러와야 하는 것과 같다.
+- 규칙 3 은 아직 어느 층에도 없다. L1 의 대시보드와 TUI 는 규칙 1 의 사건 기록으로 다시 불러오기·다시 띄우기를 알린다(§9-3 답: 안내만).
 
 ### 4.6 레지스트리 원자값 (`patchbay_runtime.ml:126-133`)
 
@@ -844,12 +924,25 @@ turn 은 반만 있다.
 - 관찰자 쪽 큐가 넘치는 경우는 다르다. 흐름이 끝나고(`lib/server/server_sse_pump.mli:14`), 다시 연결의 replay 가 빈칸을 판정한다. 이 경우는 이미 틈으로 덮인다.
 - 지금은 넓은 다시 읽기가 실패를 가린다. A 뒤에는 실패 한 번이 다음 알림까지 낡은 화면이 된다.
 - L5·L6 의 비교 기준은 알림이 실패하면 바꾸지 않는다(§3.7, §3.8). 같은 변화를 다음 계산이 다시 알린다.
-- 다른 알림의 실패를 모든 관찰자에게 틈으로 알릴지는 §9-4 다.
+- 다른 알림의 실패를 모든 관찰자에게 틈으로 알릴지는 §9-4 다. 운영자는 알리는 쪽으로 답했다.
+  - L1 뒤의 대시보드는 틈 프레임에서 읽지 않는다(§3.3). 읽는 때는 「뒤처졌을 수 있다」 handshake 다.
+  - 그래서 알리는 길은 서버가 관찰자 흐름을 끝내는 것이다. 다시 연결하면 그 handshake 가 오고, 모든 읽기가 다시 읽는다(§2.5).
+  - 흐름 가운데 틈 프레임을 보내면 대시보드가 그 프레임에서 읽어야 한다. 그러면 replay gap 의 틈 프레임과 가를 기억이 연결마다 필요하다. L1 은 그 기억을 두지 않았다.
 
 ### 4.8 같은 커밋이 두 번 오는 일
 
 - A 뒤에는 날 사건이 다시 읽기를 부르지 않는다(L1, L7). 두 번 오는 일(§2.4)이 다시 읽기 두 번이 되지 않는다.
 - typed 알림끼리는 key 가 같으면 서버가 보내기 전에 합친다(`server_workspace_invalidation.ml:1-25`).
+
+### 4.9 알림 뒤 읽기가 알림 전 요청에 붙는다
+
+- 대시보드 transport 는 같은 GET 을 하나로 합친다. 열쇠는 세션 세대, scope 세대, mutation 세대, URL, 헤더다(`dashboard/src/core/transport.ts:477`). 알림을 받은 때는 열쇠에 없다.
+- 그래서 알림 뒤 읽기가, 다른 읽기가 알림 전에 보낸 같은 요청에 붙을 수 있다. 그 답은 바뀌기 전 목록인데, 읽은 쪽은 새 답으로 받는다.
+- 예: 알림 feed 와 Inbox 는 Shell 과 같은 질문·승인 질의를 마감 없이 읽는다(`dashboard/src/shell/notifications/feed.ts:202`, `dashboard/src/workspaces/work/inbox-tab.ts:141`, `:163`). feed 는 모든 화면에 깔린다(`dashboard/src/app.ts:590`).
+- Shell 은 자기 읽기가 나가 있을 때 온 알림만 한 번 더 읽는다. 자기 읽기가 없을 때 온 알림의 읽기가 남의 옛 요청에 붙으면, 다음 알림까지 낡은 목록이 남는다.
+- main 에도 있다. 이 RFC 의 층은 이것을 바꾸지 않는다.
+- 고치는 길은 transport 가 알림 뒤 읽기를 알림 전 요청에 붙이지 않는 것이다. 예: 읽기마다 알림 세대를 두고 열쇠에 넣는다. mutation 세대가 결정 전 요청을 떼어 내는 꼴과 같다(`transport.ts:218-224`). 다음 일로 둔다(§7).
+- 코드를 읽고 찾았다. 리뷰가 바로 읽기 버튼에서 같은 꼴을 시험으로 재현했다. 버튼이 끊은 읽기에 알림이 걸려 있던 경우는 Pulse PR 이 한 번 더 읽어 메웠다.
 
 ## 5. 측정 계획
 
@@ -978,7 +1071,7 @@ CI 에 남는 빈칸: 서버 `observations` 만 바꾸고 대시보드를 건드
 | 목표 | 각본 | 값 | 닿는 층 |
 |---|---|---|---|
 | T1 Lanes 유휴 1분 GET (다섯 읽기, 마운트 읽기 제외) | S0 | 0 | L6 |
-| T2 Pulse 유휴 1분 GET (다섯 읽기 중 Pulse 에 있는 ②③⑤) | S0 | 0 | L4 |
+| T2 Pulse 유휴 1분 GET (다섯 읽기 중 Pulse 에 있는 ②③④⑤) | S0 | 0 | L4 |
 | T3 다섯 읽기의 304 수 | S0, S1 | 0 | L6 |
 | T4 읽기별 GET 수 | S1 | 3번 칸에서 그 읽기가 나온 단계 수와 같다 | L6 |
 | T5 놓친 갱신 | S0, S1, S2 | 0 | 모든 층 |
@@ -989,7 +1082,7 @@ T6 의 흐름 탭 ①:
 
 - 흐름 탭은 다시 연결과 틈 listener 에서 카드를 다시 읽고 패치 목록을 묻는다(`workflows-tab.ts:729-730`, `:698-710`).
 - 그 물음은 ① 의 읽기 함수로 간다. 읽는 중이면 끝난 뒤 한 번 더 읽는다(`workflows-tab.ts:494-509`, `patchbay-live.ts:102-110`).
-- 그래서 L1~L5 에서 흐름 탭의 ① 은 끊김 한 번에 두 번 넘게 읽는다. `onNotice` 의 읽기와 카드 연동의 읽기다. L1 은 이 기대값을 바꾸지 않는다(§5.2 의 3). L6 이 카드 연동을 걷을 때 1 이 된다.
+- 그래서 L1~L5 에서 흐름 탭의 ① 은 끊김 한 번에 두 번 넘게 읽는다. `followReads` 의 읽기와 카드 연동의 읽기다. L1 은 패치베이 읽기의 틈 listener 를 걷어 이 수를 줄인다. 하네스 실측은 전송 손실 3→2, replay gap 5→3 이다. L6 이 카드 연동을 걷을 때 1 이 된다.
 
 층별로 S0 에서 0 이 되는 읽기:
 
@@ -1072,23 +1165,27 @@ CI 에 거는 것과 PR 본문에만 적는 것을 나눈다.
   - A 뒤에는 알림 하나가 변경 하나라서 늦춤과 TTL 이 필요 없을 수 있다. 헌장은 「없어도 되는 타임아웃은 제거한다」고 한다(`docs/constitution.xml:394-401`). 옮기기 전에 지울 수 있는지부터 본다.
 - **서버 Keeper 목록 캐시.** 변경이 이 캐시를 늘 비우지 않아서 Pulse 가 `fresh: true` 로 읽는다(`pulse-data.ts:676-678`). 알림과 캐시가 어긋나는 다른 문제다. 이 RFC 는 `fresh: true` 를 그대로 둔다.
 - **Shell 을 다시 만드는 횟수.** L5 는 알림만 사실대로 만든다.
-- **시각 칸의 다른 꼴.** Pulse 의 비용 창·24시간 지표·candle 요약은 지금 동작(TTL 이 지난 뒤 다음 알림 때 읽기)을 남긴다(§3.3). Shell 의 24시간 칸은 L5 의 비교에서 「다르다」로 남는다(§3.7). 둘을 때맞춘 알림이나 화면 셈으로 옮기는 일은 다음 일이다. `waitingSec` 만 §9-6 에서 묻는다.
+- **시각 칸의 다른 꼴.** Pulse 의 비용 창·24시간 지표·candle 요약은 지금 동작(TTL 이 지난 뒤 다음 알림 때 읽기)을 남긴다(§3.3). ⑤ 의 `next_action` 과 KPI 대체값은 다음 행 알림까지 남는다(§3.5). Shell 의 24시간 칸은 L5 의 비교에서 「다르다」로 남는다(§3.7). 둘을 때맞춘 알림이나 화면 셈으로 옮기는 일은 다음 일이다. `waitingSec` 만 §9-6 에서 묻는다.
+- **행을 바꾸고 알리지 않는 쪽.** 원격 lane 의 standing 과 선언 쓰기는 행을 바꾸지만 행 알림을 내지 않는다(§3.5). 바꾸는 쪽이 `keeper_row_changed`(선언이면 `keeper_roster_changed`)를 내게 하면 넷 중 둘이 닫힌다. standing 은 blocker 요약이 바뀔 때만, 선언은 행 목록이 바뀔 때만 내는 것이 맞는지 따로 정한다.
+- **candle 원장의 행 알림.** 원장 쓰기는 건드린 Keeper 의 `keeper_row_changed` 를 낸다(§3.5). L3 뒤 ⑤ 는 잔액을 고르지 않으므로 이 알림 뒤 ⑤ 의 요청은 304 로 끝난다. 잔액을 읽는 쪽이 dataset `candle_ledger` 를 따르게 하고 이 행 알림을 걷는 일은 다음 일이다.
 - **Keeper 합성 관찰의 wake 표시.** 이 관찰도 `fiber_wakeup` 을 보여 준다(`lib/keeper/keeper_composite_observer.ml:368`, `:531`). §4.6 과 같은 빈칸이 있지만 다섯 읽기 밖이다.
+- **알림 뒤 읽기의 요청 합치기.** 알림 뒤 읽기가 알림 전 요청의 답을 받는 일(§4.9). transport 의 열쇠를 바꾸는 일이라 이 RFC 의 층과 따로 한다.
 - **Pulse Keepers 를 한 행만 다시 읽기.** 알림이 Keeper scope 를 가지므로 할 수 있다(TUI RFC 의 꼴). 이 RFC 는 목록 전체를 다시 읽는다.
+- **TUI 의 낡음 표시와 초기화 나누기.** TUI store 마다 `mark_stale_all` 이 둘을 함께 한다. 표시만 하는 함수를 나누면 빌드가 다른 동안의 빈자리 둘(§4.5)이 닫힌다. store 아홉 곳을 바꾸는 일이라 따로 한다.
 
 ## 8. 헌장 대조
 
 | 조항 | 이 RFC 가 하는 것 |
 |---|---|
-| `closed_sum_over_string` (`docs/constitution.xml:200-204`) | 알림 이름은 서버 ATD 열거형과 대시보드 닫힌 합타입이다. 틈의 이유도 닫힌 갈래다(§3.3). wire 문자열 비교는 디코더 한 곳에만 있다. |
+| `closed_sum_over_string` (`docs/constitution.xml:200-204`) | 알림 이름은 서버 ATD 열거형이다. 대시보드는 wire 이름을 `readNotice` 한 곳에서 읽어 닫힌 합타입(`NoticeReading`, 읽기 이름 `ServerRead`)으로 바꾼다. 그 뒤로는 문자열을 비교하지 않는다. 표의 이름은 시험이 ATD 와 같게 둔다(§4.2). 틈의 이유는 가르지 않는다(§3.3). |
 | `strict_parse_no_default` (`:206-210`) | 모르는 이름은 `unknown_name` 이다. 기본 이름으로 바꾸지 않는다. 기록을 남기고 다시 읽는다(§4.5). 케이블 줄 감시는 못 읽은 대기열을 빈 대기열로 보지 않는다(§3.8). |
 | `failure_keeps_evidence` (`:222-225`) | 알림이 실패하면 비교 기준을 바꾸지 않는다(L5, L6, §4.7). |
 | 성공 기준 서버 퍼포먼스 (`:243`) | 이 RFC 의 동기다(§1.4). |
 | 성공 기준 TOML (`:245`) | 시간 값은 다음 일로 둔다(§7). 새 시간 값을 더하지 않는다. |
 | 성공 기준 Browser 실측 (`:246`) | §5.6. |
 | `types` (`:287-289`) | 알림·scope·디코드 결과를 합타입으로 둔다. |
-| `abstraction` (`:290`) | 디코더 하나와 `onNotice` 하나만 둔다. 코드 생성기는 들이지 않는다(§4.2). |
-| `facade` (`:291-293`) | `onNotice` 는 다른 facade 를 부르지 않는다. 화면마다 단 구독 셋을 대신한다. 인증·키 파일 모듈은 알림 모듈을 부르지 않고 구독을 연다(§3.7). |
+| `abstraction` (`:290`) | 풀이 함수 `readNotice` 하나와 구독 함수 `followReads` 하나만 둔다. 코드 생성기는 들이지 않는다(§4.2). |
+| `facade` (`:291-293`) | `followReads` 는 다른 facade 를 부르지 않는다. 화면마다 단 구독 셋을 대신한다. 인증·키 파일 모듈은 알림 모듈을 부르지 않고 구독을 연다(§3.7). |
 | `work_unit`, `merge` (`:301-322`, `:361-365`) | 층마다 짧은 native stack 으로 착지한다(§3.2). |
 | `build_and_ci` (`:326-329`, `:336`, `:341`, `:343`, `:345`) | 대시보드 검사의 경로 조건을 따른다. PR 마다 도는 검사를 늘리지 않는다. fixture 를 `dashboard/` 아래에 두어 바뀐 파일을 import 하는 시험만 돈다. 로컬 전체 빌드를 요구하지 않는다. 비교 수는 시험으로 걸지 않는다. 시험은 단계마다 보낸 요청을 본다. 정답 칸은 계산으로 보고, 칸이 바뀐 것만 보는 검사는 두지 않는다(§5.2). OCaml 계산 시험은 PR CI 에 더하지 않고, 층 PR 의 Evidence 에 대상 실행 결과를 적는다. |
 | `string_matching` (`:388-392`) | 별칭 표와 문자열 추출을 지운다(L7). |
@@ -1102,21 +1199,21 @@ CI 에 거는 것과 PR 본문에만 적는 것을 나눈다.
 
 ## 9. 열린 질문
 
-운영자가 정할 것만 남긴다. 코드가 답한 것은 본문에 옮겼다.
+운영자가 정할 것만 남긴다. 코드가 답한 것은 본문에 옮겼다. 운영자가 답한 것은 그 자리에 답을 적는다.
 
-1. **레지스트리 원자값(§4.6).** (가) 프로세스 안 신호, (나) 마지막 입력까지만 맞다고 받아들임, (다) 박자 잠 `telemetry` 커밋마다 다시 계산 중 무엇인가. 권고는 (가)다. 신호 자리는 스무 곳이다.
-2. **이름 맞춤 시험과 CI(§4.2, §5.2).** 대시보드 시험이 ATD 를 읽을까, GraphQL enum 으로 내보내 Relay 가 타입을 만들게 할까. 권고는 ATD 를 읽는 시험이다. 아래는 PR 마다 도는 검사를 바꾸는 일이라 운영자가 정한다(`docs/constitution.xml:329`).
+1. **레지스트리 원자값(§4.6).** (가) 프로세스 안 신호, (나) 마지막 입력까지만 맞다고 받아들임, (다) 박자 잠 `telemetry` 커밋마다 다시 계산 중 무엇인가. 권고는 (가)다. 신호 자리는 스무 곳이다. 답: (가).
+2. **이름 맞춤 시험과 CI(§4.2, §5.2).** 대시보드 시험이 ATD 를 읽을까, GraphQL enum 으로 내보내 Relay 가 타입을 만들게 할까. 권고는 ATD 를 읽는 시험이다. 답: ATD 를 읽는 시험이다. 아래는 PR 마다 도는 검사를 바꾸는 일이라 운영자가 정한다(`docs/constitution.xml:329`). 아래 넷은 아직 답하지 않았다.
    - 대시보드 검사의 경로 조건에 `lib/sse_event/sse_event.atd` 와 `lib/server/server_dashboard_observation_broadcast.ml` 을 넣을까.
    - 대시보드 검사를 필수로 할까(`pr-type-check.yml:41-43`).
    - 이름 맞춤 시험과 하네스를 출시 전 검사 목록(`full-check.yml:113-124`)에 넣을까.
    - 층 PR 의 Evidence 규칙(§5.2)을 L7 뒤에 이 읽기를 건드리는 PR 에도 걸까.
-3. **빌드가 다른 탭과 TUI(§4.5).** handshake 에서 빌드가 다르면 안내만 할까, 바로 다시 불러올까. TUI 는 안내만 할까, 다시 띄우라고 할까.
-4. **알림 실패(§4.7).** broadcast 가 예외를 던진 알림을 모든 관찰자에게 틈으로 알릴까. 알리면 서버 틈 갈래(`ServerGapReason`)가 하나 는다.
-5. **이름 묶음(§3.4).** 규칙과 두 모드를 `gate_policy` 하나로 묶을까. TUI Gate 질의는 셋을 한 번에 읽는다(`dashboard_gate_graphql_query.ml:8`). 권고는 하나다.
+3. **빌드가 다른 탭과 TUI(§4.5).** handshake 에서 빌드가 다르면 안내만 할까, 바로 다시 불러올까. TUI 는 안내만 할까, 다시 띄우라고 할까. 답: 둘 다 안내만 한다.
+4. **알림 실패(§4.7).** broadcast 가 예외를 던진 알림을 모든 관찰자에게 틈으로 알릴까. 답: 알린다. 알리는 길은 §4.7 에 있다.
+5. **이름 묶음(§3.4).** 규칙과 두 모드를 `gate_policy` 하나로 묶을까. TUI Gate 질의는 셋을 한 번에 읽는다(`dashboard_gate_graphql_query.ml:8`). 권고는 하나다. 답: 하나로 묶는다.
 6. **`waitingSec`(§1.3, §2.2 ④).** 서버가 요청 시각만 주고 화면이 기다린 시간을 셀까. 대시보드는 `requestedAt` 을 이미 고른다. 그러면 열린 승인이 있어도 대기열 읽기가 304 가 될 수 있다. TUI 질의는 `waitingSec` 만 고르므로 함께 바뀐다.
-7. **L3 의 자리.** `keeper_composite` 를 `keeper_row` 로 바꾸고 좁히는 층을 이 RFC 에 둘까, 다른 RFC 로 뺄까. 권고는 둔다. 빼면 ⑤ 의 어긋남이 남는다.
+7. **L3 의 자리.** `keeper_composite` 를 `keeper_row` 로 바꾸고 좁히는 층을 이 RFC 에 둘까, 다른 RFC 로 뺄까. 권고는 둔다. 빼면 ⑤ 의 어긋남이 남는다. 답: 이 RFC 에 둔다.
 8. **정답 칸을 바꾸는 PR(§5.2).** 정답 칸을 바꾸는 PR 은 fixture·RFC 밖의 `lib/`·`dashboard/src` 파일을 함께 바꾸지 못하게 기계로 막을까. PR 마다 도는 검사를 바꾸는 일이라 운영자가 정한다(`docs/constitution.xml:329`). 정하기 전까지는 리뷰가 지킨다. 칸을 바꾸는 PR 은 본문에 바뀐 칸과 이유를 적는다.
 9. **계정 목록 알림의 scope(§3.7).** `providerAccounts` 는 부른 사람의 목록인데, 알림 scope 에는 사람이 없다(`lib/sse_event/sse_event.atd:49-54`).
    - (가) Workspace 이름으로, 내용 없이 낸다. 모든 브라우저가 자기 목록을 다시 읽는다. 누구의 계정인지는 실리지 않고, 어느 계정이 바뀐 때만 모두에게 보인다.
    - (나) 사람 scope 를 더한다. 다리가 그 사람의 세션에만 보낸다. 다리는 부른 사람의 principal 을 이미 안다(`server_account_dashboard_bridge.ml:36-37`). ATD 갈래 하나와 다리의 판정 하나가 는다.
-   - 권고는 (가)다. 계정 변경은 드물고, 다시 읽는 것은 각자의 목록 하나다. 바뀐 때가 남에게 보이는 것이 받아들일 수 없으면 (나)다.
+   - 권고는 (가)다. 계정 변경은 드물고, 다시 읽는 것은 각자의 목록 하나다. 바뀐 때가 남에게 보이는 것이 받아들일 수 없으면 (나)다. 답: (가).

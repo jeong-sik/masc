@@ -29,6 +29,7 @@ type warning =
   | Runtime_config_parent_sync_unconfirmed of string
   | Lock_release_unconfirmed of string
   | Runtime_config_lock_release_unconfirmed of string
+  | Group_config_lock_release_unconfirmed of string
 
 type 'a receipt =
   { value : 'a
@@ -58,6 +59,11 @@ type composite_reconciliation =
 type error =
   | Io_error of string
   | Revision_conflict of conflict
+  | Group_refused of Keeper_group_config.stored_group_error
+      (** The group the write stores names no group file that reads
+          ([Keeper_group_config.resolve_stored_group]). It is checked under
+          the group config lock, after the revision check and before any
+          write, so nothing was written. *)
   | Reconciliation_required of reconciliation
   | Composite_reconciliation_required of composite_reconciliation
   | Publication_exception of
@@ -73,7 +79,6 @@ type 'a publication =
 type declaration_error =
   | Invalid_keeper_name of string
   | Invalid_declaration of Keeper_types_profile.keeper_toml_load_error
-  | Invalid_group of Keeper_group_config.stored_group_error
   | Configuration_error of error
 
 val declaration_error_to_string : declaration_error -> string
@@ -130,7 +135,16 @@ val commit_configuration :
     The callback runs after recovery authority is durably cleared, while the
     same configuration locks still prevent another edit overtaking publication.
     A later actor failure must report this committed revision without rolling
-    back concurrent actor-owned state. *)
+    back concurrent actor-owned state.
+
+    The commit holds the group config lock, then the manifest lock, then the
+    runtime config lock ([Keeper_group_config.with_group_config_lock]). Under
+    them it decides the group the write stores: the call's [group] when it
+    names one, the profile's group when it creates the file, and none when it
+    updates the file without naming one
+    ([Group_membership_laws.keeper_up_edit]). A stored group that names no
+    group file is refused as [Group_refused]. The callback must not take the
+    group config lock. *)
 
 val commit_declaration :
   expected_revision:config_revision ->
@@ -142,18 +156,22 @@ val commit_declaration :
   ('a receipt, declaration_error) result
 (** Create or replace the complete declaration at the receiver's resolved
     Keeper path, preserving [content] byte for byte. Validate its schema,
-    instructions, filename/name agreement and group before staging any write:
-    a [keeper.group] the content declares has to name a group file that exists
-    and reads ([Keeper_group_config.resolve_stored_group]), and one that does
-    not is refused as [Invalid_group].
+    instructions, filename/name agreement and group before staging any write.
+    A [keeper.group] the content declares has to name a group file that
+    exists and reads ([Keeper_group_config.resolve_stored_group]) when checked
+    under the group config lock. One that does not is refused as
+    [Configuration_error (Group_refused _)].
     This validation does not establish receiver asset or runtime readiness.
 
     Compare both the manifest and Runtime source/assignment revisions under
-    the existing manifest-then-Runtime locks and before-image journal. Leave
+    the group config lock and the manifest-then-Runtime locks, with the
+    before-image journal. Leave
     Runtime source bytes and assignments unchanged. As with
     {!commit_configuration}, [publish] runs only after recovery authority is
-    durably cleared, with both configuration locks still held; it must not
-    reacquire them. A later publication failure cannot roll configuration back.
+    durably cleared, with the group config lock, the manifest lock and the
+    runtime config lock still held; it must not take any of them, since none
+    is re-entrant. A later publication failure cannot roll configuration
+    back.
 
     This operation does not resume a paused Keeper, materialize a new Owner,
     restart a lane, or settle an admitted request. Callers retain those owners
@@ -169,8 +187,7 @@ val commit_declaration_at_base_path :
   unit ->
   ('a receipt, declaration_error) result
 (** {!commit_declaration} for a caller that has a base path and no workspace
-    state. Same body, same manifest-then-Runtime locks and same before-image
-    journal: only the value the path is resolved from differs, because the
+    state. Same body, same locks and same before-image journal: only the value the path is resolved from differs, because the
     multi-account account server builds no [Workspace.config] and must not
     dress one up. The [Workspace.config] entry point stays for callers that
     already hold a workspace. *)

@@ -66,6 +66,8 @@ let chat_message
   ; conversation_id = None
   ; external_message_id = None
   ; workspace_id = None
+  ; sender_workspace_id = None
+  ; dashboard_sender = None
   ; speaker = None
   ; audio = None
   ; blocks = None

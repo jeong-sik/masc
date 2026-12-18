@@ -835,6 +835,8 @@ let roster_message ~surface ~speaker_id : Store.chat_message =
   ; conversation_id = None
   ; external_message_id = None
   ; workspace_id = None
+  ; sender_workspace_id = None
+  ; dashboard_sender = None
   ; speaker =
       Some
         { Store.speaker_id = Some speaker_id

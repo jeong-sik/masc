@@ -56,7 +56,8 @@ jobs:
             test/test_installer_uninstall.py \
             test/test_install_runtime_setup.py \
             test/test_onboarding_journey.py \
-            scripts/tests/test_package_exec_shim_notices.py
+            scripts/tests/test_package_exec_shim_notices.py \
+            scripts/ci/tests/test_pr_source_changes.py
           do
             echo "::group::${suite}"
             python3 "${suite}" -v

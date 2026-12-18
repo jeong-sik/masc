@@ -31,8 +31,9 @@
 
     A person's reaction on a message the app's bot wrote is a turn, answered
     in that message's thread ({!Server_slack_reaction_turn}, RFC
-    a-keeper-uses-slack-to-the-full §3.3). A guest's is not taken, and a
-    reactor turned away is told nothing. A reaction on any other message is
+    a-keeper-uses-slack-to-the-full §3.3), except under [mention_only]. A
+    guest's is not taken, and a reactor turned away is told nothing. A
+    reaction on any other message, or any reaction under [mention_only], is
     only counted.
 
     Off by default: with neither shared token the shared app does not start
@@ -169,6 +170,17 @@ val send_ephemeral :
     [received] row names. *)
 
 module For_testing : sig
+  val with_sender_team :
+    clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+    ?user_directory:Slack_user_directory.t ->
+    Slack_gateway_state.slack_event ->
+    (Slack_gateway_state.slack_event, Slack_gateway_state.ingress_refusal) result
+  (** A person's message or mention that names no writer's workspace gets
+      the one [users.info] names (#60466). Every socket event passes it
+      before its path. A failed or late answer is a retryable refusal; a
+      bot, an answer without the workspace and an absent directory leave
+      the event as it came. *)
+
   val submit_event :
     app:gateway_app ->
     ?deliver:(unit -> unit) ->

@@ -8,7 +8,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { SlackGuestsCard } from './slack-guests-card'
-import { decodeSlackGuests, SLACK_GUESTS_PATH } from './slack-guests-wire'
+import { decodeSlackGuestCode, decodeSlackGuests, SLACK_GUEST_CODES_PATH, SLACK_GUESTS_PATH } from './slack-guests-wire'
 
 const CSRF = 'csrf-slack-guest-1'
 const LIST = `${SLACK_GUESTS_PATH}?keeper=sangsu`
@@ -31,6 +31,7 @@ function guestServer(options: {
   grants?: Array<Record<string, unknown>>
   grant?: () => Response
   revoke?: (url: string) => Response
+  code?: () => Response
 } = {}) {
   const grants = options.grants ?? []
   const sent: Sent[] = []
@@ -43,6 +44,9 @@ function guestServer(options: {
     if (url === LIST && method === 'GET') return jsonResp({ grants })
     if (url === SLACK_GUESTS_PATH && method === 'POST') {
       return options.grant ? options.grant() : jsonResp({ grant_id: 'guest-new' })
+    }
+    if (url === SLACK_GUEST_CODES_PATH && method === 'POST') {
+      return options.code ? options.code() : jsonResp({ code: 'c0de-guest', expires_at_ms: 1_797_292_800_000 })
     }
     if (url.startsWith(`${SLACK_GUESTS_PATH}/`) && method === 'DELETE') {
       return options.revoke ? options.revoke(url) : new Response(null, { status: 204 })
@@ -114,6 +118,31 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     await waitFor(() => expect(view.getByTestId('slack-guest-banner').textContent).toBe('이미 허락한 손님입니다.'))
   })
 
+  it('makes a guest code of this Keeper and shows it with the instant it ends', async () => {
+    const { sent } = guestServer()
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByTestId('slack-guest-empty')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-code')!)
+    await waitFor(() => expect(view.getByTestId('slack-guest-code').textContent).toContain('c0de-guest'))
+    expect(view.getByTestId('slack-guest-code').textContent)
+      .toContain(`${new Date(1_797_292_800_000).toLocaleString()}까지 한 번 쓸 수 있습니다.`)
+    expect(button(view.container, 'take-code')?.textContent?.trim()).toBe('새 코드 만들기')
+    const post = sent.find(s => s.method === 'POST')
+    expect(post?.url).toBe(SLACK_GUEST_CODES_PATH)
+    expect(post?.csrf).toBe(CSRF)
+    expect(post?.rawBody).toBe('{"keeper":"sangsu"}')
+  })
+
+  it('says who may make a code on 403 and shows none', async () => {
+    guestServer({ code: () => jsonResp({ error: 'forbidden' }, 403) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByTestId('slack-guest-empty')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-code')!)
+    await waitFor(() => expect(view.getByTestId('slack-guest-banner').textContent)
+      .toBe('이 Keeper의 손님을 바꿀 권한이 없습니다. 개인 Keeper는 소유자, 운영 Keeper는 Admin만 바꿉니다.'))
+    expect(view.queryByTestId('slack-guest-code')).toBeNull()
+  })
+
   it('revokes after a confirmation, by the grant id in the path', async () => {
     const { sent } = guestServer({ grants: [PERSON] })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
@@ -162,6 +191,15 @@ describe('who sees the Slack 손님 card in Keeper Config', () => {
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} onMutated=${vi.fn()} />`)
     expect(view.queryByTestId('keeper-slack-guests-card')).toBeNull()
+  })
+})
+
+describe('decodeSlackGuestCode', () => {
+  it('refuses an answer without a code or a whole expires_at_ms', () => {
+    expect(() => decodeSlackGuestCode({ expires_at_ms: 1 })).toThrow()
+    expect(() => decodeSlackGuestCode({ code: '', expires_at_ms: 1 })).toThrow()
+    expect(() => decodeSlackGuestCode({ code: 'c', expires_at_ms: 1.5 })).toThrow()
+    expect(decodeSlackGuestCode({ code: 'c', expires_at_ms: 2 })).toEqual({ code: 'c', expiresAtMs: 2 })
   })
 })
 

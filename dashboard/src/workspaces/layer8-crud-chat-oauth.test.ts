@@ -1688,7 +1688,7 @@ candidates = ["safe.model"]
   it('OAuth app setup drawers prefer per-row https callback URLs and surface callback problems', async () => {
     const localCb = 'http://127.0.0.1:8935/api/v1/keepers/oauth/callback'
     const httpsCb = 'https://masc.example/api/v1/keepers/oauth/callback'
-    const missingHttpsProblem = 'this provider requires an https:// callback; set MASC_HTTP_BASE_URL'
+    const missingHttpsProblem = 'this provider requires an https:// callback; set transport.http_base_url'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))

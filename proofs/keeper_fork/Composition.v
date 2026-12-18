@@ -8,7 +8,7 @@
     inside that transaction after rechecking the original ticket, input
     and receipt. A destination can have closed since the request left.
     The revision at send time need not survive until this read. *)
-From Coq Require Import List Bool PeanoNat Lia.
+From Stdlib Require Import List Bool PeanoNat Lia.
 From MascReceiptWaitState Require ReceiptWaitStateLaws.
 From MascChatOperationReducer Require ChatOperationReducerLaws Composition.
 From MascKeeperScheduling Require KeeperSchedulingLaws Composition.
@@ -58,7 +58,7 @@ Variable eqb : id -> id -> bool.
 Variable receipt : id.
 Variable mode : F.scope.
 Variable answer : F.outcome D R E.
-Local Notation state := (F.phase D R E).
+Local Abbreviation state := (F.phase D R E).
 
 Definition accepted where_ same cached strict_ok returned :=
   if published where_ same cached strict_ok

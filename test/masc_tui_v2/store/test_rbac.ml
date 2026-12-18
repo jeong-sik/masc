@@ -461,6 +461,14 @@ let test_streams_and_d4_elevations () =
     (Rbac.Denied Rbac.Requires_admin) (Rbac_policy.decide_get Rbac.worker_session logs);
   check_verdict "account Admin can read the log snapshot" Rbac.Allowed
     (Rbac_policy.decide_get Rbac.admin_session logs);
+  let names =
+    Cmd.Get_connector_names
+      { connector = "slack"; scope = Wire_runtime.Channel_names }
+  in
+  check_verdict "account Worker cannot read the learned name list"
+    (Rbac.Denied Rbac.Requires_admin) (Rbac_policy.decide_get Rbac.worker_session names);
+  check_verdict "account Admin can read the learned name list" Rbac.Allowed
+    (Rbac_policy.decide_get Rbac.admin_session names);
   let catalog = Cmd.Get_artifacts { generation = 1 } in
   check_verdict "account Worker can read the published catalog" Rbac.Allowed
     (Rbac_policy.decide_get Rbac.worker_session catalog);

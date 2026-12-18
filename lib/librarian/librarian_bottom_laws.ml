@@ -39,7 +39,7 @@ module Nat =
 let map f =
   let rec map0 = function
   | [] -> []
-  | a :: t -> (f a) :: (map0 t)
+  | a :: l0 -> (f a) :: (map0 l0)
   in map0
 
 (** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
@@ -47,7 +47,7 @@ let map f =
 let flat_map f =
   let rec flat_map0 = function
   | [] -> []
-  | x :: t -> app (f x) (flat_map0 t)
+  | x :: l0 -> app (f x) (flat_map0 l0)
   in flat_map0
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
@@ -124,7 +124,8 @@ let learned eq_key rows =
     (match read_vote eq_key key rows with
      | Measured f -> (key, f) :: []
      | Bare -> []
-     | Quiet -> [])) rows
+     | Quiet -> []))
+    rows
 
 (** val find_fact :
     ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 * 'a2) list -> 'a2 option **)

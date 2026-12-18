@@ -12,6 +12,7 @@
 
 import {
   describeWireType,
+  expectNullableStringField,
   expectOptionalRecordArrayField,
   expectOptionalStringArrayField,
   expectOptionalStringField,
@@ -33,16 +34,6 @@ function expectBooleanField(record: Record<string, unknown>, field: string, cont
   const value = record[field]
   if (typeof value !== 'boolean') {
     throw new Error(`${context}: "${field}" 필드는 필수 boolean 입니다 (${describeWireType(value)} 수신).`)
-  }
-  return value
-}
-
-/** The server writes these as JSON null, never omits them. */
-function expectNullableStringField(record: Record<string, unknown>, field: string, context: string): string | null {
-  const value = record[field]
-  if (value === null) return null
-  if (typeof value !== 'string') {
-    throw new Error(`${context}: "${field}" 필드는 문자열이나 null 이어야 합니다 (${describeWireType(value)} 수신).`)
   }
   return value
 }

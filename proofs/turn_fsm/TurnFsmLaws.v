@@ -15,7 +15,7 @@
       fail but cannot finish successfully. The stronger cancellation result
       requires excluding generic failure after a stop. *)
 
-From Coq Require Import List.
+From Stdlib Require Import List.
 Import ListNotations.
 
 Inductive cancel_reason : Type :=
@@ -1627,7 +1627,7 @@ End Finish.
     and a failure can both report one candidate, and an unavailable
     candidate can be observed only on failure. A terminal callback on
     its own does not observe an attempt. *)
-From Coq Require Import PeanoNat.
+From Stdlib Require Import PeanoNat.
 Module Lane.
 Definition observe (prior : option nat) (i : nat) :=
   match prior with

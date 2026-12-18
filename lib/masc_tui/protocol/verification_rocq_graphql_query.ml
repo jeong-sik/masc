@@ -5,10 +5,10 @@
 let operation_name = "TuiVerificationRocqQuery"
 
 let query =
-  "query TuiVerificationRocqQuery {\n  verificationRocq {\n    generatedAt\n    status\n    problem\n    verifiedAt\n    inputsSha256\n    coqc\n    ocaml\n    suites {\n      name\n      namespace\n      proof\n      extraction\n      listed\n      closed\n    }\n  }\n}\n"
+  "query TuiVerificationRocqQuery {\n  verificationRocq {\n    generatedAt\n    status\n    problem\n    verifiedAt\n    inputsSha256\n    prover\n    ocaml\n    suites {\n      name\n      namespace\n      proof\n      extraction\n      listed\n      closed\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiVerificationRocqQuery{verificationRocq{generatedAt status problem verifiedAt inputsSha256 coqc ocaml suites{name namespace proof extraction listed closed}}}"
+  "query TuiVerificationRocqQuery{verificationRocq{generatedAt status problem verifiedAt inputsSha256 prover ocaml suites{name namespace proof extraction listed closed}}}"
 
 let get_path =
-  "/graphql?query=query%20TuiVerificationRocqQuery%7BverificationRocq%7BgeneratedAt%20status%20problem%20verifiedAt%20inputsSha256%20coqc%20ocaml%20suites%7Bname%20namespace%20proof%20extraction%20listed%20closed%7D%7D%7D"
+  "/graphql?query=query%20TuiVerificationRocqQuery%7BverificationRocq%7BgeneratedAt%20status%20problem%20verifiedAt%20inputsSha256%20prover%20ocaml%20suites%7Bname%20namespace%20proof%20extraction%20listed%20closed%7D%7D%7D"

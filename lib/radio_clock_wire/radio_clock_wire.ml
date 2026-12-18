@@ -1,0 +1,198 @@
+open Radio_clock_laws
+
+type request = { served : int; world : world }
+
+let ( let* ) = Result.bind
+
+(* Each type restates the model's own, so the compiler refuses this file
+   when the Rocq model adds or drops a constructor, and the derived list
+   holds every constructor. The name functions are total matches. *)
+
+type regime = Radio_clock_laws.regime = RG_live | RG_held | RG_off [@@deriving enumerate]
+type slot = Radio_clock_laws.slot = SL_hosted | SL_reading | SL_hostless [@@deriving enumerate]
+type head = Radio_clock_laws.head = HD_none | HD_ready | HD_continues [@@deriving enumerate]
+
+type panel = Radio_clock_laws.panel = PA_none | PA_waiting | PA_answer_ready | PA_pickup
+[@@deriving enumerate]
+
+type playing = Radio_clock_laws.playing =
+  | PL_nothing
+  | PL_ambience
+  | PL_opening
+  | PL_queue
+  | PL_panel
+  | PL_song
+  | PL_timed
+  | PL_news
+  | PL_reading
+  | PL_report
+[@@deriving enumerate]
+
+type action = Radio_clock_laws.action =
+  | A_continue
+  | A_stop
+  | A_silence
+  | A_ambience
+  | A_opening
+  | A_timed
+  | A_queue
+  | A_panel
+  | A_report
+  | A_song
+  | A_news
+  | A_read
+[@@deriving enumerate]
+
+let regime_name = function RG_live -> "live" | RG_held -> "held" | RG_off -> "off"
+
+let slot_name = function
+  | SL_hosted -> "hosted"
+  | SL_reading -> "reading"
+  | SL_hostless -> "hostless"
+
+let head_name = function
+  | HD_none -> "none"
+  | HD_ready -> "ready"
+  | HD_continues -> "continues"
+
+let panel_name = function
+  | PA_none -> "none"
+  | PA_waiting -> "waiting"
+  | PA_answer_ready -> "answer_ready"
+  | PA_pickup -> "pickup"
+
+let playing_name = function
+  | PL_nothing -> "nothing"
+  | PL_ambience -> "ambience"
+  | PL_opening -> "opening"
+  | PL_queue -> "queue"
+  | PL_panel -> "panel"
+  | PL_song -> "song"
+  | PL_timed -> "timed"
+  | PL_news -> "news"
+  | PL_reading -> "reading"
+  | PL_report -> "report"
+
+let action_name = function
+  | A_continue -> "continue"
+  | A_stop -> "stop"
+  | A_silence -> "silence"
+  | A_ambience -> "ambience"
+  | A_opening -> "opening"
+  | A_timed -> "timed"
+  | A_queue -> "queue"
+  | A_panel -> "panel"
+  | A_report -> "report"
+  | A_song -> "song"
+  | A_news -> "news"
+  | A_read -> "read"
+
+let request_keys = [ "served"; "world" ]
+
+let world_keys =
+  [ "regime"; "occurrence"; "slot"; "head"; "turn"; "panel"; "air"; "left";
+    "opening"; "song"; "news"; "report"; "part"; "ambience"; "listener" ]
+
+let occurrence_keys = [ "slot"; "paid" ]
+
+let names_line =
+  let strings xs = `List (List.map (fun x -> `String x) xs) in
+  Yojson.Safe.to_string
+    (`Assoc
+      [ ( "names",
+          `Assoc
+            [ ("request", strings request_keys);
+              ("world", strings world_keys);
+              ("occurrence", strings occurrence_keys);
+              ("regime", strings (List.map regime_name all_of_regime));
+              ("slot", strings (List.map slot_name all_of_slot));
+              ("head", strings (List.map head_name all_of_head));
+              ("panel", strings (List.map panel_name all_of_panel));
+              ("air", strings (List.map playing_name all_of_playing));
+              ("action", strings (List.map action_name all_of_action)) ] ) ])
+
+(* A reason quotes what the line said with %S, which escapes every byte
+   outside printable ASCII, so an answer is valid UTF-8 whatever came in. *)
+
+(* An object holds no key outside [keys] and none twice. A key it lacks is
+   found by [read]. *)
+let fields what keys = function
+  | `Assoc pairs -> (
+      let named = List.map fst pairs in
+      match List.find_opt (fun k -> not (List.mem k keys)) named with
+      | Some k -> Error (Printf.sprintf "%s has an unknown key %S" what k)
+      | None ->
+          if List.length (List.sort_uniq String.compare named) = List.length named
+          then Ok pairs
+          else Error (Printf.sprintf "%s repeats a key" what))
+  | _ -> Error (what ^ " is not an object")
+
+let read what key value pairs =
+  match List.assoc_opt key pairs with
+  | Some json -> value (what ^ "." ^ key) json
+  | None -> Error (Printf.sprintf "%s has no %s" what key)
+
+let natural label = function
+  | `Int n when n >= 0 -> Ok n
+  | `Int _ -> Error (label ^ " is negative")
+  | `Intlit digits when String.starts_with ~prefix:"-" digits -> Error (label ^ " is negative")
+  | `Intlit _ -> Error (label ^ " is too large")
+  | _ -> Error (label ^ " is not a whole number")
+
+let length label = function
+  | `Null -> Ok None
+  | json -> Result.map Option.some (natural label json)
+
+let flag label = function `Bool b -> Ok b | _ -> Error (label ^ " is not true or false")
+
+let named name all label = function
+  | `String s -> (
+      match List.find_opt (fun x -> name x = s) all with
+      | Some x -> Ok x
+      | None -> Error (Printf.sprintf "%s has no value %S" label s))
+  | _ -> Error (label ^ " is not a string")
+
+let occurrence label = function
+  | `Null -> Ok None
+  | json ->
+      let* o = fields label occurrence_keys json in
+      let* oc_slot = read label "slot" natural o in
+      let* oc_paid = read label "paid" flag o in
+      Ok (Some { oc_slot; oc_paid })
+
+let world label json =
+  let* w = fields label world_keys json in
+  let* w_regime = read label "regime" (named regime_name all_of_regime) w in
+  let* w_occurrence = read label "occurrence" occurrence w in
+  let* w_slot = read label "slot" (named slot_name all_of_slot) w in
+  let* w_head = read label "head" (named head_name all_of_head) w in
+  let* w_turn = read label "turn" flag w in
+  let* w_panel = read label "panel" (named panel_name all_of_panel) w in
+  let* w_air = read label "air" (named playing_name all_of_playing) w in
+  let* w_left = read label "left" natural w in
+  let* w_opening = read label "opening" length w in
+  let* w_song = read label "song" length w in
+  let* w_news = read label "news" length w in
+  let* w_report = read label "report" length w in
+  let* w_part = read label "part" length w in
+  let* w_ambience = read label "ambience" flag w in
+  let* w_listener = read label "listener" flag w in
+  Ok
+    { w_regime; w_occurrence; w_slot; w_head; w_turn; w_panel; w_air; w_left;
+      w_opening; w_song; w_news; w_report; w_part; w_ambience; w_listener }
+
+let request_of_line line =
+  (* Yojson's reason quotes the line and may cut a character in two. *)
+  match Yojson.Safe.from_string line with
+  | exception Yojson.Json_error _ -> Error "the line is not JSON"
+  | json ->
+      let* r = fields "request" request_keys json in
+      let* served = read "request" "served" natural r in
+      let* world = read "request" "world" world r in
+      Ok { served; world }
+
+let answer line =
+  Yojson.Safe.to_string
+    (match request_of_line line with
+     | Ok { served; world } -> `Assoc [ ("action", `String (action_name (clock served world))) ]
+     | Error reason -> `Assoc [ ("error", `String reason) ])

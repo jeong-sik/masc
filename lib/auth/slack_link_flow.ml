@@ -16,12 +16,12 @@ type started =
    hundred thousand years. *)
 let ms_of instant = Float.to_int (Ptime.to_float_s instant *. 1000.)
 
-let start transactions client ~now ~person ~session ~team ~return_to =
+let start transactions client ~now ~person ~session ~return_to =
   Transaction.Slack_link.start transactions ~now_ms:(ms_of (now ())) ~person ~session ~return_to
   |> Result.map (fun (started : Transaction.Slack_link.started) ->
     { sealed = started.sealed
     ; authorization_url =
-        Exchange.authorization_url client ~state:started.state ~nonce:started.nonce ~team
+        Exchange.authorization_url client ~state:started.state ~nonce:started.nonce
     })
 ;;
 
@@ -143,7 +143,7 @@ let link
      judged again here: one that ended meanwhile writes no link. *)
   let* () = still_bound zone ~now_ms:(ms_of (now ())) taken ~browser in
   let* (_ : Authz_types.Slack_link_id.t) =
-    Authz_slack_link.link zone ~person:taken.person ~draw identity
+    Authz_slack_link.link zone ~person:taken.person ~draw (Slack_account.of_id_token identity)
     |> Result.map_error (fun error -> Link_refused error)
   in
   Ok ()

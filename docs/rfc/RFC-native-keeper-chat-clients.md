@@ -29,7 +29,7 @@ related: []
 - 먼저 있는 결정:
   - 대화 스트림은 AG-UI 모양의 SSE 다. frame 은 `type` 필드를 가진 평평한 JSON 객체다. 모양은 `lib/keeper_chat_wire/keeper_chat_wire.atd` 에 있고, 서버 타입 `Ag_ui.event` 는 그 생성 타입이다(`lib/ag_ui/ag_ui.ml:32`).
   - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 `since_seq` 의 이벤트부터(포함) 다시 보내고, 클라이언트가 frame 위치로 거른다(RFC-agui-1-0-conformance D2). TUI 가 이 길을 쓴다(`lib/masc_tui/app/cmd_executor.ml:4284-4319`).
-  - `MASC_HTTP_BASE_URL` 이 loopback 이 아니면 strict auth 가 켜진다(`docs/spec/09-server-transport.md:410-412`).
+  - `transport.http_base_url` 이 loopback 이 아니면 strict auth 가 켜진다(`docs/spec/09-server-transport.md:410-412`).
   - ATD 선례: `lib/sse_event/sse_event.atd` 는 dune 의 atdgen 으로 OCaml 을 만든다. Dashboard 는 `dashboard/src/schemas/sse.ts` 에서 SSE 응답을 해석한다.
   - 성능 목표 `docs/PERFORMANCE-SLO.md`: SSE 연결 1초 미만, 이벤트 전달 P95 500ms 미만.
 - 코드 좌표는 `origin/main` `43b3fb7eb7fa` 에서 읽었다. 서버·TUI 좌표는 2026-12-02 `73b79206fb7c` 에서 다시 맞췄다. ATD 는 이 Mac 의 opam switch `5.5.2` 에 있는 4.2.0 이다.
@@ -86,7 +86,7 @@ related: []
 - 2026-12-03(#56525·#56413)부터 서버는 여러 계정 모드로만 뜬다. Keeper 의 기록과 보내기는 역할 검사 뒤에 그 Keeper 의 주인을 한 번 더 본다(`lib/server/server_auth_context.ml` `check_keeper_access`).
   - `masc keeper-create` 로 만든 운영자 Keeper 는 PAT 가 아닌 Admin 세션만 연다. 서비스 자격(Worker)과 운영자 PAT 는 403 이다(2026-12-04 격리 masc 0.83.28 에서 쟀다).
   - 사람 Keeper 는 그 사람의 자격만 연다. PAT 로 보내려면 scope 에 `manage_own_keeper` 가 있어야 한다.
-- bearer 요청은 `Origin` 이 없어도 통과한다. 세션 쿠키 요청은 `Origin` 이 다르면 거절된다. 읽기는 `Origin` 이 없어도 되지만, 바꾸는 요청(POST 등)은 같은 `Origin` 과 `x-masc-csrf-token` 이 모두 있어야 한다(`lib/auth/authz_browser_request.ml` `unsafe_needs`). CSRF 가 없으면 403 이다(2026-12-04 격리 masc 0.83.28 에서 쟀다). `Host` 는 bind 주소나 `MASC_HTTP_BASE_URL` 과 같아야 하고, 다르면 400 `request_authority_untrusted` 다(`lib/server/server_request_authority.mli`).
+- bearer 요청은 `Origin` 이 없어도 통과한다. 세션 쿠키 요청은 `Origin` 이 다르면 거절된다. 읽기는 `Origin` 이 없어도 되지만, 바꾸는 요청(POST 등)은 같은 `Origin` 과 `x-masc-csrf-token` 이 모두 있어야 한다(`lib/auth/authz_browser_request.ml` `unsafe_needs`). CSRF 가 없으면 403 이다(2026-12-04 격리 masc 0.83.28 에서 쟀다). `Host` 는 bind 주소나 `transport.http_base_url` 과 같아야 하고, 다르면 400 `request_authority_untrusted` 다(`lib/server/server_request_authority.mli`).
 
 ### 1.2 응답 모양이 정해지는 곳
 

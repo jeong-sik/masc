@@ -44,13 +44,23 @@ MAX_LOCAL_VOICE_TIMEOUT = 900
 # suffix within a 255-byte filesystem component. Presets are ASCII below.
 MAX_SUPERTONIC_PRESET = 255 - len(".json")
 AIR_TICK_SECONDS = 0.2
-TIMED_WINDOW_SECONDS = 8 * 60
 VOICE_LOOKAHEAD_SECONDS = 20
+# Defaults of `timed_window_seconds` and `timed_rest_seconds` in [station].
+TIMED_WINDOW_SECONDS = 8 * 60
 TIMED_REST_SECONDS = 4 * 3600
+# Defaults of `request_hold_seconds` and `panel_pickup_hold_seconds` in [station].
+REQUEST_HOLD_SECONDS = 180
+PANEL_PICKUP_HOLD_SECONDS = 30
+# Default and longest wait for masc-radio-decide, one clock tick (RFC #60381 §6.2).
+DECIDE_TIMEOUT_SECONDS = AIR_TICK_SECONDS
 # A daily schedule repeats within 25 hours, the length of the day clocks fall back.
 SCHEDULE_REPEAT_HOURS = 25
 # Quiet time after which a presenter's programme reads (RFC #59600 §3.2).
 READING_AFTER_SILENCE_SECONDS = 300
+# Default and largest `same_recording_seconds` in [station]. Apple rounds
+# milliseconds and YouTube reports whole seconds, so one master can differ by one.
+SAME_RECORDING_SECONDS = 1
+SAME_RECORDING_SECONDS_MAX = 10
 
 
 class TrackSource(StrEnum):
@@ -535,13 +545,13 @@ def _strict_int(value, name: str, *, minimum: int, maximum: int) -> int:
     return value
 
 
-def _timed_minutes(value) -> tuple[int, ...]:
+def _timed_minutes(value, window: int) -> tuple[int, ...]:
     if not isinstance(value, list):
         raise ValueError("timed_minutes must list minutes of the hour")
     minutes = sorted(_strict_int(minute, "timed_minutes", minimum=0, maximum=59) for minute in value)
     gaps = [(after - before) * 60 for before, after in zip(minutes, minutes[1:] + [minutes[0] + 60])] if minutes else []
-    if any(gap <= TIMED_WINDOW_SECONDS for gap in gaps):
-        raise ValueError(f"timed_minutes must leave more than {TIMED_WINDOW_SECONDS // 60} minutes between windows")
+    if any(gap <= window for gap in gaps):
+        raise ValueError("timed_minutes must leave more than timed_window_seconds between windows")
     return tuple(minutes)
 
 
@@ -781,6 +791,8 @@ class RecordingAccess:
     alternatives: tuple[Recording, ...]
     local_pins: dict[str, str]
     unavailable_youtube_embeds: frozenset[str]
+    # None withdraws a host's same_recording declarations with the alternatives.
+    same_recording_seconds: int | None
 
 
 def _recordings(groups: list) -> tuple[Recording, ...]:
@@ -986,6 +998,7 @@ class StationConfig:
     fallback_excerpt_cooldown_hours: int | None = None
     repeat_break_music: bool = True
     recordings: tuple[Recording, ...] = ()
+    same_recording_seconds: int = SAME_RECORDING_SECONDS
     pre_break_seconds: int = 180
     max_pre_break_seconds: int = 240
     break_reminder_seconds: int = 75
@@ -996,10 +1009,16 @@ class StationConfig:
     # Local minutes of the hour that open a window for one station notice. Outside them
     # notices rest and songs cover a quiet presenter. Empty keeps notices as ordinary fill.
     timed_minutes: tuple[int, ...] = ()
-    request_hold_seconds: int = 0
+    # Seconds after a timed minute in which its notice, campaign or ad may still start.
+    timed_window_seconds: int = TIMED_WINDOW_SECONDS
+    # Seconds a campaign or ad rests on a channel after it airs.
+    timed_rest_seconds: int = TIMED_REST_SECONDS
+    # Seconds the clock waits for masc-radio-decide before it records no answer.
+    decide_timeout_seconds: float = DECIDE_TIMEOUT_SECONDS
+    request_hold_seconds: int = REQUEST_HOLD_SECONDS
     # Seconds a finished guest reply keeps automatic songs and station originals off the air
-    # while the presenter is away. 0 waits for the presenter without a limit.
-    panel_pickup_hold_seconds: int = 0
+    # while the presenter is away.
+    panel_pickup_hold_seconds: int = PANEL_PICKUP_HOLD_SECONDS
     reading_after_silence_seconds: int = READING_AFTER_SILENCE_SECONDS
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
@@ -1432,7 +1451,8 @@ class StationConfig:
             "name", "motto", "timezone", "outlet", "language", "country", "device_name",
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
-            "idle_spot_delay_seconds", "notice_repeat_seconds", "timed_minutes", "request_hold_seconds",
+            "idle_spot_delay_seconds", "notice_repeat_seconds", "timed_minutes", "timed_window_seconds",
+            "timed_rest_seconds", "decide_timeout_seconds", "request_hold_seconds",
             "reading_after_silence_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
@@ -1442,7 +1462,7 @@ class StationConfig:
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
             "repeat_break_music", "prefer_auto_sources", "unavailable_youtube_embeds", "song_cooldown_hours",
             "fallback_excerpt_cooldown_hours", "listener_promos", "listener_promos_for_originals",
-            "listener_report_seconds", "listener_tab_limit",
+            "listener_report_seconds", "listener_tab_limit", "same_recording_seconds",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1501,9 +1521,16 @@ class StationConfig:
         )
         notice_repeat = _strict_int(st.get("notice_repeat_seconds", 0), "notice_repeat_seconds",
                                     minimum=0, maximum=3600)
-        timed_minutes = _timed_minutes(st.get("timed_minutes", []))
+        timed_window = _strict_int(st.get("timed_window_seconds", TIMED_WINDOW_SECONDS), "timed_window_seconds",
+                                   minimum=60, maximum=1800)
+        timed_rest = _strict_int(st.get("timed_rest_seconds", TIMED_REST_SECONDS), "timed_rest_seconds",
+                                 minimum=0, maximum=86400)
+        timed_minutes = _timed_minutes(st.get("timed_minutes", []), timed_window)
+        decide_timeout = st.get("decide_timeout_seconds", DECIDE_TIMEOUT_SECONDS)
+        if type(decide_timeout) not in (int, float) or not 0 < decide_timeout <= DECIDE_TIMEOUT_SECONDS:
+            raise ValueError(f"decide_timeout_seconds must be a number above 0 and at most {DECIDE_TIMEOUT_SECONDS}")
         request_hold = _strict_int(
-            st.get("request_hold_seconds", 0), "request_hold_seconds", minimum=0, maximum=3600,
+            st.get("request_hold_seconds", REQUEST_HOLD_SECONDS), "request_hold_seconds", minimum=1, maximum=3600,
         )
         reading_after_silence = _strict_int(st.get("reading_after_silence_seconds", READING_AFTER_SILENCE_SECONDS),
                                             "reading_after_silence_seconds", minimum=60, maximum=3600)
@@ -1511,7 +1538,8 @@ class StationConfig:
             st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
         )
         pickup_hold = _strict_int(
-            st.get("panel_pickup_hold_seconds", 0), "panel_pickup_hold_seconds", minimum=0, maximum=3600,
+            st.get("panel_pickup_hold_seconds", PANEL_PICKUP_HOLD_SECONDS), "panel_pickup_hold_seconds",
+            minimum=1, maximum=3600,
         )
         max_spots = _strict_int(st.get("max_consecutive_spots", 3), "max_consecutive_spots", minimum=0, maximum=20)
         auto_dj = st.get("auto_dj_enabled", True)
@@ -1564,6 +1592,8 @@ class StationConfig:
             raise ValueError("one_play_per_day must be a boolean")
         cooldown = _strict_int(st.get("song_cooldown_hours", 0), "song_cooldown_hours",
                                minimum=0, maximum=2**63 - 1)
+        same_recording_seconds = _strict_int(st.get("same_recording_seconds", SAME_RECORDING_SECONDS),
+                                             "same_recording_seconds", minimum=0, maximum=SAME_RECORDING_SECONDS_MAX)
         excerpt_hours = None
         if "fallback_excerpt_cooldown_hours" in st:
             excerpt_hours = _strict_int(st["fallback_excerpt_cooldown_hours"], "fallback_excerpt_cooldown_hours",
@@ -1685,6 +1715,7 @@ class StationConfig:
             listener_counts=listener_counts,
             song_cooldown_hours=cooldown, fallback_excerpt_cooldown_hours=excerpt_hours,
             repeat_break_music=repeat_break_music, recordings=recordings,
+            same_recording_seconds=same_recording_seconds,
             unavailable_youtube_embeds=tuple(sorted(set(unavailable))),
             listener_promos=tuple(sorted(set(promos))),
             listener_promos_for_originals=promos_for_originals,
@@ -1697,7 +1728,8 @@ class StationConfig:
             panel_idle_seconds=panel_idle, panel_followup_seconds=panel_followup, panel_review_seconds=panel_review,
             panel_pickup_hold_seconds=pickup_hold,
             notice_repeat_seconds=notice_repeat, timed_minutes=timed_minutes,
-            request_hold_seconds=request_hold,
+            timed_window_seconds=timed_window, timed_rest_seconds=timed_rest,
+            decide_timeout_seconds=float(decide_timeout), request_hold_seconds=request_hold,
             reading_after_silence_seconds=reading_after_silence,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
@@ -1724,10 +1756,18 @@ class StationConfig:
             snapshot.pop("require_station_music_choice")
         if not cooldown:
             snapshot.pop("song_cooldown_hours")
-        if not pickup_hold:
+        if same_recording_seconds == SAME_RECORDING_SECONDS:
+            snapshot.pop("same_recording_seconds")
+        if pickup_hold == PANEL_PICKUP_HOLD_SECONDS:
             snapshot.pop("panel_pickup_hold_seconds")
         if not timed_minutes:
             snapshot.pop("timed_minutes")
+        if timed_window == TIMED_WINDOW_SECONDS:
+            snapshot.pop("timed_window_seconds")
+        if timed_rest == TIMED_REST_SECONDS:
+            snapshot.pop("timed_rest_seconds")
+        if decide_timeout == DECIDE_TIMEOUT_SECONDS:
+            snapshot.pop("decide_timeout_seconds")
         if excerpt_hours is None:
             snapshot.pop("fallback_excerpt_cooldown_hours")
         if not cfg.studio:
@@ -1938,7 +1978,8 @@ class LiveConfig:
         station = self.station
         pins = {tid: pin for group in station.recordings for tid, pin in group.local_sha256.items()}
         return RecordingAccess(() if self.last_error else station.recordings, pins,
-                               frozenset(station.unavailable_youtube_embeds))
+                               frozenset(station.unavailable_youtube_embeds),
+                               None if self.last_error else station.same_recording_seconds)
 
     @property
     def spots(self) -> list[Spot]:

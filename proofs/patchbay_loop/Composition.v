@@ -2,7 +2,7 @@
     construction and routing. The graph conservatively includes group idle
     events and every possible group receiver. A presence in the graph is
     not a promise that a gate will open or a receiver will run. *)
-From Coq Require Import List Bool Lia.
+From Stdlib Require Import List Bool Lia.
 From MascPatchbayHeardAt Require PatchbayHeardAtLaws.
 From MascPatchbayLoop Require PatchbayLoopLaws.
 Import ListNotations.

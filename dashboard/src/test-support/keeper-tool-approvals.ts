@@ -28,6 +28,7 @@ export function keeperToolApprovalWait(overrides: KeeperToolApprovalWaitFields =
     because: '',
     askedAt: 1_700_000_000,
     timeoutSec: 600,
+    pushedToOperator: false,
     ...overrides,
   }
 }

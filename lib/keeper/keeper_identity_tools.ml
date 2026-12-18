@@ -319,8 +319,13 @@ let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account =
           ~container_path:places.Provider.refresh_file
       in
       let* () =
-        Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
-          ~name:places.Provider.token_env
+        match provider.Provider.credential_source with
+        (* The operator filed this bearer and owns it. Detaching takes the
+           Keeper's tools away, not the operator's secret. *)
+        | Provider.Operator_bearer -> Ok ()
+        | Provider.Oauth_exchange | Provider.Github_cli _ | Provider.No_credential ->
+          Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
+            ~name:places.Provider.token_env
       in
       let* () =
         Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
@@ -396,12 +401,14 @@ type credential_place =
   | This_host
   | Keeper_endpoint
 
-(* What a session presents to the provider: a bearer this host sends, or the
+(* What a session presents to the provider: a bearer this host sends, the
    GitHub login on a Remote_ssh Keeper's endpoint, which only a request sent
-   from that endpoint can carry. *)
+   from that endpoint can carry, or nothing, for a server that asks for no
+   credential. *)
 type presented =
   | Bearer of string
   | Endpoint of Keeper_github_login_lane.endpoint
+  | Anonymous
 
 (* One place decides where a provider's credential comes from. The two call
    paths below -- cataloguing tools and running one -- would otherwise each
@@ -417,6 +424,15 @@ let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provide
      | Ok (Keeper_github_login_lane.Host_token token) -> Ok (Bearer token)
      | Ok (Keeper_github_login_lane.Endpoint_login endpoint) -> Ok (Endpoint endpoint)
      | Error error -> Error (Keeper_github_login_lane.credential_error_to_string error))
+  | Provider.No_credential -> Ok Anonymous
+  | Provider.Operator_bearer ->
+    let name = (Provider.places provider ~account).Provider.token_env in
+    projected_env_value ~base_path:config.Workspace.base_path ~keeper_name ~name
+    |> Result.map (fun token -> Bearer token)
+    |> Result.map_error (fun problem ->
+         Printf.sprintf
+           "%s takes a token the operator files: put it in this Keeper's secrets as env %s (%s)"
+           provider.Provider.label name problem)
 ;;
 
 (* Recheck both the publication token and the credential itself. A host
@@ -428,7 +444,7 @@ let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
     Keeper_oauth_pending.attachment_current attachment
     && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
         | Ok (Bearer token) -> Eqaf.equal expected (bearer_fingerprint token)
-        | Ok (Endpoint _) | Error _ -> false)
+        | Ok (Endpoint _ | Anonymous) | Error _ -> false)
     && Keeper_oauth_pending.attachment_current attachment
 
 let stored_expires_at ~base_path ~keeper_name ~(provider : Provider.t) ~account =
@@ -443,13 +459,13 @@ let stored_expires_at ~base_path ~keeper_name ~(provider : Provider.t) ~account 
 (* A read-only observation has no authority to rotate a token. *)
 let observation_expiry ~base_path ~keeper_name ~(provider : Provider.t) ~account ~now =
   let expires_at = match provider.credential_source with
-    | Provider.Github_cli _ -> None
+    | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> None
     | Provider.Oauth_exchange -> stored_expires_at ~base_path ~keeper_name ~provider ~account in
   fun () -> Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at
 ;;
 
 let credential_place_of = function
-  | Bearer _ -> This_host
+  | Bearer _ | Anonymous -> This_host
   | Endpoint _ -> Keeper_endpoint
 ;;
 
@@ -474,6 +490,10 @@ let connect_presented ~transports ~(provider : Provider.t) presented =
     let post = transports.endpoint_post endpoint in
     Mcp_client.connect_authorized_by_transport ~client_name ~client_title ~user_agent ~post ~url ()
     |> Result.map (fun client -> client, post)
+  | Anonymous ->
+    let post = transports.mcp_post in
+    Mcp_client.connect_anonymous ~client_name ~client_title ~user_agent ~post ~url ()
+    |> Result.map (fun client -> client, post)
 ;;
 
 let remote_catalog ~transports ~provider presented =
@@ -481,6 +501,8 @@ let remote_catalog ~transports ~provider presented =
   let+ tools = Mcp_client.list_tools ~post client in
   Mcp_client.negotiated_protocol_version client, tools
 ;;
+
+let anonymous_catalog ~transports ~provider = remote_catalog ~transports ~provider Anonymous
 
 let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       ~(provider : Provider.t) ~now () =
@@ -559,6 +581,9 @@ let check_catalog ~attachment ~transports ~(config : Workspace.config) ~(provide
   let* still_presented =
     match presented with
     | Bearer token -> Ok (current_host_bearer ~config ~keeper_name ~provider ~attachment ~token)
+    (* Nothing was presented, so nothing can have changed under the check;
+       [enabled] already rechecks the attachment itself. *)
+    | Anonymous -> Ok (fun () -> true)
     | Endpoint endpoint ->
         let* () = enabled () in
         match Keeper_github_login_lane.watch_endpoint_login ~config endpoint with
@@ -788,6 +813,8 @@ let provider_authority_sha256 (provider : Provider.t) =
     | Provider.Oauth_exchange -> `Assoc [ "type", `String "oauth_exchange" ]
     | Provider.Github_cli { hostname } ->
       `Assoc [ "type", `String "github_cli"; "hostname", `String hostname ]
+    | Provider.No_credential -> `Assoc [ "type", `String "no_credential" ]
+    | Provider.Operator_bearer -> `Assoc [ "type", `String "operator_bearer" ]
   in
   let authority = `Assoc
     [ "version", `Int 1
@@ -1435,6 +1462,12 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
      lives in, and masc holds no refresh token to spend. Renewing here would
      mean going to an authorization server about a grant masc never made. *)
   | Provider.Github_cli _ -> Ok {access_token; attachment}
+  (* Only a Bearer reaches here, and a no-credential provider never presents
+     one; there is nothing of masc's to renew either way. *)
+  | Provider.No_credential -> Ok {access_token; attachment}
+  (* The operator's bearer carries no expiry masc can read and no refresh
+     token; when it is refused, the operator replaces it. *)
+  | Provider.Operator_bearer -> Ok {access_token; attachment}
   | Provider.Oauth_exchange ->
   match stored_expires_at ~base_path ~keeper_name ~provider ~account:(account_of attachment) with
   (* No stored expiry means nothing said this token is old. Renewing on a
@@ -1453,9 +1486,7 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
    without this host observing it, so it stays on the single-call path. *)
 let invoke ~observation ~input ~attachment ~presented ~config ~keeper_name ~provider
     ~post ~catalog_authority client ~name ~arguments =
-  match input, presented with
-  | Some host, Bearer token ->
-    let current = current_host_bearer ~config ~keeper_name ~provider ~attachment ~token in
+  let interactive host ~current =
     let handler = Keeper_mcp_pending.bind host ~current in
     let ask ~deadline prompt =
       let+ reply = handler.ask ~deadline prompt in
@@ -1465,7 +1496,14 @@ let invoke ~observation ~input ~attachment ~presented ~config ~keeper_name ~prov
       reply in
     Mcp_client.call_tool_interactive ~post ~catalog_authority ~handler:{handler with ask}
       client ~name ~arguments
-  | (None, Bearer _) | ((None | Some _), Endpoint _) ->
+  in
+  match input, presented with
+  | Some host, Bearer token ->
+    interactive host ~current:(current_host_bearer ~config ~keeper_name ~provider ~attachment ~token)
+  (* No credential to recheck: the answer stays bound to this attachment only. *)
+  | Some host, Anonymous ->
+    interactive host ~current:(fun () -> Keeper_oauth_pending.attachment_current attachment)
+  | (None, (Bearer _ | Anonymous)) | ((None | Some _), Endpoint _) ->
     Mcp_client.call_tool ~post ~catalog_authority client ~name ~arguments
     |> Result.map_error (fun error -> Mcp_client.Initial_failure error)
 ;;
@@ -1480,8 +1518,9 @@ let run_call_once ~input ~attachment ~transports ~(config : Workspace.config) ~k
         (presented_for ~config ~keeper_name ~provider ~account:(account_of attachment))
     in
     match presented with
-    (* gh on the endpoint owns that login; this host holds nothing to renew. *)
-    | Endpoint _ -> Ok (presented, attachment)
+    (* gh on the endpoint owns that login, and a no-credential server has
+       none; either way this host holds nothing to renew. *)
+    | Endpoint _ | Anonymous -> Ok (presented, attachment)
     | Bearer stored_token ->
       Result.map
         (fun (credential : credential) -> Bearer credential.access_token, credential.attachment)
@@ -1581,8 +1620,11 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
     | Error (Mcp { error = Mcp_client.Before_tool_call (Mcp_client.Unauthorized _); _ })) as unauthorized -> (
     match provider.Provider.credential_source with
     (* gh owns this credential and rewrites its own file; masc holds no refresh
-       token to spend, so a 401 here is genuinely re-attach. *)
-    | Provider.Github_cli _ -> unauthorized
+       token to spend, so a 401 here is genuinely re-attach. A no-credential
+       server that answers 401 wants a credential its declaration does not
+       name, which no refresh can supply either. An operator's bearer is
+       replaced by the operator, not by masc. *)
+    | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> unauthorized
     | Provider.Oauth_exchange -> (
       match
         force_refresh ~attachment ~token_post:transports.token_post ~discover:transports.discover
@@ -1616,6 +1658,7 @@ let with_fresh_bearer_token ~transports ~(config : Workspace.config) ~keeper_nam
   match presented with
   | Endpoint _ ->
     Error "this provider authenticates on the keeper endpoint rather than this host"
+  | Anonymous -> Error "this provider takes no credential, so there is no bearer token to use"
   | Bearer stored_token ->
     let* credential =
       Result.map_error renewal_error_message
@@ -1632,7 +1675,7 @@ let with_fresh_bearer_token ~transports ~(config : Workspace.config) ~keeper_nam
      | `Error reason -> Error reason
      | `Unauthorized ->
        (match provider.Provider.credential_source with
-        | Provider.Github_cli _ ->
+        | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer ->
           Error "provider rejected the access token (401)"
         | Provider.Oauth_exchange ->
           let* refreshed =
@@ -1685,6 +1728,11 @@ let inspect_catalog_watch ~(config : Workspace.config) ~keeper_name
   let* stored_token = match presented_for ~config ~keeper_name ~provider ~account with
     | Ok (Bearer token) -> Ok token
     | Ok (Endpoint _) -> Keeper_oauth_pending.forget_selection attachment; Error Watch_delegated
+    (* A watch is keyed by the bearer's fingerprint, and a no-credential
+       server presents none, so its change feed is not watched: its catalog
+       is re-read on attach and on refresh instead. Watching it is a later
+       layer of RFC a-keeper-uses-any-mcp-server-through-masc. *)
+    | Ok Anonymous -> Keeper_oauth_pending.forget_selection attachment; Error Watch_unavailable
     | Error _ -> Keeper_oauth_pending.forget_selection attachment; Error Watch_login_required in
   let* () = if enabled () then Ok () else Error Watch_changed in
   (* A viewer can leave during any network hop. A watch must never

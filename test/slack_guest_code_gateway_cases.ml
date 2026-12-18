@@ -1,0 +1,168 @@
+(* A guest code sent to a Keeper's own app by direct message (user decision
+   2026-12-18), against a real zone ({!Slack_sender_gate_rig}): a writer the
+   Keeper does not answer becomes its guest, with the person who took the
+   code as the author, and runs no turn; their next message reaches the
+   guest inbox. A code of another Keeper, a code in a channel, a code past
+   its day and a code from a writer the Keeper answers are judged as any
+   other message, and a code whose taker may not change the Keeper is spent
+   and grants nothing. A writer the Keeper turns away is told whom to ask
+   for a code. *)
+
+open Alcotest
+open Masc
+module Rig = Slack_sender_gate_rig
+module Codes = Slack_guest_codes
+module Gw = Slack_gateway_state
+
+let stranger = "U0STRANGER"
+let welcomed = "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
+let not_welcomed = "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
+
+let engine_name name =
+  match Authz_types.Engine_name.of_string name with
+  | Ok engine_name -> engine_name
+  | Error (_ : Authz_id.error) -> fail ("not an engine name: " ^ name)
+;;
+
+let take_code ?(keeper = Rig.keeper) ?(now = Ptime_clock.now ()) author =
+  Codes.issue Server_slack_guest_codes.store ~now ~author ~engine_name:(engine_name keeper)
+;;
+
+(* Whether [code] of [keeper] is still live: spent here. *)
+let still_live ?(keeper = Rig.keeper) code =
+  Option.is_some
+    (Codes.redeem
+       Server_slack_guest_codes.store
+       ~now:(Ptime_clock.now ())
+       ~engine_name:(engine_name keeper)
+       code)
+;;
+
+let direct ~user_id ~text ~ts =
+  Rig.message ~channel_id:"D0GUESTCODE" ~thread_ts:None ~conversation:(Some Gw.Direct_message)
+    ~team_id:(Some Rig.team) ~sender_team_id:(Some Rig.team) ~mentions_bot:false ~user_id ~text ~ts ()
+;;
+
+let sent (rig : Rig.t) ~user_id ~text ~ts = Rig.receipt_label (rig.own_app (direct ~user_id ~text ~ts))
+
+let a_stranger_becomes_a_guest_by_sending_a_code () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig.fixture.admin_user_id in
+  check string "acknowledged, no turn" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801");
+  rig.drain ();
+  check int "no turn" 0 !(rig.turns);
+  check int "the code is not a guest message" 0 (List.length (rig.guest_rows ()));
+  check (list string) "told they are a guest" [ welcomed ] !(rig.ephemerals);
+  check bool "the code is spent" false (still_live code);
+  check string "the next message is a guest's" "durable"
+    (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000802");
+  check (list string) "in the guest inbox" [ "안녕하세요" ]
+    (List.map (fun (row : Keeper_slack_guest_inbox_line.received) -> row.text) (rig.guest_rows ()))
+;;
+
+let a_code_of_another_keeper_is_not_read () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code ~keeper:Rig.other_keeper rig.fixture.admin_user_id in
+  check string "turned away" "sender_not_linked"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000803");
+  check bool "the code is live for its Keeper" true (still_live ~keeper:Rig.other_keeper code)
+;;
+
+let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
+  Rig.with_rig @@ fun rig ->
+  (* Only an Admin changes the guests of the Operator Keeper. *)
+  let code = take_code rig.fixture.player_user_id in
+  check string "acknowledged, no turn" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000804");
+  rig.drain ();
+  check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
+  check bool "the code is spent" false (still_live code);
+  check string "still no guest" "sender_not_linked"
+    (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000805")
+;;
+
+let a_code_in_a_channel_is_not_read () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig.fixture.admin_user_id in
+  check string "turned away" "sender_not_linked"
+    (Rig.receipt_label (rig.submit (Rig.message ~user_id:stranger ~text:code ~ts:"1710000000.000806" ())));
+  check bool "the code is live" true (still_live code)
+;;
+
+let a_code_past_its_day_is_not_read () =
+  Rig.with_rig @@ fun rig ->
+  let a_day_and_a_second_ago =
+    match Ptime.sub_span (Ptime_clock.now ()) (Ptime.Span.of_int_s ((24 * 60 * 60) + 1)) with
+    | Some instant -> instant
+    | None -> fail "the clock is before the epoch"
+  in
+  let code = take_code ~now:a_day_and_a_second_ago rig.fixture.admin_user_id in
+  check string "turned away" "sender_not_linked"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000807")
+;;
+
+let a_linked_writer_s_code_is_a_turn () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig.fixture.admin_user_id in
+  check string "admitted" "durable" (sent rig ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000808");
+  check bool "the code is live" true (still_live code)
+;;
+
+(* A turned-away writer is told to ask the people who may grant the
+   Keeper's guests, by the accounts they linked in the writer's own
+   workspace: the Admin, for the Operator Keeper. A writer of another
+   workspace is told to ask its owner, unnamed, and a writer to a Keeper no
+   one may grant on is asked nothing. A guest code is asked for only where
+   a direct message to the app reaches the Keeper: a direct message to its
+   own app, or the shared app once its direct-messages row names it. *)
+let a_turned_away_writer_is_told_whom_to_ask () =
+  Rig.with_rig @@ fun rig ->
+  let told send message =
+    check string "turned away" "sender_not_linked" (Rig.receipt_label (send message));
+    rig.drain ();
+    match !(rig.ephemerals) with
+    | newest :: (_ : string list) -> newest
+    | [] -> fail "nothing was told"
+  in
+  let mention ?(channel_id = Rig.channel) ?(sender_team_id = Some Rig.team) ~ts () =
+    Rig.message ~channel_id ~thread_ts:None ~sender_team_id ~user_id:stranger ~ts ()
+  in
+  let ask givers ~by_direct_message = Server_slack_sender_gate.ask_notice { Server_slack_sender_gate.givers; by_direct_message } in
+  check string "in a channel, no direct message reaches the Keeper"
+    (ask Rig.keeper_givers ~by_direct_message:false)
+    (told rig.submit (mention ~ts:"1710000000.000901" ()));
+  check string "from another workspace"
+    (ask (Slack_sender_access.Granters []) ~by_direct_message:false)
+    (told rig.submit (mention ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902" ()));
+  check string "to a Keeper no one may grant on"
+    (ask Slack_sender_access.No_one_grants ~by_direct_message:false)
+    (told rig.submit (mention ~channel_id:Rig.other_channel ~ts:"1710000000.000903" ()));
+  check string "in a direct message to the Keeper's own app"
+    (ask Rig.keeper_givers ~by_direct_message:true)
+    (told rig.own_app (direct ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000904"));
+  (match
+     Channel_gate_slack_state.bind_direct_messages
+       ~team_id:Rig.host_team
+       ~keeper_name:Rig.keeper
+       ~actor_name:"test"
+   with
+   | Ok (_ : Yojson.Safe.t) -> ()
+   | Error detail -> fail detail);
+  check string "in a channel, once the direct-messages row names the Keeper"
+    (ask Rig.keeper_givers ~by_direct_message:true)
+    (told rig.submit (mention ~ts:"1710000000.000905" ()))
+;;
+
+let cases =
+  [ test_case "a stranger becomes a guest by sending a code" `Quick
+      a_stranger_becomes_a_guest_by_sending_a_code
+  ; test_case "a code of another Keeper is not read" `Quick a_code_of_another_keeper_is_not_read
+  ; test_case "a code whose taker may not change the Keeper grants nothing" `Quick
+      a_code_whose_taker_may_not_change_the_keeper_grants_nothing
+  ; test_case "a code in a channel is not read" `Quick a_code_in_a_channel_is_not_read
+  ; test_case "a code past its day is not read" `Quick a_code_past_its_day_is_not_read
+  ; test_case "a linked writer's code is a turn" `Quick a_linked_writer_s_code_is_a_turn
+  ; test_case "a turned-away writer is told whom to ask" `Quick a_turned_away_writer_is_told_whom_to_ask
+  ]
+;;

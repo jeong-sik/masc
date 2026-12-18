@@ -26,7 +26,7 @@
     - [ExtrOcamlBasic] mapping Rocq [bool], [list], and [prod] to OCaml's
       built-in types. *)
 
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 
 (** * Lifecycle phases and predicates *)

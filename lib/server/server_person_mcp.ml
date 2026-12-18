@@ -19,6 +19,7 @@ type installation =
   { zone : Authz_zone.t
   ; env : Eio_unix.Stdenv.base
   ; base_path : string
+  ; sw : Eio.Switch.t
   }
 
 type caller =
@@ -342,13 +343,23 @@ let call installation caller { tool; arguments } =
 (* ---- the methods ---- *)
 
 let method_allowed = function
-  | "server/discover" | "initialize" | "notifications/initialized" | "ping" | "tools/list" | "tools/call" -> true
+  | "server/discover"
+  | "initialize"
+  | "notifications/initialized"
+  | "ping"
+  | "tools/list"
+  | "tools/call"
+  | "subscriptions/listen" -> true
   | _ -> false
 ;;
 
-(* The endpoint has tools and nothing else, and no stream to say on that the
-   list changed. *)
-let capabilities = `Assoc [ "tools", `Assoc [ "listChanged", `Bool false ] ]
+(* The endpoint answers only while the engine starts, and its tools are not
+   the list the engine serves once it is ready. A client that keeps a
+   [subscriptions/listen] stream open hears [notifications/tools/list_changed]
+   at that moment and lists the tools again. Saying [false] here kept every
+   client that connected during startup on these tools until it reconnected
+   (#60566). *)
+let capabilities = `Assoc [ "tools", `Assoc [ "listChanged", `Bool true ] ]
 
 let initialize ~id params =
   match P.initialize_protocol_version params with
@@ -386,11 +397,14 @@ let list_tools ~id params =
   | Some (_ : Yojson.Safe.t) ->
     A.error ~id Mcp_error_code.Invalid_params "Invalid params: this endpoint issued no cursor"
   | None ->
+    (* Not a catalogue fixed by the binary: the engine's list replaces it once
+       the engine is ready, so a cache holds it no longer than the engine's
+       own list ({!Mcp_server_eio_protocol}). *)
     P.make_response
       ~id
       (`Assoc
           ([ "tools", `List (List.map tool_json definitions) ]
-           @ Mcp_server.(cache_hint_fields static_catalogue_cache_hint)))
+           @ Mcp_server.(cache_hint_fields live_state_cache_hint)))
 ;;
 
 let call_tool installation caller ~id params =
@@ -424,6 +438,16 @@ type answer =
   ; body : string
   }
 
+type listen =
+  { subscription_id : Yojson.Safe.t
+  ; filter : P.subscription_filter
+  ; stream_headers : (string * string) list
+  }
+
+type reply =
+  | Answer of answer
+  | Listen of listen
+
 let no_store = "cache-control", "no-store"
 let json_headers = [ "content-type", P.Http_negotiation.json_content_type; no_store ]
 
@@ -445,27 +469,53 @@ let json_answer ?(headers = []) request ~body json =
   { status; headers = json_headers @ headers; body = Yojson.Safe.to_string json }
 ;;
 
+(* The stream is the one the ready server opens ({!Server_mcp_listen_stream})
+   and sits in the same registry ({!Mcp_subscriptions}), so it stays open and
+   keeps its notifications after the engine is ready. Admission gave the
+   request a string or integer id, which names the subscription. *)
+let listen request ~body ~id ~protocol params =
+  match P.validate_subscription_filter_params params with
+  | Error message ->
+    Answer
+      (json_answer
+         ~headers:(version_headers protocol)
+         request
+         ~body
+         (A.error ~id Mcp_error_code.Invalid_params message))
+  | Ok filter ->
+    Listen
+      { subscription_id = id
+      ; filter = Mcp_subscriptions.honoured_filter filter
+      ; stream_headers = Server_sse_headers.stream Revalidate @ version_headers protocol
+      }
+;;
+
 let answer installation caller request ~body =
   match H.classify_mcp_accept request with
   | P.Http_negotiation.Rejected ->
-    bad_request
-      (Server_mcp_transport_http_session.correlate_error_body_to_request
-         ~request_body:body
-         (Mcp_error_code.jsonrpc_error_body
-            Mcp_error_code.Invalid_request
-            ~message:Server_mcp_request_context.invalid_accept_message))
+    Answer
+      (bad_request
+         (Server_mcp_transport_http_session.correlate_error_body_to_request
+            ~request_body:body
+            (Mcp_error_code.jsonrpc_error_body
+               Mcp_error_code.Invalid_request
+               ~message:Server_mcp_request_context.invalid_accept_message)))
   | P.Http_negotiation.Streamable ->
     (match H.validate_2026_request_headers request body with
-     | Error rejection -> bad_request (H.header_rejection_body body rejection)
+     | Error rejection -> Answer (bad_request (H.header_rejection_body body rejection))
      | Ok () ->
        (match A.admit ~method_allowed ~endpoint body with
         | A.Answer `Null | A.Notification (_ : P.jsonrpc_request) ->
-          { status = `Accepted; headers = [ no_store ]; body = "" }
-        | A.Answer json -> json_answer request ~body json
+          Answer { status = `Accepted; headers = [ no_store ]; body = "" }
+        | A.Answer json -> Answer (json_answer request ~body json)
         | A.Request { id; message = (_ : Yojson.Safe.t); request = message; protocol } ->
-          json_answer
-            ~headers:(version_headers protocol)
-            request
-            ~body
-            (result installation caller ~id message)))
+          (match message.method_ with
+           | "subscriptions/listen" -> listen request ~body ~id ~protocol message.params
+           | (_ : string) ->
+             Answer
+               (json_answer
+                  ~headers:(version_headers protocol)
+                  request
+                  ~body
+                  (result installation caller ~id message)))))
 ;;

@@ -3,6 +3,7 @@ type entry = {
   ready : Channel_gate_connector.ready_info option;
   workspace_id : string option;
   startup_error : string option;
+  granted_scopes : string list option;
 }
 
 module App_map = Map.Make (Slack_app)
@@ -39,6 +40,7 @@ let not_started =
   ; ready = None
   ; workspace_id = None
   ; startup_error = None
+  ; granted_scopes = None
   }
 
 let table : table Atomic.t =
@@ -420,6 +422,7 @@ type keeper_app_snapshot = {
   entry : Slack_app.keeper_app_entry;
   gateway_state : Slack_gateway_state.connection_state;
   workspace_id : string option;
+  granted_scopes : string list option;
 }
 
 type apps_snapshot = {
@@ -441,6 +444,7 @@ let snapshot () =
          ; entry = entry_of_slot slot
          ; gateway_state = app_entry.connection
          ; workspace_id = app_entry.workspace_id
+         ; granted_scopes = app_entry.granted_scopes
          })
   in
   let stray_files, folder_unread =
@@ -491,6 +495,26 @@ let route_token ~keeper_name : (Slack_app.keeper_route * string, Slack_app.token
         match Env_config_slack.bot_token_opt () with
         | Some token -> Ok (Slack_app.Shared_rows, token)
         | None -> Error Slack_app.Shared_token_unset)))
+
+type chosen_route_error =
+  | Token_unavailable of Slack_app.token_error
+  | Route_changed
+
+let same_route chosen current =
+  match chosen, current with
+  | Slack_app.Own_app, Slack_app.Own_app | Slack_app.Shared_rows, Slack_app.Shared_rows -> true
+  | Slack_app.Own_app, Slack_app.Shared_rows | Slack_app.Shared_rows, Slack_app.Own_app -> false
+
+let token_for_chosen_route ~keeper_name ~chosen =
+  match route_token ~keeper_name with
+  | Error error -> Error (Token_unavailable error)
+  | Ok (current, token) -> if same_route chosen current then Ok token else Error Route_changed
+
+let chosen_route_error_to_string = function
+  | Token_unavailable error -> Slack_app.token_error_to_string error
+  | Route_changed ->
+    "Slack route changed between target validation and token selection; refusing to use the \
+     other app's bot token"
 
 (* A check is for the named app, not the Keeper's current delivery route.
    Fetch both fields in one snapshot and never substitute the shared app. *)
@@ -625,3 +649,8 @@ let set_workspace_id app next =
 let set_startup_error app next =
   let previous = update_entry app (fun entry -> { entry with startup_error = next }) in
   if not (Option.equal String.equal previous.startup_error next) then announce ()
+
+let set_granted_scopes app next =
+  let previous = update_entry app (fun entry -> { entry with granted_scopes = next }) in
+  if not (Option.equal (List.equal String.equal) previous.granted_scopes next) then
+    announce ()

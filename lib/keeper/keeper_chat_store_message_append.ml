@@ -417,6 +417,8 @@ let append_user_message_once
       ?conversation_id
       ?external_message_id
       ?workspace_id
+      ?sender_workspace_id
+      ?dashboard_sender
       ?speaker
       ?(mention_policy = Parse_mentions)
       ?(disposition = Conversation)
@@ -464,6 +466,8 @@ let append_user_message_once
         ?conversation_id
         ?external_message_id
         ?workspace_id
+        ?sender_workspace_id
+        ?dashboard_sender
         ?speaker
         ~mentions:(match disposition, mention_policy with
           | (Passive_row | Fork_exchange | Reaction_row _), (Parse_mentions | Passive_context) -> []

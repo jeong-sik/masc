@@ -483,13 +483,28 @@ recordings before adding their IDs. If the configuration cannot be read or
 the original duration is unknown, the receiver omits the alternatives.
 Removing a group withdraws its alternatives on the next live update.
 
+A host can also name the same recording when picking a song. `radio_speak`,
+`radio_play`, `radio_standby_reply` and a reselect in `radio_script_revise`
+take `same_recording`: one or two catalog IDs from `radio_search`, at most one
+Apple Music ID and one YouTube ID. The station keeps the list with that pick
+only. It accepts an ID that is in the catalog, belongs to another service
+than the pick and differs from it by at most `same_recording_seconds` whole
+seconds (`[station]`, default 1, at most 10). The reply lists the accepted IDs
+and each refused ID with its reason. The receiver offers the accepted IDs for
+that slot after any `[[recordings]]` group, which keeps its own service. A
+host's list never opens a local or vault file. It is withdrawn with the groups
+when the configuration cannot be read. To see how hosts use it, run
+`python3 same_recording_report.py <state>/radio.sqlite3` from the add-on
+folder. It counts named copies, refusals by reason and Apple Music listening
+by Apple-connected receivers over the last 72 hours.
+
 Local and vault IDs are also supported. For a local file, point `--music-dir`
 at the approved directory when installing the worker. For each local ID add
 `[recordings.local_sha256]` immediately below that group, with each quoted
 local ID as a key and the SHA-256 of the audio file as its value. This binds
 the approval to its contents even when a new file replaces the same path.
 That digest also applies when the public player opens the local ID directly.
-The receiver skips catalog alternatives whose duration in whole seconds
+The receiver skips `[[recordings]]` alternatives whose duration in whole seconds
 differs from the scheduled recording, even if a handover cuts the slot short.
 A standalone provider stage cue
 uses the same selection until a segment takes precedence.
@@ -913,7 +928,7 @@ next hourly ad or campaign and before the programme ends:
 1. One clip of the reel with `kind = "ad"`, at any minute: the one aired
    longest ago on that channel, on the hour or between chapters, and one that
    never aired first. It takes no hourly minute and does not start an hourly
-   ad's four-hour rest. An hourly ad or campaign that airs after the chapter's
+   ad's `timed_rest_seconds` rest. An hourly ad or campaign that airs after the chapter's
    end stands for it. If neither the song nor the next unit fits between this
    ad and an hourly one ahead, it is left out and the hourly one stands for it.
 2. The first eight bars of the channel's signal, counted as 4/4 at its `bpm`.
@@ -1139,8 +1154,8 @@ channel. A preview consumes no time. A skipped start still counts across
 restarts. The default is 0 and the maximum is 3,600 seconds.
 
 To air one notice at set times instead, list minutes of the hour under
-`[station]`, for example `timed_minutes = [0, 30]`. Each minute opens an
-eight-minute window. The first gap inside it airs one station ID or promo
+`[station]`, for example `timed_minutes = [0, 30]`. Each minute opens a
+window of `timed_window_seconds` (default 480, from 60 to 1,800). The first gap inside it airs one station ID or promo
 ahead of any song, if the channel has one that fits. A timed advert or campaign that is due or has started in
 that window takes its place. Notices rest at every other time, and
 introduced station originals and the music reserve below cover a quiet
@@ -1153,10 +1168,36 @@ that wait.
 
 Without notices the station is quiet when nothing fits before a timed spot
 or the end of a programme, and between windows once every song has aired
-and no reserve is set up. Set `panel_pickup_hold_seconds` as well, or a
-guest's reply keeps songs off the air until the presenter returns. Windows
-must be more than eight minutes apart. The default is an empty list, which
+and no reserve is set up. A guest's reply keeps songs off the air for
+`panel_pickup_hold_seconds` while the presenter is away. Windows
+must be further apart than `timed_window_seconds`. The default is an empty list, which
 keeps notices as ordinary fill.
+
+With `timed_minutes`, every timed advert and campaign in `station-breaks.json`
+must name one of those minutes. Otherwise the station refuses the library and
+airs only its IDs until the library or the list changes. After it airs, a
+timed advert or campaign rests on that channel for `timed_rest_seconds`
+(default 14,400, from 0 to 86,400).
+
+### Comparing the clock with its model
+
+The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
+with `--decide <path to masc-radio-decide>` to compare the two first. Airing does
+not change. In each channel's tick, once what had to end has ended and before
+anything new starts, the worker sends the channel's state to
+`masc-radio-decide`. After the tick it appends one JSON line to
+`clock-shadow.jsonl` in the state folder whenever the clock's choice or the
+model's choice changes. A segment that changed between two ticks, such as a
+`radio_control` stop, gets its own line. An answer that does not arrive within
+`decide_timeout_seconds` (default 0.2, above 0 and at most 0.2) is recorded as
+missing, and the program starts again. A program built from another version
+names other keys on its first line and is never asked.
+
+`python3 clock_report.py <state folder>/clock-shadow.jsonl` reads the log.
+For each line where the two choices differ, it names the rows of the RFC's §6.1
+table that describe it. It lists every difference no row describes, every state the
+model refused, every state error and every line it cannot read. It exits with
+status 0 only when there are none.
 
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than
@@ -1280,15 +1321,15 @@ channel or month filter includes every channel or month. Empty filters are
 invalid. Keep one unrestricted ID in the plan for a short cut to the next
 programme. The clock can shorten that ID at handover.
 
-Within eight minutes of a scheduled minute the desk can use an idle boundary
+Within `timed_window_seconds` of a scheduled minute the desk can use an idle boundary
 or a completed song before a host line. A live conversation, a request from
 the current programme or too little time left defers the insert. Earlier
 requests stay in the inbox and take priority again during review or when a
 reply is queued. This also applies to weather reports. Without scheduled
 handovers, every pending request takes priority. Missed slots expire.
 The ledger prevents double delivery in the same slot across worker restarts.
-The same ad or campaign recording has a four-hour rest between slots per
-channel. Spot selection cannot fix the presenter's choice of the next song.
+The same ad or campaign recording rests `timed_rest_seconds` (four hours by
+default) between slots per channel. Spot selection cannot fix the presenter's choice of the next song.
 
 Run the preparation command with `--stage-only` to review
 `station-breaks.next.json` before replacing the active file on the same
@@ -1394,7 +1435,7 @@ local `first_slot` and `last_slot`, `minute`, material `kinds`, number of
 `slots`, distinct `recordings` and the minimum number `missing`. A campaign
 and ad sharing one minute compete for one slot. The check starts on the
 current local date, carries across programme and month boundaries and allows
-for the whole eight-minute grace period. Only scheduled minutes with an
+for the whole `timed_window_seconds` grace period. Only scheduled minutes with an
 eligible recording that fits at the start count. It makes no assumptions
 about which recording the presenter will hear. An empty list means the
 check found no definite shortage. Check the actual playout log for delivery.
@@ -1624,15 +1665,14 @@ be present. A report must finish within five minutes of retrieval. A ready
 weather report goes first. Queued items, guest exchanges, requests and timed
 promotions retain their priority. Removing the file withdraws unplayed reports.
 
-A scheduled station can set `request_hold_seconds = 180` under `[station]`
-to resume timed spots, reports and eligible reserve songs after three minutes
-if a request still has no reply in progress. Each new arrival gets its own
-wait. Zero keeps the current programme's priority for the whole slot. The
-maximum is 3600 seconds. Channels without a schedule keep their usual priority.
+On a scheduled channel, timed spots, reports and eligible reserve songs
+resume once a request has waited `request_hold_seconds` under `[station]`
+with no reply in progress. Each new arrival gets its own wait. The default
+is 180 seconds, from 1 to 3,600. Channels without a schedule keep their usual priority.
 The request remains pending and visible to its presenter, even when the
 panel preparation and request reminders appear together. Replies in review,
 revision, live synthesis or the queue still take priority over station filler.
-With a positive hold, reserve music skips recordings explicitly selected in
+Reserve music skips recordings explicitly selected in
 pending requests, including known equivalents. The presenter still handles
 free-text requests. Reserve music never marks a request as answered.
 
@@ -2628,16 +2668,14 @@ only the part of the cue needed for that gap. A notice that fits still
 plays in full. The cue does not count against song or notice rotation.
 Without a prepared cue the existing station ID rules apply.
 
-When the presenter does not return after the guest speaks and only
-station notices air, set `panel_pickup_hold_seconds` under `[station]` to
-end that wait. Once that many seconds have passed since the guest signed
-off, station originals, automatic songs and the reserve song air in their
+When the presenter does not return after the guest speaks,
+`panel_pickup_hold_seconds` under `[station]` ends that wait. Once that many
+seconds have passed since the guest signed off, station originals, automatic songs and the reserve song air in their
 usual order. A station original that has started plays to its end, so the
 presenter's next line follows it. A song the station chose leaves the
 conversation open, so a follow-up already in review still airs after it.
 A relief host may also introduce a song once the wait ends.
-The default 0 waits for the presenter
-without a limit. The maximum is 3,600 seconds. The wait while an
+The default is 30 seconds, from 1 to 3,600. The wait while an
 invitation is live is not affected.
 
 Presenters can read `radio_status.channel.today`, guests can read

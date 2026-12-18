@@ -1,6 +1,6 @@
 (** Cross-suite composition, weak-fairness drain liveness, operator-act
     ticket coupling, counterexamples, and reachable executions. *)
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 From MascWriterQuestion Require WriterQuestionLaws.
 From MascWriterRegistry Require WriterRegistryLaws.
 From MascLibrarianBottom Require LibrarianBottomLaws.
@@ -43,10 +43,10 @@ Inductive reply :=
 Definition is_reserved (b : bool) := b.
 Definition failed_reply (_ : unit) := Transient_rest.
 
-Local Notation c_state := (@P.Completion.state reply).
-Local Notation c_outcome := (P.Completion.outcome reply bool).
-Local Notation c_resolve := (@P.Completion.resolve reply bool is_reserved failed_reply).
-Local Notation c_step := (@P.Completion.step reply bool is_reserved failed_reply).
+Local Abbreviation c_state := (@P.Completion.state reply).
+Local Abbreviation c_outcome := (P.Completion.outcome reply bool).
+Local Abbreviation c_resolve := (@P.Completion.resolve reply bool is_reserved failed_reply).
+Local Abbreviation c_step := (@P.Completion.step reply bool is_reserved failed_reply).
 
 Inductive phase :=
   | Non_running
@@ -2433,11 +2433,11 @@ Module Seen := MascWriterObservation.Composition.Served.
 
 Section Ticket.
 Context {A X : Type} (reserved : X -> bool) (failed : unit -> A).
-Local Notation state := (@C.state A).
-Local Notation event := (@C.event A X).
-Local Notation outcome := (C.outcome A X).
-Local Notation resolve := (@C.resolve A X reserved failed).
-Local Notation step := (@C.step A X reserved failed).
+Local Abbreviation state := (@C.state A).
+Local Abbreviation event := (@C.event A X).
+Local Abbreviation outcome := (C.outcome A X).
+Local Abbreviation resolve := (@C.resolve A X reserved failed).
+Local Abbreviation step := (@C.step A X reserved failed).
 
 (** The one event of the ticket that reaches the writer's state: the
     loop takes the posted result. *)
@@ -2482,7 +2482,7 @@ Inductive run_with (rule : event -> state -> V.state -> V.state -> Prop)
 Arguments Out {rule w} _.
 Arguments Posted {rule answer a n w} _ _.
 Arguments Later {rule s called done w e t v} _ _ _.
-Local Notation run := (run_with moves).
+Local Abbreviation run := (run_with moves).
 
 Lemma position s called done w :
   run s called done w ->

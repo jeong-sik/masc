@@ -413,6 +413,16 @@ export interface PatchbayTemplate {
   readonly card: PatchbayTemplateCard | null
 }
 
+/** What a `[[walks]]` table may hold, as the server's walk laws list it. */
+export interface PatchbayWalkVocabulary {
+  /** Every name a walk's `tools` may hold. */
+  readonly tools: readonly string[]
+  /** Every value a walk's `memory` may take. */
+  readonly memories: readonly string[]
+  /** The Keepers a walk may borrow: the Operator Keepers. Empty for a caller who is not an operator. */
+  readonly hostKeepers: readonly string[]
+}
+
 export interface PatchbaySnapshot {
   readonly groups: readonly PatchbayGroup[]
   readonly refusedGroups: readonly PatchbayRefusedFile[]
@@ -428,6 +438,7 @@ export interface PatchbaySnapshot {
   /** Every out jack the server offers on this rack, with whether something rings it. */
   readonly outJacks: readonly PatchbayOutJack[]
   readonly configuredKeeperNames?: readonly string[]
+  readonly walkVocabulary?: PatchbayWalkVocabulary
   readonly aiCoverAvailable?: boolean
   readonly goalThroughput: PatchbayGoalThroughput
   /** Why the server could not read the passage record the cables' last passes and queued rows come from; null when it read it. */
@@ -465,6 +476,9 @@ export type ParsedOutPort =
   | { readonly kind: 'schedule_tick' }
   | { readonly kind: 'addon_output'; readonly outputId: string }
   | { readonly kind: 'addon_action_completed'; readonly actionId: string }
+  | { readonly kind: 'walk_answered' | 'walk_blocked' | 'walk_failed' }
+  /** A Slack guest wrote to the Keeper. The guest inbox reads the cable; no event is routed for it. */
+  | { readonly kind: 'guest_message' }
 
 export type ParsedInPort =
   | { readonly kind: 'keeper_inbox' }
@@ -476,6 +490,9 @@ export type ParsedInPort =
   | { readonly kind: 'fusion_deliberate' }
   | { readonly kind: 'addon_refresh' }
   | { readonly kind: 'addon_act'; readonly actionId: string }
+  | { readonly kind: 'walk_run' }
+  /** The answer of the walk the Keeper's guest messages run, sent to the guest's thread. */
+  | { readonly kind: 'guest_reply' }
 
 export interface ParsedOutJack {
   readonly raw: string
@@ -583,6 +600,19 @@ function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | nu
     }
   }
 
+  if (owner.kind === 'walk') {
+    switch (name) {
+      case 'answered':
+        return { kind: 'walk_answered' }
+      case 'blocked':
+        return { kind: 'walk_blocked' }
+      case 'failed':
+        return { kind: 'walk_failed' }
+      default:
+        return null
+    }
+  }
+
   if (owner.kind === 'addon') {
     if (name === 'all') return { kind: 'all' }
     if (name.startsWith('action_completed:')) {
@@ -660,6 +690,8 @@ function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | nu
       return owner.kind === 'group'
         ? { kind: 'group_all_idle' }
         : null
+    case 'guest_message':
+      return owner.kind === 'keeper' ? { kind: 'guest_message' } : null
     default:
       return null
   }
@@ -683,7 +715,12 @@ function parseInPort(target: ParsedModuleAddr, name: string): ParsedInPort | nul
     return name === 'deliberate' ? { kind: 'fusion_deliberate' } : null
   }
 
+  if (target.kind === 'walk') {
+    return name === 'run' ? { kind: 'walk_run' } : null
+  }
+
   if (name === 'inbox') return { kind: 'keeper_inbox' }
+  if (name === 'guest_reply') return target.kind === 'keeper' ? { kind: 'guest_reply' } : null
   if (name === 'dispatch_one') return { kind: 'group_dispatch_one' }
   if (name === 'route_owner') return { kind: 'group_route_owner' }
   if (name === 'broadcast') return { kind: 'group_broadcast' }
@@ -752,6 +789,8 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
     case 'fusion_deliberate': return { kind: 'port', label: shortPortLabel('deliberate') }
     case 'addon_refresh': return { kind: 'port', label: shortPortLabel('refresh') }
     case 'addon_act': return { kind: 'port', label: '실행 요청' }
+    case 'walk_run': return { kind: 'port', label: portLabelOn('walk', 'run') }
+    case 'guest_reply': return { kind: 'port', label: shortPortLabel('guest_reply') }
   }
 }
 
@@ -764,7 +803,12 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
 function carriesPayloadRef(port: ParsedOutPort): boolean {
   switch (port.kind) {
     case 'group_all_idle':
+    // A block or a failure stored no answer, and a guest's message is no stored record.
+    case 'walk_blocked':
+    case 'walk_failed':
+    case 'guest_message':
       return false
+    case 'walk_answered':
     case 'board_event':
     case 'goal_event':
     case 'task_submitted':
@@ -819,7 +863,7 @@ export function parseSwitchBranches(utility: PatchbayUtility): readonly { readon
 }
 
 interface TurnlessNode {
-  readonly kind: 'utility' | 'addon' | 'fusion'
+  readonly kind: 'utility' | 'addon' | 'fusion' | 'walk'
   readonly key: string
 }
 
@@ -837,6 +881,9 @@ function turnlessNodeOf(addr: ParsedModuleAddr, scope: string): TurnlessNode | n
       return { kind: 'utility', key: `u:${scope.length}:${scope}:${addr.id}` }
     case 'fusion':
       return { kind: 'fusion', key: `f:${addr.id}` }
+    case 'walk':
+      // A walk is the patch's own, as a utility is, and runs without a Keeper turn.
+      return { kind: 'walk', key: `w:${scope.length}:${scope}:${addr.id}` }
     case 'addon':
       // Add-ons are shared across enabled peer patches; length-prefix runId.
       return { kind: 'addon', key: `a:${addr.runId.length}:${addr.runId}:${addr.installationId}` }
@@ -927,15 +974,27 @@ function detectTurnlessCycle(
   return null
 }
 
-export function hasAddonActCable(cables: readonly Pick<PatchbayCable, 'toJack'>[]): boolean {
-  return cables.some((c) => parseInJack(c.toJack)?.port.kind === 'addon_act')
-}
-
+/** As the server's `Patchbay_toml.needs_operator_authority`: a walk, or a cable into a port that acts for a Keeper or
+ *  an Add-on. A fusion seat is the dashboard's way of writing such a cable. */
 export function patchRequiresOperatorAuthority(
-  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'> & Partial<Pick<PatchbayPatch, 'utilities'>>,
+  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'> & Partial<Pick<PatchbayPatch, 'utilities' | 'walks'>>,
 ): boolean {
   return patch.operatorAuthority || patch.utilities?.some(isFusionSeat) === true
-    || hasAddonActCable(patch.cables) || patch.cables.some((cable) => parseInJack(cable.toJack)?.port.kind === 'fusion_deliberate')
+    || (patch.walks !== undefined && patch.walks.length > 0)
+    || patch.cables.some((cable) => inPortNeedsOperatorAuthority(parseInJack(cable.toJack)?.port.kind))
+}
+
+/** Whether the cable carries a guest's message or the answer to it. As `Patchbay_signal.validate_guest_cable`: the
+ *  guest inbox reads which walk such a cable names, not whether a condition on it holds, so the server refuses a
+ *  filter or a gate on one. */
+export function carriesGuest(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>): boolean {
+  return parseOutJack(cable.fromJack)?.port.kind === 'guest_message'
+    || parseInJack(cable.toJack)?.port.kind === 'guest_reply'
+}
+
+/** As `Patchbay_first_class.requires_operator_authority_in_port`: these ports act for a Keeper or an Add-on. */
+function inPortNeedsOperatorAuthority(kind: ParsedInPort['kind'] | undefined): boolean {
+  return kind === 'addon_act' || kind === 'fusion_deliberate' || kind === 'walk_run' || kind === 'guest_reply'
 }
 
 export interface ConnectJackOptions {
@@ -1023,8 +1082,17 @@ export function canConnectJacks(
       if (!carriesPayloadRef(from.port)) return { ok: false, reason: 'incompatible_payload_ref' }
       break
     case 'keeper':
-      if (to.port.kind !== 'keeper_inbox') {
+      if (to.port.kind === 'guest_reply') {
+        if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
+      } else if (to.port.kind !== 'keeper_inbox') {
         return { ok: false, reason: 'incompatible_module_port' }
+      }
+      break
+    case 'walk':
+      if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
+      // A walk reads the record its event points at. A guest's message brings the conversation itself.
+      if (from.port.kind !== 'guest_message' && !carriesPayloadRef(from.port)) {
+        return { ok: false, reason: 'incompatible_payload_ref' }
       }
       break
     case 'group':
@@ -1101,7 +1169,7 @@ export function rejectReasonCode(reason: JackRejectReason): string {
     case 'combinational_cycle':
       return '즉시 순환 금지'
     case 'turnless_addon_cycle':
-      return 'Add-on 즉시 순환 금지'
+      return 'Add-on·walk 즉시 순환 금지'
     case 'incompatible_payload_ref':
       return '참조 데이터 불일치'
     case 'operator_authority_required':
@@ -1314,8 +1382,8 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     }
   }
 
-  // The editor does not edit walks, so it writes back what it read: a save
-  // that left them out would drop them from the file.
+  // Every walk is written, one the editor did not touch too: a save that left
+  // one out would drop it from the file.
   for (const walk of patch.walks) {
     lines.push('')
     lines.push('[[walks]]')
@@ -1353,10 +1421,22 @@ export function renderPatchToml(patch: PatchbayPatch): string {
  * so a bay left with none is removed too.
  */
 export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string): PatchbayPatch {
-  const address = moduleAddrKey({ kind: 'utility', id: utilityId })
+  const cleared = withoutModule(patch, moduleAddrKey({ kind: 'utility', id: utilityId }))
+  return { ...cleared, utilities: cleared.utilities.filter((u) => u.id !== utilityId) }
+}
+
+/**
+ * Removes a walk as `removeUtilityFromPatch` removes a utility. A walk that names it as its reviewer keeps
+ * the name: the walk's form says the patch no longer declares it, and the operator chooses what reviews it.
+ */
+export function removeWalkFromPatch(patch: PatchbayPatch, walkId: string): PatchbayPatch {
+  const cleared = withoutModule(patch, moduleAddrKey({ kind: 'walk', id: walkId }))
+  return { ...cleared, walks: cleared.walks.filter((w) => w.id !== walkId) }
+}
+
+function withoutModule(patch: PatchbayPatch, address: string): PatchbayPatch {
   return {
     ...patch,
-    utilities: patch.utilities.filter((u) => u.id !== utilityId),
     cables: patch.cables.filter((c) => !cableTouches(c, address)),
     mounted: (patch.mounted ?? []).filter((m) => m !== address),
     bays: (patch.bays ?? [])
@@ -1705,6 +1785,22 @@ export function shortPortLabel(port: string): string {
   }
 }
 
+/** A walk's ports by what the walk did. The names are common words: a goal has a `blocked` phase and an Add-on names
+ *  its outputs itself, so they read this way on a walk only. */
+function walkPortLabel(port: string): string | null {
+  switch (port) {
+    case 'run': return '실행'
+    case 'answered': return '답함'
+    case 'blocked': return '검토에서 막힘'
+    default: return null
+  }
+}
+
+/** A port's name as the module that owns it means it; `owner` is null when the module's address does not parse. */
+export function portLabelOn(owner: ParsedModuleAddr['kind'] | null, port: string): string {
+  return (owner === 'walk' ? walkPortLabel(port) : null) ?? shortPortLabel(port)
+}
+
 /** A tool's name as a card shows it. Only the host's own `masc_` is dropped: an Add-on's prefix says whose tool it is. */
 export function humanToolName(toolName: string): string {
   return toolName.replace(/^masc_/, '').replace(/_/g, ' ')
@@ -1731,6 +1827,7 @@ export function humanModuleTitle(
     case 'tool':
       return humanToolName(addr.name)
     case 'schedule':
+    case 'walk':
       return addr.id
     case 'addon':
       return addr.installationId
@@ -1755,7 +1852,7 @@ export function shortJackLabel(
         : event === 'phase_changed' ? '단계 변경' : GOAL_PHASE_LABELS[event]
       return `${mod} · ${label}`
     }
-    const port = shortPortLabel(out.portName)
+    const port = portLabelOn(out.owner.kind, out.portName)
     if (out.owner.kind === 'domain') {
       if (out.port.kind === 'all') return `${mod} 전체`
       return out.owner.source === 'board' ? `${mod} · ${port}` : port
@@ -1765,7 +1862,7 @@ export function shortJackLabel(
   const inp = parseInJack(jack)
   if (inp !== null) {
     const mod = humanModuleTitle(inp.target, groupNameById, utilById)
-    const port = shortPortLabel(inp.portName)
+    const port = portLabelOn(inp.target.kind, inp.portName)
     if (inp.target.kind === 'group') return `${mod} (${port})`
     if (inp.target.kind === 'utility' && inp.port.kind === 'utility_trigger') return mod
     return `${mod} · ${port}`
@@ -1831,7 +1928,7 @@ export function buildFlowSummaryChips(
   const compactFrom = (jack: string): string => {
     const out = parseOutJack(jack)
     if (out === null) return jack
-    const port = shortPortLabel(out.portName)
+    const port = portLabelOn(out.owner.kind, out.portName)
     if (out.owner.kind === 'domain') return shortJackLabel(jack)
     if (out.owner.kind === 'utility') {
       const util = utilById.get(out.owner.id)
@@ -1848,7 +1945,7 @@ export function buildFlowSummaryChips(
   const compactTo = (jack: string): string => {
     const inp = parseInJack(jack)
     if (inp === null) return jack
-    const port = shortPortLabel(inp.portName)
+    const port = portLabelOn(inp.target.kind, inp.portName)
     if (inp.target.kind === 'group') {
       const name = groupNameById.get(inp.target.id) ?? inp.target.id
       if (inp.port.kind === 'group_route_owner') return `${name} (원 작성자)`
@@ -1861,6 +1958,8 @@ export function buildFlowSummaryChips(
       return util ? utilityKindLabel(util.kind) : inp.target.id
     }
     if (inp.target.kind === 'addon') return `${inp.target.installationId} ${port}`
+    // An answer to a guest does not reach the Keeper's turn, so the Keeper's name alone would read as a wake.
+    if (inp.port.kind === 'guest_reply') return `${humanModuleTitle(inp.target, groupNameById, utilById)} ${port}`
     return humanModuleTitle(inp.target, groupNameById, utilById)
   }
 

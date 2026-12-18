@@ -12,8 +12,8 @@ let entry =
 ;;
 
 let receipt =
-  [ "schema", `String "masc.rocq.verification.v1"; "verified_at", `Int 100
-  ; "coqc", `String "Coq 8.20.1"; "ocaml", `String "5.3.0"; "inputs_sha256", `String digest
+  [ "schema", `String "masc.rocq.verification.v2"; "verified_at", `Int 100
+  ; "prover", `String "The Rocq Prover, version 9.3.1"; "ocaml", `String "5.3.0"; "inputs_sha256", `String digest
   ; "suites", `List [`Assoc entry] ]
 ;;
 

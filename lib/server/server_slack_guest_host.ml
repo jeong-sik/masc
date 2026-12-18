@@ -17,9 +17,10 @@ let recheck (received : Line.received) : Message.recheck =
     | Conversation.Direct_message -> Access.Direct_message
     | Conversation.Thread (_ : string) -> Access.Channel { team_id = Some team_id; channel_id }
   in
+  let environment = Runtime_account_access.keeper_access_environment () in
   let decision =
     Access.decide
-      (Runtime_account_access.keeper_access_environment ())
+      environment
       ~keeper:engine_name
       ~sender_team_id
       ~sender_user_id:(Authz_types.Slack_user_id.to_string sender_user)
@@ -34,10 +35,8 @@ let recheck (received : Line.received) : Message.recheck =
   | Access.Not_linked
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Guest_refused { linked = _; refusal = _ } ->
-    let link_page =
-      Gate.link_page_url ~base_url:(Env_config_core.masc_http_base_url_opt ()) ~sender_team_id
-    in
-    let verdict = Gate.verdict ~path:Gate.Turn ~link_page decision in
+    let asked = Gate.asked ~environment ~keeper_name:engine_name ~sender_team_id ~place in
+    let verdict = Gate.verdict ~path:Gate.Turn ~asked decision in
     (match verdict with
      | Gate.Admitted | Gate.Guest_admitted (_ : Authz_types.Slack_guest_grant_id.t) ->
        Message.Still_admitted

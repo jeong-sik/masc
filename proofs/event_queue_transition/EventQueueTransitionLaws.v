@@ -14,7 +14,7 @@
       computation from list lengths, WAL and snapshot codecs, and error
       message formatting. *)
 
-From Coq Require Import List Bool.
+From Stdlib Require Import List Bool.
 Import ListNotations.
 
 (** The three durable pending-transition kinds. Replay classification is

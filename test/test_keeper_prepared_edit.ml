@@ -120,7 +120,7 @@ let batch env config meta recovery inputs =
   dispatch env [tool] calls
 ;;
 
-let public_bundle ?(sourceful = true) ?(include_write = false) env sw config meta recovery operation =
+let public_bundle ?(sourceful = true) env sw config meta recovery operation =
   Masc_test_deps.with_workspace config.Workspace.base_path @@ fun () ->
   Config_dir_resolver.reset ();
   Eio.Switch.on_release sw Config_dir_resolver.reset;
@@ -141,9 +141,7 @@ let public_bundle ?(sourceful = true) ?(include_write = false) env sw config met
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~keeper_turn_id:13 ~turn:2 ();
   let descriptor = match Keeper_tool_descriptor.find_id "agent.edit_file" with
     | Some value -> value | None -> fail "canonical public Edit descriptor is absent" in
-  let write_descriptor = match Keeper_tool_descriptor.find_id "agent.write_file" with
-    | Some value -> value | None -> fail "canonical public Write descriptor is absent" in
-  let descriptors = descriptor :: (if include_write then [write_descriptor] else []) in
+  let descriptors = [descriptor] in
   let snapshot =
     Skill_catalog_snapshot.config_unreadable ~detail:"tool-only fixture has no shared Skill source" in
   let catalog, diagnostics = Keeper_skill_catalog.of_snapshot ~descriptors snapshot in
@@ -154,7 +152,7 @@ let public_bundle ?(sourceful = true) ?(include_write = false) env sw config met
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot ~descriptors snapshot) in
   let causal = Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 13)
       ~initial:(`Assoc ["task_id", `String task.task_id]) in
-  let bundle = Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~config ~meta
+  let bundle = Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~principal:None ~config ~meta
       ~publication_recovery:recovery ~capability_surface:surface ~clock:env#clock ~gate_context:causal
       ?turn_ctx_cell:(if sourceful then Some cell else None)
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"public Edit feature fixture") () |> Result.get_ok in
@@ -636,52 +634,6 @@ let test_unprepared_edit_holds_no_directory () =
     (open_descriptor_count () > after)
 ;;
 
-let test_public_write_descriptors_limit_three_disjoint_edits () =
-  fixture @@ fun env sw config meta recovery root ->
-  public_bundle ~include_write:true env sw config meta recovery @@ fun _meta _task _cell _causal bundle ->
-  let find_tool name =
-    List.find_opt (fun (tool : Agent_core.Tool.t) -> String.equal tool.schema.name name)
-      bundle.Keeper_tools_agent_core.tools
-  in
-  (match find_tool "Edit", find_tool "Write" with
-   | Some edit, Some write ->
-     check (option int) "public Edit declares two" (Some 2) (Agent_core.Tool.max_concurrency edit);
-     check (option int) "public Write declares two" (Some 2) (Agent_core.Tool.max_concurrency write)
-   | _ -> fail "public Edit/Write descriptors are missing");
-  List.iter
-    (fun (path, contents) -> write path contents)
-    [ Filename.concat root "limited-a/file", "a-before"
-    ; Filename.concat root "limited-b/file", "b-before"
-    ; Filename.concat root "limited-c/file", "c-before"
-    ];
-  let active = ref 0 and peak = ref 0 and completed = ref 0 in
-  let rows =
-    FS.For_testing.with_before_write_authorization
-      (fun () ->
-         incr active;
-         peak := max !peak !active;
-         Eio.Time.sleep env#clock 0.005;
-         decr active;
-         incr completed)
-      (fun () ->
-         dispatch env bundle.Keeper_tools_agent_core.tools
-           (public_calls
-              [ public_args (Filename.concat root "limited-a/file") "a-before" "a-after"
-              ; public_args (Filename.concat root "limited-b/file") "b-before" "b-after"
-              ; public_args (Filename.concat root "limited-c/file") "c-before" "c-after"
-              ]))
-  in
-  check int "all three public edits complete" 3 (List.length rows);
-  check int "all three effects settle" 3 !completed;
-  check int "actual public scheduler permits two disjoint writes" 2 !peak;
-  List.iter
-    (fun (path, expected) -> check string "actual file contents" expected (read path))
-    [ Filename.concat root "limited-a/file", "a-after"
-    ; Filename.concat root "limited-b/file", "b-after"
-    ; Filename.concat root "limited-c/file", "c-after"
-    ]
-;;
-
 let () = run "prepared actual file resources"
   ["prepared Write", [
     test_case "prepared future writes consume current predecessor state" `Quick
@@ -702,8 +654,6 @@ let () = run "prepared actual file resources"
     test_case "caller cancellation releases prepared Edit" `Quick test_cancelled_prepared_edit_releases_for_a_later_call;
     test_case "an unprepared Edit holds no directory" `Quick test_unprepared_edit_holds_no_directory];
     "actual public bundle and SDK", [
-      test_case "public write descriptors cap three disjoint edits at two" `Quick
-        test_public_write_descriptors_limit_three_disjoint_edits;
       test_case "hard-link entries retain backend mutation order" `Quick
         (test_object_aliases_retain_backend_mutation_order ~spelling_alias:false);
       test_case "filesystem spelling aliases retain backend mutation order" `Quick

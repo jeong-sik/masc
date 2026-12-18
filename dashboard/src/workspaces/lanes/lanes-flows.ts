@@ -182,6 +182,7 @@ function stationOf(
     case 'goal':
     case 'tool':
     case 'schedule':
+    case 'walk':
       return { address, title, lamp: { kind: 'none' } }
   }
 }

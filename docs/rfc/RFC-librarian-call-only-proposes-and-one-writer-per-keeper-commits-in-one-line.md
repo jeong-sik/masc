@@ -2188,7 +2188,7 @@ changelog 는 「Fresh state required」 제목 아래 한 문장이다. 무엇�
 
 **e. 반영 경로의 판정자.** `Typesafeai_librarian_preflight`, `bin/masc_librarian_preflight_eval.ml`, TUI 의 preflight 표시, `absorb_gate` 와 `librarian_preflight` 키.
 
-**f. add-on.** `addons/keeper-librarian/` 와 `addons/tests/test_keeper_librarian.py`. `addons/exact_worker.py` 는 고치지 않는다. Lane Add-on 틀의 서버 쪽에서 지우는 모듈을 직접 부르는 곳은 셋이다(아래 k). 틀이 싣는 add-on 목록에서도 Librarian 이 빠진다. `Lane_addon_carried` 의 `Keeper_librarian` 갈래, `lib/embedded_exact_addons/dune` 의 `embedded_keeper_librarian` 모듈과 규칙, 그 목록 전체를 도는 `exact_addon_setup`, `bin/main_eio.ml` 의 도움말 글, `lane_addon_store.ml` 의 history fence 와 resolution 디렉터리 이름 둘이다. 이 곳들은 지우는 모듈 이름을 부르지 않아서 k 의 목록에 나오지 않는다. 틀은 나머지 add-on 을 그대로 싣는다.
+**f. add-on.** `addons/keeper-librarian/` 와 `addons/tests/test_keeper_librarian.py`. `addons/exact_worker.py` 는 고치지 않는다. Lane Add-on 틀의 서버 쪽에서 지우는 모듈을 직접 부르는 곳은 셋이다(아래 k). 틀이 싣는 add-on 목록에서도 Librarian 이 빠진다. `Lane_addon_carried` 의 `Keeper_librarian` 갈래, `lib/embedded_carried_addons/dune` 의 `embedded_keeper_librarian` 모듈과 규칙, 그 목록 전체를 도는 `carried_addon_setup`, `bin/main_eio.ml` 의 도움말 글, `lane_addon_store.ml` 의 history fence 와 resolution 디렉터리 이름 둘이다. 이 곳들은 지우는 모듈 이름을 부르지 않아서 k 의 목록에 나오지 않는다. 틀은 나머지 add-on 을 그대로 싣는다.
 
 **g. route 와 도구.** 일괄 cleanup route 의 Memory 철회는 쓰는 쪽으로 쓴다(§20 L5t). `memory-journal`, `memory-facts` route 는 저마다 지우거나 반영 기록을 읽게 고친다. `memory-catch-up` route 와 history resolution route 는 L5p 에서 지운다(`server_routes_http_routes_keepers` 의 등록과 그 handler). `bin/masc_librarian_continuity.ml`, `bin/masc_librarian_replay.ml` 은 지운다.
 
@@ -2231,7 +2231,7 @@ changelog 는 「Fresh state required」 제목 아래 한 문장이다. 무엇�
 
 - 지운다: `addons/workspace-curator/` 와 `addons/tests/test_workspace_curator.py`, `workspace_memory_execution_capture`, `workspace_memory_revision`, `server_workspace_memory_addon_validation`, 그리고 세 곳의 `Workspace_curator` 갈래(`Server_tool_request_consumer`, `Lane_addon_carried`, `Lane_run_identity`).
 - `exact_lane_run_registry` 의 `reconcile_original` 도 이 층에서 지운다. `lib/` 와 `bin/` 에 부르는 곳이 없고 시험 하나가 부른다.
-- L10a 와 같은 단위 일곱을 고친다. `lane_addon_carried`, `lib/embedded_exact_addons/dune`, `server_tool_request_consumer`, `server_lane_addon_exact`, `server_unowned_exact_sweep`, `bin/deployment_preflight_helper`, `bin/main_eio` 다. 그래서 L10a 바로 위에 둔다.
+- L10a 와 같은 단위 일곱을 고친다. `lane_addon_carried`, `lib/embedded_carried_addons/dune`, `server_tool_request_consumer`, `server_lane_addon_exact`, `server_unowned_exact_sweep`, `bin/deployment_preflight_helper`, `bin/main_eio` 다. 그래서 L10a 바로 위에 둔다.
 - Librarian 쪽과 다른 것은 실행 기록부다. `Lane_run_identity` 의 `Workspace_curator` 는 실행 기록을 남기는 lane 이다. 그 생성자를 지우면 기록부가 그 lane 의 행을 모르는 lane 으로 읽는다(§18.2 의 3단계). Librarian 의 `librarian_exact` 는 남는다.
 
 ### 19.3 지우는 층에서 다시 확인할 것

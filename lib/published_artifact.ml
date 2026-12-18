@@ -43,6 +43,28 @@ let url ?revision id =
   "/dashboard/#/knowledge/artifacts/" ^ id
   ^ Option.fold ~none:"" ~some:(fun n -> "?revision=" ^ string_of_int n) revision
 
+let shared_view_prefix = "/shared/artifacts/"
+
+let public_url ~public_base ?revision id = public_base ^ url ?revision id
+
+let share_url ~public_base id = public_base ^ shared_view_prefix ^ id
+
+let public_link_fields ~public_base ?revision id =
+  match public_base with
+  | None -> []
+  | Some public_base ->
+    ("public_url", `String (public_url ~public_base id))
+    :: (match revision with
+        | None -> []
+        | Some revision ->
+          [ "public_revision_url", `String (public_url ~public_base ~revision id) ])
+
+let share_fields ~public_base ~shared id =
+  ("shared", `Bool shared)
+  :: (match public_base, shared with
+      | Some public_base, true -> [ "share_url", `String (share_url ~public_base id) ]
+      | Some _, false | None, (true | false) -> [])
+
 let fields allowed json =
   Json_decode_fields.Typed.exact_object_fields ~context:"published artifact" ~allowed json
   |> Result.map_error Json_decode_fields.decode_error_to_string
@@ -107,7 +129,7 @@ let summary_to_json ~id r =
 let list_summary_to_json ~id r =
   summary_to_json ~id { r with body = Tool_output.with_preview r.body "" }
 
-let publication_to_json ?(media_refs = []) ?(missing_media_refs = []) ~id r =
+let publication_to_json ?(media_refs = []) ?(missing_media_refs = []) ~public_base ~id r =
   let missing_fields =
     match missing_media_refs with
     | [] -> []
@@ -128,6 +150,7 @@ let publication_to_json ?(media_refs = []) ?(missing_media_refs = []) ~id r =
      ; "revision_url", `String (url ~revision:r.revision id)
      ; "media_refs", `List (List.map (fun s -> `String s) media_refs)
      ]
+     @ public_link_fields ~public_base ~revision:r.revision id
      @ missing_fields)
 
 let to_json t =

@@ -256,7 +256,7 @@ val submit_refusal_frame :
 val handle_keeper_chat_stream :
   sw:Eio.Switch.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  submitted_by:string ->
+  principal:Authz_types.Principal.t ->
   Mcp_server.server_state ->
   Httpun.Request.t ->
   Http_reqd.t ->
@@ -276,7 +276,11 @@ val handle_keeper_chat_stream :
     queue. The client then reconnects with [since_seq] and gets the
     journaled events back; a queued event whose journal append failed is
     not in the journal and does not come back. A failure of the stream is
-    logged and does not fail [sw]. *)
+    logged and does not fail [sw].
+
+    [principal] is the one the route's gate verified. The operation names
+    it as [submitted_by], and a person as the [dashboard_sender] of a
+    message no other speaker wrote. *)
 
 (** {1 Owner operation turn execution} *)
 
@@ -309,6 +313,10 @@ type turn_submission =
       ; passive_quote : Keeper_chat_store.passive_quote option
           (** What the turn quoted from its conversation's passive rows; its
               user row records it. *)
+      ; dashboard_sender : Authz_types.User_id.t option
+          (** The person the route verified as the message's writer
+              ({!Keeper_chat_operation_payload.decoded_source}); its user row
+              records it. *)
       }
 
 val process_single_turn :
@@ -576,7 +584,6 @@ module For_testing : sig
 
   val canonical_user_attachment_ids : keeper_chat_stream_request -> string list
   val tool_result_attachment_ids :
-    base_path:string ->
     dated_store_root:Dated_jsonl.Store.root ->
     keeper_name:string ->
     execution_id:Ids.Execution_id.t ->

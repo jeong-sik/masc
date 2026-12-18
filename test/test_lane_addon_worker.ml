@@ -1383,7 +1383,7 @@ let test_docker_malformed_image_never_creates () = with_fixture (fun env sw dir 
     (Array.exists (fun file -> Filename.check_suffix file ".json") (Sys.readdir dir)))
 
 let test_native_package_never_reaches_container_control () = with_fixture (fun env sw dir docker ->
-  let native = {(package dir "good") with execution=Types.Host_process {max_reply_bytes=4096}} in
+  let native = {(package dir "good") with execution=Types.Host_process {max_reply_bytes=4096; command_lookup=Types.As_written}} in
   let recorded = ref false in
   let is_refused = function Error (Worker.Invalid_package _) -> true | Ok _ | Error _ -> false in
   check bool "native image inspection is refused before engine control" true

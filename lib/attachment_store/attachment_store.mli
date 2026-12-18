@@ -417,9 +417,10 @@ val prune_evicted_markers : ?retention_seconds:float -> t -> now:float -> (int, 
     the rest of that shard, and of the whole sweep, and returns [Error].
     Returns the number of removed marker files. *)
 
-val extract_att_ids : string -> string list
-(** Scan arbitrary text/JSON/JSONL for canonical [att_<64hex>] identifiers
-    bounded cleanly away from adjacent hexadecimal characters. *)
+val id_of_reference : string -> string option
+(** The attachment id a reference names: the id itself, or its relative
+    {!url_prefix} route with an optional query. Anything else names none; an
+    id is never searched for inside longer text. *)
 
 val referenced_sha256_of_json_text : string -> Set_util.StringSet.t
 (** Extract the set of referenced 64-hex SHA-256 digests named by canonical

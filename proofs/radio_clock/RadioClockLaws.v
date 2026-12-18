@@ -7,7 +7,7 @@
     seconds and from the last occurrence that aired; [history] follows one
     channel over time. *)
 
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 
 (** Live; held, when the station starts nothing of its own (an operator's STOP

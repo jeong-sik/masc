@@ -321,11 +321,14 @@
       동일 저장소 `release/v*` 예외)가 차단한다.
     </work_unit>
     <build_and_ci>
-      PR 은 필수 검사 `changes`·`type-check` 를 자동으로 돌린다. `type-check` 는 `docs/`·`changelog.d/`·`dashboard/` 밖
+      PR 은 필수 검사 `changes`·`type-check`·`rocq-proofs` 를 자동으로 돌린다. `type-check` 는 `docs/`·`changelog.d/`·`dashboard/` 밖
       파일이 바뀌었을 때 `dune build @check` 를 돌리고, native stack 은 최상단 PR 에서 한 번만 돌린다.
       `dashboard/` 안 파일이나 `schema.graphql` 이 바뀐 PR 은 필수가 아닌 `dashboard` 검사가 Relay 검증(`relay:check`),
       대시보드 type-check, 미도달 모듈 검사(`check:unreached`), lint(`oxlint`), 바뀐 `dashboard/` 파일을 가져다 쓰는
       vitest(`vitest related`)를 돌린다(2026-11-27 운영자 요청, 2026-12-07 보강, lint 는 2026-12-16 운영자 요청). native stack 은 이것도 최상단에서 한 번 돌린다.
+      `proofs/`, 추출한 `lib/**/*_laws.ml(i)`, `scripts/ci/tests/test_rocq_*.py`, 이 workflow 나 결정 스크립트가 바뀐 PR 은
+      `rocq-proofs` 검사가 Rocq 증명과 추출 OCaml 일치를 확인한다. native stack 은 최상단에서 한 번 돈다. 다른 PR 에는 건너뜀으로 남는다
+      (2026-12-18 운영자 요청).
       일반 branch push 로는 자동 CI 를 시작하지 않는다. PR 마다 도는 검사는 운영자의 명시 요청 없이 늘리지 않는다.
       운영자가 요청한 main 최소 빌드 관측은 main push 와 30분 주기로 운영 실행 파일 3개, 전체 type-check,
       대시보드 검증·번들 빌드(`relay:check`, `typecheck`, `check:unreached`, `vite build`)를 확인하며,

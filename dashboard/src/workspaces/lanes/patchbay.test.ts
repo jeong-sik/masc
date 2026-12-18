@@ -104,6 +104,9 @@ import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-rel
 import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
+import { WALK_CARD_TEXT } from './patchbay-walk-card'
+import { WALK_FORM_TEXT } from './patchbay-walk-form'
+import { WALK_REFUSED_LEAD, walkLawText } from './patchbay-walk-law'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import {
   readKeeperIdentityConnections,
@@ -651,7 +654,7 @@ describe('patchbay-model', () => {
     expect(renderPatchToml(refreshOnly)).toContain('operator_authority = false')
   })
 
-  it('writes back the walks it read, since the editor does not edit them', () => {
+  it('writes back the walks it read', () => {
     const patch: PatchbayPatch = {
       id: 'with-walk',
       name: 'With walk',
@@ -1013,6 +1016,328 @@ describe('PatchbayRack DOM integration', () => {
     expect(schedule.getByTestId('pb-jack-schedule:radio-clock.out.all')).toBeTruthy()
     expect(schedule.queryByTestId('pb-jack-schedule:radio-clock.out.completed')).toBeNull()
     expect(schedule.queryByTestId('pb-jack-schedule:radio-clock.out.failed')).toBeNull()
+  })
+
+  const guestCable = (id: string, fromJack: string, toJack: string) =>
+    ({ id, fromJack, toJack, wake: 'NOW' as const, whenFilter: 'any', excludeActor: false, gate: null })
+  // The guide's guest patch: a walk answers the guests of `imp`, and a second walk reviews its answers.
+  // What the server says a walk may hold, to an operator: one tool, the two memory modes, and `imp` to borrow.
+  const guestVocabulary = { tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['imp'] }
+  const mountGuestPatch = async (
+    over: Partial<PatchbayPatch> = {},
+    as: {
+      readonly isAdmin?: boolean
+      readonly snapshot?: Partial<PatchbaySnapshot>
+      readonly saved?: Array<{ id: string; toml: string }>
+      readonly savePatch?: PatchbayTransport['savePatch']
+    } = {},
+  ) => {
+    const base = makeFixtureSnapshot()
+    const patch: PatchbayPatch = {
+      ...base.patches[0]!,
+      id: 'imp-guests',
+      name: 'imp guests',
+      operatorAuthority: true,
+      utilities: [],
+      walks: [
+        { id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'none', review: 'imp-guest-check', instructions: 'Answer briefly.' },
+        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' },
+      ],
+      cables: [
+        guestCable('guest-in', 'keeper:imp.out.guest_message', 'walk:imp-guest.in.run'),
+        guestCable('guest-out', 'walk:imp-guest.out.answered', 'keeper:imp.in.guest_reply'),
+      ],
+      ...over,
+    }
+    const snapshot = {
+      ...base,
+      patches: [{ ...patch, toml: renderPatchToml(patch) }],
+      // The server offers the guest jack on every Keeper, with or without guests.
+      outJacks: [...base.outJacks, ...['imp', 'b-1'].map((name) => ({ jack: `keeper:${name}.out.guest_message`, produced: true }))],
+      ...as.snapshot,
+    }
+    const mock = makeMockTransport(as.saved ?? [])
+    const transport = { ...mock, savePatch: as.savePatch ?? mock.savePatch, loadSnapshot: vi.fn(async () => ok(snapshot)) }
+    await act(async () => {
+      render(h(PatchbayRack, { isAdmin: as.isAdmin ?? true, canWrite: true, initialSnapshot: snapshot, transport }), { container })
+    })
+    return within(container)
+  }
+
+  it('draws the walk that answers a Keeper\'s Slack guests, its reviewer inside its card, and both guest cables', async () => {
+    const rack = await mountGuestPatch()
+
+    // 보기 draws what the cables name: the walk, and the one Keeper whose guests it answers.
+    const walk = within(within(rack.getByTestId('pb-zone-walks')).getByTestId('pb-mod-walk:imp-guest'))
+    for (const jack of ['walk:imp-guest.in.run', 'walk:imp-guest.out.answered', 'walk:imp-guest.out.blocked', 'walk:imp-guest.out.failed']) {
+      expect(walk.getByTestId(`pb-jack-${jack}`)).toBeTruthy()
+    }
+    // A reviewer takes no cable, so it has no card of its own: the walk it reviews shows what it declares.
+    expect(rack.queryByTestId('pb-mod-walk:imp-guest-check')).toBeNull()
+    expect(within(walk.getByTestId('pb-walk-card-reviewer-imp-guest')).getByTestId('pb-walk-card-memory-warning-imp-guest-check')).toBeTruthy()
+
+    const keepers = within(rack.getByTestId('pb-mod-keepers'))
+    expect(keepers.getByTestId('pb-jack-keeper:imp.out.guest_message').dataset.wired).toBe('true')
+    expect(keepers.getByTestId('pb-jack-keeper:imp.in.guest_reply').dataset.wired).toBe('true')
+    expect(keepers.getByTestId('pb-jack-keeper:imp.in.guest_reply').getAttribute('aria-label')).toBe('받음 imp 손님에게 답장')
+
+    expect(rack.getByTestId('patchbay-cable-guest-in')).toBeTruthy()
+    expect(rack.getByTestId('patchbay-cable-guest-out')).toBeTruthy()
+
+    // The answer to the guest ends at the Keeper's jack and wakes no one, so the Keeper's card lists no signal.
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-direct-keeper-imp')) })
+    expect(rack.getByTestId('pb-keeper-card-imp').textContent).toContain(KEEPER_CARD_TEXT.noInbound)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-direct-keeper-imp')) })
+
+    // 편집 lists a guest jack only on a Keeper a cable of the patch plugs one of.
+    await startEditing(container)
+    expect(rack.getByTestId('pb-jack-keeper:imp.in.guest_reply')).toBeTruthy()
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.in.guest_reply')).toBeNull()
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.out.guest_message')).toBeNull()
+
+    // The server refuses a condition on a guest cable, so its strip offers no filter and no gate.
+    for (const id of ['guest-in', 'guest-out']) {
+      await act(async () => {
+        fireEvent.click(container.querySelector(`[data-testid="patchbay-cable-${id}"] .pb-cable-hit`)!)
+      })
+      const strip = within(rack.getByTestId('patchbay-cable-strip'))
+      expect(strip.queryByLabelText('필터 조건')).toBeNull()
+      expect(strip.queryByText('통과 조건')).toBeNull()
+    }
+  })
+
+  it('keeps the card and jacks of a reviewer a cable touches, which a patch that is switched off may hold', async () => {
+    // The server holds only a patch that is switched on to the walk laws, so this one arrives as it was written.
+    const rack = await mountGuestPatch({
+      enabled: false,
+      cables: [
+        guestCable('guest-in', 'keeper:imp.out.guest_message', 'walk:imp-guest.in.run'),
+        guestCable('check-out', 'walk:imp-guest-check.out.answered', 'keeper:imp.in.guest_reply'),
+      ],
+    })
+
+    const reviewer = within(rack.getByTestId('pb-mod-walk:imp-guest-check'))
+    expect(reviewer.getByTestId('pb-jack-walk:imp-guest-check.out.answered').dataset.wired).toBe('true')
+    expect(rack.getByTestId('patchbay-cable-check-out')).toBeTruthy()
+    // The walk it reviews still says who reviews it.
+    expect(within(rack.getByTestId('pb-mod-walk:imp-guest')).getByTestId('pb-walk-card-reviewer-imp-guest')).toBeTruthy()
+  })
+
+  it('lets an operator start a walk, write what it declares, plug its guest cables and save the patch', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const rack = await mountGuestPatch(
+      { operatorAuthority: false, walks: [], cables: [] },
+      { saved, snapshot: { walkVocabulary: guestVocabulary, configuredKeeperNames: ['imp', 'b-1'] } },
+    )
+    // A patch with no cable opens in 편집.
+    expect(rack.getByTestId('pb-mode-toggle').dataset.mode).toBe('edit')
+    const startWalk = async (id: string) => {
+      await act(async () => { fireEvent.click(rack.getByTestId('pb-add-menu-btn')) })
+      await act(async () => { fireEvent.click(rack.getByTestId('pb-add-walk')) })
+      await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: id } }) })
+      await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    }
+    const plug = async (from: string, to: string) => {
+      await act(async () => { fireEvent.click(rack.getByTestId(`pb-jack-${from}`)) })
+      await act(async () => { fireEvent.click(rack.getByTestId(`pb-jack-${to}`)) })
+    }
+
+    // A walk is written on the shelf: adding one from another view brings the shelf back with the form.
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-view-diagram')) })
+    expect(rack.queryByTestId('patchbay-chassis')).toBeNull()
+    // The form holds an id the patch's cables can name, and says why it starts no walk.
+    await startWalk('Imp Guest')
+    expect(rack.getByTestId('pb-view-shelf').getAttribute('aria-pressed')).toBe('true')
+    expect(rack.getByTestId('pb-walk-create-problem').textContent).toBe(WALK_FORM_TEXT.idNotSlug)
+    expect(rack.queryByTestId('pb-mod-walk:Imp Guest')).toBeNull()
+    await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: 'imp-guest' } }) })
+    await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    expect(rack.queryByTestId('pb-walk-create-form')).toBeNull()
+
+    // The walk's form offers what the server says a walk may hold.
+    const form = within(rack.getByTestId('pb-walk-form-imp-guest'))
+    expect([...form.getByTestId<HTMLSelectElement>('pb-walk-form-imp-guest-keeper').options].map((o) => o.value)).toEqual(['imp'])
+    await act(async () => { fireEvent.click(form.getByTestId('pb-walk-form-imp-guest-tool-masc_web_search')) })
+    await act(async () => {
+      fireEvent.input(form.getByTestId('pb-walk-form-imp-guest-instructions'), { target: { value: 'Answer briefly.\nName no one.' } })
+    })
+
+    // A second walk of the same id is not started; one of another id becomes the first one's reviewer.
+    await startWalk('imp-guest')
+    expect(rack.getByTestId('pb-walk-create-problem').textContent).toBe(WALK_FORM_TEXT.idTaken)
+    await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: 'imp-guest-check' } }) })
+    await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    await act(async () => {
+      fireEvent.change(rack.getByTestId('pb-walk-form-imp-guest-check-memory'), { target: { value: 'digest' } })
+    })
+    expect(rack.getByTestId('pb-walk-card-memory-warning-imp-guest-check')).toBeTruthy()
+    await act(async () => {
+      fireEvent.change(rack.getByTestId('pb-walk-form-imp-guest-review'), { target: { value: 'imp-guest-check' } })
+    })
+    // A reviewer takes no cable, so its strip keeps its form and offers no jack.
+    expect(rack.getByTestId('pb-walk-form-imp-guest-check')).toBeTruthy()
+    expect(rack.queryByTestId('pb-jack-walk:imp-guest-check.in.run')).toBeNull()
+
+    // The Keeper the walk borrows has its guest jacks, though no cable plugs one yet; another Keeper has none.
+    // A jack no cable plugs is folded away with the Keepers' other out jacks.
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-expand-keepers')) })
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.out.guest_message')).toBeNull()
+    expect(rack.queryByTestId('pb-jack-keeper:b-1.in.guest_reply')).toBeNull()
+    await plug('keeper:imp.out.guest_message', 'walk:imp-guest.in.run')
+    await plug('walk:imp-guest.out.answered', 'keeper:imp.in.guest_reply')
+
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(saved).toHaveLength(1)
+    const toml = saved[0]!.toml
+    expect(toml).toContain('operator_authority = true')
+    expect(toml).toContain([
+      '[[walks]]',
+      'id = "imp-guest"',
+      'keeper = "imp"',
+      'tools = ["masc_web_search"]',
+      'memory = "none"',
+      'review = "imp-guest-check"',
+      'instructions = "Answer briefly.\\nName no one."',
+    ].join('\n'))
+    expect(toml).toContain(['[[walks]]', 'id = "imp-guest-check"', 'keeper = "imp"', 'tools = []', 'memory = "digest"', 'instructions = ""'].join('\n'))
+    expect(toml).toContain('from = "keeper:imp.out.guest_message"')
+    expect(toml).toContain('to = "walk:imp-guest.in.run"')
+    expect(toml).toContain('from = "walk:imp-guest.out.answered"')
+    expect(toml).toContain('to = "keeper:imp.in.guest_reply"')
+  })
+
+  it('says in Korean which walk laws refused a save, on the walk each is about, until the draft changes', async () => {
+    const savePatch = vi.fn<PatchbayTransport['savePatch']>(async () => ok({
+      kind: 'walk_refused',
+      refusals: [
+        { law: 'GUEST_WALK_UNREVIEWED', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'REPLY_NOT_FROM_GUEST_WALK', about: { kind: 'guest_cables', keeper: 'imp' } },
+        // Two cables that break one law for one walk are one sentence.
+        { law: 'GUEST_ANSWER_ELSEWHERE', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'GUEST_ANSWER_ELSEWHERE', about: { kind: 'walk', walk: 'imp-guest' } },
+      ],
+    }))
+    const rack = await mountGuestPatch({}, { savePatch, snapshot: { walkVocabulary: guestVocabulary } })
+    await startEditing(container)
+    const setReviewer = async (value: string) => {
+      await act(async () => {
+        fireEvent.change(rack.getByTestId('pb-walk-form-imp-guest-review'), { target: { value } })
+      })
+    }
+    await setReviewer('')
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(savePatch).toHaveBeenCalledTimes(1)
+
+    // The alert lists every refusal with what it is about; the walk's strip lists its own.
+    expect(rack.getByTestId('patchbay-error').textContent).toContain([
+      WALK_REFUSED_LEAD,
+      `walk imp-guest · ${walkLawText('GUEST_WALK_UNREVIEWED')}`,
+      `Keeper imp · ${walkLawText('REPLY_NOT_FROM_GUEST_WALK')}`,
+      `walk imp-guest · ${walkLawText('GUEST_ANSWER_ELSEWHERE')}`,
+    ].join(' '))
+    expect([...rack.getByTestId('pb-walk-refusals-imp-guest').querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      walkLawText('GUEST_WALK_UNREVIEWED'),
+      walkLawText('GUEST_ANSWER_ELSEWHERE'),
+    ])
+    expect(rack.queryByTestId('pb-walk-refusals-imp-guest-check')).toBeNull()
+    // The draft was not saved and is still the operator's to fix.
+    expect(rack.getByTestId<HTMLSelectElement>('pb-walk-form-imp-guest-review').value).toBe('')
+
+    // The refusals were about the draft that was sent: an edit takes them off the strip.
+    await setReviewer('imp-guest-check')
+    expect(rack.queryByTestId('pb-walk-refusals-imp-guest')).toBeNull()
+  })
+
+  it('removes a walk with its cables, and the walk it reviewed says the patch no longer declares it', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const rack = await mountGuestPatch({}, { saved, snapshot: { walkVocabulary: guestVocabulary } })
+    await startEditing(container)
+
+    // While an operator edits, the reviewer has a strip of its own to be written in.
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-remove-imp-guest-check')) })
+    expect(rack.queryByTestId('pb-mod-walk:imp-guest-check')).toBeNull()
+    expect(rack.getByTestId('pb-walk-form-imp-guest-review-note').textContent).toContain(WALK_CARD_TEXT.reviewerUndeclared)
+    expect(rack.getByTestId<HTMLSelectElement>('pb-walk-form-imp-guest-review').value).toBe('imp-guest-check')
+
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-remove-imp-guest')) })
+    expect(rack.queryByTestId('pb-mod-walk:imp-guest')).toBeNull()
+    // With no walk left, the shelf shows the empty walk slot.
+    expect(within(rack.getByTestId('pb-zone-walks')).getByTestId('pb-walk-blank').textContent).toContain('비어 있음')
+    expect(rack.queryByTestId('patchbay-cable-guest-in')).toBeNull()
+    expect(rack.queryByTestId('patchbay-cable-guest-out')).toBeNull()
+
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(saved[0]!.toml).not.toContain('[[walks]]')
+    expect(saved[0]!.toml).not.toContain('guest_message')
+  })
+
+  it('shows an operator the empty walk slot of a patch with no walk and starts a walk from it', async () => {
+    const rack = await mountGuestPatch(
+      { operatorAuthority: false, walks: [], cables: [] },
+      { snapshot: { walkVocabulary: guestVocabulary, configuredKeeperNames: ['imp', 'b-1'] } },
+    )
+    // A patch with no cable opens in 편집.
+    const toggle = rack.getByTestId('pb-mode-toggle')
+    expect(toggle.dataset.mode).toBe('edit')
+    expect(within(rack.getByTestId('pb-zone-walks')).getByTestId('pb-walk-blank').textContent).toContain('비어 있음')
+
+    // 보기 shows only what the patch uses, so the slot is not there.
+    await act(async () => { fireEvent.click(toggle) })
+    expect(toggle.dataset.mode).toBe('view')
+    expect(rack.queryByTestId('pb-zone-walks')).toBeNull()
+    await act(async () => { fireEvent.click(toggle) })
+    expect(toggle.dataset.mode).toBe('edit')
+
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-blank-create')) })
+    expect(rack.getByTestId('pb-walk-create-form')).toBeTruthy()
+    expect(rack.queryByTestId('pb-walk-blank')).toBeNull()
+    // The button is gone with its card, so the form takes the focus.
+    expect(document.activeElement).toBe(rack.getByTestId('pb-walk-create-id'))
+
+    await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: 'imp-guest' } }) })
+    await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    expect(rack.getByTestId('pb-mod-walk:imp-guest')).toBeTruthy()
+
+    // The slot stays after the walks, for the one that reviews.
+    expect(rack.getByTestId('pb-walk-blank').textContent).not.toContain('비어 있음')
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-blank-create')) })
+    await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: 'imp-guest-check' } }) })
+    await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    expect(rack.getByTestId('pb-mod-walk:imp-guest-check')).toBeTruthy()
+  })
+
+  it('offers an operator no walk slot when there is no operator Keeper to borrow', async () => {
+    const rack = await mountGuestPatch(
+      { operatorAuthority: false, walks: [], cables: [] },
+      { snapshot: { walkVocabulary: { ...guestVocabulary, hostKeepers: [] } } },
+    )
+    expect(rack.getByTestId('pb-mode-toggle').dataset.mode).toBe('edit')
+    expect(rack.queryByTestId('pb-walk-blank')).toBeNull()
+  })
+
+  it('shows a writer who is not an operator what a walk declares and offers no form', async () => {
+    const rack = await mountGuestPatch({}, { isAdmin: false, snapshot: { walkVocabulary: { ...guestVocabulary, hostKeepers: [] } } })
+    await startEditing(container)
+
+    expect(rack.getByTestId('pb-walk-card-imp-guest')).toBeTruthy()
+    expect(rack.queryByTestId('pb-walk-form-imp-guest')).toBeNull()
+    expect(rack.queryByTestId('pb-walk-remove-imp-guest')).toBeNull()
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-add-menu-btn')) })
+    expect(rack.getByTestId('pb-add-gate')).toBeTruthy()
+    expect(rack.queryByTestId('pb-add-walk')).toBeNull()
+  })
+
+  it('offers a writer who is not an operator no walk to add, in a patch nothing locks', async () => {
+    const rack = await mountGuestPatch(
+      { operatorAuthority: false, walks: [], cables: [] },
+      { isAdmin: false, snapshot: { walkVocabulary: { ...guestVocabulary, hostKeepers: [] } } },
+    )
+    expect(rack.getByTestId('pb-mode-toggle').dataset.mode).toBe('edit')
+    expect(rack.queryByTestId('pb-walk-blank')).toBeNull()
+
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-add-menu-btn')) })
+    expect(rack.getByTestId('pb-add-gate')).toBeTruthy()
+    expect(rack.queryByTestId('pb-add-walk')).toBeNull()
   })
 
   it('renders 2-bar header, unified bidirectional plugin card, A2 IN/OUT sockets, honest 4-state flow, dropdown DSL, click-to-patch, and PULSE', async () => {
@@ -3478,6 +3803,24 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-mod-faults"]')?.textContent).toContain('1건')
   })
 
+  it('says in words why a patch file was set aside, with the server\'s sentence under it', async () => {
+    const detail = "walk:imp-guest of patch 'imp-guests' reads the memory digest and holds a tool that sends text outside masc"
+    await mountRack({
+      ...blankRackSnapshot(),
+      refusedPatches: [
+        { idOrFile: 'imp-guests.toml', reason: 'walk_law', detail },
+        { idOrFile: 'later.toml', reason: 'a_code_added_later', detail: null },
+      ],
+    })
+    const refused = container.querySelector<HTMLElement>('[data-testid="pb-fault-patch-imp-guests.toml"]')!
+    expect(refused.textContent).toContain('imp-guests.toml · walk 규칙 위반')
+    expect(refused.querySelector('.pb-fault-detail')?.textContent).toBe(detail)
+    expect(refused.title).toBe('walk_law')
+    // A code this screen does not know is shown as the server sent it.
+    const later = container.querySelector<HTMLElement>('[data-testid="pb-fault-patch-later.toml"]')!
+    expect(later.textContent?.trim()).toBe('later.toml · a_code_added_later')
+  })
+
   it('never substitutes local preset wiring for an empty or refused server catalog', async () => {
     await mountRack({ ...blankRackSnapshot(), templates: [], refusedTemplates: [
       { idOrFile: 'preset-starter-handoff', reason: 'invalid_graph', detail: 'source jack refused' },
@@ -4605,23 +4948,18 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
   })
 
-  it('reads again when the observer stream reconnects or reports a gap', async () => {
+  it('reads again when the observer stream comes back, and not when it drops', async () => {
     const next = { current: storedWithCable() }
     const { transport, reconnect, resync } = await mountListening(blankRackSnapshot(), next)
     expect(cableCount()).toBe(0)
 
+    await resync()
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(1)
     await reconnect()
     await waitFor(() => {
       expect(cableCount()).toBe(1)
     })
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
-
-    next.current = blankRackSnapshot()
-    await resync()
-    await waitFor(() => {
-      expect(cableCount()).toBe(0)
-    })
-    expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
   })
 
   it('tells the observer the view caught up only when a read lands', async () => {
@@ -7515,6 +7853,9 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               },
               passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
               configuredKeeperNames: ['b-1', 'b-2', 'stray'],
+              walkToolNames: ['masc_web_search'],
+              walkMemoryNames: ['none', 'digest'],
+              walkHostKeeperNames: ['b-1'],
               aiCoverAvailable: true,
             },
           },
@@ -7628,6 +7969,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     })
     expect(res.value.refusedTemplates).toEqual([{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: null }])
     expect(res.value.aiCoverAvailable).toBe(true)
+    expect(res.value.walkVocabulary).toEqual({ tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['b-1'] })
     expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')
   })
 
@@ -7676,6 +8018,38 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(saved).toEqual(ok({ kind: 'storage_failure', reason: 'the server could not read the stored patch file' }))
     const deleted = await defaultPatchbayTransport.deletePatch('io-probe')
     expect(deleted).toEqual(ok({ kind: 'storage_failure', reason: 'the server could not read the stored patch file' }))
+  })
+
+  it('decodes the walk laws a refused save names and fails closed on a refusal it cannot read', async () => {
+    const answer = (refusals: unknown) => new Response(
+      JSON.stringify({ data: { savePatch: { __typename: 'PatchWalkLawFailure', refusals } } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const save = () => defaultPatchbayTransport.savePatch('imp-guests', '[patch]\nname="x"\n', false)
+
+    fetchSpy.mockImplementationOnce(async () => answer([
+      { law: 'GUEST_WALK_UNREVIEWED', walk: 'imp-guest', keeper: null },
+      { law: 'GUEST_MESSAGE_TWICE', walk: null, keeper: 'imp' },
+    ]))
+    expect(await save()).toEqual(ok({
+      kind: 'walk_refused',
+      refusals: [
+        { law: 'GUEST_WALK_UNREVIEWED', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'GUEST_MESSAGE_TWICE', about: { kind: 'guest_cables', keeper: 'imp' } },
+      ],
+    }))
+
+    // A law newer than this screen, and a refusal that names neither or both, are not shown as a guess.
+    for (const refusal of [
+      { law: 'NEWER_LAW', walk: 'imp-guest', keeper: null },
+      { law: 'REVIEW_MISSING', walk: null, keeper: null },
+      { law: 'REVIEW_MISSING', walk: 'imp-guest', keeper: 'imp' },
+    ]) {
+      fetchSpy.mockImplementationOnce(async () => answer([refusal]))
+      const res = await save()
+      expect(res.ok).toBe(false)
+    }
   })
 
   it('sends createOnly with Mutation.savePatch and decodes an id that is already used', async () => {

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4a4ce16af871dd2fe71a9c800fde730c>>
+ * @generated SignedSource<<f49f49ac71fd54e8b7c6a75712da22d6>>
  * @lightSyntaxTransform
  */
 
@@ -18,6 +18,7 @@ export type DashboardGateQueueQuery$data = {
         readonly approvalId: string;
         readonly keeperName: string;
         readonly phase: DashboardGateApprovalQueuePhase;
+        readonly pushedToOperator: boolean | null | undefined;
         readonly requestedAt: number;
         readonly sequence: number;
         readonly toolName: string;
@@ -134,6 +135,13 @@ var v0 = [
                     "kind": "ScalarField",
                     "name": "waitsForPerson",
                     "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "pushedToOperator",
+                    "storageKey": null
                   }
                 ],
                 "storageKey": null
@@ -209,16 +217,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "55a1da357af8e0171fcf0da6e0d8a442",
+    "cacheID": "fa759aa35e616e8418b015bf8f78f2a9",
     "id": null,
     "metadata": {},
     "name": "DashboardGateQueueQuery",
     "operationKind": "query",
-    "text": "query DashboardGateQueueQuery {\n  dashboardGate {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          toolName\n          sequence\n          requestedAt\n          waitingSec\n          phase\n          waitsForPerson\n        }\n      }\n      ... on DashboardGateApprovalQueueUnavailable {\n        code\n        title\n        operatorDetail\n        severity\n        icon\n      }\n    }\n  }\n}\n"
+    "text": "query DashboardGateQueueQuery {\n  dashboardGate {\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          toolName\n          sequence\n          requestedAt\n          waitingSec\n          phase\n          waitsForPerson\n          pushedToOperator\n        }\n      }\n      ... on DashboardGateApprovalQueueUnavailable {\n        code\n        title\n        operatorDetail\n        severity\n        icon\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "624119831fc59f94416a062ab05f4e2f";
+(node as any).hash = "201fc7919973706f274755645be23409";
 
 export default node;

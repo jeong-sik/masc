@@ -39,13 +39,11 @@ val make_http_config :
     default via {!Http_server_eio.default_config}. It writes that host into
     [MASC_HOST], recorded as written by the process
     ({!Config_boot_overrides.put_process_env}) unless the variable already
-    holds it, so a shell that exported it keeps it as its own. When no base URL is
-    configured ([MASC_HTTP_BASE_URL] unset or blank, and no
-    [transport.http_base_url] in the loaded runtime.toml) it writes
-    {!advertised_base_url} into [MASC_HTTP_BASE_URL]. A configured base URL
-    is left where it is: the file's value is not copied into the variable.
-    A blank variable hides the file, as it does for every setting of the
-    file. *)
+    holds it, so a shell that exported it keeps it as its own. It writes
+    {!advertised_base_url} with [/mcp] into [MASC_URL]. The base URL is not
+    written anywhere: [transport.http_base_url] of runtime.toml is its only
+    input, and with none the readers of
+    {!Env_config_core.masc_http_base_url_opt} see [None]. *)
 
 val advertised_base_url : address:Ipaddr.t -> port:int -> string
 (** The base URL {!make_http_config} writes for a listener bound to

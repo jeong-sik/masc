@@ -2575,7 +2575,7 @@ let test_rocq_refresh_keeps_the_request_generation () =
     200, Yojson.Safe.from_string
       {|{"data":{"verificationRocq":{"generatedAt":"2026-12-01T00:00:00Z",
         "status":"UNAVAILABLE","problem":"NO_REGISTRY","suites":[],
-        "verifiedAt":null,"coqc":null,"ocaml":null,"inputsSha256":null}}}|}
+        "verifiedAt":null,"prover":null,"ocaml":null,"inputsSha256":null}}}|}
   in
   with_loopback_executor ~respond @@ fun clock bus exec ->
   let epoch = (Model.initial ~auth_session:Rbac.admin_session ()).epoch in

@@ -38,6 +38,7 @@ from listener_tally import ListenerTally
 from protocol import webhook_event_id
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from song_rotation import rotation_title
+import same_recording
 from models import (
     APPLE_SONG_RE,
     KEY_RE,
@@ -221,6 +222,17 @@ CREATE TABLE IF NOT EXISTS track_intros (
     intro_segment_id TEXT NOT NULL REFERENCES segments(id)
 );
 CREATE INDEX IF NOT EXISTS idx_track_intros_voice ON track_intros(intro_segment_id);
+
+-- A host's same_recording word for one pick (same_recording.py). track_id is
+-- the song the host picked; a row for another song is never read.
+CREATE TABLE IF NOT EXISTS pick_recordings (
+    segment_id TEXT PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
+    track_id TEXT NOT NULL,
+    accepted_json TEXT NOT NULL,
+    refused_json TEXT NOT NULL,
+    declared_by TEXT NOT NULL,
+    declared_at REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS station_plays (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
@@ -1467,12 +1479,38 @@ class RadioStore:
                     yield ids, takes
 
     def other_recordings(
-        self, track: dict, access: RecordingAccess,
+        self, track: dict, access: RecordingAccess, *, segment_id: str | None = None,
     ) -> Iterator[tuple[dict, str | None]]:
-        for _, takes in self._recording_sets([track], access.alternatives):
-            for other, pin in takes:
-                if other["id"] != track["id"] and other["id"] not in access.unavailable_youtube_embeds:
-                    yield other, pin
+        """The station's [[recordings]] group, then the host's word for this segment's pick."""
+        others = [(other, pin) for _, takes in self._recording_sets([track], access.alternatives)
+                  for other, pin in takes
+                  if other["id"] != track["id"] and other["id"] not in access.unavailable_youtube_embeds]
+        if (segment_id is not None and access.same_recording_seconds is not None
+                and (ids := self.declared_recordings(segment_id, track["id"]))):
+            # Recheck against today's catalog: a row can be gone or remeasured.
+            catalog = self.tracks_by_id(list(ids))
+            word = same_recording.check(same_recording.take(track), ids,
+                                        {tid: same_recording.take(row) for tid, row in catalog.items()},
+                                        access.same_recording_seconds)
+            # The operator's group already answers for the services it can play.
+            covered = {other["source"] for other, _ in others}
+            others += [(catalog[tid], None) for tid in word.accepted
+                       if catalog[tid]["source"] not in covered and tid not in access.unavailable_youtube_embeds]
+        yield from others
+
+    def record_pick(self, segment_id: str, track_id: str, word: same_recording.Declaration,
+                    declared_by: str, now: float):
+        public = word.public()
+        self.db.execute(
+            "INSERT INTO pick_recordings VALUES (?,?,?,?,?,?)",
+            (segment_id, track_id, json.dumps(public["accepted"]), json.dumps(public["refused"]), declared_by, now),
+        )
+
+    def declared_recordings(self, segment_id: str, track_id: str) -> tuple[str, ...]:
+        row = self.db.execute(
+            "SELECT accepted_json FROM pick_recordings WHERE segment_id=? AND track_id=?", (segment_id, track_id),
+        ).fetchone()
+        return tuple(json.loads(row[0])) if row else ()
 
     def auto_sources(self, tracks: list[dict], access: RecordingAccess, *,
                      file_ready: Callable[[dict, str | None], bool], ranking: bool = False) -> dict[str, list[str]]:
@@ -2376,6 +2414,20 @@ class RadioStore:
                WHERE s.channel=? AND s.started_at>? AND p.category='traffic' LIMIT 1""",
             (channel, since),
         ).fetchone() is not None
+
+    def station_play(self, segment_id: str) -> tuple[str, float | None, PlayPurpose] | None:
+        """The category, hourly slot and purpose recorded when the station started this segment."""
+        row = self.db.execute(
+            "SELECT category, slot, purpose FROM station_plays WHERE segment_id=?", (segment_id,),
+        ).fetchone()
+        return (row["category"], row["slot"], PlayPurpose(row["purpose"])) if row else None
+
+    def intro_of(self, track_segment_id: str) -> str | None:
+        """The spoken introduction recorded for a song, if it had one."""
+        row = self.db.execute(
+            "SELECT intro_segment_id FROM track_intros WHERE track_segment_id=?", (track_segment_id,),
+        ).fetchone()
+        return row[0] if row else None
 
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(

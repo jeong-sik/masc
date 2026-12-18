@@ -51,8 +51,10 @@ let entries items =
     Ok (item :: accumulated)) (Ok []) items
   |> Result.map List.rev
 
-let metadata = function
-  | `Assoc fields -> `Assoc (List.filter (fun (name, _) -> name <> "body") fields)
+let metadata ~public_base id = function
+  | `Assoc fields ->
+    `Assoc (List.filter (fun (name, _) -> name <> "body") fields
+            @ Published_artifact.public_link_fields ~public_base id)
   | json -> json
 
 let matches text (_, _, json) =
@@ -93,14 +95,14 @@ let page_json ~unreadable_count ~snapshot ~after rows =
 let compact id revision =
   `Assoc ["id", `String id; "revision", `Int revision; "metadata_omitted", `Bool true]
 
-let page ~unreadable_count ~snapshot items =
+let page ~public_base ~unreadable_count ~snapshot items =
   let fits rows after =
     String.length (Yojson.Safe.to_string (page_json ~unreadable_count ~snapshot ~after rows))
     <= Common.max_tool_result_wire_bytes in
   let rec loop reversed = function
     | [] -> page_json ~unreadable_count ~snapshot ~after:None (List.rev_map snd reversed)
     | (id, revision, json) :: rest ->
-      let row = metadata json in
+      let row = metadata ~public_base id json in
       let after = match rest with [] -> None | _ :: _ -> Some id in
       let rows = List.rev_map snd ((id, row) :: reversed) in
       if fits rows after then loop ((id, row) :: reversed) rest
@@ -111,7 +113,7 @@ let page ~unreadable_count ~snapshot items =
   in
   loop [] items
 
-let find ~base_path query = Systhread_host.run ~label:"keeper-artifact-find" (fun () ->
+let find ~base_path ~public_base query = Systhread_host.run ~label:"keeper-artifact-find" (fun () ->
   match Artifacts.list_with_authors ~base_path with
   | Error error -> fail Tool_result.Runtime_failure (Artifacts.error_message error)
   | Ok listing ->
@@ -132,10 +134,11 @@ let find ~base_path query = Systhread_host.run ~label:"keeper-artifact-find" (fu
           matches query.text item && match cursor with
           | None -> true
           | Some cursor -> String.compare id cursor.after_id > 0) candidates in
-        page ~unreadable_count:(List.length listing.diagnostics) ~snapshot:current_snapshot candidates
+        page ~public_base ~unreadable_count:(List.length listing.diagnostics)
+          ~snapshot:current_snapshot candidates
         |> Keeper_tool_execution.success_data)
 
-let published ~base_path ~id = Systhread_host.run ~label:"keeper-artifact-published" (fun () ->
+let published ~base_path ~public_base ~id = Systhread_host.run ~label:"keeper-artifact-published" (fun () ->
   let start_time = Tool_timing.start () in
   match Artifacts.read ~base_path ~id ~revision:None with
   | Error (Artifacts.Invalid message) -> fail Tool_result.Policy_rejection message
@@ -144,10 +147,18 @@ let published ~base_path ~id = Systhread_host.run ~label:"keeper-artifact-publis
   | Error ((Artifacts.Unavailable _ | Artifacts.Commit_uncertain _) as error) ->
     fail Tool_result.Runtime_failure (Artifacts.error_message error)
   | Ok (artifact, revision, content) ->
-    let data = `Assoc [
+    (* Sharing is the operator's switch, read here as it stands now. A share
+       state that cannot be read is said so, not taken as private. *)
+    let share = match Artifacts.read_share ~base_path ~id:artifact.id with
+      | Ok snapshot ->
+        Published_artifact.share_fields ~public_base ~shared:snapshot.shared artifact.id
+      | Error error -> [ "share_unreadable", `String (Artifacts.share_error_message error) ] in
+    let data = `Assoc ([
       "artifact", Published_artifact.summary_to_json ~id:artifact.id revision;
       "content", `String content;
-      "revisions", `List (List.map Published_artifact.revision_to_json artifact.revisions)] in
+      "revisions", `List (List.map Published_artifact.revision_to_json artifact.revisions)]
+      @ Published_artifact.public_link_fields ~public_base artifact.id
+      @ share) in
     let result = Tool_result.make_ok ~tool_name:"keeper_artifact_draft" ~start_time ~data () in
     match Tool_bridge.attach_artifact_manifest ~projection:Tool_output.Inline_with_reference ~base_path result with
     | Ok result -> Keeper_tool_execution.of_tool_result result

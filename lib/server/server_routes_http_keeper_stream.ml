@@ -572,9 +572,20 @@ let operation_input_of_payload payload =
     ~attachments:payload.attachments
 ;;
 
+(* The person who wrote a dashboard message, as the route's gate verified
+   them. A service credential names no person, and a message a sender Keeper
+   wrote is that Keeper's. *)
+let dashboard_sender_of_request ~(principal : Authz_types.Principal.t) payload =
+  match payload.sender, principal with
+  | Route_speaker, Authz_types.Principal.Human user_id -> Some user_id
+  | Route_speaker, Authz_types.Principal.Service (_ : Authz_types.Service_id.t)
+  | ( (Sender_keeper (_ : Keeper_identity.Keeper_id.t) | Agent_session (_ : string))
+    , (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ) -> None
+;;
+
 let operation_source_of_payload
       ~thread_id
-      ~submitted_by
+      ~principal
       ~user_row_origin
       payload
   =
@@ -594,8 +605,9 @@ let operation_source_of_payload
     | Agent_session _ ->
       Error "an agent session submits through the Keeper tool surface, not the chat route"
   in
-  Keeper_chat_operation_payload.source_to_json
-    ~submitted_by
+  Keeper_chat_operation_payload.source_to_json_with_dashboard_sender
+    ~dashboard_sender:(dashboard_sender_of_request ~principal payload)
+    ~submitted_by:(Auth_gate.actor_of_principal principal)
     ~thread_id
     ~continuation_channel
     ~surface:(chat_surface_of_request payload)
@@ -1465,6 +1477,7 @@ type turn_submission =
       ; workspace_id : string option
       ; extra_mentions : Keeper_identity.Keeper_id.t list
       ; passive_quote : Keeper_chat_store.passive_quote option
+      ; dashboard_sender : Authz_types.User_id.t option
       }
 
 let queued_turn_failure_kind_to_string = function
@@ -1544,78 +1557,30 @@ let publish_stream_events ~redact_text ~base_dir ~publish bridge_state scoped_ev
        translated.bridge_state)
     bridge_state scoped_events
 
+(* The stored attachments the asker sent: each request attachment's own id,
+   or the attachment route its data points at. Attachment blocks are already
+   among the request attachments after hydration, and an image URL block is
+   an http(s) location, never a stored attachment. Text is never searched
+   for ids. *)
 let canonical_user_attachment_ids (payload : keeper_chat_stream_request) =
-  let seen = Hashtbl.create 4 in
-  let out = ref [] in
-  let add id =
-    let trimmed = String.trim id in
-    if Result.is_ok (Attachment_store.parse_id trimmed) && not (Hashtbl.mem seen trimmed) then (
-      Hashtbl.add seen trimmed ();
-      out := trimmed :: !out)
-  in
-  List.iter
-    (fun (att : Keeper_chat_store.attachment) ->
-       add att.id;
-       List.iter add (Attachment_store.extract_att_ids att.data))
-    payload.attachments;
-  List.iter
-    (function
-      | Keeper_multimodal_input.User_image (Keeper_multimodal_input.Url_ref { value; _ }) ->
-        List.iter add (Attachment_store.extract_att_ids value)
-      | Keeper_multimodal_input.User_text _
-      | Keeper_multimodal_input.User_image
-          (Keeper_multimodal_input.Attached _ | Keeper_multimodal_input.File_id_ref _)
-      | Keeper_multimodal_input.User_document _
-      | Keeper_multimodal_input.User_audio _
-      | Keeper_multimodal_input.User_attachment _ -> ())
-    payload.user_blocks;
-  List.rev !out
+  List.fold_left
+    (fun ids (att : Keeper_chat_store.attachment) ->
+       let named =
+         match Attachment_store.id_of_reference att.id with
+         | Some _ as id -> id
+         | None -> Attachment_store.id_of_reference att.data
+       in
+       match named with
+       | Some id when not (List.mem id ids) -> ids @ [ id ]
+       | Some _ | None -> ids)
+    [] payload.attachments
 
-let tool_result_attachment_ids ~base_path ~dated_store_root ~keeper_name ~execution_id =
-  let store =
-    Dated_jsonl.open_store
-      (Dated_jsonl.Store.at dated_store_root Dated_jsonl.Store.Root.Tool_calls)
-  in
-  match
-    Keeper_tool_call_index.by_execution_ids
-      ~store
-      ~keeper_name
-      ~execution_ids:[ Ids.Execution_id.to_string execution_id ]
-  with
-  | Error _ -> []
-  | Ok rows ->
-    let att_store = Attachment_store.create ~base_path in
-    let seen = Hashtbl.create 4 in
-    let out = ref [] in
-    List.iter
-      (fun row ->
-         let output_ids =
-           match Yojson.Safe.Util.member "output" row with
-           | `String s -> Attachment_store.extract_att_ids s
-           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ -> []
-         in
-         let typed_ids =
-           match Yojson.Safe.Util.member "typed_result" row with
-           | `Null -> []
-           | (`Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) as json ->
-             Attachment_store.extract_att_ids (Yojson.Safe.to_string json)
-         in
-         List.iter
-           (fun attachment_id ->
-              if not (Hashtbl.mem seen attachment_id) then (
-                Hashtbl.add seen attachment_id ();
-                match Attachment_store.get_meta att_store ~id:attachment_id with
-                | Ok (Some meta) ->
-                  (match meta.origin with
-                   | Attachment_store.User_upload -> ()
-                   | Attachment_store.Tool_capture
-                   | Attachment_store.Model_generated
-                   | Attachment_store.Connector_inbound ->
-                     out := attachment_id :: !out)
-                | Ok None | Error _ -> ()))
-           (output_ids @ typed_ids))
-      rows;
-    List.rev !out
+(* The attachments a tool call stored, as its committed row's typed
+   [made_attachments] field names them. The call's output text is never
+   scanned: an id a tool merely quoted is not a file it made. *)
+let tool_result_attachment_ids ~dated_store_root ~keeper_name ~execution_id =
+  Server_tool_made_attachments.by_execution ~dated_store_root ~keeper_name [ execution_id ]
+    execution_id
 
 (* [user_row_origin] and [submission] are required labelled arguments. Every
    caller presents the typed transcript provenance and execution ownership
@@ -1787,6 +1752,10 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
     match submission with
     | Owner_operation { passive_quote; _ } -> passive_quote
   in
+  let operation_dashboard_sender =
+    match submission with
+    | Owner_operation { dashboard_sender; _ } -> dashboard_sender
+  in
   let queue_operation_id () =
     match submission with
     | Owner_operation { operation_id; _ } ->
@@ -1844,6 +1813,8 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ?conversation_id
         ?external_message_id
         ?workspace_id
+        ?sender_workspace_id:(Keeper_continuation_channel.slack_sender_team_id continuation_channel)
+        ?dashboard_sender:operation_dashboard_sender
         ?passive_quote:operation_passive_quote
         ~extra_mentions:operation_extra_mentions
         ()
@@ -1918,7 +1889,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                  ; tool_call_id
                  ; caption = None
                  })))
-      (tool_result_attachment_ids ~base_path ~dated_store_root
+      (tool_result_attachment_ids ~dated_store_root
          ~keeper_name:payload.name ~execution_id)
   in
   let on_tool_stream_observation observation =
@@ -3017,7 +2988,11 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
           ~content:decoded.payload.message ~attachments:decoded.payload.attachments
           ~surface:source.surface ~speaker:(chat_speaker_of_request decoded.payload)
           ?conversation_id:source.conversation_id ?external_message_id:source.external_message_id
-          ?workspace_id:source.workspace_id ~extra_mentions:source.extra_mentions ()
+          ?workspace_id:source.workspace_id
+          ?sender_workspace_id:
+            (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
+          ?dashboard_sender:source.dashboard_sender
+          ~extra_mentions:source.extra_mentions ()
         |> Result.map (fun _ -> included)) (Ok []) members
     |> Result.map (fun included -> Some (List.rev included))
 ;;
@@ -3519,6 +3494,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                      ; workspace_id = operation_payload.source.workspace_id
                      ; extra_mentions = operation_payload.source.extra_mentions
                      ; passive_quote = operation_payload.passive_quote
+                     ; dashboard_sender = operation_payload.source.dashboard_sender
                      })
                 ~state
                 ~clock
@@ -3947,7 +3923,7 @@ let send_retry_beside_submit ~send ~retry_frame submit =
   Eio.Fiber.pair (fun () -> send retry_frame) submit
 ;;
 
-let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payload =
+let handle_keeper_chat_stream ~sw ~clock ~principal state request reqd payload =
   let operation_id =
     Keeper_owner.Chat_operation.Operation_id.to_string payload.request_id
   in
@@ -4076,7 +4052,7 @@ let handle_keeper_chat_stream ~sw ~clock ~submitted_by state request reqd payloa
         let* source =
           operation_source_of_payload
             ~thread_id
-            ~submitted_by
+            ~principal
             ~user_row_origin:Keeper_chat_store.Needs_append
             payload
           |> Result.map_error (fun detail -> `Input detail)

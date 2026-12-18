@@ -1,7 +1,7 @@
 (** Identity of the single outstanding ask in one Writer mailbox.
     A small display counter may wrap. A fiber and its completion share
     a freshly allocated ticket, independent of that counter. *)
-From Coq Require Import List Arith Lia Bool.
+From Stdlib Require Import List Arith Lia Bool.
 Import ListNotations.
 Set Implicit Arguments.
 

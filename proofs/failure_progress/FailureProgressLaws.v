@@ -27,7 +27,7 @@
     the chain, and writing no other ending before this failure's row: two
     failures decided from the same record can both count for the same item. *)
 
-From Coq Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
 
 Section Progress.

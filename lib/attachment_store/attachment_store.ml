@@ -2812,6 +2812,23 @@ let extract_att_ids text =
   scan 0 []
 ;;
 
+let id_of_reference reference =
+  let reference = String.trim reference in
+  let valid id = if Result.is_ok (parse_id id) then Some id else None in
+  match valid reference with
+  | Some _ as id -> id
+  | None when String.starts_with ~prefix:url_prefix reference ->
+    let rest =
+      String.sub reference (String.length url_prefix)
+        (String.length reference - String.length url_prefix)
+    in
+    valid
+      (match String.index_opt rest '?' with
+       | Some idx -> String.sub rest 0 idx
+       | None -> rest)
+  | None -> None
+;;
+
 let referenced_sha256_of_json_text text =
   let prefix_len = String.length id_prefix in
   List.fold_left

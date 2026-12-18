@@ -20,7 +20,8 @@
     - {b Legacy dashboard handlers}
       ({!serve_dashboard_index},
       {!serve_dashboard_asset},
-      {!serve_dashboard_static}).
+      {!serve_dashboard_static},
+      {!serve_dashboard_root_file}).
     - {b GraphQL handlers + assets}
       ({!handle_graphql},
       {!handle_post_graphql},
@@ -122,6 +123,21 @@ val serve_dashboard_static :
 (** {!serve_dashboard_asset} as the operator dashboard answers it: a bundle
     that cannot give the file is a 503 that points at the dashboard surface
     of [/health]. *)
+
+(** A file the dashboard bundle keeps at its root under a fixed name, served
+    at its own exact path below [/dashboard/]. *)
+type dashboard_root_file =
+  | Service_worker  (** [sw.js], the worker whose scope is [/dashboard/] *)
+  | Web_app_manifest  (** [manifest.webmanifest] *)
+
+val dashboard_root_file_path : dashboard_root_file -> string
+(** [/dashboard/sw.js] or [/dashboard/manifest.webmanifest]. *)
+
+val serve_dashboard_root_file :
+  dashboard_root_file -> Httpun.Request.t -> Http_reqd.t -> unit
+(** {!serve_dashboard_static} with the file's own content type and
+    {!dashboard_index_cache_control}: the name stays when the content
+    changes, so no copy may be kept. *)
 
 (** {1 Server-state helpers} *)
 

@@ -8,7 +8,9 @@ val channel :
     that does not fit in one message, so one receipt names the whole answer.
     It uses the bot that an ordinary reply in the room uses. The send runs
     once. A refusal by the service proves that nothing was posted. A lost
-    answer proves nothing, and that send is not repeated.
+    answer proves nothing, and that send is not repeated. The connector
+    timeline records the send when it happens; a confirmed answer points
+    at the transcript row that will hold its text.
 
     [settled] puts the final reaction on the Slack message. Discord messages
     carry none. *)
@@ -21,4 +23,14 @@ module For_testing : sig
 
   val slack_failure : Slack_rest_client.error -> Keeper_fork_runner.effect_result
   val discord_failure : Channel_gate_discord_state.send_error -> Keeper_fork_runner.effect_result
+
+  val reply :
+    base_path:string ->
+    send:(Keeper_fork_dialogue.address -> string -> (string, Keeper_fork_runner.effect_result) result) ->
+    Keeper_fork_store.row -> Keeper_fork_dialogue.t -> Keeper_fork.draft ->
+    (Keeper_fork.draft * (Keeper_fork_store.row -> Keeper_fork_runner.effect_result), string) result
+  (** The channel's [reply] with [send] in place of the network step: for
+      Slack the wait for the app's token and the request, for Discord the
+      check that the channel is still bound to the Keeper and the request.
+      Everything before and after them runs. *)
 end

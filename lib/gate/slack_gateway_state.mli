@@ -91,23 +91,6 @@ type app_context_entity =
 
 val format_app_context_entity : app_context_entity -> string
 
-(** The workspace of the person who wrote a [message] or [app_mention]
-    event: [user_team], else [team], of the event; [None] when it names
-    neither, or names one empty.
-
-    A Slack link holds the team of the Sign in with Slack ID token's
-    [https://slack.com/team_id] claim, the workspace the person signed in to,
-    so the sender's own workspace finds it. Slack documents [user_team] as
-    "the team the user sending the message belongs to" and [team] as "the
-    workspace where the event is happening", which is the writer's own
-    outside a shared channel
-    (https://docs.slack.dev/enterprise/developing-for-enterprise-orgs, The
-    Events API). The wrapper's [team_id] mirrors the first authorization, the
-    workspace the app was installed in
-    (https://docs.slack.dev/apis/slack-connect), and is never read for the
-    sender. *)
-val sender_team_id : Yojson.Safe.t -> string option
-
 (** A Slack event inside an [events_api] envelope ([payload.event]). Closed sum of
     the events this gateway surfaces to the caller; others are {!Ignored_event}.
 
@@ -144,7 +127,7 @@ type slack_event =
               [None] when the wrapper names none, or the event was decoded
               without one. *)
       ; sender_team_id : string option
-          (** The writer's own workspace ({!sender_team_id}). In a Slack
+          (** The writer's own workspace ({!Slack_writer_team.of_message}). In a Slack
               Connect channel it differs from [team_id]. *)
       ; context_entities : app_context_entity list
           (** What the user is viewing in Slack when [app_context_changed] is
@@ -163,7 +146,7 @@ type slack_event =
           (** The workspace the Events API wrapper names ([payload.team_id]),
               as on the [message] event of the same mention. *)
       ; sender_team_id : string option
-          (** The writer's own workspace ({!sender_team_id}). *)
+          (** The writer's own workspace ({!Slack_writer_team.of_message}). *)
       }
   | Reaction_added of
       { channel_id : string
@@ -341,13 +324,24 @@ type ignored_reason =
           (RFC a-keeper-has-its-own-slack-app §3.4). *)
   | Sender_not_linked
       (** Accounts are in force and no live link names the writer's Slack
-          account: the writer was asked to link it, and no turn ran. *)
+          account, which is no guest of the Keeper: the writer was told
+          whom to ask to be let in, and no turn ran. *)
   | Sender_not_allowed
       (** The writer's Slack account is linked, and its masc person may not
           send this Keeper a turn. *)
   | Sender_unjudged
       (** The process published no access to judge the writer with, or
           Slack did not say who put a reaction on. *)
+  | Link_code_sent
+      (** A writer whose Slack account had no live link sent a live link
+          code by direct message (RFC a-keeper-app-links-its-owners-slack-account,
+          D6). The account was linked to the code's person, or the link
+          failed; the writer was told which, and no turn ran. *)
+  | Guest_code_sent
+      (** A writer the Keeper does not answer sent a live guest code of
+          that Keeper by direct message (user decision 2026-12-18). The
+          account was granted as the Keeper's guest, or the grant failed;
+          the writer was told which, and no turn ran. *)
 
 type ingress_receipt = Durable_accepted | Intentionally_ignored of ignored_reason
 type ingress_refusal = Retryable_refusal of string
@@ -371,8 +365,10 @@ type gateway_effect =
   | Emit_ambient of delivery
       (** Record-only delivery (parity with the Discord FSM): a
           [Message_create] from a human author that failed [trigger_policy],
-          or a [Reaction_added] on a message the bot did not write, from
-          someone other than the bot. The
+          or a [Reaction_added] from someone other than the bot that
+          [trigger_policy] does not take as a turn: one on a message the bot
+          did not write, any under [Mention_only], and under [User_only] one
+          from another person. The
           I/O layer routes it to the caller's [on_ambient]; it must not start
           a turn. *)
   | Emit_thread_message of delivery
@@ -393,6 +389,8 @@ type gateway_effect =
     messages. *)
 type trigger_policy =
   | Mention_only
+      (** Only a mention starts a turn in channels. A reaction, even on the
+          app's own message, starts none and is only counted. *)
   | Mention_or_thread
       (** A mention starts a turn in channels. A person's reply in a channel
           thread without a mention goes to the host as

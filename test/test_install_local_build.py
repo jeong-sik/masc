@@ -34,6 +34,10 @@ FAKE_MASC = '''#!{python}
 import json, sys
 from pathlib import Path
 here = Path(sys.argv[0]).resolve().parent
+if sys.argv[1:2] == ["carried-addon-setup"]:
+    with open(here / "setup-calls", "a") as log:
+        log.write(json.dumps(sys.argv[1:]) + "\\n")
+    sys.exit(0)
 if sys.argv[1:2] != ["browser-lane-setup"]:
     print("masc")
     sys.exit(0)
@@ -52,6 +56,11 @@ def fake_masc(path):
     path.write_text(FAKE_MASC.format(python=sys.executable))
     path.chmod(0o755)
     return path
+
+
+def setup_calls(prefix):
+    calls = prefix / "setup-calls"
+    return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
 
 
 def addon_calls(prefix):
@@ -266,6 +275,9 @@ class LocalBuildInstall(unittest.TestCase):
                 installed = prefix / program.replace("_", "-")
                 self.assertEqual(installed.read_bytes(), (build / f"{program}.exe").read_bytes())
                 self.assertTrue(os.access(installed, os.X_OK))
+            # The workers this run installed sit beside masc, so the host
+            # packages that look for them there are written too.
+            self.assertEqual([call[-1] for call in setup_calls(prefix)], ["--host-packages"])
 
     # A worker in the build directory is not installed unless asked for.
     def test_machine_workers_stay_out_of_a_default_install(self):
@@ -286,6 +298,10 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             for program in MACHINE_WORKERS:
                 self.assertFalse((prefix / program.replace("_", "-")).exists())
+            # Without those workers the host packages are not written.
+            calls = setup_calls(prefix)
+            self.assertEqual(len(calls), 1)
+            self.assertNotIn("--host-packages", calls[0])
 
     # A worker an earlier install left keeps the format of its own build; a
     # server of another build refused its DOS screens. The next install

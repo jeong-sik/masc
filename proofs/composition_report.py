@@ -39,7 +39,7 @@ def query(directory, load_path, logical, names, *, locate=False):
             commands.append(f'Redirect "{label}" Print All Dependencies item{i}.')
         outputs[name] = directory / f"{label}.out"
     (directory / "Query.v").write_text("\n".join(commands) + "\n", encoding="utf-8")
-    subprocess.run(["coqc", "-q", "-output-directory", ".", *load_path, "Query.v"],
+    subprocess.run(["rocq", "compile", "-q", "-output-directory", ".", *load_path, "Query.v"],
                    cwd=directory, stdout=subprocess.DEVNULL, check=True)
     return {name: path.read_text(encoding="utf-8") for name, path in outputs.items()}
 
@@ -58,11 +58,11 @@ def dependencies(load_path, logical, proofs):
         locate_dir.mkdir()
         replies = query(proof_dir, load_path, logical, proofs)
         names = {proof: set(DEPENDENCY.findall(reply)) for proof, reply in replies.items()}
-        # Coq's private standard-library implementations can appear in
-        # proof terms without a public Locate entry. They cannot belong to
-        # a registered decision unit.
+        # Private implementations in Rocq's core and standard libraries can
+        # appear in proof terms without a public Locate entry. They cannot
+        # belong to a registered decision unit.
         used = sorted({name for constants in names.values() for name in constants
-                       if not name.startswith("Coq.")})
+                       if not name.startswith(("Corelib.", "Stdlib."))})
         locations = query(locate_dir, load_path, logical, used, locate=True)
         resolved = {}
         for name, location in locations.items():
@@ -89,7 +89,7 @@ def targets(stage, logical, main, base, inventory):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         (path / "Roots.v").write_text("\n".join(commands) + "\n", encoding="utf-8")
-        subprocess.run(["coqc", "-q", "-Q", str(stage.resolve()), logical, "Roots.v"],
+        subprocess.run(["rocq", "compile", "-q", "-Q", str(stage.resolve()), logical, "Roots.v"],
                        cwd=path, stdout=subprocess.DEVNULL, check=True)
         roots = set()
         for line in inventory.glob_lines(path / "Roots.glob", "Roots"):
@@ -148,7 +148,7 @@ def collect(work, suites, verification, *, inventory):
             evidence.append({"proof": proof, "suites": sorted(owners), "constants": used})
 
     return {
-        "schema": "masc.rocq.composition.v1",
+        "schema": "masc.rocq.composition.v2",
         "verification": verification,
         "listed_composition_proofs": listed,
         "cross_suite_proofs": evidence,

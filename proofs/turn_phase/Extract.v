@@ -3,7 +3,7 @@
     branches so the extracted module compiles without fragile-match warnings
     under MASC's [-w +4+32+69 -w +33+37 -warn-error +a] policy. *)
 
-From Coq Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic.
 From MascTurnPhase Require Import TurnPhaseLaws.
 
 Unset Extraction Optimize.

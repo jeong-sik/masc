@@ -13,11 +13,14 @@ import {
 import {
   extractObserverTopics,
   observerConnected,
+  markViewSynced,
   observerLastEventId,
   resetObserverStateForTests,
   startObserverStream,
   stopObserverStream,
   subscribeObserverFrames,
+  subscribeObserverReconnect,
+  subscribeObserverResync,
   viewProvenance,
   type ObserverFrame,
 } from './observer'
@@ -227,6 +230,44 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
       await read('schedule-page')
       expect(load).toHaveBeenCalledTimes(3)
     } finally {
+      stopObserverStream()
+      await running
+      raf.restore()
+    }
+  })
+
+  it('keeps the state the handshake set when the gap frame it announced arrives after a view read', async () => {
+    const raf = installManualRaf()
+    // A first stream leaves a position to resume from.
+    await startObserverStream({
+      fetchImpl: async () => new Response('id: 10\nevent: message\ndata: {"type":"board_changed"}\n\n', { headers: observerHeaders }),
+      autoReconnect: false,
+    })
+    const reasons: string[] = []
+    const stopResync = subscribeObserverResync((reason) => reasons.push(reason))
+    const stopReconnect = subscribeObserverReconnect(() => {})
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { events = controller } })
+    const running = startObserverStream({
+      fetchImpl: async () => new Response(stream, {
+        headers: { ...observerHeaders, 'x-masc-sse-replay': 'resumed-after-gap', 'x-masc-sse-replay-missed-through': '12' },
+      }),
+      autoReconnect: false,
+    })
+    try {
+      await flushMicrotasks()
+      expect(viewProvenance.value).toBe('SYNCED')
+      events.enqueue(new TextEncoder().encode(
+        'event: observer_resync_required\ndata: {"type":"observer_resync_required","reason":"replay_gap"}\n\n'))
+      await flushMicrotasks()
+      // The read the handshake started lands before the frame is handed out.
+      markViewSynced()
+      raf.runAllFrames()
+      expect(reasons).toEqual(['observer_resync_required'])
+      expect(viewProvenance.value).toBe('LIVE SSE')
+    } finally {
+      stopResync()
+      stopReconnect()
       stopObserverStream()
       await running
       raf.restore()

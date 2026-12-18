@@ -6,6 +6,10 @@
 
 val fetches_for_current_view : ?force:bool -> Model.t -> Cmd.t list
 
+val fetches_for_whole_screen : Model.t -> Cmd.t list
+(** Every read the screen shows, fresh or not: the current view's, and the
+    four the rail's attention count is built from, which every screen draws. *)
+
 val keeper_costs_window_minutes : int
 (** The window every [Get_keeper_costs] asks for, so one response serves each
     view that draws the costs. *)
@@ -39,6 +43,12 @@ val overlay_fetches : Model.t -> Cmd.t list
 (** The open overlay's GETs that are not held fresh. An overlay opens over any
     workspace or dive, so a reply that leaves its slots stale asks for these
     wherever the overlay is. *)
+
+val provider_accounts_fetch : Model.t -> Cmd.t list
+(** The read of the person's provider account list when its slot is not held
+    fresh, for a session that may read it and that the server has not
+    refused. A notice that moves the list marks the slot stale and asks for
+    this where the list is drawn. *)
 
 val candle_account_fetches : Model.t -> Cmd.t list
 (** Refresh the visible Keeper wardrobe and its Candle ledger. *)

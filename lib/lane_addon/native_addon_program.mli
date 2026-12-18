@@ -22,3 +22,16 @@ val command_ready : package_directory:string -> string -> bool
 (** Whether a package's worker command can be started: a relative command
     containing [/] is read from [package_directory]; any other is looked up
     as a command on [PATH]. *)
+
+val find_beside : directories:string list -> string -> (string, string) result
+(** The real path of the first executable [command] in [directories], read in
+    order; [PATH] is not read. [command] must be a bare name: one with a [/],
+    [.] or [..] is refused. *)
+
+val executable :
+  package_directory:string -> Lane_addon_types.command_lookup -> string -> (string, string) result
+(** The executable a [host_process] worker starts from its command's first
+    word. [As_written] answers the word as written once {!command_ready}
+    holds. [Beside_masc] answers {!find_beside} the MASC executable (its real
+    directory, then the one it was started from); [Error] then names the word
+    as not installed beside MASC. *)

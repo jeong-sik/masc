@@ -12,7 +12,7 @@
     "build": "vite build",
     "build:report": "BUNDLE_REPORT=1 vite build",
     "lint": "oxlint src",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.sw.json",
     "check:unreached": "node scripts/check-unreached-modules.mjs",
     "relay": "relay-compiler --noWatchman",
     "relay:check": "relay-compiler --noWatchman --validate",

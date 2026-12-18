@@ -69,6 +69,14 @@ let add_routes router =
            serve_dashboard_static ("assets/" ^ filename) request reqd
          else
            Http.Response.not_found reqd)
+  (* The service worker and the web app manifest: public and never
+     redirected, as a redirect makes the worker's registration fail. *)
+  |> Server_route.get Server_route.Always_public
+       (dashboard_root_file_path Service_worker)
+       (fun request reqd -> serve_dashboard_root_file Service_worker request reqd)
+  |> Server_route.get Server_route.Always_public
+       (dashboard_root_file_path Web_app_manifest)
+       (fun request reqd -> serve_dashboard_root_file Web_app_manifest request reqd)
   (* Dashboard SPA: index.html. A request that names a loopback alias is
      redirected before the public read looks at the server's readiness or at the
      workspace precondition, which is the order these routes had before they

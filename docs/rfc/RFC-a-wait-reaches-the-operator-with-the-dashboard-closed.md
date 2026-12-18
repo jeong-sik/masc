@@ -106,7 +106,10 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 | Apple 은 JWT 를 한 시간에 한 번보다 자주 새로 만들지 말라고 한다 | Apple 같은 문서 | High |
 | Apple 은 만료된 구독에 410 을 준다. `Topic` 은 URL-safe base64 글자 32자까지다 | Apple 같은 문서 | High |
 | 같은 origin 에서 tag 가 같은 알림은 서로 바뀐다. 페이지가 띄운 것인지 service worker 가 띄운 것인지 따지지 않는다 | WHATWG Notifications §2.6 show steps 4-5 | High |
+| Safari 는 tag 가 같은 알림을 바꾸지 않고 둘 다 띄운다(2026-12-18 확인) | MDN browser-compat-data `api.Notification.tag`(safari false, 「설정은 되지만 효과가 없다」), WebKit 버그 258922(NEW, Apple 「We don't support tag yet」) | High |
 | `renotify` 의 기본값은 false 다. true 면 바뀐 알림도 다시 알린다 | WHATWG Notifications §2, §3 | High |
+| `renotify` 는 Chromium 만 읽는다. Firefox·Safari 는 읽지 않는다(2026-12-18 확인) | MDN browser-compat-data `api.Notification.renotify` | High |
+| service worker 의 scope 는 주소 글자의 앞부분으로 맞춘다. `/dashboard/sw.js` 의 scope `/dashboard/` 는 `/dashboard` 를 덮지 않는다 | Service Workers 「Match Service Worker Registration」 | High |
 | `getNotifications()` 는 그 service worker 등록이 띄운 알림만 돌려준다 | WHATWG Notifications §4 | High |
 | Chrome 은 웹 페이지의 구독에 `userVisibleOnly: true` 를 요구한다. 알림 없는 push 가 이어지면 「백그라운드에서 업데이트됨」 알림을 대신 띄운다 | Chromium 토론과 확장 문서(확장만 121 부터 예외) | Medium |
 
@@ -179,28 +182,34 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 
 - 기다림의 끝은 push 로 보내지 않는다. Safari 는 알림 없는 push 를 받으면 권한을 거두고, Chrome 은 경고 알림을 띄운다(§2).
 - 대신 대시보드가 끝난 기다림의 알림을 닫는다. 목록을 제대로 읽었을 때만 닫는다(`waiting.ts:171-182` 와 같은 조건).
-  - 기다림이 목록에서 빠지면, 같은 `path` 의 알림을 닫는다.
-  - 대시보드를 열고 처음 읽을 때, 지금 목록에 없는 `path` 의 기다림 알림을 닫는다.
+  - 기다림이 목록에서 빠지면, 같은 `path` 의 알림을 닫는다. 앞 읽기에 있던 `path` 만 닫는다. 목록을 읽는 사이 도착한 push 알림은 그 읽기에 없어도 남는다.
+  - 대시보드를 열고 처음 읽을 때, 지금 목록에 없는 `path` 의 기다림 알림을 닫는다. 한계: 이 첫 읽기가 오가는 사이 도착한 push 알림도 닫힌다. push 를 받는 브라우저에서는 그 기다림이 Inbox 에만 남는다.
+  - 닫기 전에 그 `path` 가 아직 기다리는지 다시 본다. 알림 목록을 받는 사이 다시 기다리기 시작한 일은 알림을 지킨다.
   - 알림은 `getNotifications()` 로 모은다. 기다림 알림인지는 tag 글자가 아니라 `data.kind` 로 가린다(§3.6).
 - 대시보드를 열지 않은 기기의 알림은 그 기기에서 대시보드를 열 때까지 남는다. 누르면 Inbox 의 그 항목이 열리고, 이미 답한 상태를 보여 준다.
 
 ### 3.6 한 브라우저에 하나만
 
+- 기다림 하나는 한 브라우저에서 한 곳만 알린다. 2026-12-18 사용자 결정이다.
+  - push 를 받는 브라우저는 push 로만 알린다. 그 브라우저의 대시보드 페이지는 기다림 알림을 띄우지 않고, 끝난 알림을 닫기만 한다(§3.5).
+  - push 를 받지 않는 브라우저는 대시보드 탭 하나만 알린다. 탭들은 Web Locks(`navigator.locks`)로 알릴 탭 하나를 고른다. 그 탭을 닫으면 기다리던 다른 탭이 잇는다. Web Locks 가 없는 브라우저(안전한 origin 이 아닌 곳)에서는 탭마다 알린다.
+    - 잠금 이름은 워크스페이스의 서버로 짓는다. 세션이 기다림을 읽지 못하는 탭(로그아웃, 다른 탭에서 다른 계정으로 로그인)은 잠금을 놓는다.
+    - 알림 권한은 띄울 때 읽는다. 다른 탭에서 권한을 받았을 수 있다.
+  - push 가 먼저 오든 페이지가 먼저 읽든, 탭이 몇 개든 한 번 울린다. 둘이 같이 알리면 push 가 대개 먼저 오고(서버는 바로 보내고, 페이지는 관찰자 신호·350ms·GraphQL 읽기 뒤에 안다), 페이지가 다시 울린다.
+- push 를 받는지는 Admin 세션에서 이 브라우저의 등록에 구독이 있는지로 본다(`pushManager.getSubscription()`). 서버는 저장한 계정이 Admin 일 때만 보낸다.
+  - 구독은 origin 뿌리의 서버가 저장한다. 경로 접두어(`baseUrl`)로 붙인 다른 워크스페이스는 다른 서버다. 그 워크스페이스의 탭은 구독과 상관없이 알리고, worker 등록을 쓰지 않고 그 탭이 띄운 알림만 닫는다. 등록은 origin 에 하나라, 그 등록으로 닫으면 뿌리 서버의 알림까지 닫는다(§4).
 - 페이지의 기다림 알림(`waiting.ts`)과 push 알림이 같은 tag 와 `data` 를 쓴다.
   - tag: `masc.wait:` 뒤에 `path`.
   - `data`: `{ kind: 'wait', source, path }`.
-- 같은 origin 에서 tag 가 같으면 뒤의 알림이 앞의 것을 바꾼다(§2). push 를 구독한 브라우저에서 대시보드가 열려 있어도 기다림 하나에 알림 하나다.
-- service worker 가 등록된 브라우저에서는 페이지도 `registration.showNotification` 으로 띄운다. 그래야 다시 열었을 때 `getNotifications()` 가 그 알림을 돌려준다(§2, §3.5). 등록이 없으면 지금처럼 `new Notification` 을 쓴다.
-- 페이지가 같은 항목을 다시 알릴 때는 `renotify: true` 를 붙인다. 지금 `#<n>` 으로 새 알림을 만들던 동작을 그대로 지킨다.
-- push 알림의 `renotify` 는 그 브라우저에 대시보드 창이 열려 있는지로 정한다(§3.7).
-  - 창이 열려 있으면 `false` 다. 새 기다림과 다시 기다림은 그 창이 알린다. push 는 같은 회차를 조용히 합친다.
-  - 창이 없으면 `true` 다. 끝난 알림이 남아 있던 기기에서 같은 항목이 다시 기다려도 소리·진동으로 알린다.
-  - 같은 tag 의 알림이 없으면 `renotify` 와 상관없이 새 알림으로 알린다.
-  - 회차 값을 본문에 담지 않는 이유: 페이지의 회차(`#<n>`)는 탭마다 세는 값이라 서버와 같은 값을 만들 수 없다. 창이 열려 있는지는 service worker 가 바로 안다.
-  - 한계: 창이 열려 있어도 그 창이 알리지 못하면 다시 기다린 항목은 조용히 바뀐다. 그 창이 목록을 못 읽는 동안, 그리고 휴대폰에서 백그라운드로 멈춘 탭이 그렇다.
-- 페이지 알림은 끄지 않는다. push 가 빠뜨린 기다림이 있어도 열린 대시보드에는 뜬다.
+- service worker 가 등록된 브라우저에서는 페이지도 `registration.showNotification` 으로 띄운다. 그래야 다시 열었을 때 `getNotifications()` 가 그 알림을 돌려준다(§2, §3.5). 등록이 없거나 worker 가 아직 켜지지 않았으면 `new Notification` 을 쓴다. 페이지는 등록을 `getRegistration('/dashboard/')` 로 찾는다. `/dashboard` 에 열린 페이지는 scope 밖이라 `ready` 와 인자 없는 `getRegistration()` 이 등록을 찾지 못한다(§2).
+- 알릴 때는 같은 `path` 의 기다림 알림을 먼저 닫고 새로 띄운다. `renotify: true` 도 붙인다. Safari 는 tag 로 바꾸지 않아 알림이 쌓이고, Firefox·Safari 는 `renotify` 를 읽지 않는다(§2). 닫고 띄운 알림은 어느 브라우저에서나 새 알림이라 다시 울린다.
+  - 알림은 `getNotifications()` 로 모으고 `data.path` 로 가린다(§3.5 와 같다).
+  - 등록이 없는 페이지는 그 탭이 띄운 `Notification` 을 기억했다가 닫는다.
+  - 띄우는 사이 그 기다림이 끝났으면 방금 띄운 알림을 닫는다.
+- 받아들인 한계:
+  - push 를 받는 브라우저에서 push 가 실패하거나, 다른 기기가 이 기기를 지웠는데 탭이 열린 채면, 그 기다림은 대시보드 배지와 Inbox 에만 보인다. 지운 구독은 대시보드를 다시 열 때 놓는다(§3.7).
+  - Gate 판정 단계가 바뀌면 push 를 받지 않는 브라우저의 페이지는 다시 알리고, 서버는 알리지 않는다. 서버는 경로가 새로 생길 때만 `Began` 을 낸다. push 를 받는 브라우저에서는 다시 울리지 않는다.
 - `engine.ts` 의 다른 알림(보드, task 등)은 바꾸지 않는다.
-- 차이 하나: Gate 판정 단계가 바뀌면 대시보드는 다시 알리고 서버는 알리지 않는다. 서버는 경로가 새로 생길 때만 `Began` 을 낸다.
 
 ### 3.7 대시보드 service worker
 
@@ -208,23 +217,27 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   - 권한은 `Always_public` 이다. 리다이렉트가 끼면 service worker 등록이 실패한다.
   - `cache-control` 은 `index.html` 과 같은 `no-store` 다.
   - 형식과 캐시는 파일 이름 문자열로 가르지 않는다. 내주는 파일의 종류를 닫힌 타입으로 둔다.
-- service worker 코드는 TypeScript 로 쓴다. Vite 의 두 번째 입력으로 빌드해 이름이 고정된 `sw.js` 를 낸다.
+- service worker 코드는 TypeScript 로 쓴다. 페이지 빌드 안에서 따로 한 번 더 빌드해 이름이 고정된 `sw.js` 한 파일(classic script)을 낸다. 페이지 빌드의 두 번째 입력으로 넣으면 둘이 같이 쓰는 모듈이 공유 조각으로 빠지고, worker 가 그 조각을 import 해야 한다. import 는 module 로 등록한 worker 만 한다.
   - unreached 검사의 진입점에 service worker 를 더한다.
   - `push` 처리와 알림 고르기는 순수 함수로 떼어 vitest 로 본다.
 - service worker 가 하는 일:
-  - `push`: 본문을 읽고 `showNotification(title, { body, tag, data, renotify })` 를 반드시 부른다. `renotify` 는 §3.6 대로 정한다. `clients.matchAll({ type: 'window', includeUncontrolled: true })` 가 돌려준 창 가운데 URL 경로가 `/dashboard/` 로 시작하는 창만 대시보드 창으로 센다. 본문을 못 읽어도 「masc: 확인할 일이 있습니다」 알림을 띄운다. Safari 가 권한을 거두지 않게 하려는 것이다.
+  - `push`: 본문을 읽고, 같은 `path` 의 기다림 알림을 닫은 뒤 `showNotification(title, { body, tag, data, renotify: true })` 를 반드시 부른다(§3.6). 대시보드 창이 열려 있어도 같다. 이 브라우저의 페이지는 기다림을 알리지 않는다(§3.6). 본문을 못 읽어도 「masc: 확인할 일이 있습니다」 알림을 띄운다. Safari 가 권한을 거두지 않게 하려는 것이다.
   - `pushsubscriptionchange` 는 처리하지 않는다. 브라우저가 구독을 바꾸면 서버 목록에 새 구독이 없다. 다음에 대시보드가 열릴 때 페이지가 버튼을 보인다(아래).
-  - `notificationclick`: 같은 방법으로 대시보드 창을 찾는다.
-    - 있으면 그 창을 앞으로 가져오고 `postMessage({ path })` 를 보낸다. 페이지가 hash 를 `path` 로 바꾼다.
+  - `notificationclick`: `clients.matchAll({ type: 'window', includeUncontrolled: true })` 가 돌려준 창 가운데 URL 경로가 `/dashboard` 이거나 `/dashboard/` 로 시작하는 창을 대시보드 창으로 센다. `/` 와 로그인은 `/dashboard` 로 보낸다.
+    - 있으면 그 창을 앞으로 가져오고 `postMessage({ kind: 'open-wait', path })` 를 보낸다. 페이지가 hash 를 `path` 로 바꾼다. 창을 앞으로 가져오지 못하면 새 창을 연다.
     - 없으면 `/dashboard/#` 뒤에 `path` 를 붙여 새 창을 연다.
+    - `path` 는 Inbox 경로(`/work/inbox` 와 그 아래)만 받는다.
 - 알림 패널의 「이 기기에서도 받기」 버튼:
   - 패널을 그릴 때 `webPushKey` 를 미리 읽는다. 클릭과 구독 사이에 기다림이 끼면 Safari 가 사용자 동작으로 보지 않을 수 있다.
   - 클릭 핸들러에서 바로 `requestPermission` → `register('/dashboard/sw.js')` → `subscribe({ userVisibleOnly: true, applicationServerKey })` → `saveWebPushSubscription` 을 부른다.
-  - 브라우저가 가진 구독의 키가 지금 키와 다르면 먼저 `unsubscribe()` 한다. 그러지 않으면 `subscribe` 가 `InvalidStateError` 로 실패한다.
+  - 브라우저가 가진 구독은 먼저 `unsubscribe()` 한다. 버튼은 서버가 이 브라우저를 나열하지 않을 때만 보이니, 남은 구독은 죽었거나 저장되지 않은 것이다. 다른 키로 만든 구독이면 `subscribe` 가 `InvalidStateError` 로 실패하기도 한다.
+  - 저장이 거절되면 방금 만든 구독도 놓는다. 저장되지 않은 구독에는 push 가 오지 않는데, 페이지는 구독이 있으면 알리지 않는다(§3.6).
   - 「이 기기에서 그만 받기」는 `unsubscribe()` 와 `deleteWebPushSubscription` 을 부른다.
   - service worker·PushManager 가 없거나 안전한 origin 이 아니면 버튼 대신 그 이유를 보여 준다.
-- 대시보드가 열릴 때 이 브라우저의 구독을 서버와 맞춘다. 서버는 운영자가 지울 때, 404·410, 키 변경, 권한 상실 때 구독을 지운다. 브라우저는 그것을 모른다(§3.2).
-  - 브라우저에 구독이 있는데 `webPushSubscriptions` 에 그 digest 가 없으면 `unsubscribe()` 하고 버튼을 보인다.
+- Admin 으로 대시보드가 열릴 때 이 브라우저의 구독을 서버와 맞춘다. 새로고침은 세션 epoch 를 바꾸지 않으니 세션 자체를 따라간다. 서버는 운영자가 지울 때, 404·410, 키 변경, 권한 상실 때 구독을 지운다. 브라우저는 그것을 모른다(§3.2).
+  - 브라우저에 구독이 있는데 `webPushSubscriptions` 에 그 digest 가 없거나, 지금 서버 키가 아닌 키로 만든 구독이면 `unsubscribe()` 하고 버튼을 보인다. 어느 쪽 키든 읽지 못하면 놓지 않는다.
+  - 구독은 목록보다 먼저 읽는다. 목록이 오는 사이 다른 탭이 만든 구독은 그 목록에 있을 수 없다.
+  - 워크스페이스가 origin 뿌리의 서버일 때만 맞춘다. 페이지를 연 뒤 그 워크스페이스로 바꿔도 맞춘다.
   - 페이지는 구독을 스스로 다시 저장하지 않는다. 저장은 버튼을 누를 때만 한다. 다른 기기에서 지운 구독이 그 기기를 다시 열어도 되살아나지 않는다.
   - 버튼을 누르면 `unsubscribe()` 뒤라 새 `endpoint` 로 구독한다. 404·410 으로 죽은 `endpoint` 를 다시 쓰지 않는다.
   - 서버는 지운 이유를 남기지 않는다. 버튼 옆에는 「이 기기는 지금 받지 않습니다」만 보인다.
@@ -235,7 +248,7 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 
 ### 3.8 manifest
 
-- `/dashboard/manifest.webmanifest` 를 둔다. `name`, `start_url: "/dashboard/"`, `scope: "/dashboard/"`, `display: "standalone"`, 아이콘을 적는다.
+- `/dashboard/manifest.webmanifest` 를 둔다. `name`, `start_url: "/dashboard/"`, `scope: "/dashboard"`, `display: "standalone"`, 아이콘을 적는다. scope 에 끝 `/` 를 붙이지 않는 것은 로그인 뒤 돌아오는 `/dashboard` 도 앱 안에 두려는 것이다.
 - PNG 아이콘(192·512)과 `apple-touch-icon` 을 더한다. 지금은 SVG 하나뿐이다(§1.4).
 - `index.html` 에 `<link rel="manifest">` 를 더한다.
 - iPhone·iPad 에서는 Safari 의 「홈 화면에 추가」로 대시보드를 설치한 뒤 그 앱에서 버튼을 눌러야 한다.
@@ -258,6 +271,7 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   - 꺼져 있는 동안 시작된 기다림도 push 로 오지 않는다. 첫 읽기는 알리지 않는다(`.mli:62-66`). 데스크톱 알림과 같다.
   - 구독하기 전부터 기다리던 항목은 push 로 오지 않는다. Inbox 에 있다.
 - 데스크톱 알림을 끄는 설정을 더하지 않는다(§6).
+- 경로 접두어(`baseUrl`)로 붙인 워크스페이스는 push 를 받지 않는다. 한 origin 에는 service worker 등록과 push 구독이 하나뿐이고, 그것은 origin 뿌리의 서버 것이다. 그 워크스페이스에서는 「이 기기에서도 받기」를 보이지 않고, 구독을 맞추지도 않는다. 맞추면 뿌리 서버가 저장한 구독을 놓아 버린다.
 
 ## 5. 단계와 확인
 
@@ -279,7 +293,7 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
    - 확인: `/dashboard/sw.js` 와 manifest 의 응답 형식·캐시 헤더 시험.
    - 확인: `push`·`notificationclick` 처리와 「닫을 알림 고르기」를 vitest 로 본다. 목록을 못 읽은 source 의 알림은 닫지 않는다.
    - 확인: 기다림 알림의 tag 가 push 알림과 같다.
-   - 확인: 대시보드 창이 없고 같은 tag 의 알림이 남아 있으면 push 알림이 `renotify: true` 로 뜬다. 창이 있으면 `false` 다.
+   - 확인: push 는 같은 `path` 의 알림을 닫고 `renotify: true` 로 뜬다. 구독이 있는 브라우저의 페이지는 기다림 알림을 띄우지 않는다. 구독이 없으면 Web Locks 로 고른 탭 하나만 띄운다.
    - 확인: 브라우저에 구독이 있고 서버 목록에 없으면 열 때 구독을 풀고 버튼을 보인다. 저장 mutation 은 부르지 않는다.
    - 확인: 다른 기기에서 지운 구독은 그 기기에서 대시보드를 다시 열어도 저장되지 않는다.
    - 확인: 버튼을 누르면 옛 구독을 푼 뒤 새 `endpoint` 로 저장한다.

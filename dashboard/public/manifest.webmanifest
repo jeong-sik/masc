@@ -1,0 +1,12 @@
+{
+  "name": "MASC Dashboard",
+  "short_name": "MASC",
+  "start_url": "/dashboard/",
+  "scope": "/dashboard",
+  "display": "standalone",
+  "background_color": "#35283d",
+  "icons": [
+    { "src": "/dashboard/assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/dashboard/assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

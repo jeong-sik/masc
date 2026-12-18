@@ -15,7 +15,8 @@ import {
   type PendingGateItem,
   type PendingGoalConfirmItem,
 } from '../shell-state'
-import { activeWorkspaceId, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
+import { activeWorkspaceId, authSession, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import type { ShellNotification } from './model'
 import { leadWaitNotices } from './notice-lead'
 import { pushPermission, setPushOpener } from './push'
@@ -85,6 +86,15 @@ function stubWorker(notices: WorkerNotice[], active: object | null = {}) {
     value: { getRegistration: vi.fn(async () => registration) },
   })
   return { shown, registration, listWith: (next: () => Promise<WorkerNotice[]>) => { listing = next } }
+}
+
+/** Notifications permitted, as the browser says it: the page reads the
+ *  permission when it shows. */
+function grant(): void {
+  vi.stubGlobal('Notification', class {
+    static permission = 'granted'
+  })
+  pushPermission.value = 'granted'
 }
 
 const waitNotice = (source: string, path: string): WorkerNotice => ({ data: { kind: 'wait', source, path }, close: vi.fn() })
@@ -163,7 +173,7 @@ describe('what began to wait for a person', () => {
 
   it('shows a wait through the dashboard worker where it is registered', async () => {
     const worker = stubWorker([])
-    pushPermission.value = 'granted'
+    grant()
     readApprovals()
     readApprovals(approval('ap-1'))
     await settle()
@@ -206,7 +216,7 @@ describe('what began to wait for a person', () => {
   it('tells a Gate row again when its phase changes, closing its notice before', async () => {
     const notices: WorkerNotice[] = []
     const worker = stubWorker(notices)
-    pushPermission.value = 'granted'
+    grant()
     readGate()
     readGate(gate('gate-1', 'queued'))
     await settle()
@@ -257,21 +267,60 @@ describe('what began to wait for a person', () => {
     expect(shown[0]!.close).toHaveBeenCalledOnce()
   })
 
-  it('leaves a wait to the push where this browser receives them, but not for a workspace behind a prefix', async () => {
+  it('leaves a wait to the push where an Admin\'s browser receives them', async () => {
     const worker = stubWorker([])
     Object.assign(worker.registration, { pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example/x' }) } })
-    pushPermission.value = 'granted'
+    grant()
+    authSession.value = makeSignedInSession()
     readAsks()
     readAsks(ask('ask-1'))
     await settle()
     expect(worker.shown).toHaveLength(0)
     expect(unread()).toEqual(['ask:waiting:ask-1'])
-
-    workspaceTargets.value = [{ id: 'default', label: 'Default' }, { id: 'b', label: 'B', baseUrl: '/ws/b' }]
-    activeWorkspaceId.value = 'b'
+    // A session that is not an Admin gets no push, so the page tells it.
+    authSession.value = makeSignedInSession({ role: 'worker' })
     readAsks(ask('ask-1'), ask('ask-2'))
     await settle()
     expect(worker.shown.map((item) => item.options.tag)).toEqual(['masc.wait:/work/inbox/ask-2'])
+  })
+
+  it('keeps a workspace behind a path prefix to its own tab\'s notices', async () => {
+    const rootNotice = waitNotice('asks', '/work/inbox/ask-root')
+    const worker = stubWorker([rootNotice])
+    Object.assign(worker.registration, { pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example/x' }) } })
+    const pageNotices: string[] = []
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted'
+      onclick: null | (() => void) = null
+      onclose: null | (() => void) = null
+      readonly close = vi.fn()
+      constructor(title: string) { pageNotices.push(title) }
+    })
+    pushPermission.value = 'granted'
+    authSession.value = makeSignedInSession()
+    workspaceTargets.value = [{ id: 'default', label: 'Default' }, { id: 'b', label: 'B', baseUrl: '/ws/b' }]
+    activeWorkspaceId.value = 'b'
+    readAsks()
+    readAsks(ask('ask-1'))
+    await settle()
+    // Told by the tab, not through the root server's worker; the root's
+    // notice is neither listed nor closed by this workspace's first read.
+    expect(pageNotices).toHaveLength(1)
+    expect(worker.shown).toHaveLength(0)
+    expect(worker.registration.getNotifications).not.toHaveBeenCalled()
+    expect(rootNotice.close).not.toHaveBeenCalled()
+  })
+  it('reads the permission when it shows: another tab may have been granted it', async () => {
+    const worker = stubWorker([])
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted'
+    })
+    pushPermission.value = 'default'
+    readAsks()
+    readAsks(ask('ask-3'))
+    await settle()
+    expect(worker.shown).toHaveLength(1)
+    expect(pushPermission.value).toBe('granted')
   })
 
   it('tells nothing from a tab that does not lead', async () => {
@@ -279,7 +328,7 @@ describe('what began to wait for a person', () => {
     Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: () => new Promise(() => {}) } })
     const stopLead = leadWaitNotices()
     try {
-      pushPermission.value = 'granted'
+      grant()
       readAsks()
       readAsks(ask('ask-1'))
       await settle()
@@ -329,7 +378,7 @@ describe('what began to wait for a person', () => {
         resolve()
       }
     }))
-    pushPermission.value = 'granted'
+    grant()
     readAsks()
     readAsks(ask('ask-5'))
     await settle()

@@ -6,21 +6,27 @@
  * holding it tells; when it closes, the next in the queue takes over.
  *
  * A workspace behind a path prefix is another server with waits of its own,
- * so the lock is named by where the workspace's requests go. A browser
- * without Web Locks (an insecure origin) lets every tab tell.
+ * so the lock is named by where the workspace's requests go. A tab whose
+ * session reads no waits (signed out, another account signed in elsewhere)
+ * lets the lock go. A browser without Web Locks (an insecure origin) lets
+ * every tab tell.
  */
 
-import { activeWorkspaceId, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
+import { activeWorkspaceId, authSession, canAccessMemberWorkspace, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
 
 const LEAD_LOCK_PREFIX = 'masc.wait-notices:'
 /** Resolved against the active workspace, this names its server. */
 const WORKSPACE_ROOT = '/'
 
 type Lead =
-  /** Nothing queues for the lock (no Web Locks, or the lead is not followed). */
+  /** Nothing queues for the lock: no Web Locks, the lead is not followed, or
+   *  the lock could not be asked for. */
   | { readonly kind: 'every_tab' }
-  | { readonly kind: 'queued'; readonly lock: string }
-  | { readonly kind: 'holding'; readonly lock: string }
+  /** This tab reads no waits now. */
+  | { readonly kind: 'none' }
+  /** `request` tells one queueing apart from the next for the same lock. */
+  | { readonly kind: 'queued'; readonly lock: string; readonly request: symbol }
+  | { readonly kind: 'holding'; readonly lock: string; readonly request: symbol }
 
 let lead: Lead = { kind: 'every_tab' }
 
@@ -38,6 +44,7 @@ export function leadsWaitNotices(): boolean {
   switch (lead.kind) {
     case 'every_tab':
       return true
+    case 'none':
     case 'queued':
       return false
     case 'holding':
@@ -46,8 +53,9 @@ export function leadsWaitNotices(): boolean {
 }
 
 /**
- * Queues this tab for the lead of the workspace it shows, and queues again
- * when the workspace changes. Returns the way to let the lead go.
+ * Queues this tab for the lead of the workspace it shows while its session
+ * reads waits, and queues again when the workspace changes. Returns the way
+ * to let the lead go.
  */
 export function leadWaitNotices(): () => void {
   const locks = lockManager()
@@ -55,34 +63,41 @@ export function leadWaitNotices(): () => void {
   let letGo: (() => void) | null = null
 
   const follow = (): void => {
-    const lock = leadLock()
-    if (lead.kind !== 'every_tab' && lead.lock === lock) return
+    const lock = canAccessMemberWorkspace(authSession.peek()) ? leadLock() : null
+    if ((lead.kind === 'queued' || lead.kind === 'holding') && lead.lock === lock) return
     letGo?.()
+    letGo = null
+    if (lock === null) {
+      lead = { kind: 'none' }
+      return
+    }
+    const request = Symbol(lock)
     const queue = new AbortController()
     let release = (): void => {}
     const released = new Promise<void>((resolve) => {
       release = resolve
     })
-    lead = { kind: 'queued', lock }
+    lead = { kind: 'queued', lock, request }
     locks
       .request(lock, { signal: queue.signal }, async () => {
-        // Granted as it was let go: the lock is released at once.
-        if (lead.kind === 'queued' && lead.lock === lock) lead = { kind: 'holding', lock }
+        // A grant for a queueing this tab already let go is released at once.
+        if (lead.kind === 'queued' && lead.request === request) lead = { kind: 'holding', lock, request }
         await released
       })
-      // Aborted while queued: this tab moved to another workspace or closed.
-      .catch(() => undefined)
+      .catch(() => {
+        // Aborted: let go above. Refused otherwise: no tab can hold the
+        // lock, so this one tells rather than none.
+        if (!queue.signal.aborted && lead.kind === 'queued' && lead.request === request) lead = { kind: 'every_tab' }
+      })
     letGo = () => {
       queue.abort()
       release()
     }
   }
 
-  const stopWorkspace = activeWorkspaceId.subscribe(follow)
-  const stopTargets = workspaceTargets.subscribe(follow)
+  const stops = [authSession.subscribe(follow), activeWorkspaceId.subscribe(follow), workspaceTargets.subscribe(follow)]
   return () => {
-    stopWorkspace()
-    stopTargets()
+    for (const stop of stops) stop()
     letGo?.()
     letGo = null
     lead = { kind: 'every_tab' }

@@ -16,7 +16,7 @@
  */
 
 import { signal } from '@preact/signals-react'
-import { resolveWorkspaceUrl } from '../../core/auth'
+import { authSession, canAccessAdmin, resolveWorkspaceUrl } from '../../core/auth'
 import type { ShellNotificationSeed } from './model'
 import { leadsWaitNotices } from './notice-lead'
 import {
@@ -126,6 +126,13 @@ export function workspaceReceivesPush(): boolean {
   return resolveWorkspaceUrl(ORIGIN_ROOT) === ORIGIN_ROOT
 }
 
+/** The registration the page shows and closes wait notices through. Only the
+ *  server at this origin's root has it: a workspace behind a path prefix keeps
+ *  to the notices its own tab shows, so one workspace never closes another's. */
+async function waitNoticeRegistration(): Promise<ServiceWorkerRegistration | null> {
+  return workspaceReceivesPush() ? dashboardWorkerRegistration() : null
+}
+
 /** The push subscription the registration holds, or null without one or
  *  without PushManager (Safari on iOS outside a Home Screen app). */
 export async function heldPushSubscription(registration: ServiceWorkerRegistration): Promise<PushSubscription | null> {
@@ -168,7 +175,8 @@ const pageWaitNotices = new Map<string, { readonly source: WaitSource; readonly 
  * for any reason.
  */
 export async function showWaitNotification(wait: WaitNotification, stillWaits: () => boolean): Promise<boolean> {
-  if (pushPermission.peek() !== 'granted' || !leadsWaitNotices()) return false
+  // Read now: another tab may have been granted it since this one last looked.
+  if (syncPushPermission() !== 'granted' || !leadsWaitNotices()) return false
   const options: WaitNotificationOptions = {
     body: wait.body,
     tag: waitNoticeTag(wait.path),
@@ -176,8 +184,10 @@ export async function showWaitNotification(wait: WaitNotification, stillWaits: (
     data: waitNoticeData(wait.source, wait.path),
     renotify: true,
   }
-  const registration = await dashboardWorkerRegistration()
-  if (registration !== null && workspaceReceivesPush() && (await heldPushSubscription(registration)) !== null) {
+  const registration = await waitNoticeRegistration()
+  // The server pushes to a subscription while the account that saved it is an
+  // Admin; a session that is not one gets no push to stay quiet for.
+  if (registration !== null && canAccessAdmin(authSession.peek()) && (await heldPushSubscription(registration)) !== null) {
     return false
   }
   // Only an active worker can show; one still installing leaves it to the page.
@@ -229,7 +239,7 @@ export async function closeEndedWaitNotifications(
       pageWaitNotices.delete(path)
     }
   }
-  const registration = await dashboardWorkerRegistration()
+  const registration = await waitNoticeRegistration()
   if (registration === null) return
   let shown: readonly Notification[]
   try {

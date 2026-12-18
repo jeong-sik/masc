@@ -300,7 +300,7 @@ let refusal =
     Notice.turned_away
       (Server_slack_sender_gate.verdict
          ~path:Server_slack_sender_gate.Turn
-         ~link_page:None
+         ~givers:(fun () -> [])
          Slack_sender_access.Not_linked)
   with
   | Some notice -> notice

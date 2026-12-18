@@ -20,24 +20,16 @@ type _ verdict =
       }
       -> _ verdict
 
-let link_page_url ~base_url ~sender_team_id =
-  match base_url with
-  | None -> None
-  | Some base ->
-    let query =
-      match Option.map Authz_types.Slack_team_id.of_string sender_team_id with
-      | Some (Ok team) -> "?team=" ^ Authz_types.Slack_team_id.to_string team
-      | Some (Error (_ : Authz_id.error)) | None -> ""
-    in
-    Some (base ^ Slack_link_routes.page_path ^ query)
-;;
+let mention slack_user_id = "<@" ^ Authz_types.Slack_user_id.to_string slack_user_id ^ ">"
 
-let not_linked_notice = function
-  | Some url ->
-    "이 Slack 계정은 masc 계정에 연결되어 있지 않아요. 여기에서 연결 코드를 받아 이 앱에 DM으로 보내 주세요: "
-    ^ url
-  | None ->
-    "이 Slack 계정은 masc 계정에 연결되어 있지 않아요. masc 대시보드의 계정 → Slack에서 연결 코드를 받아 이 앱에 DM으로 보내 주세요."
+let guest_code_notice givers =
+  let ask =
+    match givers with
+    | [] -> "이 Keeper 주인에게"
+    | [ giver ] -> mention giver ^ " 님에게"
+    | givers -> String.concat ", " (List.map mention givers) ^ " 님 중 한 분에게"
+  in
+  "이 Keeper는 허락받은 사람에게만 답해요. " ^ ask ^ " 손님 코드를 받아 이 앱에 DM으로 보내 주세요."
 ;;
 
 let linked_by_code_notice person =
@@ -55,29 +47,30 @@ let guest_code_failed_notice =
 
 let not_allowed_notice = "이 Slack 계정에 연결된 masc 계정은 이 Keeper와 대화할 수 없습니다."
 
-let told_on : type paths. paths path -> string -> string option =
-  fun path notice ->
-  match path with
-  | Turn -> Some notice
-  | Ambient | Home -> None
+(* The notice is made only for the turn path, so the givers are looked up
+   only for a writer who is told. *)
+let refused : type paths. path:paths path -> notice:(unit -> string) -> Gw.ignored_reason -> paths verdict =
+  fun ~path ~notice reason ->
+  let notice =
+    match path with
+    | Turn -> Some (notice ())
+    | Ambient | Home -> None
+  in
+  Turned_away { notice; receipt = Ok (Gw.Intentionally_ignored reason) }
 ;;
 
-let not_linked ~path ~link_page =
-  Turned_away
-    { notice = told_on path (not_linked_notice link_page)
-    ; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_not_linked)
-    }
-;;
+let link_reason ~linked = if linked then Gw.Sender_not_allowed else Gw.Sender_not_linked
 
-let not_allowed ~path =
-  Turned_away
-    { notice = told_on path not_allowed_notice
-    ; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
-    }
-;;
-
-let verdict : type paths. path:paths path -> link_page:string option -> Access.decision -> paths verdict =
-  fun ~path ~link_page -> function
+let verdict
+  : type paths.
+    path:paths path
+    -> givers:(unit -> Authz_types.Slack_user_id.t list)
+    -> Access.decision
+    -> paths verdict
+  =
+  fun ~path ~givers decision ->
+  let ask_for_a_code () = guest_code_notice (givers ()) in
+  match decision with
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force -> Admitted
   | Access.Guest { grant; linked } ->
     (match path with
@@ -85,11 +78,12 @@ let verdict : type paths. path:paths path -> link_page:string option -> Access.d
      | Ambient | Home ->
        (* Neither takes a guest: turned away as the link left them, told
           nothing. *)
-       if linked then not_allowed ~path else not_linked ~path ~link_page)
-  | Access.Not_linked | Access.Guest_refused { linked = false; refusal = _ } ->
-    not_linked ~path ~link_page
-  | Access.Linked_not_allowed (_ : Access.refusal) | Access.Guest_refused { linked = true; refusal = _ }
-    -> not_allowed ~path
+       refused ~path ~notice:ask_for_a_code (link_reason ~linked))
+  | Access.Not_linked -> refused ~path ~notice:ask_for_a_code Gw.Sender_not_linked
+  | Access.Guest_refused { linked; refusal = _ } ->
+    refused ~path ~notice:ask_for_a_code (link_reason ~linked)
+  | Access.Linked_not_allowed (_ : Access.refusal) ->
+    refused ~path ~notice:(fun () -> not_allowed_notice) Gw.Sender_not_allowed
   | Access.Zone_uncertain uncertain ->
     Turned_away
       { notice = None
@@ -266,6 +260,7 @@ let judged
   : type paths.
     path:paths path
     -> tell:(string -> unit)
+    -> environment:Runtime_account_access.keeper_access_environment
     -> keeper_name:string
     -> channel_id:string
     -> event_id:string
@@ -274,10 +269,7 @@ let judged
     -> Access.decision
     -> paths verdict
   =
-  fun ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id decision ->
-  let link_page =
-    link_page_url ~base_url:(Env_config_core.masc_http_base_url_opt ()) ~sender_team_id
-  in
+  fun ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id decision ->
   let turned_away detail =
     Log.Server.info
       "Slack sender turned away path=%s keeper=%s channel=%s user=%s team=%s event=%s decision=%s detail=%s"
@@ -303,7 +295,8 @@ let judged
      Log.Server.error
        "Slack sender not judged, the process published no access path=%s keeper=%s channel=%s event=%s"
        (path_label path) keeper_name channel_id event_id);
-  let verdict = verdict ~path ~link_page decision in
+  let givers () = Access.guest_code_givers environment ~keeper:keeper_name ~team_id:sender_team_id in
+  let verdict = verdict ~path ~givers decision in
   (match verdict with
    | Turned_away { notice = Some text; receipt = _ } -> tell text
    | Turned_away { notice = None; receipt = _ } | Admitted -> ()
@@ -376,7 +369,8 @@ let gate
            guest_code_failed_notice
        in
        code_sent ~tell notice Gw.Guest_code_sent
-     | None -> judged ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id decision)
+     | None ->
+       judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id decision)
 ;;
 
 let presser_of_decision = function

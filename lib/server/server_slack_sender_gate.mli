@@ -42,25 +42,29 @@ type _ verdict =
           guest inbox, not to a turn. *)
   | Turned_away :
       { notice : string option
-            (** The ephemeral for the writer: on the turn path, for a writer
-                not linked or not allowed, and no guest. A guest refusal
-                says only that: why no grant lets them in is in the log.
-                For a link code sent by direct message ({!gate}), whether
-                the account was linked. *)
+            (** The ephemeral for the writer, on the turn path only. A
+                writer the Keeper answers neither by a link nor by a guest
+                grant is told to ask for a guest code
+                ({!guest_code_notice}); why no grant lets them in is in the
+                log. A linked writer the zone refuses outright is told the
+                Keeper does not talk to them. For a code sent by direct
+                message ({!gate}), whether it took. *)
       ; receipt : (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
       }
       -> _ verdict
 
-(** The page where the writer links their Slack account, opened on their
-    own workspace ({!Slack_link_routes.page_path}), or [None] without a
-    base URL. A workspace id that is not Slack's is left out of the query. *)
-val link_page_url : base_url:string option -> sender_team_id:string option -> string option
+(** What a writer the Keeper does not answer is told (user decision
+    2026-12-18): to ask [givers] for a guest code and send it to the app by
+    direct message. The Slack accounts are named as mentions, and an empty
+    list names the Keeper's owner without a name. *)
+val guest_code_notice : Authz_types.Slack_user_id.t list -> string
 
-(** What the gateway does for [decision]. Pure. [link_page] goes into the
-    notice for a writer who is not linked. *)
+(** What the gateway does for [decision]. Pure but for [givers], which is
+    called only for a notice on the turn path to a writer who may take a
+    guest code ({!Slack_sender_access.guest_code_givers}). *)
 val verdict
   :  path:'paths path
-  -> link_page:string option
+  -> givers:(unit -> Authz_types.Slack_user_id.t list)
   -> Slack_sender_access.decision
   -> 'paths verdict
 
@@ -68,8 +72,9 @@ val verdict
     is bound to, under the access the process published, logs a refusal
     with ids, codes and the authorization reason only, and hands a notice to
     [tell]. [place] is where the event was written, for a guest grant of a
-    channel ({!Slack_sender_access.decide}). The link page uses
-    [transport.http_base_url].
+    channel ({!Slack_sender_access.decide}). The people a refused writer is
+    told to ask are looked up in the writer's own workspace
+    [sender_team_id], where the writer can reach them.
 
     [text] is the text of the message on the turn path, and [None] on the
     others. On the turn path, a direct message from a writer whose account

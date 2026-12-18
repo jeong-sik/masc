@@ -275,7 +275,7 @@ let a_channel_grant_admits_its_channel_and_no_direct_message () =
        (fun (row : Keeper_slack_guest_inbox_line.received) ->
          Authz_types.Slack_guest_grant_id.to_string row.grant_id)
        (rig.guest_rows ()));
-  check (list string) "both direct writers are told to link"
+  check (list string) "both direct writers are told to ask for a guest code"
     [ Rig.told Access.Not_linked; Rig.told Access.Not_linked ]
     !(rig.ephemerals)
 ;;
@@ -303,8 +303,9 @@ let a_thread_a_guest_called_is_joined () =
 
 (* A thread a guest called is joined for guests only. Everyone else's reply
    there keeps the ambient route, silently: an unlinked bystander is not
-   told to link at each reply, a linked person the Keeper refuses is not
-   told either, and the owner's reply wakes the Keeper without a turn. *)
+   told at each reply to ask for a guest code, a linked person the Keeper
+   refuses is not told either, and the owner's reply wakes the Keeper
+   without a turn. *)
 let a_guest_called_thread_is_ambient_for_everyone_else () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in

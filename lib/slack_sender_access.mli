@@ -124,6 +124,24 @@ val decide
   -> place:place
   -> decision
 
+(** The Slack accounts to name to a writer the Keeper of engine name
+    [keeper] does not answer, as the people to ask for a guest code (user
+    decision 2026-12-18): for each person who may grant its guests
+    ({!Authz_slack_guest.granters}), each account in the workspace [team_id]
+    that a live link lets act as them ({!Authz_slack_link.owner}), in the
+    order of those people. A mention names an account of the workspace it is
+    written in, so another workspace's accounts are left out.
+
+    Empty when no one can be named: the process does not run with accounts,
+    the zone cannot be trusted now, [keeper] or [team_id] is not an id, or no
+    such person linked an account in that workspace. The writer is then told
+    to ask the Keeper's owner, unnamed. *)
+val guest_code_givers
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> team_id:string option
+  -> Authz_types.Slack_user_id.t list
+
 (** The presser of a tool approval button: the {!decide} decision without
     the guest grants, since a guest never settles a tool approval, and
     whether [keeper] is an Operator Keeper, the only Keeper whose tool

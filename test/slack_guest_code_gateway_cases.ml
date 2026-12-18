@@ -5,7 +5,8 @@
    guest inbox. A code of another Keeper, a code in a channel, a code past
    its day and a code from a writer the Keeper answers are judged as any
    other message, and a code whose taker may not change the Keeper is spent
-   and grants nothing. *)
+   and grants nothing. A writer the Keeper turns away is told whom to ask
+   for a code. *)
 
 open Alcotest
 open Masc
@@ -108,6 +109,30 @@ let a_linked_writer_s_code_is_a_turn () =
   check bool "the code is live" true (still_live code)
 ;;
 
+(* A turned-away writer is told to ask the people who may grant the
+   Keeper's guests, by the accounts they linked in the writer's own
+   workspace: the Admin, for the Operator Keeper. A writer of another
+   workspace, and a writer to a Keeper with no such person, are told to ask
+   its owner, unnamed. The notices come newest first. *)
+let a_turned_away_writer_is_told_whom_to_ask () =
+  Rig.with_rig @@ fun rig ->
+  let mention ~channel_id ~sender_team_id ~ts =
+    Rig.receipt_label
+      (rig.submit (Rig.message ~channel_id ~thread_ts:None ~sender_team_id ~user_id:stranger ~ts ()))
+  in
+  check string "to the Operator Keeper" "sender_not_linked"
+    (mention ~channel_id:Rig.channel ~sender_team_id:(Some Rig.team) ~ts:"1710000000.000901");
+  check string "from another workspace" "sender_not_linked"
+    (mention ~channel_id:Rig.channel ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902");
+  check string "to a Keeper no one may grant on" "sender_not_linked"
+    (mention ~channel_id:Rig.other_channel ~sender_team_id:(Some Rig.team) ~ts:"1710000000.000903");
+  rig.drain ();
+  let unnamed = Server_slack_sender_gate.guest_code_notice [] in
+  check (list string) "whom each is told to ask"
+    [ unnamed; unnamed; Server_slack_sender_gate.guest_code_notice Rig.keeper_givers ]
+    !(rig.ephemerals)
+;;
+
 let cases =
   [ test_case "a stranger becomes a guest by sending a code" `Quick
       a_stranger_becomes_a_guest_by_sending_a_code
@@ -117,5 +142,6 @@ let cases =
   ; test_case "a code in a channel is not read" `Quick a_code_in_a_channel_is_not_read
   ; test_case "a code past its day is not read" `Quick a_code_past_its_day_is_not_read
   ; test_case "a linked writer's code is a turn" `Quick a_linked_writer_s_code_is_a_turn
+  ; test_case "a turned-away writer is told whom to ask" `Quick a_turned_away_writer_is_told_whom_to_ask
   ]
 ;;

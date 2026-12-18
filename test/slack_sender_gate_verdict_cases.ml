@@ -1,6 +1,6 @@
 (* The pure halves of the sender gate: what a decision gives on each path,
-   the link page a writer is sent to, and the presser a decision makes of a
-   tool approval click. *)
+   whom a turned-away writer is told to ask for a guest code, and the
+   presser a decision makes of a tool approval click. *)
 
 open Alcotest
 open Masc
@@ -20,8 +20,14 @@ let guest_grant =
   | Error (_ : Authz_id.error) -> fail "grant-1 is no grant id"
 ;;
 
-let page_url = "https://masc.example/auth/slack/link"
-let page = Some page_url
+let slack_user account =
+  match Authz_types.Slack_user_id.of_string account with
+  | Ok id -> id
+  | Error (_ : Authz_id.error) -> fail (account ^ " is no Slack user id")
+;;
+
+let owner_account = slack_user "U0OWNER1"
+let givers () = [ owner_account ]
 
 let guest_refusals =
   [ Authz_slack_guest.Not_a_guest
@@ -80,11 +86,10 @@ let each_decision_gives_its_verdict_on_each_path () =
     (fun decision ->
       let code = Access.decision_code decision in
       let turn, quiet = expected decision in
-      check string (code ^ " on a turn") turn (shape (Gate.verdict ~path:Gate.Turn ~link_page:page decision));
-      check string (code ^ " sat in on") quiet
-        (shape (Gate.verdict ~path:Gate.Ambient ~link_page:page decision));
+      check string (code ^ " on a turn") turn (shape (Gate.verdict ~path:Gate.Turn ~givers decision));
+      check string (code ^ " sat in on") quiet (shape (Gate.verdict ~path:Gate.Ambient ~givers decision));
       check string (code ^ " on the Messages tab") quiet
-        (shape (Gate.verdict ~path:Gate.Home ~link_page:page decision)))
+        (shape (Gate.verdict ~path:Gate.Home ~givers decision)))
     decisions
 ;;
 
@@ -100,36 +105,54 @@ let contains text part =
   at 0
 ;;
 
-let an_unlinked_writer_is_sent_to_the_page_of_their_workspace () =
-  let base = "https://masc.example" in
-  let url = Gate.link_page_url ~base_url:(Some base) in
-  check (option string) "the writer's workspace"
-    (Some (base ^ Slack_link_routes.page_path ^ "?team=T0TEAM1"))
-    (url ~sender_team_id:(Some "T0TEAM1"));
-  check (option string) "no workspace named" (Some (base ^ Slack_link_routes.page_path))
-    (url ~sender_team_id:None);
-  check (option string) "no public address" None
-    (Gate.link_page_url ~base_url:None ~sender_team_id:(Some "T0TEAM1"));
-  let told = notice_of (Gate.verdict ~path:Gate.Turn ~link_page:page Access.Not_linked) in
-  check bool "the notice carries the page" true (contains told page_url);
-  check bool "without a page the notice says so another way" false
-    (String.equal told (notice_of (Gate.verdict ~path:Gate.Turn ~link_page:None Access.Not_linked)))
+(* The notice names each person to ask by a mention, and the owner
+   without a name when no one can be named. No masc address is in it. *)
+let a_writer_is_told_whom_to_ask_for_a_guest_code () =
+  let told givers = notice_of (Gate.verdict ~path:Gate.Turn ~givers:(fun () -> givers) Access.Not_linked) in
+  let other_account = slack_user "U0OWNER2" in
+  check string "one person" (Gate.guest_code_notice [ owner_account ]) (told [ owner_account ]);
+  check bool "named by a mention" true (contains (told [ owner_account ]) "<@U0OWNER1> 님에게");
+  check bool "each of two named" true
+    (contains (told [ owner_account; other_account ]) "<@U0OWNER1>, <@U0OWNER2> 님 중 한 분에게");
+  check bool "no one to name" true (contains (told []) "이 Keeper 주인에게");
+  List.iter
+    (fun givers -> check bool "no address" false (contains (told givers) "http"))
+    [ []; [ owner_account ]; [ owner_account; other_account ] ]
 ;;
 
-(* A refused guest is told what the link left them: an account no link
-   names is sent to link, a linked person the Keeper refuses is told the
-   Keeper does not talk to them. Why no grant lets them in is not told. *)
-let a_refused_guest_is_told_as_the_link_left_them () =
-  let told decision = notice_of (Gate.verdict ~path:Gate.Turn ~link_page:page decision) in
+(* Every writer a guest code would let in is told to ask for one: an
+   account no link names and a linked person the Keeper refuses, a refused
+   guest of either kind included. Why no grant lets them in is not told. A
+   linked person the zone refuses outright, whom no grant lets in, is told
+   the Keeper does not talk to them. *)
+let a_writer_a_guest_code_would_let_in_is_told_to_ask_for_one () =
+  let told decision = notice_of (Gate.verdict ~path:Gate.Turn ~givers decision) in
+  let asked = Gate.guest_code_notice (givers ()) in
+  check string "not linked" asked (told Access.Not_linked);
   List.iter
     (fun refusal ->
       let label = Authz_slack_guest.refusal_to_string refusal in
-      check string ("not linked: " ^ label) (told Access.Not_linked)
-        (told (Access.Guest_refused { linked = false; refusal }));
-      check string ("linked: " ^ label)
-        (told (Access.Linked_not_allowed (Access.Keeper_refuses alice)))
-        (told (Access.Guest_refused { linked = true; refusal })))
-    guest_refusals
+      check string ("not linked: " ^ label) asked (told (Access.Guest_refused { linked = false; refusal }));
+      check string ("linked: " ^ label) asked (told (Access.Guest_refused { linked = true; refusal })))
+    guest_refusals;
+  check bool "refused outright" false
+    (String.equal asked (told (Access.Linked_not_allowed (Access.Principal_inactive alice))))
+;;
+
+(* The givers are looked up only for a notice: not for an admitted writer
+   and not off the turn path. *)
+let the_givers_are_looked_up_only_for_a_notice () =
+  let looked = ref 0 in
+  let givers () =
+    incr looked;
+    []
+  in
+  ignore (Gate.verdict ~path:Gate.Turn ~givers (Access.Linked_and_allowed alice) : Gate.takes_guests Gate.verdict);
+  ignore (Gate.verdict ~path:Gate.Ambient ~givers Access.Not_linked : Gate.takes_no_guests Gate.verdict);
+  ignore (Gate.verdict ~path:Gate.Home ~givers Access.Not_linked : Gate.takes_no_guests Gate.verdict);
+  check int "never off a notice" 0 !looked;
+  ignore (Gate.verdict ~path:Gate.Turn ~givers Access.Not_linked : Gate.takes_guests Gate.verdict);
+  check int "once for a notice" 1 !looked
 ;;
 
 let presser_label = function
@@ -158,8 +181,9 @@ let each_decision_makes_its_presser () =
 
 let cases =
   [ test_case "each decision on each path" `Quick each_decision_gives_its_verdict_on_each_path
-  ; test_case "the link page" `Quick an_unlinked_writer_is_sent_to_the_page_of_their_workspace
-  ; test_case "a refused guest's notice" `Quick a_refused_guest_is_told_as_the_link_left_them
+  ; test_case "whom to ask for a guest code" `Quick a_writer_is_told_whom_to_ask_for_a_guest_code
+  ; test_case "who is told to ask" `Quick a_writer_a_guest_code_would_let_in_is_told_to_ask_for_one
+  ; test_case "givers only for a notice" `Quick the_givers_are_looked_up_only_for_a_notice
   ; test_case "the presser of each decision" `Quick each_decision_makes_its_presser
   ]
 ;;

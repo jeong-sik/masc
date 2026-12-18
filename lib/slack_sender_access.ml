@@ -183,6 +183,44 @@ let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
      | Ok trusted -> judge trusted ~keeper ~sender_team_id ~sender_user_id ~place)
 ;;
 
+(* Each person who may grant the Keeper's guests, by each Slack account a
+   live link that is not held lets act as them in [team]: the accounts a
+   mention there names. *)
+let guest_code_givers environment ~keeper ~team_id =
+  let ( let* ) = Option.bind in
+  let givers =
+    let* zone =
+      match environment with
+      | Runtime_account_access.Multi_account_zone zone -> Some zone
+      | Runtime_account_access.Test_operator_access | Runtime_account_access.No_keeper_access -> None
+    in
+    let* engine_name = Result.to_option (Authz_types.Engine_name.of_string keeper) in
+    let* team = Option.bind team_id (fun team -> Result.to_option (Authz_types.Slack_team_id.of_string team)) in
+    let* trusted = Result.to_option (Authz_zone.read zone) in
+    let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+    let accounts person =
+      List.filter_map
+        (fun ((_ : Authz_types.Slack_link_id.t), (link : Authz_slack_link_state.link)) ->
+          let acts_as_person =
+            match
+              Authz_slack_link.owner
+                trusted
+                ~team_id:link.Authz_slack_link_state.team_id
+                ~slack_user_id:link.Authz_slack_link_state.slack_user_id
+            with
+            | Ok owner -> Authz_types.User_id.equal owner person
+            | Error (_ : Authz_slack_link.owner_refusal) -> false
+          in
+          if Authz_types.Slack_team_id.equal link.Authz_slack_link_state.team_id team && acts_as_person
+          then Some link.Authz_slack_link_state.slack_user_id
+          else None)
+        (Authz_state.slack_links_of state person)
+    in
+    Some (List.concat_map accounts (Authz_slack_guest.granters trusted ~engine_name))
+  in
+  Option.value givers ~default:[]
+;;
+
 type presser =
   { decision : decision
   ; operator_keeper : bool

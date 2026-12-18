@@ -19,7 +19,6 @@ let other_keeper = "sol"
 let other_channel = "C456"
 let team = "T0TEAM1"
 let host_team = "T0HOST"
-let base_url = "https://masc.example"
 
 (* ---- the Slack side, as test_slack_sender_access plays it ---- *)
 
@@ -126,7 +125,6 @@ let bind ~channel_id ~keeper_name =
 
 let with_rig f =
   with_temp_base @@ fun () ->
-  Masc_test_deps.with_http_base_url (Some base_url) @@ fun () ->
   Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "") @@ fun () ->
   bind ~channel_id:channel ~keeper_name:keeper;
   bind ~channel_id:other_channel ~keeper_name:other_keeper;
@@ -336,11 +334,19 @@ let notice_of : type paths. paths Server_slack_sender_gate.verdict -> string = f
   | Server_slack_sender_gate.Guest_admitted _ -> fail "nothing is told"
 ;;
 
-(* What a turned-away writer on the turn path is told for [decision]. *)
+(* The Slack accounts a writer to [keeper] in [team] is told to ask for a
+   guest code: the Admin's, the one Admin there with a linked account. *)
+let keeper_givers =
+  match Authz_types.Slack_user_id.of_string "U0ADMIN1" with
+  | Ok account -> [ account ]
+  | Error (_ : Authz_id.error) -> fail "U0ADMIN1 is no Slack user id"
+;;
+
+(* What a turned-away writer to [keeper] on the turn path is told for
+   [decision]. *)
 let told decision =
   notice_of
     (Server_slack_sender_gate.verdict ~path:Server_slack_sender_gate.Turn
-       ~link_page:
-         (Server_slack_sender_gate.link_page_url ~base_url:(Some base_url) ~sender_team_id:(Some team))
+       ~givers:(fun () -> keeper_givers)
        decision)
 ;;

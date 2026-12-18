@@ -82,7 +82,7 @@ let a_spent_code_is_judged_as_any_message () =
   check string "turned away" "sender_not_linked"
     (Rig.receipt_label (rig.own_app (direct ~user_id:stranger ~text:code ~ts:"1710000000.000302" ())));
   rig.drain ();
-  check (list string) "told to link" [ Rig.told Slack_sender_access.Not_linked ] !(rig.ephemerals);
+  check (list string) "told to ask for a guest code" [ Rig.told Slack_sender_access.Not_linked ] !(rig.ephemerals);
   check (option string) "no link" None (owner rig stranger)
 ;;
 

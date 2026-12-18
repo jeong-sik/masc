@@ -65,8 +65,7 @@ Slack·Discord 대화는 이미 바쁠 때만 갈라진다(`native_route`).
 - Agent Core runtime 은 이미 공급자 대기열을 거친다. 대기열은 endpoint 와 자격 증명, 또는 admission 계정 단위로 프로세스 전체에 하나다.
 - Claude Code·ACP 같은 공식 클라이언트 runtime 은 지금 갈래가 계정 자리를 잡지 않는다. exact lane 이 잡는 그 자리(`Exact_lane_slots`)를 갈래도 잡게 한다.
 
-runner 의 `slots` 는 상한 없이 둔다. 같은 방, 같은 대화, 같은 순서 키의 갈래는 지금처럼 한 줄로 선다(`held_key_excluded`).
-`schedule`, `reserve`, `handoff_capacity` 는 이 수를 견주기만 해서 정리를 고치지 않아도 된다.
+runner 는 자리 수를 세지 않는다. 같은 방, 같은 대화, 같은 순서 키의 갈래는 지금처럼 한 줄로 선다(`held_key_excluded`, `pass_unique`).
 
 ### 3.3 파일을 지운 자리
 
@@ -79,13 +78,23 @@ runner 의 `slots` 는 상한 없이 둔다. 같은 방, 같은 대화, 같은 �
 4. 반응 턴 kill switch 는 패널과 대화에 지금처럼 걸린다. 지금은 파일 판정(`eligible Scoped`) 안에서 보므로, 파일을 지우면서 밖으로 꺼낸다.
 5. 갈래가 될 수 없는 Keeper(운영 Keeper 가 아니거나 fork 경로가 없음)에게 온 패널 초대는 경고 없이 본래 접수로 간다. 지금은 슬롯 0 이 이 일을 했다.
 
+### 3.4 겹치는 개념을 하나로
+
+| 개념 | 지금 있는 곳 | 바꾼 뒤 |
+|---|---|---|
+| 동시 실행 수 | runner 의 Keeper 별 슬롯, runtime 실행 한도 | runtime 실행 한도만 |
+| 이 Keeper 가 갈래를 낼 수 있나 | 도구 보임(`Keeper_turn_tool_authority.live_descriptors`)과 접수(`Keeper_fork_access.capture`)가 따로 본다 | `Keeper_fork_access` 의 한 함수를 둘이 부른다 |
+| 바쁠 때만 가른다 | 대화의 `native_route` | 대화와 패널이 같은 판정을 부른다 |
+| 허락 상태 | `Keeper_fork_report` 의 `Unconfigured`·`Configured`·`Unbound`·`Unreadable` | 지운다 |
+
 ## 4. Rocq
 
 - `Section Enrollment`(`eligible` 과 정리 셋)를 지운다.
 - `dialogue_grant` 에서 파일이 주던 입력을 지운다.
+- `schedule`, `reserve` 에서 자리 수 인자를 지운다. 자리 수에 대한 정리(`within_capacity`, `no_idle_slot`, `pass_capacity`, `handoff_capacity_positive`, `handoff_limit_live`)는 지우고, 자리 수를 전제로 둔 정리(`no_head_of_line_blocking`)에서 그 전제를 뺀다.
 - 함께 고칠 곳: `Assumptions.v`, `Extract.v`, `proofs/README.md` 의 정리 수와 설명, `proofs/suites.tsv`.
 
-수명 정리와 `native_route` 는 그대로다.
+가르고 합치는 수명 정리, 같은 키 한 줄 정리, `native_route` 는 그대로다.
 
 ## 5. PR
 

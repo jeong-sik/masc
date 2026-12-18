@@ -581,7 +581,9 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    summary. A connector with a gateway socket (Discord, Slack) shows its gateway
    state, bot token presence, last READY and trigger policy above the bindings;
    Discord adds the bot name, server count, directory state and the directory
-   reads that were denied or failed. A binding row or gateway state the client
+   reads that were denied or failed. Slack's token line says each Keeper app
+   has its own token, and its bindings pane says Slack keeps no bindings: each
+   Keeper answers through its own app. A binding row or gateway state the client
    cannot decode fails the connector read, and a binding store the server cannot
    read is shown as unreadable, not as empty.
 6. **Addons & Browser (Operator)**: dedicated 2-pane operator cockpit (`Tab`

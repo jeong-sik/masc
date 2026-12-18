@@ -1,8 +1,10 @@
 # Connector Config Schema (SSOT)
 
 Discord, iMessage, Slack and Telegram run inside the MASC server. Credentials
-and paths use each connector's documented configuration reader. Discord and
-Slack credentials come from the server process environment. Telegram first
+and paths use each connector's documented configuration reader. Discord reads
+its saved credential file, else the server process environment. Slack reads no
+token from the environment: each Keeper's own Slack app keeps its tokens in an
+app file under the base path. Telegram first
 reads the environment value (including an explicit blank); only an absent value
 falls back to its runtime.toml override. Telegram binding path resolution then
 skips blank values and tries the next alias/default. Relative binding and audit
@@ -54,8 +56,8 @@ Channel→keeper bindings: `Channel_gate_discord_state.bind` / `unbind` write to
 HTTP routes `/api/v1/gate/connector/bind?name=discord` and
 `/api/v1/gate/connector/unbind?name=discord`, which remain functional.
 
-The Discord file is an array of rows. Slack, Telegram and iMessage keep their
-channel → keeper object.
+The Discord file is an array of rows. Telegram and iMessage keep their
+channel → keeper object. Slack keeps no rows (see Slack below).
 
 ```json
 [
@@ -125,7 +127,8 @@ channel row answers it.
   missing from the file retries the write. Connector status also reports
   append errors.
 
-HTTP. Every connector takes `{"channel_id", "keeper_name"}`. Discord also takes
+HTTP. Every connector with rows takes `{"channel_id", "keeper_name"}`. A bind
+or unbind for `slack` answers 400: Slack keeps no rows. Discord also takes
 `target_kind` (`channel` or `server`) with `target_id` in place of
 `channel_id`, and the row's `trigger` and `unmentioned`; both are optional and
 default to inheriting the policy and `passive`. Binding a channel or server again
@@ -134,7 +137,9 @@ replaces its row, stance included. `unbind` takes `channel_id` or
 that Keeper owns it. Another connector given `target_kind`, `target_id`,
 `trigger` or `unmentioned` answers 400.
 
-Status. `configured_bindings` is the channel rows every connector reports.
+Status. `configured_bindings` is the channel rows every connector with rows
+reports. Slack's status has no binding fields, and its GraphQL `bindings` is
+`null`.
 Discord's status also has `configured_targets`: every row, channel and server,
 as `{target_kind, target_id, keeper_name, trigger, unmentioned}` with `trigger`
 null when the row inherits the policy.
@@ -272,17 +277,25 @@ publishes.
 The Slack connector runs **inside the server process** over **Socket Mode** —
 no public endpoint and no OAuth callback. Modules:
 `lib/server/server_slack_in_process_gateway.{ml,mli}` plus the gate-state
-module `lib/gate/channel_gate_slack_state.{ml,mli}`; env reads live in
-`lib/config/env_config_slack.{ml,mli}`.
+module `lib/gate/channel_gate_slack_state.{ml,mli}`. The connector's
+runtime.toml reads live in `lib/config/env_config_slack.{ml,mli}` and
+`lib/server/server_slack_connector_config.ml`.
 
-| Env var | Required | Notes |
+Slack reaches a Keeper only through that Keeper's own Slack app. Each app
+keeps its two tokens in its own app file. The server reads no Slack token from
+its environment, and Slack keeps no channel → Keeper rows.
+
+| Setting | Where | Notes |
 |---|---|---|
-| `SLACK_APP_TOKEN` | **shared app** | `xapp-…` app-level token for `apps.connections.open` on the shared app. Optional on a per-Keeper-app-only server (`.masc/connectors/slack/apps/<keeper>.toml`); if neither the shared app nor any Keeper app starts, the gateway stays offline while the rest of the server boots normally. |
-| `SLACK_BOT_TOKEN` | **shared app** | `xoxb-…` bot token for outbound Web API calls on the shared app. Read at call time, so rotation does not require a restart. If `SLACK_APP_TOKEN` is set without `SLACK_BOT_TOKEN`, the shared app connects but every shared reply fails (`refused`). Optional on a per-Keeper-app-only server. |
+| App tokens | `<base>/.masc/connectors/slack/apps/<keeper>.toml` | One file per Keeper. See below. |
+| `enabled` | `[slack]` in the resolved `runtime.toml` | Boolean. A missing key means enabled. `false` opens no app. A value that is not a boolean, an unreadable file or invalid TOML is a configuration error: no app opens and the status says `config_state = invalid`. `POST /api/v1/gate/connector/slack/enabled` with `{"enabled": bool}` (Admin) writes the key and opens or closes the apps without a restart. |
+| `trigger_policy` | `[slack]` in the resolved `runtime.toml`; the `slack.trigger_policy` runtime param overrides it | One policy for every app. See below. |
+| `ping_interval_sec` | `[slack_socket]` in the resolved `runtime.toml` | Seconds between WebSocket Pings on each app's connection, more than 0 (shipped `30.0`). When this long passes after a Ping with no frame from Slack, the app drops the connection and opens a new one. |
 
-The Slack trigger policy is not an env var either: `[slack].trigger_policy` in
+The trigger policy is not an env var: `[slack].trigger_policy` in
 the resolved `runtime.toml` is the only configured plane. Closed sum:
 `mention_only`, `mention_or_thread`, `user_only:<slack_user_id>`, or `all`.
+A non-empty invalid value is a configuration error and no app opens.
 The policy decides channel messages. Under `mention_or_thread` a person's
 thread reply that does not mention the app starts a turn only in a thread the
 Keeper joined: the app's bot opened it, or the Keeper's attention log has a
@@ -294,88 +307,78 @@ event starts nothing unless a person wrote it: no `subtype`, `file_share`,
 `thread_broadcast` or `me_message`. Edits, deletions, joins and bot posts are
 acknowledged and ignored.
 
-Channel→keeper bindings: `Channel_gate_slack_state.bind` / `unbind` write to
-`.masc/connectors/slack/bindings.json` under the base path, mutated through
-`/api/v1/gate/connector/bind?name=slack` and `/unbind?name=slack`.
+#### A Keeper's own app
 
-Direct-message binding: every person's direct message with the app is its own
-channel, so one row in `.masc/connectors/slack/direct_messages.json` gives all
-of a workspace's direct messages to one Keeper. The file is an array of
-`{"team_id":"T…","keeper_name":"…"}` rows, at most one per workspace, with no
-other field. `team_id` is the workspace the Events API wrapper names
-(`payload.team_id`). A message finds its Keeper by its channel's own row
-first; only a direct message no channel row names falls to the workspace row.
-The channel bindings file keeps its format. Binding changes to either file are
-written to the same `binding_audit.jsonl`. The bind route writes the row with
-`{"target_kind":"direct_messages","target_id":"T…","keeper_name":"…"}`, and
-`unbind` takes the same `target_kind` and `target_id`, with `keeper_name` to
-refuse a row another Keeper now owns. `{"target_kind":"channel","target_id":"C…"}`
-is the same as `{"channel_id":"C…"}`. Slack refuses `trigger` and
-`unmentioned`. The connector status lists the rows as
-`configured_direct_messages`, or names the file's read error in
-`direct_messages_error`; `workspace_id` is the workspace the app last saw. In
-GraphQL the row is a target of kind `DIRECT_MESSAGES` whose id is the team id.
-
-Slack supports two app modes, which can run side by side (each Keeper uses one
-or the other):
-
-1. **Shared app (`SLACK_APP_TOKEN` + `SLACK_BOT_TOKEN`)**: one Slack app routed
-   to Keepers through channel bindings (`bindings.json`) and workspace DM
-   bindings (`direct_messages.json`). Manage bindings in the Dashboard at
-   **Observability → Tools · 도구와 연동 → Gate 커넥터**
-   (`#/observability/tools?section=connectors`).
-2. **Per-Keeper dedicated app (`.masc/connectors/slack/apps/<keeper>.toml`)**:
-   one Slack app per Keeper (`0o600` file inside a `0o700` `apps/` directory),
-   loaded at server startup and live hot-reloaded without restarting the server:
+Each Keeper that talks on Slack has its own Slack app and one app file:
 
 ```toml
+# <base>/.masc/connectors/slack/apps/<keeper>.toml
 app_token = "xapp-..."
 bot_token = "xoxb-..."
 ```
 
-   Every event the Keeper's own app receives goes straight to that Keeper with
-   no binding row. Remove any shared-app binding row pointing at that Keeper
-   before switching to a dedicated app (remaining rows keep a startup file in
-   `rows_remain`, `POST /api/v1/gate/connector/slack/apps` refuses `409 Conflict`
-   unless `unbind_shared: true` is passed, and
-   `POST /api/v1/gate/connector/bind?name=slack` refuses `409 Conflict` for an
-   `Own_app` Keeper). `keeper_surface_post` and `keeper_surface_react` reach
-   every channel or DM the app belongs to by Slack channel/DM ID (`C…`, `G…`,
-   `D…`), while `keeper_surface_read` with `surface: "slack"` reads the
-   Keeper's persisted local Slack transcript without requiring a shared
-   binding row; its `mode` `thread` and `emojis` ask Slack instead. A
-   Keeper-app-only server with no `SLACK_APP_TOKEN`/`SLACK_BOT_TOKEN` still
-   reports `available: true` once at least one Keeper app opens, and per-app
-   status rows appear in `GET /api/v1/gate/connectors` (`slack_apps`), GraphQL
-   (`GateConnectorGateway.slackApps`), and the Dashboard's Gate 커넥터 card and
-   Keeper marks.
+- The file name is the Keeper's name passed through `safe_filename`, plus
+  `.toml`. Both keys are non-empty TOML strings. The save route below writes
+  the file `0o600` inside a `0o700` `apps/` directory.
+- The server reads the files of the declared Keepers when it starts and when
+  `[slack] enabled` turns on. A file you write by hand is read then. A file
+  that names no Keeper is listed in `stray_files`. When the folder or the
+  Keeper names cannot be read, `folder_error` says why and no app opens.
+- A file does not start when it cannot be read or is not TOML, when a key is
+  missing or empty, or when another Keeper's file holds the same app token or
+  bot token. Two files that hold one token both stay closed.
+- A file that starts is `verifying` until `auth.test`, `bots.info` and the
+  Socket Mode `hello` show one app id, then `open`. The app closes for good
+  (`closed`, with the reason) when Slack refuses an opening call in a way that
+  does not pass, when the two tokens belong to different apps, when `hello`
+  carries no app id, or when another open Keeper app has the same app id; two
+  apps with one app id both close. Network failures, rate limits, Slack server
+  errors and Slack's transient errors are retried.
+- Every event the app receives belongs to its Keeper: its direct messages, its
+  mentions and the messages of the channels it is in. The Keeper writes with
+  that app's bot token and no other.
+- `keeper_surface_post` and `keeper_surface_react` reach every channel or DM
+  the app belongs to by Slack channel/DM ID (`C…`, `G…`, `D…`); Slack decides
+  membership. `keeper_surface_read` with `surface: "slack"` reads the Keeper's
+  persisted local Slack transcript; its `mode` `thread` and `emojis` ask Slack
+  instead.
+- A Keeper without an app file, or whose app is not `open`, does not reach
+  Slack.
 
-   **Dashboard live hot-reload CRUD (Admin session required):**
-   - `POST /api/v1/gate/connector/slack/apps` with strict JSON body
-     `{ "keeper_name", "app_token", "bot_token", "unbind_shared"? }`:
-     validates Keeper existence (`404`), token prefixes (`xapp-` / `xoxb-`, `400`),
-     duplicate tokens against the shared app env or another Keeper's app (`409`),
-     and remaining shared channel/DM bindings (`409` listing `remaining_channels`
-     and `remaining_direct_messages` unless `unbind_shared: true`, which atomically
-     unbinds them with audit log entries first). Atomically writes the `0o600`
-     TOML file (immediately picked up by `Keeper_secret_redaction` so tokens are
-     redacted from Keeper outputs), cancels any previous Socket Mode fiber for
-     that Keeper, updates `Slack_apps`, and forks a new supervised gateway fiber
-     immediately with zero server restart. Returns `200 OK` with token-free
-     Slack status JSON (tokens are never echoed in responses, errors, or logs).
-   - `DELETE /api/v1/gate/connector/slack/apps` with strict JSON body
-     `{ "keeper_name" }` (or query `?keeper=<name>`): validates Keeper existence
-     (`404`), removes the TOML file, cancels the Keeper's running Socket Mode
-     fiber, and removes its `Slack_apps` entry so the Keeper returns to
-     shared-app routing immediately without restarting the server. Returns
-     `200 OK` with token-free Slack status JSON.
-   - In the Dashboard (**Observability → Tools · 도구와 연동 → Gate 커넥터**),
-     Admin sessions see the inline **전용 앱 추가 / 토큰 교체** form (password-masked
-     token inputs cleared on submit, optional `기존 공유 바인딩 자동 해제` toggle)
-     and per-row **토큰 교체** / **제거** (with inline confirmation) controls;
-     non-admin sessions see read-only status only.
+Status. `GET /api/v1/gate/connector/status?name=slack` and
+`GET /api/v1/gate/connectors` draw Slack's status from the Keeper apps.
+`connected` is true while one open app's socket is connected. `available` is
+true when the connector is enabled, no startup error is recorded and at least
+one app is open. `workspace_ids` lists the open apps' workspaces. `slack_apps`
+carries one row per app file (`keeper_name`, `phase` `verifying` / `open` /
+`closed` / `refused`, `connected`, `gateway_state`, bot user and name,
+workspace id and name, `error`, `granted_scopes`), with `stray_files` and
+`folder_error`. GraphQL has the same rows in `GateConnectorGateway.slackApps`.
 
-Slack-specific setup (`features.agent_view`):
+**Saving and removing an app (Admin):**
+
+- `POST /api/v1/gate/connector/slack/apps` with the strict JSON body
+  `{ "keeper_name", "app_token", "bot_token" }` saves or replaces a Keeper's
+  app. It answers `503` while app discovery runs at startup, after a startup
+  error, or while `[slack]` is off or invalid. It answers `400` for an unknown
+  field or a token without its prefix (`xapp-` / `xoxb-`), `404` for an
+  unknown Keeper and `409` when another Keeper's app uses either token. Then
+  it asks Slack about both tokens (`auth.test`, then
+  `apps.connections.open`): a refusal answers `400` and no answer answers
+  `503`, and nothing is changed. Otherwise it writes the `0o600` file
+  atomically, stops the Keeper's previous Socket Mode fiber, opens the app
+  again and answers `200` with the token-free Slack status JSON.
+- `DELETE /api/v1/gate/connector/slack/apps` with the strict JSON body
+  `{ "keeper_name" }` (or the query `?keeper=<name>`) removes the file, stops
+  the Keeper's Socket Mode fiber and drops its app; the Keeper no longer
+  reaches Slack. It answers `503` while app discovery runs at startup, `404`
+  for an unknown Keeper and `200` with the token-free Slack status JSON.
+- Tokens never appear in a response, an error or a log line. A saved file is
+  added to every Keeper's secret redaction list.
+- In the Dashboard an Admin saves, replaces or removes a Keeper's app on that
+  Keeper's config tab (`#/keepers/<keeper>/config?section=slack-bot`).
+
+Slack-specific setup, once for each Keeper's app (`features.agent_view`):
 
 1. https://api.slack.com/apps → **Create New App → From a manifest** (use
    `features.agent_view`, not deprecated `assistant_view`):
@@ -404,8 +407,8 @@ Slack-specific setup (`features.agent_view`):
    `emoji:read` lets `keeper_surface_read` with `mode='emojis'` list the
    emoji the workspace added. An app installed without it answers that read
    with `missing_scope`; nothing else needs it.
-   `users:read` lets the gateway call `bots.info` (app ID verification for
-   per-Keeper apps) and `users.info` (`Slack_user_directory`), which names a
+   `users:read` lets the gateway call `bots.info` (app ID verification) and
+   `users.info` (`Slack_user_directory`), which names a
    writer and says whether whoever reacted is a person and from which
    workspace, `files:read`
    authorizes downloading inbound Slack image attachments, and `files:write`
@@ -438,22 +441,22 @@ Observational `agent_view` events (`app_home_opened`, `app_context_changed`,
 without starting turns:
 - **`app_context_changed` viewing-context cache**: a bounded, thread-safe
   in-memory cache (`lib/gate/slack_context_cache.ml`) keyed by
-  `(app, team_id, user_id)` (with `(app, team_id)` fallback when Slack omits
-  `user_id`) is updated on `app_context_changed` and `app_home_opened` (and
+  `(keeper_name, team_id, user_id)`, the Keeper naming its app (with
+  `(keeper_name, team_id)` fallback when Slack omits `user_id`) is updated on `app_context_changed` and `app_home_opened` (and
   cleared when `context_entities` is empty). Viewing-context entities carried on
   `message.im` — or recalled from this cache when `message.im` omits inline
   `context_entities` — are persisted into the operation's `surface_context`
   (`[Co-view context]`) so the Keeper sees what the user is viewing in Slack.
 - **Dynamic suggested prompts**: when `app_home_opened` arrives for the Messages
-  tab (`tab = "messages"`) on a resolved Keeper, the gateway best-effort calls
+  tab (`tab = "messages"`), the gateway best-effort calls
   `assistant.threads.setSuggestedPrompts` (omitting `thread_ts` per Slack
   `agent_view` rules) with up to 4 Keeper-tailored prompts without blocking ACK.
 
 The session exists only for an app with `features.agent_view` in its manifest.
 Slack shows a stop button while the session is `processing`; pressing it sends
 `agent_session_stopped` (`lib/server/server_slack_session_stop.ml`). The
-gateway finds the Keeper the way it finds a message's (the channel row, else
-the workspace's direct-messages row), interrupts that Keeper's running work for
+stop belongs to the Keeper whose app received it. The gateway interrupts that
+Keeper's running work for
 the thread and cancels its queued work for the thread, queued work first so the
 Owner does not claim it in between. An interrupted turn still sets the session
 `active` on its way out. Only work whose Slack message was posted before the
@@ -502,9 +505,8 @@ be remembered once.
   3-second window and keeps only each file's metadata on the chat operation
   (`slack_file`: Slack file ID, name, MIME type, size, private download URL).
   The turn downloads the files when it starts
-  (`lib/server/server_slack_inbound_files.ml`) with the app's bot token, taken
-  through the same lookup a reply uses: through the shared app, a channel no
-  longer bound to the Keeper reads nothing. An event in a Slack Connect
+  (`lib/server/server_slack_inbound_files.ml`) with the bot token of the
+  Keeper's own app, the token a reply uses. An event in a Slack Connect
   channel names a file by ID only (`file_access: check_file_info`); the turn
   asks `files.info` for the name, type, size and URL before it decides.
   Downloads go through a strict HTTPS Slack-host guard (`*.slack.com` /
@@ -534,9 +536,8 @@ The answer carries feedback buttons (`context_actions` with
 Keeper, the turn and the rating (`lib/gate/slack_feedback.ml`). A click
 increments `masc_slack_feedback_total{keeper, rating}` and writes one log line
 with the Keeper, the turn and the rating; nothing is stored, and the click
-starts no turn. A click counts only when its channel belongs to the Keeper the
-button names (the channel row, else the workspace's direct-messages row): a
-bot can post buttons with any value. Every click counts, so one person
+starts no turn. A click counts only when the app that received it is the app
+of the Keeper the button names: a bot can post buttons with any value. Every click counts, so one person
 pressing twice counts twice. A status, a notice and a turn without an answer
 carry no buttons, and neither does a message sent because Slack refused a
 stream call.
@@ -570,12 +571,12 @@ partial sends record successful message IDs and do not imply automatic resume.
 
 ## Dashboard and backend
 
-Connection state comes from `GET /api/v1/gate/connectors`. Keeper bindings use
-`POST /api/v1/gate/connector/bind?name=<id>` and
-`POST /api/v1/gate/connector/unbind?name=<id>`. Per-Keeper dedicated Slack apps
-use `POST /api/v1/gate/connector/slack/apps` and
-`DELETE /api/v1/gate/connector/slack/apps` (Admin session required) with live
-hot-reload and zero server restart. Configuration panels provide
-credential/permission instructions. Gateways start with the server (and
-per-Keeper Slack apps can be added, rotated, or removed live); connection
-configuration and actual remote connectivity are separate observations.
+Connection state comes from `GET /api/v1/gate/connectors`. Keeper bindings of
+Discord, Telegram and iMessage use `POST /api/v1/gate/connector/bind?name=<id>`
+and `POST /api/v1/gate/connector/unbind?name=<id>`. Slack has no bindings: a
+Keeper's own Slack app is saved with `POST /api/v1/gate/connector/slack/apps`
+and removed with `DELETE /api/v1/gate/connector/slack/apps` (Admin), without a
+restart. Configuration panels provide credential/permission instructions.
+Gateways start with the server, and a Keeper's Slack app can be added,
+replaced or removed while it runs. Connection configuration and actual remote
+connectivity are separate observations.

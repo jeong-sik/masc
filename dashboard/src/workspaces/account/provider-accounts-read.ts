@@ -31,7 +31,12 @@ import type {
 } from '../runtime/types'
 
 export const PROVIDER_ACCOUNTS_KEY = 'account:provider-accounts'
-const WATCHED_TOPICS: ReadonlySet<string> = new Set(['provider_accounts', 'config', 'dataset_invalidation'])
+/** The observer names after which a list of provider accounts is read again. */
+export const PROVIDER_ACCOUNTS_TOPICS: ReadonlySet<string> = new Set([
+  'provider_accounts',
+  'config',
+  'dataset_invalidation',
+])
 
 const providerAccountsReadQuery = graphql`
   query ProviderAccountsReadQuery {
@@ -199,7 +204,7 @@ export function useProviderAccountsRead(): ProviderAccountsRead {
   useEffect(() => {
     void loadProviderAccounts('mount')
   }, [epoch, session.kind])
-  useStreamRefresh(WATCHED_TOPICS, () => void loadProviderAccounts('sse'))
+  useStreamRefresh(PROVIDER_ACCOUNTS_TOPICS, () => void loadProviderAccounts('sse'))
 
   return {
     accountsObs,

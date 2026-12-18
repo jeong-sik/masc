@@ -24,6 +24,8 @@ describe('wait notice', () => {
     ['a path off the dashboard', { kind: 'wait', source: 'asks', path: 'https://evil.example/' }],
     ['a path to another origin', { kind: 'wait', source: 'asks', path: '//evil.example/work/inbox' }],
     ['a path off the Inbox', { kind: 'wait', source: 'asks', path: '/work/inboxes' }],
+    ['a path that climbs out of the Inbox', { kind: 'wait', source: 'asks', path: '/work/inbox/../lanes' }],
+    ['a path that climbs out with %2e', { kind: 'wait', source: 'asks', path: '/work/inbox/%2E%2e/lanes' }],
     ['no data', undefined],
   ])('leaves %s alone', (_label, value) => {
     expect(readWaitNoticeData(value)).toBeNull()

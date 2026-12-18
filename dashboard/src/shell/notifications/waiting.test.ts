@@ -250,6 +250,25 @@ describe('what began to wait for a person', () => {
     expect(pageNotices).toHaveLength(1)
   })
 
+  it('shows from the page when the worker refuses to show', async () => {
+    const worker = stubWorker([])
+    worker.registration.showNotification.mockRejectedValueOnce(new TypeError('refused'))
+    const pageNotices: unknown[] = []
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted'
+      onclick: null | (() => void) = null
+      onclose: null | (() => void) = null
+      readonly close = vi.fn()
+      constructor(title: string) { pageNotices.push(title) }
+    })
+    pushPermission.value = 'granted'
+    readAsks()
+    readAsks(ask('ask-9'))
+    await settle()
+    expect(worker.registration.showNotification).toHaveBeenCalledOnce()
+    expect(pageNotices).toHaveLength(1)
+  })
+
   it('without the worker, closes the notice this tab showed when its wait ends', async () => {
     const shown: { close: ReturnType<typeof vi.fn> }[] = []
     vi.stubGlobal('Notification', class {

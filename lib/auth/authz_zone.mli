@@ -373,3 +373,33 @@ val install
   -> store:Authz_external_store.t
   -> draft
   -> (installed, error) result
+
+(** {1 What the zone publishes}
+
+    A reader that shows a part of the state hears here that the part may
+    have changed, without reading the files (RFC
+    a-notice-names-the-read-that-changed 3.7). *)
+
+(** One state that a {!commit} or an {!install} published.
+    - [Recorded kind]: the state with a record of [kind], once its append
+      returned.
+    - [Held]: a new block of a reduction, with no record. It is the block
+      of the reduction whose record did not append, or the block of an
+      intent that the commit gives up, published before the abort is
+      written when the state does not hold it yet. A commit that publishes
+      such a block and then appends its own record publishes [Held] and
+      then [Recorded]. *)
+type publication =
+  | Recorded of Authz_record.Kind.t
+  | Held
+
+(** [subscribe heard] calls [heard] after each state that a zone of this
+    process publishes, the zone of {!install} included, in the order of the
+    publications. It returns the removal of this subscription.
+
+    [heard] runs on the writer inside both zones, so it must not block or
+    suspend: it keeps what it heard and lets another fiber act on it. An
+    exception from it is written to the log of the server, and the commit
+    goes on. A cancellation and a fatal error are raised again, as from any
+    other step of the commit. *)
+val subscribe : (publication -> unit) -> unit -> unit

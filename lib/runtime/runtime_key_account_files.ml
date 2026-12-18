@@ -21,6 +21,49 @@ type make_error =
   | Home_not_made of string
   | Key_not_written of Runtime_api_key_file.write_error
 
+type subscriber = { written : unit -> unit }
+
+let subscribers : subscriber list Atomic.t = Atomic.make []
+
+let rec update_subscribers f =
+  let before = Atomic.get subscribers in
+  if not (Atomic.compare_and_set subscribers before (f before)) then update_subscribers f
+;;
+
+let subscribe_written written =
+  let subscriber = { written } in
+  update_subscribers (fun before -> subscriber :: before);
+  fun () -> update_subscribers (List.filter (fun current -> current != subscriber))
+;;
+
+(* Each subscriber hears of a change that is on disk already, so what one
+   raises is its own defect and the call answers as it would have. *)
+let tell_written () =
+  List.iter
+    (fun subscriber ->
+      match subscriber.written () with
+      | () -> ()
+      | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) ->
+        Printexc.raise_with_backtrace exn (Printexc.get_raw_backtrace ())
+      | exception exn ->
+        Log.Runtime.warn "a subscriber of the key files raised on a key change: %s" (Printexc.to_string exn))
+    (Atomic.get subscribers)
+;;
+
+(* [change] writes a key file or removes the folder of the keys. The
+   subscribers hear of it once [change] returns or raises: a write that
+   failed or was cancelled may have changed the file all the same. *)
+let changing_a_key change =
+  match change () with
+  | answer ->
+    tell_written ();
+    answer
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    tell_written ();
+    Printexc.raise_with_backtrace exn backtrace
+;;
+
 let make_home_for ~home ~runtime_root ~account_id =
   Fs_compat.Systhread_host.run ~label:thread_label (fun () ->
     match home with
@@ -47,7 +90,7 @@ let make_for ~home ~runtime_root ~account_id ~generation key =
   match make_home_for ~home ~runtime_root ~account_id with
   | Error detail -> Error (Home_not_made detail)
   | Ok () ->
-    Runtime_api_key_file.write ~runtime_root ~account_id ~generation key
+    changing_a_key (fun () -> Runtime_api_key_file.write ~runtime_root ~account_id ~generation key)
     |> Result.map_error (fun error -> Key_not_written error)
 ;;
 
@@ -127,7 +170,7 @@ let keys_removed ~runtime_root ~account_id =
 
 let remove_keys ~runtime_root ~account_id =
   let* there = root_there ~runtime_root in
-  if there then keys_removed ~runtime_root ~account_id else Ok ()
+  if there then changing_a_key (fun () -> keys_removed ~runtime_root ~account_id) else Ok ()
 ;;
 
 let remove_for ~home ~runtime_root ~account_id =
@@ -135,7 +178,7 @@ let remove_for ~home ~runtime_root ~account_id =
   | Error detail -> Error (Key_not_removed detail)
   | Ok false -> Ok ()
   | Ok true ->
-    (match keys_removed ~runtime_root ~account_id with
+    (match changing_a_key (fun () -> keys_removed ~runtime_root ~account_id) with
      | Error detail -> Error (Key_not_removed detail)
      | Ok () ->
        (match home with

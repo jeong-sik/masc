@@ -189,7 +189,7 @@ let reread_provider_accounts (m : Model.t) =
   in
   let next = { m with account } in
   ( next,
-    if shows_provider_accounts next then View_fetches.fetches_for_current_view next
+    if shows_provider_accounts next then View_fetches.provider_accounts_fetch next
     else [] )
 
 (* A read of each pending login an announcement or a reconnect may have
@@ -412,7 +412,10 @@ let reread_runtime_config (m : Model.t) =
         | Nav.System_gate _ )
     | None -> view_cmds
   in
-  refresh_scene ({ m with runtime; config }, cmds)
+  (* The runtime.toml also names the model of each Runtime in the provider
+     account list. *)
+  let next, account_cmds = reread_provider_accounts { m with runtime; config } in
+  refresh_scene (next, cmds @ account_cmds)
 
 let reread_provider_usage (m : Model.t) =
   let e = m.epoch in

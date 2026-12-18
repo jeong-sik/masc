@@ -6245,16 +6245,17 @@ let local_operator_setup_resume_imp_directory_authorization () =
             ; draw
             }
           in
-          let t =
-            { router = Http.Router.create ()
-            ; routes
-            ; github = { grants = Hashtbl.create 1; tokens = Hashtbl.create 1; issued = ref 0 }
-            ; base
-            ; env
-            }
-          in
           with_unbound_board @@ fun () ->
           Eio.Switch.run (fun sw ->
+            let t =
+              { router = Http.Router.create ()
+              ; routes
+              ; github = { grants = Hashtbl.create 1; tokens = Hashtbl.create 1; issued = ref 0 }
+              ; base
+              ; env
+              ; sw
+              }
+            in
             let clock = Eio.Stdenv.clock env in
             let mono_clock = Eio.Stdenv.mono_clock env in
             let net = Eio.Stdenv.net env in

@@ -1,17 +1,10 @@
 (* RFC a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D3,
-   D4: an app that opens learns the names of the channels its bot is in, and a
-   channel mention Slack left unlabelled then reads by that name. *)
+   D4, D5: an app that opens learns the names of the channels its bot is in, a
+   channel mention Slack left unlabelled then reads by that name, and only in
+   that app. *)
 
 open Alcotest
 open Masc
-
-let with_temp_base f =
-  let base_path =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "masc-slack-channel-names-%d-%d" (Unix.getpid ()) (Random.bits ()))
-  in
-  Masc_test_deps.with_workspace base_path (fun () -> f base_path)
 
 let ok_page ~channels ~next_cursor =
   Yojson.Safe.to_string
@@ -35,8 +28,16 @@ let type_name = function
   | Slack_rest_client.Public_channel -> "public"
   | Slack_rest_client.Private_channel -> "private"
 
-let test_an_app_learns_its_channel_names_and_a_mention_reads_by_them () =
-  with_temp_base @@ fun base_dir ->
+let sangsu = Slack_app.Keeper_app { keeper_name = "sangsu-channel-names" }
+let luna = Slack_app.Keeper_app { keeper_name = "luna-channel-names" }
+
+let render ~app text =
+  Slack_wire_text.render
+    ~user:(fun ~user_id:_ ~label -> label)
+    ~channel:(fun ~channel_id -> Keeper_slack_channel_names.recall ~app ~channel_id)
+    text
+
+let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
   Eio_main.run @@ fun _env ->
   let asked = ref [] in
   let fetch_page ~types ~cursor =
@@ -52,7 +53,7 @@ let test_an_app_learns_its_channel_names_and_a_mention_reads_by_them () =
     in
     Slack_rest_client.parse_users_conversations_response ~status:200 ~body
   in
-  Keeper_slack_channel_names.learn ~base_dir ~app:"the test app" ~fetch_page;
+  Keeper_slack_channel_names.learn ~app:sangsu ~fetch_page;
   let _, _, private_after_cursor =
     Slack_rest_client.build_users_conversations_request ~token:"xoxb-test"
       ~types:Slack_rest_client.Private_channel ~cursor:(Some "dGVhbTpDMkRFVg==")
@@ -63,21 +64,32 @@ let test_an_app_learns_its_channel_names_and_a_mention_reads_by_them () =
   check (list (pair string (option string))) "each type read alone, public to its last page"
     [ ("public", None); ("public", Some "dGVhbTpDMkRFVg=="); ("private", None) ]
     (List.rev !asked);
-  let recall channel_id = Keeper_slack_channel_names.recall ~base_dir ~channel_id in
   check (list (option string)) "a refused type leaves the other type's names"
     [ Some "general"; Some "random"; Some "dev"; None ]
-    (List.map recall [ "C1GENERAL"; "C2RANDOM"; "C3DEV"; "G9SECRET" ]);
-  check string "Slack's label first, then the learned name, else the wire form"
+    (List.map
+       (fun channel_id -> Keeper_slack_channel_names.recall ~app:sangsu ~channel_id)
+       [ "C1GENERAL"; "C2RANDOM"; "C3DEV"; "G9SECRET" ]);
+  check string "Slack's label first, then the app's name, else the wire form"
     "#general 와 #dev, #old-name, <#G9SECRET>"
-    (Slack_wire_text.render
-       ~user:(fun ~user_id:_ ~label -> label)
-       ~channel:(fun ~channel_id -> recall channel_id)
-       "<#C1GENERAL|> 와 <#C3DEV>, <#C2RANDOM|old-name>, <#G9SECRET>")
+    (render ~app:sangsu "<#C1GENERAL|> 와 <#C3DEV>, <#C2RANDOM|old-name>, <#G9SECRET>");
+  check string "another app's Keeper does not read them" "<#C1GENERAL>"
+    (render ~app:luna "<#C1GENERAL>");
+  Keeper_slack_channel_names.remember ~app:luna ~channel_id:"C1GENERAL" ~name:"general";
+  check string "until a message reaches that app's bot from the channel" "#general"
+    (render ~app:luna "<#C1GENERAL>");
+  Keeper_slack_channel_names.learn ~app:sangsu ~fetch_page:(fun ~types:_ ~cursor:_ ->
+    Slack_rest_client.parse_users_conversations_response ~status:200
+      ~body:(ok_page ~channels:[ ("C3DEV", "dev") ] ~next_cursor:""));
+  check (list (option string)) "a reopened app keeps only what its token reads now"
+    [ None; Some "dev" ]
+    (List.map
+       (fun channel_id -> Keeper_slack_channel_names.recall ~app:sangsu ~channel_id)
+       [ "C1GENERAL"; "C3DEV" ])
 
 let () =
   run "keeper_slack_channel_names"
     [ ( "learn"
-      , [ test_case "an app learns its channel names and a mention reads by them" `Quick
-            test_an_app_learns_its_channel_names_and_a_mention_reads_by_them
+      , [ test_case "an app learns its channel names and only it reads them" `Quick
+            test_an_app_learns_its_channel_names_and_only_it_reads_them
         ] )
     ]

@@ -2297,7 +2297,7 @@ let slack_writer_team_lookup ~token =
   team_of, fun () -> List.rev !missed
 ;;
 
-let handle_slack_thread_read ~base_dir ~(meta : keeper_meta) ~principal ~args =
+let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
   match
     ( strict_string_opt "surface" args
     , strict_string_opt "channel_id" args
@@ -2334,12 +2334,19 @@ let handle_slack_thread_read ~base_dir ~(meta : keeper_meta) ~principal ~args =
         (match slack_reaction_channel ~meta channel_id with
          | Error selection_error -> channel_selection_failure selection_error
          | Ok channel_id ->
-           (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+           (* The app and its token from one snapshot: the thread is read with
+              this app's token, so mentions read by this app's channel names. *)
+           (match Slack_apps.route_token ~keeper_name:meta.name with
             | Error token_error ->
               discord_tool_error
                 ~code:Tool_args.Auth_required
                 ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
-            | Ok token ->
+            | Ok (route, token) ->
+              let app =
+                match route with
+                | Slack_app.Own_app -> Slack_app.Keeper_app { keeper_name = meta.name }
+                | Slack_app.Shared_rows -> Slack_app.Shared
+              in
               let thread_ts_raw = Keeper_slack_thread_read.thread_ts_to_string thread_ts in
               let limit =
                 Keeper_surface_read.normalize_limit
@@ -2412,7 +2419,7 @@ let handle_slack_thread_read ~base_dir ~(meta : keeper_meta) ~principal ~args =
                             ~thread_ts
                             ~writer
                             ~channel:(fun ~channel_id ->
-                              Keeper_slack_channel_names.recall ~base_dir ~channel_id)
+                              Keeper_slack_channel_names.recall ~app ~channel_id)
                             page)))))))
 ;;
 
@@ -2502,8 +2509,7 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~principal ~a
          (( Discord_channel | Discord_messages | Discord_members | Discord_member
           | Emojis | Discord_roles | Discord_channels ) as mode) ->
        handle_discord_surface_read ~meta ~args ~mode
-     | Ok Slack_thread ->
-       handle_slack_thread_read ~base_dir:config.Workspace.base_path ~meta ~principal ~args
+     | Ok Slack_thread -> handle_slack_thread_read ~meta ~principal ~args
      | Ok Local_lane ->
        let cursor =
          if Option.is_some (Json_util.assoc_member_opt "before" args) then

@@ -58,26 +58,21 @@ describe('pushNoticePlan', () => {
   const wait = readPushedWait(pushed)
 
   it('shows the wait under its own tag and data', () => {
-    const plan = pushNoticePlan(wait, [])
+    const plan = pushNoticePlan(wait)
     expect(plan.title).toBe('Question from keeper-a')
     expect(plan.options.body).toBe('Which way?')
     expect(plan.options.tag).toBe(waitNoticeTag('/work/inbox/ask-1'))
     expect(plan.options.data).toEqual({ kind: 'wait', source: 'asks', path: '/work/inbox/ask-1' })
   })
 
-  it('sounds again only when no dashboard window will, closing the wait\'s notices first', () => {
-    for (const windows of [[], ['https://masc.example/other']]) {
-      const plan = pushNoticePlan(wait, windows)
-      expect(plan.options.renotify).toBe(true)
-      expect(plan.closeFirst).toBe('/work/inbox/ask-1')
-    }
-    const quiet = pushNoticePlan(wait, [dashboard])
-    expect(quiet.options.renotify).toBe(false)
-    expect(quiet.closeFirst).toBeNull()
+  it('always sounds, closing the wait\'s notices first', () => {
+    const plan = pushNoticePlan(wait)
+    expect(plan.options.renotify).toBe(true)
+    expect(plan.closeFirst).toBe('/work/inbox/ask-1')
   })
 
   it('still shows a notice for a push it cannot read', () => {
-    const plan = pushNoticePlan(null, [dashboard])
+    const plan = pushNoticePlan(null)
     expect(plan.title).toBe(UNREADABLE_PUSH_TITLE)
     expect(plan.options.body).toBe(UNREADABLE_PUSH_BODY)
     expect(plan.options.data).toBeUndefined()

@@ -39,8 +39,9 @@ export interface NoticeOptions {
 export interface NoticePlan {
   readonly title: string
   readonly options: NoticeOptions
-  /** The wait whose notices are closed first, so this one sounds; null when
-   *  it replaces them quietly by its tag. */
+  /** The wait whose notices are closed first, so the new one sounds on every
+   *  browser: Safari keeps two notices of one tag, and only Chromium reads
+   *  `renotify`. Null for a push that names no wait. */
   readonly closeFirst: string | null
 }
 
@@ -96,14 +97,12 @@ export function isDashboardWindow(url: string): boolean {
 }
 
 /**
- * The notice for a push. With a dashboard window open, that window tells a
- * wait that begins or begins again, so the push replaces its notice quietly by
- * the tag (Safari, which ignores tags, then shows both). With none, the
- * notices of the wait are closed first: a wait that waits again sounds again
- * though its ended notice is still there. Either way a wait with no notice yet
- * gets a new one.
+ * The notice for a push. A browser that receives pushes tells its waits by
+ * them alone (the dashboard page stays quiet there), so every push sounds,
+ * an open dashboard window or not: the wait's notices are closed first, which
+ * makes even a wait that waits again a new notice.
  */
-export function pushNoticePlan(wait: PushedWait | null, windowUrls: readonly string[]): NoticePlan {
+export function pushNoticePlan(wait: PushedWait | null): NoticePlan {
   if (wait === null) {
     return {
       title: UNREADABLE_PUSH_TITLE,
@@ -111,17 +110,16 @@ export function pushNoticePlan(wait: PushedWait | null, windowUrls: readonly str
       closeFirst: null,
     }
   }
-  const sounds = !windowUrls.some(isDashboardWindow)
   return {
     title: wait.title,
     options: {
       body: wait.body,
       tag: waitNoticeTag(wait.data.path),
       icon: WAIT_NOTICE_ICON,
-      renotify: sounds,
+      renotify: true,
       data: wait.data,
     },
-    closeFirst: sounds ? wait.data.path : null,
+    closeFirst: wait.data.path,
   }
 }
 

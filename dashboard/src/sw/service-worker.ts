@@ -20,8 +20,8 @@ self.addEventListener('install', () => {
   void self.skipWaiting()
 })
 
-/** The open windows of this origin. Without the list a push still shows, and
- *  sounds, and a click opens a new window. */
+/** The open windows of this origin. Without the list a click opens a new
+ *  window. */
 async function windowClients(): Promise<readonly WindowClient[]> {
   try {
     return await self.clients.matchAll(WINDOWS)
@@ -31,8 +31,7 @@ async function windowClients(): Promise<readonly WindowClient[]> {
 }
 
 async function showPush(text: string | null): Promise<void> {
-  const windows = await windowClients()
-  const plan = pushNoticePlan(readPushedWait(text), windows.map((client) => client.url))
+  const plan = pushNoticePlan(readPushedWait(text))
   if (plan.closeFirst !== null) await closeWaitNotices(self.registration, plan.closeFirst)
   await self.registration.showNotification(plan.title, plan.options)
 }

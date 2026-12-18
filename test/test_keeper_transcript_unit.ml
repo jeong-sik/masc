@@ -722,6 +722,77 @@ let test_close_open_cycles_handles_several_interruptions () =
          (U.show_provider_transcript_error e))
 ;;
 
+(* An operator's stop (RFC a-slack-app-is-one-keepers-agent, 정지 6). On
+   2026-12-18 the stop fell while the model was writing its next answer: the
+   history ended with tool results it had not answered yet, and the next turn
+   read that as work in progress and redid it for 22 minutes. *)
+let stopped_at = 1797578440.
+
+let stop_note_text = "[This work was stopped at 2026-12-18T07:20:40Z, before it finished.]"
+
+let require_stop_closure history =
+  match U.close_after_operator_stop ~stopped_at history with
+  | Ok closure -> closure
+  | Error error ->
+    Alcotest.failf "a stopped history must close: %s" (U.show_structural_error error)
+
+let check_ends_with_the_stop_note closure =
+  (match List.rev closure.U.messages with
+   | { origin = Llm_provider.Types.Conversation
+     ; role = T.User
+     ; content = [ T.Text note ]
+     ; name = None
+     ; tool_call_id = None
+     ; metadata = []
+     }
+     :: _ ->
+     check_exact "the last message states the stop and its time" stop_note_text note
+   | _ -> Alcotest.fail "a stopped history must end with the stop note");
+  match U.validate_provider_transcript closure.U.messages with
+  | Ok () -> ()
+  | Error error ->
+    Alcotest.failf "a stopped history must be dispatchable: %s"
+      (U.show_provider_transcript_error error)
+
+let test_stop_after_tool_results_says_the_work_was_stopped () =
+  let before =
+    [ text T.User "update the release page"
+    ; message T.Assistant [ use "call-a" ]
+    ; message T.Tool [ result "call-a" ]
+    ]
+  in
+  let closure = require_stop_closure before in
+  check_exact "no call was open" [] closure.U.closed_tool_use_ids;
+  check_exact "the history is kept and only the note follows"
+    before
+    (List.filteri (fun i _ -> i < List.length before) closure.U.messages);
+  check_exact "one message is added" (List.length before + 1) (List.length closure.U.messages);
+  check_ends_with_the_stop_note closure
+
+let test_stop_during_a_tool_call_closes_it_before_the_note () =
+  let before =
+    [ text T.User "update the release page"
+    ; message T.Assistant [ use "call-a" ]
+    ]
+  in
+  let closure = require_stop_closure before in
+  check_exact "the open call is closed" [ "call-a" ] closure.U.closed_tool_use_ids;
+  (match List.nth_opt closure.U.messages (List.length before) with
+   | Some closer ->
+     let r = interrupted_block closer in
+     check_exact "the closer answers the open call" "call-a" r.closer_tool_use_id;
+     check_exact "the closer is the SSOT body" U.interrupted_tool_result_content r.closer_content
+   | None -> Alcotest.fail "the open call must be closed before the note");
+  check_exact "the closer and the note are added" (List.length before + 2)
+    (List.length closure.U.messages);
+  check_ends_with_the_stop_note closure
+
+let test_stop_keeps_an_unreadable_history_latched () =
+  match U.close_after_operator_stop ~stopped_at [ message T.Tool [ result "call-ghost" ] ] with
+  | Ok _ -> Alcotest.fail "an unreadable history must not be closed"
+  | Error (U.Orphan_tool_result { tool_use_id = "call-ghost"; _ }) -> ()
+  | Error error -> Alcotest.failf "wrong structural error: %s" (U.show_structural_error error)
+
 let test_close_open_cycles_closes_only_the_unanswered_ids () =
   (* A parallel cycle where one call answered and the other did not: the
      answered one must not be closed twice. *)
@@ -1013,6 +1084,14 @@ let () =
             test_close_open_cycles_closes_only_the_unanswered_ids
         ; Alcotest.test_case "admission dispatches an interrupted history" `Quick
             test_admission_dispatches_an_interrupted_history
+        ] )
+    ; ( "an operator's stop"
+      , [ Alcotest.test_case "after tool results the history says the work was stopped" `Quick
+            test_stop_after_tool_results_says_the_work_was_stopped
+        ; Alcotest.test_case "an open call is closed before the note" `Quick
+            test_stop_during_a_tool_call_closes_it_before_the_note
+        ; Alcotest.test_case "an unreadable history stays latched" `Quick
+            test_stop_keeps_an_unreadable_history_latched
         ] )
     ; ( "the end read from the last message"
       , [ Alcotest.test_case "agrees with close_open_tail on every accepted history" `Quick

@@ -54,17 +54,23 @@ let create ~base_path ~keeper_name ~session_dir ~trace_id ~turn_id ~turn_log
 let progress t = t.progress
 let last_persisted t = Option.map (fun persisted -> persisted.stored) t.last_persisted
 
+(* Whether the canonical head still holds what [persisted] saved. Only the
+   head is read when its bytes match the save. A changed head must pass a full
+   read. Read failures answer false. *)
+let persisted_is_canonical t { content_digest; head_digest; _ } =
+  match
+    Keeper_checkpoint_store.load_agent_core_content_digest ~session_dir:t.session_dir
+      ~saved_head_digest:head_digest
+      ~session_id:(Keeper_id.Trace_id.to_string t.trace_id)
+  with
+  | Error _ -> false
+  | Ok current -> String.equal (current :> string) (content_digest :> string)
+
 let saved_tool_boundary_is_current t ~turn =
   match t.last_persisted with
-  | Some { stage = After_tool_results_appended | After_context_injection; stored; content_digest; head_digest }
+  | Some ({ stage = After_tool_results_appended | After_context_injection; stored; _ } as persisted)
     when stored.turn_count = turn ->
-    (match
-       Keeper_checkpoint_store.load_agent_core_content_digest ~session_dir:t.session_dir
-         ~saved_head_digest:head_digest
-         ~session_id:(Keeper_id.Trace_id.to_string t.trace_id)
-     with
-     | Error _ -> false
-     | Ok current -> String.equal (current :> string) (content_digest :> string))
+    persisted_is_canonical t persisted
   | Some
       { stage =
           ( After_assistant_collected | After_input_wait_changed
@@ -222,9 +228,69 @@ let flush_deferred t =
              "deferred mid-turn checkpoint flush raised (%s): %s"
              stage_label (Printexc.to_string exn))
 
+(* An operator stopped the turn (RFC a-slack-app-is-one-keepers-agent,
+   정지 6).  The history keeps what the turn saved last, and the next turn of
+   either line reads it.  Closed here, it says that the work was stopped; left
+   to the turn's end, it said nothing of the stop and the next turn carried
+   the work on.  The save closes the turn, so the turn log's end has nothing
+   left to close.
+
+   Nothing is written for a native continuation: Core's journal completes its
+   interrupted cycle from the effects it settled.  Nor when the turn saved
+   nothing: none of its messages is in the history.
+
+   The rewrite starts from the turn's last confirmed save, so it runs only
+   while the canonical head still holds that save.  A stop can land after a
+   save's head is on disk and before the save returns: the head then holds
+   tool results the confirmed save does not, and rewriting from it would
+   replace them with closers.  Then, and whenever a save does not install,
+   the messages stay open for the turn's end to close, as before. *)
+let close_after_operator_stop t =
+  let not_closed detail =
+    Log.Keeper.warn ~keeper_name:t.keeper_name ~turn_id:t.turn_id
+      "operator stop not recorded in the history: %s" detail
+  in
+  match t.input_owner, t.last_persisted with
+  | Native_owner, _ | Keeper_owner _, None -> ()
+  | Keeper_owner _, Some persisted when not (persisted_is_canonical t persisted) ->
+    not_closed "the history no longer holds the turn's last confirmed save"
+  | Keeper_owner _, Some { stored; _ } ->
+    (match
+       Keeper_transcript_unit.close_after_operator_stop ~stopped_at:(Time_compat.now ())
+         stored.messages
+     with
+     | Error error -> not_closed (Keeper_transcript_unit.show_structural_error error)
+     | Ok { Keeper_transcript_unit.messages; closed_tool_use_ids } ->
+       (match
+          write t ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~stage_label:"operator_stop"
+            { stored with messages }
+        with
+        | Ok (Keeper_checkpoint_store.Saved _) ->
+          Keeper_turn_log_turn.note_closing_save t.turn_log Keeper_turn_log_turn.Saved;
+          Log.Keeper.info ~keeper_name:t.keeper_name ~turn_id:t.turn_id
+            "operator stop recorded in the history; closed %d open tool call(s)"
+            (List.length closed_tool_use_ids)
+        | Ok (Keeper_checkpoint_store.Stale_noop _) ->
+          not_closed "the history moved past the turn's last save"
+        | Error detail -> not_closed detail))
+
 let with_dispatch t dispatch =
-  Eio.Switch.run (fun sw ->
-    Eio.Switch.on_release sw (fun () -> flush_deferred t);
-    match t.input_owner with
-    | Keeper_owner (Error error) -> Error (Agent_core.Error.Internal (Producer.error_to_string error))
-    | Native_owner | Keeper_owner (Ok _) -> dispatch ())
+  match
+    Eio.Switch.run (fun sw ->
+      Eio.Switch.on_release sw (fun () -> flush_deferred t);
+      match t.input_owner with
+      | Keeper_owner (Error error) -> Error (Agent_core.Error.Internal (Producer.error_to_string error))
+      | Native_owner | Keeper_owner (Ok _) -> dispatch ())
+  with
+  | result -> result
+  | exception exn when Keeper_registry_types.is_operator_interrupt exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    (* Protected: a cancelled fiber cannot write a file.  Nothing raised here
+       replaces the stop, which is raised again below. *)
+    (match Eio.Cancel.protect (fun () -> close_after_operator_stop t) with
+     | () -> ()
+     | exception close_exn ->
+       Llm_provider.Reserved_exn.reraise_if_reserved close_exn;
+       Log.Keeper.warn ~keeper_name:t.keeper_name ~turn_id:t.turn_id
+         "operator stop not recorded in the history: %s" (Printexc.to_string close_exn));
+    Printexc.raise_with_backtrace exn backtrace

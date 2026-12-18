@@ -103,7 +103,9 @@ val validate_provider_transcript
 val interrupted_tool_result_content : string
 (** SSOT for the body of a synthesized closer. States that the call was issued,
     that no result was recorded, and that whether it took effect is unknown —
-    masc has no durable per-tool-call effect receipt to consult. *)
+    masc has no durable per-tool-call effect receipt to consult. It names no
+    cause: a process death, a person's stop and a cancelled lane leave the
+    same open call. *)
 
 type tail_closure =
   { messages : Agent_core.Types.message list
@@ -188,3 +190,15 @@ val read_tail_message : tail_reading -> Agent_core.Types.message -> tail_step
     reading does not judge the messages it reads (their roles, an id that
     repeats, a result nobody requested) and reads none before the last
     request. *)
+
+val close_after_operator_stop
+  :  stopped_at:float
+  -> Agent_core.Types.message list
+  -> (tail_closure, structural_error) result
+(** The history an operator's stop leaves (RFC
+    a-slack-app-is-one-keepers-agent, 정지 6): {!close_open_cycles}, then one
+    [Conversation] [User] message stating that the work was stopped at
+    [stopped_at] (Unix seconds) before it finished. It names no actor. The note states the fact only; the next turn chooses
+    what to do. [closed_tool_use_ids] lists the calls the stop left open.
+    Errors are {!close_open_cycles}'s. On [Ok],
+    {!validate_provider_transcript} of [messages] returns [Ok ()]. *)

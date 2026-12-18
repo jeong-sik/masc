@@ -355,10 +355,17 @@ let validate_provider_transcript messages =
    decision log's [tool_exec] record is written after execution and is lost
    with the unflushed buffer at exactly the crash this recovers from.  Claiming
    the tool failed would be a fabrication; claiming it succeeded would be
-   worse. *)
+   worse.
+
+   It names no cause.  A process death, a person's stop and a cancelled lane
+   all leave the same open call, and the closer cannot tell them apart.  It
+   used to say the server had restarted and to verify before retrying; after a
+   person's stop that was false, and it invited the model to take the stopped
+   call up again.  An operator's stop says so itself, after the closers
+   ({!close_after_operator_stop}). *)
 let interrupted_tool_result_content =
-  "interrupted: the server restarted before this tool result was recorded. The \
-   call may or may not have taken effect. Verify current state before retrying."
+  "interrupted: the turn ended before this tool result was recorded. Whether \
+   the call took effect is unknown."
 ;;
 
 type tail_closure =
@@ -510,4 +517,39 @@ let close_open_tail messages =
       { messages = messages @ List.map closer closed_tool_use_ids
       ; closed_tool_use_ids
       }
+;;
+
+(* What an operator's stop leaves at the end of the history (RFC
+   a-slack-app-is-one-keepers-agent, 정지 6).  Without it the history of a
+   stopped turn ends where the cut fell -- often right after tool results the
+   model had not answered yet -- and the next turn, whichever line it comes
+   from, reads work in progress and carries on with it.  On 2026-12-18 an
+   autonomous turn took the slot in the same second as a Slack stop and redid
+   the stopped work for 22 minutes.
+
+   The note records an act from outside the model, so it is a [User] message
+   of the conversation, the way a channel message reaches the history.  It
+   names no actor: a Slack stop and a dashboard interrupt come from a person,
+   but a Keeper stopped by another Keeper raises the same interrupt.  It states
+   the fact and when; what to do next stays the model's to choose. *)
+let operator_stop_note ~stopped_at : T.message =
+  { origin = Llm_provider.Types.Conversation
+  ; role = T.User
+  ; content =
+      [ T.Text
+          (Printf.sprintf
+             "[This work was stopped at %s, before it finished.]"
+             (Time_codec.rfc3339_of_unix stopped_at))
+      ]
+  ; name = None
+  ; tool_call_id = None
+  ; metadata = []
+  }
+;;
+
+let close_after_operator_stop ~stopped_at messages =
+  match close_open_cycles messages with
+  | Error _ as error -> error
+  | Ok closure ->
+    Ok { closure with messages = closure.messages @ [ operator_stop_note ~stopped_at ] }
 ;;

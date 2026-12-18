@@ -77,8 +77,7 @@ let sender ~clock ~keeper (address : D.address) wire =
   let channel_id = address.channel in
   match address.route with
   | Slack { root; _ } ->
-    let* token = Server_slack_delivery_token.await ~keeper_name:keeper ~channel_id
-        ~direct_messages_team_id:None
+    let* token = Server_slack_delivery_token.await ~keeper_name:keeper
       |> Result.map_error Slack_app.token_error_to_string in
     Ok ((fun () -> Ok ()), (fun () ->
       Slack_rest_client.send_message ~clock ~token ~channel_id ~text:wire ~thread_ts:root ()
@@ -139,7 +138,7 @@ let settled reactions (row : Store.row) =
   | Dialogue { address = { route = Slack _; channel; message; _ }; _ }, Some outcome ->
     Option.iter
       (Reactions.show reactions ~keeper_name:row.input.keeper
-         { channel_id = channel; message_ts = message; direct_messages_team_id = None })
+         { channel_id = channel; message_ts = message })
       (final_mark outcome)
   | Dialogue { address = { route = Slack _; _ }; _ }, None
   | Dialogue { address = { route = Discord _; _ }; _ }, _

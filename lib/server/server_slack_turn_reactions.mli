@@ -38,7 +38,6 @@ val superseded : mark -> mark list
 type target =
   { channel_id : string
   ; message_ts : string
-  ; direct_messages_team_id : string option
   }
 
 val target_of_source : Yojson.Safe.t -> target option

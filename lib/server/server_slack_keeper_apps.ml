@@ -73,56 +73,27 @@ let read_app_file_if_present path =
          Error (Slack_app.Invalid_file ("broken symbolic link: " ^ path))
        else Result.map Option.some (read_app_file path))
 
-type rows = { channels : string list; direct_messages : string list }
-
-type shared_tokens = { shared_app_token : string option; shared_bot_token : string option }
-
 let shares_a_token a b = String.equal a.app_token b.app_token || String.equal a.bot_token b.bot_token
 
-let uses_a_shared_token shared tokens =
-  Option.equal String.equal shared.shared_app_token (Some tokens.app_token)
-  || Option.equal String.equal shared.shared_bot_token (Some tokens.bot_token)
-
 type decision =
-  | Stays_shared of Slack_app.not_started
+  | Refused of Slack_app.refusal
   | Starts of tokens
 
-let decide ~shared ~rows_for files =
-  (* §3.7: rows first. A Keeper whose rows cannot be read, or still point at
-     it, keeps the shared route whatever its file says. *)
-  let readable =
-    List.map
-      (fun (keeper_name, read) ->
-         let outcome =
-           match rows_for keeper_name with
-           | Error error -> Error (Slack_app.Refused (Slack_app.Rows_unreadable error))
-           | Ok { channels; direct_messages }
-             when not (List.is_empty channels && List.is_empty direct_messages) ->
-             Error (Slack_app.Rows_remain { channels; direct_messages })
-           | Ok _ -> (
-             match read with
-             | Error refusal -> Error (Slack_app.Refused refusal)
-             | Ok tokens -> Ok tokens)
-         in
-         (keeper_name, outcome))
-      files
-  in
+(* §3.3 step 1: before any network call. Two Keeper apps on one token both
+   stay down. *)
+let decide files =
   let candidates =
     List.filter_map
-      (fun (keeper_name, outcome) ->
-         match outcome with
+      (fun (keeper_name, read) ->
+         match read with
          | Ok tokens -> Some (keeper_name, tokens)
-         | Error _ -> None)
-      readable
+         | Error (_ : Slack_app.refusal) -> None)
+      files
   in
-  (* §3.3 step 1: before any network call. Two Keeper apps on one token
-     both stay down; one on a shared token stays down alone. *)
   List.map
-    (fun (keeper_name, outcome) ->
-       let same_as other = Stays_shared (Slack_app.Refused (Slack_app.Same_token_as other)) in
-       match outcome with
-       | Error reason -> (keeper_name, Stays_shared reason)
-       | Ok tokens when uses_a_shared_token shared tokens -> (keeper_name, same_as Slack_app.Shared)
+    (fun (keeper_name, read) ->
+       match read with
+       | Error refusal -> (keeper_name, Refused refusal)
        | Ok tokens -> (
          match
            List.find_opt
@@ -130,9 +101,10 @@ let decide ~shared ~rows_for files =
                 (not (String.equal other keeper_name)) && shares_a_token tokens other_tokens)
              candidates
          with
-         | Some (other, _) -> (keeper_name, same_as (Slack_app.Keeper_app { keeper_name = other }))
+         | Some (other, _) ->
+           (keeper_name, Refused (Slack_app.Same_token_as { keeper_name = other }))
          | None -> (keeper_name, Starts tokens)))
-    readable
+    files
 
 type loaded = {
   decisions : (string * decision) list;
@@ -145,19 +117,7 @@ let declared_keeper_names config =
   | Ok persisted ->
     Ok (List.sort_uniq String.compare (persisted @ Keeper_meta_store.configured_keeper_names config))
 
-let rows_for ~channel_rows keeper_name =
-  let open Result.Syntax in
-  let* rows = channel_rows in
-  let* direct_messages = Channel_gate_slack_state.bound_direct_messages ~keeper_name in
-  let channels =
-    List.filter_map
-      (fun (row : Channel_gate_binding_store.binding) ->
-         if String.equal row.keeper_name keeper_name then Some row.channel_id else None)
-      rows
-  in
-  Ok { channels; direct_messages }
-
-let load ~(config : Workspace.config) ~shared =
+let load ~(config : Workspace.config) =
   let open Result.Syntax in
   let base_path = config.base_path in
   let dir = Slack_apps.apps_dir ~base_path in
@@ -185,12 +145,7 @@ let load ~(config : Workspace.config) ~shared =
     in
     let known = List.map (fun keeper_name -> file_of keeper_name) keepers in
     let stray_files = List.filter (fun name -> not (List.exists (String.equal name) known)) names in
-    let channel_rows = Channel_gate_slack_state.read_bindings_result () in
-    Ok { decisions = decide ~shared ~rows_for:(rows_for ~channel_rows) files; stray_files }
-
-let binding_rows_for ~keeper_name =
-  let channel_rows = Channel_gate_slack_state.read_bindings_result () in
-  rows_for ~channel_rows keeper_name
+    Ok { decisions = decide files; stray_files }
 
 let read_apps_dir_entries ~base_path =
   let dir = Slack_apps.apps_dir ~base_path in
@@ -203,62 +158,31 @@ let read_apps_dir_entries ~base_path =
        | exception Unix.Unix_error _ -> Error ("Slack app folder unread: " ^ detail)
        | (_ : Unix.stats) -> Error ("Slack app folder unread: " ^ detail)))
 
-let find_keeper_app_duplicate_token ~base_path tokens =
-  match Slack_apps.duplicate_bot_token_owner ~bot_token:tokens.bot_token () with
+let find_duplicate_token ~base_path ~except_keeper tokens =
+  match
+    Slack_apps.duplicate_bot_token_owner ~except_keeper ~bot_token:tokens.bot_token ()
+  with
   | Some _ as owner -> Ok owner
   | None ->
     let open Result.Syntax in
     let* names = read_apps_dir_entries ~base_path in
     let dir = Slack_apps.apps_dir ~base_path in
+    let self_filename = Filename.basename (Slack_apps.app_file ~base_path ~keeper_name:except_keeper) in
     let conflict =
       List.find_map
         (fun name ->
-           if not (Filename.check_suffix name ".toml") then None
+           if String.equal name self_filename || not (Filename.check_suffix name ".toml") then
+             None
            else
              match read_app_file (Filename.concat dir name) with
              | Ok other_tokens when shares_a_token tokens other_tokens ->
-               let other_keeper =
-                 match Filename.chop_suffix_opt ~suffix:".toml" name with
-                 | Some keeper -> keeper
-                 | None -> name
-               in
-               Some (Slack_app.Keeper_app { keeper_name = other_keeper })
+               (match Filename.chop_suffix_opt ~suffix:".toml" name with
+                | Some keeper -> Some keeper
+                | None -> Some name)
              | Ok _ | Error _ -> None)
         names
     in
     Ok conflict
-
-let find_duplicate_token ~base_path ~shared ~except_keeper tokens =
-  if uses_a_shared_token shared tokens then
-    Ok (Some Slack_app.Shared)
-  else
-    match
-      Slack_apps.duplicate_bot_token_owner ~except_keeper ~bot_token:tokens.bot_token ()
-    with
-    | Some _ as owner -> Ok owner
-    | None ->
-      let open Result.Syntax in
-      let* names = read_apps_dir_entries ~base_path in
-      let dir = Slack_apps.apps_dir ~base_path in
-      let self_filename = Filename.basename (Slack_apps.app_file ~base_path ~keeper_name:except_keeper) in
-      let conflict =
-        List.find_map
-          (fun name ->
-             if String.equal name self_filename || not (Filename.check_suffix name ".toml") then
-               None
-             else
-               match read_app_file (Filename.concat dir name) with
-               | Ok other_tokens when shares_a_token tokens other_tokens ->
-                 let other_keeper =
-                   match Filename.chop_suffix_opt ~suffix:".toml" name with
-                   | Some keeper -> keeper
-                   | None -> name
-                 in
-                 Some (Slack_app.Keeper_app { keeper_name = other_keeper })
-               | Ok _ | Error _ -> None)
-          names
-      in
-      Ok conflict
 
 let format_app_file ~app_token ~bot_token =
   Otoml.Printer.to_string

@@ -15,26 +15,14 @@ val read_app_file_if_present : string -> (tokens option, Slack_app.refusal) resu
     [open] and [lstat]). Permission errors, [ENOTDIR], broken symbolic links,
     and malformed TOML return [Error] rather than looking absent. *)
 
-type rows = { channels : string list; direct_messages : string list }
-(** The shared-app binding rows that point at a Keeper: channel ids, and the
-    team ids of its direct-messages rows. *)
-
-type shared_tokens = { shared_app_token : string option; shared_bot_token : string option }
-
 (** What one app file becomes. *)
 type decision =
-  | Stays_shared of Slack_app.not_started  (** The Keeper keeps the shared route. *)
+  | Refused of Slack_app.refusal
   | Starts of tokens
 
-val decide :
-  shared:shared_tokens ->
-  rows_for:(string -> (rows, Channel_gate_binding_store.binding_store_error) result) ->
-  (string * (tokens, Slack_app.refusal) result) list ->
-  (string * decision) list
-(** For each Keeper with an app file, in order: rows unreadable →
-    [Rows_unreadable]; rows pointing at it → [Rows_remain]; the file's own
-    refusal; a token the shared app uses → [Same_token_as Shared]; a token
-    another Keeper's file uses → [Same_token_as] that Keeper, for both;
+val decide : (string * (tokens, Slack_app.refusal) result) list -> (string * decision) list
+(** For each Keeper with an app file, in order: the file's own refusal; a
+    token another Keeper's file uses → [Same_token_as] that Keeper, for both;
     otherwise [Starts]. *)
 
 type loaded = {
@@ -43,38 +31,23 @@ type loaded = {
       (** Files in {!Slack_apps.apps_dir} that name no Keeper. *)
 }
 
-val load : config:Workspace.config -> shared:shared_tokens -> (loaded, string) result
-(** Reads the app files of the declared Keepers and the binding rows, then
-    {!decide}s. [Error] when the Keeper names or the folder cannot be read;
-    no Keeper app starts then. *)
+val load : config:Workspace.config -> (loaded, string) result
+(** Reads the app files of the declared Keepers, then {!decide}s. [Error]
+    when the Keeper names or the folder cannot be read; no Keeper app starts
+    then. *)
 
 val declared_keeper_names : Workspace.config -> (string list, string) result
 (** Sorted unique union of persisted and TOML-configured Keeper names for
     [config], using the same authority as {!load}. *)
 
-val binding_rows_for :
-  keeper_name:string -> (rows, Channel_gate_binding_store.binding_store_error) result
-(** Shared-app channel and direct-message binding rows currently naming
-    [keeper_name]. *)
-
 val find_duplicate_token :
   base_path:string ->
-  shared:shared_tokens ->
   except_keeper:string ->
   tokens ->
-  (Slack_app.t option, string) result
-(** Check whether [tokens] duplicates a token used by [shared], an in-memory
-    started Keeper app (other than [except_keeper]), or another Keeper's
-    [.toml] file under {!Slack_apps.apps_dir}. Never returns or logs any
-    token value. *)
-
-val find_keeper_app_duplicate_token :
-  base_path:string ->
-  tokens ->
-  (Slack_app.t option, string) result
-(** Check whether shared-bot [tokens] duplicates any in-memory started Keeper
-    app or any Keeper [.toml] file under {!Slack_apps.apps_dir}. Never returns
-    or logs any token value. *)
+  (string option, string) result
+(** The Keeper, other than [except_keeper], whose in-memory started app or
+    [.toml] file under {!Slack_apps.apps_dir} uses a token of [tokens]. Never
+    returns or logs any token value. *)
 
 (** Outcome stage when {!write_app_file} fails.
     - [Write_before_rename]: the target TOML file was NOT replaced on disk.

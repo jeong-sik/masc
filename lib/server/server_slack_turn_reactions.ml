@@ -65,7 +65,6 @@ let superseded = function
 type target =
   { channel_id : string
   ; message_ts : string
-  ; direct_messages_team_id : string option
   }
 
 (* The Slack gateway writes every source it submits through this codec, so a
@@ -75,8 +74,8 @@ let target_of_source source =
   | Error _ -> None
   | Ok { Keeper_chat_operation_payload.continuation_channel; external_message_id; _ } ->
     (match continuation_channel, external_message_id with
-     | Keeper_continuation_channel.Slack { channel_id; direct_messages_team_id; _ }, Some message_ts
-       -> Some { channel_id; message_ts; direct_messages_team_id }
+     | Keeper_continuation_channel.Slack { channel_id; _ }, Some message_ts
+       -> Some { channel_id; message_ts }
      | Keeper_continuation_channel.Slack _, None
      | ( ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
          | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
@@ -142,8 +141,7 @@ let replace ~clock ~token ~keeper_name target mark =
 
 let apply ~clock { keeper_name; target; mark } =
   match
-    Server_slack_delivery_token.await ~keeper_name ~channel_id:target.channel_id
-      ~direct_messages_team_id:target.direct_messages_team_id
+    Server_slack_delivery_token.await ~keeper_name
   with
   | Error error -> record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
   | Ok token -> replace ~clock ~token ~keeper_name target mark

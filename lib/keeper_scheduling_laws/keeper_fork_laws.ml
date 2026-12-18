@@ -442,39 +442,25 @@ let can_recheck = function
 | Recovered -> true
 | Parked -> false
 
-(** val certified :
-    ('a2 -> bool) -> scope -> ('a1, 'a2, 'a3) phase -> bool **)
+(** val certified : ('a1, 'a2, 'a3) phase -> bool **)
 
-let certified verified mode s =
-  match mode with
-  | Private ->
-    (match settled s with
-     | Some o ->
-       (match o with
-        | Proposed _ -> true
-        | Applied (_, _) -> false
-        | Failed _ -> false
-        | Cancelled -> false
-        | Uncertain (_, _) -> false)
-     | None -> false)
-  | Scoped ->
-    (match settled s with
-     | Some o ->
-       (match o with
-        | Proposed _ -> false
-        | Applied (_, r) -> verified r
-        | Failed _ -> false
-        | Cancelled -> false
-        | Uncertain (_, _) -> false)
-     | None -> false)
+let certified s =
+  match settled s with
+  | Some o ->
+    (match o with
+     | Proposed _ -> true
+     | Applied (_, _) -> false
+     | Failed _ -> false
+     | Cancelled -> false
+     | Uncertain (_, _) -> false)
+  | None -> false
 
 (** val recallable :
-    ('a4 -> 'a4 -> bool) -> ('a5 -> 'a5 -> bool) -> ('a2 -> bool) -> scope ->
-    'a4 -> 'a4 -> 'a5 -> 'a5 -> ('a1, 'a2, 'a3) phase -> bool **)
+    ('a4 -> 'a4 -> bool) -> ('a5 -> 'a5 -> bool) -> 'a4 -> 'a4 -> 'a5 -> 'a5
+    -> ('a1, 'a2, 'a3) phase -> bool **)
 
-let recallable same earlier verified mode target origin position prior s =
-  (&&) ((&&) (same target origin) (earlier prior position))
-    (certified verified mode s)
+let recallable same earlier target origin position prior s =
+  (&&) ((&&) (same target origin) (earlier prior position)) (certified s)
 
 type exposure =
 | Inline_proposal
@@ -599,13 +585,6 @@ let same_conversation eq_id a b =
     (match b with
      | SlackThread (_, _, _) -> false
      | DiscordChannel (g', c') -> (&&) (eq_id g g') (eq_id c c'))
-
-(** val same_reader :
-    ('a1 -> 'a1 -> bool) -> 'a1 conversation_key -> 'a1 conversation_key ->
-    bool -> bool -> bool -> bool **)
-
-let same_reader eq_id a b speaker binding lifetime =
-  (&&) ((&&) ((&&) (same_conversation eq_id a b) speaker) binding) lifetime
 
 type operation_record =
 | Unseen

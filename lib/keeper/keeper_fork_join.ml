@@ -68,8 +68,7 @@ let previous (row:Store.row) ~position =
   | Some peer ->
     match peer.settled, Keeper_fork_laws.settled peer.phase with
     | Some (sequence,_), Some result when Keeper_fork_laws.recallable same_audience
-        (fun x y -> Int64.compare x y < 0) (Fun.const false)
-        Private row.input peer.input position sequence peer.phase ->
+        (fun x y -> Int64.compare x y < 0) row.input peer.input position sequence peer.phase ->
       Ok (Some (fun basis -> Keeper_fork.previous_pocket ~target:row.input peer.input ~sequence ~basis result))
     | _ -> Error (Store.Corrupt "unverified previous proposal")
 ;;

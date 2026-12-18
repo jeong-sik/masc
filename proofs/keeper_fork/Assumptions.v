@@ -90,7 +90,6 @@ Print Assumptions Composition.Handoff.replacement_iff.
 Print Assumptions Composition.Handoff.replacement_history.
 Print Assumptions Composition.Handoff.replacement_preserves_answer.
 Print Assumptions recall_exact.
-Print Assumptions recall_scoped.
 Print Assumptions recall_private.
 Print Assumptions foreign_result_hidden.
 Print Assumptions no_future_context.
@@ -117,8 +116,6 @@ Print Assumptions local_retry_exact.
 Print Assumptions distinct_networks.
 Print Assumptions slack_thread_exact.
 Print Assumptions discord_channel_exact.
-Print Assumptions reader_requires_order.
-Print Assumptions another_speaker_forgets.
 Print Assumptions dialogue_grant_exact.
 Print Assumptions new_dialogue_only.
 Print Assumptions new_turn_only.
@@ -131,7 +128,6 @@ Print Assumptions confirmed_reply_iff.
 Print Assumptions reply_refines_scoped.
 Print Assumptions parent_independent.
 Print Assumptions delivery_order_for_dialogue.
-Print Assumptions same_reader_same_destination.
 Print Assumptions blocked_handoff.
 Print Assumptions history_requires_receipt.
 Print Assumptions spoken_iff_confirmed.

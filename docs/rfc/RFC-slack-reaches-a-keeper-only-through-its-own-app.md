@@ -72,6 +72,7 @@ related: ["a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent", 
 - `Server_connector_credentials` 의 Slack 몫과 그 HTTP 경로, 대시보드 입력 칸을 지운다.
 - `Channel_gate_slack_state.credentials`, `credential_error` 를 지운다.
 - 남기는 것: Keeper 가 띄우는 프로그램의 환경에서 Slack 토큰을 지우는 장치. `runtime_codex_environment_projection.ml:48` 의 `SLACK_` 접두어 검사, `test_person_child_environment`, `scripts/harness/lib/server_bootstrap.sh`, 비밀값 시험 재료로 쓰는 `scripts/tests/test_coding_eval_boundary.py` 가 그것이다. 운영자 셸에 남은 토큰이 Keeper 로 새지 않게 막는 장치라서, masc 가 그 값을 읽는지와 상관이 없다.
+- 남기는 것: Keeper 비밀값 가리기 목록의 `slack/shared_credentials.toml`. masc 는 이 파일을 읽지 않지만, 공용 앱을 쓰던 서버에는 실제 토큰이 든 채로 남는다. 셸을 쓰는 Keeper 가 그 토큰을 보지 못하게 계속 가린다.
 - 「Keeper 앱은 환경 변수 토큰으로 넘어가지 않는다」를 변수 이름으로 시험하던 곳(`test_keeper_surface_post.ml`)은 지운다. 토큰을 고르는 타입에 환경 칸이 없어서 컴파일러가 막는다. `MASC_BASE_PATH` 를 지울 때(#60190)와 같은 판단이다.
 - `Server_connector_check` 의 Slack 공용 앱 대상과 대시보드의 「공용 앱」 확인 칸을 지운다.
 
@@ -126,6 +127,7 @@ related: ["a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent", 
 - 공용 앱으로 Slack 을 쓰던 서버는 이 변경 뒤 Slack 에 닿지 않는다. Keeper 마다 Slack 앱을 깔고 앱 파일을 저장해야 한다(`docs/guides/slack-keeper-app.ko.md`).
 - `<base>/.masc/connectors/slack/` 아래의 `shared_credentials.toml`, Slack 연결 행 파일, `direct_messages.json` 은 읽지 않는다. masc 는 지우지 않는다. 운영자가 지운다.
 - `binding_audit.jsonl` 도 같은 폴더에 남는다.
+- 공용 앱으로 받은 손님 대기열 줄(`slack-guests/inbox.jsonl`)이 있는 Keeper 는 그 대기열을 열지 못한다. 공용 앱으로 시작한 fork 기록(`keeper-forks.sqlite3`)도 읽지 못한다. 옛 형식을 읽는 코드는 만들지 않으므로, 업그레이드 전에 운영자가 그 파일을 비운다.
 - 이미 대기열에 있는, 공용 앱 연결 행으로 온 대화의 답은 보낼 길이 없어 「닿지 않음」으로 끝난다. Keeper 앱 토큰으로 대신 보내지 않는다.
 - runtime.toml 에 남은 `slack.poll_enabled`·`slack.poll_interval_sec` 줄은 읽지 않는다. 대시보드 설정 화면은 이 줄을 모르는 키로 보여 준다.
 - `GET /api/v1/gate/connector/status?name=slack` 의 `status`·`connected` 는 공용 앱이 아니라 Keeper 앱들을 말한다.

@@ -29,7 +29,8 @@ module For_testing : sig
     send:(Keeper_fork_dialogue.address -> string -> (string, Keeper_fork_runner.effect_result) result) ->
     Keeper_fork_store.row -> Keeper_fork_dialogue.t -> Keeper_fork.draft ->
     (Keeper_fork.draft * (Keeper_fork_store.row -> Keeper_fork_runner.effect_result), string) result
-  (** The channel's [reply] with [send] in place of the Slack or Discord
-      request. It skips only the check that the Discord channel is still
-      bound to the Keeper; everything before and after the send runs. *)
+  (** The channel's [reply] with [send] in place of the network step: for
+      Slack the wait for the app's token and the request, for Discord the
+      check that the channel is still bound to the Keeper and the request.
+      Everything before and after them runs. *)
 end

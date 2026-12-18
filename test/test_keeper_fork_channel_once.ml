@@ -1,7 +1,8 @@
 (** A busy Keeper's Slack thread or Discord channel message, end to end:
     the real Gate, Owner, fork journal and supervisor, the channel's reply,
-    and the transcript. Only the model request and the network send are
-    replaced, and the send is counted. *)
+    and the transcript. The model request and the network step are replaced
+    (for Slack the token wait and the request, for Discord the binding check
+    and the request), and the send is counted. *)
 open Masc
 open Keeper_fork_lab
 module S = Keeper_fork_store
@@ -47,7 +48,7 @@ let once network () =
   with_runtime ~port:1 @@ fun ~sw ~base_path env ->
   let lab = install ~sw ~base_path ~slots:1 in
   let sent = ref [] in
-  let send (address : D.address) wire = sent := (address.channel, wire) :: !sent; Ok "202" in
+  let send (address : D.address) wire = sent := (address, wire) :: !sent; Ok "202" in
   (* [settled] only puts a reaction on the Slack message. *)
   let channel : Keeper_fork_service.channel =
     {reply=Channel.reply ~base_path ~send; settled=ignore} in
@@ -64,7 +65,7 @@ let once network () =
   let id = field "fork_id" receipt in
   let row = joined ~clock:env#clock lab ~id 400 in
   let _, wire = require (Channel.compose ~base_path ~keeper asked decision) in
-  check "one send, to the room the message came from" (!sent = [asked.channel, wire]);
+  check "one send, to the thread or reply target the message came from" (!sent = [asked, wire]);
   check "the send is confirmed"
     (match Keeper_fork.Laws.settled row.phase with
      | Some (Applied _) -> true

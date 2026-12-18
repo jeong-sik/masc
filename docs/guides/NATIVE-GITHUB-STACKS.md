@@ -147,7 +147,8 @@ reviews and scope again and submits only the top PR of a native stack. The
 worker (`require_server_reviews`) verifies that GitHub enforces at least
 `REQUIRED_APPROVALS` (currently 1) approval and stale-approval dismissal on
 `main`; ruleset `26823705` and repository settings additionally enforce
-squash-only merges and required checks (`changes`, `type-check`) server-side
+squash-only merges and required checks (`changes`, `type-check`,
+`rocq-proofs`) server-side
 during the actual merge. These metadata-only
 workflows run no builds or tests.
 

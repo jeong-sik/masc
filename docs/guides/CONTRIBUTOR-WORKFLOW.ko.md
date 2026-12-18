@@ -205,7 +205,7 @@ Task에 요약을 남기세요. 공개 PR 링크를 `handoff_context.evidence_re
 [scripts/pr-open.sh](../../scripts/pr-open.sh) 또는 GitHub fork PR 흐름으로 초안을 엽니다.
 [PR 템플릿](../../.github/pull_request_template.md)을 채우고 이슈를 연결합니다.
 diff와 증거가 준비되면 ready for review로 바꿉니다. PR을 열거나 PR에 push하면
-필수 검사 `changes`와 `type-check`가 돕니다
+필수 검사 `changes`, `type-check`, `rocq-proofs`가 돕니다
 ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)). `type-check`는
 `docs/`, `changelog.d/`, `dashboard/` 밖 파일이 바뀌었을 때 `dune build @check`를 실행합니다.
 `dashboard/` 안 파일이나 `schema.graphql`이 바뀌면 `dashboard` 작업이 Relay 검증(`relay:check`),

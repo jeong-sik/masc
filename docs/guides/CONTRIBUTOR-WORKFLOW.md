@@ -230,8 +230,8 @@ approval gates.
 Open a draft using [scripts/pr-open.sh](../../scripts/pr-open.sh) or GitHub's fork
 PR flow. Fill the [PR template](../../.github/pull_request_template.md), including
 an issue link. Mark the PR ready when its diff and evidence are ready for review.
-Opening a PR and pushing to it start the required `changes` and `type-check`
-checks ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)).
+Opening a PR and pushing to it start the required `changes`, `type-check` and
+`rocq-proofs` checks ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)).
 `type-check` runs `dune build @check` when a file outside `docs/`,
 `changelog.d/` and `dashboard/` changed. When a file under `dashboard/` or
 `schema.graphql` changed, the `dashboard` job validates Relay compiler artifacts

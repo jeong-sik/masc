@@ -54,12 +54,13 @@ val run :
       inbound [message] events. The bot token ([xoxb-...]) for outbound REST
       is the senders' concern, not this loop's.
     - [on_event] receives [Message_create] / [App_mention] events that pass the
-      trigger policy, and a [Reaction_added] on a message the bot wrote.
+      trigger policy, and a [Reaction_added] on a message the bot wrote that
+      the policy takes as a turn (none under [Mention_only]).
       Ignored events do not start a turn.
     - [on_ambient] receives the record-only lane (parity with the Discord gateway): human
       [Message_create] events that failed the trigger policy and
-      [Reaction_added] events on other messages from users other than the
-      bot itself. It must
+      [Reaction_added] events from users other than the bot itself that the
+      policy does not take as a turn. It must
       not start a turn.
     - [on_thread_message] receives a person's thread reply that the trigger
       policy left to the host ({!Slack_gateway_state.Emit_thread_message}).

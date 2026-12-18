@@ -393,7 +393,8 @@ Slack-specific setup (`features.agent_view`):
    channels it was not invited to; add `im:write` only if the Keeper should open
    new DMs. `reactions:read` authorizes the `reaction_added` bot event: a
    person's emoji on a message the Keeper wrote starts a turn in that
-   message's thread, and one on any other message is only counted.
+   message's thread, except under `trigger_policy = "mention_only"`, and one
+   on any other message is only counted.
    `reactions:write` lets the gateway add 👀 after the Keeper's queue accepts a
    message and lets `keeper_surface_react` call `reactions.add`. As the turn
    runs, ⏳ replaces 👀, and the end leaves one of ✅ (answered), ❌ (failed)

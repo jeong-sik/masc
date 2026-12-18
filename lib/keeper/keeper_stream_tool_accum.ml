@@ -1058,7 +1058,7 @@ let stream_start_is_tool_progress (evt : Agent_core.Types.sse_event) =
   | Llm_provider.Types.MessageStart _ | Llm_provider.Types.ContentBlockDelta _
   | Llm_provider.Types.ContentBlockStop _ | Llm_provider.Types.MessageDelta _
   | Llm_provider.Types.SSEError _ | Llm_provider.Types.NDJSONError _
-  | Llm_provider.Types.SSEParseFailed _ | Llm_provider.Types.NDJSONParseFailed _
+  | Llm_provider.Types.SSEParseFailed _ | Llm_provider.Types.SSEUndeclaredReasoningMember _ | Llm_provider.Types.NDJSONParseFailed _
   | Llm_provider.Types.SSEUnknownEventType _ | Llm_provider.Types.SSEUnsupportedPart _
   | Llm_provider.Types.SSEUnsupportedResponse _ | Llm_provider.Types.Timeout _
   | Llm_provider.Types.StreamIncomplete _ -> false
@@ -1073,7 +1073,7 @@ let stream_start_has_tool_name (evt : Agent_core.Types.sse_event) =
   | Llm_provider.Types.MessageStart _ | Llm_provider.Types.ContentBlockDelta _
   | Llm_provider.Types.ContentBlockStop _ | Llm_provider.Types.MessageDelta _
   | Llm_provider.Types.SSEError _ | Llm_provider.Types.NDJSONError _
-  | Llm_provider.Types.SSEParseFailed _ | Llm_provider.Types.NDJSONParseFailed _
+  | Llm_provider.Types.SSEParseFailed _ | Llm_provider.Types.SSEUndeclaredReasoningMember _ | Llm_provider.Types.NDJSONParseFailed _
   | Llm_provider.Types.SSEUnknownEventType _ | Llm_provider.Types.SSEUnsupportedPart _
   | Llm_provider.Types.SSEUnsupportedResponse _ | Llm_provider.Types.Timeout _
   | Llm_provider.Types.StreamIncomplete _ -> false
@@ -1096,7 +1096,7 @@ let content_event_allowed t (evt : Agent_core.Types.sse_event) =
   | ( Llm_provider.Types.MessageStop | Llm_provider.Types.InlineContentReplay _ | Llm_provider.Types.ResponsesOutputItems _ | Llm_provider.Types.PromptProgress _ | Llm_provider.Types.Ping
     | Llm_provider.Types.Connected | Llm_provider.Types.MessageStart _
     | Llm_provider.Types.MessageDelta _ | Llm_provider.Types.SSEError _
-    | Llm_provider.Types.NDJSONError _ | Llm_provider.Types.SSEParseFailed _
+    | Llm_provider.Types.NDJSONError _ | Llm_provider.Types.SSEParseFailed _ | Llm_provider.Types.SSEUndeclaredReasoningMember _
     | Llm_provider.Types.NDJSONParseFailed _
     | Llm_provider.Types.SSEUnknownEventType _
     | Llm_provider.Types.SSEUnsupportedPart _
@@ -1116,7 +1116,7 @@ let on_event t (evt : Agent_core.Types.sse_event) =
    | Llm_provider.Types.ContentBlockStart _ | Llm_provider.Types.ContentBlockDelta _
    | Llm_provider.Types.ContentBlockStop _ | Llm_provider.Types.MessageDelta _
    | Llm_provider.Types.SSEError _ | Llm_provider.Types.NDJSONError _
-   | Llm_provider.Types.SSEParseFailed _ | Llm_provider.Types.NDJSONParseFailed _
+   | Llm_provider.Types.SSEParseFailed _ | Llm_provider.Types.SSEUndeclaredReasoningMember _ | Llm_provider.Types.NDJSONParseFailed _
    | Llm_provider.Types.SSEUnknownEventType _ | Llm_provider.Types.SSEUnsupportedPart _
    | Llm_provider.Types.SSEUnsupportedResponse _ | Llm_provider.Types.Timeout _
    | Llm_provider.Types.StreamIncomplete _ -> ());
@@ -1128,7 +1128,7 @@ let on_event t (evt : Agent_core.Types.sse_event) =
    | Llm_provider.Types.MessageStop | Llm_provider.Types.ContentBlockStart _
    | Llm_provider.Types.ContentBlockDelta _ | Llm_provider.Types.ContentBlockStop _
    | Llm_provider.Types.MessageDelta _ | Llm_provider.Types.SSEError _
-   | Llm_provider.Types.NDJSONError _ | Llm_provider.Types.SSEParseFailed _
+   | Llm_provider.Types.NDJSONError _ | Llm_provider.Types.SSEParseFailed _ | Llm_provider.Types.SSEUndeclaredReasoningMember _
    | Llm_provider.Types.NDJSONParseFailed _ | Llm_provider.Types.SSEUnknownEventType _
    | Llm_provider.Types.SSEUnsupportedPart _ | Llm_provider.Types.SSEUnsupportedResponse _
    | Llm_provider.Types.StreamIncomplete _ -> t.current_scope_progress_seen <- true);
@@ -1336,6 +1336,7 @@ let on_event t (evt : Agent_core.Types.sse_event) =
   | Agent_core.Types.SSEError _
   | Agent_core.Types.NDJSONError _
   | Agent_core.Types.SSEParseFailed _
+  | Agent_core.Types.SSEUndeclaredReasoningMember _
   | Agent_core.Types.NDJSONParseFailed _
   | Agent_core.Types.SSEUnknownEventType _
   | Agent_core.Types.SSEUnsupportedPart _

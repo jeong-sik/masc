@@ -824,6 +824,7 @@ let content_event_allowed state (evt : Agent_core.Types.sse_event) =
     | Agent_core.Types.SSEError _
     | Agent_core.Types.NDJSONError _
     | Agent_core.Types.SSEParseFailed _
+    | Agent_core.Types.SSEUndeclaredReasoningMember _
     | Agent_core.Types.NDJSONParseFailed _
     | Agent_core.Types.SSEUnknownEventType _
     | Agent_core.Types.SSEUnsupportedPart _
@@ -850,6 +851,7 @@ let reject_quarantined_content_event ~stream_scope state
     | SSEError _
     | NDJSONError _
     | SSEParseFailed _
+    | SSEUndeclaredReasoningMember _
     | NDJSONParseFailed _
     | SSEUnknownEventType _
     | SSEUnsupportedPart _
@@ -918,6 +920,7 @@ let event_channel_conflicts state = function
   | Agent_core.Types.SSEError _
   | Agent_core.Types.NDJSONError _
   | Agent_core.Types.SSEParseFailed _
+  | Agent_core.Types.SSEUndeclaredReasoningMember _
   | Agent_core.Types.NDJSONParseFailed _
   | Agent_core.Types.SSEUnknownEventType _
   | Agent_core.Types.SSEUnsupportedPart _
@@ -1612,6 +1615,15 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
         ~diagnostic:
           (protocol_error ~reason:(redact_text reason)
              ~raw_bytes:(String.length raw) Sse_parse_failed)
+        []
+  | SSEUndeclaredReasoningMember { declared; member; raw } ->
+      let reason =
+        redact_text (Agent_core.Types.undeclared_reasoning_member_reason ~declared ~member)
+      in
+      poison_scope_with bridge_state ~kind:Sse_undeclared_reasoning_member ~reason
+        ~diagnostic:
+          (protocol_error ~reason ~raw_bytes:(String.length raw)
+             Sse_undeclared_reasoning_member)
         []
   | NDJSONParseFailed { raw; reason } ->
       poison_scope_with bridge_state ~kind:Ndjson_parse_failed

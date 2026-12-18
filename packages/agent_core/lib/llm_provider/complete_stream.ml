@@ -38,6 +38,7 @@ let event_carries_stream_failure = function
   | Types.SSEError _
   | Types.NDJSONError _
   | Types.SSEParseFailed _
+  | Types.SSEUndeclaredReasoningMember _
   | Types.NDJSONParseFailed _
   | Types.SSEUnknownEventType _
   | Types.SSEUnsupportedPart _
@@ -702,7 +703,7 @@ let complete_stream_http
            Ollama (NDJSON) tool-routing path raises it via
            [Openai_stream_state.resolve_tool_block ~protocol:"ollama"] — so the format
            comes from the stream, not from the variant's legacy name. *)
-        | Types.SSEParseFailed _ -> `Wire_error active_wire_format
+        | Types.SSEParseFailed _ | Types.SSEUndeclaredReasoningMember _ -> `Wire_error active_wire_format
         (* Event types exist only in SSE; NDJSON has no event field. *)
         | Types.SSEUnknownEventType _ -> `Wire_error Http_client.Sse
         | Types.SSEUnsupportedPart _ -> `Capability_mismatch
@@ -1166,6 +1167,7 @@ let complete_stream_http
                                     | Types.SSEError _
                                     | Types.NDJSONError _
                                     | Types.SSEParseFailed _
+                                    | Types.SSEUndeclaredReasoningMember _
                                     | Types.NDJSONParseFailed _
                                     | Types.SSEUnknownEventType _
                                     | Types.SSEUnsupportedPart _

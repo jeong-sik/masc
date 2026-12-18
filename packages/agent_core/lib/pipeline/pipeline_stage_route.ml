@@ -333,6 +333,7 @@ let classify_stream_event = function
   | Llm_provider.Types.SSEError _
   | Llm_provider.Types.NDJSONError _
   | Llm_provider.Types.SSEParseFailed _
+  | Llm_provider.Types.SSEUndeclaredReasoningMember _
   | Llm_provider.Types.NDJSONParseFailed _
   | Llm_provider.Types.SSEUnknownEventType _
   | Llm_provider.Types.SSEUnsupportedPart _

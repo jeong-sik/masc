@@ -364,7 +364,7 @@ let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
           | Agent_core.Types.MediaDelta _ ); _ }
   | ContentBlockDelta { delta = TextSnapshot _; _ }
   | Agent_core.Types.MessageDelta _ | Agent_core.Types.SSEError _
-  | Agent_core.Types.NDJSONError _ | Agent_core.Types.SSEParseFailed _
+  | Agent_core.Types.NDJSONError _ | Agent_core.Types.SSEParseFailed _ | Agent_core.Types.SSEUndeclaredReasoningMember _
   | Agent_core.Types.NDJSONParseFailed _ | Agent_core.Types.SSEUnknownEventType _
   | Agent_core.Types.SSEUnsupportedPart _ | Agent_core.Types.SSEUnsupportedResponse _
   | Agent_core.Types.Timeout _ | Agent_core.Types.StreamIncomplete _
@@ -763,7 +763,7 @@ let released_text entry events =
       | Agent_core.Types.MessageStart _ | Agent_core.Types.ContentBlockStart _
       | Agent_core.Types.ContentBlockStop _ | Agent_core.Types.MessageDelta _
       | Agent_core.Types.SSEError _ | Agent_core.Types.NDJSONError _
-      | Agent_core.Types.SSEParseFailed _ | Agent_core.Types.NDJSONParseFailed _
+      | Agent_core.Types.SSEParseFailed _ | Agent_core.Types.SSEUndeclaredReasoningMember _ | Agent_core.Types.NDJSONParseFailed _
       | Agent_core.Types.SSEUnknownEventType _ | Agent_core.Types.SSEUnsupportedPart _
       | Agent_core.Types.SSEUnsupportedResponse _ | Agent_core.Types.Timeout _
       | Agent_core.Types.StreamIncomplete _ -> false, None in
@@ -859,7 +859,7 @@ let note_stream ~writer ~now event =
       | Agent_core.Types.Connected | Agent_core.Types.MessageStart _
       | Agent_core.Types.ContentBlockDelta _ | Agent_core.Types.MessageDelta _
       | Agent_core.Types.SSEError _ | Agent_core.Types.NDJSONError _
-      | Agent_core.Types.SSEParseFailed _ | Agent_core.Types.NDJSONParseFailed _
+      | Agent_core.Types.SSEParseFailed _ | Agent_core.Types.SSEUndeclaredReasoningMember _ | Agent_core.Types.NDJSONParseFailed _
       | Agent_core.Types.SSEUnknownEventType _
       | Agent_core.Types.SSEUnsupportedPart _
       | Agent_core.Types.SSEUnsupportedResponse _ | Agent_core.Types.Timeout _
@@ -884,6 +884,7 @@ let note_stream ~writer ~now event =
       | Agent_core.Types.SSEError _
       | Agent_core.Types.NDJSONError _
       | Agent_core.Types.SSEParseFailed _
+      | Agent_core.Types.SSEUndeclaredReasoningMember _
       | Agent_core.Types.NDJSONParseFailed _
       | Agent_core.Types.SSEUnknownEventType _
       | Agent_core.Types.SSEUnsupportedPart _

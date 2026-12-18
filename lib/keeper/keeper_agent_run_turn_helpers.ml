@@ -64,6 +64,7 @@ let sse_event_progress_kind (event : Agent_core.Types.sse_event) =
   | Agent_core.Types.SSEError _ -> Some "sse_error"
   | Agent_core.Types.NDJSONError _ -> Some "ndjson_error"
   | Agent_core.Types.SSEParseFailed _ -> Some "sse_parse_failed"
+  | Agent_core.Types.SSEUndeclaredReasoningMember _ -> Some "sse_undeclared_reasoning_member"
   | Agent_core.Types.NDJSONParseFailed _ -> Some "ndjson_parse_failed"
   | Agent_core.Types.SSEUnknownEventType _ -> Some "sse_unknown_event_type"
   | Agent_core.Types.SSEUnsupportedPart _ -> Some "sse_unsupported_part"

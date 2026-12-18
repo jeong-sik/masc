@@ -269,19 +269,10 @@ let openai_sse_parse_result_to_events state = function
     [ SSEError { message; error_type; provider_status; report; raw } ], None
   | Openai_parse_failed { reason; raw } -> [ SSEParseFailed { reason; raw } ], None
   | Openai_undeclared_reasoning_member { declared; member; raw } ->
-    (* The stream fails on the chunk that exposed the row: the raw payload is
-       the evidence and the reason names both members so the catalog can be
-       corrected. *)
-    ( [ SSEParseFailed
-          { reason =
-              Printf.sprintf
-                "undeclared_reasoning_member:%s:declared:%s"
-                member
-                declared
-          ; raw
-          }
-      ]
-    , None )
+    (* The stream fails on the chunk that exposed the row. The event keeps
+       both members typed so the consumer can name the setting to correct;
+       the raw payload is the evidence. *)
+    [ SSEUndeclaredReasoningMember { declared; member; raw } ], None
 ;;
 
 (* Inline-test-only; the release profile strips the tests that call it. *)
@@ -298,6 +289,7 @@ let[@warning "-32"] test_tool_use_start_with_name = function
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
+  | SSEUndeclaredReasoningMember _
   | NDJSONParseFailed _
   | SSEUnknownEventType _
   | SSEUnsupportedPart _
@@ -320,6 +312,7 @@ let[@warning "-32"] test_tool_use_start = function
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
+  | SSEUndeclaredReasoningMember _
   | NDJSONParseFailed _
   | SSEUnknownEventType _
   | SSEUnsupportedPart _
@@ -353,6 +346,7 @@ let[@warning "-32"] test_input_json_delta = function
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
+  | SSEUndeclaredReasoningMember _
   | NDJSONParseFailed _
   | SSEUnknownEventType _
   | SSEUnsupportedPart _
@@ -407,7 +401,7 @@ let[@warning "-32"] test_thinking_text = function
   | ContentBlockDelta { delta = ThinkingDelta s | ThinkingSnapshot s; _ } -> Some s
   | ContentBlockDelta { delta = (TextDelta _ | (TextSnapshot _ | (ThinkingSignatureDelta _ | (RedactedThinkingSnapshot _ | (ReasoningDetailsDelta _ | (InputJsonDelta _ | (InputJsonSnapshot _ | MediaDelta _)))))));_}
   | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | Connected | MessageStart _ | ContentBlockStart _ | ContentBlockStop _
-  | MessageDelta _ | SSEError _ | NDJSONError _ | SSEParseFailed _ | NDJSONParseFailed _
+  | MessageDelta _ | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _
   | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _ | Timeout _
   | StreamIncomplete _ -> None
 ;;
@@ -416,7 +410,7 @@ let[@warning "-32"] test_reply_text = function
   | ContentBlockDelta { delta = TextDelta s; _ } -> Some s
   | ContentBlockDelta { delta = (TextSnapshot _ | ((ThinkingDelta _ | ThinkingSnapshot _) | (ThinkingSignatureDelta _ | (RedactedThinkingSnapshot _ | (ReasoningDetailsDelta _ | (InputJsonDelta _ | (InputJsonSnapshot _ | MediaDelta _)))))));_}
   | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | Connected | MessageStart _ | ContentBlockStart _ | ContentBlockStop _
-  | MessageDelta _ | SSEError _ | NDJSONError _ | SSEParseFailed _ | NDJSONParseFailed _
+  | MessageDelta _ | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _
   | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _ | Timeout _
   | StreamIncomplete _ -> None
 ;;
@@ -617,6 +611,7 @@ let%test
         | SSEError _
         | NDJSONError _
         | SSEParseFailed _
+        | SSEUndeclaredReasoningMember _
         | NDJSONParseFailed _
         | SSEUnknownEventType _
         | SSEUnsupportedPart _
@@ -651,6 +646,7 @@ let%test
         | SSEError _
         | NDJSONError _
         | SSEParseFailed _
+        | SSEUndeclaredReasoningMember _
         | NDJSONParseFailed _
         | SSEUnknownEventType _
         | SSEUnsupportedPart _
@@ -739,6 +735,7 @@ let%test "openai_chunk_to_events: id-less continuation on ambiguous index fails 
       | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
       | SSEError _
       | NDJSONError _
+      | SSEUndeclaredReasoningMember _
       | NDJSONParseFailed _
       | SSEUnknownEventType _
       | SSEUnsupportedPart _
@@ -757,7 +754,7 @@ let[@warning "-32"] test_block_starts (events : sse_event list) =
   List.filter_map (function
     | ContentBlockStart {index;content_type;_} -> Some (index,content_type)
     | MessageStart _ | ContentBlockDelta _ | ContentBlockStop _ | MessageDelta _
-    | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | SSEError _ | NDJSONError _ | SSEParseFailed _
+    | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _
     | NDJSONParseFailed _ | SSEUnknownEventType _ | SSEUnsupportedPart _
     | SSEUnsupportedResponse _ | Connected | Timeout _ | StreamIncomplete _ -> None) events
 ;;
@@ -766,13 +763,13 @@ let[@warning "-32"] test_block_deltas (events : sse_event list) =
   List.filter_map (function
     | ContentBlockDelta {index;delta} -> Some (index,delta)
     | MessageStart _ | ContentBlockStart _ | ContentBlockStop _ | MessageDelta _
-    | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | SSEError _ | NDJSONError _ | SSEParseFailed _
+    | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _
     | NDJSONParseFailed _ | SSEUnknownEventType _ | SSEUnsupportedPart _
     | SSEUnsupportedResponse _ | Connected | Timeout _ | StreamIncomplete _ -> None) events
 ;;
 
 let[@warning "-32"] test_is_parse_failed : sse_event -> bool = function
-  | SSEParseFailed _ -> true
+  | SSEParseFailed _ | SSEUndeclaredReasoningMember _ -> true
   | MessageStart _ | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
   | MessageDelta _ | MessageStop | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | SSEError _ | NDJSONError _
   | NDJSONParseFailed _ | SSEUnknownEventType _ | SSEUnsupportedPart _

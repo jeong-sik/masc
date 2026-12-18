@@ -49,6 +49,7 @@ type stream_protocol_error_kind =
   | Sse_error
   | Ndjson_error
   | Sse_parse_failed
+  | Sse_undeclared_reasoning_member
   | Ndjson_parse_failed
   | Sse_unknown_event_type
   | Sse_unsupported_part
@@ -282,6 +283,9 @@ let public_protocol_error_message_of_kind = function
       "The live stream timed out waiting for the next event."
   | Sse_stream_incomplete ->
       "The live stream ended before the response completed."
+  | Sse_undeclared_reasoning_member ->
+      "The provider sent reasoning under a field the runtime's \
+       reasoning-streaming-format does not declare."
   | Tool_start_duplicate_index
   | Tool_start_missing_identity
   | Tool_args_without_start
@@ -601,6 +605,7 @@ let stream_protocol_error_kind_to_string = function
   | Sse_error -> "sse_error"
   | Ndjson_error -> "ndjson_error"
   | Sse_parse_failed -> "sse_parse_failed"
+  | Sse_undeclared_reasoning_member -> "sse_undeclared_reasoning_member"
   | Ndjson_parse_failed -> "ndjson_parse_failed"
   | Sse_unknown_event_type -> "sse_unknown_event_type"
   | Sse_unsupported_part -> "sse_unsupported_part"

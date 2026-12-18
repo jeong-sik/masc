@@ -1655,6 +1655,11 @@ type sse_event =
       { raw : string
       ; reason : string
       }
+  | SSEUndeclaredReasoningMember of
+      { declared : string
+      ; member : string
+      ; raw : string
+      }
   | NDJSONParseFailed of
       { raw : string
       ; reason : string
@@ -1676,6 +1681,10 @@ type sse_event =
   | Connected
   | Timeout of string
   | StreamIncomplete of { reason : string }
+
+let undeclared_reasoning_member_reason ~declared ~member =
+  Printf.sprintf "undeclared_reasoning_member:%s:declared:%s" member declared
+;;
 
 (** Terminal error captured while accumulating a streaming response.
 

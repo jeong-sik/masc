@@ -124,6 +124,7 @@ export const KEEPER_STREAM_PROTOCOL_ERROR_KINDS = [
   'sse_error',
   'ndjson_error',
   'sse_parse_failed',
+  'sse_undeclared_reasoning_member',
   'ndjson_parse_failed',
   'sse_unknown_event_type',
   'sse_unsupported_part',

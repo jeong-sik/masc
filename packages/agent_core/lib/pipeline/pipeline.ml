@@ -61,7 +61,7 @@ let blocks_model_retry : Types.sse_event -> bool = function
   | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _ -> false
   | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
   | MessageDelta _ | InlineContentReplay _ | ResponsesOutputItems _ | MessageStop
-  | SSEError _ | NDJSONError _ | SSEParseFailed _ | NDJSONParseFailed _
+  | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _
   | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _
   | StreamIncomplete _ -> true
 ;;

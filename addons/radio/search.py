@@ -213,9 +213,15 @@ def _itunes_storefronts(country: str | None) -> tuple[str, ...]:
 
 
 def _safe_millis_to_seconds(millis: object, default: int = 210) -> int:
+    seconds = _measured_seconds(millis)
+    return default if seconds is None else seconds
+
+
+def _measured_seconds(millis: object) -> int | None:
+    """None when the service gave no usable length. A host's same_recording word is checked against it."""
     if type(millis) in (int, float) and math.isfinite(millis) and millis > 0:
         return max(30, min(int(round(float(millis) / 1000.0)), 1200))
-    return default
+    return None
 
 
 def _http_get_json_sync(url: str, *, timeout: float = 6.0) -> dict | list | None:
@@ -766,7 +772,8 @@ class TrackSearcher:
                     clean_title = plain(title, 180)
                 except ValueError:
                     continue
-                sec = _safe_millis_to_seconds(millis)
+                if (sec := _measured_seconds(millis)) is None:
+                    continue
                 return {
                     "id": f"apple:{aid}",
                     "artist": clean_artist,
@@ -1237,7 +1244,8 @@ class TrackSearcher:
                     clean_title = plain(title, 180)
                 except ValueError:
                     continue
-                sec = _safe_millis_to_seconds(millis)
+                if (sec := _measured_seconds(millis)) is None:
+                    continue
                 raw_tid = item.get("trackId")
                 apple_sid = str(raw_tid) if isinstance(raw_tid, int) and not isinstance(raw_tid, bool) and APPLE_SONG_RE.fullmatch(str(raw_tid)) else None
                 out.append({

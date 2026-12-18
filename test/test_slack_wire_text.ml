@@ -6,7 +6,8 @@ open Alcotest
 module W = Slack_wire_text
 
 let no_names ~user_id:_ ~label = label
-let render = W.render ~user:no_names
+let no_channels ~channel_id:_ = None
+let render = W.render ~user:no_names ~channel:no_channels
 
 let test_entities_decode () =
   check string "the three entities" "a < b && c > d" (render "a &lt; b &amp;&amp; c &gt; d");
@@ -46,15 +47,15 @@ let test_dates_and_unknown_specials () =
 
 let test_user_mentions () =
   let named ~user_id ~label:_ = if String.equal user_id "U1ALICE" then Some "alice" else None in
-  check string "named mention" "@alice hi" (W.render ~user:named "<@U1ALICE> hi");
+  check string "named mention" "@alice hi" (W.render ~user:named ~channel:no_channels "<@U1ALICE> hi");
   check string "unnamed mention keeps its wire form" "<@U2BOB> hi"
-    (W.render ~user:named "<@U2BOB> hi");
+    (W.render ~user:named ~channel:no_channels "<@U2BOB> hi");
   check (list string) "ids in first-mention order, once each" [ "U1ALICE"; "W2BOB" ]
     (W.user_ids "<@U1ALICE> <@W2BOB|bob> <@U1ALICE>");
   check (list string) "a typed escape is text, not a mention" []
     (W.user_ids "&lt;@U1ALICE&gt;");
   check string "a typed escape renders as the text the sender typed" "<@U1ALICE>"
-    (W.render ~user:named "&lt;@U1ALICE&gt;");
+    (W.render ~user:named ~channel:no_channels "&lt;@U1ALICE&gt;");
   check string "blank label is not a mention" "<@U1ALICE|> hi" (render "<@U1ALICE|> hi");
   check string "short id is not a mention" "<@U> hi" (render "<@U> hi")
 

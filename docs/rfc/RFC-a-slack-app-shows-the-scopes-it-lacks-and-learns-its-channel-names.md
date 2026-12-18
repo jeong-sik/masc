@@ -75,7 +75,7 @@ Slack 의 답을 직접 확인했다(2026-12-18, `groups:read` 가 없는 Keeper
 - 공유 앱은 `resolve_shared_identity` 뒤, Keeper 앱은 `run_keeper_gateway_on_switch` 의 봇 확인 뒤에 읽는다. 소켓을 여는 것과 따로 도는 fiber 에서 읽어, 이름을 읽느라 소켓이 늦게 열리지 않는다. fiber 는 그 앱의 switch 에 단다. 앱을 다시 열면 옛 토큰으로 읽던 일도 같이 멈춘다.
 - 재연결은 `Slack_socket_client.run` 안에서만 돈다. 위 두 자리는 앱이 열릴 때만 지나간다.
 - `users.conversations` 를 `types=public_channel` 과 `types=private_channel` 로 따로 부른다. `exclude_archived=true`, `limit=200`, `next_cursor` 가 빌 때까지 넘긴다. 한 종류가 `missing_scope` 여도 다른 종류는 읽힌다.
-- 읽은 `(id, name)` 은 페이지마다 `Keeper_connector_names.remember_many` 로 넣는다. 저장소는 새 이름과 바뀐 이름만 덧붙인다.
+- 읽은 `(id, name)` 은 페이지마다 `Keeper_connector_names.remember_many` 로 넣는다. 저장소는 새 이름과 바뀐 이름만 덧붙인다. 읽기와 쓰기는 `Keeper_slack_channel_names.learn` 한 곳에 둔다. 게이트웨이는 Slack 을 부르는 함수만 넘긴다.
 - 429 는 반응 요청이 이미 쓰는 방식대로 `Retry-After` 만큼 한 번 기다린다(`slack_rest_client.ml` `send_reaction_request`). 그 밖의 실패는 종류마다 경고 한 줄로 남기고 그친다. 다음에 앱이 열릴 때 다시 읽는다. 앱이 열린 뒤 새로 들어간 채널은 지금처럼 첫 메시지 때 `conversations.info` 가 채운다.
 - 선례는 Discord 디렉터리 동기화다(`server_discord_in_process_gateway.ml` `remember_directory_entries`).
 - `users.conversations` 는 봇이 들어가 있는 채널만 준다. 봇이 없는 채널은 이름을 모른다.
@@ -83,8 +83,8 @@ Slack 의 답을 직접 확인했다(2026-12-18, `groups:read` 가 없는 Keeper
 
 ### D4. 채널 멘션은 Slack 이 라벨을 비웠으면 저장소의 이름을 쓴다
 
-- `Slack_wire_text.render` 에 `~channel:(channel_id:string -> label:string option -> string option)` 을 더한다. `~user` 와 같은 모양이다.
-- 게이트웨이는 Slack 이 적은 라벨을 먼저 쓰고, 없으면 `Keeper_connector_names.recall` 을 쓴다. 둘 다 없으면 지금처럼 `<#C…>` 그대로 둔다.
+- `Slack_wire_text.render` 에 `~channel:(channel_id:string -> string option)` 을 더한다. 사용자 멘션과 달리 Slack 이 적은 라벨을 덮을 일이 없으므로, 라벨을 먼저 쓰는 규칙은 `render` 한 곳에 두고 콜백은 라벨이 없을 때만 부른다.
+- 세 곳 모두 콜백으로 `Keeper_slack_channel_names.recall` 을 넘긴다. 저장소에도 없으면 지금처럼 `<#C…>` 그대로 둔다.
 - 렌더는 저장소만 본다. 네트워크를 부르지 않는다. `masc_gate` 라이브러리는 `masc` 라이브러리를 의존하지 않으므로 이름 찾기는 콜백으로 넘긴다.
 - `render` 를 부르는 세 곳이 모두 콜백을 넘긴다. 스레드 읽기(`keeper_slack_thread_read.ml`)도 바꾼다. 안 바꾸면 Keeper 가 스레드를 읽을 때 멘션이 ID 로 남는다.
 
@@ -93,6 +93,7 @@ Slack 의 답을 직접 확인했다(2026-12-18, `groups:read` 가 없는 Keeper
 - 저장소는 `slack-channels.jsonl` 하나다. 앱과 워크스페이스를 가리지 않는다. 바꾸지 않는다.
 - Slack Connect 로 공유한 채널은 조직마다 이름이 다를 수 있다(확인 필요). 그렇다면 두 앱이 열릴 때마다 두 이름이 번갈아 덧붙는다. 층 3 에서 실제로 보이면 그때 키를 정한다.
 - D3 은 봇이 들어간 비공개 채널의 이름도 저장소에 넣는다. 이 저장소는 GraphQL `gateConnectorNames` 로 읽힌다. 지금도 메시지를 받은 비공개 채널의 이름은 여기에 들어간다. D3 은 그 범위를 봇이 들어간 모든 채널로 넓힌다.
+- D4 도 이 저장소 하나를 본다. 그래서 한 앱의 봇이 배운 비공개 채널 이름이, 그 채널에 없는 다른 앱의 멘션에도 붙는다. 예를 들어 Keeper A 의 채널에서 누가 비공개 채널 링크를 붙이면, A 는 Keeper B 의 봇이 배운 이름으로 읽는다. Slack 은 그 채널에 없는 사람에게 「비공개 채널」로만 보여 준다. 모든 앱이 한 운영자의 것이라 이번에는 그대로 둔다. 손님에게 보이는 답에서 이 일이 문제가 되면 이름을 앱마다 나눠 둔다.
 
 ## 3. 층
 

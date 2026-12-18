@@ -214,7 +214,7 @@ let broadcast_text = function
   | Channel_members -> "@channel"
   | Everyone -> "@everyone"
 
-let render ~user text =
+let render ~user ~channel text =
   pieces text
   |> List.map (function
     | Text plain -> plain
@@ -223,7 +223,10 @@ let render ~user text =
       | Some name -> "@" ^ name
       | None -> raw)
     | Channel_mention { label = Some name; _ } -> "#" ^ name
-    | Channel_mention { label = None; raw; _ } -> raw
+    | Channel_mention { label = None; channel_id; raw } -> (
+      match channel ~channel_id with
+      | Some name -> "#" ^ name
+      | None -> raw)
     | Usergroup_mention { label = Some name; _ } -> name
     | Usergroup_mention { label = None; raw; _ } -> raw
     | Broadcast range -> broadcast_text range

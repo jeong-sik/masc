@@ -1095,9 +1095,13 @@ let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
    after [decode_event], so [mentions_bot] was already detected on the raw
    wire text. Without a directory (no bot token) a mention is named only by
    the label Slack wrote into it. *)
-let render_text ?user_directory ?bot_user_id ~keeper_name text =
+let render_text ~base_dir ?user_directory ?bot_user_id ~keeper_name text =
+  (* A channel mention Slack left unlabelled is named from the store, which
+     the app filled when it opened (RFC
+     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4). *)
+  let channel ~channel_id = Keeper_slack_channel_names.recall ~base_dir ~channel_id in
   match user_directory with
-  | None -> Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label) text
+  | None -> Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label) ~channel text
   | Some directory ->
     let self : Slack_user_directory.self =
       match bot_user_id with
@@ -1108,11 +1112,11 @@ let render_text ?user_directory ?bot_user_id ~keeper_name text =
     Slack_user_directory.render_text directory ~self
       ~known_keeper_of_bot:(fun user_id ->
         Slack_apps.keeper_name_of_bot_user_id ~user_id)
-      text
+      ~channel text
 
-let render_event_text ?user_directory ?bot_user_id ~keeper_name
+let render_event_text ~base_dir ?user_directory ?bot_user_id ~keeper_name
     (ev : Gw.slack_event) =
-  let rewrite = render_text ?user_directory ?bot_user_id ~keeper_name in
+  let rewrite = render_text ~base_dir ?user_directory ?bot_user_id ~keeper_name in
   match ev with
   | Gw.Message_create ({ text; _ } as message) ->
     Gw.Message_create { message with text = rewrite text }
@@ -1634,7 +1638,7 @@ let receive_guest ~app ~base_dir ~tell ~user_directory ~bot_user_id ~keeper_name
     ~sender_team_id ~text =
   let tell notice = tell (Server_slack_guest_notice.text notice) in
   let grant = Authz_types.Slack_guest_grant_id.to_string grant_id in
-  let text = render_text ?user_directory ?bot_user_id ~keeper_name text in
+  let text = render_text ~base_dir ?user_directory ?bot_user_id ~keeper_name text in
   (* The walk makes its user message with [turn], which refuses a blank
      text; such a message would only ever fail there. *)
   match Keeper_slack_guest_conversation.turn ~text ~ts with
@@ -1814,7 +1818,7 @@ let judge_reaction ~app ~team_id ~user_directory ~bot_user_id ~base_dir ~convers
              ignored Gw.Observational_event
            | Some { Server_slack_reaction_turn.root_ts; text } ->
              let message_text =
-               Option.map (render_text ?user_directory ?bot_user_id ~keeper_name) text
+               Option.map (render_text ~base_dir ?user_directory ?bot_user_id ~keeper_name) text
              in
              Ok
                (Admitted_reaction
@@ -2023,7 +2027,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
         match resolved_binding with
         | None -> ev (* unbound: [accept_inbound] drops it unread, unnamed *)
         | Some resolution ->
-          render_event_text ?user_directory ?bot_user_id
+          render_event_text ~base_dir ?user_directory ?bot_user_id
             ~keeper_name:resolution.State.keeper_name (named ev)
       in
       match
@@ -2305,7 +2309,9 @@ let handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id
          remembered_user_name ~base_dir ~user_id
            (resolved_user_name ?user_directory ~user_id user_name)
        in
-       let written_text = render_text ?user_directory ?bot_user_id ~keeper_name text in
+       let written_text =
+         render_text ~base_dir ?user_directory ?bot_user_id ~keeper_name text
+       in
        let text = Gw.text_with_files ~text:written_text ~files in
        if String.equal (String.trim text) "" then begin
          Slack_observability.record_ambient Slack_observability.Ambient_dropped_empty;
@@ -2550,6 +2556,25 @@ let resolve_shared_identity ~clock ~gateway_base_path =
           bot_user_id"
          (Slack_app.call_error_to_string error);
        None, None, user_directory)
+
+(* The names of the channels the bot is in, read once when the app opens
+   (RFC a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names
+   D3). A fiber of its own, so reading names never delays the socket; on the
+   app's switch, so reopening the app stops a read under the old token. A
+   reconnect does not pass here and reads nothing. *)
+let learn_channel_names ~sw ~clock ~base_dir ~app ~bot_token =
+  Eio.Fiber.fork ~sw (fun () ->
+    (* [learn] answers Slack's and the store's failures itself. Anything else
+       left to rise would fail the app's switch and close its socket over a
+       list of names. *)
+    try
+      Keeper_slack_channel_names.learn ~base_dir ~app ~fetch_page:(fun ~types ~cursor ->
+        Slack_rest_client.users_conversations ~clock ~token:bot_token ~types ~cursor ())
+    with
+    | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
+    | exn ->
+      Log.Server.warn "slack: %s stopped reading its channel names: %s" app
+        (Printexc.to_string exn))
 
 (* A Keeper's own app reads its bot before it opens (RFC
    a-keeper-has-its-own-slack-app §3.3 step 2): [auth.test] for the bot user,
@@ -2827,7 +2852,14 @@ let start_supervised_shared_gateway (sup : supervisor) ~app_token =
                           resolve_shared_identity ~clock:sup.clock
                             ~gateway_base_path:sup.gateway_base_path
                         in
-                        if not (is_stopped ()) then
+                        if not (is_stopped ()) then begin
+                          (* Only a token auth.test took ([bot_user_id]). *)
+                          (match bot_user_id, gateway_bot_token Shared_gateway with
+                           | Some _, Some bot_token ->
+                             learn_channel_names ~sw:child_sw ~clock:sup.clock
+                               ~base_dir:sup.gateway_base_path ~app:"the shared Slack app"
+                               ~bot_token
+                           | Some _, None | None, (Some _ | None) -> ());
                           run_gateway ~sw:child_sw ~env:sup.env ~state:sup.state
                             ~ingress:sup.ingress ~clock:sup.clock
                             ~gateway_base_path:sup.gateway_base_path
@@ -2835,6 +2867,7 @@ let start_supervised_shared_gateway (sup : supervisor) ~app_token =
                             ~app:Shared_gateway
                             ~identity:(Slack_socket_client.Shared_identity { bot_user_id })
                             ~app_token ?team_id ?user_directory ()
+                        end
                       with
                       | Eio.Cancel.Cancelled _ as e -> raise e
                       | exn ->
@@ -2881,6 +2914,9 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
     | Ok bot ->
       if not (is_stopped ()) then begin
         Slack_apps.set_workspace_id slack_app (Some bot.team_id);
+        learn_channel_names ~sw ~clock ~base_dir:gateway_base_path
+          ~app:(Printf.sprintf "the Slack app of keeper=%s" keeper_name)
+          ~bot_token:tokens.bot_token;
         run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
           ~app:(Keeper_gateway { keeper_name; team_id = bot.team_id; bot_token = tokens.bot_token })
           ~identity:(Slack_socket_client.Keeper_identity { keeper_name; bot })

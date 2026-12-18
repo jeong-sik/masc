@@ -32,8 +32,6 @@ Keeper 를 스레드 중간에 부르면 앱이 들어오기 전의 글처럼 �
 | Discord 스레드 | 부모 채널이 연결돼 있고, 게이트웨이가 그 스레드를 등록했거나 대화 정보가 부모를 알려 주면 스레드 채널도 읽어요 | 같은 파일 `discord_bound_channel_of` 와 그 위 주석 |
 | 새 스레드 답글이 턴이 되는 조건 | `trigger_policy` 기본값 `mention_or_thread`: 멘션, Keeper 가 들어간 스레드의 답글 | `docs/guides/slack-keeper-app.ko.md` 「어떤 글이 턴이 되나」 |
 | 손님 대화에서 스레드 글을 읽어 넣는 일 | 하지 않는 일로 정해 둠(사용자 결정) | `RFC-a-keeper-answers-its-slack-guests` §4 |
-| `Slack_lane`(`conversations.history` 를 모으는 메모리 버퍼)에 쓰는 곳 / 읽는 곳 | 1 / 0 | `rg "Slack_lane" lib`: 쓰기는 `server_slack_poll_lane.ml` 의 `Lane.push` 뿐이에요. 파일 머리 주석은 TUI 탭과 Keeper 읽기 도구가 읽는다고 적지만 부르는 곳을 못 찾았어요 |
-| `Slack_lane` 의 글에 스레드 정보(`thread_ts`)가 있는가 | 없음 | 읽어 온 `Rest.message` 에는 `thread_ts` 가 있지만 `lane_message` 로 옮길 때 빠져요 |
 
 Keeper 가 부르기 전의 스레드 글을 모르는 이유는 둘이에요.
 
@@ -71,7 +69,7 @@ Keeper 가 부르기 전의 스레드 글을 모르는 이유는 둘이에요.
 
 ### 2.3 허용 범위
 
-반응 도구가 쓰는 채널 선택(`slack_reaction_channel`)을 그대로 써요. 전용 Slack 앱을 가진 Keeper 는 앱이 속한 채널·DM 의 ID 를 직접 주고, 멤버십은 Slack 이 검사해요. 공용 앱을 쓰는 Keeper 는 연결된 채널만 읽어요. 이 턴이 온 DM 은 읽지 못해요. 디스패처가 읽기 도구에는 턴의 대화 채널(`continuation_channel`)을 넘기지 않기 때문이에요. 반응·게시 도구는 넘겨요. 봇이 멤버가 아닌 채널은 Slack 이 `not_in_channel` 로 거절하고, 그 오류 문구를 그대로 보여 줘요.
+반응 도구가 쓰는 채널 선택(`slack_reaction_channel`)을 그대로 써요. Keeper 는 자기 앱이 속한 채널·DM 의 ID 를 직접 주고, 멤버십은 Slack 이 검사해요. 자기 앱이 열려 있지 않은 Keeper 는 읽지 못해요. 봇이 멤버가 아닌 채널은 Slack 이 `not_in_channel` 로 거절하고, 그 오류 문구를 그대로 보여 줘요.
 
 Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종류(네트워크, 429, Slack 의 거절, 모양이 틀린 응답)만 도구 오류 코드로 옮겨요.
 
@@ -96,7 +94,6 @@ Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종�
 ## 3. 하지 않는 것
 
 - 턴마다 스레드 글을 자동으로 넣는 일. 손님 RFC 의 결정을 따라 Keeper 가 골라요.
-- `Slack_lane` 에 스레드 글을 모으는 일. 그 버퍼는 읽는 곳이 없고 최근 글만 보여 주는 뷰예요.
 - 스레드 전용 저장소나 주기적으로 갱신하는 캐시를 만드는 일. 기존 도구 결과가 클 때는 저장소에 보관하고 참조로 나눠 읽을 수 있어요(`lib/tool_projection/tool_projection.ml:147-166,185-193`).
 - 손님 walk 에 `thread` 모드를 주는 일. 이유는 §2.3 에 적었어요. 손님 대화 키(`keeper_slack_guest_conversation.ml` 의 `key`)는 지금 `engine_name`, `team_id`, `channel_id`, `thread` 로만 나뉘고 손님별 구분이 없어요. 손님별로 나누는 일은 손님 답변 쪽에서 따로 다루고 있어서 이 RFC 는 건드리지 않아요.
 - user 토큰과 새 scope.
@@ -107,7 +104,6 @@ Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종�
 - 읽은 글은 남이 쓴 글이에요. 이 RFC 가 더하는 장치는 없고, 위험한 도구는 지금처럼 승인 흐름을 거쳐요.
 - [Slack 의 호출 한도](https://docs.slack.dev/reference/methods/conversations.replies/)는 설치 조건에 따라 달라요. 조직 내부 앱과 Marketplace 승인 앱은 Tier 3 를 유지해요. 2025년 5월 29일 이후에 생성됐거나 새로 설치된 외부 배포 앱 중 Marketplace 승인이 없는 경우에는 분당 1회, 한 번에 최대 15건으로 제한될 수 있어요. 실제 배포 유형을 확인해야 해요. 429 는 `rate_limited` 로 보여요.
 - [Slack 의 `ts` 인자](https://docs.slack.dev/reference/methods/conversations.replies/)는 뿌리 글과 답글의 시각을 모두 받아요. 답글이 없는 일반 글을 지정하면 한 건만 반환해요. 도구는 `ts` 가 뿌리인지 따로 검사하지 않아요.
-- 공용 앱 Keeper 가 자기 DM 스레드를 읽는 길은 이 RFC 에 없어요. 열려면 디스패처가 읽기 도구에 `continuation_channel` 을 넘겨야 하고, `handle_surface_read_with_outcome` 의 시그니처가 바뀌어요. 전용 Slack 앱을 가진 Keeper 는 `channel_id` 를 늘 직접 주므로 영향이 없어요.
 - Slack 이 200 응답의 `ok:false` 로 돌려주는 서버 쪽 오류(`fatal_error`, `internal_error`)도 `precondition_failed` 로 보여요. 갈라 보이려면 오류 문자열이 아니라 REST 클라이언트가 형으로 나눠야 하고, 이 RFC 는 하지 않아요.
 - HTTP 오류의 응답 본문은 길이 제한 없이 도구 결과에 실려요. Discord 읽기 경로도 같아요.
 

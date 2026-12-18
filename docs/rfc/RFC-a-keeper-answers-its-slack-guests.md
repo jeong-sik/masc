@@ -3,7 +3,7 @@ rfc: "a-keeper-answers-its-slack-guests"
 title: "Keeper 가 Slack 손님에게 답한다"
 status: Draft
 created: 2026-12-14
-updated: 2026-12-17
+updated: 2026-12-18
 author: claude
 related: ["a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent", "a-persons-keeper-runs-on-the-engine", "a-patch-cable-runs-a-named-keeper-walk"]
 ---
@@ -40,7 +40,7 @@ Keeper 주인은 masc 계정이 없는 Slack 사람이나 채널을 손님으로
   - 세션을 서버 HOME 에 저장하는 ACP 클라이언트(Kimi Code, Mistral Vibe)도 손님 walk 를 돌리지 않는다. 손님 말이 walk 뒤에도 그 HOME 에 남는다. 클라이언트를 띄우기 전에 런타임의 ACP driver 로 거절한다.
 - 손님 대화는 손님마다, 스레드마다 masc 가 저장한다. 다음 walk 는 그 대화를 `initial_messages` 로 받는다.
 - 개인 Keeper 의 손님 walk 는 새 권한 요청 `Guest_walk` 로 판정한다. 개인 Keeper 턴과 같은 판정에, 런타임 주인이 Keeper 주인인지를 더한다.
-- 답은 받은 앱(Keeper 앱 또는 공유 앱)의 토큰으로 그 스레드에 한 번 보낸다. 스트리밍과 작업 카드는 없다.
+- 답은 받은 Keeper 앱의 토큰으로 그 스레드에 한 번 보낸다. 스트리밍과 작업 카드는 없다.
 - 손님 walk 는 대화만 한다. 운영 Keeper 의 손님에게 도구나 기억을 주려면 패치가 검토 있는 walk 를 정한다(§3.7).
 
 ## 1. 용어
@@ -154,7 +154,7 @@ type decision =
 - 손님이 읽는 글은 모두 손님 안내 모듈(`server_slack_guest_notice`)에서 나온다. 게이트의 거절 안내도 게이트 판정에서만 받아 쓴다.
 - 자리: `<base>/.masc/keepers/<keeper>/slack-guests/inbox.jsonl`.
 - 한 손님 말의 기록은 사건 id 로 묶인 줄들이다.
-  - `received`: 사건 id, 받은 앱(Keeper 앱 이름 또는 공유 앱), 대화 키, 보낸 사람, 글, ts.
+  - `received`: 사건 id, 받은 앱(그 대화의 Keeper 앱), 대화 키, 보낸 사람, 글, ts.
   - `claimed`: 사건 id, 서버 실행 id. 실행기 하나가 이 말을 가져갔다.
     - 실행 id 는 서버가 켜질 때마다 새로 만든다. 시작 시각과 무작위 값으로 만든 UUIDv7 이다.
     - `claimed` 줄에 이미 있는 실행 id 로 켜면 거절한다. 같은 id 를 다시 쓰면 지난 실행의 줄이 이번 실행이 하던 일로 보여 그 대화가 멈춘다.

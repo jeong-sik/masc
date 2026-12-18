@@ -3,7 +3,7 @@ rfc: "a-keeper-app-links-its-owners-slack-account"
 title: "로그인 앱이 없는 워크스페이스의 Slack 계정은 대시보드가 준 코드를 Keeper 앱 DM 으로 보내 연결한다"
 status: Draft
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-18
 author: claude
 supersedes: []
 superseded_by: null
@@ -45,7 +45,7 @@ Keeper 앱은 워크스페이스마다 둘 수 있는데, 계정을 확인하는
 
 - masc 는 앱 토큰으로 `apps.connections.open` 을 불러 Socket Mode 연결을 연다. 그 연결로 오는 이벤트는 그 앱이 설치된 워크스페이스에서 Slack 이 보낸 것이다.
 - 그래서 그 이벤트의 `(sender_team_id, user)` 는 요청이 적은 값이 아니다. 보낸 사람 판정(`Slack_sender_access.decide`)도 이미 이 값을 믿는다.
-- 공유 앱과 Keeper 전용 앱 모두 같다. 어느 앱으로 왔든 연결은 `(sender_team_id, user)` 에 붙는다.
+- 어느 Keeper 앱으로 왔든 연결은 `(sender_team_id, user)` 에 붙는다.
 - 코드는 DM(`Slack_sender_access.Direct_message`: 앱과의 DM, 앱의 Messages 탭)으로 온 것만 읽는다. 채널 글은 코드로 읽지 않는다. 채널에 붙인 코드는 이미 남에게 보였기 때문이다.
 - `sender_team_id` 가 없는 DM 은 코드로 읽지 않는다. 연결의 짝이 모자라기 때문이다.
 

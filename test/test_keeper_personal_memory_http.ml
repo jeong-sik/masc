@@ -367,6 +367,65 @@ let test_fork_settings_are_saved_by_the_operator () =
      && Policy.binding (policy ()) ~keeper:"other" ~uid:(Some other_uid) = Configured 2)
 ;;
 
+(* The settings read lists the rooms where people spoke to the Keeper, each
+   once and newest first, with the names a connector saw. A direct message
+   never forks, so it is not listed. *)
+let test_fork_settings_list_the_rooms_the_keeper_was_spoken_in () =
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker:_ ->
+  let module Store = Keeper_chat_operation_store in
+  let open Yojson.Safe.Util in
+  let ok = function Ok value -> value | Error detail -> fail detail in
+  (* The payload checks that the source's workspace is the continuation's:
+     the Slack team, or the Discord server ("" and [None] for a Discord DM). *)
+  let source ~channel ~workspace continuation_channel surface =
+    ok (Keeper_chat_operation_payload.source_to_json ~submitted_by:"speaker"
+          ~thread_id:("keeper:" ^ keeper_name) ~continuation_channel ~surface
+          ~channel ~channel_user_id:"U1" ~channel_user_name:"speaker"
+          ~channel_workspace_id:(Option.value workspace ~default:"")
+          ~conversation_id:None ~external_message_id:None
+          ~workspace_id:workspace ~extra_mentions:[] ~sender_keeper:None
+          ~user_row_origin:Keeper_chat_store.Needs_append) in
+  let slack ?dm channel_id =
+    let continuation = match dm with
+      | None -> Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T1")
+                  ~channel_id ~thread_ts:None ~user_id:"U1"
+      | Some team -> Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
+                       ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id
+                       ~thread_ts:None ~user_id:"U1" in
+    source ~channel:Channel_gate_slack_state.channel ~workspace:(Some "T1") (ok continuation)
+      (Surface_ref.Slack { team_id = Some "T1"; channel_id; channel_name = None; thread_ts = None }) in
+  let discord ?guild channel_id =
+    source ~channel:Channel_gate_discord_state.channel ~workspace:guild
+      (ok (Keeper_continuation_channel.discord ~guild_id:guild ~channel_id ~parent_channel_id:None
+             ~thread_id:None ~user_id:"U1" ()))
+      (Surface_ref.Discord { guild_id = guild; channel_id; channel_name = None
+                           ; parent_channel_id = None; thread_id = None }) in
+  let path = Store.path_for_keeper
+      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
+  let store = ok (Store.open_or_create ~path |> Result.map_error Store.error_to_string) in
+  List.iteri (fun n source ->
+      let operation_id = ok (Keeper_chat_operation.Operation_id.of_string (Printf.sprintf "spoken-%02d" n)) in
+      ignore (ok (Store.submit store ~now:(float_of_int (n + 1)) ~operation_id ~source
+                    ~input:(`Assoc ["text", `String "hello"]) |> Result.map_error Store.error_to_string)
+              : Store.admission))
+    [ slack "C1"; slack "C2"; slack ~dm:"T1" "D1"; discord ~guild:"G1" "TH1"; discord "DM2"; slack "C1" ];
+  ignore (ok (Store.close store |> Result.map_error Store.error_to_string) : unit);
+  Keeper_connector_names.remember ~base_dir:base_path ~connector:Channel_gate_slack_state.channel
+    ~scope:Keeper_connector_names.Channel ~id:"C1" ~name:"general" ();
+  let status, raw = get ~router ~headers:admin ("/api/v1/keepers/" ^ keeper_name ^ "/forks/settings") in
+  check int "the operator reads" 200 status;
+  let rooms = json_body raw |> member "rooms" in
+  let listed connector =
+    rooms |> member connector |> to_list
+    |> List.map (fun room -> member "workspace" room |> to_string, member "channel" room |> to_string) in
+  check string "read" "read" (rooms |> member "state" |> to_string);
+  check (list (pair string string)) "Slack channels, newest first, once each, no DM"
+    [ "T1", "C1"; "T1", "C2" ] (listed "slack");
+  check (list (pair string string)) "a Discord room in a server, no DM" [ "G1", "TH1" ] (listed "discord");
+  check string "the name a connector saw" "general"
+    (rooms |> member "slack" |> index 0 |> member "channel_name" |> to_string)
+;;
+
 let test_another_workspace_is_refused () =
   with_fixture @@ fun ~base_path:_ ~router ~fx:_ ~admin ~worker:_ ->
   let status, raw =
@@ -2337,6 +2396,8 @@ let () =
         ; test_case "exact searched turns and private query" `Quick test_searches_join_the_turn_that_returned_each_fact
         ; test_case "fork timeline requires the operator session" `Quick test_forks_are_operator_only
         ; test_case "the operator saves fork settings" `Quick test_fork_settings_are_saved_by_the_operator
+        ; test_case "fork settings list the rooms the Keeper was spoken in" `Quick
+            test_fork_settings_list_the_rooms_the_keeper_was_spoken_in
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused

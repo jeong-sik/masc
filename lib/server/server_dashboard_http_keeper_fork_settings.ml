@@ -63,6 +63,24 @@ let view ~keeper ~uid ~workspace ~sha256 policy =
   ]
 ;;
 
+let optional = Option.fold ~none:`Null ~some:(fun text -> `String text)
+
+let room_json (room : Keeper_fork_rooms.room) =
+  `Assoc [ "workspace", `String room.workspace
+         ; "workspace_name", optional room.workspace_name
+         ; "channel", `String room.channel
+         ; "channel_name", optional room.channel_name ]
+;;
+
+let rooms_json = function
+  | Ok (rooms : Keeper_fork_rooms.t) ->
+    `Assoc [ "state", `String "read"
+           ; "slack", `List (List.map room_json rooms.slack)
+           ; "discord", `List (List.map room_json rooms.discord)
+           ; "unreadable", `Int rooms.unreadable ]
+  | Error detail -> `Assoc [ "state", `String "unavailable"; "detail", `String detail ]
+;;
+
 type draft =
   { slots : int
   ; panels : Policy.targets
@@ -135,8 +153,9 @@ let handle_get state ~keeper reqd =
   | Ok name ->
     let config = (Mcp_server.workspace_scope state).config in
     let base_path = config.Workspace.base_path in
-    let workspace, read, uid = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      workspace_identity config, Settings.read ~base_path, Keeper_storage.current_uid ~base_path name) in
+    let workspace, read, uid, rooms = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      workspace_identity config, Settings.read ~base_path, Keeper_storage.current_uid ~base_path name,
+      Keeper_fork_rooms.read ~base_path ~keeper:name) in
     match workspace, read with
     | Error detail, _ | _, Error (Read_failed detail) ->
       refuse `Service_unavailable "fork_settings_read_failed" ~extra:["detail", `String detail] reqd
@@ -144,7 +163,7 @@ let handle_get state ~keeper reqd =
       refuse `Conflict "fork_settings_unreadable"
         ~extra:["sha256", `String sha256; "detail", `String detail] reqd
     | Ok workspace, Ok { sha256; policy } ->
-      respond `OK (`Assoc (view ~keeper ~uid ~workspace ~sha256 policy)) reqd
+      respond `OK (`Assoc (view ~keeper ~uid ~workspace ~sha256 policy @ [ "rooms", rooms_json rooms ])) reqd
 ;;
 
 let entry_of ~uid { slots; panels; slack; discord } =
@@ -159,7 +178,7 @@ let record_change config ~actor ~keeper ~before ~after ~snapshot =
       ~details:(`Assoc
                  [ "target", `String "keeper-forks"
                  ; "keeper", `String keeper
-                 ; "snapshot_id", Option.fold ~none:`Null ~some:(fun s -> `String s) snapshot
+                 ; "snapshot_id", optional snapshot
                  ; "before_sha256", `String before
                  ; "after_sha256", `String after ])
       ~outcome:Audit_log.Success ()
@@ -226,6 +245,6 @@ let handle_post state ~actor ~keeper reqd body =
               respond `OK
                 (`Assoc (view ~keeper ~uid ~workspace ~sha256:after_sha256 policy
                          @ [ "changed", `Bool changed
-                           ; "snapshot", Option.fold ~none:`Null ~some:(fun s -> `String s) snapshot ]))
+                           ; "snapshot", optional snapshot ]))
                 reqd
 ;;

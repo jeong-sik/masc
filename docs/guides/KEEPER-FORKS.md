@@ -103,8 +103,13 @@ radio = ["panel-music-sensei", "return-music-sensei"]
 
 An operator administrator can change one Keeper's entry without editing
 the file. `GET /api/v1/keepers/<name>/forks/settings` returns the entry,
-the file's `sha256` and the `workspace` it was read in. `POST` to the same
-path with
+the file's `sha256` and the `workspace` it was read in. It also lists
+`rooms`: the Slack channels and the Discord channels or threads where people
+spoke to the Keeper, newest first, read from its chat operations. A room
+carries its workspace or server ID and any name a connector saw. One-to-one
+direct messages never fork, so they are not listed. A Slack group DM or App
+Home message is stored like a channel, so it can be listed, but it never
+forks. `POST` to the same path with
 `{"expected_workspace": <workspace>, "expected_sha256": "<sha256>", "settings": {"slots": 1, "slack": {}, "discord": {}, "panels": {}}}`
 replaces the entry, and `"settings": null` removes it. The server fills
 `keeper_id` with the Keeper's current ID, so a save also rebinds an

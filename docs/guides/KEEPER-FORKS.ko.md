@@ -56,6 +56,10 @@ radio = ["panel-music-sensei", "return-music-sensei"]
 
 운영자 관리자는 파일을 직접 고치지 않고 Keeper 한 명의 항목을 바꿀 수 있습니다.
 `GET /api/v1/keepers/<name>/forks/settings`는 그 항목, 파일의 `sha256`, 읽은 `workspace`를 돌려줍니다.
+`rooms`에는 사람들이 이 Keeper에게 말을 건 Slack 채널과 Discord 채널·스레드가 최근 것부터 나옵니다.
+Keeper의 채팅 작업 기록에서 읽고, 연결이 본 이름이 있으면 같이 붙입니다.
+1:1 DM은 분기하지 않으므로 나오지 않습니다.
+Slack 그룹 DM과 App Home 메시지는 기록에서 채널과 구분되지 않아 목록에 나올 수 있지만, 거기서는 분기하지 않습니다.
 같은 경로에 `{"expected_workspace": <workspace>, "expected_sha256": "<sha256>", "settings": {...}}`를
 `POST`하면 항목을 바꾸고, `"settings": null`이면 항목을 지웁니다.
 `keeper_id`는 서버가 지금 Keeper ID로 채웁니다. 그래서 `unbound` 항목도 저장하면 다시 연결됩니다.

@@ -60,7 +60,7 @@ let rec sanitized receipt = function
 
 let evidence directory db =
   let a = submit db "private-call" in
-  let running = ok (S.claim db ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
+  let running = ok (S.claim db ~keeper ~trace ~now:2.) |> Option.get in
   let settled = ok (S.change db ~now:4. running (Propose
     {text="private-result";runtime="private-runtime";input_tokens=None;output_tokens=None})) in
   let receipt = Option.get (S.receipt settled) in

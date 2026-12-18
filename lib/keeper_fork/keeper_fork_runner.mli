@@ -20,7 +20,7 @@ type failure =
   | Reservation_unavailable of string
   | Rejected of string
 (** Preserve the exact decision at admission. A changed owner or station
-    requires a fresh check. A transient station outage releases the slot
+    requires a fresh check. A transient station outage releases the row
     and waits for a station or maintenance signal. Recovery from a journal read failure can
     reopen a ticket once between maintenance pulses. A model refusal,
     missing consent or cleanup failure stays final. *)
@@ -46,7 +46,6 @@ type owner = { trace : string; uid : string option; current : unit -> bool }
 type hooks =
   { now : unit -> float
   ; io : io
-  ; slots : keeper:string -> int
   ; active_owner : keeper:string -> owner option
   ; capture : Store.row -> capture
   ; panel : owner:owner -> same_station:(unit -> bool) -> Store.row -> preflight
@@ -55,9 +54,9 @@ type hooks =
   ; observe : Store.row -> string option
   ; error : keeper:string option -> string -> unit
   }
-(** [capture] reads the station outside intake and model capacity. Reads
+(** [capture] reads the station outside intake and the model request. Reads
     of the same installation resolve conversation keys in ticket order.
-    [panel] verifies an already sealed question before any slot is claimed.
+    [panel] verifies an already sealed question before the row is claimed.
     [Not_available] and [Wait_for_station] wait for a readiness pulse.
     [Prepared] returns the computation bound to that exact waiting row.
     [prepare] computes a private thought or a channel reply. Neither computation may perform
@@ -74,16 +73,13 @@ type hooks =
 
 type t
 
-val start : ?changed:(keeper:string -> unit) -> ?released:(keeper:string -> unit) -> ?sleep:(float -> unit) -> ?monotonic_ns:(unit -> int64) -> sw:Eio.Switch.t -> Store.t -> hooks -> t
+val start : ?changed:(keeper:string -> unit) -> ?released:(keeper:string -> unit) -> sw:Eio.Switch.t -> Store.t -> hooks -> t
 (** [changed] is a non-yielding invalidation after a committed write.
     [released] wakes ordinary work after a confirmed handoff or
     the exit of a prior owner’s writer. A held room remains blocked.
     A failed notification cannot change delivery or reservation ownership.
     Invoke once for a workspace, after previous writers have exited. The
-    server switch owns the supervisor. It must outlive tool invocations.
-    [sleep] and [monotonic_ns] must use the same elapsed time scale.
-    They govern only a displaced question's priority, never the lifetime
-    of the worker or its RPC. *)
+    server switch owns the supervisor. It must outlive tool invocations. *)
 val signal : t -> unit
 (** Request discovery after ordinary intake, cancellation or owner changes.
     These hints coalesce and do not retry a deferred station. *)

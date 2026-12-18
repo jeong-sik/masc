@@ -5,9 +5,8 @@ Print Assumptions eligible_iff.
 Print Assumptions successor_cannot_start.
 Print Assumptions reactions_disabled.
 Print Assumptions pick_first.
-Print Assumptions within_capacity.
 Print Assumptions no_conflict.
-Print Assumptions no_idle_slot.
+Print Assumptions nothing_free.
 Print Assumptions preserves_unique.
 Print Assumptions same_key_fifo.
 Print Assumptions current_iff.
@@ -43,7 +42,6 @@ Print Assumptions no_unsealing.
 Print Assumptions snapshot_at_most_once.
 Print Assumptions unsealed_cannot_run.
 Print Assumptions issue_allowed_iff.
-Print Assumptions pass_capacity.
 Print Assumptions pass_unique.
 Print Assumptions pass_admitted.
 Print Assumptions pass_progress.
@@ -67,10 +65,6 @@ Print Assumptions already_authorized.
 Print Assumptions peek_has_no_slack.
 Print Assumptions question_release_iff.
 Print Assumptions withdrawal_blocks_retries.
-Print Assumptions observed_covered.
-Print Assumptions allowance_bounds.
-Print Assumptions bounded_expirations.
-Print Assumptions final_opportunity.
 Print Assumptions loss_blocks_admission.
 Print Assumptions recheck_iff.
 Print Assumptions one_recovery_per_generation.
@@ -151,8 +145,6 @@ Print Assumptions older_writer_holds.
 Print Assumptions retirement_wake.
 Print Assumptions unknown_send_wakes_room.
 Print Assumptions unreadable_reobserved.
-Print Assumptions handoff_capacity_positive.
-Print Assumptions handoff_limit_live.
 Print Assumptions one_followup.
 Print Assumptions coalesce_release.
 Print Assumptions quiet_after_followup.

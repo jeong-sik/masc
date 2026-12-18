@@ -4,6 +4,5 @@
  (name masc_keeper_fork)
  (public_name masc.keeper_fork)
  (wrapped false)
- (private_modules keeper_fork_preference)
  (flags (:standard -open Masc_sqlite3))
- (libraries masc.keeper_scheduling_laws masc.sqlite_file masc.fs_compat masc.agent_core.digest unix yojson eio eio.unix mtime.clock))
+ (libraries masc.keeper_scheduling_laws masc.sqlite_file masc.fs_compat masc.agent_core.digest unix yojson eio))

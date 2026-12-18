@@ -1,5 +1,4 @@
 module Store = Keeper_fork_store
-module Preference = Keeper_fork_preference
 module Laws = Keeper_fork_laws
 
 type effect_result =
@@ -47,7 +46,6 @@ type owner = { trace : string; uid : string option; current : unit -> bool }
 type hooks =
   { now : unit -> float
   ; io : io
-  ; slots : keeper:string -> int
   ; active_owner : keeper:string -> owner option
   ; capture : Store.row -> capture
   ; panel : owner:owner -> same_station:(unit -> bool) -> Store.row -> preflight
@@ -66,8 +64,6 @@ type t =
   ; changed : keeper:string -> unit
   ; released : keeper:string -> unit
   ; requested : bool Atomic.t
-  ; sleep : float -> unit
-  ; monotonic_ns : unit -> int64
   ; maintenance : int Atomic.t
   ; stations : int Stations.t Atomic.t
   ; work : Eio.Semaphore.t
@@ -177,18 +173,13 @@ let cancel t row =
    fiber is an ancestor of an execution, including its ambient bindings. *)
 type station = string * string * string
 
-type window =
-  { owner : owner
-  ; mutable batch : int
-  ; preference : Preference.t
-  }
+type window = { owner : owner }
 
 type prepared =
   { window : window
   ; same_station : unit -> bool
   ; row : Store.row
   ; run : Store.row -> plan
-  ; observed : Preference.duration
   }
 
 module Deliveries = Hashtbl.Make(struct
@@ -205,11 +196,8 @@ let destination (r : Store.row) =
   r.input.keeper,r.input.trace,target
 ;;
 
-type handoffs = {waiting:Store.row Queue.t; mutable active:int; mutable capacity:int}
-
 type live =
-  { handoffs : (string, handoffs) Hashtbl.t
-  ; writers : (string, Store.row * unit Eio.Promise.u) Hashtbl.t
+  { writers : (string, Store.row * unit Eio.Promise.u) Hashtbl.t
   ; delivering : unit Deliveries.t
   ; observing : (string * string, unit) Hashtbl.t
   ; capturing : (station, unit) Hashtbl.t
@@ -218,7 +206,6 @@ type live =
   ; deferred : (string, string * (int * int)) Hashtbl.t
   ; journal : (string, string * int * Laws.journal_gate) Hashtbl.t
   ; windows : (string * string, window) Hashtbl.t
-  ; displaced : (string, string * int64 * Preference.allowance) Hashtbl.t
   }
 
 let deferred t live installation (r : Store.row) =
@@ -242,18 +229,6 @@ let reserve_key ~seen ~busy ~mark key =
 let reservation table =
   let seen = Hashtbl.copy table in
   reserve_key ~seen:(Hashtbl.mem seen) ~busy:(Hashtbl.mem table) ~mark:(Hashtbl.add seen)
-;;
-
-(* Each read stage gets capacity for one candidate per slot plus one
-   lookahead. A single slow installation cannot monopolize the reads
-   of a one-slot Keeper. A station still has at most one read per stage. *)
-let read_reservation ~keeper ~owner table =
-  let reserve = reservation table in
-  let active = ref (Hashtbl.fold (fun key _ count ->
-      if String.equal keeper (owner key) then count + 1 else count) table 0) in
-  fun ~slots key ->
-    if !active > slots || not (reserve key) then false
-    else (incr active; true)
 ;;
 
 let report t ?keeper detail =
@@ -437,49 +412,22 @@ let launch t ~sw ~keeper table key value f =
   launch_reserved t ~sw ~keeper ~release:(fun () -> Hashtbl.remove table key) f
 ;;
 
-(* A question lost the last slot during a successful read. Remember
-   just the observed allowance for this waiting revision. *)
-let allowance live (r : Store.row) =
-  match Hashtbl.find_opt live.displaced r.id with
-  | Some (_,rev,prior) when Int64.equal rev r.revision -> Some prior
-  | Some _ | None -> None
-;;
-
-let displaced live (r : Store.row) observed =
-  let next = Preference.extend (allowance live r) observed in
-  Hashtbl.replace live.displaced r.id (r.input.keeper,r.revision,next)
-;;
-
-let lose_capacity live window (rows : Store.row list) =
-  window.batch <- window.batch + 1;
-  List.iter (fun (r:Store.row) ->
-    match Hashtbl.find_opt live.prepared r.id with
-    | None -> ()
-    | Some checked ->
-      if checked.window == window && Int64.equal checked.row.revision r.revision then
-        displaced live r checked.observed;
-      Hashtbl.remove live.prepared r.id) rows
-;;
-
-let fill t ~sw live ~window ~mine ~room ~keeper ~trace ~slots ~blocked candidates =
+let fill t ~sw live ~window ~mine ~keeper ~trace ~blocked candidates =
   let prepared = List.map fst candidates in
   let jobs = Hashtbl.create (List.length candidates) in
   List.iter (fun ((r : Store.row),job) -> Hashtbl.add jobs r.id job) candidates;
   let now = t.hooks.now () in
   match t.hooks.io.run (fun () ->
-      Store.claim_pass ?uid:window.owner.uid t.store ~keeper ~trace ~slots ~now ~blocked ~prepared) with
+      Store.claim_pass ?uid:window.owner.uid t.store ~keeper ~trace ~now ~blocked ~prepared) with
   | Error error ->
     Hashtbl.remove live.windows (keeper,trace);
     List.iter (fun (r:Store.row) -> Hashtbl.remove live.prepared r.id) mine;
     report t ~keeper (Store.describe error)
   | Ok claimed ->
     if not (List.is_empty claimed) then notify t ~keeper;
-    (* A preflight is single use. A ready question displaced by an
-       earlier ticket must be re-read when there is room. *)
-    if List.length claimed >= room then lose_capacity live window mine;
+    (* A preflight is single use. *)
     List.iter (fun (r : Store.row) -> Hashtbl.remove live.prepared r.id) prepared;
     List.iter (fun (r : Store.row) ->
-      Hashtbl.remove live.displaced r.id;
       let run,same_station = Hashtbl.find jobs r.id in
       let stopped, stop = Eio.Promise.create () in
       launch t ~sw ~keeper live.writers r.id (r,stop) (fun () ->
@@ -503,46 +451,38 @@ let read_question t ~sw live ~owner ~reserve ~installation (r : Store.row) =
           | Question (invitation,context) -> finish t r (Capture (invitation,context)))
 ;;
 
-(* Validate the question outside every slot. No read is launched for a
-   second ticket in the same conversation. A slot grant includes the
+(* Validate the question before the claim. No read is launched for a
+   second ticket in the same conversation. The claim includes the
    validated row revision in the transaction which makes it Running. *)
 let preflight t ~sw live ~window ~reserve ~installation (r : Store.row) =
   let keeper = r.input.keeper in
   let station = keeper,r.input.trace,installation in
   if not (deferred t live installation r) && reserve station then (
-    (* Take both versions before yielding. Another admission can take
-       the last slot before this child even begins its read. *)
-    let batch = window.batch and generation = generation t installation in
-    let check = Preference.begin_check window.preference ~sw ~sleep:t.sleep
-        ~monotonic_ns:t.monotonic_ns ~signal:(fun () -> signal t) ~id:r.id (allowance live r) in
+    (* Take the station version before yielding. *)
+    let generation = generation t installation in
     launch t ~sw ~keeper live.querying station () (fun () ->
-      Fun.protect ~finally:(fun () -> Preference.release check) (fun () ->
-        let owner = window.owner in
-        if not (current t r && owner.current ()) then false
-        else
-          let same_station () = inventory t installation = snd generation in
-          let result = match t.hooks.panel ~owner ~same_station r with
-            | result -> result
-            | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
-            | exception exn ->
-              (* Defer before releasing a preference. The release itself
-                 signals the next pass, which must not repeat a failed read. *)
-              defer live generation r;
-              report t ~keeper (Printexc.to_string exn);
-              Wait_for_station in
-          if not (current t r && owner.current () && Option.exists ((==) window)
-              (Hashtbl.find_opt live.windows (keeper,r.input.trace))) then true
-          else match result with
-            | Wait_for_station ->
-              defer live generation r;
-              true
-            | Prepared run ->
-              if snd generation = inventory t installation then (
-                let observed = Preference.elapsed check in
-                if batch <> window.batch then displaced live r observed
-                else Hashtbl.replace live.prepared r.id
-                  {window;same_station;row=r;run;observed});
-              true)))
+      let owner = window.owner in
+      if not (current t r && owner.current ()) then false
+      else
+        let same_station () = inventory t installation = snd generation in
+        let result = match t.hooks.panel ~owner ~same_station r with
+          | result -> result
+          | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+          | exception exn ->
+            (* The next pass must not repeat a failed read. *)
+            defer live generation r;
+            report t ~keeper (Printexc.to_string exn);
+            Wait_for_station in
+        if not (current t r && owner.current () && Option.exists ((==) window)
+            (Hashtbl.find_opt live.windows (keeper,r.input.trace))) then true
+        else match result with
+          | Wait_for_station ->
+            defer live generation r;
+            true
+          | Prepared run ->
+            if snd generation = inventory t installation then
+              Hashtbl.replace live.prepared r.id {window;same_station;row=r;run};
+            true))
 ;;
 
 let inspect_hold t ~sw live ~reserve ~installation (r : Store.row) =
@@ -572,48 +512,13 @@ let reconcile t live ~absent (r : Store.row) =
   | Ready _ | Joined _ | Awaiting_snapshot | Waiting -> ()
 ;;
 
-(* A burst of completed channel replies must not allocate a fiber
-   per room. Reservations are still per destination, and the parent
-   queue never waits for a channel worker. *)
-let enqueue_transcript ~keeper live ~capacity row =
-  let jobs = match Hashtbl.find_opt live.handoffs keeper with
-    | Some jobs -> jobs
-    | None ->
-      let jobs = {waiting=Queue.create ();active=0;capacity} in
-      Hashtbl.add live.handoffs keeper jobs;
-      jobs in
-  Queue.add row jobs.waiting
-;;
-
-let start_handoffs t ~sw ~keeper live jobs =
-  let rec worker () =
-    if jobs.active <= jobs.capacity then
-      match Queue.take_opt jobs.waiting with
-      | None -> ()
-      | Some row ->
-        protect t ~keeper (fun () ->
-          let release () = Deliveries.remove live.delivering (destination row) in
-          if Fun.protect ~finally:release (fun () -> Eio.Fiber.yield (); deliver t row)
-          then signal t);
-        worker () in
-  let finish () =
-    jobs.active <- jobs.active - 1;
-    if jobs.active=0 && Queue.is_empty jobs.waiting then Hashtbl.remove live.handoffs keeper in
-  while jobs.active < jobs.capacity && not (Queue.is_empty jobs.waiting) do
-    Eio.Switch.check sw;
-    jobs.active <- jobs.active + 1;
-    Eio.Fiber.fork ~sw (fun () -> Fun.protect ~finally:finish worker)
-  done
-;;
-
 let discover_keeper t ~sw live ~present ~traces ~unread keeper =
-  let station (k,_,_) = k in
   let seen = Deliveries.copy live.delivering in
   let can_deliver = reserve_key ~seen:(Deliveries.mem seen)
       ~busy:(Deliveries.mem live.delivering) ~mark:(Deliveries.add seen) in
-  let capture = read_reservation ~keeper ~owner:station live.capturing in
-  let query = read_reservation ~keeper ~owner:station live.querying in
-  let observe = read_reservation ~keeper ~owner:fst live.observing in
+  let capture = reservation live.capturing in
+  let query = reservation live.querying in
+  let observe = reservation live.observing in
   let starting = Hashtbl.copy live.writers in
   let absent id = Keeper_fork_laws.may_launch
       (Hashtbl.mem starting id) (Hashtbl.mem live.writers id) in
@@ -628,11 +533,6 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
     let visible (row : Store.row) =
       Option.exists (fun o -> Keeper_fork.owned ~trace:o.trace ~uid:o.uid row.input) current in
     let mine = List.filter visible rows in
-    let slots = if Option.is_some current then t.hooks.slots ~keeper else 0 in
-    (* Even a completely reserved backlog must react to a new limit.
-       Existing writers finish the row they already own. *)
-    let capacity = Laws.handoff_capacity slots in
-    Option.iter (fun jobs -> jobs.capacity <- capacity) (Hashtbl.find_opt live.handoffs keeper);
     (* Prepared closures hold a private snapshot and the original live
        export. Never retain them on a pause or across a lifetime change. *)
     List.iter (fun (r : Store.row) ->
@@ -645,12 +545,8 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
       if can_deliver key then (
         Eio.Switch.check sw;
         Deliveries.add live.delivering key ();
-        match r.input.source with
-        | Dialogue _ -> enqueue_transcript ~keeper live ~capacity r
-        | Thought _ | Panel_delivery _ | Panel _ ->
-          launch_reserved t ~sw ~keeper ~release:(fun () -> Deliveries.remove live.delivering key)
-            (fun () -> deliver t r))) (Store.ready_in_order mine);
-    Option.iter (start_handoffs t ~sw ~keeper live) (Hashtbl.find_opt live.handoffs keeper);
+        launch_reserved t ~sw ~keeper ~release:(fun () -> Deliveries.remove live.delivering key)
+          (fun () -> deliver t r))) (Store.ready_in_order mine);
     match current with
     | None -> ()
     | Some owner ->
@@ -660,25 +556,23 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
         | Some w when w.owner.uid = owner.uid && w.owner.current () -> w
         | Some _ | None ->
           List.iter (fun (r:Store.row) -> Hashtbl.remove live.prepared r.id) mine;
-          let w = {owner;batch=0;preference=Preference.create ()} in
+          let w = {owner} in
           Hashtbl.replace live.windows (keeper,trace) w; w in
       let seen = Hashtbl.create 16 and stations = Hashtbl.create 4 in
-      let busy = ref 0 and blocked = ref [] in
+      let blocked = ref [] in
       List.iter (fun (r : Store.row) ->
-        if Keeper_fork_laws.occupied r.phase then incr busy;
         if Store.holds_room ~trace ~uid:owner.uid r || Keeper_fork_laws.occupied r.phase
            || not (absent r.id) then
           blocked := Keeper_fork.resource r.input :: !blocked;
         match r.input.source with
         | Panel p when Store.held r ->
-          inspect_hold t ~sw live ~reserve:(observe ~slots) ~installation:p.installation r
+          inspect_hold t ~sw live ~reserve:observe ~installation:p.installation r
         | Dialogue _ | Panel _ | Panel_delivery _ | Thought _ -> ()) rows;
-      let room = slots - !busy in
-      let candidates = ref [] and offered = ref 0 in
-      let offer job = incr offered; candidates := job :: !candidates in
+      let candidates = ref [] in
+      let offer job = candidates := job :: !candidates in
       let consider (r : Store.row) =
         let key = Keeper_fork.resource r.input in
-        if !offered < room && not (Hashtbl.mem seen key)
+        if not (Hashtbl.mem seen key)
            && not (List.exists (Keeper_fork.same_resource key) !blocked) then (
           Hashtbl.add seen key ();
           (* A parked head cannot be overtaken on the same resource.
@@ -693,25 +587,20 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
                offer (checked.row,(checked.run,checked.same_station))
              | None | Some _ ->
                Hashtbl.remove live.prepared r.id;
-               preflight t ~sw live ~window ~reserve:(query ~slots)
+               preflight t ~sw live ~window ~reserve:query
                    ~installation:p.installation r)
           | Panel_delivery _ -> ())
       in
-      if room <= 0 then lose_capacity live window mine;
-      if slots > 0 then List.iter (fun (r : Store.row) ->
+      List.iter (fun (r : Store.row) ->
         match r.input.source,r.phase with
         | Panel_delivery p, Awaiting_snapshot when not (Hashtbl.mem stations p.installation) ->
           Hashtbl.add stations p.installation ();
-          read_question t ~sw live ~owner ~reserve:(capture ~slots) ~installation:p.installation r
+          read_question t ~sw live ~owner ~reserve:capture ~installation:p.installation r
         | (Thought _ | Panel _ | Panel_delivery _ | Dialogue _), Waiting -> consider r
         | (Thought _ | Panel _ | Panel_delivery _ | Dialogue _),
           (Awaiting_snapshot | Running | Stopping | Dispatching _ | Ready _ | Joined _) -> ()) mine;
-      let limit = match Preference.preferred window.preference with
-        | Some id when List.exists (fun (r:Store.row) -> r.id = id && r.phase = Waiting) mine ->
-          slots - 1
-        | Some _ | None -> slots in
-      if !candidates <> [] && limit > !busy && window.owner.current () then
-        fill t ~sw live ~window ~mine ~room ~keeper ~trace ~slots:limit ~blocked:!blocked
+      if !candidates <> [] && window.owner.current () then
+        fill t ~sw live ~window ~mine ~keeper ~trace ~blocked:!blocked
           (List.rev !candidates)
 ;;
 
@@ -734,8 +623,6 @@ let discover t ~sw live =
     retain (fun id (keeper,_) -> Hashtbl.mem unread keeper || Hashtbl.mem present id) live.deferred;
     retain (fun id (keeper,_,_) ->
       Hashtbl.mem unread keeper || Hashtbl.mem present id) live.journal;
-    retain (fun id (keeper,revision,_) ->
-      Hashtbl.mem unread keeper || Hashtbl.find_opt present id = Some (revision,true)) live.displaced;
     retain (fun k _ -> Hashtbl.mem traces k) live.windows
 ;;
 
@@ -765,19 +652,18 @@ let release_notifier ~sw ~report wake =
         `Stop_daemon)
 ;;
 
-let start ?(changed=fun ~keeper:_ -> ()) ?(released=fun ~keeper:_ -> ()) ?(sleep=Eio_unix.sleep) ?(monotonic_ns=Mtime_clock.elapsed_ns) ~sw store hooks =
+let start ?(changed=fun ~keeper:_ -> ()) ?(released=fun ~keeper:_ -> ()) ~sw store hooks =
   let released = release_notifier ~sw ~report:hooks.error released in
-  let t = { store; hooks; changed; released; sleep; monotonic_ns; requested = Atomic.make false; maintenance = Atomic.make 0;
+  let t = { store; hooks; changed; released; requested = Atomic.make false; maintenance = Atomic.make 0;
             stations = Atomic.make Stations.empty;
             work = Eio.Semaphore.make 0 } in
   Eio.Switch.check sw;
   Eio.Fiber.fork_daemon ~sw (fun () ->
     Eio.Switch.run ~name:"keeper-forks" (fun sw ->
-      let live = { handoffs = Hashtbl.create 16; writers = Hashtbl.create 16; delivering = Deliveries.create 16;
+      let live = { writers = Hashtbl.create 16; delivering = Deliveries.create 16;
                    observing = Hashtbl.create 16; capturing = Hashtbl.create 16;
                    querying = Hashtbl.create 16; prepared = Hashtbl.create 16;
-                   deferred = Hashtbl.create 16; journal = Hashtbl.create 16; windows = Hashtbl.create 16;
-                   displaced = Hashtbl.create 16 } in
+                   deferred = Hashtbl.create 16; journal = Hashtbl.create 16; windows = Hashtbl.create 16 } in
       let rec loop () =
         Eio.Semaphore.acquire t.work;
         Atomic.set t.requested false;

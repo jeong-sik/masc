@@ -1,5 +1,5 @@
-(** Compare one Keeper running the same private requests with different
-    capacities. Wall time covers intake, SQLite, simulated model latency
+(** Run one Keeper's private requests under three dependency shapes.
+    Wall time covers intake, SQLite, simulated model latency
     and the last committed parent queue entry. Verify the final journal
     acknowledgement separately. Reopen both stores
     afterwards to verify their identities in settlement order.
@@ -7,7 +7,7 @@
 
     Arguments: jobs, simulated milliseconds, repetitions, spacing in ms
     (zero preloads a burst), and optionally "varied" for deterministic
-    uneven service times. Each triplet rotates the slot order. The reader
+    uneven service times. The reader
     verifies replay after timing, outside the measured window. *)
 open Keeper_fork_workload
 
@@ -25,10 +25,8 @@ let () =
   print_header ();
   Eio_main.run (fun env ->
     for trial = 1 to repeats do
-      let capacities = order trial in
-      List.iter (fun dependencies ->
-        List.iter (fun slots -> ignore (run env ~jobs ~delay:(float delay /. 1000.)
-          ~spacing:(float spacing /. 1000.) ~varied ~trial ~slots dependencies))
-          capacities) [Independent;Paired;Serial]
+      List.iter (fun dependencies -> ignore (run env ~jobs ~delay:(float delay /. 1000.)
+          ~spacing:(float spacing /. 1000.) ~varied ~trial dependencies))
+        [Independent;Paired;Serial]
     done)
 ;;

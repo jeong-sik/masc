@@ -150,7 +150,7 @@ let hand_back ~uid ~base_path ~database =
   let queued () = Owner.exact_operation owner operation_id
     |> Result.map_error Owner.error_to_string |> require in
   ignore (ok (S.submit db ~now:1. input));
-  let current = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
+  let current = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~keeper ~trace ~now:2.) |> Option.get in
   let failed = ok (S.change db ~now:3. current (Refused "needs a tool")) in
   let receipt = Option.get (S.receipt failed) in
   let deliver row receipt = Keeper_fork_service.deliver ~base_path row ~receipt in
@@ -199,7 +199,7 @@ let transcript ~uid ~base_path ~database =
     let confirmed = outcome = `Confirmed in
     let input,d,surface,conversation_id = envelope ~uid ~network ~event () in
     ignore (ok (S.submit db ~now:1. input));
-    let current = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
+    let current = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~keeper ~trace ~now:2.) |> Option.get in
     let answer = if confirmed then "confirmed answer" else "private unsent" in
     let draft : F.draft = {text=answer;runtime="test";input_tokens=None;output_tokens=None} in
     let begin_send () = ok (S.change db ~now:3. current (Begin_effect (draft, Authorized))) in
@@ -303,7 +303,7 @@ let order ~uid ~base_path ~database =
   take after;
   let private_reply,_,_,_ = envelope ~uid ~network:`Discord ~event:"101" () in
   ignore (ok (S.submit db ~now:5. private_reply));
-  let running = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~now:6. ~keeper ~trace ~slots:2) |> Option.get in
+  let running = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~now:6. ~keeper ~trace) |> Option.get in
   let draft : F.draft = {text="unconfirmed";runtime="local";input_tokens=None;output_tokens=None} in
   let issuing = ok (S.change db ~now:7. running (Begin_effect (draft,Authorized))) in
   let unknown = ok (S.change db ~now:8. issuing (Outcome_unknown "interrupted")) in
@@ -373,8 +373,8 @@ let replacement ~uid ~base_path ~database =
   let fresh,_,_,_ = envelope ~uid ~network:`Slack ~event:"2.04" ~root:"2.0" () in
   ignore (ok (S.submit db ~now:3. fresh));
   check "no channel admission with missing owner UID"
-    (ok (S.claim db ~now:4. ~keeper ~trace ~slots:1) = None);
-  let chosen = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~now:4. ~keeper ~trace ~slots:1)
+    (ok (S.claim db ~now:4. ~keeper ~trace) = None);
+  let chosen = ok (S.claim ~uid:(Keeper_id.Uid.to_string uid) db ~now:4. ~keeper ~trace)
     |> Option.get in
   check "a reused trace cannot let a retired ticket hide this owner" (chosen.id=F.id fresh)
 ;;
@@ -421,8 +421,8 @@ let owned result = require (Result.map_error Owner.error_to_string result)
    The installed supervisor is removed again before the final replay. *)
 let with_intake ?(io:Keeper_fork_runner.io={run=(fun f -> f ())}) ~uid ~base_path ~database f =
   let hooks : Keeper_fork_runner.hooks =
-    { now=Unix.gettimeofday; io; slots=(fun ~keeper:_ -> 0)
-    ; active_owner=(fun ~keeper:_ -> Some {trace;uid=Some (Keeper_id.Uid.to_string uid);current=(fun () -> true)})
+    { now=Unix.gettimeofday; io
+    ; active_owner=(fun ~keeper:_ -> Some {trace;uid=Some (Keeper_id.Uid.to_string uid);current=(fun () -> false)})
     ; capture=(fun _ -> Alcotest.fail "unexpected radio event")
     ; panel=(fun ~owner:_ ~same_station:_ _ -> Alcotest.fail "unexpected panel")
     ; prepare=(fun ~owner:_ _ -> Alcotest.fail "paused computation")

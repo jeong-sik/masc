@@ -1,7 +1,6 @@
 /**
  * The form that registers one Keeper's own Slack bot or replaces its tokens:
- * the app token, the bot token, and whether the Keeper's shared channel and
- * DM rows are released in the same save.
+ * the app token and the bot token.
  *
  * The typed tokens live only in this form. A save that succeeds closes it, and
  * closing it drops them; they are never shown back. A save Slack refused keeps
@@ -39,7 +38,6 @@ export function KeeperSlackBotForm({ keeperName, replacing, onSaved, onClose }: 
   const idPrefix = useId()
   const [appToken, setAppToken] = useState('')
   const [botToken, setBotToken] = useState('')
-  const [unbindShared, setUnbindShared] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copyState, setCopyState] = useState<CopyState>('idle')
@@ -92,7 +90,6 @@ export function KeeperSlackBotForm({ keeperName, replacing, onSaved, onClose }: 
         keeper_name: keeperName,
         app_token: app,
         bot_token: bot,
-        unbind_shared: unbindShared,
       })
       if (!isEpochCurrent(startEpoch)) return
       if (res.ok) {
@@ -138,13 +135,7 @@ export function KeeperSlackBotForm({ keeperName, replacing, onSaved, onClose }: 
       <input id=${`${idPrefix}-xoxb`} type="password" autoComplete="off" className="kp-input mono"
         data-testid="keeper-slack-bot-token" placeholder="xoxb-..." value=${botToken} disabled=${saving}
         onChange=${(event: { currentTarget: HTMLInputElement }) => setBotToken(event.currentTarget.value)} />
-      <label className="kp-slack-bot-check">
-        <input type="checkbox" data-testid="keeper-slack-unbind-shared" checked=${unbindShared} disabled=${saving}
-          onChange=${(event: { currentTarget: HTMLInputElement }) => setUnbindShared(event.currentTarget.checked)} />
-        <span>${keeperName}의 공용 봇 채널·DM 연결을 같이 풀기</span>
-      </label>
       <p className="kp-roster-sub kp-wrap-text">
-        공용 연결이 남아 있으면 두 봇이 겹쳐 전용 봇이 켜지지 않습니다.
         토큰은 서버에만 보호 저장(0600)되며 다시 표시되지 않습니다.
       </p>
       ${error !== null && html`

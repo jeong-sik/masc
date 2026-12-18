@@ -1915,22 +1915,25 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
                       ${c.gateway && html`
                         <${GateConnectorStatus} gateway=${c.gateway} canAdmin=${canAdminTools} />
                       `}
-                      <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-                        <${ConnectorBindingRows}
-                          row=${c}
-                          canUnbind=${canAdminTools}
-                          onUnbind=${(label: string, body: Record<string, string>) => void handleConnectorUnbind(c.connector_id, label, body)}
-                        />
-                      </div>
-                      ${canAdminTools && html`
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          style=${{ alignSelf: 'flex-start' }}
-                          onClick=${() => setBindTarget(emptyBindForm(c))}
-                        >
-                          ${BIND_BUTTON_LABEL[bindShapeOf(c)]}
-                        </button>
+                      ${c.bindings !== null && html`
+                        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+                          <${ConnectorBindingRows}
+                            bindings=${c.bindings}
+                            targets=${c.targets}
+                            canUnbind=${canAdminTools}
+                            onUnbind=${(label: string, body: Record<string, string>) => void handleConnectorUnbind(c.connector_id, label, body)}
+                          />
+                        </div>
+                        ${canAdminTools && html`
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            style=${{ alignSelf: 'flex-start' }}
+                            onClick=${() => setBindTarget(emptyBindForm(c))}
+                          >
+                            ${BIND_BUTTON_LABEL[bindShapeOf(c)]}
+                          </button>
+                        `}
                       `}
                     </article>
                   `)}

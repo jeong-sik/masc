@@ -276,6 +276,11 @@ class PublishTests(unittest.TestCase):
         self.assertFalse((pkg_dir / "VOICE-MODELS.md").exists())
         self.assertFalse((pkg_dir / "site/.ruff_cache").exists())
         self.assertFalse((pkg_dir / "scratch.py").exists())
+        # A file dropped only from the index is still on main, so publication stops.
+        self.git("rm", "-q", "--cached", "addons/radio/new_helper.py")
+        plan = self.install("--dry-run")
+        self.assertIn("new_helper.py", self.refusal("--publish", plan["publish_id"]))
+        self.git("add", "addons/radio/new_helper.py")
         symlink = self.repo / "addons/radio/bad_link.py"
         symlink.symlink_to(new_py)
         self.git("add", "addons/radio/bad_link.py")

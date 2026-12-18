@@ -41,35 +41,45 @@ from models import (MAX_CONFIG_BYTES, StationConfig, binding_id, directory, load
 from patchbay_signal import signing_key
 from voice import DialogueModel
 
+def _packaged(rel: Path) -> bool:
+    """lane.toml is rendered separately; top-level Markdown is documentation."""
+    return rel.as_posix() != "lane.toml" and not (len(rel.parts) == 1 and rel.suffix == ".md")
+
+
 def discover_package_files(pkg_dir: Path = RADIO_PKG_DIR) -> tuple[str, ...]:
     """List the runtime package files git tracks under addons/radio/.
 
     Publication admits only what origin/main holds, so an untracked file such
     as a tool cache stays out of the package and out of its digest. Excludes
     lane.toml (rendered separately) and top-level Markdown documentation.
-    Refuses a tracked symlink or any other entry that is not a regular file.
+    Refuses a tracked symlink, any other entry that is not a regular file, and
+    an entry left unmerged by a conflict.
     """
     try:
         listed = subprocess.run(
             ["git", "--no-replace-objects", "-C", str(pkg_dir), "ls-files", "--stage", "-z", "--", "."],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         ).stdout
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise ValueError(f"Cannot list the radio package files git tracks under {pkg_dir}") from exc
+    except OSError as exc:
+        raise ValueError(f"Cannot list the radio package files git tracks under {pkg_dir}: {exc}") from exc
+    except subprocess.CalledProcessError as exc:
+        reason = os.fsdecode(exc.stderr).strip()
+        raise ValueError(f"Cannot list the radio package files git tracks under {pkg_dir}: {reason}") from exc
     files: set[str] = set()
     for entry in listed.split(b"\0"):
         if not entry:
             continue
         meta, name = entry.split(b"\t", 1)
-        mode = meta.split(b" ", 1)[0]
+        mode, _, stage = meta.split(b" ")
         rel = Path(os.fsdecode(name))
+        if stage != b"0":
+            raise ValueError(f"Refusing an unmerged radio package file: {pkg_dir / rel}")
         if mode == b"120000":
             raise ValueError(f"Refusing symlinked radio package file: {pkg_dir / rel}")
         if mode not in (b"100644", b"100755"):
             raise ValueError(f"Refusing radio package entry that is not a file: {pkg_dir / rel}")
-        if rel.as_posix() == "lane.toml" or (len(rel.parts) == 1 and rel.suffix == ".md"):
-            continue
-        files.add(rel.as_posix())
+        if _packaged(rel):
+            files.add(rel.as_posix())
     if not files:
         raise ValueError(f"No radio package files found under {pkg_dir}")
     return tuple(sorted(files))
@@ -256,6 +266,16 @@ def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[
     head = git("rev-parse", "--verify", "HEAD")
     if git("ls-remote", "--exit-code", "origin", "refs/heads/main") != f"{head}\trefs/heads/main":
         raise ValueError("The radio publisher must be at the current origin/main commit.")
+    # The list comes from the index; a file removed only from the index would
+    # otherwise leave the package without a file main still holds.
+    committed = {
+        rel.as_posix()
+        for name in git("ls-tree", "-r", "-z", "--name-only", head, "--", "addons/radio").split("\0") if name
+        if _packaged(rel := Path(name).relative_to("addons/radio"))
+    }
+    if committed != set(package_files):
+        changed = sorted(committed.symmetric_difference(package_files))
+        raise ValueError(f"Radio package files differ from origin/main: {', '.join(changed)}")
     inputs = {
         "scripts/install-radio.py": Path(__file__).read_bytes(),
         "addons/protocol.py": (staging / "protocol.py").read_bytes(),
@@ -911,7 +931,7 @@ def install_radio(args) -> dict:
         for rel in package_files:
             src = RADIO_PKG_DIR / rel
             if not src.is_file() or src.is_symlink():
-                raise ValueError(f"Missing radio package file: {rel}")
+                raise ValueError(f"Radio package file is missing or not a regular file on disk: {rel}")
             dst = staging / rel
             dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             shutil.copyfile(src, dst)

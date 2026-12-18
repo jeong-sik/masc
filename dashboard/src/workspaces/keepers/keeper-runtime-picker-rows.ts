@@ -43,22 +43,18 @@ function choiceName(choice: TargetChoice, named = false) {
   }
 }
 
-/** Under a readiness group: mark a lane as one, the group holding lanes and
- *  runtimes together, and add the line's cause. */
-export interface GroupLine {
-  readonly detail: string | null
-}
-
-/** One offered choice. */
+/** One offered choice. `named` marks a lane as one, for a group that holds
+ *  lanes and runtimes together; `detail` is what the line adds to its
+ *  group's name. */
 export function choiceRow(
   choice: TargetChoice,
   value: string,
   onPick: (id: string) => void,
   button: ReturnType<typeof useRovingButtons>,
-  grouped: GroupLine | null = null,
+  named = false,
+  detail: string | null = null,
 ) {
   const id = targetChoiceId(choice)
-  const detail = grouped?.detail ?? null
   return html`
     <li key=${id}>
       <button
@@ -70,7 +66,7 @@ export function choiceRow(
         aria-pressed=${id === value}
         onClick=${() => onPick(id)}
       >
-        ${choiceName(choice, grouped !== null)}
+        ${choiceName(choice, named)}
         ${detail !== null && html`<span className="kp-pill" data-tone="warn">${detail}</span>`}
       </button>
     </li>

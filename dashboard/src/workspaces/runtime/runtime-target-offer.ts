@@ -184,8 +184,8 @@ export function targetNotAnsweringReason(choice: TargetChoice): string | null {
 }
 
 /** What a line under a readiness group adds to the group's name: the cause,
- *  when the standing has one. A blocked account says so, as its state is
- *  narrower than the group's. */
+ *  when the standing has one. A blocked account without a stated cause says
+ *  that it is the account (`standingShortLabel`). */
 function groupLineDetail(standing: RuntimeStanding): string | null {
   if (standing.state === 'blocked_account') return standingShortLabel(standing)
   return standing.cause === null ? null : standingCauseLabel(standing.cause, standing.state)

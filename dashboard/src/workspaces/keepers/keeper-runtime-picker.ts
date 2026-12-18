@@ -208,7 +208,7 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
               <section key=${group.readiness} aria-label=${readinessLabel(group.readiness)}>
                 <h4 className="kp-rtpick-head">${readinessLabel(group.readiness)}</h4>
                 <ul className="kp-rtpick-list">
-                  ${group.choices.map((choice) => choiceRow(choice, props.value, pick, button, { detail: targetGroupDetail(choice) }))}
+                  ${group.choices.map((choice) => choiceRow(choice, props.value, pick, button, true, targetGroupDetail(choice)))}
                 </ul>
               </section>
             `)}

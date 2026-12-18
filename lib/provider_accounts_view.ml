@@ -198,3 +198,50 @@ let load_of_person ~base_path (state : Authz_state.t) user_id =
     let config = Result.to_option (Server_runtime_setup_actions.config ~base_path) in
     Ok (load ~runtime_root ~config state user_id)
 ;;
+
+module K = Authz_record.Kind
+
+let changes_the_list = function
+  | Authz_zone.Held -> true
+  | Authz_zone.Recorded kind ->
+    (match kind with
+     (* What [load] reads: the accounts and their owners, the removals, the
+        Runtimes a person owns, the membership and the standing of the
+        person, and the blocks on a credential, which a cancel drops. *)
+     | K.Provider_account | K.Purge | K.Runtime | K.Principal | K.Revocation_cancel -> true
+     (* A grant, and its revocation: a permission revocation takes a grant
+        and no other subject. [load] reads the Runtimes by their owner. *)
+     | K.Runtime_grant | K.Permission_revocation -> false
+     (* An admission makes a person who had no membership, and so no list:
+        the log refuses a user id that is taken. *)
+     | K.Admission -> false
+     (* Who may read, not what the list holds: the gate of the list lets an
+        Admin and a Member read their own alike. *)
+     | K.Invite | K.Registration | K.Session | K.Pat | K.Admin_assignment -> false
+     (* Owners that never own a provider account: services, guest Players
+        and Slack people. *)
+     | K.Internal_service_credential | K.Player_credential | K.Slack_link | K.Slack_guest -> false
+     (* Keepers on a Runtime, and the sets of permissions: [load] reads
+        neither. *)
+     | K.Keeper | K.Operator_keeper | K.Permission_set | K.Permission_set_attachment -> false
+     (* The server writes the mode while it boots, before it serves
+        ([Server_runtime_bootstrap.judge]), and [masc login] writes it in
+        its own process: no zone of a serving server publishes one. *)
+     | K.Mode_event -> false
+     (* The state reads none of these, so no zone publishes one. *)
+     | K.Delegate_policy
+     | K.Trigger_evidence
+     | K.Lease_terminal_evidence
+     | K.Preauthorized_expiry
+     | K.Local_recovery -> false)
+;;
+
+let subscribe_changed changed =
+  let from_zone =
+    Authz_zone.subscribe (fun publication -> if changes_the_list publication then changed ())
+  in
+  let from_key_files = Runtime_key_account_files.subscribe_written changed in
+  fun () ->
+    from_zone ();
+    from_key_files ()
+;;

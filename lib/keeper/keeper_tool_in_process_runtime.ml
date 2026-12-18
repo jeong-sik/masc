@@ -583,7 +583,7 @@ let handle_wiki_read_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
 type surface_read_mode =
   | Local_lane
   | Discord_channel
-  | Discord_messages
+  | Messages  (* a Discord channel's or a Slack channel's, by [surface] *)
   | Discord_members
   | Discord_member
   | Emojis  (* a Discord server's or the Slack workspace's, by [surface] *)
@@ -608,7 +608,7 @@ let surface_read_mode_of_args args =
     (match raw with
      | "local" -> Ok Local_lane
      | "channel" -> Ok Discord_channel
-     | "messages" -> Ok Discord_messages
+     | "messages" -> Ok Messages
      | "members" -> Ok Discord_members
      | "member" -> Ok Discord_member
      | "emojis" -> Ok Emojis
@@ -880,7 +880,7 @@ let discord_require_shape mode json =
         | Ok _ -> Ok ()
         | Error message -> Error ("Discord member response: " ^ message))
      | _ -> Error "Discord member response is not an object")
-  | Discord_messages ->
+  | Messages ->
     discord_require_items ~kind:"message"
       (fun item -> discord_required_snowflake_field ~field:"id" "id" item)
       json
@@ -919,7 +919,7 @@ let discord_catalog_view mode (json : Yojson.Safe.t) =
   | Emojis -> project [ "id"; "name"; "animated"; "available" ]
   | Discord_roles -> project [ "id"; "name"; "mentionable"; "managed" ]
   | Discord_channels -> project [ "id"; "name"; "type"; "parent_id" ]
-  | Local_lane | Discord_channel | Discord_messages | Discord_members | Discord_member
+  | Local_lane | Discord_channel | Messages | Discord_members | Discord_member
   | Slack_thread ->
     json
 ;;
@@ -927,7 +927,7 @@ let discord_catalog_view mode (json : Yojson.Safe.t) =
 let surface_read_mode_label = function
   | Local_lane -> "local"
   | Discord_channel -> "channel"
-  | Discord_messages -> "messages"
+  | Messages -> "messages"
   | Discord_members -> "members"
   | Discord_member -> "member"
   | Emojis -> "emojis"
@@ -1024,7 +1024,7 @@ let handle_discord_surface_read ~meta ~args ~mode =
               (fun () ->
                  Discord_rest_client.get_channel ?clock ~token ~channel_id ())
               "channel"
-          | Discord_messages ->
+          | Messages ->
             (match
                strict_int_opt "limit" args,
                strict_string_opt "discord_before" args,
@@ -1173,7 +1173,7 @@ let handle_discord_surface_read ~meta ~args ~mode =
                               ?clock ~token ~guild_id ())
                          ~guild_id
                          "channels"
-                     | Local_lane | Discord_channel | Discord_messages | Slack_thread ->
+                     | Local_lane | Discord_channel | Messages | Slack_thread ->
                        discord_tool_error ~code:Tool_args.Internal_error
                          "invalid Discord read mode")))))
   | Ok _ ->
@@ -1181,7 +1181,8 @@ let handle_discord_surface_read ~meta ~args ~mode =
       ~code:Tool_args.Validation_error
       (match mode with
        | Emojis -> "mode='emojis' requires surface='slack' or surface='discord'"
-       | Local_lane | Discord_channel | Discord_messages | Discord_members | Discord_member
+       | Messages -> "mode='messages' requires surface='slack' or surface='discord'"
+       | Local_lane | Discord_channel | Discord_members | Discord_member
        | Discord_roles | Discord_channels | Slack_thread ->
          "Discord live read modes require surface='discord'")
 ;;
@@ -2297,121 +2298,161 @@ let slack_writer_team_lookup ~token =
   team_of, fun () -> List.rev !missed
 ;;
 
-let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
+(* One page of Slack messages for a Keeper: the channel chosen as for a
+   reaction, the Keeper's own bot token, the writers' workspaces filled in,
+   each writer's standing to the turn's [principal], and [fields] of the page.
+   [what] names the read in the log and in the error; [scope] adds what the
+   log line needs beyond the channel. *)
+let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_channel
+    ~limit ~fetch ~fields =
+  match slack_reaction_channel ~meta requested_channel with
+  | Error selection_error -> channel_selection_failure selection_error
+  | Ok channel_id ->
+    (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+     | Error token_error ->
+       discord_tool_error
+         ~code:Tool_args.Auth_required
+         ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
+     | Ok token ->
+       let limit =
+         Keeper_surface_read.normalize_limit
+           (Option.value limit ~default:Keeper_surface_read.default_limit)
+       in
+       (match fetch ~token ~channel_id ~limit with
+        | Error error ->
+          Log.Keeper.warn
+            ~keeper_name:meta.name
+            "slack_%s_read failed channel=%s%s: %s"
+            what
+            channel_id
+            scope
+            (Format.asprintf "%a" Slack_rest_client.pp_error error);
+          slack_read_error ~what error
+        | Ok page ->
+          let team_of, unfilled = slack_writer_team_lookup ~token in
+          let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
+          (match unfilled () with
+           | [] -> ()
+           | (user_id, reason) :: _ as missed ->
+             Log.Keeper.warn
+               ~keeper_name:meta.name
+               "slack_%s_read channel=%s: %d writer(s) without a workspace, \
+                first user=%s: %s"
+               what
+               channel_id
+               (List.length missed)
+               user_id
+               reason);
+          Log.Keeper.info
+            ~keeper_name:meta.name
+            "slack_%s_read channel=%s%s count=%d"
+            what
+            channel_id
+            scope
+            (List.length page.Slack_rest_client.messages);
+          (* The zone is read once for the page. A channel grant names the
+             channel in the workspace of the app the Keeper reads through. *)
+          let facts =
+            Outside_text_writer.read_facts
+              (Runtime_account_access.keeper_access_environment ())
+              ~keeper:meta.name
+              ~place:
+                (Slack_sender_access.Channel
+                   { team_id = Slack_apps.workspace_id_for ~keeper_name:meta.name
+                   ; channel_id
+                   })
+          in
+          let writer (message : Slack_rest_client.history_message) =
+            Outside_text_writer.writer_label
+              (Outside_text_writer.writer facts principal
+                 (Outside_text_writer.slack_writer
+                    ~team_id:message.team_id
+                    ~user_id:message.user_id
+                    ~bot_id:message.bot_id))
+          in
+          Keeper_tool_execution.success
+            (Yojson.Safe.to_string (Tool_args.ok_assoc (fields ~channel_id ~writer page)))))
+;;
+
+(* What a Slack read of a thread or a channel takes besides its own field:
+   the channel, the page size and the cursor of the page before. *)
+let slack_read_args ~mode args =
   match
     ( strict_string_opt "surface" args
     , strict_string_opt "channel_id" args
-    , strict_string_opt "thread_ts" args
     , strict_int_opt "limit" args
     , strict_string_opt "cursor" args )
   with
-  | Error message, _, _, _, _
-  | _, Error message, _, _, _
-  | _, _, Error message, _, _
-  | _, _, _, Error message, _
-  | _, _, _, _, Error message ->
-    discord_tool_error ~code:Tool_args.Validation_error message
-  | Ok surface, Ok channel_id, Ok thread_ts, Ok limit, Ok cursor ->
+  | Error message, _, _, _
+  | _, Error message, _, _
+  | _, _, Error message, _
+  | _, _, _, Error message -> Error message
+  | Ok surface, Ok channel_id, Ok limit, Ok cursor ->
     if not (names_slack surface)
-    then
-      discord_tool_error
-        ~code:Tool_args.Validation_error
-        "mode='thread' reads a Slack thread and requires surface='slack'"
+    then Error (Printf.sprintf "mode='%s' reads Slack and requires surface='slack'" mode)
     else if cursor = Some ""
-    then
-      discord_tool_error
-        ~code:Tool_args.Validation_error
-        "cursor must not be empty; leave it out to read the first page"
-    else (
-      match Option.map Keeper_slack_thread_read.thread_ts_of_string thread_ts with
-      | None ->
-        discord_tool_error
-          ~code:Tool_args.Validation_error
-          "thread_ts is required for mode='thread'"
-      | Some (Error message) ->
-        discord_tool_error ~code:Tool_args.Validation_error message
-      | Some (Ok thread_ts) ->
-        (match slack_reaction_channel ~meta channel_id with
-         | Error selection_error -> channel_selection_failure selection_error
-         | Ok channel_id ->
-           (match Slack_apps.bot_token_for ~keeper_name:meta.name with
-            | Error token_error ->
-              discord_tool_error
-                ~code:Tool_args.Auth_required
-                ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
-            | Ok token ->
-              let thread_ts_raw = Keeper_slack_thread_read.thread_ts_to_string thread_ts in
-              let limit =
-                Keeper_surface_read.normalize_limit
-                  (Option.value limit ~default:Keeper_surface_read.default_limit)
-              in
-              (match
-                 Slack_rest_client.conversations_replies
-                   ?clock:(Eio_context.get_clock_opt ())
-                   ~token
-                   ~channel_id
-                   ~thread_ts:thread_ts_raw
-                   ~limit
-                   ?cursor
-                   ()
-               with
-               | Error error ->
-                 Log.Keeper.warn
-                   ~keeper_name:meta.name
-                   "slack_thread_read failed channel=%s thread_ts=%s: %s"
-                   channel_id
-                   thread_ts_raw
-                   (Format.asprintf "%a" Slack_rest_client.pp_error error);
-                 slack_read_error ~what:"thread" error
-               | Ok page ->
-                 let team_of, unfilled = slack_writer_team_lookup ~token in
-                 let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
-                 (match unfilled () with
-                  | [] -> ()
-                  | (user_id, reason) :: _ as missed ->
-                    Log.Keeper.warn
-                      ~keeper_name:meta.name
-                      "slack_thread_read channel=%s: %d writer(s) without a workspace, \
-                       first user=%s: %s"
-                      channel_id
-                      (List.length missed)
-                      user_id
-                      reason);
-                 Log.Keeper.info
-                   ~keeper_name:meta.name
-                   "slack_thread_read channel=%s thread_ts=%s count=%d"
-                   channel_id
-                   thread_ts_raw
-                   (List.length page.Slack_rest_client.messages);
-                 (* The zone is read once for the page. A channel grant names
-                    the channel in the workspace of the app the Keeper reads
-                    through. *)
-                 let facts =
-                   Outside_text_writer.read_facts
-                     (Runtime_account_access.keeper_access_environment ())
-                     ~keeper:meta.name
-                     ~place:
-                       (Slack_sender_access.Channel
-                          { team_id = Slack_apps.workspace_id_for ~keeper_name:meta.name
-                          ; channel_id
-                          })
-                 in
-                 let writer (message : Slack_rest_client.history_message) =
-                   Outside_text_writer.writer_label
-                     (Outside_text_writer.writer facts principal
-                        (Outside_text_writer.slack_writer
-                           ~team_id:message.team_id
-                           ~user_id:message.user_id
-                           ~bot_id:message.bot_id))
-                 in
-                 Keeper_tool_execution.success
-                   (Yojson.Safe.to_string
-                      (Tool_args.ok_assoc
-                         (Keeper_slack_thread_read.result_fields
-                            ~channel_id
-                            ~thread_ts
-                            ~writer
-                            page)))))))
+    then Error "cursor must not be empty; leave it out to read the first page"
+    else Ok (channel_id, limit, cursor)
+;;
+
+let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
+  match slack_read_args ~mode:"thread" args, strict_string_opt "thread_ts" args with
+  | Error message, _ | _, Error message ->
+    discord_tool_error ~code:Tool_args.Validation_error message
+  | Ok (requested_channel, limit, cursor), Ok thread_ts ->
+    (match Option.map Keeper_slack_thread_read.thread_ts_of_string thread_ts with
+     | None ->
+       discord_tool_error
+         ~code:Tool_args.Validation_error
+         "thread_ts is required for mode='thread'"
+     | Some (Error message) -> discord_tool_error ~code:Tool_args.Validation_error message
+     | Some (Ok thread_ts) ->
+       let thread_ts_raw = Keeper_slack_thread_read.thread_ts_to_string thread_ts in
+       slack_page_read
+         ~meta
+         ~principal
+         ~what:"thread"
+         ~scope:(" thread_ts=" ^ thread_ts_raw)
+         ~requested_channel
+         ~limit
+         ~fetch:(fun ~token ~channel_id ~limit ->
+           Slack_rest_client.conversations_replies
+             ?clock:(Eio_context.get_clock_opt ())
+             ~token
+             ~channel_id
+             ~thread_ts:thread_ts_raw
+             ~limit
+             ?cursor
+             ())
+         ~fields:(fun ~channel_id ~writer page ->
+           Keeper_slack_thread_read.result_fields ~channel_id ~thread_ts ~writer page))
+;;
+
+(* [keeper_surface_read] with mode "messages" on Slack: a channel's recent
+   messages, newest first, read from Slack when the Keeper asks, as a
+   thread is. A thread's replies stay out of a channel's page; the Keeper
+   reads them with mode "thread". *)
+let handle_slack_channel_read ~(meta : keeper_meta) ~principal ~args =
+  match slack_read_args ~mode:"messages" args with
+  | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
+  | Ok (requested_channel, limit, cursor) ->
+    slack_page_read
+      ~meta
+      ~principal
+      ~what:"channel"
+      ~scope:""
+      ~requested_channel
+      ~limit
+      ~fetch:(fun ~token ~channel_id ~limit ->
+        Slack_rest_client.channel_messages
+          ?clock:(Eio_context.get_clock_opt ())
+          ~token
+          ~channel_id
+          ~limit
+          ?cursor
+          ())
+      ~fields:(fun ~channel_id ~writer page ->
+        Keeper_slack_thread_read.channel_result_fields ~channel_id ~writer page)
 ;;
 
 (* The emoji are the workspace's, so no channel is chosen: a Keeper reads
@@ -2496,8 +2537,9 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~principal ~a
     (match surface_read_mode_of_args args with
      | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
      | Ok Emojis when asks_slack args -> handle_slack_emoji_read ~meta ~args
+     | Ok Messages when asks_slack args -> handle_slack_channel_read ~meta ~principal ~args
      | Ok
-         (( Discord_channel | Discord_messages | Discord_members | Discord_member
+         (( Discord_channel | Messages | Discord_members | Discord_member
           | Emojis | Discord_roles | Discord_channels ) as mode) ->
        handle_discord_surface_read ~meta ~args ~mode
      | Ok Slack_thread -> handle_slack_thread_read ~meta ~principal ~args

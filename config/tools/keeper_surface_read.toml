@@ -13,7 +13,11 @@ the emojis the workspace added: 'names', and 'aliases' with the emoji each \
 stands for, which is the one to react with. Slack's standard emojis are not \
 listed and need no lookup. With mode='thread' and surface='slack', it reads \
 one Slack thread live from Slack by channel_id and thread_ts, so a thread you \
-were called into shows what was said before the call. A thread message lists \
+were called into shows what was said before the call. With mode='messages' \
+and surface='slack', it reads a Slack channel's or DM's recent messages live \
+from Slack by channel_id, newest first; a thread's replies are not among \
+them, and a message whose thread_ts equals its own ts opens a thread to read \
+with mode='thread'. A Slack message lists \
 its files (id, name, mimetype, size; not their contents) and its reactions \
 (name, count, users; count is complete, users may not be), and its 'writer': \
 how its writer stands to the person this turn works for ('principal' is that \
@@ -38,8 +42,8 @@ rows with a typed surface whose lane label matches are returned."""
 name = "limit"
 type = "integer"
 description = """
-Maximum local transcript rows per page, Discord messages, Slack thread \
-messages, or Discord members to return (default 20; rows/messages: 1-100; \
+Maximum local transcript rows per page, Discord messages, Slack thread or \
+channel messages, or Discord members to return (default 20; rows/messages: 1-100; \
 members: 1-1000). A local page \
 can contain fewer matching lane rows; keep paging with next_cursor even when \
 messages is empty. The local participant roster covers the loaded lane rows."""
@@ -52,9 +56,10 @@ In mode='local', pass the last page's opaque next_cursor for the same lane. \
 Omit for the newest page; pass it unchanged to read earlier rows in append \
 order, including after an empty lane page. Stop when next_cursor is null \
 (has_more is false). A stale cursor refuses the read; start again without it. \
-In mode='thread', omit cursor on the first call. Read Slack's returned order \
-and pass next_cursor unchanged with the same channel_id and thread_ts to \
-continue. Stop when next_cursor is null."""
+In mode='thread', and in mode='messages' with surface='slack', omit cursor on \
+the first call. Read Slack's returned order and pass next_cursor unchanged \
+with the same channel_id (and thread_ts) to continue to older messages of a \
+channel or later replies of a thread. Stop when next_cursor is null."""
 
 [[params]]
 name = "mode"
@@ -63,16 +68,16 @@ enum = ["local", "channel", "messages", "members", "member", "emojis", "roles", 
 description = """
 Optional exact read mode. When absent, the request is exactly 'local' for \
 the persisted lane; padded or unknown values are invalid. 'thread' queries \
-Slack live and requires surface='slack'; 'emojis' queries the one that \
-surface names, 'slack' or 'discord'; the other modes query Discord live and \
-require surface='discord'."""
+Slack live and requires surface='slack'; 'emojis' and 'messages' query the \
+one that surface names, 'slack' or 'discord'; the other modes query Discord \
+live and require surface='discord'."""
 
 [[params]]
 name = "channel_id"
 type = "string"
 description = """
 Bound Discord channel snowflake, or the Slack channel or DM id for \
-mode='thread'. Optional when this keeper has one bound channel; required when \
+mode='thread' and for mode='messages' with surface='slack'. Optional when this keeper has one bound channel; required when \
 it has multiple, and always required for a keeper with its own Slack app."""
 
 [[params]]

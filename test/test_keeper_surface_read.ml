@@ -605,6 +605,29 @@ let test_thread_result_fills_writer_workspaces () =
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
+(* mode = "messages" on Slack: a channel's page has the fields of a
+   thread's but names no thread, and keeps Slack's newest-first order. *)
+let test_channel_result_names_no_thread () =
+  let body =
+    {|{"ok":true,"messages":[{"ts":"1700000002.000100","user":"U2","text":"newest"},{"ts":"1700000001.000100","user":"U1","text":"root","thread_ts":"1700000001.000100"}],"has_more":true,"response_metadata":{"next_cursor":"abc="}}|}
+  in
+  match Rest.parse_channel_messages_response ~status:200 ~body with
+  | Error error -> failf "page: %a" Rest.pp_error error
+  | Ok page ->
+    let json = `Assoc (TR.channel_result_fields ~channel_id:"C123" ~writer page) in
+    check string "surface" "slack" (to_string_j (member "surface" json));
+    check string "mode" "messages" (to_string_j (member "mode" json));
+    check string "channel" "C123" (to_string_j (member "channel_id" json));
+    check bool "no thread_ts" true (member "thread_ts" json = `Null);
+    check int "count" 2 (to_int (member "data_count" json));
+    check string "next cursor" "abc=" (to_string_j (member "next_cursor" json));
+    check (list string) "Slack's order"
+      [ "1700000002.000100"; "1700000001.000100" ]
+      (List.map (fun m -> to_string_j (member "ts" m)) (to_list (member "data" json)));
+    check (list string) "each message says what the writer function gave, as in a thread"
+      [ "by-U2"; "by-U1" ]
+      (List.map (fun m -> to_string_j (member "writer" m)) (to_list (member "data" json)))
+
 (* mode = "emojis" on Slack: what the Keeper gets of the workspace's list. *)
 let test_emoji_result_lists_names_and_aliases () =
   let emojis : Rest.custom_emoji list =
@@ -707,5 +730,7 @@ let () =
             test_thread_result_of_the_last_page_has_a_null_cursor;
           test_case "a person's message takes its writer's workspace" `Quick
             test_thread_result_fills_writer_workspaces;
+          test_case "a channel's page names no thread" `Quick
+            test_channel_result_names_no_thread;
         ] );
     ]

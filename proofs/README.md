@@ -115,6 +115,7 @@ the product.
 | `patchbay_addon_chain` | `proofs/patchbay_addon_chain/PatchbayAddonChainLaws.v` | `lib/patchbay_addon_chain_laws/patchbay_addon_chain_laws.{ml,mli}` | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to | 21 |
 | `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 14 |
 | `reasoning_replay` | `proofs/reasoning_replay/ReasoningReplayLaws.v` | `lib/reasoning_replay_laws/reasoning_replay_laws.{ml,mli}` | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` | 15 |
+| `trpg_campaigns` | `proofs/trpg_campaigns/TrpgCampaignsLaws.v` | `proofs/trpg_campaigns/trpg_campaigns_laws.{ml,mli}` | None yet. [TRPG campaigns](#trpg-campaigns) | 13 |
 
 ### Keeper fork
 
@@ -2652,6 +2653,38 @@ later dialect steps into a policy (`Reasoning_dialect`), comparing a stored
 source with the target (`rotation_admits`), finding the latest caller query,
 the caller's own exclusion, and giving the check and the projection the same
 request tools.
+
+### TRPG campaigns
+
+[TrpgCampaignsLaws](trpg_campaigns/TrpgCampaignsLaws.v) models the campaigns
+the TRPG Add-on plays one after another and the points of an ended campaign,
+as the RFC "a TRPG table plays campaign after campaign and tallies each one"
+specifies them. The Add-on is empty, playing campaign `n` or over with
+campaign `n` ended. `step` writes out every pair of a state and a request.
+While a campaign is played a new one is refused; an empty Add-on or one whose
+campaign ended takes one, numbered one past the last. An ended campaign keeps
+its ending and takes no write but a new campaign, and an empty Add-on takes
+nothing but a new campaign. The number never falls, and a campaign opened
+after any requests takes a number past every campaign before them, so no two
+campaigns share one.
+
+`state_opens_next` decides whether the game master opens the next campaign:
+only when the campaign has ended, asked for the next one and did not break.
+Meeting the goal scores at least as much as any other ending, more successes
+or survivors never score less, and a tally stays under the goal plus the
+points of every check a success and every character standing.
+
+The proofs leave four things as assumptions: one line of the log is written
+whole, the worker takes one request at a time, the campaign folder number the
+package reads is the model's number, and the game master opens a campaign
+when `state_opens_next` says so. Which ending the goal and danger
+tracks decide belongs to `trpg_rules`, not here.
+
+`addons/trpg-table` does not play campaigns this way yet, so nothing compares
+the extraction with the package. Layer 2 of the RFC adds that comparison. The
+extraction turns `nat` into `int`, so the comparison starts from `Empty`,
+feeds only points at or above zero, as the ruleset reader requires, and counts
+failed checks among the rolls.
 
 ## Recording a verification run
 

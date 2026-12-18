@@ -6,7 +6,8 @@
  * - `GET /api/v1/auth/keepers/slack-guests?keeper=<engine_name>` answers
  *   `{ grants: [{ grant_id, kind, team_id, slack_user_id | channel_id, revocation_pending }], reach }`, where
  *   `reach` is `{ state: 'reached', team_id, channels: [{ channel_id, name }] }`, `{ state: 'not_reached' }` or
- *   `{ state: 'unreadable', error }`: where the Keeper meets Slack now, so a guest channel is picked by name.
+ *   `{ state: 'unreadable' }`: where the Keeper meets Slack now, so a guest channel is picked by name. Why a reach is
+ *   unreadable names a path of the server, so the server logs it and does not send it.
  * - `POST /api/v1/auth/keepers/slack-guests` with `{ keeper, kind, team_id, slack_user_id | channel_id }`, the
  *   members in this order, answers `{ grant_id }`.
  * - `DELETE /api/v1/auth/keepers/slack-guests/<grant_id>?keeper=<engine_name>` answers 204.
@@ -45,7 +46,7 @@ export interface SlackGuestChannel {
 export type SlackGuestReach =
   | { readonly state: 'reached'; readonly teamId: string; readonly channels: readonly SlackGuestChannel[] }
   | { readonly state: 'not_reached' }
-  | { readonly state: 'unreadable'; readonly error: string }
+  | { readonly state: 'unreadable' }
 
 export interface SlackGuests {
   readonly grants: readonly SlackGuestGrant[]
@@ -107,11 +108,8 @@ function decodeReach(raw: unknown): SlackGuestReach {
     }
     case 'not_reached':
       return { state: 'not_reached' }
-    case 'unreadable': {
-      const error = nonEmptyString(raw.error)
-      if (!error) throw new Error('An unreadable reach has no error')
-      return { state: 'unreadable', error }
-    }
+    case 'unreadable':
+      return { state: 'unreadable' }
     default:
       throw new Error(`Unknown Slack guest reach state: ${String(raw.state)}`)
   }

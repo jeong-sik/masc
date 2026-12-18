@@ -36,6 +36,8 @@ interface Sent {
 function guestServer(options: {
   grants?: Array<Record<string, unknown>>
   reach?: Record<string, unknown>
+  /** Every read of the list after the first never answers. */
+  holdLaterLists?: boolean
   grant?: () => Response
   revoke?: (url: string) => Response
   code?: () => Response
@@ -49,7 +51,11 @@ function guestServer(options: {
     const headers = (init?.headers ?? {}) as Record<string, string>
     const rawBody = typeof init?.body === 'string' ? init.body : undefined
     sent.push({ url, method, csrf: headers['x-masc-csrf-token'], rawBody })
-    if (url === LIST && method === 'GET') return jsonResp({ grants, reach })
+    if (url === LIST && method === 'GET') {
+      const lists = sent.filter(s => s.url === LIST && s.method === 'GET').length
+      if (options.holdLaterLists && lists > 1) return new Promise<Response>(() => {})
+      return jsonResp({ grants, reach })
+    }
     if (url === SLACK_GUESTS_PATH && method === 'POST') {
       return options.grant ? options.grant() : jsonResp({ grant_id: 'guest-new' })
     }
@@ -134,11 +140,23 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
       .toBe('{"keeper":"sangsu","kind":"person","team_id":"T0BBB","slack_user_id":"U0NEW"}')
   })
 
+  it('keeps the workspace and the picker while it reads the list again', async () => {
+    guestServer({ reach: REACHED, holdLaterLists: true })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByTestId('slack-guest-channel-picker')).toBeTruthy())
+    fireEvent.change(view.getByLabelText('Slack 사용자 ID'), { target: { value: 'U0NEW' } })
+    fireEvent.click(button(view.container, 'grant')!)
+    await waitFor(() => expect(shellToasts.value.some(t => t.message === 'Slack 손님을 허락했습니다.')).toBe(true))
+    expect(view.getByRole('status').textContent).toContain('허락한 손님을 불러오는 중')
+    expect((view.getByLabelText('워크스페이스 ID') as HTMLInputElement).value).toBe('T0BBB')
+    expect(view.getByTestId('slack-guest-channel-picker')).toBeTruthy()
+  })
+
   it('says why there is no channel to pick', async () => {
-    guestServer({ reach: { state: 'unreadable', error: 'the binding store is unreadable' } })
+    guestServer({ reach: { state: 'unreadable' } })
     const unreadable = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
     await waitFor(() => expect(unreadable.getByTestId('slack-guest-reach-unreadable').textContent)
-      .toContain('채널 목록을 읽지 못했습니다: the binding store is unreadable'))
+      .toContain('채널 목록을 읽지 못했습니다.'))
     expect(unreadable.queryByTestId('slack-guest-channel-picker')).toBeNull()
     unreadable.unmount()
     vi.restoreAllMocks()
@@ -271,7 +289,6 @@ describe('decodeSlackGuests', () => {
   it('refuses an answer without a reach, an unknown state or a reached channel without its name', () => {
     expect(() => decodeSlackGuests({ grants: [] })).toThrow()
     expect(() => decodeSlackGuests({ grants: [], reach: { state: 'gone' } })).toThrow()
-    expect(() => decodeSlackGuests({ grants: [], reach: { state: 'unreadable' } })).toThrow()
     expect(() => decodeSlackGuests({
       grants: [],
       reach: { state: 'reached', team_id: 'T0BBB', channels: [{ channel_id: 'C0DEV' }] },

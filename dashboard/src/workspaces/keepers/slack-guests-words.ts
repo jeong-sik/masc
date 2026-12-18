@@ -17,7 +17,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   pickNone: '고를 채널이 없습니다. 목록에 없는 채널은 아래에 ID로 허락하세요.',
   missingPick: '허락할 채널을 고르세요.',
   notReached: '지금 이 Keeper에 닿는 Slack 앱이 없어 채널을 고를 수 없습니다.',
-  reachUnreadable: (error: string) => `채널 목록을 읽지 못했습니다: ${error}`,
+  reachUnreadable: '채널 목록을 읽지 못했습니다. 까닭은 서버 기록에 남았습니다. 아래에 ID로 허락할 수 있습니다.',
   channelName: (name: string) => `#${name}`,
   formLead: 'ID를 알면 바로 허락할 수도 있습니다.',
   kind: '손님 종류',

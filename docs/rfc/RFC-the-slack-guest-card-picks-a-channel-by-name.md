@@ -37,8 +37,8 @@ masc 는 Keeper 앱의 봇이 들어간 채널 이름을 이미 안다.
 
 - 답은 `{"grants": [...], "reach": ...}` 이다. `reach` 는 셋 중 하나다.
   - `{"state": "reached", "team_id", "channels": [{"channel_id", "name"}]}`
-  - `{"state": "not_reached"}`: 지금 이 Keeper 에 닿는 앱이 없다. 전용 앱이 아직 열리는 중이거나 닫혔다. 또는 공용 앱이 워크스페이스를 아직 모른다.
-  - `{"state": "unreadable", "error"}`: 묶음 저장소를 못 읽었다. 또는 Slack 이 준 ID 가 해석되지 않았다.
+  - `{"state": "not_reached"}`: 지금 이 Keeper 에 닿는 앱이 없다. 전용 앱이 아직 열리는 중이거나 닫혔다. 공용 앱으로 닿는 Keeper 인데 채널 묶음도 DM 묶음도 없다. 또는 공용 앱이 워크스페이스를 아직 모른다.
+  - `{"state": "unreadable"}`: 묶음 저장소를 못 읽었다. 또는 Slack 이 준 ID 가 해석되지 않았다. 까닭에는 서버 경로가 들어 있다(이슈 #50018). 그래서 서버 기록에만 남기고 답에는 싣지 않는다.
 - 권한 확인(`may_change`)을 통과한 뒤에만 읽는다. 403 이면 묻지 않는다.
 - `reach` 는 기록이 아니다. 목록을 읽을 때 서버 프로세스가 보는 값이다. 허락은 지금처럼 ID 로 남는다. 허락할 때 서버가 ID 를 다시 해석한다.
 - `lib/auth` 는 Slack 앱 상태를 모른다. 서버가 `Slack_guest_routes.t` 의 `reach` 로 넘긴다(`Server_slack_guest_reach.of_keeper`).
@@ -48,7 +48,8 @@ masc 는 Keeper 앱의 봇이 들어간 채널 이름을 이미 안다.
 
 - 전용 앱 Keeper 는 그 앱의 워크스페이스와 그 앱 봇이 들어간 모든 채널을 받는다(`Own_app`).
 - 공용 앱 Keeper 는 공용 앱의 워크스페이스를 받는다. 채널은 그 Keeper 에 묶였거나 공용 앱이 그 Keeper 에게 메시지를 보낸 것만 받는다(`Shared_app_keeper`). `recall` 과 같은 규칙이다.
-- `Keeper_slack_channel_names.channels ~reader` 를 더한다. 이름순, 같으면 ID 순이다. 묶음 줄은 목록 하나에 한 번 읽는다.
+- 공용 앱의 워크스페이스는 공용 앱 자리(`Slack_apps.find Shared`)에서 읽는다. Keeper 의 경로를 다시 따지지 않는다. 그사이 전용 앱 파일이 생기면 전용 앱의 워크스페이스와 공용 앱의 채널이 섞이기 때문이다.
+- `Keeper_slack_channel_names.channels ~reader` 를 더한다. 이름순, 같으면 ID 순이다. 묶음 줄은 목록 하나에 한 번 읽는다. 묶음 저장소를 못 읽으면 `recall` 처럼 「묶이지 않음」으로 보지 않고 오류로 돌려준다. 사람이 이 목록에서 고르기 때문이다.
 - 서버 전체 이름 저장소는 읽지 않는다. 그 저장소는 운영자의 것이다.
 
 ### D3. 카드
@@ -66,10 +67,11 @@ masc 는 Keeper 앱의 봇이 들어간 채널 이름을 이미 안다.
   - Keeper 앱의 `users.info` 로 찾으려면, 게이트웨이 안에서만 만드는 사용자 디렉터리를 Keeper 별로 꺼내야 한다. 따로 정한다.
   - 사람은 손님 코드로 받으면 ID 를 몰라도 된다.
 - **앱이 열린 뒤 초대된 채널**: 그 채널에서 앱이 메시지를 받기 전까지 목록에 없다. `member_joined_channel` 을 받지 않기 때문이다. ID 칸으로 허락한다.
+- **「메시지를 보낸 채널」 기억의 만료**: 공용 앱이 메시지를 보낸 채널은, 묶음이 다른 Keeper 로 옮겨 가도 공용 앱이 다시 열릴 때까지 그 Keeper 목록에 남는다. `recall` 과 같은 규칙이다(RFC the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels D3). 바꾸면 `recall` 도 같이 바꾼다.
 
 ## 4. 확인
 
 | 층 | 확인 |
 |---|---|
-| 서버 | `test_slack_guest_routes`: `reach` 세 모양, 403 이면 묻지 않음, Slack 앱이 없는 Keeper 는 실제 연결로 `not_reached`. `test_channel_gate_slack_state`: 전용 앱(열리는 중이면 `not_reached`, 열린 뒤 이름순 채널), 공용 앱(다른 Keeper 의 채널은 빠짐), 해석되지 않는 ID 는 `unreadable`. `test_keeper_slack_channel_names`: `channels` 가 `recall` 과 같은 답(묶음, 받은 채널, 묶음 이동). |
-| 대시보드 | `slack-guests-card.test.ts`: 이름으로 골라 허락(본문 순서), 이미 허락한 채널은 빠짐, 워크스페이스 채움, `not_reached`·`unreadable` 안내, 디코더 거절. |
+| 서버 | `test_slack_guest_routes`: `reach` 세 모양(`unreadable` 에는 까닭이 없다), 403 이면 묻지 않음, Slack 앱이 없는 Keeper 는 실제 연결로 `not_reached`. `test_channel_gate_slack_state`: 전용 앱(열리는 중이면 `not_reached`, 열린 뒤 이름순 채널), 묶음 없는 공용 앱 Keeper 는 워크스페이스를 알아도 `not_reached`, 공용 앱(묶인 채널만, 다른 Keeper 의 채널은 빠짐), 해석되지 않는 ID 는 `unreadable`, 운영자 이름 저장소의 이름은 나오지 않음. `test_keeper_slack_channel_names`: `channels` 가 `recall` 과 같은 답(묶음, 받은 채널, 묶음 이동). |
+| 대시보드 | `slack-guests-card.test.ts`: 이름으로 골라 허락(본문 순서), 이미 허락한 채널은 빠짐, 워크스페이스 채움, 목록을 다시 읽는 동안에도 워크스페이스와 고르기가 남음, `not_reached`·`unreadable` 안내, 디코더 거절. |

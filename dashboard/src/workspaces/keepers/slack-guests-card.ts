@@ -28,7 +28,8 @@ export interface SlackGuestsCardProps {
 }
 
 type Read =
-  | { readonly kind: 'loading' }
+  /** `previous` is the answer before this read, which still fills the workspace and the picker meanwhile. */
+  | { readonly kind: 'loading'; readonly previous: SlackGuests | null }
   | { readonly kind: 'failed'; readonly words: string }
   | { readonly kind: 'loaded'; readonly guests: SlackGuests }
 
@@ -64,7 +65,7 @@ function subjectWords(subject: SlackGuestSubject): { readonly kindLabel: string;
 }
 
 export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElement {
-  const [read, setRead] = useState<Read>({ kind: 'loading' })
+  const [read, setRead] = useState<Read>({ kind: 'loading', previous: null })
   const [busy, setBusy] = useState<Busy | null>(null)
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
   const [confirming, setConfirming] = useState<string | null>(null)
@@ -79,7 +80,10 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
     const ctrl = new AbortController()
     loadAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
-    setRead({ kind: 'loading' })
+    setRead((current) => ({
+      kind: 'loading',
+      previous: current.kind === 'loaded' ? current.guests : current.kind === 'loading' ? current.previous : null,
+    }))
     const res = await listSlackGuests(keeperName, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (res.ok) setRead({ kind: 'loaded', guests: res.value })
@@ -110,7 +114,8 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
 
   const guests = read.kind === 'loaded' ? read.guests : null
   const grants = guests ? guests.grants : null
-  const reach = guests ? guests.reach : null
+  const known = guests ?? (read.kind === 'loading' ? read.previous : null)
+  const reach = known ? known.reach : null
   const keeperTeamId = reach?.state === 'reached' ? reach.teamId : null
   const channelNames = new Map(reach?.state === 'reached' ? reach.channels.map((c) => [c.channelId, c.name]) : [])
   const nameOf = (subject: SlackGuestSubject): string | undefined =>
@@ -118,7 +123,7 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
   // A channel already granted in the Keeper's workspace, a held revocation included, is not offered again: the
   // server would answer that it is granted.
   const grantedHere = new Set(
-    (grants ?? []).flatMap((g) =>
+    (known ? known.grants : []).flatMap((g) =>
       g.subject.kind === 'channel' && g.subject.teamId === keeperTeamId ? [g.subject.channelId] : []),
   )
   const pickable = reach?.state === 'reached' ? reach.channels.filter((c) => !grantedHere.has(c.channelId)) : []
@@ -234,7 +239,7 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
       case 'unreadable':
         return html`
           <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-reach-unreadable">
-            ${words.reachUnreadable(reach.error)}
+            ${words.reachUnreadable}
           </div>
         `
       case 'reached':

@@ -221,9 +221,10 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(question["kind"], "ask")
         declared = self.worker.act("d-1", {"kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"})
         check = declared["result"]["check"]
+        (die,) = check["dice"]
         self.assertEqual((declared["result"]["seat"], check["modifier"], check["dc"], check["total"]),
-                         ("brin", 2, 12, check["die"] + 2))
-        self.assertEqual(check["success"], check["die"] + 2 >= 12)
+                         ("brin", 2, 12, die + 2))
+        self.assertEqual(check["success"], die + 2 >= 12)
         # The worker refreshes its screen after it answers: once a later request is answered, the frames
         # hold every line of the log, and the newest shows the die it logged.
         self.assertEqual(self.worker.rpc("ping", {})["result"], {})
@@ -232,7 +233,7 @@ class OverStdio(unittest.TestCase):
             page = json.loads(answer.read())
         written = (self.state / "trpg-table" / "log.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual((page["total"], len(page["frames"])), (len(written), len(written)))
-        self.assertEqual([(die["seat"], die["value"]) for die in page["frames"][-1]["dice"]], [("brin", check["die"])])
+        self.assertEqual([(shown["seat"], shown["value"]) for shown in page["frames"][-1]["dice"]], [("brin", die)])
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "d-2",
                                                           "action": {"kind": "declare", "seat": "brin", "intent": "다시",
                                                                      "ability": "str"}}),
@@ -272,7 +273,7 @@ class OverStdio(unittest.TestCase):
         log = base64.b64decode(exported["output"]["artifacts"][0]["data_base64"]).decode("utf-8")
         # One line holds every event of one write.
         self.assertEqual([[event["kind"] for event in json.loads(line)["events"]] for line in log.split("\n") if line],
-                         [["campaign_opened", "theme_chosen", "narration_requested"]])
+                         [["campaign_opened", "narration_requested"]])
         self.worker.close()
         again = Worker(self.state)
         self.addCleanup(again.close)
@@ -382,8 +383,9 @@ class OverStdio(unittest.TestCase):
                          (True, "trpg-kiri", True, False))
         self.assertEqual(turned["party"], [you])
         modifier = (you["abilities"]["dex"] - 10) // 2
-        self.assertEqual((declaration["die"] is not None, declaration["total"], declaration["success"]),
-                         (True, declaration["die"] + modifier, declaration["die"] + modifier >= 12))
+        check = declaration["check"]
+        (die,) = check["dice"]
+        self.assertEqual((check["total"], check["success"]), (die + modifier, die + modifier >= 12))
         # The table the host observes has one row for the seat that sat down, as the Keeper's reply has.
         observed = self.worker.observe()
         identifiers = [row["id"] for row in observed["rows"]]

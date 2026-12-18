@@ -18,7 +18,7 @@ from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Resp
                      ask_result_of, narration_result_of, responses_to)
 from records import InvalidResult
 from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check
-from rulesets import DEFAULT as DEFAULT_RULESET
+from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS
 from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Pending, Table, fold, step
 from themes import DEFAULT_THEME, THEMES
 import events as e
@@ -124,14 +124,19 @@ class Flow:
     # -- actions ------------------------------------------------------------
 
     def open(self, request_id: str, premise: str, language: str, party: tuple[Member, ...], now: float,
-             theme: str = DEFAULT_THEME) -> Outcome:
+             theme: str = DEFAULT_THEME, ruleset: str = DEFAULT_RULESET) -> Outcome:
         """Open a campaign. A party that names a character, the operator's
         included, is the whole party, and the table closes a round once every
         seat has acted. An empty party leaves the seats to whoever declares
         first, and a round closes when a Keeper or the operator closes it.
-        The theme is the look the screen takes from then on."""
+        The theme is the look the screen takes from then on, and the ruleset,
+        one of the package's by name, the rules the campaign is played by:
+        the log keeps it whole."""
         if self.log.read():
             return Refused("a campaign is already open at this table")
+        rules = RULESETS.get(ruleset)
+        if rules is None:
+            return Refused(f"the ruleset is one of {', '.join(RULESETS)}, not {ruleset}")
         seats = [member.seat for member in party]
         if len(set(seats)) != len(seats):
             return Refused("two party members share a seat")
@@ -140,7 +145,7 @@ class Flow:
         for member in party:
             if not member.seat.strip() or not member.name.strip():
                 return Refused("each party member has a seat and a name")
-            problem = abilities_problem(DEFAULT_RULESET, member.abilities)
+            problem = abilities_problem(rules, member.abilities)
             if problem is not None:
                 return Refused(f"{member.seat}: {problem}")
         if not premise.strip():
@@ -150,12 +155,10 @@ class Flow:
         if theme not in THEMES:
             return Refused(f"the theme is one of {', '.join(THEMES)}")
         campaign_id = "c-" + _digest(request_id)[:16]
-        characters = tuple(character(DEFAULT_RULESET, m.seat, m.name.strip(), m.operator, m.abilities)
-                           for m in party)
+        characters = tuple(character(rules, m.seat, m.name.strip(), m.operator, m.abilities) for m in party)
         opened = e.CampaignOpened(campaign_id, premise.strip(), language, int(_digest("seed", request_id)[:12], 16),
-                                  characters, now)
-        chosen = e.ThemeChosen(theme, now)
-        return (opened, chosen, *self.advance((opened, chosen), 1, now))
+                                  rules, theme, characters, now)
+        return (opened, *self.advance((opened,), 1, now))
 
     def declare(self, seat: str, intent: str, ability: str, now: float, round_no: int | None = None) -> Outcome:
         """What one seat sets out to do this round. At a table opened with no
@@ -240,9 +243,12 @@ class Flow:
         return (joined, operator_asked(table, table.round_no, now))
 
     def roll(self, table: Table, member: Character, ability: str, dc: int) -> Check:
-        """The same campaign, round and seat always rolls the same die."""
-        die = random.Random(f"{table.seed}:{table.round_no}:{member.seat}").randrange(1, table.ruleset.dice.sides + 1)
-        return check(table.ruleset, die, member.abilities.score(ability), dc)
+        """The same campaign, round and seat always rolls the same dice, one
+        after another from one random source."""
+        dice = table.ruleset.dice
+        rng = random.Random(f"{table.seed}:{table.round_no}:{member.seat}")
+        return check(table.ruleset, tuple(rng.randrange(1, dice.sides + 1) for _ in range(dice.count)),
+                     member.abilities.score(ability), dc)
 
     # -- what the worker waits for ------------------------------------------
 

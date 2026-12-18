@@ -166,10 +166,18 @@ def shown_rounds(table: Table) -> list[int]:
     return sorted({d.round_no for d in table.declarations if d.round_no >= table.round_no - 1})
 
 
+def rolled(table: Table, roll: Check) -> tuple[str, str]:
+    """What a check rolled, as dice are written: the dice (d20, 2d6) and the face of each."""
+    dice = table.ruleset.dice
+    return (f"d{dice.sides}" if dice.count == 1 else f"{dice.count}d{dice.sides}",
+            "+".join(str(value) for value in roll.dice))
+
+
 def dice(table: Table | None) -> list[dict[str, object]]:
     """Every die the screen shows, for the page to draw under the lines: the
-    value it landed on, whose roll of which round it is, and the lines that
-    tell what came of it. A seat that held back rolled nothing."""
+    value it landed on, whose roll of which round it is and which of its dice,
+    and the lines that tell what came of it, under the last die of the roll.
+    A seat that held back rolled nothing."""
     if table is None:
         return []
     words, sides = words_of(table), table.ruleset.dice.sides
@@ -180,9 +188,12 @@ def dice(table: Table | None) -> list[dict[str, object]]:
             if roll is None:
                 continue
             word, ink = came_of(words, roll)
-            out.append({"sides": sides, "value": roll.die, "round": round_no, "seat": declaration.seat,
-                        "told": [said(f"d{sides} {roll.die} {roll.modifier:+d} = {roll.total}"),
-                                 said(f"{words.difficulty} {roll.dc} {word}", ink)]})
+            notation, faces = rolled(table, roll)
+            told = [said(f"{notation} {faces} {roll.modifier:+d} = {roll.total}"),
+                    said(f"{words.difficulty} {roll.dc} {word}", ink)]
+            out.extend({"sides": sides, "value": value, "round": round_no, "seat": declaration.seat, "index": index,
+                        "told": told if index == len(roll.dice) - 1 else []}
+                       for index, value in enumerate(roll.dice))
     return out
 
 
@@ -193,9 +204,11 @@ def lines(table: Table | None) -> list[Line]:
         return [said(EN.title, Ink.CYAN), blank(),
                 said(f"No campaign is open. The game master opens one with {OPEN}.", Ink.GREY)]
     words = words_of(table)
-    # Before the first scene no round is being played, so the title names none.
-    title = words.title if table.scene is None else f"{words.title}  ·  {words.round} {table.round_no}"
-    out: list[Line] = [said(title, Ink.CYAN), rule(words.party)]
+    # The title names the rules the campaign is played by, and the round once one is played: before
+    # the first scene there is none. A ruleset's title has no length of its own, so the title wraps.
+    title = f"{words.title}  ·  {table.ruleset.title.in_language(table.language)}"
+    title = title if table.scene is None else f"{title}  ·  {words.round} {table.round_no}"
+    out: list[Line] = [*(said(text, Ink.CYAN) for text in fitting("", title)), rule(words.party)]
     for member in table.characters:
         scores = " ".join(f"{a.short.in_language(table.language)}{member.abilities.score(a.id)}"
                           for a in table.ruleset.abilities)
@@ -232,7 +245,8 @@ def lines(table: Table | None) -> list[Line]:
                 # The operator's seat holds back with the reason in its declaration.
                 continue
             word, ink = came_of(words, roll)
-            out.append(said(f"        d{table.ruleset.dice.sides} {roll.die:>2} {roll.modifier:>+3d} = {roll.total:>3}"
+            notation, faces = rolled(table, roll)
+            out.append(said(f"        {notation} {faces:>2} {roll.modifier:>+3d} = {roll.total:>3}"
                             f"   {words.difficulty} {roll.dc}   {word}", ink))
     owing = table.undeclared()
     if owing:

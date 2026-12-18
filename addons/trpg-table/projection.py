@@ -30,7 +30,7 @@ def _declaration(declaration: Declaration) -> dict[str, object]:
     roll = declaration.roll
     return {"round": declaration.round_no, "seat": declaration.seat, "intent": declaration.intent,
             "ability": declaration.ability,
-            "die": None if roll is None else roll.die, "modifier": None if roll is None else roll.modifier,
+            "dice": None if roll is None else list(roll.dice), "modifier": None if roll is None else roll.modifier,
             "total": None if roll is None else roll.total, "dc": None if roll is None else roll.dc,
             "success": None if roll is None else roll.success}
 

@@ -7,9 +7,10 @@
 /** @typedef {'white' | 'grey' | 'cyan' | 'yellow' | 'green' | 'red'} Ink */
 /** @typedef {{ text: string, ink: string | null }} Line */
 /**
- * A die as the log holds it: the value it landed on, whose roll of which round
- * it is, and the lines that tell what came of it.
- * @typedef {{ sides: number, value: number, round: number, seat: string, told: Line[] }} Die
+ * A die as the log holds it: how many sides it has, the value it landed on,
+ * whose roll of which round it is and which die of that roll, and the lines
+ * that tell what came of the roll, under its last die.
+ * @typedef {{ sides: number, value: number, round: number, seat: string, index: number, told: Line[] }} Die
  */
 /**
  * The screen after one line of the log (frames.py). `at` is when the line was written, in seconds.
@@ -159,7 +160,8 @@ export function screenSize(columns, lineCount, dice) {
   return { width, height, linesBottom, rowHeight }
 }
 
-const dieKey = (/** @type {Die} */ die) => `${die.round}\u0000${die.seat}`
+// Every die of a roll is a die of its own: each tumbles its own way and lands on its own.
+const dieKey = (/** @type {Die} */ die) => `${die.round}\u0000${die.seat}\u0000${die.index}`
 
 /** The dice [after] shows that [before] did not: the ones rolled by the line between them. */
 export function rolled(/** @type {Frame | null} */ before, /** @type {Frame} */ after) {

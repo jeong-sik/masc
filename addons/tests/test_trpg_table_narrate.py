@@ -17,8 +17,8 @@ sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
 from flow import Flow, Prompts, Refused  # noqa: E402
-from narrate import (DC, HP_DELTA, OUTPUT, SCENE_FIELDS, SCHEMA, Draft, bounds_of, covered, draft_of,  # noqa: E402
-                     prompt_of, template_of)
+from narrate import OUTPUT, Draft, draft_of, prompt_of, request, template_of  # noqa: E402
+from scenes import BASE, DC, HP_DELTA, SCENE_FIELDS, SCHEMA, bounds_of, covered, schema_of  # noqa: E402
 from records import LogError  # noqa: E402
 from rules import Abilities, Member, Range  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
@@ -55,7 +55,7 @@ class Bounds(unittest.TestCase):
     def test_the_bounds_are_those_of_the_file_the_host_checks_the_answer_against(self):
         manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
         self.assertEqual(manifest["world"]["exact_outputs"],
-                         {OUTPUT: {"schema": SCHEMA.relative_to(PACKAGE).as_posix()}})
+                         {OUTPUT: {"schema": SCHEMA.relative_to(PACKAGE).as_posix(), "request_schema": True}})
         self.assertEqual((SCENE_FIELDS, DC, HP_DELTA), bounds_of(self.schema))
         self.assertEqual(((DC.low, DC.high), (HP_DELTA.low, HP_DELTA.high)),
                          (limits(self.schema, AT_DC), limits(self.schema, AT_HP_DELTA)))
@@ -115,6 +115,33 @@ class Bounds(unittest.TestCase):
                         else {**SCENE, "effects": [{"seat": "brin", "hp_delta": number}]}
                     with self.subTest(field=path[-1], number=number):
                         self.assertEqual(isinstance(draft_of(scene, table), Draft), stands)
+
+
+    def test_each_request_carries_the_schema_with_the_ranges_of_its_campaign_s_ruleset(self):
+        """The host checks the answer against the request's schema as well as
+        the file's, so a scene out of the campaign's ranges never reaches the
+        table. Nothing else of the file changes."""
+        narrow = dataclasses.replace(BASIC, name="narrow", dc=Range(8, 20), scene_hp=Range(-4, 0))
+        schema = schema_of(narrow)
+        self.assertEqual((limits(schema, AT_DC), limits(schema, AT_HP_DELTA)), ((8, 20), (-4, 0)))
+        # Past the two ranges, the request's schema is the file's.
+        cleared, base = json.loads(json.dumps(schema)), json.loads(json.dumps(BASE))
+        for path in (AT_DC, AT_HP_DELTA):
+            for value in (cleared, base):
+                held(value, *path).update({"minimum": 0, "maximum": 0})
+        self.assertEqual(cleared, base)
+        # The file's schema is read once and stays as it is.
+        self.assertEqual(BASE, json.loads(SCHEMA.read_text(encoding="utf-8")))
+        with tempfile.TemporaryDirectory() as state:
+            flow = Flow(Log(Path(state)), Prompts("You are the game master."), lambda _request: True)
+            opened = flow.open("request-1", "두 도적", "ko", (), 1.0)
+            assert not isinstance(opened, Refused), opened
+            flow.log.append(list(opened))
+            table = flow.table()
+            assert table is not None
+            self.assertEqual(flow.listing()[0]["schema"], schema_of(BASIC))
+            self.assertEqual(request(dataclasses.replace(table, ruleset=narrow), "You are the game master.",
+                                     lambda _request: True)["schema"], schema)
 
 
 class Prompt(unittest.TestCase):

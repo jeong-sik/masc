@@ -3,6 +3,7 @@ opened, a scene is narrated, seats declare, the operator's seat is asked, and
 the dice are decided by the campaign, the round and the seat."""
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 import sys
@@ -18,10 +19,9 @@ from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
 from narrate import Fits  # noqa: E402
 from projection import CHARACTERS, DECLARATIONS, SCENES, TABLE, rows  # noqa: E402
 from records import LogError  # noqa: E402
-from rules import Abilities, Check, Effect, Member, character  # noqa: E402
+from rules import Abilities, Check, Dice, Effect, Member, character  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
 from table import Log, STORY_CONCLUDED, Table, fold  # noqa: E402
-from themes import DEFAULT_THEME  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 BASIC = RULESETS["basic"]
@@ -132,8 +132,8 @@ class Lasting(unittest.TestCase):
         table.declare("brin")
         path = self.state / "trpg-table" / "log.jsonl"
         raw = path.read_bytes()
-        # open with its theme, the scene with its question, the declaration
-        self.assertEqual([len(json.loads(line)["events"]) for line in raw.split(b"\n") if line], [3, 2, 1])
+        # the open with its request, the scene with its question, the declaration
+        self.assertEqual([len(json.loads(line)["events"]) for line in raw.split(b"\n") if line], [2, 2, 1])
         for cut in range(len(raw)):
             path.write_bytes(raw[:cut])
             fresh = Flow(Log(self.state), PROMPTS, always)
@@ -145,34 +145,71 @@ class Lasting(unittest.TestCase):
         self.assertEqual([type(event) for event in Log(self.state).read()][-1], e.OperatorAsked)
         Harness(self.state).declare("kiri")
         self.assertEqual([len(json.loads(line)["events"]) for line in path.read_bytes().split(b"\n") if line],
-                         [3, 2, 1])
+                         [2, 2, 1])
 
-    def test_a_log_written_before_themes_reads_as_the_default_theme(self):
-        opened = [e.CampaignOpened("c-1", "premise", "ko", 7, (character(BASIC, "brin", "브린", False, SCORES),), 1.0),
-                  e.NarrationRequested("narrate-c-1-1-1", 1, 2.0)]
-        table = fold(opened)
+    def test_a_log_written_before_rulesets_is_refused_by_the_line_it_has_in_the_old_shape(self):
+        """No reader of the old shape is kept: the package stops on the first
+        line of it and names that line's kind."""
+        opened = e.event_to_json(e.CampaignOpened("c-1", "premise", "ko", 7, BASIC, "dungeon", (), 1.0))
+        old_open = {key: value for key, value in opened.items() if key not in ("ruleset", "theme")}
+        old_roll = {"kind": "declared", "round_no": 1, "seat": "brin", "intent": "문을 찬다", "ability": "str",
+                    "roll": {"die": 10, "modifier": 2, "dc": 12}, "at": 3.0}
+        for line, message in (
+            (old_open, r"campaign_opened fields must be exactly \['at', 'campaign_id', 'characters', 'kind', "
+                       r"'language', 'premise', 'ruleset', 'seed', 'theme'\]"),
+            (old_roll, r"roll fields must be exactly \['dc', 'dice', 'modifier'\]"),
+            ({"kind": "theme_chosen", "theme": "sea", "at": 3.0}, "theme_chosen"),
+            # The log keeps only a theme the package knows, so a restarted worker reads what it wrote.
+            ({**opened, "theme": "garden"}, "theme must be one of"),
+        ):
+            with self.subTest(kind=line["kind"]), self.assertRaisesRegex(LogError, message):
+                e.event_of_json(line)
+
+    def test_a_campaign_keeps_the_ruleset_it_opened_with(self):
+        """The log holds the ruleset whole: a campaign opened by rules the
+        package no longer has is played by them still."""
+        other = dataclasses.replace(BASIC, name="gone", dice=Dice(2, 6))
+        line = e.event_to_json(e.CampaignOpened("c-1", "premise", "ko", 7, other, "dungeon", (), 1.0))
+        read = e.event_of_json(json.loads(json.dumps(line)))
+        assert isinstance(read, e.CampaignOpened)
+        self.assertEqual(read.ruleset, other)
+        table = fold([read])
         assert table is not None
-        self.assertEqual(table.theme, DEFAULT_THEME)
-        themed = fold((*opened, e.ThemeChosen("dungeon", 3.0)))
-        assert themed is not None
-        self.assertEqual(themed.theme, "dungeon")
-        # The log keeps only a theme the package knows, so a restarted worker reads what it wrote.
-        with self.assertRaises(LogError):
-            e.event_of_json({"kind": "theme_chosen", "theme": "garden", "at": 3.0})
+        self.assertEqual((table.ruleset.name, table.ruleset.dice), ("gone", Dice(2, 6)))
+        # The ruleset in the log is read as a package file is: one the package would refuse is refused.
+        broken = json.loads(json.dumps(line))
+        broken["ruleset"]["file"]["dice"]["count"] = 0
+        with self.assertRaisesRegex(LogError, "gone.dice rolls one die of 2 sides at least"):
+            e.event_of_json(broken)
+        # The host checks a scene against narrate.json whatever the log's ruleset allows, so a logged
+        # ruleset reaching past its ranges is refused as the package would refuse that file.
+        wide = json.loads(json.dumps(line))
+        wide["ruleset"]["file"]["dc"] = {"low": 1, "high": 40}
+        with self.assertRaisesRegex(LogError, r"gone.dc 1..40 reaches past narrate.json's dc 5..30"):
+            e.event_of_json(wide)
+        blank = json.loads(json.dumps(line))
+        blank["ruleset"]["name"] = " "
+        with self.assertRaisesRegex(LogError, "a ruleset's name must not be blank"):
+            e.event_of_json(blank)
 
     def test_a_log_whose_seats_or_declarations_the_ruleset_cannot_play_is_refused(self):
         brin = character(BASIC, "brin", "브린", False, SCORES)
-        opened = [e.CampaignOpened("c-1", "premise", "ko", 7, (brin,), 1.0),
+        opened = [e.CampaignOpened("c-1", "premise", "ko", 7, BASIC, "dungeon", (brin,), 1.0),
                   e.SceneNarrated(1, "낭독", "상황", 12, "질문", (), False, 2.0)]
         self.assertIsNotNone(fold(opened))
         lucky = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, luck=13))
         for broken, message in (
-            ([e.CampaignOpened("c-1", "premise", "ko", 7, (character(BASIC, "brin", "브린", False, lucky),), 1.0)],
+            ([e.CampaignOpened("c-1", "premise", "ko", 7, BASIC, "dungeon",
+                               (character(BASIC, "brin", "브린", False, lucky),), 1.0)],
              "brin: the scores name con, dex, int, luck, str, wis; basic scores str, dex, con, int, wis, cha"),
             ([*opened, e.SeatJoined(1, "kiri", "kiri", False, Abilities.of({**SCORES.to_json(), "str": 19}), 3.0)],
              "kiri: str is outside basic's scores 3..18"),
-            ([*opened, e.Declared(1, "brin", "문을 찬다", "luck", Check(die=10, modifier=0, dc=12), 3.0)],
+            ([*opened, e.Declared(1, "brin", "문을 찬다", "luck", Check(dice=(10,), modifier=0, dc=12), 3.0)],
              "brin declared with luck, which basic does not score"),
+            ([*opened, e.Declared(1, "brin", "문을 찬다", "str", Check(dice=(10, 4), modifier=2, dc=12), 3.0)],
+             "brin declared with a roll that does not fit: a check of basic rolls 1 dice, not 2"),
+            ([*opened, e.Declared(1, "brin", "문을 찬다", "str", Check(dice=(21,), modifier=2, dc=12), 3.0)],
+             r"a die of basic shows 1 to 20, not \[21\]"),
         ):
             with self.subTest(message=message), self.assertRaisesRegex(LogError, message):
                 fold(broken)
@@ -240,8 +277,9 @@ class Codec(unittest.TestCase):
     """Every fact the log keeps reads back as it was written, one line to a write."""
 
     def facts(self) -> list[e.Event]:
-        roll = Check(die=10, modifier=2, dc=12)
-        return [e.CampaignOpened("c-1", "premise", "ko", 7, (character(BASIC, "brin", "브린", False, SCORES),), 1.0),
+        roll = Check(dice=(10,), modifier=2, dc=12)
+        return [e.CampaignOpened("c-1", "premise", "ko", 7, BASIC, "sea",
+                                 (character(BASIC, "brin", "브린", False, SCORES),), 1.0),
                 e.NarrationRequested("narrate-c-1-1-1", 1, 2.0),
                 e.SceneNarrated(1, "낭독", "상황", 12, "질문", (Effect("brin", -2, "rope"), Effect("kiri", 0, None)),
                                 False, 3.0),
@@ -253,8 +291,6 @@ class Codec(unittest.TestCase):
                 e.Declared(1, "me", SKIPPED, None, None, 8.0),
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),
                 e.RoundClosed(1, 10.5),
-                e.ThemeChosen("sea", 10.75),
-                e.ThemeChosen("sea", 10.75),
                 e.SeatJoined(2, "kiri", "키리", False, SCORES, 11.5),
                 e.Ended(STORY_CONCLUDED, 12.0)]
 

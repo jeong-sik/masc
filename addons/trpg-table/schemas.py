@@ -10,7 +10,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Iterable, Mapping, cast
 
-from exports import ABILITY, LANGUAGE, PREMISE, TEXT, THEME, TOOLS as EXPORTED
+from exports import ABILITY, LANGUAGE, PREMISE, RULESET, TEXT, THEME, TOOLS as EXPORTED
 from protocol import OUTPUT_SCHEMA
 
 
@@ -78,10 +78,11 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
     Action.OPEN: action_kind(
         Action.OPEN, "Open a campaign and ask for its first scene. A party that names no character leaves the seats "
                      "to whoever declares first. One operator's seat at most",
-        {"premise": PREMISE, "language": LANGUAGE, "theme": THEME, "party": {"type": "array", "items": PARTY_MEMBER}},
+        {"premise": PREMISE, "language": LANGUAGE, "theme": THEME, "ruleset": RULESET,
+         "party": {"type": "array", "items": PARTY_MEMBER}},
         ["premise", "language", "party"]),
     Action.DECLARE: action_kind(
-        Action.DECLARE, "What one seat sets out to do this round; the table rolls the die",
+        Action.DECLARE, "What one seat sets out to do this round; the table rolls the dice",
         {"seat": TEXT, "intent": TEXT, "ability": ABILITY}, ["seat", "intent", "ability"]),
     Action.RESOLVE: action_kind(
         Action.RESOLVE, "Close the round and ask for the next scene. A round named is the round closed",
@@ -130,7 +131,7 @@ TOOLS: list[dict[str, object]] = [
      "inputSchema": OBSERVE_SCHEMA, "outputSchema": OUTPUT_SCHEMA, "annotations": WRITES},
     {"name": Tool.ACT.value,
      "description": "open: open a campaign and ask for the first scene; declare: what one seat sets out to do this "
-                    "round, the table rolls the die; resolve: close the round; sit: the operator takes a seat; "
+                    "round, the table rolls the dice; resolve: close the round; sit: the operator takes a seat; "
                     "export: return the whole log.",
      "inputSchema": ACTION_SCHEMA, "annotations": WRITES},
     {"name": Tool.HOST_REQUESTS.value, "description": "The host requests this package waits for.",

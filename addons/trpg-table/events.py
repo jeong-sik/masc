@@ -9,17 +9,25 @@ from enum import StrEnum
 from typing import assert_never
 
 from records import LogError
-from rules import Abilities, Character, Check, Effect
+from rules import Abilities, Character, Check, Effect, Ruleset
+from rulesets import ruleset_of, ruleset_to_json
+from scenes import DC, HP_DELTA, covered
 from themes import THEMES
 from strict import abilities_of, array, boolean, integer, keys, named, obj, real, text
 
 
 @dataclass(frozen=True, slots=True)
 class CampaignOpened:
+    """A campaign opens with the ruleset it is played by, whole: the package's
+    file of that name may change or go, and the campaign keeps its rules. It
+    opens under a theme too, the look its screen takes."""
+
     campaign_id: str
     premise: str
     language: str
     seed: int
+    ruleset: Ruleset
+    theme: str
     characters: tuple[Character, ...]
     at: float
 
@@ -137,14 +145,6 @@ class SeatJoined:
 
 
 @dataclass(frozen=True, slots=True)
-class ThemeChosen:
-    """The theme the campaign is played under. A log written before themes
-    names none, and reads as the default one."""
-    theme: str
-    at: float
-
-
-@dataclass(frozen=True, slots=True)
 class Ended:
     reason: str
     at: float
@@ -165,27 +165,27 @@ class Kind(StrEnum):
     OPERATOR_ANSWERED = "operator_answered"
     ROUND_CLOSED = "round_closed"
     SEAT_JOINED = "seat_joined"
-    THEME_CHOSEN = "theme_chosen"
     ENDED = "ended"
 
 
 Event = (CampaignOpened | NarrationRequested | SceneNarrated | NarrationRefused | DecisionAsked
          | DecisionAnswered | DecisionWritten | Declared | OperatorAsked | OperatorAnswered | RoundClosed
-         | SeatJoined | ThemeChosen | Ended)
+         | SeatJoined | Ended)
 
 
 def check_to_json(roll: Check | None) -> dict[str, object] | None:
     if roll is None:
         return None
-    return {"die": roll.die, "modifier": roll.modifier, "dc": roll.dc}
+    return {"dice": list(roll.dice), "modifier": roll.modifier, "dc": roll.dc}
 
 
 def _check_of(value: object) -> Check | None:
     if value is None:
         return None
     fields = obj(value, "roll")
-    keys(fields, ("die", "modifier", "dc"), "roll")
-    return Check(die=integer(fields["die"], "roll.die"), modifier=integer(fields["modifier"], "roll.modifier"),
+    keys(fields, ("dice", "modifier", "dc"), "roll")
+    dice = tuple(integer(die, f"roll.dice[{index}]") for index, die in enumerate(array(fields["dice"], "roll.dice")))
+    return Check(dice=dice, modifier=integer(fields["modifier"], "roll.modifier"),
                  dc=integer(fields["dc"], "roll.dc"))
 
 
@@ -242,6 +242,8 @@ def event_to_json(event: Event) -> dict[str, object]:
         case CampaignOpened():
             return {"kind": Kind.CAMPAIGN_OPENED.value, "campaign_id": event.campaign_id, "premise": event.premise,
                     "language": event.language, "seed": event.seed, "at": event.at,
+                    "ruleset": {"name": event.ruleset.name, "file": ruleset_to_json(event.ruleset)},
+                    "theme": event.theme,
                     "characters": [character_to_json(member) for member in event.characters]}
         case NarrationRequested():
             return {"kind": Kind.NARRATION_REQUESTED.value, "request_id": event.request_id, "round_no": event.round_no,
@@ -278,12 +280,28 @@ def event_to_json(event: Event) -> dict[str, object]:
         case SeatJoined():
             return {"kind": Kind.SEAT_JOINED.value, "round_no": event.round_no, "seat": event.seat, "name": event.name,
                     "operator": event.operator, "abilities": event.abilities.to_json(), "at": event.at}
-        case ThemeChosen():
-            return {"kind": Kind.THEME_CHOSEN.value, "theme": event.theme, "at": event.at}
         case Ended():
             return {"kind": Kind.ENDED.value, "reason": event.reason, "at": event.at}
         case _:
             assert_never(event)
+
+
+def _theme_of(value: object) -> str:
+    theme = text(value, "theme")
+    if theme not in THEMES:
+        raise LogError(f"theme must be one of {', '.join(THEMES)}")
+    return theme
+
+
+def _ruleset_of(value: object) -> Ruleset:
+    """The ruleset a campaign opened with, read by the same rules as a
+    package file, ranges within narrate.json's included: a log cannot hold a
+    ruleset the package would refuse."""
+    fields = obj(value, "ruleset")
+    keys(fields, ("name", "file"), "ruleset")
+    ruleset = ruleset_of(text(fields["name"], "ruleset.name"), fields["file"])
+    covered((ruleset,), DC, HP_DELTA)
+    return ruleset
 
 
 def event_of_json(value: object) -> Event:
@@ -291,9 +309,11 @@ def event_of_json(value: object) -> Event:
     kind = named(Kind, fields.get("kind"))
     match kind:
         case Kind.CAMPAIGN_OPENED:
-            keys(fields, ("kind", "campaign_id", "premise", "language", "seed", "characters", "at"), "event")
+            keys(fields, ("kind", "campaign_id", "premise", "language", "seed", "ruleset", "theme", "characters",
+                          "at"), kind.value)
             return CampaignOpened(text(fields["campaign_id"], "campaign_id"), text(fields["premise"], "premise"),
                                   text(fields["language"], "language"), integer(fields["seed"], "seed"),
+                                  _ruleset_of(fields["ruleset"]), _theme_of(fields["theme"]),
                                   tuple(_character_of(member) for member in array(fields["characters"], "characters")),
                                   real(fields["at"], "at"))
         case Kind.NARRATION_REQUESTED:
@@ -326,7 +346,7 @@ def event_of_json(value: object) -> Event:
             return DecisionWritten(text(fields["ask_id"], "ask_id"), text(fields["words"], "words"),
                                    obj(fields["responder"], "responder"), real(fields["answered_at"], "answered_at"))
         case Kind.DECLARED:
-            keys(fields, ("kind", "round_no", "seat", "intent", "ability", "roll", "at"), "event")
+            keys(fields, ("kind", "round_no", "seat", "intent", "ability", "roll", "at"), kind.value)
             ability = None if fields["ability"] is None else text(fields["ability"], "ability")
             return Declared(integer(fields["round_no"], "round_no"), text(fields["seat"], "seat"),
                             text(fields["intent"], "intent"), ability, _check_of(fields["roll"]),
@@ -348,12 +368,6 @@ def event_of_json(value: object) -> Event:
             return SeatJoined(integer(fields["round_no"], "round_no"), text(fields["seat"], "seat"),
                               text(fields["name"], "name"), boolean(fields["operator"], "operator"),
                               abilities_of(fields["abilities"], "event.abilities"), real(fields["at"], "at"))
-        case Kind.THEME_CHOSEN:
-            keys(fields, ("kind", "theme", "at"), "event")
-            theme = text(fields["theme"], "theme")
-            if theme not in THEMES:
-                raise LogError(f"theme must be one of {', '.join(THEMES)}")
-            return ThemeChosen(theme, real(fields["at"], "at"))
         case Kind.ENDED:
             keys(fields, ("kind", "reason", "at"), "event")
             return Ended(text(fields["reason"], "reason"), real(fields["at"], "at"))

@@ -9,14 +9,12 @@ from pathlib import Path
 from typing import Protocol, Sequence, assert_never, cast
 
 from records import Log as AppendOnlyLog
-from rulesets import DEFAULT as DEFAULT_RULESET
-from themes import DEFAULT_THEME
 from records import LogError
 
 from events import (CampaignOpened, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, Ended, Event,
                     NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated,
-                    SeatJoined, Step, ThemeChosen, step_of_json, step_to_json)
-from rules import Abilities, Character, Check, Ruleset, abilities_problem, character, max_hp
+                    SeatJoined, Step, step_of_json, step_to_json)
+from rules import Abilities, Character, Check, Ruleset, abilities_problem, character, dice_problem, max_hp
 
 FOLDER = "trpg-table"
 STORY_CONCLUDED = "story_concluded"
@@ -85,6 +83,8 @@ class Table:
     premise: str
     language: str
     seed: int
+    ruleset: Ruleset
+    theme: str
     characters: tuple[Character, ...]
     scenes: tuple[Scene, ...]
     declarations: tuple[Declaration, ...]
@@ -97,9 +97,6 @@ class Table:
     at: float
     closed: bool
     resolving: bool
-    theme: str = DEFAULT_THEME
-    # Every campaign is played by the package's default ruleset until the log names one (RFC layer 2b).
-    ruleset: Ruleset = DEFAULT_RULESET
 
     @property
     def scene(self) -> Scene | None:
@@ -186,6 +183,9 @@ def step(table: Table, event: Event) -> Table:
         case Declared():
             if event.ability is not None and table.ruleset.ability(event.ability) is None:
                 raise LogError(f"{event.seat} declared with {event.ability}, which {table.ruleset.name} does not score")
+            problem = None if event.roll is None else dice_problem(table.ruleset, event.roll)
+            if problem is not None:
+                raise LogError(f"{event.seat} declared with a roll that does not fit: {problem}")
             return replace(table, declarations=(*table.declarations, Declaration(
                 event.round_no, event.seat, event.intent, event.ability, event.roll, event.at)), at=event.at)
         case OperatorAsked():
@@ -198,8 +198,6 @@ def step(table: Table, event: Event) -> Table:
             scored(table.ruleset, event.seat, event.abilities)
             return replace(table, characters=(*table.characters, character(
                 table.ruleset, event.seat, event.name, event.operator, event.abilities)), at=event.at)
-        case ThemeChosen():
-            return replace(table, theme=event.theme, at=event.at)
         case Ended():
             return replace(table, ended=event.reason, pending=None, stall=None, decision=None, operator_ask=None,
                            resolving=False, at=event.at)
@@ -225,8 +223,9 @@ def opened(first: Event) -> Table:
     # with its whole party; one opened with nobody waits for seats to declare.
     closed = bool(first.characters)
     table = Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
-                  characters=first.characters, scenes=(), declarations=(), pending=None, refusals=0, stall=None,
-                  decision=None, operator_ask=None, ended=None, at=first.at, closed=closed, resolving=False)
+                  ruleset=first.ruleset, theme=first.theme, characters=first.characters, scenes=(), declarations=(),
+                  pending=None, refusals=0, stall=None, decision=None, operator_ask=None, ended=None, at=first.at,
+                  closed=closed, resolving=False)
     for member in first.characters:
         scored(table.ruleset, member.seat, member.abilities)
     return table

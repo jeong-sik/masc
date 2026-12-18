@@ -329,7 +329,10 @@ function drawLines(/** @type {CanvasRenderingContext2D} */ context,
   context.textAlign = 'left'
 }
 
-/** A twenty-sided die as it lies with one face up, turned by [turn] and lifted by [lift]. */
+/**
+ * A die as it lies with one face up, turned by [turn] and lifted by [lift]. Every die is drawn
+ * in one outline; the label over it says how many sides it has.
+ */
 function drawDie(/** @type {CanvasRenderingContext2D} */ context, /** @type {number} */ left, /** @type {number} */ top,
   /** @type {number} */ value, /** @type {Theme} */ theme, /** @type {number} */ turn, /** @type {number} */ lift) {
   const centreX = left + DIE_SIZE / 2
@@ -396,7 +399,7 @@ function drawTray(context, dice, theme, { width, linesBottom, rowHeight }, tumbl
     context.font = LABEL_FONT
     context.textBaseline = 'top'
     context.fillStyle = theme.inks.white
-    context.fillText(die.seat, left, cellTop + 6, DIE_SIZE)
+    context.fillText(`${die.seat} d${die.sides}`, left, cellTop + 6, DIE_SIZE)
     drawDie(context, left, cellTop + DIE_TOP, now === undefined ? die.value : now.value, theme,
       now === undefined ? 0 : now.turn, now === undefined ? 0 : now.lift)
     if (now !== undefined && !now.landed) return

@@ -117,7 +117,8 @@ class Frame(unittest.TestCase):
         self.assertEqual([shown["dice"] for shown in pages[0].frames], [shown["dice"] for shown in pages[1].frames])
         table = self.flow.table()
         assert table is not None
-        self.assertEqual([d["value"] for d in dice(table)], [d.roll.die for d in table.declarations if d.roll])
+        self.assertEqual([d["value"] for d in dice(table)],
+                         [value for d in table.declarations if d.roll for value in d.roll.dice])
 
     def test_a_page_starts_after_the_frame_named_and_stops_at_the_limit(self):
         self.play()

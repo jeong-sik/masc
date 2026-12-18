@@ -26,7 +26,7 @@ function python(/** @type {string} */ code) {
 
 /** @returns {import('../trpg-table/screen/play.mjs').Die} */
 function die(/** @type {Partial<import('../trpg-table/screen/play.mjs').Die>} */ fields = {}) {
-  return { sides: 20, value: 15, round: 1, seat: 'trpg-brin', told: [], ...fields }
+  return { sides: 20, value: 15, round: 1, seat: 'trpg-brin', index: 0, told: [], ...fields }
 }
 
 /** @returns {import('../trpg-table/screen/play.mjs').Frame} */
@@ -51,6 +51,8 @@ test('a die tumbles the same way at every replay, and two dice tumble differentl
     Array.from({ length: 22 }, (_, step) => face(shown, step * 50, 1100).value)
   assert.deepEqual(at(die()), at(die()))
   assert.notDeepEqual(at(die()), at(die({ seat: 'trpg-kiri' })))
+  // The dice of one check are dice of their own too.
+  assert.notDeepEqual(at(die()), at(die({ index: 1 })))
 })
 
 test('the dice a line rolled are the ones the frame before did not show', () => {
@@ -62,6 +64,11 @@ test('the dice a line rolled are the ones the frame before did not show', () => 
   // The same seat in the next round rolled again.
   assert.deepEqual(rolled(frame(2, [brin, kiri]), frame(3, [brin, kiri, later])), [later])
   assert.deepEqual(rolled(frame(3, [brin, kiri, later]), frame(4, [later])), [])
+  // Each die of a check is new on the line that rolled the check, and only there.
+  const first = die({ round: 3 })
+  const second = die({ round: 3, index: 1, value: 2 })
+  assert.deepEqual(rolled(frame(4, [later]), frame(5, [later, first, second])), [first, second])
+  assert.deepEqual(rolled(frame(5, [later, first, second]), frame(6, [later, first, second])), [])
 })
 
 test('live follows the newest frame, and a replay keeps its place', () => {

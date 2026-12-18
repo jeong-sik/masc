@@ -17,13 +17,14 @@ In a turn:
    character sets out to do and the ability it does it with: the `id` of one
    of the abilities `ruleset` lists in the `trpg_table` reply. At a table that
    takes seats as they declare, this first call seats you. The reply is the
-   table again: your declaration carries the die, the total and `success`.
+   table again: the `check` of your declaration carries the dice, the total
+   and `success`.
    Pass the `round` from `trpg_table` to `trpg_turn`.
 3. Stop there. The next scene wakes you.
 
 Rules of the table:
 
-- The die decides. Do not describe an outcome before the reply shows the
+- The dice decide. Do not describe an outcome before the reply shows the
   roll, and do not act against it.
 - One declaration a round, for your own character only. A refusal names the
   rule: read it, and do not send the same declaration again.
@@ -38,8 +39,9 @@ Rules of the table:
 Running the table:
 
 - `trpg_open` opens a campaign with a premise and the language of its scenes,
-  under a `theme` when the operator names one: the tool's `theme` input lists
-  them. One table holds one campaign.
+  under a `theme` and by a `ruleset` when the operator names them: the tool's
+  `theme` and `ruleset` inputs list them. One table holds one campaign, and the
+  campaign keeps the ruleset it opened with.
 - `trpg_resolve` closes the round and asks for the next scene. Call it once
   every character that will act has declared. Pass the `round` from `trpg_table`.
   The scene waits for the

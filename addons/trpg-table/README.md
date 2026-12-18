@@ -64,9 +64,9 @@ with the reason until the scene is narrated.
 | Tool | Who calls | What it does |
 |---|---|---|
 | `trpg_table` | anyone at the table | The scene, the caller's character, the party and this round's declarations. `your_turn` says whether the table waits for the caller |
-| `trpg_turn` | a player | Declares what the character sets out to do and with which ability. The reply carries the roll |
+| `trpg_turn` | a player | Declares what the character sets out to do and with which ability. The reply carries the check: each die, the modifier, the total and `success` |
 | `trpg_resolve` | the game master | Closes the round |
-| `trpg_open` | the game master | Opens a campaign with a premise, a language and a theme |
+| `trpg_open` | the game master | Opens a campaign with a premise, a language, a theme and a ruleset |
 
 Both `trpg_turn` and `trpg_resolve` require the `round` returned by `trpg_table`.
 If the scene changed, read the new scene before deciding what to do.
@@ -94,7 +94,7 @@ keeps its shape whatever the font. It draws nothing until it has read the
 layout and the themes, and a read that fails is made again when the page next
 shows a frame.
 
-A campaign is opened under a theme and keeps it as a fact of the campaign.
+A campaign is opened under a theme, and its first line keeps the theme.
 The `theme` input of `trpg_open` lists the themes there are.
 `screen/themes.json` holds them once: what each one looks like (paper, inks,
 the cells of a bar, the mark of a rule, a motif and the dice), and which one a
@@ -104,13 +104,14 @@ reads there, and the page draws by the same file.
 ### Frames and replay
 
 A frame is the screen after one line of the log. The log is the only record:
-a frame is the fold of the lines up to it, and a die shows the value its
+a frame is the fold of the lines up to it, and each die shows the value its
 declaration logged. A replay rolls nothing.
 
 - Live: the page follows the newest frame through an event stream. The worker
   refreshes its frames after it answers each request, and the stream sends
-  what is new. A die the newest line rolled tumbles for about a second and
-  lands on the value the table rolled.
+  what is new. Each die the newest line rolled tumbles for about a second and
+  lands on the value the table rolled. A die is labelled with its seat and its
+  sides, and the last die of a check tells the check.
 - Replay: the deck plays the campaign from its first line, one frame at a
   time, at the speed chosen on it. It steps back and forth and scrubs, and
   past the newest frame it is live again. A jump shows the dice landed. The
@@ -179,26 +180,45 @@ One strict log at `<state>/trpg-table/log.jsonl` holds every fact: the party,
 each scene, each declaration with its roll, each question and answer. The
 events that belong together are one line, so a write a crash cuts short
 leaves nothing of itself behind. The worker lists the same request with the
-same body after a restart. The die of a declaration and the scores a seat is
-dealt are decided by the campaign, the round and the seat, so a restarted
+same body after a restart. The dice of a declaration and the scores a seat
+is dealt are decided by the campaign, the round and the seat, so a restarted
 worker rolls nothing again.
 
 The rules are data. Each file under `rulesets/` is one ruleset, named by its
-file, and `rulesets/index.json` names the one a campaign is played by. A
-ruleset names its abilities and how each reads in Korean and English, the
-range of a score, the modifier of each score, the dice a seat that joins by
-declaring is dealt, the die a check rolls, a character's hit points, how hard
-a check may be, how many hit points a scene may cost a seat, and the rules
-the game master is told. `rulesets/basic.json` holds the rules the table
-started with. A check is the roll plus the modifier against the scene's
-difficulty class. A scene gives a seat at most one item.
+file, and `rulesets/index.json` names the one a campaign that names none is
+played by. A ruleset names its abilities and how each reads in Korean and
+English, the range of a score, the modifier of each score, the dice a seat
+that joins by declaring is dealt, the dice a check rolls, a character's hit
+points, how hard a check may be, how many hit points a scene may cost a
+seat, and the rules the game master is told. `rulesets/basic.json` holds the
+rules the table started with. A check is the sum of its dice plus the
+modifier against the scene's difficulty class. A scene gives a seat at most
+one item.
+
+A campaign is opened by one ruleset, and its first line, `campaign_opened`,
+holds that ruleset whole. The campaign is played by what the log holds: a
+ruleset file changed or removed later does not change a campaign opened
+before. The log keeps each die of a check, the modifier and the difficulty
+class; the total and the outcome are read from them. The table is not read
+past a line that does not have this shape, or a ruleset the package would
+refuse: the worker keeps running, and every call answers with an error that
+names the line and what is wrong with it. A log written before this shape
+stops at its first line.
 
 The worker reads every ruleset as it starts and does not start when one is
 not a ruleset: a field is missing or unknown, an ability is named twice, the
 modifiers leave a score out or fall as the score rises, the deal reaches
-past the scores, a range is upside down, or a scene could heal. The host
-checks the model's answer against `schemas/narrate.json` too, so its ranges
-hold those of every ruleset; a ruleset reaching past them stops the worker.
+past the scores, a range is upside down, a check rolls no die or a die of
+fewer than two sides, or a scene could heal. The host checks the model's
+answer against `schemas/narrate.json` too, so its ranges hold those of every
+ruleset; a ruleset reaching past them stops the worker, and a log whose
+ruleset reaches past them is not read. Narrowing those ranges in a later
+package therefore leaves every campaign opened with wider ones unreadable.
+Each narration request also carries that schema with the difficulty class
+and the hit points of a scene narrowed to the campaign's ruleset, and the
+host checks the answer against it. The schema is part of the request, so a
+change to `schemas/narrate.json` changes the body of a narration still
+pending, as a change to the prompt does.
 
 No tool or action schema names an ability or a score's range: the host keeps
 those schemas from the worker's start. An ability is a non-blank id, scores

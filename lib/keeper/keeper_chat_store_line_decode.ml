@@ -406,15 +406,20 @@ let parse_json_decoded ~file_path json : parsed_line =
             ~detail;
           None, Some (Invalid_row_contract detail)
         in
-        match scanned.dashboard_sender, speaker with
-        | None, (Some _ | None) -> None, None
-        | Some (`String value), Some { speaker_authority = Owner; _ } ->
-          (match Authz_types.User_id.of_string value with
-           | Ok person -> Some person, None
-           | Error error -> refuse (Authz_id.error_to_string error))
-        | Some (`String (_ : string)), Some { speaker_authority = Keeper | External | Agent_session; _ }
-        | Some (`String (_ : string)), None -> refuse "on a line that is not an owner's"
-        | Some (_ : Yojson.Safe.t), (Some _ | None) -> refuse "is not a string"
+        match scanned.dashboard_sender with
+        | None -> None, None
+        | Some (`String value) ->
+          (match speaker, speaker_error with
+           | Some { speaker_authority = Owner; _ }, (Some _ | None) ->
+             (match Authz_types.User_id.of_string value with
+              | Ok person -> Some person, None
+              | Error error -> refuse (Authz_id.error_to_string error))
+           | Some { speaker_authority = Keeper | External | Agent_session; _ }, (Some _ | None)
+           | None, None -> refuse "on a line that is not an owner's"
+           (* The speaker's own error was reported and is the row's strict
+              cause; the field is dropped with it. *)
+           | None, Some (_ : strict_decode_cause) -> None, None)
+        | Some (_ : Yojson.Safe.t) -> refuse "is not a string"
       in
       let strict_decode_error =
         match surface_error, speaker_error with

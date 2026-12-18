@@ -21,8 +21,8 @@ let opt_string_field key = function
    §3.1), and for a Slack line the room it was written in: a channel grant
    admits its writers there only. A connector row names an account, the Slack
    one with the writer's workspace the row kept. A dashboard row names the
-   masc person its route verified, when it kept one. A Keeper's or an agent session's row has no identity
-   that a link or grant could find. *)
+   masc person its route verified, when it kept one. A Keeper's or an agent
+   session's row has no identity that a link or grant could find. *)
 let row_identity (m : Store.chat_message) =
   match m.speaker with
   | None -> Outside_text_laws.Unknown_writer, None

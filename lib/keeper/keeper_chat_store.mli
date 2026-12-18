@@ -252,8 +252,9 @@ type chat_message = Keeper_chat_types.chat_message = {
           Only an [Owner] line those routes received keeps one: a Dashboard
           line, or a Gate line a dashboard client sent with a channel label.
           [None] for a service credential, on every other line, and on rows
-          written before this field. A stored value that is not a user id is
-          reported and read as [None]. *)
+          written before this field. A stored value that is not a user id,
+          or one on a line that is not an [Owner]'s, is reported and read as
+          [None], and the fail-closed reads refuse the transcript. *)
   speaker : speaker option;
       (** Present on user lines; [None] on lines written before this
           field existed, tool/assistant lines, and lines whose persisted

@@ -14,5 +14,7 @@
   `linked_person` for another. A dashboard row written before keeps none and
   still reads as `unknown`, as does one sent with a service credential.
   A stored value that is not a user id, or one on a line that is not an
-  owner's, is reported; the fail-closed transcript read refuses it and the
-  other reads keep the line without it. (#PENDING)
+  owner's, is reported; the fail-closed reads of that Keeper's history (the
+  dashboard history page among them) refuse it, as they refuse an unknown
+  `speaker_authority`, and the other reads keep the line without it.
+  (#PENDING)

@@ -865,70 +865,123 @@ let require_recorded_instance (r : chain_receipt) ~instance_id =
          r.instance_id
          instance_id)
 
-let mark_dispatched_to_worker ~masc_dir ~request_id ~instance_id =
-  let* (existing : chain_receipt) =
-    require_existing_receipt ~masc_dir ~request_id
-  in
-  let* () = require_recorded_instance existing ~instance_id in
-  match existing.phase with
-  | Preparing_dispatch ->
-    let (updated : chain_receipt) =
-      { existing with phase = Dispatched_to_worker }
+(* The laws Rocq extracts from proofs/patchbay_addon_chain pick a receipt's
+   next phase and what an open receipt owes. A function below that moves a
+   receipt reads it, asks the laws, and writes the phase they answer. *)
+module Laws = Patchbay_addon_chain_laws
+
+(* The laws compare a confirmed outcome by its digest and an aborted one by
+   its reason. They keep no clock. *)
+let law_outcome = function
+  | Action_confirmed { result_revision_digest } ->
+    Laws.Action_confirmed result_revision_digest
+  | Action_aborted { reason } -> Laws.Action_aborted reason
+
+let outcome_of_law = function
+  | Laws.Action_confirmed result_revision_digest ->
+    Action_confirmed { result_revision_digest }
+  | Laws.Action_aborted reason -> Action_aborted { reason }
+
+let law_phase = function
+  | Preparing_dispatch -> Laws.Preparing_dispatch
+  | Dispatched_to_worker -> Laws.Dispatched_to_worker
+  | Settled_pending_emit { outcome; settled_at = _ } ->
+    Laws.Settled_pending_emit (law_outcome outcome)
+  | Emitted outcome -> Laws.Emitted (law_outcome outcome)
+
+(* [settled_at] dates an outcome the step records. A caller with no time to
+   give is refused a step that records one. *)
+let phase_of_law ~request_id ~settled_at = function
+  | Laws.Preparing_dispatch -> Ok Preparing_dispatch
+  | Laws.Dispatched_to_worker -> Ok Dispatched_to_worker
+  | Laws.Emitted outcome -> Ok (Emitted (outcome_of_law outcome))
+  | Laws.Settled_pending_emit outcome ->
+    (match settled_at with
+     | Some settled_at ->
+       Ok (Settled_pending_emit { outcome = outcome_of_law outcome; settled_at })
+     | None ->
+       Error
+         (Printf.sprintf
+            "addon chain receipt %s would record an outcome with no time to \
+             date it"
+            request_id))
+
+let format_abort_reason ~tag = function
+  | None -> tag
+  | Some detail -> tag ^ ":" ^ detail
+
+(* The reason the ledger keeps for an ending the Lane reports starts with the
+   name of the Lane's state. *)
+let outcome_unknown_tag = "outcome_unknown"
+
+let law_worker = function
+  | Worker_queued -> Laws.Worker_queued
+  | Worker_running -> Laws.Worker_running
+  | Worker_confirmed { result_json = _; result_revision_digest } ->
+    Laws.Worker_confirmed result_revision_digest
+  | Worker_failed_before_effect detail ->
+    Laws.Worker_failed_before_effect
+      (format_abort_reason ~tag:"failed_before_effect" detail)
+  | Worker_outcome_unknown detail ->
+    Laws.Worker_outcome_unknown
+      (format_abort_reason ~tag:outcome_unknown_tag detail)
+
+(* Writes the phase the laws moved [existing] to. [refused] words a step they
+   turn down. *)
+let write_step ~masc_dir ~settled_at ~refused (existing : chain_receipt) =
+  function
+  | Laws.Stays -> Ok existing
+  | Laws.Conflict -> Error (refused ())
+  | Laws.Moves after ->
+    let* phase =
+      phase_of_law ~request_id:existing.request_id ~settled_at after
     in
+    let (updated : chain_receipt) = { existing with phase } in
     let* () = write_receipt_atomic ~masc_dir updated in
     Ok updated
-  | Dispatched_to_worker -> Ok existing
-  | Settled_pending_emit _ | Emitted _ ->
-    Error
-      (Printf.sprintf
-         "addon chain receipt %s already terminal; cannot mark dispatched"
-         request_id)
 
 let abort_before_worker ~masc_dir ~now ~request_id ~reason =
   let* () = require_non_blank ~field:"reason" reason in
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
   in
-  let outcome = Action_aborted { reason } in
-  let refused () =
-    Error
-      (Printf.sprintf
-         "cannot abort_before_worker for addon chain receipt %s in current phase"
-         request_id)
-  in
-  match existing.phase with
-  | Preparing_dispatch ->
-    let (updated : chain_receipt) =
-      { existing with
-        phase = Settled_pending_emit { outcome; settled_at = now }
-      }
-    in
-    let* () = write_receipt_atomic ~masc_dir updated in
-    Ok updated
-  | Settled_pending_emit { outcome = previous; settled_at = _ } ->
-    if equal_terminal_outcome previous outcome then Ok existing else refused ()
-  | Dispatched_to_worker | Emitted _ -> refused ()
+  write_step
+    ~masc_dir
+    ~settled_at:(Some now)
+    ~refused:(fun () ->
+      Printf.sprintf
+        "cannot abort_before_worker for addon chain receipt %s in current phase"
+        request_id)
+    existing
+    (Laws.abort_before_worker
+       String.equal
+       String.equal
+       (law_phase existing.phase)
+       reason)
 
 type settlement_result =
   | Still_in_progress of chain_receipt
   | Settled_ready of chain_receipt
 
-let format_abort_reason ~tag = function
-  | None -> tag
-  | Some detail -> tag ^ ":" ^ detail
+(* A receipt the laws still send to its worker is in progress. *)
+let settlement_of (receipt : chain_receipt) =
+  match Laws.owed_step (law_phase receipt.phase) with
+  | Laws.Reconcile_preparing | Laws.Poll_worker_status ->
+    Still_in_progress receipt
+  | Laws.Publish_completed _ | Laws.Finalize_aborted | Laws.Nothing_owed ->
+    Settled_ready receipt
 
-let terminal_outcome_of_worker_state = function
-  | Worker_queued | Worker_running -> None
-  | Worker_confirmed { result_json = _; result_revision_digest } ->
-    Some (Action_confirmed { result_revision_digest })
-  | Worker_failed_before_effect detail ->
-    Some
-      (Action_aborted
-         { reason = format_abort_reason ~tag:"failed_before_effect" detail })
-  | Worker_outcome_unknown detail ->
-    Some
-      (Action_aborted
-         { reason = format_abort_reason ~tag:"outcome_unknown" detail })
+(* The laws turn a worker's answer down without saying why. A closed receipt
+   answers that it is already emitted. Any other refusal is an answer that
+   differs from the outcome on record. *)
+let settlement_refused (existing : chain_receipt) () =
+  match existing.phase with
+  | Emitted _ ->
+    Printf.sprintf "addon chain receipt %s already emitted" existing.request_id
+  | Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _ ->
+    Printf.sprintf
+      "conflicting terminal settlement for addon chain receipt %s"
+      existing.request_id
 
 let settle_from_worker_state ~masc_dir ~now ~request_id ~instance_id
     ~worker_state =
@@ -936,53 +989,56 @@ let settle_from_worker_state ~masc_dir ~now ~request_id ~instance_id
     require_existing_receipt ~masc_dir ~request_id
   in
   let* () = require_recorded_instance existing ~instance_id in
-  let write phase =
-    let (updated : chain_receipt) = { existing with phase } in
-    let* () = write_receipt_atomic ~masc_dir updated in
-    Ok updated
+  let* moved =
+    write_step
+      ~masc_dir
+      ~settled_at:(Some now)
+      ~refused:(settlement_refused existing)
+      existing
+      (Laws.settle
+         String.equal
+         String.equal
+         (law_phase existing.phase)
+         (law_worker worker_state))
   in
-  match existing.phase, terminal_outcome_of_worker_state worker_state with
-  | Preparing_dispatch, None ->
-    let* updated = write Dispatched_to_worker in
-    Ok (Still_in_progress updated)
-  | Dispatched_to_worker, None -> Ok (Still_in_progress existing)
-  | (Preparing_dispatch | Dispatched_to_worker), Some outcome ->
-    let* updated = write (Settled_pending_emit { outcome; settled_at = now }) in
-    Ok (Settled_ready updated)
-  | Settled_pending_emit { outcome = previous; settled_at = _ }, Some outcome ->
-    if equal_terminal_outcome previous outcome
-    then Ok (Settled_ready existing)
-    else
-      Error
-        (Printf.sprintf
-           "conflicting terminal settlement for addon chain receipt %s"
-           request_id)
-  | Settled_pending_emit _, None ->
-    Error
-      (Printf.sprintf
-         "conflicting terminal settlement for addon chain receipt %s"
-         request_id)
-  | Emitted _, (Some _ | None) ->
-    Error
-      (Printf.sprintf "addon chain receipt %s already emitted" request_id)
+  Ok (settlement_of moved)
+
+let read_worker ~masc_dir ~now ~request_id ~instance_id ~never_reached
+    ~no_longer_held worker_state =
+  let* () = require_non_blank ~field:"never_reached" never_reached in
+  let* (existing : chain_receipt) =
+    require_existing_receipt ~masc_dir ~request_id
+  in
+  let* () = require_recorded_instance existing ~instance_id in
+  let* moved =
+    write_step
+      ~masc_dir
+      ~settled_at:(Some now)
+      ~refused:(settlement_refused existing)
+      existing
+      (Laws.read
+         String.equal
+         String.equal
+         never_reached
+         (format_abort_reason ~tag:outcome_unknown_tag (Some no_longer_held))
+         (law_phase existing.phase)
+         (Option.map law_worker worker_state))
+  in
+  Ok (settlement_of moved)
 
 let mark_emitted ~masc_dir ~request_id =
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
   in
-  match existing.phase with
-  | Preparing_dispatch | Dispatched_to_worker ->
-    Error
-      (Printf.sprintf
-         "cannot mark addon chain receipt %s emitted before worker settles"
-         request_id)
-  | Settled_pending_emit { outcome; settled_at = _ } ->
-    let (updated : chain_receipt) =
-      { existing with phase = Emitted outcome }
-    in
-    let* () = write_receipt_atomic ~masc_dir updated in
-    Ok updated
-  | Emitted _ -> Ok existing
+  write_step
+    ~masc_dir
+    ~settled_at:None
+    ~refused:(fun () ->
+      Printf.sprintf
+        "cannot mark addon chain receipt %s emitted before worker settles"
+        request_id)
+    existing
+    (Laws.mark_emitted (law_phase existing.phase))
 
 type recovery_action =
   | Reconcile_preparing of chain_receipt
@@ -1004,13 +1060,26 @@ let is_receipt_json_file name =
   && Filename.check_suffix name ".json"
   && not (Filename.check_suffix name ".tmp.json")
 
-let owed_step (receipt : chain_receipt) =
+(* The laws name the digest a completed signal carries. The time its outcome
+   was recorded stays in the receipt, which holds it while the signal is
+   owed. *)
+let settled_time (receipt : chain_receipt) =
   match receipt.phase with
-  | Emitted _ -> Ok None
-  | Preparing_dispatch -> Ok (Some (Reconcile_preparing receipt))
-  | Dispatched_to_worker -> Ok (Some (Poll_worker_status receipt))
-  | Settled_pending_emit
-      { outcome = Action_confirmed { result_revision_digest }; settled_at } ->
+  | Settled_pending_emit { outcome = _; settled_at } -> Ok settled_at
+  | Preparing_dispatch | Dispatched_to_worker | Emitted _ ->
+    Error
+      (Printf.sprintf
+         "addon chain receipt %s holds no settlement time"
+         receipt.request_id)
+
+let owed_step (receipt : chain_receipt) =
+  match Laws.owed_step (law_phase receipt.phase) with
+  | Laws.Nothing_owed -> Ok None
+  | Laws.Reconcile_preparing -> Ok (Some (Reconcile_preparing receipt))
+  | Laws.Poll_worker_status -> Ok (Some (Poll_worker_status receipt))
+  | Laws.Finalize_aborted -> Ok (Some (Finalize_aborted receipt))
+  | Laws.Publish_completed result_revision_digest ->
+    let* settled_at = settled_time receipt in
     let* output_ref =
       make_action_completed_ref
         ~run_id:receipt.run_id
@@ -1031,8 +1100,6 @@ let owed_step (receipt : chain_receipt) =
     Ok
       (Some
          (Reemit_action_completed { receipt; out_jack; output_ref; settled_at }))
-  | Settled_pending_emit { outcome = Action_aborted _; settled_at = _ } ->
-    Ok (Some (Finalize_aborted receipt))
 
 let recover_file ~masc_dir file =
   let stem = Filename.chop_suffix file ".json" in

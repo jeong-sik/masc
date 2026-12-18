@@ -453,14 +453,18 @@ let test_chain_receipt_lifecycle_and_recovery () =
     let (r_poll : AC.chain_receipt) =
       acquire ~request_id:(request_id_of_char 'b') ~cable_id:"c-poll" ~subject_key:"t2"
     in
-    let (r_poll : AC.chain_receipt) =
-      expect_ok
-        "mark_dispatched"
-        (AC.mark_dispatched_to_worker
-           ~masc_dir
-           ~request_id:r_poll.AC.request_id
-           ~instance_id:"inst-1")
-    in
+    (match
+       expect_ok
+         "the worker queued it"
+         (AC.settle_from_worker_state
+            ~masc_dir
+            ~now:test_now
+            ~request_id:r_poll.AC.request_id
+            ~instance_id:"inst-1"
+            ~worker_state:AC.Worker_queued)
+     with
+     | AC.Still_in_progress _ -> ()
+     | AC.Settled_ready _ -> Alcotest.fail "expected Still_in_progress");
     ignore
       (expect_error
          "cannot mark Dispatched emitted"
@@ -472,10 +476,12 @@ let test_chain_receipt_lifecycle_and_recovery () =
     let _ =
       expect_ok
         "dispatch conf"
-        (AC.mark_dispatched_to_worker
+        (AC.settle_from_worker_state
            ~masc_dir
+           ~now:test_now
            ~request_id:r_conf.AC.request_id
-           ~instance_id:"inst-1")
+           ~instance_id:"inst-1"
+           ~worker_state:AC.Worker_queued)
     in
     (match
        expect_ok
@@ -705,10 +711,12 @@ let test_interrupted_dispatch_keeps_its_instance () =
     ignore
       (expect_error
          "another instance cannot be marked dispatched"
-         (AC.mark_dispatched_to_worker
+         (AC.settle_from_worker_state
             ~masc_dir
+            ~now:test_now
             ~request_id:req_held
-            ~instance_id:"inst-new"));
+            ~instance_id:"inst-new"
+            ~worker_state:AC.Worker_queued));
     Alcotest.(check bool)
       "refusals left the receipt as it was"
       true

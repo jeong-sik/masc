@@ -228,21 +228,18 @@ val build_act_request :
     object ([instance_id], [request_id]) for the receipt's own instance. *)
 val build_action_status_request : receipt:chain_receipt -> Yojson.Safe.t
 
-(** {1 Moving a receipt forward} *)
+(** {1 Moving a receipt forward}
 
-(** Records that the receipt's instance accepted [Act]. [instance_id] must be
-    the recorded one. Idempotent. *)
-val mark_dispatched_to_worker :
-  masc_dir:string ->
-  request_id:string ->
-  instance_id:string ->
-  (chain_receipt, string) result
+    The laws Rocq extracts from [proofs/patchbay_addon_chain] into
+    [Patchbay_addon_chain_laws] pick a receipt's next phase and what an open
+    receipt owes. A function that moves a receipt reads it, asks them, and
+    writes the phase they answer. [now] dates an outcome the call records. *)
 
 (** Closes a [Preparing_dispatch] receipt as aborted. Use it only when the
-    recorded instance does not hold the request: [Act] was refused, or
-    [Action_status] answers that the request is unknown. [Lane_addon_runtime]
-    stores its own receipt before it queues an action, so a request it does not
-    know had no effect. Idempotent for the same [reason]. *)
+    request had no effect on a worker: for example it could not be built, or
+    the Lane turned [Act] down before storing anything. {!read_worker} closes
+    such a receipt the same way when [Action_status] finds no such request.
+    Idempotent for the same [reason]. *)
 val abort_before_worker :
   masc_dir:string ->
   now:float ->
@@ -254,19 +251,50 @@ type settlement_result =
   | Still_in_progress of chain_receipt
   | Settled_ready of chain_receipt
 
-(** Applies a decoded {!lane_worker_state} from [Act] or [Action_status].
-    [instance_id] is the instance that answered and must be the recorded one:
-    another instance's state is an [Error] in every phase. A [Preparing_dispatch]
-    receipt whose worker turns out to hold the request moves forward the same
-    way. [Worker_outcome_unknown] closes the receipt as aborted and is never
-    retried. [now] becomes [settled_at] when this call records the outcome; a
-    receipt that already holds the same outcome keeps its first time. *)
+(** Applies a decoded {!lane_worker_state} that the receipt's instance
+    answered. [instance_id] is that instance and must be the recorded one:
+    another instance's state is an [Error] in every phase. A
+    [Preparing_dispatch] receipt whose worker turns out to hold the request
+    moves to [Dispatched_to_worker], or straight to the outcome the worker
+    reports. [Worker_outcome_unknown] closes the receipt as aborted and is
+    never retried. [now] becomes [settled_at] when this call records the
+    outcome; a receipt that already holds the same outcome keeps its first
+    time. *)
 val settle_from_worker_state :
   masc_dir:string ->
   now:float ->
   request_id:string ->
   instance_id:string ->
   worker_state:lane_worker_state ->
+  (settlement_result, string) result
+
+(** Applies what [Action_status] read from the receipt's instance: [None]
+    when that instance holds no such request. [instance_id] is the instance
+    that was read and must be the recorded one.
+
+    The reading moves a [Preparing_dispatch] or [Dispatched_to_worker]
+    receipt as {!settle_from_worker_state} does. With no reading, a
+    [Preparing_dispatch] receipt closes as aborted with the reason
+    [never_reached]: [Lane_addon_runtime] stores its own receipt before it
+    queues an action, so a request it does not know had no effect. A
+    [Dispatched_to_worker] receipt closes as aborted with the reason
+    [outcome_unknown:<no_longer_held>], and the request is not sent again. A
+    receipt that already holds its outcome stays as it is, whatever was
+    read.
+
+    The caller keeps the receipt from moving between [Action_status] and
+    this call; the host holds one lock across both. A reading taken before
+    the receipt moved would decide a phase it does not describe.
+
+    A blank [never_reached] is an [Error]. *)
+val read_worker :
+  masc_dir:string ->
+  now:float ->
+  request_id:string ->
+  instance_id:string ->
+  never_reached:string ->
+  no_longer_held:string ->
+  lane_worker_state option ->
   (settlement_result, string) result
 
 (** Transitions [Settled_pending_emit] to [Emitted] after publishing the
@@ -279,11 +307,10 @@ val mark_emitted :
 (** What a restart owes one receipt file. *)
 type recovery_action =
   | Reconcile_preparing of chain_receipt
-      (** Ask [Action_status] of the receipt's instance. A known request goes
-          to {!settle_from_worker_state}; an unknown one to
-          {!abort_before_worker}. *)
+      (** Ask [Action_status] of the receipt's instance and give the reading
+          to {!read_worker}. *)
   | Poll_worker_status of chain_receipt
-      (** Ask [Action_status] of the receipt's instance. *)
+      (** The same, for a request the worker once held. *)
   | Reemit_action_completed of
       { receipt : chain_receipt
       ; out_jack : Patchbay_first_class.out_jack

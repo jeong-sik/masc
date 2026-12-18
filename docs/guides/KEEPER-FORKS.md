@@ -46,10 +46,11 @@ dispatching. `pending` lists the private proposals visible in this
 conversation. For a single such proposal
 supply its `fork_id`. Its `started_at` is the last claim time.
 `keeper_fork_cancel` takes the same ID. They cannot look up or cancel an
-individual invitation. `keeper_fork` appears for an operator Keeper that
-can fork, when the turn has a single destination. `keeper_fork_status` and
-`keeper_fork_cancel` appear for every operator Keeper, so forks started
-before a model change stay reachable. A new tool call creates new work. Replaying
+individual invitation. All three tools appear only while the workspace fork
+scheduler runs and the turn has a single destination. `keeper_fork` also
+needs an operator Keeper that can fork. `keeper_fork_status` and
+`keeper_fork_cancel` need only an operator Keeper, so forks started before
+a model change stay reachable. A new tool call creates new work. Replaying
 the original tool invocation retains the original basis. A different input
 under the same identity is a conflict. The parent continues working after
 admission. Completion arrives as a stimulus.

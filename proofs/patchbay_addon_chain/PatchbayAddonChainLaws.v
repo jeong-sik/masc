@@ -3,10 +3,10 @@
     One ledger file belongs to one request, fixed to the worker lifetime it
     was first sent to. This module is the table of the ledger's steps.
 
-    The table is read from [lib/patchbay_addon/patchbay_addon_chain.ml]:
-    [settle_from_worker_state], [abort_before_worker], [mark_emitted] and
-    [owed_step], and from [advance] in
-    [lib/patchbay_addon/patchbay_addon_driver.ml].
+    [lib/patchbay_addon/patchbay_addon_chain.ml] calls the extracted table
+    for each step: [settle_from_worker_state], [abort_before_worker],
+    [mark_emitted], [owed_step], and [read_worker] with what
+    [lib/patchbay_addon/patchbay_addon_driver.ml] read from the Lane.
 
     Design: docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md
     §3.1 gives the two tables, §3.2 the rules. *)
@@ -125,8 +125,8 @@ Section Ledger.
     | Emitted _ => Nothing_owed
     end.
 
-  (** [Patchbay_addon_driver.advance]: a ledger that still waits on the Lane
-      reads its receipt. [None] is a Lane that holds no receipt for the
+  (** [Patchbay_addon_chain.read_worker]: a ledger that still waits on the
+      Lane reads its receipt. [None] is a Lane that holds no receipt for the
       request, and [never_reached] and [no_longer_held] are the two reasons
       the host writes then. *)
   Definition read (never_reached no_longer_held : R) (p : phase)

@@ -141,9 +141,10 @@ val clear_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t 
 val set_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> string list -> unit
 val peek_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> unit -> string list
 (** The attachment ids the exact invocation stored
-    ({!Keeper_tool_execution.made_attachments}). They share the lifetime of
-    the retained references and are cleared by [clear_retained_artifacts]
-    after the row commits. *)
+    ({!Keeper_tool_execution.made_attachments}). Setting [[]] forgets the ids
+    set before for that invocation. They share the lifetime of the retained
+    references and are cleared by [clear_retained_artifacts] after the row
+    commits. *)
 
 val made_attachments_of_row : Yojson.Safe.t -> (string list, string) result
 (** The attachment ids a committed row says its call stored, in order. A row

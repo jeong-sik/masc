@@ -4,8 +4,10 @@
  *
  * The schema lists every declared lane and every enabled runtime, a few
  * hundred values. The field shows the value it holds and a button. The button
- * opens a search over the lanes and runtimes known to answer
- * (runtime-target-offer.ts); nothing else is listed. Standing comes from
+ * opens the lanes and runtimes known to answer (runtime-target-offer.ts). A
+ * search also lists what is not known to answer, apart and with its reason:
+ * after a restart nothing reads verified, and a runtime never called never
+ * would, so without it the field could not reach them. Standing comes from
  * the server (runtime-resolved), read through the shared `runtime:resolved`
  * cache entry. Until that document is read, the runtime select every other
  * `runtime_target` field uses stands in; it says when the read failed.
@@ -21,7 +23,7 @@ import {
   RuntimeTargetSelect,
   type RuntimeControlLabel,
 } from '../runtime/runtime-target-select'
-import { runtimeTargetOffer } from '../runtime/runtime-target-offer'
+import { runtimeTargetOffer, targetChoiceId, type TargetChoice } from '../runtime/runtime-target-offer'
 import { choiceRow, currentValue } from './keeper-runtime-picker-rows'
 import { useRuntimeResolved } from './keeper-runtime-resolved'
 import './keeper-runtime-picker.css'
@@ -61,7 +63,21 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
     [props.choices, resolved, props.value, props.saved, query],
   )
 
-  const first = view?.lanes[0]?.id ?? view?.runtimes[0]?.id ?? ''
+  // Not known to answer: listed only once a name is searched, so the list a
+  // person opens still leads with what works.
+  const searching = query.trim() !== ''
+  const unconfirmed = useMemo<readonly TargetChoice[]>(
+    () =>
+      view === null || !searching
+        ? []
+        : [
+            ...view.unconfirmedLanes.map((lane) => ({ kind: 'lane', lane }) as const),
+            ...view.unconfirmedRuntimes.map((runtime) => ({ kind: 'runtime', runtime }) as const),
+          ],
+    [view, searching],
+  )
+
+  const first = view?.lanes[0]?.id ?? view?.runtimes[0]?.id ?? (unconfirmed[0] === undefined ? '' : targetChoiceId(unconfirmed[0]))
   const button = useRovingButtons(first, searchRef)
 
   useLayoutEffect(() => {
@@ -122,7 +138,7 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
       focusNavigationControl(event, selector, 'vertical')
     }
   }
-  const nothingVerified = view.lanes.length === 0 && view.runtimes.length === 0
+  const nothingListed = view.lanes.length === 0 && view.runtimes.length === 0 && unconfirmed.length === 0
   const refreshFailed = resolvedObs.kind === 'value' && resolvedObs.refreshError !== undefined
 
   return html`
@@ -164,12 +180,12 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
             onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
           />
           <div className="kp-rtpick-sub" id=${`${panelId}-hint`}>
-            ↑↓ 이동 · Enter 선택 · Esc 닫기
+            이름으로 찾으면 응답 확인 전인 것도 나와요 · ↑↓ 이동 · Enter 선택 · Esc 닫기
           </div>
-          <div role="status" className=${nothingVerified ? 'kp-rtpick-sub' : 'sr-only'}>
-            ${nothingVerified
-              ? query.trim() === '' ? '응답이 확인된 레인·런타임이 없어요.' : '찾는 이름 중 응답이 확인된 것이 없어요.'
-              : `레인 ${view.lanes.length}개 · 런타임 ${view.runtimes.length}개`}
+          <div role="status" className=${nothingListed ? 'kp-rtpick-sub' : 'sr-only'}>
+            ${nothingListed
+              ? searching ? '찾는 이름이 없어요.' : '응답이 확인된 레인·런타임이 없어요.'
+              : `레인 ${view.lanes.length}개 · 런타임 ${view.runtimes.length}개 · 응답 확인 전 ${unconfirmed.length}개`}
           </div>
           <div className="kp-rtpick-scroll" role="toolbar" aria-orientation="vertical" aria-label="런타임 검색 결과">
             ${view.lanes.length > 0 && html`
@@ -182,6 +198,12 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
               <section aria-label="런타임">
                 <h4 className="kp-rtpick-head">런타임</h4>
                 <ul className="kp-rtpick-list">${view.runtimes.map((runtime) => choiceRow({ kind: 'runtime', runtime }, props.value, pick, button))}</ul>
+              </section>
+            `}
+            ${unconfirmed.length > 0 && html`
+              <section aria-label="응답 확인 전">
+                <h4 className="kp-rtpick-head">응답 확인 전</h4>
+                <ul className="kp-rtpick-list">${unconfirmed.map((choice) => choiceRow(choice, props.value, pick, button))}</ul>
               </section>
             `}
           </div>

@@ -34,12 +34,12 @@ const document = {
   assignments: [],
 }
 
-function drawSelect(value: string) {
+function drawSelect(value: string, values: readonly string[] = ['rt-a', 'rt-b']) {
   return render(html`
     <${RuntimeTargetSelect}
       className="kp-input"
       label="runtime"
-      values=${['rt-a', 'rt-b']}
+      values=${values}
       value=${value}
       emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
       emptySelectable=${false}
@@ -89,6 +89,24 @@ describe('RuntimeTargetSelect', () => {
 
     await waitFor(() => expect(select.querySelector('optgroup')).not.toBeNull())
     expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'rt-b'])
+  })
+
+  // A select has no search, so a declared lane not known to answer is offered
+  // in a group of its own: without it, nothing new could be assigned here
+  // until something had called it.
+  it('offers a declared lane not known to answer in its own group', async () => {
+    const withLane = { ...document, lanes: [{ id: 'lane-a', declared: true, runtime_ids: ['rt-a'] }] }
+    vi.stubGlobal('fetch', vi.fn(async () => json(runtimeResolvedGqlBody(withLane))))
+    const view = drawSelect('', ['rt-a', 'rt-b', 'lane-a'])
+    const select = view.getByLabelText('runtime') as HTMLSelectElement
+
+    await waitFor(() => expect(select.querySelector('option[value="lane-a"]')).not.toBeNull())
+    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'rt-b', 'lane-a'])
+    const groups = [...select.querySelectorAll('optgroup')]
+    expect(groups.find((group) => group.querySelector('option[value="rt-b"]'))).not.toBe(
+      groups.find((group) => group.querySelector('option[value="lane-a"]')),
+    )
+    expect(view.queryByRole('status')).toBeNull()
   })
 
   // The server keeps answers in process memory, so after a restart nothing

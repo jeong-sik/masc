@@ -1,6 +1,7 @@
 /* Keeper runtime picker (keeper-runtime-picker.ts): the value the field holds
-   and a button; the button opens a search over the lanes and runtimes known
-   to answer. The picker takes the whole field row so the open list has room. */
+   and a button; the button opens the lanes and runtimes known to answer, and a
+   search adds what is not. The picker takes the whole field row so the open
+   list has room. */
 
 .kp-field-row > .kp-rtpick {
   grid-column: 1 / -1;
@@ -77,8 +78,9 @@
 
 .kp-rtpick-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--sp-2);
+  gap: var(--sp-1) var(--sp-2);
   width: 100%;
   min-height: var(--btn-h, 32px);
   padding: var(--sp-1) var(--sp-2);

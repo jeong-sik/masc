@@ -2,15 +2,18 @@
  * What a runtime field offers: a Keeper's runtime, the default route, a media
  * override.
  *
- * A person on such a field decides one thing: switch to something that works,
- * or not. So a field offers only what is known to answer: a runtime the server
- * has seen answer (standing `verified`, RFC
+ * A person on such a field mostly switches to something that works. So a field
+ * leads with what is known to answer: a runtime the server has seen answer
+ * (standing `verified`, RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free D4), and a declared
- * lane with at least one such runtime. Held-back, never-answered and
- * undocumented values are not offered; the value a field holds is described
- * whatever it is. A runtime first gets an answer when a Keeper calls it
- * through a lane declaration or `runtime.toml`. Standing comes from
- * GET /api/v1/runtime/resolved.
+ * lane with at least one such runtime.
+ *
+ * What is not known to answer is offered apart, with its reason. The server
+ * keeps answers in process memory, so after a restart nothing reads verified,
+ * and a runtime never called (a new account, a lane just edited) never would:
+ * hiding them left a field nothing to pick. Undocumented values are not
+ * offered; the value a field holds is described whatever it is. Standing
+ * comes from GET /api/v1/runtime/resolved.
  */
 
 import { standingShortLabel } from './standing-view'
@@ -18,6 +21,8 @@ import type { RuntimeResolution, RuntimeResolvedPayload, RuntimeStanding } from 
 
 const UNKNOWN_STANDING = '상태 모름'
 const NO_ANSWERING_RUNTIME = '확인된 런타임 없음'
+/** How many distinct models a lane line names before it counts the rest. */
+const LANE_MODELS_SHOWN = 3
 
 export interface TargetRuntime {
   readonly id: string
@@ -49,6 +54,10 @@ export interface RuntimeTargetOffer {
   readonly lanes: readonly TargetLane[]
   /** Runtimes known to answer. */
   readonly runtimes: readonly TargetRuntime[]
+  /** Declared lanes with no runtime known to answer. */
+  readonly unconfirmedLanes: readonly TargetLane[]
+  /** Runtimes not known to answer. */
+  readonly unconfirmedRuntimes: readonly TargetRuntime[]
 }
 
 export function targetChoiceId(choice: TargetChoice): string {
@@ -81,6 +90,15 @@ export function targetChoiceLabel(choice: TargetChoice): string {
     case 'unknown':
       return choice.id
   }
+}
+
+/** The models a lane walks, head first, each named once: what the lane is,
+ *  whatever its name says. Empty when the document knows none of them. */
+export function laneModelsLabel(lane: TargetLane): string {
+  const models = [...new Set(lane.runtimes.map((rt) => rt.model))]
+  const shown = models.slice(0, LANE_MODELS_SHOWN).join(' → ')
+  const rest = models.length - LANE_MODELS_SHOWN
+  return rest > 0 ? `${shown} 외 ${rest}개` : shown
 }
 
 /** Why a value is not known to answer, or `null` when it is. */
@@ -131,8 +149,9 @@ export function describeRuntimeTarget(resolved: Pick<RuntimeResolvedPayload, 'ru
   }
 }
 
-/** What a field offers from its values. `query` filters the offer by name;
- *  the current and saved values are described whatever it is. */
+/** What a field offers from its values, split by whether each is known to
+ *  answer. `query` filters both by name; the current and saved values are
+ *  described whatever it is. */
 export function runtimeTargetOffer(
   choices: readonly string[],
   resolved: Pick<RuntimeResolvedPayload, 'runtimes' | 'lanes'>,
@@ -143,16 +162,20 @@ export function runtimeTargetOffer(
   const needle = query.trim().toLowerCase()
   const lanes: TargetLane[] = []
   const answering: TargetRuntime[] = []
+  const unconfirmedLanes: TargetLane[] = []
+  const unconfirmedRuntimes: TargetRuntime[] = []
   for (const id of choices) {
     const choice = describe(id)
     switch (choice.kind) {
       case 'lane':
-        if (laneAnswers(choice.lane) && (needle === '' || laneMatches(choice.lane, needle))) lanes.push(choice.lane)
+        if (needle !== '' && !laneMatches(choice.lane, needle)) break
+        if (laneAnswers(choice.lane)) lanes.push(choice.lane)
+        else unconfirmedLanes.push(choice.lane)
         break
       case 'runtime':
-        if (runtimeAnswers(choice.runtime) && (needle === '' || runtimeMatches(choice.runtime, needle))) {
-          answering.push(choice.runtime)
-        }
+        if (needle !== '' && !runtimeMatches(choice.runtime, needle)) break
+        if (runtimeAnswers(choice.runtime)) answering.push(choice.runtime)
+        else unconfirmedRuntimes.push(choice.runtime)
         break
       case 'unknown':
         break
@@ -164,5 +187,7 @@ export function runtimeTargetOffer(
     saved: value.saved === '' ? null : describe(value.saved),
     lanes,
     runtimes: answering,
+    unconfirmedLanes,
+    unconfirmedRuntimes,
   }
 }

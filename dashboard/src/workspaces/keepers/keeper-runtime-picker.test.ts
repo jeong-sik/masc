@@ -83,14 +83,17 @@ const RESOLVED: RuntimeResolvedPayload = {
 const CHOICES = ['team', 'live.same', 'stuck', 'held.a', 'held.b', 'quiet.a', 'live.a', 'ghost']
 
 describe('runtimeTargetOffer', () => {
-  it('offers only lanes with a verified runtime and verified runtimes', () => {
+  it('splits lanes and runtimes by whether they are known to answer', () => {
     const view = runtimeTargetOffer(CHOICES, RESOLVED, { current: 'team', saved: 'team' }, '')
 
     // `live.same` is offered as the lane: a declared lane wins over the
-    // unverified runtime of its name. Held-back, never-answered and
-    // undocumented values are not offered.
+    // unverified runtime of its name. Undocumented values are not offered.
     expect(view.lanes.map((lane) => lane.id)).toEqual(['team', 'live.same'])
     expect(view.runtimes.map((rt) => rt.id)).toEqual(['live.a'])
+    // Held-back and never-answered values are offered apart, so a field can
+    // still reach them after a restart or before their first call.
+    expect(view.unconfirmedLanes.map((lane) => lane.id)).toEqual(['stuck'])
+    expect(view.unconfirmedRuntimes.map((rt) => rt.id)).toEqual(['held.a', 'held.b', 'quiet.a'])
   })
 
   it('filters by name, a lane also through its runtimes, and describes the held values whatever the query', () => {
@@ -98,6 +101,8 @@ describe('runtimeTargetOffer', () => {
 
     expect(view.lanes.map((lane) => lane.id)).toEqual(['team'])
     expect(view.runtimes).toEqual([])
+    expect(view.unconfirmedLanes.map((lane) => lane.id)).toEqual(['stuck'])
+    expect(view.unconfirmedRuntimes.map((rt) => rt.id)).toEqual(['held.a', 'held.b'])
     expect(view.current?.kind).toBe('lane')
     expect(view.saved).toBeNull()
   })
@@ -146,6 +151,7 @@ describe('KeeperRuntimePicker', () => {
       offered: () => ids(''),
       lanes: () => ids('section[aria-label="레인"]'),
       runtimes: () => ids('section[aria-label="런타임"]'),
+      unconfirmed: () => ids('section[aria-label="응답 확인 전"]'),
     }
   }
 
@@ -161,6 +167,7 @@ describe('KeeperRuntimePicker', () => {
     expect(picker.toggle().getAttribute('aria-expanded')).toBe('true')
     expect(picker.lanes()).toEqual(['team', 'live.same'])
     expect(picker.runtimes()).toEqual(['live.a'])
+    expect(picker.unconfirmed()).toEqual([])
     expect(picker.offered()).toEqual(['team', 'live.same', 'live.a'])
   })
 
@@ -238,10 +245,28 @@ describe('KeeperRuntimePicker', () => {
     picker.open()
     const search = picker.view.getByLabelText('런타임 찾기')
     fireEvent.input(search, { target: { value: 'held' } })
-    expect(picker.offered()).toEqual(['team'])
+    expect(picker.lanes()).toEqual(['team'])
+    expect(picker.unconfirmed()).toEqual(['stuck', 'held.a', 'held.b'])
 
     fireEvent.keyDown(search, { key: 'Escape' })
     expect(picker.view.queryByLabelText('런타임 찾기')).toBeNull()
+    expect(document.activeElement).toBe(picker.toggle())
+  })
+
+  // After a restart nothing reads verified, and a runtime never called never
+  // would: a search reaches it, and picking it sets the value.
+  it('finds by name what is not known to answer and picks it', async () => {
+    stubResolved(replyResolved())
+    const picker = renderPicker('team', 'team')
+    await waitFor(() => expect(picker.current()).toContain('team'))
+
+    picker.open()
+    fireEvent.input(picker.view.getByLabelText('런타임 찾기'), { target: { value: 'quiet' } })
+    expect(picker.offered()).toEqual(['stuck', 'quiet.a'])
+    expect(picker.unconfirmed()).toEqual(['stuck', 'quiet.a'])
+
+    picker.choose('quiet.a')
+    expect(picker.onPick).toHaveBeenCalledWith('quiet.a')
     expect(document.activeElement).toBe(picker.toggle())
   })
 

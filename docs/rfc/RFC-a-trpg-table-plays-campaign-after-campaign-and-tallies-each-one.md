@@ -7,7 +7,7 @@ updated: 2026-12-18
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-trpg-campaign-picks-a-ruleset-and-the-game-master-draws-each-scene"]
+related: ["a-trpg-campaign-picks-a-ruleset-and-the-game-master-draws-each-scene", "a-trpg-scene-offers-choices-and-the-add-on-keeps-their-stakes"]
 ---
 
 # RFC: TRPG Add-on 은 캠페인을 이어서 받고, 끝난 캠페인마다 결산을 남긴다
@@ -150,6 +150,8 @@ changelog 에 `Fresh state required` 로 적는다.
 - 낭독 요청에도 목표를 싣는다. 모델은 장면마다 목표를 읽는다.
 
 ### 3.2 이야기를 끝내는 낭독
+
+> 선택지 RFC(`a-trpg-scene-offers-choices-and-the-add-on-keeps-their-stakes`) §4 가 이 절을 바꾼다. 끝은 목표 칸과 위험 칸으로 Add-on 이 정하고, 낭독 답에는 `story` 를 두지 않는다.
 
 낭독 답의 `ended: bool` 을 `story` 하나로 바꾼다.
 값은 셋 중 하나다.

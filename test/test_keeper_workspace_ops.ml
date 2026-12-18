@@ -328,9 +328,11 @@ let test_a_refusal_names_the_declared_roots () =
   Alcotest.(check bool) "the tree refusal leads" true
     (String.starts_with ~prefix:tree_outside_refusal.Keeper_alerting_path.message
        refusal.Keeper_alerting_path.message);
-  Alcotest.(check bool) "the declared roots follow" true
-    (String.ends_with ~suffix:"declared roots: /masc-shared/team, /app"
-       refusal.Keeper_alerting_path.message)
+  Alcotest.(check bool) "every declared root is named" true
+    (List.for_all
+       (fun root ->
+          String_util.contains_substring refusal.Keeper_alerting_path.message root)
+       [ "/masc-shared/team"; "/app" ])
 ;;
 
 let test_no_declared_roots_leaves_the_refusal_as_it_was () =

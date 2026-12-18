@@ -34,6 +34,7 @@ import {
   isPersonKeeper,
 } from './keeper-access'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
+import { KeeperForkSettings } from './keeper-fork-settings'
 import { KeeperForks } from './keeper-forks'
 import { KeeperSandboxTerminal } from './keeper-sandbox-terminal'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
@@ -135,6 +136,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
   return html`
     <div className="kp-scroll-pane" data-keeper-tab="work-sandbox">
       <${KeeperForks} keeper=${keeperName} ownership=${ownership} />
+      <${KeeperForkSettings} keeper=${keeperName} ownership=${ownership} />
       <div className="kp-grid-2">
         <!-- Linked Tasks -->
         <section className="kp-card" aria-label="연결된 작업">

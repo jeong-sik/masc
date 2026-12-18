@@ -4253,6 +4253,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         }
         return noteRead
       }
+      if (url.endsWith('/forks/settings')) {
+        return json({
+          schema: 'masc.keeper-fork-settings.v1', keeper, sha256: '0'.repeat(64), identity: 'absent',
+          workspace: { base_path: '/work', masc_root: '/work/.masc' },
+          settings: null, rooms: { state: 'read', slack: [], discord: [], unreadable: 0 },
+        })
+      }
       if (url.endsWith('/forks?view=recent')) {
         return json({
           schema: 'masc.keeper-forks.dashboard.v1', keeper, view: 'recent',

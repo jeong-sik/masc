@@ -507,7 +507,8 @@ That digest also applies when the public player opens the local ID directly.
 The receiver skips `[[recordings]]` alternatives whose duration in whole seconds
 differs from the scheduled recording, even if a handover cuts the slot short.
 A standalone provider stage cue
-uses the same selection until a segment takes precedence.
+uses the same `[[recordings]]` selection until a segment takes precedence. It
+has no segment, so it never carries a host's `same_recording` list.
 The active slot opens only its own alternatives. A similar title alone never
 grants access to local files. The operator approves the audio they serve. The station
 does not download or proxy subscription streams.

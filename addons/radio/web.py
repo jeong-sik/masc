@@ -717,6 +717,9 @@ def build_app(
             resolve_channel_id(cid, require_enabled=True)
             payload = air.public_on_air(cid)
         slot = payload.get("playing")
+        # The queued segment's id, or None for a stage cue: it has no segment,
+        # so no host named its recordings on other services.
+        segment_id = slot["id"] if slot else None
         if hub is not None:
             standalone = payload["state"] in ("waiting", "off_schedule")
             stage = _public_stage_cue(cid, include_track=standalone)
@@ -724,14 +727,14 @@ def build_app(
             if stage is not None and standalone:
                 payload["state"] = "live"
                 if stage.get("track"):
-                    slot = stage
+                    slot, segment_id = stage, None
         if not slot or not slot.get("track") or slot["remaining"] <= 0:
-            return payload, None
-        return payload, slot
+            return payload, None, None
+        return payload, slot, segment_id
 
     async def handle_on_air(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
-        payload, slot = await snapshot(cid)
+        payload, slot, _ = await snapshot(cid)
         # A short interjection can end within two HTTP round trips. Only a
         # receiver checking this exact question needs its bytes in the poll.
         qid = request.query.get("cue")
@@ -742,7 +745,7 @@ def build_app(
                 loaded = await asyncio.to_thread(_read_voice_safe, store.audio_dir, name, max_bytes=MAX_BUFFER_BYTES)
                 # A withdrawal, rollover or changed file during I/O invalidates
                 # the original authorization, including the caption and URL.
-                payload, slot = await snapshot(cid)
+                payload, slot, _ = await snapshot(cid)
                 current = payload.get("playing")
                 if (loaded and current and current["id"] == qid and current.get("backchannel") == cue
                         and _stat_voice_safe(store.audio_dir, name) == loaded[0]):
@@ -751,14 +754,14 @@ def build_app(
             window = music_slot(cid, slot)
             interval = await selected_interval(window, snapshot=True)
             # The slot or its authority can change during the disk read.
-            payload, current = await snapshot(cid)
+            payload, current, segment_id = await snapshot(cid)
             if current and ((replacement := music_slot(cid, current)) != window
                             or (interval and not replacement.fits_credit(interval.music_after))):
                 # A different receiver can already have pinned this song.
                 # Give the replacement its own check and readiness cue.
                 window = replacement
                 interval = await selected_interval(window, snapshot=True)
-                payload, current = await snapshot(cid)
+                payload, current, segment_id = await snapshot(cid)
             if current:
                 track = current["track"]
                 access = config.recording_access
@@ -766,8 +769,6 @@ def build_app(
                     # The receiver uses video for playback and url for the
                     # original link. Never change the selection or clock.
                     track["video"] = None
-                # A stage cue has no segment, so no host named its other services.
-                segment_id = current["id"] if current is payload.get("playing") else None
                 alternatives = [public_track(t) for t, _ in
                                 store.other_recordings(track, access, segment_id=segment_id)]
                 if alternatives:

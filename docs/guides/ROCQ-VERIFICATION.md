@@ -72,8 +72,9 @@ while some of its operations are outside these theorems.
 
 ## Read the report from a workflow run
 
-The [Rocq workflow](../../.github/workflows/rocq-proofs.yml) runs on
-matching pull requests and manual dispatch. It runs the verifier tests
+The `rocq-proofs` job of the [PR type-check workflow](../../.github/workflows/pr-type-check.yml)
+runs on matching pull requests and manual dispatch. A native stack is
+verified once, at its top pull request. The job runs the verifier tests
 and publishes a single `verified.json` after verification succeeds. Open
 the successful job's run and select `rocq-verification-<sha>-<attempt>`.
 Check the repository, workflow revision, run, attempt and checkout commit

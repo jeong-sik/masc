@@ -28,8 +28,10 @@ type decision =
 
 let guest_refusal_code = function
   | Authz_slack_guest.Not_a_guest -> "not_a_guest"
-  | Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) ->
-    "grant_revocation_pending"
+  | Authz_slack_guest.Person_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) ->
+    "person_grant_revocation_pending"
+  | Authz_slack_guest.Channel_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) ->
+    "channel_grant_revocation_pending"
   | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t) -> "owner_inactive"
   | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) ->
     "owner_revocation_pending"
@@ -198,9 +200,11 @@ let guest_code_givers environment ~keeper ~team_id =
       | Runtime_account_access.Multi_account_zone zone -> Some zone
       | Runtime_account_access.Test_operator_access | Runtime_account_access.No_keeper_access -> None
     in
-    let* engine_name = Result.to_option (Authz_types.Engine_name.of_string keeper) in
     let* trusted = Result.to_option (Authz_zone.read zone) in
-    Some (trusted, Authz_slack_guest.granters trusted ~engine_name)
+    Some
+      (match Authz_types.Engine_name.of_string keeper with
+       | Ok engine_name -> (trusted, Authz_slack_guest.granters trusted ~engine_name)
+       | Error (_ : Authz_id.error) -> (trusted, []))
   in
   match read with
   | None -> Granters []

@@ -64,15 +64,20 @@ type channel =
 
 type refusal =
   | Not_a_guest
-  | Grant_revocation_pending of Slack_guest_grant_id.t
+  | Person_grant_revocation_pending of Slack_guest_grant_id.t
+  | Channel_grant_revocation_pending of Slack_guest_grant_id.t
   | Owner_inactive of User_id.t
   | Owner_revocation_pending of User_id.t
 
 let refusal_to_string = function
   | Not_a_guest -> "no live grant of the Keeper names the Slack person or the channel"
-  | Grant_revocation_pending grant_id ->
+  | Person_grant_revocation_pending grant_id ->
     Printf.sprintf
-      "a revocation of the Slack guest grant %s was given up before it reached the log"
+      "a revocation of the Slack guest grant %s that names the person was given up before it reached the log"
+      (Slack_guest_grant_id.to_string grant_id)
+  | Channel_grant_revocation_pending grant_id ->
+    Printf.sprintf
+      "a revocation of the Slack guest grant %s that names the channel was given up before it reached the log"
       (Slack_guest_grant_id.to_string grant_id)
   | Owner_inactive user_id ->
     Printf.sprintf "the owner %s of the Keeper is disabled or deleted" (User_id.to_string user_id)
@@ -127,11 +132,13 @@ let admits (trusted : Authz_zone.trusted) ~engine_name ~team_id ~slack_user_id ~
       | Some { channel_team_id; channel_id } ->
         naming (Authz_slack_guest_event.Channel { team_id = channel_team_id; channel_id })
     in
-    let named = naming (Authz_slack_guest_event.Person { team_id; slack_user_id }) @ in_channel in
-    (match List.find_opt (fun grant_id -> not (held state grant_id)) named, named with
-     | Some grant_id, (_ : Slack_guest_grant_id.t list) -> Ok grant_id
-     | None, [] -> Error Not_a_guest
-     | None, grant_id :: (_ : Slack_guest_grant_id.t list) -> Error (Grant_revocation_pending grant_id))
+    let of_person = naming (Authz_slack_guest_event.Person { team_id; slack_user_id }) in
+    (match List.find_opt (fun grant_id -> not (held state grant_id)) (of_person @ in_channel), of_person, in_channel with
+     | Some grant_id, (_ : Slack_guest_grant_id.t list), (_ : Slack_guest_grant_id.t list) -> Ok grant_id
+     | None, grant_id :: (_ : Slack_guest_grant_id.t list), (_ : Slack_guest_grant_id.t list) ->
+       Error (Person_grant_revocation_pending grant_id)
+     | None, [], grant_id :: (_ : Slack_guest_grant_id.t list) -> Error (Channel_grant_revocation_pending grant_id)
+     | None, [], [] -> Error Not_a_guest)
 ;;
 
 (* As {!Authz_slack_guest_state} lets them write a grant: the owner of a

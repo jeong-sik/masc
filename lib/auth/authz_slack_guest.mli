@@ -63,11 +63,16 @@ type channel =
 type refusal =
   | Not_a_guest
       (** No live grant of the Keeper names the person or the channel. *)
-  | Grant_revocation_pending of Authz_types.Slack_guest_grant_id.t
+  | Person_grant_revocation_pending of Authz_types.Slack_guest_grant_id.t
       (** Every grant that names the person or the channel is held: its
           revocation was given up before it reached the log (design 8.3).
-          The owner closes the block by revoking again. This is the first
-          such grant, the person's own before the channel's. *)
+          The owner closes the block by revoking again. This is the grant
+          that names the person, which stays live, so no other grant can
+          name them until it ends. *)
+  | Channel_grant_revocation_pending of Authz_types.Slack_guest_grant_id.t
+      (** As [Person_grant_revocation_pending], with no grant that names
+          the person: this is the held grant that names the channel. A
+          grant that names the person would still let them in. *)
   | Owner_inactive of Authz_types.User_id.t
       (** The owner of the Person Keeper is disabled or deleted. *)
   | Owner_revocation_pending of Authz_types.User_id.t

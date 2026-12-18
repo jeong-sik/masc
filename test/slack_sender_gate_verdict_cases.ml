@@ -33,7 +33,8 @@ let asked ?(by_direct_message = true) givers () = { Gate.givers; by_direct_messa
 
 let guest_refusals =
   [ Authz_slack_guest.Not_a_guest
-  ; Authz_slack_guest.Grant_revocation_pending guest_grant
+  ; Authz_slack_guest.Person_grant_revocation_pending guest_grant
+  ; Authz_slack_guest.Channel_grant_revocation_pending guest_grant
   ; Authz_slack_guest.Owner_inactive alice
   ; Authz_slack_guest.Owner_revocation_pending alice
   ]
@@ -134,11 +135,12 @@ let a_writer_is_told_whom_to_ask () =
 ;;
 
 (* Every writer a guest code would let in is told whom to ask: an account
-   no link names and a linked person the Keeper refuses. Why no grant lets
-   them in is not told. A writer a code would not let in is told without
-   one: a guest whose grant is held, a guest of a Person Keeper whose owner
-   is disabled or held, and a linked person the zone refuses outright, who
-   is told the Keeper does not talk to them. *)
+   no link names, a linked person the Keeper refuses, and a writer in a
+   channel whose held grant names only the channel. Why no grant lets them
+   in is not told. A writer a code would not let in is told without one: a
+   guest whose own grant is held, a guest of a Person Keeper whose owner is
+   disabled or held, and a linked person the zone refuses outright, who is
+   told the Keeper does not talk to them. *)
 let a_writer_a_guest_code_would_let_in_is_told_whom_to_ask () =
   let givers = Access.Granters [ owner_account ] in
   let told decision = notice_of (Gate.verdict ~path:Gate.Turn ~asked:(asked givers) decision) in
@@ -147,8 +149,9 @@ let a_writer_a_guest_code_would_let_in_is_told_whom_to_ask () =
   check string "not linked" ask (told Access.Not_linked);
   check bool "refused outright" false (String.equal ask not_allowed);
   let code_helps = function
-    | Authz_slack_guest.Not_a_guest -> true
-    | Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
+    | Authz_slack_guest.Not_a_guest
+    | Authz_slack_guest.Channel_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) -> true
+    | Authz_slack_guest.Person_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
     | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t)
     | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) -> false
   in

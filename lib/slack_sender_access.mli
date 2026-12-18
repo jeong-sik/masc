@@ -129,7 +129,8 @@ val decide
 type givers =
   | No_one_grants
       (** The zone names no one who may grant the Keeper's guests: a Keeper
-          it does not know, or one whose owner or every Admin is disabled. *)
+          it does not know, whose name is not an engine name, or one whose
+          owner or every Admin is disabled. *)
   | Granters of Authz_types.Slack_user_id.t list
       (** Someone may. The list is their accounts the writer can be shown
           as mentions, and is empty when none can be: none of them linked

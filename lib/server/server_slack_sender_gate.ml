@@ -50,7 +50,11 @@ let ask_notice { givers; by_direct_message } =
 (* A direct message already reached the Keeper. From a channel, a Keeper's
    own app takes every direct message to it, while the shared app gives a
    workspace's direct messages to the Keeper its direct-messages row names,
-   which may be another. A route that cannot be read now counts as none. *)
+   which may be another or none. A route that cannot be read now counts as
+   none, as does the shared app's while the Keeper apps are still loading at
+   start. The writer's own direct-message channel is not known here, so a
+   channel row that names that channel, which the route reads before the
+   workspace's row, is not looked at. *)
 let direct_messages_reach ~keeper_name ~place =
   match (place : Access.place) with
   | Access.Direct_message -> true
@@ -101,20 +105,26 @@ let refused : type paths. path:paths path -> notice:(unit -> string) -> Gw.ignor
 let link_reason ~linked = if linked then Gw.Sender_not_allowed else Gw.Sender_not_linked
 
 (* A writer the Keeper answers neither by a link nor by a grant may become
-   its guest with a code. Any other refusal stands: a guest grant would not
-   let a held unlink, a disabled person or a person without the turn
-   permission in ({!Slack_sender_access}). Nor would a code help a writer
-   to a Person Keeper whose owner is disabled or held, since only that
-   owner takes its codes and the zone refuses them as the author, or a
-   writer whose grant is held: a code is read in a direct message, where
-   the held grant is the writer's own, which still stands, so a second is
-   refused as granted. *)
+   its guest with a code, which writes a grant that names them: so may a
+   writer in a channel whose held grant names only the channel. Any other
+   refusal stands: a guest grant would not let a held unlink, a disabled
+   person or a person without the turn permission in
+   ({!Slack_sender_access}). Nor would a code help a writer to a Person
+   Keeper whose owner is disabled or held, since only that owner takes its
+   codes and the zone refuses them as the author, or a writer whose own
+   grant is held, which stays live, so a second is refused as granted. *)
 let takes_guest_code = function
-  | Access.Not_linked | Access.Guest_refused { linked = _; refusal = Authz_slack_guest.Not_a_guest } -> true
+  | Access.Not_linked
   | Access.Guest_refused
       { linked = _
       ; refusal =
-          ( Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
+          ( Authz_slack_guest.Not_a_guest
+          | Authz_slack_guest.Channel_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) )
+      } -> true
+  | Access.Guest_refused
+      { linked = _
+      ; refusal =
+          ( Authz_slack_guest.Person_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
           | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t)
           | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) )
       }

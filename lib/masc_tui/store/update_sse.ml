@@ -167,6 +167,31 @@ let apply_host_disk_invalidation (m : Model.t) =
   let infra = Infra_store.invalidate_sandbox_list m.infra in
   ({ m with infra }, sandbox_list_read m infra)
 
+(* The server announces [provider_accounts] after a write that can change
+   the provider account list of a person. Two views draw the list: the
+   account overlay and the Keepers of a personal session. *)
+let shows_provider_accounts (m : Model.t) =
+  match m.nav.overlay with
+  | Some Nav.Account -> true
+  | Some
+      ( Nav.System_gate _ | Nav.Palette | Nav.Settings _ | Nav.Incidents
+      | Nav.Queue_context _ | Nav.Inline_action _ | Nav.Ask_answer | Nav.Help )
+  | None ->
+      Nav.equal_workspace m.nav.workspace Nav.Keepers
+      && Model.is_personal_keepers_mode m
+
+let reread_provider_accounts (m : Model.t) =
+  let account =
+    {
+      m.account with
+      provider_accounts = Observed.invalidate m.account.provider_accounts;
+    }
+  in
+  let next = { m with account } in
+  ( next,
+    if shows_provider_accounts next then View_fetches.fetches_for_current_view next
+    else [] )
+
 (* A read of each pending login an announcement or a reconnect may have
    changed; the reply settles it or sets when to read next. *)
 let read_oauth_attempts ?keeper (m : Model.t) =
@@ -929,6 +954,7 @@ let apply_observation_changed ~now (m : Model.t)
       | `Workspace -> apply_sandbox_invalidation m
       | `Artifact _ -> (m, []))
   | `Host_disk -> apply_host_disk_invalidation m
+  | `Provider_accounts -> reread_provider_accounts m
   | `Keeper_memory_health -> reread_memory_health m
   | `Scheduled_automation -> reread_scheduled_automation m
   | `Tools | `Tool_metrics -> reread_tool_metrics m

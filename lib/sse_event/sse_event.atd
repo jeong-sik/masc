@@ -46,6 +46,7 @@ type dashboard_observation_topic = [
   | Discord_reply <json name="discord_reply">
   | Connector_inputs <json name="connector_inputs">
   | Host_disk <json name="host_disk">
+  | Provider_accounts <json name="provider_accounts">
 ]
 
 type dashboard_observation_operation = {

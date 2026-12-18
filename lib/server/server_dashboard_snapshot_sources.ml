@@ -18,7 +18,8 @@ let components_of_topic : Sse_event.Types.dashboard_observation_topic -> compone
   | `Verification_requests | `Verification_rocq | `Activity
   | `Ide_events | `Tool_approval_waits | `Tool_approval_mode | `Keeper_asks | `Keeper_queue
   | `Gate_queue | `Gate_policy | `Installation_asks | `Gate_connector
-  | `Gate_tool_events | `Chat_operation | `Discord_reply | `Connector_inputs -> []
+  | `Gate_tool_events | `Chat_operation | `Discord_reply | `Connector_inputs
+  | `Provider_accounts -> []
 ;;
 
 let components_of_input input =

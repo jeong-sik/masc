@@ -1,10 +1,11 @@
 (* The Slack gateway against a real zone, for the sender gate cases. The
-   channel [channel] is bound to the Operator Keeper [keeper] and
-   [other_channel] to [other_keeper], which is no Operator Keeper. The
-   Admin's and a member's Slack accounts are linked through ID tokens signed
-   with the shared fixture key. No network: no bot token is set, and every
-   ephemeral, suggested prompt and [users.info] lookup is caught, and so is
-   the wake of the guest walk runner. *)
+   Operator Keeper [keeper] hears [channel] through its own app, and
+   [other_keeper], which is no Operator Keeper, hears [other_channel]
+   through its own. The Admin's and a member's Slack accounts are linked
+   through ID tokens signed with the shared fixture key. Both channels'
+   names are known, so no app asks Slack for them; every ephemeral,
+   suggested prompt and [users.info] lookup is caught, and so is the wake of
+   the guest walk runner. *)
 
 open Alcotest
 open Masc
@@ -74,13 +75,16 @@ let of_no_workspace = "U0NOWHERE"
 type t =
   { fixture : F.t
   ; submit : Gw.slack_event -> receipt
+        (** Through [keeper]'s own app, in [host_team]. *)
+  ; submit_other : Gw.slack_event -> receipt
+        (** Through [other_keeper]'s own app, in [host_team]. *)
   ; own_app : Gw.slack_event -> receipt  (** Through [keeper]'s own app, in [team]. *)
   ; own_app_thread : Gw.slack_event -> receipt
   ; thread : Gw.slack_event -> receipt
         (** A thread reply the trigger policy left to the host. *)
   ; ambient : Gw.slack_event -> receipt
   ; react : reads:Server_slack_reaction_turn.reads -> Gw.slack_event -> receipt
-      (** A reaction, through the shared app, whose bot is [own_bot]. *)
+      (** A reaction, through [keeper]'s own app in [team], whose bot is [own_bot]. *)
   ; open_home : user_id:string -> receipt
       (** The Messages tab of [keeper]'s own app, opened in [team]. *)
   ; turns : int ref
@@ -117,17 +121,13 @@ let with_temp_base f =
     Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote base))) f)
 ;;
 
-let bind ~channel_id ~keeper_name =
-  match State.bind ~channel_id ~keeper_name ~actor_name:"test" with
-  | Ok _ -> ()
-  | Error detail -> fail detail
-;;
-
 let with_rig f =
   with_temp_base @@ fun () ->
-  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "") @@ fun () ->
-  bind ~channel_id:channel ~keeper_name:keeper;
-  bind ~channel_id:other_channel ~keeper_name:other_keeper;
+  List.iter
+    (fun id ->
+      Keeper_connector_names.remember ~base_dir:(Env_config_core.base_path ())
+        ~connector:State.channel ~scope:Keeper_connector_names.Channel ~id ~name:id ())
+    [ channel; other_channel ];
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   F.with_fixture ~operator_keepers:[ keeper ] @@ fun fixture ->
@@ -186,8 +186,14 @@ let with_rig f =
         (fun (entry : Keeper_slack_guest_inbox_table.entry) -> entry.received)
         (Keeper_slack_guest_inbox_table.entries (Keeper_slack_guest_inbox.table inbox))
   in
-  let own_app_gateway =
-    G.Keeper_gateway { keeper_name = keeper; team_id = team; bot_token = "xoxb-fixture" }
+  let own_app_gateway : G.gateway_app =
+    { keeper_name = keeper; team_id = team; bot_token = "xoxb-fixture" }
+  in
+  let host_app : G.gateway_app =
+    { keeper_name = keeper; team_id = host_team; bot_token = "xoxb-fixture" }
+  in
+  let other_app : G.gateway_app =
+    { keeper_name = other_keeper; team_id = host_team; bot_token = "xoxb-fixture-other" }
   in
   let open_home ~user_id =
     G.For_testing.submit_event
@@ -223,7 +229,11 @@ let with_rig f =
   f
     { fixture
     ; submit =
-        G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:host_team ~deliver:ignore
+        G.For_testing.submit_event ~app:host_app ~team_id:host_team ~deliver:ignore
+          ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~dispatch_for_delivery ~clock ~base_dir
+    ; submit_other =
+        G.For_testing.submit_event ~app:other_app ~team_id:host_team ~deliver:ignore
           ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app =
@@ -234,15 +244,15 @@ let with_rig f =
         G.For_testing.submit_thread_message ~app:own_app_gateway ~deliver:ignore ~user_directory
           ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
     ; thread =
-        G.For_testing.submit_thread_message ~app:G.Shared_gateway ~team_id:host_team
+        G.For_testing.submit_thread_message ~app:host_app ~team_id:host_team
           ~deliver:ignore ~user_directory ~post_ephemeral ingress ~dispatch_for_delivery ~clock
           ~base_dir
     ; ambient =
-        G.For_testing.submit_ambient_event ~app:G.Shared_gateway ~team_id:host_team
+        G.For_testing.submit_ambient_event ~app:host_app ~team_id:host_team
           ~user_directory ingress ~dispatch_for_delivery ~clock ~base_dir
     ; react =
         (fun ~reads ->
-          G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:team ~deliver:ignore
+          G.For_testing.submit_event ~app:own_app_gateway ~team_id:team ~deliver:ignore
             ~user_directory ~bot_user_id:own_bot ~post_ephemeral ~reaction_reads:reads ingress
             ~dispatch_for_delivery ~clock ~base_dir)
     ; open_home
@@ -314,11 +324,9 @@ let ignored_label = function
   | Gw.Link_code_sent -> "link_code_sent"
   | Gw.Guest_code_sent -> "guest_code_sent"
   | Gw.Observational_event -> "observational"
-  | Gw.Unbound_channel -> "unbound_channel"
   | Gw.Bot_echo -> "bot_echo"
   | Gw.Empty_message -> "empty_message"
   | Gw.Oversized_message -> "oversized_message"
-  | Gw.Keeper_has_own_app -> "keeper_has_own_app"
 ;;
 
 let receipt_label = function

@@ -339,11 +339,13 @@ let test_autonomous_wake_native_reply () = with_token (fun clock ->
   let channel = Keeper_unified_turn.continuation_channel_of_wake
     (Keeper_registry.Woken [restored.payload]) |> Option.get in
   let native = Native.of_continuation channel |> ok in
+  let no_slack = Channel_gate_slack_state.Unreachable Slack_app.No_app_file in
   let target = Keeper_surface_post.resolve_target ~surface:"telegram" ~channel_id:None
-    ~continuation_channel:channel ~native_reply:native () |> ok in
+    ~continuation_channel:channel ~native_reply:native ~slack_reach:no_slack () |> ok in
   check bool "cannot retarget the native continuation" true
     (Result.is_error (Keeper_surface_post.resolve_target ~surface:"telegram"
-      ~channel_id:(Some "-2000") ~continuation_channel:channel ~native_reply:native ()));
+      ~channel_id:(Some "-2000") ~continuation_channel:channel ~native_reply:native
+      ~slack_reach:no_slack ()));
   let input = `Assoc ["connector",`String "telegram";"channel_id",`String (Native.channel_id native);
     "native_route",Native.to_yojson native;"content",`String "answer";"mention_user_ids",`List []] in
   let replay = Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input

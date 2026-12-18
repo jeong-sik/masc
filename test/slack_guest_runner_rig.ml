@@ -69,15 +69,10 @@ let dm_key =
      |> get "dm key")
 ;;
 
-(* The app of a Keeper that has its own. *)
-let own_app = Slack_app.Keeper_app { keeper_name = engine_name }
-
 (* Message [n] in [conversation], with text ["guest <n>"] and ts
-   [message_ts n], received through [app], the shared one unless it
-   says. *)
-let message ?dm_thread ?(app = Slack_app.Shared) conversation n : Line.received =
+   [message_ts n], received through the conversation's Keeper's own app. *)
+let message ?dm_thread conversation n : Line.received =
   { event_id = event n
-  ; app
   ; conversation
   ; grant_id = authz "grant" Authz_types.Slack_guest_grant_id.of_string "grant-1"
   ; text = Printf.sprintf "guest %d" n
@@ -106,37 +101,32 @@ let receive base_path received =
 (* Fakes                                                            *)
 (* ---------------------------------------------------------------- *)
 
-(* What went to Slack, and through which app. *)
+(* What went to Slack, and through which Keeper's own app. *)
 type post =
   | Reply of
-      { app : Slack_app.t
+      { keeper : string
       ; channel : string
       ; thread : string
       ; text : string
       }  (** Seen by everyone in the thread. *)
   | Ephemeral of
-      { app : Slack_app.t
+      { keeper : string
       ; channel : string
       ; user : string
       ; thread : string option
       ; text : string
       }  (** Seen by [user] only. *)
 
-let app_label = function
-  | Slack_app.Shared -> "shared app"
-  | Slack_app.Keeper_app { keeper_name } -> "app of " ^ keeper_name
-;;
-
 let post_testable =
   testable
     (fun formatter -> function
-       | Reply { app; channel; thread; text } ->
-         Format.fprintf formatter "reply by %s %s/%s: %s" (app_label app) channel thread text
-       | Ephemeral { app; channel; user; thread; text } ->
+       | Reply { keeper; channel; thread; text } ->
+         Format.fprintf formatter "reply by the app of %s %s/%s: %s" keeper channel thread text
+       | Ephemeral { keeper; channel; user; thread; text } ->
          Format.fprintf
            formatter
-           "ephemeral by %s to %s in %s/%s: %s"
-           (app_label app)
+           "ephemeral by the app of %s to %s in %s/%s: %s"
+           keeper
            user
            channel
            (Option.value thread ~default:"-")
@@ -162,13 +152,14 @@ let host =
 let answer_of text = "answer to " ^ text
 let reply_ts = Atomic.make 0
 
-let recording_send rig ~app ~channel_id ~thread_ts ~text =
-  record rig (Reply { app; channel = channel_id; thread = thread_ts; text });
+let recording_send rig ~keeper_name ~channel_id ~thread_ts ~text =
+  record rig (Reply { keeper = keeper_name; channel = channel_id; thread = thread_ts; text });
   Ok (Printf.sprintf "1800000000.%06d" (Atomic.fetch_and_add reply_ts 1))
 ;;
 
-let recording_ephemeral rig ~app ~channel_id ~user_id ~thread_ts ~text =
-  record rig (Ephemeral { app; channel = channel_id; user = user_id; thread = thread_ts; text });
+let recording_ephemeral rig ~keeper_name ~channel_id ~user_id ~thread_ts ~text =
+  record rig
+    (Ephemeral { keeper = keeper_name; channel = channel_id; user = user_id; thread = thread_ts; text });
   Ok ()
 ;;
 
@@ -282,16 +273,17 @@ let check_posted label rig expected = check (list post_testable) label expected 
 let check_walked label rig expected = check (list string) label expected !(rig.walked)
 let check_no_exchange label base_path key = check (list (pair string string)) label [] (exchanges base_path key)
 
-(* The answer, by the shared app in the thread of message 1 unless [app]
-   and [thread] say. *)
-let reply ?(app = Slack_app.Shared) ?(thread = message_ts 1) text =
-  Reply { app; channel = channel_id; thread; text }
+(* The answer, by the Keeper's own app in the thread of message 1 unless
+   [thread] says. *)
+let reply ?(thread = message_ts 1) text =
+  Reply { keeper = engine_name; channel = channel_id; thread; text }
 ;;
 
-(* A notice only the guest sees, by the shared app at the channel unless
-   [app] and [thread] say: the message started its thread. *)
-let ephemeral ?(app = Slack_app.Shared) ?thread notice =
-  Ephemeral { app; channel = channel_id; user = guest_user; thread; text = Notice.text notice }
+(* A notice only the guest sees, by the Keeper's own app at the channel
+   unless [thread] says: the message started its thread. *)
+let ephemeral ?thread notice =
+  Ephemeral
+    { keeper = engine_name; channel = channel_id; user = guest_user; thread; text = Notice.text notice }
 ;;
 
 (* The sender gate's notice to a writer it turns away as not linked. *)

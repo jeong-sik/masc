@@ -20,7 +20,7 @@ let test_a_threaded_dm_answers_in_the_original_thread () =
     answer_all env base_path (deps rig);
     let text = answer_of "guest 2" in
     check_posted "answer the original DM thread" rig
-      [ Reply { app = Slack_app.Shared; channel = dm_channel; thread = message_ts 1; text } ];
+      [ Reply { keeper = engine_name; channel = dm_channel; thread = message_ts 1; text } ];
     check (list (pair string string)) "one DM history" [ "guest 2", text ] (exchanges base_path key))
 ;;
 
@@ -145,7 +145,7 @@ let test_a_size_refusal_asks_for_a_new_thread () =
       rig
       [ ephemeral Notice.Thread_too_long
       ; Reply
-          { app = Slack_app.Shared
+          { keeper = engine_name
           ; channel = dm_channel
           ; thread = message_ts 2
           ; text = Notice.text Notice.Direct_message_too_long
@@ -180,8 +180,8 @@ let test_a_failed_send_is_failed_and_not_kept () =
     let key = thread_key (message_ts 1) in
     receive base_path (message key 1);
     let rig = rig () in
-    let send ~app ~channel_id ~thread_ts ~text =
-      record rig (Reply { app; channel = channel_id; thread = thread_ts; text });
+    let send ~keeper_name ~channel_id ~thread_ts ~text =
+      record rig (Reply { keeper = keeper_name; channel = channel_id; thread = thread_ts; text });
       Error "chat.postMessage failed"
     in
     answer_all env base_path (deps ~send rig);
@@ -198,8 +198,8 @@ let test_an_unreadable_reply_ts_keeps_no_exchange () =
     let key = thread_key (message_ts 1) in
     receive base_path (message key 1);
     let rig = rig () in
-    let send ~app ~channel_id ~thread_ts ~text =
-      record rig (Reply { app; channel = channel_id; thread = thread_ts; text });
+    let send ~keeper_name ~channel_id ~thread_ts ~text =
+      record rig (Reply { keeper = keeper_name; channel = channel_id; thread = thread_ts; text });
       Ok "not a ts"
     in
     answer_all env base_path (deps ~send rig);
@@ -210,13 +210,12 @@ let test_an_unreadable_reply_ts_keeps_no_exchange () =
 ;;
 
 (* A message the Keeper's own app received is answered, and its guest told,
-   through that app only: the shared app is not in that conversation, nor
-   the other way round. *)
+   through that app. *)
 let test_a_keeper_app_s_message_goes_out_through_that_app () =
   with_base_path (fun env base_path ->
-    receive base_path (message ~app:own_app (thread_key (message_ts 1)) 1);
-    receive base_path (message ~app:own_app (thread_key (message_ts 2)) 2);
-    receive base_path (message ~app:own_app (Lazy.force dm_key) 3);
+    receive base_path (message (thread_key (message_ts 1)) 1);
+    receive base_path (message (thread_key (message_ts 2)) 2);
+    receive base_path (message (Lazy.force dm_key) 3);
     let rig = rig () in
     let walk ~host ~key ~(guest : Conversation.turn) ~walk_id =
       if String.equal guest.text "guest 1"
@@ -227,10 +226,10 @@ let test_a_keeper_app_s_message_goes_out_through_that_app () =
     check_posted
       "the answer, the notice in a thread and the notice in a direct message"
       rig
-      [ reply ~app:own_app (answer_of "guest 1")
-      ; ephemeral ~app:own_app Notice.Cannot_answer
+      [ reply (answer_of "guest 1")
+      ; ephemeral Notice.Cannot_answer
       ; Reply
-          { app = own_app
+          { keeper = engine_name
           ; channel = dm_channel
           ; thread = message_ts 3
           ; text = Notice.text Notice.Cannot_answer
@@ -285,10 +284,10 @@ let test_an_exception_closes_the_message () =
       then failwith "walk broke"
       else answering_walk rig ~host ~key ~guest ~walk_id
     in
-    let send ~app ~channel_id ~thread_ts ~text =
+    let send ~keeper_name ~channel_id ~thread_ts ~text =
       if String.equal thread_ts (message_ts 2)
       then failwith "send broke"
-      else recording_send rig ~app ~channel_id ~thread_ts ~text
+      else recording_send rig ~keeper_name ~channel_id ~thread_ts ~text
     in
     answer_all ~slots:1 env base_path (deps ~walk ~send rig);
     check_kinds "before answering" base_path 1 [ "received"; "claimed"; "failed" ];

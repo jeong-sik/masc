@@ -8,6 +8,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { GateConnectorRow, SlackAppPhase, SlackAppRow } from '../../api/schemas/gate-connectors'
 import { html } from '../../lib/html'
+import { SLACK_AGENT_BOT_SCOPES } from './slack-agent-manifest'
 
 function slackAppMetaPart(label: string, name: string | null, id: string | null): ReactElement | null {
   const shown = name?.trim() ?? ''
@@ -78,4 +79,34 @@ export function liveRemainingOverlap(row: GateConnectorRow, app: SlackAppRow): S
         )
       : app.remaining_direct_messages,
   }
+}
+
+/**
+ * The manifest's bot scopes that Slack did not grant the app's bot token,
+ * in the manifest's order. `null` when the app has not opened or its answer
+ * had no scope header: what it lacks is unknown, not nothing.
+ */
+export function slackAppMissingScopes(app: SlackAppRow): readonly string[] | null {
+  if (app.granted_scopes === null) return null
+  const granted = new Set(app.granted_scopes)
+  return SLACK_AGENT_BOT_SCOPES.filter((scope) => !granted.has(scope))
+}
+
+/**
+ * Which scopes the app lacks and how an operator adds them, or `null` when it
+ * lacks none the manifest asks for or what it lacks is unknown. Slack named
+ * the granted scopes when the app last opened, so saving the tokens again
+ * reads them anew.
+ */
+export function slackAppMissingScopesNote(app: SlackAppRow): ReactElement | null {
+  const missing = slackAppMissingScopes(app)
+  if (missing === null || missing.length === 0) return null
+  return html`
+    <p className="ap-service-note" data-testid="slack-app-missing-scopes">
+      Slack 이 이 앱의 봇 토큰에 주지 않은 권한이 ${missing.length}개 있습니다:${' '}
+      <code>${missing.join(', ')}</code>.
+      앱이 열릴 때 Slack 이 알려 준 권한과 견준 목록입니다. api.slack.com 의 앱 설정에서 권한을
+      더하고 워크스페이스에 다시 설치한 뒤, 앱 토큰과 봇 토큰을 다시 넣어 저장하세요.
+    </p>
+  `
 }

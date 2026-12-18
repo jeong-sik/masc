@@ -139,6 +139,9 @@ const SlackAppRowSchema = object({
   error: nullable(NonBlankString),
   remaining_channels: array(NonBlankString),
   remaining_direct_messages: array(NonBlankString),
+  // The scopes Slack named for the bot token when the app last opened; null
+  // until then, or when the answer had no x-oauth-scopes header.
+  granted_scopes: nullable(array(NonBlankString)),
 })
 
 const SlackAppsSchema = object({

@@ -137,6 +137,7 @@ export const gateConnectorsReadQuery = graphql`
             error
             remainingChannels
             remainingDirectMessages
+            grantedScopes
           }
           strayFiles
           folderError
@@ -553,6 +554,11 @@ function decodeGateway(
         `${connectorId}.slackApps.remainingDirectMessages`,
       )
       if (!remaining_direct_messages.ok) return remaining_direct_messages
+      const granted_scopes =
+        app.grantedScopes == null
+          ? ok(null)
+          : asNonBlankList(app.grantedScopes, `${connectorId}.slackApps.grantedScopes`)
+      if (!granted_scopes.ok) return granted_scopes
       apps.push({
         kind: kind.value,
         keeper_name: keeper_name.value,
@@ -567,6 +573,7 @@ function decodeGateway(
         error: error.value,
         remaining_channels: [...remaining_channels.value],
         remaining_direct_messages: [...remaining_direct_messages.value],
+        granted_scopes: granted_scopes.value === null ? null : [...granted_scopes.value],
       })
     }
     const stray_files = asNonBlankList(gateway.slackApps.strayFiles, `${connectorId}.slackApps.strayFiles`)

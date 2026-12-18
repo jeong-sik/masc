@@ -1460,6 +1460,12 @@ send it. A Keeper's unposted attachments share one temporary budget and the
 oldest is dropped when it overflows, so the Keeper attaches right before
 posting.
 
+In a Slack reply, the images, voice clips and music a Keeper makes in that
+turn go with its reply without a post. A turn that ends with
+`keeper_surface_post` has no reply, so that post must name them in
+`attachment_ids`. Screenshots, sandbox files and files people sent stay behind
+until the Keeper posts them with `keeper_surface_post`.
+
 ## Publish a report as an artifact
 
 Ask a Keeper to publish a report when you want to reopen it outside the

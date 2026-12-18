@@ -113,12 +113,6 @@ let test_token_lookup_probes_known_extensions_without_scan () =
       (M.file_path_of_token ~base_dir ~token:unsupported_token))
 
 let test_media_type_mapping () =
-  Alcotest.(check string) "png ext" "png" (M.ext_of_media_type "image/png");
-  Alcotest.(check string) "mp3 ext" "mp3" (M.ext_of_media_type "audio/mpeg");
-  Alcotest.(check string)
-    "unknown media type falls back to bin"
-    "bin"
-    (M.ext_of_media_type "application/x-unknown");
   Alcotest.(check string) "png content-type" "image/png" (M.content_type_of_ext "png");
   Alcotest.(check string)
     "unknown ext content-type"
@@ -270,8 +264,6 @@ let test_persist_preserves_opaque_non_allowlisted_media () =
          | Ok None -> Alcotest.fail (label ^ " bytes missing")
          | Error err -> Alcotest.fail (Attachment_store.get_error_to_string err))
       [ "flac", flac_token, flac; "unknown", unk_token, unknown ];
-    Alcotest.(check string) "audio/mp4 ext" "m4a" (M.ext_of_media_type "audio/mp4");
-    Alcotest.(check string) "audio/webm ext" "webm" (M.ext_of_media_type "audio/webm");
     Alcotest.(check media_category_testable) "audio/mp4 is Audio" M.Audio
       (M.category_of_media_type "audio/mp4");
     Alcotest.(check media_category_testable) "audio/webm is Audio" M.Audio

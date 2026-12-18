@@ -113,7 +113,11 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "skills", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeMetrics", Holds Masc_domain.CanAdmin)
   ; ("Query", "gateConnectors", Holds Masc_domain.CanReadState)
-  ; ("Query", "gateConnectorNames", Holds Masc_domain.CanReadState)
+  (* Every Keeper's learned names, private channels included, with no record
+     of who saw them: only the operator who binds channels reads them (RFC
+     the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+     D1). *)
+  ; ("Query", "gateConnectorNames", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperBoardAttention", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperWaitingInventory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolStats", Holds Masc_domain.CanReadState)

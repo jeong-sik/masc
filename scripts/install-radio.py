@@ -261,7 +261,8 @@ def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[
         except (OSError, subprocess.CalledProcessError) as exc:
             raise ValueError("Cannot verify origin/main for radio publication. Use --dry-run to preview.") from exc
 
-    if git("symbolic-ref", "-q", "HEAD") != "refs/heads/main":
+    # rev-parse names a detached HEAD "HEAD"; symbolic-ref would fail there.
+    if git("rev-parse", "--symbolic-full-name", "HEAD") != "refs/heads/main":
         raise ValueError("Publish radio only from main. Use --dry-run in development worktrees.")
     head = git("rev-parse", "--verify", "HEAD")
     if git("ls-remote", "--exit-code", "origin", "refs/heads/main") != f"{head}\trefs/heads/main":

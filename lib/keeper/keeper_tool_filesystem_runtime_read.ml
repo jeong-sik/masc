@@ -193,21 +193,27 @@ let resolve_read_file_target
       (* Only what the keeper's own tree refused may be a path under the
          endpoint's declared roots (#38593). Everything the tree accepts keeps
          the meaning it had, however a declared root is spelled. *)
+      let unresolved_or refused =
+        match endpoint_error with
+        | Some endpoint_error ->
+          Keeper_alerting_path.endpoint_unresolved ~tree_refusal:refusal ~endpoint_error
+        | None -> refused
+      in
       (match
          (match read_authority with
-          | None -> Keeper_sandbox_remote_lane.declared_endpoint_path_of_args ~config ~meta ~path:raw_path ~cwd
+          | None -> Keeper_sandbox_remote_lane.declared_endpoint_lookup_of_args ~config ~meta ~path:raw_path ~cwd
           | Some authority ->
             Keeper_sandbox_remote_lane.with_read_authority_endpoint authority ~config ~meta
-              (fun _ -> Ok (Keeper_sandbox_remote_lane.read_authority_declared_path_of_args authority ~path:raw_path ~cwd)))
+              (fun _ -> Ok (Keeper_sandbox_remote_lane.read_authority_declared_lookup_of_args authority ~path:raw_path ~cwd)))
        with
-       | Ok (Some endpoint_path) -> Ok (Declared_endpoint_file endpoint_path)
-       | Ok None ->
-         (match endpoint_error with
-          | Some endpoint_error ->
-            Error
-              (Read_path_error
-                 (Keeper_alerting_path.endpoint_unresolved ~tree_refusal:refusal ~endpoint_error))
-          | None -> Error (Read_path_error refusal))
+       | Ok (Keeper_sandbox_remote_lane.Declared_path endpoint_path) -> Ok (Declared_endpoint_file endpoint_path)
+       | Ok Keeper_sandbox_remote_lane.Not_an_endpoint_spelling ->
+         Error (Read_path_error (unresolved_or refusal))
+       | Ok (Keeper_sandbox_remote_lane.Outside_declared_roots { declared_roots }) ->
+         Error
+           (Read_path_error
+              (unresolved_or
+                 (Keeper_alerting_path.outside_declared_roots ~tree_refusal:refusal ~declared_roots)))
        | Error resolution_error ->
          let endpoint_error = Option.value endpoint_error ~default:resolution_error in
          Error

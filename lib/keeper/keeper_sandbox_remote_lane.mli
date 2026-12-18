@@ -61,12 +61,28 @@ val microvm_endpoint_route : Keeper_sandbox_remote.t -> Yojson.Safe.t
     requests (an exec argv, or a guest agent's socket and owner) and its
     workspace root. *)
 val read_authority_workspace_root : read_authority -> string
-val read_authority_declared_path : read_authority -> string -> string option
+
+(** Where a path the keeper's tree refused stands against the endpoint's
+    declared roots ([allowed_paths]). *)
+type declared_lookup =
+  | Not_an_endpoint_spelling
+      (** A relative [path] with no [cwd] or a relative one names the
+          keeper's tree; and a Docker or Micro_vm keeper's endpoint declares
+          no roots. Nothing was looked up. *)
+  | Declared_path of string
+      (** The endpoint path, lexically normalized, to read as itself. *)
+  | Outside_declared_roots of { declared_roots : string list }
+      (** An absolute spelling under none of the endpoint's declared roots,
+          which are listed as declared, possibly none. *)
+
 val read_authority_declared_match :
   read_authority -> string -> Exec_policy_paths.extra_root_match option
-(** {!read_authority_declared_path} with the declared root that admitted it. *)
-val read_authority_declared_path_of_args :
-  read_authority -> path:string -> cwd:string option -> string option
+(** The authority's declared root that admits the path, with the path
+    lexically normalized. [None] when no declaration was captured. *)
+val read_authority_declared_lookup_of_args :
+  read_authority -> path:string -> cwd:string option -> declared_lookup
+(** {!declared_lookup_of_endpoint} on the declaration the authority captured;
+    [Not_an_endpoint_spelling] when it captured none. *)
 
 val microvm_endpoint :
   ?timeout_sec:float ->
@@ -146,36 +162,34 @@ val declared_endpoint_match :
   meta:Keeper_meta_contract.keeper_meta ->
   string ->
   (Exec_policy_paths.extra_root_match option, string) result
-(** {!declared_endpoint_path} with the declared root that admitted it. A
-    reader that opens the path on the endpoint checks the opened file
-    against that root (#35934). *)
-
-val declared_endpoint_path :
-  config:Workspace.config ->
-  meta:Keeper_meta_contract.keeper_meta ->
-  string ->
-  (string option, string) result
-(** [Ok (Some p)] when an OpenSSH keeper names an absolute path that lies
+(** [Ok (Some m)] when an OpenSSH keeper names an absolute path that lies
     under one of its endpoint's declared roots ([allowed_paths],
-    {!Exec_policy_paths.extra_root_path}); [p] is the endpoint path,
-    lexically normalized, to read as itself. [Ok None] for a relative path, a
-    path under no declared root, and every Docker or Micro_vm keeper (neither
-    declares roots). [Error] when the keeper's endpoint cannot be resolved.
+    {!Exec_policy_paths.extra_root_path}): [m.path] is the endpoint path,
+    lexically normalized, and [m.root] the declared root that admitted it. A
+    reader that opens the path on the endpoint checks the opened file
+    against that root (#35934). [Ok None] for a relative path, a path under
+    no declared root, and every Docker or Micro_vm keeper (neither declares
+    roots). [Error] when the keeper's endpoint cannot be resolved.
 
     It does not look at the keeper's own host bookkeeping tree. Ask it only
     for a path that tree refused: a name the tree accepts must keep meaning
     the keeper's own file, whatever a declared root's spelling covers. *)
 
-val declared_endpoint_path_of_args :
+val declared_lookup_of_endpoint :
+  Exec_ssh_endpoint.t -> path:string -> cwd:string option -> declared_lookup
+(** What a file tool's [path] and [cwd] name together on this endpoint: an
+    absolute [path] as itself, a relative [path] under an absolute [cwd]
+    joined to it. *)
+
+val declared_endpoint_lookup_of_args :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   path:string ->
   cwd:string option ->
-  (string option, string) result
-(** {!declared_endpoint_path} of what a file tool's [path] and [cwd] name
-    together: an absolute [path] as itself, a relative [path] under an
-    absolute [cwd] joined to it. A relative [path] with no [cwd] or a
-    relative one is a name in the keeper's tree and is [Ok None]. *)
+  (declared_lookup, string) result
+(** {!declared_lookup_of_endpoint} on the keeper's own endpoint. The endpoint
+    is resolved only for an OpenSSH keeper's absolute spelling; [Error] when
+    it cannot be. *)
 
 val is_guest_booted :
   config:Workspace.config ->

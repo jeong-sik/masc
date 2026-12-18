@@ -26,7 +26,7 @@ val classify_read_outcome :
     absolute playground path to its selected backend counterpart (container or
     SSH endpoint). On an OpenSSH endpoint, a path outside the keeper's tree
     that lies under the endpoint's declared roots
-    ({!Keeper_sandbox_remote_lane.declared_endpoint_path}) is the endpoint's
+    ({!Keeper_sandbox_remote_lane.declared_endpoint_match}) is the endpoint's
     own path and returns as itself. Returns [Error _] when [host_path] is
     neither inside the keeper's playground bundle nor such a declared path
     (programmer error — caller should have run the containment check

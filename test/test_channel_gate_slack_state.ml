@@ -1,5 +1,5 @@
-(* The Slack connector keeps no shared app: its status is the sum of the
-   Keeper apps ({!Slack_apps}), and "connected" means one thing. A Keeper
+(* The Slack connector's status is the sum of the Keeper apps
+   ({!Slack_apps}), and "connected" means one thing. A Keeper
    reaches Slack only through its own app, so a Keeper without one is
    unreachable, with the reason typed. *)
 
@@ -68,8 +68,8 @@ let test_no_keeper_app_is_not_available () =
 
 (* RFC slack-reaches-a-keeper-only-through-its-own-app §6: the status has
    the connector's fields and one row per Keeper app, and nothing else: no
-   shared app, no shared credential and no binding row. *)
-let test_status_json_has_no_shared_fields () =
+   token presence, no credential source and no binding row. *)
+let test_status_json_has_only_keeper_app_fields () =
   with_apps [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" } ] (fun () ->
     open_sol ();
     let keys json = U.keys json |> List.sort String.compare in
@@ -737,8 +737,8 @@ let () =
     [ ( "availability"
       , [ test_case "no Keeper app => offline, no error" `Quick
             test_no_keeper_app_is_not_available
-        ; test_case "status JSON has no shared fields" `Quick
-            test_status_json_has_no_shared_fields
+        ; test_case "status JSON has only Keeper app fields" `Quick
+            test_status_json_has_only_keeper_app_fields
         ; test_case "keeper-app-only server is available and reports per-app rows" `Quick
             test_keeper_app_only_server_is_available_and_lists_app_rows
         ; test_case "startup error => offline, error preserved" `Quick

@@ -6,8 +6,8 @@ let token_key : Slack_app.token_kind -> string = function
 
 let read_token toml kind : (string, Slack_app.refusal) result =
   let key = token_key kind in
-  (* Trimmed like the shared tokens ({!Env_config_slack}), so the
-     same-token checks compare like with like. *)
+  (* Trimmed, so two app files whose tokens differ only by surrounding
+     spaces count as the same token. *)
   match Otoml.find_opt toml Fun.id [ key ] with
   | None -> Error (Slack_app.Missing_token kind)
   | Some (Otoml.TomlString value) -> (

@@ -39,7 +39,8 @@ type reads =
   { channel :
       channel_id:string -> (Slack_rest_client.conversation_info_ok, string) result
       (** Asked only when the event does not say what kind of conversation
-          it is in: the shared app finds a direct message's Keeper by that. *)
+          it is in: a reaction in a direct message is answered there as a
+          direct message. *)
   ; message :
       channel_id:string ->
       ts:string ->

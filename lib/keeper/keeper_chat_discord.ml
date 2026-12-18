@@ -597,8 +597,11 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | (Agent_core_thinking_delta _ | Agent_core_thinking_snapshot _)
     | Agent_core_thinking_signature_delta _ -> continue ()
     | Agent_core_media_delta { media_type; media_ref; _ } ->
-        (match Keeper_chat_media_store.category_of_media_type media_type with
-         | Keeper_chat_media_store.Image ->
+        (match
+           Option.map Attachment_store.media_kind_of_mime
+             (Attachment_store.mime_of_string media_type)
+         with
+         | Some Attachment_store.Image ->
            let url =
              if String.starts_with ~prefix:"/" media_ref
              then
@@ -609,10 +612,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
              else media_ref
            in
            send_rich_embed (Discord_rest_client.image_embed ~url ~caption:None)
-         | Keeper_chat_media_store.Audio
-         | Keeper_chat_media_store.Midi
-         | Keeper_chat_media_store.Document
-         | Keeper_chat_media_store.Other -> ());
+         | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
+         | None -> ());
         continue ()
     | Agent_core_stream_protocol_error error ->
         ignore

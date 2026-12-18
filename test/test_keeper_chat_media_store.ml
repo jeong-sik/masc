@@ -145,27 +145,6 @@ let test_persist_publishes_current_midi_type () =
     | Ok None -> Alcotest.fail "regenerated MIDI meta missing"
     | Error err -> Alcotest.fail (Attachment_store.get_error_to_string err))
 
-let media_category_testable =
-  Alcotest.testable
-    (fun ppf c ->
-      Format.pp_print_string ppf
-        (match c with
-         | M.Image -> "Image"
-         | M.Audio -> "Audio"
-         | M.Midi -> "Midi"
-         | M.Document -> "Document"
-         | M.Other -> "Other"))
-    ( = )
-
-let test_media_category () =
-  let check = Alcotest.(check media_category_testable) in
-  check "png is Image" M.Image (M.category_of_media_type "image/png");
-  check "jpeg is Image" M.Image (M.category_of_media_type "image/jpeg");
-  check "mp3 is Audio" M.Audio (M.category_of_media_type "audio/mpeg");
-  check "wav is Audio" M.Audio (M.category_of_media_type "audio/wav");
-  check "pdf is Document" M.Document (M.category_of_media_type "application/pdf");
-  check "unknown is Other" M.Other (M.category_of_media_type "application/x-unknown")
-
 let test_base64_source_decoded_before_persist () =
   with_temp_base (fun base_dir ->
     let raw = valid_png "raw image bytes" in
@@ -263,11 +242,7 @@ let test_persist_preserves_opaque_non_allowlisted_media () =
            Alcotest.(check string) (label ^ " exact bytes round-trip") expected stored
          | Ok None -> Alcotest.fail (label ^ " bytes missing")
          | Error err -> Alcotest.fail (Attachment_store.get_error_to_string err))
-      [ "flac", flac_token, flac; "unknown", unk_token, unknown ];
-    Alcotest.(check media_category_testable) "audio/mp4 is Audio" M.Audio
-      (M.category_of_media_type "audio/mp4");
-    Alcotest.(check media_category_testable) "audio/webm is Audio" M.Audio
-      (M.category_of_media_type "audio/webm"))
+      [ "flac", flac_token, flac; "unknown", unk_token, unknown ])
 
 let test_unsupported_source_type_rejected () =
   with_temp_base (fun base_dir ->
@@ -301,7 +276,6 @@ let () =
         ; Alcotest.test_case "media_type mapping" `Quick test_media_type_mapping
         ; Alcotest.test_case "regeneration publishes current MIDI type" `Quick
             test_persist_publishes_current_midi_type
-        ; Alcotest.test_case "media category" `Quick test_media_category
         ; Alcotest.test_case
             "base64 source decoded"
             `Quick

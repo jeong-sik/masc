@@ -122,6 +122,37 @@ let with_call_slot ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on
        on_busy err)
 ;;
 
+let with_account_seat ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on_busy f =
+  match Exact_lane_slots.account_scheduler runtime with
+  | None -> f ()
+  | Some scheduler ->
+    let module Seats = Llm_provider.Slot_scheduler in
+    let busy () =
+      (* One provider is one account: its id names the seats. *)
+      let provider = runtime.Runtime_instance.provider.id in
+      on_busy
+        (Keeper_provider_refusal.core_error
+           (Keeper_provider_refusal.Account_busy { provider; account_id = provider })) in
+    let now () =
+      if Seats.try_acquire scheduler
+      then Fun.protect ~finally:(fun () -> Seats.release scheduler) f
+      else busy () in
+    if has_remaining_candidates then now ()
+    else (
+      match Fs_compat.execution_context (), Eio_context.get_clock_opt () with
+      | Fs_compat.Eio_fiber, Some clock ->
+        (* A fork is side work of its Keeper. It waits in arrival order with
+           the standalone verdicts, never at interactive chat priority, and
+           only as long as a Keeper turn waits for its call slot. *)
+        let deadline_at =
+          Eio.Time.now clock +. Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec () in
+        (match Seats.with_permit_until ~clock ~deadline_at
+                 ~admission_class:Llm_provider.Admission_class.Standard scheduler f with
+         | Ok result -> result
+         | Error `Permit_wait_expired -> busy ())
+      | Fs_compat.Non_eio, _ | Fs_compat.Eio_fiber, None -> now ())
+;;
+
 let authorize_host request client =
   Runtime_account_access.authorize_host_for request client
   |> Result.map_error account_refused

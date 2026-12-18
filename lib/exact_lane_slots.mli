@@ -29,6 +29,11 @@ val window : t -> int option
 val quota_scope_of : t -> Runtime_quota_window.scope option
 val candidate_backpressure_of : t -> Runtime_candidate_backpressure.candidate option
 
+val account_scheduler : Runtime_instance.t -> Llm_provider.Slot_scheduler.t option
+(** The seats of an official client runtime's account
+    ({!Runtime_official_client_seats}). [None] for an Agent Core runtime, or
+    for an account that published no number. *)
+
 val seats : admission_class:Llm_provider.Admission_class.t -> t -> Exact_lane_walk.seats
 (** An HTTP slot takes a seat of its endpoint
     ({!Agent_core.Exact_output.target_seats}). A target whose credential

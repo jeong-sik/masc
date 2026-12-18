@@ -23,6 +23,16 @@ val with_call_slot :
 (** A walk with a fallback tries the account immediately. A final candidate in
     an Eio turn waits up to the Keeper lane admission budget. *)
 
+val with_account_seat :
+  has_remaining_candidates:bool -> runtime:Runtime_instance.t ->
+  on_busy:(Agent_core.Error.t -> 'a) -> (unit -> 'a) -> 'a
+(** Run [f] holding a seat of the runtime's account, the seat an exact lane's
+    client takes ({!Exact_lane_slots.account_scheduler}). A runtime with no
+    published seats runs at once. A walk with a fallback takes a free seat or
+    gives [on_busy]. A final candidate waits at [Standard], in arrival order
+    with the standalone verdicts, for as long as a Keeper turn waits for its
+    call slot, then gives [on_busy]. *)
+
 val translate_api_result :
   sealed:Runtime_account_access.api_sealed -> provider:string ->
   ('a, Agent_core.Error.t) result -> ('a, Agent_core.Error.t) result

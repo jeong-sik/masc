@@ -45,7 +45,9 @@
 
 - Agent Core runtime은 공급자 대기열에서 기다립니다. 대기열은 endpoint와 자격 증명마다 프로세스 전체에 하나입니다.
   설정은 [공급자 대기열 안내](provider-admission-fairness.md)를 보세요.
-- 공식 클라이언트 runtime(Claude Code, ACP, Codex app server)은 exact lane과 같은 계정 자리(`max-concurrent`)를 잡습니다.
+- 공식 클라이언트 runtime(Claude Code, ACP)은 exact lane과 같은 계정 자리(`max-concurrent`)를 잡습니다.
+  분기는 독립 판정 lane과 같은 순서로 자리를 기다립니다. Keeper 턴이 호출 자리를 기다리는 시간만큼만 기다립니다.
+  Codex app server에서는 분기가 돌지 않습니다.
 - 같은 방, 같은 대화, 같은 순서 키의 분기는 하나씩 차례로 돕니다.
 
 ## Slack과 Discord 메시지에 답하기
@@ -173,13 +175,23 @@ masc inspect-forks --base-path "$HOME/me" --keeper music-sensei --limit 20
 - `retained_draft_usage`는 보존된 답변의 공급자가 보고한 토큰입니다. `null`은 관측값이 없다는 뜻이고
   0은 실제 보고값입니다. 실패한 시도와 재접속, 부모 턴, 음성 합성 비용은 이 값에서 알 수 없습니다.
 
-**새 분기를 멈추려면** 반응 턴을 끄거나 Keeper를 멈춥니다.
-반응 턴을 끄면 채널과 방송국의 새 분기만 멈춥니다.
+**Keeper 하나의 분기를 멈추려면** Keeper TOML에서 시작 도구를 막습니다.
+
+```toml
+[tools]
+deny = ["keeper_fork"]
+```
+
+그 Keeper의 모델은 `keeper_fork`를 보지 못하므로 생각 분기를 시작하지 않습니다.
+채널과 방송국 일은 그 Keeper가 바쁠 때 여전히 갈라집니다.
+
+`runtime.toml`의 `[reactive] enabled = false`는 서버 전체 스위치입니다.
+모든 Keeper의 반응 턴이 멈추고, 그래서 채널과 방송국의 새 분기도 모두 멈춥니다.
 개인 생각 분기는 계속 시작합니다. 끝난 결과도 계속 전달합니다.
-Keeper를 멈추면 새 분기를 시작하지 않습니다. 끝난 결과도 전달하지 않습니다.
+
+Keeper를 멈추면 그 Keeper는 새 분기를 시작하지 않습니다. 끝난 결과도 전달하지 않습니다.
 Keeper 상태가 바뀌는 중에도 같습니다.
 끝난 결과는 저널에서 기다리다가 Keeper가 다시 활성이 되면 전달됩니다.
-개인 생각 분기를 멈추려면 Keeper를 멈추는 수밖에 없습니다. 이때 전달도 함께 멈춥니다.
 멈춘 동안 새 초대는 일반 대기열로 갈 수 있습니다. 분기가 이미 받은 초대는 중복해서 넣지 않습니다.
 아직 시작하지 않은 초대는 다시 켤 때 유효한 경우에만 실행합니다.
 클라이언트 초기화와 모델 입장 대기 뒤에도 전송 권한을 확인합니다. 패널은 방송국에서

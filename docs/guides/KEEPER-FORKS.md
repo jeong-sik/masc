@@ -99,21 +99,35 @@ run at once.
 - Agent Core runtimes wait in the provider admission queue. The process
   keeps one queue per endpoint and credential. See
   [provider admission](provider-admission-fairness.md).
-- Official-client runtimes (Claude Code, ACP, Codex app server) take the
-  same account seats (`max-concurrent`) that exact lanes take.
+- Official-client runtimes (Claude Code, ACP) take the same account seats
+  (`max-concurrent`) that exact lanes take. A fork waits for a seat with the
+  standalone verdicts and only as long as a Keeper turn waits for its call
+  slot. A Codex app server cannot run a fork.
 - Forks in the same room, conversation or ordering key run one at a time.
 
 ### Stop new forks
 
-Turning off reactions stops only new channel and station forks. Private
-thought forks still start, and finished results are still delivered.
+To stop one Keeper from starting forks, add the start tool to its deny
+list in the Keeper TOML:
 
-Pausing the Keeper stops every new fork, and the runner also stops
-delivering finished results. The same holds while the Keeper's lifecycle
-is changing. Finished results wait in the journal and are delivered after
-the Keeper is active again. Pausing is the only way to stop new private
-forks, and it holds deliveries too. Drain confirmed work and inspect
-holds before changing versions.
+```toml
+[tools]
+deny = ["keeper_fork"]
+```
+
+Its model no longer sees `keeper_fork`, so it starts no thought forks.
+Channel and station work still branches while that Keeper is busy.
+
+`[reactive] enabled = false` in `runtime.toml` is a server-wide switch. It
+stops reactive turns for every Keeper, and with them every new channel and
+station fork. Private thought forks still start, and finished results are
+still delivered.
+
+Pausing a Keeper stops every new fork of that Keeper, and the runner also
+stops delivering its finished results. The same holds while the Keeper's
+lifecycle is changing. Finished results wait in the journal and are
+delivered after the Keeper is active again. Drain confirmed work and
+inspect holds before changing versions.
 
 **Stopping forks leaves the station running.** New invitations may reach
 the ordinary queue while forks are stopped. A claimed invitation that has
@@ -279,7 +293,7 @@ can overlap. Rows are newest admissions first. Pass the decimal string
 `next_before` to `--before` until the cursor is null. Treat tickets and
 sequences as integers when comparing them.
 
-The times in `masc.keeper-forks.v1` are Unix seconds. Admission to first
+The times in `masc.keeper-forks.v2` are Unix seconds. Admission to first
 claim includes preparation and queueing. Last claim to settlement can
 include recovery, voice generation and station dispatch. Handoff ends
 when the producer records parent acceptance. Negative or missing intervals

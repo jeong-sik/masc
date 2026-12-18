@@ -21,7 +21,7 @@ let conversation ?(workspace="team") ?(channel="news") ?(speaker="host")
   D.address ~workspace ~channel ~speaker ~receiver ~message ~route |> Result.get_ok
 ;;
 
-let slack = D.Slack {root="1";sender_team=Some "team";app=Shared}
+let slack = D.Slack {root="1";sender_team=Some "team"}
 let discord = D.Discord {parent=None;binding=Exact}
 
 let test_operation_keys () =
@@ -41,13 +41,12 @@ let test_memory () =
   let x = request a in
   let address_siblings =
     [ conversation ~speaker:"narrator" slack; conversation ~receiver:"other-bot" slack
-    ; conversation (Slack {root="1";sender_team=Some "foreign";app=Shared})
-    ; conversation (Slack {root="1";sender_team=Some "team";app=Dedicated}) ] in
+    ; conversation (Slack {root="1";sender_team=Some "foreign"}) ] in
   List.iter (fun peer ->
     check bool "one queue for all participants" true (D.same_queue a peer)) address_siblings;
   let separate =
     [ conversation discord; conversation ~channel:"sports" slack; conversation ~workspace:"other" slack
-    ; conversation (Slack {root="2";sender_team=Some "team";app=Shared}) ] in
+    ; conversation (Slack {root="2";sender_team=Some "team"}) ] in
   List.iter (fun peer ->
     check bool "independent room" false (D.same_queue a peer)) separate;
   let answer = "prepared reply" in

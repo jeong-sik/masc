@@ -1,11 +1,14 @@
 module Laws = Keeper_fork_laws
 
-type app = Shared | Dedicated
 type discord_binding = Exact | Parent | Server
 
 type route =
-  | Slack of { root : string; sender_team : string option; app : app }
+  | Slack of { root : string; sender_team : string option }
   | Discord of { parent : string option; binding : discord_binding }
+
+(* Every Slack conversation is a Keeper's own app's. The route keeps the tag
+   its rows and hashes were written with, so they stay readable. *)
+let slack_app_tag = "dedicated"
 
 type address =
   { route : route
@@ -88,9 +91,8 @@ let key a = match a.route with
 let same_queue a b = Laws.same_conversation String.equal (key a) (key b)
 
 let binding = function
-  | Slack {root;sender_team;app} ->
-    `List [text "slack"; text root; option sender_team;
-           text (match app with Shared -> "shared" | Dedicated -> "dedicated")]
+  | Slack {root;sender_team} ->
+    `List [text "slack"; text root; option sender_team; text slack_app_tag]
   | Discord {parent;binding} ->
     `List [text "discord"; option parent;
            text (match binding with Exact -> "exact" | Parent -> "parent" | Server -> "server")]
@@ -108,9 +110,9 @@ let to_json d =
 ;;
 
 let route_of_json = function
-  | `List [`String "slack"; `String root; team; `String ("shared" | "dedicated" as app)] ->
+  | `List [`String "slack"; `String root; team; `String tag] when String.equal tag slack_app_tag ->
     let* sender_team = optional team in
-    Ok (Slack {root;sender_team;app=(if app="shared" then Shared else Dedicated)})
+    Ok (Slack {root;sender_team})
   | `List [`String "discord"; p; `String tag] ->
     let* parent = optional p in
     let* binding = match tag with

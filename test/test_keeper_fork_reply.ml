@@ -20,7 +20,7 @@ let with_base f () =
 
 let slack_room ?(channel = "C1") ?(root = "1.0") () =
   D.address ~workspace:"T1" ~channel ~message:"1.5" ~speaker:"U1" ~receiver:"B1"
-    ~route:(Slack {root; sender_team=Some "T1"; app=Shared})
+    ~route:(Slack {root; sender_team=Some "T1"})
   |> Result.get_ok
 ;;
 

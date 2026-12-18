@@ -59,10 +59,10 @@ let kind_of_string = function
   | (_ : string) -> None
 ;;
 
-let app_to_yojson : Slack_app.t -> Yojson.Safe.t = function
-  | Slack_app.Shared -> `Assoc [ "kind", `String "shared" ]
-  | Slack_app.Keeper_app { keeper_name } ->
-    `Assoc [ "kind", `String "keeper_app"; "keeper_name", `String keeper_name ]
+(* The app that received the message: always the Keeper's own, named by the
+   conversation's engine. *)
+let app_to_yojson ~engine_name : Yojson.Safe.t =
+  `Assoc [ "kind", `String "keeper_app"; "keeper_name", `String engine_name ]
 ;;
 
 let thread_to_yojson : Conversation.thread -> Yojson.Safe.t = function
@@ -81,7 +81,7 @@ let conversation_to_yojson (key : Conversation.key) : Yojson.Safe.t =
 
 let received_to_yojson (r : received) =
   [ "event_id", `String (Event_id.to_string r.event_id)
-  ; "app", app_to_yojson r.app
+  ; "app", app_to_yojson ~engine_name:r.conversation.engine_name
   ; "conversation", conversation_to_yojson r.conversation
   ; ( "sender"
     , `Assoc
@@ -138,17 +138,16 @@ let decode_error_to_string = function
     Printf.sprintf "%s row: %s: %s" (kind_to_string kind) field detail
 ;;
 
-let decode_app ~kind (json : Yojson.Safe.t) : (Slack_app.t, decode_error) result =
+(* The app must be the conversation's Keeper's own. *)
+let decode_app ~kind ~(conversation : Conversation.key) (json : Yojson.Safe.t) =
   let invalid detail = Error (Invalid_value { kind; field = "app"; detail }) in
   match json with
-  | `Assoc [ ("kind", `String "shared") ] -> Ok Slack_app.Shared
   | `Assoc [ ("kind", `String "keeper_app"); ("keeper_name", `String name) ] ->
-    (match Keeper_id.Keeper_name.of_string name with
-     | Ok name -> Ok (Slack_app.Keeper_app { keeper_name = Keeper_id.Keeper_name.to_string name })
-     | Error detail -> invalid detail)
+    if String.equal name conversation.engine_name then Ok ()
+    else invalid ("the app of " ^ name ^ " is not the conversation Keeper's own")
   | `Assoc (_ : (string * Yojson.Safe.t) list)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    invalid "not {kind: shared} or {kind: keeper_app, keeper_name}"
+    invalid "not {kind: keeper_app, keeper_name}"
 ;;
 
 (* The row's [conversation] member names the place, and its [sender]
@@ -203,7 +202,6 @@ let decode_received members =
     :: ("ts", `String ts)
     :: rest ->
     let* event_id = decode_field ~kind ~field:"event_id" Event_id.of_string event_id in
-    let* app = decode_app ~kind app in
     let* team_id =
       decode_authz_id ~kind ~field:"sender.team_id" Authz_types.Slack_team_id.of_string team_id
     in
@@ -213,6 +211,7 @@ let decode_received members =
     let* conversation =
       decode_conversation ~kind ~sender:{ Conversation.team = team_id; user = user_id } conversation
     in
+    let* () = decode_app ~kind ~conversation app in
     let* grant_id =
       decode_authz_id
         ~kind
@@ -232,7 +231,7 @@ let decode_received members =
         Ok (Some (Messages_tab root))
       | (Conversation.Thread _ | Conversation.Direct_message), _ -> Error (Bad_shape kind)
     in
-    Ok (Received { event_id; app; conversation; grant_id; text; ts; dm_thread })
+    Ok (Received { event_id; conversation; grant_id; text; ts; dm_thread })
   | (_ : (string * Yojson.Safe.t) list) -> Error (Bad_shape kind)
 ;;
 

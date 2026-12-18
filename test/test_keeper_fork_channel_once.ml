@@ -40,7 +40,7 @@ let rec joined ~clock lab ~id tries =
 ;;
 
 let route_of network root : D.route = match network with
-  | `Slack -> Slack {root;sender_team=Some "123";app=Shared}
+  | `Slack -> Slack {root;sender_team=Some "123"}
   | `Discord -> Discord {parent=None;binding=Exact}
 ;;
 

@@ -63,7 +63,7 @@ let ingress () =
   let lab = install ~sw ~base_path in
   let ready = require (Keeper_fork_access.capture ~base_path ~keeper) in
   check "the operator route is assigned" (ready.route=route);
-  let slack root = D.Slack {root;sender_team=Some "123";app=Shared} in
+  let slack root = D.Slack {root;sender_team=Some "123"} in
   let discord = D.Discord {parent=None;binding=Exact} in
   let first = address (slack "1.0") "1.0" in
   let second = address discord "111" in

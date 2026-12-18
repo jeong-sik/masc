@@ -49,9 +49,9 @@ type dm_thread =
 (** A guest's message as the gateway admitted it. *)
 type received =
   { event_id : Event_id.t
-  ; app : Slack_app.t  (** The app that received it, and so the one that answers. *)
   ; conversation : Keeper_slack_guest_conversation.key
-        (** Names the guest who wrote ([conversation.sender]). *)
+        (** Names the guest who wrote ([conversation.sender]). Its Keeper's
+            own app received the message, and so answers it. *)
   ; grant_id : Authz_types.Slack_guest_grant_id.t
         (** The grant the gate saw. Only a record: the executor judges again
             and does not trust it. *)

@@ -21,7 +21,7 @@ let envelope ?(channel="456") ?(speaker="789") ?root ~uid ~network ~event () =
     | `Slack ->
       let root = Option.value ~default:event root in
       let team_id = Some workspace and thread_ts = Some root in
-      D.Slack {root;sender_team=team_id;app=Shared},
+      D.Slack {root;sender_team=team_id},
       require (C.slack ~team_id ~channel_id:channel ~thread_ts ~user_id:speaker ~sender_team_id:team_id),
       Surface_ref.Slack {team_id;channel_id=channel;channel_name=None;thread_ts},
       Keeper_fork_channel.slack_conversation_id ~channel_id:channel

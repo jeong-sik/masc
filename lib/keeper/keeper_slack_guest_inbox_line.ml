@@ -40,7 +40,6 @@ type dm_thread =
 
 type received =
   { event_id : Event_id.t
-  ; app : Slack_app.t
   ; conversation : Conversation.key
   ; grant_id : Authz_types.Slack_guest_grant_id.t
   ; text : string

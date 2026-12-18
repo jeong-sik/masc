@@ -47,10 +47,10 @@ let find db id = some (ok (S.get db ~keeper ~id))
 
 module D = Keeper_fork_dialogue
 
-let dialogue ?(speaker="A") ?(team="home") ?(uid="u") ?(app=D.Shared)
+let dialogue ?(speaker="A") ?(team="home") ?(uid="u")
     ?(discord=false) ?(channel="news") ?(root="1") message =
   let route = if discord then D.Discord {parent=None;binding=Exact}
-    else D.Slack {root;sender_team=Some team;app} in
+    else D.Slack {root;sender_team=Some team} in
   let address = D.address ~workspace:"studio" ~channel ~route ~message ~speaker ~receiver:"bot"
     |> Result.get_ok in
   let envelope = D.make address ~uid ~digest:("event-" ^ message)

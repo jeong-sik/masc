@@ -496,7 +496,9 @@ let thread_result_json ~body =
     , TR.thread_ts_of_string "1700000000.000100" )
   with
   | Ok page, Ok thread_ts ->
-    `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer page)
+    `Assoc
+      (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer
+         ~channel:(fun ~channel_id:_ -> None) page)
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
@@ -593,7 +595,11 @@ let test_thread_result_fills_writer_workspaces () =
     let filled = TR.with_writer_teams ~team_of page in
     check (list string) "each unnamed writer is asked once" [ "U1"; "U3" ]
       (List.rev !asked);
-    let json = `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer filled) in
+    let json =
+      `Assoc
+        (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer
+           ~channel:(fun ~channel_id:_ -> None) filled)
+    in
     let team message =
       match member "team_id" message with
       | `String team -> Some team

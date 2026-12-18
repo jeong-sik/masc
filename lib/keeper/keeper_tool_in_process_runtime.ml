@@ -2334,12 +2334,19 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
         (match slack_reaction_channel ~meta channel_id with
          | Error selection_error -> channel_selection_failure selection_error
          | Ok channel_id ->
-           (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+           (* The app and its token from one snapshot: the thread is read with
+              this app's token, so mentions read by this app's channel names. *)
+           (match Slack_apps.route_token ~keeper_name:meta.name with
             | Error token_error ->
               discord_tool_error
                 ~code:Tool_args.Auth_required
                 ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
-            | Ok token ->
+            | Ok (route, token) ->
+              let app =
+                match route with
+                | Slack_app.Own_app -> Slack_app.Keeper_app { keeper_name = meta.name }
+                | Slack_app.Shared_rows -> Slack_app.Shared
+              in
               let thread_ts_raw = Keeper_slack_thread_read.thread_ts_to_string thread_ts in
               let limit =
                 Keeper_surface_read.normalize_limit
@@ -2411,6 +2418,8 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
                             ~channel_id
                             ~thread_ts
                             ~writer
+                            ~channel:(fun ~channel_id ->
+                              Keeper_slack_channel_names.recall ~app ~channel_id)
                             page)))))))
 ;;
 

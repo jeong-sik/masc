@@ -39,6 +39,7 @@ val result_fields :
   channel_id:string ->
   thread_ts:thread_ts ->
   writer:(Slack_rest_client.history_message -> string) ->
+  channel:(channel_id:string -> string option) ->
   Slack_rest_client.conversations_replies_ok ->
   (string * Yojson.Safe.t) list
 (** The fields of a successful read: the messages in Slack's order with their
@@ -48,4 +49,5 @@ val result_fields :
     [thread_ts] and text, their count, whether more remain,
     and the cursor for the next page ([`Null] when there is none). A message
     with files lists each one's [id], [name], [mimetype] and [size], and a
-    message with reactions each one's [name], [count] and [users]. *)
+    message with reactions each one's [name], [count] and [users]. A channel
+    mention Slack left without a label reads by the name [channel] gives. *)

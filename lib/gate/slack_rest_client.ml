@@ -949,6 +949,102 @@ let remove_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   build_remove_reaction_request ~token ~channel_id ~timestamp ~name
   |> send_reaction_request ?clock ~timeout_sec ~parse:parse_remove_reaction_response
 
+(* ---- users.conversations ----
+   https://docs.slack.dev/reference/methods/users.conversations — the
+   conversations the bot is in. A token without the read scope of one type
+   ([channels:read] public, [groups:read] private) gets [missing_scope] for
+   the whole call, so a caller asks for one type at a time. *)
+
+type conversation_type =
+  | Public_channel
+  | Private_channel
+
+let conversation_type_to_string = function
+  | Public_channel -> "public_channel"
+  | Private_channel -> "private_channel"
+
+type users_conversations_ok = {
+  channels : (string * string) list;
+  next_cursor : string option;
+}
+
+let users_conversations_page_limit = 200
+
+let build_users_conversations_request ~token ~types ~cursor =
+  let url = "https://slack.com/api/users.conversations" in
+  let headers =
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: auth_headers ~token
+  in
+  let params =
+    [ ("types", conversation_type_to_string types)
+    ; ("exclude_archived", "true")
+    ; ("limit", string_of_int users_conversations_page_limit)
+    ]
+  in
+  let params =
+    match cursor with Some cursor -> params @ [ ("cursor", cursor) ] | None -> params
+  in
+  (url, headers, form_encode params)
+
+let parse_users_conversations_response ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
+    | Ok json ->
+      if Gate_rest_json.bool_field "ok" json <> Some true then Error (refusal_of_answer json)
+      else
+        (match Gate_rest_json.to_yojson json with
+         | `Assoc fields ->
+           (match List.assoc_opt "channels" fields with
+            | Some (`List items) ->
+              (* A channel without an id or a name cannot be named; its id
+                 keeps standing in, as before this read. *)
+              let channels =
+                List.filter_map
+                  (fun item ->
+                     match yojson_string_field "id" item, yojson_string_field "name" item with
+                     | Some id, Some name -> Some (id, name)
+                     | (Some _ | None), (Some _ | None) -> None)
+                  items
+              in
+              let next_cursor =
+                match
+                  Option.bind
+                    (Gate_rest_json.object_field "response_metadata" json)
+                    (Gate_rest_json.string_field "next_cursor")
+                with
+                | Some cursor when String.trim cursor <> "" -> Some cursor
+                | Some _ | None -> None
+              in
+              Ok { channels; next_cursor }
+            | Some _ | None -> Error (Other "channels must be an array"))
+         | _ -> Error (Other "ok=true but response is not an object"))
+
+let users_conversations ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~types ~cursor () =
+  let (url, headers, body) = build_users_conversations_request ~token ~types ~cursor in
+  let send () =
+    Masc_http_client.post_response_sync ?clock ~timeout_sec ~url ~headers ~body ()
+  in
+  let read = function
+    | Error message -> Error (Network message)
+    | Ok (response : Masc_http_client.response) ->
+      parse_users_conversations_response ~status:response.status ~body:response.body
+  in
+  match send () with
+  | Ok (response : Masc_http_client.response)
+    when response.status = http_too_many_requests ->
+    (match clock, retry_after_sec response.headers with
+     | Some clock, Some wait when wait <= default_http_timeout_sec ->
+       (* Slack named the wait. A read changes nothing, so asking again is
+          safe. *)
+       Eio.Time.sleep clock wait;
+       read (send ())
+     | (Some _ | None), (Some _ | None) -> read (Ok response))
+  | (Ok _ | Error _) as answer -> read answer
+
 (* ---- Private file download (files:read) & SSRF guard ---- *)
 
 type downloaded_file = {

@@ -80,10 +80,12 @@ val render_text :
   t ->
   self:self ->
   ?known_keeper_of_bot:(string -> string option) ->
+  channel:(channel_id:string -> string option) ->
   string ->
   string
 (** Slack wire text as a person reads it ({!Slack_wire_text.render}), with
-    user mentions named here. A mention whose id equals [self]'s
+    user mentions named here and a channel mention without Slack's label
+    named by [channel]. A mention whose id equals [self]'s
     [bot_user_id] renders as [@keeper_name], then [known_keeper_of_bot] maps
     other open Keeper apps' bots to their Keeper names (RFC
     a-keeper-has-its-own-slack-app §3.4), before falling back to Slack's

@@ -2,7 +2,8 @@
     carries (RFC server-carries-its-exact-worker-packages 3.3).
 
     For each package in {!Lane_addon_carried.all} it writes
-    [<base>/.masc/packages/<name>-<revision>/] when that folder does not exist
+    {!Lane_addon_carried.folder} below [<base>/.masc/packages] when that
+    folder does not exist
     ({!Lane_addon_carried.install}). It then builds the Docker image the
     package's manifest names from {!Lane_addon_carried.image_inputs}, with
     {!Lane_addon_carried.image_digest} as its {!Lane_addon_carried.image_label}

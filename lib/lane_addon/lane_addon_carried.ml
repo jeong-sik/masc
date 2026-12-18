@@ -25,6 +25,29 @@ let package_files = function
 
 let shared_files = files_of Embedded_exact_worker_shared.file_list Embedded_exact_worker_shared.read
 
+(* Length-prefixed, so no two different file lists encode alike. *)
+let digest files =
+  let buffer = Buffer.create 65536 in
+  List.iter (fun file ->
+      Buffer.add_string buffer file.path;
+      Buffer.add_char buffer '\000';
+      Buffer.add_string buffer (string_of_int (String.length file.contents));
+      Buffer.add_char buffer '\000';
+      Buffer.add_string buffer file.contents)
+    files;
+  Agent_core_sha256.(to_hex (digest_string (Buffer.contents buffer)))
+
+let candle_appraiser_package_digest = digest (package_files Candle_appraiser)
+let hitl_auto_judge_package_digest = digest (package_files Hitl_auto_judge)
+
+let package_digest = function
+  | Candle_appraiser -> candle_appraiser_package_digest
+  | Hitl_auto_judge -> hitl_auto_judge_package_digest
+
+(* Hex digits of {!package_digest} a folder name keeps. 48 bits tell apart
+   the few packages one revision ever has. *)
+let folder_digest_length = 12
+
 let manifest_name = "lane.toml"
 
 let one_segment value =
@@ -53,7 +76,8 @@ let revision id =
 
 let folder ~packages id =
   let+ revision = revision id in
-  Filename.concat packages (name id ^ "-" ^ revision)
+  Filename.concat packages
+    (String.concat "-" [name id; revision; String.sub (package_digest id) 0 folder_digest_length])
 
 type installation_error =
   | Not_installed of { folder : string }
@@ -271,20 +295,8 @@ let image_inputs id =
   List.filter (fun file -> String.equal file.path dockerfile_name) (package_files id) @ shared_files
   |> List.sort by_path
 
-(* Length-prefixed, so no two different input lists encode alike. *)
-let compute_image_digest id =
-  let buffer = Buffer.create 65536 in
-  List.iter (fun file ->
-      Buffer.add_string buffer file.path;
-      Buffer.add_char buffer '\000';
-      Buffer.add_string buffer (string_of_int (String.length file.contents));
-      Buffer.add_char buffer '\000';
-      Buffer.add_string buffer file.contents)
-    (image_inputs id);
-  Agent_core_sha256.(to_hex (digest_string (Buffer.contents buffer)))
-
-let candle_appraiser_image_digest = compute_image_digest Candle_appraiser
-let hitl_auto_judge_image_digest = compute_image_digest Hitl_auto_judge
+let candle_appraiser_image_digest = digest (image_inputs Candle_appraiser)
+let hitl_auto_judge_image_digest = digest (image_inputs Hitl_auto_judge)
 
 let image_digest = function
   | Candle_appraiser -> candle_appraiser_image_digest

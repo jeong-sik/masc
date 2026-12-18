@@ -89,7 +89,7 @@ type snapshot = {
 
     A declaration names its package with exactly one of [package] or
     [manifest_path]. [package = "<name>"] names a package this server carries
-    ({!Lane_addon_carried}); it resolves to [<packages>/<name>-<revision>]
+    ({!Lane_addon_carried}); it resolves to {!Lane_addon_carried.folder}
     only when that folder holds exactly the carried files, and the declaration
     is refused otherwise. [packages] is [Config_dir_resolver.packages_dir] for
     the server's base path, and [workspace] is that base path: it reads the

@@ -2,10 +2,9 @@
     server-carries-its-exact-worker-packages 3.1 and 3.2).
 
     A declaration names one with [package = "<name>"]. The server resolves it
-    to the folder [<packages>/<name>-<revision>], and attaches it only when
-    that folder holds exactly the files this binary carries. A server build
-    and the packages it carries come from one commit, so they speak the same
-    Exact protocol. *)
+    to the folder {!folder}, and attaches it only when that folder holds
+    exactly the files this binary carries. A server build and the packages it
+    carries come from one commit, so they speak the same Exact protocol. *)
 
 type id = Candle_appraiser | Hitl_auto_judge
 
@@ -27,12 +26,23 @@ val shared_files : file list
 (** [exact_worker.py] and [protocol.py] in path order. Every carried image
     copies them beside the package (see the package's [Dockerfile]). *)
 
+val digest : file list -> string
+(** SHA-256 of each path, the length of its bytes, and the bytes, in list
+    order, as 64 hex digits. It reads nothing but paths and bytes, so every
+    platform computes the same digest. *)
+
+val package_digest : id -> string
+(** {!digest} of {!package_files}. *)
+
 val revision : id -> (string, string) result
 (** The [revision] of the carried manifest. It names the installed folder,
     so a revision that is not one path segment is refused. *)
 
 val folder : packages:string -> id -> (string, string) result
-(** [<packages>/<name>-<revision>]. *)
+(** [<packages>/<name>-<revision>-<digest>], where [digest] is the first 12
+    hex digits of {!package_digest} (RFC
+    server-carries-its-machine-addon-packages 3.2). A build whose package
+    bytes differ names another folder, whether or not its revision changed. *)
 
 type installation_error =
   | Not_installed of { folder : string }
@@ -81,5 +91,4 @@ val image_inputs : id -> file list
     in path order: its [Dockerfile] and {!shared_files}. *)
 
 val image_digest : id -> string
-(** SHA-256 of {!image_inputs}: each path, the length of its bytes, and the
-    bytes. *)
+(** {!digest} of {!image_inputs}. *)

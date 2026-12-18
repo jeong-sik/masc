@@ -967,8 +967,10 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
       check bool (name ^ " is found by its own name") true (Lane_addon_carried.of_name name = Some id);
       let revision = unwrap (Lane_addon_carried.revision id) in
       let folder = place_carried packages id in
-      check string (name ^ " is installed under its name and revision")
-        (Filename.concat packages (name ^ "-" ^ revision)) folder;
+      check string (name ^ " is installed under its name, revision and content digest")
+        (Filename.concat packages
+           (String.concat "-" [name; revision; String.sub (Lane_addon_carried.package_digest id) 0 12]))
+        folder;
       let manifest = unwrap (Lane_addon_carried.installed_manifest ~packages id
         |> Result.map_error (Lane_addon_carried.installation_error_to_string id)) in
       match Lane_addon_manifest.load ~path:manifest with
@@ -978,6 +980,22 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
           check string (name ^ " declares the revision its folder names") revision package.revision;
           check bool (name ^ " declares exact outputs") true (package.exact_outputs <> []))
     Lane_addon_carried.all)
+
+(* RFC server-carries-its-machine-addon-packages 3.2: a build whose package
+   bytes differ names another folder even when its revision is the same. *)
+let a_changed_byte_names_another_folder () =
+  List.iter (fun id ->
+      let name = Lane_addon_carried.name id in
+      let files = Lane_addon_carried.package_files id in
+      check string (name ^ "'s digest reads its carried files")
+        (Lane_addon_carried.digest files) (Lane_addon_carried.package_digest id);
+      let changed = match files with
+        | first :: rest -> { first with contents = first.contents ^ "\n" } :: rest
+        | [] -> failf "%s carries no files" name in
+      check bool (name ^ " with one more byte has another digest") false
+        (String.equal (String.sub (Lane_addon_carried.digest files) 0 12)
+           (String.sub (Lane_addon_carried.digest changed) 0 12)))
+    Lane_addon_carried.all
 
 let a_declaration_names_a_carried_package () = with_directory (fun _root packages directory ->
   let path = Filename.concat directory "judge.toml" in
@@ -1776,6 +1794,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "host request pages are a package declaration" `Quick host_request_pages_are_a_package_declaration;
      test_case "exact protocol is the one this server speaks" `Quick exact_protocol_is_the_one_this_server_speaks;
      test_case "carried packages are complete manifests" `Quick carried_packages_are_complete_manifests;
+     test_case "a changed byte names another carried folder" `Quick a_changed_byte_names_another_folder;
      test_case "a declaration names a carried package" `Quick a_declaration_names_a_carried_package;
      test_case "exact outputs are selectable independently from tool hooks" `Quick exact_outputs_are_selected_independently;
      test_case "shipped DOS chain packages declare enforceable binding contracts" `Quick shipped_dos_chain_declares_binding_contracts;

@@ -11,7 +11,7 @@ message is one JSON object:
 - `history`: earlier rounds, each with its scene and what each seat declared.
 - `last_scene`: the scene the party has just answered, or null when this is
   the opening (`round` is 1).
-- `declarations`: what each seat set out to do, each with the die, the
+- `declarations`: what each seat set out to do, each with the dice, the
   modifier, the total, the difficulty class and `success`. A seat that held
   back has nulls. Empty on the opening.
 - `refused`: why your last answer could not be used, or null.

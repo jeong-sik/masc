@@ -1382,39 +1382,48 @@ let replay_approved_effect_with_receipt_using
              replay has settled the approval, so the approval is consumed
              first and the worker is handed that consumption. A refusal
              starts nothing; settling retires the approval as the
-             pre-effect failures above do. *)
-          (match
-             Keeper_gate.carry_committed_cycle_grant
-               grant
-               ~base_path:config.base_path
-               ~keeper_name:request.keeper_name
-               ~operation:request.tool_name
-               ~input:request.input
-               ?turn_id:
-                 (Option.bind gate_context (fun current ->
-                    (current () : Keeper_gate.causal_context).turn_id))
-               ?task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
-               ()
-           with
-           | Error refusal ->
-             settle_effect
-               ~operation:execute_operation
-               (Effect_failed
-                  (render_gate_replay_prompt
-                     Prompt_names.keeper_gate_replay_background_start_not_authorized
-                     [ "reason", Keeper_gate.carried_grant_refusal_to_string refusal ]
-                     ~fallback:(Keeper_gate.carried_grant_refusal_to_string refusal)))
-           | Ok carried ->
-             run_effect execute_operation (fun () ->
-               run_execute
-                 ~defer:
-                   (Keeper_execute_background.defer
-                      ?continuation_channel
-                      ~config
-                      ~meta
-                      ~args)
-                 carried
-                 args)))
+             pre-effect failures above do. The consumption runs inside
+             [run_effect], as the foreground consumption does, so a raise
+             after it settles as indeterminate. *)
+          run_effect execute_operation (fun () ->
+            match
+              Keeper_gate.carry_committed_cycle_grant
+                grant
+                ~base_path:config.base_path
+                ~keeper_name:request.keeper_name
+                ~operation:request.tool_name
+                ~input:request.input
+                ?turn_id:
+                  (Option.bind gate_context (fun current ->
+                     (current () : Keeper_gate.causal_context).turn_id))
+                ?task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
+                ()
+            with
+            | Error refusal ->
+              let class_ =
+                match refusal with
+                | Keeper_gate.Carried_grant_unavailable _ -> Tool_result.Dependency_unavailable
+                | Keeper_gate.Carried_grant_already_consumed
+                | Keeper_gate.Carried_grant_not_matching -> Tool_result.Policy_rejection
+              in
+              let reason = Keeper_gate.carried_grant_refusal_to_string refusal in
+              Keeper_tool_execution.failure
+                ~class_
+                ~effect_disposition:Tool_result.Proven_pre_effect
+                (render_gate_replay_prompt
+                   Prompt_names.keeper_gate_replay_background_start_not_authorized
+                   [ "reason", reason ]
+                   ~fallback:reason)
+            | Ok carried ->
+              run_execute
+                ~defer:
+                  (Keeper_execute_background.defer
+                     ?continuation_channel
+                     ~config
+                     ~meta
+                     ~args)
+                carried
+                args))
      | Some Replay_network_read ->
        (match network_read_of_gate_input request.input with
         | Error detail ->

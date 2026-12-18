@@ -38,8 +38,8 @@ val carried_grant_refusal_to_string : carried_grant_refusal -> string
     An approval that was already consumed, or that does not match, gives
     [Error] and no grant: the caller must not start the run. A store error
     also gives [Error], after the same [Gate_grant_unavailable] audit
-    {!decide} writes. Nothing is persisted beyond the approval journal's own
-    consumption. *)
+    {!decide} writes. The carried state lives in memory only; the approval
+    journal's consumption and the audit rows are all that is written. *)
 val carry_committed_cycle_grant :
   cycle_grant ->
   base_path:string ->

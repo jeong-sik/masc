@@ -4781,7 +4781,7 @@ let test_approved_background_execute_starts_on_a_worker () =
           ~name:"Execute"
           ~input:
             (background_command_input ~config ~meta
-               "sleep 2; echo run >> background-replay-marker")
+               "sleep 5; echo run >> background-replay-marker")
           ()
       in
       ignore (started_request_id first.KTE.raw_output : string);

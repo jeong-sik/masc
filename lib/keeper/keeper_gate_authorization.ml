@@ -125,7 +125,7 @@ let record_cycle_grant_unavailable
   =
   Log.Keeper.warn
     ~keeper_name
-    "one-shot Gate grant unavailable; preserving the unconsumed grant operation=%s reason=%s"
+    "one-shot Gate grant unavailable; this call did not consume it operation=%s reason=%s"
     operation
     (unavailable_reason_to_string reason);
   ignore

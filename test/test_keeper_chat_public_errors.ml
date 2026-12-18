@@ -186,6 +186,7 @@ let test_public_protocol_error_uses_kind_specific_safe_messages () =
   in
   check_kind E.Sse_timeout ~expected_distinct_from_default:true;
   check_kind E.Sse_stream_incomplete ~expected_distinct_from_default:true;
+  check_kind E.Sse_undeclared_reasoning_member ~expected_distinct_from_default:true;
   List.iter
     (fun kind ->
        let msg = E.public_protocol_error_message_of_kind kind in

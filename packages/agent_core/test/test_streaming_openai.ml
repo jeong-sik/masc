@@ -872,13 +872,25 @@ let test_parse_undeclared_reasoning_member_is_typed () =
       S.openai_sse_parse_result_to_events (S.create_openai_stream_state ()) parsed
     in
     (match events with
-     | [ SSEParseFailed { reason; raw } ] ->
+     | [ SSEUndeclaredReasoningMember { declared; member; raw } ] ->
+       Alcotest.(check string) "event declared member" "reasoning" declared;
+       Alcotest.(check string) "event undeclared member" "reasoning_content" member;
+       Alcotest.(check string) "event raw" data raw
+     | _ -> Alcotest.fail "expected only SSEUndeclaredReasoningMember");
+    (* The accumulator still records the attempt as a parse failure, with the
+       reason text it carried before the event was typed. *)
+    let acc = Acc.create_stream_acc () in
+    (match List.map (Acc.resolve_event acc) events with
+     | [ Stream_event_rejected _ ] -> ()
+     | _ -> Alcotest.fail "expected the accumulator to reject the one event");
+    (match Acc.failure acc with
+     | Some (Stream_parse_failed { reason; raw }) ->
        Alcotest.(check string)
-         "event reason names both members"
+         "accumulated reason names both members"
          "undeclared_reasoning_member:reasoning_content:declared:reasoning"
          reason;
-       Alcotest.(check string) "event raw" data raw
-     | _ -> Alcotest.fail "expected only SSEParseFailed")
+       Alcotest.(check string) "accumulated raw" data raw
+     | _ -> Alcotest.fail "expected Stream_parse_failed from the accumulator")
   | OW.Openai_chunk _ | OW.Openai_done | OW.Openai_empty | OW.Openai_provider_error _
   | OW.Openai_parse_failed _ ->
     Alcotest.fail "expected Openai_undeclared_reasoning_member"

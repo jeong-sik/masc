@@ -3668,6 +3668,9 @@ let test_keeper_stream_bridge_attempt_failures_are_not_turn_terminals () =
           } )
     ; "ndjson_error", NDJSONError { message = "rejected"; error_type = None; raw = "{}" }
     ; "sse_parse_failed", SSEParseFailed { raw = "garbage"; reason = "not json" }
+    ; ( "sse_undeclared_reasoning_member"
+      , SSEUndeclaredReasoningMember
+          { declared = "reasoning_content"; member = "reasoning"; raw = "{}" } )
     ; "ndjson_parse_failed", NDJSONParseFailed { raw = "garbage"; reason = "not json" }
     ; "sse_unknown_event_type", SSEUnknownEventType { event_type = "response.future"; raw = "{}" }
     ; "sse_unsupported_part", SSEUnsupportedPart { provider_kind; part = "inline_data"; raw = "{}" }

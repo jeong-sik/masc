@@ -53,6 +53,11 @@ type stream_protocol_error_kind =
   | Sse_error
   | Ndjson_error
   | Sse_parse_failed
+  | Sse_undeclared_reasoning_member
+      (** The provider streamed reasoning under a documented member the
+          runtime's [reasoning-streaming-format] does not declare. The
+          chunk parsed; the runtime's declaration is wrong for this
+          endpoint. Ends the attempt as [Sse_parse_failed] does. *)
   | Ndjson_parse_failed
   | Sse_unknown_event_type
   | Sse_unsupported_part

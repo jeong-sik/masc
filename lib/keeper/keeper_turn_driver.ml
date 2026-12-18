@@ -3224,6 +3224,7 @@ let run_named
                   | Agent_core.Types.SSEError _
                   | Agent_core.Types.NDJSONError _
                   | Agent_core.Types.SSEParseFailed _
+                  | Agent_core.Types.SSEUndeclaredReasoningMember _
                   | Agent_core.Types.NDJSONParseFailed _
                   | Agent_core.Types.SSEUnknownEventType _
                   | Agent_core.Types.SSEUnsupportedPart _

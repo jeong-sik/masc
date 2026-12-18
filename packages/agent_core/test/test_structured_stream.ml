@@ -120,6 +120,7 @@ let test_on_event_callback_fires () =
       | SSEError _ -> "error"
       | NDJSONError _ -> "error"
       | SSEParseFailed _ -> "parse_failed"
+      | SSEUndeclaredReasoningMember _ -> "undeclared_reasoning_member"
       | NDJSONParseFailed _ -> "ndjson_parse_failed"
       | SSEUnknownEventType _ -> "unknown_event_type"
       | SSEUnsupportedPart _ -> "unsupported_part"

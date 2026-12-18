@@ -572,6 +572,7 @@ let normalize_event state event =
   | Types.SSEError _
   | Types.NDJSONError _
   | Types.SSEParseFailed _
+  | Types.SSEUndeclaredReasoningMember _
   | Types.NDJSONParseFailed _
   | Types.SSEUnknownEventType _
   | Types.SSEUnsupportedPart _
@@ -1026,6 +1027,14 @@ let transition_open state = function
       state
   | Types.SSEParseFailed { raw; reason } ->
     capture_failure (Types.Stream_parse_failed { reason; raw }) state
+  | Types.SSEUndeclaredReasoningMember { declared; member; raw } ->
+    (* The attempt fails as a parse failure does: the HTTP error, its
+       terminal label and the lane's next candidate stay what they were.
+       Only the live event keeps the typed member pair. *)
+    capture_failure
+      (Types.Stream_parse_failed
+         { reason = Types.undeclared_reasoning_member_reason ~declared ~member; raw })
+      state
   | Types.NDJSONParseFailed { raw; reason } ->
     capture_failure (Types.Stream_ndjson_parse_failed { reason; raw }) state
   | Types.SSEUnknownEventType { event_type; raw } ->

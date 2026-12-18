@@ -42,6 +42,7 @@ let sse_event_is_first_token_signal (e : sse_event) : bool =
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
+  | SSEUndeclaredReasoningMember _
   | NDJSONParseFailed _
   | SSEUnknownEventType _
   | SSEUnsupportedPart _
@@ -72,6 +73,7 @@ let sse_event_is_deliverable_progress_signal (e : sse_event) : bool =
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
+  | SSEUndeclaredReasoningMember _
   | NDJSONParseFailed _
   | SSEUnknownEventType _
   | SSEUnsupportedPart _

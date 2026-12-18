@@ -464,7 +464,7 @@ describe('KeeperChatStreamEventSchema', () => {
 
   // Attempt failures carry no quarantined occurrence: the attempt ended and
   // the next one follows in the same bubble, so the frame must decode.
-  it.each(['sse_timeout', 'sse_stream_incomplete'])(
+  it.each(['sse_timeout', 'sse_stream_incomplete', 'sse_undeclared_reasoning_member'])(
     'accepts the %s attempt-failure kind without a quarantined occurrence',
     kind => {
       const r = KeeperChatStreamEventSchema.safeParse(

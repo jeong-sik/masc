@@ -1229,6 +1229,20 @@ type sse_event =
             Emit this event so the accumulator can mark the stream as
             corrupted and the caller can route to a different
             provider instead of presenting a phantom completion. *)
+  | SSEUndeclaredReasoningMember of
+      { declared : string
+      ; member : string
+      ; raw : string
+      }
+  (** The chunk parsed, and it carried reasoning text under [member], a
+      documented reasoning member that the catalog row's
+      [reasoning_streaming_format] does not declare. [declared] is the member
+      the row does declare. The row is wrong for this endpoint, not the
+      stream. Kept apart from
+      [SSEParseFailed] so a consumer can name the runtime setting to correct.
+      The attempt fails exactly as a parse failure does; the stream
+      accumulator records it as [Stream_parse_failed] with
+      {!undeclared_reasoning_member_reason}. *)
   | NDJSONParseFailed of
       { raw : string
       ; reason : string
@@ -1273,6 +1287,10 @@ type sse_event =
       incomplete reason (e.g. ["max_output_tokens"], ["content_filter"]). This
       covers incomplete reasons beyond [max_output_tokens], which the
       [stop_reason = MaxTokens] check alone misses. *)
+
+val undeclared_reasoning_member_reason : declared:string -> member:string -> string
+(** The diagnostic text for {!SSEUndeclaredReasoningMember}: the member that
+    carried the text, then the member the row declared. *)
 
 (** Terminal error captured while accumulating a streaming response. The accumulator
     stores this typed value (not a flattened string). Provider-owned error

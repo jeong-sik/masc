@@ -431,7 +431,7 @@ let run_keeper_invocation_turn_admitted_inner
              | Agent_core.Types.MessageStart _ | Agent_core.Types.ContentBlockStart _
              | Agent_core.Types.ContentBlockStop _ | Agent_core.Types.MessageDelta _
              | Agent_core.Types.SSEError _ | Agent_core.Types.NDJSONError _
-             | Agent_core.Types.SSEParseFailed _ | Agent_core.Types.NDJSONParseFailed _
+             | Agent_core.Types.SSEParseFailed _ | Agent_core.Types.SSEUndeclaredReasoningMember _ | Agent_core.Types.NDJSONParseFailed _
              | Agent_core.Types.SSEUnknownEventType _ | Agent_core.Types.SSEUnsupportedPart _
              | Agent_core.Types.SSEUnsupportedResponse _ | Agent_core.Types.Timeout _
              | Agent_core.Types.StreamIncomplete _ -> ()))

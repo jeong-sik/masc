@@ -249,6 +249,7 @@ let on_event t (event : Agent_core.Types.sse_event) =
   | SSEError _
   | NDJSONError _
   | SSEParseFailed _
+  | SSEUndeclaredReasoningMember _
   | NDJSONParseFailed _
   | SSEUnknownEventType _
   | SSEUnsupportedPart _

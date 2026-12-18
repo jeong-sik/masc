@@ -66,6 +66,9 @@ describe('the dashboard service worker', () => {
       expect(before.close).toHaveBeenCalledOnce()
       expect(other.close).not.toHaveBeenCalled()
       // Closed before it was shown: the new notice stays.
+      expect(before.close.mock.invocationCallOrder[0]).toBeLessThan(
+        scope.registration.showNotification.mock.invocationCallOrder.at(-1)!,
+      )
       expect(notices.at(-1)!.close).not.toHaveBeenCalled()
       expect(shown).toHaveLength(1)
       expect(shown[0]!.options).toMatchObject({ tag: 'masc.wait:/work/inbox/ask-1', renotify: true, data: waitData('/work/inbox/ask-1') })

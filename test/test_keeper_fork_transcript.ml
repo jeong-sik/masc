@@ -319,7 +319,7 @@ let order ~uid ~base_path ~database =
   take after
 ;;
 
-let enrollment ~uid ~base_path ~database:_ =
+let prior_turns ~uid ~base_path ~database:_ =
   let module Store = Keeper_chat_operation_store in
   let result r = require (Result.map_error Store.error_to_string r) in
   let path = Filename.concat base_path "separate-chat.db" in
@@ -602,7 +602,7 @@ let () =
     ["delivery",[case "settlement, partial replay and parent isolation" transcript;
                  case "a fork that sent nothing hands its message back once" hand_back;
                  case "the owner orders ordinary work behind the right room" order;
-                 case "earlier queued and running turns stay serial" enrollment;
+                 case "earlier queued and running turns stay serial" prior_turns;
                  case "new lifetime bypasses retired wait and undeliverable handoff" replacement;
                  case "transient journal read failure rearms observation" transient;
                  case "simultaneous admissions and lost acknowledgements" simultaneous;

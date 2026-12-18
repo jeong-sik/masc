@@ -56,7 +56,7 @@ let make_caller ~role ~narrowing () : Auth_gate.authenticated =
   ; narrowing
   }
 
-let with_workspace ?(before_init = fun ~config:_ -> ()) f =
+let with_workspace ?(before_config = fun ~base_path:_ -> ()) f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
@@ -68,8 +68,8 @@ let with_workspace ?(before_init = fun ~config:_ -> ()) f =
       Graphql_dashboard_shell.For_testing.reset_decode_cache ();
       cleanup_dir base_path)
     (fun () ->
+      before_config ~base_path;
       let config = Workspace_utils.default_config base_path in
-      before_init ~config;
       ignore (Workspace.init config ~agent_name:None);
       f ~base_path ~config)
 
@@ -526,12 +526,13 @@ let host_disk_query =
 (* The observer measures [Workspace.masc_dir], and a reader that follows its
    notice has to get a measurement taken after it, so [hostDisk] measures on
    each read instead of answering from the probe cache. The cache is filled
-   before [.masc] exists, when the probe measures the workspace directory that
-   holds it. An answer from the cache would name that directory; a new
-   measurement names [.masc]. *)
-let fill_the_probe_cache_before_masc_exists ~config =
+   before the workspace config is built, because building it creates [.masc].
+   Until then the probe measures the directory that will hold [.masc]. An
+   answer from the cache would name that directory; a new measurement names
+   [.masc]. *)
+let fill_the_probe_cache_before_masc_exists ~base_path =
   let open Yojson.Safe.Util in
-  let masc_root = Workspace.masc_dir config in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
   let filesystem =
     Keeper_disk_pressure.snapshot_json ~masc_root () |> member "filesystem"
   in
@@ -544,9 +545,12 @@ let fill_the_probe_cache_before_masc_exists ~config =
         (Yojson.Safe.to_string filesystem)
 
 let test_host_disk_measures_on_each_read () =
-  with_workspace ~before_init:fill_the_probe_cache_before_masc_exists
-  @@ fun ~base_path:_ ~config ->
+  with_workspace ~before_config:fill_the_probe_cache_before_masc_exists
+  @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
+  Alcotest.(check string) "the cache was filled for the directory hostDisk reads"
+    (Common.masc_dir_from_base_path ~base_path)
+    (Workspace.masc_dir config);
   Alcotest.(check bool)
     "field_permissions declares Query.hostDisk as CanReadState" true
     (List.exists

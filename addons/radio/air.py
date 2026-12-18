@@ -9,7 +9,7 @@ with concurrent web streams.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -74,6 +74,7 @@ from models import (
     token,
 )
 from script_desk import Approval, ScriptDesk, panel_report
+from same_recording import Declaration, check as check_same_recording, take as same_recording_take
 from studio_desk import StudioDesk
 from song_rotation import expand, original_history, used_in_rotation
 from panel_mix import Backchannel, PanelMix
@@ -4486,6 +4487,7 @@ class AirEngine:
         panel_reply_id: str | None = None,
         request_id: str | None = None,
         queue_revision: str | None = None,
+        same_recording: Sequence[str] | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -4499,8 +4501,22 @@ class AirEngine:
                 break_note=break_note, report=report, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, panel_reply_id=panel_reply_id, request_id=request_id,
-                queue_revision=queue_revision, now=now, mark_effect=mark_effect,
+                queue_revision=queue_revision, same_recording=same_recording, now=now, mark_effect=mark_effect,
             )
+
+    def same_recording_word(self, track: dict, ids: Sequence[str] | None) -> Declaration:
+        """Check a host's same_recording word against the catalog now. Every pick gets one, even empty."""
+        catalog = {tid: same_recording_take(row) for tid, row in self.store.tracks_by_id(list(ids)).items()} if ids else {}
+        return check_same_recording(same_recording_take(track), ids or (), catalog,
+                                    self.config.station.same_recording_seconds)
+
+    def _first_word(self, track: dict | None, ids: Sequence[str] | None) -> Declaration | None:
+        """The word to show the host now. A pick with no song cannot name another copy of it."""
+        if track is None:
+            if ids:
+                raise ValueError("same_recording names another service's copy of the song in track_id")
+            return None
+        return self.same_recording_word(track, ids)
 
     def speaker_voice(self, speaker: str, *, dialogue: bool = False):
         """Honor named routes for introductions, relief, bulletins and conversations alike."""
@@ -4594,6 +4610,7 @@ class AirEngine:
         now: float | None = None,
         mark_effect=None,
         queue_revision: str | None = None,
+        same_recording: Sequence[str] | None = None,
     ) -> dict:
         if consent is not True:
             raise ValueError("Explicit consent=true is required to broadcast spoken audio")
@@ -4614,6 +4631,7 @@ class AirEngine:
         words, track, clean_listen_for, previous_id = self._prepare_intro(
             ch.id, text, track_id, listen_for, now=ts, expand=approval is None,
         )
+        word = self._first_word(track, same_recording)
 
         clean_guest: str | None = None
         clean_prompt: str | None = None
@@ -4732,6 +4750,8 @@ class AirEngine:
                 **({"self_review": self_review} if self_review is not None else {}),
                 **({"excerpt_id": excerpt_id} if excerpt_id is not None else {}),
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),
+                # Checked again when the approved copy queues the song.
+                **({"same_recording": list(same_recording)} if same_recording else {}),
             }
             if actor and track:
                 if proposal := reserve_desk.origin(self, current, actor, track, at):
@@ -4746,7 +4766,7 @@ class AirEngine:
                                          panel_reply_id=panel_reply_id)
             if mark_effect is not None:
                 mark_effect()
-            return result
+            return {**result, "same_recording": word.public()} if word and same_recording else result
 
         if draft := submit_if_needed(st, ch, ts):
             return draft
@@ -4873,6 +4893,8 @@ class AirEngine:
                         now=post_ts,
                     )
                     self.store.attach_intro(track_seg["id"], voice_seg["id"])
+                    word = self.same_recording_word(track, same_recording)
+                    self.store.record_pick(track_seg["id"], track["id"], word, speaker, post_ts)
                 if (clean_guest and ch_post.shows and
                         post_ts + dur + AIR_TICK_SECONDS >= ch_post.current_show(post_ts, st_post.tz())[2]):
                     raise ValueError("Not enough airtime to ask a question before handover")
@@ -4912,6 +4934,7 @@ class AirEngine:
             "next_break": self.next_break(ch_post, post_ts),
             "voice_segment": keeper_segment(self.store.get_segment(voice_seg["id"])),
             "track_segment": keeper_segment(track_seg) if track_seg else None,
+            **({"same_recording": word.public()} if word and same_recording else {}),
             "panel_ask": {
                 "ask_id": created_ask["id"],
                 "thread_id": created_ask["thread_id"],
@@ -5013,6 +5036,7 @@ class AirEngine:
         consent: bool = False,
         request_id: str | None = None,
         queue_revision: str | None = None,
+        same_recording: Sequence[str] | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -5021,6 +5045,7 @@ class AirEngine:
                 actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id, delivery=delivery,
                 break_note=break_note, allow_station_music=allow_station_music,
                 request_id=request_id, now=now, mark_effect=mark_effect, queue_revision=queue_revision,
+                same_recording=same_recording,
             )
         if allow_station_music:
             raise ValueError("Station alternatives require a scripted song introduction")
@@ -5033,13 +5058,13 @@ class AirEngine:
         async with self._host_turn(cid, track_id):
             return await self._play_in_turn(
                 actor=actor, track_id=track_id, channel=cid, request_id=request_id,
-                queue_revision=queue_revision, now=now, mark_effect=mark_effect,
+                queue_revision=queue_revision, same_recording=same_recording, now=now, mark_effect=mark_effect,
             )
 
     async def _play_in_turn(
         self, *, actor: str | None, track_id: str, channel: str,
         request_id: str | None, now: float | None, mark_effect,
-        queue_revision: str | None = None,
+        queue_revision: str | None = None, same_recording: Sequence[str] | None = None,
     ) -> dict:
         ts = float(self.clock()) if now is None else now
         st = self.config.station
@@ -5054,6 +5079,7 @@ class AirEngine:
         track = self.store.get_track(track_id)
         if track is None:
             raise ValueError("Track not found in verified catalog; call radio_search first")
+        word = self.same_recording_word(track, same_recording)
 
         req_row = None
         if request_id is not None:
@@ -5087,6 +5113,8 @@ class AirEngine:
                 track_id=track["id"],
                 now=ts,
             )
+            word = self.same_recording_word(track, same_recording)
+            self.store.record_pick(seg["id"], track["id"], word, speaker, ts)
             if req_row is not None:
                 self.store.attach_listener_request(req_row["id"], seg)
         if mark_effect is not None:
@@ -5098,7 +5126,8 @@ class AirEngine:
         self.notify_change(ch.id, "play_track")
         if mode == PlaybackMode.LIVE and self._queue_needs_tick(ch, ts):
             await self.tick(now)
-        return {"channel": ch.id, "track_segment": keeper_segment(seg)}
+        return {"channel": ch.id, "track_segment": keeper_segment(seg),
+                **({"same_recording": word.public()} if word and same_recording else {})}
 
     async def panel_reply(
         self,
@@ -5494,6 +5523,7 @@ class AirEngine:
         track_id: str | None = None,
         listen_for: str | None = None,
         reason: str | None = None,
+        same_recording: Sequence[str] | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -5517,7 +5547,8 @@ class AirEngine:
             raise ValueError(f"Channel '{ch_id}' is disabled")
 
         if decision == ReplyDecision.DECLINE:
-            if consent is True or text is not None or track_id is not None or listen_for is not None:
+            if (consent is True or text is not None or track_id is not None or listen_for is not None
+                    or same_recording is not None):
                 raise ValueError("Declining a standby offer must not include consent=true, spoken text, or track_id")
             clean_reason = plain(reason, 160) if reason else "passed"
             ok = self.store.resolve_standby_offer(oid, StandbyState.DECLINED, decline_reason=clean_reason, now=ts)
@@ -5549,6 +5580,7 @@ class AirEngine:
         words, track, clean_listen_for, previous_id = self._prepare_intro(
             ch_id, text, track_id, listen_for, now=ts,
         )
+        word = self._first_word(track, same_recording)
         speaker_name = st.participant_credit(speaker)
 
         issued = self._programme_key(ch, ts)
@@ -5622,6 +5654,8 @@ class AirEngine:
                         now=post_ts,
                     )
                     self.store.attach_intro(track_seg["id"], voice_seg["id"])
+                    word = self.same_recording_word(track, same_recording)
+                    self.store.record_pick(track_seg["id"], track["id"], word, speaker, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -5644,6 +5678,7 @@ class AirEngine:
             "state": StandbyState.ACCEPTED.value,
             "voice_segment": keeper_segment(voice_seg),
             "track_segment": keeper_segment(track_seg) if track_seg else None,
+            **({"same_recording": word.public()} if word and same_recording else {}),
         }
 
     async def air_newsroom_item(

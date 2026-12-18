@@ -1121,8 +1121,8 @@ let all =
       ~effective:
         (Reader
            (fun () -> display_string_option (Env_config_core.masc_http_base_url_opt ())))
-      ~env_name:Env_config_core.http_base_url_env_key
-      ~exposure:(Toml_and_env Env_config_core.http_base_url_toml_key)
+      ~env_name:Env_config_core.http_base_url_name
+      ~exposure:(Toml_only Env_config_core.http_base_url_toml_key)
       ~value_kind:String
       ~default:"(derived)"
       ~consumers:

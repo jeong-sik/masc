@@ -144,7 +144,7 @@ let find_invite name body =
 let test_invite_routes () =
   with_dir "play-invite-routes-" (fun base_path ->
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-    Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some "http://127.0.0.1:8935") (fun () ->
+    Masc_test_deps.with_http_base_url (Some "http://127.0.0.1:8935") (fun () ->
       with_worker ~base_path (fun ~fx ~detach ->
         let admin_get = Masc_test_rbac_fixture.admin_headers fx in
         let admin_unsafe =
@@ -159,9 +159,9 @@ let test_invite_routes () =
         check int "foreign workspace cannot issue credential" 409
           (status_of (call ~headers:admin_unsafe "POST" invites ~body:foreign_issue));
         List.iter (fun invalid_base ->
-        Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some invalid_base) (fun () ->
+        Masc_test_deps.with_http_base_url (Some invalid_base) (fun () ->
           let unready = call ~headers:admin_unsafe "POST" invites ~body:issue_body in
-          check int "invalid MASC_HTTP_BASE_URL is not ready" 409 (status_of unready);
+          check int "invalid transport.http_base_url is not ready" 409 (status_of unready);
           let unready_json = body_of unready in
           check string "not_ready code" "not_ready" (string_member "code" unready_json);
           check bool "missing names public_base_url_not_http" true

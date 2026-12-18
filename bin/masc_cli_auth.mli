@@ -10,9 +10,9 @@
     The command takes the BasePath lease, so a running server, another
     activation, or a server that starts meanwhile waits on the lease or is
     refused. Before anything is written it reads the public address that the
-    person opens, as a server started on the base path from this shell reads
-    it: [MASC_HTTP_BASE_URL], or else [transport.http_base_url] of the
-    runtime.toml of the base path, which it loads as the server does (settings
+    person opens, as a server started on the base path reads it:
+    [transport.http_base_url] of the runtime.toml of the base path, which it
+    loads as the server does (settings
     that do not load refuse the command). It refuses when the address is not an
     http(s) origin with no path; [MASC_HOST] and [MASC_HTTP_PORT] are not read,
     because the server can listen elsewhere. It then runs the two steps of

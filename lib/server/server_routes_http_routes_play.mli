@@ -6,7 +6,7 @@
     the names below are its [code]. An authorization log that cannot be read
     answers [503 {code: "credentials_unreadable"}].
 
-    Issuing answers [201 {name, expires_at, link}]. When [MASC_HTTP_BASE_URL]
+    Issuing answers [201 {name, expires_at, link}]. When [transport.http_base_url]
     is set but is not an http(s) origin, or no request origin is known, it
     answers [409 {code: "not_ready", missing}]. A name a Keeper has, or an
     active invite already has, answers [409 {code: "name_taken", taken_by}].

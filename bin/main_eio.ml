@@ -1095,9 +1095,8 @@ let auth_cmd =
            server first."
       ; `P
           "The base URL must be the http(s) address the person opens; the link \
-           is built on it. It is MASC_HTTP_BASE_URL when this shell sets it, \
-           else transport.http_base_url of the runtime.toml of the base path, \
-           which the server reads the same way."
+           is built on it. It is transport.http_base_url of the runtime.toml \
+           of the base path, which the server reads the same way."
       ; `P
           "The link carries the invitation token after #, so a browser keeps \
            it out of the request URL. Only a digest of the token is written. \
@@ -1208,8 +1207,8 @@ let auth_cmd =
            Board route. It takes the workspace lease until it stops."
       ; `P
           "The workspace must be activated with masc auth bootstrap. Make the \
-           invitation link with MASC_HTTP_BASE_URL=http://127.0.0.1:PORT so it \
-           opens the preview."
+           invitation link with transport.http_base_url = \"http://127.0.0.1:PORT\" \
+           in runtime.toml so it opens the preview."
       ; `P
           ("The GitHub OAuth App needs the callback URL \
             http://127.0.0.1/auth/github/callback; GitHub takes a loopback \

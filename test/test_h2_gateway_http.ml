@@ -17,7 +17,7 @@ let rec remove_tree path =
 (* The fixture serves loopback, so a case clears the bind host and the base
    URL a shell may export for another host (#51058). *)
 let with_loopback_identity run =
-  Masc_test_deps.with_process_env Env_config_core.http_base_url_env_key None (fun () ->
+  Masc_test_deps.with_http_base_url None (fun () ->
     Masc_test_deps.with_process_env Env_config_core.host_env_key None run)
 
 let with_gateway ?https_port ?(on_routes = fun _ -> ()) ~make_routes run =

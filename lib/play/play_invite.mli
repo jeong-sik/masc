@@ -28,7 +28,7 @@ type readiness_gap =
 val readiness_gap_to_string : readiness_gap -> string
 
 val is_http_public_base_url : string -> bool
-(** Whether a configured [MASC_HTTP_BASE_URL] is a plain [http://] or
+(** Whether a configured [transport.http_base_url] is a plain [http://] or
     [https://] origin of printable ASCII with a host, an optional valid port,
     and no userinfo, path, query, or fragment. *)
 

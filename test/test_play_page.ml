@@ -286,7 +286,7 @@ let test_the_guide_names_this_servers_doors () =
       Masc_test_deps.init_eio_clock env;
       Masc_test_rbac_fixture.with_fixture ~base_path (fun _fx ->
       let get () = dispatch_get ~state ~target:Masc.Play_invite.agent_guide_path ~token:None in
-      Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" None (fun () ->
+      Masc_test_deps.with_http_base_url None (fun () ->
         let response = get () in
         check int "no public base URL, no address to join at" 409 (status_of response);
         check bool "named as not ready" true
@@ -294,16 +294,16 @@ let test_the_guide_names_this_servers_doors () =
            = Some (`String "not_ready"));
         check bool "the refusal explains why" true
           (member "error" (Yojson.Safe.from_string (snd (split_response response)))
-           = Some (`String "MASC_HTTP_BASE_URL is not set, so there is no address to join at")));
-      Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some "masc.example.com") (fun () ->
+           = Some (`String "transport.http_base_url is not set, so there is no address to join at")));
+      Masc_test_deps.with_http_base_url (Some "masc.example.com") (fun () ->
         let response = get () in
         check int "schemeless public base URL is not ready" 409 (status_of response);
         let json = Yojson.Safe.from_string (snd (split_response response)) in
         check bool "named as not ready" true (member "code" json = Some (`String "not_ready"));
         check bool "the refusal explains that an http(s) base URL is needed" true
           (member "error" json
-           = Some (`String "MASC_HTTP_BASE_URL is not an http(s) base URL, so there is no address to join at")));
-      Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some public_base) (fun () ->
+           = Some (`String "transport.http_base_url is not an http(s) base URL, so there is no address to join at")));
+      Masc_test_deps.with_http_base_url (Some public_base) (fun () ->
         let response = get () in
         check int "the guide needs no bearer" 200 (status_of response);
         let head, body = split_response response in
@@ -353,7 +353,7 @@ let test_the_guide_over_h2 () =
               (`Tcp (Eio.Net.Ipaddr.V4.loopback, 54321)) h2_reqd
           in
           let get target = exchange_h2 ~handler target in
-          Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" None (fun () ->
+          Masc_test_deps.with_http_base_url None (fun () ->
             let reply = get Masc.Play_invite.agent_guide_path in
             check int "H2 reports missing public address" 409 reply.h2_status;
             let json = Yojson.Safe.from_string reply.h2_body in
@@ -361,8 +361,8 @@ let test_the_guide_over_h2 () =
               (member "code" json = Some (`String "not_ready"));
             check bool "H2 readable refusal" true
               (member "error" json = Some (`String
-                "MASC_HTTP_BASE_URL is not set, so there is no address to join at")));
-          Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some public_base) (fun () ->
+                "transport.http_base_url is not set, so there is no address to join at")));
+          Masc_test_deps.with_http_base_url (Some public_base) (fun () ->
             let reply = get Masc.Play_invite.agent_guide_path in
             check int "H2 guide is public" 200 reply.h2_status;
             List.iter (fun (name, value) ->

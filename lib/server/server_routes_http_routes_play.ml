@@ -188,7 +188,7 @@ let issue_multi_account ~zone ~now_ms ~author ~config ~request ~body =
                 ~fields:
                   [ "missing", `List [ `String (Play_invite.readiness_gap_to_string gap) ] ]
                 Server_refusal.Code.Not_ready
-                "MASC_HTTP_BASE_URL must be an http(s) origin to build a Play invite link"
+                "transport.http_base_url must be an http(s) origin to build a Play invite link"
             | Ok origin ->
               let raw_name = Play_invite.Name.to_string name in
               (match Play_seat.keeper_names config with

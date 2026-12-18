@@ -119,7 +119,7 @@ let https_redirect_uri ?request_authority () =
      | Some base_url -> Ok (base_url ^ callback_path ())
      | None ->
        Error
-         "this provider requires an https:// callback; set MASC_HTTP_BASE_URL to an https:// URL that reaches this server")
+         "this provider requires an https:// callback; set transport.http_base_url in runtime.toml to an https:// URL that reaches this server")
 ;;
 
 let server_origin ?request_authority () =
@@ -132,7 +132,7 @@ let server_origin ?request_authority () =
     (match Env_config_core.masc_http_base_url_opt () with
      | Some base_url -> Ok base_url
      | None ->
-       (* Zero-config local launch: when MASC_HTTP_BASE_URL is unset and MASC_HOST
+       (* Zero-config local launch: when transport.http_base_url is unset and MASC_HOST
           is unset or a wildcard bind (0.0.0.0 / ::), fall back to the local
           loopback callback so Server_callback providers work locally without
           manual env exports. *)

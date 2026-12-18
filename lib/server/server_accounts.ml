@@ -598,7 +598,7 @@ let run
            Log.Server.info
              "no base URL is set (%s): the redirect_uri of a client in config.json is not \
               compared with the address of this server"
-             Env_config_core.http_base_url_setting_names);
+             Env_config_core.http_base_url_setting);
         Ok ()
     in
     (match login_clients with

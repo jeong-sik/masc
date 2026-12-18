@@ -54,8 +54,8 @@ type callback =
   | Server_callback
       (** The provider sends the browser back to the authority the request
           arrived on (so a local loopback request stays on that loopback
-          listener even when [MASC_HTTP_BASE_URL] names a public host), or
-          to [MASC_HTTP_BASE_URL] / the bound loopback address when no
+          listener even when [transport.http_base_url] names a public host), or
+          to [transport.http_base_url] / the bound loopback address when no
           request authority is bound. *)
   | Loopback_callback
       (** The provider accepts only an RFC 8252 loopback redirect URI,
@@ -65,7 +65,7 @@ type callback =
       (** The provider refuses plain [http://] loopback redirects and
           requires an [https://] redirect URI. Declared as
           [callback = "https"]; uses an [https://] request authority on the
-          public host or [MASC_HTTP_BASE_URL] when that is [https://] (with
+          public host or [transport.http_base_url] when that is [https://] (with
           a local [Https] request authority as last resort). *)
   | Https_or_loopback_callback
       (** Prefer the same HTTPS callback as {!Https_callback}. Only when

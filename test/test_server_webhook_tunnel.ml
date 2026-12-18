@@ -5,24 +5,16 @@ module Authority = Server_request_authority
 module Ingress = Server_http_ingress
 
 let test_configured_origin () =
-  let key = "MASC_HTTP_BASE_URL" in
-  let saved = Sys.getenv_opt key in
-  Fun.protect
-    ~finally:(fun () ->
-      match saved with
-      | None -> Unix.unsetenv key
-      | Some value -> Unix.putenv key value)
-    (fun () ->
-      List.iter
-        (fun (value, expected) ->
-          Unix.putenv key value;
-          check (option string) "registration and discovery agree" expected
-            (Tunnel.configured_public_https_origin ()))
-        [ "https://events.example.org/", Some "https://events.example.org"
-        ; "https://intranet", None
-        ; "https://127.0.0.1:1234", None
-        ; "http://events.example.org", None
-        ])
+  List.iter
+    (fun (value, expected) ->
+      Masc_test_deps.with_http_base_url (Some value) (fun () ->
+        check (option string) "registration and discovery agree" expected
+          (Tunnel.configured_public_https_origin ())))
+    [ "https://events.example.org/", Some "https://events.example.org"
+    ; "https://intranet", None
+    ; "https://127.0.0.1:1234", None
+    ; "http://events.example.org", None
+    ]
 ;;
 
 let test_parse_cloudflared_origin () =

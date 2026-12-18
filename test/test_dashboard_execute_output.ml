@@ -666,7 +666,7 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
   Unix.mkdir (Filename.concat base ".masc") 0o700;
   let base = Unix.realpath base in
   let root = Unix.realpath (Filename.concat base ".masc") in
-  let env_keys = [ "MASC_HOST"; "MASC_HTTP_BASE_URL" ] in
+  let env_keys = [ "MASC_HOST" ] in
   let previous_env = List.map (fun name -> name, Sys.getenv_opt name) env_keys in
   let restore_env (name, value) =
     match value with Some value -> Unix.putenv name value | None -> Unix.unsetenv name
@@ -680,7 +680,7 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
     (fun () ->
       Masc_test_deps.with_workspace base @@ fun () ->
       Unix.putenv "MASC_HOST" "127.0.0.1";
-      Unix.unsetenv "MASC_HTTP_BASE_URL";
+      Masc_test_deps.with_http_base_url None @@ fun () ->
       Server_auth.publish_server_state
         (Masc.Mcp_server.For_testing.create_state ~base_path:base);
       Masc.Server_startup_state.reset ();
@@ -827,7 +827,7 @@ let test_route_ends_the_stream_when_its_reader_loses_the_keeper () =
   Unix.mkdir base 0o700;
   Unix.mkdir (Filename.concat base ".masc") 0o700;
   let base = Unix.realpath base in
-  let env_keys = [ "MASC_HOST"; "MASC_HTTP_BASE_URL" ] in
+  let env_keys = [ "MASC_HOST" ] in
   let previous_env = List.map (fun name -> name, Sys.getenv_opt name) env_keys in
   let restore_env (name, value) =
     match value with Some value -> Unix.putenv name value | None -> Unix.unsetenv name
@@ -841,7 +841,7 @@ let test_route_ends_the_stream_when_its_reader_loses_the_keeper () =
     (fun () ->
       Masc_test_deps.with_workspace base @@ fun () ->
       Unix.putenv "MASC_HOST" "127.0.0.1";
-      Unix.unsetenv "MASC_HTTP_BASE_URL";
+      Masc_test_deps.with_http_base_url None @@ fun () ->
       Server_auth.publish_server_state
         (Masc.Mcp_server.For_testing.create_state ~base_path:base);
       Masc.Server_startup_state.reset ();

@@ -139,20 +139,11 @@ let test_public_voice_audio_url_strips_trailing_slash () =
   check string "audio URL"
     "https://chat.example.com/api/v1/voice/audio/tok123" url
 
-(* No [Unix.unsetenv] exists in the stdlib, so a variable this helper found
-   absent is restored to "" -- which [Env_config_core.trim_opt] reads as
-   absent, the state the rest of the file expects. *)
-let with_base_url value f =
-  let key = "MASC_HTTP_BASE_URL" in
-  let previous = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect
-    ~finally:(fun () -> Unix.putenv key (Option.value previous ~default:""))
-    f
+let with_base_url value f = Masc_test_deps.with_http_base_url (Some value) f
 
-(* The argument and the env fallback name the same server, so the link must
-   not depend on which branch resolved it. Before #30476 this file folded the
-   argument and took the env value verbatim. *)
+(* The argument and the configured fallback name the same server, so the link
+   must not depend on which branch resolved it. Before #30476 this file folded
+   the argument and took the configured value verbatim. *)
 let test_public_voice_audio_url_agrees_with_the_env_fallback () =
   let base = "http://0.0.0.0:8935" in
   let from_argument = D.public_voice_audio_url ~base_url:base "tok" in

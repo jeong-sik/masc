@@ -114,6 +114,7 @@ let file_owned_keys =
   ; "transport.h2_initial_window_size"
   ; "transport.h1_read_buffer_size"
   ; "transport.https_port"
+  ; "transport.http_base_url"
   ; "transport.rate_limit_max_entries"
   ; "transport.rate_limit_full_entry_max_age_sec"
   ; "transport.list_page_size"

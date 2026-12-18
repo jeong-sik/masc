@@ -65,7 +65,7 @@ let test_advertised_base_url_uses_typed_trusted_scheme () =
       check int "typed HTTPS default port" 443 port)
 
 let test_explicit_base_url_opt_never_derives_from_bind_env () =
-  with_env "MASC_HTTP_BASE_URL" None (fun () ->
+  Masc_test_deps.with_http_base_url None (fun () ->
       with_env "MASC_HOST" (Some "0.0.0.0") (fun () ->
           with_env "MASC_HTTP_PORT" (Some "9000") (fun () ->
               check
@@ -75,8 +75,7 @@ let test_explicit_base_url_opt_never_derives_from_bind_env () =
                 (Env_config_core.masc_http_base_url_opt ()))))
 
 let test_explicit_base_url_opt_normalizes_only_explicit_value () =
-  with_env
-    "MASC_HTTP_BASE_URL"
+  Masc_test_deps.with_http_base_url
     (Some "  https://example.com/root///  ")
     (fun () ->
        check

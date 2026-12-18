@@ -247,7 +247,7 @@ let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
   Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr:(Eio.Stdenv.process_mgr env)
     ~clock:(Eio.Stdenv.clock env);
   Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
-  Unix.putenv Env_config_core.http_base_url_env_key "http://127.0.0.1:8935";
+  Masc_test_deps.with_http_base_url (Some "http://127.0.0.1:8935") @@ fun () ->
   with_recording_notifier @@ fun ~started ->
   (* terminal-notifier reads a value that starts with a bracket as a property
      list unless a backslash, which it takes off, comes first. A NUL in an

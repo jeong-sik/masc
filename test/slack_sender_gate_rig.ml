@@ -126,7 +126,7 @@ let bind ~channel_id ~keeper_name =
 
 let with_rig f =
   with_temp_base @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some base_url) @@ fun () ->
+  Masc_test_deps.with_http_base_url (Some base_url) @@ fun () ->
   Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "") @@ fun () ->
   bind ~channel_id:channel ~keeper_name:keeper;
   bind ~channel_id:other_channel ~keeper_name:other_keeper;

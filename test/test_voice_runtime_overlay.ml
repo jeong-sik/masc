@@ -85,7 +85,7 @@ let test_default_agent_voices_are_config_driven () =
 ;;
 
 let test_voice_mcp_env_no_longer_overrides_default_session_url () =
-  with_env "MASC_HTTP_BASE_URL" None (fun () ->
+  Masc_test_deps.with_http_base_url None (fun () ->
     with_env "MASC_HOST" None (fun () ->
       with_env "MASC_HTTP_PORT" None (fun () ->
         with_env "VOICE_MCP_HOST" (Some "voice.example.test") (fun () ->

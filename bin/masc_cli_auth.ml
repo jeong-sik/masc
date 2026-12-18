@@ -32,12 +32,12 @@ let with_lease ~held ~base_path f =
 (* The person opens the link from wherever they are, so its base is the public
    address the operator states, as for a Play invite. MASC_HOST and
    MASC_HTTP_PORT of this shell need not be where the server listens. The
-   address is the one a server started on this base path from this shell
-   reads: MASC_HTTP_BASE_URL, or else transport.http_base_url of the
-   runtime.toml of the base path. The settings are loaded as the server loads
-   them, so settings the server would refuse refuse the link too. *)
+   address is the one a server started on this base path reads:
+   transport.http_base_url of the runtime.toml of the base path. The settings
+   are loaded as the server loads them, so settings the server would refuse
+   refuse the link too. *)
 let public_base_url ~base_path =
-  let names = Env_config_core.http_base_url_setting_names in
+  let setting = Env_config_core.http_base_url_setting in
   let* (_ : int) =
     Result.map_error
       (fun failure ->
@@ -50,7 +50,7 @@ let public_base_url ~base_path =
   | None ->
     Error
       ("no base URL is set ("
-       ^ names
+       ^ setting
        ^ "), so the link has no address; set one to the http(s) address the person opens")
   | Some base ->
     if Masc.Play_invite.is_http_public_base_url base
@@ -59,7 +59,7 @@ let public_base_url ~base_path =
       (* The value is not echoed: a refused URL can carry a password. *)
       Error
         ("the base URL ("
-         ^ names
+         ^ setting
          ^ ") is not an http(s) origin with no user, path, query or fragment, so it \
             cannot carry the link")
 ;;
@@ -160,7 +160,7 @@ let start_step ~base_url ~base_path =
      auth preview in its place (the same guide, \"Try it on this machine first\")."
     base_url
     (Filename.quote base_path)
-    Env_config_core.http_base_url_setting_names
+    Env_config_core.http_base_url_setting
 ;;
 
 let refused command reason =
@@ -539,7 +539,7 @@ let serve_preview ~base_path ~store ~port github =
         let base_url = Printf.sprintf "http://%s:%d" preview_host port in
         Printf.printf
           "The multi-account preview listens on %s. Open %s/ in a browser, or the link of \
-           masc auth invite made with MASC_HTTP_BASE_URL=%s. It serves the login routes \
+           masc auth invite made with transport.http_base_url = \"%s\" in runtime.toml. It serves the login routes \
            and the unified dashboard of a signed-in person at %s, where the person connects their own \
            subscription and runs their Keepers on it. Stop it with Ctrl-C.\n%!"
           base_url

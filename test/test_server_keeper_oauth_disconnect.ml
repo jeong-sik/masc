@@ -855,13 +855,30 @@ let with_env name value f =
       | None -> Unix.unsetenv name)
     f
 
+(* transport.http_base_url as the load of runtime.toml leaves it in the boot
+   store ([None]: absent). A case that has not loaded runtime.toml still reads
+   a variable of the slot's name, so the variable is absent while [f] runs.
+   Both go back afterwards. *)
+let with_base_url value f =
+  let name = Env_config_core.http_base_url_name in
+  let inherited = Sys.getenv_opt name in
+  Unix.unsetenv name;
+  Fun.protect ~finally:(fun () -> Option.iter (Unix.putenv name) inherited) @@ fun () ->
+  let previous = Config_boot_overrides.get_typed_opt name in
+  let install = function
+    | Some typed -> Config_boot_overrides.set_typed name typed
+    | None -> Config_boot_overrides.clear name
+  in
+  install (Option.map (fun url -> Config_boot_overrides.String url) value);
+  Fun.protect ~finally:(fun () -> install previous) f
+
 (* The login route's own call: a loopback provider registers and authorizes
    with 127.0.0.1 on the bound port, and a provider without one with the base
    URL. Putting the base URL back at that call site fails here. *)
 let test_a_login_names_the_callback_its_provider_accepts () =
   with_disconnect_router
   @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "55137" @@ fun () ->
   let registered_for = ref [] in
@@ -920,7 +937,7 @@ let test_a_login_names_the_callback_its_provider_accepts () =
 let test_a_login_registers_under_the_name_its_provider_declares () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router ~headers:_ ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "8935" @@ fun () ->
   let cimd = ref false in
@@ -1024,7 +1041,7 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
   login ~account:work "figma" None;
   with_env "MASC_HTTP_PORT" "55137" (fun () ->
     login ~account:default "linear" (Some "MASC"));
-  with_env "MASC_HTTP_BASE_URL" "http://localhost:8935" (fun () ->
+  with_base_url (Some "http://localhost:8935") (fun () ->
     let status, _ = dispatch_response ~meth:"GET" ~router ~path ~body:"" () in
     check int "no document on a local-only installation" 404 status;
     login ~account:default "linear" (Some "MASC"));
@@ -1267,7 +1284,7 @@ let test_detaching_an_operator_bearer_keeps_the_operators_token () =
 let test_a_login_gives_the_seconds_left_to_consent () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   let started_at = 1_000. in
   let now = ref 0. in
   let registration_post ~url:_ ~headers:_ ~body:_ =
@@ -1327,7 +1344,7 @@ let test_a_login_gives_the_seconds_left_to_consent () =
 let test_a_login_starts_with_the_app_filed_for_its_account () =
   with_disconnect_router
   @@ fun ~base_path:_ ~clock ~router ~headers ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   let file fields =
     dispatch_json ~router ~headers ~path:"/api/v1/keepers/oauth/client"
       ~body:(Yojson.Safe.to_string (`Assoc ((("provider", `String "linear")) :: fields)))
@@ -1650,7 +1667,7 @@ let test_google_drive_quota_401_refreshes_and_rbac_enforced () =
 let test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router ~headers:_ ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "8935" @@ fun () ->
   let dcr_calls = ref 0 in

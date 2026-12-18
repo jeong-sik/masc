@@ -6,7 +6,9 @@ a file that is not a ruleset ends the worker: the rules would deal, roll and
 wound by numbers nothing checked. The checks are the ones the ruleset laws
 rest on (RFC: a TRPG campaign picks a ruleset, §2.3).
 
-A check rolls one die until the log holds a list of dice (RFC §7, layer 2b)."""
+A campaign keeps the ruleset it opened with in its log (ruleset_to_json), and
+reads it back with ruleset_of, so a package that changes or drops the file
+does not change a campaign under way."""
 from __future__ import annotations
 
 import json
@@ -23,8 +25,6 @@ FOLDER = Path(__file__).resolve().parent / "rulesets"
 INDEX = "index.json"
 # What a ruleset file holds, field by field.
 FIELDS = ("labels", "abilities", "score", "deal", "modifiers", "dice", "hp", "dc", "scene_hp", "rules")
-# How many dice a check rolls while the log holds one die a check.
-DICE_A_CHECK = 1
 # A modifier table names each score as JSON names an object's keys: in decimal, one way each.
 WHOLE = re.compile(r"0|-?[1-9][0-9]*")
 
@@ -90,12 +90,10 @@ def _modifiers(value: object, score: Range, label: str) -> tuple[int, ...]:
 def _dice(value: object, label: str) -> Dice:
     fields = obj(value, label)
     keys(fields, ("count", "sides"), label)
-    count, sides = integer(fields["count"], f"{label}.count"), integer(fields["sides"], f"{label}.sides")
-    if count != DICE_A_CHECK:
-        raise LogError(f"{label}.count must be {DICE_A_CHECK}: a check rolls one die")
-    if sides < 2:
-        raise LogError(f"{label}.sides must be 2 at least")
-    return Dice(count, sides)
+    dice = Dice(integer(fields["count"], f"{label}.count"), integer(fields["sides"], f"{label}.sides"))
+    if dice.count < 1 or dice.sides < 2:
+        raise LogError(f"{label} rolls one die of 2 sides at least")
+    return dice
 
 
 def _deal(value: object, score: Range, label: str) -> Deal:
@@ -151,6 +149,29 @@ def ruleset_of(name: str, value: object) -> Ruleset:
                    hp=_hit_points(fields["hp"], abilities, f"{name}.hp"),
                    dc=_range(fields["dc"], f"{name}.dc"), scene_hp=scene_hp,
                    rules=_rules(fields["rules"], f"{name}.rules"))
+
+
+def _said_to_json(said: Said) -> dict[str, object]:
+    return {"en": said.en, "ko": said.ko}
+
+
+def _range_to_json(span: Range) -> dict[str, object]:
+    return {"low": span.low, "high": span.high}
+
+
+def ruleset_to_json(ruleset: Ruleset) -> dict[str, object]:
+    """The file that ruleset_of reads as [ruleset]: ruleset_of(name, ruleset_to_json(r)) is r."""
+    return {
+        "labels": {"title": _said_to_json(ruleset.title), "about": _said_to_json(ruleset.about)},
+        "abilities": [{"id": ability.id, "name": _said_to_json(ability.name), "short": _said_to_json(ability.short)}
+                      for ability in ruleset.abilities],
+        "score": _range_to_json(ruleset.score),
+        "deal": {"count": ruleset.deal.count, "sides": ruleset.deal.sides, "dropped": ruleset.deal.dropped},
+        "modifiers": {str(ruleset.score.low + index): modifier for index, modifier in enumerate(ruleset.modifiers)},
+        "dice": {"count": ruleset.dice.count, "sides": ruleset.dice.sides},
+        "hp": {"base": ruleset.hp.base, "ability": ruleset.hp.ability, "floor": ruleset.hp.floor},
+        "dc": _range_to_json(ruleset.dc), "scene_hp": _range_to_json(ruleset.scene_hp),
+        "rules": list(ruleset.rules)}
 
 
 def rulesets_of(files: Mapping[str, object], index: object) -> tuple[Mapping[str, Ruleset], str]:

@@ -1,8 +1,8 @@
 """The table's rules: a ruleset, and what it makes of scores, dice and scenes.
 
 Every function here is pure. The ruleset comes in as data (rulesets.py reads
-it from its file), and so does the die value: the caller owns the random
-source, so the same campaign, round and seat always roll the same number."""
+it from its file), and so do the dice rolled: the caller owns the random
+source, so the same campaign, round and seat always roll the same numbers."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -137,21 +137,35 @@ def max_hp(ruleset: Ruleset, abilities: Abilities) -> int:
 
 @dataclass(frozen=True, slots=True)
 class Check:
-    die: int
+    """One check as the log holds it: each die rolled, the modifier and the
+    difficulty. The total and the outcome are read from these, never kept."""
+
+    dice: tuple[int, ...]
     modifier: int
     dc: int
 
     @property
     def total(self) -> int:
-        return self.die + self.modifier
+        return sum(self.dice) + self.modifier
 
     @property
     def success(self) -> bool:
         return self.total >= self.dc
 
 
-def check(ruleset: Ruleset, die: int, score: int, dc: int) -> Check:
-    return Check(die=die, modifier=modifier(ruleset, score), dc=dc)
+def check(ruleset: Ruleset, dice: tuple[int, ...], score: int, dc: int) -> Check:
+    return Check(dice=dice, modifier=modifier(ruleset, score), dc=dc)
+
+
+def dice_problem(ruleset: Ruleset, roll: Check) -> str | None:
+    """Why [roll] is not one [ruleset] rolls, or None when it is: as many dice
+    as a check rolls, each on one of their faces."""
+    dice = ruleset.dice
+    if len(roll.dice) != dice.count:
+        return f"a check of {ruleset.name} rolls {dice.count} dice, not {len(roll.dice)}"
+    if not all(1 <= value <= dice.sides for value in roll.dice):
+        return f"a die of {ruleset.name} shows 1 to {dice.sides}, not {list(roll.dice)}"
+    return None
 
 
 @dataclass(frozen=True, slots=True)

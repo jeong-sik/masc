@@ -1,15 +1,18 @@
 /**
  * Keeper Config → Slack 손님: the Slack people and channels with no masc account that a Keeper's owner lets
- * talk to the Keeper through its Slack app (lib/auth/slack_guest_routes.mli).
+ * talk to the Keeper through its Slack app, and the guest codes that let a Slack person in by themselves
+ * (lib/auth/slack_guest_routes.mli).
  *
  * - `GET /api/v1/auth/keepers/slack-guests?keeper=<engine_name>` answers
  *   `{ grants: [{ grant_id, kind, team_id, slack_user_id | channel_id, revocation_pending }] }`.
  * - `POST /api/v1/auth/keepers/slack-guests` with `{ keeper, kind, team_id, slack_user_id | channel_id }`, the
  *   members in this order, answers `{ grant_id }`.
  * - `DELETE /api/v1/auth/keepers/slack-guests/<grant_id>?keeper=<engine_name>` answers 204.
+ * - `POST /api/v1/auth/keepers/slack-guest-codes` with `{ keeper }` answers `{ code, expires_at_ms }`: a one-time
+ *   code that makes the Slack account sending it to the Keeper's app by direct message a guest of the Keeper.
  *
  * Only the person who may change the Keeper reaches them: the owner of a Person Keeper, an Admin for an
- * Operator Keeper. The transport adds the session's CSRF header to the POST and the DELETE.
+ * Operator Keeper. The transport adds the session's CSRF header to the POSTs and the DELETE.
  */
 
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
@@ -27,7 +30,14 @@ export interface SlackGuestGrant {
   readonly revocationPending: boolean
 }
 
+/** A one-time guest code and the instant it ends, in milliseconds since the epoch. */
+export interface SlackGuestCode {
+  readonly code: string
+  readonly expiresAtMs: number
+}
+
 export const SLACK_GUESTS_PATH = '/api/v1/auth/keepers/slack-guests'
+export const SLACK_GUEST_CODES_PATH = '/api/v1/auth/keepers/slack-guest-codes'
 
 function keeperQuery(keeperName: string): string {
   return `?keeper=${encodeURIComponent(keeperName)}`
@@ -80,6 +90,15 @@ function decodeGrantId(raw: unknown): string {
   return grantId
 }
 
+export function decodeSlackGuestCode(raw: unknown): SlackGuestCode {
+  const code = isRecord(raw) ? nonEmptyString(raw.code) : null
+  const expiresAtMs = isRecord(raw) ? raw.expires_at_ms : undefined
+  if (!code || typeof expiresAtMs !== 'number' || !Number.isSafeInteger(expiresAtMs)) {
+    throw new Error('The guest code route answered no code and expires_at_ms')
+  }
+  return { code, expiresAtMs }
+}
+
 export function listSlackGuests(
   keeperName: string,
   signal?: AbortSignal,
@@ -110,5 +129,17 @@ export function revokeSlackGuest(
     `${SLACK_GUESTS_PATH}/${encodeURIComponent(grantId)}${keeperQuery(keeperName)}`,
     undefined,
     { fetchImpl },
+  )
+}
+
+export function takeSlackGuestCode(
+  keeperName: string,
+  fetchImpl?: typeof fetch,
+): Promise<Result<SlackGuestCode, ApiError>> {
+  return apiMutate<SlackGuestCode>(
+    'POST',
+    SLACK_GUEST_CODES_PATH,
+    { keeper: keeperName },
+    { fetchImpl, decode: decodeSlackGuestCode },
   )
 }

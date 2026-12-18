@@ -1,6 +1,7 @@
 /**
  * Keeper Config → Slack 손님 카드: the Slack people and channels the Keeper's owner lets talk to the Keeper with
- * no masc account, a form that grants one, and a confirmed revocation per grant. The config tab shows the card
+ * no masc account, a button that makes a one-time guest code to hand to a Slack person, a form that grants one by
+ * ids, and a confirmed revocation per grant. The config tab shows the card
  * only to the person who may change the Keeper (`canAccessKeeperPrivateContent`), the rule the server checks
  * again (`lib/auth/slack_guest_routes.mli`).
  */
@@ -14,6 +15,8 @@ import {
   grantSlackGuest,
   listSlackGuests,
   revokeSlackGuest,
+  takeSlackGuestCode,
+  type SlackGuestCode,
   type SlackGuestGrant,
   type SlackGuestSubject,
 } from './slack-guests-wire'
@@ -30,6 +33,7 @@ type Read =
 
 /** At most one change of the card is out at a time. */
 type Busy =
+  | { readonly kind: 'taking-code' }
   | { readonly kind: 'granting' }
   | { readonly kind: 'revoking'; readonly grantId: string }
 
@@ -62,6 +66,7 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
   const [busy, setBusy] = useState<Busy | null>(null)
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
   const [confirming, setConfirming] = useState<string | null>(null)
+  const [code, setCode] = useState<SlackGuestCode | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
@@ -87,6 +92,18 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
       loadAbortRef.current?.abort()
     }
   }, [reload])
+
+  const takeCode = async () => {
+    if (busy !== null) return
+    const startEpoch = currentSessionEpoch()
+    setBusy({ kind: 'taking-code' })
+    setBanner(null)
+    const res = await takeSlackGuestCode(keeperName)
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    setBusy(null)
+    if (res.ok) setCode(res.value)
+    else if (!isMoot(res.error)) setBanner(slackGuestFailureWords('code', res.error))
+  }
 
   const grant = async () => {
     if (busy !== null) return
@@ -185,6 +202,24 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
       </div>
       <p className="kp-roster-sub kp-wrap-text">${words.lead}</p>
 
+      <div className="ap-inline-panel" data-testid="slack-guest-code-panel">
+        <span className="kp-wrap-text">${words.codeLead}</span>
+        <div className="ap-acct-actions">
+          <button type="button" className="btn-primary" data-action="take-code" disabled=${busy !== null}
+            onClick=${() => { void takeCode() }}>
+            ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
+          </button>
+        </div>
+        ${code && html`
+          <div data-testid="slack-guest-code">
+            <code className="mono">${code.code}</code>
+            <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
+            <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
+          </div>
+        `}
+      </div>
+
+      <p className="kp-roster-sub kp-wrap-text">${words.formLead}</p>
       <form className="kp-field-row" data-testid="slack-guest-form"
         onSubmit=${(event: Event) => { event.preventDefault(); void grant() }}>
         <select className="kp-input" aria-label=${words.kind} value=${draft.kind} disabled=${busy !== null}

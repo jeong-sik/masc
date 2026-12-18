@@ -766,7 +766,10 @@ def build_app(
                     # The receiver uses video for playback and url for the
                     # original link. Never change the selection or clock.
                     track["video"] = None
-                alternatives = [public_track(t) for t, _ in store.other_recordings(track, access)]
+                # A stage cue has no segment, so no host named its other services.
+                segment_id = current["id"] if current is payload.get("playing") else None
+                alternatives = [public_track(t) for t, _ in
+                                store.other_recordings(track, access, segment_id=segment_id)]
                 if alternatives:
                     track["alternatives"] = alternatives
                 live_slot = music_slot(cid, current)

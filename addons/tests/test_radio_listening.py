@@ -238,6 +238,34 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
                                              ["node", "-e", choose, player, json.dumps(current)], timeout=10)
             self.assertEqual(json.loads(result), {"sources": expected, "fallback": fallback})
 
+    @unittest.skipUnless(shutil.which("node"), "requires the browser player")
+    async def test_a_hosts_same_recording_word_plays_on_apple_in_a_hidden_tab(self):
+        # RFC #60543: the page plays a host's word as it plays [[recordings]].
+        from same_recording import check, take
+        self.config_file.write_text(MULTI_CHANNEL_TOML)
+        self.store.finish_segment(self.seg["id"], SegmentStatus.CANCELLED, self.now)
+        video = self.store.get_track("ZYXWVUTSRQP")
+        seg = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=video["id"], duration=190, now=self.now)
+        word = check(take(video), [SONG], {SONG: take(self.store.tracks_by_id([SONG])[SONG])}, 1)
+        self.store.record_pick(seg["id"], video["id"], word, "host-a", self.now)
+        await self.air.tick()
+        current = await self.on_air()
+        self.assertEqual([t["id"] for t in current["track"]["alternatives"]], [SONG])
+        choose = """
+global.window = {};
+global.document = {getElementById: () => null};
+require(process.argv[1]);
+const next = window.RadioListening.choose(JSON.parse(process.argv[2]),
+  {apple: true, soloist: false, videoVisible: () => false});
+console.log(JSON.stringify({provider: next.provider, id: next.track.id}));
+"""
+        player = Path(__file__).resolve().parents[1] / "radio/site/listening.js"
+        result = await asyncio.to_thread(subprocess.check_output,
+                                         ["node", "-e", choose, player, json.dumps(current)], timeout=10)
+        self.assertEqual(json.loads(result), {"provider": "apple_music", "id": SONG})
+        self.config_file.write_text("[[recordings")
+        self.assertNotIn("alternatives", (await self.on_air())["track"])
+
     async def test_direct_local_playback_honors_the_declared_file_digest(self):
         self.store.finish_segment(self.seg["id"], SegmentStatus.CANCELLED, self.now)
         self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=LOCAL, duration=190, now=self.now)

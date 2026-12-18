@@ -57,6 +57,10 @@ DECIDE_TIMEOUT_SECONDS = AIR_TICK_SECONDS
 SCHEDULE_REPEAT_HOURS = 25
 # Quiet time after which a presenter's programme reads (RFC #59600 §3.2).
 READING_AFTER_SILENCE_SECONDS = 300
+# Default and largest `same_recording_seconds` in [station]. Apple rounds
+# milliseconds and YouTube reports whole seconds, so one master can differ by one.
+SAME_RECORDING_SECONDS = 1
+SAME_RECORDING_SECONDS_MAX = 10
 
 
 class TrackSource(StrEnum):
@@ -787,6 +791,8 @@ class RecordingAccess:
     alternatives: tuple[Recording, ...]
     local_pins: dict[str, str]
     unavailable_youtube_embeds: frozenset[str]
+    # None withdraws a host's same_recording declarations with the alternatives.
+    same_recording_seconds: int | None
 
 
 def _recordings(groups: list) -> tuple[Recording, ...]:
@@ -992,6 +998,7 @@ class StationConfig:
     fallback_excerpt_cooldown_hours: int | None = None
     repeat_break_music: bool = True
     recordings: tuple[Recording, ...] = ()
+    same_recording_seconds: int = SAME_RECORDING_SECONDS
     pre_break_seconds: int = 180
     max_pre_break_seconds: int = 240
     break_reminder_seconds: int = 75
@@ -1455,7 +1462,7 @@ class StationConfig:
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
             "repeat_break_music", "prefer_auto_sources", "unavailable_youtube_embeds", "song_cooldown_hours",
             "fallback_excerpt_cooldown_hours", "listener_promos", "listener_promos_for_originals",
-            "listener_report_seconds", "listener_tab_limit",
+            "listener_report_seconds", "listener_tab_limit", "same_recording_seconds",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1585,6 +1592,8 @@ class StationConfig:
             raise ValueError("one_play_per_day must be a boolean")
         cooldown = _strict_int(st.get("song_cooldown_hours", 0), "song_cooldown_hours",
                                minimum=0, maximum=2**63 - 1)
+        same_recording_seconds = _strict_int(st.get("same_recording_seconds", SAME_RECORDING_SECONDS),
+                                             "same_recording_seconds", minimum=0, maximum=SAME_RECORDING_SECONDS_MAX)
         excerpt_hours = None
         if "fallback_excerpt_cooldown_hours" in st:
             excerpt_hours = _strict_int(st["fallback_excerpt_cooldown_hours"], "fallback_excerpt_cooldown_hours",
@@ -1706,6 +1715,7 @@ class StationConfig:
             listener_counts=listener_counts,
             song_cooldown_hours=cooldown, fallback_excerpt_cooldown_hours=excerpt_hours,
             repeat_break_music=repeat_break_music, recordings=recordings,
+            same_recording_seconds=same_recording_seconds,
             unavailable_youtube_embeds=tuple(sorted(set(unavailable))),
             listener_promos=tuple(sorted(set(promos))),
             listener_promos_for_originals=promos_for_originals,
@@ -1746,6 +1756,8 @@ class StationConfig:
             snapshot.pop("require_station_music_choice")
         if not cooldown:
             snapshot.pop("song_cooldown_hours")
+        if same_recording_seconds == SAME_RECORDING_SECONDS:
+            snapshot.pop("same_recording_seconds")
         if pickup_hold == PANEL_PICKUP_HOLD_SECONDS:
             snapshot.pop("panel_pickup_hold_seconds")
         if not timed_minutes:
@@ -1966,7 +1978,8 @@ class LiveConfig:
         station = self.station
         pins = {tid: pin for group in station.recordings for tid, pin in group.local_sha256.items()}
         return RecordingAccess(() if self.last_error else station.recordings, pins,
-                               frozenset(station.unavailable_youtube_embeds))
+                               frozenset(station.unavailable_youtube_embeds),
+                               None if self.last_error else station.same_recording_seconds)
 
     @property
     def spots(self) -> list[Spot]:

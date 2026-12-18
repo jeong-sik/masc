@@ -324,7 +324,7 @@
   function options(seg, ready) {
     const primary = candidate(seg.track, true, ready);
     const originals = primary ? [primary] : [];
-    // Only the station can declare a second source for this recording.
+    // Only the station or the host who picked this song can name another source for it.
     for (const track of alternatives(seg.track)) {
       const other = candidate(track, false, ready);
       if (!other || (other.provider === "youtube" && track.source !== "youtube")) continue;

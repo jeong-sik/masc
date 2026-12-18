@@ -11,7 +11,7 @@
 (library
  (name masc_mcp_client)
  (public_name masc.mcp_client)
- (modules mcp_client mcp_client_input mcp_client_listen mcp_output_contract)
+ (modules mcp_client mcp_client_input mcp_client_listen mcp_client_offer mcp_output_contract)
  (wrapped false)
  (flags
   (:standard -w +4 -w +33 -w +37))

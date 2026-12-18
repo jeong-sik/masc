@@ -53,8 +53,8 @@ related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accou
 | 서비스별 시간 제한 | 전역 값만 있다(`config/runtime.toml` `[keeper_oauth]`) | 유지(§4) |
 | 로그인 입구 | 대시보드와 TUI 뿐이다. `Server_keeper_oauth.start` 를 부르는 곳은 대시보드 경로 하나다(`lib/server/server_dashboard_http_keeper_api_post.ml:226`). 대화에서 그 화면으로 가는 길이 없다 | L2(입구는 그대로, 길만 낸다) |
 | 붙이기 전 검사·CLI | 붙인 뒤 검사(`/oauth/check-tools`)만 있다. CLI 가 없다 | L3 |
-| 오류 안내 | 403 `insufficient_scope` 만 빠진 권한을 말한다. Slack 의 「App is not enabled」는 그대로 모델에게 간다. HTTP 본문 길이 제한이 없다(`lib/mcp_client/mcp_client.ml:63-67`) | L3 |
-| 도구 단위 상시 허가 | 저장한 규칙은 입력 전체가 같을 때만 맞는다 | L4 |
+| 오류 안내 | 403 `insufficient_scope` 만 빠진 권한을 말한다. Slack 의 「App is not enabled」는 그대로 모델에게 간다. HTTP 본문 길이 제한이 없다(`lib/mcp_client/mcp_client.ml:63-67`) | L3a(길이만. 안내는 L3 을 본다) |
+| 도구 단위 상시 허가 | 저장한 규칙은 입력 전체가 같을 때만 맞는다 | 유지(L4 를 본다) |
 | resources·prompts | 없다. `list_tools`·`call_tool` 만 있다 | L5 |
 | 도구 고르기 | `tools.attached_allow` 가 정확한 이름으로 고른다. 정적 선택은 OpenClaw·Hermes 를 보고 정했다(`lib/keeper/keeper_identity_tool_allow.mli`) | 유지 |
 | 토큰 보관 | Keeper 마다 따로 둔다 | 유지(Hermes 와 같다) |
@@ -188,19 +188,38 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
 
 - 자격 없이 답하는 서버, 401 과 메타데이터, 보내지 못함, 본문에 「unauthorized」를 쓴 500 을 각각 판정한다. 어느 요청에도 `Authorization` 이 없다(`test/test_keeper_identity_probe.ml`).
 
-### L4 — 도구 단위 상시 허가
+### L4 — 도구 단위 상시 허가 (만들지 않는다)
 
-OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달라도 통과시킨다. masc 의 저장 규칙은 입력 전체가 같을 때만 맞는다.
+OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달라도 통과시킨다. masc 의 저장 규칙은 입력 전체가 같을 때만 맞는다. 처음에는 「서비스·계정·도구 이름」만 보는 규칙 종류를 더하려 했다. 만들지 않는 이유:
 
-- 규칙에 「서비스·계정·도구 이름」만 보는 종류를 더한다. 운영자가 승인 화면에서 고른다.
-- 서버의 `readOnlyHint` 로는 여전히 통과시키지 않는다. 지금 계약(`keeper_identity_gate.mli`)을 그대로 둔다.
-- 작업 공간 Gate 가 `manual` 일 때 Slack 읽기가 호출마다 사람을 기다리지 않게 하는 층이다.
+- 사람을 기다리지 않게 하는 길이 이미 셋 있다.
+  - 작업 공간 `auto_judge` 모드: 판정 모델이 사람 대신 정한다.
+  - Keeper 의 「항상 허용」(`Keeper_always_allow`).
+  - 입력이 같을 때 통과시키는 규칙(`Exact_always_rule`).
+- 새 규칙 종류는 저장되는 승인 규칙의 모양, Gate 의 판단 순서, 감사 기록(`authorization_source`), 대시보드 승인 화면을 함께 바꾼다. masc 는 새 상태를 없으면 저장된 사실이 깨질 때만 더한다. 이 층은 편의를 위한 것이다.
+- 서버의 `readOnlyHint` 로 통과시키지 않는 지금 계약(`keeper_identity_gate.mli`)은 그대로다.
 
 ### L5 — resources 와 prompts
 
 - `Mcp_client` 에 `resources/list`·`resources/read`·`prompts/list`·`prompts/get` 을 더한다.
 - 서버가 그 기능을 알린 때만 Keeper 도구로 올린다. Hermes 도 서버가 알린 때만 올린다.
 - Figma 는 사용 안내서를 resource 로 준다.
+
+#### L5a — 클라이언트가 묻고 읽는다
+
+- 세션은 서버가 알린 기능을 `Mcp_client.offers` 로 들고 있다. `capabilities` 아래 `resources`·`prompts` 가 객체이면 알린 것이다. 옛 `initialize` 와 새 `server/discover` 결과 모두에서 읽는다. 지금까지 옛 경로는 `capabilities` 를 읽지 않았다.
+- 요청 넷: `list_resources`·`read_resource`·`list_prompts`·`get_prompt`. 목록은 모든 페이지를 한 deadline 안에서 읽는다. 새 프로토콜에서는 `tools/list` 처럼 `resultType = "complete"` 만 받는다.
+- 응답은 `Mcp_client_offer` 가 읽는다. masc 가 쓰는 칸만 읽는다.
+  - `mcp_protocol` 의 디코더를 쓰지 않는다. 그 디코더는 스펙이 허용하는 `size`·`annotations`·`_meta` 와, prompt 메시지의 `audio`·`resource_link` 를 거절한다(12-18 확인). 그대로 쓰면 맞는 서버를 거절한다.
+  - 읽는 칸의 모양이 틀리면 기본값으로 바꾸지 않고 `Malformed` 로 답한다. 목록의 한 줄이 틀려도 목록 전체를 거절한다. 빠진 줄이 있는 목록은 Keeper 에게 완전해 보이기 때문이다.
+  - resource 내용은 `text` 와 `blob` 중 하나만 있다. 둘 다 있거나 둘 다 없으면 거절한다. `blob` 은 받은 base64 그대로 둔다.
+  - prompt 메시지의 내용은 받은 블록 그대로 둔다. `role` 은 `user`·`assistant` 둘뿐이다.
+- `get_prompt` 의 인자는 `Map` 으로 받는다. 같은 이름을 두 번 보낼 수 없다.
+- 이 층은 Keeper 도구로 올리지 않는다. 그것은 L5b 다.
+
+확인:
+
+- 기능 표시, 페이지 넘기기, 모르는 칸이 있는 행, 틀린 행, text·blob, prompt 인자와 audio 블록, 새 프로토콜의 `resultType` 없는 결과(`test/test_mcp_client_offer.ml`).
 
 ### L6 — 목록에 든 클라이언트만 받는 서버를 Codex 에도 넘긴다
 

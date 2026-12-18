@@ -4251,6 +4251,7 @@
 (include stanzas/test_keeper_oauth_pending_cross_context.inc)
 
 (include stanzas/test_mcp_client.inc)
+(include stanzas/test_mcp_client_offer.inc)
 (include stanzas/test_mcp_elicitation.inc)
 (include stanzas/test_mcp_task_store.inc)
 (include stanzas/test_mcp_skill_methods.inc)

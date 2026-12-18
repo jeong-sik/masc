@@ -260,6 +260,29 @@ val list_tools : post:post -> t -> (tool list, error) result
     single deadline covers the entire enumeration. Expiry returns [Transport]
     without caching a partial catalog; there is no page-count limit. *)
 
+val offers : t -> Mcp_client_offer.features
+(** Which of resources and prompts the server declared when the session
+    opened. The four requests below send whatever this says; a caller that
+    shows them to a model offers only what the server declared. *)
+
+val list_resources : post:post -> t -> (Mcp_client_offer.resource list, error) result
+(** Every page of [resources/list] under one deadline. A row that does not
+    read refuses the whole answer as [Malformed]. *)
+
+val read_resource :
+  post:post -> t -> uri:string -> (Mcp_client_offer.contents list, error) result
+
+val list_prompts : post:post -> t -> (Mcp_client_offer.prompt list, error) result
+(** Every page of [prompts/list], as {!list_resources}. *)
+
+val get_prompt :
+  post:post ->
+  t ->
+  name:string ->
+  arguments:string Mcp_client_offer.Prompt_arguments.t ->
+  (Mcp_client_offer.prompt_result, error) result
+(** [arguments] is left out of the request when empty. *)
+
 val call_tool :
   post:post ->
   ?catalog_authority:catalog_authority ->

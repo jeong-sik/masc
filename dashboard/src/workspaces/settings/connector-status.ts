@@ -21,22 +21,16 @@ interface Status {
   readonly tone: 'ok' | 'warn' | null
 }
 
+// Slack reaches each Keeper through that Keeper's own app, so its state is
+// the apps' state.
 export function slackConnectionSummary(row: GateConnectorRow, keeperApps: readonly SlackAppRow[]): Status {
   if (isConnectorDisabled(row)) return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
   if (configInvalidReason(row) !== null) return { label: '설정 오류', tone: 'warn' }
-  const connectedDedicated = keeperApps.some(app => app.phase === 'open' && app.connected)
-  const bindingsUnreadable = row.bindings.kind === 'unreadable' || row.directMessages?.rows.kind === 'unreadable'
-  // The aggregate status includes dedicated connections. It cannot tell us
-  // whether the shared app has a running socket.
-  if (connectedDedicated || (row.status === 'connected' && !bindingsUnreadable)) {
-    return { label: '연결됨', tone: 'ok' }
-  }
+  if (keeperApps.length === 0) return { label: '미설정', tone: null }
+  if (keeperApps.some(app => app.phase === 'open' && app.connected)) return { label: '연결됨', tone: 'ok' }
   if (row.status === 'stale') return { label: '응답 지연', tone: 'warn' }
-  if (bindingsUnreadable) return { label: '확인 필요', tone: 'warn' }
-  if (row.connected || row.gateway?.gateway_state === 'connected') return { label: '연결 확인 필요', tone: 'warn' }
-  if (!row.gateway?.bot_token_present && !row.gateway?.app_token_present && keeperApps.length === 0) {
-    return { label: '미설정', tone: null }
-  }
+  if (keeperApps.some(app => app.phase === 'open')) return { label: '재연결 중', tone: 'warn' }
+  if (keeperApps.some(app => app.phase === 'verifying')) return { label: '확인 중', tone: 'warn' }
   return { label: '끊김', tone: 'warn' }
 }
 
@@ -49,9 +43,10 @@ export function simpleConnectionSummary(row: GateConnectorRow): Status {
     case 'disconnected': return { label: '끊김', tone: 'warn' }
     case 'offline': {
       if (row.connected) return { label: '응답 불가 · 확인 필요', tone: 'warn' }
-      const hasError = !row.binding_store_read_ok || Boolean(row.error.trim())
+      const bindingsUnreadable = row.bindings?.kind === 'unreadable'
+      const hasError = bindingsUnreadable || Boolean(row.error.trim())
       if (row.connector_id === 'telegram') {
-        if (row.binding_store_read_ok && !botTokenPresent(row)) return { label: '봇 토큰 미설정', tone: 'warn' }
+        if (!bindingsUnreadable && !botTokenPresent(row)) return { label: '봇 토큰 미설정', tone: 'warn' }
         return { label: hasError ? '설정·저장소 확인 필요' : '오프라인', tone: 'warn' }
       }
       if (row.connector_id === 'imessage') {
@@ -64,7 +59,7 @@ export function simpleConnectionSummary(row: GateConnectorRow): Status {
 }
 
 function discordConnection(row: GateConnectorRow): Status {
-  if (row.bindings.kind === 'unreadable') return { label: '연결 목록 확인 필요', tone: 'warn' }
+  if (row.bindings?.kind === 'unreadable') return { label: '연결 목록 확인 필요', tone: 'warn' }
   if (row.status === 'stale') return { label: '응답 지연', tone: 'warn' }
   if (row.status === 'connected') return { label: '연결됨', tone: 'ok' }
   if (row.connected) return { label: '연결 확인 필요', tone: 'warn' }
@@ -95,17 +90,11 @@ export function summarizeConnectorTile(
   if (configInvalidReason(row) !== null) return tile({ label: '설정 오류', tone: 'warn' })
   if (isConnectorDisabled(row)) return tile({ label: '설정에서 꺼짐', tone: 'warn' })
 
-  const count = row.bindings.kind === 'read' ? row.bindings.rows.length : null
   if (id === 'slack') {
-    const apps = row.gateway?.slackApps?.apps.filter(app => app.kind === 'keeper') ?? []
-    const connection = slackConnectionSummary(row, apps)
-    if (count === null || row.directMessages?.rows.kind === 'unreadable') {
-      return tile(connection, connection.tone === 'ok' ? '공용 연결 목록 확인 필요' : '연결 목록 확인 필요')
-    }
-    const shared = count + (row.directMessages?.rows.rows.length ?? 0)
-    const routes = [apps.length ? `전용 봇 ${apps.length}` : '', shared ? `공용 연결 ${shared}` : ''].filter(Boolean)
-    return tile(connection, routes.length ? routes.join(' · ') + '개' : connection.tone === 'ok' ? '지정한 대화방 없음' : '')
+    const apps = row.gateway?.slackApps?.apps ?? []
+    return tile(slackConnectionSummary(row, apps), apps.length > 0 ? `전용 봇 ${apps.length}개` : '')
   }
+  const count = row.bindings?.kind === 'read' ? row.bindings.rows.length : null
   if (id === 'discord') {
     const connection = discordConnection(row)
     const guilds = row.gateway?.directory?.guild_count

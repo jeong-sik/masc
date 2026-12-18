@@ -11,14 +11,10 @@ const {
   mockSetRuntimeParam,
   mockCopyToClipboard,
   mockPushShellToast,
-  mockUseConnectorAudit,
-  mockUseConnectorNameDirectory,
 } = vi.hoisted(() => ({
   mockSetRuntimeParam: vi.fn<(key: string, value: unknown) => Promise<void>>(),
   mockCopyToClipboard: vi.fn<(text: string) => Promise<boolean>>(),
   mockPushShellToast: vi.fn<(message: string, tone?: string, durationMs?: number) => number>(),
-  mockUseConnectorAudit: vi.fn(),
-  mockUseConnectorNameDirectory: vi.fn(),
 }))
 
 vi.mock('../../api/dashboard-runtime', () => ({
@@ -32,15 +28,6 @@ vi.mock('../../components/common/copyable-code', () => ({
 vi.mock('../../shell/shell-state', () => ({
   pushShellToast: mockPushShellToast,
 }))
-
-vi.mock('./connectors-shared', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./connectors-shared')>()
-  return {
-    ...actual,
-    useConnectorAudit: mockUseConnectorAudit,
-    useConnectorNameDirectory: mockUseConnectorNameDirectory,
-  }
-})
 
 import {
   DiscordPolicyPreview,
@@ -60,6 +47,8 @@ function jsonResponse(payload: unknown, status = 200): Response {
   })
 }
 
+// Slack as the server reports it: no binding rows and no bot socket of its
+// own, one app per Keeper.
 function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnectorRow {
   return {
     connector_id: 'slack',
@@ -68,52 +57,20 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
     status: 'connected',
     connected: true,
     error: '',
-    binding_store_read_ok: true,
     enabled: true,
-    bindings: {
-      kind: 'read',
-      rows: [
-        { channel_id: 'C045OPS99', keeper_name: 'luna' },
-      ],
-    },
+    bindings: null,
     targets: null,
-    directMessages: {
-      workspaceId: 'T0123ABC',
-      rows: {
-        kind: 'read',
-        rows: [
-          { team_id: 'T0123ABC', keeper_name: 'luna' },
-        ],
-      },
-    },
     gateway: {
       enabled: true,
       config_state: { state: 'enabled' },
       gateway_state: 'connected',
-      bot_token_present: true,
-      app_token_present: true,
+      bot_token_present: null,
       trigger_policy: 'mention_or_thread',
-      last_ready_at: '2026-12-13T10:00:00Z',
+      last_ready_at: '',
       directory: null,
       slackApps: {
         apps: [
           {
-            kind: 'shared',
-            keeper_name: null,
-            phase: 'open',
-            connected: true,
-            gateway_state: 'connected',
-            bot_user_id: 'USHARED',
-            bot_name: null,
-            workspace_id: 'T0123ABC',
-            workspace_name: null,
-            error: null,
-            remaining_channels: [],
-            remaining_direct_messages: [],
-            granted_scopes: null,
-          },
-          {
-            kind: 'keeper',
             keeper_name: 'sangsu',
             phase: 'open',
             connected: true,
@@ -123,23 +80,18 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
             workspace_id: 'T0123ABC',
             workspace_name: null,
             error: null,
-            remaining_channels: [],
-            remaining_direct_messages: [],
             granted_scopes: null,
           },
           {
-            kind: 'keeper',
             keeper_name: 'luna',
-            phase: 'rows_remain',
+            phase: 'closed',
             connected: false,
             gateway_state: 'disconnected',
             bot_user_id: null,
             bot_name: null,
             workspace_id: null,
             workspace_name: null,
-            error: 'shared-app binding rows still name this Keeper',
-            remaining_channels: ['C045OPS99'],
-            remaining_direct_messages: ['T0123ABC'],
+            error: 'Slack closed the socket',
             granted_scopes: null,
           },
         ],
@@ -155,39 +107,6 @@ beforeEach(() => {
   mockSetRuntimeParam.mockReset().mockResolvedValue(undefined)
   mockCopyToClipboard.mockReset().mockResolvedValue(true)
   mockPushShellToast.mockReset().mockReturnValue(1)
-  mockUseConnectorAudit.mockReset().mockReturnValue({
-    status: 'ready',
-    entries: [
-      {
-        timestamp: '2026-12-13T09:50:00Z',
-        action: 'bind',
-        targetId: 'C045OPS99',
-        keeperName: 'luna',
-        actorName: 'admin',
-        previousKeeper: '',
-      },
-      {
-        timestamp: '2026-12-13T09:40:00Z',
-        action: 'unbind',
-        targetId: 'C099OLD01',
-        keeperName: 'sol',
-        actorName: 'admin',
-        previousKeeper: 'sangsu',
-      },
-    ],
-    error: null,
-  })
-  mockUseConnectorNameDirectory.mockReset().mockReturnValue({
-    status: 'ready',
-    mappings: [
-      { id: 'C045OPS99', name: 'ops-alerts' },
-      { id: 'C012DEV01', name: 'dev-masc' },
-    ],
-    hasMore: false,
-    error: null,
-    loadMore: vi.fn(),
-    reload: vi.fn(),
-  })
 })
 
 afterEach(() => {
@@ -537,163 +456,59 @@ describe('SlackConnectorSection', () => {
     )
   })
 
-  it('lists dedicated bots read-only, links each to its Keeper settings, and hides a redundant unbind previousKeeper', () => {
-    mockUseConnectorAudit.mockReturnValue({
-      status: 'ready',
-      entries: [
-        {
-          timestamp: '2026-12-13T09:40:00Z',
-          action: 'unbind',
-          targetId: 'C045OPS99',
-          keeperName: 'luna',
-          actorName: 'admin',
-          previousKeeper: 'luna',
-        },
-      ],
-      error: null,
-    })
-
-    const view = render(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'luna', 'sol']}
-          refreshNonce=${0}
-          onMutated=${vi.fn()}
-        />
-      `,
-    )
-
-    // No token field on the dedicated bot tab: the form lives in each Keeper's config tab.
-    expect(view.container.querySelector('input[type="password"]')).toBeNull()
-    expect(
-      view.getAllByTestId('slack-app-keeper-link').map((link) => [link.textContent?.trim(), link.getAttribute('href')]),
-    ).toEqual([
-      ['Keeper 설정에서 관리 →', '#/keepers/sangsu/config?section=slack-bot'],
-      ['Keeper 설정에서 관리 →', '#/keepers/luna/config?section=slack-bot'],
-    ])
-    expect(view.getByTestId('slack-overlap-hint').textContent).toContain('C045OPS99')
-
-    // When live shared bindings are already cleared, the hint points to re-applying the tokens in Keeper settings.
-    const clearedRow = sampleSlackRow({
-      bindings: { kind: 'read', rows: [] },
-      directMessages: { workspaceId: 'T0123ABC', rows: { kind: 'read', rows: [] } },
-    })
-    view.rerender(
-      html`
-        <${SlackConnectorSection}
-          row=${clearedRow}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'luna', 'sol']}
-          refreshNonce=${1}
-          onMutated=${vi.fn()}
-        />
-      `,
-    )
-    expect(view.getByTestId('slack-overlap-hint').textContent).toContain('Keeper 설정에서 토큰을 다시 적용하면')
-
-    // Audit row hides redundant `(이전: luna)` when previousKeeper === keeperName.
-    fireEvent.click(view.getByTestId('slack-tab-audit'))
-    const auditRow = view.getByTestId('slack-audit-row')
-    expect(auditRow.textContent).toContain('luna')
-    expect(auditRow.textContent).not.toContain('이전: luna')
-  })
-
-  it('flags Slack Connected_unavailable as warn', () => {
-    const unavailableRow = sampleSlackRow({
-      status: 'offline',
-      connected: true,
-      binding_store_read_ok: false,
-      bindings: { kind: 'unreadable', error: 'store locked' },
-      gateway: {
-        enabled: true,
-        config_state: { state: 'enabled' },
-        gateway_state: 'connected',
-        bot_token_present: true,
-        app_token_present: true,
-        trigger_policy: 'mention_or_thread',
-        last_ready_at: '2026-12-13T10:00:00Z',
-        directory: null,
-        slackApps: null,
-      },
-    })
-    const statusView = render(
-      html`
-        <${SlackConnectorSection}
-          row=${unavailableRow}
-          canAdmin=${true}
-          keeperNames=${['luna']}
-          refreshNonce=${0}
-          onMutated=${vi.fn()}
-        />
-      `,
-    )
-    expect(statusView.getByTestId('slack-status-pill').textContent?.trim()).toBe('확인 필요')
-    expect(statusView.getByTestId('slack-status-pill').getAttribute('data-tone')).toBe('warn')
-  })
-
-  it('binds/unbinds shared channels & DMs with directory name lookup and displays audit history', async () => {
-    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      requests.push({
-        url: String(input),
-        method: init?.method ?? 'GET',
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-      })
-      return jsonResponse({ ok: true }, 200)
+  it('lists each Keeper\'s own bot read-only, links it to that Keeper\'s settings, and offers no binding or token form', () => {
+    const requests: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      requests.push(String(input))
+      return jsonResponse({ ok: true })
     }) as typeof fetch
-
-    const onMutated = vi.fn()
     const view = render(
       html`
         <${SlackConnectorSection}
           row=${sampleSlackRow()}
           canAdmin=${true}
           keeperNames=${['sangsu', 'luna', 'sol']}
-          refreshNonce=${2}
-          onMutated=${onMutated}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
         />
       `,
     )
 
-    // Switch to Shared Bindings tab
-    fireEvent.click(view.getByTestId('slack-tab-shared'))
-    const sharedRows = view.getAllByTestId('slack-shared-binding-row')
-    expect(sharedRows[0]?.textContent).toContain('#ops-alerts')
-    expect(sharedRows[0]?.textContent).toContain('C045OPS99')
+    // The token form lives in each Keeper's config tab; Slack keeps no binding rows to add or remove.
+    expect(view.container.querySelector('input[type="password"]')).toBeNull()
+    // The trigger-policy editor is the only form on the section.
+    expect([...view.container.querySelectorAll('form')].map((form) => form.getAttribute('data-testid')))
+      .toEqual(['connector-policy-editor-slack'])
+    expect(view.container.querySelector('[data-testid^="slack-shared"], [data-testid^="slack-tab-"]')).toBeNull()
+    expect(
+      view.getAllByTestId('slack-app-keeper-link').map((link) => link.getAttribute('href')).sort(),
+    ).toEqual([
+      '#/keepers/luna/config?section=slack-bot',
+      '#/keepers/sangsu/config?section=slack-bot',
+    ])
+    expect(requests).toEqual([])
+  })
 
-    // Bind a channel selected from directory
-    fireEvent.change(view.getByTestId('slack-shared-channel-select'), { target: { value: 'C012DEV01' } })
-    fireEvent.change(view.getByTestId('slack-shared-keeper-select'), { target: { value: 'sol' } })
-    fireEvent.submit(view.getByTestId('slack-shared-bind-form'))
+  it('reads Slack status from its Keeper apps, with no binding rows behind it', () => {
+    const base = sampleSlackRow()
+    const withApps = (apps: NonNullable<NonNullable<GateConnectorRow['gateway']>['slackApps']>['apps']) =>
+      sampleSlackRow({ gateway: base.gateway && { ...base.gateway, slackApps: { apps, stray_files: [], folder_error: null } } })
+    const toneOf = (row: GateConnectorRow) => {
+      const view = render(
+        html`<${SlackConnectorSection} row=${row} canAdmin=${false} keeperNames=${[]} refreshNonce=${0} onMutated=${vi.fn()} />`,
+      )
+      const tone = view.getByTestId('slack-status-pill').getAttribute('data-tone')
+      view.unmount()
+      return tone
+    }
+    const apps = base.gateway?.slackApps?.apps ?? []
 
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
-    expect(requests[0]).toEqual({
-      url: '/api/v1/gate/connector/bind?name=slack',
-      method: 'POST',
-      body: { channel_id: 'C012DEV01', keeper_name: 'sol' },
-    })
-
-    // Unbind existing channel binding
-    fireEvent.click(view.getAllByTestId('slack-shared-unbind-btn')[0]!)
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
-    expect(requests[1]).toEqual({
-      url: '/api/v1/gate/connector/unbind?name=slack',
-      method: 'POST',
-      body: { channel_id: 'C045OPS99', keeper_name: 'luna' },
-    })
-
-    // Switch to Audit tab
-    fireEvent.click(view.getByTestId('slack-tab-audit'))
-    const auditRows = view.getAllByTestId('slack-audit-row')
-    expect(auditRows).toHaveLength(2)
-    expect(auditRows[0]?.textContent).toContain('연결')
-    expect(auditRows[0]?.textContent).toContain('#ops-alerts')
-    expect(auditRows[0]?.textContent).toContain('admin')
-    expect(auditRows[1]?.textContent).toContain('연결 해제')
-    expect(auditRows[1]?.textContent).toContain('이전: sangsu')
-    expect(mockUseConnectorAudit).toHaveBeenCalledWith('slack', 2)
+    expect(base.bindings).toBeNull()
+    expect(toneOf(base)).toBe('ok')
+    // An app that is open but not connected yet is a warning, whatever the connector-wide aggregate says.
+    expect(toneOf(withApps(apps.map((app) => ({ ...app, connected: false }))))).toBe('warn')
+    // With no Keeper app, Slack is simply not set up.
+    expect(toneOf(withApps([]))).toBeNull()
   })
 
   it('renders a strictly read-only view for non-admin members', () => {
@@ -714,13 +529,9 @@ describe('SlackConnectorSection', () => {
     expect(view.queryByTestId('slack-enable-btn')).toBeNull()
     expect(view.getAllByTestId('slack-dedicated-app-row')).toHaveLength(2)
     expect(view.queryAllByTestId('slack-app-keeper-link')).toHaveLength(0)
-
-    fireEvent.click(view.getByTestId('slack-tab-shared'))
-    expect(view.queryByTestId('slack-shared-bind-form')).toBeNull()
-    expect(view.queryAllByTestId('slack-shared-unbind-btn')).toHaveLength(0)
   })
 
-  it('names the manifest scopes a dedicated app and the shared app lack, where their tokens are saved', () => {
+  it('names the manifest scopes a Keeper\'s app lacks', () => {
     const base = sampleSlackRow()
     const apps = base.gateway?.slackApps?.apps ?? []
     const granted = SLACK_AGENT_BOT_SCOPES.filter((scope) => scope !== 'groups:read')
@@ -729,9 +540,7 @@ describe('SlackConnectorSection', () => {
         ...base.gateway,
         slackApps: base.gateway.slackApps && {
           ...base.gateway.slackApps,
-          apps: apps.map((app) =>
-            app.kind === 'shared' || app.keeper_name === 'sangsu' ? { ...app, granted_scopes: [...granted] } : app,
-          ),
+          apps: apps.map((app) => (app.keeper_name === 'sangsu' ? { ...app, granted_scopes: [...granted] } : app)),
         },
       },
     })
@@ -754,12 +563,6 @@ describe('SlackConnectorSection', () => {
         ?.querySelector('[data-testid="slack-app-missing-scopes"]')?.textContent ?? null
     expect(noteOf('sangsu')).toContain('groups:read')
     expect(noteOf('luna')).toBeNull()
-
-    fireEvent.click(view.getByTestId('slack-tab-shared'))
-    expect(
-      view.getByTestId('slack-shared-credential-card').querySelector('[data-testid="slack-app-missing-scopes"]')
-        ?.textContent,
-    ).toContain('groups:read')
   })
 
   it('names the workspace and bot of a dedicated app, keeping the ids on hover, and shows ids when a name is blank', () => {
@@ -842,9 +645,6 @@ describe('SlackConnectorSection', () => {
         enabled: false,
         config_state: { state: 'disabled' },
         gateway_state: 'disconnected',
-        bot_token_present: false,
-        app_token_present: false,
-        last_ready_at: '',
         slackApps: { apps: [], stray_files: [], folder_error: null },
       },
     }
@@ -918,7 +718,7 @@ describe('SlackConnectorSection', () => {
     )
     expect(view.getByTestId('slack-connector-error').textContent).toContain('invalid [slack] table in runtime.toml')
 
-    // Invalid configuration (real server wire shape: enabled=false, config_state=invalid, tokens=false, closed shared row)
+    // Invalid configuration (server wire shape: enabled=false, config_state=invalid)
     // shows "설정 오류" + reason and keeps 1-click enable when enabled=false.
     const invalidReason = 'slack.enabled must be a boolean'
     const invalidConfigRow: GateConnectorRow = {
@@ -926,37 +726,13 @@ describe('SlackConnectorSection', () => {
       status: 'offline',
       connected: false,
       enabled: false,
-      credential_source: 'env',
       error: invalidReason,
       gateway: {
         ...base.gateway!,
         enabled: false,
         config_state: { state: 'invalid', reason: invalidReason },
         gateway_state: 'disconnected',
-        bot_token_present: false,
-        app_token_present: false,
-        last_ready_at: '',
-        slackApps: {
-          apps: [
-            {
-              kind: 'shared',
-              keeper_name: null,
-              phase: 'closed',
-              connected: false,
-              gateway_state: 'disconnected',
-              bot_user_id: null,
-              bot_name: null,
-              workspace_id: null,
-              workspace_name: null,
-              error: invalidReason,
-              remaining_channels: [],
-              remaining_direct_messages: [],
-              granted_scopes: null,
-            },
-          ],
-          stray_files: [],
-          folder_error: null,
-        },
+        slackApps: { apps: [], stray_files: [], folder_error: null },
       },
     }
     view.rerender(
@@ -984,7 +760,7 @@ describe('SlackConnectorSection', () => {
         <${SlackConnectorSection}
           row=${{
             ...disabledRow,
-            error: 'binding store unreadable; Slack connector disabled by [slack] enabled=false',
+            error: 'app folder unreadable; Slack connector disabled by [slack] enabled=false',
           }}
           canAdmin=${true}
           keeperNames=${['alpha']}
@@ -994,7 +770,7 @@ describe('SlackConnectorSection', () => {
       `,
     )
     const compoundError = view.getByTestId('slack-connector-error')
-    expect(compoundError.textContent?.trim()).toBe('binding store unreadable')
+    expect(compoundError.textContent?.trim()).toBe('app folder unreadable')
 
     // Non-admin sees read-only note and no toggle buttons when disabled.
     view.rerender(
@@ -1189,290 +965,5 @@ describe('SlackConnectorSection', () => {
     await Promise.resolve()
     expect(onMutated).not.toHaveBeenCalled()
     expect(mockPushShellToast).not.toHaveBeenCalled()
-  })
-
-  it('supports manual channel ID fallback and workspace direct_messages bind/unbind on shared tab', async () => {
-    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      requests.push({
-        url: String(input),
-        method: init?.method ?? 'GET',
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-      })
-      return jsonResponse({ ok: true }, 200)
-    }) as typeof fetch
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow()}
-          canAdmin=${true}
-          keeperNames=${['sangsu', 'sol']}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    fireEvent.click(view.getByTestId('slack-tab-shared'))
-
-    // Toggle to manual channel ID input and submit
-    fireEvent.click(view.getByTestId('slack-shared-channel-mode-toggle'))
-    fireEvent.change(view.getByTestId('slack-shared-target-input'), { target: { value: 'C999MANUAL' } })
-    fireEvent.change(view.getByTestId('slack-shared-keeper-select'), { target: { value: 'sol' } })
-    fireEvent.submit(view.getByTestId('slack-shared-bind-form'))
-
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
-    expect(requests[0]).toEqual({
-      url: '/api/v1/gate/connector/bind?name=slack',
-      method: 'POST',
-      body: { channel_id: 'C999MANUAL', keeper_name: 'sol' },
-    })
-
-    // Switch kind to direct_messages (auto-fills workspaceId T0123ABC) and submit
-    fireEvent.change(view.getByTestId('slack-shared-kind-select'), { target: { value: 'direct_messages' } })
-    expect((view.getByTestId('slack-shared-target-input') as HTMLInputElement).value).toBe('T0123ABC')
-    fireEvent.submit(view.getByTestId('slack-shared-bind-form'))
-
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
-    expect(requests[1]).toEqual({
-      url: '/api/v1/gate/connector/bind?name=slack',
-      method: 'POST',
-      body: { target_kind: 'direct_messages', target_id: 'T0123ABC', keeper_name: 'sol' },
-    })
-
-    // Unbind existing DM row (second unbind button on shared tab)
-    fireEvent.click(view.getAllByTestId('slack-shared-unbind-btn')[1]!)
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(3))
-    expect(requests[2]).toEqual({
-      url: '/api/v1/gate/connector/unbind?name=slack',
-      method: 'POST',
-      body: { target_kind: 'direct_messages', target_id: 'T0123ABC', keeper_name: 'luna' },
-    })
-  })
-
-  it('keeps the typed shared tokens when Slack gave no answer and nothing was saved', async () => {
-    globalThis.fetch = vi.fn(async () =>
-      jsonResponse(
-        {
-          ok: false,
-          error: 'the app token could not be checked with Slack (network: connection refused); nothing was changed',
-          token_check: { token: 'app', outcome: 'no_answer', detail: 'network: connection refused' },
-        },
-        503,
-      )) as typeof fetch
-
-    const base = sampleSlackRow()
-    const missingSharedRow: GateConnectorRow = {
-      ...base,
-      credential_source: 'none',
-      gateway: {
-        ...base.gateway!,
-        app_token_present: false,
-        bot_token_present: false,
-      },
-    }
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${SlackConnectorSection}
-          row=${missingSharedRow}
-          canAdmin=${true}
-          keeperNames=${['alpha']}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    fireEvent.click(view.getByTestId('slack-tab-shared'))
-    const appInput = view.getByTestId('slack-shared-app-token-input') as HTMLInputElement
-    const botInput = view.getByTestId('slack-shared-bot-token-input') as HTMLInputElement
-    const syntheticAppToken = ['xapp', '1', 'shared-synthetic'].join('-')
-    const syntheticBotToken = ['xoxb', 'shared-synthetic'].join('-')
-    fireEvent.change(appInput, { target: { value: syntheticAppToken } })
-    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
-    fireEvent.submit(view.getByTestId('slack-shared-cred-form'))
-
-    const feedback = await view.findByTestId('slack-shared-cred-feedback')
-    expect(feedback.getAttribute('role')).toBe('alert')
-    // Nothing was saved: no refresh as if it had been, and the same save can be sent again.
-    expect(onMutated).not.toHaveBeenCalled()
-    expect(appInput.value).toBe(syntheticAppToken)
-    expect(botInput.value).toBe(syntheticBotToken)
-  })
-
-  it('manages Slack shared bot credentials CRUD with provenance pills, prefix checks, 2-step delete, RBAC, and sessionEpoch wipe', async () => {
-    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
-    let nextResponse: () => Response = () => jsonResponse({ ok: true }, 200)
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      requests.push({
-        url: String(input),
-        method: init?.method ?? 'GET',
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-      })
-      return nextResponse()
-    }) as typeof fetch
-
-    const base = sampleSlackRow()
-    const missingSharedRow: GateConnectorRow = {
-      ...base,
-      credential_source: 'none',
-      gateway: {
-        ...base.gateway!,
-        app_token_present: false,
-        bot_token_present: false,
-      },
-    }
-
-    const onMutated = vi.fn()
-    const view = render(
-      html`
-        <${SlackConnectorSection}
-          row=${missingSharedRow}
-          canAdmin=${true}
-          keeperNames=${['alpha']}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-
-    fireEvent.click(view.getByTestId('slack-tab-shared'))
-    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe('공용 토큰 미설정')
-
-    const appInput = view.getByTestId('slack-shared-app-token-input') as HTMLInputElement
-    const botInput = view.getByTestId('slack-shared-bot-token-input') as HTMLInputElement
-    expect(appInput.type).toBe('password')
-    expect(botInput.type).toBe('password')
-    expect(appInput.getAttribute('autocomplete')).toBe('new-password')
-    expect(botInput.getAttribute('autocomplete')).toBe('new-password')
-
-    const syntheticAppToken = ['xapp', '1', 'shared-synthetic'].join('-')
-    const syntheticBotToken = ['xoxb', 'shared-synthetic'].join('-')
-
-    // Bad prefix rejected before network call without echoing input
-    fireEvent.change(appInput, { target: { value: 'bad-prefix-value' } })
-    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
-    fireEvent.submit(view.getByTestId('slack-shared-cred-form'))
-    const badAlert = await view.findByTestId('slack-shared-cred-feedback')
-    expect(badAlert.getAttribute('role')).toBe('alert')
-    expect(badAlert.textContent).not.toContain('bad-prefix-value')
-    expect(requests).toHaveLength(0)
-
-    // Valid submit posts to /api/v1/gate/connector/slack/shared-credentials and wipes inputs
-    fireEvent.change(appInput, { target: { value: syntheticAppToken } })
-    fireEvent.submit(view.getByTestId('slack-shared-cred-form'))
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
-    expect(requests[0]).toEqual({
-      url: '/api/v1/gate/connector/slack/shared-credentials',
-      method: 'POST',
-      body: { app_token: syntheticAppToken, bot_token: syntheticBotToken },
-    })
-    expect(appInput.value).toBe('')
-    expect(botInput.value).toBe('')
-    expect(view.container.textContent).not.toContain(syntheticAppToken)
-    expect(view.container.textContent).not.toContain(syntheticBotToken)
-
-    // File-backed provenance shows rotate toggle + 2-step delete; sessionEpoch wipes draft tokens
-    view.rerender(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow({ credential_source: 'file' })}
-          canAdmin=${true}
-          keeperNames=${['alpha']}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe('공용 토큰 설정됨 (파일)')
-    expect(view.queryByTestId('slack-shared-cred-form')).toBeNull()
-
-    fireEvent.click(view.getByTestId('slack-shared-cred-toggle'))
-    fireEvent.change(view.getByTestId('slack-shared-app-token-input'), { target: { value: syntheticAppToken } })
-    act(() => {
-      bumpSessionEpoch()
-    })
-    await waitFor(() => expect(view.queryByTestId('slack-shared-cred-form')).toBeNull())
-
-    // 2-step delete saved shared credentials file
-    requests.length = 0
-    fireEvent.click(view.getByTestId('slack-shared-cred-delete-btn'))
-    expect(requests).toHaveLength(0)
-    expect(view.getByTestId('slack-shared-cred-delete-confirm-bar')).toBeTruthy()
-    fireEvent.click(view.getByTestId('slack-shared-cred-delete-confirm'))
-    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
-    expect(requests[0]).toEqual({
-      url: '/api/v1/gate/connector/slack/shared-credentials',
-      method: 'DELETE',
-      body: {},
-    })
-
-    // 409 conflict error surfaced honestly without calling onMutated
-    requests.length = 0
-    nextResponse = () => jsonResponse({ ok: false, error: 'token collides with dedicated keeper app' }, 409)
-    fireEvent.click(view.getByTestId('slack-shared-cred-toggle'))
-    fireEvent.change(view.getByTestId('slack-shared-app-token-input'), { target: { value: syntheticAppToken } })
-    fireEvent.change(view.getByTestId('slack-shared-bot-token-input'), { target: { value: syntheticBotToken } })
-    fireEvent.submit(view.getByTestId('slack-shared-cred-form'))
-    const conflictErr = await view.findByTestId('slack-shared-cred-feedback')
-    expect(conflictErr.getAttribute('role')).toBe('alert')
-    expect(conflictErr.textContent).toContain('token collides with dedicated keeper app')
-    expect(onMutated).toHaveBeenCalledTimes(2)
-
-    // Env-backed hides delete button; partial env surfaces warn pill and keeps form expanded
-    const partialEnvBase = sampleSlackRow({ credential_source: 'env' })
-    view.rerender(
-      html`
-        <${SlackConnectorSection}
-          row=${{
-            ...partialEnvBase,
-            gateway: { ...partialEnvBase.gateway!, app_token_present: false, bot_token_present: true },
-          }}
-          canAdmin=${true}
-          keeperNames=${['alpha']}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe(
-      '공용 토큰 일부 설정됨 (환경변수)',
-    )
-    expect(view.getByTestId('slack-shared-credential-pill').getAttribute('data-tone')).toBe('warn')
-    expect(view.getByTestId('slack-shared-cred-form')).toBeTruthy()
-    expect(view.queryByTestId('slack-shared-cred-delete-btn')).toBeNull()
-
-    // Full env-backed hides delete button; non-admin sees provenance pill only
-    view.rerender(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow({ credential_source: 'env' })}
-          canAdmin=${true}
-          keeperNames=${['alpha']}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe('공용 토큰 설정됨 (환경변수)')
-    expect(view.queryByTestId('slack-shared-cred-delete-btn')).toBeNull()
-
-    view.rerender(
-      html`
-        <${SlackConnectorSection}
-          row=${sampleSlackRow({ credential_source: 'env' })}
-          canAdmin=${false}
-          keeperNames=${[]}
-          refreshNonce=${0}
-          onMutated=${onMutated}
-        />
-      `,
-    )
-    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe('공용 토큰 설정됨 (환경변수)')
-    expect(view.queryByTestId('slack-shared-cred-toggle')).toBeNull()
-    expect(view.queryByTestId('slack-shared-cred-form')).toBeNull()
   })
 })

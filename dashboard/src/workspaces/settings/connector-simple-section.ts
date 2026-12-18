@@ -495,7 +495,7 @@ export function SimpleConnectorSection({
   const telegramCredBadge = telegramCredentialBadgeOf(row)
   const telegramTokenBusy = telegramTokenSaving || telegramTokenDeleting
   const bindingRows: readonly GateConnectorBinding[] =
-    row.bindings.kind === 'read' ? row.bindings.rows : []
+    row.bindings?.kind === 'read' ? row.bindings.rows : []
 
   const availableKeepers = useMemo(() => {
     const names = new Set<string>()
@@ -538,7 +538,6 @@ export function SimpleConnectorSection({
   const bindForm: BindForm = {
     connectorId: row.connector_id,
     shape: 'channel_only',
-    workspaceId: null,
     targetKind: 'channel',
     targetId: channelId,
     keeperName: effectiveKeeperName,
@@ -1464,7 +1463,7 @@ export function SimpleConnectorSection({
               tabIndex=${subTab === 'bindings' ? 0 : -1}
               onClick=${() => setSubTab('bindings')}
             >
-              ${row.bindings.kind === 'unreadable'
+              ${row.bindings?.kind === 'unreadable'
                 ? '연결 목록 (확인 필요)'
                 : `연결 목록 (${bindingRows.length})`}
             </button>
@@ -1489,13 +1488,13 @@ export function SimpleConnectorSection({
             </div>
           `}
 
-          ${row.bindings.kind === 'unreadable' && html`
+          ${row.bindings?.kind === 'unreadable' && html`
             <div role="alert" className="ap-error" data-testid="simple-store-error">
               바인딩 저장소를 읽지 못했습니다: ${row.bindings.error}
             </div>
           `}
 
-          ${row.bindings.kind === 'read' && bindingRows.length === 0 && html`
+          ${row.bindings?.kind === 'read' && bindingRows.length === 0 && html`
             <div className="conn-muted" data-testid="simple-bindings-empty">
               아직 연결된 대화방이 없습니다.
             </div>

@@ -901,10 +901,11 @@ export function LanesTab(props: WorkspaceViewProps) {
     [availableRuntimeIds, resolvedData?.lanes],
   )
 
-  // The default route, the assignment and the media overrides suggest what is
-  // known to answer (runtime-target-offer.ts); each input still takes any id
-  // typed by hand. Without the runtime document nothing is known, so every
-  // target is suggested.
+  // The default route and the assignment suggest what is known to answer,
+  // then the declared lanes not answered yet and resting
+  // (runtime-target-offer.ts); each input still takes any id typed by hand.
+  // Without the runtime document nothing is known, so every target is
+  // suggested.
   const routingSuggestions = useMemo<readonly TargetSuggestion[]>(() => {
     if (resolvedData === null) {
       return routingTargets.map((target) => ({ value: target.id, label: target.kind === 'lane' ? laneSuggestionLabel(target.id) : target.id }))
@@ -913,6 +914,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     return [
       ...offer.lanes.map((lane) => ({ value: lane.id, label: laneSuggestionLabel(lane.id) })),
       ...offer.runtimes.map((rt) => ({ value: rt.id, label: targetChoiceLabel({ kind: 'runtime', runtime: rt }) })),
+      ...[...offer.untried.lanes, ...offer.resting.lanes].map((lane) => ({ value: lane.id, label: laneSuggestionLabel(lane.id) })),
     ]
   }, [resolvedData, routingTargets])
 

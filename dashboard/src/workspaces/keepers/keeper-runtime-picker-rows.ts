@@ -17,8 +17,8 @@ import {
   type TargetLane,
 } from '../runtime/runtime-target-offer'
 
-/** Under a lane's name: the models it walks, and `레인` where no heading says
- *  it is one. */
+/** Under a lane's name: the models it walks, and `레인` when `named`: where
+ *  no heading says it is one. */
 function laneSub(lane: TargetLane, named: boolean) {
   const text = [named ? '레인' : '', laneModelsLabel(lane)].filter((part) => part !== '').join(' · ')
   return text === '' ? null : html`<span className="kp-rtpick-sub">${text}</span>`
@@ -42,7 +42,15 @@ function choiceName(choice: TargetChoice, named = false) {
   }
 }
 
-export function choiceRow(choice: TargetChoice, value: string, onPick: (id: string) => void, button: ReturnType<typeof useRovingButtons>) {
+/** One offered choice. `named` marks a lane as one, for a group that holds
+ *  lanes and runtimes together. */
+export function choiceRow(
+  choice: TargetChoice,
+  value: string,
+  onPick: (id: string) => void,
+  button: ReturnType<typeof useRovingButtons>,
+  named = false,
+) {
   const id = targetChoiceId(choice)
   const reason = targetNotAnsweringReason(choice)
   return html`
@@ -56,7 +64,7 @@ export function choiceRow(choice: TargetChoice, value: string, onPick: (id: stri
         aria-pressed=${id === value}
         onClick=${() => onPick(id)}
       >
-        ${choiceName(choice)}
+        ${choiceName(choice, named)}
         ${reason !== null && html`<span className="kp-pill" data-tone="warn">${reason}</span>`}
       </button>
     </li>

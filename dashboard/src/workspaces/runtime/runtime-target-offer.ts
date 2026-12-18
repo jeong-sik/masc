@@ -8,16 +8,26 @@
  * quotas-says-who-works-what-is-usable-and-when-limits-free D4), and a declared
  * lane with at least one such runtime.
  *
- * What is not known to answer is offered apart, with its reason. The server
- * keeps answers in process memory, so after a restart nothing reads verified,
- * and a runtime never called (a new account, a lane just edited) never would:
- * hiding them left a field nothing to pick. Undocumented values are not
- * offered; the value a field holds is described whatever it is. Standing
- * comes from GET /api/v1/runtime/resolved.
+ * The server keeps answers in process memory, so after a restart nothing reads
+ * verified, and a runtime never called (a new account, a lane just edited)
+ * never would. Hiding those left a field nothing to pick, so a field also
+ * offers, apart and with their reason, what has not answered yet (`untried`)
+ * and what rests until a stated time (`resting`). What is blocked (refused,
+ * an account that cannot pay) is not offered, nor a lane none of whose
+ * candidates the document knows, nor an undocumented value. The value a
+ * field holds is described whatever it is. Standing comes from
+ * GET /api/v1/runtime/resolved.
  */
 
 import { standingShortLabel } from './standing-view'
 import type { RuntimeResolution, RuntimeResolvedPayload, RuntimeStanding } from './types'
+
+/** Where a lane or runtime stands for a field. A lane stands as its best
+ *  candidate. */
+export type TargetReadiness = 'answers' | 'untried' | 'resting' | 'blocked'
+
+/** Best first: a lane stands as the first of its candidates in this order. */
+const READINESS_RANK: Readonly<Record<TargetReadiness, number>> = { answers: 0, untried: 1, resting: 2, blocked: 3 }
 
 const UNKNOWN_STANDING = '상태 모름'
 const NO_ANSWERING_RUNTIME = '확인된 런타임 없음'
@@ -54,10 +64,16 @@ export interface RuntimeTargetOffer {
   readonly lanes: readonly TargetLane[]
   /** Runtimes known to answer. */
   readonly runtimes: readonly TargetRuntime[]
-  /** Declared lanes with no runtime known to answer. */
-  readonly unconfirmedLanes: readonly TargetLane[]
-  /** Runtimes not known to answer. */
-  readonly unconfirmedRuntimes: readonly TargetRuntime[]
+  /** Not answered in this server process yet: after a restart, or never
+   *  called. */
+  readonly untried: TargetGroup
+  /** Held back until a stated time. */
+  readonly resting: TargetGroup
+}
+
+export interface TargetGroup {
+  readonly lanes: readonly TargetLane[]
+  readonly runtimes: readonly TargetRuntime[]
 }
 
 export function targetChoiceId(choice: TargetChoice): string {
@@ -71,12 +87,42 @@ export function targetChoiceId(choice: TargetChoice): string {
   }
 }
 
+export function runtimeReadiness(rt: { readonly standing: RuntimeStanding }): TargetReadiness {
+  switch (rt.standing.state) {
+    case 'verified':
+      return 'answers'
+    case 'unverified':
+      return 'untried'
+    case 'deferred':
+      return 'resting'
+    case 'blocked':
+    case 'blocked_account':
+      return 'blocked'
+  }
+}
+
+/** The lane's best candidate, head first among equals; `null` when the
+ *  document knows none of them. */
+function laneBest(lane: TargetLane): TargetRuntime | null {
+  let best: TargetRuntime | null = null
+  for (const rt of lane.runtimes) {
+    if (best === null || READINESS_RANK[runtimeReadiness(rt)] < READINESS_RANK[runtimeReadiness(best)]) best = rt
+  }
+  return best
+}
+
+/** A lane none of whose candidates the document knows cannot run: blocked. */
+export function laneReadiness(lane: TargetLane): TargetReadiness {
+  const best = laneBest(lane)
+  return best === null ? 'blocked' : runtimeReadiness(best)
+}
+
 export function runtimeAnswers(rt: { readonly standing: RuntimeStanding }): boolean {
-  return rt.standing.state === 'verified'
+  return runtimeReadiness(rt) === 'answers'
 }
 
 export function laneAnswers(lane: TargetLane): boolean {
-  return lane.runtimes.some(runtimeAnswers)
+  return laneReadiness(lane) === 'answers'
 }
 
 /** A value in plain words: a lane by its name, a runtime by its model and
@@ -104,8 +150,11 @@ export function laneModelsLabel(lane: TargetLane): string {
 /** Why a value is not known to answer, or `null` when it is. */
 export function targetNotAnsweringReason(choice: TargetChoice): string | null {
   switch (choice.kind) {
-    case 'lane':
-      return laneAnswers(choice.lane) ? null : NO_ANSWERING_RUNTIME
+    case 'lane': {
+      const best = laneBest(choice.lane)
+      if (best === null) return NO_ANSWERING_RUNTIME
+      return runtimeAnswers(best) ? null : standingShortLabel(best.standing)
+    }
     case 'runtime':
       return runtimeAnswers(choice.runtime) ? null : standingShortLabel(choice.runtime.standing)
     case 'unknown':
@@ -149,9 +198,9 @@ export function describeRuntimeTarget(resolved: Pick<RuntimeResolvedPayload, 'ru
   }
 }
 
-/** What a field offers from its values, split by whether each is known to
- *  answer. `query` filters both by name; the current and saved values are
- *  described whatever it is. */
+/** What a field offers from its values, split by readiness. `query` filters
+ *  every group by name; the current and saved values are described whatever
+ *  it is. */
 export function runtimeTargetOffer(
   choices: readonly string[],
   resolved: Pick<RuntimeResolvedPayload, 'runtimes' | 'lanes'>,
@@ -160,22 +209,16 @@ export function runtimeTargetOffer(
 ): RuntimeTargetOffer {
   const describe = describeRuntimeTarget(resolved)
   const needle = query.trim().toLowerCase()
-  const lanes: TargetLane[] = []
-  const answering: TargetRuntime[] = []
-  const unconfirmedLanes: TargetLane[] = []
-  const unconfirmedRuntimes: TargetRuntime[] = []
+  const lanes: Record<TargetReadiness, TargetLane[]> = { answers: [], untried: [], resting: [], blocked: [] }
+  const runtimes: Record<TargetReadiness, TargetRuntime[]> = { answers: [], untried: [], resting: [], blocked: [] }
   for (const id of choices) {
     const choice = describe(id)
     switch (choice.kind) {
       case 'lane':
-        if (needle !== '' && !laneMatches(choice.lane, needle)) break
-        if (laneAnswers(choice.lane)) lanes.push(choice.lane)
-        else unconfirmedLanes.push(choice.lane)
+        if (needle === '' || laneMatches(choice.lane, needle)) lanes[laneReadiness(choice.lane)].push(choice.lane)
         break
       case 'runtime':
-        if (needle !== '' && !runtimeMatches(choice.runtime, needle)) break
-        if (runtimeAnswers(choice.runtime)) answering.push(choice.runtime)
-        else unconfirmedRuntimes.push(choice.runtime)
+        if (needle === '' || runtimeMatches(choice.runtime, needle)) runtimes[runtimeReadiness(choice.runtime)].push(choice.runtime)
         break
       case 'unknown':
         break
@@ -185,9 +228,9 @@ export function runtimeTargetOffer(
   return {
     current: value.current === '' ? null : describe(value.current),
     saved: value.saved === '' ? null : describe(value.saved),
-    lanes,
-    runtimes: answering,
-    unconfirmedLanes,
-    unconfirmedRuntimes,
+    lanes: lanes.answers,
+    runtimes: runtimes.answers,
+    untried: { lanes: lanes.untried, runtimes: runtimes.untried },
+    resting: { lanes: lanes.resting, runtimes: runtimes.resting },
   }
 }

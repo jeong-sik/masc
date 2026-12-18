@@ -2,11 +2,12 @@
  * The select for a configuration field that names a runtime or a lane (field
  * kind `runtime_target`). Once the runtime document is read it offers the
  * lanes and runtimes known to answer (runtime-target-offer.ts), then the
- * declared lanes not known to answer in a group of their own, and the value
- * the field holds, with its reason when it is not known to answer. A select
- * has no search, so runtimes not known to answer, a few hundred, stay out;
- * the Keeper runtime picker finds them by name. While the document is not
- * read it offers the server's values as sent, so the field stays editable.
+ * declared lanes not answered yet and those resting, each group of its own,
+ * and the value the field holds. An option not known to answer names its
+ * reason, so a closed select still says it. A select has no search, so
+ * runtimes not known to answer, a few hundred, stay out; the Keeper runtime
+ * picker finds them by name. While the document is not read it offers the
+ * server's values as sent, so the field stays editable.
  */
 
 import { useEffect, useMemo, type HTMLAttributes, type Ref, type SyntheticEvent } from 'react'
@@ -86,7 +87,8 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
       ? '런타임 상태를 읽지 못해 상태 없이 보여요.'
       : resolved.kind === 'value' && resolved.refreshError !== undefined
         ? RUNTIME_REFRESH_FAILED_NOTICE
-        : offer !== null && offer.lanes.length === 0 && offer.runtimes.length === 0 && offer.unconfirmedLanes.length === 0
+        : offer !== null && offer.lanes.length === 0 && offer.runtimes.length === 0
+            && offer.untried.lanes.length === 0 && offer.resting.lanes.length === 0
           ? NOTHING_ANSWERED_NOTICE
           : null
 
@@ -115,22 +117,31 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
   `
 }
 
-/** A lane option: its name, and the models it walks when the document
- *  knows them. */
+/** A lane option: its name, the models it walks when the document knows
+ *  them, and why it is not known to answer when it is not. */
 function laneOptionLabel(lane: TargetLane): string {
-  const models = laneModelsLabel(lane)
-  return models === '' ? lane.id : `${lane.id} · ${models}`
+  const reason = targetNotAnsweringReason({ kind: 'lane', lane })
+  return [lane.id, laneModelsLabel(lane), reason ?? ''].filter((part) => part !== '').join(' · ')
+}
+
+function laneGroup(label: string, lanes: readonly TargetLane[]) {
+  return lanes.length > 0 && html`
+    <optgroup label=${label}>
+      ${lanes.map((lane) => html`<option key=${lane.id} value=${lane.id}>${laneOptionLabel(lane)}</option>`)}
+    </optgroup>
+  `
 }
 
 /** The held value when the offer leaves it out, then the lanes and runtimes
- *  known to answer, then the declared lanes not known to answer. A select
- *  must hold an option for its value, so a held value the groups leave out
- *  stays as one option that says why. */
+ *  known to answer, then the declared lanes not answered yet and resting. A
+ *  select must hold an option for its value, so a held value the groups leave
+ *  out stays as one option that says why. */
 function offeredOptions(offer: RuntimeTargetOffer) {
   const offered = new Set([
     ...offer.lanes.map((lane) => lane.id),
     ...offer.runtimes.map((rt) => rt.id),
-    ...offer.unconfirmedLanes.map((lane) => lane.id),
+    ...offer.untried.lanes.map((lane) => lane.id),
+    ...offer.resting.lanes.map((lane) => lane.id),
   ])
   const held = offer.current !== null && !offered.has(targetChoiceId(offer.current)) ? offer.current : null
   const heldReason = held === null ? null : targetNotAnsweringReason(held)
@@ -140,11 +151,7 @@ function offeredOptions(offer: RuntimeTargetOffer) {
         ${targetChoiceLabel(held)}${heldReason === null ? '' : ` · ${heldReason}`}
       </option>
     `}
-    ${offer.lanes.length > 0 && html`
-      <optgroup label="레인">
-        ${offer.lanes.map((lane) => html`<option key=${lane.id} value=${lane.id}>${laneOptionLabel(lane)}</option>`)}
-      </optgroup>
-    `}
+    ${laneGroup('레인', offer.lanes)}
     ${offer.runtimes.length > 0 && html`
       <optgroup label="런타임">
         ${offer.runtimes.map((rt) => html`
@@ -152,10 +159,7 @@ function offeredOptions(offer: RuntimeTargetOffer) {
         `)}
       </optgroup>
     `}
-    ${offer.unconfirmedLanes.length > 0 && html`
-      <optgroup label="응답 확인 전 레인">
-        ${offer.unconfirmedLanes.map((lane) => html`<option key=${lane.id} value=${lane.id}>${laneOptionLabel(lane)}</option>`)}
-      </optgroup>
-    `}
+    ${laneGroup('응답 확인 전 레인', offer.untried.lanes)}
+    ${laneGroup('기다리는 중 레인', offer.resting.lanes)}
   `
 }

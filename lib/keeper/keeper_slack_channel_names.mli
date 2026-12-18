@@ -42,9 +42,18 @@ val remember : reader:reader -> channel_id:string -> name:string -> unit
 
 val recall : reader:reader -> channel_id:string -> string option
 (** The name of a channel the reader may name, as this process learned it.
-    A {!Shared_app_keeper} gets the shared app's name only when the channel's
-    binding row names that Keeper, read on each call, or the shared app passed
-    that Keeper a message from it. *)
+    A {!Shared_app_keeper} gets the shared app's name when the channel's
+    binding row, read on each call, names that Keeper. A channel no row names
+    is that Keeper's when the shared app passed it a message from there; a
+    row naming another Keeper takes the name away even then. *)
+
+val channels :
+  reader:reader ->
+  ((string * string) list, Channel_gate_binding_store.binding_store_error) result
+(** Every [(channel id, name)] the reader may name, each as {!recall} would
+    answer it, ordered by name and then by id. A {!Shared_app_keeper} reads
+    the binding rows once for the whole list, and a store that cannot be read
+    is the error, where {!recall} reads it as no binding. *)
 
 val app_label : Slack_app.t -> string
 (** The app as a log line names it. *)

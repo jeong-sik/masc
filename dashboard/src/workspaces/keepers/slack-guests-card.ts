@@ -1,7 +1,7 @@
 /**
  * Keeper Config → Slack 손님 카드: the Slack people and channels the Keeper's owner lets talk to the Keeper with
- * no masc account, a button that makes a one-time guest code to hand to a Slack person, a form that grants one by
- * ids, and a confirmed revocation per grant. The config tab shows the card
+ * no masc account, a button that makes a one-time guest code to hand to a Slack person, a channel picked by name
+ * among those the Keeper's Slack app is in, a form that grants one by ids, and a confirmed revocation per grant. The config tab shows the card
  * only to the person who may change the Keeper (`canAccessKeeperPrivateContent`), the rule the server checks
  * again (`lib/auth/slack_guest_routes.mli`).
  */
@@ -18,6 +18,7 @@ import {
   takeSlackGuestCode,
   type SlackGuestCode,
   type SlackGuestGrant,
+  type SlackGuests,
   type SlackGuestSubject,
 } from './slack-guests-wire'
 import { SLACK_GUEST_WORDS as words, slackGuestFailureWords } from './slack-guests-words'
@@ -27,9 +28,10 @@ export interface SlackGuestsCardProps {
 }
 
 type Read =
-  | { readonly kind: 'loading' }
+  /** `previous` is the answer before this read, which still fills the workspace and the picker meanwhile. */
+  | { readonly kind: 'loading'; readonly previous: SlackGuests | null }
   | { readonly kind: 'failed'; readonly words: string }
-  | { readonly kind: 'loaded'; readonly grants: readonly SlackGuestGrant[] }
+  | { readonly kind: 'loaded'; readonly guests: SlackGuests }
 
 /** At most one change of the card is out at a time. */
 type Busy =
@@ -37,17 +39,18 @@ type Busy =
   | { readonly kind: 'granting' }
   | { readonly kind: 'revoking'; readonly grantId: string }
 
-type Draft = { readonly kind: SlackGuestSubject['kind']; readonly teamId: string; readonly memberId: string }
+/** `teamId: null` stands for the workspace of the Keeper's Slack app until the owner types another. */
+type Draft = { readonly kind: SlackGuestSubject['kind']; readonly teamId: string | null; readonly memberId: string }
 
-const EMPTY_DRAFT: Draft = Object.freeze({ kind: 'person', teamId: '', memberId: '' })
+const EMPTY_DRAFT: Draft = Object.freeze({ kind: 'person', teamId: null, memberId: '' })
 
 /** An answer that a newer read or another session made moot: nothing to tell the person. */
 function isMoot(error: ApiError): boolean {
   return error.kind === 'aborted' || error.kind === 'epoch_stale'
 }
 
-function subjectOfDraft(draft: Draft): SlackGuestSubject | null {
-  const teamId = draft.teamId.trim()
+function subjectOfDraft(draft: Draft, keeperTeamId: string | null): SlackGuestSubject | null {
+  const teamId = (draft.teamId ?? keeperTeamId ?? '').trim()
   const memberId = draft.memberId.trim()
   if (teamId === '' || memberId === '') return null
   return draft.kind === 'person'
@@ -62,11 +65,12 @@ function subjectWords(subject: SlackGuestSubject): { readonly kindLabel: string;
 }
 
 export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElement {
-  const [read, setRead] = useState<Read>({ kind: 'loading' })
+  const [read, setRead] = useState<Read>({ kind: 'loading', previous: null })
   const [busy, setBusy] = useState<Busy | null>(null)
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [code, setCode] = useState<SlackGuestCode | null>(null)
+  const [picked, setPicked] = useState('')
   const [banner, setBanner] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
@@ -76,10 +80,13 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
     const ctrl = new AbortController()
     loadAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
-    setRead({ kind: 'loading' })
+    setRead((current) => ({
+      kind: 'loading',
+      previous: current.kind === 'loaded' ? current.guests : current.kind === 'loading' ? current.previous : null,
+    }))
     const res = await listSlackGuests(keeperName, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    if (res.ok) setRead({ kind: 'loaded', grants: res.value })
+    if (res.ok) setRead({ kind: 'loaded', guests: res.value })
     else if (!isMoot(res.error)) setRead({ kind: 'failed', words: slackGuestFailureWords('read', res.error) })
   }, [keeperName])
 
@@ -105,26 +112,57 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
     else if (!isMoot(res.error)) setBanner(slackGuestFailureWords('code', res.error))
   }
 
-  const grant = async () => {
-    if (busy !== null) return
-    const subject = subjectOfDraft(draft)
-    if (subject === null) {
-      setBanner(draft.kind === 'person' ? words.missingPerson : words.missingChannel)
-      return
-    }
+  const guests = read.kind === 'loaded' ? read.guests : null
+  const grants = guests ? guests.grants : null
+  const known = guests ?? (read.kind === 'loading' ? read.previous : null)
+  const reach = known ? known.reach : null
+  const keeperTeamId = reach?.state === 'reached' ? reach.teamId : null
+  const channelNames = new Map(reach?.state === 'reached' ? reach.channels.map((c) => [c.channelId, c.name]) : [])
+  const nameOf = (subject: SlackGuestSubject): string | undefined =>
+    subject.kind === 'channel' && subject.teamId === keeperTeamId ? channelNames.get(subject.channelId) : undefined
+  // A channel already granted in the Keeper's workspace, a held revocation included, is not offered again: the
+  // server would answer that it is granted.
+  const grantedHere = new Set(
+    (known ? known.grants : []).flatMap((g) =>
+      g.subject.kind === 'channel' && g.subject.teamId === keeperTeamId ? [g.subject.channelId] : []),
+  )
+  const pickable = reach?.state === 'reached' ? reach.channels.filter((c) => !grantedHere.has(c.channelId)) : []
+  const pickedChannel = pickable.some((c) => c.channelId === picked) ? picked : ''
+
+  /** Grants one guest and says whether it was granted. */
+  const grantSubject = async (subject: SlackGuestSubject): Promise<boolean> => {
     const startEpoch = currentSessionEpoch()
     setBusy({ kind: 'granting' })
     setBanner(null)
     const res = await grantSlackGuest(keeperName, subject)
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return false
     setBusy(null)
     if (res.ok) {
       pushShellToast(words.granted, 'success')
-      setDraft({ ...EMPTY_DRAFT, kind: draft.kind })
       void reload()
-      return
+      return true
     }
     if (!isMoot(res.error)) setBanner(slackGuestFailureWords('grant', res.error))
+    return false
+  }
+
+  const grant = async () => {
+    if (busy !== null) return
+    const subject = subjectOfDraft(draft, keeperTeamId)
+    if (subject === null) {
+      setBanner(draft.kind === 'person' ? words.missingPerson : words.missingChannel)
+      return
+    }
+    if (await grantSubject(subject)) setDraft({ ...EMPTY_DRAFT, kind: draft.kind })
+  }
+
+  const grantPicked = async () => {
+    if (busy !== null || keeperTeamId === null) return
+    if (pickedChannel === '') {
+      setBanner(words.missingPick)
+      return
+    }
+    if (await grantSubject({ kind: 'channel', teamId: keeperTeamId, channelId: pickedChannel })) setPicked('')
   }
 
   const revoke = async (grantId: string) => {
@@ -148,6 +186,7 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
 
   const row = (grant: SlackGuestGrant) => {
     const { kindLabel, label, id } = subjectWords(grant.subject)
+    const name = nameOf(grant.subject)
     const revokingHere = busy?.kind === 'revoking' && busy.grantId === grant.grantId
     return html`
       <li key=${grant.grantId} className="ap-acct-row ap-acct-row--col" data-slack-guest-grant-id=${grant.grantId}>
@@ -155,6 +194,7 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
           <div className="ap-acct-row-top">
             <span className="rack-wh-pill">${kindLabel}</span>
             <span>${words.workspace} <code className="mono">${grant.subject.teamId}</code></span>
+            ${name !== undefined && html`<strong data-testid="slack-guest-channel-name">${words.channelName(name)}</strong>`}
             <span>${label} <code className="mono">${id}</code></span>
             ${grant.revocationPending && html`
               <span className="rack-wh-pill" data-tone="warn" title=${words.pendingHint} data-testid="slack-guest-pending">
@@ -189,8 +229,43 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
     `
   }
 
-  const grants = read.kind === 'loaded' ? read.grants : null
   const isPerson = draft.kind === 'person'
+
+  const reachPanel = () => {
+    if (reach === null) return null
+    switch (reach.state) {
+      case 'not_reached':
+        return html`<p className="kp-roster-sub kp-wrap-text" data-testid="slack-guest-not-reached">${words.notReached}</p>`
+      case 'unreadable':
+        return html`
+          <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-reach-unreadable">
+            ${words.reachUnreadable}
+          </div>
+        `
+      case 'reached':
+        return html`
+          <div className="ap-inline-panel" data-testid="slack-guest-channel-picker">
+            <span className="kp-wrap-text">${words.pickLead}</span>
+            ${pickable.length === 0
+              ? html`<p className="kp-roster-sub kp-wrap-text" data-testid="slack-guest-pick-none">${words.pickNone}</p>`
+              : html`
+                <form className="kp-field-row" onSubmit=${(event: Event) => { event.preventDefault(); void grantPicked() }}>
+                  <select className="kp-input" aria-label=${words.pickChannel} value=${pickedChannel} disabled=${busy !== null}
+                    onChange=${(event: { currentTarget: HTMLSelectElement }) => setPicked(event.currentTarget.value)}>
+                    <option value="">${words.pickPlaceholder}</option>
+                    ${pickable.map((channel) => html`
+                      <option key=${channel.channelId} value=${channel.channelId}>${words.channelName(channel.name)}</option>
+                    `)}
+                  </select>
+                  <button type="submit" className="btn-primary" data-action="grant-channel" disabled=${busy !== null}>
+                    ${busy?.kind === 'granting' ? words.granting : words.grantChannel}
+                  </button>
+                </form>
+              `}
+          </div>
+        `
+    }
+  }
 
   return html`
     <section className="kp-card" data-testid="keeper-slack-guests-card">
@@ -219,6 +294,8 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
         `}
       </div>
 
+      ${reachPanel()}
+
       <p className="kp-roster-sub kp-wrap-text">${words.formLead}</p>
       <form className="kp-field-row" data-testid="slack-guest-form"
         onSubmit=${(event: Event) => { event.preventDefault(); void grant() }}>
@@ -231,7 +308,7 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
           <option value="channel">${words.channel}</option>
         </select>
         <input className="kp-input" aria-label=${words.workspace} placeholder=${words.workspacePlaceholder}
-          value=${draft.teamId} disabled=${busy !== null}
+          value=${draft.teamId ?? keeperTeamId ?? ''} disabled=${busy !== null}
           onChange=${(event: { currentTarget: HTMLInputElement }) => setDraft({ ...draft, teamId: event.currentTarget.value })} />
         <input className="kp-input" aria-label=${isPerson ? words.slackUser : words.channelId}
           placeholder=${isPerson ? words.slackUserPlaceholder : words.channelPlaceholder}

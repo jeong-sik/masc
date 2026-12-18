@@ -14,10 +14,14 @@ module Http = Masc.Http_server_eio
 let operator_keeper = "luna"
 let person_keeper = "worker-keeper"
 
+(* The list asks where the Keeper meets Slack, which reads the Slack binding
+   store of the workspace: the fixture's base path is that workspace, as a
+   server's is. *)
 let with_routes f =
   F.with_fixture_eio ~operator_keepers:[ operator_keeper ] (fun t ->
-    F.create_person_keeper t ~owner:t.F.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
-    f t (Server_login_http.slack_guest_routes t.F.login_routes))
+    Masc_test_deps.with_workspace t.F.base_path (fun () ->
+      F.create_person_keeper t ~owner:t.F.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
+      f t (Server_login_http.slack_guest_routes t.F.login_routes)))
 ;;
 
 let request ?(method_ = Q.Unsafe) ?(csrf = true) cookie =
@@ -58,8 +62,24 @@ let listed routes cookie keeper =
   let answer = G.list routes (read (Some cookie)) ~query:[ "keeper", keeper ] in
   Alcotest.(check int) ("listed: " ^ answer.R.body) 200 (code answer);
   match Yojson.Safe.from_string answer.R.body with
-  | `Assoc [ ("grants", `List grants) ] -> List.map Yojson.Safe.to_string grants
+  | `Assoc [ ("grants", `List grants); ("reach", (_ : Yojson.Safe.t)) ] ->
+    List.map Yojson.Safe.to_string grants
   | _ -> Alcotest.failf "no list in %S" answer.R.body
+;;
+
+(* The reach of [keeper] as the person of [cookie] sees it in the list. *)
+let listed_reach routes cookie keeper =
+  let answer = G.list routes (read (Some cookie)) ~query:[ "keeper", keeper ] in
+  Alcotest.(check int) ("listed: " ^ answer.R.body) 200 (code answer);
+  match Yojson.Safe.from_string answer.R.body with
+  | `Assoc [ ("grants", (_ : Yojson.Safe.t)); ("reach", reach) ] -> Yojson.Safe.to_string reach
+  | _ -> Alcotest.failf "no reach in %S" answer.R.body
+;;
+
+let parsed of_string text =
+  match of_string text with
+  | Ok id -> id
+  | Error error -> Alcotest.failf "%s does not parse: %s" text (Authz_id.error_to_string error)
 ;;
 
 let person_entry ?(pending = false) grant_id user =
@@ -91,6 +111,10 @@ let the_owner_grants_lists_and_revokes () =
       "the grants of the Keeper"
       (in_id_order [ person, person_entry person "U0GUEST1"; channel, channel_entry channel "C0GENERAL" ])
       (listed routes t.worker_session person_keeper);
+    Alcotest.(check string)
+      "no Slack app reaches the Keeper"
+      {|{"state":"not_reached"}|}
+      (listed_reach routes t.worker_session person_keeper);
     let revoked =
       G.revoke routes (request (Some t.worker_session)) ~grant_id:person ~query:[ "keeper", person_keeper ]
     in
@@ -352,6 +376,49 @@ let the_route_table () =
       entries)
 ;;
 
+(* The list says where the Keeper meets Slack, so the card picks a channel
+   by name. It asks only for a Keeper the person may change. *)
+let the_list_carries_the_reach_of_the_keeper () =
+  with_routes (fun t routes ->
+    let asked = ref [] in
+    let reached =
+      G.Reached
+        { team_id = parsed Authz_types.Slack_team_id.of_string "T0TEAM1"
+        ; channels =
+            [ parsed Authz_types.Slack_channel_id.of_string "C0DEV", "dev"
+            ; parsed Authz_types.Slack_channel_id.of_string "C0RANDOM", "random"
+            ]
+        }
+    in
+    let answering reach =
+      { routes with
+        G.reach =
+          (fun engine_name ->
+            asked := Authz_types.Engine_name.to_string engine_name :: !asked;
+            reach)
+      }
+    in
+    Alcotest.(check string)
+      "reached"
+      {|{"state":"reached","team_id":"T0TEAM1","channels":[{"channel_id":"C0DEV","name":"dev"},{"channel_id":"C0RANDOM","name":"random"}]}|}
+      (listed_reach (answering reached) t.worker_session person_keeper);
+    Alcotest.(check (list string)) "asked for the listed Keeper" [ person_keeper ] !asked;
+    Alcotest.(check string)
+      "not reached"
+      {|{"state":"not_reached"}|}
+      (listed_reach (answering G.Not_reached) t.worker_session person_keeper);
+    Alcotest.(check string)
+      "unreadable, with no reason that names a path of the server"
+      {|{"state":"unreadable"}|}
+      (listed_reach (answering G.Unreadable) t.worker_session person_keeper);
+    asked := [];
+    let refused =
+      G.list (answering reached) (read (Some t.admin_session)) ~query:[ "keeper", person_keeper ]
+    in
+    Alcotest.(check int) ("refused: " ^ refused.R.body) 403 (code refused);
+    Alcotest.(check (list string)) "not asked for a Keeper the person may not change" [] !asked)
+;;
+
 let () =
   Alcotest.run
     "slack_guest_routes"
@@ -360,6 +427,7 @@ let () =
         ; Alcotest.test_case "an Admin on an Operator Keeper" `Quick an_admin_grants_on_an_operator_keeper
         ; Alcotest.test_case "a guest granted twice" `Quick a_guest_granted_twice_is_a_conflict
         ; Alcotest.test_case "a held grant is listed" `Quick a_held_grant_is_listed_as_pending
+        ; Alcotest.test_case "the list carries the reach" `Quick the_list_carries_the_reach_of_the_keeper
         ] )
     ; ( "refused"
       , [ Alcotest.test_case

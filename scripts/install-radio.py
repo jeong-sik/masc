@@ -42,28 +42,37 @@ from patchbay_signal import signing_key
 from voice import DialogueModel
 
 def discover_package_files(pkg_dir: Path = RADIO_PKG_DIR) -> tuple[str, ...]:
-    """Discover all runtime package files under addons/radio/ without a manual whitelist.
+    """List the runtime package files git tracks under addons/radio/.
 
-    Excludes lane.toml (rendered separately), top-level Markdown documentation, and bytecode.
-    Refuses symlinks anywhere inside the package tree.
+    Publication admits only what origin/main holds, so an untracked file such
+    as a tool cache stays out of the package and out of its digest. Excludes
+    lane.toml (rendered separately) and top-level Markdown documentation.
+    Refuses a tracked symlink or any other entry that is not a regular file.
     """
-    files: list[str] = []
-    for path in sorted(pkg_dir.rglob("*")):
-        if path.is_symlink():
-            raise ValueError(f"Refusing symlinked radio package file: {path}")
-        if not path.is_file():
+    try:
+        listed = subprocess.run(
+            ["git", "--no-replace-objects", "-C", str(pkg_dir), "ls-files", "--stage", "-z", "--", "."],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"Cannot list the radio package files git tracks under {pkg_dir}") from exc
+    files: set[str] = set()
+    for entry in listed.split(b"\0"):
+        if not entry:
             continue
-        rel = path.relative_to(pkg_dir)
-        if ("__pycache__" in rel.parts
-                or path.suffix in (".pyc", ".pyo")
-                or path.name == ".DS_Store"
-                or rel.as_posix() == "lane.toml"
-                or (len(rel.parts) == 1 and path.suffix == ".md")):
+        meta, name = entry.split(b"\t", 1)
+        mode = meta.split(b" ", 1)[0]
+        rel = Path(os.fsdecode(name))
+        if mode == b"120000":
+            raise ValueError(f"Refusing symlinked radio package file: {pkg_dir / rel}")
+        if mode not in (b"100644", b"100755"):
+            raise ValueError(f"Refusing radio package entry that is not a file: {pkg_dir / rel}")
+        if rel.as_posix() == "lane.toml" or (len(rel.parts) == 1 and rel.suffix == ".md"):
             continue
-        files.append(rel.as_posix())
+        files.add(rel.as_posix())
     if not files:
         raise ValueError(f"No radio package files found under {pkg_dir}")
-    return tuple(files)
+    return tuple(sorted(files))
 
 
 def _quote(value: str) -> str:

@@ -287,6 +287,7 @@
 
 (include stanzas/test_keeper_identity_link.inc)
 (include stanzas/test_keeper_identity_probe.inc)
+(include stanzas/test_keeper_identity_attach_answer.inc)
 
 (test
  (name test_keeper_request_failure)

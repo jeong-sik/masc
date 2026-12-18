@@ -25,6 +25,15 @@ val find :
     and a local-operator session is available. Every other answer is an
     [Error] that says what holds the workspace and that nothing was saved. *)
 
+val post_json :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> timeout_sec:float -> server ->
+  path:string -> Yojson.Safe.t -> (int * string, string) result
+(** POST a JSON body to [path] on the server, with the local-operator session.
+    Like every request here it asks the kernel first whether [server] still
+    holds the workspace, and signs in again once on a 401. [Ok (status, body)]
+    whatever the status; [Error] when nothing came back within [timeout_sec]
+    or the server is no longer the one {!find} named. *)
+
 type voice_error =
   | Server_not_running
   | Server_unavailable of string

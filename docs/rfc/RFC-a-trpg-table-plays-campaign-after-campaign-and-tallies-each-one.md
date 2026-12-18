@@ -14,7 +14,7 @@ related: ["a-trpg-campaign-picks-a-ruleset-and-the-game-master-draws-each-scene"
 
 ## 0. 요약
 
-Add-on 은 캠페인 하나를 끝까지 돌리고 멈춘다.
+TRPG Add-on 은 캠페인 하나를 끝까지 돌리고 멈춘다.
 다음 캠페인은 사람이 기록 파일을 옮겨야 열린다.
 끝난 캠페인에는 「끝났다」와 글로 쓴 이유만 남는다.
 누가 어떤 이야기를 어떤 규칙으로 했는지는 한곳에 모여 있지 않다.
@@ -35,12 +35,12 @@ Add-on 을 OCaml 로 옮기면 워커가 추출한 함수를 바로 부른다.
 
 ## 1. 지금 구조
 
-### 1.1 Add-on 하나에 캠페인 하나
+### 1.1 TRPG Add-on 하나에 캠페인 하나
 
 - 기록은 상태 폴더의 `log.jsonl` 하나다. 파일 이름은 `addons/records.py:785-790` 가 정한다. 이 모듈은 다른 Add-on 도 같이 쓴다.
 - `Flow.open` 은 기록에 한 줄이라도 있으면 거절한다(`addons/trpg-table/flow.py:134`). 끝난 캠페인이 남아 있어도 거절한다.
 - 다시 하려면 사람이 그 파일을 옮겨야 한다. 안내서도 그렇게 적는다.
-- 겜마 그룹 지시문(`config/patch-templates/preset-trpg-table/groups/trpg-gm.toml`)과 `trpg_open` 설명(`exports.py:58`)도 「Add-on 하나에 캠페인 하나」라고 적는다.
+- 겜마 그룹 지시문(`config/patch-templates/preset-trpg-table/groups/trpg-gm.toml`)과 `trpg_open` 설명(`exports.py:58`)도 「TRPG Add-on 하나에 캠페인 하나」라고 적는다.
 
 ### 1.2 끝나는 길과 그 이유
 
@@ -293,7 +293,7 @@ wake = "now"
 3. `opens_next` 가 참이면 `campaigns` 의 결산을 읽고, 전제와 목표를 정해 `trpg_open` 을 한 번 부른다. `then` 과 룰셋, 주제는 끝난 캠페인 것을 그대로 넘긴다. 같은 이야기에 다시 도전해도 되고 새 이야기를 지어도 된다.
 4. `opens_next` 가 거짓이면 아무것도 열지 않는다. 운영자가 캠페인 설정을 주면 그때 연다.
 
-- 「Add-on 하나에 캠페인 하나입니다」 문장은 지운다. `trpg_open` 설명(`exports.py:58`)도 같이 고친다.
+- 「TRPG Add-on 하나에 캠페인 하나입니다」 문장은 지운다. `trpg_open` 설명(`exports.py:58`)도 같이 고친다.
 - 어느 깨움이든 같은 순서를 밟는다. 그래서 겜마가 몇 번 깨든 다음 판은 한 번만 열린다. 두 번째 열기는 `Playing` 이라 거절된다.
 - 판이 열릴 때도 `trpg/campaigns` 행이 바뀌므로 겜마가 한 번 더 깬다. 그 깨움은 2번에서 끝난다.
 - n+1번 판이 열리면 n번 판의 장면 행이 사라진다. 그래서 파티가 장면 없이 한 번 깬다. 파티 지시문은 장면이 없으면 아무것도 하지 않는다.
@@ -358,7 +358,7 @@ Add-on 을 OCaml 로 옮기면 대조표 대신 워커가 추출한 함수를 �
 
 ## 7. 판 올리기
 
-- `Fresh state required`: Add-on 은 옛 `log.jsonl` 을 읽지 않는다. 판을 올린 Add-on 은 캠페인이 없는 Add-on로 시작한다.
+- `Fresh state required`: Add-on 은 옛 `log.jsonl` 을 읽지 않는다. 판을 올린 Add-on 은 캠페인 없이(`Empty`) 시작한다.
 - 운영자가 한 번 할 일: 이미 만든 겜마 그룹의 지시문을 새 지시문으로 바꾼다. 템플릿은 이미 있는 그룹을 그대로 쓰므로(`lib/patchbay_templates.mli:9-12`) 판을 올려도 저장된 지시문은 바뀌지 않는다. 안내서에 이 단계를 적는다.
 - 룰셋 파일에 `points` 가 생긴다. 그래서 룰셋 리더와 룰셋 대조 시험(`scripts/ci/tests/test_rocq_trpg_rules.py`)이 같이 바뀐다. 룰셋 Rocq 모델은 법칙이 읽는 칸만 두므로 바뀌지 않는다.
 - 안내서의 「새 캠페인으로 다시 하기」 절은 「Open 으로 바로 연다」로 바꾼다. 파일을 옮기라는 단계는 지운다.
@@ -384,14 +384,14 @@ Add-on 을 OCaml 로 옮기면 대조표 대신 워커가 추출한 함수를 �
 | 3 | 결산, `points`, `opens_next`, **Then** 동작, 화면의 목록과 카드, `trpg_table` 의 `campaigns`, `trpg/campaigns` 행 | `addons/trpg-table/`, 룰셋 대조 시험 |
 | 4 | `campaigns` 출력, 프리셋 케이블, 겜마 지시문, `trpg_open` 설명, 안내서 | `addons/trpg-table/`, `config/patch-templates/preset-trpg-table/`, `docs/guides/trpg-table.md` |
 
-- 층 2 가 나가면 운영 Add-on 은 캠페인이 없는 Add-on에서 다시 시작한다.
+- 층 2 가 나가면 운영 Add-on 은 캠페인 없이(`Empty`) 다시 시작한다.
 - 층 4 가 나가고 운영자가 겜마 지시문을 바꿔야 겜마가 스스로 연다. 그 사이에는 운영자의 Open 이나 겜마에게 보낸 말로 연다.
 - 룰셋 RFC 의 남은 층(두 번째 룰셋, 그림)은 이 RFC 다음에 간다.
 
 ## 10. 이 RFC 밖의 것
 
-- 화면 주소를 대시보드에서 버튼으로 여는 일. Add-on 계약에 「이 기기에서 여는 주소」 형식을 두는 RFC 를 따로 쓴다. 카메라, 라디오, Add-on 이 같이 쓴다.
-- Add-on 여럿을 잇는 순위표
+- 화면 주소를 대시보드에서 버튼으로 여는 일. Add-on 계약에 「이 기기에서 여는 주소」 형식을 두는 RFC 를 따로 쓴다. 카메라, 라디오, TRPG Add-on 이 같이 쓴다.
+- TRPG Add-on 설치 여럿을 잇는 순위표
 - 캐릭터를 캠페인 사이에 이어 가는 일(경험치, 성장)
 
 ## 11. 열린 질문

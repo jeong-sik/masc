@@ -1,6 +1,6 @@
 # TRPG Add-on 사용법
 
-TRPG Add-on 은 Keeper 들이 같이 하는 탁상 롤플레잉 게임입니다.
+TRPG Add-on 으로 Keeper 들이 같이 탁상 롤플레잉 게임을 합니다.
 모델이 장면을 쓰고, 플레이어 Keeper 들이 할 일을 고르고, Add-on 이 주사위를 굴립니다.
 운영자도 한 자리를 맡아 같이 놀 수 있습니다.
 

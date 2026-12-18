@@ -270,6 +270,81 @@ let test_unresolved_endpoint_is_the_operators_and_keeps_the_tree_refusal () =
     (String.ends_with ~suffix:(tree_refusal.Keeper_alerting_path.message ^ ")")
        refusal.Keeper_alerting_path.message)
 
+(* ---- Endpoint's declared roots ------------------------------------ *)
+
+let shared_endpoint ~allowed_paths =
+  Exec_ssh_endpoint.
+    { name = "team-box"
+    ; host = "team-box.invalid"
+    ; user = "masc"
+    ; port = default_port
+    ; identity_file = default_identity_file ~name:"team-box"
+    ; known_hosts_file = default_known_hosts_file ~name:"team-box"
+    ; remote_root = "/masc-work"
+    ; connect_timeout_sec = 1
+    ; max_concurrent_sessions = 1
+    ; env_allowlist = []
+    ; private_home = false
+    ; allowed_paths
+    }
+;;
+
+let lookup_label = function
+  | Keeper_sandbox_remote_lane.Not_an_endpoint_spelling -> "not an endpoint spelling"
+  | Keeper_sandbox_remote_lane.Declared_path path -> "declared " ^ path
+  | Keeper_sandbox_remote_lane.Outside_declared_roots { declared_roots } ->
+    "outside " ^ String.concat "," declared_roots
+;;
+
+let test_the_parent_of_a_declared_root_is_outside_it () =
+  let endpoint = shared_endpoint ~allowed_paths:[ "/masc-shared/team" ] in
+  let lookup ~path ~cwd =
+    lookup_label (Keeper_sandbox_remote_lane.declared_lookup_of_endpoint endpoint ~path ~cwd)
+  in
+  Alcotest.(check string) "the parent is refused and the root is named"
+    "outside /masc-shared/team" (lookup ~path:"/masc-shared" ~cwd:None);
+  Alcotest.(check string) "a file under the root is the endpoint's own"
+    "declared /masc-shared/team/notes.md"
+    (lookup ~path:"/masc-shared/team/notes.md" ~cwd:None);
+  Alcotest.(check string) "a relative path under an absolute cwd joins it"
+    "declared /masc-shared/team/notes.md"
+    (lookup ~path:"notes.md" ~cwd:(Some "/masc-shared/team"));
+  Alcotest.(check string) "a relative path alone names the keeper's tree"
+    "not an endpoint spelling" (lookup ~path:"notes.md" ~cwd:None)
+;;
+
+let tree_outside_refusal =
+  Keeper_alerting_path.refusal_of_rejection
+    (Keeper_alerting_path.Outside_sandbox { raw = "/masc-shared" })
+;;
+
+let test_a_refusal_names_the_declared_roots () =
+  let refusal =
+    Keeper_alerting_path.outside_declared_roots ~tree_refusal:tree_outside_refusal
+      ~declared_roots:[ "/masc-shared/team"; "/app" ]
+  in
+  Alcotest.(check bool) "the path stays the caller's to correct" true
+    (refusal.Keeper_alerting_path.failure_class = Tool_result.Policy_rejection);
+  Alcotest.(check bool) "the tree refusal leads" true
+    (String.starts_with ~prefix:tree_outside_refusal.Keeper_alerting_path.message
+       refusal.Keeper_alerting_path.message);
+  Alcotest.(check bool) "the declared roots follow" true
+    (String.ends_with ~suffix:"declared roots: /masc-shared/team, /app"
+       refusal.Keeper_alerting_path.message)
+;;
+
+let test_no_declared_roots_leaves_the_refusal_as_it_was () =
+  let refusal =
+    Keeper_alerting_path.outside_declared_roots ~tree_refusal:tree_outside_refusal
+      ~declared_roots:[]
+  in
+  Alcotest.(check string) "same message" tree_outside_refusal.Keeper_alerting_path.message
+    refusal.Keeper_alerting_path.message;
+  Alcotest.(check bool) "same class" true
+    (refusal.Keeper_alerting_path.failure_class
+     = tree_outside_refusal.Keeper_alerting_path.failure_class)
+;;
+
 (* ---- Suite registration ------------------------------------------- *)
 
 let () =
@@ -310,5 +385,13 @@ let () =
     ; ( "endpoint_unresolved"
       , [ Alcotest.test_case "operator's class, tree refusal kept" `Quick
             test_unresolved_endpoint_is_the_operators_and_keeps_the_tree_refusal
+        ] )
+    ; ( "declared_roots"
+      , [ Alcotest.test_case "a declared root's parent is outside it" `Quick
+            test_the_parent_of_a_declared_root_is_outside_it
+        ; Alcotest.test_case "a refusal names the declared roots" `Quick
+            test_a_refusal_names_the_declared_roots
+        ; Alcotest.test_case "no declared roots, refusal unchanged" `Quick
+            test_no_declared_roots_leaves_the_refusal_as_it_was
         ] )
     ]

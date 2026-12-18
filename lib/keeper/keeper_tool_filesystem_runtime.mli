@@ -236,6 +236,6 @@ val read_sandbox_raw_prefix :
     [Missing_file] or [Not_a_file] so callers can refuse instead of reporting
     a runtime fault; [Read_failed] stays a transport or capture fault. A
     remote Keeper's path under its endpoint's declared roots
-    ({!Keeper_sandbox_remote_lane.declared_endpoint_path_of_args}) is the
+    ({!Keeper_sandbox_remote_lane.declared_endpoint_lookup_of_args}) is the
     endpoint's own path: it skips the host containment check and is read as
     itself, the endpoint account being its boundary as for Execute. *)

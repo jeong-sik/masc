@@ -50,6 +50,13 @@ val owned_read_target_refusal : owned_read_target_failure -> path_refusal
     way. *)
 val endpoint_unresolved : tree_refusal:path_refusal -> endpoint_error:string -> path_refusal
 
+(** The keeper's tree refused a path, and none of its endpoint's declared
+    roots ([allowed_paths]) holds it either. The tree's refusal keeps its
+    class and leads the message; the declared roots follow, so the caller can
+    name a path at or under one of them. With no declared roots the tree's
+    refusal is returned as it was. *)
+val outside_declared_roots : tree_refusal:path_refusal -> declared_roots:string list -> path_refusal
+
 (** Project a [Workspace.config] to its project root by stripping the
     trailing [.masc] base-path component when present. *)
 val project_root_of_config : Workspace.config -> string

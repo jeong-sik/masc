@@ -149,25 +149,39 @@ let declared_endpoint_match ~(config : Workspace.config) ~(meta : keeper_meta) p
       Ok (declared_match_of_endpoint endpoint path)
 ;;
 
-let declared_endpoint_path ~config ~meta path =
-  Result.map
-    (Option.map (fun (m : Exec_policy_paths.extra_root_match) -> m.path))
-    (declared_endpoint_match ~config ~meta path)
-;;
+type declared_lookup =
+  | Not_an_endpoint_spelling
+  | Declared_path of string
+  | Outside_declared_roots of { declared_roots : string list }
 
 (* A file tool names a path with [path] and an optional [cwd]. Only an
    absolute spelling can be an endpoint path: the path itself, or a relative
    path under an absolute cwd. A relative cwd is a name in the keeper's tree. *)
-let declared_endpoint_path_of_args ~config ~meta ~path ~cwd =
-  let spelling =
-    match Filename.is_relative path, cwd with
-    | false, _ -> Some path
-    | true, Some cwd when not (Filename.is_relative cwd) -> Some (Filename.concat cwd path)
-    | true, (Some _ | None) -> None
-  in
-  match spelling with
-  | None -> Ok None
-  | Some spelling -> declared_endpoint_path ~config ~meta spelling
+let endpoint_spelling_of_args ~path ~cwd =
+  match Filename.is_relative path, cwd with
+  | false, _ -> Some path
+  | true, Some cwd when not (Filename.is_relative cwd) -> Some (Filename.concat cwd path)
+  | true, (Some _ | None) -> None
+;;
+
+let declared_lookup_of_endpoint (endpoint : Exec_ssh_endpoint.t) ~path ~cwd =
+  match endpoint_spelling_of_args ~path ~cwd with
+  | None -> Not_an_endpoint_spelling
+  | Some spelling ->
+    (match declared_path_of_endpoint endpoint spelling with
+     | Some endpoint_path -> Declared_path endpoint_path
+     | None -> Outside_declared_roots { declared_roots = endpoint.allowed_paths })
+;;
+
+let declared_endpoint_lookup_of_args ~(config : Workspace.config) ~(meta : keeper_meta) ~path ~cwd =
+  match meta.sandbox_profile, endpoint_spelling_of_args ~path ~cwd with
+  | (Docker | Micro_vm), _ | Remote_ssh, None -> Ok Not_an_endpoint_spelling
+  | Remote_ssh, Some _ ->
+    let* endpoint =
+      Keeper_sandbox_ssh.resolve_endpoint
+        ~base_path:config.base_path ~keeper_name:meta.name
+    in
+    Ok (declared_lookup_of_endpoint endpoint ~path ~cwd)
 ;;
 
 type read_authority = {
@@ -294,16 +308,10 @@ let read_authority_declared_match authority path = match authority.declaration w
   | None -> None
   | Some declaration -> declared_match_of_endpoint declaration path
 
-let read_authority_declared_path authority path = match authority.declaration with
-  | None -> None
-  | Some declaration -> declared_path_of_endpoint declaration path
-
-let read_authority_declared_path_of_args authority ~path ~cwd =
-  match Filename.is_relative path, cwd with
-  | false, _ -> read_authority_declared_path authority path
-  | true, Some cwd when not (Filename.is_relative cwd) ->
-    read_authority_declared_path authority (Filename.concat cwd path)
-  | true, (Some _ | None) -> None
+let read_authority_declared_lookup_of_args authority ~path ~cwd =
+  match authority.declaration with
+  | None -> Not_an_endpoint_spelling
+  | Some declaration -> declared_lookup_of_endpoint declaration ~path ~cwd
 
 let is_guest_booted ~(config : Workspace.config) ~(meta : keeper_meta) () =
   match meta.sandbox_profile with

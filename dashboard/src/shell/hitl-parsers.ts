@@ -40,7 +40,7 @@ export function parseKeeperAsksPayload(
     askedAt: ask.askedAt,
     workspaceId,
     revision: ask.revision,
-    // The REST list does not say which waits the server pushes.
+    // The REST wire carries no such field.
     pushedToOperator: null,
   }))
 }

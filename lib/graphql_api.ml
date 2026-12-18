@@ -19801,6 +19801,10 @@ let pure_goal_snapshot_fields : StringSet.t =
       "lastReviewAt";
       "createdAt";
       "updatedAt";
+      (* Constant for a Goal ([Operator_wait_push.pushed Goal_confirmation]).
+         It leaves this set if that judgment ever reads state the planning
+         stamp does not cover, such as the authorization zone. *)
+      "pushedToOperator";
     ]
 
 let pure_planning_leaf_fields : StringSet.t =

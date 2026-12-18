@@ -214,7 +214,7 @@ let test_a_goal_is_told_while_it_awaits_confirmation () =
 (* Each row the dashboard reads says what the sender above tells: a wait of the
    operator's Keeper, a Gate row only when it waits for a person, every Goal
    confirmation. A browser that receives the pushes stays quiet for exactly
-   these. *)
+   these, so the rows that say true are the sender's lists. *)
 let test_the_dashboard_rows_say_which_waits_are_pushed () =
   with_workspace @@ fun ~clock ~base_path ~config ->
   ask ~base_path ~keeper_name:operator_keeper "ask-of-the-operator";
@@ -259,6 +259,24 @@ let test_the_dashboard_rows_say_which_waits_are_pushed () =
          { goals { goalId pushedToOperator } } } }"
       ()
   in
+  let sent source =
+    match Waiting.current ~config source with
+    | Error error -> fail error
+    | Ok items ->
+      List.map
+        (function
+          | Waiting.Question { ask_id; _ } -> ask_id
+          | Waiting.Held_tool_call { approval_id; _ } | Waiting.Gate_request { approval_id; _ } ->
+            approval_id
+          | Waiting.Goal_confirmation { goal_id; _ } -> goal_id)
+        items
+      |> List.sort compare
+  in
+  let sent_by_source =
+    List.map
+      (fun source -> source, sent source)
+      Waiting.[ Questions; Held_tool_calls; Gate_requests; Goal_confirmations ]
+  in
   List.iter
     (fun (keeper_name, approval_id) ->
        ignore
@@ -285,14 +303,20 @@ let test_the_dashboard_rows_say_which_waits_are_pushed () =
   in
   let data = member "data" json in
   let pairs = list (pair string string) in
-  check pairs "questions"
+  let check_rows label source expected rows =
+    check pairs label expected rows;
+    check (list string) (label ^ ": the rows that say true are what the sender lists")
+      (List.assoc source sent_by_source)
+      (List.filter_map (fun (id, said) -> if String.equal said "true" then Some id else None) rows)
+  in
+  check_rows "questions" Waiting.Questions
     [ "ask-of-a-person", "false"; "ask-of-the-operator", "true" ]
     (said (data |> member "keeperAsks" |> member "asks") ~id:"askId");
-  check pairs "held tool calls"
+  check_rows "held tool calls" Waiting.Held_tool_calls
     [ "approval-of-a-person", "false"; "approval-of-the-operator", "true" ]
     (said (data |> member "keeperToolApprovals") ~id:"approvalId");
   let gate_rows = data |> member "dashboardGate" |> member "approvalQueue" |> member "items" in
-  check pairs "Gate rows"
+  check_rows "Gate rows" Waiting.Gate_requests
     (List.sort compare
        [ for_the_judge, "false"; gate_of_the_operator, "true"; gate_of_a_person, "false" ])
     (said gate_rows ~id:"approvalId");
@@ -305,7 +329,7 @@ let test_the_dashboard_rows_say_which_waits_are_pushed () =
           then Some id
           else None)
        (to_list gate_rows));
-  check pairs "Goal confirmations" [ goal.id, "true" ]
+  check_rows "Goal confirmations" Waiting.Goal_confirmations [ goal.id, "true" ]
     (said (data |> member "planning" |> member "goals") ~id:"goalId")
 ;;
 

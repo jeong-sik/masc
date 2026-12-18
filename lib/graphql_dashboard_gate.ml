@@ -1632,12 +1632,12 @@ let make_fields (type ctx)
             ~typ:Schema.bool
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) ->
-              if not p.waits_for_person
-              then Some false
-              else
-                Result.to_option
-                  (Operator_wait_push.pushed
-                     (Operator_wait_push.Keepers_wait p.entry.keeper_name)))
+              Result.to_option
+                (Operator_wait_push.pushed
+                   (Operator_wait_push.Gate_request
+                      { keeper_name = p.entry.keeper_name
+                      ; waits_for_person = p.waits_for_person
+                      })))
         ]
   in
   let approval_queue_ready_typ =

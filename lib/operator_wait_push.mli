@@ -8,12 +8,17 @@
 (** Whose wait it is. *)
 type wait =
   | Keepers_wait of string
-      (** A question, a held tool call or a Gate request of the Keeper with
-          this engine name. *)
+      (** A question or a held tool call of the Keeper with this engine name. *)
+  | Gate_request of
+      { keeper_name : string  (** the engine name of the Keeper that asks *)
+      ; waits_for_person : bool
+            (** {!Keeper_gate_person.waits_for_person}: false while the Auto
+                Judge takes the row. *)
+      }
   | Goal_confirmation  (** A Goal whose completion needs a confirmation. *)
 
 val pushed : wait -> (bool, string) result
 (** Only the operator's own Keepers count: a question or an approval of a
-    person's Keeper is for that person. A Goal belongs to no Keeper, so every
-    confirmation is pushed. [Error] when the authorization zone cannot say
-    whose Keeper asks. *)
+    person's Keeper is for that person. A Gate row counts only while it waits
+    for a person. A Goal belongs to no Keeper, so every confirmation is pushed.
+    [Error] when the authorization zone cannot say whose Keeper asks. *)

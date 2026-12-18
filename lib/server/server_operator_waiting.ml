@@ -34,16 +34,14 @@ let source_name = function
   | Goal_confirmations -> "Goal confirmations"
 ;;
 
-(* [read entry] for each entry whose Keeper's waits are pushed, in order: the
-   dashboard's rows say the same of each wait. *)
-let of_operators_keepers ~keeper_name ~read entries =
+(* [read entry] for each entry whose wait is pushed, in order: the dashboard's
+   rows say the same of each wait. *)
+let pushed_entries ~wait ~read entries =
   let open Result.Syntax in
   List.fold_left
     (fun found entry ->
        let* found = found in
-       let+ pushed =
-         Operator_wait_push.pushed (Operator_wait_push.Keepers_wait (keeper_name entry))
-       in
+       let+ pushed = Operator_wait_push.pushed (wait entry) in
        if pushed then List.rev_append (read entry) found else found)
     (Ok [])
     entries
@@ -81,14 +79,17 @@ let questions ~base_path =
            Error (Keeper_ask_store.read_error_to_string error))
       (Ok []) logs
   in
-  of_operators_keepers (List.rev owned) ~keeper_name:fst ~read:(fun (keeper_name, rows) ->
+  pushed_entries (List.rev owned)
+    ~wait:(fun (keeper_name, _) -> Operator_wait_push.Keepers_wait keeper_name)
+    ~read:(fun (keeper_name, rows) ->
     List.filter_map (open_question ~keeper_name) rows)
 ;;
 
 let held_tool_calls ~base_path =
   Keeper_tool_approval_registry.pending ~base_path (Keeper_tool_approval_registry.shared ())
-  |> of_operators_keepers
-       ~keeper_name:(fun (held : Keeper_tool_approval_registry.pending) -> held.keeper_name)
+  |> pushed_entries
+       ~wait:(fun (held : Keeper_tool_approval_registry.pending) ->
+         Operator_wait_push.Keepers_wait held.keeper_name)
        ~read:(fun (held : Keeper_tool_approval_registry.pending) ->
          [ Held_tool_call
              { approval_id = held.approval_id
@@ -104,10 +105,12 @@ let gate_requests ~base_path =
     Keeper_approval_queue.list_pending_entries_for_workspace ~base_path
     |> Result.map_error Keeper_approval_queue_result.storage_error_to_string
   in
-  List.filter (Keeper_gate_person.waits_for_person ~base_path) rows
-  |> of_operators_keepers
-       ~keeper_name:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
-         row.keeper_name)
+  let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
+  rows
+  |> pushed_entries
+       ~wait:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
+         Operator_wait_push.Gate_request
+           { keeper_name = row.keeper_name; waits_for_person = waits_for_person row })
        ~read:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
          [ Gate_request
              { approval_id = row.id; keeper_name = row.keeper_name; tool_name = row.tool_name }

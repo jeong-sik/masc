@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Protocol, Sequence, assert_never, cast
 
 from records import Log as AppendOnlyLog
+from rulesets import DEFAULT as DEFAULT_RULESET
 from themes import DEFAULT_THEME
 from records import LogError
 
 from events import (CampaignOpened, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, Ended, Event,
                     NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated,
                     SeatJoined, Step, ThemeChosen, step_of_json, step_to_json)
-from rules import Ability, Character, Check, character
+from rules import Abilities, Character, Check, Ruleset, abilities_problem, character, max_hp
 
 FOLDER = "trpg-table"
 STORY_CONCLUDED = "story_concluded"
@@ -38,7 +39,7 @@ class Declaration:
     round_no: int
     seat: str
     intent: str
-    ability: Ability | None
+    ability: str | None
     roll: Check | None
     at: float
 
@@ -97,6 +98,8 @@ class Table:
     closed: bool
     resolving: bool
     theme: str = DEFAULT_THEME
+    # Every campaign is played by the package's default ruleset until the log names one (RFC layer 2b).
+    ruleset: Ruleset = DEFAULT_RULESET
 
     @property
     def scene(self) -> Scene | None:
@@ -109,6 +112,9 @@ class Table:
 
     def member(self, seat: str) -> Character | None:
         return next((c for c in self.characters if c.seat == seat), None)
+
+    def max_hp_of(self, member: Character) -> int:
+        return max_hp(self.ruleset, member.abilities)
 
     def scene_of(self, round_no: int) -> Scene | None:
         return next((s for s in self.scenes if s.round_no == round_no), None)
@@ -158,7 +164,8 @@ def step(table: Table, event: Event) -> Table:
         case SceneNarrated():
             characters = table.characters
             for effect in event.effects:
-                characters = tuple(c.affected(effect) if c.seat == effect.seat else c for c in characters)
+                characters = tuple(c.affected(effect, table.max_hp_of(c)) if c.seat == effect.seat else c
+                                   for c in characters)
             return replace(table, characters=characters,
                            scenes=(*table.scenes, Scene(event.round_no, event.narration, event.situation,
                                                         event.dc, event.prompt, event.at)),
@@ -177,6 +184,8 @@ def step(table: Table, event: Event) -> Table:
                 raise LogError("the operator wrote about a narration that was not refused")
             return replace(table, decision=None, stall=replace(table.stall, words=event.words), at=event.answered_at)
         case Declared():
+            if event.ability is not None and table.ruleset.ability(event.ability) is None:
+                raise LogError(f"{event.seat} declared with {event.ability}, which {table.ruleset.name} does not score")
             return replace(table, declarations=(*table.declarations, Declaration(
                 event.round_no, event.seat, event.intent, event.ability, event.roll, event.at)), at=event.at)
         case OperatorAsked():
@@ -186,8 +195,9 @@ def step(table: Table, event: Event) -> Table:
         case RoundClosed():
             return replace(table, resolving=True, at=event.at)
         case SeatJoined():
+            scored(table.ruleset, event.seat, event.abilities)
             return replace(table, characters=(*table.characters, character(
-                event.seat, event.name, event.operator, event.abilities)), at=event.at)
+                table.ruleset, event.seat, event.name, event.operator, event.abilities)), at=event.at)
         case ThemeChosen():
             return replace(table, theme=event.theme, at=event.at)
         case Ended():
@@ -195,6 +205,15 @@ def step(table: Table, event: Event) -> Table:
                            resolving=False, at=event.at)
         case _:
             assert_never(event)
+
+
+def scored(ruleset: Ruleset, seat: str, abilities: Abilities) -> None:
+    """A seat in the log sat down with a score for each ability of the
+    ruleset, in its range. Any other seat is an error: the table could neither
+    roll for it nor say its hit points."""
+    problem = abilities_problem(ruleset, abilities)
+    if problem is not None:
+        raise LogError(f"{seat}: {problem}")
 
 
 def opened(first: Event) -> Table:
@@ -205,9 +224,12 @@ def opened(first: Event) -> Table:
     # A campaign opened with a character, the operator's included, was opened
     # with its whole party; one opened with nobody waits for seats to declare.
     closed = bool(first.characters)
-    return Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
-                 characters=first.characters, scenes=(), declarations=(), pending=None, refusals=0, stall=None,
-                 decision=None, operator_ask=None, ended=None, at=first.at, closed=closed, resolving=False)
+    table = Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
+                  characters=first.characters, scenes=(), declarations=(), pending=None, refusals=0, stall=None,
+                  decision=None, operator_ask=None, ended=None, at=first.at, closed=closed, resolving=False)
+    for member in first.characters:
+        scored(table.ruleset, member.seat, member.abilities)
+    return table
 
 
 def fold(events: Sequence[Event]) -> Table | None:

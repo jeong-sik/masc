@@ -21,10 +21,8 @@ message is one JSON object:
 
 Return one JSON object:
 
-- `narration`: what happened as the characters acted. The dice decide: a
-  failed check does not succeed, however well it was described, and a
-  successful one does, however unlikely it looked. On the opening, set the
-  scene instead.
+- `narration`: what happened as the characters acted. On the opening, set
+  the scene instead.
 - `situation`: what the party faces now. It is the thing the next check is
   about, and it should follow from what just happened.
 - `dc`: how hard that check is, from {{dc_min}} to {{dc_max}}.
@@ -32,14 +30,14 @@ Return one JSON object:
   out to do.
 - `effects`: what this scene cost or gave each seat. Name `hp_delta` ({{hp_delta_max}} to
   {{hp_delta_min}}) when it lost hit points and `item` when it gained one; a seat that
-  only gained an item names no `hp_delta`. At most one entry per seat. A
-  failed check costs something; a successful one may. On the opening this is
-  empty.
+  only gained an item names no `hp_delta`. At most one entry per seat. On
+  the opening this is empty.
 - `ended`: true only when the story has reached its end. Then this scene is
   the last one.
 
 Keep to these rules:
 
+{{rules}}
 - Write in `language`.
 - Keep `narration` to a few short paragraphs and `situation` to one.
 - Never decide for a character what they do, and never put words in their

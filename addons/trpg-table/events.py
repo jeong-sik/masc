@@ -9,9 +9,9 @@ from enum import StrEnum
 from typing import assert_never
 
 from records import LogError
-from rules import Ability, Abilities, Character, Check, Effect
+from rules import Abilities, Character, Check, Effect
 from themes import THEMES
-from strict import abilities_of, ability_of, array, boolean, integer, keys, named, obj, real, text
+from strict import abilities_of, array, boolean, integer, keys, named, obj, real, text
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +91,7 @@ class Declared:
     round_no: int
     seat: str
     intent: str
-    ability: Ability | None
+    ability: str | None
     roll: Check | None
     at: float
 
@@ -265,7 +265,7 @@ def event_to_json(event: Event) -> dict[str, object]:
                     "responder": event.responder, "answered_at": event.answered_at}
         case Declared():
             return {"kind": Kind.DECLARED.value, "round_no": event.round_no, "seat": event.seat, "intent": event.intent,
-                    "ability": None if event.ability is None else event.ability.value,
+                    "ability": event.ability,
                     "roll": check_to_json(event.roll), "at": event.at}
         case OperatorAsked():
             return {"kind": Kind.OPERATOR_ASKED.value, "ask_id": event.ask_id, "round_no": event.round_no,
@@ -327,7 +327,7 @@ def event_of_json(value: object) -> Event:
                                    obj(fields["responder"], "responder"), real(fields["answered_at"], "answered_at"))
         case Kind.DECLARED:
             keys(fields, ("kind", "round_no", "seat", "intent", "ability", "roll", "at"), "event")
-            ability = None if fields["ability"] is None else ability_of(fields["ability"])
+            ability = None if fields["ability"] is None else text(fields["ability"], "ability")
             return Declared(integer(fields["round_no"], "round_no"), text(fields["seat"], "seat"),
                             text(fields["intent"], "intent"), ability, _check_of(fields["roll"]),
                             real(fields["at"], "at"))

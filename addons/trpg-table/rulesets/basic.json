@@ -1,0 +1,31 @@
+{
+  "labels": {
+    "title": {"en": "Basic", "ko": "기본"},
+    "about": {
+      "en": "The rules the table started with: a roll plus the modifier of the ability used meets the difficulty.",
+      "ko": "탁자가 처음부터 쓰던 규칙입니다. 굴림에 쓴 능력의 보정을 더해 난이도와 견줍니다."
+    }
+  },
+  "abilities": [
+    {"id": "str", "name": {"en": "Strength", "ko": "힘"}, "short": {"en": "STR", "ko": "힘"}},
+    {"id": "dex", "name": {"en": "Dexterity", "ko": "민첩"}, "short": {"en": "DEX", "ko": "민"}},
+    {"id": "con", "name": {"en": "Constitution", "ko": "체력"}, "short": {"en": "CON", "ko": "체"}},
+    {"id": "int", "name": {"en": "Intelligence", "ko": "지능"}, "short": {"en": "INT", "ko": "지"}},
+    {"id": "wis", "name": {"en": "Wisdom", "ko": "지혜"}, "short": {"en": "WIS", "ko": "지혜"}},
+    {"id": "cha", "name": {"en": "Charisma", "ko": "매력"}, "short": {"en": "CHA", "ko": "매력"}}
+  ],
+  "score": {"low": 3, "high": 18},
+  "deal": {"count": 4, "sides": 6, "dropped": 1},
+  "modifiers": {
+    "3": -4, "4": -3, "5": -3, "6": -2, "7": -2, "8": -1, "9": -1, "10": 0,
+    "11": 0, "12": 1, "13": 1, "14": 2, "15": 2, "16": 3, "17": 3, "18": 4
+  },
+  "dice": {"count": 1, "sides": 20},
+  "hp": {"base": 10, "ability": "con", "floor": 1},
+  "dc": {"low": 5, "high": 30},
+  "scene_hp": {"low": -10, "high": 0},
+  "rules": [
+    "The dice decide: a failed check does not succeed, however well it was described, and a successful one does, however unlikely it looked.",
+    "A failed check costs something; a successful one may."
+  ]
+}

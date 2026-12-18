@@ -6,7 +6,7 @@ from enum import StrEnum
 from typing import TypeVar, cast
 
 from records import LogError
-from rules import Ability, Abilities
+from rules import Abilities
 
 _Name = TypeVar("_Name", bound=StrEnum)
 
@@ -62,15 +62,7 @@ def named(names: type[_Name], value: object) -> _Name | None:
 
 
 def abilities_of(value: object, label: str) -> Abilities:
-    """A score for every ability and for nothing else."""
+    """Scores by ability, as the log writes them. Whether they are the
+    abilities of the table's ruleset is the table's to say (table.scored)."""
     fields = obj(value, label)
-    keys(fields, tuple(ability.value for ability in Ability), label)
-    return Abilities(**{ability.value: integer(fields[ability.value], f"{label}.{ability.value}")
-                        for ability in Ability})
-
-
-def ability_of(value: object) -> Ability:
-    ability = named(Ability, text(value, "ability"))
-    if ability is None:
-        raise LogError(f"ability must be one of {', '.join(Ability)}")
-    return ability
+    return Abilities.of({ability: integer(score, f"{label}.{ability}") for ability, score in fields.items()})

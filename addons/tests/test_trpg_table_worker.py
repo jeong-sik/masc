@@ -32,7 +32,8 @@ REFUSED = {"io.github.jeong-sik/masc.lane.failure": {"class": "workflow_rejectio
 CABLED = {"action_id": "resolve", "refs": [], "subject_key": "trpg-party", "source_event_id": "pb-1",
           "patch_id": "preset-trpg-table", "cable_id": "party-idle-to-gm"}
 CONTEXT = {"instance_id": "trpg-table-1", "incarnation": "trpg-table-1"}
-SCORES = {"str": 15, "dex": 12, "con": 14, "int": 10, "wis": 8, "cha": 13}
+SCORES = [{"ability": ability, "score": score}
+          for ability, score in {"str": 15, "dex": 12, "con": 14, "int": 10, "wis": 8, "cha": 13}.items()]
 OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "language": "ko",
         "party": [{"seat": "brin", "name": "브린", "operator": False, "abilities": SCORES},
                   {"seat": "me", "name": "나", "operator": True, "abilities": SCORES}]}
@@ -145,6 +146,15 @@ class OverStdio(unittest.TestCase):
         opened = next(tool for tool in listed if tool["name"] == "trpg_open")
         self.assertEqual((opened["inputSchema"]["properties"]["theme"]["enum"], opened["inputSchema"]["required"]),
                          (list(THEMES), ["premise", "language"]))
+        # The host keeps these schemas from the worker's start, and a campaign is played by its own ruleset,
+        # so no schema names an ability or a score's range: the table checks them by the campaign's ruleset.
+        turn = next(tool for tool in listed if tool["name"] == "trpg_turn")
+        for ability in (turn["inputSchema"]["properties"]["ability"], alternatives[1]["properties"]["ability"]):
+            self.assertEqual((ability["type"], ability["minLength"], "enum" in ability), ("string", 1, False))
+        for scores in (alternatives[0]["properties"]["party"]["items"]["properties"]["abilities"],
+                       alternatives[3]["properties"]["abilities"]):
+            self.assertEqual(scores["items"]["properties"]["score"], {"type": "integer"})
+            self.assertEqual(scores["items"]["required"], ["ability", "score"])
         # Every tool a Keeper calls is closed, and each is one the manifest exports.
         manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
         self.assertEqual(manifest["world"]["tools"], {"invocation": "host_context", "export": list(EXPORTED)})
@@ -230,7 +240,7 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "d-3",
                                                           "action": {"kind": "declare", "seat": "brin", "intent": "문을 찬다",
                                                                      "ability": "luck"}}),
-                         "ability must be one of str, dex, con, int, wis, cha")
+                         "luck is not an ability of the basic ruleset: str, dex, con, int, wis, cha")
         ask_id = question["request_id"]
         self.assertTrue(self.worker.deliver(ask_id, {
             "status": "answered", "responder": {"name": "operator"}, "answered_at": 5.0,
@@ -294,6 +304,17 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "open-1",
                                                           "action": {"kind": "retire"}}),
                          "'retire' is not an action of this table")
+        # The scores of a party member are the ruleset's abilities, each once and in its range.
+        brin = OPEN["party"][0]
+        for abilities, problem in (
+                (SCORES[:-1], "brin: the scores name con, dex, int, str, wis; basic scores str, dex, con, int, wis, cha"),
+                ([*SCORES, SCORES[0]], "brin.abilities names str twice"),
+                ([*SCORES[:-1], {"ability": "cha", "score": 19}], "brin: cha is outside basic's scores 3..18"),
+                ([*SCORES[:-1], {"ability": "cha"}], "brin.abilities[]: missing fields: score")):
+            with self.subTest(problem=problem):
+                party = [{**brin, "abilities": abilities}]
+                self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "open-1",
+                                                                  "action": {**OPEN, "party": party}}), problem)
         # The fields of an action are the ones its schema names for its kind.
         for action, problem in (({"kind": "resolve", "seat": "brin"}, "no such fields: seat"),
                                 ({"kind": "declare", "seat": "brin"}, "missing fields: ability, intent"),
@@ -349,6 +370,12 @@ class OverStdio(unittest.TestCase):
         seen = read["structuredContent"]
         self.assertEqual((seen["your_turn"], seen["at_the_table"], seen["round"], seen["scene"]["prompt"]),
                          (True, False, 1, "무엇을 합니까"))
+        # The table tells the Keeper the rules it plays by, in the campaign's language: the abilities a
+        # declaration names by id, and the dice a check rolls. No tool schema lists them.
+        ruleset = seen["ruleset"]
+        self.assertEqual((ruleset["name"], ruleset["title"], ruleset["dice"]), ("basic", "기본", {"count": 1, "sides": 20}))
+        self.assertEqual(ruleset["abilities"][:2], [{"id": "str", "name": "힘"}, {"id": "dex", "name": "민첩"}])
+        self.assertEqual([ability["id"] for ability in ruleset["abilities"]], ["str", "dex", "con", "int", "wis", "cha"])
         turned = self.seen("trpg-kiri", "trpg_turn", {"round": 1, "intent": "자물쇠를 뜯어본다", "ability": "dex"})
         you, (declaration,) = turned["you"], turned["declarations"]
         self.assertEqual((turned["at_the_table"], you["seat"], you["declared"], turned["your_turn"]),
@@ -423,7 +450,7 @@ class OverStdio(unittest.TestCase):
                 ("trpg_turn", {"round": 1, "intent": "문을 찬다"},
                  "trpg_turn arguments: missing fields: ability"),
                 ("trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "luck"},
-                 "ability must be one of str, dex, con, int, wis, cha"),
+                 "luck is not an ability of the basic ruleset: str, dex, con, int, wis, cha"),
                 ("trpg_open", {"premise": "또 하나의 캠페인", "language": "ko"}, "a campaign is already open at this table"),
                 ("trpg_resolve", {}, "trpg_resolve arguments: missing fields: round"),
                 ("trpg_resolve", {"round": True}, "round must be an integer"),

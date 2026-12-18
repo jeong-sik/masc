@@ -21,7 +21,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import Frames, Page, Unreadable  # noqa: E402
-from rules import Ability  # noqa: E402
+
 from screen import EMPTY, FULL, RULE, WIDTH, lines, wide_letters  # noqa: E402
 from table import Log  # noqa: E402
 from themes import FILE  # noqa: E402
@@ -81,7 +81,7 @@ class Served(unittest.TestCase):
         self.port = int(screen.url.rsplit(":", 1)[1].rstrip("/"))
 
     def declare(self, seat: str, at: float) -> None:
-        outcome = self.flow.declare(seat, "문을 찬다", Ability.STR, at)
+        outcome = self.flow.declare(seat, "문을 찬다", "str", at)
         assert not isinstance(outcome, Refused), outcome
         self.flow.log.append(list(outcome))
 

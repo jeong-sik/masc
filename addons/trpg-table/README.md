@@ -183,13 +183,28 @@ same body after a restart. The die of a declaration and the scores a seat is
 dealt are decided by the campaign, the round and the seat, so a restarted
 worker rolls nothing again.
 
-An ability score is 3 to 18 and its modifier is half of what exceeds ten,
-rounded down. A seat that joins by declaring is dealt four dice for each
-ability with the lowest left out. A check is a twenty-sided die plus the
-modifier against the scene's difficulty class. How hard a check may be and
-how many hit points a scene may cost a seat is in `schemas/narrate.json`,
-which the host checks the model's answer against. A scene gives a seat at
-most one item.
+The rules are data. Each file under `rulesets/` is one ruleset, named by its
+file, and `rulesets/index.json` names the one a campaign is played by. A
+ruleset names its abilities and how each reads in Korean and English, the
+range of a score, the modifier of each score, the dice a seat that joins by
+declaring is dealt, the die a check rolls, a character's hit points, how hard
+a check may be, how many hit points a scene may cost a seat, and the rules
+the game master is told. `rulesets/basic.json` holds the rules the table
+started with. A check is the roll plus the modifier against the scene's
+difficulty class. A scene gives a seat at most one item.
+
+The worker reads every ruleset as it starts and does not start when one is
+not a ruleset: a field is missing or unknown, an ability is named twice, the
+modifiers leave a score out or fall as the score rises, the deal reaches
+past the scores, a range is upside down, or a scene could heal. The host
+checks the model's answer against `schemas/narrate.json` too, so its ranges
+hold those of every ruleset; a ruleset reaching past them stops the worker.
+
+No tool or action schema names an ability or a score's range: the host keeps
+those schemas from the worker's start. An ability is a non-blank id, scores
+are a list of `{ability, score}`, and the table checks both by the ruleset.
+`trpg_table` tells a Keeper the ruleset: its abilities by id and name, and
+the dice of a check.
 
 ## Install and wiring
 

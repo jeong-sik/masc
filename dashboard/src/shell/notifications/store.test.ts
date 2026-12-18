@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { activeOverlay } from '../shell-state'
 import { formatNotificationBadge } from './model'
 import {
+  listenForWorkerOpens,
   pushPermission,
   requestPushPermission,
   setPushOpener,
@@ -158,5 +159,28 @@ describe('shell notification push', () => {
     vi.stubGlobal('Notification', Refusing)
     pushPermission.value = 'granted'
     expect(showPushNotification(item)).toBe(false)
+  })
+})
+
+describe('a notice clicked in the dashboard worker', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+    setPushOpener(() => {})
+  })
+
+  it('opens the item the worker names, and nothing else', () => {
+    const container = new EventTarget()
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: container })
+    const open = vi.fn()
+    setPushOpener(open)
+    const stop = listenForWorkerOpens()
+    const post = (data: unknown) => container.dispatchEvent(new MessageEvent('message', { data }))
+    post({ kind: 'open-wait', path: '/work/inbox/ask-1' })
+    post({ kind: 'open-wait', path: 'https://elsewhere.example/' })
+    post({ path: '/work/inbox/ask-2' })
+    expect(open.mock.calls).toEqual([['/work/inbox/ask-1']])
+    stop()
+    post({ kind: 'open-wait', path: '/work/inbox/ask-3' })
+    expect(open).toHaveBeenCalledOnce()
   })
 })

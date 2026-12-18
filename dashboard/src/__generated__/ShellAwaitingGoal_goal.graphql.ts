@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a9eab5d1c4c01645bc5b74f211561982>>
+ * @generated SignedSource<<a56fd1ef02d69841c6aa95ae1eff2750>>
  * @lightSyntaxTransform
  */
 
@@ -15,6 +15,7 @@ export type ShellAwaitingGoal_goal$data = {
   readonly phase: {
     readonly kind: GoalPhaseKind;
   };
+  readonly pushedToOperator: boolean | null | undefined;
   readonly title: string;
   readonly updatedAt: string;
   readonly " $fragmentType": "ShellAwaitingGoal_goal";
@@ -29,6 +30,6 @@ const node: ReaderInlineDataFragment = {
   "name": "ShellAwaitingGoal_goal"
 };
 
-(node as any).hash = "48eefcabe0a585cf20a25796642b450b";
+(node as any).hash = "7f100b35d6a38f5a3dc47960df5b054a";
 
 export default node;

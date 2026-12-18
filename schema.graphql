@@ -1072,6 +1072,7 @@ type DashboardGatePendingApproval {
   summaryAttemptDisposition: DashboardGateSummaryAttemptDisposition!
   phase: DashboardGateApprovalQueuePhase!
   waitsForPerson: Boolean!
+  pushedToOperator: Boolean
 }
 
 enum DashboardGatePreWorkerUnavailableCode {
@@ -1788,6 +1789,7 @@ type Goal implements Node {
   tasks: [Task!]!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
   verificationRuns(after: String, first: Int): GoalVerificationReviewRunConnection!
+  pushedToOperator: Boolean
 }
 
 union GoalActivity = GoalActivityObserved | GoalActivityUnavailable
@@ -2542,6 +2544,7 @@ type KeeperAsk {
   goalId: String
   questions: [KeeperAskQuestion!]!
   resolution: KeeperAskResolution!
+  pushedToOperator: Boolean
 }
 
 type KeeperAskAnswered {
@@ -3899,6 +3902,7 @@ type KeeperToolApproval implements Node {
   because: String!
   askedAt: Float!
   timeoutSec: Float!
+  pushedToOperator: Boolean
 }
 
 enum KeeperToolApprovalMode {

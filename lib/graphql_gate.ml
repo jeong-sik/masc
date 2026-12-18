@@ -1890,6 +1890,17 @@ let make_fields (type ctx)
                         answers )
               | Keeper_ask.Withdrawn_because { reason; withdrawn_at } ->
                   ask_res_as_withdrawn (reason, withdrawn_at))
+        ; Schema.field "pushedToOperator"
+            ~doc:
+              "Whether the server pushes this question, while it is open, to \
+               the browsers of the operator's Admin accounts; null when it \
+               cannot say whose Keeper asks."
+            ~typ:Schema.bool
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : ask_row_view) ->
+              Result.to_option
+                (Operator_wait_push.pushed
+                   (Operator_wait_push.Keepers_wait r.ask_keeper)))
         ]
   in
   let keeper_asks_list_typ =

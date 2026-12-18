@@ -153,6 +153,7 @@ const dashboardGateQueueQuery = graphql`
             waitingSec
             phase
             waitsForPerson
+            pushedToOperator
           }
         }
         ... on DashboardGateApprovalQueueUnavailable {
@@ -1513,6 +1514,9 @@ export interface RelayGateQueueItem {
   readonly requestedAt: number | null
   readonly phase: ApprovalQueuePhase | null
   readonly waitsForPerson: boolean
+  /** Whether the server pushes this row to the browsers of the operator's
+   *  Admin accounts; null when it cannot say whose Keeper asks. */
+  readonly pushedToOperator: boolean | null
 }
 
 export type RelayGateQueueDecodeResult =
@@ -1564,6 +1568,7 @@ export function mapRelayDashboardGateQueue(
           requestedAt: asFiniteNumber(row.requestedAt),
           phase: mapRelayApprovalQueuePhase(row.phase),
           waitsForPerson: row.waitsForPerson,
+          pushedToOperator: row.pushedToOperator ?? null,
         })
       }
       return { ok: true, rows }

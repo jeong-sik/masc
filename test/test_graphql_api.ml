@@ -11184,8 +11184,8 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
        GoalStoreUnavailable are strictly excluded. *)
     let pure_planning_q =
       "{ planning { __typename ... on PlanningSnapshot { generatedAt goals { \
-       id goalId title phase { kind } } } ... on GoalStoreUnavailable { reason \
-       } } }"
+       id goalId title phase { kind } pushedToOperator } } ... on \
+       GoalStoreUnavailable { reason } } }"
     in
     let hits_p0 = Graphql_api.For_testing.response_cache_hit_count () in
     let p1 =

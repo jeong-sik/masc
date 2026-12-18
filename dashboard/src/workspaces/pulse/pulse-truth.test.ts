@@ -93,7 +93,7 @@ describe('mapRelayPulseGoals', () => {
 describe('tool approvals', () => {
   const approval = (over: Partial<PendingApprovalItem>): PendingApprovalItem => ({
     approvalId: 'ap', toolCallId: 'tc', keeper: 'k', tool: 'bash', args: '{}', question: 'Run?',
-    because: '', askedAt: NOW - 30, timeoutSec: 300, workspaceId: 'default', revision: 'ap:1',
+    because: '', askedAt: NOW - 30, timeoutSec: 300, workspaceId: 'default', pushedToOperator: null, revision: 'ap:1',
     ...over,
   })
 

@@ -392,7 +392,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('opens the pending Ask by its ID and skips only the answer currently visible in this session', async () => {
-    const ask = { askId: 'first', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', revision: 'r1' }
+    const ask = { askId: 'first', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', pushedToOperator: null, revision: 'r1' }
     const other = { ...ask, askId: 'a/b #2' }
     await act(async () => {
       pendingAsks.value = [ask, other]
@@ -409,7 +409,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('ignores a retired Inbox Ask shortcut before the shell effect updates', async () => {
-    const ask = { askId: 'old-ask', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', revision: 'r1' }
+    const ask = { askId: 'old-ask', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', pushedToOperator: null, revision: 'r1' }
     await act(async () => {
       pendingAsks.value = [ask]
       render(h(FastApprovalStrip, {}), { container })
@@ -448,7 +448,7 @@ describe('Proposal A+ Shell components', () => {
         because: 'needs approval',
         askedAt: 1700000000,
         timeoutSec: 600,
-        workspaceId: 'default',
+        workspaceId: 'default', pushedToOperator: null,
         revision: 'rev-7',
       }]
     })
@@ -593,7 +593,7 @@ describe('Proposal A+ Shell components', () => {
       because: 'guard',
       askedAt: 1700000000,
       timeoutSec: 600,
-      workspaceId: 'default',
+      workspaceId: 'default', pushedToOperator: null,
       revision: 'rev-1',
     }]
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
@@ -630,10 +630,10 @@ describe('Proposal A+ Shell components', () => {
   it('unifies Gate, Goal Confirmation, Verification, and Schedules across inboxPendingCount, FastApprovalStrip, and QueueContextOverlayBody', async () => {
     const gates = [{
       id: 'g-1', keeper: 'sangsu', toolName: 'masc_git_push', phase: 'human_required', waitsForPerson: true,
-      waitingSec: 42, requestedAt: null, workspaceId: 'default',
+      waitingSec: 42, requestedAt: null, workspaceId: 'default', pushedToOperator: null,
     }]
     const goals = [
-      { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z', workspaceId: 'default' },
+      { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
     ]
     const verifs = parsePendingVerificationsPayload(
       { requests: [{ request_id: 'vr-1', task_id: 't-1', task_title: 'Verify fix', submitted_by: 'dreamer' }] },
@@ -1534,8 +1534,8 @@ describe('Proposal A+ Shell components', () => {
     viewportWidth.value = 1440
     navigate('/work/goals')
     pendingGoalConfirmations.value = [
-      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
-      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
+      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
+      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
     ]
     expect(inboxPendingCount.value).toBe(2)
 
@@ -1584,8 +1584,8 @@ describe('Proposal A+ Shell components', () => {
     navigate('/work/goals')
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     pendingGoalConfirmations.value = [
-      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
-      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
+      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
+      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
     ]
 
     // Authenticated with unread HITL sources + 2 pending -> ALL 4 badges show "2?"
@@ -1942,7 +1942,7 @@ describe('Proposal A+ Shell components', () => {
       because: 'guard',
       askedAt: 1700000000,
       timeoutSec: 600,
-      workspaceId: 'default',
+      workspaceId: 'default', pushedToOperator: null,
       revision: 'rev-1',
     }
     pendingApprovals.value = [baseApproval]

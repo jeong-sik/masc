@@ -149,9 +149,9 @@ let test_a_held_tool_call_is_told_until_it_is_decided () =
   expect "decided" "ended tool call approval-1 of asker: deploy"
 ;;
 
-let submit ~base_path tool_name =
+let submit ?(keeper_name = operator_keeper) ~base_path tool_name =
   let submission : Keeper_approval_queue_result.pending_submission =
-    Queue.submit_pending ~keeper_name:operator_keeper ~tool_name
+    Queue.submit_pending ~keeper_name ~tool_name
       ~input:(`Assoc [ "call", `String tool_name ]) ~call_summary:None ~base_path
       ~origin:Keeper_approval_origin.unavailable ()
     |> ok Keeper_approval_queue_result.storage_error_to_string
@@ -209,6 +209,128 @@ let test_a_goal_is_told_while_it_awaits_confirmation () =
   expect "its completion needs a person" (Printf.sprintf "began goal %s: Ship it" goal.id);
   set_phase config goal Goal_phase.Completed;
   expect "confirmed" (Printf.sprintf "ended goal %s: Ship it" goal.id)
+;;
+
+(* Each row the dashboard reads says what the sender above tells: a wait of the
+   operator's Keeper, a Gate row only when it waits for a person, every Goal
+   confirmation. A browser that receives the pushes stays quiet for exactly
+   these, so the rows that say true are the sender's lists. *)
+let test_the_dashboard_rows_say_which_waits_are_pushed () =
+  with_workspace @@ fun ~clock ~base_path ~config ->
+  ask ~base_path ~keeper_name:operator_keeper "ask-of-the-operator";
+  ask ~base_path ~keeper_name:person_keeper "ask-of-a-person";
+  ignore
+    (ok Fun.id (Keeper_gate_mode.set config ~actor:"operator" Keeper_gate_mode.Auto_judge));
+  ignore
+    (ok Fun.id (Keeper_gate_mode.set_external config ~actor:"operator" Keeper_gate_mode.Manual));
+  let for_the_judge = submit ~base_path "filesystem_write" in
+  let gate_of_the_operator = submit ~base_path Keeper_identity_gate.gate_operation in
+  let gate_of_a_person =
+    submit ~keeper_name:person_keeper ~base_path Keeper_identity_gate.gate_operation
+  in
+  let goal =
+    match
+      Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
+        ~title:"Ship it" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"observed" ()
+    with
+    | Ok (goal, _, _) -> goal
+    | Error error -> fail (Goal_store.write_error_to_string error)
+  in
+  set_phase config goal Goal_phase.Awaiting_confirmation;
+  let registry = Keeper_tool_approval_registry.shared () in
+  let held = [ operator_keeper, "approval-of-the-operator"; person_keeper, "approval-of-a-person" ] in
+  Eio.Switch.run @@ fun sw ->
+  List.iter
+    (fun (keeper_name, approval_id) ->
+       Eio.Fiber.fork ~sw (fun () ->
+         ignore
+           (Keeper_tool_approval_registry.await ~base_path registry ~clock ~on_registered:ignore
+              ~keeper_name ~tool_call_id:("call-" ^ approval_id) ~approval_id ~tool_name:"deploy"
+              ~args:"{}" ~question:"Deploy?" ~because:"policy" ~timeout_sec:signal_wait_s)))
+    held;
+  let response =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~reads_keeper:(Fun.const true)
+      ~query:
+        "{ keeperAsks(includeResolved: false) { ... on KeeperAsksList { asks { askId \
+         pushedToOperator } } } keeperToolApprovals { approvalId pushedToOperator } \
+         dashboardGate { approvalQueue { ... on DashboardGateApprovalQueueReady { items { \
+         approvalId waitsForPerson pushedToOperator } } } } planning { ... on PlanningSnapshot \
+         { goals { goalId pushedToOperator } } } }"
+      ()
+  in
+  let sent source =
+    match Waiting.current ~config source with
+    | Error error -> fail error
+    | Ok items ->
+      List.map
+        (function
+          | Waiting.Question { ask_id; _ } -> ask_id
+          | Waiting.Held_tool_call { approval_id; _ } | Waiting.Gate_request { approval_id; _ } ->
+            approval_id
+          | Waiting.Goal_confirmation { goal_id; _ } -> goal_id)
+        items
+      |> List.sort compare
+  in
+  let sent_by_source =
+    List.map
+      (fun source -> source, sent source)
+      Waiting.[ Questions; Held_tool_calls; Gate_requests; Goal_confirmations ]
+  in
+  List.iter
+    (fun (keeper_name, approval_id) ->
+       ignore
+         (Keeper_tool_approval_registry.settle ~base_path registry ~keeper_name
+            ~tool_call_id:("call-" ^ approval_id) ~approval_id
+            Keeper_tool_approval_registry.Approve
+          : bool))
+    held;
+  let json = Yojson.Safe.from_string response.body in
+  let open Yojson.Safe.Util in
+  check (list string) "no field failed" []
+    (match member "errors" json with
+     | `List errors -> List.map (fun error -> member "message" error |> to_string) errors
+     | _ -> []);
+  let said rows ~id =
+    List.map
+      (fun row ->
+         ( member id row |> to_string
+         , match member "pushedToOperator" row with
+           | `Bool pushed -> string_of_bool pushed
+           | _ -> "null" ))
+      (to_list rows)
+    |> List.sort compare
+  in
+  let data = member "data" json in
+  let pairs = list (pair string string) in
+  let check_rows label source expected rows =
+    check pairs label expected rows;
+    check (list string) (label ^ ": the rows that say true are what the sender lists")
+      (List.assoc source sent_by_source)
+      (List.filter_map (fun (id, said) -> if String.equal said "true" then Some id else None) rows)
+  in
+  check_rows "questions" Waiting.Questions
+    [ "ask-of-a-person", "false"; "ask-of-the-operator", "true" ]
+    (said (data |> member "keeperAsks" |> member "asks") ~id:"askId");
+  check_rows "held tool calls" Waiting.Held_tool_calls
+    [ "approval-of-a-person", "false"; "approval-of-the-operator", "true" ]
+    (said (data |> member "keeperToolApprovals") ~id:"approvalId");
+  let gate_rows = data |> member "dashboardGate" |> member "approvalQueue" |> member "items" in
+  check_rows "Gate rows" Waiting.Gate_requests
+    (List.sort compare
+       [ for_the_judge, "false"; gate_of_the_operator, "true"; gate_of_a_person, "false" ])
+    (said gate_rows ~id:"approvalId");
+  check (list string) "the person's Gate row waits for a person, as the operator's does"
+    [ gate_of_a_person ]
+    (List.filter_map
+       (fun row ->
+          let id = member "approvalId" row |> to_string in
+          if String.equal id gate_of_a_person && member "waitsForPerson" row = `Bool true
+          then Some id
+          else None)
+       (to_list gate_rows));
+  check_rows "Goal confirmations" Waiting.Goal_confirmations [ goal.id, "true" ]
+    (said (data |> member "planning" |> member "goals") ~id:"goalId")
 ;;
 
 (* A fake terminal-notifier, the only program on PATH for the length of [f].
@@ -305,6 +427,8 @@ let () =
             test_a_gate_request_is_told_when_no_judge_takes_it
         ; test_case "a Goal, while it awaits confirmation" `Quick
             test_a_goal_is_told_while_it_awaits_confirmation
+        ; test_case "the dashboard's rows say which waits are pushed" `Quick
+            test_the_dashboard_rows_say_which_waits_are_pushed
         ; test_case "a stuck teller holds back no other" `Quick
             test_a_stuck_teller_holds_back_no_other
         ] )

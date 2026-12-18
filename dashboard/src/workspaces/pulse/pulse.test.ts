@@ -111,7 +111,7 @@ function heldCall(over: Partial<PendingApprovalItem> = {}): PendingApprovalItem 
     because: '',
     askedAt: 1_700_000_000,
     timeoutSec: 300,
-    workspaceId: 'default',
+    workspaceId: 'default', pushedToOperator: null,
     revision: 'ap-1:1',
     ...over,
   }
@@ -125,7 +125,7 @@ function openAsk(over: Partial<PendingAskItem> = {}): PendingAskItem {
     prompt: 'Which branch?',
     questionCount: 1,
     askedAt: 1_700_000_000,
-    workspaceId: 'default',
+    workspaceId: 'default', pushedToOperator: null,
     revision: 'a-1',
     ...over,
   }
@@ -1433,7 +1433,7 @@ describe('PulseWorkspace DOM Integration', () => {
     waitsForPerson: phase !== 'judging',
     waitingSec: null,
     requestedAt,
-    workspaceId: 'default',
+    workspaceId: 'default', pushedToOperator: null,
   })
   const submitted = (id: string, review: ReviewObservation, waitingSinceMs: number) => ({
     requestId: id,
@@ -1457,7 +1457,7 @@ describe('PulseWorkspace DOM Integration', () => {
       goalId: 'goal-1',
       title: 'Ship the release',
       updatedAt: isoAt(nowSec - 3600),
-      workspaceId: 'default',
+      workspaceId: 'default', pushedToOperator: null,
     }]
     pendingVerifications.value = [
       submitted('stopped', { kind: 'stopped', cause: 'not_reviewed', detail: 'no evaluator runtime' }, (nowSec - 600) * 1000),

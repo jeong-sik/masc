@@ -25,6 +25,7 @@ const keeperToolApprovalsQuery = graphql`
       because
       askedAt
       timeoutSec
+      pushedToOperator
     }
   }
 `
@@ -45,6 +46,9 @@ export interface KeeperToolApprovalRow {
   readonly timeoutSec: number
   /** Changes when the wait is replaced by another with the same id. */
   readonly revision: string
+  /** Whether the server pushes this wait to the browsers of the operator's
+   *  Admin accounts; null when it cannot say whose Keeper asks. */
+  readonly pushedToOperator: boolean | null
 }
 
 export async function readKeeperToolApprovals(
@@ -75,6 +79,7 @@ export async function readKeeperToolApprovals(
       askedAt: wait.askedAt,
       timeoutSec: wait.timeoutSec,
       revision: `${wait.approvalId}:${wait.askedAt}`,
+      pushedToOperator: wait.pushedToOperator ?? null,
     })),
   )
 }

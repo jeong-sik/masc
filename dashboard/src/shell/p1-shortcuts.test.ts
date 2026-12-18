@@ -59,7 +59,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
         because: 'verify',
         askedAt: 1_700_000_000,
         timeoutSec: 600,
-        workspaceId: ws,
+        workspaceId: ws, pushedToOperator: null,
         revision: 'r1',
       },
     ]
@@ -218,7 +218,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
         because: 'policy',
         askedAt: 1_700_000_000,
         timeoutSec: 600,
-        workspaceId: activeWorkspaceId.peek(),
+        workspaceId: activeWorkspaceId.peek(), pushedToOperator: null,
         revision: '1',
       },
     ]

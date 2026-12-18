@@ -3,6 +3,7 @@ type entry = {
   ready : Channel_gate_connector.ready_info option;
   workspace_id : string option;
   startup_error : string option;
+  granted_scopes : string list option;
 }
 
 module App_map = Map.Make (Slack_app)
@@ -39,6 +40,7 @@ let not_started =
   ; ready = None
   ; workspace_id = None
   ; startup_error = None
+  ; granted_scopes = None
   }
 
 let table : table Atomic.t =
@@ -420,6 +422,7 @@ type keeper_app_snapshot = {
   entry : Slack_app.keeper_app_entry;
   gateway_state : Slack_gateway_state.connection_state;
   workspace_id : string option;
+  granted_scopes : string list option;
 }
 
 type apps_snapshot = {
@@ -441,6 +444,7 @@ let snapshot () =
          ; entry = entry_of_slot slot
          ; gateway_state = app_entry.connection
          ; workspace_id = app_entry.workspace_id
+         ; granted_scopes = app_entry.granted_scopes
          })
   in
   let stray_files, folder_unread =
@@ -625,3 +629,8 @@ let set_workspace_id app next =
 let set_startup_error app next =
   let previous = update_entry app (fun entry -> { entry with startup_error = next }) in
   if not (Option.equal String.equal previous.startup_error next) then announce ()
+
+let set_granted_scopes app next =
+  let previous = update_entry app (fun entry -> { entry with granted_scopes = next }) in
+  if not (Option.equal (List.equal String.equal) previous.granted_scopes next) then
+    announce ()

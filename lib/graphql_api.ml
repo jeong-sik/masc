@@ -9250,6 +9250,11 @@ let gate_connector_slack_app_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
             row.remaining_direct_messages)
+      ; Schema.field "grantedScopes"
+          ~typ:(Schema.list (Schema.non_null Schema.string))
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            row.granted_scopes)
       ]
 
 let gate_connector_slack_apps_typ =

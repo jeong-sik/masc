@@ -79,7 +79,7 @@ let slack () =
   let answer token_expected body =
     {unused with slack=(fun ~token ->
        check string "only selected credential" token_expected token;
-       Slack_rest_client.parse_auth_test_response ~status:200 ~body)} in
+       Slack_rest_client.parse_auth_test_response ~status:200 ~headers:[] ~body)} in
   expect unused own "inactive";
   expect (answer "shared-bot" identity) shared "verified";
   expect (answer "shared-bot" {|{"error":"invalid_auth"}|}) shared "invalid_response";
@@ -95,7 +95,7 @@ let slack () =
   let during =
     {unused with slack=(fun ~token:_ ->
        Slack_apps.remove_keeper_app ~keeper_name;
-       Slack_rest_client.parse_auth_test_response ~status:200 ~body:identity)} in
+       Slack_rest_client.parse_auth_test_response ~status:200 ~headers:[] ~body:identity)} in
   expect during own "changed";
   expect unused own "inactive"
 

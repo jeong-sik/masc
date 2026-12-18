@@ -71,4 +71,8 @@ val with_dispatch :
     attempt to persist its latest deferred checkpoint. A successful yield may
     still carry tool results that the separate closing write has yet to record.
     An ordinary save failure is logged. An interruption propagates through
-    the dispatch scope. *)
+    the dispatch scope. An operator interrupt first closes the history the
+    turn saved last with {!Keeper_transcript_unit.close_after_operator_stop},
+    as the turn's closing save, while the canonical head still holds that
+    save; a native continuation's history, a turn that saved nothing and a
+    head that moved past the last confirmed save are left as they are. *)

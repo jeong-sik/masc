@@ -456,6 +456,7 @@ let%test "minimax-m3 declares inline reasoning without losing its reasoning stre
       | Reasoning_dialect.Delta_field_and_details _
       | Reasoning_dialect.No_streaming_reasoning
       | Reasoning_dialect.Delta_field _
+      | Reasoning_dialect.Delta_field_either _
       | Reasoning_dialect.Template_parser -> false
     in
     inline && stream_intact

@@ -14,6 +14,10 @@ type output_wire =
 type streaming_reasoning =
   | No_streaming_reasoning
   | Delta_field of string
+  | Delta_field_either of
+      { replayed : string
+      ; also_read : string
+      }
   | Delta_field_and_details of string
   | Template_parser
 [@@deriving show, eq, yojson]

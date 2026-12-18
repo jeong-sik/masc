@@ -690,6 +690,7 @@ let replays_reasoning_details (dialect : Reasoning_dialect.t) =
   | Reasoning_dialect.Delta_field_and_details _ -> true
   | Reasoning_dialect.No_streaming_reasoning
   | Reasoning_dialect.Delta_field _
+  | Reasoning_dialect.Delta_field_either _
   | Reasoning_dialect.Template_parser ->
     (match dialect.output_wire with
      | Reasoning_dialect.Reasoning_split -> true
@@ -744,6 +745,7 @@ let render_history_projection
   let reasoning_wire_field =
     match dialect.Reasoning_dialect.streaming with
     | Reasoning_dialect.Delta_field field
+    | Reasoning_dialect.Delta_field_either { replayed = field; also_read = _ }
     | Reasoning_dialect.Delta_field_and_details field -> field
     | Reasoning_dialect.No_streaming_reasoning | Reasoning_dialect.Template_parser ->
       "reasoning_content"

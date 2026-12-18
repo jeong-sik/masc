@@ -2327,9 +2327,12 @@ reasoning-effort = "high"
 [models.opencode-go-deepseek-flash.capabilities]
 max-output-tokens = 384000
 thinking-control-format = "reasoning-effort"
-# SSE streams reasoning under delta.reasoning_content (probed 2026-11-04;
-# confirmed by gateway compatibility.reasoning_field = "reasoning_content").
-reasoning-streaming-format = "delta:reasoning_content"
+# The gateway documents delta.reasoning_content (compatibility.reasoning_field,
+# probed 2026-11-04), and replay writes that member back. It also routes the
+# same model to an upstream that streams delta.reasoning (chunk ids
+# "chatcmpl-<uuid>"; 2026-12-16..18 Keeper turns failed on it), so the row
+# reads either member.
+reasoning-streaming-format = "delta:reasoning_content|reasoning"
 accepted-reasoning-efforts = ["low", "high", "max"]
 supports-image-input = true
 supports-multimodal-inputs = true

@@ -254,7 +254,7 @@ class PublishTests(unittest.TestCase):
         self.install("--publish", plan["publish_id"], refused=True)
         self.assertEqual(self.declaration.read_text(), edit)
 
-    def test_dynamic_packaging_includes_new_files_and_refuses_symlinks(self):
+    def test_packaging_takes_tracked_files_and_refuses_symlinks(self):
         new_py = self.repo / "addons/radio/new_helper.py"
         new_ui = self.repo / "addons/radio/site/new_widget.js"
         new_py.write_text("VALUE = 1\n", encoding="utf-8")
@@ -262,6 +262,11 @@ class PublishTests(unittest.TestCase):
         self.git("add", "addons/radio/new_helper.py", "addons/radio/site/new_widget.js")
         self.git("commit", "-qm", "Add radio module and UI asset")
         self.git("push", "-q", "origin", "main")
+        # A tool cache and an uncommitted file stay out and do not block a publish.
+        cache = self.repo / "addons/radio/site/.ruff_cache/0.15.5/entry"
+        cache.parent.mkdir(parents=True)
+        cache.write_text("cache\n", encoding="utf-8")
+        (self.repo / "addons/radio/scratch.py").write_text("DRAFT = 1\n", encoding="utf-8")
         result = self.install()
         pkg_dir = Path(result["manifest_path"]).parent
         self.assertTrue((pkg_dir / "new_helper.py").is_file())
@@ -269,9 +274,16 @@ class PublishTests(unittest.TestCase):
         self.assertTrue((pkg_dir / "skills/radio/SKILL.md").is_file())
         self.assertFalse((pkg_dir / "README.md").exists())
         self.assertFalse((pkg_dir / "VOICE-MODELS.md").exists())
+        self.assertFalse((pkg_dir / "site/.ruff_cache").exists())
+        self.assertFalse((pkg_dir / "scratch.py").exists())
+        # A file dropped only from the index is still on main, so publication stops.
+        self.git("rm", "-q", "--cached", "addons/radio/new_helper.py")
+        plan = self.install("--dry-run")
+        self.assertIn("new_helper.py", self.refusal("--publish", plan["publish_id"]))
+        self.git("add", "addons/radio/new_helper.py")
         symlink = self.repo / "addons/radio/bad_link.py"
         symlink.symlink_to(new_py)
-        self.addCleanup(lambda: symlink.unlink(missing_ok=True))
+        self.git("add", "addons/radio/bad_link.py")
         self.assertIn("symlink", self.refusal("--dry-run").lower())
 
     def test_the_decider_path_reaches_the_worker_command_only_when_it_runs(self):

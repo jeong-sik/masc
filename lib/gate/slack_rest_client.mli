@@ -184,6 +184,10 @@ type auth_test_ok = {
   team_name : string option;
   bot_id : string option;
       (** The bot's [B...] id: {!bots_info} reads its app id from it. *)
+  granted_scopes : string list option;
+      (** The scopes Slack named in the answer's [x-oauth-scopes] header, in
+          its order. [None] when the answer had no such header: unknown, not
+          none. *)
 }
 
 val auth_test :
@@ -205,6 +209,7 @@ val build_auth_test_request :
 
 val parse_auth_test_response :
   status:int ->
+  headers:(string * string) list ->
   body:string ->
   (auth_test_ok, error) result
 (** Classifies an [auth.test] response. Non-2xx HTTP status is [Http_status];
@@ -596,6 +601,43 @@ val parse_remove_reaction_response :
   Masc_http_client.response -> (removal_outcome, add_reaction_error) result
 (** Classifies a [reactions.remove] response, reading [Retry-After] from its
     headers. *)
+
+(** {1 Channels the bot is in ([users.conversations])} *)
+
+type conversation_type =
+  | Public_channel  (** Needs [channels:read]. *)
+  | Private_channel  (** Needs [groups:read]. *)
+
+type users_conversations_ok = {
+  channels : (string * string) list;
+      (** [(id, name)] of each channel on the page that has both. *)
+  next_cursor : string option;  (** [None] on the last page. *)
+}
+
+val build_users_conversations_request :
+  token:string ->
+  types:conversation_type ->
+  cursor:string option ->
+  string * (string * string) list * string
+(** Pure request builder for [users.conversations], exposed for unit tests. *)
+
+val parse_users_conversations_response :
+  status:int -> body:string -> (users_conversations_ok, error) result
+(** Pure response reader for [users.conversations], exposed for unit tests. *)
+
+val users_conversations :
+  ?clock:_ Eio.Time.clock ->
+  ?timeout_sec:float ->
+  token:string ->
+  types:conversation_type ->
+  cursor:string option ->
+  unit ->
+  (users_conversations_ok, error) result
+(** One page of the non-archived channels of one type that the bot is in.
+    A token without that type's read scope gets [missing_scope] as a typed
+    {!Slack_api} error. On HTTP 429 with a [Retry-After] no longer than the
+    default request timeout, it waits that long once and asks again; a second
+    429 is an {!Http_status}. *)
 
 (** {1 Private file download ([files:read])}
 

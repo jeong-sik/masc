@@ -12,6 +12,7 @@ import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
 import {
   authSession,
+  canAccessAdmin,
   canAccessMemberWorkspace,
   currentSessionEpoch,
   isEpochCurrent,
@@ -279,7 +280,11 @@ export function useConnectorNameDirectory(
 } {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const canRead = canAccessMemberWorkspace(session)
+  // The list holds every Keeper's learned names, private channels included,
+  // with no record of who saw them, so the server answers it to the operator
+  // only (RFC the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+  // D1, D2). Anyone else sends no request and reads the ids.
+  const canRead = canAccessAdmin(session)
   const active = enabled && canRead && connectorId.trim().length > 0
   const scopeKey = `${epoch}:${connectorId}:${scope}:${active ? '1' : '0'}`
 
@@ -311,7 +316,7 @@ export function useConnectorNameDirectory(
       abortExisting = false,
       keepVisibleOnRefresh = false,
     ) => {
-      if (!active || !isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
+      if (!active || !isEpochCurrent(epoch) || !canAccessAdmin(authSession.peek())) return
       if (requestRef.current) {
         if (!abortExisting) return
         requestRef.current.abort()
@@ -341,7 +346,7 @@ export function useConnectorNameDirectory(
 
       if (requestRef.current !== controller || controller.signal.aborted) return
       requestRef.current = null
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !canAccessMemberWorkspace(authSession.peek())) {
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !canAccessAdmin(authSession.peek())) {
         return
       }
 

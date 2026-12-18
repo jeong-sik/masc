@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
+import { SLACK_AGENT_BOT_SCOPES } from '../runtime/slack-agent-manifest'
 
 const {
   mockSetRuntimeParam,
@@ -109,6 +110,7 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
+            granted_scopes: null,
           },
           {
             kind: 'keeper',
@@ -123,6 +125,7 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
+            granted_scopes: null,
           },
           {
             kind: 'keeper',
@@ -137,6 +140,7 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
             error: 'shared-app binding rows still name this Keeper',
             remaining_channels: ['C045OPS99'],
             remaining_direct_messages: ['T0123ABC'],
+            granted_scopes: null,
           },
         ],
         stray_files: ['orphan.toml'],
@@ -716,6 +720,48 @@ describe('SlackConnectorSection', () => {
     expect(view.queryAllByTestId('slack-shared-unbind-btn')).toHaveLength(0)
   })
 
+  it('names the manifest scopes a dedicated app and the shared app lack, where their tokens are saved', () => {
+    const base = sampleSlackRow()
+    const apps = base.gateway?.slackApps?.apps ?? []
+    const granted = SLACK_AGENT_BOT_SCOPES.filter((scope) => scope !== 'groups:read')
+    const row = sampleSlackRow({
+      gateway: base.gateway && {
+        ...base.gateway,
+        slackApps: base.gateway.slackApps && {
+          ...base.gateway.slackApps,
+          apps: apps.map((app) =>
+            app.kind === 'shared' || app.keeper_name === 'sangsu' ? { ...app, granted_scopes: [...granted] } : app,
+          ),
+        },
+      },
+    })
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${row}
+          canAdmin=${false}
+          keeperNames=${['sangsu', 'luna']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    const noteOf = (keeper: string) =>
+      view
+        .getAllByTestId('slack-dedicated-app-row')
+        .find((el) => el.getAttribute('data-keeper') === keeper)
+        ?.querySelector('[data-testid="slack-app-missing-scopes"]')?.textContent ?? null
+    expect(noteOf('sangsu')).toContain('groups:read')
+    expect(noteOf('luna')).toBeNull()
+
+    fireEvent.click(view.getByTestId('slack-tab-shared'))
+    expect(
+      view.getByTestId('slack-shared-credential-card').querySelector('[data-testid="slack-app-missing-scopes"]')
+        ?.textContent,
+    ).toContain('groups:read')
+  })
+
   it('names the workspace and bot of a dedicated app, keeping the ids on hover, and shows ids when a name is blank', () => {
     const base = sampleSlackRow()
     const apps = base.gateway?.slackApps?.apps ?? []
@@ -905,6 +951,7 @@ describe('SlackConnectorSection', () => {
               error: invalidReason,
               remaining_channels: [],
               remaining_direct_messages: [],
+              granted_scopes: null,
             },
           ],
           stray_files: [],

@@ -12,6 +12,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
+import { SLACK_AGENT_BOT_SCOPES } from '../runtime/slack-agent-manifest'
 
 const { mockPushShellToast } = vi.hoisted(() => ({
   mockPushShellToast: vi.fn<(message: string, tone?: string, durationMs?: number) => number>(),
@@ -49,6 +50,7 @@ function keeperApp(keeperName: string, overrides: Partial<SlackAppRow> = {}): Sl
     error: null,
     remaining_channels: [],
     remaining_direct_messages: [],
+    granted_scopes: null,
     ...overrides,
   }
 }
@@ -62,6 +64,7 @@ const LUNA_ROWS_REMAIN = keeperApp('luna', {
   error: 'shared-app binding rows still name this Keeper',
   remaining_channels: ['C045OPS99'],
   remaining_direct_messages: ['T0123ABC'],
+  granted_scopes: null,
 })
 
 function slackRow(
@@ -195,6 +198,15 @@ describe('KeeperSlackBotSection', () => {
     expect((view.getByTestId('keeper-slack-app-token') as HTMLInputElement).value).toBe(APP_TOKEN)
     expect((view.getByTestId('keeper-slack-bot-token') as HTMLInputElement).value).toBe(BOT_TOKEN)
     expect(mockPushShellToast).not.toHaveBeenCalled()
+  })
+
+  it('names the manifest scopes the bot token lacks under the bot', async () => {
+    const granted = SLACK_AGENT_BOT_SCOPES.filter((scope) => scope !== 'groups:read')
+    answerConnector(slackRow([keeperApp('sangsu', { granted_scopes: [...granted] })]))
+    const view = render(html`<${KeeperSlackBotSection} keeperName="sangsu" />`)
+
+    const app = await view.findByTestId('keeper-slack-bot-app')
+    expect(app.querySelector('[data-testid="slack-app-missing-scopes"]')?.textContent).toContain('groups:read')
   })
 
   it('removes a bot only after the second click', async () => {

@@ -255,9 +255,12 @@ let handle_gate_connectors _state request reqd =
   let json = Channel_gate_connector.connectors_json ~audit_limit () in
   respond_public_read_json_value ~status:`OK request reqd json
 
-(** Authenticated, paged ID-to-name directory. Connector status remains
-    public and aggregate-only; learned people/place names and their durable
-    paths stay behind read auth. Existing name rows predate workspace scoping,
+(** Operator-only, paged ID-to-name directory. Connector status remains
+    public and aggregate-only. The names every Keeper saw, private channels
+    included, carry no record of who saw them, so only the operator who binds
+    channels reads the list (RFC
+    the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+    D1). Existing name rows predate workspace scoping,
     so the response labels that provenance instead of attributing them to the
     currently authenticated Slack workspace. *)
 let handle_gate_connector_names state request reqd =
@@ -2048,7 +2051,7 @@ let add_routes_with ~slack_app_token_check ~sw ~clock router =
          handle_gate_connectors state request reqd
        )
 
-  |> Server_route.get Server_route.Read_auth "/api/v1/gate/connector/names" (fun state request reqd ->
+  |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/names" (fun state request reqd ->
          handle_gate_connector_names state request reqd
        )
 

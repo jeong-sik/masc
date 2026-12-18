@@ -1,5 +1,6 @@
 (** What each running Slack app's gateway has learned: its connection phase,
-    the bot identity from [auth.test], its workspace id and its startup error
+    the bot identity from [auth.test], its workspace id, the scopes Slack
+    granted its bot token, and its startup error
     (RFC a-keeper-has-its-own-slack-app §3.2, §3.3).
 
     In-memory only, so every app starts each process with no entry. An app
@@ -16,6 +17,10 @@ type entry = private {
   ready : Channel_gate_connector.ready_info option;
   workspace_id : string option;
   startup_error : string option;
+  granted_scopes : string list option;
+      (** The scopes Slack named for the bot token when the app last opened
+          ({!Slack_rest_client.auth_test_ok.granted_scopes}). [None] until
+          then, or when the answer had no [x-oauth-scopes] header. *)
 }
 
 val find : Slack_app.t -> entry
@@ -38,9 +43,16 @@ val set_workspace_id : Slack_app.t -> string option -> unit
 val set_startup_error : Slack_app.t -> string option -> unit
 (** Announces when the value differs from the stored one. *)
 
+val set_granted_scopes : Slack_app.t -> string list option -> unit
+(** Announces when the value differs from the stored one. The shared app
+    clears it with [None] when it starts to open. A Keeper app needs no clear:
+    {!upsert_keeper_app} and {!begin_keeper_app_load} drop its entry before it
+    opens. Either way a new token never shows the old token's scopes. *)
+
 val reset_shared_app : unit -> unit
 (** Atomically clear the shared app's live socket observation ([connection],
-    [ready], [workspace_id]), [shared_app_id], and [shared_opened] while
+    [ready], [workspace_id], [granted_scopes]), [shared_app_id], and
+    [shared_opened] while
     preserving any recorded [startup_error] and all dedicated Keeper apps,
     then announce ({!Gate_connector_announce.changed}). Called when shared
     credentials are rotated/deleted or the Slack connector is disabled so
@@ -154,6 +166,7 @@ type keeper_app_snapshot = {
   entry : Slack_app.keeper_app_entry;
   gateway_state : Slack_gateway_state.connection_state;
   workspace_id : string option;
+  granted_scopes : string list option;
 }
 
 (** One atomic observation of the shared Slack app, every Keeper app file,

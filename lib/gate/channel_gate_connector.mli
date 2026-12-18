@@ -77,6 +77,10 @@ type slack_app_row = {
   error : string option;
   remaining_channels : string list;
   remaining_direct_messages : string list;
+  granted_scopes : string list option;
+      (** The scopes Slack named for the app's bot token when it last opened;
+          [None] when it has not opened or the answer had no
+          [x-oauth-scopes] header. *)
 }
 
 type slack_apps_status = {

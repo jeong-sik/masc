@@ -497,7 +497,9 @@ let thread_result_json ~body =
     , TR.thread_ts_of_string "1700000000.000100" )
   with
   | Ok page, Ok thread_ts ->
-    `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer page)
+    `Assoc
+      (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer
+         ~channel:(fun ~channel_id:_ -> None) page)
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
@@ -594,7 +596,11 @@ let test_thread_result_fills_writer_workspaces () =
     let filled = TR.with_writer_teams ~team_of page in
     check (list string) "each unnamed writer is asked once" [ "U1"; "U3" ]
       (List.rev !asked);
-    let json = `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer filled) in
+    let json =
+      `Assoc
+        (TR.result_fields ~channel_id:"C123" ~thread_ts ~writer
+           ~channel:(fun ~channel_id:_ -> None) filled)
+    in
     let team message =
       match member "team_id" message with
       | `String team -> Some team
@@ -610,12 +616,17 @@ let test_thread_result_fills_writer_workspaces () =
    thread's but names no thread, and keeps Slack's newest-first order. *)
 let test_channel_result_names_no_thread () =
   let body =
-    {|{"ok":true,"messages":[{"ts":"1700000002.000100","user":"U2","text":"newest"},{"ts":"1700000001.000100","user":"U1","text":"root","thread_ts":"1700000001.000100"}],"has_more":true,"response_metadata":{"next_cursor":"abc="}}|}
+    {|{"ok":true,"messages":[{"ts":"1700000002.000100","user":"U2","text":"see <#C3DEV>"},{"ts":"1700000001.000100","user":"U1","text":"root","thread_ts":"1700000001.000100"}],"has_more":true,"response_metadata":{"next_cursor":"abc="}}|}
   in
   match Rest.parse_channel_messages_response ~status:200 ~body with
   | Error error -> failf "page: %a" Rest.pp_error error
   | Ok page ->
-    let json = `Assoc (TR.channel_result_fields ~channel_id:"C123" ~writer page) in
+    let channel ~channel_id =
+      match channel_id with
+      | "C3DEV" -> Some "dev"
+      | _ -> None
+    in
+    let json = `Assoc (TR.channel_result_fields ~channel_id:"C123" ~writer ~channel page) in
     check string "surface" "slack" (to_string_j (member "surface" json));
     check string "mode" "messages" (to_string_j (member "mode" json));
     check string "channel" "C123" (to_string_j (member "channel_id" json));
@@ -627,7 +638,10 @@ let test_channel_result_names_no_thread () =
       (List.map (fun m -> to_string_j (member "ts" m)) (to_list (member "data" json)));
     check (list string) "each message says what the writer function gave, as in a thread"
       [ "by-U2"; "by-U1" ]
-      (List.map (fun m -> to_string_j (member "writer" m)) (to_list (member "data" json)))
+      (List.map (fun m -> to_string_j (member "writer" m)) (to_list (member "data" json)));
+    check string "a channel mention reads by the app's channel name, as in a thread"
+      "see #dev"
+      (to_string_j (member "text" (List.hd (to_list (member "data" json)))))
 
 (* mode = "emojis" on Slack: what the Keeper gets of the workspace's list. *)
 let test_emoji_result_lists_names_and_aliases () =

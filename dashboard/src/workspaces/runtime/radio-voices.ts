@@ -4,6 +4,7 @@ import { authSession, canManageWorkspaceContent, isEpochCurrent, resolveWorkspac
 import { apiMutate } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { isRecord, isStringArray } from '../../lib/type-guards'
+import { parseStationSettings, type SettingChange } from './radio-station-settings'
 import { isServingWorker, type LaneAddonInstanceRow } from './types'
 
 const endpoint = '/api/v1/lane-addons/operator'
@@ -106,13 +107,23 @@ function waitForPoll(signal: AbortSignal, ms: number) {
 
 export class RadioVoiceRetryable extends Error {}
 
+type RadioOperatorTool = 'radio_voices' | 'radio_studio' | 'radio_settings'
+
+function unsupported(tool: RadioOperatorTool) {
+  switch (tool) {
+    case 'radio_voices':
+    case 'radio_studio': return '목소리 설정을 지원하는 Radio 애드온을 설치해 주세요.'
+    case 'radio_settings': return '방송국 설정을 지원하는 Radio 애드온을 설치해 주세요.'
+  }
+}
+
 export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, signal: AbortSignal,
                                denied: () => void, available: () => boolean) {
   const current = () => !signal.aborted && isEpochCurrent(epoch) && sameOrigin()
     && canManageWorkspaceContent(authSession.peek())
   if (!radioVoiceCandidate(instance) || !current()) return null
   const target = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
-  const invoke = async (args: Record<string, unknown>, tool: 'radio_voices' | 'radio_studio' = 'radio_voices') => {
+  const invoke = async (args: Record<string, unknown>, tool: RadioOperatorTool = 'radio_voices') => {
     if (!current()) throw new Error('작업공간이 바뀌었습니다.')
     if (!available()) throw new RadioVoiceRetryable('방송국 연결을 확인한 후 다시 시도해 주세요.')
     const response = await apiMutate<unknown>('POST', endpoint, {
@@ -128,7 +139,7 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     if (!isRecord(reply) || !isRecord(reply.result)) throw new Error('Radio 애드온의 응답을 확인해 주세요.')
     if (reply.status === 'failed_before_effect') {
       if (reply.result.code === 'controller_busy') throw new RadioVoiceRetryable('앞선 요청이 처리 중입니다.')
-      if (reply.result.code === 'unknown_tool') throw new Error('목소리 설정을 지원하는 Radio 애드온을 설치해 주세요.')
+      if (reply.result.code === 'unknown_tool') throw new Error(unsupported(tool))
       throw new Error(typeof reply.result.message === 'string' ? reply.result.message : '설정을 확인해 주세요.')
     }
     if (reply.status !== 'confirmed') throw new RadioVoiceRetryable('처리 결과가 불확실합니다. 다시 시도하기 전에 설정을 다시 읽어 주세요.')
@@ -144,6 +155,9 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     read: async () => parseCatalog(await invoke({ action: 'status' })),
     save: async (revision: string, speaker: string, profile: RadioVoiceProfile) =>
       parseCatalog(await invoke({ action: 'save', revision, speaker, profile })),
+    settings: async () => parseStationSettings(await invoke({ action: 'status' }, 'radio_settings')),
+    saveSettings: async (revision: string, values: readonly SettingChange[]) =>
+      parseStationSettings(await invoke({ action: 'save', revision, values }, 'radio_settings')),
     async start(revision: string, speaker: string, route: RadioVoiceRoute,
                 source: string | { revision: string; turn_id: number }, backchannel: boolean, paid: boolean) {
       const line = typeof source === 'string' ? { text: source } : { studio_line: source }

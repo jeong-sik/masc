@@ -137,6 +137,29 @@
 .rv-confirm p { flex-basis: 100%; }
 .rv-desk .rv-ack { display: flex; align-items: flex-start; gap: var(--sp-2); }
 .rv-ack input { accent-color: var(--brass-1); }
+.rset-desk .rv-head { align-items: center; }
+.rset-desk .rv-head .rv-hint { flex: 1 1 220px; }
+.rset-switches, .rset-fields {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+.rset-fields { padding-block-start: var(--sp-3); border-block-start: 1px solid var(--line-1); }
+.rset-desk .rset-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  color: var(--fg-1);
+}
+.rset-switch input { accent-color: var(--brass-1); }
+.rset-desk .rset-field { color: var(--fg-1); }
+.rset-desk .rset-switch[data-changed="true"],
+.rset-desk .rset-field[data-changed="true"] input { border-color: var(--brass-1); }
+.rset-desk .rset-field input[aria-invalid="true"] { border-color: var(--err-fg); }
 @container (max-width: 510px) {
   .rv-desk { padding: var(--sp-3); }
   .rv-fields { grid-template-columns: minmax(0, 1fr); }

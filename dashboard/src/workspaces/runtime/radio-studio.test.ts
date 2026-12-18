@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { parseStudio, updateStudio, type StudioState, type StudioTurn } from './radio-studio'
 import { mixdown, planMix, renderMix, selectedSpeech, selectRecording } from './radio-studio-mix'
 import type { RadioVoiceSession, RadioVoices } from './radio-voices'
+import type { StationSettings } from './radio-station-settings'
 
 const port = { role: 'field', label: '공연장', installed: true, output: 'addon:odd-fm/odd-fm.out.studio-field' }
 const first: StudioTurn = {
@@ -38,6 +39,7 @@ it('keeps history and role cursors independent of delivery, and discards old pag
 })
 
 const model = { available: true, voice_required: false, may_charge: false, speaker_mapping: false, voices: [] }
+const noSettings: StationSettings = { revision: 'c'.repeat(64), settings: [] }
 const catalog: RadioVoices = {
   revision: 'b'.repeat(64), language: 'ko', default_model: 'studio-mic',
   speakers: [
@@ -96,6 +98,7 @@ it('shortens only zero padding between lines, preserving cues, quiet samples and
   const session: RadioVoiceSession = {
     current: () => true, ready: async () => true, read: async () => catalog, save: async () => catalog,
     start, listen: async () => new Blob(['test']), studio: async () => ({}),
+    settings: async () => noSettings, saveSettings: async () => noSettings,
   }
   vi.stubGlobal('OfflineAudioContext', class {
     async decodeAudioData() {
@@ -143,6 +146,7 @@ it('mixes at the requested offset, supports local cue removal and never sends an
   const session: RadioVoiceSession = {
     current: () => true, ready: async () => true, read: async () => catalog, save: async () => catalog,
     start, listen: async () => new Blob(['test']), studio: async () => ({}),
+    settings: async () => noSettings, saveSettings: async () => noSettings,
   }
   const job = { session, stems, revision: active.revision, voiceRevision: catalog.revision,
     update: vi.fn(), allowPaid: false, current: () => true, retry: async () => false }

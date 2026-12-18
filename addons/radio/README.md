@@ -2429,6 +2429,20 @@ asks separately about potential charges for previews and saved routes.
 **다시 읽기** refreshes the available engines. Check that both the installed
 Radio package and the dashboard include these controls.
 
+Choose **방송국 설정** in the same place to edit the one-line values of the
+`[station]` table, such as `prefer_auto_sources`. A `true` or `false` value
+shows as a checkbox. Integers and text show as fields. The kind of each
+field follows the value written in `station.toml`, so a key you add to the
+file appears on the next read. Saving sends only the changed values with the
+revision that was read. The worker rewrites only those lines and keeps
+comments. It refuses the save if the file changed since the read, or if the
+station would not load the result. Lists, channels and schedules are still
+edited in the file. So is a change of kind, such as `station_music` from
+`"on_failure"` to `true`. `device_name` is read only when the worker starts.
+The same controls are the operator-only `radio_settings` tool. `status` lists
+the values, and `save` takes the revision with a list such as
+`[{ "key": "prefer_auto_sources", "boolean": false }]`.
+
 See [Local Radio voices](VOICE-MODELS.md) for model setup, supported drivers and preset examples.
 Each local model requires a running companion on the same machine and
 FFmpeg for mastering. The worker sends the approved line, language and

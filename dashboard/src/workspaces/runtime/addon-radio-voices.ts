@@ -1,8 +1,9 @@
-import { AudioLines, Check, ChevronDown, Headphones, RotateCw, Save, X } from 'lucide-react'
+import { AudioLines, Check, ChevronDown, Headphones, RotateCw, Save, Settings2, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { RadioStudio } from './addon-radio-studio'
+import { StationSettingsDesk } from './addon-radio-station-settings'
 import { RadioVoicePlan } from './radio-voice-plan'
 import {
   bindRadioVoices, canUse, radioStudioCandidate, radioVoiceCandidate, RadioVoiceRetryable, type RadioVoiceModel, type RadioVoiceProfile,
@@ -53,9 +54,9 @@ function Player({ audio }: { audio: Blob }) {
   return html`<audio controls preload="metadata" aria-label="미리듣기 재생" ref=${ref} />`
 }
 
-type Room = 'voices' | 'studio'
+type Room = 'voices' | 'studio' | 'settings'
 
-function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: Room | null; suspended: boolean }) {
+function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: Exclude<Room, 'settings'> | null; suspended: boolean }) {
   const [catalog, setCatalog] = useState<RadioVoices | null>(null)
   const [selected, select] = useState('')
   const [section, setSection] = useState<VoiceSection>('models')
@@ -264,7 +265,8 @@ function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: 
   `
 }
 
-function RadioConnection({ instance, epoch, unavailable, room }: Props & { room: Room | null }) {
+function RadioConnection({ instance, epoch, unavailable, room, opened }:
+  Props & { room: Room | null; opened: ReadonlySet<Room> }) {
   const usable = useRef(!unavailable)
   useLayoutEffect(() => { usable.current = !unavailable }, [unavailable])
   const [connection, setConnection] = useState<RadioVoiceSession | null>(null)
@@ -280,33 +282,51 @@ function RadioConnection({ instance, epoch, unavailable, room }: Props & { room:
   }, [epoch, instance.instance_id, instance.incarnation])
   if (denied) return html`<p role="alert">운영자 권한을 확인해 주세요.</p>`
   if (!connection) return html`<p role="status">같은 작업공간의 관리자 화면에서 열어 주세요.</p>`
-  return html`<${Desk} session=${connection} room=${room} suspended=${!!unavailable} />`
+  // Each desk mounts when its room first opens and then stays, hidden, so a draft survives a switch.
+  return html`
+    ${(opened.has('voices') || opened.has('studio')) && html`<div hidden=${room === 'settings'}>
+      <${Desk} session=${connection} room=${room === 'settings' ? null : room} suspended=${!!unavailable} />
+    </div>`}
+    ${opened.has('settings') && html`<div hidden=${room !== 'settings'}>
+      <${StationSettingsDesk} session=${connection} />
+    </div>`}
+  `
 }
 
 export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
   const [expanded, setExpanded] = useState<Room | false | null>(null)
+  const [opened, setOpened] = useState<ReadonlySet<Room>>(() => new Set())
   const studio = radioStudioCandidate(instance)
   const room = !expanded || (!studio && expanded === 'studio') ? null : expanded
   const visible = room && !unavailable
+  function toggle(next: Room) {
+    setExpanded(room === next ? false : next)
+    if (!opened.has(next)) setOpened(new Set([...opened, next]))
+  }
   if (!radioVoiceCandidate(instance) || !canManageWorkspaceContent(authSession.value) || sessionEpoch.value !== epoch) return null
   return html`
     <section className="radio-voices" aria-label="Radio 목소리">
       <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'voices'} disabled=${unavailable}
-        onClick=${() => setExpanded(room === 'voices' ? false : 'voices')}>
+        onClick=${() => toggle('voices')}>
         <${AudioLines} size=${19} /><strong>목소리 설정</strong><span>화자별 모델 · 맞장구 · 미리듣기</span>
         <${ChevronDown} size=${17} />
       </button>
       ${studio && html`
         <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'studio'} disabled=${unavailable}
-          onClick=${() => setExpanded(room === 'studio' ? false : 'studio')}>
+          onClick=${() => toggle('studio')}>
           <${Headphones} size=${19} /><strong>비공개 청음실</strong><span>Patchbay · 대화 합성 · 청음 믹서</span>
           <${ChevronDown} size=${17} />
         </button>
       `}
+      <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'settings'} disabled=${unavailable}
+        onClick=${() => toggle('settings')}>
+        <${Settings2} size=${19} /><strong>방송국 설정</strong><span>station.toml · 켜고 끄기 · 숫자 · 글자</span>
+        <${ChevronDown} size=${17} />
+      </button>
       ${expanded !== null && html`
         <div hidden=${!visible}>
           <${RadioConnection} key=${JSON.stringify([epoch, instance.instance_id, instance.incarnation])}
-            instance=${instance} epoch=${epoch} unavailable=${unavailable} room=${room} />
+            instance=${instance} epoch=${epoch} unavailable=${unavailable} room=${room} opened=${opened} />
         </div>
       `}
     </section>

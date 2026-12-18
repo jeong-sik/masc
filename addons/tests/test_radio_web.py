@@ -6,6 +6,7 @@ environments while always running installer, operator CLI, and static UI checks.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import base64
 from datetime import datetime
@@ -134,6 +135,30 @@ class InstallerAndCliTests(unittest.TestCase):
         for k, v in overrides.items():
             setattr(ns, k, v)
         return ns
+
+    def test_package_ships_every_radio_module_that_a_shipped_module_imports(self):
+        # A missing module stops the installed worker at import time, and the CLI start below
+        # loads only the receiver. Read imports from the source so lazy imports count too.
+        # The worker finds its own folder before addons/, where the installer ships only protocol.py.
+        shipped = {RADIO_DIR / name for name in self.installer.PACKAGE_FILES if "/" not in name and name.endswith(".py")}
+        shipped.add(ADDONS_DIR / "protocol.py")
+        pending, reached = sorted(shipped), set()
+        while pending:
+            source = pending.pop()
+            if source in reached:
+                continue
+            reached.add(source)
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    modules = [node.module]
+                else:
+                    continue
+                for module in modules:
+                    found = [folder / f"{module.split('.')[0]}.py" for folder in (RADIO_DIR, ADDONS_DIR)]
+                    pending.extend(found[:1] if found[0].is_file() else [path for path in found[1:] if path.is_file()])
+        self.assertEqual({path.relative_to(ADDONS_DIR) for path in reached - shipped}, set())
 
     def test_installer_stages_multichannel_package_and_patchbay_cables(self):
         with tempfile.TemporaryDirectory() as tmp:

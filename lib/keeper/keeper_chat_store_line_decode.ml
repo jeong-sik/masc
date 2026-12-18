@@ -80,6 +80,7 @@ type scanned_row_fields =
   ; mutable external_message_id : Yojson.Safe.t option
   ; mutable workspace_id : Yojson.Safe.t option
   ; mutable sender_workspace_id : Yojson.Safe.t option
+  ; mutable dashboard_sender : Yojson.Safe.t option
   ; mutable speaker_id : Yojson.Safe.t option
   ; mutable speaker_name : Yojson.Safe.t option
   ; mutable speaker_authority : Yojson.Safe.t option
@@ -113,6 +114,7 @@ let scan_row_fields fields =
     ; external_message_id = None
     ; workspace_id = None
     ; sender_workspace_id = None
+    ; dashboard_sender = None
     ; speaker_id = None
     ; speaker_name = None
     ; speaker_authority = None
@@ -157,6 +159,8 @@ let scan_row_fields fields =
          if Option.is_none acc.workspace_id then acc.workspace_id <- Some value
        | "sender_workspace_id" ->
          if Option.is_none acc.sender_workspace_id then acc.sender_workspace_id <- Some value
+       | "dashboard_sender" ->
+         if Option.is_none acc.dashboard_sender then acc.dashboard_sender <- Some value
        | "speaker_id" ->
          if Option.is_none acc.speaker_id then acc.speaker_id <- Some value
        | "speaker_name" ->
@@ -361,6 +365,7 @@ let parse_json_decoded ~file_path json : parsed_line =
       let external_message_id = nonblank_string_of_field scanned.external_message_id in
       let workspace_id = nonblank_string_of_field scanned.workspace_id in
       let sender_workspace_id = nonblank_string_of_field scanned.sender_workspace_id in
+      let dashboard_sender = nonblank_string_of_field scanned.dashboard_sender in
       let speaker, speaker_error =
         let speaker_id = nonblank_string_of_field scanned.speaker_id in
         let speaker_name = nonblank_string_of_field scanned.speaker_name in
@@ -742,7 +747,7 @@ let parse_json_decoded ~file_path json : parsed_line =
                    Some
                      { id; role; content; ts; attachments; tool_call_id; execution_id;
                        tool_call_name; surface; conversation_id;
-                       external_message_id; workspace_id; sender_workspace_id; speaker;
+                       external_message_id; workspace_id; sender_workspace_id; dashboard_sender; speaker;
                        audio; blocks;
                        mentions; turn_ref; reply_capture; failure_kind; stream_lifecycle;
                        approval_lifecycle; delivery_provenance; disposition;

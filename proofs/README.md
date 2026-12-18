@@ -9,7 +9,11 @@ OCaml via `ExtrOcamlBasic`.
   `proofs` from OCaml source discovery so ordinary `opam` / `dune` / release
   builds never require a Rocq toolchain.
 - Extracted zero-dependency OCaml modules are committed beside their callers
-  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`).
+  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`). A suite
+  whose callers are not OCaml names its own directory as the target and
+  keeps the extraction beside the proof, out of every build
+  (`proofs/trpg_rules/trpg_rules_laws.{ml,mli}`). A test then compares the
+  extraction with those callers.
 - `bash proofs/verify.sh` performs five checks for each suite. The reference
   container is the official `rocq/rocq-prover` image pinned by digest:
   Rocq 9.3.1, rocq-stdlib 9.2.0 and OCaml 5.3.0. It is published for
@@ -109,6 +113,7 @@ the product.
 | `outside_text` | `proofs/outside_text/OutsideTextLaws.v` | `lib/outside_text_laws/outside_text_laws.{ml,mli}` | `lib/outside_text_writer.ml` judges where the writer of a read text stands to the turn's principal. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it | 63 |
 | `lane_action` | `proofs/lane_action/LaneActionLaws.v` | `lib/lane_addon/lane_action_laws.{ml,mli}` | None yet. Layer 4 of the [add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#6-순서) makes `lib/lane_addon/lane_addon_runtime.ml` call it for each change to an action receipt | 8 |
 | `patchbay_addon_chain` | `proofs/patchbay_addon_chain/PatchbayAddonChainLaws.v` | `lib/patchbay_addon_chain_laws/patchbay_addon_chain_laws.{ml,mli}` | None yet. Layer 3 of the [add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#6-순서) makes `lib/patchbay_addon/patchbay_addon_chain.ml` and `lib/patchbay_addon/patchbay_addon_driver.ml` call it for each step of an action ledger | 21 |
+| `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 14 |
 
 ### Keeper fork
 
@@ -2558,6 +2563,28 @@ all fourteen variants of `KeeperRowFacts`. In particular, losing a writer
 CAS to a removal and losing it to a second writer have different witnesses.
 The byte-level tests exercise listing failure, rotation with a fragment,
 and refusal of raw line breaks before the commit callback.
+
+### TRPG rulesets
+
+[TrpgRulesLaws](trpg_rules/TrpgRulesLaws.v) models the numbers of a ruleset
+as `addons/trpg-table/rules.py` plays them: modifiers, the most hit points,
+checks, the dice a check rolls, the score a deal gives and what a scene does
+to hit points. Six assumptions are the checks `rulesets.py` makes when it
+reads a ruleset file. Under them a score in range has a modifier, a higher
+roll or score never turns a success into a failure, a seat sits down with one
+hit point at least, scenes never heal and never raise a fallen seat, a dealt
+score is a score, and a roll lies between its dice count and its count times
+the sides. For each assumption a ruleset that breaks only it makes its law
+fail.
+
+The worker is Python, so no OCaml calls the extraction.
+`scripts/ci/tests/test_rocq_trpg_rules.py` builds it with
+[`table_driver.ml`](trpg_rules/table_driver.ml) and asks it and `rules.py`
+the same questions for every shipped ruleset and a variant whose floor
+decides the most hit points. Every score, roll, difficulty, dealt dice and
+scene change in range and one past each end is asked. The test also hands
+the six breaking rulesets to `rulesets.ruleset_of` and expects each to be
+refused for the assumption it breaks. Without `ocamlopt` the test fails.
 
 ## Recording a verification run
 

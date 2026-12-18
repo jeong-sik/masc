@@ -47,6 +47,9 @@ class RocqInputs(unittest.TestCase):
             "scripts/ci/tests/test_rocq_report.py",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",
+            "addons/trpg-table/rules.py",
+            "addons/trpg-table/rulesets.py",
+            "addons/trpg-table/rulesets/basic.json",
         ):
             with self.subTest(path=path):
                 self.assertTrue(SOURCES.needs_rocq_check([path]))
@@ -62,6 +65,8 @@ class RocqInputs(unittest.TestCase):
             "docs/guides/ROCQ-VERIFICATION.md",
             "changelog.d/60490.md",
             ".github/workflows/test.yml",
+            "addons/trpg-table/flow.py",
+            "addons/trpg-table/rulesets.json",
         ):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_rocq_check([path]))

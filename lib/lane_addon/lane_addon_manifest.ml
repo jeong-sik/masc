@@ -4,6 +4,19 @@ type error = Invalid_manifest of string | Io_failure of string
 type execution_kind = Container_runtime of runtime | Host_runtime
 let error_to_string = function Invalid_manifest detail | Io_failure detail -> detail
 
+let execution_kind document = match Otoml.find_opt document Fun.id ["runtime"] with
+  | None -> Ok (Container_runtime Docker)
+  | Some (Otoml.TomlString "host_process") -> Ok Host_runtime
+  | Some (Otoml.TomlString value) ->
+      Option.to_result ~none:"runtime requires docker, apple_container or host_process" (runtime_of_string value)
+      |> Result.map (fun runtime -> Container_runtime runtime)
+  | Some (Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+         | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+         | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+         | Otoml.TomlTable _ | Otoml.TomlInlineTable _
+         | Otoml.TomlTableArray _) ->
+      Error "runtime requires docker, apple_container or host_process"
+
 let replacement_check ~tool_invocation ~worker_service ~state_storage ~exported_tools fields =
   let invalid = Error "world.tools.replacement_check needs an exported read, scope and revision fields, and distinct exported tools on a persistent host_context worker" in
   match List.assoc_opt "replacement_check" fields with
@@ -439,18 +452,7 @@ let load ~path =
     let* id = text ["id"] in
     let* revision = text ["revision"] in
     let* title = text ["title"] in
-    let* runtime = match Otoml.find_opt document Fun.id ["runtime"] with
-      | None -> Ok (Container_runtime Docker)
-      | Some (Otoml.TomlString "host_process") -> Ok Host_runtime
-      | Some (Otoml.TomlString value) ->
-          Option.to_result ~none:"runtime requires docker, apple_container or host_process" (runtime_of_string value)
-          |> Result.map (fun runtime -> Container_runtime runtime)
-      | Some (Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-             | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
-             | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-             | Otoml.TomlTable _ | Otoml.TomlInlineTable _
-             | Otoml.TomlTableArray _) ->
-          Error "runtime requires docker, apple_container or host_process" in
+    let* runtime = execution_kind document in
     let* command = read ["command"] (Otoml.get_array Otoml.get_string) in
     let* names = read ["contributions"] (Otoml.get_array Otoml.get_string) in
     let* contributions =
@@ -480,7 +482,7 @@ let load ~path =
               | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
               | Otoml.TomlTableArray _) -> Error "host_process resources accept only max_reply_bytes" in
           if max_reply_bytes <= 0 then Error "max_reply_bytes must be positive"
-          else Ok (Host_process {max_reply_bytes})
+          else Ok (Host_process {max_reply_bytes; command_lookup = As_written})
       | Container_runtime runtime ->
           let* image = text ["image"] in
           let* cpus = read ["resources"; "cpus"] (Otoml.get_float ~strict:false) in

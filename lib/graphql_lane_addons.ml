@@ -1597,7 +1597,7 @@ let make_types () =
             ~args:Arg.[]
             ~resolve:(fun _ (p : preview_ready_view) ->
               match p.prv_package.execution with
-              | Lane_addon_types.Host_process { max_reply_bytes } ->
+              | Lane_addon_types.Host_process { max_reply_bytes; command_lookup = _ } ->
                   execution_as_host max_reply_bytes
               | Lane_addon_types.Container container ->
                   let pcv_image =

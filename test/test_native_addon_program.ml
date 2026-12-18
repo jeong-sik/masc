@@ -66,6 +66,30 @@ let test_command_ready_reads_the_package_for_a_relative_path () =
       check bool "and from no other directory" false
         (P.command_ready ~package_directory:dir "bin/run")))
 
+(* RFC server-carries-its-machine-addon-packages 3.4: the worker of a carried
+   host package is found beside MASC only. A copy on PATH is never used. *)
+let test_a_worker_beside_masc_is_never_read_from_path () =
+  with_directory (fun dir ->
+    with_path dir (fun () ->
+      let name = "masc-test-worker-beside-masc" in
+      executable (Filename.concat dir name);
+      let beside = Filename.concat dir "beside" in
+      Unix.mkdir beside 0o700;
+      check bool "a worker on PATH alone is not found" true
+        (Result.is_error (P.find_beside ~directories:[beside] name));
+      check bool "and the server does not start it" true
+        (Result.is_error
+           (P.executable ~package_directory:dir Masc.Lane_addon_types.Beside_masc name));
+      check (result string string) "the server starts it from PATH only as written" (Ok name)
+        (P.executable ~package_directory:dir Masc.Lane_addon_types.As_written name);
+      executable (Filename.concat beside name);
+      check (result string string) "a worker beside MASC is found there"
+        (Ok (Unix.realpath (Filename.concat beside name))) (P.find_beside ~directories:[beside] name);
+      List.iter (fun word ->
+          check bool (Printf.sprintf "%S is not a bare name" word) true
+            (Result.is_error (P.find_beside ~directories:[beside] word)))
+        [""; "."; ".."; "beside/" ^ name; "../" ^ name]))
+
 let () =
   run "native_addon_program"
     [ ( "programs"
@@ -73,5 +97,7 @@ let () =
         ; test_case "locate reads PATH" `Quick test_locate_reads_path
         ; test_case "a relative command is read from the package" `Quick
             test_command_ready_reads_the_package_for_a_relative_path
+        ; test_case "a worker beside MASC is never read from PATH" `Quick
+            test_a_worker_beside_masc_is_never_read_from_path
         ] )
     ]

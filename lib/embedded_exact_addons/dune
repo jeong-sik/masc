@@ -6,6 +6,8 @@
  (modules
   embedded_candle_appraiser
   embedded_hitl_auto_judge
+  embedded_dos_machine_host
+  embedded_msx_machine_host
   embedded_exact_worker_shared)
  (wrapped false))
 
@@ -43,6 +45,34 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/hitl-auto-judge))))
+
+; The DOS and MSX packages that run on the host (RFC
+; server-carries-its-machine-addon-packages 3.1): the host manifest and the
+; Keeper skill documents. The container manifest, the Dockerfile and the
+; README stay out. The skills are .md files only; a skill file of another
+; kind needs its pattern here, or it never reaches an installed folder.
+
+(rule
+ (target embedded_dos_machine_host.ml)
+ (deps
+  (sandbox always)
+  ../../addons/dos-machine/lane.host.toml
+  (glob_files_rec ../../addons/dos-machine/skills/*.md))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/dos-machine))))
+
+(rule
+ (target embedded_msx_machine_host.ml)
+ (deps
+  (sandbox always)
+  ../../addons/msx-machine/lane.host.toml
+  (glob_files_rec ../../addons/msx-machine/skills/*.md))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/msx-machine))))
 
 ; The modules every carried worker image copies beside its package
 ; (addons/<package>/Dockerfile). The sandbox holds only these two files, so

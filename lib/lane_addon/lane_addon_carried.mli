@@ -1,17 +1,24 @@
-(** The Exact worker packages this server carries (RFC
-    server-carries-its-exact-worker-packages 3.1 and 3.2).
+(** The Lane Add-on packages this server carries: the Exact worker packages
+    (RFC server-carries-its-exact-worker-packages 3.1 and 3.2) and the DOS and
+    MSX packages that run on the host (RFC
+    server-carries-its-machine-addon-packages 3.1).
 
     A declaration names one with [package = "<name>"]. The server resolves it
     to the folder {!folder}, and attaches it only when that folder holds
     exactly the files this binary carries. A server build and the packages it
-    carries come from one commit, so they speak the same Exact protocol. *)
+    carries come from one commit, so they speak the same protocol as its
+    workers. *)
 
-type id = Candle_appraiser | Hitl_auto_judge
+type id = Candle_appraiser | Hitl_auto_judge | Dos_machine_host | Msx_machine_host
 
 val all : id list
 
 val name : id -> string
-(** The package id its manifest declares, such as [hitl-auto-judge]. *)
+(** The name a declaration uses, such as [hitl-auto-judge]. An Exact
+    package's manifest declares the same id. The DOS and MSX packages are
+    [dos-machine-host] and [msx-machine-host]; their manifests declare
+    [dos-machine] and [msx-machine], the ids their workers' state is kept
+    under. *)
 
 val of_name : string -> id option
 
@@ -19,8 +26,13 @@ type file = { path : string; contents : string }
 (** [path] is relative to the package folder and uses [/] between segments. *)
 
 val package_files : id -> file list
-(** The carried package in path order: every [.toml], [.json] and [.py] file
-    under it and its [Dockerfile]. *)
+(** The carried package in path order. An Exact package carries every
+    [.toml], [.json] and [.py] file under it and its [Dockerfile]. The DOS and
+    MSX packages carry [lane.host.toml] and the [.md] files under [skills]. *)
+
+val manifest_name : id -> string
+(** The manifest file in the package: [lane.toml] for an Exact package,
+    [lane.host.toml] for DOS and MSX. *)
 
 val shared_files : file list
 (** [exact_worker.py] and [protocol.py] in path order. Every carried image
@@ -38,6 +50,10 @@ val revision : id -> (string, string) result
 (** The [revision] of the carried manifest. It names the installed folder,
     so a revision that is not one path segment is refused. *)
 
+val runs_on_host : id -> (bool, string) result
+(** Whether the carried manifest's [runtime] is [host_process], read by
+    {!Lane_addon_manifest.execution_kind}. *)
+
 val folder : packages:string -> id -> (string, string) result
 (** [<packages>/<name>-<revision>-<digest>], where [digest] is the first 12
     hex digits of {!package_digest} (RFC
@@ -52,7 +68,7 @@ type installation_error =
       (** This binary's own copy has no usable revision. *)
 
 val installed_manifest : packages:string -> id -> (string, installation_error) result
-(** The [lane.toml] path in {!folder} when the folder holds the carried
+(** The {!manifest_name} path in {!folder} when the folder holds the carried
     package files with the same bytes and nothing else. A symbolic link or
     other non-regular entry in the folder makes it differ. *)
 
@@ -62,7 +78,8 @@ val installation_error_to_string : id -> installation_error -> string
 
     [masc exact-addon-setup] writes each folder and builds each image (RFC
     3.3). The image holds only the shared modules; the worker reads the
-    package's own files from its folder, mounted at [/addon]. *)
+    package's own files from its folder, mounted at [/addon]. A package that
+    runs on the host has no image. *)
 
 type folder_outcome =
   | Written  (** The folder did not exist; this call wrote it. *)
@@ -79,16 +96,20 @@ type install_error =
 val install : packages:string -> id -> (string * folder_outcome, install_error) result
 (** Write {!folder} when it does not exist: the files go into a folder beside
     it, which is then renamed into place, so a half-written folder never has
-    the package's name. The answer is the folder's [lane.toml] path. *)
+    the package's name. The answer is the folder's {!manifest_name} path. *)
 
 val install_error_to_string : id -> install_error -> string
 
 val image_label : string
-(** The image label that holds {!image_digest}. *)
+(** The image label that holds an {!image}'s [image_digest]. *)
 
-val image_inputs : id -> file list
-(** What the package's image is built from, laid out as its build context,
-    in path order: its [Dockerfile] and {!shared_files}. *)
+type image = {
+  inputs : file list;
+      (** What the package's image is built from, laid out as its build
+          context, in path order: its [Dockerfile] and {!shared_files}. *)
+  image_digest : string;  (** {!digest} of [inputs]. *)
+}
 
-val image_digest : id -> string
-(** {!digest} of {!image_inputs}. *)
+val image : id -> image option
+(** [None] for a package that carries no [Dockerfile]: the DOS and MSX
+    packages run on the host and have no image. *)

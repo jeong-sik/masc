@@ -2125,7 +2125,9 @@ let prepare_native ~store ~installation_id ~instance_id ~cleanup_context ~is_liv
           let* () = offload (fun () -> Native_addon_lease.request_termination claim) |> native_result in
           native_settled ~store claim in
   offload (fun () -> Native_addon_lease.prepare ~directories ~instance_id ~cleanup_context) |> native_result
-let native_package_ready (package : package) =
+(* The executable the worker starts from: its command's first word, found as
+   [command_lookup] says (RFC server-carries-its-machine-addon-packages 3.4). *)
+let native_package_ready ~command_lookup (package : package) =
   let* () = match package.model_access with
     | Model_disabled -> Ok ()
     | Host_sampling -> Error "native observation sampling is not connected to the host broker" in
@@ -2136,8 +2138,7 @@ let native_package_ready (package : package) =
   match package.command with
   | [] -> Error "native Add-on command is empty"
   | command::_ ->
-      if Native_addon_program.command_ready ~package_directory:package.directory command
-      then Ok () else Error "native Add-on executable is unavailable"
+      Native_addon_program.executable ~package_directory:package.directory command_lookup command
 (* A browser worker serves its package's one source, given that source's
    table in the runtime.toml this server loaded and no other. A source whose
    table is missing does not start. *)
@@ -2159,8 +2160,9 @@ let backend ~store ~artifact_store () = match !override with
     {
       start = (fun ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority ~is_live_instance ~on_created ->
         match package.execution with
-        | Host_process _ ->
-            let* () = native_package_ready package |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
+        | Host_process { command_lookup; max_reply_bytes = _ } ->
+            let* executable = native_package_ready ~command_lookup package
+              |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
             let* launcher = Native_addon_program.(locate Launcher) |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
             let* clock = Option.to_result ~none:(Lifecycle.Worker_failed "native clock is unavailable") clock in
             let* fs = Option.to_result ~none:(Lifecycle.Worker_failed "native filesystem is unavailable") (Fs_compat.get_fs_opt ()) in
@@ -2186,7 +2188,7 @@ let backend ~store ~artifact_store () = match !override with
             let* command = match arguments_of_command
                 (Lane_addon_types.with_max_reply_bytes package package.command) with
               | [] -> Error (Lifecycle.Worker_failed "native command is empty")
-              | executable::arguments -> Ok {Lane_addon_native_worker.executable;arguments} in
+              | (_ : string)::arguments -> Ok {Lane_addon_native_worker.executable;arguments} in
             let env = match package.worker_service with
               | Mcp_tools | Browser_service _ ->
                   Some (Browser_addon_environment.project (Unix.environment ())) in
@@ -2366,7 +2368,8 @@ let backend ~store ~artifact_store () = match !override with
           |> Result.map wrap |> Result.map_error Lane_addon_worker.start_failure);
       acquire=Lane_addon_sources.acquire;
       package_ready=(fun ~package -> match package.execution with
-        | Host_process _ -> native_package_ready package
+        | Host_process { command_lookup; max_reply_bytes = _ } ->
+            native_package_ready ~command_lookup package |> Result.map (fun (_ : string) -> ())
         | Container _ ->
             let* clock = Option.to_result ~none:"container clock is unavailable" clock in
             Lane_addon_worker.inspect_image ~clock ~control_timeout_sec ~mgr:Posix_spawn_process_mgr.mgr ~package ()

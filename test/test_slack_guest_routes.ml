@@ -286,8 +286,6 @@ let method_name = function
   | `HEAD | `PUT | `CONNECT | `OPTIONS | `TRACE | `Other (_ : string) -> "another method"
 ;;
 
-(* The server registers the three methods on one path, each behind the
-   browser session. *)
 (* A code is taken by the person of the session, for a Keeper that person may
    change, and no cache keeps it. The gateway redeems it for that Keeper, with
    that person as the author of the grant. *)
@@ -327,6 +325,8 @@ let a_person_who_may_change_the_keeper_takes_a_code () =
       ])
 ;;
 
+(* The server registers the list, the grant and the revocation on one path
+   and the guest code on another, each behind the browser session. *)
 let the_route_table () =
   with_routes (fun (_ : F.t) routes ->
     let router = Server_login_http.add_slack_guest_routes routes (Http.Router.create ()) in

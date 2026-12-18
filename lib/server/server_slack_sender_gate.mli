@@ -81,8 +81,10 @@ val verdict
     {!Slack_gateway_state.Link_code_sent}, so no turn runs.
 
     Then a direct message from a writer the Keeper answers neither by a link
-    nor by a guest grant ([Not_linked] or [Guest_refused]) is read as a guest
-    code (user decision 2026-12-18): when its trimmed text is a live code of
+    nor by a guest grant ([Not_linked], or [Guest_refused] unless the
+    Person Keeper's owner is disabled or held, when no code of theirs can
+    be written) is read as a guest code (user decision 2026-12-18): when
+    its trimmed text is a live code of
     {!Server_slack_guest_codes.store} for [keeper_name], the code is spent,
     the writer's account is granted as a guest of the Keeper with the code's
     taker as the author ({!Authz_slack_guest.grant}), the writer is told

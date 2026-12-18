@@ -74,6 +74,7 @@ let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
   let code = take_code rig.fixture.player_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000804");
+  rig.drain ();
   check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
   check bool "the code is spent" false (still_live code);
   check string "still no guest" "sender_not_linked"

@@ -47,13 +47,13 @@ type deps =
   ; walk :
       host:host -> key:Conversation.key -> guest:Conversation.turn -> walk_id:string -> walk_run
   ; send :
-      app:Slack_app.t
+      keeper_name:string
       -> channel_id:string
       -> thread_ts:string
       -> text:string
       -> (string, string) result
   ; send_ephemeral :
-      app:Slack_app.t
+      keeper_name:string
       -> channel_id:string
       -> user_id:string
       -> thread_ts:string option
@@ -78,10 +78,10 @@ let reply_thread (received : Line.received) =
 
 let deliver_notice deps (received : Line.received) notice =
   let text = Notice.text notice in
-  let { Conversation.channel_id; thread; sender; engine_name = _; team_id = _ } = received.conversation in
+  let { Conversation.channel_id; thread; sender; engine_name; team_id = _ } = received.conversation in
   match thread with
   | Conversation.Direct_message ->
-    deps.send ~app:received.app ~channel_id ~thread_ts:(reply_thread received) ~text
+    deps.send ~keeper_name:engine_name ~channel_id ~thread_ts:(reply_thread received) ~text
     |> Result.map (fun (_ : string) -> ())
   | Conversation.Thread root_ts ->
     let thread_ts =
@@ -89,7 +89,7 @@ let deliver_notice deps (received : Line.received) notice =
       if String.equal root_ts (Line.Ts.to_string received.ts) then None else Some root_ts
     in
     deps.send_ephemeral
-      ~app:received.app
+      ~keeper_name:engine_name
       ~channel_id
       ~user_id:(Authz_types.Slack_user_id.to_string sender.user)
       ~thread_ts
@@ -255,7 +255,7 @@ let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbo
       stage := After_answering;
       (match
          deps.send
-           ~app:received.app
+           ~keeper_name:received.conversation.engine_name
            ~channel_id:received.conversation.channel_id
            ~thread_ts:(reply_thread received)
            ~text:answer

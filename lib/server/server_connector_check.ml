@@ -4,17 +4,16 @@ module S = Slack_rest_client
 module I = Imessage_chat_db
 module Access = Server_auth_context
 
-type target = Discord | Telegram | Imessage | Slack of Slack_app.t
+type target = Discord | Telegram | Imessage | Slack of { keeper_name : string }
 
 let parse body =
   match Yojson.Safe.from_string body with
   | `Assoc ["name", `String "discord"] -> Some Discord
   | `Assoc ["name", `String "telegram"] -> Some Telegram
   | `Assoc ["name", `String "imessage"] -> Some Imessage
-  | `Assoc ["name", `String "slack"] -> Some (Slack Shared)
   | `Assoc (["name", `String "slack"; "keeper", `String keeper_name]
           | ["keeper", `String keeper_name; "name", `String "slack"])
-    when Keeper_config.validate_name keeper_name -> Some (Slack (Keeper_app {keeper_name}))
+    when Keeper_config.validate_name keeper_name -> Some (Slack {keeper_name})
   | _ -> None
   | exception Yojson.Json_error _ -> None
 
@@ -25,8 +24,8 @@ let name = function
   | Slack _ -> Channel_gate_slack_state.connector_id
 
 let keeper = function
-  | Slack (Keeper_app {keeper_name}) -> Some keeper_name
-  | Discord | Telegram | Imessage | Slack Shared -> None
+  | Slack {keeper_name} -> Some keeper_name
+  | Discord | Telegram | Imessage -> None
 
 type clients = {
   discord : token:string -> (Yojson.Safe.t, D.error) result;
@@ -117,25 +116,19 @@ let slack ~expected ~team = function
    the previous token's answer. No credential or identity crosses the wire. *)
 type account = { token : string; user : string option; team : string option }
 
-let account ?team ~user = function
+let account ~user = function
   | None -> Error Not_configured
-  | Some token -> Ok {token; user; team}
+  | Some token -> Ok {token; user; team = None}
 
-let slack_account app =
+let slack_account ~keeper_name =
   match Env_config_slack.connector_state () with
   | Disabled -> Error Disabled
   | Invalid_configuration _ -> Error Invalid_config
   | Enabled ->
-      match app with
-      | Slack_app.Shared ->
-          let row = Slack_apps.find app in
-          let user = Option.map (fun r -> r.Channel_gate_connector.ready_bot_user_id) row.ready in
-          account ?team:row.workspace_id ~user (Env_config_slack.bot_token_opt ())
-      | Keeper_app {keeper_name} ->
-          match Slack_apps.open_keeper_bot ~keeper_name with
-          | None -> Error Inactive
-          | Some (bot, token) ->
-              Ok {token; user=Some bot.bot_user_id; team=Some bot.team_id}
+      match Slack_apps.open_keeper_bot ~keeper_name with
+      | None -> Error Inactive
+      | Some (bot, token) ->
+          Ok {token; user=Some bot.bot_user_id; team=Some bot.team_id}
 
 let discord_account () =
   match Env_config_discord.connector_state () with
@@ -181,7 +174,7 @@ let check clients target =
         discord ~expected:bot.user (clients.discord ~token:bot.token))
     | Telegram -> verify telegram_account (fun bot ->
         telegram ~expected:bot.user (Result.bind (T.create ~token:bot.token) clients.telegram))
-    | Slack app -> verify (fun () -> slack_account app) (fun bot ->
+    | Slack {keeper_name} -> verify (fun () -> slack_account ~keeper_name) (fun bot ->
         slack ~expected:bot.user ~team:bot.team (clients.slack ~token:bot.token)) in
   (* NDT-OK: observation time only. *)
   let checked_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ()) in

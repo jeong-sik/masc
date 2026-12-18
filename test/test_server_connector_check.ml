@@ -22,7 +22,7 @@ let expect clients body expected =
 let targets () =
   List.iter (fun body -> check bool "refused" true (Option.is_none (Check.parse body)))
     ["{"; "{}"; {|{"name":"smtp"}|}; {|{"name":"discord","token":"mine"}|};
-     {|{"name":"slack","name":"slack"}|}; {|{"name":"telegram","keeper":"other"}|};
+     {|{"name":"slack"}|}; {|{"name":"slack","name":"slack"}|}; {|{"name":"telegram","keeper":"other"}|};
      {|{"name":"slack","keeper":""}|}; {|{"name":"imessage","path":"/tmp/other"}|};
      {|{"name":"slack","keeper":"one","keeper":"two"}|}; {|{"name":"webhook","url":"https://example.org"}|}]
 
@@ -71,9 +71,8 @@ let telegram () =
 
 let slack () =
   let keeper_name = "delta" in
-  let own = {|{"keeper":"delta","name":"slack"}|} and shared = {|{"name":"slack"}|} in
+  let own = {|{"keeper":"delta","name":"slack"}|} in
   Env_config_slack.configure_connector Enabled;
-  Env_config_slack.configure_shared_file_tokens (Some ("app", "shared-bot"));
   Slack_apps.set_keeper_apps ~folder_problems:[] [keeper_name, Starting {bot_token="own-bot"}];
   let identity = {|{"ok":true,"user_id":"U2","bot_id":"B2","team_id":"T1"}|} in
   let answer token_expected body =
@@ -81,16 +80,15 @@ let slack () =
        check string "only selected credential" token_expected token;
        Slack_rest_client.parse_auth_test_response ~status:200 ~headers:[] ~body)} in
   expect unused own "inactive";
-  expect (answer "shared-bot" identity) shared "verified";
-  expect (answer "shared-bot" {|{"error":"invalid_auth"}|}) shared "invalid_response";
-  expect (answer "shared-bot" {|{"ok":"false","error":"invalid_auth"}|}) shared "invalid_response";
-  expect (answer "shared-bot" {|{"ok":false,"error":"invalid_auth"}|}) shared "unauthorized";
-  expect (answer "shared-bot" {|{"ok":false,"error":"ratelimited"}|}) shared "rate_limited";
-  expect (answer "shared-bot" {|{"ok":true,"user_id":"U2","team_id":"T1"}|}) shared "invalid_response";
   let bot : Slack_app.bot_identity = {bot_user_id="U2";team_id="T1";bot_app_id="A2";bot_name=None;team_name=None} in
   check bool "dedicated app ready" true
     (Result.is_ok (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some "A2")));
   expect (answer "own-bot" identity) own "verified";
+  expect (answer "own-bot" {|{"error":"invalid_auth"}|}) own "invalid_response";
+  expect (answer "own-bot" {|{"ok":"false","error":"invalid_auth"}|}) own "invalid_response";
+  expect (answer "own-bot" {|{"ok":false,"error":"invalid_auth"}|}) own "unauthorized";
+  expect (answer "own-bot" {|{"ok":false,"error":"ratelimited"}|}) own "rate_limited";
+  expect (answer "own-bot" {|{"ok":true,"user_id":"U2","team_id":"T1"}|}) own "invalid_response";
   expect (answer "own-bot" {|{"ok":true,"user_id":"U2","bot_id":"B2","team_id":"T9"}|}) own "identity_mismatch";
   let during =
     {unused with slack=(fun ~token:_ ->
@@ -115,5 +113,5 @@ let () =
     "operator", [test_case "closed targets" `Quick targets;
                  test_case "Discord bot and rotation" `Quick discord;
                  test_case "Telegram without polling" `Quick telegram;
-                 test_case "Slack never switches apps" `Quick slack;
+                 test_case "Slack checks only the Keeper's own app" `Quick slack;
                  test_case "Messages local only" `Quick local]]

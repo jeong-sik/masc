@@ -271,7 +271,7 @@ let string_field name body =
 let describe_answer = function
   | Error (_ : string) -> None
   | Ok (status, body) ->
-    (match string_field "phase" body, string_field "error" body with
+    (match string_field "phase" body, Masc.Refusal_sentence.of_body body with
      | Some phase, (_ : string option) ->
        Some
          (match string_field "step" body with

@@ -404,15 +404,6 @@ val json :
 (** Render a refusal JSON body directly from an optional typed {!Code.t} and
     human-readable sentence. *)
 
-val error_field : string
-(** The member that holds the sentence, ["error"]. Every writer of a refusal
-    body names it through this value. *)
-
-val sentence_of_body : string -> string option
-(** The sentence a refusal body carries, or [None] when the body is not a JSON
-    object with a string {!error_field}. A client prints it; it never branches
-    on it. *)
-
 val expected_workspace_error :
   Workspace.expected_workspace_error -> [> `Bad_request | `Conflict ] * Yojson.Safe.t
 (** The status and body that refuse a request whose [expected_workspace]

@@ -195,14 +195,18 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
 - `masc identity attach --keeper <keeper> <id>` 는 Keeper 화면이 보내는 요청(`POST /api/v1/keepers/<keeper>/oauth-login {"provider": <id>}`)을 실행 중인 서버에 보낸다.
   - 서버는 `masc config set` 처럼 찾는다. 커널이 작업 폴더 lease 의 주인과 그 주인이 알린 포트를 말해 준다. 보낼 때마다 다시 묻는다(`Masc_cli_runtime_config_remote`).
   - 인증은 `masc login` 이 남긴 운영자 세션이다. 401 이면 한 번 다시 로그인한다. 관리자 토큰 파일은 읽지 않는다.
-  - Keeper 이름은 `Keeper_id.Keeper_name.of_string` 으로 먼저 읽는다. 서버도 경로의 이름 칸을 디코딩하지 않고 같은 규칙으로 검사한다. 그래서 읽힌 이름은 이스케이프 없이 경로에 넣는다. 규칙에 안 맞는 이름은 보내지 않는다.
+  - Keeper 이름은 `Keeper_id.Keeper_name.of_string` 으로 먼저 읽는다. 서버의 처리기도 경로의 이름 칸을 같은 규칙으로 검사한다. 이 규칙이 받는 글자(`[A-Za-z0-9._-]`)는 URL 에서 이스케이프할 필요가 없다. 그래서 읽힌 이름을 그대로 경로에 넣는다. 규칙에 안 맞는 이름은 보내지 않는다.
   - 경로는 서버의 상수(`keeper_api_prefix`, `keeper_suffix_oauth_login`)로 만든다. 포트는 `Workspace_connection` 이 정한다.
-  - CLI 는 자기 시간 제한을 두지 않는다. 서버는 한 번 붙일 때 MCP 요청을 네 번까지 보낸다(probe, `initialize`, `notifications/initialized`, `tools/list`). 요청마다 `provider_call_deadline_sec` 를 따로 받는다. CLI 가 그중 한 번 몫만 기다리면 서버는 붙였는데 CLI 는 「모른다」고 끝날 수 있다. 연결이 끊기거나 서버가 바뀌면 「붙었는지 모른다」고 말한다.
+  - CLI 는 자기 시간 제한을 두지 않는다. 서버는 한 번 붙일 때 MCP 요청을 여러 번 보낸다. stateless 프로토콜 버전마다 `server/discover` probe 를 보내고, 이어서 `initialize`, `notifications/initialized`, `tools/list` 를 보낸다. 요청마다 `provider_call_deadline_sec`(기본 900초)를 따로 받는다. CLI 가 그중 한 번 몫만 기다리면 서버는 붙였는데 CLI 는 「모른다」고 끝날 수 있다. 살아 있지만 답하지 않는 서버라면 명령은 중단할 때까지 기다린다.
+  - 보내기 전이나 401 뒤에 커널이 「서버가 바뀌었다」고 하면 서버는 아무것도 하지 않은 것이다. 이때는 「붙이지 않았다」고 말한다. 연결이 끊기면 요청이 닿았을 수 있으니 「붙었는지 모른다」고 말한다(`Remote.send_error` 의 `Not_acted` / `Unanswered`).
+  - 서버는 로그인 콜백 주소를 요청이 들어온 주소에서 정한다. CLI 는 루프백 주소로 들어가므로 콜백도 루프백이다. 브라우저는 서버와 같은 기계에서 열어야 한다. `127.0.0.1` 로 연 Keeper 화면과 같다.
 - 서버의 답은 한 모듈이 정의한다(`masc.keeper_identity` 의 `Keeper_identity_attach_answer`). 서버는 `to_json` 으로 쓰고 CLI 는 `of_json` 으로 읽는다.
   - `Attached`: Keeper·서비스·계정·이름, `attached: true`, `tool_count`, `message`. 카탈로그는 답하기 전에 쓰였다.
   - `Sign_in_at`: 같은 네 칸, `authorize_url`, `attempt_id`, `expires_in`, 등록했을 때 `registration_client_name`. 브라우저 로그인이 끝나야 붙는다. 명령은 주소를 찍는다.
   - `of_json` 은 `to_json` 이 쓰는 꼴만 읽는다. 다른 꼴이면 읽지 못한 칸을 말하고, 「붙었는지 모른다」를 덧붙여 1 로 끝난다.
-- 서버가 거절하면 그 문장을 찍는다. 거절 답 꼴(`{"error": 문장}`)은 `Server_refusal` 이 정한다. 칸 이름(`error_field`)과 읽는 함수(`sentence_of_body`)도 그 모듈에 있다. `masc config set`, `masc login` 의 PAT 발급, 대시보드 연결 링크도 같은 함수로 읽는다.
+- 서버가 거절하면 그 문장을 찍는다. 거절 답 꼴(`{"error": 문장}`)은 `Server_refusal` 이 정한다. 칸 이름(`field`)과 읽는 함수(`of_body`)는 `masc` 라이브러리의 `Refusal_sentence` 에 둔다. 서버 라이브러리를 링크하지 않는 CLI 라이브러리(`masc_cli_keeper_create`)도 같은 함수로 읽기 위해서다. `Server_refusal.json` 과 `error_json` 은 `Refusal_sentence.field` 로 쓴다.
+  - `of_body` 는 `error` 칸이 정확히 하나이고 문자열일 때만 문장을 돌려준다. 문장에는 바깥 MCP 서버의 답이 섞일 수 있어서 제어 문자를 이스케이프한다(`Tui_terminal_text.sanitize_terminal_text`).
+  - CLI 에서 서버 거절 문장을 읽는 곳은 모두 이 함수를 쓴다: `masc config set`, PAT 발급, 대시보드 연결 링크, Keeper 만들기, 모델 설정 재개, 재시작, 그리고 이 명령.
 - 붙이는 판단은 모두 서버가 한다. CLI 는 선언을 읽지 않는다.
 - 종료 코드: 붙었거나 로그인을 시작했으면 0이다. 이름이 규칙에 안 맞거나, 서버가 없거나, 거절했거나, 답이 오지 않았거나 읽히지 않았으면 1이다.
 
@@ -216,7 +220,10 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
 - 2026-12-18 이 Mac 의 서버로 Vin(`kidsnote-vincent-agent-leader`)과 `kidsnote-slack-reader` 에 `figmadesktop` 을 붙였다. 둘 다 `tools: 10` 이고 카탈로그 파일이 생겼다.
   - 처음에는 Figma 가 `-32603` 「The MCP server is only available if your active tab is a design or FigJam file.」로 거절했다. 카탈로그는 쓰이지 않았다. Design 파일 탭을 앞에 둔 뒤 붙었다.
   - 공유 정의로 바꾼 CLI 로 같은 서버(손으로 JSON 을 만들던 빌드)에 다시 붙였다. `tools: 10` 으로 읽었다. 없는 Keeper 는 서버가 403 「caller is not authorized for this Keeper」로 거절했고, 명령은 그 문장을 찍었다. `Bad/Name` 은 보내기 전에 거절했다.
-- 남은 것: TUI(`masc_tui_protocol` 의 `Wire_keeper_context.decode_oauth_login_result`)는 이 답을 따로 읽는다. 모르는 값을 기본값으로 바꾼다. `tool_count` 가 없으면 0, `message` 가 없으면 "Connected", `authorize_url` 이 없으면 무조건 붙음으로 읽는다. `masc_tui_protocol` 은 `masc.keeper_identity` 에 기대지 않는다. TUI store 가 그 타입을 쓰므로 따로 옮긴다.
+- 남은 것:
+  - TUI(`masc_tui_protocol` 의 `Wire_keeper_context.decode_oauth_login_result`)는 이 답을 따로 읽는다. 모르는 값을 기본값으로 바꾼다. `tool_count` 가 없으면 0, `message` 가 없으면 "Connected", `provider_label` 이 없으면 서비스 id, `authorize_url` 이 없으면 무조건 붙음으로 읽는다. `masc_tui_protocol` 은 `masc.keeper_identity` 에 기대지 않고, TUI store 가 그 타입을 쓴다. 그래서 따로 옮긴다.
+  - 대시보드(`dashboard/src/core/keeper-oauth-flow.ts`)도 이 답을 따로 읽는다. 칸 이름은 시험이 문자열로 못 박는다.
+  - 서버에는 `"error"` 를 손으로 적는 거절 답이 아직 많다. 읽는 쪽은 칸 이름이 같으니 그대로 읽는다. 쓰는 쪽을 `Server_refusal.json` 으로 모으는 일은 따로 한다.
 
 ### L4 — 도구 단위 상시 허가 (만들지 않는다)
 

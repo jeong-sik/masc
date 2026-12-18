@@ -1,9 +1,10 @@
 (** The server's answer to a request to attach a Keeper to a declared provider
     ([POST /api/v1/keepers/<keeper>/oauth-login]).
 
-    This module is the one definition of that answer: the server writes it
-    with {!to_json} and [masc identity attach] reads it with {!of_json}, so a
-    field that changes changes for both.
+    The server writes it with {!to_json} and [masc identity attach] reads it
+    with {!of_json}, so a field that changes here changes for both. The
+    dashboard and the TUI decode the same JSON with their own code; the
+    field names are pinned by a test so a rename cannot pass unnoticed.
 
     A provider that needs a browser sign-in answers with the URL to open, and
     nothing is attached until the provider sends the browser back. Any other
@@ -35,8 +36,10 @@ type t =
 val to_json : t -> Yojson.Safe.t
 
 val of_json : Yojson.Safe.t -> (t, string) result
-(** Reads what {!to_json} writes. Any other value is an [Error] that names
-    the first field that did not read. *)
+(** Reads what {!to_json} writes. A value that lacks a field {!to_json}
+    writes, holds it as another JSON type, or carries both shapes' fields is
+    an [Error] naming the first field that did not read. Members {!to_json}
+    does not write are ignored, so a server one field ahead still reads. *)
 
 val lines : t -> string list
 (** [key: value] lines for a terminal. *)

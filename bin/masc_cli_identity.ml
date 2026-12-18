@@ -111,7 +111,10 @@ let attach ~base_path ~port ~keeper ~provider_id =
       | Ok (Remote.Running_server server) ->
         let body = `Assoc [ "provider", `String provider_id ] in
         (match Remote.post_json ~clock server ~path:(attach_path keeper) body with
-         | Error message ->
+         | Error (Remote.Not_acted message) ->
+           Printf.eprintf "%s\nNothing was attached.\n" message;
+           1
+         | Error (Remote.Unanswered message) ->
            Printf.eprintf "%s\n%s\n" message (outcome_unknown ~keeper ~provider_id);
            1
          | Ok (200, answer) -> report_answer ~keeper ~provider_id answer

@@ -247,7 +247,7 @@ let parse_issued_pat_response ~status body =
   if status <> 200
   then (
     let detail =
-      match Server_refusal.sentence_of_body body with
+      match Masc.Refusal_sentence.of_body body with
       | Some sentence -> ": " ^ sentence
       | None -> ""
     in

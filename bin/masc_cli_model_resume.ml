@@ -11,14 +11,11 @@ let response ~expected_imp_directory ~status body =
   let one key fields = match List.filter (fun (name, _) -> name = key) fields with
     | [(_, value)] -> Some value | _ -> None in
   let server_error () =
-    match decoded with
-    | Some (`Assoc fields) ->
-      (match one "error" fields with
-       | Some (`String raw) ->
-         let cleaned = String.trim (Masc.Tui_terminal_text.sanitize_terminal_text raw) in
-         if cleaned = "" then None else Some (bounded_cause cleaned)
-       | _ -> None)
-    | _ -> None in
+    match Masc.Refusal_sentence.of_body body with
+    | Some sentence ->
+      let cleaned = String.trim sentence in
+      if cleaned = "" then None else Some (bounded_cause cleaned)
+    | None -> None in
   match status with
   | 401 | 403 -> Refused "Local operator access was rejected. Sign in again and resume setup."
   | 404 -> Refused "This running server needs an upgrade before model setup can resume. Restart this workspace with the installed MASC version."

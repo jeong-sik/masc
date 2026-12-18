@@ -25,24 +25,35 @@ val find :
     and a local-operator session is available. Every other answer is an
     [Error] that says what holds the workspace and that nothing was saved. *)
 
+type send_error =
+  | Not_acted of string
+      (** The server did not act on the request: the kernel said it no longer
+          holds the workspace before the request was sent, or after a 401 the
+          server refused it with. *)
+  | Unanswered of string
+      (** The connection failed or closed without an answer. The request may
+          have reached the server, so its outcome is unknown. *)
+
+val send_error_message : send_error -> string
+
 val post_json :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
-  path:string -> Yojson.Safe.t -> (int * string, string) result
+  path:string -> Yojson.Safe.t -> (int * string, send_error) result
 (** POST a JSON body to [path] on the server, with the local-operator session.
     Like every request here it asks the kernel first whether [server] still
     holds the workspace, and signs in again once on a 401. [Ok (status, body)]
-    whatever the status; [Error] when the connection fails or closes without
-    an answer, or the server is no longer the one {!find} named.
+    whatever the status.
 
     It sets no time limit of its own. A route that waits on outside work
     bounds that work on the server, where the bound is configured, and
     answers when it ends; a second limit here would only report "unknown"
-    for work the server is still finishing. *)
+    for work the server is still finishing. A server that is alive but never
+    answers keeps the command waiting until it is interrupted. *)
 
 val refusal : action:string -> status:int -> string -> string
 (** The sentence for a non-success answer: [action] names what was refused
     ("the save"), and the server's own sentence follows when the body
-    carries one ({!Server_refusal.sentence_of_body}). *)
+    carries one ([Masc.Refusal_sentence.of_body]). *)
 
 type voice_error =
   | Server_not_running

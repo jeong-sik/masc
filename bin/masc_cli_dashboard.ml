@@ -53,7 +53,7 @@ let request_link ~clock ~origin ~base_path =
   | status ->
     let reason = link_failure ~base_path status in
     Error
-      (match Server_refusal.sentence_of_body response.body with
+      (match Masc.Refusal_sentence.of_body response.body with
        | Some said -> Printf.sprintf "%s (the server said: %s)" reason said
        | None -> reason)
 ;;

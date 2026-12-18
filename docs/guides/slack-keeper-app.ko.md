@@ -66,19 +66,19 @@ Admin 만 할 수 있다.
 2. 「전용 봇 등록」을 누르고 두 토큰을 넣는다.
 3. 저장하면 재시작 없이 붙는다.
 
-「공용 봇 채널·DM 연결을 같이 풀기」는 켜 둔다.
-공용 앱의 채널 묶기나 워크스페이스 DM 묶기가 이 Keeper 를 가리키고 있으면 전용 앱이 켜지지 않는다.
-이미 붙인 뒤 그렇게 됐으면 같은 칸의 「겹치는 공용 연결 해제」를 누른다.
+저장하기 전에 masc 가 Slack 에 두 토큰을 물어본다. Slack 이 받지 않으면 아무것도 바뀌지 않는다.
 
 이 칸은 `<base>/.masc/connectors/slack/apps/<keeper>.toml` 파일(권한 600)을 쓴다. 파일을 직접 써도 된다.
-설정 → 커넥터 → Slack 과 런타임 → 도구 탭은 전용 앱 목록을 보여 주기만 한다.
+직접 쓴 파일은 서버를 다시 켜거나 Slack 커넥터를 껐다가 켤 때 읽는다.
+설정 → 커넥터 → Slack 과 런타임 → 도구 탭은 Keeper 앱 목록을 보여 주기만 한다.
 
 ```toml
 app_token = "xapp-..."
 bot_token = "xoxb-..."
 ```
 
-이 앱이 받는 모든 이벤트는 그 Keeper 에게 간다. 채널 묶기는 필요 없다.
+이 앱이 받는 모든 이벤트는 그 Keeper 에게 간다. 채널을 따로 묶지 않는다.
+Keeper 하나는 자기 앱 하나로만 Slack 에 닿는다. 앱이 없는 Keeper 는 Slack 에 닿지 않는다.
 채널에서 쓰려면 그 채널에 앱을 초대한다(`/invite @앱이름`).
 
 ## 4. Slack 로그인 설정
@@ -194,7 +194,6 @@ Keeper 가 받은 메시지에는 반응이 달려 턴이 어디쯤인지 보인
 
 - 코드는 24시간 동안 한 번 쓴다. 새 코드를 만들어도 앞 코드는 살아 있다.
 - 코드는 만든 Keeper 에게 보낸 DM 에서만 읽는다. 다른 Keeper 의 앱이나 채널에 붙인 코드는 읽지 않는다.
-- 공용 앱을 쓰는 Keeper 는 그 워크스페이스의 DM 묶기가 그 Keeper 를 가리켜야 코드를 받을 수 있다. 그렇지 않으면 손님에게 ID 로 바로 허락한다.
 - 손님 허락은 코드를 만든 사람이 한 것으로 남는다. 코드를 만든 Admin 이 그사이 Admin 이 아니게 됐거나 계정이 꺼졌거나 보류됐으면 코드는 쓰이고 손님은 되지 않는다. 손님은 「손님이 되지 못했어요.」를 받는다.
 - Person Keeper 주인의 계정이 꺼졌거나 보류됐으면 코드를 읽지 않는다. 코드는 그대로 남는다.
 - 이미 Keeper 와 대화할 수 있는 사람이나 이미 손님인 사람이 보낸 코드는 평소 메시지로 간다. 코드는 그대로 남는다.
@@ -308,7 +307,7 @@ Admin 도 다른 사람의 Person Keeper 와는 대화할 수 없다.
 
 - 「@주인」 자리에는 손님을 허락할 수 있는 사람을 멘션한다. Operator Keeper 는 Admin 모두, Person Keeper 는 주인이다.
 - 그중 글쓴이와 같은 워크스페이스에 Slack 계정을 이은 사람만 부른다. 아무도 없으면 「이 Keeper 주인에게」라고 쓴다.
-- 이 앱에 보낸 DM 이 이 Keeper 에게 가지 않으면 「…님에게 손님으로 허락해 달라고 해 주세요.」라고 쓴다. 공용 앱에서 그 워크스페이스의 DM 묶기가 없거나 다른 Keeper 를 가리킬 때다. 서버가 막 켜져 Keeper 앱을 읽는 동안에도 그렇다.
+- 이 앱에 보낸 DM 이 이 Keeper 에게 가지 않으면 「…님에게 손님으로 허락해 달라고 해 주세요.」라고 쓴다. Keeper 앱이 열려 있지 않을 때다. 서버가 막 켜져 Keeper 앱을 읽는 동안이 그렇다.
 - 코드로도 들어올 수 없는 사람은 코드를 받으라는 말을 받지 않는다. 자기 허락이 취소 보류된 손님과, 주인 계정이 꺼졌거나 보류된 Person Keeper 의 손님이 그렇다. 채널 허락만 취소 보류된 채널에서 쓴 사람은 코드 안내를 받는다. 잇지 않은 사람은 첫 문장만, 이은 사람은 「…대화할 수 없습니다.」를 받는다.
 - 손님을 허락할 사람이 아무도 없는 Keeper 에서는 첫 문장만 보인다.
 - masc 주소는 넣지 않는다. 손님 코드는 7번을 본다.
@@ -333,15 +332,15 @@ Admin 도 다른 사람의 Person Keeper 와는 대화할 수 없다.
 - 턴이 되지 않은 채널 글은 Keeper 의 기록에 남고, Keeper 는 깨어나 그 글을 볼지 스스로 정한다(위 「그 밖의 채널 글」).
 - 이 표를 통과한 글도 「누가 대화할 수 있나」를 한 번 더 지난다.
 
-### 앱 방식
+서버 쪽 설정과 상태 값은 [CONNECTOR-CONFIG-SCHEMA.md](../CONNECTOR-CONFIG-SCHEMA.md) 의 Slack 절에 있다.
 
-| | Keeper 전용 앱 (이 문서) | 공용 앱 |
-|---|---|---|
-| 토큰 | `apps/<keeper>.toml` | 서버 환경 변수 `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN` |
-| 어느 Keeper 가 받나 | 늘 그 Keeper | 채널 묶기와 워크스페이스 DM 묶기로 정한다 |
-| 누가 대화할 수 있나 | 같다 | 같다 |
+## 공용 앱을 쓰던 서버
 
-공용 앱 설정은 [CONNECTOR-CONFIG-SCHEMA.md](../CONNECTOR-CONFIG-SCHEMA.md) 의 Slack 절에 있다.
+masc 는 이제 공용 Slack 앱을 열지 않는다. 공용 앱으로 Slack 을 쓰던 서버는 Keeper 마다 앱을 깔아야 다시 Slack 에 닿는다(1~3번).
+
+- 서버 환경의 `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN` 은 읽지 않는다.
+- `<base>/.masc/connectors/slack/` 아래의 `shared_credentials.toml`, Slack 연결 행 파일(`bindings.json`), `direct_messages.json`, `binding_audit.jsonl` 은 읽지 않는다. 운영자가 지워도 된다. masc 는 지우지 않는다.
+- runtime.toml 에 남은 `slack.poll_enabled`, `slack.poll_interval_sec` 줄은 무시한다.
 
 ## 안 될 때
 

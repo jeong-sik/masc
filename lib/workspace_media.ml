@@ -9,13 +9,7 @@ let resolve_path ~base_path reference =
   let store = Attachment_store.create ~base_path in
   match Attachment_store.get_meta_by_sha256 store ~sha256 with
   | Ok (Some meta) -> Ok (Some (Attachment_store.url_of_id meta.id))
-  | Ok None ->
-    (match reference with
-     | Attachment _ -> Ok None
-     | Media_alias _ ->
-       Ok
-         (Keeper_chat_media_store.file_path_of_token ~base_dir:base_path ~token:sha256
-          |> Option.map (fun _ -> Media_ref_scan.media_path sha256)))
+  | Ok None -> Ok None
   | Error error -> Error (Attachment_store.get_error_to_string error)
 ;;
 

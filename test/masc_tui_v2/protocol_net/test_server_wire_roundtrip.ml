@@ -1948,14 +1948,7 @@ let test_wiki_page_embeds_roundtrip () =
       let base_path = config.Masc.Workspace.base_path in
       let slug = "embed-shapes" in
       let sha = String.make 64 'a' in
-      let legacy_dir = Filename.concat base ".masc/media" in
-      mkdir_p legacy_dir;
       let link_sha = String.make 64 'b' in
-      List.iter
-        (fun digest ->
-          Out_channel.with_open_bin (Filename.concat legacy_dir (digest ^ ".png"))
-            (fun channel -> Out_channel.output_string channel "historical media"))
-        [ sha; link_sha ];
       let store = Attachment_store.create ~base_path in
       let canonical =
         match
@@ -2012,7 +2005,7 @@ let test_wiki_page_embeds_roundtrip () =
             |> List.map to_string
           in
           Alcotest.(check (list string))
-            "both explicit missing attachments are reported even when their aliases exist"
+            "every digest without an attachment is reported"
             [ sha; link_sha ] missing
       | Error (_, json) ->
           Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string json));
@@ -2053,9 +2046,9 @@ let test_wiki_page_embeds_roundtrip () =
                  ("![[wiki:missing-page]]",
                   ("obsidian", "wiki missing-page false", None));
                  ("![[media:" ^ sha ^ "|Chart]]",
-                  ("obsidian", "media " ^ sha ^ " " ^ legacy_url, Some "Chart"));
+                  ("obsidian", "media " ^ sha ^ " missing", Some "Chart"));
                  (legacy_url,
-                  ("markdown", "media " ^ sha ^ " " ^ legacy_url, Some "Chart"));
+                  ("markdown", "media " ^ sha ^ " missing", Some "Chart"));
                  ("/api/v1/attachments/att_" ^ sha,
                   ("markdown", "media " ^ sha ^ " missing", Some "Att"));
                  ("![[media:" ^ canonical.id ^ "|Canonical]]",

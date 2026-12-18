@@ -3,9 +3,7 @@
     Model-generated media streamed by AGENT_CORE as
     [MediaDelta { media_type; source }] is stored durably in
     {!Attachment_store} under [<masc_dir>/attachments/] and surfaced via
-    canonical [/api/v1/attachments/att_<sha256>] URLs. Nothing writes
-    [<masc_dir>/media/] any more; files already there are still read by token
-    for [/api/v1/media/<token>]. Non-allowlisted model-generated formats (e.g.
+    canonical [/api/v1/attachments/att_<sha256>] URLs. Non-allowlisted model-generated formats (e.g.
     FLAC, AAC, PCM, video) are preserved via {!Attachment_store.put_opaque} as
     downloadable evidence rather than dropped.
     {!Tool_blob_sweep.sweep_attachments} (also run by
@@ -13,53 +11,13 @@
     sweep runs neither ([Server_tool_blob_sweep]). The voice-clip TTL sweep
     only owns [<masc_dir>/audio]. *)
 
-let media_subdir = "media"
-
 type persist_error =
   | Unsupported_source_type of Agent_core.Types.media_source_kind
   | Invalid_base64 of string
   | Media_too_large of { size_bytes : int; max_bytes : int }
   | Write_failed of string
 
-(* The extensions files in the read-only [media/] folder carry, and the type
-   each is served as. What a media type is (picture, sound, document) is
-   {!Attachment_store}'s table; this one only names the old files. *)
-type stored_extension = {
-  ext : string;
-  content_type : string;
-}
-
-let stored_extensions =
-  [ { ext = "png"; content_type = "image/png" }
-  ; { ext = "jpg"; content_type = "image/jpeg" }
-  ; { ext = "gif"; content_type = "image/gif" }
-  ; { ext = "webp"; content_type = "image/webp" }
-  ; { ext = "mp3"; content_type = "audio/mpeg" }
-  ; { ext = "wav"; content_type = "audio/wav" }
-  ; { ext = "ogg"; content_type = "audio/ogg" }
-  ; { ext = "mid"; content_type = "audio/midi" }
-  ; { ext = "m4a"; content_type = "audio/mp4" }
-  ; { ext = "webm"; content_type = "audio/webm" }
-  ; { ext = "pdf"; content_type = "application/pdf" }
-  ]
-
-let known_storage_exts = List.map (fun stored -> stored.ext) stored_extensions @ [ "bin" ]
-
 let normalize s = String.lowercase_ascii (String.trim s)
-
-let content_type_of_ext ext =
-  let e = normalize ext in
-  match List.find_opt (fun stored -> String.equal stored.ext e) stored_extensions with
-  | Some stored -> stored.content_type
-  | None -> "application/octet-stream"
-
-let media_dir ~base_dir =
-  Filename.concat (Common.masc_dir_from_base_path ~base_path:base_dir) media_subdir
-
-let token_re = Re.compile (Re.Pcre.re "^[a-f0-9]{64}$")
-
-let valid_token token =
-  Re.execp token_re token
 
 let max_raw_bytes () =
   Env_config_keeper.KeeperGeneratedMedia.max_bytes ()
@@ -74,33 +32,6 @@ let validate_raw_size data =
   if size_bytes > max_bytes
   then Error (size_bytes, max_bytes)
   else Ok ()
-
-let regular_file_exists path =
-  try (Unix.stat path).st_kind = Unix.S_REG with
-  | Sys_error _ | Unix.Unix_error _ -> false
-
-(* Resolve a token to its on-disk path by probing the extensions files in the
-   read-only [media/] folder carry. [bin] is last, so known content types win
-   over the opaque fallback. *)
-let file_path_of_token ~base_dir ~token =
-  if not (valid_token token)
-  then None
-  else
-    let dir = media_dir ~base_dir in
-    List.find_map
-      (fun ext ->
-        let path = Filename.concat dir (token ^ "." ^ ext) in
-        if regular_file_exists path then Some path else None)
-      known_storage_exts
-
-let content_type_of_path path =
-  let ext = Filename.extension path in
-  let ext =
-    if String.length ext > 0 && Char.equal ext.[0] '.'
-    then String.sub ext 1 (String.length ext - 1)
-    else ext
-  in
-  content_type_of_ext (String.lowercase_ascii ext)
 
 let put_attachment_meta ~base_dir ~media_type ~data =
   let store = Attachment_store.create ~base_path:base_dir in

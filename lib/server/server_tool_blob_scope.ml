@@ -105,7 +105,6 @@ let workspace =
     ; excluded M.Sweep_record Tool_blob_maintenance.dirname
     ; excluded M.Other_media_store Keeper_memory_postcard_store.dirname
     ; excluded M.Other_media_store Attachment_store.dirname
-    ; excluded M.Other_media_store Keeper_chat_media_store.media_subdir
     ; excluded M.Truncated_copies (Common.keeper_runtime_store_dirname Common.Keeper_trajectories)
     ; excluded M.Operator_config Config_dir_resolver.config_dirname
     ; excluded M.Repository_mirror Config_dir_resolver.repos_dirname
@@ -198,6 +197,10 @@ let workspace =
     (* The person-notes store was deleted; a workspace that ran it still has the
        directory, so the name stays a known writes-no-reference entry. *)
     ; no_reference "keeper_person_notes"
+    (* Nothing reads or writes the old chat media folder; a workspace that ran
+       it still has the directory of media bytes, so the name stays a known
+       writes-no-reference entry. *)
+    ; no_reference "media"
     ; no_reference Keeper_microvm_shim_readiness.recovery_namespace
     ; no_reference Keeper_paused_work_disposition_receipt.store_dirname
     ; no_reference Keeper_secret_projection.secrets_dirname

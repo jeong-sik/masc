@@ -82,7 +82,7 @@ Keeper 가 없거나 바뀌는 동안 새 갈래를 시작하지 않는 규칙�
    파일만 지우면 `Keeper_fork_admission.offer` 의 오류가 메시지 거절이 된다.
 2. fork supervisor 는 저널이 이미 있거나, fork 경로가 있는 운영 Keeper 가 있을 때 시작한다.
    운영 Keeper 가 없는 workspace 에는 저널을 만들지 않는다.
-3. fork 도구는 운영 Keeper 에게만 보인다. 시작은 fork 경로가 있을 때, 조회와 취소는 fork 경로가 있거나 끝나지 않은 갈래가 남아 있을 때 보인다.
+3. fork 도구는 운영 Keeper 에게만 보인다. 시작은 fork 경로가 있을 때 보인다. 조회와 취소는 늘 보인다. 모델이 바뀐 뒤에도 전에 연 갈래를 볼 수 있어야 하고, 턴마다 저널을 읽지 않기 위해서다.
 4. 반응 턴 kill switch 는 패널과 대화에 지금처럼 걸린다. 지금은 파일 판정(`eligible Scoped`) 안에서 보므로, 파일을 지우면서 밖으로 꺼낸다.
 5. 갈래가 될 수 없는 Keeper(운영 Keeper 가 아니거나 fork 경로가 없음)에게 온 패널 초대는 경고 없이 본래 접수로 간다. 지금은 슬롯 0 이 이 일을 했다.
 
@@ -98,7 +98,7 @@ Keeper 가 없거나 바뀌는 동안 새 갈래를 시작하지 않는 규칙�
 ## 4. Rocq
 
 - `Section Enrollment`(`eligible` 과 정리 셋)를 지운다.
-- `dialogue_grant` 에서 파일이 주던 입력을 지운다.
+- `dialogue_grant` 를 지운다. OCaml 은 이 함수와 `eligible` 을 부르지 않았다. 남는 조건(Keeper ID, 반응 턴)은 `Keeper_fork_access` 가 직접 본다.
 - `pick`, `schedule`, `reserve` 에서 자리 수 인자를 지운다. 자리 수에 대한 정리(`within_capacity`, `pass_capacity`, `handoff_capacity_positive`, `handoff_limit_live`)는 지우고, 자리 수를 전제로 둔 정리(`no_idle_slot`, `same_key_fifo`, `no_head_of_line_blocking`, `pass_progress`, `pass_complete`)에서 그 전제를 뺀다.
 - 유예 정리(`next_grace`, `losses`, `allowance_bounds`, `bounded_expirations`, `final_opportunity`)를 지운다.
 - 함께 고칠 곳: `Assumptions.v`, `Extract.v`, `proofs/README.md` 의 정리 수와 설명, `proofs/suites.tsv`.
@@ -111,7 +111,7 @@ Keeper 가 없거나 바뀌는 동안 새 갈래를 시작하지 않는 규칙�
 
 1. 공식 클라이언트 runtime 의 갈래가 계정 자리를 잡는다. 2층에서 Keeper 별 슬롯이 사라지기 전에 한도를 먼저 둔다.
 2. runner 가 자리 수를 세지 않는다. Rocq 의 `pick`·`schedule`·`reserve`·유예 정리, runner, 저장소, `Keeper_fork_preference` 를 함께 바꾼다. 파일의 `slots` 는 이 층에서 켜고 끄는 값으로만 남는다.
-3. 허용 목록 파일을 지운다. `Keeper_fork_policy`, Rocq 의 `Section Enrollment` 와 `dialogue_grant` 입력, §3.1 패널 규칙, §3.3 의 다섯 자리, 대시보드 Fork 카드, `masc inspect-forks` 를 함께 바꾼다. `Keeper_fork_policy.one_destination` 은 허용 목록과 무관한 도우미라 `Keeper_fork_access` 로 옮긴다.
+3. 허용 목록 파일을 지운다. `Keeper_fork_policy`, Rocq 의 `Section Enrollment` 와 `dialogue_grant`, §3.1 패널 규칙, §3.3 의 다섯 자리, 대시보드 Fork 카드, `masc inspect-forks` 를 함께 바꾼다. `Keeper_fork_policy.one_destination` 은 허용 목록과 무관한 도우미라 `Keeper_fork_access` 로 옮긴다.
 4. 안내서를 고치고 `docs/examples/keeper-forks.toml` 을 지운다.
 
 ## 6. 운영 전환

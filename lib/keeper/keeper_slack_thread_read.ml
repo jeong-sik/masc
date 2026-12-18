@@ -77,7 +77,7 @@ let with_writer_teams ~team_of (page : Rest.conversations_replies_ok) =
   { page with Rest.messages = List.map fill page.Rest.messages }
 ;;
 
-let message_json ~writer { Rest.message; files; reactions } : Yojson.Safe.t =
+let message_json ~writer ~channel { Rest.message; files; reactions } : Yojson.Safe.t =
   `Assoc
     ([ "ts", `String message.Rest.ts ]
      @ optional "user_id" message.Rest.user_id
@@ -88,10 +88,11 @@ let message_json ~writer { Rest.message; files; reactions } : Yojson.Safe.t =
      @ optional "thread_ts" message.Rest.thread_ts
      (* As a person reads it in Slack, entities decoded and links as Markdown.
         A mention Slack labelled reads as [@label]; one without a label keeps
-        its wire form, so the mentioned user's id stays readable. *)
+        its wire form, so the mentioned user's id stays readable. A channel
+        mention without a label reads by the name [channel] knows. *)
      @ [ ( "text"
          , `String
-             (Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label)
+             (Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label) ~channel
                 message.Rest.text) ) ]
      @ list_field "files" file_json files
      @ list_field "reactions" reaction_json reactions)
@@ -99,10 +100,11 @@ let message_json ~writer { Rest.message; files; reactions } : Yojson.Safe.t =
 
 (* A thread page and a channel page share every field but the one naming
    the thread. *)
-let page_fields ~mode ~channel_id ~read_of ~writer (page : Rest.conversations_replies_ok) =
+let page_fields ~mode ~channel_id ~read_of ~writer ~channel
+    (page : Rest.conversations_replies_ok) =
   [ "surface", `String "slack"; "mode", `String mode; "channel_id", `String channel_id ]
   @ read_of
-  @ [ "data", `List (List.map (message_json ~writer) page.Rest.messages)
+  @ [ "data", `List (List.map (message_json ~writer ~channel) page.Rest.messages)
     ; "data_count", `Int (List.length page.Rest.messages)
     ; "has_more", `Bool page.Rest.has_more
     ; ( "next_cursor"
@@ -112,17 +114,20 @@ let page_fields ~mode ~channel_id ~read_of ~writer (page : Rest.conversations_re
     ]
 ;;
 
-let result_fields ~channel_id ~thread_ts ~writer page : (string * Yojson.Safe.t) list =
+let result_fields ~channel_id ~thread_ts ~writer ~channel page
+  : (string * Yojson.Safe.t) list
+  =
   page_fields
     ~mode:"thread"
     ~channel_id
     ~read_of:[ "thread_ts", `String (thread_ts_to_string thread_ts) ]
     ~writer
+    ~channel
     page
 ;;
 
-let channel_result_fields ~channel_id ~writer (page : Rest.channel_messages_ok)
+let channel_result_fields ~channel_id ~writer ~channel (page : Rest.channel_messages_ok)
   : (string * Yojson.Safe.t) list
   =
-  page_fields ~mode:"messages" ~channel_id ~read_of:[] ~writer page
+  page_fields ~mode:"messages" ~channel_id ~read_of:[] ~writer ~channel page
 ;;

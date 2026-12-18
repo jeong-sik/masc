@@ -2310,12 +2310,19 @@ let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_cha
   match slack_reaction_channel ~meta requested_channel with
   | Error selection_error -> channel_selection_failure selection_error
   | Ok channel_id ->
-    (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+    (* The app and its token from one snapshot: the page is read with this
+       app's token, so mentions read by this app's channel names. *)
+    (match Slack_apps.route_token ~keeper_name:meta.name with
      | Error token_error ->
        discord_tool_error
          ~code:Tool_args.Auth_required
          ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
-     | Ok token ->
+     | Ok (route, token) ->
+       let app =
+         match route with
+         | Slack_app.Own_app -> Slack_app.Keeper_app { keeper_name = meta.name }
+         | Slack_app.Shared_rows -> Slack_app.Shared
+       in
        let limit =
          Keeper_surface_read.normalize_limit
            (Option.value limit ~default:Keeper_surface_read.default_limit)
@@ -2373,7 +2380,14 @@ let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_cha
                     ~bot_id:message.bot_id))
           in
           Keeper_tool_execution.success
-            (Yojson.Safe.to_string (Tool_args.ok_assoc (fields ~channel_id ~writer page)))))
+            (Yojson.Safe.to_string
+               (Tool_args.ok_assoc
+                  (fields
+                     ~channel_id
+                     ~writer
+                     ~channel:(fun ~channel_id ->
+                       Keeper_slack_channel_names.recall ~app ~channel_id)
+                     page)))))
 ;;
 
 (* What a Slack read of a thread or a channel takes besides its own field:
@@ -2426,8 +2440,8 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
              ~limit
              ?cursor
              ())
-         ~fields:(fun ~channel_id ~writer page ->
-           Keeper_slack_thread_read.result_fields ~channel_id ~thread_ts ~writer page))
+         ~fields:(fun ~channel_id ~writer ~channel page ->
+           Keeper_slack_thread_read.result_fields ~channel_id ~thread_ts ~writer ~channel page))
 ;;
 
 (* [keeper_surface_read] with mode "messages" on Slack: a channel's recent
@@ -2453,8 +2467,8 @@ let handle_slack_channel_read ~(meta : keeper_meta) ~principal ~args =
           ~limit
           ?cursor
           ())
-      ~fields:(fun ~channel_id ~writer page ->
-        Keeper_slack_thread_read.channel_result_fields ~channel_id ~writer page)
+      ~fields:(fun ~channel_id ~writer ~channel page ->
+        Keeper_slack_thread_read.channel_result_fields ~channel_id ~writer ~channel page)
 ;;
 
 (* The emoji are the workspace's, so no channel is chosen: a Keeper reads

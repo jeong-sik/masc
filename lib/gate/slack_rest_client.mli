@@ -602,6 +602,43 @@ val parse_remove_reaction_response :
 (** Classifies a [reactions.remove] response, reading [Retry-After] from its
     headers. *)
 
+(** {1 Channels the bot is in ([users.conversations])} *)
+
+type conversation_type =
+  | Public_channel  (** Needs [channels:read]. *)
+  | Private_channel  (** Needs [groups:read]. *)
+
+type users_conversations_ok = {
+  channels : (string * string) list;
+      (** [(id, name)] of each channel on the page that has both. *)
+  next_cursor : string option;  (** [None] on the last page. *)
+}
+
+val build_users_conversations_request :
+  token:string ->
+  types:conversation_type ->
+  cursor:string option ->
+  string * (string * string) list * string
+(** Pure request builder for [users.conversations], exposed for unit tests. *)
+
+val parse_users_conversations_response :
+  status:int -> body:string -> (users_conversations_ok, error) result
+(** Pure response reader for [users.conversations], exposed for unit tests. *)
+
+val users_conversations :
+  ?clock:_ Eio.Time.clock ->
+  ?timeout_sec:float ->
+  token:string ->
+  types:conversation_type ->
+  cursor:string option ->
+  unit ->
+  (users_conversations_ok, error) result
+(** One page of the non-archived channels of one type that the bot is in.
+    A token without that type's read scope gets [missing_scope] as a typed
+    {!Slack_api} error. On HTTP 429 with a [Retry-After] no longer than the
+    default request timeout, it waits that long once and asks again; a second
+    429 is an {!Http_status}. *)
+
 (** {1 Private file download ([files:read])}
 
     Strict SSRF guard: only HTTPS URLs on [slack.com] or [*.slack.com]

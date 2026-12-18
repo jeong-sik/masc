@@ -1005,7 +1005,7 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
       check (option string) "name stays out of the consent query" None (Uri.get_query_param url "client_name")
   in
   let default = Keeper_oauth_account.default and work = work_account () in
-  login ~account:default "figma" (Some "MASC");
+  login ~account:default "figma" (Some "Claude Code");
   login ~account:default "linear" (Some "MASC");
   (match Server_keeper_oauth.set_client ~base_path ~provider_id:"figma" ~account:work
            ~client_id:"work-app" ~client_secret:None ~scopes:(Some "limited") with
@@ -1046,14 +1046,14 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
     check int "no document on a local-only installation" 404 status;
     login ~account:default "linear" (Some "MASC"));
   cimd := false;
-  login ~account:default "figma" (Some "MASC");
+  login ~account:default "figma" (Some "Claude Code");
   List.iter
     (fun (provider, name) ->
       check bool "undeclared choice refused" true
         (Result.is_error (start ~registration_client_name:name ~account:work provider));
       check bool "refused before discovery" false !discovered;
       check (list string) "no registration on refusal" [] !registered_as)
-    [ "figma", "Claude Code"; "figma", "Codex"; "linear", "unknown" ]
+    [ "figma", "Cursor"; "figma", "Codex"; "linear", "unknown" ]
 ;;
 
 let test_a_refused_registration_names_provider_client_and_next_steps () =
@@ -1094,7 +1094,7 @@ let test_a_refused_registration_names_provider_client_and_next_steps () =
         expected
   in
   check_refusal ~provider_id:"figma" ~status:403 ~body:"Forbidden"
-    ~expected:[ "Figma"; "client_name=\"MASC\""; "redirect_uri="; "HTTP 403"; "pre-approved or allowlisted" ];
+    ~expected:[ "Figma"; "client_name=\"Claude Code\""; "redirect_uri="; "HTTP 403"; "pre-approved or allowlisted" ];
   check_refusal ~provider_id:"linear" ~status:404 ~body:"Not Found"
     ~expected:[ "Linear"; "client_name=\"MASC\""; "redirect_uri="; "HTTP 404"; "does not support RFC 7591" ]
 ;;

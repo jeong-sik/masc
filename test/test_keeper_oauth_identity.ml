@@ -60,8 +60,8 @@ let shipped_figma () =
 let test_a_declaration_may_name_the_registered_client () =
   let module Provider = Keeper_oauth_provider in
   let named = load_or_fail ~file_name:"figma" (shipped_figma ()) in
-  check (Alcotest.list str) "Figma direct login identifies this installation"
-    [ "MASC" ] (Provider.registration_names named);
+  check (Alcotest.list str) "Figma declares the name Figma admits, then its own"
+    [ "Claude Code"; "MASC" ] (Provider.registration_names named);
   check Alcotest.bool "Figma allows missing RFC 9207 callback iss" true
     named.Provider.oauth.allow_missing_callback_iss;
   check (Alcotest.option str) "public server URL" (Some "https://mcp.figma.com/mcp")
@@ -2678,7 +2678,7 @@ let test_figma_confidential_registration () =
       let open Yojson.Safe.Util in
       let json = Yojson.Safe.from_string payload in
       let field key = member key json |> to_string in
-      check str "registered name" (Option.value requested ~default:"MASC") (field "client_name");
+      check str "registered name" (Option.value requested ~default:"Claude Code") (field "client_name");
       check str "registered scope" "mcp:connect" (field "scope");
       check str "confidential registration" "client_secret_post" (field "token_endpoint_auth_method");
       Ok (201, body)

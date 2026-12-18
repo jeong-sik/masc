@@ -35,9 +35,9 @@ label = "서버 URL"
 format = "url"
 help = "지원되는 클라이언트에서 원격 HTTP 서버 주소로 사용하세요."
 
-# Catalog admission is separate from a user's OAuth consent. The guide
-# publishes the application link. Both URLs are public and open on click.
+# Catalog admission is separate from a user's OAuth consent. The guide points a
+# new client to the waitlist form. Both URLs are public and open on click.
 [catalogs.figma]
-notice = "Keeper에 직접 연결하려면 Figma의 MASC 승인이 필요합니다."
+notice = "Figma가 목록에 오른 클라이언트 이름만 받습니다. masc는 그 목록의 Claude Code 이름으로 등록합니다. MASC 이름을 받으려면 옆의 클라이언트 등록 신청을 누르세요."
 guide_url = "https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/"
 request_url = "https://form.asana.com/?d=10497086658021&k=kBG-ejRQTdY8x_H6a4vM3Q"

@@ -230,7 +230,18 @@ val replayable_of_operation : string -> replayable option
     Consumption is the durable one-shot grant. A repeated call after a
     successful replay returns the durable outcome without invoking the effect.
     Consumed-without-outcome after restart is durably settled as
-    {!Indeterminate}; the effect is never run again and the wake can advance. *)
+    {!Indeterminate}; the effect is never run again and the wake can advance.
+
+    A [tool_execute] that asked for [run_in_background] starts in the
+    background, as the model-issued call does
+    ({!Keeper_execute_background.defer}). Its approval is consumed first
+    ({!Keeper_gate.carry_committed_cycle_grant}) and the worker's Gate
+    decision takes that consumption, so no second approval is asked. The
+    outcome is {!Applied} with the start record as its output; the command's
+    end arrives as a tool-result receipt. An approval that cannot be consumed
+    first starts nothing and settles as {!Failed} (or a stale-grant repair). A
+    start the background owner refuses is {!Failed}; one whose acceptance is
+    unknown is {!Indeterminate}. *)
 val replay_approved_effect :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
@@ -273,8 +284,10 @@ val replay_resolution_inputs :
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   Keeper_hitl_resolution_batch.t ->
   resolution_input list
-(** Serial host replay in frozen source order. Each approval spends only its
-    own grant and uses its own captured continuation channel. A repair stops
+(** Serial host replay in frozen source order. A background [tool_execute]
+    is only started here, so later approvals do not wait for it to end. Each
+    approval spends only its own grant and uses its own captured continuation
+    channel. A repair stops
     before later effects, returning the completed prefix and repair input;
     the caller must refuse provider dispatch and retain all wakes. The same
     turn's runtime fallback recovers this vector rather than selecting anew.

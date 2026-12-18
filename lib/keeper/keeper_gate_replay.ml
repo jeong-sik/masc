@@ -1347,15 +1347,16 @@ let replay_approved_effect_with_receipt_using
            ~args
            ())
      | Some Replay_execute ->
-       replay execute_operation execute_args_of_gate_input (fun args ->
+       let run_execute ?defer gate_grant args =
          Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
            ~turn_sandbox_factory
            ~config
            ~meta
            ?continuation_channel
            ?gate_context
-           ~gate_grant:grant
+           ~gate_grant
            ~replay_gate_input:request.input
+           ?defer
            (* The host replays; there is no turn here, so no descriptor can be
               looked up and no tool dispatched. The line is refused rather
               than run as a host program of that name (#32730). *)
@@ -1365,7 +1366,55 @@ let replay_approved_effect_with_receipt_using
               does for a caller that resolved none. *)
            ~result_projection:Tool_output.default_model_projection
            ~args
-           ())
+           ()
+       in
+       (match execute_args_of_gate_input request.input with
+        | Error detail ->
+          replay_execution
+            (Repair_required
+               { operation = execute_operation; stage = Request_decode; detail })
+        | Ok args when not (Keeper_tool_execute_typed_input.requests_background args) ->
+          run_effect execute_operation (fun () -> run_execute grant args)
+        | Ok args ->
+          (* A run the Keeper asked to run in the background starts in the
+             background here too, so it does not hold this turn until it
+             ends. Its Gate decision runs later on the worker, after this
+             replay has settled the approval, so the approval is consumed
+             first and the worker is handed that consumption. A refusal
+             starts nothing; settling retires the approval as the
+             pre-effect failures above do. *)
+          (match
+             Keeper_gate.carry_committed_cycle_grant
+               grant
+               ~base_path:config.base_path
+               ~keeper_name:request.keeper_name
+               ~operation:request.tool_name
+               ~input:request.input
+               ?turn_id:
+                 (Option.bind gate_context (fun current ->
+                    (current () : Keeper_gate.causal_context).turn_id))
+               ?task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
+               ()
+           with
+           | Error refusal ->
+             settle_effect
+               ~operation:execute_operation
+               (Effect_failed
+                  (render_gate_replay_prompt
+                     Prompt_names.keeper_gate_replay_background_start_not_authorized
+                     [ "reason", Keeper_gate.carried_grant_refusal_to_string refusal ]
+                     ~fallback:(Keeper_gate.carried_grant_refusal_to_string refusal)))
+           | Ok carried ->
+             run_effect execute_operation (fun () ->
+               run_execute
+                 ~defer:
+                   (Keeper_execute_background.defer
+                      ?continuation_channel
+                      ~config
+                      ~meta
+                      ~args)
+                 carried
+                 args)))
      | Some Replay_network_read ->
        (match network_read_of_gate_input request.input with
         | Error detail ->

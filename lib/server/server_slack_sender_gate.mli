@@ -78,8 +78,18 @@ val verdict
     text is a live code of {!Server_slack_link_codes.store}, the code is
     spent, the account is linked to the code's person, the writer is told
     whether it was, and the verdict is [Turned_away] with
-    {!Slack_gateway_state.Link_code_sent}, so no turn runs. Any other text
-    is judged as before. Neither the text nor the code is logged. *)
+    {!Slack_gateway_state.Link_code_sent}, so no turn runs.
+
+    Then a direct message from a writer the Keeper answers neither by a link
+    nor by a guest grant ([Not_linked] or [Guest_refused]) is read as a guest
+    code (user decision 2026-12-18): when its trimmed text is a live code of
+    {!Server_slack_guest_codes.store} for [keeper_name], the code is spent,
+    the writer's account is granted as a guest of the Keeper with the code's
+    taker as the author ({!Authz_slack_guest.grant}), the writer is told
+    whether it was, and the verdict is [Turned_away] with
+    {!Slack_gateway_state.Guest_code_sent}. Their next message reaches the
+    Keeper as a guest's. Any other text is judged as before. Neither the
+    text nor a code is logged. *)
 val gate
   :  path:'paths path
   -> tell:(string -> unit)

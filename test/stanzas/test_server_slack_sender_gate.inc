@@ -9,7 +9,8 @@
 ; guest's answer is posted with. A person's reaction on the bot's message
 ; opens a turn in that message's thread. The verdict of each decision on each path
 ; is checked without the gateway. A link code sent by direct message links
-; the writer's account to the person who took it. A message that names no
+; the writer's account to the person who took it, and a guest code sent the
+; same way makes the writer a guest of the Keeper. A message that names no
 ; writer's workspace gets the one users.info names. No network.
 ;
 ; There is no (action ...) field, so the targeted CI runner builds the
@@ -24,6 +25,7 @@
   slack_guest_gateway_cases
   slack_reaction_turn_cases
   slack_link_code_gateway_cases
+  slack_guest_code_gateway_cases
   slack_sender_team_lookup_cases)
  (libraries alcotest masc masc.keeper_chat_operations masc_test_deps slack_id_token_fixture
   ptime ptime.clock yojson))

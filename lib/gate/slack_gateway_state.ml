@@ -191,6 +191,7 @@ type ignored_reason =
   | Sender_not_allowed
   | Sender_unjudged
   | Link_code_sent
+  | Guest_code_sent
 
 type ingress_receipt = Durable_accepted | Intentionally_ignored of ignored_reason
 type ingress_refusal = Retryable_refusal of string

@@ -76,11 +76,13 @@ val add_slack_link_routes
 (** The routes of {!Slack_guest_routes} with the judgment of the server: the
     person of a browser session may change a Keeper when
     [Keeper_access.check] admits that session at [Private_mutate], with the
-    role and the narrowing read in the same state and no PAT. *)
+    role and the narrowing read in the same state and no PAT. Its guest codes
+    are {!Server_slack_guest_codes.store}, which the Slack gateway redeems. *)
 val slack_guest_routes : Login_routes.t -> Slack_guest_routes.t
 
-(** Registers [GET] and [POST] of {!Slack_guest_routes.path} and [DELETE]
-    under {!Slack_guest_routes.entry_prefix}, each as
+(** Registers [GET] and [POST] of {!Slack_guest_routes.path}, [DELETE]
+    under {!Slack_guest_routes.entry_prefix} and [POST] of
+    {!Slack_guest_routes.code_path}, each as
     [Self_authenticated Browser_session]. *)
 val add_slack_guest_routes
   :  Slack_guest_routes.t

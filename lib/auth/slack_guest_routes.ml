@@ -12,10 +12,12 @@ let ( let* ) = Result.bind
 type t =
   { login : Login_routes.t
   ; may_change : Authz_state.t -> Authz_browser_session.signed_in -> Engine_name.t -> bool
+  ; codes : Slack_guest_codes.store
   }
 
 let path = "/api/v1/auth/keepers/slack-guests"
 let entry_prefix = path ^ "/"
+let code_path = "/api/v1/auth/keepers/slack-guest-codes"
 let keeper_member = "keeper"
 let kind_member = "kind"
 let team_member = "team_id"
@@ -23,6 +25,8 @@ let slack_user_member = "slack_user_id"
 let channel_member = "channel_id"
 let grant_id_member = "grant_id"
 let revocation_pending_member = "revocation_pending"
+let code_member = "code"
+let expires_at_ms_member = "expires_at_ms"
 let person_kind = "person"
 let channel_kind = "channel"
 
@@ -197,6 +201,17 @@ let grant_request body =
     Error grant_shape
 ;;
 
+let code_shape = {|the body is not {"keeper": "..."}|}
+
+let code_request body =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
+  | `Assoc [ (keeper_name, `String keeper) ] when String.equal keeper_name keeper_member ->
+    Result.map (fun engine_name -> engine_name, ()) (engine_name_of keeper)
+  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error code_shape
+;;
+
 let grant_id_of text =
   Result.map_error
     (fun error -> "the grant id is refused: " ^ Authz_id.error_to_string error)
@@ -274,6 +289,23 @@ let grant t request ~body =
      | Ok grant_id ->
        R.json R.Ok_200 [ grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) ]
      | Error error -> failed error)
+;;
+
+(* ---- a guest code ---- *)
+
+(* The author comes from the session alone, and the Keeper from the body once
+   the session may change it: no request takes a code in another person's
+   name, or for a Keeper its person may not change. *)
+let code t request ~body =
+  match acting_on t request ~parse:(fun () -> code_request body) with
+  | Error answer -> answer
+  | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, (_ : S.t), engine_name, ()) ->
+    let now = t.login.R.now () in
+    let guest_code = Slack_guest_codes.issue t.codes ~now ~author:user_id ~engine_name in
+    let expires_at_ms =
+      R.ms_of now + Float.to_int (Ptime.Span.to_float_s Slack_guest_codes.lifetime *. 1000.)
+    in
+    R.json R.Ok_200 [ code_member, `String guest_code; expires_at_ms_member, `Int expires_at_ms ]
 ;;
 
 (* ---- the revocation ---- *)

@@ -56,9 +56,9 @@ Slack 의 답을 직접 확인했다(2026-12-18, `groups:read` 가 없는 Keeper
 ### D1. 권한은 앱이 열릴 때 `auth.test` 응답 헤더에서 읽어 앱 상태에 적는다
 
 - `Slack_rest_client.auth_test` 는 `Masc_http_client.post_response_sync` 로 부른다. `x-oauth-scopes` 헤더(대소문자 무시)를 쉼표로 나누고 앞뒤 공백을 뗀다.
-- 결과는 `granted_scopes : string list option` 이다. 헤더가 없으면 `None`(모름)이다. 빈 목록으로 바꾸지 않는다.
+- 결과는 `granted_scopes : string list option` 이다. 헤더가 없으면 `None`(모름)이다. 헤더가 비어 있으면 `Some []` 이다. 둘을 섞지 않는다.
 - 공유 앱과 Keeper 앱 모두 `auth.test` 가 성공한 바로 그 자리에서 `Slack_apps.set_granted_scopes app scopes` 를 부른다. Keeper 앱은 `bots.info` 보다 먼저 적는다. `bots.info` 는 `users:read` 가 없으면 실패하고 앱이 닫힌다. 그때도 무슨 권한이 있는지는 보여야 한다. 값이 바뀌면 알린다(`set_workspace_id` 와 같은 규칙).
-- 앱을 열 때 먼저 지난 목록을 지운다. 공유 앱은 `State.clear_workspace_id` 옆에서, Keeper 앱은 `upsert_keeper_app`·`set_keeper_apps` 가 항목을 새로 만들 때 지운다. 그래야 토큰을 바꾼 앱에 옛 토큰의 권한이 남지 않는다.
+- 앱을 열 때 지난 목록이 남지 않는다. 공유 앱은 `start_supervised_shared_gateway` 가 `State.clear_workspace_id` 옆에서 지운다. Keeper 앱은 열리기 전에 항목이 이미 새것이다. `upsert_keeper_app` 이 그 앱의 항목을 지우고, 서버가 시작할 때는 `begin_keeper_app_load` 가 공유 앱 말고 모두 비운다. 그래서 토큰을 바꾼 앱에 옛 토큰의 권한이 남지 않는다.
 - `slack_app_row` 에 `granted_scopes` 를 더한다. 닫힌 앱, 남은 행이 있는 앱을 포함해 `keeper_app_row` 의 모든 갈래가 채운다. REST JSON(`slack_app_row_json`)과 GraphQL `grantedScopes: [String!]`(null 가능)에 같이 낸다. 두 보기가 어긋나지 않게 둔다.
 - 서버는 권한 이름으로 갈래를 나누지 않는다. Slack 이 말한 것을 그대로 옮길 뿐이다. 그래서 닫힌 variant 로 만들지 않는다. masc 가 모르는 권한도 Slack 은 준다.
 - Keeper 앱은 토큰을 다시 저장하면 `reload_keeper_app_locked` 가 앱을 다시 열고 `auth.test` 를 다시 부른다. 운영자가 Slack 에서 권한을 더한 뒤 앱을 다시 저장하면 목록이 새로 적힌다. 공유 앱도 토큰을 저장하면 연결을 새로 연다.

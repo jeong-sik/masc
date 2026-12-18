@@ -73,23 +73,25 @@ related: []
 "same_recording": {
   "type": "array",
   "items": {"type": "string", "maxLength": 128},
-  "maxItems": 2,
-  "uniqueItems": true
+  "minItems": 1,
+  "maxItems": 2
 }
 ```
+
+같은 ID 를 두 번 적으면 방송국이 받지 않는다. MASC 호스트의 도구 스키마는 `uniqueItems` 를 받지 않아서 방송국이 직접 확인한다.
 
 도구 설명에는 한 문장만 더한다. 「같은 녹음의 다른 서비스 곡 ID 를 `radio_search` 결과에서 골라 적는다. 라이브·뮤직비디오·리마스터처럼 확실하지 않으면 적지 않는다.」
 
 ### 4.2 방송국이 확인하는 것
 
-진행자가 도구를 부를 때 확인한다. 원고도 제출할 때 확인한다. 검수가 끝나 대기열에 들어갈 때는 편집자가 부르므로, 그때 확인하면 진행자가 결과를 보지 못한다.
+진행자가 도구를 부를 때 확인하고 결과를 응답으로 돌려준다. 원고는 제출할 때와 `reselect` 할 때 돌려준다. 검수가 끝나 대기열에 들어갈 때는 편집자가 부르므로 진행자가 그 결과를 보지 못한다. 그때는 같은 규칙으로 한 번 더 확인해 §4.3 의 행에 적는다.
 
 | 확인 | 어기면 남기는 이유 |
 |---|---|
 | 카탈로그(`tracks`)에 있는 곡이다 | `not_in_catalog` |
 | 고른 곡과 다르다 | `same_as_pick` |
 | 출처가 `apple_music` 또는 `youtube` 다 | `source` |
-| 출처마다 하나뿐이다 | `second_of_source` |
+| 출처마다 하나뿐이다. 고른 곡의 출처도 하나로 센다 | `second_of_source` |
 | 고른 곡과 초 단위 길이 차이가 `same_recording_seconds` 이하다 | `length` |
 
 - 받지 않은 ID 가 있어도 곡은 고른 대로 들어간다. 응답의 `same_recording` 에 받은 ID 와 받지 않은 ID·이유를 돌려준다. 곡 고르기를 막지 않는다.
@@ -99,32 +101,29 @@ related: []
 
 ### 4.3 저장
 
-고르기 하나에 행 하나를 둔다. 짝을 적지 않은 고르기도 행을 둔다. §5 의 분모가 된다.
+곡 구간 하나에 행 하나를 둔다. 짝을 적지 않은 고르기도 행을 둔다. §5 의 분모가 된다.
 `CREATE TABLE IF NOT EXISTS` 로 만들어서 옛 데이터베이스를 옮기는 코드가 없다.
 
 ```sql
 CREATE TABLE IF NOT EXISTS pick_recordings (
-    segment_id TEXT UNIQUE REFERENCES segments(id),
-    script_id TEXT UNIQUE REFERENCES radio_scripts(script_id),
+    segment_id TEXT PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
     track_id TEXT NOT NULL,      -- 진행자가 고른 곡
     accepted_json TEXT NOT NULL, -- 받은 ID 목록
     refused_json TEXT NOT NULL,  -- 받지 않은 ID 와 이유(§4.2 표의 이유)
     declared_by TEXT NOT NULL,
-    declared_at REAL NOT NULL,
-    CHECK (segment_id IS NOT NULL OR script_id IS NOT NULL)
+    declared_at REAL NOT NULL
 );
 ```
 
-- 즉흥 소개와 대기 답은 곡 구간을 만들 때 `segment_id` 로 적는다.
-- 원고 소개는 제출할 때 `script_id` 로 적는다. `reselect` 는 그 원고의 행을 새 곡과 새 선언으로 바꿔 쓴다. 그래서 A → B → A 로 돌아와도 옛 A 의 짝이 되살아나지 않는다.
-- 원고가 대기열에 들어가 곡 구간이 생기면, 같은 트랜잭션에서 그 행에 `segment_id` 를 채운다. 행의 `track_id` 가 구간의 곡과 다르면 채우지 않는다.
+- 행은 곡 구간을 대기열에 넣는 트랜잭션에서 적는다. 즉흥 소개, `radio_play`, 대기 답, 승인된 원고가 모두 이 자리를 지난다. 그때 카탈로그로 다시 확인한다.
+- 원고 소개는 짝을 원고 사본(`copy.same_recording`)에 함께 둔다. 사본은 판마다 따로 저장된다. 승인된 원고가 대기열에 들어갈 때 사본이 그대로 `speak` 로 가서 위 행이 생긴다. 원고용 표는 따로 두지 않는다.
+- `reselect` 는 옛 곡의 짝을 사본에서 지우고 새 선언만 둔다. 곡을 빼는 `drop_track` 도 짝을 지운다. 그래서 A → B → A 로 돌아와도 옛 A 의 짝이 되살아나지 않는다.
 - 짝은 고르기 하나에만 붙는다. 같은 영상을 다음에 고르면 진행자가 다시 적는다.
 - 카탈로그 전체에 붙이지 않는 이유: 틀린 선언이 다음 방송에 퍼지지 않는다. 지우는 도구도 필요 없다. 다시 적는 비용은 §5 로 잰다.
-- JSON 칸은 쓸 때 타입으로 검사하고, 읽을 때 모양이 다르면 그 행의 짝을 쓰지 않는다.
 
 ### 4.4 페이지까지 가는 길
 
-- `store.other_recordings` 가 지금 곡 구간의 `pick_recordings` 행을 읽어, `track_id` 가 구간의 곡과 같으면 받은 ID 를 `[[recordings]]` 묶음과 합쳐 돌려준다. 같은 ID 는 한 번만 나온다.
+- `store.other_recordings` 가 지금 곡 구간의 `pick_recordings` 행을 읽어, `track_id` 가 구간의 곡과 같으면 받은 ID 를 `[[recordings]]` 묶음 뒤에 붙인다. 묶음이 이미 가진 서비스의 선언은 붙이지 않는다. 운영자 선언이 먼저다.
 - 진행자 선언은 `_recording_sets` 의 「길이가 같아야 한다」를 거치지 않는다. 대신 내보낼 때 카탈로그에서 다시 찾아 `same_recording_seconds` 로 확인한다. 그 사이 카탈로그에서 지워졌거나 길이가 바뀐 곡은 뺀다.
 - `station.toml` 을 읽지 못하면 지금처럼 `[[recordings]]` 짝을 거둔다. 진행자 선언도 함께 거둔다. 길이 값을 모르기 때문이다.
 - `/on-air` 의 `track.alternatives` 모양은 그대로다. 페이지 코드는 바꾸지 않는다.
@@ -142,14 +141,14 @@ CREATE TABLE IF NOT EXISTS pick_recordings (
 `addons/radio/` 에 보고서 하나를 둔다. 셋을 센다.
 
 - **짝 비율**: `pick_recordings` 의 행 중 방송된 구간(`segments.started_at` 있음)에서, 고른 곡이 YouTube·Spotify 이고 받은 ID 에 Apple Music 곡이 있는 비율. 분모는 진행자의 고르기뿐이다. 방송국이 스스로 고른 곡(대기 채움, 예비곡, 낭독 칸 곡)은 행이 없어서 들어가지 않는다.
-- **거른 선언**: `refused_json` 의 이유별 수, `length` 이유의 길이 차이 분포. §7 Q1 의 근거다.
+- **거른 선언**: `refused_json` 의 이유별 수, `length` 이유의 길이 차이 분포. §7 Q1 의 근거다. 원고는 승인되어 대기열에 들어간 판의 선언만 센다.
 - **Apple 로 들은 시간**: `listener_hours` 에서 `apple = 1` 인 시간 중 `source = 'apple_music'` 인 비율. 지금은 0이다. 이 표는 시간·출처 단위라서 진행자 선언으로 들은 것과 Apple 곡을 바로 고른 것을 나누지 못한다. 바로 고른 Apple 곡은 72시간에 3회라서 보고서에 그 수를 함께 적는다.
 
 게시 뒤 사흘 기록을 보고 세 숫자를 운영자에게 보고한다. 성공 기준은 숫자를 보고 운영자가 정한다. 이 RFC 는 기준을 미리 정하지 않는다.
 
 ## 6. 단계
 
-1. 구현 PR 하나: 표, 네 도구의 칸과 확인, 원고에서 구간으로 옮겨 적기, `other_recordings` 합치기, `station.toml` 값, 길이 없는 Apple 결과 빼기, 보고서, 시험, README(영·한), 진행자 스킬 문서의 한 문장.
+1. 구현 PR 하나: 표, 네 도구의 칸과 확인, 원고 사본에 짝 두기, `other_recordings` 합치기, `station.toml` 값, 길이 없는 Apple 결과 빼기, 보고서, 시험, README(영·한). 진행자에게 주는 설명은 도구 스키마의 칸 설명 하나로 끝낸다. 스킬 문서는 고치지 않는다.
    확인: 선언한 Apple 곡이 `/on-air` 의 `alternatives` 에 나온다. 1초 차이는 나오고 2초 차이는 응답에 `length` 로 나온다. 로컬·보관함 ID 는 `source` 로 나온다. `reselect` A → B → A 뒤 옛 짝이 나오지 않는다. `station.toml` 을 읽지 못하면 짝이 나오지 않는다.
 2. 운영 게시. 게시는 운영자에게 묻는다.
 3. 사흘 뒤 §5 보고.

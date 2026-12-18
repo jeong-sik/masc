@@ -200,16 +200,16 @@ export async function showWaitNotification(wait: WaitNotification, stillWaits: (
   }
   // Only an active worker can show; one still installing leaves it to the page.
   if (registration !== null && registration.active !== null) {
+    await closeWaitNotices(registration, wait.path)
+    if (!stillWaits()) return false
     try {
-      await closeWaitNotices(registration, wait.path)
-      if (!stillWaits()) return false
       // A click reaches the worker, which brings a dashboard window forward.
       await registration.showNotification(wait.title, options)
       if (stillWaits()) return true
       await closeWaitNotices(registration, wait.path)
       return false
     } catch {
-      return false
+      // The worker showed nothing: the page shows it below.
     }
   }
   const api = notificationApi()

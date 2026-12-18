@@ -64,7 +64,15 @@ export function readWaitPath(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const rest = value.slice(ROUTE.workInbox.length)
   const inInbox = value.startsWith(ROUTE.workInbox) && (rest === '' || rest.startsWith('/') || rest.startsWith('?'))
-  return inInbox ? value : null
+  const segments = (value.split('?')[0] ?? '').split('/')
+  return inInbox && !segments.some(isDotSegment) ? value : null
+}
+
+/** A `.` or `..` segment, written plainly or with `%2e` as the URL Standard
+ *  reads it: `/work/inbox/../lanes` names no Inbox item. */
+function isDotSegment(segment: string): boolean {
+  const plain = segment.toLowerCase().replaceAll('%2e', '.')
+  return plain === '.' || plain === '..'
 }
 
 /** A notice's data when it is a wait's, else null: other notices keep theirs. */

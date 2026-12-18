@@ -3,13 +3,9 @@
     AGENT_CORE streams model-generated media as [MediaDelta { media_type; source }];
     the keeper-chat bridge stores it in {!Attachment_store} (origin
     [Model_generated], retention [Durable]) and surfaces it by its
-    [/api/v1/attachments/att_<sha256>] URL. Nothing writes [<masc_dir>/media/]
-    any more; files already there are still read by token through
-    {!file_path_of_token} and served by [GET /api/v1/media/<token>]. *)
-
-(** Directory name under [<masc_dir>/] holding legacy read-compatible generated
-    media files served by [GET /api/v1/media/<token>]. *)
-val media_subdir : string
+    [/api/v1/attachments/att_<sha256>] URL. What a media type is (picture,
+    sound, document) is {!Attachment_store}'s table:
+    [Attachment_store.mime_of_string] and [Attachment_store.media_kind_of_mime]. *)
 
 type persist_error =
   | Unsupported_source_type of Agent_core.Types.media_source_kind
@@ -17,28 +13,9 @@ type persist_error =
   | Media_too_large of { size_bytes : int; max_bytes : int }
   | Write_failed of string
 
-(** The type a file in the read-only [media/] folder is served as, by its
-    extension (no leading dot); unknown -> ["application/octet-stream"]. What
-    a media type is (picture, sound, document) is {!Attachment_store}'s
-    table: [Attachment_store.mime_of_string] and
-    [Attachment_store.media_kind_of_mime]. *)
-val content_type_of_ext : string -> string
-
-(** Content-type for an on-disk media file, derived from its extension. Used by
-    the serve route. *)
-val content_type_of_path : string -> string
-
-(** [true] iff [token] is a well-formed store token (64-char lowercase hex).
-    Guards the serve route path parameter; the token is not a bearer capability. *)
-val valid_token : string -> bool
-
 (** Encoded-carrier budget for live stream accumulation. Gives base64 expansion
     headroom over {!max_raw_bytes}. *)
 val max_wire_bytes : unit -> int
-
-(** [file_path_of_token ~base_dir ~token] is the on-disk path of the stored media
-    for [token], or [None] if the token is malformed, absent, or reaped. *)
-val file_path_of_token : base_dir:string -> token:string -> string option
 
 (** [persist_result ~base_dir ~media_type ~data] writes raw [data] into
     {!Attachment_store} (origin [Model_generated], retention [Durable]) and

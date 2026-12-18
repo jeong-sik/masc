@@ -1221,21 +1221,7 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                     ; fallback_block = None
                     })))
      | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
-     | Ok None ->
-       (match Keeper_chat_media_store.file_path_of_token ~base_dir:base_path ~token:sha256 with
-        | None -> Error Not_stored
-        | Some path ->
-          (match load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path with
-           | Some bytes ->
-             Ok
-               { dedup_key = "att:" ^ sha256
-               ; filename = Filename.basename path
-               ; title
-               ; content_type = Keeper_chat_media_store.content_type_of_path path
-               ; bytes
-               ; fallback_block = None
-               }
-           | None -> Error Not_stored)))
+     | Ok None -> Error Not_stored)
 
 (* The file the reply carries, or [None] with the reason logged. *)
 let reply_attachment ~base_path ~keeper_name ~title token =

@@ -377,7 +377,7 @@ module KeeperGeneratedMedia : sig
   val max_bytes_env : string
   val max_bytes_toml_key : string
 
-  (** Raw generated-media byte budget for durable store and serve, clamped to
+  (** Raw generated-media byte budget for the durable store, clamped to
       [1, 50 MiB]. *)
   val max_bytes : unit -> int
 end

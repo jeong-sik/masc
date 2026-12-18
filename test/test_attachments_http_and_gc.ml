@@ -881,10 +881,7 @@ let test_gc_scope_non_halt_and_reachability () =
       Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_orphan
       |> Result.get_ok
     in
-    (* Also create .masc/media/ directory owned by Keeper_chat_media_store to verify it never halts GC *)
     let masc_dir = Common.masc_dir_from_base_path ~base_path in
-    let legacy_media_dir = Filename.concat masc_dir Masc.Keeper_chat_media_store.media_subdir in
-    Fs_compat.mkdir_p legacy_media_dir;
     (* Reference m_chat inside keeper_chat/k1.jsonl *)
     let chat_dir = Filename.concat masc_dir Masc.Keeper_chat_store.chat_dirname in
     Fs_compat.mkdir_p chat_dir;
@@ -907,7 +904,7 @@ let test_gc_scope_non_halt_and_reachability () =
      | Ok entries ->
        let names = List.map Tool_blob_maintenance.unclassified_entry_to_string entries in
        Alcotest.(check (list string))
-         "no unclassified entries with attachments/, media/, and board_comments.jsonl"
+         "no unclassified entries with attachments/ and board_comments.jsonl"
          []
          names
      | Error err -> Alcotest.fail (Tool_blob_maintenance.error_to_string err));

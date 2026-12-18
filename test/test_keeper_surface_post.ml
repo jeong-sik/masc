@@ -39,7 +39,12 @@ let target_pp fmt = function
 
 let target : SP.post_target testable = testable target_pp ( = )
 
-let resolve = SP.resolve_target
+(* A Keeper without a Slack app; the Slack tests name their own reach. *)
+let resolve =
+  SP.resolve_target ~slack_reach:(Channel_gate_slack_state.Unreachable Slack_app.No_app_file)
+
+let own_app = Channel_gate_slack_state.Through_own_app { team_id = "T1" }
+let resolve_slack ~slack_reach = SP.resolve_target ~surface:"slack" ~slack_reach
 
 (* ── resolve_target ─────────────────────────────────────────────── *)
 
@@ -209,42 +214,40 @@ let test_discord_foreign_channel_id_is_error () =
         (Astring.String.is_infix ~affix:"999" message)
   | Ok _ -> fail "foreign channel_id must not resolve"
 
-let test_slack_unbound_is_error () =
-  match
-    resolve ~surface:"slack" ~channel_id:None
-      ~bound_discord_channels:[] ~bound_slack_channels:[] ()
-  with
+let test_slack_without_an_open_own_app_is_error () =
+  let refused label ~affix slack_reach =
+    match resolve_slack ~slack_reach ~channel_id:(Some "C0AAA") () with
+    | Error message ->
+        check bool label true (Astring.String.is_infix ~affix message)
+    | Ok _ -> fail (label ^ ": the post resolved")
+  in
+  refused "no app file" ~affix:"no Slack app of its own"
+    (Channel_gate_slack_state.Unreachable Slack_app.No_app_file);
+  refused "an app file that did not start" ~affix:"did not start"
+    (Channel_gate_slack_state.Unreachable
+       (Slack_app.App_not_started (Slack_app.Missing_token Slack_app.Bot_token)))
+
+let test_slack_own_app_takes_a_channel_id () =
+  (match resolve_slack ~slack_reach:own_app ~channel_id:None () with
+   | Error message ->
+       check bool "asks for channel_id" true
+         (Astring.String.is_infix ~affix:"pass channel_id" message)
+   | Ok _ -> fail "a post with no channel and no conversation resolved");
+  check (result target string) "a channel id"
+    (Ok (SP.To_slack { channel_id = "C0AAA"; thread_ts = None; blocks = None }))
+    (resolve_slack ~slack_reach:own_app ~channel_id:(Some " C0AAA ") ());
+  match resolve_slack ~slack_reach:own_app ~channel_id:(Some "#general") () with
   | Error message ->
-      check bool "names the unbound condition" true
-        (Astring.String.is_infix ~affix:"no Slack channel binding" message)
-  | Ok _ -> fail "unbound slack must not resolve"
+      check bool "a name is no id" true
+        (Astring.String.is_infix ~affix:"not a Slack channel or DM id" message)
+  | Ok _ -> fail "a channel name resolved"
 
-let test_slack_single_binding_resolves_implicitly () =
-  check (result target string) "single slack binding"
-    (Ok (SP.To_slack { channel_id = "C123456"; thread_ts = None; blocks = None }))
-    (resolve ~surface:"slack" ~channel_id:None
-       ~bound_discord_channels:[] ~bound_slack_channels:[ "C123456" ] ())
-
-let test_slack_multiple_bindings_require_channel_id () =
-  (match
-     resolve ~surface:"slack" ~channel_id:None
-       ~bound_discord_channels:[] ~bound_slack_channels:[ "AAA"; "BBB" ] ()
-   with
-  | Error message ->
-      check bool "lists bound slack channels" true
-        (Astring.String.is_infix ~affix:"AAA, BBB" message)
-  | Ok _ -> fail "ambiguous slack binding must not resolve");
-  check (result target string) "explicit channel_id picks one"
-    (Ok (SP.To_slack { channel_id = "BBB"; thread_ts = None; blocks = None }))
-    (resolve ~surface:"slack" ~channel_id:(Some "BBB")
-       ~bound_discord_channels:[] ~bound_slack_channels:[ "AAA"; "BBB" ] ())
-
-let test_slack_continuation_selects_exact_bound_channel () =
+let test_slack_continuation_selects_its_channel () =
   let continuation_channel =
     match
       Keeper_continuation_channel.slack ~sender_team_id:None
         ~team_id:(Some "team")
-        ~channel_id:"BBB"
+        ~channel_id:"C0BBB"
         ~thread_ts:(Some "thread")
         ~user_id:"user"
     with
@@ -254,31 +257,18 @@ let test_slack_continuation_selects_exact_bound_channel () =
   check (result target string) "typed Slack continuation channel keeps its thread"
     (Ok
        (SP.To_slack
-          { channel_id = "BBB"; thread_ts = Some "thread"; blocks = None }))
-    (resolve ~surface:"slack" ~channel_id:None ~continuation_channel
-       ~bound_discord_channels:[] ~bound_slack_channels:[ "AAA"; "BBB" ] ());
+          { channel_id = "C0BBB"; thread_ts = Some "thread"; blocks = None }))
+    (resolve_slack ~slack_reach:own_app ~channel_id:None ~continuation_channel ());
   check (result target string)
     "explicit continuation channel also keeps its thread"
     (Ok
        (SP.To_slack
-          { channel_id = "BBB"; thread_ts = Some "thread"; blocks = None }))
-    (resolve ~surface:"slack" ~channel_id:(Some "BBB") ~continuation_channel
-       ~bound_discord_channels:[] ~bound_slack_channels:[ "AAA"; "BBB" ] ());
+          { channel_id = "C0BBB"; thread_ts = Some "thread"; blocks = None }))
+    (resolve_slack ~slack_reach:own_app ~channel_id:(Some "C0BBB") ~continuation_channel ());
   check (result target string)
     "explicit different channel posts to its root, not a foreign thread"
-    (Ok (SP.To_slack { channel_id = "AAA"; thread_ts = None; blocks = None }))
-    (resolve ~surface:"slack" ~channel_id:(Some "AAA") ~continuation_channel
-       ~bound_discord_channels:[] ~bound_slack_channels:[ "AAA"; "BBB" ] ())
-
-let test_slack_foreign_channel_id_is_error () =
-  match
-    resolve ~surface:"slack" ~channel_id:(Some "ZZZ")
-      ~bound_discord_channels:[] ~bound_slack_channels:[ "AAA" ] ()
-  with
-  | Error message ->
-      check bool "names the rejected slack id" true
-        (Astring.String.is_infix ~affix:"ZZZ" message)
-  | Ok _ -> fail "foreign slack channel_id must not resolve"
+    (Ok (SP.To_slack { channel_id = "C0AAA"; thread_ts = None; blocks = None }))
+    (resolve_slack ~slack_reach:own_app ~channel_id:(Some "C0AAA") ~continuation_channel ())
 
 let test_missing_native_origin_and_unknown_surface_are_errors () =
   List.iter
@@ -426,7 +416,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
   Fun.protect
     ~finally:(fun () ->
       Channel_gate_discord_state.unregister_thread ~thread_id:"discord-thread-9";
-      Channel_gate_slack_state.clear_workspace_id ();
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
       Fs_compat.remove_tree base_path)
     (fun () ->
        if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -636,17 +626,21 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        in
        check bool "MIDI voice message fails before any effect" true
          (failed_before_effect midi_voice_result);
-       Channel_gate_slack_state.record_workspace_id "T-SLACK-99";
-       (match
-          Channel_gate_slack_state.bind ~channel_id:"C-SLACK-1"
-            ~keeper_name:meta.name ~actor_name:"test"
+       Slack_apps.set_keeper_apps ~folder_problems:[]
+         [ meta.name, Slack_apps.Starting { bot_token = "own-replay" } ];
+       (let bot : Slack_app.bot_identity =
+          { bot_user_id = "UREPLAYBOT"; team_id = "T-SLACK-99"; bot_app_id = "AREPLAY1"
+          ; bot_name = None; team_name = None }
+        in
+        match
+          Slack_apps.claim_keeper_hello ~keeper_name:meta.name ~bot ~app_id:(Some bot.bot_app_id)
         with
-        | Ok (_ : Yojson.Safe.t) -> ()
-        | Error detail -> fail detail);
+        | Ok () -> ()
+        | Error (_ : Slack_app.identity_rejection) -> fail "the hello did not open the app");
        let slack_cont =
          Keeper_continuation_channel.slack ~sender_team_id:None
            ~team_id:(Some "T-SLACK-77")
-           ~channel_id:"C-SLACK-1"
+           ~channel_id:"CSLACK1"
            ~thread_ts:(Some "1700000000.000100")
            ~user_id:"U123ABC"
          |> Result.get_ok
@@ -656,13 +650,13 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            { input =
                `Assoc
                  [ "connector", `String "slack"
-                 ; "channel_id", `String "C-SLACK-1"
+                 ; "channel_id", `String "CSLACK1"
                  ; "thread_ts", `String "1700000000.000100"
                  ; "content", `String "reply in slack thread"
                  ; "blocks", `List []
                  ; "mention_user_ids", `List []
                  ]
-           ; channel_id = "C-SLACK-1"
+           ; channel_id = "CSLACK1"
            ; thread_ts = Some "1700000000.000100"
            ; content = "reply in slack thread"
            ; blocks = []
@@ -766,14 +760,14 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
               (Some "discord-thread-9") thread_id
           | _ -> fail "expected Discord surface on persisted row");
          check (option string) "Slack conversation_id preserved"
-           (Some "slack:channel:C-SLACK-1")
+           (Some "slack:channel:CSLACK1")
            slack_row.conversation_id;
          (match slack_row.surface with
           | Some
               (Masc.Surface_ref.Slack
                  { team_id; channel_id; channel_name = _; thread_ts }) ->
             check (option string) "Slack team_id" (Some "T-SLACK-77") team_id;
-            check string "Slack channel_id" "C-SLACK-1" channel_id;
+            check string "Slack channel_id" "CSLACK1" channel_id;
             check (option string) "Slack thread_ts"
               (Some "1700000000.000100") thread_ts
           | _ -> fail "expected Slack surface on persisted row")
@@ -1078,7 +1072,7 @@ let test_thread_args_and_approved_input () =
    Keeper just started; a thread of another channel stays refused. *)
 let test_a_bound_channels_thread_takes_a_post () =
   let resolve parent =
-    SP.resolve_target ~surface:"discord" ~channel_id:(Some "900")
+    resolve ~surface:"discord" ~channel_id:(Some "900")
       ~discord_thread_parent:(fun channel_id ->
         if String.equal channel_id "900" then parent else None)
       ~bound_discord_channels:[ "100" ] ()
@@ -1311,36 +1305,26 @@ let test_reaction_channel_comes_from_the_conversation () =
          (Masc.Keeper_tool_in_process_runtime.replay_connector_thread_with_outcome
             ~config ~meta approved_thread))
 
-(* RFC a-slack-app-is-one-keepers-agent §3.1 and reactions.add: a Slack
-   reaction reaches a bound channel and the DM this turn came from, never
-   another DM. The gate is Manual, so an accepted reaction waits there and
-   names exactly the channel, message and emoji Slack will receive. *)
-let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
+(* reactions.add through the Keeper's own app (RFC
+   a-keeper-has-its-own-slack-app §3.6): a Slack reaction reaches any channel
+   or DM id the app belongs to, and Slack enforces membership. The gate is
+   Manual, so an accepted reaction waits there and names exactly the channel,
+   message and emoji Slack will receive. *)
+let test_slack_reaction_goes_through_the_keepers_own_app () =
   let base_path = Filename.temp_dir "surface-react-slack-" "" in
   Masc_test_deps.with_workspace base_path
-  @@ fun () ->
-  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "")
   @@ fun () ->
   Eio_main.run @@ fun env ->
   Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
   Fun.protect
     ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
       Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
       Fs_compat.remove_tree base_path)
     (fun () ->
        if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
        let config = Masc.Workspace.default_config base_path in
        ignore (Masc.Workspace.init config ~agent_name:(Some "reaction-test"));
-       let expect label = function
-         | Ok (_ : Yojson.Safe.t) -> ()
-         | Error detail -> failf "%s: %s" label detail
-       in
-       expect "channel row"
-         (Channel_gate_slack_state.bind ~channel_id:"C123" ~keeper_name:"alice"
-            ~actor_name:"test");
-       expect "direct-messages row"
-         (Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"
-            ~keeper_name:"alice" ~actor_name:"test");
        let meta =
          match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
          | Ok meta -> meta
@@ -1355,20 +1339,22 @@ let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
-       let continuation = function
+       Slack_apps.set_keeper_apps ~folder_problems:[]
+         [ "alice", Slack_apps.Starting { bot_token = "own-alice" } ];
+       let bot : Slack_app.bot_identity =
+         { bot_user_id = "UOWNBOT1"; team_id = "T123"; bot_app_id = "AOWNAPP1"; bot_name = None; team_name = None }
+       in
+       (match Slack_apps.claim_keeper_hello ~keeper_name:"alice" ~bot ~app_id:(Some bot.bot_app_id) with
+        | Ok () -> ()
+        | Error (_ : Slack_app.identity_rejection) -> fail "the hello did not open alice's app");
+       let dm_turn =
+         match
+           Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
+             ~direct_messages_team_id:"T123" ~team_id:(Some "T123") ~channel_id:"D777"
+             ~thread_ts:None ~user_id:"U1"
+         with
          | Ok channel -> channel
          | Error detail -> fail detail
-       in
-       let dm_turn =
-         continuation
-           (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
-              ~direct_messages_team_id:"T123" ~team_id:(Some "T123") ~channel_id:"D777"
-              ~thread_ts:None ~user_id:"U1")
-       in
-       let channel_turn =
-         continuation
-           (Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T123") ~channel_id:"C123"
-              ~thread_ts:None ~user_id:"U1")
        in
        let react ?continuation_channel ?(surface = "slack") fields =
          Masc.Keeper_tool_in_process_runtime.handle_surface_react_with_outcome ~config ~meta
@@ -1421,18 +1407,16 @@ let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
        waits "a reaction in the DM this turn came from" (react ~continuation_channel:dm_turn []);
        check (list string) "the DM, the ts and the emoji name wait for approval"
          [ input "D777" ] (queued ());
-       refused "another DM" ~reason:"is not bound to keeper"
-         (react ~continuation_channel:dm_turn [ "channel_id", `String "D888" ]);
-       refused "the DM from a channel turn" ~reason:"is not bound to keeper"
-         (react ~continuation_channel:channel_turn [ "channel_id", `String "D777" ]);
-       refused "an unbound channel" ~reason:"is not bound to keeper"
-         (react [ "channel_id", `String "C999" ]);
-       refused "a surface without reactions" ~reason:"takes no reaction"
-         (react ~surface:"telegram" []);
-       waits "the only bound channel" (react []);
+       waits "a channel the app is in" (react [ "channel_id", `String "C123" ]);
        check (list string) "each reaction keeps its own channel"
          [ input "C123"; input "D777" ] (queued ());
-       (* The rows are read again when an approved reaction runs. *)
+       refused "a channel name" ~reason:"is not a Slack channel or DM id"
+         (react [ "channel_id", `String "#general" ]);
+       refused "no channel and no conversation" ~reason:"channel_id is required"
+         (react []);
+       refused "a surface without reactions" ~reason:"takes no reaction"
+         (react ~surface:"telegram" []);
+       (* The app is read again when an approved reaction runs. *)
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
@@ -1441,35 +1425,26 @@ let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
          | Ok reaction -> reaction
          | Error detail -> fail detail
        in
-       refused "an approved DM reaction reaches the connector" ~reason:"no Slack bot token"
-         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome ~config ~meta
-            ~continuation_channel:dm_turn approved);
-       expect "unbind the direct-messages row"
-         (Channel_gate_slack_state.unbind_direct_messages ~team_id:"T123" ~actor_name:"test" ());
-       refused "a DM row unbound since approval" ~reason:"is not bound to keeper"
+       Slack_apps.set_keeper_apps ~folder_problems:[] [];
+       refused "an approved reaction of a Keeper whose app is gone"
+         ~reason:"no Slack app of its own"
          (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome ~config ~meta
             ~continuation_channel:dm_turn approved))
 
-(* An Own_app Keeper can queue a post to any valid Slack channel id while its
-   app is open, but Replay_slack_post must re-validate the target against the
-   Keeper's current Slack route after approval: if the Keeper switches to
-   Shared_rows (own app removed/stopped) before replay, an unbound channel must
-   fail closed as Proven_pre_effect without invoking Slack HTTP or falling back
-   to SLACK_BOT_TOKEN. *)
+(* A Keeper can queue a post to any valid Slack channel id while its own app
+   is open, but Replay_slack_post re-validates the target after approval: a
+   Keeper whose app is gone or not verified when the replay runs fails closed
+   as Proven_pre_effect without invoking Slack HTTP. *)
 let test_slack_post_replay_revalidates_route_after_approval () =
   let base_path = Filename.temp_dir "surface-post-slack-replay-" "" in
   Masc_test_deps.with_workspace base_path
-  @@ fun () ->
-  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "shared-test")
   @@ fun () ->
   Eio_main.run @@ fun env ->
   Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      Slack_apps.set_connection
-        (Slack_app.Keeper_app { keeper_name = "alice" })
-        Slack_gateway_state.Disconnected;
+      Slack_apps.set_connection ~keeper_name:"alice" Slack_gateway_state.Disconnected;
       Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
       Fs_compat.remove_tree base_path)
     (fun () ->
@@ -1556,16 +1531,9 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        check bool "Own_app replay completed" true
          (own_app_result.disposition = Tool_result.Completed ());
        check bool "Own_app replay invoked sender" true !sent_while_own_app;
-       (* Before replay, alice loses her Own_app (switched to Shared_rows with
-          only CBOUND1 bound). Replaying COTHER99 must fail closed before any
-          Slack HTTP call and never fall back to SLACK_BOT_TOKEN. *)
+       (* Before replay, alice's app file is gone. Replaying COTHER99 must
+          fail closed before any Slack HTTP call. *)
        Slack_apps.set_keeper_apps ~folder_problems:[] [];
-       (match
-          Channel_gate_slack_state.bind ~channel_id:"CBOUND1"
-            ~keeper_name:"alice" ~actor_name:"test"
-        with
-        | Ok (_ : Yojson.Safe.t) -> ()
-        | Error detail -> fail detail);
        let refused_pre_effect label ~reason (result : Masc.Keeper_tool_execution.t) =
          (match result.disposition, result.failure_effect_disposition with
           | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
@@ -1585,13 +1553,13 @@ let test_slack_post_replay_revalidates_route_after_approval () =
                Ok ())
            replay
        in
-       check bool "switched Shared_rows replay does not send" false !sent_after_switch;
+       check bool "replay without an app does not send" false !sent_after_switch;
        refused_pre_effect
-         "Own_app -> Shared_rows replay to unbound COTHER99 (with sender)"
-         ~reason:"is not bound to this keeper"
+         "replay to COTHER99 without an app (with sender)"
+         ~reason:"no Slack app of its own"
          switched_sender_result;
-       (* Production path (no ~slack_send override, SLACK_BOT_TOKEN set) also
-          refuses before touching Slack HTTP. *)
+       (* The production path (no ~slack_send override) also refuses before
+          touching Slack HTTP. *)
        let switched_prod_result =
          Masc.Keeper_tool_in_process_runtime.replay_connector_post_with_outcome
            ~config
@@ -1599,8 +1567,8 @@ let test_slack_post_replay_revalidates_route_after_approval () =
            replay
        in
        refused_pre_effect
-         "Own_app -> Shared_rows replay to unbound COTHER99 (production path)"
-         ~reason:"is not bound to this keeper"
+         "replay to COTHER99 without an app (production path)"
+         ~reason:"no Slack app of its own"
          switched_prod_result;
        (* Unreachable Own_app (Verifying) also fails closed before any send. *)
        Slack_apps.set_keeper_apps ~folder_problems:[]
@@ -1968,7 +1936,7 @@ let test_slack_files_args_and_replay () =
   refused "eleventh Slack file" (decode [ distinct 11 ]);
   let slack_input files =
     Masc.Keeper_connector_post_replay.connector_post_gate_input
-      ~connector:"slack" ~channel_id:"C-FILES" ~content:"차트 공유해요"
+      ~connector:"slack" ~channel_id:"CFILES" ~content:"차트 공유해요"
       ~mention_user_ids:[ "U123ABC" ] ~thread_ts:"1700000000.000100"
       ~blocks:[] ~slack_files:files ()
   in
@@ -1980,7 +1948,7 @@ let test_slack_files_args_and_replay () =
      check bool "approved Slack files keep order" true
        (files = SP.Slack_files (id 'b', [ id 'a' ]));
      check (option string) "call summary names file count"
-       (Some "slack C-FILES: 차트 공유해요 (+2 files)")
+       (Some "slack CFILES: 차트 공유해요 (+2 files)")
        (Masc.Keeper_connector_post_replay.connector_post_call_summary replay)
    | Ok _ -> fail "Slack post decoded as another connector"
    | Error detail -> fail detail);
@@ -1994,7 +1962,9 @@ let test_slack_files_args_and_replay () =
   @@ fun () ->
   Eio_main.run @@ fun env ->
   Fun.protect
-    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Fs_compat.remove_tree base_path)
     (fun () ->
        if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
        let config = Masc.Workspace.default_config base_path in
@@ -2072,22 +2042,27 @@ let test_slack_files_args_and_replay () =
         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
           fail "combining custom blocks with attachment_ids must fail Proven_pre_effect");
-       (match
-          Channel_gate_slack_state.bind ~channel_id:"C-FILES"
-            ~keeper_name:meta.name ~actor_name:"test"
+       Slack_apps.set_keeper_apps ~folder_problems:[]
+         [ meta.name, Slack_apps.Starting { bot_token = "own-files" } ];
+       (let bot : Slack_app.bot_identity =
+          { bot_user_id = "UFILESBOT"; team_id = "T1"; bot_app_id = "AFILES1"
+          ; bot_name = None; team_name = None }
+        in
+        match
+          Slack_apps.claim_keeper_hello ~keeper_name:meta.name ~bot ~app_id:(Some bot.bot_app_id)
         with
-        | Ok (_ : Yojson.Safe.t) -> ()
-        | Error detail -> fail detail);
+        | Ok () -> ()
+        | Error (_ : Slack_app.identity_rejection) -> fail "the hello did not open the app");
        let slack_cont =
          Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T1")
-           ~channel_id:"C-FILES" ~thread_ts:(Some "1700000000.000100")
+           ~channel_id:"CFILES" ~thread_ts:(Some "1700000000.000100")
            ~user_id:"U123ABC"
          |> Result.get_ok
        in
        let replay files =
          Masc.Keeper_tool_in_process_runtime.Replay_slack_post
            { input = slack_input files
-           ; channel_id = "C-FILES"
+           ; channel_id = "CFILES"
            ; thread_ts = Some "1700000000.000100"
            ; content = "차트 공유해요"
            ; blocks = []
@@ -2127,7 +2102,7 @@ let test_slack_files_args_and_replay () =
          true
          (!observed
           = Some
-              ( "C-FILES"
+              ( "CFILES"
               , Some "1700000000.000100"
               , "<@U123ABC>\n차트 공유해요"
               , [ ("chart.png", "image/png") ] ));
@@ -2344,7 +2319,7 @@ let test_resolve_explicit_thread_ts_wins_over_continuation () =
     match
       Keeper_continuation_channel.slack ~sender_team_id:None
         ~team_id:(Some "team")
-        ~channel_id:"BBB"
+        ~channel_id:"C0BBB"
         ~thread_ts:(Some "continuation-thread")
         ~user_id:"user"
     with
@@ -2354,25 +2329,23 @@ let test_resolve_explicit_thread_ts_wins_over_continuation () =
   check (result target string) "explicit thread_ts wins"
     (Ok
        (SP.To_slack
-          { channel_id = "BBB"
+          { channel_id = "C0BBB"
           ; thread_ts = Some "explicit-thread"
           ; blocks = None
           }))
-    (resolve ~surface:"slack" ~channel_id:None ~continuation_channel
-       ~requested_thread_ts:"explicit-thread"
-       ~bound_discord_channels:[] ~bound_slack_channels:[ "BBB" ] ())
+    (resolve_slack ~slack_reach:own_app ~channel_id:None ~continuation_channel
+       ~requested_thread_ts:"explicit-thread" ())
 
 let test_resolve_explicit_thread_ts_without_continuation () =
   check (result target string) "explicit thread_ts travels alone"
     (Ok
        (SP.To_slack
-          { channel_id = "AAA"
+          { channel_id = "C0AAA"
           ; thread_ts = Some "explicit-thread"
           ; blocks = None
           }))
-    (resolve ~surface:"slack" ~channel_id:None
-       ~requested_thread_ts:"explicit-thread"
-       ~bound_discord_channels:[] ~bound_slack_channels:[ "AAA" ] ())
+    (resolve_slack ~slack_reach:own_app ~channel_id:(Some "C0AAA")
+       ~requested_thread_ts:"explicit-thread" ())
 
 
 (* ── resolve_bound_channel_reference ─────────────────────────────── *)
@@ -2523,181 +2496,9 @@ let test_slack_session_args_and_gate_input () =
        ])
 ;;
 
-let test_slack_session_shared_rows_routing_and_replay () =
-  let base_path = Filename.temp_dir "surface-slack-session-shared-" "" in
-  Masc_test_deps.with_workspace base_path
-  @@ fun () ->
-  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-test"))
-  @@ fun () ->
-  Eio_main.run @@ fun env ->
-  Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
-  Fun.protect
-    ~finally:(fun () ->
-      Masc.Keeper_chat_slack.For_testing.clear_session_closed
-        ~keeper_name:"alice" ~channel_id:"D777" ~thread_ts:"1712345678.000100";
-      Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
-      Fs_compat.remove_tree base_path)
-    (fun () ->
-       if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
-       let config = Masc.Workspace.default_config base_path in
-       ignore (Masc.Workspace.init config ~agent_name:(Some "slack-session-test"));
-       let expect label = function
-         | Ok (_ : Yojson.Safe.t) -> ()
-         | Error detail -> failf "%s: %s" label detail
-       in
-       expect "channel row"
-         (Channel_gate_slack_state.bind ~channel_id:"C123" ~keeper_name:"alice"
-            ~actor_name:"test");
-       expect "direct-messages row"
-         (Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"
-            ~keeper_name:"alice" ~actor_name:"test");
-       let meta =
-         match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
-         | Ok meta -> meta
-         | Error detail -> fail detail
-       in
-       (match Masc.Keeper_meta_store.replace_snapshot config meta with
-        | Ok () -> ()
-        | Error detail -> fail detail);
-       (match Masc.Keeper_approval_queue.install_persistence ~base_path with
-        | Ok (_ : Masc.Keeper_approval_queue_result.install_report) -> ()
-        | Error error ->
-          fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
-       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
-        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
-        | Error detail -> fail detail);
-       let continuation = function
-         | Ok channel -> channel
-         | Error detail -> fail detail
-       in
-       let dm_turn =
-         continuation
-           (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
-              ~direct_messages_team_id:"T123" ~team_id:(Some "T123")
-              ~channel_id:"D777" ~thread_ts:(Some "1712345678.000100") ~user_id:"U1")
-       in
-       let channel_turn =
-         continuation
-           (Keeper_continuation_channel.slack ~sender_team_id:None
-              ~team_id:(Some "T123") ~channel_id:"C123"
-              ~thread_ts:(Some "1712345678.000200") ~user_id:"U1")
-       in
-       let call ?continuation_channel fields =
-         Masc.Keeper_tool_in_process_runtime.handle_surface_slack_session_with_outcome
-           ~config ~meta ?continuation_channel ~args:(`Assoc fields) ()
-       in
-       let refused label ~reason (result : Masc.Keeper_tool_execution.t) =
-         (match result.disposition, result.failure_effect_disposition with
-          | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
-          | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
-            failf "%s: not refused before any effect: %s" label result.raw_output);
-         check bool (label ^ ": refused by that check") true
-           (Astring.String.is_infix ~affix:reason result.raw_output)
-       in
-       let waits label (result : Masc.Keeper_tool_execution.t) =
-         match result.disposition with
-         | Tool_result.Deferred () -> ()
-         | Tool_result.Completed () | Tool_result.Failed _ ->
-           failf "%s did not wait at the gate: %s" label result.raw_output
-       in
-       let queued () =
-         match
-           Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-             ~base_path:config.base_path
-         with
-         | Error error ->
-           fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
-         | Ok entries ->
-           List.sort String.compare
-             (List.map
-                (fun entry -> Yojson.Safe.to_string (Yojson.Safe.Util.member "input" entry))
-                entries)
-       in
-       waits "rename active DM session"
-         (call ~continuation_channel:dm_turn
-            [ "action", `String "rename"; "title", `String "배포 점검" ]);
-       waits "close active channel session"
-         (call ~continuation_channel:channel_turn [ "action", `String "close" ]);
-       let expected_dm_rename =
-         Yojson.Safe.to_string
-           (SS.gate_input
-              { channel_id = "D777"
-              ; thread_ts = "1712345678.000100"
-              ; action = SS.Rename { title = "배포 점검" }
-              })
-       in
-       let expected_channel_close =
-         Yojson.Safe.to_string
-           (SS.gate_input
-              { channel_id = "C123"
-              ; thread_ts = "1712345678.000200"
-              ; action = SS.Close
-              })
-       in
-       check (list string) "queued gate inputs pin channel, thread_ts, and action"
-         (List.sort String.compare [ expected_dm_rename; expected_channel_close ])
-         (queued ());
-       refused "another DM" ~reason:"is not bound to keeper"
-         (call ~continuation_channel:dm_turn
-            [ "action", `String "close"
-            ; "channel_id", `String "D888"
-            ; "thread_ts", `String "1712345678.000100"
-            ]);
-       refused "unbound channel" ~reason:"is not bound to keeper"
-         (call
-            [ "action", `String "close"
-            ; "channel_id", `String "C999"
-            ; "thread_ts", `String "1712345678.000100"
-            ]);
-       refused "different bound channel without explicit thread_ts"
-         ~reason:"thread_ts is required"
-         (call ~continuation_channel:dm_turn
-            [ "action", `String "close"; "channel_id", `String "C123" ]);
-       waits "different bound channel with explicit thread_ts"
-         (call ~continuation_channel:dm_turn
-            [ "action", `String "close"
-            ; "channel_id", `String "C123"
-            ; "thread_ts", `String "1712345678.000999"
-            ]);
-       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
-        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
-        | Error detail -> fail detail);
-       let exec_calls = ref [] in
-       let exec ~token control =
-         exec_calls := (token, control) :: !exec_calls;
-         Ok ()
-       in
-       let close_dm : SS.session_control =
-         { channel_id = "D777"; thread_ts = "1712345678.000100"; action = SS.Close }
-       in
-       let result =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
-           ~config ~meta ~continuation_channel:dm_turn ~exec close_dm
-       in
-       (match result.disposition with
-        | Tool_result.Completed () -> ()
-        | Tool_result.Deferred () | Tool_result.Failed _ ->
-          failf "approved DM close failed: %s" result.raw_output);
-       check int "exec called once" 1 (List.length !exec_calls);
-       check string "shared bot token used" ("xoxb-" ^ "shared-test")
-         (fst (List.hd !exec_calls));
-       check bool "close marks session closed for active turn adapter" true
-         (Masc.Keeper_chat_slack.For_testing.is_session_closed
-            ~keeper_name:"alice" ~channel_id:"D777" ~thread_ts:"1712345678.000100");
-       expect "unbind direct-messages row"
-         (Channel_gate_slack_state.unbind_direct_messages ~team_id:"T123"
-            ~actor_name:"test" ());
-       refused "DM unbound since approval" ~reason:"is not bound to keeper"
-         (Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
-            ~config ~meta ~continuation_channel:dm_turn ~exec close_dm);
-       check int "unbound replay never invokes exec" 1 (List.length !exec_calls))
-;;
-
 let test_slack_session_own_app_routing_and_exec () =
   let base_path = Filename.temp_dir "surface-slack-session-own-app-" "" in
   Masc_test_deps.with_workspace base_path
-  @@ fun () ->
-  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-ignored"))
   @@ fun () ->
   Eio_main.run @@ fun env ->
   Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
@@ -2713,8 +2514,7 @@ let test_slack_session_own_app_routing_and_exec () =
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name = "alice" })
-        Slack_gateway_state.Disconnected;
+      Slack_apps.set_connection ~keeper_name:"alice" Slack_gateway_state.Disconnected;
       Masc.Keeper_chat_slack.For_testing.clear_session_closed
         ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500";
       Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
@@ -2805,6 +2605,23 @@ let test_slack_session_own_app_routing_and_exec () =
           failf "Slack Rejected must fail as Proven_pre_effect: %s" err_res.raw_output);
        check bool "failed close does not mark session closed" false
          (Masc.Keeper_chat_slack.For_testing.is_session_closed
+            ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500");
+       let closed_res =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
+           ~config ~meta
+           ~exec:(fun ~token _control ->
+             seen_tokens := token :: !seen_tokens;
+             Ok ())
+           rejected_close
+       in
+       (match closed_res.disposition with
+        | Tool_result.Completed () -> ()
+        | Tool_result.Deferred () | Tool_result.Failed _ ->
+          failf "Own_app close replay failed: %s" closed_res.raw_output);
+       check (list string) "the close also uses the app's own token"
+         [ "xoxb-alice-own"; "xoxb-alice-own" ] !seen_tokens;
+       check bool "a sent close marks the session closed for the turn adapter" true
+         (Masc.Keeper_chat_slack.For_testing.is_session_closed
             ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500"))
 ;;
 
@@ -2835,16 +2652,12 @@ let () =
             test_mismatched_continuation_does_not_select_channel;
           test_case "foreign channel_id is an error" `Quick
             test_discord_foreign_channel_id_is_error;
-          test_case "slack unbound is an error" `Quick
-            test_slack_unbound_is_error;
-          test_case "slack single binding resolves implicitly" `Quick
-            test_slack_single_binding_resolves_implicitly;
-          test_case "slack multiple bindings require channel_id" `Quick
-            test_slack_multiple_bindings_require_channel_id;
-          test_case "Slack continuation selects exact bound channel" `Quick
-            test_slack_continuation_selects_exact_bound_channel;
-          test_case "slack foreign channel_id is an error" `Quick
-            test_slack_foreign_channel_id_is_error;
+          test_case "slack without an open own app is an error" `Quick
+            test_slack_without_an_open_own_app_is_error;
+          test_case "slack own app takes a channel id" `Quick
+            test_slack_own_app_takes_a_channel_id;
+          test_case "Slack continuation selects its channel" `Quick
+            test_slack_continuation_selects_its_channel;
           test_case "missing native origin and unknown surface are errors" `Quick
             test_missing_native_origin_and_unknown_surface_are_errors;
         ] );
@@ -2887,8 +2700,8 @@ let () =
             test_a_bound_channels_thread_takes_a_post;
           test_case "a reaction channel comes from the conversation" `Quick
             test_reaction_channel_comes_from_the_conversation;
-          test_case "a Slack reaction reaches bound channels and the turn's DM" `Quick
-            test_slack_reaction_reaches_bound_channels_and_the_turns_dm;
+          test_case "a Slack reaction goes through the Keeper's own app" `Quick
+            test_slack_reaction_goes_through_the_keepers_own_app;
           test_case "attachment_ids and as_voice_message decode closes its domain" `Quick
             test_discord_files_args_decode;
           test_case "approved Discord input carries a reply target" `Quick
@@ -2932,8 +2745,6 @@ let () =
         [
           test_case "args and gate input roundtrip and validation" `Quick
             test_slack_session_args_and_gate_input;
-          test_case "Shared_rows routing, gate pinning, replay and session close" `Quick
-            test_slack_session_shared_rows_routing_and_replay;
           test_case "Own_app routing, own token execution and rejected error disposition" `Quick
             test_slack_session_own_app_routing_and_exec;
         ] );

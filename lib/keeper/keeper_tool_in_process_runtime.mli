@@ -265,8 +265,8 @@ val handle_surface_react_with_outcome
   -> unit
   -> Keeper_tool_execution.t
 (** [keeper_surface_react]: one emoji reaction on a Discord message in a bound
-    channel or a thread under one, or on a Slack message in a bound channel or
-    in the DM this turn came from ([reactions.add]). It does not end the
+    channel or a thread under one, or on a Slack message in a channel or DM
+    the Keeper's own app belongs to ([reactions.add]). It does not end the
     turn. *)
 
 val handle_surface_post_with_outcome

@@ -50,14 +50,12 @@ description = """
 Omit this to reply in the channel the message you are answering came from — it \
 defaults to that channel, which is the usual case for replying to a mention. \
 Set it only to post to a different channel than the one in hand. It names a \
-channel, never the surface: a bound Discord or Slack channel id, or that \
-channel's name (with or without a leading '#') — not the word 'discord' or \
-'slack'. A Keeper with its own Slack app posts to any Slack channel or DM \
-its app belongs to, and must pass the Slack channel or DM id (C..., G..., or \
-D...) rather than a channel name. A name resolves to the bound channel's id \
-automatically for shared-app Slack bindings and Discord; the channel must be \
-bound and have received at least one message so its name is known. \
-Unresolvable references are rejected."""
+channel, never the surface — not the word 'discord' or 'slack'. On Discord it \
+is a bound channel id, or that channel's name (with or without a leading \
+'#'); a name resolves to the bound channel's id once the channel has received \
+at least one message. On Slack the Keeper posts through its own Slack app to \
+any channel or DM the app belongs to, and passes the Slack channel or DM id \
+(C..., G..., or D...), never a name. Unresolvable references are rejected."""
 
 [[params]]
 name = "mention_user_ids"

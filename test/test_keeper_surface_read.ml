@@ -269,12 +269,10 @@ let test_cursor_absent_when_page_empty () =
    wrong is refused with the post-shaped error JSON instead of a silent
    zero-row page. Without bindings the cases above keep the pure,
    unverified projection. *)
-let slack_rows ?(channels = []) ?(direct_messages = []) ?app_not_started () =
-  Channel_gate_slack_state.Through_rows
-    { channels; direct_messages; app_not_started }
+let no_slack_app = Channel_gate_slack_state.Unreachable Slack_app.No_app_file
 
 let bindings =
-  { SR.slack = slack_rows (); discord = [ "9876543210" ]
+  { SR.slack = no_slack_app; discord = [ "9876543210" ]
   ; discord_servers = [] }
 
 let contains s sub =
@@ -284,21 +282,21 @@ let contains s sub =
   in
   go 0
 
-let test_unbound_connector_label_is_error () =
+let test_keeper_without_a_slack_app_cannot_read_slack () =
   let error =
     refused
       (respond ~bindings ~surface:"slack" ~cursor:None ~next_cursor:None
          discord_fixture)
   in
-  check bool "error names the label" true (contains error "surface slack");
-  check bool "error names the binding state" true
-    (contains error "no bound channels there (slack: [none]")
+  check bool "error names the label" true (contains error "surface slack is unreachable");
+  check bool "error names the reason" true
+    (contains error "no Slack app of its own")
 
 (* A Keeper bound only to a server still has Discord lanes to read, and one
    with neither a channel nor a server has none. *)
 let test_server_binding_keeps_the_discord_lane_readable () =
   let server_only =
-    { SR.slack = slack_rows (); discord = []
+    { SR.slack = no_slack_app; discord = []
     ; discord_servers = [ "5550001" ] }
   in
   let json =
@@ -308,7 +306,7 @@ let test_server_binding_keeps_the_discord_lane_readable () =
   in
   check bool "the lane reads" true (to_int (member "lane_row_count" json) > 0);
   let nothing =
-    { SR.slack = slack_rows (); discord = []; discord_servers = [] }
+    { SR.slack = no_slack_app; discord = []; discord_servers = [] }
   in
   let error =
     refused
@@ -316,24 +314,6 @@ let test_server_binding_keeps_the_discord_lane_readable () =
          discord_fixture)
   in
   check bool "the hint names servers too" true (contains error "discord servers: [none]")
-
-(* RFC a-slack-app-is-one-keepers-agent §3.1: a Keeper bound only by a
-   Slack direct-messages row still has a Slack lane to read. *)
-let test_direct_messages_row_keeps_the_slack_lane_readable () =
-  let slack_fixture =
-    [ msg ~ts:1.0 ~lane:"slack" ~speaker:(external_speaker "U123")
-        ~role:Store.Role.User "오늘 일정 알려줘" ]
-  in
-  let direct_messages_only =
-    { SR.slack = slack_rows ~direct_messages:[ "T123" ] (); discord = []
-    ; discord_servers = [] }
-  in
-  let json =
-    answered
-      (respond ~bindings:direct_messages_only ~surface:"slack" ~cursor:None
-         ~next_cursor:None slack_fixture)
-  in
-  check int "the DM lane reads" 1 (to_int (member "lane_row_count" json))
 
 let test_own_slack_app_keeps_slack_lane_readable_and_unreachable_refuses () =
   let slack_fixture =
@@ -351,7 +331,7 @@ let test_own_slack_app_keeps_slack_lane_readable_and_unreachable_refuses () =
       (respond ~bindings:own_app ~surface:"slack" ~cursor:None ~next_cursor:None
          slack_fixture)
   in
-  check int "own app slack lane reads without binding rows" 1
+  check int "own app slack lane reads" 1
     (to_int (member "lane_row_count" json));
   let verifying =
     { SR.slack = Channel_gate_slack_state.Unreachable Slack_app.App_verifying
@@ -368,10 +348,8 @@ let test_own_slack_app_keeps_slack_lane_readable_and_unreachable_refuses () =
     (contains error "not verified yet");
   let not_started =
     { SR.slack =
-        slack_rows
-          ~app_not_started:
-            (Slack_app.Refused (Slack_app.Missing_token Slack_app.Bot_token))
-          ()
+        Channel_gate_slack_state.Unreachable
+          (Slack_app.App_not_started (Slack_app.Missing_token Slack_app.Bot_token))
     ; discord = []
     ; discord_servers = []
     }
@@ -381,7 +359,7 @@ let test_own_slack_app_keeps_slack_lane_readable_and_unreachable_refuses () =
       (respond ~bindings:not_started ~surface:"slack" ~cursor:None ~next_cursor:None
          slack_fixture)
   in
-  check bool "not-started own app explains why when rows are empty" true
+  check bool "an app that did not start explains why" true
     (contains error "did not start")
 
 let test_unknown_label_is_error_with_page_labels () =
@@ -713,13 +691,11 @@ let () =
         ] );
       ( "refused labels (task-1596)",
         [
-          test_case "unbound connector label is an error" `Quick
-            test_unbound_connector_label_is_error;
+          test_case "a Keeper without a Slack app cannot read slack" `Quick
+            test_keeper_without_a_slack_app_cannot_read_slack;
           test_case "a server binding keeps the discord lane readable" `Quick
             test_server_binding_keeps_the_discord_lane_readable;
-          test_case "a DM row keeps the slack lane readable" `Quick
-            test_direct_messages_row_keeps_the_slack_lane_readable;
-          test_case "own Slack app reads without rows and unreachable refuses" `Quick
+          test_case "own Slack app reads and unreachable refuses" `Quick
             test_own_slack_app_keeps_slack_lane_readable_and_unreachable_refuses;
           test_case "unknown label names the page's labels" `Quick
             test_unknown_label_is_error_with_page_labels;

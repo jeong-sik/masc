@@ -354,7 +354,7 @@ let same_route a b =
     -> false
 
 (* [conversation_id] groups Slack history at channel level. A batch has
-   one reply destination, so its Slack root and DM binding also matter.
+   one reply destination, so its Slack root and DM workspace also matter.
    Discord gives each thread its own globally unique channel id. *)
 let same_conversation a b =
   match a, b with

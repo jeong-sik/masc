@@ -154,15 +154,15 @@ let roster (lane : Store.chat_message list) : participant list =
 
 (* --- Unbound / unknown labels are not an empty lane (task-1596). ---
    [respond] used to answer any non-blank label with a successful
-   zero-row page, so "slack" with no bound channel and "salc" (typo)
+   zero-row page, so "slack" with no open app and "salc" (typo)
    were byte-identical to a quiet connected lane — a silent data hole.
    Post's doctrine already covers the write side ("posting to an
    unbound surface is an error, not a no-op"); the read side now gets
    the same binding knowledge, optionally: the knowledge belongs to the
    runtime, so pure callers (tests, REST reuse) keep the unverified
-   behaviour. [connector_bindings] carries the keeper's bound channel
-   lists for the two connector lanes whose bindings the runtime can
-   prove; gate channels (calendar etc.) have no registry to consult,
+   behaviour. [connector_bindings] carries how the Keeper reaches Slack
+   and its bound Discord channel lists, which the runtime can prove;
+   gate channels (calendar etc.) have no registry to consult,
    so a gate label is only accepted when it actually appears on this
    page — and a gate label with zero rows anywhere honest about it. *)
 
@@ -190,29 +190,11 @@ let page_labels (messages : Store.chat_message list) : string list =
 
 let unbound_connector_hint (b : connector_bindings) =
   let fmt = function [] -> "none" | chans -> String.concat ", " chans in
-  let slack_channels, slack_direct_messages, slack_app_note =
-    match b.slack with
-    | Channel_gate_slack_state.Through_rows
-        { channels; direct_messages; app_not_started } ->
-      let note =
-        match app_not_started with
-        | None -> ""
-        | Some reason ->
-          "; its own Slack app did not start: "
-          ^ Slack_app.not_started_to_string reason
-      in
-      fmt channels, fmt direct_messages, note
-    | Channel_gate_slack_state.Through_own_app { team_id } ->
-      "own app " ^ team_id, "own app", ""
-    | Channel_gate_slack_state.Unreachable reason ->
-      "unreachable: " ^ Slack_app.unreachable_to_string reason, "none", ""
-  in
   Printf.sprintf
-    "this keeper has no bound channels there (slack: [%s]; slack direct \
-     messages: [%s]; discord: [%s]; discord servers: [%s])%s; a channel becomes \
-     connected after its first inbound event — read a connected lane instead"
-    slack_channels slack_direct_messages (fmt b.discord)
-    (fmt b.discord_servers) slack_app_note
+    "this keeper has no bound channels there (discord: [%s]; discord \
+     servers: [%s]); a channel becomes connected after its first inbound \
+     event — read a connected lane instead"
+    (fmt b.discord) (fmt b.discord_servers)
 
 let unknown_label_hint = function
   | [] ->
@@ -225,8 +207,8 @@ let unknown_label_hint = function
         (String.concat ", " labels)
 
 (* Core lanes exist for every keeper, so they never read as "unknown";
-   slack/discord are unbound only when the runtime's binding lists say
-   so. Any other label is a gate channel label, and without a registry
+   slack is unreachable only when the runtime says the Keeper's app is not
+   open, and discord is unbound only when its binding lists say so. Any other label is a gate channel label, and without a registry
    the page itself is the only evidence: present -> a legitimate lane,
    absent -> unknown. A page is one window of the history, so an absence
    proves the label wrong only when that window is the whole history: no
@@ -243,11 +225,7 @@ let classify_surface ~bindings ~whole_history ~(page_labels : string list)
       (match bindings.slack with
        | Channel_gate_slack_state.Through_own_app _ -> None
        | Channel_gate_slack_state.Unreachable reason ->
-         Some (Unreachable_connector (Slack_app.unreachable_to_string reason))
-       | Channel_gate_slack_state.Through_rows
-           { channels = []; direct_messages = []; app_not_started = _ } ->
-         Some Unbound_connector
-       | Channel_gate_slack_state.Through_rows _ -> None)
+         Some (Unreachable_connector (Slack_app.unreachable_to_string reason)))
   | "discord" ->
       if bindings.discord = [] && bindings.discord_servers = []
       then Some Unbound_connector

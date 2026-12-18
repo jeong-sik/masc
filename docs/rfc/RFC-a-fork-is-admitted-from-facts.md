@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-18
 updated: 2026-12-18
 author: vincent
-related: []
+related: [a-keeper-branch-uses-tools-and-joins-back]
 ---
 
 # Fork 는 허용 목록 없이 본선이 바쁠 때 갈라진다
@@ -64,8 +64,16 @@ Slack·Discord 대화는 이미 바쁠 때만 갈라진다(`native_route`).
 
 - Agent Core runtime 은 이미 공급자 대기열을 거친다. 대기열은 endpoint 와 자격 증명, 또는 admission 계정 단위로 프로세스 전체에 하나다.
 - Claude Code·ACP 같은 공식 클라이언트 runtime 은 지금 갈래가 계정 자리를 잡지 않는다. exact lane 이 잡는 그 자리(`Exact_lane_slots`)를 갈래도 잡게 한다.
+  본래 턴은 지금도 이 자리를 잡지 않는다. 이 RFC 는 본래 턴을 바꾸지 않는다.
 
 runner 는 자리 수를 세지 않는다. 같은 방, 같은 대화, 같은 순서 키의 갈래는 지금처럼 한 줄로 선다(`held_key_excluded`, `pass_unique`).
+자리 수에 기대던 것도 함께 지운다.
+
+- 자리를 잃은 패널 질문의 유예. `Keeper_fork_preference` 와 runner 의 `displaced`·`lose_capacity` 다. 자리를 잃는 일이 없어진다.
+- 전달 일꾼 수 `handoff_capacity`. 전달은 지금처럼 받는 곳마다 하나다.
+- Keeper 별 읽기 상한. 읽기는 지금처럼 방송국마다 하나다.
+
+Keeper 가 없거나 바뀌는 동안 새 갈래를 시작하지 않는 규칙은 남는다. 지금은 자리 수 0 으로 표현하지만, owner 확인(`active_owner`)으로 바로 본다.
 
 ### 3.3 파일을 지운 자리
 
@@ -82,7 +90,7 @@ runner 는 자리 수를 세지 않는다. 같은 방, 같은 대화, 같은 순
 
 | 개념 | 지금 있는 곳 | 바꾼 뒤 |
 |---|---|---|
-| 동시 실행 수 | runner 의 Keeper 별 슬롯, runtime 실행 한도 | runtime 실행 한도만 |
+| 동시 실행 수 | runner 의 Keeper 별 슬롯과 그에 딸린 유예·전달 일꾼 수, runtime 실행 한도 | runtime 실행 한도만 |
 | 이 Keeper 가 갈래를 낼 수 있나 | 도구 보임(`Keeper_turn_tool_authority.live_descriptors`)과 접수(`Keeper_fork_access.capture`)가 따로 본다 | `Keeper_fork_access` 의 한 함수를 둘이 부른다 |
 | 바쁠 때만 가른다 | 대화의 `native_route` | 대화와 패널이 같은 판정을 부른다 |
 | 허락 상태 | `Keeper_fork_report` 의 `Unconfigured`·`Configured`·`Unbound`·`Unreadable` | 지운다 |
@@ -91,19 +99,20 @@ runner 는 자리 수를 세지 않는다. 같은 방, 같은 대화, 같은 순
 
 - `Section Enrollment`(`eligible` 과 정리 셋)를 지운다.
 - `dialogue_grant` 에서 파일이 주던 입력을 지운다.
-- `schedule`, `reserve` 에서 자리 수 인자를 지운다. 자리 수에 대한 정리(`within_capacity`, `no_idle_slot`, `pass_capacity`, `handoff_capacity_positive`, `handoff_limit_live`)는 지우고, 자리 수를 전제로 둔 정리(`no_head_of_line_blocking`)에서 그 전제를 뺀다.
+- `pick`, `schedule`, `reserve` 에서 자리 수 인자를 지운다. 자리 수에 대한 정리(`within_capacity`, `pass_capacity`, `handoff_capacity_positive`, `handoff_limit_live`)는 지우고, 자리 수를 전제로 둔 정리(`no_idle_slot`, `same_key_fifo`, `no_head_of_line_blocking`, `pass_progress`, `pass_complete`)에서 그 전제를 뺀다.
+- 유예 정리(`next_grace`, `losses`, `allowance_bounds`, `bounded_expirations`, `final_opportunity`)를 지운다.
 - 함께 고칠 곳: `Assumptions.v`, `Extract.v`, `proofs/README.md` 의 정리 수와 설명, `proofs/suites.tsv`.
 
 가르고 합치는 수명 정리, 같은 키 한 줄 정리, `native_route` 는 그대로다.
 
 ## 5. PR
 
-1. 파일을 지우는 PR.
-   지운 모듈을 읽던 곳이 함께 바뀌어야 컴파일되므로 OCaml, Rocq, 대시보드 Fork 카드를 한 PR 에 담는다.
-   Fork 카드는 지금 `enrollment` 와 `configured_slots` 를 읽으므로 응답 모양이 같은 PR 에서 바뀐다.
-   `Keeper_fork_policy.one_destination` 은 허용 목록과 무관한 도우미라 `Keeper_fork_access` 로 옮긴다.
-   runtime 대기열과 계정 자리를 갈래가 거치는지 시험으로 확인한다.
-2. 안내서를 고치고 `docs/examples/keeper-forks.toml` 을 지우는 PR.
+네 층의 스택이다. 위층은 아래층 위에서만 맞다.
+
+1. 공식 클라이언트 runtime 의 갈래가 계정 자리를 잡는다. 2층에서 Keeper 별 슬롯이 사라지기 전에 한도를 먼저 둔다.
+2. runner 가 자리 수를 세지 않는다. Rocq 의 `pick`·`schedule`·`reserve`·유예 정리, runner, 저장소, `Keeper_fork_preference` 를 함께 바꾼다. 파일의 `slots` 는 이 층에서 켜고 끄는 값으로만 남는다.
+3. 허용 목록 파일을 지운다. `Keeper_fork_policy`, Rocq 의 `Section Enrollment` 와 `dialogue_grant` 입력, §3.1 패널 규칙, §3.3 의 다섯 자리, 대시보드 Fork 카드, `masc inspect-forks` 를 함께 바꾼다. `Keeper_fork_policy.one_destination` 은 허용 목록과 무관한 도우미라 `Keeper_fork_access` 로 옮긴다.
+4. 안내서를 고치고 `docs/examples/keeper-forks.toml` 을 지운다.
 
 ## 6. 운영 전환
 

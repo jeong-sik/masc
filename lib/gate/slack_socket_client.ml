@@ -13,9 +13,13 @@
    needed.
 
    Differences from the Discord gateway client:
-   - No heartbeat fiber / no resume / no presence: Slack auto-replies to
-     RFC 6455 Ping at the endpoint and never resumes a session — reconnect
-     is always a fresh [apps.connections.open].
+   - No heartbeat opcode / no resume / no presence: Slack Socket Mode has no
+     application heartbeat and never resumes a session — reconnect is always
+     a fresh [apps.connections.open]. Liveness is the WebSocket's own: the
+     connection pings every [ping_every_s] and a ping interval with no frame
+     from Slack fails [read], which reaches the state machine as [Wss_closed]
+     ({!Discord_wss_connection.liveness}). Without it a connection left on an
+     address the host no longer has stays [Connected] and hears nothing.
    - [apps.connections.open]: the WSS URL is not constant. The FSM emits
      [Apps_connections_open]; this layer fetches the URL via
      [Masc_http_client.post_sync] and feeds
@@ -227,7 +231,7 @@ let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.deli
   | Slack_gateway_state.Ignored_event _ -> take ()
 ;;
 
-let run ~sw ~env ~identity ~app_token ~trigger_policy ~on_event ~on_ambient
+let run ~sw ~env ~identity ~app_token ~ping_every_s ~trigger_policy ~on_event ~on_ambient
     ~on_thread_message () =
   let app = app_of_identity identity in
   let bot_user_id = bot_user_id_of_identity identity in
@@ -351,7 +355,10 @@ let run ~sw ~env ~identity ~app_token ~trigger_policy ~on_event ~on_ambient
            drive () and Wss_closed enqueueing cannot self-deadlock on a full
            bounded input_mailbox. *)
         Eio.Fiber.fork ~sw (fun () ->
-          match Discord_wss_connection.connect ~sw ~env ~url with
+          match
+            Discord_wss_connection.connect
+              ~liveness:(Discord_wss_connection.Ping_every ping_every_s) ~sw ~env ~url
+          with
           | conn ->
             if Atomic.get connect_gen = gen then begin
               conn_ref := Some conn;

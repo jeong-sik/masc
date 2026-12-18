@@ -38,10 +38,28 @@ type inbound =
       ; reason : string
       }
 
+(* Who notices a connection that went quiet without a Close or a reset.
+
+   A TCP connection whose path is gone still reads as open: when the host's
+   address changes, packets from the old address go nowhere, and a socket that
+   sends nothing never hears an error. [read] then waits forever.
+   - [Ping_every s]: this connection sends an RFC 6455 Ping every [s] seconds.
+     §5.5.2 obliges the peer to answer with a Pong, so a live peer always sends
+     a frame within one interval. When an interval passes with no frame of any
+     kind, [read] fails. A write that fails on a dead path does not say so:
+     ws-direct shuts the endpoint down without calling a handler, and later
+     Pings are dropped. The silent interval is what reports it.
+   - [Protocol_heartbeat]: the protocol above sends its own heartbeat and acts
+     on a missing reply (Discord op 1 / op 11), so this connection adds none. *)
+type liveness =
+  | Ping_every of float
+  | Protocol_heartbeat
+
 (* Event carried on the internal bridge stream: the public [inbound] cases
-   plus the two terminal signals that [read] turns into the exceptions the
+   plus the terminal signals that [read] turns into the exceptions the
    gateway reader already maps ([End_of_file] -> Wss_closed 1006, any other ->
-   Wss_closed 1011). *)
+   Wss_closed 1011). [Ev_silent] is a [Ping_every] interval that ended with
+   no frame from the peer. *)
 type event =
   | Ev_message of string
   | Ev_closed of
@@ -50,10 +68,14 @@ type event =
       }
   | Ev_eof
   | Ev_error of string
+  | Ev_silent of { quiet_s : float }
 
 type conn =
   { wsd : Ws_wsd.t
   ; events : event Eio.Stream.t
+  ; heard : bool Atomic.t
+      (* Set by every frame the peer sends (data, Ping, Pong); cleared by the
+         [Ping_every] watcher before each Ping. *)
   ; close : unit -> unit
   ; spawn : (unit -> unit) -> unit
       (* Fork [f] on this connection's session switch, so it is cancelled when
@@ -122,6 +144,8 @@ let read_event = function
   | Ev_closed { code; reason } -> Closed { code; reason }
   | Ev_eof -> raise End_of_file
   | Ev_error msg -> failwith msg
+  | Ev_silent { quiet_s } ->
+    failwith (Printf.sprintf "no frame from the peer within %gs of a ping" quiet_s)
 ;;
 
 (* Map one endpoint message to a bridge event. Discord with compress=false
@@ -182,7 +206,7 @@ let connect_first_address ~clock ~sw ~net ~host addresses =
   loop None addresses
 ;;
 
-let build_session ~sw ~env ~url =
+let build_session ~heard ~sw ~env ~url =
   let uri = Uri.of_string url in
   (match Uri.scheme uri with
    | Some "wss" -> ()
@@ -200,11 +224,15 @@ let build_session ~sw ~env ~url =
   let clock = Eio.Stdenv.clock env in
   let events = Eio.Stream.create inbound_capacity in
   let builder (_wsd : Ws_wsd.t) =
+    let hear () = Atomic.set heard true in
     Ws_endpoint.handlers
       ~on_message:(fun (m : Ws_msg.t) ->
+        hear ();
         match message_to_event m with
         | Some ev -> Eio.Stream.add events ev
         | None -> ())
+      ~on_ping:(fun _ -> hear ())
+      ~on_pong:(fun _ -> hear ())
       ~on_close:(fun ~code ~reason -> Eio.Stream.add events (close_to_event ~code ~reason))
       ~on_error:(fun msg -> Eio.Stream.add events (Ev_error msg))
       ~on_eof:(fun () -> Eio.Stream.add events Ev_eof)
@@ -237,7 +265,7 @@ exception Session_closed
    whatever it forks there (the ws-direct driver) and whatever a consumer later
    forks via [spawn] is cancelled together when [close] fails the switch.
    Any exception [setup] raises is re-raised in the caller. *)
-let run_session ~sw ~setup =
+let run_session ~sw ~heard ~setup =
   let setup_promise, setup_resolver = Eio.Promise.create () in
   let close_signal, close_trigger = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
@@ -270,12 +298,41 @@ let run_session ~sw ~setup =
       | None -> Eio.Promise.resolve close_trigger ()
     in
     let spawn f = Eio.Fiber.fork ~sw:session_sw f in
-    { wsd; events; close; spawn }
+    { wsd; events; heard; close; spawn }
 ;;
 
-let connect ~sw ~env ~url =
+(* Runs on the connection's session switch, so [close] stops it. It stops
+   after the event it adds: the reader that takes it stops reading, and the
+   gateway closes this connection when it opens the next one.
+   [send_ping] serializes into Faraday, which raises on a closed serializer.
+   An exception left to escape this fiber would fail the session switch and,
+   through it, the gateway's switch, so it is reported like a driver error. *)
+let watch ~clock ~ping_every_s c =
+  let rec tick () =
+    Atomic.set c.heard false;
+    match Ws_wsd.send_ping c.wsd () with
+    | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+    | exception exn -> Eio.Stream.add c.events (Ev_error ("ping not sent: " ^ Printexc.to_string exn))
+    | () ->
+      Eio.Time.sleep clock ping_every_s;
+      if Atomic.get c.heard then tick ()
+      else Eio.Stream.add c.events (Ev_silent { quiet_s = ping_every_s })
+  in
+  c.spawn tick
+;;
+
+let apply_liveness ~clock liveness c =
+  match liveness with
+  | Ping_every ping_every_s -> watch ~clock ~ping_every_s c
+  | Protocol_heartbeat -> ()
+;;
+
+let connect ~liveness ~sw ~env ~url =
   init_rng ();
-  run_session ~sw ~setup:(fun ~sw -> build_session ~sw ~env ~url)
+  let heard = Atomic.make false in
+  let c = run_session ~sw ~heard ~setup:(fun ~sw -> build_session ~heard ~sw ~env ~url) in
+  apply_liveness ~clock:(Eio.Stdenv.clock env) liveness c;
+  c
 ;;
 
 let read c = read_event (Eio.Stream.take c.events)
@@ -299,6 +356,7 @@ module For_testing = struct
         }
     | Ev_eof
     | Ev_error of string
+    | Ev_silent of { quiet_s : float }
 
   let read_event = read_event
   let message_to_event = message_to_event
@@ -311,8 +369,11 @@ module For_testing = struct
      testing the reader-lifetime contract (spawn forks on the session switch;
      close cancels it) independent of WS framing. *)
   let make_test_conn ~sw =
-    run_session ~sw ~setup:(fun ~sw:_ ->
+    run_session ~sw ~heard:(Atomic.make false) ~setup:(fun ~sw:_ ->
       let ep = Ws_endpoint.create Ws_endpoint.Client (fun _ -> Ws_endpoint.handlers ()) in
       Ws_endpoint.wsd ep, Eio.Stream.create inbound_capacity)
   ;;
+
+  let watch_test_conn ~clock ~liveness c = apply_liveness ~clock liveness c
+  let hear c = Atomic.set c.heard true
 end

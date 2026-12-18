@@ -479,7 +479,10 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
 
 let run ~sw ~env ~token ~intents ~trigger_policy ~on_event ~on_ambient ~on_phase_change () =
   let transport =
-    { connect = (fun ~sw ~url -> Discord_wss_connection.connect ~sw ~env ~url)
+    { connect =
+        (fun ~sw ~url ->
+          Discord_wss_connection.connect ~liveness:Discord_wss_connection.Protocol_heartbeat
+            ~sw ~env ~url)
     ; read = Discord_wss_connection.read
     ; send_text = Discord_wss_connection.send_text
     ; close = Discord_wss_connection.close

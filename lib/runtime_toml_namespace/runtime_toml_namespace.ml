@@ -50,6 +50,7 @@ type t =
   | Process_memory_log
   | Official_clients
   | Slack_guests
+  | Slack_socket
   | Patch_walks
 [@@deriving enumerate]
 
@@ -105,6 +106,7 @@ let key = function
   | Process_memory_log -> "process_memory_log"
   | Official_clients -> "official_clients"
   | Slack_guests -> "slack_guests"
+  | Slack_socket -> "slack_socket"
   | Patch_walks -> "patch_walks"
 ;;
 

@@ -27,8 +27,21 @@ type inbound =
       ; reason : string
       }
 
-val connect : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> url:string -> conn
-(** [connect ~sw ~env ~url] performs the full WSS handshake.
+(** Who notices a connection that went quiet without a Close or a reset, such
+    as one left on an address the host no longer has.
+    - [Ping_every s]: the connection sends a Ping every [s] seconds (more than
+      zero). When [s] seconds pass after a Ping with no frame of any kind from
+      the peer, [read] raises [Failure]. A path that died is reported this
+      way too: a failed write does not reach [read] on its own.
+    - [Protocol_heartbeat]: the caller's protocol runs its own heartbeat and
+      reconnects on a missing reply; the connection sends nothing of its own. *)
+type liveness =
+  | Ping_every of float
+  | Protocol_heartbeat
+
+val connect :
+  liveness:liveness -> sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> url:string -> conn
+(** [connect ~liveness ~sw ~env ~url] performs the full WSS handshake.
 
     [url] must be [wss://host[:port]/path[?query]]. Raises on
     DNS / TCP / TLS / HTTP / WS handshake failure with a [Failure] carrying a
@@ -36,8 +49,8 @@ val connect : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> url:string -> conn
 
 val read : conn -> inbound
 (** Blocking read of the next inbound event. Raises [End_of_file] on EOF and
-    [Failure] on a driver error — matching the gateway reader's existing
-    [Wss_closed] mapping (1006 / 1011). *)
+    [Failure] on a driver error or a [Ping_every] interval with no frame —
+    matching the gateway reader's existing [Wss_closed] mapping (1006 / 1011). *)
 
 val send_text : conn -> string -> unit
 (** Send a Text frame. Discord gateway payloads are JSON text. Returns once the
@@ -73,10 +86,11 @@ module For_testing : sig
         }
     | Ev_eof
     | Ev_error of string
+    | Ev_silent of { quiet_s : float }
 
   val read_event : event -> inbound
   (** Translate a bridge event to [inbound]; raises [End_of_file] on [Ev_eof]
-      and [Failure] on [Ev_error], exactly as [read] does. *)
+      and [Failure] on [Ev_error] and [Ev_silent], exactly as [read] does. *)
 
   val message_to_event : Ws_direct_core.Connection.Message.t -> event option
   (** [Text] -> [Some (Ev_message payload)]; [Binary] -> [None] (Discord with
@@ -100,4 +114,11 @@ module For_testing : sig
       (the wsd is a bare, never-driven endpoint; the event stream stays empty).
       For testing the reader-lifetime contract — that [spawn] forks on the
       session switch and [close] cancels it — without a live WS handshake. *)
+
+  val watch_test_conn : clock:_ Eio.Time.clock -> liveness:liveness -> conn -> unit
+  (** Start on [conn] what [connect] starts for [liveness]. *)
+
+  val hear : conn -> unit
+  (** Record a frame from the peer, as the endpoint does for every data,
+      Ping and Pong frame. *)
 end

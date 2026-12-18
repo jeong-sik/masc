@@ -24,6 +24,7 @@ val run :
   env:Eio_unix.Stdenv.base ->
   identity:identity ->
   app_token:string ->
+  ping_every_s:float ->
   trigger_policy:(unit -> trigger_policy) ->
   on_event:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
   on_ambient:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
@@ -45,6 +46,10 @@ val run :
     - [app_token] is the Slack app-level token ([xapp-...]) used for
       [apps.connections.open] (the WSS URL fetch). It is never sent over the
       wire to Slack after that — the URL itself carries the credential.
+    - [ping_every_s] (more than zero) is how often each connection sends a
+      WebSocket Ping. When that long passes after a Ping with no frame from
+      Slack, the connection counts as closed and the app reconnects
+      ({!Discord_wss_connection.Ping_every}).
     - The bot's own Slack user id from [identity] gates [mentions_bot] on
       inbound [message] events. The bot token ([xoxb-...]) for outbound REST
       is the senders' concern, not this loop's.

@@ -58,3 +58,11 @@ val app_token_opt : unit -> string option
 (** Shared bot token ([xoxb-...]) for REST outbound and [auth.test]
     bot-identity resolution. *)
 val bot_token_opt : unit -> string option
+
+val ping_interval_store_name : string
+val ping_interval_toml_key : string
+
+(** Seconds between WebSocket Pings on each Socket Mode connection, from
+    [slack_socket.ping_interval_sec] in runtime.toml (more than zero). A ping interval
+    with no frame from Slack makes the app reconnect. *)
+val ping_interval_sec : unit -> float

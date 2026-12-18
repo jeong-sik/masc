@@ -4,7 +4,9 @@
  * (lib/auth/slack_guest_routes.mli).
  *
  * - `GET /api/v1/auth/keepers/slack-guests?keeper=<engine_name>` answers
- *   `{ grants: [{ grant_id, kind, team_id, slack_user_id | channel_id, revocation_pending }] }`.
+ *   `{ grants: [{ grant_id, kind, team_id, slack_user_id | channel_id, revocation_pending }], reach }`, where
+ *   `reach` is `{ state: 'reached', team_id, channels: [{ channel_id, name }] }`, `{ state: 'not_reached' }` or
+ *   `{ state: 'unreadable', error }`: where the Keeper meets Slack now, so a guest channel is picked by name.
  * - `POST /api/v1/auth/keepers/slack-guests` with `{ keeper, kind, team_id, slack_user_id | channel_id }`, the
  *   members in this order, answers `{ grant_id }`.
  * - `DELETE /api/v1/auth/keepers/slack-guests/<grant_id>?keeper=<engine_name>` answers 204.
@@ -28,6 +30,26 @@ export interface SlackGuestGrant {
   readonly subject: SlackGuestSubject
   /** The revocation was given up before it reached the log: the grant still stands until it is revoked again. */
   readonly revocationPending: boolean
+}
+
+/** A channel the Keeper's Slack app is in and the Keeper may name. */
+export interface SlackGuestChannel {
+  readonly channelId: string
+  readonly name: string
+}
+
+/**
+ * Where the Keeper meets Slack now: the workspace of the app that reaches it and its channels, no app at all, or a
+ * reach the server could not read. It is not a record; a grant sends its ids and the server parses them again.
+ */
+export type SlackGuestReach =
+  | { readonly state: 'reached'; readonly teamId: string; readonly channels: readonly SlackGuestChannel[] }
+  | { readonly state: 'not_reached' }
+  | { readonly state: 'unreadable'; readonly error: string }
+
+export interface SlackGuests {
+  readonly grants: readonly SlackGuestGrant[]
+  readonly reach: SlackGuestReach
 }
 
 /** A one-time guest code and the instant it ends, in milliseconds since the epoch. */
@@ -68,10 +90,36 @@ function decodeSubject(row: Record<string, unknown>, teamId: string): SlackGuest
   }
 }
 
-export function decodeSlackGuests(raw: unknown): readonly SlackGuestGrant[] {
-  if (!isRecord(raw) || !Array.isArray(raw.grants)) throw new Error('Invalid Slack guests payload')
+function decodeChannel(raw: unknown): SlackGuestChannel {
+  const channelId = isRecord(raw) ? nonEmptyString(raw.channel_id) : null
+  const name = isRecord(raw) ? nonEmptyString(raw.name) : null
+  if (!channelId || !name) throw new Error('A reached channel has no channel_id or name')
+  return { channelId, name }
+}
+
+function decodeReach(raw: unknown): SlackGuestReach {
+  if (!isRecord(raw)) throw new Error('The Slack guests payload has no reach')
+  switch (raw.state) {
+    case 'reached': {
+      const teamId = nonEmptyString(raw.team_id)
+      if (!teamId || !Array.isArray(raw.channels)) throw new Error('A reached Keeper has no team_id or channels')
+      return { state: 'reached', teamId, channels: raw.channels.map(decodeChannel) }
+    }
+    case 'not_reached':
+      return { state: 'not_reached' }
+    case 'unreadable': {
+      const error = nonEmptyString(raw.error)
+      if (!error) throw new Error('An unreadable reach has no error')
+      return { state: 'unreadable', error }
+    }
+    default:
+      throw new Error(`Unknown Slack guest reach state: ${String(raw.state)}`)
+  }
+}
+
+function decodeGrants(rows: readonly unknown[]): readonly SlackGuestGrant[] {
   const seen = new Set<string>()
-  return raw.grants.map((row: unknown) => {
+  return rows.map((row: unknown) => {
     if (!isRecord(row)) throw new Error('Invalid Slack guest row')
     const grantId = nonEmptyString(row.grant_id)
     const teamId = nonEmptyString(row.team_id)
@@ -82,6 +130,11 @@ export function decodeSlackGuests(raw: unknown): readonly SlackGuestGrant[] {
     seen.add(grantId)
     return { grantId, subject: decodeSubject(row, teamId), revocationPending: row.revocation_pending }
   })
+}
+
+export function decodeSlackGuests(raw: unknown): SlackGuests {
+  if (!isRecord(raw) || !Array.isArray(raw.grants)) throw new Error('Invalid Slack guests payload')
+  return { grants: decodeGrants(raw.grants), reach: decodeReach(raw.reach) }
 }
 
 function decodeGrantId(raw: unknown): string {
@@ -103,7 +156,7 @@ export function listSlackGuests(
   keeperName: string,
   signal?: AbortSignal,
   fetchImpl?: typeof fetch,
-): Promise<Result<readonly SlackGuestGrant[], ApiError>> {
+): Promise<Result<SlackGuests, ApiError>> {
   return apiGet(`${SLACK_GUESTS_PATH}${keeperQuery(keeperName)}`, { fetchImpl, signal, decode: decodeSlackGuests })
 }
 

@@ -4118,9 +4118,10 @@ reasoning_streaming_format = "delta:reasoning_content|reasoning"
 # return 400 otherwise (api-docs.deepseek.com/guides/thinking_mode/, read
 # 2026-12-18). The gateway documents no rule of its own; OpenCode's client
 # sends the reasoning field on every prior assistant message for DeepSeek
-# models (opencode.ai/docs/models, requireReasoning, read 2026-12-18). An
-# upstream that streams delta.reasoning reads reasoning_content on input as
-# reasoning from vLLM 0.22.0 (vllm-project/vllm #42664).
+# models (opencode.ai/docs/models, requireReasoning, read 2026-12-18). The
+# upstream that streams delta.reasoning uses vLLM-shaped "chatcmpl-<uuid>"
+# ids (not confirmed); vLLM reads reasoning_content on input as reasoning
+# from 0.22.0 (vllm-project/vllm #42664).
 reasoning_replay = "preserve_with_request_tools"
 supports_prompt_caching = false
 input_per_million = 0.15

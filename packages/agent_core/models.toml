@@ -2147,6 +2147,12 @@ output_per_million = 0.0
 # Sources (checked 2026-09-22):
 #   https://docs.x.ai/developers/models/grok-4.3  -> none, low, medium, high, xhigh (default low)
 #   https://docs.x.ai/developers/models/grok-4.7  -> low, medium, high, xhigh (default high)
+# Every row declares delta.reasoning_content: the Chat Completions stream
+# Delta schema has reasoning_content and no reasoning member
+# (https://docs.grok.com/openapi.json; text/streaming.md: "choices[0].delta
+# carries reasoning_content while the model thinks"; read 2026-12-18). Left
+# to the reasoning_effort default, these rows read delta.reasoning and every
+# grok-4.7 attempt failed on its first reasoning chunk (2026-12-18).
 [[models]]
 model_id = "xai/grok-4.3"
 base = "openai_chat_extended"
@@ -2157,6 +2163,7 @@ supports_tools = true
 supports_tool_choice = true
 supports_reasoning = true
 thinking_control_format = "reasoning_effort"
+reasoning_streaming_format = "delta:reasoning_content"
 supports_structured_output = true
 supports_multimodal_inputs = true
 supports_image_input = true
@@ -2172,6 +2179,7 @@ supports_tools = true
 supports_tool_choice = true
 supports_reasoning = true
 thinking_control_format = "reasoning_effort"
+reasoning_streaming_format = "delta:reasoning_content"
 supports_structured_output = true
 supports_multimodal_inputs = true
 supports_image_input = true
@@ -2187,6 +2195,7 @@ supports_tools = true
 supports_tool_choice = true
 supports_reasoning = true
 thinking_control_format = "reasoning_effort"
+reasoning_streaming_format = "delta:reasoning_content"
 supports_response_format_json = true
 supports_structured_output = true
 supports_multimodal_inputs = true
@@ -2206,6 +2215,7 @@ supports_tools = true
 supports_tool_choice = true
 supports_reasoning = true
 thinking_control_format = "reasoning_effort"
+reasoning_streaming_format = "delta:reasoning_content"
 supports_structured_output = true
 supports_multimodal_inputs = true
 supports_image_input = true

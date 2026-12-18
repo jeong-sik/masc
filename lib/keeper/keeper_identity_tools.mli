@@ -161,6 +161,14 @@ val http_transports : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> trans
     client's default arm is unbounded, and a server that accepted and never
     answered held the keeper turn for as long as the socket stayed open. *)
 
+val anonymous_catalog :
+  transports:transports ->
+  provider:Keeper_oauth_provider.t ->
+  (string * Mcp_client.tool list, Mcp_client.error) result
+(** The provider's MCP server asked with no credential, as a [no_credential]
+    attach asks it: the negotiated protocol version and the tool list. Nothing
+    is stored. *)
+
 val refresh :
   attachment:Keeper_oauth_pending.attachment ->
   transports:transports ->

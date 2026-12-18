@@ -1584,11 +1584,6 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
                     else Ok [])))))
 ;;
 
-let snapshots_dir_for_base_path ~base_path =
-  let res = Config_dir_resolver.resolve_for_base_path ~base_path in
-  Filename.concat res.config_root.path "snapshots"
-;;
-
 let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_str () =
   let base_path = config.Workspace.base_path in
   match Yojson.Safe.from_string body_str with
@@ -1958,7 +1953,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                        | Ok () ->
                        (* Commit path: snapshot backup of true disk_preimage + atomic commit *)
                        let parent_dir = Filename.dirname target_path in
-                       let snaps_dir = snapshots_dir_for_base_path ~base_path in
+                       let snaps_dir = Config_dir_resolver.config_snapshots_dir ~base_path in
                        let snapshot_id =
                          Printf.sprintf
                            "snap-%d-%s"

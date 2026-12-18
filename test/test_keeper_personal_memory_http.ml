@@ -303,9 +303,6 @@ let test_fork_settings_are_saved_by_the_operator () =
     "# hand-written note\n[keepers.other]\nkeeper_id = %S\nslots = 2\n[keepers.other.discord]\n\"g1\" = [\"c1\"]\n"
     (Keeper_id.Uid.to_string other_uid));
   let unsafe = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
-  let save ?(headers = unsafe) sha settings =
-    request ~router ~headers "POST" path
-      ~body:(Yojson.Safe.to_string (`Assoc [ "expected_sha256", `String sha; "settings", settings ])) in
   let settings ?(slots = 1) channels =
     `Assoc [ "slots", `Int slots; "slack", `Assoc [ "T1", `List (List.map (fun c -> `String c) channels) ]
            ; "discord", `Assoc []; "panels", `Assoc [] ] in
@@ -319,6 +316,19 @@ let test_fork_settings_are_saved_by_the_operator () =
   let read = json_body raw in
   check bool "no entry yet" true (member "settings" read = `Null && member "identity" read = `String "absent");
   let first = read |> member "sha256" |> to_string in
+  let workspace = member "workspace" read in
+  let save ?(headers = unsafe) ?(workspace = Some workspace) sha settings =
+    let precondition = Option.fold ~none:[] ~some:(fun w -> [ "expected_workspace", w ]) workspace in
+    request ~router ~headers "POST" path
+      ~body:(Yojson.Safe.to_string
+               (`Assoc (precondition @ [ "expected_sha256", `String sha; "settings", settings ]))) in
+  check int "a save names the workspace it read" 400 (fst (save ~workspace:None first (settings ["C1"])));
+  let elsewhere = `Assoc [ "base_path", `String "/elsewhere"; "masc_root", `String "/elsewhere/.masc" ] in
+  let status, raw = save ~workspace:(Some elsewhere) first (settings ["C1"]) in
+  check int "a save read in another workspace is refused" 409 status;
+  check bool "and writes nothing" true
+    (contains ~needle:"workspace_precondition_failed" raw
+     && Policy.binding (policy ()) ~keeper:keeper_name ~uid:(Some uid) = Unconfigured);
   check int "a worker cannot save" 403
     (fst (save ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true fx) first (settings ["C1"])));
   let status, raw = save first (settings ["C1"; "C2"]) in
@@ -331,8 +341,8 @@ let test_fork_settings_are_saved_by_the_operator () =
     (Policy.binding (policy ()) ~keeper:keeper_name ~uid:(Some uid) = Configured 1);
   check bool "another Keeper's entry stays" true
     (Policy.binding (policy ()) ~keeper:"other" ~uid:(Some other_uid) = Configured 2);
-  let snapshot = Filename.concat (Filename.concat (Filename.dirname file) "snapshots")
-      (saved |> member "snapshot" |> to_string) in
+  let snapshot = Filename.concat (Config_dir_resolver.config_snapshots_dir ~base_path)
+      ((saved |> member "snapshot" |> to_string) ^ ".toml") in
   check bool "the copy keeps the comment" true
     (contains ~needle:"# hand-written note" (Fs_compat.load_file snapshot));
   let status, raw = save first (settings ["C3"]) in

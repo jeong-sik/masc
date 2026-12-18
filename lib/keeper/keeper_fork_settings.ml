@@ -44,9 +44,10 @@ let read ~base_path =
      | Error detail -> Error (Unreadable { sha256; detail }))
 ;;
 
-(* The policy parser is the one place that knows what a valid entry is.
-   Reading the rendered file back also proves the printer quoted every key
-   and string, so a channel id cannot open a table of its own. *)
+(* Entries are checked when they are built. Reading the rendered file back
+   proves the TOML printer quoted every key and string, so a channel id cannot
+   open a table of its own, and a string it cannot write turns off no one's
+   forks: one unreadable file would stop every Keeper's. *)
 let render_checked next =
   let text = Policy.render next in
   match Policy.parse text with
@@ -55,16 +56,28 @@ let render_checked next =
   | Error detail -> Error (Rejected detail)
 ;;
 
-let write_atomic path text =
+(* The same short hash the config patch snapshots use. *)
+let snapshot_sha_length = 12
+
+(* A failure after the rename leaves the new file in place: the save
+   happened, so it is reported as one and only logged. *)
+let replace path text =
   let* () = attempt (fun () -> Fs_compat.mkdir_p (Filename.dirname path)) in
-  Fs_compat.save_file_atomic path text
+  match Fs_compat.save_file_atomic_staged path text with
+  | Ok () -> Ok ()
+  | Error ({ stage = Before_rename; _ } as failure) ->
+    Error (Fs_compat.atomic_replace_failure_to_string failure)
+  | Error ({ stage = After_rename; _ } as failure) ->
+    Log.Keeper.warn "%s replaced, parent directory sync unconfirmed: %s" path
+      (Fs_compat.atomic_replace_failure_to_string failure);
+    Ok ()
 ;;
 
-let back_up ~path ~now ~sha256 previous =
-  let name = Printf.sprintf "keeper-forks-%.0f-%s.toml" now (String.sub sha256 0 12) in
-  let copy = Filename.concat (Filename.concat (Filename.dirname path) "snapshots") name in
-  write_atomic copy previous
-  |> Result.map (fun () -> name)
+let back_up ~base_path ~now ~sha256 previous =
+  let id = Printf.sprintf "keeper-forks-%.0f-%s" now (String.sub sha256 0 snapshot_sha_length) in
+  let copy = Filename.concat (Config_dir_resolver.config_snapshots_dir ~base_path) (id ^ ".toml") in
+  replace copy previous
+  |> Result.map (fun () -> id)
   |> Result.map_error (fun detail -> Store_failed ("snapshot: " ^ detail))
 ;;
 
@@ -76,15 +89,15 @@ let save_locked ~base_path ~now ~keeper ~expected_sha256 row =
   if not (String.equal sha256 expected_sha256) then Error (Stale { sha256 })
   else
     let* policy = Policy.parse text |> Result.map_error (fun detail -> Unreadable_file detail) in
-    let next = Policy.set_entry policy ~keeper:(Keeper_id.Keeper_name.to_string keeper) row in
+    let next = Policy.set_entry policy ~keeper row in
     let* after = render_checked next in
     if Policy.equal next policy then Ok { after_sha256 = sha256; changed = false; snapshot = None; policy }
     else
       let* snapshot =
         match on_disk with
         | None -> Ok None
-        | Some previous -> back_up ~path ~now ~sha256 previous |> Result.map Option.some in
-      let* () = write_atomic path after |> Result.map_error (fun detail -> Store_failed detail) in
+        | Some previous -> back_up ~base_path ~now ~sha256 previous |> Result.map Option.some in
+      let* () = replace path after |> Result.map_error (fun detail -> Store_failed detail) in
       Ok { after_sha256 = sha256_hex after; changed = true; snapshot; policy = next }
 ;;
 

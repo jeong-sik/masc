@@ -20,7 +20,10 @@ val read : base_path:string -> (current, read_error) result
 type saved =
   { after_sha256 : string
   ; changed : bool
-  ; snapshot : string option  (** File name of the previous file's copy. *)
+  ; snapshot : string option
+        (** Id of the previous file's copy, [<id>.toml] in
+            {!Config_dir_resolver.config_snapshots_dir}. A save that writes
+            nothing, or replaces no file, keeps none. *)
   ; policy : Keeper_fork_policy.t  (** The file's policy after the save. *)
   }
 
@@ -31,7 +34,8 @@ type save_error =
       (** The file on disk does not parse. A typed rewrite would drop the
           entries it cannot read, so nothing is written. *)
   | Rejected of string
-      (** The new entry breaks a rule of {!Keeper_fork_policy.parse}. *)
+      (** The rendered file does not read back as the entry: a string the
+          TOML printer cannot write. *)
   | Store_failed of string
 
 val save :
@@ -39,4 +43,6 @@ val save :
   expected_sha256:string -> Keeper_fork_policy.entry option ->
   (saved, save_error) result
 (** [None] removes the Keeper's entry. Every other entry keeps its place and
-    values. A save that changes nothing writes nothing. *)
+    values. A save that changes nothing writes nothing. A hand edit that does
+    not take the lock and lands between the version check and the rename is
+    lost: neither the new file nor the snapshot holds it. *)

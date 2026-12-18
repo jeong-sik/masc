@@ -30,9 +30,17 @@ let targets_json rows =
       scope, `List (List.map (fun output -> `String output) outputs)) rows)
 ;;
 
+(* The paths [Workspace.validate_expected_workspace] compares a save with. *)
+let workspace_identity (config : Workspace.config) =
+  match Unix.realpath config.base_path, Unix.realpath (Workspace.masc_dir config) with
+  | base, root -> Ok (`Assoc ["base_path", `String base; "masc_root", `String root])
+  | exception Unix.Unix_error (error, operation, _) ->
+    Error ("workspace paths: " ^ operation ^ ": " ^ Unix.error_message error)
+;;
+
 (* [identity] says whether the entry names the Keeper's current lifetime.
    An [unbound] entry grants nothing until a save writes the current id. *)
-let view ~keeper ~uid ~sha256 policy =
+let view ~keeper ~uid ~workspace ~sha256 policy =
   let row = Policy.entry policy ~keeper in
   let identity = match Policy.binding policy ~keeper ~uid with
     | Keeper_fork_report.Unconfigured -> "absent"
@@ -41,6 +49,7 @@ let view ~keeper ~uid ~sha256 policy =
     | Unreadable -> "unreadable" in
   [ "schema", `String schema
   ; "keeper", `String keeper
+  ; "workspace", workspace
   ; "sha256", `String sha256
   ; "identity", `String identity
   ; ( "settings",
@@ -54,10 +63,14 @@ let view ~keeper ~uid ~sha256 policy =
   ]
 ;;
 
-type request =
-  { expected_sha256 : string
-  ; settings : (int * Policy.targets * Policy.targets * Policy.targets) option
+type draft =
+  { slots : int
+  ; panels : Policy.targets
+  ; slack : Policy.targets
+  ; discord : Policy.targets
   }
+
+type request = { expected_sha256 : string; settings : draft option }
 
 let ( let* ) = Result.bind
 
@@ -90,12 +103,13 @@ let targets = function
   | _ -> Error "invalid_fork_targets"
 ;;
 
-let decode text =
-  let* json = match Yojson.Safe.from_string text with
-    | json -> Ok json
-    | exception Yojson.Json_error _ -> Error "invalid_json" in
+(* [expected_workspace] is required: the version a save compares is only the
+   file's hash, and another workspace's file can have the same one. *)
+let decode json =
   let* fields = match json with `Assoc fields -> Ok fields | _ -> Error "invalid_fork_settings_request" in
-  let* () = only ["expected_sha256"; "settings"] fields "invalid_fork_settings_request" in
+  let* () = only ["expected_workspace"; "expected_sha256"; "settings"] fields
+      "invalid_fork_settings_request" in
+  let* _ = field "expected_workspace" fields "invalid_workspace_precondition" in
   let* expected_sha256 = match List.assoc_opt "expected_sha256" fields with
     | Some (`String sha) when String_util.is_lowercase_sha256_hex sha -> Ok sha
     | Some _ | None -> Error "invalid_expected_sha256" in
@@ -110,7 +124,7 @@ let decode text =
       let* slack = Result.bind (field "slack" fields code) targets in
       let* discord = Result.bind (field "discord" fields code) targets in
       let* panels = Result.bind (field "panels" fields code) targets in
-      Ok (Some (slots, slack, discord, panels))
+      Ok (Some { slots; panels; slack; discord })
     | Some _ | None -> Error "invalid_fork_settings_request" in
   Ok { expected_sha256; settings }
 ;;
@@ -119,63 +133,99 @@ let handle_get state ~keeper reqd =
   match Keeper_id.Keeper_name.of_string keeper with
   | Error _ -> refuse `Bad_request "invalid_keeper_name" reqd
   | Ok name ->
-    let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-    let read, uid = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Settings.read ~base_path, Keeper_storage.current_uid ~base_path name) in
-    match read with
-    | Ok { sha256; policy } -> respond `OK (`Assoc (view ~keeper ~uid ~sha256 policy)) reqd
-    | Error (Unreadable { sha256; detail }) ->
+    let config = (Mcp_server.workspace_scope state).config in
+    let base_path = config.Workspace.base_path in
+    let workspace, read, uid = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      workspace_identity config, Settings.read ~base_path, Keeper_storage.current_uid ~base_path name) in
+    match workspace, read with
+    | Error detail, _ | _, Error (Read_failed detail) ->
+      refuse `Service_unavailable "fork_settings_read_failed" ~extra:["detail", `String detail] reqd
+    | Ok _, Error (Unreadable { sha256; detail }) ->
       refuse `Conflict "fork_settings_unreadable"
         ~extra:["sha256", `String sha256; "detail", `String detail] reqd
-    | Error (Read_failed detail) ->
-      refuse `Service_unavailable "fork_settings_read_failed" ~extra:["detail", `String detail] reqd
+    | Ok workspace, Ok { sha256; policy } ->
+      respond `OK (`Assoc (view ~keeper ~uid ~workspace ~sha256 policy)) reqd
+;;
+
+let entry_of ~uid { slots; panels; slack; discord } =
+  Policy.make_entry ~uid ~slots ~panels ~slack ~discord
+;;
+
+(* The file is already replaced: an audit row that cannot be written must not
+   also keep the change from the Fork card. *)
+let record_change config ~actor ~keeper ~before ~after ~snapshot =
+  match
+    Audit_log.log_action config ~agent_id:actor ~action:Audit_log.RuntimeConfigWrite
+      ~details:(`Assoc
+                 [ "target", `String "keeper-forks"
+                 ; "keeper", `String keeper
+                 ; "snapshot_id", Option.fold ~none:`Null ~some:(fun s -> `String s) snapshot
+                 ; "before_sha256", `String before
+                 ; "after_sha256", `String after ])
+      ~outcome:Audit_log.Success ()
+  with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception exn ->
+    Log.Keeper.warn ~keeper_name:keeper "fork settings audit row unwritten: %s"
+      (Printexc.to_string exn)
 ;;
 
 let handle_post state ~actor ~keeper reqd body =
-  match Keeper_id.Keeper_name.of_string keeper, decode body with
-  | Error _, _ -> refuse `Bad_request "invalid_keeper_name" reqd
-  | Ok _, Error code -> refuse `Bad_request code reqd
-  | Ok name, Ok { expected_sha256; settings } ->
-    let config = Mcp_server.workspace_config state in
-    let base_path = config.Workspace.base_path in
-    let uid = Keeper_storage.current_uid ~base_path name in
-    let row = match settings, uid with
-      | None, _ -> Ok None
-      | Some (slots, slack, discord, panels), Some uid ->
-        Ok (Some { Policy.uid; slots; panels; slack; discord })
-      | Some _, None -> Error () in
-    match row with
-    | Error () -> refuse `Conflict "fork_keeper_identity_unavailable" reqd
-    | Ok row ->
-      let now = Time_compat.now () in
-      let result = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Settings.save ~base_path ~now ~keeper:name ~expected_sha256 row) in
-      match result with
-      | Error (Stale { sha256 }) ->
-        refuse `Conflict "fork_settings_stale" ~extra:["sha256", `String sha256] reqd
-      | Error (Unreadable_file detail) ->
-        refuse `Conflict "fork_settings_unreadable" ~extra:["detail", `String detail] reqd
-      | Error (Rejected detail) ->
-        refuse `Bad_request "invalid_fork_settings" ~extra:["detail", `String detail] reqd
-      | Error (Store_failed detail) ->
-        refuse `Service_unavailable "fork_settings_store_failed" ~extra:["detail", `String detail] reqd
-      | Ok { after_sha256; changed; snapshot; policy } ->
-        if changed then begin
-          Audit_log.log_action config ~agent_id:actor ~action:Audit_log.RuntimeConfigWrite
-            ~details:(`Assoc
-                       [ "target", `String "keeper-forks"
-                       ; "keeper", `String keeper
-                       ; "snapshot_id", Option.fold ~none:`Null ~some:(fun s -> `String s) snapshot
-                       ; "before_sha256", `String expected_sha256
-                       ; "after_sha256", `String after_sha256 ])
-            ~outcome:Audit_log.Success ();
-          Keeper_fork_service.publish
-            ~instance:(Server_observer_scope.instance_id (Mcp_server.workspace_scope state))
-            ~keeper
-        end;
-        respond `OK
-          (`Assoc (view ~keeper ~uid ~sha256:after_sha256 policy
-                   @ [ "changed", `Bool changed
-                     ; "snapshot", Option.fold ~none:`Null ~some:(fun s -> `String s) snapshot ]))
-          reqd
+  let scope = Mcp_server.workspace_scope state in
+  let config = scope.config in
+  let base_path = config.Workspace.base_path in
+  match Keeper_id.Keeper_name.of_string keeper with
+  | Error _ -> refuse `Bad_request "invalid_keeper_name" reqd
+  | Ok name ->
+    match Yojson.Safe.from_string body with
+    | exception Yojson.Json_error _ -> refuse `Bad_request "invalid_json" reqd
+    | json ->
+      match decode json with
+      | Error code -> refuse `Bad_request code reqd
+      | Ok { expected_sha256; settings } ->
+        match Workspace.validate_expected_workspace ~config json with
+        | Error Workspace.Invalid_workspace_precondition ->
+          refuse `Bad_request "invalid_workspace_precondition" reqd
+        | Error Workspace.Workspace_precondition_failed ->
+          refuse `Conflict "workspace_precondition_failed" reqd
+        | Ok _ ->
+          let uid, workspace = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            Keeper_storage.current_uid ~base_path name, workspace_identity config) in
+          let row = match settings, uid with
+            | None, _ -> Ok None
+            | Some draft, Some uid ->
+              entry_of ~uid draft
+              |> Result.map Option.some
+              |> Result.map_error (fun detail -> `Invalid detail)
+            | Some _, None -> Error `No_identity in
+          match row, workspace with
+          | Error `No_identity, _ -> refuse `Conflict "fork_keeper_identity_unavailable" reqd
+          | Error (`Invalid detail), _ ->
+            refuse `Bad_request "invalid_fork_settings" ~extra:["detail", `String detail] reqd
+          | Ok _, Error detail ->
+            refuse `Service_unavailable "fork_settings_store_failed" ~extra:["detail", `String detail] reqd
+          | Ok row, Ok workspace ->
+            let now = Time_compat.now () in
+            let result = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+              Settings.save ~base_path ~now ~keeper:name ~expected_sha256 row) in
+            match result with
+            | Error (Stale { sha256 }) ->
+              refuse `Conflict "fork_settings_stale" ~extra:["sha256", `String sha256] reqd
+            | Error (Unreadable_file detail) ->
+              refuse `Conflict "fork_settings_unreadable" ~extra:["detail", `String detail] reqd
+            | Error (Rejected detail) ->
+              refuse `Bad_request "invalid_fork_settings" ~extra:["detail", `String detail] reqd
+            | Error (Store_failed detail) ->
+              refuse `Service_unavailable "fork_settings_store_failed" ~extra:["detail", `String detail] reqd
+            | Ok { after_sha256; changed; snapshot; policy } ->
+              if changed then begin
+                record_change config ~actor ~keeper ~before:expected_sha256 ~after:after_sha256 ~snapshot;
+                Keeper_fork_service.publish ~instance:(Server_observer_scope.instance_id scope) ~keeper
+              end;
+              respond `OK
+                (`Assoc (view ~keeper ~uid ~workspace ~sha256:after_sha256 policy
+                         @ [ "changed", `Bool changed
+                           ; "snapshot", Option.fold ~none:`Null ~some:(fun s -> `String s) snapshot ]))
+                reqd
 ;;

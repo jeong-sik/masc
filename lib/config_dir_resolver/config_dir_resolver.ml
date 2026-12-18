@@ -309,6 +309,9 @@ let config_root_path_for_base_path ~base_path =
   in
   base_path_config_root ~cwd:base_path base_path
 
+let config_snapshots_dir ~base_path =
+  Filename.concat (config_root_path_for_base_path ~base_path) "snapshots"
+
 let keepers_dir_in_config_root ~config_root =
   Filename.concat config_root "keepers"
 

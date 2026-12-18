@@ -36,15 +36,31 @@ let rec map_entries read = function
     (key, item) :: tail
 ;;
 
-let targets scope node =
-  let* outputs = Otoml.find_result node (Otoml.get_array Otoml.get_string) [] in
-  let valid name = String.trim name <> "" && String.trim name = name in
-  if not (valid scope && List.for_all valid outputs)
-  then Error "a scope and each target must be nonblank and exact"
-  else if List.length (List.sort_uniq String.compare outputs) <> List.length outputs
-  then Error "duplicate target"
-  else Ok outputs
+let exact name = String.trim name <> "" && String.trim name = name
+
+(* The rules [parse] reads a file by. [render] writes any [targets] that pass
+   them as TOML that reads back equal, so an entry is built only here. *)
+let rec check_targets seen = function
+  | [] -> Ok ()
+  | (scope, outputs) :: rest ->
+    if List.mem scope seen then Error (scope ^ ": duplicate scope")
+    else if not (exact scope && List.for_all exact outputs)
+    then Error (scope ^ ": a scope and each target must be nonblank and exact")
+    else if List.length (List.sort_uniq String.compare outputs) <> List.length outputs
+    then Error (scope ^ ": duplicate target")
+    else check_targets (scope :: seen) rest
 ;;
+
+let make_entry ~uid ~slots ~panels ~slack ~discord =
+  if slots < 0 then Error "slots must be nonnegative"
+  else
+    let* () = check_targets [] panels in
+    let* () = check_targets [] slack in
+    let+ () = check_targets [] discord in
+    { uid; slots; panels; slack; discord }
+;;
+
+let targets _scope node = Otoml.find_result node (Otoml.get_array Otoml.get_string) []
 
 let parse_enrollment keeper node =
   let* _ = Keeper_id.Keeper_name.of_string keeper in
@@ -53,19 +69,17 @@ let parse_enrollment keeper node =
   let* id = Otoml.find_result node Otoml.get_string ["keeper_id"] in
   let* uid = Keeper_id.Uid.of_string id |> Result.map_error (fun _ -> "invalid keeper_id") in
   let* slots = Otoml.find_result node Otoml.get_integer ["slots"] in
-  if slots < 0 then Error "slots must be nonnegative"
-  else
-    let section name =
-      match List.assoc_opt name fields with
-      | None -> Ok []
-      | Some bindings ->
-        let* rows = Otoml.find_result bindings Otoml.get_table [] in
-        map_entries targets rows
-    in
-    let* panels = section "panels" in
-    let* slack = section "slack" in
-    let+ discord = section "discord" in
-    { uid; slots; panels; slack; discord }
+  let section name =
+    match List.assoc_opt name fields with
+    | None -> Ok []
+    | Some bindings ->
+      let* rows = Otoml.find_result bindings Otoml.get_table [] in
+      map_entries targets rows
+  in
+  let* panels = section "panels" in
+  let* slack = section "slack" in
+  let* discord = section "discord" in
+  make_entry ~uid ~slots ~panels ~slack ~discord
 ;;
 
 let parse text =
@@ -97,7 +111,9 @@ let is_empty = List.is_empty
 
 let entry policy ~keeper = List.assoc_opt keeper policy
 
-let set_entry policy ~keeper = function
+let set_entry policy ~keeper row =
+  let keeper = Keeper_id.Keeper_name.to_string keeper in
+  match row with
   | None -> List.remove_assoc keeper policy
   | Some row when List.mem_assoc keeper policy ->
     List.map (fun (name, old) -> name, if String.equal name keeper then row else old) policy

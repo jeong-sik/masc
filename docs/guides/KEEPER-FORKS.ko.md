@@ -55,13 +55,16 @@ radio = ["panel-music-sensei", "return-music-sensei"]
 개인 작업까지 함께 처리할 수 있습니다. 이 값만으로 모델 공급자나 방송국의 처리량이 늘지는 않습니다.
 
 운영자 관리자는 파일을 직접 고치지 않고 Keeper 한 명의 항목을 바꿀 수 있습니다.
-`GET /api/v1/keepers/<name>/forks/settings`는 그 항목과 파일의 `sha256`을 돌려줍니다.
-같은 경로에 `{"expected_sha256": "<sha256>", "settings": {...}}`를 `POST`하면 항목을 바꾸고,
-`"settings": null`이면 항목을 지웁니다. `keeper_id`는 서버가 지금 Keeper ID로 채웁니다.
-그래서 `unbound` 항목도 저장하면 다시 연결됩니다.
-읽은 뒤 파일이 바뀌었거나 파일을 읽을 수 없으면 저장하지 않습니다.
+`GET /api/v1/keepers/<name>/forks/settings`는 그 항목, 파일의 `sha256`, 읽은 `workspace`를 돌려줍니다.
+같은 경로에 `{"expected_workspace": <workspace>, "expected_sha256": "<sha256>", "settings": {...}}`를
+`POST`하면 항목을 바꾸고, `"settings": null`이면 항목을 지웁니다.
+`keeper_id`는 서버가 지금 Keeper ID로 채웁니다. 그래서 `unbound` 항목도 저장하면 다시 연결됩니다.
+다른 워크스페이스에서 읽었거나, 읽은 뒤 파일이 바뀌었거나, 파일을 읽을 수 없으면 저장하지 않습니다.
 서버는 항목들로 파일 전체를 다시 쓰므로 주석은 남지 않습니다.
-바꾸기 전 파일은 `<base-path>/.masc/config/snapshots/keeper-forks-<시각>-<sha>.toml`에 남습니다.
+저장이 파일을 쓰는 사이에 손으로 고친 내용도 남지 않습니다.
+저장이 파일을 바꾸면 바꾸기 전 파일은 `<base-path>/.masc/config/snapshots/keeper-forks-<시각>-<sha>.toml`에 남습니다.
+`<sha>`는 바꾸기 전 파일 `sha256`의 앞 12자리입니다.
+이 길은 운영자 Keeper만 다룹니다. 지운 Keeper나 개인 Keeper의 항목은 파일을 직접 고쳐 지웁니다.
 
 처음 등록한 워크스페이스에서는 서버가 시작할 때 또는 다음 정기 점검에서 실행기를 엽니다.
 등록을 마쳤는지 확인하고 새 턴에서 도구가 보이는지 확인합니다. 이미 열린 턴은 기존 도구 목록을 유지합니다.

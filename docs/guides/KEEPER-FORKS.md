@@ -102,15 +102,21 @@ radio = ["panel-music-sensei", "return-music-sensei"]
   from its tool surface and rechecks the route when capturing new work.
 
 An operator administrator can change one Keeper's entry without editing
-the file. `GET /api/v1/keepers/<name>/forks/settings` returns the entry and
-the file's `sha256`. `POST` to the same path with
-`{"expected_sha256": "<sha256>", "settings": {"slots": 1, "slack": {}, "discord": {}, "panels": {}}}`
+the file. `GET /api/v1/keepers/<name>/forks/settings` returns the entry,
+the file's `sha256` and the `workspace` it was read in. `POST` to the same
+path with
+`{"expected_workspace": <workspace>, "expected_sha256": "<sha256>", "settings": {"slots": 1, "slack": {}, "discord": {}, "panels": {}}}`
 replaces the entry, and `"settings": null` removes it. The server fills
 `keeper_id` with the Keeper's current ID, so a save also rebinds an
-`unbound` entry. A save is refused when the file changed after the read, or
-when the file does not parse. The server rewrites the whole file from its
-entries, so comments are lost. The previous file is copied to
-`<base-path>/.masc/config/snapshots/keeper-forks-<time>-<sha>.toml`.
+`unbound` entry. A save is refused when it was read in another workspace,
+when the file changed after the read, or when the file does not parse. The
+server rewrites the whole file from its entries, so comments are lost, and a
+hand edit that lands while the save is writing is lost too. When the save
+changes the file, the previous file is copied to
+`<base-path>/.masc/config/snapshots/keeper-forks-<time>-<sha>.toml`, where
+`<sha>` is the first 12 hex digits of the previous file's `sha256`. The
+route serves operator Keepers only: the entry of a deleted or personal
+Keeper is removed by editing the file.
 
 **Pausing forks leaves the station running.** New invitations may reach
 the ordinary queue while paused. A previously claimed invitation stays

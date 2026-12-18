@@ -6,8 +6,11 @@ val route : string -> string option
 (** [/api/v1/keepers/<name>/forks/settings] *)
 
 val handle_get : Mcp_server.server_state -> keeper:string -> Http_reqd.t -> unit
+(** The entry, the file's [sha256] and the [workspace] it was read in. *)
 
 val handle_post :
   Mcp_server.server_state -> actor:string -> keeper:string -> Http_reqd.t -> string -> unit
-(** Body: [{"expected_sha256": <sha256 from the read>, "settings": null |
-    {"slots", "slack", "discord", "panels"}}]. [null] removes the entry. *)
+(** Body: [{"expected_workspace": <workspace from the read>,
+    "expected_sha256": <sha256 from the read>, "settings": null |
+    {"slots", "slack", "discord", "panels"}}]. [null] removes the entry.
+    A save in another workspace than the read is refused with 409. *)

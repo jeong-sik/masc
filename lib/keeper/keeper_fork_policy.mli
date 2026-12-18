@@ -6,13 +6,20 @@ type t
 type targets = (string * string list) list
 (** A workspace, guild or installation, and its exact channels or outputs. *)
 
-type entry =
+type entry = private
   { uid : Keeper_id.Uid.t
   ; slots : int
   ; panels : targets
   ; slack : targets
   ; discord : targets
   }
+
+val make_entry :
+  uid:Keeper_id.Uid.t -> slots:int -> panels:targets -> slack:targets -> discord:targets ->
+  (entry, string) result
+(** The rules [parse] reads a file by: nonnegative slots, scopes and
+    targets nonblank and without surrounding space, no scope or target
+    twice. *)
 
 val one_destination : Keeper_continuation_channel.t option list -> bool
 (** Either purely private work or a single exact, routable destination.
@@ -24,7 +31,7 @@ val load : base_path:string -> (t, string) result
 val is_empty : t -> bool
 val entry : t -> keeper:string -> entry option
 
-val set_entry : t -> keeper:string -> entry option -> t
+val set_entry : t -> keeper:Keeper_id.Keeper_name.t -> entry option -> t
 (** Replaces one Keeper's entry where it stands, appends a new one, or
     removes it. Every other entry keeps its place and values. *)
 

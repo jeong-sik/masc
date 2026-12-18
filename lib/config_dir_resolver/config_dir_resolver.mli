@@ -133,6 +133,10 @@ val config_root_path_for_base_path : base_path:string -> string
     checks: {!base_path_config_root} anchored at the process cwd. A server of
     [base_path] reads its configuration there. *)
 
+val config_snapshots_dir : base_path:string -> string
+(** [<config root>/snapshots/]. A dashboard write of a config file keeps the
+    file it replaced here. *)
+
 val keepers_dir_in_config_root : config_root:string -> string
 (** [keepers_dir_in_config_root ~config_root] is the Keeper declaration
     directory under a config root the caller already chose. *)
@@ -216,9 +220,10 @@ val locks_dir : base_path:string -> string
 val config_patch_lock_path : base_path:string -> string
 (** [<base_path>/.masc/locks/config-patch.lock]. A dashboard config patch of
     a Keeper or group file, the GraphQL group save, group delete and group
-    assignment, keeper_up and the Keeper declaration commit hold this one
-    lock from reading a file through writing it back. All take the path from
-    here, so none of them writes over a change another made after its read.
+    assignment, keeper_up, the Keeper declaration commit and the fork
+    settings save hold this one lock from reading a file through writing it
+    back. All take the path from here, so none of them writes over a change
+    another made after its read.
     Writers that leave the group as they find it do not take it, for example
     preset restore, which sets only instructions, and Keeper removal. Every
     server write of a Keeper file's contents, these included, holds that

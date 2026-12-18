@@ -1,4 +1,22 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
+
+
 type receipt =
 | Confirmed
 | Not_applied
@@ -181,3 +199,216 @@ let branch_step s a =
      | Recover _ -> Some (Joined o)
      | Join_accepted -> None
      | Join_failed _ -> None)
+
+type 's claim =
+| Whole
+| Scoped of 's * 's list
+| Ordered
+
+(** val scopes_meet : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
+
+let scopes_meet scope_conflicts xs ys =
+  Stdlib.List.exists (fun x -> Stdlib.List.exists (scope_conflicts x) ys) xs
+
+(** val conflict : ('a1 -> 'a1 -> bool) -> 'a1 claim -> 'a1 claim -> bool **)
+
+let conflict scope_conflicts c d =
+  match c with
+  | Whole ->
+    (match d with
+     | Whole -> true
+     | Scoped (_, _) -> true
+     | Ordered -> false)
+  | Scoped (x, xs) ->
+    (match d with
+     | Whole -> true
+     | Scoped (y, ys) -> scopes_meet scope_conflicts (x :: xs) (y :: ys)
+     | Ordered -> false)
+  | Ordered ->
+    (match d with
+     | Whole -> false
+     | Scoped (_, _) -> false
+     | Ordered -> false)
+
+type ('l, 't, 'b) holder =
+| Branch_holder of 'b * 'l
+| Main_holder of 'l * 't
+
+type ('s, 'l, 't) main_slot_state =
+| Main_free
+| Main_waiting of 'l * 't * 's claim
+
+type ('s, 'l, 't, 'b) arbiter = { held : (('l, 't, 'b) holder * 's claim) list;
+                                  cur : 'l option;
+                                  main_slot : ('s, 'l, 't) main_slot_state }
+
+type ('s, 'l, 't, 'b) arbiter_event =
+| Branch_asks of 'b * 'l * 's claim
+| Main_asks of 'l * 't * 's claim
+| Branch_done of 'b * 'l
+| Main_done of 'l * 't
+| Main_withdraws of 'l * 't
+| Lifetime_begins of 'l
+| Server_start
+
+type reason =
+| Held_elsewhere
+| Unknown_scope
+| Not_authorized
+| Already_waiting
+
+type answer =
+| Granted
+| Queued
+| Refused of reason
+| Released
+| Main_granted
+| Wait_ended
+| Recorded
+
+(** val same_holder :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a3 -> 'a3 -> bool) ->
+    ('a1, 'a2, 'a3) holder -> ('a1, 'a2, 'a3) holder -> bool **)
+
+let same_holder l_eq_dec t_eq_dec b_eq_dec h h' =
+  match h with
+  | Branch_holder (b, l) ->
+    (match h' with
+     | Branch_holder (b', l') ->
+       if b_eq_dec b b' then if l_eq_dec l l' then true else false else false
+     | Main_holder (_, _) -> false)
+  | Main_holder (l, t) ->
+    (match h' with
+     | Branch_holder (_, _) -> false
+     | Main_holder (l', t') ->
+       if l_eq_dec l l' then if t_eq_dec t t' then true else false else false)
+
+(** val without :
+    ('a2 -> 'a2 -> bool) -> ('a3 -> 'a3 -> bool) -> ('a4 -> 'a4 -> bool) ->
+    ('a2, 'a3, 'a4) holder -> (('a2, 'a3, 'a4) holder * 'a1 claim) list ->
+    (('a2, 'a3, 'a4) holder * 'a1 claim) list **)
+
+let without l_eq_dec t_eq_dec b_eq_dec h hs =
+  Stdlib.List.filter (fun hc ->
+    negb (same_holder l_eq_dec t_eq_dec b_eq_dec (fst hc) h)) hs
+
+(** val clashes :
+    ('a1 -> 'a1 -> bool) -> 'a1 claim -> (('a2, 'a3, 'a4) holder * 'a1 claim)
+    list -> bool **)
+
+let clashes scope_conflicts c hs =
+  Stdlib.List.exists (fun hc -> conflict scope_conflicts c (snd hc)) hs
+
+(** val current : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool **)
+
+let current l_eq_dec cr l =
+  match cr with
+  | Some l' -> if l_eq_dec l l' then true else false
+  | None -> false
+
+(** val grant :
+    ('a2, 'a3, 'a4) holder -> 'a1 claim -> ('a1, 'a2, 'a3, 'a4) arbiter ->
+    ('a1, 'a2, 'a3, 'a4) arbiter **)
+
+let grant h c s =
+  { held = ((h, c) :: s.held); cur = s.cur; main_slot = s.main_slot }
+
+(** val empty_arbiter : ('a1, 'a2, 'a3, 'a4) arbiter **)
+
+let empty_arbiter =
+  { held = []; cur = None; main_slot = Main_free }
+
+(** val wake :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a3 -> 'a3 -> bool) ->
+    ('a4 -> 'a4 -> bool) -> (('a2, 'a3, 'a4) holder * 'a1 claim) list -> 'a2
+    option -> 'a2 -> 'a3 -> 'a1 claim -> ('a1, 'a2, 'a3, 'a4) arbiter * answer **)
+
+let wake scope_conflicts l_eq_dec t_eq_dec b_eq_dec hs cr lw tw cw =
+  if clashes scope_conflicts cw
+       (without l_eq_dec t_eq_dec b_eq_dec (Main_holder (lw, tw)) hs)
+  then ({ held = hs; cur = cr; main_slot = (Main_waiting (lw, tw, cw)) },
+         Released)
+  else ({ held = (((Main_holder (lw, tw)), cw) :: hs); cur = cr; main_slot =
+         Main_free }, Main_granted)
+
+(** val arbiter_step :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a3 -> 'a3 -> bool) ->
+    ('a4 -> 'a4 -> bool) -> ('a1, 'a2, 'a3, 'a4) arbiter -> ('a1, 'a2, 'a3,
+    'a4) arbiter_event -> ('a1, 'a2, 'a3, 'a4) arbiter * answer **)
+
+let arbiter_step scope_conflicts l_eq_dec t_eq_dec b_eq_dec s = function
+| Branch_asks (b, l, c) ->
+  if current l_eq_dec s.cur l
+  then (match c with
+        | Whole -> (s, (Refused Unknown_scope))
+        | Scoped (_, _) ->
+          if clashes scope_conflicts c
+               (without l_eq_dec t_eq_dec b_eq_dec (Branch_holder (b, l))
+                 s.held)
+          then (s, (Refused Held_elsewhere))
+          else (match s.main_slot with
+                | Main_free -> ((grant (Branch_holder (b, l)) c s), Granted)
+                | Main_waiting (_, _, cw) ->
+                  if conflict scope_conflicts c cw
+                  then (s, (Refused Held_elsewhere))
+                  else ((grant (Branch_holder (b, l)) c s), Granted))
+        | Ordered -> ((grant (Branch_holder (b, l)) c s), Granted))
+  else (s, (Refused Not_authorized))
+| Main_asks (l, t, c) ->
+  if current l_eq_dec s.cur l
+  then (match s.main_slot with
+        | Main_free ->
+          if clashes scope_conflicts c
+               (without l_eq_dec t_eq_dec b_eq_dec (Main_holder (l, t))
+                 s.held)
+          then ({ held = s.held; cur = s.cur; main_slot = (Main_waiting (l,
+                 t, c)) }, Queued)
+          else ((grant (Main_holder (l, t)) c s), Granted)
+        | Main_waiting (_, _, _) -> (s, (Refused Already_waiting)))
+  else (s, (Refused Not_authorized))
+| Branch_done (b, l) ->
+  (match s.main_slot with
+   | Main_free ->
+     ({ held =
+       (without l_eq_dec t_eq_dec b_eq_dec (Branch_holder (b, l)) s.held);
+       cur = s.cur; main_slot = Main_free }, Released)
+   | Main_waiting (lw, tw, cw) ->
+     wake scope_conflicts l_eq_dec t_eq_dec b_eq_dec
+       (without l_eq_dec t_eq_dec b_eq_dec (Branch_holder (b, l)) s.held)
+       s.cur lw tw cw)
+| Main_done (l, t) ->
+  (match s.main_slot with
+   | Main_free ->
+     ({ held =
+       (without l_eq_dec t_eq_dec b_eq_dec (Main_holder (l, t)) s.held);
+       cur = s.cur; main_slot = Main_free }, Released)
+   | Main_waiting (lw, tw, cw) ->
+     if same_holder l_eq_dec t_eq_dec b_eq_dec (Main_holder (l, t))
+          (Main_holder (lw, tw))
+     then ({ held =
+            (without l_eq_dec t_eq_dec b_eq_dec (Main_holder (l, t)) s.held);
+            cur = s.cur; main_slot = Main_free }, Wait_ended)
+     else wake scope_conflicts l_eq_dec t_eq_dec b_eq_dec
+            (without l_eq_dec t_eq_dec b_eq_dec (Main_holder (l, t)) s.held)
+            s.cur lw tw cw)
+| Main_withdraws (l, t) ->
+  (match s.main_slot with
+   | Main_free -> (s, Recorded)
+   | Main_waiting (lw, tw, _) ->
+     if same_holder l_eq_dec t_eq_dec b_eq_dec (Main_holder (l, t))
+          (Main_holder (lw, tw))
+     then ({ held = s.held; cur = s.cur; main_slot = Main_free }, Wait_ended)
+     else (s, Recorded))
+| Lifetime_begins l ->
+  if current l_eq_dec s.cur l
+  then (s, Recorded)
+  else (match s.main_slot with
+        | Main_free ->
+          ({ held = s.held; cur = (Some l); main_slot = Main_free }, Recorded)
+        | Main_waiting (_, _, _) ->
+          ({ held = s.held; cur = (Some l); main_slot = Main_free },
+            Wait_ended))
+| Server_start ->
+  (match s.main_slot with
+   | Main_free -> (empty_arbiter, Recorded)
+   | Main_waiting (_, _, _) -> (empty_arbiter, Wait_ended))

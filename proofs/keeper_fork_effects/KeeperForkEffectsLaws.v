@@ -453,3 +453,565 @@ Proof.
 Qed.
 
 End Branch.
+
+(** The arbiter decides who holds which claim. Section 2.3 of the RFC has
+    the table. Branches are granted or refused and never wait. Only the
+    current lifetime's main turn waits, one request at a time. A claim is
+    held until its holder ends. *)
+Section Arbiter.
+Context {S L T B : Type}.
+Context (scope_conflicts : S -> S -> bool).
+Context (scope_conflicts_sym : forall x y, scope_conflicts x y = scope_conflicts y x).
+Context (L_eq_dec : forall x y : L, {x = y} + {x <> y}).
+Context (T_eq_dec : forall x y : T, {x = y} + {x <> y}).
+Context (B_eq_dec : forall x y : B, {x = y} + {x <> y}).
+
+(** [Scoped] carries at least one scope, so an empty scope list cannot
+    be written. *)
+Inductive claim := Whole | Scoped (x : S) (xs : list S) | Ordered.
+
+Definition scopes_meet (xs ys : list S) : bool :=
+  existsb (fun x => existsb (scope_conflicts x) ys) xs.
+
+Definition conflict (c d : claim) : bool :=
+  match c, d with
+  | Whole, Whole => true
+  | Whole, Scoped _ _ => true
+  | Whole, Ordered => false
+  | Scoped _ _, Whole => true
+  | Scoped x xs, Scoped y ys => scopes_meet (x :: xs) (y :: ys)
+  | Scoped _ _, Ordered => false
+  | Ordered, Whole => false
+  | Ordered, Scoped _ _ => false
+  | Ordered, Ordered => false
+  end.
+
+(** A branch is named by its fork row and its lifetime. A main turn is
+    named by its lifetime and its turn, so a late end of one turn never
+    touches the claims or the wait of the next. *)
+Inductive holder := Branch_holder (b : B) (l : L) | Main_holder (l : L) (t : T).
+
+Inductive main_slot_state := Main_free | Main_waiting (l : L) (t : T) (c : claim).
+
+Record arbiter := { held : list (holder * claim); cur : option L; main_slot : main_slot_state }.
+
+Inductive arbiter_event :=
+| Branch_asks (b : B) (l : L) (c : claim)
+| Main_asks (l : L) (t : T) (c : claim)
+| Branch_done (b : B) (l : L)
+| Main_done (l : L) (t : T)
+| Main_withdraws (l : L) (t : T)
+| Lifetime_begins (l : L)
+| Server_start.
+
+(** [Unknown_scope] refuses [Whole] to a branch. [Already_waiting]
+    refuses a second main request while one waits. *)
+Inductive reason := Held_elsewhere | Unknown_scope | Not_authorized | Already_waiting.
+
+Inductive answer :=
+| Granted | Queued | Refused (r : reason) | Released | Main_granted | Wait_ended | Recorded.
+
+Definition same_holder (h h' : holder) : bool :=
+  match h, h' with
+  | Branch_holder b l, Branch_holder b' l' =>
+      if B_eq_dec b b' then (if L_eq_dec l l' then true else false) else false
+  | Branch_holder _ _, Main_holder _ _ => false
+  | Main_holder _ _, Branch_holder _ _ => false
+  | Main_holder l t, Main_holder l' t' =>
+      if L_eq_dec l l' then (if T_eq_dec t t' then true else false) else false
+  end.
+
+(** Every claim except those of [h]. *)
+Definition without (h : holder) (hs : list (holder * claim)) : list (holder * claim) :=
+  filter (fun hc => negb (same_holder (fst hc) h)) hs.
+
+Definition clashes (c : claim) (hs : list (holder * claim)) : bool :=
+  existsb (fun hc => conflict c (snd hc)) hs.
+
+Definition current (cr : option L) (l : L) : bool :=
+  match cr with
+  | Some l' => if L_eq_dec l l' then true else false
+  | None => false
+  end.
+
+Definition grant (h : holder) (c : claim) (s : arbiter) : arbiter :=
+  {| held := (h, c) :: held s; cur := cur s; main_slot := main_slot s |}.
+
+Definition empty_arbiter : arbiter := {| held := []; cur := None; main_slot := Main_free |}.
+
+(** A holder other than the waiting main turn has released. The waiting
+    turn gets its claim when no other holder's claim conflicts with it. *)
+Definition wake (hs : list (holder * claim)) (cr : option L) (lw : L) (tw : T) (cw : claim)
+    : arbiter * answer :=
+  if clashes cw (without (Main_holder lw tw) hs)
+  then ({| held := hs; cur := cr; main_slot := Main_waiting lw tw cw |}, Released)
+  else ({| held := (Main_holder lw tw, cw) :: hs; cur := cr; main_slot := Main_free |}, Main_granted).
+
+Definition arbiter_step (s : arbiter) (a : arbiter_event) : arbiter * answer :=
+  match a with
+  | Branch_asks b l c =>
+      if current (cur s) l then
+        match c with
+        | Whole => (s, Refused Unknown_scope)
+        | Scoped _ _ =>
+            if clashes c (without (Branch_holder b l) (held s)) then (s, Refused Held_elsewhere)
+            else match main_slot s with
+                 | Main_free => (grant (Branch_holder b l) c s, Granted)
+                 | Main_waiting _ _ cw =>
+                     if conflict c cw then (s, Refused Held_elsewhere)
+                     else (grant (Branch_holder b l) c s, Granted)
+                 end
+        | Ordered => (grant (Branch_holder b l) c s, Granted)
+        end
+      else (s, Refused Not_authorized)
+  | Main_asks l t c =>
+      if current (cur s) l then
+        match main_slot s with
+        | Main_free =>
+            if clashes c (without (Main_holder l t) (held s))
+            then ({| held := held s; cur := cur s; main_slot := Main_waiting l t c |}, Queued)
+            else (grant (Main_holder l t) c s, Granted)
+        | Main_waiting _ _ _ => (s, Refused Already_waiting)
+        end
+      else (s, Refused Not_authorized)
+  | Branch_done b l =>
+      match main_slot s with
+      | Main_free =>
+          ({| held := without (Branch_holder b l) (held s); cur := cur s; main_slot := Main_free |},
+           Released)
+      | Main_waiting lw tw cw => wake (without (Branch_holder b l) (held s)) (cur s) lw tw cw
+      end
+  | Main_done l t =>
+      match main_slot s with
+      | Main_free =>
+          ({| held := without (Main_holder l t) (held s); cur := cur s; main_slot := Main_free |},
+           Released)
+      | Main_waiting lw tw cw =>
+          if same_holder (Main_holder l t) (Main_holder lw tw)
+          then ({| held := without (Main_holder l t) (held s); cur := cur s; main_slot := Main_free |},
+                Wait_ended)
+          else wake (without (Main_holder l t) (held s)) (cur s) lw tw cw
+      end
+  | Main_withdraws l t =>
+      match main_slot s with
+      | Main_free => (s, Recorded)
+      | Main_waiting lw tw _ =>
+          if same_holder (Main_holder l t) (Main_holder lw tw)
+          then ({| held := held s; cur := cur s; main_slot := Main_free |}, Wait_ended)
+          else (s, Recorded)
+      end
+  | Lifetime_begins l =>
+      (* The lifetime already current changes nothing. A lifetime begins
+         once, so this cell only absorbs a repeated write. *)
+      if current (cur s) l then (s, Recorded)
+      else match main_slot s with
+           | Main_free => ({| held := held s; cur := Some l; main_slot := Main_free |}, Recorded)
+           | Main_waiting _ _ _ =>
+               ({| held := held s; cur := Some l; main_slot := Main_free |}, Wait_ended)
+           end
+  | Server_start =>
+      match main_slot s with
+      | Main_free => (empty_arbiter, Recorded)
+      | Main_waiting _ _ _ => (empty_arbiter, Wait_ended)
+      end
+  end.
+
+Lemma scopes_meet_spec : forall xs ys,
+  scopes_meet xs ys = true <->
+  exists x y, In x xs /\ In y ys /\ scope_conflicts x y = true.
+Proof.
+  intros xs ys. unfold scopes_meet. rewrite existsb_exists. split.
+  - intros [x [Hx Hy]]. apply existsb_exists in Hy. destruct Hy as [y [Hy Hc]].
+    exists x, y. auto.
+  - intros (x & y & Hx & Hy & Hc). exists x. split; [exact Hx |].
+    apply existsb_exists. exists y. auto.
+Qed.
+
+Lemma conflict_sym : forall c d, conflict c d = conflict d c.
+Proof.
+  intros [| x xs |] [| y ys |]; try reflexivity. cbn [conflict].
+  apply eq_true_iff_eq. rewrite !scopes_meet_spec.
+  split; intros (u & v & Hu & Hv & Hc); exists v, u;
+    rewrite scope_conflicts_sym; auto.
+Qed.
+
+Lemma same_holder_spec : forall h h', same_holder h h' = true <-> h = h'.
+Proof.
+  intros [b l | l t] [b' l' | l' t']; simpl; split; intro H; try discriminate;
+    repeat match goal with
+           | H : context [if ?d then _ else _] |- _ => destruct d; subst; try discriminate
+           | |- context [if ?d then _ else _] => destruct d; subst; try congruence
+           end; try congruence; reflexivity.
+Qed.
+
+Lemma same_holder_refl : forall h, same_holder h h = true.
+Proof. intro h. apply same_holder_spec. reflexivity. Qed.
+
+Lemma without_sub : forall h hs x, In x (without h hs) -> In x hs.
+Proof. intros h hs x Hin. unfold without in Hin. apply filter_In in Hin. tauto. Qed.
+
+Lemma without_keeps : forall h hs h' c, In (h', c) hs -> h' <> h -> In (h', c) (without h hs).
+Proof.
+  intros h hs h' c Hin Hne. unfold without. apply filter_In. split; [exact Hin |]. simpl.
+  destruct (same_holder h' h) eqn:E; [apply same_holder_spec in E; contradiction | reflexivity].
+Qed.
+
+Lemma without_drops : forall h hs c, ~ In (h, c) (without h hs).
+Proof.
+  intros h hs c Hin. unfold without in Hin. apply filter_In in Hin. destruct Hin as [_ Hf].
+  simpl in Hf. rewrite same_holder_refl in Hf. discriminate.
+Qed.
+
+Lemma clashes_none : forall c hs h d, clashes c hs = false -> In (h, d) hs -> conflict c d = false.
+Proof.
+  intros c hs h d Hc Hin. destruct (conflict c d) eqn:E; [| reflexivity].
+  assert (clashes c hs = true) as Ht.
+  { unfold clashes. apply existsb_exists. exists (h, d). auto. }
+  congruence.
+Qed.
+
+Lemma clashes_ordered : forall hs, clashes Ordered hs = false.
+Proof. induction hs as [| [h d] rest IH]; [reflexivity |]. destruct d; exact IH. Qed.
+
+(** A new claim of any holder keeps every clash the waiting turn had. *)
+Lemma clashes_grant : forall c h d hs lw tw,
+  clashes c (without (Main_holder lw tw) hs) = true ->
+  clashes c (without (Main_holder lw tw) ((h, d) :: hs)) = true.
+Proof.
+  intros c h d hs lw tw H. unfold without, clashes in *. cbn [filter fst].
+  destruct (negb (same_holder h (Main_holder lw tw))); cbn [existsb];
+    [rewrite H; apply orb_true_r | exact H].
+Qed.
+
+Lemma current_some : forall cr l, current cr l = true -> cr = Some l.
+Proof.
+  intros [l' |] l H; simpl in H; [| discriminate].
+  destruct (L_eq_dec l l'); [subst; reflexivity | discriminate].
+Qed.
+
+Lemma current_self : forall l, current (Some l) l = true.
+Proof. intro l. simpl. destruct (L_eq_dec l l); [reflexivity | contradiction]. Qed.
+
+Lemma current_other : forall cr l, cr <> Some l -> current cr l = false.
+Proof.
+  intros [l' |] l H; simpl; [| reflexivity].
+  destruct (L_eq_dec l l'); [subst; contradiction | reflexivity].
+Qed.
+
+(** Break every decision in an arbiter step into its cases. Constructor
+    matches go first, so a condition is split only once its claim and slot
+    are known. The last reduction runs after the loop, because a failing
+    pass of [repeat] undoes its own reduction. *)
+Ltac arbiter_cases :=
+  repeat (try unfold wake in *; cbn [arbiter_step fst snd held cur main_slot grant] in *;
+          match goal with
+          | |- context [match ?x with Whole => _ | Scoped _ _ => _ | Ordered => _ end] => destruct x
+          | |- context [match ?x with Main_free => _ | Main_waiting _ _ _ => _ end] => destruct x
+          | |- context [if ?x then _ else _] => let E := fresh "E" in destruct x eqn:E
+          end);
+  cbn [arbiter_step fst snd held cur main_slot grant] in *.
+
+(** Two different holders never hold conflicting claims. *)
+Definition compatible (hs : list (holder * claim)) : Prop :=
+  forall h1 c1 h2 c2, In (h1, c1) hs -> In (h2, c2) hs -> h1 <> h2 -> conflict c1 c2 = false.
+
+Lemma compatible_without : forall h hs, compatible hs -> compatible (without h hs).
+Proof.
+  unfold compatible. intros h hs H h1 c1 h2 c2 H1 H2 Hne.
+  apply without_sub in H1. apply without_sub in H2. exact (H h1 c1 h2 c2 H1 H2 Hne).
+Qed.
+
+Lemma compatible_grant : forall h c hs,
+  compatible hs -> clashes c (without h hs) = false -> compatible ((h, c) :: hs).
+Proof.
+  unfold compatible. intros h c hs H Hc h1 c1 h2 c2 H1 H2 Hne.
+  destruct H1 as [E1 | H1]; destruct H2 as [E2 | H2].
+  - inversion E1; inversion E2; subst. contradiction.
+  - inversion E1; subst.
+    eapply clashes_none; [exact Hc | apply without_keeps; [exact H2 | congruence]].
+  - inversion E2; subst. rewrite conflict_sym.
+    eapply clashes_none; [exact Hc | apply without_keeps; [exact H1 | congruence]].
+  - exact (H h1 c1 h2 c2 H1 H2 Hne).
+Qed.
+
+Theorem claims_compatible : forall s a,
+  compatible (held s) -> compatible (held (fst (arbiter_step s a))).
+Proof.
+  intros [hs cr sl] a H. destruct a; arbiter_cases;
+    first [ exact H
+          | apply compatible_without; exact H
+          | apply compatible_grant; [exact H | first [assumption | apply clashes_ordered]]
+          | apply compatible_grant; [apply compatible_without; exact H | assumption]
+          | intros h1 c1 h2 c2 [] ].
+Qed.
+
+(** The events that end holder [h]. Server start ends every holder. *)
+Definition ends (h : holder) (a : arbiter_event) : Prop :=
+  match a with
+  | Branch_done b l => h = Branch_holder b l
+  | Main_done l t => h = Main_holder l t
+  | Branch_asks _ _ _ | Main_asks _ _ _ | Main_withdraws _ _ | Lifetime_begins _ => False
+  | Server_start => True
+  end.
+
+(** A claim stays until its holder ends. A lifetime change is not an end. *)
+Theorem claims_kept : forall s a h c,
+  In (h, c) (held s) -> ~ ends h a -> In (h, c) (held (fst (arbiter_step s a))).
+Proof.
+  intros [hs cr sl] a h c Hin Hn. destruct a; cbn [ends] in Hn; arbiter_cases;
+    first [ exact Hin
+          | right; exact Hin
+          | apply without_keeps; [exact Hin | exact Hn]
+          | right; apply without_keeps; [exact Hin | exact Hn]
+          | exfalso; exact (Hn I) ].
+Qed.
+
+(** After a holder ends, it holds nothing. *)
+Theorem done_releases : forall s c,
+  (forall b l, ~ In (Branch_holder b l, c) (held (fst (arbiter_step s (Branch_done b l))))) /\
+  (forall l t, ~ In (Main_holder l t, c) (held (fst (arbiter_step s (Main_done l t))))).
+Proof.
+  intros [hs cr sl] c. split; intros; arbiter_cases; intro Hin;
+    first [ exact (without_drops _ _ _ Hin)
+          | destruct Hin as [Heq | Hin];
+            [ inversion Heq; subst; rewrite same_holder_refl in *; discriminate
+            | exact (without_drops _ _ _ Hin) ] ].
+Qed.
+
+(** A branch's request is granted or refused. It never queues and never
+    changes the main turn's slot. *)
+Theorem branch_never_waits : forall s b l c,
+  main_slot (fst (arbiter_step s (Branch_asks b l c))) = main_slot s /\
+  snd (arbiter_step s (Branch_asks b l c)) <> Queued.
+Proof.
+  intros [hs cr sl] b l c. arbiter_cases; split; solve [reflexivity | discriminate].
+Qed.
+
+(** A branch of the current lifetime is granted any claim but [Whole] when
+    no other holder's claim and no waited-for claim conflicts with it. *)
+Theorem branch_granted_when_free : forall s b l c,
+  cur s = Some l -> c <> Whole ->
+  clashes c (without (Branch_holder b l) (held s)) = false ->
+  (forall lw tw cw, main_slot s = Main_waiting lw tw cw -> conflict c cw = false) ->
+  arbiter_step s (Branch_asks b l c) = (grant (Branch_holder b l) c s, Granted).
+Proof.
+  intros [hs cr sl] b l c Hcur Hw Hcl Hslot. cbn [held cur main_slot] in *. subst cr.
+  cbn [arbiter_step cur held main_slot]. rewrite current_self.
+  destruct c as [| x xs |]; [contradiction | | reflexivity].
+  rewrite Hcl. destruct sl as [| lw tw cw]; [reflexivity |].
+  rewrite (Hslot lw tw cw eq_refl). reflexivity.
+Qed.
+
+(** No branch ever holds [Whole]. *)
+Definition no_branch_whole (hs : list (holder * claim)) : Prop :=
+  forall b l, ~ In (Branch_holder b l, Whole) hs.
+
+Lemma no_branch_whole_without : forall h hs, no_branch_whole hs -> no_branch_whole (without h hs).
+Proof. intros h hs H b l Hin. apply without_sub in Hin. exact (H b l Hin). Qed.
+
+Lemma no_branch_whole_cons : forall h c hs,
+  no_branch_whole hs -> (forall b l, (h, c) <> (Branch_holder b l, Whole)) ->
+  no_branch_whole ((h, c) :: hs).
+Proof.
+  intros h c hs H Hne b l [E | Hin]; [exact (Hne b l E) | exact (H b l Hin)].
+Qed.
+
+Theorem whole_never_to_branch : forall s a,
+  no_branch_whole (held s) -> no_branch_whole (held (fst (arbiter_step s a))).
+Proof.
+  intros [hs cr sl] a H. destruct a; arbiter_cases;
+    first [ exact H
+          | apply no_branch_whole_without; exact H
+          | apply no_branch_whole_cons; [exact H | intros ? ?; discriminate]
+          | apply no_branch_whole_cons;
+              [apply no_branch_whole_without; exact H | intros ? ?; discriminate]
+          | intros ? ? [] ].
+Qed.
+
+(** While the main turn waits for [cw], no branch is granted a claim that
+    conflicts with [cw]. *)
+Theorem main_not_overtaken : forall s b l c lw tw cw,
+  main_slot s = Main_waiting lw tw cw ->
+  snd (arbiter_step s (Branch_asks b l c)) = Granted ->
+  conflict c cw = false.
+Proof.
+  intros [hs cr sl] b l c lw tw cw Hslot. cbn [main_slot] in Hslot. subst sl.
+  arbiter_cases; intro Hg; first [discriminate Hg | assumption | destruct cw; reflexivity].
+Qed.
+
+(** A main request of the current lifetime with a free slot is granted
+    when nothing conflicts, and queued otherwise. It is never refused. *)
+Theorem main_queues_only_when_blocked : forall s l t c,
+  cur s = Some l -> main_slot s = Main_free ->
+  arbiter_step s (Main_asks l t c) =
+    if clashes c (without (Main_holder l t) (held s))
+    then ({| held := held s; cur := cur s; main_slot := Main_waiting l t c |}, Queued)
+    else (grant (Main_holder l t) c s, Granted).
+Proof.
+  intros [hs cr sl] l t c Hcur Hfree. cbn [cur main_slot held] in *. subst cr sl.
+  cbn [arbiter_step cur held main_slot]. rewrite current_self. reflexivity.
+Qed.
+
+(** The main turn waits only while another holder's claim conflicts with
+    the claim it waits for. *)
+Definition wait_justified (s : arbiter) : Prop :=
+  forall lw tw cw, main_slot s = Main_waiting lw tw cw ->
+    clashes cw (without (Main_holder lw tw) (held s)) = true.
+
+Theorem wait_is_justified : forall s a, wait_justified s -> wait_justified (fst (arbiter_step s a)).
+Proof.
+  intros [hs cr sl] a H. unfold wait_justified in *. cbn [main_slot held] in H.
+  destruct a; arbiter_cases; intros lw' tw' cw' Hw; cbn in Hw;
+    first [ discriminate Hw
+          | exact (H _ _ _ Hw)
+          | apply clashes_grant; exact (H _ _ _ Hw)
+          | inversion Hw; subst; first [assumption | apply clashes_grant; exact (H _ _ _ eq_refl)] ].
+Qed.
+
+(** When a branch, or another main turn, releases while the main turn
+    waits for [cw], the main turn gets [cw] in that same event if no other
+    holder's claim conflicts with it, and keeps waiting otherwise. *)
+Theorem main_granted_when_free : forall hs cr lw tw cw a rest,
+  (exists b l, a = Branch_done b l /\ rest = without (Branch_holder b l) hs) \/
+  (exists l t, a = Main_done l t /\ Main_holder l t <> Main_holder lw tw /\
+               rest = without (Main_holder l t) hs) ->
+  arbiter_step {| held := hs; cur := cr; main_slot := Main_waiting lw tw cw |} a =
+    if clashes cw (without (Main_holder lw tw) rest)
+    then ({| held := rest; cur := cr; main_slot := Main_waiting lw tw cw |}, Released)
+    else ({| held := (Main_holder lw tw, cw) :: rest; cur := cr; main_slot := Main_free |},
+          Main_granted).
+Proof.
+  intros hs cr lw tw cw a rest [(b & l & -> & ->) | (l & t & -> & Hne & ->)];
+    cbn [arbiter_step main_slot held cur].
+  - unfold wake. reflexivity.
+  - destruct (same_holder (Main_holder l t) (Main_holder lw tw)) eqn:E.
+    + apply same_holder_spec in E. contradiction.
+    + unfold wake. reflexivity.
+Qed.
+
+(** Only the current lifetime's main turn waits. A lifetime change ends
+    the old main turn's wait, so a wait never points at a turn that is
+    itself waiting under another lifetime. *)
+Definition waiter_current (s : arbiter) : Prop :=
+  forall lw tw cw, main_slot s = Main_waiting lw tw cw -> cur s = Some lw.
+
+Theorem waiter_is_current : forall s a,
+  waiter_current s -> waiter_current (fst (arbiter_step s a)).
+Proof.
+  intros [hs cr sl] a H. unfold waiter_current in *. cbn [main_slot cur] in H.
+  destruct a; arbiter_cases; intros lw' tw' cw' Hw; cbn in Hw;
+    first [ discriminate Hw
+          | exact (H _ _ _ Hw)
+          | inversion Hw; subst; apply current_some; assumption
+          | inversion Hw; subst; exact (H _ _ _ eq_refl) ].
+Qed.
+
+(** A main turn that ends or withdraws is not waiting after that event,
+    whether or not it held a claim. *)
+Theorem wait_ends_with_its_turn : forall s l t c,
+  main_slot (fst (arbiter_step s (Main_done l t))) <> Main_waiting l t c /\
+  main_slot (fst (arbiter_step s (Main_withdraws l t))) <> Main_waiting l t c.
+Proof.
+  intros [hs cr sl] l t c. split; arbiter_cases; intro Heq;
+    first [ discriminate Heq | inversion Heq; subst; rewrite same_holder_refl in *; discriminate ].
+Qed.
+
+(** The wait stays through another main request, another turn's
+    withdrawal and a repeated start of the current lifetime. *)
+Theorem wait_kept_by_others : forall s a lw tw cw,
+  main_slot s = Main_waiting lw tw cw ->
+  (exists l t c, a = Main_asks l t c) \/
+  (exists l t, a = Main_withdraws l t /\ Main_holder l t <> Main_holder lw tw) \/
+  (exists l, a = Lifetime_begins l /\ cur s = Some l) ->
+  main_slot (fst (arbiter_step s a)) = Main_waiting lw tw cw.
+Proof.
+  intros [hs cr sl] a lw tw cw Hslot Ha. cbn [main_slot cur] in *. subst sl.
+  destruct Ha as [(l & t & c & ->) | [(l & t & -> & Hne) | (l & -> & ->)]].
+  - arbiter_cases; reflexivity.
+  - cbn [arbiter_step main_slot].
+    destruct (same_holder (Main_holder l t) (Main_holder lw tw)) eqn:E;
+      [apply same_holder_spec in E; contradiction | reflexivity].
+  - cbn [arbiter_step cur]. rewrite current_self. reflexivity.
+Qed.
+
+(** After [Lifetime_begins l], the current lifetime is [l]. *)
+Theorem lifetime_sets_cur : forall s l, cur (fst (arbiter_step s (Lifetime_begins l))) = Some l.
+Proof.
+  intros [hs cr sl] l. arbiter_cases; first [reflexivity | apply current_some; assumption].
+Qed.
+
+(** A request from any lifetime other than [cur] is neither granted nor
+    queued, and changes nothing. *)
+Theorem old_lifetime_gets_nothing : forall s b l t c,
+  cur s <> Some l ->
+  arbiter_step s (Branch_asks b l c) = (s, Refused Not_authorized) /\
+  arbiter_step s (Main_asks l t c) = (s, Refused Not_authorized).
+Proof.
+  intros s b l t c H. cbn [arbiter_step]. rewrite (current_other _ _ H). split; reflexivity.
+Qed.
+
+(** Server start leaves no claim, no waiting main turn and no lifetime. *)
+Theorem reset_clears : forall s, fst (arbiter_step s Server_start) = empty_arbiter.
+Proof. intros [hs cr [| lw tw cw]]; reflexivity. Qed.
+
+(** Decide every equality test on concrete names in the goal. *)
+Ltac decide_names :=
+  repeat (match goal with
+          | |- context [L_eq_dec ?x ?y] => destruct (L_eq_dec x y)
+          | |- context [B_eq_dec ?x ?y] => destruct (B_eq_dec x y)
+          | |- context [T_eq_dec ?x ?y] => destruct (T_eq_dec x y)
+          end; try congruence).
+
+(** Bug model: a branch's scoped request ignores the waiting main turn. *)
+Inductive no_priority_step : arbiter -> arbiter_event -> arbiter * answer -> Prop :=
+| No_priority_clean : forall s a r, arbiter_step s a = r -> no_priority_step s a r
+| No_priority_bug : forall s b l x xs,
+    current (cur s) l = true ->
+    clashes (Scoped x xs) (without (Branch_holder b l) (held s)) = false ->
+    no_priority_step s (Branch_asks b l (Scoped x xs))
+      (grant (Branch_holder b l) (Scoped x xs) s, Granted).
+
+(** The main turn waits for [Whole] because branch [b1] holds [x]. Branch
+    [b2] takes [y] ahead of it, which [main_not_overtaken] forbids. When
+    [b1] then ends, the main turn still waits, because [b2] holds [y]. *)
+Theorem buggy_no_priority_overtakes : forall b1 b2 l t x y,
+  b1 <> b2 -> scope_conflicts y x = false ->
+  no_priority_step
+    {| held := [(Branch_holder b1 l, Scoped x [])]; cur := Some l;
+       main_slot := Main_waiting l t Whole |}
+    (Branch_asks b2 l (Scoped y []))
+    (grant (Branch_holder b2 l) (Scoped y [])
+       {| held := [(Branch_holder b1 l, Scoped x [])]; cur := Some l;
+          main_slot := Main_waiting l t Whole |}, Granted) /\
+  conflict (Scoped y []) Whole = true /\
+  main_slot (fst (arbiter_step
+    {| held := [(Branch_holder b2 l, Scoped y []); (Branch_holder b1 l, Scoped x [])];
+       cur := Some l; main_slot := Main_waiting l t Whole |} (Branch_done b1 l)))
+    = Main_waiting l t Whole.
+Proof.
+  intros b1 b2 l t x y Hne Hyx. split; [| split; [reflexivity |]].
+  - apply No_priority_bug; [apply current_self |].
+    cbn. decide_names. cbn. rewrite Hyx. reflexivity.
+  - cbn. decide_names. cbn. decide_names; reflexivity.
+Qed.
+
+(** Bug model: a branch's request skips the lifetime check. *)
+Inductive old_grant_step : arbiter -> arbiter_event -> arbiter * answer -> Prop :=
+| Old_grant_clean : forall s a r, arbiter_step s a = r -> old_grant_step s a r
+| Old_grant_bug : forall s b l,
+    old_grant_step s (Branch_asks b l Ordered) (grant (Branch_holder b l) Ordered s, Granted).
+
+(** Two lifetimes begin in turn. A branch of the first is then granted a
+    claim, which [old_lifetime_gets_nothing] forbids. *)
+Theorem buggy_old_lifetime_granted : forall b l_old l_new s2,
+  l_old <> l_new ->
+  s2 = fst (arbiter_step (fst (arbiter_step empty_arbiter (Lifetime_begins l_old)))
+                         (Lifetime_begins l_new)) ->
+  cur s2 <> Some l_old /\
+  old_grant_step s2 (Branch_asks b l_old Ordered) (grant (Branch_holder b l_old) Ordered s2, Granted).
+Proof.
+  intros b l_old l_new s2 Hne Hs2. split; [| apply Old_grant_bug].
+  subst s2. cbn. decide_names. cbn. decide_names; congruence.
+Qed.
+
+End Arbiter.

@@ -141,6 +141,13 @@ class PickTests(unittest.IsolatedAsyncioTestCase):
         said = await self.call("radio_speak", {**SONG_LINE, "track_id": APPLE, "same_recording": [PICK.id]})
         self.assertEqual(self.served(said["track_segment"]["id"], apple), [PICK.id])
 
+    async def test_a_play_without_an_intro_keeps_the_word(self):
+        played = await self.call("radio_play", {"track_id": PICK.id, "channel": "main",
+                                                "same_recording": [APPLE, APPLE_FAR]})
+        self.assertEqual(played["same_recording"], {
+            "accepted": [APPLE], "refused": [{"id": APPLE_FAR, "reason": "second_of_source"}]})
+        self.assertEqual(self.served(played["track_segment"]["id"], self.pick), [APPLE])
+
     async def test_every_pick_has_a_row_and_a_word_needs_a_song(self):
         no_song = {k: v for k, v in SONG_LINE.items() if k != "track_id"}
         await self.call("radio_speak", {**no_song, "same_recording": [APPLE]}, rejected=True)

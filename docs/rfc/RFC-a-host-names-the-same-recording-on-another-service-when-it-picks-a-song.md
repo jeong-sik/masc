@@ -10,6 +10,8 @@ related: []
 
 # RFC: 진행자가 곡을 고를 때 다른 서비스의 같은 녹음을 함께 적는다
 
+§1 의 「지금」은 main `8d8b66f0d4e`(2026-12-18) 기준이다.
+
 ## 0. 요약
 
 운영자가 2026-12-17 20시에 수신기 페이지에서 Apple Music 을 연결했다. 그 뒤로 Apple Music 으로 나온 곡이 없다.
@@ -34,7 +36,7 @@ related: []
   - `radio_script_revise` 의 `reselect`: 검수 중인 원고의 곡을 `replacement_track_id` 로 바꾼다.
 - 즉흥 소개(`ad_lib`)는 곡 구간을 바로 대기열에 넣는다. 원고 소개(`scripted`)는 원고에 곡을 두었다가, 검수가 끝나 대기열에 들어갈 때 곡 구간을 만든다(`script_desk.py` 의 `commit`, `radio_scripts.track_segment_id`). 그때 부르는 쪽은 진행자가 아니라 편집자다.
 - 같은 녹음의 다른 출처는 운영자가 `station.toml` 의 `[[recordings]]` 에만 적는다(`models.py` 의 `_recordings`). 지금 운영 방송국에는 0개다.
-- `/on-air` 는 지금 곡과 같은 `[[recordings]]` 묶음의 다른 곡을 `track.alternatives` 로 보낸다(`web.py`, `store.other_recordings`). 이때 카탈로그 길이(초 단위)가 지금 곡과 같은 곡만 보낸다(`store._recording_sets`). README 도 「초 단위 길이가 다른 짝은 건너뛴다」고 적는다.
+- `/on-air` 는 지금 곡과 같은 `[[recordings]]` 묶음의 다른 곡을 `track.alternatives` 로 보낸다(`web.py`, `store.other_recordings`). 이때 카탈로그 길이(초 단위)가 지금 곡과 같은 곡만 보낸다(`store._recording_sets`). `addons/radio/README.md` 도 받는 쪽이 초 단위 길이가 다른 짝을 건너뛴다고 적는다(「The receiver skips alternatives whose duration in whole seconds differs」). `README.ko.md` 는 이 절을 영문 README 로 넘긴다.
 - 페이지(`site/listening.js` 의 `options`)는 `alternatives` 의 Apple Music 곡을 Apple 을 연결한 청취자에게 튼다. 탭이 숨어 있으면 Automatic 에서도 YouTube 를 건너뛰고 Apple 로 간다(`skipVideo`). YouTube 임베드는 숨은 탭에서 틀 수 없다.
 - 거꾸로 Apple Music 곡에 같은 녹음의 YouTube 영상이 붙으면, Apple 을 연결하지 않은 청취자는 그 영상을 듣는다(`fallbackVideo`).
 - 페이지는 짝의 길이를 비교하지 않는다. 곡 칸은 고른 곡의 길이를 따르고, MusicKit 은 칸의 지금 위치로 건너뛴다. 짝이 더 길면 칸 끝에서 잘리고, 더 짧으면 그만큼 조용하다.
@@ -78,7 +80,7 @@ related: []
 }
 ```
 
-같은 ID 를 두 번 적으면 방송국이 받지 않는다. MASC 호스트의 도구 스키마는 `uniqueItems` 를 받지 않아서 방송국이 직접 확인한다.
+같은 ID 를 두 번 적으면 방송국이 받지 않는다. Lane Add-on 동작 스키마의 허용 키(`lib/lane_addon/lane_addon_action.ml`)에 `uniqueItems` 가 없어서, 방송국이 직접 확인한다.
 
 도구 설명에는 한 문장만 더한다. 「같은 녹음의 다른 서비스 곡 ID 를 `radio_search` 결과에서 골라 적는다. 라이브·뮤직비디오·리마스터처럼 확실하지 않으면 적지 않는다.」
 
@@ -115,6 +117,7 @@ CREATE TABLE IF NOT EXISTS pick_recordings (
 );
 ```
 
+- `declared_by` 는 곡을 고른 Keeper 이름이다. 즉흥 소개와 `radio_play` 는 도구를 부른 Keeper, 대기 답은 대타 진행자, 승인된 원고는 원고를 쓴 Keeper(`author`)다. 부른 Keeper 가 없으면 그 시각 진행자, 그도 없으면 기본 진행자나 `station` 이다. `declared_at` 은 행을 적은 시각, 곧 곡 구간이 대기열에 들어간 시각이다. 원고는 제출 시각이 아니라 승인되어 대기열에 들어간 시각이다.
 - 행은 곡 구간을 대기열에 넣는 트랜잭션에서 적는다. 즉흥 소개, `radio_play`, 대기 답, 승인된 원고가 모두 이 자리를 지난다. 그때 카탈로그로 다시 확인한다.
 - 원고 소개는 짝을 원고 사본(`copy.same_recording`)에 함께 둔다. 사본은 판마다 따로 저장된다. 승인된 원고가 대기열에 들어갈 때 사본이 그대로 `speak` 로 가서 위 행이 생긴다. 원고용 표는 따로 두지 않는다.
 - `reselect` 는 옛 곡의 짝을 사본에서 지우고 새 선언만 둔다. 곡을 빼는 `drop_track` 도 짝을 지운다. 그래서 A → B → A 로 돌아와도 옛 A 의 짝이 되살아나지 않는다.
@@ -127,10 +130,10 @@ CREATE TABLE IF NOT EXISTS pick_recordings (
 - 진행자 선언은 `_recording_sets` 의 「길이가 같아야 한다」를 거치지 않는다. 대신 내보낼 때 카탈로그에서 다시 찾아 `same_recording_seconds` 로 확인한다. 그 사이 카탈로그에서 지워졌거나 길이가 바뀐 곡은 뺀다.
 - `station.toml` 을 읽지 못하면 지금처럼 `[[recordings]]` 짝을 거둔다. 진행자 선언도 함께 거둔다. 길이 값을 모르기 때문이다.
 - `/on-air` 의 `track.alternatives` 모양은 그대로다. 페이지 코드는 바꾸지 않는다.
-- 파일 접근(`web.py` 의 `handle_media`·`handle_local_track`)은 `vault:`·`local:` ID 만 연다. 진행자 선언은 Apple Music·YouTube ID 뿐이라 파일 접근이 늘지 않는다.
+- 파일 접근(`web.py`)은 `handle_media` 가 무대에 올라온 자산과 지금 칸의 `vault:` 짝을, `handle_local_track` 이 `local:` 짝을 연다. 짝은 `active_recordings` 로 찾고, 이 함수는 구간 ID 없이 `other_recordings` 를 부른다. 진행자 선언은 Apple Music·YouTube ID 뿐이라 파일 접근이 늘지 않는다.
 - 검색 순위(`auto_sources`)는 카탈로그와 `[[recordings]]` 를 보므로 바뀌지 않는다.
 - 구간 없이 나가는 무대 큐(stage cue)는 짝을 받지 않는다.
-- README 의 「초 단위 길이가 다른 짝은 건너뛴다」 문장은 운영자 선언과 진행자 선언을 나눠 고친다.
+- `addons/radio/README.md` 의 길이 문장은 `[[recordings]]` 짝으로 좁힌다. 바로 뒤의 무대 큐 문장도 고친다. 무대 큐는 구간이 없어서 진행자 선언을 받지 않는다.
 
 ### 4.5 Rocq
 
@@ -140,7 +143,7 @@ CREATE TABLE IF NOT EXISTS pick_recordings (
 
 `addons/radio/` 에 보고서 하나를 둔다. 셋을 센다.
 
-- **짝 비율**: `pick_recordings` 의 행 중 방송된 구간(`segments.started_at` 있음)에서, 고른 곡이 YouTube·Spotify 이고 받은 ID 에 Apple Music 곡이 있는 비율. 분모는 진행자의 고르기뿐이다. 방송국이 스스로 고른 곡(대기 채움, 예비곡, 낭독 칸 곡)은 행이 없어서 들어가지 않는다.
+- **짝 비율**: `pick_recordings` 의 행 중 방송된 구간(`segments.started_at` 있음)에서, 고른 곡이 YouTube·Spotify 이고 받은 ID 에 Apple Music 곡이 있는 비율. 분모는 진행자의 고르기뿐이다. 방송국이 스스로 고른 곡(대기 채움, 예비곡, 낭독 칸 곡)은 행이 없어서 들어가지 않는다. 이 비율은 고를 때 받은 선언으로 센다. 내보낼 때 다시 확인해 빠진 짝(카탈로그 행이 지워지거나 다시 측정됨, `station.toml` 읽기 실패)은 여기 잡히지 않는다. 청취자가 실제로 들은 것은 아래 「Apple 로 들은 시간」이 잰다.
 - **거른 선언**: `refused_json` 의 이유별 수, `length` 이유의 길이 차이 분포. §7 Q1 의 근거다. 원고는 승인되어 대기열에 들어간 판의 선언만 센다.
 - **Apple 로 들은 시간**: `listener_hours` 에서 `apple = 1` 인 시간 중 `source = 'apple_music'` 인 비율. 지금은 0이다. 이 표는 시간·출처 단위라서 진행자 선언으로 들은 것과 Apple 곡을 바로 고른 것을 나누지 못한다. 바로 고른 Apple 곡은 72시간에 3회라서 보고서에 그 수를 함께 적는다.
 

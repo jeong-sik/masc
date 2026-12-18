@@ -1,5 +1,352 @@
 ## [Unreleased]
 
+## [0.86.0] - 2026-12-18
+
+### Upgrade notes
+
+- Move an exported `MASC_HTTP_BASE_URL` into `[transport] http_base_url` of the workspace's `runtime.toml`. `masc auth bootstrap` reads the address before it writes anything, so a new workspace writes it into `<base>/.masc/config/runtime.toml` first (#60517).
+- Update `trpg-table` while no narration is pending. The game master's prompt
+  changed: the two sentences on what the dice decide now come from the table's
+  ruleset and stand in the prompt's list of rules. The host answers a
+  narration it already holds with `request_id_reused`, and the table then asks
+  its decision question once (#60529).
+- The `trpg-table` actions `open` and `sit` take `abilities` as a list of
+  `{"ability": "str", "score": 15}` entries, one for each ability of the
+  ruleset. The earlier object of scores, `{"str": 15, ...}`, is refused (#60529).
+- Reload a dashboard tab that was opened before the update. Its top bar asks
+  for the disk through the removed `DashboardShell.diskObservation`, the server
+  refuses that query, and the bar keeps the reading it had before the update
+  (#60536).
+- Nothing reads `<base-path>/.masc/media/` any more. Model media has been
+  stored in the attachment store since earlier releases, so the folder only
+  holds old copies; it can be deleted. A picture or sound that exists only
+  there no longer shows in chat history, wiki pages or Slack replies
+  (#60542).
+- `trpg-table` 0.5.0 cannot read a log written by 0.4.0, and 0.4.0 cannot
+  read one written by 0.5.0. The state folder stays the same across the
+  upgrade, so end the running campaign first and move its log aside:
+  `trpg-table/log.jsonl` in the installation's state folder
+  (`<store>/native-state/<sha256 of native:["<installation>","<package>"]>/state`).
+  A 0.5.0 worker started on an old log answers every call with
+  `line 1 of …: campaign_opened fields must be exactly [...]` (#60545).
+- Patchbay keeps each Keeper group in its own file under the operator's
+  `groups/` folder, so the new instructions of the `preset-trpg-table`
+  template do not reach a party or game master group made from it before.
+  Update those groups' `instructions`: a player reads the `check` of its
+  declaration, no longer `die` (#60545).
+- From 0.5.0 on the log holds each campaign's ruleset, and a log whose
+  ruleset reaches past the ranges of `schemas/narrate.json` is not read. A
+  later `trpg-table` that narrows those ranges leaves campaigns opened with
+  wider rules unreadable, so the ranges are only ever widened (#60545).
+- Chat history rows now keep two fields an older build does not know:
+  `sender_workspace_id` on Slack rows (#60528) and `dashboard_sender` on
+  dashboard rows. A build older than this release refuses such a row, and a
+  Keeper whose history holds one then refuses every later delivery. Roll back
+  only to a build that has both fields. (#60565)
+- Reload dashboard tabs and update the TUI. A client built before this
+  release does not know the new `provider_accounts` notice. On each account
+  change it reads every read it follows again, and the TUI also lists the
+  name once among its incidents (#60567).
+- After installing this release, change the live `[models.opencode-go-deepseek-flash.capabilities]` `reasoning-streaming-format` to `"delta:reasoning_content|reasoning"` or delete the line to inherit the catalog value. Change it only after the new binary runs: an older binary reads the value as one member name and refuses every reasoning chunk. Revert the line before rolling back (#60598).
+- The OpenCode Go `deepseek-v4.1-flash` row's replay contract changes, so reasoning stored before the upgrade is not sent again. A Keeper turn still running across the restart can have one request refused with "must go back to … which cannot read it"; the lane then tries its next candidate, and the next caller message starts a clean exchange (#60600).
+- Rolling back below this release leaves any Keeper operation journal that recorded a `sse_undeclared_reasoning_member` stream protocol error unreadable by the older build, which does not know the kind (#60611).
+
+### Fresh state required
+
+- A Keeper chat operation now records the person who wrote a dashboard
+  message, so its source schema is `masc.keeper_chat_operation.source.v5`
+  (`v6` with connector attachments) and requires a `dashboard_sender` field
+  (string or null). A source an older server wrote carries `v3` or `v4` and
+  is refused on read: a queued operation, and the copy a Slack or Discord
+  fork keeps to deliver its reply. Before upgrading, let each Keeper take the
+  operations its queue holds and let every open fork deliver its reply.
+  (#60551)
+
+### Added
+
+- The Radio section in Add-ons has a station settings panel next to the voice settings. It lists the one-line values of the `[station]` table in `station.toml`, such as `prefer_auto_sources`, as checkboxes and fields, and saves only the changed lines with their comments; a file changed since the read or a result the station would not load is refused (#60451).
+- The operator-only Radio tool `radio_settings` reads those values (`status`) and saves changes (`save`) as a list of `{key, boolean|integer|text}` items (#60451).
+- The server carries the DOS and MSX host packages as `dos-machine-host` and `msx-machine-host`: `lane.host.toml` and the `.md` skill files of `addons/dos-machine` and `addons/msx-machine`. A declaration with `package = "dos-machine-host"` reads the installed folder, keeps the package id `dos-machine` so the worker's saved state stays where it is, and still needs `operator_authority = true`. Its worker is started only from beside the MASC executable; `PATH` is not read, and a missing worker is reported as not installed beside MASC. `masc exact-addon-setup --host-packages` writes the two folders; without the flag it names them and leaves them out, and it builds no image for them (#60501).
+- A Slack reply now carries the images, voice clips and music the Keeper's
+  tools made in that turn. Screenshots, sandbox files, inbound files and the
+  asker's upload still leave only through `keeper_surface_post`, and a turn
+  that ends with that post must name the files in its `attachment_ids`. Every
+  file the reply leaves behind is logged with its reason (#60504).
+- `keeper_surface_read` reads a Slack channel's or DM's recent messages live from Slack with `mode=messages` and `surface=slack`, newest first, each with its files and reactions, continued by `next_cursor`. A thread's replies stay out of the page and are read with `mode=thread`. (#60515)
+- `keeper_identity_link`: a Keeper asked to connect a service can list the outside services it can attach (attached, not attached, turned off) and, for one provider, give the dashboard link to its OAuth section with that provider in focus, plus what attaching takes: a browser login, the env an operator files a key under, its gh login, or nothing. The tool attaches nothing and starts no login; the person who opens the link signs in to the dashboard, whose route still decides who may attach. A login URL is not handed out in the conversation, because the callback finds a login by its state alone and would attach the account of whoever finished it (#60524).
+- `masc identity probe <id>` asks a declared provider's MCP server, with no credential and from this host, what attaching would take, and prints the declaration and a verdict: `unreachable`, `sign_in_needed` (with the protected-resource metadata URL the 401 challenge names), `answers_without_credential` (protocol and tool count), or `unexpected`. The verdict is read from the error's case, never from text the server wrote, and nothing is stored (#60537).
+- Dashboard: the Patchbay shelf shows an operator who edits a patch a place
+  to start a walk, an empty card with a 「walk 만들기」 button in the walk
+  zone. Before, a patch with no walk showed no trace of walks on the shelf and
+  the only way in was 추가 → walk. The card stays after the first walk for the
+  walk that reviews, the form it opens takes the focus, and it is not offered
+  when there is no operator Keeper to borrow (#60539).
+- `Mcp_client` reads resources and prompts from a remote MCP server: `offers` says which of the two the server declared (now read from the older `initialize` handshake too), and `list_resources`, `read_resource`, `list_prompts` and `get_prompt` send the four requests, every page under one deadline. Only the members masc uses are read, so a server that adds `size`, `annotations`, `_meta` or an audio prompt block is not refused; a member read in the wrong shape, or a list with one unreadable row, is `Malformed`. Nothing is offered to a Keeper yet (#60544).
+- Each Slack app row of the connector status (REST `granted_scopes`, GraphQL `GateConnectorSlackApp.grantedScopes`) lists the scopes Slack granted its bot token when the app opened, read from the `auth.test` `x-oauth-scopes` header; null when the app has not opened or the answer had no such header (#60546).
+- The dashboard names the bot scopes of the Slack app manifest that an app's token lacks, with how to add them, on the Keeper's own-bot card, Settings > Connectors and Runtime > Tools; it shows nothing when the granted scopes are unknown (#60547).
+- A Slack app reads the names of the channels its bot is in when it opens, one conversation type at a time, so a token without `groups:read` still learns its public channels; a channel mention Slack left without a label then reads as `#name` in a Keeper's prompt, transcript and thread reads instead of `<#C…>`. Each app reads only the names its own bot learned, kept in memory and never written to the connector name store, so a private channel's name does not reach a Keeper of another app (#60550).
+- Radio: a host who picks a song with `radio_speak`, `radio_play`,
+  `radio_standby_reply` or a reselect in `radio_script_revise` can pass
+  `same_recording`, the catalog IDs of the same recording on Apple Music or
+  YouTube. The station keeps an ID only when it is in the catalog, is another
+  service than the pick, is the only one for its service, and its length is
+  within `[station] same_recording_seconds` (default 1) of the pick. A kept ID
+  is served as an alternative while that song is on air, so an
+  Apple-connected listener hears the Apple Music copy. A failed `station.toml`
+  load withdraws them. `addons/radio/same_recording_report.py` counts the
+  named copies and Apple Music listening (#60553).
+- The dashboard serves a service worker at `/dashboard/sw.js` and a web app manifest at `/dashboard/manifest.webmanifest`, both uncached. The worker shows each wait the server pushes as a notice, closing the wait's earlier notices first so a wait that begins again sounds on every browser, and opens its Inbox item when clicked, bringing an open dashboard window forward when there is one. (#60554)
+- `pushedToOperator` on `KeeperAsk`, `KeeperToolApproval`,
+  `DashboardGatePendingApproval` and `Goal` says whether the server pushes that
+  wait to the browsers of the operator's Admin accounts: a wait of the
+  operator's own Keeper, a Gate row only while it waits for a person, and every
+  Goal confirmation. It is null when the authorization zone cannot say whose
+  Keeper asks. The server's sender lists its pushes by the same judgment (#60555).
+- The notification panel lets an administrator receive waits on this browser
+  with the dashboard closed ("이 기기에서도 받기") and lists the browsers that
+  receive them, each removable. The button lets go of any subscription the
+  browser still holds and subscribes anew, and lets go of the new one when the
+  server refuses to save it. Opening the dashboard on this origin's own server
+  lets go of a subscription the server no longer lists or that was made for an
+  earlier server key; the page never saves one on its own. A workspace added
+  behind a same-origin path prefix does not receive pushes (#60556).
+- A person who may change a Keeper's Slack guests can take a guest code with `POST /api/v1/auth/keepers/slack-guest-codes` and `{"keeper": "<engine name>"}`. The code is spent once and lives 24 hours. A Slack writer the Keeper does not answer who sends it to the Keeper's app by direct message becomes the Keeper's guest, granted by the person who took the code. Codes are kept in memory, so a restart drops every live code (#60558).
+- The Slack guests card in a Keeper's settings has a 「손님 코드 만들기」 button. It shows a guest code for that Keeper and until when it can be used (#60560).
+- `masc identity attach --keeper <keeper> <provider>` asks the running server of the workspace to attach a Keeper to a declared provider, the same request the Keeper's screen sends, signed with the local-operator session `masc login` keeps. A provider that needs no sign-in is attached by the request and the command prints its tool count; one that needs a browser sign-in prints the URL to open. The server is found through the workspace lease like `masc config set`, and the command waits as long as the server's `provider_call_deadline_sec` (#60564).
+- `proofs/trpg_rules`, a Rocq suite that proves six laws of a TRPG ruleset
+  under the checks `addons/trpg-table/rulesets.py` makes when it reads one: a
+  score in range has a modifier, a higher roll or score never turns a success
+  into a failure, a seat sits down standing, scenes never heal, a dealt score
+  is a score, and a roll stays on its dice. The extracted rules sit beside the
+  proof, and `scripts/ci/tests/test_rocq_trpg_rules.py` asks them and
+  `rules.py` the same questions for every shipped ruleset and the rulesets one
+  number away, and expects the reader to refuse each one that breaks an
+  assumption (#60577).
+- `docs/guides/trpg-table.md`, a Korean guide to set up the TRPG table and
+  play it from the Dashboard: the installer, the narrate slot, the Patchbay
+  preset, opening a campaign, the screen, taking a seat, answering the
+  my-turn question, closing a round, starting over and replay (#60578).
+- The `trpg-table` screen before any campaign says the two ways to open one
+  and names the guide (#60578).
+- The Slack guest card in Keeper settings offers the channels the Keeper's Slack app is in by name, fills in that app's workspace id, and shows a granted channel's name beside its id; the guest list answer carries the Keeper's reach for it (#60591).
+
+### Changed
+
+- A tool that stores an attachment now names it in its tool-call row as a
+  typed `made_attachments` field, and the live Keeper chat stream shows a
+  tool's files from that field only. In the live stream, a file id a tool
+  merely quoted (a file read, a thread read, an existing image it read or
+  analysed) no longer shows as a file the tool made (#60498).
+- A package the server carries is installed to `<base>/.masc/packages/<name>-<revision>-<digest>`, where `<digest>` is the first 12 hex digits of a SHA-256 over the carried files' paths and bytes. A build that changes a package without raising its revision writes a new folder instead of finding the old one and refusing it as different. On the first install of this version, `candle-appraiser` and `hitl-auto-judge` are written again under the new names, and a declaration that names one with `package` replaces its worker once at the next server start. The old `<name>-<revision>` folders are left in place (#60500).
+- `masc exact-addon-setup` is now `masc carried-addon-setup`; the old name is gone. `scripts/install-local-build.sh` passes `--host-packages` only on a run that installed `masc-dos-addon-worker` and `masc-msx-addon-worker` beside masc, so the DOS and MSX host packages always come from the same build as their workers. `scripts/install.sh` calls the new name with `--declared` and never writes the host packages. Installing an older version with the new `install.sh` ends its setup step with a warning, and that version's Exact packages are not installed (#60502).
+- The public base URL of a workspace comes only from `[transport] http_base_url` of `runtime.toml`. Once `runtime.toml` loads, a `MASC_HTTP_BASE_URL` variable is not read, and the listener no longer writes its bound address into it. The login refusal JSON field `base_url_env` is now `base_url_setting` (#60517).
+- Keeper chat history no longer searches row text for attachment ids. A row
+  lists the files its picture, voice and attachment blocks point at, and a
+  tool row lists the files its call recorded as made; an id that a tool's
+  arguments or a reply's text only quote no longer shows as a file. Tool file
+  cards for turns logged before calls recorded their files are not redrawn
+  (#60521).
+- Server shutdown now logs `keeper_owner: shutdown stopped an owner without a running turn stop_s=... outcome=...` for each Keeper owner without a running turn that takes 0.5 s or more to stop, next to the existing running-turn stop line, so a slow shutdown names every owner it waited on (#60527).
+- `keeper_surface_read` marks each user row of the local transcript with `writer`, next to `speaker_authority`: where the row's writer stands to the turn's principal. A Slack row keeps its writer's workspace (`sender_workspace_id`) when it is written and is judged in its own channel; a row written before keeps none and reads as `unknown`, as do agent session rows. (#60528)
+- `trpg-table` reads its rules from ruleset files in the package
+  (`rulesets/<name>.json`, with the default named in `rulesets/index.json`):
+  the abilities and their names, the score range and how scores are dealt,
+  the modifier table, the check die, hit points, the difficulty and
+  hit-point ranges, and the rules the game master is told. The `basic`
+  ruleset holds the earlier rules, so a campaign deals, rolls and reads its
+  log as before. The worker does not start when a ruleset file is not
+  valid, and says which file and which field (#60529).
+- `trpg_table` replies carry the table's `ruleset`: its abilities by id and
+  name and its check die. `trpg_turn` takes `ability` as one of those ids
+  (#60529).
+- One table now decides what a media type is: the Keeper chat block for
+  model-made media, the Slack fallback picture and the Discord picture embed
+  all read the attachment store's typed table. Model audio sent as
+  `audio/wave` or `audio/x-m4a`, and picture or sound types with parameters,
+  now show as a picture or a voice player instead of a file to download
+  (#60530).
+- MCP client errors hold at most 4 KiB of what a remote server sent: `Http.body`, `Rpc.message` and `Malformed` are `Mcp_client.Server_text.t`, cut at a UTF-8 boundary with a note giving the full length, so a server's long error page no longer reaches logs, dashboards or a Keeper's model input whole. A JSON-RPC error inside a 400 or 404 is still read from the whole body, so its code survives a long `data` field (#60535).
+- The top bar reads the host disk from the new GraphQL field `hostDisk`. It
+  reads again after the server's `host_disk` notice, and no longer each time
+  the Shell is rebuilt (#60536).
+- A read that follows `host_disk` measures the disk again instead of reading
+  the 30-second probe cache, which could hold a value older than the announced
+  one. This covers `hostDisk` and the disk in the sandbox fleet that the Infra
+  card and the TUI read (#60536).
+- The dashboard Shell no longer carries the disk observation, and a disk
+  change no longer rebuilds the Shell. `/health` keeps its `disk_observation`
+  section (#60536).
+- Slack reply files, `GET /api/v1/media/<sha256>` and wiki media aliases
+  read the attachment store only; a digest the store does not hold answers
+  not found (#60542).
+- `trpg_open` and the operator's `open` action take `ruleset`, one of the
+  package's ruleset names; the default one when left out. The first line of
+  the log, `campaign_opened`, holds the chosen ruleset whole and the theme,
+  and the campaign plays by the ruleset its log holds even when the package
+  later changes or drops that file. `theme_chosen` is gone (#60545).
+- A check is logged as each die it rolled, the modifier and the difficulty
+  class. A Keeper reads a declaration's roll as one `check` object (`dice`,
+  `modifier`, `total`, `dc`, `success`), `null` for a seat that held back.
+  The screen draws each die on its own and tells the check under its last
+  die (#60545).
+- Each narration request carries `schemas/narrate.json` with the scene's
+  difficulty class and hit-point change narrowed to the campaign's ruleset,
+  and the host checks the answer against it (#60545).
+- A dashboard or AG-UI message an Operator Keeper receives from a signed-in
+  person now works for that person: the turn's principal is the person the
+  route's gate verified, where it was nobody before. Text that person wrote
+  elsewhere then reads as theirs, not as a linked person's. The person is
+  judged again when the turn opens, so one disabled while the message waited
+  works for nobody, and so does a message sent with a service credential.
+  (#60551)
+- Radio: `radio_search` and catalog registration by Apple Music URL now drop
+  an Apple Music result that has no `trackTimeMillis`. Before, such a result
+  got a made-up 210 seconds, which would pass the `same_recording` length
+  check (#60553).
+- A wait for the operator is told in one place per browser. In an Admin session
+  on a browser that receives Web Push from this server, the dashboard page
+  shows no notice for a wait whose row says the server pushes it; a question or
+  an approval of a person's Keeper is still shown by the page. Elsewhere one
+  dashboard tab shows the wait, chosen with Web Locks, so several open tabs no
+  longer sound once each. The page's notices use the same tag and data as a
+  pushed one, close the wait's earlier notices first, and are closed when the
+  page sees the wait end, including on its first read for what ended while the
+  dashboard was closed (#60555).
+- A Slack writer a Keeper does not answer is no longer pointed at the masc account link page. They are told the Keeper answers only the people it allows. When a guest code would let them in, they are also told whom to ask: the people who may grant the Keeper's guests, named by their linked accounts in the writer's workspace, or the Keeper's owner when none can be named. Where a direct message to the app does not reach the Keeper, as on the shared app when the workspace's direct-messages row names no Keeper or another, they are told to ask to be let in instead of asking for a code (#60559).
+- The Slack sender decision code `grant_revocation_pending` is split into `person_grant_revocation_pending` and `channel_grant_revocation_pending`. A writer whose held grant names only the channel is asked for a guest code (#60559).
+- `keeper_surface_read` now names the writer of a dashboard row: the chat
+  history keeps the person the route verified (`dashboard_sender`), and the
+  row's `writer` is `principal` for that person's own turn and
+  `linked_person` for another. A dashboard row written before keeps none and
+  still reads as `unknown`, as does one sent with a service credential.
+  A stored value that is not a user id, or one on a line that is not an
+  owner's, is reported; the fail-closed reads of that Keeper's history (the
+  dashboard history page among them) refuse it, as they refuse an unknown
+  `speaker_authority`, and the other reads keep the line without it.
+  (#60565)
+- The connector name list (GraphQL `gateConnectorNames`, REST `GET /api/v1/gate/connector/names`) needs the operator (`CanAdmin`). An invited member (Worker) and a TUI running on a PAT are refused; the dashboard Connectors settings and the TUI ask for it only as the operator, so a member sees bound channels and Discord servers as IDs (#60569).
+- Through the shared Slack app, a Keeper reads a channel mention Slack left unlabelled as `#name` only when the channel is bound to that Keeper or the shared app passed it a message from that channel; a private channel bound to another Keeper or to nobody stays `<#C…>` (#60570).
+- `masc identity attach` sets no time limit of its own: an attach sends several MCP requests, each bounded on the server by `provider_call_deadline_sec`, and the command waits for the server's answer instead of reporting "unknown" for an attach the server is still finishing. When the server did not act on the request, it now says "Nothing was attached." (#60576).
+- CLI commands that print a server's refusal (`masc config set`, PAT issuance, the dashboard link, `masc keeper-create`, model setup resume, restart and `masc identity attach`) read the sentence the same way: only a body with exactly one string `error` member counts, and control characters in it are escaped before printing (#60576).
+- The Slack link page no longer reads a `team` query parameter, and `POST /auth/slack/link/start` refuses a `"team"` member with a 400. Sign in with Slack now always shows its workspace picker. The only address that carried the parameter was the masc link in the notice to a Slack writer a Keeper does not answer, which #60559 replaced. A link page tab opened with `?team=` before the upgrade fails to start a link until it is reloaded (#60581).
+- Radio: `addons/radio/same_recording_report.py` now labels its share as
+  Apple Music copies accepted at pick time. A copy that drops out on air is
+  not subtracted; the Apple Music listening line shows what listeners heard
+  (#60584).
+- Under `[slack].trigger_policy = "mention_only"`, a person's emoji on a message a Keeper's Slack app wrote no longer opens a turn; it is only counted, in channels and in direct messages. `mention_or_thread` and `all` still open the turn, and `user_only` still opens it for its one person (#60586).
+- Through the shared Slack app, a channel whose binding row names another Keeper is no longer named for a Keeper that once got a message from it; the row decides, and a remembered message counts only for a channel no row names (#60591).
+- The dashboard's runtime fields reach lanes and runtimes that have not answered. A search in the Keeper runtime picker lists them under the standing they have (no success yet, deferred, blocked), each with its cause, and any of them can be picked; the list it opens on still holds only what has answered. The runtime select used in Keeper creation and settings, and the Lanes tab suggestions, add the other declared lanes by standing with their reason. A lane line names the models it walks. Before, after a restart or for a runtime never called or once failed, the only way to assign it was the raw `runtime.toml` editor (#60595).
+- The shipped Figma remote server declaration registers with the name `Claude Code`, which Figma's registration endpoint admits. `MASC` is refused there with HTTP 403 and stays as the second name, for a login after Figma admits it. A Keeper that connects to Figma now reaches the browser sign-in. The dashboard notice and the identity manuals state this (#60604).
+- The Korean guide, RFCs, preset card and TRPG screen call the `trpg-table` Add-on 「TRPG Add-on」 instead of 「탁자」; the Patchbay preset card and patch are named 「TRPG 캠페인」 and the screen title reads 「TRPG」 (#60607)
+- Agent Core's reasoning replay decisions (the request-tools gate, the continuity check at checkpoint restore and before dispatch, and what each assistant message's reasoning becomes on the wire) now come from a Rocq-proved, extracted module, `proofs/reasoning_replay`. Behaviour is unchanged (#60608).
+- When a provider streams reasoning under a documented member the runtime's `reasoning-streaming-format` does not declare, the Keeper chat, Slack and Discord now show the stream protocol error `sse_undeclared_reasoning_member` with a message that names that setting, instead of `sse_parse_failed` with "The stream event could not be used." The attempt still ends and the lane moves to its next candidate as before (#60611).
+
+### Removed
+
+- `masc auth bootstrap` no longer places the runtime.toml this build embeds. It reads the address of the link from `<base>/.masc/config/runtime.toml` first, so the operator's file is always there; its summary names that file as the one the account server reads what people may connect from (#60523).
+
+### Fixed
+
+- The Radio package list now ships `station_settings.py`, and a test follows the imports of every shipped Radio module so a module left out of the package fails before it can stop the installed worker at import (#60451).
+- Radio: `scripts/install-radio.py` packages only the files git tracks
+  under `addons/radio`. An untracked tool cache such as `.ruff_cache` no
+  longer enters the dry-run package and its digest or blocks a publish. A
+  publish refuses when the package list differs from the files main tracks,
+  and a detached HEAD gets the "Publish radio only from main" refusal (#60531).
+- A Slack Socket Mode connection now sends a WebSocket Ping every
+  `slack_socket.ping_interval_sec` seconds (runtime.toml, default 30). When a
+  whole interval passes with no frame from Slack, the connection reconnects.
+  Before, a connection left on a network address the host no longer had stayed
+  open and received nothing until the server restarted (#60534).
+- When a remote (OpenSSH) Keeper's Read or Grep names an absolute path that
+  neither its own tree nor its endpoint's declared roots hold, the refusal now
+  lists those declared roots (`allowed_paths` in runtime.toml). Before, it said
+  only "not under a permitted root", so a Keeper that tried the parent of a
+  declared root could not see which path to name instead. The refusal keeps
+  its class and leading text (#60541).
+- An operator-approved `Execute` that asked to run in the background now
+  starts in the background when the approval is replayed. The replay returns
+  the start record at once, the command runs once on a worker without a
+  second approval request, and its result arrives later as a tool-result
+  receipt. Before, the replay ran the command in the foreground, so the
+  Keeper's turn and the approvals queued after it waited until the command
+  ended or hit `timeout_sec` (#60549).
+- The provider account list is read again after a write that changes it: a
+  key account registered, replaced or removed, a removal or replacement that
+  stops on the account, a change of an owned Runtime, or the deletion of the
+  person. The server sends the new `provider_accounts` notice once the record
+  is in the authorization log and once the key file changes on disk. The
+  dashboard account page, the runtime picker of personal Keepers and the TUI
+  account overlay and personal Keepers read the list again. Before, these
+  writes sent no notice, and the list stayed stale until another notice came
+  (#60567).
+- The TUI reads the provider account list again when runtime.toml changes,
+  so the model shown for each Runtime follows the file (#60567).
+- A wait notice whose path leaves the Inbox through a `.` or `..` segment,
+  written plainly or with `%2e`, is no longer opened (#60572).
+- When the dashboard's service worker refuses to show a wait, the page shows it
+  with its own notification. The wait was left to the badge and the Inbox
+  before (#60572).
+- An MCP client that connects to `/mcp` while the server engine is still
+  starting now gets the engine's full tool list once the engine is ready.
+  The startup endpoint says `tools.listChanged` and serves
+  `subscriptions/listen`, and the server sends
+  `notifications/tools/list_changed` when the engine becomes ready. Before,
+  a client that reconnected right after a restart kept only the ten person
+  tools until it reconnected again (#60575).
+- The `trpg-table` README no longer says the operator presses **Next
+  scene**: no screen draws row actions yet, and the Add-ons form sends
+  `resolve` (#60578).
+- A Keeper's Slack read and reaction use the bot token of the app the channel
+  was chosen through. When a Keeper's own app was added or removed after the
+  channel was chosen, the call is refused instead of going out with the other
+  app's token. Sending and session control already refused it (#60583).
+- After an operator stops a Keeper turn (a Slack stop or a dashboard
+  interrupt), the history the next turn reads ends with a note that the work
+  was stopped and when. The next turn, chat or autonomous, no longer reads the
+  cut turn as work in progress and carries it on (#60585).
+- A tool call a cut turn left open is closed with text that no longer claims
+  the server restarted or asks to retry (#60585).
+- A catalog row can declare two reasoning delta members as `delta:<field>|<field>`; the first is read first and replayed, the second is read only when the first carries no text. The OpenCode Go `deepseek-v4.1-flash` row now reads `reasoning_content` or `reasoning`, so Keeper turns routed to its `reasoning` upstream no longer end with `sse_parse_failed` (#60598).
+- The xAI catalog rows (`grok-4.7`, `grok-4.3`, `xai/grok-4.3`, `grok-latest`) read streamed reasoning from `delta.reasoning_content`, the member xAI's Chat Completions stream schema defines. They had inherited `delta.reasoning` from their `reasoning_effort` control, and every grok-4.7 Keeper attempt ended with `sse_parse_failed` on its first reasoning chunk (#60599).
+- The OpenCode Go `deepseek-v4.1-flash` catalog row sends every earlier turn's reasoning back as `reasoning_content` on requests that carry tools, as DeepSeek's thinking-mode docs require, and sends none without tools (#60600).
+- A service that cannot read masc's client document (CIMD) stops on its own sign-in page and never sends the browser back, so masc named the document again on every login. While such a login waits, the Keeper login panels now offer **앱을 등록해 다시 로그인**. It records the refusal through `POST /api/v1/keepers/oauth/client-document-refused` (admin) and starts the login again with dynamic client registration. The login start answer says which client it names in `client` (`document`, `registered` or `operator_app`) (#60612).
+
+### Documentation
+
+- `docs/guides/machine-addon-state.md` declares the DOS host machine with `package = "dos-machine-host"`, says how to switch from `manifest_path`, and states that a replacement DOS worker resumes its autosave (#60502).
+- The account server guide writes `http_base_url` into `runtime.toml` before `masc auth bootstrap` and `masc auth preview`. The transport harness probes `TRANSPORT_BASE_URL` and writes that address into the `runtime.toml` of the server it starts (#60518).
+- The RFC on what an outsider reads before the first invite now says the tunnel sends every path of the operator's public host to the server, and that each route's credential check decides what an outsider reads; it was measured again through the tunnel on 2026-12-18 (#60552).
+- The same RFC now records that GitHub login is on for the `~/me` server since 2026-12-15, that only the operator has joined, and that a tunnelled request arrives from loopback so the Host check is what keeps local-operator login closed (#60552).
+- The system overview spec names the remote host by its setting, `[transport] http_base_url`, instead of one operator's domain (#60552).
+- `docs/guides/slack-keeper-app.ko.md` describes the guest notice and when each form of it is shown (#60559).
+- `docs/guides/slack-keeper-app.ko.md` section 7 explains how to let a guest in with a code and when a code is not read (#60560).
+- RFC `a-keeper-branch-uses-tools-and-joins-back` lets a busy Keeper's fork call tools as three state machines (branch, claim arbiter, join) written cell by cell without a wildcard: one author of the turn log, at-most-once effects, claims held until a holder ends with branches refused and only the main turn waiting, and the Rocq theorems and bug models to prove before any runtime change (#60592).
+- An RFC for the TRPG table: one log folder per campaign so a finished campaign no longer closes the table, a goal recorded at open, the end of a campaign as a closed sum type judged by the narration, a tally with points from the logged ruleset, and a per-campaign `then` that lets the game master open the next campaign on its own, stop, or wait to be asked. The lifecycle and the points are proved in Rocq first. (#60603)
+- RFC `a-keeper-branch-uses-tools-and-joins-back` now orders the join writes: the destination write comes first, keyed so a retry is recognised, then the branch moves from Ready to Joined. Claim holders carry a Keeper lifetime, so an old lifetime gets no new claims and one release rule serves branches and main turns (#60605).
+- RFC `a-keeper-branch-uses-tools-and-joins-back` now has a new Keeper lifetime write its lifetime change before it takes messages, after rechecking the registry, so a request from any other lifetime is always from an old one. Thought and Panel branches join through the parent event queue, a branch ending and a main turn ending are separate arbiter rows, and the branch theorems require every phase before Ready to accept Stop (#60609).
+
+### Internal
+
+- Re-lands on main the six pull requests stacked on RFC #60540 (#60546, #60547, #60550, #60568, #60569, #60570) that had merged into a parent branch; their entries above describe the change, and this pull request adds none of its own (#60573).
+- The Rocq proof check runs as the `rocq-proofs` job of the PR type-check
+  workflow instead of a path-filtered workflow of its own. Every pull request
+  now shows the check, skipped when it changes no proof input, so the check
+  can be required on `main` (#60496).
+- Removed Keeper fork proof definitions that no runtime path used: the
+  per-speaker `same_reader` rule with its three theorems, and the `Scoped`
+  recall of a verified channel reply. Recall keeps one rule, a sibling's
+  earlier proposal, and the extracted OCaml was regenerated (#60522).
+- `rocq-proofs` is a required check on `main`, next to `changes` and
+  `type-check`. A pull request that changes no proof input shows it as
+  skipped (#60562).
+- The attach answer has one definition, `Keeper_identity_attach_answer` in `masc.keeper_identity`, which the server writes and the CLI reads; the refusal sentence's field and reader live in `masc`'s `Refusal_sentence`, used by `Server_refusal.json`, `error_json` and every CLI reader (#60576).
+- The PR Rocq check also runs when `addons/trpg-table/rules.py`,
+  `rulesets.py`, `strict.py`, `rulesets/` or `addons/records.py` changes,
+  since the comparison test reads them. A Rocq suite may keep its extraction
+  in its own directory under `proofs/` (#60577).
+- The patchbay add-on action ledger takes a receipt's next phase and what an open receipt owes from the module Rocq extracts from `proofs/patchbay_addon_chain`; the stored receipts, reasons and errors are unchanged (#60606).
+
 ## [0.85.0] - 2026-12-17
 
 ### Upgrade notes

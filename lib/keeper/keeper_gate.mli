@@ -9,7 +9,9 @@ include module type of struct include Keeper_gate_types end
 val auto_judge_resume_failure_code_to_string :
   auto_judge_resume_failure_code -> string
 
-(** Mutable only to serialize consumption inside one Keeper cycle. The durable
+(** Mutable only to serialize consumption inside one Keeper cycle, or to hand
+    one already consumed approval from Gate replay to the worker of a run it
+    starts in the background ({!carry_committed_cycle_grant}). The durable
     Gate journal, not the wake event, owns the exact authorization. A match
     requires the same workspace, Keeper, opaque operation identity, and
     canonical complete input; provenance fields never become constraints. *)
@@ -17,6 +19,37 @@ type cycle_grant
 
 val cycle_grant_of_resolution :
   Keeper_event_queue.hitl_resolution -> cycle_grant option
+
+type carried_grant_refusal =
+  | Carried_grant_already_consumed
+  | Carried_grant_not_matching
+  | Carried_grant_unavailable of unavailable_reason
+
+val carried_grant_refusal_to_string : carried_grant_refusal -> string
+
+(** Consume the approval behind [grant] now, for a run that starts later on
+    another fiber. [Ok carried] only when this call committed the
+    consumption: [carried] authorizes exactly one {!decide} whose request has
+    the same workspace, Keeper, operation and input fingerprint, and that
+    decision writes the allow audit. The consumption audit is written here and
+    travels with [carried]. [grant] is spent once the approval is consumed,
+    by this call or before it.
+
+    An approval that was already consumed, or that does not match, gives
+    [Error] and no grant: the caller must not start the run. A store error
+    also gives [Error], after the same [Gate_grant_unavailable] audit
+    {!decide} writes. Nothing is persisted beyond the approval journal's own
+    consumption. *)
+val carry_committed_cycle_grant :
+  cycle_grant ->
+  base_path:string ->
+  keeper_name:string ->
+  operation:string ->
+  input:Yojson.Safe.t ->
+  ?turn_id:int ->
+  ?task_id:string ->
+  unit ->
+  (cycle_grant, carried_grant_refusal) result
 
 val observed_refusal :
   refusal_kind:refusal_kind ->

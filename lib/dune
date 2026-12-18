@@ -382,7 +382,7 @@
   masc.parse_outcome
   masc.embedded_config
   masc.embedded_browser_addon
-  masc.embedded_exact_addons
+  masc.embedded_carried_addons
   masc.fusion_core
   masc.patchbay
   masc.patchbay_loop_laws

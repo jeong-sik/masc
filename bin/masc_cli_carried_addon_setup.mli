@@ -1,6 +1,6 @@
-(** [masc exact-addon-setup]: write the Lane Add-on packages this masc
+(** [masc carried-addon-setup]: write the Lane Add-on packages this masc
     carries into the workspace and build the images of those that run in a
-    container ({!Masc.Exact_addon_setup}).
+    container ({!Masc.Carried_addon_setup}).
 
     With [declared] it installs only the packages the workspace's Lane
     declarations name with [package]. With [host_packages] it also writes the

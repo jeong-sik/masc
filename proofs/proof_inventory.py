@@ -117,6 +117,10 @@ def check_registry(root, rows, *, bless=False):
     sources = set()
     extractions = {}
     outputs = set()
+    # A suite whose callers live outside lib/ keeps its extraction in its
+    # own directory, beside the proof. The root dune leaves proofs/ out, so
+    # no build reads it there.
+    beside = set()
     suites, namespaces, modules = [], [], []
     for row in rows:
         directory, logical, main, base, target, expected = row.split("|")
@@ -126,11 +130,13 @@ def check_registry(root, rows, *, bless=False):
             and re.fullmatch(r"[A-Z][A-Za-z0-9_]*\.v", main)
             and main.casefold() not in ("assumptions.v", "composition.v", "extract.v", "allassumptions.v")
             and re.fullmatch(r"[a-z][a-z0-9_]*_laws", base)
-            and re.fullmatch(r"lib(?:/[a-z][a-z0-9_]*)+", target)
+            and (re.fullmatch(r"lib(?:/[a-z][a-z0-9_]*)+", target) or target == directory)
             and re.fullmatch(r"[1-9][0-9]*", expected)
         ):
             raise ValueError(f"invalid suite: {row!r}")
         suites.append(directory)
+        if target == directory:
+            beside.add(root / directory)
         namespaces.append(logical)
         modules.append(base)
         folder = root / directory
@@ -159,7 +165,8 @@ def check_registry(root, rows, *, bless=False):
     for source in sorted(sources):
         check_source(source, extraction=extractions.get(source))
     generated = {
-        path for path in files_below(root / "lib") if path.name.endswith(("_laws.ml", "_laws.mli"))
+        path for folder in (root / "lib", *sorted(beside)) for path in files_below(folder)
+        if path.name.endswith(("_laws.ml", "_laws.mli"))
     }
     if bless:
         # Missing files are allowed. Check every destination before writing

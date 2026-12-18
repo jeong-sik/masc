@@ -229,6 +229,22 @@ class ProofInventoryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             inventory.check_registry(self.root, self.rows, bless=True)
 
+    def test_a_suite_may_keep_its_extraction_beside_its_proof(self):
+        for ext in ("ml", "mli"):
+            (self.root / f"lib/example/example_laws.{ext}").unlink()
+        beside = [self.rows[0].replace("lib/example", "proofs/example")]
+        (self.root / "proofs/suites.tsv").write_text(beside[0].replace("|", "\t"))
+        inventory.check_registry(self.root, beside)
+        (self.root / "proofs/example/stale_laws.ml").touch()
+        with self.assertRaisesRegex(ValueError, "unregistered or missing extraction"):
+            inventory.check_registry(self.root, beside)
+        (self.root / "proofs/example/stale_laws.ml").unlink()
+        (self.root / "proofs/other").mkdir()
+        elsewhere = [self.rows[0].replace("lib/example", "proofs/other")]
+        (self.root / "proofs/suites.tsv").write_text(elsewhere[0].replace("|", "\t"))
+        with self.assertRaisesRegex(ValueError, "invalid suite"):
+            inventory.check_registry(self.root, elsewhere)
+
 
 if __name__ == "__main__":
     unittest.main()

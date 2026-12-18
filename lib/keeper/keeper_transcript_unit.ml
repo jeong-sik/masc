@@ -442,10 +442,12 @@ let interrupted_closer tool_use_id : T.message =
 let close_open_cycles messages =
   let rec loop index acc_rev pending closed_rev = function
     | [] ->
+      (* A cycle still open at the end closes here too, and is named with
+         the ones closed before a later request. *)
       let closers = List.rev_map interrupted_closer pending in
       Ok
         { messages = List.rev_append acc_rev closers
-        ; closed_tool_use_ids = List.rev closed_rev
+        ; closed_tool_use_ids = List.rev (List.rev_append pending closed_rev)
         }
     | (message : T.message) :: rest ->
       (match validated_top_level_anchors ~message_index:index message with

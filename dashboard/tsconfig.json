@@ -33,5 +33,5 @@
   ],
   // The service worker runs with WebWorker globals, which clash with DOM's:
   // tsconfig.sw.json checks it.
-  "exclude": ["src/sw/service-worker.ts"]
+  "exclude": ["src/sw/service-worker.ts", "src/sw/service-worker.test.ts"]
 }

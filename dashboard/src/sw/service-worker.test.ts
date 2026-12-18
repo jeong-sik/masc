@@ -1,0 +1,96 @@
+// @vitest-environment node
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * The worker's wiring: what it does with the browser's events, against a
+ * stand-in for its global scope. The decisions themselves are in
+ * push-notice.test.ts.
+ */
+
+interface Notice { readonly data: unknown; readonly close: ReturnType<typeof vi.fn> }
+interface Shown { readonly title: string; readonly options: NotificationOptions & { renotify?: boolean } }
+
+const notices: Notice[] = []
+const shown: Shown[] = []
+let windows: { url: string; focus: () => Promise<{ postMessage: (message: unknown) => void }> }[] = []
+const handlers = new Map<string, (event: unknown) => void>()
+
+const scope = {
+  addEventListener: (type: string, handler: (event: unknown) => void) => { handlers.set(type, handler) },
+  skipWaiting: vi.fn(async () => {}),
+  registration: {
+    getNotifications: vi.fn(async () => [...notices]),
+    showNotification: vi.fn(async (title: string, options: NotificationOptions & { renotify?: boolean }) => {
+      shown.push({ title, options })
+      notices.push({ data: options.data, close: vi.fn() })
+    }),
+  },
+  clients: {
+    matchAll: vi.fn(async () => windows),
+    openWindow: vi.fn(async (_url: string) => null),
+  },
+}
+
+/** Fires an event at the worker and waits for what it asked the browser to wait for. */
+async function fire(type: string, event: Record<string, unknown>): Promise<void> {
+  const pending: Promise<unknown>[] = []
+  handlers.get(type)?.({ ...event, waitUntil: (promise: Promise<unknown>) => { pending.push(promise) } })
+  await Promise.all(pending)
+}
+
+const pushText = (value: unknown) => ({ data: { text: () => JSON.stringify(value) } })
+const wait = { source: 'asks', path: '/work/inbox/ask-1', title: 'Question from keeper-a', body: 'Which way?' }
+const waitData = (path: string) => ({ kind: 'wait', source: 'asks', path })
+
+beforeAll(async () => {
+  vi.stubGlobal('self', scope)
+  await import('./service-worker')
+})
+
+beforeEach(() => {
+  notices.length = 0
+  shown.length = 0
+  windows = []
+  scope.clients.openWindow.mockClear()
+})
+
+describe('the dashboard service worker', () => {
+  it('closes the wait\'s notices before it shows the push, a dashboard window open or not', async () => {
+    for (const open of [[], ['https://masc.example/dashboard/#/lanes']]) {
+      windows = open.map((url) => ({ url, focus: async () => ({ postMessage: () => {} }) }))
+      const before = { data: waitData('/work/inbox/ask-1'), close: vi.fn() }
+      const other = { data: waitData('/work/inbox/ask-2'), close: vi.fn() }
+      notices.splice(0, notices.length, before, other)
+      shown.length = 0
+      await fire('push', pushText(wait))
+      expect(before.close).toHaveBeenCalledOnce()
+      expect(other.close).not.toHaveBeenCalled()
+      // Closed before it was shown: the new notice stays.
+      expect(notices.at(-1)!.close).not.toHaveBeenCalled()
+      expect(shown).toHaveLength(1)
+      expect(shown[0]!.options).toMatchObject({ tag: 'masc.wait:/work/inbox/ask-1', renotify: true, data: waitData('/work/inbox/ask-1') })
+    }
+  })
+
+  it('shows a notice for a push it cannot read, closing nothing', async () => {
+    const kept = { data: waitData('/work/inbox/ask-1'), close: vi.fn() }
+    notices.push(kept)
+    await fire('push', { data: null })
+    expect(shown.map((item) => item.title)).toEqual(['masc'])
+    expect(kept.close).not.toHaveBeenCalled()
+  })
+
+  it('brings a dashboard window forward on a click and tells it the path, or opens a new one', async () => {
+    const postMessage = vi.fn()
+    windows = [{ url: 'https://masc.example/dashboard/', focus: async () => ({ postMessage }) }]
+    const close = vi.fn()
+    await fire('notificationclick', { notification: { data: waitData('/work/inbox/ask-1'), close } })
+    expect(close).toHaveBeenCalledOnce()
+    expect(postMessage).toHaveBeenCalledWith({ kind: 'open-wait', path: '/work/inbox/ask-1' })
+    expect(scope.clients.openWindow).not.toHaveBeenCalled()
+
+    windows = [{ url: 'https://masc.example/dashboard/', focus: () => Promise.reject(new Error('not allowed')) }]
+    await fire('notificationclick', { notification: { data: waitData('/work/inbox/ask-1'), close } })
+    expect(scope.clients.openWindow).toHaveBeenCalledWith('/dashboard/#/work/inbox/ask-1')
+  })
+})

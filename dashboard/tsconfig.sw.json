@@ -4,6 +4,6 @@
     "lib": ["ES2022", "WebWorker"],
     "types": []
   },
-  "include": ["src/sw/service-worker.ts"],
+  "include": ["src/sw/service-worker.ts", "src/sw/service-worker.test.ts"],
   "exclude": []
 }

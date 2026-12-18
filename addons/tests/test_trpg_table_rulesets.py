@@ -271,7 +271,7 @@ class ByTheRuleset(unittest.TestCase):
         long = dataclasses.replace(self.OTHER, title=Said("Rules " * 20, "규칙 " * 30))
         shown = screen.lines(dataclasses.replace(table, ruleset=long))
         self.assertTrue(all(screen.width(str(line["text"])) <= screen.WIDTH for line in shown))
-        self.assertTrue(str(shown[0]["text"]).startswith("TRPG 탁자  ·  규칙 규칙"))
+        self.assertTrue(str(shown[0]["text"]).startswith("TRPG  ·  규칙 규칙"))
         self.assertTrue(str(shown[1]["text"]).startswith("규칙"))
 
 

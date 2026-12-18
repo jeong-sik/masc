@@ -1,5 +1,5 @@
 [card]
 order = 13
 category = "pipeline"
-short_label = "TRPG 탁자"
-summary = "장면이 나오면 파티 그룹 전원이 깨어 각자 행동을 선언합니다. 파티가 모두 놀면 겜마 그룹이 깨어 라운드를 닫고 다음 장면을 부릅니다. 주사위는 탁자 Add-on이 굴립니다."
+short_label = "TRPG 캠페인"
+summary = "장면이 나오면 파티 그룹 전원이 깨어 각자 행동을 선언합니다. 파티가 모두 놀면 겜마 그룹이 깨어 라운드를 닫고 다음 장면을 부릅니다. 주사위는 TRPG Add-on 이 굴립니다."

@@ -91,7 +91,7 @@ class Screen(unittest.TestCase):
         shown = lines(table)
         self.assertTrue(all(screen.width(str(line["text"])) <= WIDTH for line in shown))
         text = [str(line["text"]) for line in shown]
-        self.assertEqual(text[0], "TRPG 탁자  ·  기본  ·  라운드 2")
+        self.assertEqual(text[0], "TRPG  ·  기본  ·  라운드 2")
         # Each character, its health and what it carries.
         member = table.member("trpg-brin")
         assert member is not None
@@ -133,7 +133,7 @@ class Screen(unittest.TestCase):
                 {"text": f"난이도 13 {'성공' if roll.success else '실패'}", "ink": "green" if roll.success else "red"}]})
         self.assertEqual(dice(None), [])
         # Nothing is owed and the round is open: no status line, but the seats that still owe one.
-        self.assertEqual(text[-1], "── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")))
+        self.assertEqual(text[-1], "── TRPG " + "─" * (WIDTH - screen.width("── TRPG ")))
         self.assertIn("  선언을 기다리는 자리: trpg-brin, trpg-kiri", text)
 
     def test_the_screen_says_what_the_table_waits_for(self):
@@ -141,7 +141,7 @@ class Screen(unittest.TestCase):
         flow.log.append(list(flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", (), 1.0)))
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
         # Before the first scene no round is played, and the title names the ruleset only.
-        self.assertEqual(lines(flow.table())[0], {"text": "TRPG 탁자  ·  기본", "ink": "cyan"})
+        self.assertEqual(lines(flow.table())[0], {"text": "TRPG  ·  기본", "ink": "cyan"})
         # Why a narration could not be used is said until it is asked for again.
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**OPENING, "dc": 99}), 1.2)
         self.assertEqual(lines(flow.table())[-1], {"text": "◆ dc is an integer in 5..30", "ink": "red"})
@@ -150,7 +150,7 @@ class Screen(unittest.TestCase):
             {"question_id": f"{decision}-choice", "response": {"kind": "chose", "choice_ids": ["retry"]}}]}, 1.4)
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
-        self.assertEqual(lines(flow.table())[0]["text"], "TRPG 탁자  ·  기본  ·  라운드 1")
+        self.assertEqual(lines(flow.table())[0]["text"], "TRPG  ·  기본  ·  라운드 1")
         # An open round with nothing owed says nothing: the closing rule is the last line.
         self.assertFalse(any(str(line["text"]).startswith("◆") for line in lines(flow.table())))
         flow.log.append(list(flow.sit("me", "나", SCORES, 3.5)))
@@ -200,7 +200,7 @@ class Screen(unittest.TestCase):
         self.assertIn(str(kiri["text"]).split("HP ")[1].split(" ")[0], (screen.EMPTY * 10,))
         text = [str(line["text"]) for line in shown]
         self.assertIn("  선언을 기다리는 자리: brin", text)
-        self.assertEqual(text[-1], "── TRPG 탁자 " + "─" * (WIDTH - screen.width("── TRPG 탁자 ")))
+        self.assertEqual(text[-1], "── TRPG " + "─" * (WIDTH - screen.width("── TRPG ")))
 
 
 class Edges(unittest.TestCase):

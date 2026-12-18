@@ -1,6 +1,6 @@
 # TRPG table
 
-To set the table up and play, read the Korean guide: [TRPG 탁자 사용법](../../docs/guides/trpg-table.md).
+To set the table up and play, read the Korean guide: [TRPG Add-on 사용법](../../docs/guides/trpg-table.md).
 
 A tabletop role-playing table as one Lane Add-on. The table holds the state
 and rolls the dice, a model narrates each scene, and the players and the game

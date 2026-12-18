@@ -136,13 +136,10 @@ let prepare ~walk ~base_path ~(channel : channel) ~owner (row : Store.row) =
     compute ~walk ~base_path ~owner ~same_station:(fun () -> true) row ~authorize:(fun () -> Ok ()) in
   match row.input.source with
   | Dialogue d ->
-    let plan =
-      let* () = after_earlier_messages ~base_path row d in
-      let* decided = compute () in
-      channel.reply row d decided |> Result.map_error (fun why -> Runner.Rejected why) in
-    (match plan with
-     | Ok (draft, issue) -> Runner.Authorized_effect (draft, issue)
-     | Error why -> Runner.Failed why)
+    (* SCRATCH: the behaviour before #60430, only to record that the
+       end-to-end suite fails on it. Never merged. *)
+    ignore (after_earlier_messages, d, channel);
+    Runner.Failed (Rejected "no verified connector route")
   | Thought _ ->
     (match compute () with
      | Ok draft -> Runner.Proposal draft

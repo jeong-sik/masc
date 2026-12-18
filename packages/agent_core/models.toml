@@ -4109,7 +4109,10 @@ supports_tools = true
 supports_reasoning = true
 accepted_reasoning_efforts = ["low", "high", "max"]
 supports_native_streaming = true
-reasoning_streaming_format = "delta:reasoning_content"
+# The gateway documents delta.reasoning_content and also routes this model to
+# an upstream that streams delta.reasoning ("chatcmpl-<uuid>" chunk ids,
+# observed 2026-12-16..18), so the row reads either member.
+reasoning_streaming_format = "delta:reasoning_content|reasoning"
 supports_prompt_caching = false
 input_per_million = 0.15
 output_per_million = 0.60

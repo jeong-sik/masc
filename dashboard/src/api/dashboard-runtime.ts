@@ -153,6 +153,8 @@ export interface DashboardRuntimeDeclaredSpec {
 export interface DashboardRuntimeReasoningStreamingFormat {
   kind?: string | null
   field?: string | null
+  /** The second member a `delta-reasoning-field-either` row also reads. */
+  also_read?: string | null
 }
 
 export interface DashboardRuntimeEffectiveCapabilities {
@@ -632,6 +634,7 @@ function decodeRuntimeReasoningStreamingFormat(
   return {
     kind: asNullableString(raw.kind),
     field: asNullableString(raw.field),
+    also_read: asNullableString(raw.also_read),
   }
 }
 

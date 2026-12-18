@@ -479,41 +479,58 @@ let parse_openai_sse_chunk ~streaming_reasoning data_str : openai_sse_parse_resu
                    | Reasoning_dialect.Delta_field_either { replayed; also_read } ->
                      (* The row declares both members because its endpoint
                         sends one model's reasoning under either. [replayed]
-                        is read first; [also_read] is read only when
-                        [replayed] carries no text, so one slice is never
-                        read twice. *)
+                        is read first and [also_read] only when [replayed]
+                        carries no text, so one slice is never read twice and
+                        a malformed second member never fails a delta whose
+                        first member already holds the text. *)
+                     let read_member field =
+                       match Json_util.assoc_member_opt field delta with
+                       | None -> Ok None
+                       | Some value ->
+                         (match non_empty_json_string value with
+                          | Ok _ as ok -> ok
+                          | Error _ ->
+                            Error
+                              (Printf.sprintf
+                                 "malformed_delta_reasoning_field:%s:not_string"
+                                 field))
+                     in
                      let has_text = function
                        | Some value -> not (Api_common.string_is_blank value)
                        | None -> false
                      in
-                     let replayed_value = declared_delta_field replayed in
-                     let also_read_value = declared_delta_field also_read in
-                     if has_text replayed_value
-                     then Reasoning_delta_read (replayed_value, None)
-                     else if has_text also_read_value
-                     then Reasoning_delta_read (also_read_value, None)
-                     else (
-                       match
-                         undeclared_reasoning_member
-                           ~declared:[ replayed; also_read ]
-                           delta
-                       with
-                       | Some member ->
-                         Reasoning_delta_undeclared_member
-                           { declared =
-                               String.concat
-                                 (String.make
-                                    1
-                                    Capability_vocab.reasoning_streaming_field_separator)
-                                 [ replayed; also_read ]
-                           ; member
-                           }
-                       | None ->
-                         (* Only spacing or nothing: the spacing is this
-                            stream's own slice, under whichever member sent it. *)
-                         (match replayed_value with
-                          | Some _ -> Reasoning_delta_read (replayed_value, None)
-                          | None -> Reasoning_delta_read (also_read_value, None)))
+                     (match read_member replayed with
+                      | Error reason -> Reasoning_delta_malformed reason
+                      | Ok replayed_value when has_text replayed_value ->
+                        Reasoning_delta_read (replayed_value, None)
+                      | Ok replayed_value ->
+                        (match read_member also_read with
+                         | Error reason -> Reasoning_delta_malformed reason
+                         | Ok also_read_value when has_text also_read_value ->
+                           Reasoning_delta_read (also_read_value, None)
+                         | Ok also_read_value ->
+                           (match
+                              undeclared_reasoning_member
+                                ~declared:[ replayed; also_read ]
+                                delta
+                            with
+                            | Some member ->
+                              Reasoning_delta_undeclared_member
+                                { declared =
+                                    String.concat
+                                      (String.make
+                                         1
+                                         Capability_vocab.reasoning_streaming_field_separator)
+                                      [ replayed; also_read ]
+                                ; member
+                                }
+                            | None ->
+                              (* Only spacing or nothing: the spacing is this
+                                 stream's own slice, under whichever member
+                                 sent it. *)
+                              (match replayed_value with
+                               | Some _ -> Reasoning_delta_read (replayed_value, None)
+                               | None -> Reasoning_delta_read (also_read_value, None)))))
                    | Reasoning_dialect.No_streaming_reasoning
                    | Reasoning_dialect.Template_parser -> Reasoning_delta_read (None, None)
                  in

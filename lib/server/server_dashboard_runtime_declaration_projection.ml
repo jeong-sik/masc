@@ -78,7 +78,7 @@ let reasoning_streaming_format_json
   | Delta_reasoning_field_either { replayed; also_read } ->
     `Assoc
       [ "kind", `String "delta-reasoning-field-either"
-      ; "replayed", `String replayed
+      ; "field", `String replayed
       ; "also_read", `String also_read
       ]
   | Delta_reasoning_field_and_details field ->

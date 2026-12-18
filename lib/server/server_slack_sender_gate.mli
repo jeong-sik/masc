@@ -44,8 +44,8 @@ type _ verdict =
       { notice : string option
             (** The ephemeral for the writer, on the turn path only. A
                 writer the Keeper answers neither by a link nor by a guest
-                grant is told to ask for a guest code
-                ({!guest_code_notice}) when one would let them in ({!gate});
+                grant is told whom to ask ({!ask_notice}) when a guest code
+                would let them in ({!gate});
                 why no grant lets them in is in the log. A linked writer a
                 code would not let in is told the Keeper does not talk to
                 them, and an unlinked one that the Keeper answers only the
@@ -55,18 +55,42 @@ type _ verdict =
       }
       -> _ verdict
 
-(** What a writer the Keeper does not answer is told (user decision
-    2026-12-18): to ask [givers] for a guest code and send it to the app by
-    direct message. The Slack accounts are named as mentions, and an empty
-    list names the Keeper's owner without a name. *)
-val guest_code_notice : Authz_types.Slack_user_id.t list -> string
+(** Whom a turned-away writer is told to ask, and how. *)
+type asked =
+  { givers : Slack_sender_access.givers
+  ; by_direct_message : bool
+        (** A direct message to the app the writer wrote through reaches
+            this Keeper, so a guest code sent that way is read for it. *)
+  }
 
-(** What the gateway does for [decision]. Pure but for [givers], which is
-    called only for a notice on the turn path to a writer who may take a
-    guest code ({!Slack_sender_access.guest_code_givers}). *)
+(** What a writer the Keeper does not answer, and whom a guest code would
+    let in, is told (user decision 2026-12-18): that the Keeper answers only
+    the people it allows, then to ask the givers, named as mentions or as
+    the Keeper's owner, for a guest code to send to the app by direct
+    message, or, when such a message does not reach this Keeper, to be let
+    in. With no one who may grant, only the first part. *)
+val ask_notice : asked -> string
+
+(** Whom to ask, for the Keeper [keeper_name] and a writer in the workspace
+    [sender_team_id] at [place] ({!Slack_sender_access.guest_code_givers}):
+    a direct message reaches the Keeper when [place] is one, or the Keeper
+    has its own app, or the shared app's direct-messages row of the
+    channel's workspace names it. A route that cannot be read now counts as
+    none. Reads the zone and the binding store when called. *)
+val asked
+  :  environment:Runtime_account_access.keeper_access_environment
+  -> keeper_name:string
+  -> sender_team_id:string option
+  -> place:Slack_sender_access.place
+  -> unit
+  -> asked
+
+(** What the gateway does for [decision]. Pure but for [asked], which is
+    called only for a notice on the turn path to a writer a guest code
+    would let in. *)
 val verdict
   :  path:'paths path
-  -> givers:(unit -> Authz_types.Slack_user_id.t list)
+  -> asked:(unit -> asked)
   -> Slack_sender_access.decision
   -> 'paths verdict
 

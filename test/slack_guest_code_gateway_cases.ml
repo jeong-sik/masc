@@ -112,25 +112,46 @@ let a_linked_writer_s_code_is_a_turn () =
 (* A turned-away writer is told to ask the people who may grant the
    Keeper's guests, by the accounts they linked in the writer's own
    workspace: the Admin, for the Operator Keeper. A writer of another
-   workspace, and a writer to a Keeper with no such person, are told to ask
-   its owner, unnamed. The notices come newest first. *)
+   workspace is told to ask its owner, unnamed, and a writer to a Keeper no
+   one may grant on is asked nothing. A guest code is asked for only where
+   a direct message to the app reaches the Keeper: a direct message to its
+   own app, or the shared app once its direct-messages row names it. *)
 let a_turned_away_writer_is_told_whom_to_ask () =
   Rig.with_rig @@ fun rig ->
-  let mention ~channel_id ~sender_team_id ~ts =
-    Rig.receipt_label
-      (rig.submit (Rig.message ~channel_id ~thread_ts:None ~sender_team_id ~user_id:stranger ~ts ()))
+  let told send message =
+    check string "turned away" "sender_not_linked" (Rig.receipt_label (send message));
+    rig.drain ();
+    match !(rig.ephemerals) with
+    | newest :: (_ : string list) -> newest
+    | [] -> fail "nothing was told"
   in
-  check string "to the Operator Keeper" "sender_not_linked"
-    (mention ~channel_id:Rig.channel ~sender_team_id:(Some Rig.team) ~ts:"1710000000.000901");
-  check string "from another workspace" "sender_not_linked"
-    (mention ~channel_id:Rig.channel ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902");
-  check string "to a Keeper no one may grant on" "sender_not_linked"
-    (mention ~channel_id:Rig.other_channel ~sender_team_id:(Some Rig.team) ~ts:"1710000000.000903");
-  rig.drain ();
-  let unnamed = Server_slack_sender_gate.guest_code_notice [] in
-  check (list string) "whom each is told to ask"
-    [ unnamed; unnamed; Server_slack_sender_gate.guest_code_notice Rig.keeper_givers ]
-    !(rig.ephemerals)
+  let mention ?(channel_id = Rig.channel) ?(sender_team_id = Some Rig.team) ~ts () =
+    Rig.message ~channel_id ~thread_ts:None ~sender_team_id ~user_id:stranger ~ts ()
+  in
+  let ask givers ~by_direct_message = Server_slack_sender_gate.ask_notice { Server_slack_sender_gate.givers; by_direct_message } in
+  check string "in a channel, no direct message reaches the Keeper"
+    (ask Rig.keeper_givers ~by_direct_message:false)
+    (told rig.submit (mention ~ts:"1710000000.000901" ()));
+  check string "from another workspace"
+    (ask (Slack_sender_access.Granters []) ~by_direct_message:false)
+    (told rig.submit (mention ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902" ()));
+  check string "to a Keeper no one may grant on"
+    (ask Slack_sender_access.No_one_grants ~by_direct_message:false)
+    (told rig.submit (mention ~channel_id:Rig.other_channel ~ts:"1710000000.000903" ()));
+  check string "in a direct message to the Keeper's own app"
+    (ask Rig.keeper_givers ~by_direct_message:true)
+    (told rig.own_app (direct ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000904"));
+  (match
+     Channel_gate_slack_state.bind_direct_messages
+       ~team_id:Rig.host_team
+       ~keeper_name:Rig.keeper
+       ~actor_name:"test"
+   with
+   | Ok (_ : Yojson.Safe.t) -> ()
+   | Error detail -> fail detail);
+  check string "in a channel, once the direct-messages row names the Keeper"
+    (ask Rig.keeper_givers ~by_direct_message:true)
+    (told rig.submit (mention ~ts:"1710000000.000905" ()))
 ;;
 
 let cases =

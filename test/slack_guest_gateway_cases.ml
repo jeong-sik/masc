@@ -276,7 +276,7 @@ let a_channel_grant_admits_its_channel_and_no_direct_message () =
          Authz_types.Slack_guest_grant_id.to_string row.grant_id)
        (rig.guest_rows ()));
   check (list string) "both direct writers are told to ask for a guest code"
-    [ Rig.told Access.Not_linked; Rig.told Access.Not_linked ]
+    [ Rig.told ~by_direct_message:true Access.Not_linked; Rig.told ~by_direct_message:true Access.Not_linked ]
     !(rig.ephemerals)
 ;;
 

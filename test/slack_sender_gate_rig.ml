@@ -334,19 +334,20 @@ let notice_of : type paths. paths Server_slack_sender_gate.verdict -> string = f
   | Server_slack_sender_gate.Guest_admitted _ -> fail "nothing is told"
 ;;
 
-(* The Slack accounts a writer to [keeper] in [team] is told to ask for a
-   guest code: the Admin's, the one Admin there with a linked account. *)
+(* Whom a writer to [keeper] in [team] is told to ask: the Admin, the one
+   Admin there with a linked account. *)
 let keeper_givers =
   match Authz_types.Slack_user_id.of_string "U0ADMIN1" with
-  | Ok account -> [ account ]
+  | Ok account -> Slack_sender_access.Granters [ account ]
   | Error (_ : Authz_id.error) -> fail "U0ADMIN1 is no Slack user id"
 ;;
 
 (* What a turned-away writer to [keeper] on the turn path is told for
-   [decision]. *)
-let told decision =
+   [decision]. [by_direct_message]: the writer wrote in a direct message, or
+   the app's direct messages in the channel's workspace reach [keeper]. *)
+let told ~by_direct_message decision =
   notice_of
     (Server_slack_sender_gate.verdict ~path:Server_slack_sender_gate.Turn
-       ~givers:(fun () -> keeper_givers)
+       ~asked:(fun () -> { Server_slack_sender_gate.givers = keeper_givers; by_direct_message })
        decision)
 ;;

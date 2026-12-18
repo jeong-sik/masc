@@ -27,7 +27,9 @@ let slack_user account =
 ;;
 
 let owner_account = slack_user "U0OWNER1"
-let givers () = [ owner_account ]
+
+(* Whom to ask, as {!Gate.asked} would give it. *)
+let asked ?(by_direct_message = true) givers () = { Gate.givers; by_direct_message }
 
 let guest_refusals =
   [ Authz_slack_guest.Not_a_guest
@@ -86,10 +88,11 @@ let each_decision_gives_its_verdict_on_each_path () =
     (fun decision ->
       let code = Access.decision_code decision in
       let turn, quiet = expected decision in
-      check string (code ^ " on a turn") turn (shape (Gate.verdict ~path:Gate.Turn ~givers decision));
-      check string (code ^ " sat in on") quiet (shape (Gate.verdict ~path:Gate.Ambient ~givers decision));
+      let asked = asked (Access.Granters [ owner_account ]) in
+      check string (code ^ " on a turn") turn (shape (Gate.verdict ~path:Gate.Turn ~asked decision));
+      check string (code ^ " sat in on") quiet (shape (Gate.verdict ~path:Gate.Ambient ~asked decision));
       check string (code ^ " on the Messages tab") quiet
-        (shape (Gate.verdict ~path:Gate.Home ~givers decision)))
+        (shape (Gate.verdict ~path:Gate.Home ~asked decision)))
     decisions
 ;;
 
@@ -106,32 +109,43 @@ let contains text part =
 ;;
 
 (* The notice names each person to ask by a mention, and the owner
-   without a name when no one can be named. No masc address is in it. *)
-let a_writer_is_told_whom_to_ask_for_a_guest_code () =
-  let told givers = notice_of (Gate.verdict ~path:Gate.Turn ~givers:(fun () -> givers) Access.Not_linked) in
+   without a name when no one can be named, and asks for a guest code only
+   when a direct message to the app reaches the Keeper. With no one who may
+   grant, it asks nothing. No masc address is in it. *)
+let a_writer_is_told_whom_to_ask () =
+  let told ?by_direct_message givers =
+    notice_of (Gate.verdict ~path:Gate.Turn ~asked:(asked ?by_direct_message givers) Access.Not_linked)
+  in
   let other_account = slack_user "U0OWNER2" in
-  check string "one person" (Gate.guest_code_notice [ owner_account ]) (told [ owner_account ]);
-  check bool "named by a mention" true (contains (told [ owner_account ]) "<@U0OWNER1> 님에게");
-  check bool "each of two named" true
-    (contains (told [ owner_account; other_account ]) "<@U0OWNER1>, <@U0OWNER2> 님 중 한 분에게");
-  check bool "no one to name" true (contains (told []) "이 Keeper 주인에게");
+  let one = Access.Granters [ owner_account ] in
+  let two = Access.Granters [ owner_account; other_account ] in
+  let unnamed = Access.Granters [] in
+  check string "the notice" (Gate.ask_notice (asked one ())) (told one);
+  check bool "named by a mention" true (contains (told one) "<@U0OWNER1> 님에게 손님 코드를");
+  check bool "each of two named" true (contains (told two) "<@U0OWNER1>, <@U0OWNER2> 님 중 한 분에게");
+  check bool "no one to name" true (contains (told unnamed) "이 Keeper 주인에게 손님 코드를");
+  check bool "no direct message reaches the Keeper" true
+    (contains (told ~by_direct_message:false one) "<@U0OWNER1> 님에게 손님으로 허락해 달라고");
+  check bool "no code without a direct message" false (contains (told ~by_direct_message:false one) "코드");
+  check bool "no one may grant" false (contains (told Access.No_one_grants) "님");
   List.iter
     (fun givers -> check bool "no address" false (contains (told givers) "http"))
-    [ []; [ owner_account ]; [ owner_account; other_account ] ]
+    [ unnamed; one; two; Access.No_one_grants ]
 ;;
 
-(* Every writer a guest code would let in is told to ask for one: an
-   account no link names and a linked person the Keeper refuses. Why no
-   grant lets them in is not told. A writer a code would not let in is told
-   without one: a guest whose grant is held, a guest of a Person Keeper
-   whose owner is disabled or held, and a linked person the zone refuses
-   outright, who is told the Keeper does not talk to them. *)
-let a_writer_a_guest_code_would_let_in_is_told_to_ask_for_one () =
-  let told decision = notice_of (Gate.verdict ~path:Gate.Turn ~givers decision) in
-  let asked = Gate.guest_code_notice (givers ()) in
+(* Every writer a guest code would let in is told whom to ask: an account
+   no link names and a linked person the Keeper refuses. Why no grant lets
+   them in is not told. A writer a code would not let in is told without
+   one: a guest whose grant is held, a guest of a Person Keeper whose owner
+   is disabled or held, and a linked person the zone refuses outright, who
+   is told the Keeper does not talk to them. *)
+let a_writer_a_guest_code_would_let_in_is_told_whom_to_ask () =
+  let givers = Access.Granters [ owner_account ] in
+  let told decision = notice_of (Gate.verdict ~path:Gate.Turn ~asked:(asked givers) decision) in
+  let ask = Gate.ask_notice (asked givers ()) in
   let not_allowed = told (Access.Linked_not_allowed (Access.Principal_inactive alice)) in
-  check string "not linked" asked (told Access.Not_linked);
-  check bool "refused outright" false (String.equal asked not_allowed);
+  check string "not linked" ask (told Access.Not_linked);
+  check bool "refused outright" false (String.equal ask not_allowed);
   let code_helps = function
     | Authz_slack_guest.Not_a_guest -> true
     | Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
@@ -145,27 +159,31 @@ let a_writer_a_guest_code_would_let_in_is_told_to_ask_for_one () =
       let linked = told (Access.Guest_refused { linked = true; refusal }) in
       if code_helps refusal
       then (
-        check string ("not linked: " ^ label) asked unlinked;
-        check string ("linked: " ^ label) asked linked)
+        check string ("not linked: " ^ label) ask unlinked;
+        check string ("linked: " ^ label) ask linked)
       else (
         check bool ("not linked, no code: " ^ label) false (contains unlinked "손님 코드");
         check string ("linked, no code: " ^ label) not_allowed linked))
     guest_refusals
 ;;
 
-(* The givers are looked up only for a notice: not for an admitted writer
-   and not off the turn path. *)
-let the_givers_are_looked_up_only_for_a_notice () =
+(* Whom to ask is looked up only for a notice that names them: not for an
+   admitted writer, not off the turn path, and not for a writer a code
+   would not let in. *)
+let whom_to_ask_is_looked_up_only_for_a_notice () =
   let looked = ref 0 in
-  let givers () =
+  let asked () =
     incr looked;
-    []
+    { Gate.givers = Access.Granters []; by_direct_message = true }
   in
-  ignore (Gate.verdict ~path:Gate.Turn ~givers (Access.Linked_and_allowed alice) : Gate.takes_guests Gate.verdict);
-  ignore (Gate.verdict ~path:Gate.Ambient ~givers Access.Not_linked : Gate.takes_no_guests Gate.verdict);
-  ignore (Gate.verdict ~path:Gate.Home ~givers Access.Not_linked : Gate.takes_no_guests Gate.verdict);
-  check int "never off a notice" 0 !looked;
-  ignore (Gate.verdict ~path:Gate.Turn ~givers Access.Not_linked : Gate.takes_guests Gate.verdict);
+  let turn decision = ignore (Gate.verdict ~path:Gate.Turn ~asked decision : Gate.takes_guests Gate.verdict) in
+  turn (Access.Linked_and_allowed alice);
+  turn (Access.Linked_not_allowed (Access.Principal_inactive alice));
+  turn (Access.Guest_refused { linked = false; refusal = Authz_slack_guest.Owner_inactive alice });
+  ignore (Gate.verdict ~path:Gate.Ambient ~asked Access.Not_linked : Gate.takes_no_guests Gate.verdict);
+  ignore (Gate.verdict ~path:Gate.Home ~asked Access.Not_linked : Gate.takes_no_guests Gate.verdict);
+  check int "never off a notice that names them" 0 !looked;
+  turn Access.Not_linked;
   check int "once for a notice" 1 !looked
 ;;
 
@@ -195,9 +213,9 @@ let each_decision_makes_its_presser () =
 
 let cases =
   [ test_case "each decision on each path" `Quick each_decision_gives_its_verdict_on_each_path
-  ; test_case "whom to ask for a guest code" `Quick a_writer_is_told_whom_to_ask_for_a_guest_code
-  ; test_case "who is told to ask" `Quick a_writer_a_guest_code_would_let_in_is_told_to_ask_for_one
-  ; test_case "givers only for a notice" `Quick the_givers_are_looked_up_only_for_a_notice
+  ; test_case "whom to ask" `Quick a_writer_is_told_whom_to_ask
+  ; test_case "who is told whom to ask" `Quick a_writer_a_guest_code_would_let_in_is_told_whom_to_ask
+  ; test_case "whom to ask only for a notice" `Quick whom_to_ask_is_looked_up_only_for_a_notice
   ; test_case "the presser of each decision" `Quick each_decision_makes_its_presser
   ]
 ;;

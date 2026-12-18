@@ -24,14 +24,51 @@ let mention slack_user_id = "<@" ^ Authz_types.Slack_user_id.to_string slack_use
 
 let answers_only_the_allowed = "이 Keeper는 허락받은 사람에게만 답해요."
 
-let guest_code_notice givers =
-  let ask =
-    match givers with
-    | [] -> "이 Keeper 주인에게"
-    | [ giver ] -> mention giver ^ " 님에게"
-    | givers -> String.concat ", " (List.map mention givers) ^ " 님 중 한 분에게"
-  in
-  answers_only_the_allowed ^ " " ^ ask ^ " 손님 코드를 받아 이 앱에 DM으로 보내 주세요."
+type asked =
+  { givers : Access.givers
+  ; by_direct_message : bool
+  }
+
+let ask_notice { givers; by_direct_message } =
+  match givers with
+  | Access.No_one_grants -> answers_only_the_allowed
+  | Access.Granters accounts ->
+    let who =
+      match accounts with
+      | [] -> "이 Keeper 주인에게"
+      | [ giver ] -> mention giver ^ " 님에게"
+      | accounts -> String.concat ", " (List.map mention accounts) ^ " 님 중 한 분에게"
+    in
+    let request =
+      if by_direct_message
+      then "손님 코드를 받아 이 앱에 DM으로 보내 주세요."
+      else "손님으로 허락해 달라고 해 주세요."
+    in
+    String.concat " " [ answers_only_the_allowed; who; request ]
+;;
+
+(* A direct message already reached the Keeper. From a channel, a Keeper's
+   own app takes every direct message to it, while the shared app gives a
+   workspace's direct messages to the Keeper its direct-messages row names,
+   which may be another. A route that cannot be read now counts as none. *)
+let direct_messages_reach ~keeper_name ~place =
+  match (place : Access.place) with
+  | Access.Direct_message -> true
+  | Access.Channel { team_id; channel_id = _ } ->
+    (match Channel_gate_slack_state.of_keeper ~keeper_name () with
+     | Ok (Channel_gate_slack_state.Through_own_app { team_id = _ }) -> true
+     | Ok (Channel_gate_slack_state.Through_rows { direct_messages; channels = _; app_not_started = _ }) ->
+       (match team_id with
+        | Some team -> List.exists (String.equal team) direct_messages
+        | None -> false)
+     | Ok (Channel_gate_slack_state.Unreachable (_ : Slack_app.unreachable))
+     | Error (_ : Channel_gate_binding_store.binding_store_error) -> false)
+;;
+
+let asked ~environment ~keeper_name ~sender_team_id ~place () =
+  { givers = Access.guest_code_givers environment ~keeper:keeper_name ~team_id:sender_team_id
+  ; by_direct_message = direct_messages_reach ~keeper_name ~place
+  }
 ;;
 
 let linked_by_code_notice person =
@@ -49,7 +86,7 @@ let guest_code_failed_notice =
 
 let not_allowed_notice = "이 Slack 계정에 연결된 masc 계정은 이 Keeper와 대화할 수 없습니다."
 
-(* The notice is made only for the turn path, so the givers are looked up
+(* The notice is made only for the turn path, so whom to ask is looked up
    only for a writer who is told. *)
 let refused : type paths. path:paths path -> notice:(unit -> string) -> Gw.ignored_reason -> paths verdict =
   fun ~path ~notice reason ->
@@ -92,12 +129,12 @@ let takes_guest_code = function
 let verdict
   : type paths.
     path:paths path
-    -> givers:(unit -> Authz_types.Slack_user_id.t list)
+    -> asked:(unit -> asked)
     -> Access.decision
     -> paths verdict
   =
-  fun ~path ~givers decision ->
-  let ask_for_a_code () = guest_code_notice (givers ()) in
+  fun ~path ~asked decision ->
+  let ask_for_a_code () = ask_notice (asked ()) in
   match decision with
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force -> Admitted
   | Access.Guest { grant; linked } ->
@@ -271,10 +308,11 @@ let judged
     -> event_id:string
     -> user_id:string
     -> sender_team_id:string option
+    -> place:Access.place
     -> Access.decision
     -> paths verdict
   =
-  fun ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id decision ->
+  fun ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision ->
   let turned_away detail =
     Log.Server.info
       "Slack sender turned away path=%s keeper=%s channel=%s user=%s team=%s event=%s decision=%s detail=%s"
@@ -300,8 +338,7 @@ let judged
      Log.Server.error
        "Slack sender not judged, the process published no access path=%s keeper=%s channel=%s event=%s"
        (path_label path) keeper_name channel_id event_id);
-  let givers () = Access.guest_code_givers environment ~keeper:keeper_name ~team_id:sender_team_id in
-  let verdict = verdict ~path ~givers decision in
+  let verdict = verdict ~path ~asked:(asked ~environment ~keeper_name ~sender_team_id ~place) decision in
   (match verdict with
    | Turned_away { notice = Some text; receipt = _ } -> tell text
    | Turned_away { notice = None; receipt = _ } | Admitted -> ()
@@ -375,7 +412,7 @@ let gate
        in
        code_sent ~tell notice Gw.Guest_code_sent
      | None ->
-       judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id decision)
+       judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision)
 ;;
 
 let presser_of_decision = function

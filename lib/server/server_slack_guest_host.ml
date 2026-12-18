@@ -35,8 +35,8 @@ let recheck (received : Line.received) : Message.recheck =
   | Access.Not_linked
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Guest_refused { linked = _; refusal = _ } ->
-    let givers () = Access.guest_code_givers environment ~keeper:engine_name ~team_id:sender_team_id in
-    let verdict = Gate.verdict ~path:Gate.Turn ~givers decision in
+    let asked = Gate.asked ~environment ~keeper_name:engine_name ~sender_team_id ~place in
+    let verdict = Gate.verdict ~path:Gate.Turn ~asked decision in
     (match verdict with
      | Gate.Admitted | Gate.Guest_admitted (_ : Authz_types.Slack_guest_grant_id.t) ->
        Message.Still_admitted

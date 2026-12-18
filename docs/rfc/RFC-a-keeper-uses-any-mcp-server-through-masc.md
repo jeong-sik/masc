@@ -147,8 +147,8 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
 - 붙이기 전 검사: 토큰 없이 `initialize` 를 보내고 결과를 닫힌 판정으로 돌려준다. 판정은 닿지 않음, 로그인 필요(401 과 메타데이터 주소), 붙을 수 있음, 이상한 응답이다.
 - CLI: `masc identity probe <id>`. `status`·`login` 은 L3c 를 본다.
 - 오류에 붙이는 설정 안내는 두지 않는다. 처음에는 붙인 뒤 첫 호출이 JSON-RPC `-32600` 이면 선언의 `client_setup` 단계를 보여 주려 했다. 버린 이유:
-  - Slack 문서는 MCP 스위치가 꺼진 앱으로 부르면 무엇이 오는지 적지 않는다(`docs.slack.dev/ai/slack-mcp-server/`, `.../connect-to-harnesses/`, 12-18 확인).
-  - JSON-RPC 의 `-32600` 은 「요청 모양이 틀렸다」는 넓은 코드다. 이것을 「스위치를 켜라」로 읽으면 원인을 짐작하는 것이 된다.
+  - 서버의 답이 이미 무엇을 하라고 말한다. Slack 은 스위치가 꺼진 앱에 `HTTP 400 {"code":-32600,"message":"App is not enabled for Slack MCP server access. Please enable it here: …"}` 로 답한다(2026-08-27 실측, `config/identity/slack.toml`). 이 메시지는 L3a 로 길이가 정해진 채 모델에게 간다. Slack 공개 문서에는 이 답이 없다(12-18 확인).
+  - JSON-RPC 의 `-32600` 은 「요청 모양이 틀렸다」는 넓은 코드다. 코드 하나에 설정 안내를 붙이면 같은 코드를 쓰는 다른 원인에도 붙는다.
   - 설정 단계는 붙이는 화면이 이미 보여 준다. 대화에서는 L2 의 링크가 그 화면으로 간다.
 - 서버가 보낸 HTTP 본문은 오류 값·로그·모델 입력에 넣기 전에 길이를 자른다. 4 KiB 를 제안한다.
 

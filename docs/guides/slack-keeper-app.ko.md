@@ -337,10 +337,19 @@ Admin 도 다른 사람의 Person Keeper 와는 대화할 수 없다.
 ## 공용 앱을 쓰던 서버
 
 masc 는 이제 공용 Slack 앱을 열지 않는다. 공용 앱으로 Slack 을 쓰던 서버는 Keeper 마다 앱을 깔아야 다시 Slack 에 닿는다(1~3번).
+masc 는 옛 기록을 옮기지도, 고쳐 읽지도 않는다. 아래 파일은 masc 가 지우지 않으니 운영자가 지운다.
 
-- 서버 환경의 `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN` 은 읽지 않는다.
-- `<base>/.masc/connectors/slack/` 아래의 `shared_credentials.toml`, Slack 연결 행 파일(`bindings.json`), `direct_messages.json`, `binding_audit.jsonl` 은 읽지 않는다. 운영자가 지워도 된다. masc 는 지우지 않는다.
-- runtime.toml 에 남은 `slack.poll_enabled`, `slack.poll_interval_sec` 줄은 무시한다.
+업그레이드하기 전에 지운다.
+
+- `<base>/.masc/keepers/<keeper>/slack-guests/inbox.jsonl`: 공용 앱으로 받은 손님 말이 남은 Keeper 의 파일이다. 남아 있으면 그 Keeper 는 이 파일을 읽지 못하고, 새 손님 말을 모두 거절한다.
+- `<base>/.masc/keeper-forks.sqlite3`: 공용 앱으로 시작한 fork 가 있었을 때만 지운다. 남아 있으면 그 Keeper 의 fork 기록과 기다리는 fork 를 읽지 못한다. 이 파일에는 모든 Keeper 의 fork 기록이 같이 있어서, 지우면 다른 Keeper 의 기록도 사라진다.
+
+masc 가 더는 읽지 않는 것이다.
+
+- `<base>/.masc/connectors/slack/shared_credentials.toml`: 쓰던 토큰이 그대로 들어 있다. 꼭 지운다.
+- 같은 폴더의 Slack 연결 행 파일(`bindings.json`), `direct_messages.json`, `binding_audit.jsonl`: 지워도 된다.
+- 서버 환경의 `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN`: 빼도 된다.
+- runtime.toml 의 `slack.poll_enabled`, `slack.poll_interval_sec` 줄: 남아 있어도 무시한다.
 
 ## 안 될 때
 

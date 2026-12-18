@@ -1,14 +1,11 @@
 (** Server_connector_credentials — protected [0o600] credential store and
-    boot-time connector policy loader for Discord, Telegram, iMessage, and the
-    Slack shared bot.
+    boot-time connector policy loader for Discord, Telegram and iMessage.
 
     Credentials are NEVER written into [runtime.toml]. Instead they live in
     server-only [0o600] TOML files inside [0o700] directories under
     [<base>/.masc/connectors/<connector>/]:
     - Discord: [<base>/.masc/connectors/discord/credentials.toml] ([bot_token])
     - Telegram: [<base>/.masc/connectors/telegram/credentials.toml] ([bot_token])
-    - Slack shared bot: [<base>/.masc/connectors/slack/shared_credentials.toml]
-      ([app_token], [bot_token])
 
     Precedence: a saved [0o600] credential file takes precedence over process
     environment variables when present, so rotating credentials from the UI
@@ -17,7 +14,6 @@
 
 val discord_credentials_file : base_path:string -> string
 val telegram_credentials_file : base_path:string -> string
-val slack_shared_credentials_file : base_path:string -> string
 
 (** Outcome stage when an atomic credential write fails.
     - [Write_before_rename]: the target file was NOT replaced on disk and the
@@ -31,11 +27,6 @@ type write_error =
   | Write_after_rename of string
 
 val write_error_to_string : write_error -> string
-
-type slack_shared_tokens = {
-  app_token : string;
-  bot_token : string;
-}
 
 val read_discord_bot_token : base_path:string -> (string option, string) result
 (** Read the Discord bot token from {!discord_credentials_file}. Returns
@@ -56,15 +47,6 @@ val read_telegram_bot_token : base_path:string -> (string option, string) result
 val write_telegram_bot_token :
   base_path:string -> bot_token:string -> (unit, write_error) result
 val delete_telegram_bot_token : base_path:string -> (bool, string) result
-
-val read_slack_shared_tokens :
-  base_path:string -> (slack_shared_tokens option, string) result
-val write_slack_shared_tokens :
-  base_path:string ->
-  app_token:string ->
-  bot_token:string ->
-  (unit, write_error) result
-val delete_slack_shared_tokens : base_path:string -> (bool, string) result
 
 (** Typed boot-time loader errors for [[discord]], [[telegram]], and
     [[imessage]] sections of [runtime.toml]. Never echo raw TOML source. *)
@@ -109,6 +91,6 @@ val load_imessage_config :
 
 val configure_all : base_path:string -> config_root:string -> unit
 (** Boot-time wiring called right after {!Server_slack_connector_config.configure}:
-    loads [0o600] credential files for Discord, Telegram, and Slack shared bot,
+    loads [0o600] credential files for Discord and Telegram,
     plus [[discord] enabled], [[telegram] enabled], and [[imessage]] config
     from [<config_root>/runtime.toml] into the respective [Env_config_*] modules. *)

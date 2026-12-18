@@ -204,7 +204,7 @@ let slack_app_file_sources ~base_path acc =
 
 (* Protected 0600 connector credential files under <base>/.masc/connectors/.
    Every Keeper redaction snapshot masks them so no Keeper with shell access
-   can exfiltrate Discord, Telegram, or Slack shared bot tokens. *)
+   can exfiltrate Discord or Telegram bot tokens. *)
 let connector_credential_file_sources ~base_path acc =
   let file connector filename =
     Filename.concat
@@ -216,8 +216,6 @@ let connector_credential_file_sources ~base_path acc =
        (file Common.Connector_discord "credentials.toml")
   |> regular_file_source Whole_and_toml_strings
        (file Common.Connector_telegram "credentials.toml")
-  |> regular_file_source Whole_and_toml_strings
-       (file Common.Connector_slack "shared_credentials.toml")
 
 let env_sources env_root acc =
   if not (path_exists env_root) then acc

@@ -286,19 +286,58 @@ let method_name = function
   | `HEAD | `PUT | `CONNECT | `OPTIONS | `TRACE | `Other (_ : string) -> "another method"
 ;;
 
-(* The server registers the three methods on one path, each behind the
-   browser session. *)
+(* A code is taken by the person of the session, for a Keeper that person may
+   change, and no cache keeps it. The gateway redeems it for that Keeper, with
+   that person as the author of the grant. *)
+let a_person_who_may_change_the_keeper_takes_a_code () =
+  with_routes (fun t routes ->
+    let taken cookie body = G.code routes (request (Some cookie)) ~body in
+    let keeper_body keeper = Printf.sprintf {|{"keeper":%S}|} keeper in
+    let answer = taken t.admin_session (keeper_body operator_keeper) in
+    Alcotest.(check int) ("taken: " ^ answer.R.body) 200 (code answer);
+    Alcotest.(check bool)
+      "no cache keeps it"
+      true
+      (List.mem ("cache-control", "no-store") answer.R.headers);
+    let guest_code =
+      match Yojson.Safe.from_string answer.R.body with
+      | `Assoc [ ("code", `String guest_code); ("expires_at_ms", `Int (_ : int)) ] -> guest_code
+      | _ -> Alcotest.failf "no code in %S" answer.R.body
+    in
+    let engine_name =
+      match Authz_types.Engine_name.of_string operator_keeper with
+      | Ok engine_name -> engine_name
+      | Error (_ : Authz_id.error) -> Alcotest.fail "not an engine name"
+    in
+    Alcotest.(check (option string))
+      "the Admin's code of the Keeper"
+      (Some (Authz_types.User_id.to_string t.admin_user_id))
+      (Option.map
+         Authz_types.User_id.to_string
+         (Slack_guest_codes.redeem routes.G.codes ~now:(routes.G.login.R.now ()) ~engine_name guest_code));
+    List.iter
+      (fun (label, cookie, body, status) ->
+        Alcotest.(check int) label status (code (taken cookie body)))
+      [ "a member on an Operator Keeper", t.worker_session, keeper_body operator_keeper, 403
+      ; "an Admin on another person's Keeper", t.admin_session, keeper_body person_keeper, 403
+      ; "a Keeper nobody made", t.admin_session, keeper_body "nowhere", 403
+      ; "a body that names more", t.admin_session, person_body ~keeper:operator_keeper (), 400
+      ])
+;;
+
+(* The server registers the list, the grant and the revocation on one path
+   and the guest code on another, each behind the browser session. *)
 let the_route_table () =
   with_routes (fun (_ : F.t) routes ->
     let router = Server_login_http.add_slack_guest_routes routes (Http.Router.create ()) in
     let entries = Http.Router.routes router in
     Alcotest.(check (list string))
       "the paths"
-      [ G.path; G.path; G.entry_prefix ]
+      [ G.code_path; G.path; G.path; G.entry_prefix ]
       (List.sort String.compare (List.map (fun route -> route.Http.Router.path) entries));
     Alcotest.(check (list string))
       "the methods"
-      [ "DELETE"; "GET"; "POST" ]
+      [ "DELETE"; "GET"; "POST"; "POST" ]
       (List.sort
          String.compare
          (List.concat_map
@@ -329,6 +368,10 @@ let () =
             a_keeper_the_person_may_not_change_is_refused
         ; Alcotest.test_case "a grant of another Keeper" `Quick a_grant_of_another_keeper_is_not_found
         ; Alcotest.test_case "refused requests write nothing" `Quick refused_requests_write_nothing
+        ] )
+    ; ( "codes"
+      , [ Alcotest.test_case "a person who may change the Keeper takes a code" `Quick
+            a_person_who_may_change_the_keeper_takes_a_code
         ] )
     ; "server", [ Alcotest.test_case "the route table" `Quick the_route_table ]
     ]

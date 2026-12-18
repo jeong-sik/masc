@@ -499,6 +499,7 @@ let slack_guest_routes login =
           ~caller:(session_caller state signed_in)
           ~scope:Keeper_access_scope.Private_mutate
           ~keeper:(Authz_types.Engine_name.to_string engine_name))
+  ; codes = Server_slack_guest_codes.store
   }
 ;;
 
@@ -519,11 +520,17 @@ let revoke_slack_guest t request reqd =
         respond reqd (Slack_guest_routes.revoke t browser ~grant_id ~query:(query_of request)))))
 ;;
 
+let slack_guest_code t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body -> respond reqd (Slack_guest_routes.code t browser ~body)))
+;;
+
 let add_slack_guest_routes t router =
   router
   |> Server_route.get access Slack_guest_routes.path (list_slack_guests t)
   |> Server_route.post access Slack_guest_routes.path (grant_slack_guest t)
   |> Server_route.prefix_delete access Slack_guest_routes.entry_prefix (revoke_slack_guest t)
+  |> Server_route.post access Slack_guest_routes.code_path (slack_guest_code t)
 ;;
 
 (* ---- the pages and the routes of a person (plan, preview scope P3, S1a-3b) ---- *)

@@ -47,6 +47,11 @@ let linked_by_code_notice person =
 ;;
 
 let code_link_failed_notice = "연결하지 못했어요. masc 대시보드에서 새 코드를 받아 다시 보내 주세요."
+let guest_by_code_notice = "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
+
+let guest_code_failed_notice =
+  "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
+;;
 
 let not_allowed_notice = "이 Slack 계정에 연결된 masc 계정은 이 Keeper와 대화할 수 없습니다."
 
@@ -127,7 +132,9 @@ let has_no_live_link = function
   | Access.No_access_environment -> false
 ;;
 
-let link_id_bytes = 32
+(* A link id and a guest grant id, drawn as the server draws them: 64
+   lowercase hex characters. *)
+let record_id_bytes = 32
 
 (* [Some] when [text] was a live code: the code is spent, whether or not the
    link is then written. [None] leaves the message to the decision. The
@@ -168,7 +175,140 @@ let link_by_code
       ~slack_user_id
       (String.trim text)
   in
-  Some (person, Authz_slack_link.link zone ~person ~draw:(fun () -> Random_id.hex ~bytes:link_id_bytes) account)
+  Some (person, Authz_slack_link.link zone ~person ~draw:(fun () -> Random_id.hex ~bytes:record_id_bytes) account)
+;;
+
+(* ---- a guest code sent by direct message (user decision 2026-12-18) ---- *)
+
+(* A writer the Keeper answers neither by a link nor by a grant may become
+   its guest with a code. Any other refusal stands: a guest grant would not
+   let a held unlink, a disabled person or a person without the turn
+   permission in ({!Slack_sender_access}). Nor would a code help a writer
+   to a Person Keeper whose owner is disabled or held, since only that
+   owner takes its codes and the zone refuses them as the author, or a
+   writer whose grant is held: a code is read in a direct message, where
+   the held grant is the writer's own, which still stands, so a second is
+   refused as granted. *)
+let takes_guest_code = function
+  | Access.Not_linked | Access.Guest_refused { linked = _; refusal = Authz_slack_guest.Not_a_guest } -> true
+  | Access.Guest_refused
+      { linked = _
+      ; refusal =
+          ( Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
+          | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t)
+          | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) )
+      }
+  | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
+  | Access.Links_not_in_force
+  | Access.Guest { grant = _; linked = _ }
+  | Access.Linked_not_allowed (_ : Access.refusal)
+  | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+  | Access.No_access_environment -> false
+;;
+
+(* [Some] when [text] was a live guest code of [keeper_name]: the code is
+   spent, whether or not the grant is then written, and the zone judges
+   whether its taker may still change the Keeper. [None] leaves the message
+   to the decision. The code itself is never logged. *)
+let guest_by_code
+  : type paths.
+    paths path
+    -> Runtime_account_access.keeper_access_environment
+    -> Access.decision
+    -> keeper_name:string
+    -> place:Access.place
+    -> text:string option
+    -> sender_team_id:string option
+    -> user_id:string
+    -> (Authz_types.User_id.t * (Authz_types.Slack_guest_grant_id.t, Authz_slack_guest.error) result) option
+  =
+  fun path environment decision ~keeper_name ~place ~text ~sender_team_id ~user_id ->
+  let ( let* ) = Option.bind in
+  let* () =
+    match path, place with
+    | Turn, Access.Direct_message -> if takes_guest_code decision then Some () else None
+    | Turn, Access.Channel { team_id = _; channel_id = _ }
+    | (Ambient | Home), (Access.Direct_message | Access.Channel { team_id = _; channel_id = _ }) -> None
+  in
+  let* text = text in
+  let* zone =
+    match environment with
+    | Runtime_account_access.Multi_account_zone zone -> Some zone
+    | Runtime_account_access.Test_operator_access | Runtime_account_access.No_keeper_access -> None
+  in
+  let* engine_name = Result.to_option (Authz_types.Engine_name.of_string keeper_name) in
+  let* team_id, slack_user_id = Access.account ~sender_team_id ~sender_user_id:user_id in
+  let* author =
+    Slack_guest_codes.redeem
+      Server_slack_guest_codes.store
+      ~now:(Ptime_clock.now ())
+      ~engine_name
+      (String.trim text)
+  in
+  Some
+    ( author
+    , Authz_slack_guest.grant
+        zone
+        ~author
+        ~engine_name
+        ~subject:(Authz_slack_guest_event.Person { team_id; slack_user_id })
+        ~draw:(fun () -> Random_id.hex ~bytes:record_id_bytes) )
+;;
+
+let code_sent ~tell notice reason =
+  tell notice;
+  Turned_away { notice = Some notice; receipt = Ok (Gw.Intentionally_ignored reason) }
+;;
+
+(* What the decision makes of an event that carried no live code: logged,
+   told and handed back. *)
+let judged
+  : type paths.
+    path:paths path
+    -> tell:(string -> unit)
+    -> keeper_name:string
+    -> channel_id:string
+    -> event_id:string
+    -> user_id:string
+    -> sender_team_id:string option
+    -> Access.decision
+    -> paths verdict
+  =
+  fun ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id decision ->
+  let link_page =
+    link_page_url ~base_url:(Env_config_core.masc_http_base_url_opt ()) ~sender_team_id
+  in
+  let turned_away detail =
+    Log.Server.info
+      "Slack sender turned away path=%s keeper=%s channel=%s user=%s team=%s event=%s decision=%s detail=%s"
+      (path_label path) keeper_name channel_id user_id
+      (Option.value sender_team_id ~default:"(none)")
+      event_id (Access.decision_code decision) detail
+  in
+  (match decision with
+   | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force -> ()
+   | Access.Guest { grant = _; linked = _ } ->
+     (match path with
+      | Turn -> ()
+      | Ambient | Home -> turned_away "a guest is answered on the turn path only")
+   | Access.Not_linked -> turned_away "-"
+   | Access.Linked_not_allowed refusal -> turned_away (refusal_detail refusal)
+   | Access.Guest_refused { linked = _; refusal } ->
+     turned_away (Authz_slack_guest.refusal_to_string refusal)
+   | Access.Zone_uncertain uncertain ->
+     Log.Server.error
+       "Slack sender not judged, the authorization zone is uncertain path=%s keeper=%s channel=%s event=%s: %s"
+       (path_label path) keeper_name channel_id event_id (Authz_zone.uncertain_detail uncertain)
+   | Access.No_access_environment ->
+     Log.Server.error
+       "Slack sender not judged, the process published no access path=%s keeper=%s channel=%s event=%s"
+       (path_label path) keeper_name channel_id event_id);
+  let verdict = verdict ~path ~link_page decision in
+  (match verdict with
+   | Turned_away { notice = Some text; receipt = _ } -> tell text
+   | Turned_away { notice = None; receipt = _ } | Admitted -> ()
+   | Guest_admitted (_ : Authz_types.Slack_guest_grant_id.t) -> ());
+  verdict
 ;;
 
 let gate
@@ -211,43 +351,32 @@ let gate
           event_id (Authz_slack_link.error_to_string error);
         code_link_failed_notice
     in
-    tell notice;
-    Turned_away { notice = Some notice; receipt = Ok (Gw.Intentionally_ignored Gw.Link_code_sent) }
+    code_sent ~tell notice Gw.Link_code_sent
   | None ->
-    let link_page =
-      link_page_url ~base_url:(Env_config_core.masc_http_base_url_opt ()) ~sender_team_id
-    in
-    let turned_away detail =
-      Log.Server.info
-        "Slack sender turned away path=%s keeper=%s channel=%s user=%s team=%s event=%s decision=%s detail=%s"
-        (path_label path) keeper_name channel_id user_id
-        (Option.value sender_team_id ~default:"(none)")
-        event_id (Access.decision_code decision) detail
-    in
-    (match decision with
-     | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force -> ()
-     | Access.Guest { grant = _; linked = _ } ->
-       (match path with
-        | Turn -> ()
-        | Ambient | Home -> turned_away "a guest is answered on the turn path only")
-     | Access.Not_linked -> turned_away "-"
-     | Access.Linked_not_allowed refusal -> turned_away (refusal_detail refusal)
-     | Access.Guest_refused { linked = _; refusal } ->
-       turned_away (Authz_slack_guest.refusal_to_string refusal)
-     | Access.Zone_uncertain uncertain ->
-       Log.Server.error
-         "Slack sender not judged, the authorization zone is uncertain path=%s keeper=%s channel=%s event=%s: %s"
-         (path_label path) keeper_name channel_id event_id (Authz_zone.uncertain_detail uncertain)
-     | Access.No_access_environment ->
-       Log.Server.error
-         "Slack sender not judged, the process published no access path=%s keeper=%s channel=%s event=%s"
-         (path_label path) keeper_name channel_id event_id);
-    let verdict = verdict ~path ~link_page decision in
-    (match verdict with
-     | Turned_away { notice = Some text; receipt = _ } -> tell text
-     | Turned_away { notice = None; receipt = _ } | Admitted -> ()
-     | Guest_admitted (_ : Authz_types.Slack_guest_grant_id.t) -> ());
-    verdict
+    (match guest_by_code path environment decision ~keeper_name ~place ~text ~sender_team_id ~user_id with
+     | Some (author, granted) ->
+       let notice =
+         match granted with
+         | Ok grant_id ->
+           Log.Server.info
+             "Slack guest granted by a guest code keeper=%s channel=%s user=%s team=%s author=%s grant=%s event=%s"
+             keeper_name channel_id user_id
+             (Option.value sender_team_id ~default:"(none)")
+             (Authz_types.User_id.to_string author)
+             (Authz_types.Slack_guest_grant_id.to_string grant_id)
+             event_id;
+           guest_by_code_notice
+         | Error error ->
+           Log.Server.error
+             "Slack guest not granted by a spent guest code keeper=%s channel=%s user=%s team=%s author=%s event=%s: %s"
+             keeper_name channel_id user_id
+             (Option.value sender_team_id ~default:"(none)")
+             (Authz_types.User_id.to_string author)
+             event_id (Authz_slack_guest.error_to_string error);
+           guest_code_failed_notice
+       in
+       code_sent ~tell notice Gw.Guest_code_sent
+     | None -> judged ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id decision)
 ;;
 
 let presser_of_decision = function

@@ -1,7 +1,6 @@
 (* Answers the routes through which the owner of a Keeper lets
    Slack people and channels talk to it without a masc account, sees them,
-   and ends that. The grants are records only: nothing reads them yet to
-   decide whom the Keeper's Slack app answers. *)
+   ends that, and takes a code a Slack person sends to become a guest. *)
 
 (** The Slack guests of a Keeper, from the browser (user decision
     2026-12-14), all at [/api/v1/auth/keepers/slack-guests] ({!path}):
@@ -9,9 +8,11 @@
     - [POST]: {!grant}.
     - [DELETE <grant id>?keeper=<engine name>] under {!entry_prefix}:
       {!revoke}.
+    - [POST] at [/api/v1/auth/keepers/slack-guest-codes] ({!code_path}):
+      {!code} (user decision 2026-12-18).
 
     Each acts through a browser session ({!Login_routes.acting_reading}); a
-    PAT or another credential does not reach them. The [POST] and the
+    PAT or another credential does not reach them. The [POST]s and the
     [DELETE] change something, so they come from this origin with the CSRF
     token of the session, as every route of a session does. Each first asks
     [may_change] whether the person of the session may change the Keeper,
@@ -24,11 +25,13 @@
     the person of [signed_in] may change the Keeper of engine name [keeper] in
     [state]: the server judges it with [Keeper_access.check] for that browser
     session at [Private_mutate], which admits the owner of a Person Keeper and
-    an Admin on an Operator Keeper. *)
+    an Admin on an Operator Keeper. [codes] holds the guest codes {!code}
+    issues, the same store the Slack gateway redeems from. *)
 type t =
   { login : Login_routes.t
   ; may_change :
       Authz_state.t -> Authz_browser_session.signed_in -> Authz_types.Engine_name.t -> bool
+  ; codes : Slack_guest_codes.store
   }
 
 (** ["/api/v1/auth/keepers/slack-guests"]. *)
@@ -36,6 +39,9 @@ val path : string
 
 (** {!path} and ["/"]: a grant id follows it. *)
 val entry_prefix : string
+
+(** ["/api/v1/auth/keepers/slack-guest-codes"]. *)
+val code_path : string
 
 (** [query] holds [keeper] once and nothing else. The answer is a 200
     [{"grants": [...]}]: each live grant of the Keeper as
@@ -75,3 +81,11 @@ val revoke
   -> grant_id:string
   -> query:(string * string) list
   -> Login_routes.answer
+
+(** [body] is [{"keeper": ...}], a string. Gives the person of the session a
+    one-time guest code of that Keeper ({!Slack_guest_codes.issue}), to hand
+    to a Slack person who then sends it to the Keeper's app by direct
+    message: a 200 [{"code": ..., "expires_at_ms": ...}] that no cache keeps.
+    A 400 for a body that does not parse, and a 403 for a Keeper the person
+    may not change, whether the Keeper is there or not. *)
+val code : t -> Authz_browser_request.request -> body:string -> Login_routes.answer

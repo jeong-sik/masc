@@ -336,6 +336,11 @@ type ignored_reason =
           code by direct message (RFC a-keeper-app-links-its-owners-slack-account,
           D6). The account was linked to the code's person, or the link
           failed; the writer was told which, and no turn ran. *)
+  | Guest_code_sent
+      (** A writer the Keeper does not answer sent a live guest code of
+          that Keeper by direct message (user decision 2026-12-18). The
+          account was granted as the Keeper's guest, or the grant failed;
+          the writer was told which, and no turn ran. *)
 
 type ingress_receipt = Durable_accepted | Intentionally_ignored of ignored_reason
 type ingress_refusal = Retryable_refusal of string

@@ -126,6 +126,9 @@ export function watchWaitingNotifications(): WaitingNotifications {
   const waits = new Map<string, number>()
   /** Per list, the Inbox items that wait now. */
   const waitingPaths = new Map<WaitingSource, ReadonlySet<string>>()
+  /** Moves on at each reset, so a close or a show still waiting on the
+   *  browser does not act for the account or workspace before. */
+  let generation = 0
 
   const compare = (source: WaitingSource, items: readonly WaitingItem[]): void => {
     const before = seen.get(source)
@@ -145,18 +148,29 @@ export function watchWaitingNotifications(): WaitingNotifications {
       if (before !== undefined && known === undefined) arrived.push({ ...seed, id })
     }
     seen.set(source, now)
-    waitingPaths.set(source, new Set(items.map((item) => item.path)))
-    const stillWaits = (path: string): boolean => waitingPaths.get(source)?.has(path) === true
-    // The first read closes what ended while the dashboard was closed.
+    const waitedBefore = waitingPaths.get(source)
+    const waitingNow = new Set(items.map((item) => item.path))
+    waitingPaths.set(source, waitingNow)
+    const current = generation
+    const stillWaits = (path: string): boolean =>
+      current === generation && waitingPaths.get(source)?.has(path) === true
+    // After the first read only a wait this page saw end is closed: a push
+    // that landed while the list was being read is not in it yet.
+    const endedPaths = waitedBefore === undefined
+      ? null
+      : new Set([...waitedBefore].filter((path) => !waitingNow.has(path)))
+    if (endedPaths === null || endedPaths.size > 0) {
+      void closeEndedWaitNotifications(source, (path) =>
+        current === generation && !stillWaits(path) && (endedPaths === null || endedPaths.has(path)))
+    }
     const ended = before === undefined ? [] : [...before].filter(([key]) => !now.has(key))
-    if (before === undefined || ended.length > 0) void closeEndedWaitNotifications(source, stillWaits)
     if (before === undefined) return
     // Answered, decided or timed out: it no longer asks for attention.
     for (const [, id] of ended) markShellNotificationRead(id)
     for (const item of addShellNotifications(arrived)) {
       const path = pathOf.get(item.id)
       if (!item.read && path !== undefined) {
-        void showWaitNotification({ source, path, title: item.title, body: item.body })
+        void showWaitNotification({ source, path, title: item.title, body: item.body }, () => stillWaits(path))
       }
     }
   }
@@ -185,6 +199,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
 
   return {
     reset: () => {
+      generation += 1
       seen.clear()
       waits.clear()
       waitingPaths.clear()

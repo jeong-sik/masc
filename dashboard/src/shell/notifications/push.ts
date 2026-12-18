@@ -5,16 +5,20 @@
  * click. Without permission every event still reaches the badge and the panel;
  * a browser notification is an add-on, not the record.
  *
- * A wait for the operator is shown under the tag and data the dashboard's
- * service worker gives a pushed wait (./wait-notice.ts), so one wait is one
- * notice in a browser however many tabs and pushes tell it. Where the worker is
- * registered the page shows it through the worker too: only those notices can
- * be found again from another tab or after a reload. Other notifications use
- * the page's own `Notification` and show only while the dashboard is open.
+ * A wait for the operator is told in one place per browser (RFC
+ * a-wait-reaches-the-operator-with-the-dashboard-closed, section 3.6): by
+ * push where this browser receives them, else by one dashboard tab
+ * (./notice-lead.ts). The page shows it under the tag and data the service
+ * worker gives a pushed wait (./wait-notice.ts) and, where the worker is
+ * registered, through the worker: only those notices can be found again from
+ * another tab or after a reload. Other notifications use the page's own
+ * `Notification` and show only while the dashboard is open.
  */
 
 import { signal } from '@preact/signals-react'
+import { resolveWorkspaceUrl } from '../../core/auth'
 import type { ShellNotificationSeed } from './model'
+import { leadsWaitNotices } from './notice-lead'
 import {
   DASHBOARD_WORKER_SCOPE,
   WAIT_NOTICE_ICON,
@@ -111,6 +115,27 @@ export async function dashboardWorkerRegistration(): Promise<ServiceWorkerRegist
   }
 }
 
+/** Where a request to the workspace's server root goes when it is this
+ *  origin's own server. */
+const ORIGIN_ROOT = '/'
+
+/** True when the active workspace is the server at this origin's root, the
+ *  one this origin's worker and its single push subscription belong to. A
+ *  workspace behind a path prefix is another server. */
+export function workspaceReceivesPush(): boolean {
+  return resolveWorkspaceUrl(ORIGIN_ROOT) === ORIGIN_ROOT
+}
+
+/** The push subscription the registration holds, or null without one or
+ *  without PushManager (Safari on iOS outside a Home Screen app). */
+export async function heldPushSubscription(registration: ServiceWorkerRegistration): Promise<PushSubscription | null> {
+  try {
+    return await registration.pushManager.getSubscription()
+  } catch {
+    return null
+  }
+}
+
 /** A wait as a notice tells it. */
 export interface WaitNotification {
   readonly source: WaitSource
@@ -135,13 +160,15 @@ interface WaitNotificationOptions {
 const pageWaitNotices = new Map<string, { readonly source: WaitSource; readonly notice: Notification }>()
 
 /**
- * Shows a wait that began, or began again, when permitted. The wait's notices
- * are closed first, so the new one sounds on every browser though one is still
- * there: the page tells each wait it sees begin. False when it was not shown,
+ * Shows a wait that began, or began again, when permitted and when this tab
+ * tells waits: not where pushes tell them, and in one tab only. The wait's
+ * notices are closed first, so the new one sounds on every browser though one
+ * is still there. `stillWaits` is asked after each step the browser takes, so
+ * a wait that ended meanwhile keeps no notice. False when it was not shown,
  * for any reason.
  */
-export async function showWaitNotification(wait: WaitNotification): Promise<boolean> {
-  if (pushPermission.peek() !== 'granted') return false
+export async function showWaitNotification(wait: WaitNotification, stillWaits: () => boolean): Promise<boolean> {
+  if (pushPermission.peek() !== 'granted' || !leadsWaitNotices()) return false
   const options: WaitNotificationOptions = {
     body: wait.body,
     tag: waitNoticeTag(wait.path),
@@ -150,19 +177,25 @@ export async function showWaitNotification(wait: WaitNotification): Promise<bool
     renotify: true,
   }
   const registration = await dashboardWorkerRegistration()
+  if (registration !== null && workspaceReceivesPush() && (await heldPushSubscription(registration)) !== null) {
+    return false
+  }
   // Only an active worker can show; one still installing leaves it to the page.
   if (registration !== null && registration.active !== null) {
     try {
       await closeWaitNotices(registration, wait.path)
+      if (!stillWaits()) return false
       // A click reaches the worker, which brings a dashboard window forward.
       await registration.showNotification(wait.title, options)
-      return true
+      if (stillWaits()) return true
+      await closeWaitNotices(registration, wait.path)
+      return false
     } catch {
       return false
     }
   }
   const api = notificationApi()
-  if (api === null) return false
+  if (api === null || !stillWaits()) return false
   try {
     pageWaitNotices.get(wait.path)?.notice.close()
     const shown = new api(wait.title, options)
@@ -182,16 +215,16 @@ export async function showWaitNotification(wait: WaitNotification): Promise<bool
 }
 
 /**
- * Closes the notices of `source`'s waits that no longer wait. `waits` is asked
- * when the browser has answered, so a wait that began again meanwhile keeps
- * the notice it was just given.
+ * Closes the notices of `source`'s waits that `ended` names. It is asked when
+ * the browser has answered, so a wait that began again meanwhile keeps the
+ * notice it was just given.
  */
 export async function closeEndedWaitNotifications(
   source: WaitSource,
-  waits: (path: string) => boolean,
+  ended: (path: string) => boolean,
 ): Promise<void> {
   for (const [path, shown] of pageWaitNotices) {
-    if (shown.source === source && !waits(path)) {
+    if (shown.source === source && ended(path)) {
       shown.notice.close()
       pageWaitNotices.delete(path)
     }
@@ -206,7 +239,7 @@ export async function closeEndedWaitNotifications(
   }
   for (const notice of shown) {
     const data = readWaitNoticeData(notice.data)
-    if (data !== null && data.source === source && !waits(data.path)) notice.close()
+    if (data !== null && data.source === source && ended(data.path)) notice.close()
   }
 }
 

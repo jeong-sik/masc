@@ -16,6 +16,7 @@ import { listenForWorkerOpens, setPushOpener, syncPushPermission } from './push'
 import {
   clearShellNotifications, setNotificationPanelOpenPredicate,
 } from './store'
+import { leadWaitNotices } from './notice-lead'
 import { watchWaitingNotifications } from './waiting'
 
 type NotificationEngine = typeof import('./engine')
@@ -99,6 +100,7 @@ export function installShellNotifications(): () => void {
     navigate(href)
   })
   const stopWorkerOpens = listenForWorkerOpens()
+  const stopLead = leadWaitNotices()
   const waiting = watchWaitingNotifications()
 
   let debounce: ReturnType<typeof setTimeout> | null = null
@@ -163,6 +165,7 @@ export function installShellNotifications(): () => void {
 
   return () => {
     stopWorkerOpens()
+    stopLead()
     waiting.stop()
     unsubscribeEpoch()
     unsubscribeFrames()

@@ -15,7 +15,9 @@ import {
   type PendingGateItem,
   type PendingGoalConfirmItem,
 } from '../shell-state'
+import { activeWorkspaceId, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import type { ShellNotification } from './model'
+import { leadWaitNotices } from './notice-lead'
 import { pushPermission, setPushOpener } from './push'
 import { shellNotifications } from './store'
 import { watchWaitingNotifications, type WaitingNotifications } from './waiting'
@@ -102,6 +104,7 @@ describe('what began to wait for a person', () => {
     pushPermission.value = 'unsupported'
     setPushOpener(() => {})
     resetShellStateForTests()
+    resetAuthStateForTests()
   })
 
   it('tells nothing that was waiting already, then each new item once with a link to it', () => {
@@ -252,6 +255,90 @@ describe('what began to wait for a person', () => {
     readAsks()
     await settle()
     expect(shown[0]!.close).toHaveBeenCalledOnce()
+  })
+
+  it('leaves a wait to the push where this browser receives them, but not for a workspace behind a prefix', async () => {
+    const worker = stubWorker([])
+    Object.assign(worker.registration, { pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example/x' }) } })
+    pushPermission.value = 'granted'
+    readAsks()
+    readAsks(ask('ask-1'))
+    await settle()
+    expect(worker.shown).toHaveLength(0)
+    expect(unread()).toEqual(['ask:waiting:ask-1'])
+
+    workspaceTargets.value = [{ id: 'default', label: 'Default' }, { id: 'b', label: 'B', baseUrl: '/ws/b' }]
+    activeWorkspaceId.value = 'b'
+    readAsks(ask('ask-1'), ask('ask-2'))
+    await settle()
+    expect(worker.shown.map((item) => item.options.tag)).toEqual(['masc.wait:/work/inbox/ask-2'])
+  })
+
+  it('tells nothing from a tab that does not lead', async () => {
+    const worker = stubWorker([])
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: () => new Promise(() => {}) } })
+    const stopLead = leadWaitNotices()
+    try {
+      pushPermission.value = 'granted'
+      readAsks()
+      readAsks(ask('ask-1'))
+      await settle()
+      expect(worker.shown).toHaveLength(0)
+      expect(unread()).toEqual(['ask:waiting:ask-1'])
+    } finally {
+      stopLead()
+      Reflect.deleteProperty(navigator, 'locks')
+    }
+  })
+
+  it('after the first read, leaves a notice that came while the list was read', async () => {
+    const notices: WorkerNotice[] = []
+    stubWorker(notices)
+    readAsks(ask('ask-1'))
+    await settle()
+    // A push for ask-9 lands; the read that drops ask-1 left before it began.
+    const pushed = waitNotice('asks', '/work/inbox/ask-9')
+    const ended = waitNotice('asks', '/work/inbox/ask-1')
+    notices.push(pushed, ended)
+    readAsks()
+    await settle()
+    expect(ended.close).toHaveBeenCalledOnce()
+    expect(pushed.close).not.toHaveBeenCalled()
+  })
+
+  it('closes nothing for an account or workspace it no longer reads', async () => {
+    const notice = waitNotice('asks', '/work/inbox/ask-1')
+    const worker = stubWorker([notice])
+    let answer: (notices: WorkerNotice[]) => void = () => {}
+    worker.listWith(() => new Promise((resolve) => { answer = resolve }))
+    readAsks(ask('ask-1'))
+    await settle()
+    waiting.reset()
+    answer([notice])
+    await settle()
+    expect(notice.close).not.toHaveBeenCalled()
+  })
+
+  it('closes the notice it was showing when the wait ended meanwhile', async () => {
+    const notices: WorkerNotice[] = []
+    const worker = stubWorker(notices)
+    let finish = () => {}
+    worker.registration.showNotification.mockImplementationOnce((_title, options) => new Promise<void>((resolve) => {
+      finish = () => {
+        notices.push({ data: options.data, close: vi.fn() })
+        resolve()
+      }
+    }))
+    pushPermission.value = 'granted'
+    readAsks()
+    readAsks(ask('ask-5'))
+    await settle()
+    readAsks()
+    await settle()
+    finish()
+    await settle()
+    expect(notices).toHaveLength(1)
+    expect(notices[0]!.close).toHaveBeenCalledOnce()
   })
 
   it('keeps the notice of a wait that began again while the browser listed notices', async () => {

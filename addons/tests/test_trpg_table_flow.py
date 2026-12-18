@@ -154,9 +154,9 @@ class Theme(unittest.TestCase):
         outcome = table.flow.open("request-1", "premise", "ko", PARTY, 1.0, theme="sea")
         assert not isinstance(outcome, Refused), outcome
         table.flow.log.append(list(outcome))
-        self.assertEqual([type(line).__name__ for line in table.flow.read_events()[:2]],
-                         ["CampaignOpened", "ThemeChosen"])
-        self.assertEqual(table.table().theme, "sea")
+        first = table.flow.read_events()[0]
+        assert isinstance(first, e.CampaignOpened)
+        self.assertEqual((first.theme, table.table().theme), ("sea", "sea"))
 
     def test_a_campaign_that_names_no_theme_is_played_under_the_default_one(self):
         table = Harness(self.state)
@@ -340,7 +340,7 @@ class Round(unittest.TestCase):
         declared = self.table.declare("brin", "dex")
         assert isinstance(declared, e.Declared) and declared.roll is not None
         die = random.Random(f"{self.table.table().seed}:1:brin").randrange(1, 21)
-        self.assertEqual(declared.roll.die, die)
+        self.assertEqual(declared.roll.dice, (die,))
         self.assertTrue(1 <= die <= 20)
         self.assertEqual((declared.roll.modifier, declared.roll.dc), (1, 12))
         # The same seat rolls the same die whatever ability it names, and a
@@ -351,10 +351,10 @@ class Round(unittest.TestCase):
             other.narrate(OPENING)
             again = other.declare("brin", "int")
             assert isinstance(again, e.Declared) and again.roll is not None
-            self.assertEqual((again.roll.die, again.roll.modifier), (die, 0))
+            self.assertEqual((again.roll.dice, again.roll.modifier), ((die,), 0))
             brin = other.table().member("brin")
             assert brin is not None
-            self.assertEqual(Flow(Log(Path(state)), PROMPTS, always).roll(other.table(), brin, "cha", 12).die, die)
+            self.assertEqual(Flow(Log(Path(state)), PROMPTS, always).roll(other.table(), brin, "cha", 12).dice, (die,))
 
     def test_a_seat_declares_once_a_round_and_the_operator_by_question_only(self):
         self.assertEqual(self.table.declare("no-one"), Refused("no-one is not at the table"))

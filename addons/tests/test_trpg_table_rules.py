@@ -34,9 +34,11 @@ class Rules(unittest.TestCase):
         self.assertEqual(max_hp(BASIC, Abilities.of(dict(str=3, dex=3, con=18, int=3, wis=3, cha=3))), 14)
 
     def test_a_check_succeeds_at_or_above_its_difficulty(self):
-        self.assertTrue(check(BASIC, 10, 14, 12).success)
-        self.assertEqual((check(BASIC, 10, 14, 12).modifier, check(BASIC, 10, 14, 12).total), (2, 12))
-        self.assertFalse(check(BASIC, 9, 14, 12).success)
+        self.assertTrue(check(BASIC, (10,), 14, 12).success)
+        self.assertEqual((check(BASIC, (10,), 14, 12).modifier, check(BASIC, (10,), 14, 12).total), (2, 12))
+        self.assertFalse(check(BASIC, (9,), 14, 12).success)
+        # Every die counts towards the total.
+        self.assertEqual(check(BASIC, (3, 4, 2), 14, 12).total, 11)
 
     def test_an_effect_costs_hit_points_and_gives_an_item(self):
         brin = character(BASIC, "brin", "Brin", False, SCORES)

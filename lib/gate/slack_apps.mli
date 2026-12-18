@@ -211,9 +211,28 @@ val route_token :
   keeper_name:string ->
   (Slack_app.keeper_route * string, Slack_app.token_error) result
 (** Atomic single-snapshot read of the Keeper's current route and the bot
-    token belonging to that route. Callers that validate a destination against
-    {!Channel_gate_slack_state.of_keeper} use this so token selection cannot
-    silently cross between {!Slack_app.Own_app} and {!Slack_app.Shared_rows}. *)
+    token belonging to that route. A caller that chose its destination through
+    {!Channel_gate_slack_state.of_keeper} asks {!token_for_chosen_route}
+    instead, so token selection cannot silently cross between
+    {!Slack_app.Own_app} and {!Slack_app.Shared_rows}. *)
+
+type chosen_route_error =
+  | Token_unavailable of Slack_app.token_error  (** {!route_token} gave no token. *)
+  | Route_changed
+      (** The Keeper's route is no longer the one its target was chosen under. *)
+
+val token_for_chosen_route :
+  keeper_name:string ->
+  chosen:Slack_app.keeper_route ->
+  (string, chosen_route_error) result
+(** The bot token for a Slack target chosen under [chosen] by
+    {!Channel_gate_slack_state.of_keeper}, read as {!route_token} reads it.
+    The target and the token come from two readings, and an app file added or
+    removed between them ({!upsert_keeper_app}, {!remove_keeper_app}) changes
+    the route. The target would then go out with the other app's bot token, so
+    [Route_changed] refuses it. *)
+
+val chosen_route_error_to_string : chosen_route_error -> string
 
 val keeper_app_problems : unit -> string list
 (** The folder problems, then one line per Keeper app file that did not

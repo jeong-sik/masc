@@ -496,6 +496,26 @@ let route_token ~keeper_name : (Slack_app.keeper_route * string, Slack_app.token
         | Some token -> Ok (Slack_app.Shared_rows, token)
         | None -> Error Slack_app.Shared_token_unset)))
 
+type chosen_route_error =
+  | Token_unavailable of Slack_app.token_error
+  | Route_changed
+
+let same_route chosen current =
+  match chosen, current with
+  | Slack_app.Own_app, Slack_app.Own_app | Slack_app.Shared_rows, Slack_app.Shared_rows -> true
+  | Slack_app.Own_app, Slack_app.Shared_rows | Slack_app.Shared_rows, Slack_app.Own_app -> false
+
+let token_for_chosen_route ~keeper_name ~chosen =
+  match route_token ~keeper_name with
+  | Error error -> Error (Token_unavailable error)
+  | Ok (current, token) -> if same_route chosen current then Ok token else Error Route_changed
+
+let chosen_route_error_to_string = function
+  | Token_unavailable error -> Slack_app.token_error_to_string error
+  | Route_changed ->
+    "Slack route changed between target validation and token selection; refusing to use the \
+     other app's bot token"
+
 (* A check is for the named app, not the Keeper's current delivery route.
    Fetch both fields in one snapshot and never substitute the shared app. *)
 let open_keeper_bot ~keeper_name =

@@ -1961,23 +1961,10 @@ let replay_connector_post_with_senders
              fail Keeper_surface_post.slack_label
                ~effect_disposition:Tool_result.Proven_pre_effect detail
            | Ok prepared_files ->
-             let route_matches expected actual =
-               match expected, actual with
-               | Slack_app.Own_app, Slack_app.Own_app
-               | Slack_app.Shared_rows, Slack_app.Shared_rows -> true
-               | Slack_app.Own_app, Slack_app.Shared_rows
-               | Slack_app.Shared_rows, Slack_app.Own_app -> false
-             in
              let validated_token () =
-               match Slack_apps.route_token ~keeper_name:meta.name with
-               | Error token_error ->
-                 Error (Slack_app.token_error_to_string token_error)
-               | Ok (actual_route, token) ->
-                 if route_matches expected_route actual_route then Ok token
-                 else
-                   Error
-                     "Slack route changed between target validation and token \
-                      selection; refusing to send with a mismatched bot token"
+               Result.map_error Slack_apps.chosen_route_error_to_string
+                 (Slack_apps.token_for_chosen_route ~keeper_name:meta.name
+                    ~chosen:expected_route)
              in
              let send_result =
                sending ~stopped:(fun () -> observe Unconfirmed) @@ fun () ->
@@ -2301,24 +2288,29 @@ let slack_writer_team_lookup ~token =
 ;;
 
 (* One page of Slack messages for a Keeper: the channel chosen as for a
-   reaction, the Keeper's own bot token, the writers' workspaces filled in,
+   reaction, the bot token of the app it was chosen through, the writers'
+   workspaces filled in,
    each writer's standing to the turn's [principal], and [fields] of the page.
    [what] names the read in the log and in the error; [scope] adds what the
    log line needs beyond the channel. *)
 let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_channel
     ~limit ~fetch ~fields =
-  match slack_reaction_channel ~meta requested_channel with
+  match slack_reaction_channel_with_route ~meta requested_channel with
   | Error selection_error -> channel_selection_failure selection_error
-  | Ok channel_id ->
-    (* The app and its token from one snapshot: the page is read with this
-       app's token, so mentions read by this app's channel names, as this
-       Keeper may read them. *)
-    (match Slack_apps.route_token ~keeper_name:meta.name with
-     | Error token_error ->
+  | Ok (route, channel_id) ->
+    (* The page is read with the token of the app the channel was chosen
+       through, so mentions read by that app's channel names, as this Keeper
+       may read them. *)
+    (match Slack_apps.token_for_chosen_route ~keeper_name:meta.name ~chosen:route with
+     | Error (Slack_apps.Token_unavailable token_error) ->
        discord_tool_error
          ~code:Tool_args.Auth_required
          ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
-     | Ok (route, token) ->
+     | Error Slack_apps.Route_changed ->
+       discord_tool_error
+         ~code:Tool_args.Conflict
+         (Slack_apps.chosen_route_error_to_string Slack_apps.Route_changed)
+     | Ok token ->
        (* The reader of the page's channel mentions: this Keeper's own app,
           or this Keeper through the shared app, which names only this
           Keeper's channels (RFC
@@ -2735,16 +2727,24 @@ let replay_connector_reaction_with_outcome
             ~effect_disposition:(discord_single_request_disposition send_error)
             ("discord reaction failed: " ^ detail)))
   | Keeper_surface_reaction.Slack { channel_id; message_ts; emoji } ->
-    (match slack_reaction_channel ~meta ?continuation_channel (Some channel_id) with
+    (match
+       slack_reaction_channel_with_route ~meta ?continuation_channel (Some channel_id)
+     with
      | Error selection_error -> channel_selection_refusal selection_error
-     | Ok (_ : string) ->
-       (match Slack_apps.bot_token_for ~keeper_name:meta.name with
-        | Error token_error ->
+     | Ok (route, (_ : string)) ->
+       (match Slack_apps.token_for_chosen_route ~keeper_name:meta.name ~chosen:route with
+        | Error (Slack_apps.Token_unavailable token_error) ->
           fail
             ~class_:Tool_result.Runtime_failure
             ~effect_disposition:Tool_result.Proven_pre_effect
             ("slack reaction failed: no Slack bot token: "
              ^ Slack_app.token_error_to_string token_error)
+        | Error Slack_apps.Route_changed ->
+          fail
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            ("slack reaction failed: "
+             ^ Slack_apps.chosen_route_error_to_string Slack_apps.Route_changed)
         | Ok token ->
           (match
              Slack_rest_client.add_reaction
@@ -3035,43 +3035,35 @@ let replay_connector_slack_session_impl
   with
   | Error selection_error -> channel_selection_refusal selection_error
   | Ok (expected_route, (_ : string)) ->
-    let route_matches expected actual =
-      match expected, actual with
-      | Slack_app.Own_app, Slack_app.Own_app
-      | Slack_app.Shared_rows, Slack_app.Shared_rows -> true
-      | Slack_app.Own_app, Slack_app.Shared_rows
-      | Slack_app.Shared_rows, Slack_app.Own_app -> false
-    in
-    (match Slack_apps.route_token ~keeper_name:meta.name with
-     | Error token_error ->
+    (match Slack_apps.token_for_chosen_route ~keeper_name:meta.name ~chosen:expected_route with
+     | Error (Slack_apps.Token_unavailable token_error) ->
        fail
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
          ("slack session control failed: no Slack bot token: "
           ^ Slack_app.token_error_to_string token_error)
-     | Ok (actual_route, token) ->
-       if not (route_matches expected_route actual_route) then
-         fail
-           ~class_:Tool_result.Runtime_failure
-           ~effect_disposition:Tool_result.Proven_pre_effect
-           "Slack route changed between target validation and token selection; \
-            refusing to mutate session with a mismatched bot token"
-       else
-         (match exec ~token control with
-          | Ok () ->
-            (match control.action with
-             | Keeper_surface_slack_session.Close ->
-               Keeper_chat_slack.mark_session_closed ~keeper_name:meta.name
-                 ~channel_id:control.channel_id ~thread_ts:control.thread_ts
-             | Keeper_surface_slack_session.Rename _ -> ());
-            Keeper_tool_execution.success
-              (Keeper_surface_slack_session.result_json control)
-          | Error stream_error ->
-            let detail = Slack_chat_stream.keeper_reason stream_error in
-            fail
-              ~class_:Tool_result.Runtime_failure
-              ~effect_disposition:(slack_stream_disposition stream_error)
-              ("slack session control failed: " ^ detail)))
+     | Error Slack_apps.Route_changed ->
+       fail
+         ~class_:Tool_result.Runtime_failure
+         ~effect_disposition:Tool_result.Proven_pre_effect
+         ("slack session control failed: "
+          ^ Slack_apps.chosen_route_error_to_string Slack_apps.Route_changed)
+     | Ok token ->
+       (match exec ~token control with
+        | Ok () ->
+          (match control.action with
+           | Keeper_surface_slack_session.Close ->
+             Keeper_chat_slack.mark_session_closed ~keeper_name:meta.name
+               ~channel_id:control.channel_id ~thread_ts:control.thread_ts
+           | Keeper_surface_slack_session.Rename _ -> ());
+          Keeper_tool_execution.success
+            (Keeper_surface_slack_session.result_json control)
+        | Error stream_error ->
+          let detail = Slack_chat_stream.keeper_reason stream_error in
+          fail
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:(slack_stream_disposition stream_error)
+            ("slack session control failed: " ^ detail)))
 ;;
 
 let replay_connector_slack_session_with_outcome

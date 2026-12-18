@@ -228,6 +228,45 @@ let test_of_keeper_reach_tracks_own_app_lifecycle () =
           | Ok (State.Through_rows { channels = []; direct_messages = []; app_not_started = Some _ }) -> ()
           | _ -> fail "expected luna to be Through_rows with app_not_started")))
 
+(* A target chosen through a Keeper's own app keeps that app's token. When the
+   app is removed after the target was chosen, the route becomes the shared
+   app's, and the shared token must not stand in for the own app's. *)
+let test_token_for_chosen_route_refuses_a_changed_route () =
+  with_env "SLACK_BOT_TOKEN" "xoxb-shared" (fun () ->
+    with_temp_base (fun () ->
+      let previous = Env_config_slack.connector_state () in
+      Fun.protect
+        ~finally:(fun () ->
+          Env_config_slack.configure_connector previous;
+          Slack_apps.set_keeper_apps ~folder_problems:[] [])
+        (fun () ->
+           Env_config_slack.configure_connector Env_config_slack.Enabled;
+           State.clear_startup_error ();
+           Slack_apps.set_keeper_apps ~folder_problems:[]
+             [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" } ];
+           let bot : Slack_app.bot_identity =
+             { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL"; bot_name = None; team_name = None }
+           in
+           (match Slack_apps.claim_keeper_hello ~keeper_name:"sol" ~bot ~app_id:(Some "ASOL") with
+            | Ok () -> ()
+            | Error _ -> fail "expected hello claim to open sol");
+           let token ~chosen = Slack_apps.token_for_chosen_route ~keeper_name:"sol" ~chosen in
+           (match token ~chosen:Slack_app.Own_app with
+            | Ok "xoxb-sol" -> ()
+            | _ -> fail "a target chosen through sol's own app gets sol's token");
+           (match token ~chosen:Slack_app.Shared_rows with
+            | Error Slack_apps.Route_changed -> ()
+            | _ -> fail "a target chosen through the shared app gets no own-app token");
+           Slack_apps.remove_keeper_app ~keeper_name:"sol";
+           (match token ~chosen:Slack_app.Own_app with
+            | Error Slack_apps.Route_changed -> ()
+            | Ok _ -> fail "the shared token stood in for sol's removed app"
+            | Error (Slack_apps.Token_unavailable _) -> fail "expected Route_changed");
+           (match token ~chosen:Slack_app.Shared_rows with
+            | Ok "xoxb-shared" -> ()
+            | _ -> fail "a target chosen through the shared app gets the shared token"))))
+;;
+
 let test_keeper_app_only_server_is_available_and_lists_app_rows () =
   without_env "SLACK_APP_TOKEN" (fun () ->
     without_env "SLACK_BOT_TOKEN" (fun () ->
@@ -864,6 +903,8 @@ let () =
             test_write_and_delete_keeper_app_file_0600_and_redaction
         ; test_case "an app row carries the scopes Slack named" `Quick
             test_an_app_row_carries_the_scopes_slack_named
+        ; test_case "a token for a target refuses a route that changed since" `Quick
+            test_token_for_chosen_route_refuses_a_changed_route
         ] )
     ]
 ;;

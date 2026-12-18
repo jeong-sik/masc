@@ -2985,6 +2985,26 @@ let keeper_github_cmd =
     (Cmd.info "keeper-github" ~doc:"Manage Keeper-specific GitHub CLI identity.")
     [ login; set_token; status; logout ]
 
+let identity_cmd =
+  let probe =
+    let provider_arg =
+      let doc = "Declaration id, as in config/identity/<id>.toml." in
+      Arg.(required & pos 0 (some string) None & info [] ~docv:"PROVIDER" ~doc)
+    in
+    Cmd.v
+      (Cmd.info "probe"
+         ~doc:
+           "Ask a declared provider's MCP server, with no credential and from this host, what \
+            it would take to attach.")
+      Term.(
+        const (fun base_path provider_id -> Masc_cli_identity.probe ~base_path ~provider_id)
+        $ base_path
+        $ provider_arg)
+  in
+  Cmd.group
+    (Cmd.info "identity" ~doc:"Outside services a workspace declares for its Keepers.")
+    [ probe ]
+
 let build_commit_cmd_exit () =
   match Build_identity.embedded_commit with
   | Some commit ->
@@ -3566,6 +3586,7 @@ let cmd =
     ; schedule_prune_cmd
     ; keeper_create_cmd
     ; keeper_github_cmd
+    ; identity_cmd
     ; Masc_cli_sandbox_image.sandbox_image_cmd ~base_path
     ; sandbox_install_apple_verified_cmd
     ; sandbox_install_docker_verified_cmd

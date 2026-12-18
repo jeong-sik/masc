@@ -145,9 +145,11 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
 ### L3 — 붙이기 전 검사, CLI, 오류 안내
 
 - 붙이기 전 검사: 토큰 없이 `initialize` 를 보내고 결과를 닫힌 판정으로 돌려준다. 판정은 닿지 않음, 로그인 필요(401 과 메타데이터 주소), 붙을 수 있음, 이상한 응답이다.
-- CLI: `masc identity status`(선언과 붙은 Keeper), `masc identity probe <id>`, `masc identity login <keeper> <id>`(링크를 찍는다).
-- 오류 안내는 오류 코드로만 가른다. 메시지 문자열은 보지 않는다.
-  - 붙인 뒤 첫 호출이 JSON-RPC `-32600` 이면, 선언의 `client_setup` 단계를 같이 보여 준다. Slack 의 「MCP 스위치를 켜라」가 여기에 이미 적혀 있다.
+- CLI: `masc identity probe <id>`. `status`·`login` 은 L3c 를 본다.
+- 오류에 붙이는 설정 안내는 두지 않는다. 처음에는 붙인 뒤 첫 호출이 JSON-RPC `-32600` 이면 선언의 `client_setup` 단계를 보여 주려 했다. 버린 이유:
+  - 서버의 답이 이미 무엇을 하라고 말한다. Slack 은 스위치가 꺼진 앱에 `HTTP 400 {"code":-32600,"message":"App is not enabled for Slack MCP server access. Please enable it here: …"}` 로 답한다(2026-08-27 실측, `config/identity/slack.toml`). 이 메시지는 L3a 로 길이가 정해진 채 모델에게 간다. Slack 공개 문서에는 이 답이 없다(12-18 확인).
+  - JSON-RPC 의 `-32600` 은 「요청 모양이 틀렸다」는 넓은 코드다. 코드 하나에 설정 안내를 붙이면 같은 코드를 쓰는 다른 원인에도 붙는다.
+  - 설정 단계는 붙이는 화면이 이미 보여 준다. 대화에서는 L2 의 링크가 그 화면으로 간다.
 - 서버가 보낸 HTTP 본문은 오류 값·로그·모델 입력에 넣기 전에 길이를 자른다. 4 KiB 를 제안한다.
 
 #### L3a — 서버가 보낸 글을 자른다
@@ -167,6 +169,24 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
 - 긴 503 본문이 4096 바이트 안에서 글자 경계로 잘리고, 전체 길이를 적는다(`test/test_mcp_client.ml`).
 - 짧은 글은 그대로다.
 - 400 의 JSON-RPC 오류는 message 6000 B·data 9000 B 여도 코드로 읽힌다.
+
+#### L3c — 붙이기 전 검사
+
+- `Keeper_identity_probe.run` 은 선언의 `mcp_url` 에 자격 없이 `initialize` 와 `tools/list` 를 보낸다. `no_credential` 붙이기와 같은 경로(`Keeper_identity_tools.anonymous_catalog`)다. 아무것도 저장하지 않는다.
+- 판정은 닫힌 합타입이다. 오류의 생성자만 보고, 서버가 쓴 글은 보지 않는다.
+  - `Unreachable`: 보내지 못했거나, 보냈는데 답이 없었다.
+  - `Sign_in_needed`: 401. Bearer challenge 가 가리키는 메타데이터 주소(RFC 9728 5.1)를 같이 준다.
+  - `Answers_without_credential`: 자격 없이 핸드셰이크와 도구 목록이 됐다. 협상한 버전과 도구 수를 준다.
+  - `Unexpected`: 그 밖의 답. 오류를 그대로 든다(L3a 로 길이가 정해져 있다).
+- CLI `masc identity probe <id>` 가 이것을 부른다. 선언, 선언한 자격 방식, 판정을 `key: value` 줄로 찍는다.
+  - 선언은 override 디렉터리, 다음에 이 실행 파일에 든 사본 순서로 읽는다. 서버는 자산 동기화로 같은 사본을 만들고 override 를 먼저 읽는다. 그래서 같은 빌드의 서버가 읽는 선언과 같다.
+  - 요청은 이 호스트에서 나간다. Remote_ssh Keeper 의 endpoint 에서는 다른 답이 올 수 있다.
+  - 종료 코드: 붙일 수 있는 서버의 답(`sign_in_needed`, `answers_without_credential`)이면 0, 답이 없거나 다른 답이면 1, 선언이 없거나 읽히지 않으면 2.
+- `masc identity status`·`login` 은 이 층에서 만들지 않는다. 대시보드의 연결 화면이 같은 것을 보여 주고, 대화에서는 L2 의 링크가 그 화면으로 간다. 터미널만 쓰는 운영자가 필요하다고 할 때 더한다.
+
+확인:
+
+- 자격 없이 답하는 서버, 401 과 메타데이터, 보내지 못함, 본문에 「unauthorized」를 쓴 500 을 각각 판정한다. 어느 요청에도 `Authorization` 이 없다(`test/test_keeper_identity_probe.ml`).
 
 ### L4 — 도구 단위 상시 허가
 

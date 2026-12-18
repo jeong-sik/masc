@@ -502,6 +502,8 @@ let remote_catalog ~transports ~provider presented =
   Mcp_client.negotiated_protocol_version client, tools
 ;;
 
+let anonymous_catalog ~transports ~provider = remote_catalog ~transports ~provider Anonymous
+
 let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       ~(provider : Provider.t) ~now () =
   let base_path = config.Workspace.base_path in

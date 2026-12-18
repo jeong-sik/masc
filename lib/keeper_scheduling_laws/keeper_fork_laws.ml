@@ -12,10 +12,6 @@ let fst = function
 
 
 
-module Nat =
- struct
- end
-
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let existsb f =
@@ -38,13 +34,10 @@ let free same occupied0 r =
   negb (existsb (same (fst r)) occupied0)
 
 (** val pick :
-    ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> ('a1 * 'a2) list ->
-    ('a1 * 'a2) option **)
+    ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) list -> ('a1 * 'a2) option **)
 
-let pick same slots occupied0 waiting =
-  if (<) (Stdlib.List.length occupied0) slots
-  then find (free same occupied0) waiting
-  else None
+let pick same occupied0 waiting =
+  find (free same occupied0) waiting
 
 type scope =
 | Private
@@ -300,11 +293,11 @@ let held channel s obs =
   (&&) (negb channel) (quarantined s obs)
 
 (** val schedule :
-    ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list
-    -> ('a1 * 'a2) option **)
+    ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list ->
+    ('a1 * 'a2) option **)
 
-let schedule same slots busy holds waiting =
-  pick same slots busy (Stdlib.List.filter (free same holds) waiting)
+let schedule same busy holds waiting =
+  pick same busy (Stdlib.List.filter (free same holds) waiting)
 
 (** val replay_delivery :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> delivery **)
@@ -314,16 +307,16 @@ let replay_delivery equal expected = function
 | None -> Not_confirmed
 
 (** val reserve :
-    ('a1 -> 'a1 -> bool) -> int -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2)
-    list -> ('a1 * 'a2) list **)
+    ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list
+    -> ('a1 * 'a2) list **)
 
 let reserve same =
-  let rec reserve0 fuel slots busy holds waiting =
+  let rec reserve0 fuel busy holds waiting =
     (fun z s n -> if n = 0 then z () else s (n - 1))
       (fun _ -> [])
       (fun n ->
-      match schedule same slots busy holds waiting with
-      | Some r -> r :: (reserve0 n slots ((fst r) :: busy) holds waiting)
+      match schedule same busy holds waiting with
+      | Some r -> r :: (reserve0 n ((fst r) :: busy) holds waiting)
       | None -> [])
       fuel
   in reserve0
@@ -396,11 +389,6 @@ let allow_peek slack_batch slack_grant =
 let question_guard same sealed = function
 | Some live -> if same sealed live then None else Some Stale
 | None -> Some Revoked
-
-(** val next_grace : int -> int -> int **)
-
-let next_grace prior elapsed =
-  Stdlib.Int.max prior (Stdlib.Int.succ elapsed)
 
 type journal_gate =
 | Available
@@ -747,14 +735,6 @@ let writer_left_room s next =
 
 let retry_observation missing due changed ready =
   (||) ((||) ((||) missing due) changed) ready
-
-(** val handoff_capacity : int -> int **)
-
-let handoff_capacity slots =
-  (fun z s n -> if n = 0 then z () else s (n - 1))
-    (fun _ -> Stdlib.Int.succ 0)
-    (fun _ -> slots)
-    slots
 
 type release_state =
 | Dormant

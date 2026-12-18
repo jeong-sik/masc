@@ -373,6 +373,28 @@ let unavailable_store ~panel_request outage db =
     (!preflights = !attempts + (if outage = Across_station then 1 else 0))
 ;;
 
+let failed_read db =
+  let q = add db (question "retry-on-readiness") in
+  let failed,fail = P.create () and finished,finish = P.create () and ready,confirmed = P.create () in
+  let checks = ref 0 and faults = ref 0 in
+  let panel ~owner:_ ~same_station:_ _ =
+    incr checks;
+    if !checks = 1 then failwith "temporary station read failure"
+    else R.Prepared (fun r -> proposal r.id) in
+  let deliver (r:S.row) ~receipt =
+    P.resolve (if r.id = q.id then confirmed else finish) ();
+    Ok receipt in
+  let error ~keeper:_ _ = incr faults; ignore (P.try_resolve fail () : bool) in
+  serve db {(hooks ~deliver) with panel;error} (fun runner ->
+    P.await failed;
+    ignore (ok (R.submit runner (thought "sibling")));
+    P.await finished;
+    require "no new read before a pulse" (!checks = 1 && !faults = 1);
+    R.pulse runner;
+    P.await ready);
+  require "one new read after real pulse" (!checks = 2)
+;;
+
 let observation_after_ack db =
   let q = add db (question "unconfirmed") in
   let r = Option.get (ok (S.claim db ~keeper ~trace ~now:2.)) in
@@ -422,6 +444,32 @@ let concurrent_observation db =
   require "updated evidence and joined receipt" (not (S.held latest) && Option.is_some latest.joined);
   require "identity survives the intervening observation" (S.receipt latest = S.receipt original);
   require "neither answer was sent twice" (List.rev !deliveries = [original.id;sibling.id])
+;;
+
+let distinct_installations db =
+  let add_station i =
+    let q = question (string_of_int i) in
+    match q.source with
+    | Panel p -> add db {q with source=Panel {p with installation="station-"^p.ask}}
+    | _ -> Alcotest.fail "expected panel" in
+  let count = 8 in
+  ignore (List.init count add_station);
+  let seen = ref 0 in
+  let started,entered = P.create () and released,allow = P.create () and done_,finish = P.create () in
+  let panel ~owner:_ ~same_station:_ _ =
+    ignore (P.try_resolve entered () : bool);
+    P.await released;
+    R.Prepared (fun r -> proposal r.id) in
+  let deliver _ ~receipt =
+    incr seen;
+    if !seen = count then P.resolve finish ();
+    Ok receipt in
+  serve db {(hooks ~deliver) with panel} (fun _ ->
+    P.await started;
+    Eio.Fiber.yield ();
+    P.resolve allow ();
+    P.await done_);
+  require "no installation was stranded" (!seen = count)
 ;;
 
 let observation_budget db =
@@ -479,7 +527,9 @@ let () =
                       case "repeated outage for a question" (unavailable_store ~panel_request:true Repeated);
                       case "station readiness cannot clear outage history" (unavailable_store ~panel_request:true Across_station);
                       case "stop while journal unavailable" (unavailable_store ~panel_request:true While_stopping);
+                      case "read exception waits for a pulse" failed_read;
                       case "closure after acceptance" observation_after_ack;
                       case "one receipt during closure" concurrent_observation;
+                      case "every installation's question is answered" distinct_installations;
                       case "check each destination once per pulse" observation_budget] ]
 ;;

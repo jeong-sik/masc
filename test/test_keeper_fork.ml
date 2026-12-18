@@ -227,20 +227,23 @@ let recovery db reopen _ =
 ;;
 
 let cancellation db reopen _ =
-  let before_start = create db (input "a") in
-  let b = create db (input "b") in
+  let before_start = create db (input ~resource:"playlist" "a") in
+  let b = create db (input ~resource:"playlist" "b") in
+  let waiting = create db (input ~resource:"playlist" "c") in
   let a = some (claim db) in
   let stop () = ok (S.request_cancel db ~now:102. before_start) in
   let stopping = stop () in
   check "start race stops the original worker" (stopping.phase = Stopping);
   check "idempotent while stopping" (stop () = stopping);
+  check "a stopping row still holds its resource" (claim db = None);
   check "late answer cannot win" (S.change db ~now:103. a (Propose (draft "late")) = Error Stale_revision);
   let stopped = step db stopping Worker_stopped in
   check "worker exit settles cancellation" (stopped.phase = Ready Cancelled);
+  check "the same resource starts after the worker exits" ((some (claim db)).id = b.id);
   check "lost cancellation receipt" (stop () = stopped);
   let joined = ack db stopped in
   check "no second delivery after stop replay" (stop () = joined);
-  check "waiting cancellation" ((step db b Cancel).phase = Ready Cancelled);
+  check "waiting cancellation" ((step db waiting Cancel).phase = Ready Cancelled);
   check "no duplicate work on reopen" (claim (reopen ()) = None)
 ;;
 
@@ -303,10 +306,11 @@ let interrupted_handoff db reopen _ =
          && Option.is_some (find db head.id).last_delivery_failure
       then ignore (Promise.try_resolve finish () : bool) in
     (* The room's next speaker can start only after the first answer joins.
-       It stays in the model until the runner stops. *)
+       It stays in the model until the runner stops. The runner turns an
+       exception from prepare into a refusal, so the start is recorded first. *)
     let prepare (r:S.row) =
-      if outage then Alcotest.fail "a handoff never invokes the model";
       next := r.id :: !next;
+      if outage then Alcotest.fail "a handoff never invokes the model";
       ignore (Promise.try_resolve finish () : bool);
       Eio.Fiber.await_cancel () in
     Eio_main.run (fun env ->
@@ -320,6 +324,7 @@ let interrupted_handoff db reopen _ =
     if outage then (
       check "an unavailable transcript holds only its own next handoff"
         (!started && order head follow = [] && (find db follow.id).joined=None);
+      check "nothing starts while the failed answer holds its room" (!next = []);
       check "parent order spans independently recorded replies" (order one two=[one.id;two.id]);
       check "both other destinations returned exactly once"
         (List.length !observed=4 && List.mem other.id !observed && List.mem discord.id !observed))

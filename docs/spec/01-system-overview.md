@@ -59,7 +59,7 @@ MASC가 명시적으로 **하지 않는 것**:
          │
          │ Cloudflare Tunnel
          ▼
-   masc.crying.pictures (remote access)
+   공개 호스트 (remote access, `[transport] http_base_url`)
 ```
 
 - **Trust model**: localhost 전제. 인증이 활성화된 환경에서는 `.masc/auth/` 자격증명과 역할별 권한(`Worker`/`Admin`/`Player`)을 검사한다.
@@ -174,7 +174,7 @@ MASC의 현재 canonical front door는 3가지다.
 | Service | Location | Protocol | 용도 | 비고 |
 |---------|----------|----------|------|------|
 | `agent_core` (`packages/agent_core`) | In-process (OCaml library) | Function call | Finite `Agent.run`, typed providers, tools, reasoning, multimodal values | MASC는 Keeper lifecycle과 durable product operation을 소유한다. |
-| Cloudflare Tunnel | `masc.crying.pictures` | HTTPS | 원격 dashboard 접근 | origin 은 8935 HTTP/1.1 이 기본이고 `http2Origin` 으로 8938 HTTP/2 가 된다(`docs/guides/https-and-http2.md`). |
+| Cloudflare Tunnel | `[transport] http_base_url` 의 호스트 | HTTPS | 원격 dashboard 접근 | origin 은 8935 HTTP/1.1 이 기본이고 `http2Origin` 으로 8938 HTTP/2 가 된다(`docs/guides/https-and-http2.md`). |
 | Local LLM Runtime (`ollama`, `llama-server`) | configured local endpoint | OpenAI-compatible / Ollama API | 로컬 LLM 추론 및 Standalone exact-output 레인 | `runtime.toml` `[providers.*]` 바인딩. |
 | Cloud LLM Providers & Official CLI Lanes | OpenAI, Anthropic, Google/Antigravity, GLM (Z.AI), Kimi, Ollama Cloud | HTTPS / Official CLI subprocess | Keeper turn, Fusion, Verifier/Judge/Librarian 추론 | `[providers.<id>.credentials]` 및 공식 CLI 레인(`claude_code`, `codex_cli`, `antigravity`, `acp`). |
 

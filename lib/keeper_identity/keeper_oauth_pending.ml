@@ -380,6 +380,18 @@ let status t ~now ~attempt_id ~keeper ~provider_id ~account =
       && Keeper_oauth_account.equal entry.account account) t.entries
     |> Option.map (fun entry -> entry.status))
 
+let awaiting t ~now ~attempt_id ~keeper ~provider_id ~account =
+  with_lock t (fun () ->
+    t.entries <- List.map (expire ~now) t.entries;
+    List.find_map (fun entry ->
+      if entry.attempt_id=attempt_id && entry.keeper=keeper
+         && entry.provider_id=provider_id && Keeper_oauth_account.equal entry.account account
+      then (match entry.status, entry.in_flight with
+        | Awaiting_consent _, Some held -> Some held
+        | (Awaiting_consent _ | Callback_admitted | Completed _ | Failed
+          | Credential_publication_incomplete _ | Expired | Superseded), (Some _ | None) -> None)
+      else None) t.entries)
+
 type settlement = Recorded | Not_admitted
 
 let finish t ~state outcome =

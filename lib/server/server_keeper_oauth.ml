@@ -616,10 +616,11 @@ let start ?request_authority ?registration_client_name ?transports ?registration
             ; authorize_url = started.Session.authorize_url
             ; attempt_id = started.Session.attempt_id
             ; expires_in_sec = login_window_sec
-            ; registration_client_name =
+            ; client =
                 (match started.Session.client with
-                 | Store.Registered _ -> Some client_name
-                 | Store.Metadata_document _ | Store.Operator_app _ -> None)
+                 | Store.Registered _ -> Attach_answer.Registered_as client_name
+                 | Store.Metadata_document _ -> Attach_answer.Client_document
+                 | Store.Operator_app _ -> Attach_answer.Operator_app)
             }))
 ;;
 
@@ -1222,6 +1223,41 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
     ; tool_discovery
     }
 ;;
+
+type client_document_refusal =
+  | No_login_awaiting
+  | Not_the_client_document
+  | No_registration_fallback
+  | Record_failed of string
+
+let client_document_refusal_message = function
+  | No_login_awaiting ->
+    "no login with this attempt is waiting for consent; start the connection again"
+  | Not_the_client_document ->
+    "this login did not use masc's client document, so there is no refusal to record"
+  | No_registration_fallback ->
+    "this provider takes no app registration, so masc has no other client to sign in with"
+  | Record_failed detail -> "the refusal was not recorded: " ^ detail
+
+let record_client_document_refused ~base_path ~now ~keeper ~provider_id ~account ~attempt_id =
+  match
+    Keeper_oauth_pending.awaiting (pending_for_base_path base_path) ~now ~attempt_id ~keeper
+      ~provider_id ~account
+  with
+  | None -> Error No_login_awaiting
+  | Some held ->
+    (match held.Keeper_oauth_pending.client,
+           held.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.registration_url with
+     | (Store.Registered _ | Store.Operator_app _), (Some _ | None) -> Error Not_the_client_document
+     | Store.Metadata_document _, None -> Error No_registration_fallback
+     | Store.Metadata_document { client_id }, Some _ ->
+       (match provider_of_id provider_id with
+        | Error detail -> Error (Record_failed detail)
+        | Ok provider ->
+          Result.map_error
+            (fun detail -> Record_failed detail)
+            (Store.mark_cimd_rejected ~identity_dir:(identity_dir ~base_path) ~provider
+               ~client_id ~now)))
 
 let record_cimd_rejection ~base_path ~provider_id ~client_id ~now =
   match provider_of_id provider_id with

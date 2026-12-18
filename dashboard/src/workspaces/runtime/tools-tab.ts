@@ -2048,6 +2048,19 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
                     OAuth 인증 페이지 열기 ↗
                   </a>
                 `}
+                ${activeOAuthFlow.phase === 'awaiting_user' && activeOAuthFlow.registerInstead && html`
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    data-testid="tools-oauth-register-instead"
+                    onClick=${() => {
+                      const registerInstead = activeOAuthFlow.registerInstead
+                      if (registerInstead) oauthFlowRef.current = registerInstead()
+                    }}
+                  >
+                    앱을 등록해 다시 로그인
+                  </button>
+                `}
                 ${activeOAuthFlow.deviceCode && html`
                   <span className="mono" data-testid="tools-oauth-device-code" style=${{ padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--brass-soft)', color: 'var(--brass-1)', fontWeight: 700 }}>
                     ${activeOAuthFlow.deviceCode}

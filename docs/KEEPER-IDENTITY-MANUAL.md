@@ -109,6 +109,19 @@ records that rejection for the current CIMD URL under
 dynamic registration (DCR) on the next login attempt; disconnecting clears the
 marker. A rejected authorization ends the attempt.
 
+A provider that cannot read the document at all (for example, a firewall in
+front of MASC challenges the provider's fetch) stops on its own authorize page
+and never sends the browser back (RFC 6749 §4.1.2.1), so MASC cannot see the
+refusal. The login start answer says which client it names: `client` is
+`document`, `registered` (with `registration_client_name`) or `operator_app`.
+While a `document` login waits, the dashboard login panel shows
+**앱을 등록해 다시 로그인**. It sends `POST
+/api/v1/keepers/oauth/client-document-refused` (admin) with
+`{"keeper","provider","attempt_id"}` and an optional `account`, which writes
+the same marker, then starts the login again with DCR. The route refuses an
+attempt that is not waiting, one that did not use the document, and a
+provider without a registration endpoint.
+
 ## Figma and other remote MCP clients
 
 In Keeper settings or Tools → Keeper OAuth, open **Figma → 지원 클라이언트 설정**.
@@ -821,6 +834,7 @@ The message names the cause.
 | `the provider refused the exchange` | the token endpoint refused the code/refresh (e.g. `invalid_client`, `invalid_grant`, `invalid_scope`, or HTTP 403 WAF block) | follow the error detail and guidance appended to the message |
 | `the callback named issuer ... / omitted the iss parameter` | RFC 9207 `iss` check failed against the discovered authorization server | retry the login; if a provider advertises `authorization_response_iss_parameter_supported` without sending `iss`, set `oauth.allow_missing_callback_iss = true` in its declaration |
 | `provider rejected MASC's public client metadata document` | the provider returned `invalid_client` for CIMD | start the login again; MASC automatically falls back to DCR |
+| the provider's own page says it cannot identify the app (Atlassian: `failed to retrieve client`) | the provider could not fetch MASC's client document, so it stopped before redirecting back | while the login still waits, press **앱을 등록해 다시 로그인** in the dashboard login panel |
 | `this keeper logged in with authorization server ...` | the discovered authorization server `issuer` changed since login | disconnect and re-attach so tokens are never sent to a different issuer |
 | `returned no refresh token` | a warning, not a failure: the service is attached, but its token expires and cannot be renewed | attach it again when it expires |
 | `callback echoed a state this exchange did not send` | the approval window sat too long, or the server restarted | press it again |

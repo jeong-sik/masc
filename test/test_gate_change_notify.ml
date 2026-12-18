@@ -48,20 +48,23 @@ let test_imessage_polls_announce_only_a_state_change () =
   check int "clearing it announces once" 4 !notified
 ;;
 
-(* Slack records the workspace id from every inbound message and ambient
-   event; only a different id is a change. *)
+(* A Keeper app's workspace is recorded from its bot's identity; only a
+   different id is a change. *)
 let test_slack_workspace_id_announces_only_a_new_id () =
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ "notify-keeper", Slack_apps.Starting { bot_token = "xoxb-notify" } ];
+  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
+  @@ fun () ->
   with_counter @@ fun notified ->
-  Channel_gate_slack_state.clear_workspace_id ();
-  let before = !notified in
-  Channel_gate_slack_state.record_workspace_id "T01";
-  check int "a first id announces" (before + 1) !notified;
-  Channel_gate_slack_state.record_workspace_id " T01 ";
-  check int "the same id from the next message does not" (before + 1) !notified;
-  Channel_gate_slack_state.record_workspace_id "T02";
-  check int "another workspace does" (before + 2) !notified;
-  Channel_gate_slack_state.record_workspace_id "";
-  check int "a blank id records nothing" (before + 2) !notified
+  let record id = Slack_apps.set_workspace_id ~keeper_name:"notify-keeper" id in
+  record (Some "T01");
+  check int "a first id announces" 1 !notified;
+  record (Some "T01");
+  check int "the same id from the next hello does not" 1 !notified;
+  record (Some "T02");
+  check int "another workspace does" 2 !notified;
+  record None;
+  check int "clearing it does" 3 !notified
 ;;
 
 let test_trigger_parameters_alone_are_connector_changes () =

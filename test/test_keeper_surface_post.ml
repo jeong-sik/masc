@@ -1466,7 +1466,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
-       (* Start with alice on an open Own_app so queuing an arbitrary channel id passes. *)
+       (* Start with alice on an open own app so queuing an arbitrary channel id passes. *)
        Slack_apps.set_keeper_apps ~folder_problems:[]
          [ "alice", Slack_apps.Starting { bot_token = "own-alice" } ];
        let bot : Slack_app.bot_identity =
@@ -1493,7 +1493,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        (match queued_result.disposition with
         | Tool_result.Deferred () -> ()
         | Tool_result.Completed () | Tool_result.Failed _ ->
-          failf "Own_app post did not wait at the gate: %s" queued_result.raw_output);
+          failf "own-app post did not wait at the gate: %s" queued_result.raw_output);
        let replay =
          match
            Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
@@ -1515,7 +1515,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
-       (* While alice's Own_app is still open, replay to COTHER99 is allowed. *)
+       (* While alice's own app is still open, replay to COTHER99 is allowed. *)
        let sent_while_own_app = ref false in
        let own_app_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
@@ -1523,14 +1523,14 @@ let test_slack_post_replay_revalidates_route_after_approval () =
            ~meta
            ~slack_send:
              (fun ~thread_ts:_ ~channel ~content:_ ~blocks:_ ~mention_user_ids:_ ->
-               check string "Own_app replay targets COTHER99" "COTHER99" channel;
+               check string "own-app replay targets COTHER99" "COTHER99" channel;
                sent_while_own_app := true;
                Ok ())
            replay
        in
-       check bool "Own_app replay completed" true
+       check bool "own-app replay completed" true
          (own_app_result.disposition = Tool_result.Completed ());
-       check bool "Own_app replay invoked sender" true !sent_while_own_app;
+       check bool "own-app replay invoked sender" true !sent_while_own_app;
        (* Before replay, alice's app file is gone. Replaying COTHER99 must
           fail closed before any Slack HTTP call. *)
        Slack_apps.set_keeper_apps ~folder_problems:[] [];
@@ -1570,7 +1570,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
          "replay to COTHER99 without an app (production path)"
          ~reason:"no Slack app of its own"
          switched_prod_result;
-       (* Unreachable Own_app (Verifying) also fails closed before any send. *)
+       (* An unreachable own app (Verifying) also fails closed before any send. *)
        Slack_apps.set_keeper_apps ~folder_problems:[]
          [ "alice", Slack_apps.Starting { bot_token = "own-alice" } ];
        let sent_while_verifying = ref false in
@@ -1584,9 +1584,9 @@ let test_slack_post_replay_revalidates_route_after_approval () =
                Ok ())
            replay
        in
-       check bool "Verifying Own_app replay does not send" false !sent_while_verifying;
+       check bool "Verifying own-app replay does not send" false !sent_while_verifying;
        refused_pre_effect
-         "Unreachable Own_app (Verifying) replay"
+         "An unreachable own app (Verifying) replay"
          ~reason:"not verified yet"
          verifying_result)
 
@@ -2510,7 +2510,7 @@ let test_slack_session_own_app_routing_and_exec () =
        ~app_id:(Some "A999")
    with
    | Ok () -> ()
-   | Error _ -> fail "expected Own_app hello claim to succeed");
+   | Error _ -> fail "expected own-app hello claim to succeed");
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
@@ -2553,7 +2553,7 @@ let test_slack_session_own_app_routing_and_exec () =
        (match dm_rename.disposition with
         | Tool_result.Deferred () -> ()
         | Tool_result.Completed () | Tool_result.Failed _ ->
-          failf "Own_app valid DM id should reach gate: %s" dm_rename.raw_output);
+          failf "own-app valid DM id should reach gate: %s" dm_rename.raw_output);
        let bad_channel =
          call
            [ "action", `String "close"
@@ -2564,7 +2564,7 @@ let test_slack_session_own_app_routing_and_exec () =
        (match bad_channel.disposition, bad_channel.failure_effect_disposition with
         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
-          failf "Own_app channel name should be refused: %s" bad_channel.raw_output);
+          failf "own-app channel name should be refused: %s" bad_channel.raw_output);
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
@@ -2586,8 +2586,8 @@ let test_slack_session_own_app_routing_and_exec () =
        (match ok_res.disposition with
         | Tool_result.Completed () -> ()
         | Tool_result.Deferred () | Tool_result.Failed _ ->
-          failf "Own_app rename replay failed: %s" ok_res.raw_output);
-       check (list string) "Own_app uses its own bot token" [ "xoxb-alice-own" ]
+          failf "own-app rename replay failed: %s" ok_res.raw_output);
+       check (list string) "own-app uses its own bot token" [ "xoxb-alice-own" ]
          !seen_tokens;
        let rejected_close : SS.session_control =
          { channel_id = "D888"; thread_ts = "1712345678.000500"; action = SS.Close }
@@ -2617,7 +2617,7 @@ let test_slack_session_own_app_routing_and_exec () =
        (match closed_res.disposition with
         | Tool_result.Completed () -> ()
         | Tool_result.Deferred () | Tool_result.Failed _ ->
-          failf "Own_app close replay failed: %s" closed_res.raw_output);
+          failf "own-app close replay failed: %s" closed_res.raw_output);
        check (list string) "the close also uses the app's own token"
          [ "xoxb-alice-own"; "xoxb-alice-own" ] !seen_tokens;
        check bool "a sent close marks the session closed for the turn adapter" true
@@ -2745,7 +2745,7 @@ let () =
         [
           test_case "args and gate input roundtrip and validation" `Quick
             test_slack_session_args_and_gate_input;
-          test_case "Own_app routing, own token execution and rejected error disposition" `Quick
+          test_case "own-app routing, own token execution and rejected error disposition" `Quick
             test_slack_session_own_app_routing_and_exec;
         ] );
     ]

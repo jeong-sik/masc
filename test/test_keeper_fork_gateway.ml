@@ -60,7 +60,7 @@ let settle lab ~confirmed =
 
 let ingress () =
   with_runtime ~port:1 @@ fun ~sw ~base_path _ ->
-  let lab = install ~sw ~base_path ~slots:2 in
+  let lab = install ~sw ~base_path in
   let ready = require (Keeper_fork_access.capture ~base_path ~keeper) in
   check "the operator route is assigned" (ready.route=route);
   let slack root = D.Slack {root;sender_team=Some "123";app=Shared} in
@@ -102,19 +102,16 @@ let ingress () =
     check "effective persona without the private task or basis"
       (List.length pending=2 && List.for_all (fun (r:S.row) ->
         r.input.task=None && r.input.basis=None && r.input.persona=ready.meta.instructions) pending);
-    let not_enrolled = address ~channel:"999" discord "113" in
-    check "unlisted destination retains ordinary routing"
-      (ordinary (submit not_enrolled)=D.operation not_enrolled);
+    let elsewhere = address ~channel:"999" discord "113" in
+    check "any channel the Keeper answers in can branch"
+      (fork (submit elsewhere)<>original);
     let scene = address (slack "2.0") "2.0" in
     ignore (ordinary (submit ~metadata:["viewing_context","private scene"] scene));
     let manual = address (slack "3.0") "3.0" in
     ignore (ordinary (submit ~eligible:false manual));
     ignore (ordinary (submit manual));
-    enroll lab 0;
-    check "pause retains accepted items" (fork (submit first)=original);
     let late = address (slack "4.0") "4.0" in
-    ignore (ordinary (submit ~operation:(D.legacy_slack_operation ~message:"4.0") late));
-    enroll lab 2;
+    ignore (ordinary (submit ~operation:(D.legacy_slack_operation ~message:"4.0") ~eligible:false late));
     let migrated = submit late in
     check "new native intake stores a scoped id even for a legacy wire key"
       (migrated.request_id=D.operation late && ordinary migrated=D.operation late);
@@ -140,5 +137,5 @@ let ingress () =
 
 let () =
   Alcotest.run "channel admission" ["gate",[
-    Alcotest.test_case "operator enrollment, routing and durable acknowledgements" `Quick ingress]]
+    Alcotest.test_case "routing and durable acknowledgements" `Quick ingress]]
 ;;

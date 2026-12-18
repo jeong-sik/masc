@@ -235,7 +235,7 @@ let test_forks_are_operator_only () =
   List.iter (fun (headers,suffix,expected) ->
     let status,raw = get ~router ~headers (path ^ suffix) in
     check int "operator gate, workspace and cursor" expected status;
-    check bool "no report on refusal" false (contains ~needle:"configured_slots" raw))
+    check bool "no report on refusal" false (contains ~needle:"\"outstanding\"" raw))
     [ [],"",401
     ; worker,"",403
     ; Masc_test_rbac_fixture.pat_headers fx.admin_pat,"",403

@@ -542,9 +542,6 @@ let test_fork_replay_and_delivery () =
           Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:(Some Docker)
             ~sandbox_image:"base" keeper;
           let uid = Keeper_id.Uid.generate () |> Keeper_id.Uid.to_string in
-          let enroll slots =
-            Out_channel.with_open_bin (Filename.concat root "keeper-forks.toml")
-              (fun oc -> Printf.fprintf oc "[keepers.%s]\nkeeper_id = %S\nslots = %d\n" keeper uid slots) in
           let meta = require (Masc_test_deps.meta_of_json_fixture
             (`Assoc ["name", `String keeper; "keeper_id", `String uid; "trace_id", `String "fork-test"])) in
           let trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
@@ -580,8 +577,6 @@ let test_fork_replay_and_delivery () =
             | _ -> fail "request not rejected before effect" in
           let args value = `Assoc ["subject", `String "question"; "context", `String value] in
           let original = args "chosen context only" in
-          refused (call "keeper_fork" original);
-          enroll 2;
           refused (call ~origin:"retired" "keeper_fork" original);
           check (option string) "the isolated candidate keeps the assigned route"
             (Some "claude.claude") (Keeper_isolated_runtime.fork_route ~keeper_name:keeper);
@@ -622,10 +617,8 @@ let test_fork_replay_and_delivery () =
           connector "discord" (discord "A" "1") [discord "B" "1"; discord "A" "2"];
           refused (call ~channel:(Channel.unrouted "missing") ~invocation:"absent"
             "keeper_fork" original);
-          enroll 0;
           let again = success (call "keeper_fork" original) in
-          check bool "lost receipt after pause" true J.(again |> member "replayed" |> to_bool);
-          refused (call ~invocation:"new" "keeper_fork" original);
+          check bool "lost receipt replays" true J.(again |> member "replayed" |> to_bool);
           let safe = success (call "keeper_fork_status" exact) in
           check bool "status carries no prompt" false
             (contains ~sub:"chosen context only" (Yojson.Safe.to_string safe));
@@ -654,7 +647,6 @@ let test_fork_replay_and_delivery () =
             (Keeper_event_queue_state.transition_outbox state = []);
           check string "lost producer ACK after consumption" receipt (deliver ());
           check int "no second parent turn" 0 (List.length (queue ()));
-          enroll 2;
           let observation_token = Keeper_turn_observation_token.fresh () in
           Keeper_registry.mark_turn_started ~turn_id:2 ~observation_token ~base_path
             ~wake:Keeper_registry.Proactive_tick keeper;

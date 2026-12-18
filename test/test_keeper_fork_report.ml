@@ -16,8 +16,8 @@ let with_directory f () =
     (fun () -> f directory)
 ;;
 
-let inspect ?(limit=10) ?before ?(enrollment=R.Configured 2) directory =
-  ok (R.inspect ~directory ~keeper ~enrollment ~limit ~before)
+let inspect ?(limit=10) ?before directory =
+  ok (R.inspect ~directory ~keeper ~limit ~before)
 ;;
 
 let admission ?(owner=keeper) call : F.input =
@@ -49,12 +49,10 @@ let claim db now =
 let change db now r op = ok (S.change db ~now r op)
 
 let no_journal directory =
-  let report = inspect ~enrollment:R.Unconfigured directory in
+  let report = inspect directory in
   check "no initialization" (Sys.readdir directory = [||]);
   check "no synthetic rows" (J.member "rows" report = `List []);
   check "no file" (J.member "journal" report = `String "absent");
-  check "unreadable policy is not zero"
-    (J.member "configured_slots" (inspect ~enrollment:R.Unreadable directory) = `Null);
   check "invalid page" (Result.is_error (S.inspect ~directory ~keeper ~before:None ~limit:0));
   check "invalid cursor" (Result.is_error (S.inspect ~directory ~keeper ~before:(Some 0L) ~limit:1));
   Out_channel.with_open_bin (Filename.concat directory "keeper-forks.sqlite3")
@@ -108,8 +106,7 @@ let uncertainty directory =
   let sending = change db 3. r (Begin_effect (draft, Authorized)) in
   let unknown = change db 4. sending (Outcome_unknown "private-failure") in
   ignore (change db 5. unknown (Acknowledge (Option.get (S.receipt unknown))));
-  let page = inspect ~enrollment:(R.Configured 0) directory in
-  check "paused" (J.member "enrollment" page = `String "paused");
+  let page = inspect directory in
   let count key = J.member key (J.member "outstanding" page) in
   check "held after intake" (count "held_destinations" = `Int 1 && count "total" = `Int 1);
   check "held does not use compute capacity" (count "occupied" = `Int 0);
@@ -124,7 +121,7 @@ let recovered directory =
   ignore (submit db (admission "recovered"));
   let first = claim db 3. in
   ignore (change db 4. first (Writer_exited "restarted"));
-  let waiting = ok (R.dashboard ~directory ~keeper ~enrollment:(Configured 1)
+  let waiting = ok (R.dashboard ~directory ~keeper
     ~before:None ~limit:1 ~view:Outstanding ~trace:None ~evidence:(fun () -> Unavailable)
     ~now:(fun () -> 39.)) in
   check "retry waits from the worker exit" (J.member "first_waiting_at" waiting = `Float 4.);
@@ -138,7 +135,7 @@ let recovered directory =
   check "last reservation" (J.member "last_claim_at" row = `Float 40.);
   check "wait excludes recovery" (J.member "created_to_first_claim_s" row = `Float 1.);
   check "elapsed includes time since recovery" (J.member "last_claim_to_settlement_s" row = `Float 11.);
-  let page = ok (R.dashboard ~directory ~keeper ~enrollment:(Configured 1)
+  let page = ok (R.dashboard ~directory ~keeper
     ~before:None ~limit:1 ~view:Recent ~trace:None ~evidence:(fun () -> Unavailable)
     ~now:(fun () -> 100.)) in
   let row = J.index 0 (J.member "rows" page) in

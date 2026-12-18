@@ -69,8 +69,10 @@ ROCQ_TESTS = "scripts/ci/tests/test_rocq_"
 ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
 ROCQ_CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
 # test_rocq_trpg_rules.py compares the proved TRPG ruleset rules with the
-# package's rules, its ruleset reader and the ruleset files it ships.
-ROCQ_COMPARED = ("addons/trpg-table/rules.py", "addons/trpg-table/rulesets.py")
+# package's rules, its ruleset reader and the ruleset files it ships, and
+# imports what the reader imports.
+ROCQ_COMPARED = ("addons/trpg-table/rules.py", "addons/trpg-table/rulesets.py", "addons/trpg-table/strict.py",
+                 "addons/records.py")
 ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
 
 

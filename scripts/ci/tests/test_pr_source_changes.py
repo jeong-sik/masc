@@ -49,6 +49,8 @@ class RocqInputs(unittest.TestCase):
             "scripts/ci/pr_source_changes.py",
             "addons/trpg-table/rules.py",
             "addons/trpg-table/rulesets.py",
+            "addons/trpg-table/strict.py",
+            "addons/records.py",
             "addons/trpg-table/rulesets/basic.json",
         ):
             with self.subTest(path=path):

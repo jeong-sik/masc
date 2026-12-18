@@ -131,6 +131,11 @@ def modifier(ruleset: Ruleset, score: int) -> int:
     return ruleset.modifiers[score - ruleset.score.low]
 
 
+def kept(deal: Deal, dice: tuple[int, ...]) -> int:
+    """The score that [dice] deal: their sum, the lowest `dropped` of them left out."""
+    return sum(sorted(dice)[deal.dropped:])
+
+
 def max_hp(ruleset: Ruleset, abilities: Abilities) -> int:
     return max(ruleset.hp.floor, ruleset.hp.base + modifier(ruleset, abilities.score(ruleset.hp.ability)))
 

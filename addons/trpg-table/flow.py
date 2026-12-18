@@ -17,7 +17,7 @@ from asks import Choice, decision_ask, decision_questions, operator_ask, operato
 from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, narration_result_of, responses_to)
 from records import InvalidResult
-from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check
+from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS
 from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Pending, Table, fold, step
 from themes import DEFAULT_THEME, THEMES
@@ -36,8 +36,7 @@ def dealt(ruleset: Ruleset, seed: int, seat: str) -> Abilities:
 
     def score(ability: str) -> int:
         rng = random.Random(f"{seed}:scores:{seat}:{ability}")
-        dice = sorted(rng.randrange(1, deal.sides + 1) for _ in range(deal.count))
-        return sum(dice[deal.dropped:])
+        return kept(deal, tuple(rng.randrange(1, deal.sides + 1) for _ in range(deal.count)))
 
     return Abilities.of({ability.id: score(ability.id) for ability in ruleset.abilities})
 

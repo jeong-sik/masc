@@ -2,7 +2,10 @@
 
 Each host pick has one pick_recordings row, named or not (same_recording.py),
 so the share below counts host picks only. Songs the station chose by itself
-have no row. listener_hours is per hour and per source, so it cannot tell a
+have no row. The share counts copies the station accepted when the host
+picked. A copy can still drop out on air when its catalog row is gone or
+remeasured, or station.toml fails to load, so what listeners heard is the
+listening line. listener_hours is per hour and per source, so it cannot tell a
 named Apple copy from an Apple song a host picked directly. The direct Apple
 picks are counted beside it.
 
@@ -79,7 +82,7 @@ def render(r: Report) -> str:
         return f"{part / whole:.0%}" if whole else "-"
     lines = [
         f"Last {r.hours} hours: {r.picks} host picks aired, {r.named} named another service.",
-        f"YouTube and Spotify picks with an Apple Music copy: {r.with_apple} of {r.switchable} "
+        f"YouTube and Spotify picks with an Apple Music copy accepted at pick time: {r.with_apple} of {r.switchable} "
         f"({share(r.with_apple, r.switchable)}).",
         "Refused: " + (", ".join(f"{reason} {n}" for reason, n in r.refused.most_common()) or "none") + ".",
     ]

@@ -121,22 +121,36 @@ let a_writer_is_told_whom_to_ask_for_a_guest_code () =
 ;;
 
 (* Every writer a guest code would let in is told to ask for one: an
-   account no link names and a linked person the Keeper refuses, a refused
-   guest of either kind included. Why no grant lets them in is not told. A
-   linked person the zone refuses outright, whom no grant lets in, is told
-   the Keeper does not talk to them. *)
+   account no link names and a linked person the Keeper refuses. Why no
+   grant lets them in is not told. A writer a code would not let in is told
+   without one: a guest whose grant is held, a guest of a Person Keeper
+   whose owner is disabled or held, and a linked person the zone refuses
+   outright, who is told the Keeper does not talk to them. *)
 let a_writer_a_guest_code_would_let_in_is_told_to_ask_for_one () =
   let told decision = notice_of (Gate.verdict ~path:Gate.Turn ~givers decision) in
   let asked = Gate.guest_code_notice (givers ()) in
+  let not_allowed = told (Access.Linked_not_allowed (Access.Principal_inactive alice)) in
   check string "not linked" asked (told Access.Not_linked);
+  check bool "refused outright" false (String.equal asked not_allowed);
+  let code_helps = function
+    | Authz_slack_guest.Not_a_guest -> true
+    | Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
+    | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t)
+    | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) -> false
+  in
   List.iter
     (fun refusal ->
       let label = Authz_slack_guest.refusal_to_string refusal in
-      check string ("not linked: " ^ label) asked (told (Access.Guest_refused { linked = false; refusal }));
-      check string ("linked: " ^ label) asked (told (Access.Guest_refused { linked = true; refusal })))
-    guest_refusals;
-  check bool "refused outright" false
-    (String.equal asked (told (Access.Linked_not_allowed (Access.Principal_inactive alice))))
+      let unlinked = told (Access.Guest_refused { linked = false; refusal }) in
+      let linked = told (Access.Guest_refused { linked = true; refusal }) in
+      if code_helps refusal
+      then (
+        check string ("not linked: " ^ label) asked unlinked;
+        check string ("linked: " ^ label) asked linked)
+      else (
+        check bool ("not linked, no code: " ^ label) false (contains unlinked "손님 코드");
+        check string ("linked, no code: " ^ label) not_allowed linked))
+    guest_refusals
 ;;
 
 (* The givers are looked up only for a notice: not for an admitted writer

@@ -22,6 +22,8 @@ type _ verdict =
 
 let mention slack_user_id = "<@" ^ Authz_types.Slack_user_id.to_string slack_user_id ^ ">"
 
+let answers_only_the_allowed = "이 Keeper는 허락받은 사람에게만 답해요."
+
 let guest_code_notice givers =
   let ask =
     match givers with
@@ -29,7 +31,7 @@ let guest_code_notice givers =
     | [ giver ] -> mention giver ^ " 님에게"
     | givers -> String.concat ", " (List.map mention givers) ^ " 님 중 한 분에게"
   in
-  "이 Keeper는 허락받은 사람에게만 답해요. " ^ ask ^ " 손님 코드를 받아 이 앱에 DM으로 보내 주세요."
+  answers_only_the_allowed ^ " " ^ ask ^ " 손님 코드를 받아 이 앱에 DM으로 보내 주세요."
 ;;
 
 let linked_by_code_notice person =
@@ -61,6 +63,32 @@ let refused : type paths. path:paths path -> notice:(unit -> string) -> Gw.ignor
 
 let link_reason ~linked = if linked then Gw.Sender_not_allowed else Gw.Sender_not_linked
 
+(* A writer the Keeper answers neither by a link nor by a grant may become
+   its guest with a code. Any other refusal stands: a guest grant would not
+   let a held unlink, a disabled person or a person without the turn
+   permission in ({!Slack_sender_access}). Nor would a code help a writer
+   to a Person Keeper whose owner is disabled or held, since only that
+   owner takes its codes and the zone refuses them as the author, or a
+   writer whose grant is held: a code is read in a direct message, where
+   the held grant is the writer's own, which still stands, so a second is
+   refused as granted. *)
+let takes_guest_code = function
+  | Access.Not_linked | Access.Guest_refused { linked = _; refusal = Authz_slack_guest.Not_a_guest } -> true
+  | Access.Guest_refused
+      { linked = _
+      ; refusal =
+          ( Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
+          | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t)
+          | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) )
+      }
+  | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
+  | Access.Links_not_in_force
+  | Access.Guest { grant = _; linked = _ }
+  | Access.Linked_not_allowed (_ : Access.refusal)
+  | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+  | Access.No_access_environment -> false
+;;
+
 let verdict
   : type paths.
     path:paths path
@@ -81,7 +109,10 @@ let verdict
        refused ~path ~notice:ask_for_a_code (link_reason ~linked))
   | Access.Not_linked -> refused ~path ~notice:ask_for_a_code Gw.Sender_not_linked
   | Access.Guest_refused { linked; refusal = _ } ->
-    refused ~path ~notice:ask_for_a_code (link_reason ~linked)
+    (* Told to ask for a code only when one would let them in. *)
+    let no_code () = if linked then not_allowed_notice else answers_only_the_allowed in
+    let notice = if takes_guest_code decision then ask_for_a_code else no_code in
+    refused ~path ~notice (link_reason ~linked)
   | Access.Linked_not_allowed (_ : Access.refusal) ->
     refused ~path ~notice:(fun () -> not_allowed_notice) Gw.Sender_not_allowed
   | Access.Zone_uncertain uncertain ->
@@ -173,32 +204,6 @@ let link_by_code
 ;;
 
 (* ---- a guest code sent by direct message (user decision 2026-12-18) ---- *)
-
-(* A writer the Keeper answers neither by a link nor by a grant may become
-   its guest with a code. Any other refusal stands: a guest grant would not
-   let a held unlink, a disabled person or a person without the turn
-   permission in ({!Slack_sender_access}). Nor would a code help a writer
-   to a Person Keeper whose owner is disabled or held, since only that
-   owner takes its codes and the zone refuses them as the author, or a
-   writer whose grant is held: a code is read in a direct message, where
-   the held grant is the writer's own, which still stands, so a second is
-   refused as granted. *)
-let takes_guest_code = function
-  | Access.Not_linked | Access.Guest_refused { linked = _; refusal = Authz_slack_guest.Not_a_guest } -> true
-  | Access.Guest_refused
-      { linked = _
-      ; refusal =
-          ( Authz_slack_guest.Grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
-          | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t)
-          | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) )
-      }
-  | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
-  | Access.Links_not_in_force
-  | Access.Guest { grant = _; linked = _ }
-  | Access.Linked_not_allowed (_ : Access.refusal)
-  | Access.Zone_uncertain (_ : Authz_zone.uncertain)
-  | Access.No_access_environment -> false
-;;
 
 (* [Some] when [text] was a live guest code of [keeper_name]: the code is
    spent, whether or not the grant is then written, and the zone judges

@@ -45,10 +45,12 @@ type _ verdict =
             (** The ephemeral for the writer, on the turn path only. A
                 writer the Keeper answers neither by a link nor by a guest
                 grant is told to ask for a guest code
-                ({!guest_code_notice}); why no grant lets them in is in the
-                log. A linked writer the zone refuses outright is told the
-                Keeper does not talk to them. For a code sent by direct
-                message ({!gate}), whether it took. *)
+                ({!guest_code_notice}) when one would let them in ({!gate});
+                why no grant lets them in is in the log. A linked writer a
+                code would not let in is told the Keeper does not talk to
+                them, and an unlinked one that the Keeper answers only the
+                people it allows. For a code sent by direct message, whether
+                it took. *)
       ; receipt : (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
       }
       -> _ verdict

@@ -42,7 +42,7 @@ masc 계정이 없는 사람은 Keeper 의 주인이 손님으로 허락했을 �
 |---|---|
 | `app_mention`, `message.channels`, `message.groups`, `message.im` | 글을 받는다 |
 | `message.mpim` | 그룹 DM 의 글을 받는다. 채널처럼 앱을 부른 글과, Keeper 가 들어간 스레드의 글에 답한다 |
-| `reaction_added` | Keeper 가 쓴 글에 사람이 이모지를 달면 Keeper 가 그 글의 스레드에서 턴을 연다. 다른 글의 반응은 세기만 한다 |
+| `reaction_added` | Keeper 가 쓴 글에 사람이 이모지를 달면 Keeper 가 그 글의 스레드에서 턴을 연다. `trigger_policy` 가 `mention_only` 이면 열지 않는다. 다른 글의 반응은 세기만 한다 |
 | `agent_session_stopped` | Slack 의 중지 버튼으로 진행 중인 턴을 멈춘다 |
 | `app_home_opened` | 메시지 탭을 열면 추천 질문을 보인다 |
 | `app_context_changed` | 사람이 보고 있는 채널을 Keeper 에게 알려 준다 |
@@ -314,14 +314,14 @@ Admin 도 다른 사람의 Person Keeper 와는 대화할 수 없다.
 
 1번 화면의 「2.」 칸이나 `runtime.toml` 의 `[slack].trigger_policy` 로 정한다. 모든 앱에 같이 쓰인다.
 
-| 값 | 채널 | DM |
-|---|---|---|
-| `mention_or_thread` (기본) | 멘션, Keeper 가 들어간 스레드의 답글 | 모두 턴 |
-| `mention_only` | 멘션만 | 모두 턴 |
-| `all` | 사람이 쓴 모든 글 | 모두 턴 |
-| `user_only:<U…>` | 그 사람이 쓴 모든 글, 그리고 누구든 앱을 멘션한 글 | 그 사람의 글만 |
+| 값 | 채널 | DM | Keeper 글에 단 이모지 |
+|---|---|---|---|
+| `mention_or_thread` (기본) | 멘션, Keeper 가 들어간 스레드의 답글 | 모두 턴 | 턴 |
+| `mention_only` | 멘션만 | 모두 턴 | 세기만 한다 |
+| `all` | 사람이 쓴 모든 글 | 모두 턴 | 턴 |
+| `user_only:<U…>` | 그 사람이 쓴 모든 글, 그리고 누구든 앱을 멘션한 글 | 그 사람의 글만 | 그 사람의 이모지만 턴 |
 
-- 턴이 되지 않은 채널 글은 Keeper 가 읽기만 한다.
+- 턴이 되지 않은 채널 글은 Keeper 의 기록에 남고, Keeper 는 깨어나 그 글을 볼지 스스로 정한다(위 「그 밖의 채널 글」).
 - 이 표를 통과한 글도 「누가 대화할 수 있나」를 한 번 더 지난다.
 
 ### 앱 방식

@@ -365,8 +365,10 @@ type gateway_effect =
   | Emit_ambient of delivery
       (** Record-only delivery (parity with the Discord FSM): a
           [Message_create] from a human author that failed [trigger_policy],
-          or a [Reaction_added] on a message the bot did not write, from
-          someone other than the bot. The
+          or a [Reaction_added] from someone other than the bot that
+          [trigger_policy] does not take as a turn: one on a message the bot
+          did not write, any under [Mention_only], and under [User_only] one
+          from another person. The
           I/O layer routes it to the caller's [on_ambient]; it must not start
           a turn. *)
   | Emit_thread_message of delivery
@@ -387,6 +389,8 @@ type gateway_effect =
     messages. *)
 type trigger_policy =
   | Mention_only
+      (** Only a mention starts a turn in channels. A reaction, even on the
+          app's own message, starts none and is only counted. *)
   | Mention_or_thread
       (** A mention starts a turn in channels. A person's reply in a channel
           thread without a mention goes to the host as

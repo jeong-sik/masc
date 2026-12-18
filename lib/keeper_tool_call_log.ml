@@ -232,6 +232,7 @@ let pending_mcp_view : Keeper_mcp_view.t Invocation_table.t =
   Invocation_table.create 8
 let pending_mcp_images : Tool_output.artifact_ref list Invocation_table.t =
   Invocation_table.create 8
+let pending_made_attachments : string list Invocation_table.t = Invocation_table.create 8
 let retained_artifacts_mu = Stdlib.Mutex.create ()
 let with_retained_artifacts_lock f =
   Stdlib.Mutex.lock retained_artifacts_mu;
@@ -246,9 +247,45 @@ let peek_retained_artifacts ~invocation () =
     Option.value ~default:[] (Invocation_table.find_opt pending_retained_artifacts invocation))
 let clear_retained_artifacts ~invocation () =
   with_retained_artifacts_lock (fun () ->
+    Invocation_table.remove pending_made_attachments invocation;
     Invocation_table.remove pending_mcp_view invocation;
     Invocation_table.remove pending_mcp_images invocation;
     Invocation_table.remove pending_retained_artifacts invocation)
+
+let made_attachments_key = "made_attachments"
+
+let made_attachments_of_row row =
+  let id = function
+    | `String raw -> Result.map (fun _sha256 -> raw) (Attachment_store.parse_id raw)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+      Error (made_attachments_key ^ " holds an entry that is not an attachment id")
+  in
+  match row with
+  | `Assoc fields ->
+    (match List.assoc_opt made_attachments_key fields with
+     | None -> Ok []
+     | Some (`List items) ->
+       List.fold_right
+         (fun item acc -> Result.bind acc (fun ids -> Result.map (fun id -> id :: ids) (id item)))
+         items (Ok [])
+     | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) ->
+       Error (made_attachments_key ^ " is not a list"))
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "a tool call row is not an object"
+
+(* The attachments the call stored, as its producer named them. The hook
+   writes them into the row, so a reader never guesses them from the text. *)
+let set_made_attachments ~invocation ids =
+  with_retained_artifacts_lock (fun () ->
+    match ids with
+    | [] -> Invocation_table.remove pending_made_attachments invocation
+    | _ :: _ -> Invocation_table.replace pending_made_attachments invocation ids)
+
+let peek_made_attachments ~invocation () =
+  with_retained_artifacts_lock (fun () ->
+    match Invocation_table.find_opt pending_made_attachments invocation with
+    | Some ids -> ids
+    | None -> [])
 
 let set_mcp_view ~invocation view =
   with_retained_artifacts_lock (fun () ->
@@ -581,6 +618,7 @@ let reset_for_testing () =
   with_pending_board_action_lock (fun () ->
     Invocation_table.reset pending_board_action_evidence);
   with_retained_artifacts_lock (fun () ->
+    Invocation_table.reset pending_made_attachments;
     Invocation_table.reset pending_mcp_view;
     Invocation_table.reset pending_mcp_images;
     Invocation_table.reset pending_retained_artifacts)
@@ -986,6 +1024,7 @@ let log_call
       ?(artifact_refs = [])
       ?mcp_view
       ?(mcp_images = [])
+      ?(made_attachments = [])
       ?composition_tool
       ?skill_reference
       ?composition_run_id
@@ -1022,6 +1061,7 @@ let log_call
   let requires_commit =
     Option.is_some commit_observer || Option.is_some on_committed
     || Option.is_some tool_observation || artifact_refs <> [] || Option.is_some mcp_view || mcp_images <> []
+    || made_attachments <> []
     || Option.exists (fun result -> Tool_result.retained_artifacts result <> []) typed_result
     || (match board_action_evidence with Some (Ok _) -> true | Some (Error _) | None -> false)
   in
@@ -1280,6 +1320,11 @@ let log_call
         | Some target -> [ "file_target", Keeper_file_target.to_yojson target ]
         | None -> []
       in
+      let made_attachments_field =
+        match made_attachments with
+        | [] -> []
+        | ids -> [ made_attachments_key, `List (List.map (fun id -> `String id) ids) ]
+      in
       (* Secret-bearing keys are masked before anything reads the evidence. It
          is stored with the same per-leaf bound as [input] (a receipt's detail
          can quote the payload's stderr); route evidence reads the masked
@@ -1454,6 +1499,7 @@ let log_call
            @ mcp_fields
            @ file_change_evidence_field
            @ file_target_field
+           @ made_attachments_field
            @ execution_evidence_field
            @ composition_fields
            @ skill_reference_field

@@ -152,7 +152,9 @@ let attach ~base_path ~keeper ~name bytes =
       Error error
   in
   match stored with
-  | Ok meta -> Keeper_tool_execution.success_data (Attachment_store.meta_to_wire_json meta)
+  | Ok meta ->
+    Keeper_tool_execution.success_data (Attachment_store.meta_to_wire_json meta)
+    |> Keeper_tool_execution.with_made_attachments [ meta ]
   | Error error ->
     let class_ =
       match error with

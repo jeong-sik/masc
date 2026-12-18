@@ -292,7 +292,7 @@ let evict_block ?base_path ~media_store ~read ~mode ~keeper_name ~eager_budget (
                  record_error_eviction ?base_path ~keeper_name ~mode ~reason:Store_failed ();
                  Agent_core.Types.Text
                    (image_store_failed_placeholder ~reason:"artifact store failed")
-               | Ok handle ->
+               | Ok { Keeper_vision_tool.handle; attachment = _ } ->
                  (match mode with
                   | Store_only ->
                     record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored ();
@@ -431,7 +431,7 @@ let evict_tool_result_images ?base_path ~keeper_name blocks =
                      record_error_eviction ?base_path ~keeper_name ~mode:Store_only
                        ~reason:Store_failed ();
                      refused "artifact store failed"
-                   | Ok handle ->
+                   | Ok { Keeper_vision_tool.handle; attachment = _ } ->
                      record_ok_eviction ?base_path ~keeper_name ~mode:Store_only
                        ~reason:Stored ();
                      Llm_provider.Types.Text

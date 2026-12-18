@@ -138,6 +138,19 @@ val clear_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t 
     commits. A composition executor takes a child call's references as soon
     as the handler returns and carries them to that node's row. *)
 
+val set_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> string list -> unit
+val peek_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> unit -> string list
+(** The attachment ids the exact invocation stored
+    ({!Keeper_tool_execution.made_attachments}). Setting [[]] forgets the ids
+    set before for that invocation. They share the lifetime of the retained
+    references and are cleared by [clear_retained_artifacts] after the row
+    commits. *)
+
+val made_attachments_of_row : Yojson.Safe.t -> (string list, string) result
+(** The attachment ids a committed row says its call stored, in order. A row
+    without the field made none. A malformed field is an error, never an
+    empty list. *)
+
 val set_mcp_view :
   invocation:Agent_core.Tool_contract.Invocation.t -> Keeper_mcp_view.t option -> unit
 val peek_mcp_view :
@@ -384,6 +397,7 @@ val log_call :
   ?artifact_refs:Tool_output.artifact_ref list ->
   ?mcp_view:Keeper_mcp_view.t ->
   ?mcp_images:Tool_output.artifact_ref list ->
+  ?made_attachments:string list ->
   ?composition_tool:string ->
   ?skill_reference:Skill_reference.t ->
   ?composition_run_id:string ->
@@ -461,6 +475,9 @@ val log_call :
     persisted independently of the truncated opaque [output] preview.
     [file_target] is the producer-resolved file of a filesystem tool call,
     persisted as [file_target]; a row without it names no file.
+    [made_attachments] are the attachment ids the call stored, persisted as
+    [made_attachments] and read back with {!made_attachments_of_row}; they
+    force the synchronous append.
     [execution_evidence] is a completed Execute's audit object from
     {!execution_evidence_of_metadata}, recorded as [execution_evidence] after
     the same secret redaction and per-leaf bound as [input]; route evidence

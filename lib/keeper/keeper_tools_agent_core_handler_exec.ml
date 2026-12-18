@@ -147,6 +147,7 @@ let execute_with_observers
            (Board_tool_evidence.of_metadata result.metadata);
          if result.retained_artifacts <> [] then
            Keeper_tool_call_log.set_retained_artifacts ~invocation result.retained_artifacts;
+         Keeper_tool_call_log.set_made_attachments ~invocation result.made_attachments;
          Option.iter
            (fun evidence ->
               Keeper_tool_call_log.set_file_change_evidence

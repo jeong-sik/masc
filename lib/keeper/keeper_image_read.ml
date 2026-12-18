@@ -181,13 +181,14 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
         in
         (* Persist verified bytes as a durable attachment in Attachment_store so
            rotating ephemeral captures never invalidate this conversation. *)
-        let* artifact = Keeper_vision_tool.store_kept ~base_path:config.Workspace.base_path ~keeper_name:meta.name bytes
+        let* stored = Keeper_vision_tool.store_kept ~base_path:config.Workspace.base_path ~keeper_name:meta.name bytes
           |> Result.map_error (fun detail -> Tool_result.Runtime_failure, "artifact_store_failed", detail) in
-        Ok (bytes, media_type, dimensions, Store.to_string artifact)
+        Ok (bytes, media_type, dimensions, stored)
       in
       match prepared with
       | Error (class_, code, detail) -> failed class_ code detail
-      | Ok (bytes, media_type, dimensions, artifact) ->
+      | Ok (bytes, media_type, dimensions, stored) ->
+          let artifact = Store.to_string stored.Keeper_vision_tool.handle in
           let sha256 = Agent_core_sha256.(digest_string bytes |> to_hex) in
           let attachment_id = Attachment_store.id_prefix ^ sha256 in
           let url = Attachment_store.url_of_id attachment_id in
@@ -210,6 +211,10 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
               [ Llm_provider.Types.Text (Yojson.Safe.to_string data)
               ; Llm_provider.Types.image_block ~media_type ~source:(Llm_provider.Types.Base64 (Base64.encode_exn bytes)) ] ()
           |> Keeper_tool_execution.of_tool_result
+          (* A sandbox file becomes an attachment here; an artifact or
+             attachment was already one, so the call only quotes it. *)
+          |> Keeper_tool_execution.with_made_attachments
+               (match source with Path _ -> [ stored.attachment ] | Artifact _ -> [])
 
 let admission_hook ~accepts_image_input = function
   | Agent_core.Hooks.PreToolUse { tool_name = "keeper_image_read"; _ }

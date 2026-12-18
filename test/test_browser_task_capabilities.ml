@@ -114,9 +114,9 @@ let test_impossible_and_explicit () = with_browsers (fun ~ego ->
 let test_invalid_required_actions_reach_no_browser () =
   let config = Masc.Workspace.default_config
       (Filename.concat (Filename.get_temp_dir_name ()) "masc-browser-capability-no-workspace") in
-  let invoke tool fields = Tools.handle ~config ~access:Masc.Lane_addon_sources.Operator_configuration
+  let invoke tool fields = fst (Tools.handle ~config ~access:Masc.Lane_addon_sources.Operator_configuration
       ~principal:(Lane_addon_call_context.Host_actor "browser-capability-tester") ~reserved:[]
-      ~keeper_name:None ~tool ~tool_name:"BrowserTabs" ~start_time:(Tool_timing.start ()) (`Assoc fields) in
+      ~keeper_name:None ~tool ~tool_name:"BrowserTabs" ~start_time:(Tool_timing.start ()) (`Assoc fields)) in
   let refused_as_input result = Tool_result.failure_class result = Some Tool_result.Policy_rejection in
   List.iter (fun (name, value) ->
       check bool name true (refused_as_input (invoke Cap.Tabs ["requiredActions",value])))
@@ -322,12 +322,12 @@ let test_native_input_admission_surface () =
      fail "native-window typing must retain its Page and focus conditions");
   let config=Masc.Workspace.default_config
     (Filename.concat (Filename.get_temp_dir_name ()) "masc-browser-raw-input-no-workspace") in
-  let invoke steps=Tools.handle ~config ~access:Masc.Lane_addon_sources.Operator_configuration
+  let invoke steps=fst (Tools.handle ~config ~access:Masc.Lane_addon_sources.Operator_configuration
     ~principal:(Lane_addon_call_context.Host_actor "browser-input-contract-tester") ~reserved:[]
     ~keeper_name:None ~tool:Cap.Interact ~tool_name:"BrowserInteract" ~start_time:(Tool_timing.start ())
     (`Assoc ["clientId",`String "0c000000-0000-4000-8000-000000000001";
       "action",`String "workflow";"tabId",`Int 1;"expectedUrl",`String "https://fixture.test/";
-      "steps",`List steps]) in
+      "steps",`List steps])) in
   let fill=`Assoc ["method",`String "fill";"selector",`String "#editor";"text",`String "earlier effect"] in
   let raw=`Assoc ["method",`String "keyboard.type";"text",`String "raw"] in
   let safe=`Assoc ["method",`String "keyboard.insertText";"text",`String "literal"] in

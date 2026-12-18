@@ -1070,8 +1070,8 @@ let test_upload_first_ingress_agui_and_history_attachments () =
       ]
   in
   check int "replay emits both KEEPER_ATTACHMENT events" 2 (List.length replayed);
-  (* End-to-end tool_result_attachment_ids reads committed tool-call log,
-     keeps Model_generated and skips User_upload *)
+  (* End-to-end tool_result_attachment_ids reads the committed row's typed
+     made_attachments field. An id the output only quotes is not shown. *)
   let dated_store_root =
     Workspace.dated_store_root (Workspace.default_config base_dir)
   in
@@ -1089,22 +1089,39 @@ let test_upload_first_ingress_agui_and_history_attachments () =
             ; "source_upload", `String uploaded.id
             ]))
     ~wire_outcome:Tool_result.Ok
+    ~made_attachments:[ generated.id ]
     ~duration_ms:10.0
     ~model:"fixture"
     ~execution_id:exec_id
     ~physical_execution_id:exec_id
     ~tool_use_id:"tc-gen-1"
-    ~on_committed:(fun () -> ())
     ();
   let emitted_tool_ids =
     Server_routes_http_keeper_stream.For_testing.tool_result_attachment_ids
-      ~base_path:base_dir
       ~dated_store_root
       ~keeper_name:"alpha"
       ~execution_id:exec_id
   in
-  check (list string) "tool_result_attachment_ids emits generated attachment and skips user upload"
+  check (list string) "the stream shows the file the call stored, not the upload it quoted"
     [ generated.id ] emitted_tool_ids;
+  (* A call that only quotes an id stored nothing. *)
+  let quoting_exec_id = Ids.Execution_id.of_string "exec-quote-1" in
+  Keeper_tool_call_log.log_call
+    ~keeper_name:"alpha"
+    ~tool_name:"keeper_fs_read"
+    ~input:(`Assoc [ "path", `String "notes.md" ])
+    ~output_text:(Yojson.Safe.to_string (`Assoc [ "text", `String generated.id ]))
+    ~wire_outcome:Tool_result.Ok
+    ~duration_ms:10.0
+    ~model:"fixture"
+    ~execution_id:quoting_exec_id
+    ~physical_execution_id:quoting_exec_id
+    ~tool_use_id:"tc-quote-1"
+    ~on_committed:(fun () -> ())
+    ();
+  check (list string) "a quoted id is not a file the call made" []
+    (Server_routes_http_keeper_stream.For_testing.tool_result_attachment_ids
+       ~dated_store_root ~keeper_name:"alpha" ~execution_id:quoting_exec_id);
 
   (* 5c. Chat store non-mangling of binary PNG containing sk-ant-... pattern + history attachments[] synthesis *)
   Keeper_chat_store.append_turn
@@ -1370,12 +1387,12 @@ let test_multi_keeper_identical_ephemeral_capture_isolation () =
   let png_other = sample_png ^ "keeper-a-newer-frame" in
   let handle_a =
     match Keeper_vision_tool.store_frame ~base_path:base_dir ~keeper_name:"keeper-a" png_shared with
-    | Ok h -> h
+    | Ok stored -> stored.Keeper_vision_tool.handle
     | Error err -> fail err
   in
   let handle_b =
     match Keeper_vision_tool.store_frame ~base_path:base_dir ~keeper_name:"keeper-b" png_shared with
-    | Ok h -> h
+    | Ok stored -> stored.Keeper_vision_tool.handle
     | Error err -> fail err
   in
   let sha = Multimodal.Vision_artifact_store.to_string handle_a in

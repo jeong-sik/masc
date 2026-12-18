@@ -2462,6 +2462,10 @@ let test_browser_screenshot_reaches_vision_reader () =
           assert (result.disposition = Tool_result.Completed ());
           let data = match result.data with Some data -> data | None -> failwith "no screenshot metadata" in
           assert (not (String_util.contains_substring result.raw_output encoded));
+          (* The call names the one attachment it stored, from the store's
+             record of the write. *)
+          assert (result.made_attachments
+                  = [ Attachment_store.id_prefix ^ assoc_string "artifact" data ]);
           verify_pointer_receipt "live" data;
           (* A caller with no Keeper workspace gets the observation as text and
              the checked PNG as an image block, and the observation without
@@ -2471,14 +2475,14 @@ let test_browser_screenshot_reaches_vision_reader () =
               ~tool:Masc.Browser_capabilities.Read ~tool_name:"masc_browser_read" ~start_time:(Tool_timing.start ())
               screenshot with
            | Tool_result.Completed {content_blocks=Some [Llm_provider.Types.Text text;
-               Llm_provider.Types.Image {media_type="image/png";source=Base64 image}];data=observed;_} ->
+               Llm_provider.Types.Image {media_type="image/png";source=Base64 image}];data=observed;_}, [] ->
                assert (image=encoded);
                assert (Yojson.Safe.from_string text=observed);
                assert (Yojson.Safe.Util.member "data" observed=`Null);
                assert (Yojson.Safe.Util.member "viewport" observed=viewport);
                assert (Yojson.Safe.Util.(observed |> member "browserSelection" |> member "lane")=`String "live");
                assert (assoc_string "url" observed="https://example.org/form")
-           | Tool_result.Completed _|Deferred _|Failed _ -> failwith "a screenshot without a Keeper did not return its image block");
+           | (Tool_result.Completed _|Deferred _|Failed _), _ -> failwith "a screenshot without a Keeper did not return its image block, or stored one");
           let handle = assoc_string "artifact" data in
           let root_dir = Vt.vision_store_dir ~base_path ~keeper_name:meta.name () in
           (* The test executable adopts the last workspace it opened, which
@@ -2651,7 +2655,7 @@ let test_browser_screenshot_preserves_space () =
         "browserSpace",Browser_lane.ego_space_to_json space]) in
     match result with
     | Error detail -> failwith detail
-    | Ok json ->
+    | Ok (json, _) ->
       assert (Yojson.Safe.Util.member "browserSpace" json=Browser_lane.ego_space_to_json space);
       assert (assoc_string "clientId" json=client_id);
       assert (assoc_string "transport" json="ego_task_space");
@@ -2882,7 +2886,7 @@ let test_native_image_read_artifact_and_authority () =
     let meta = make_meta "native-image-owner" in
     let encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
     let bytes = Base64.decode_exn encoded in
-    let handle = Result.get_ok (Vt.store_frame ~keeper_name:meta.name bytes)
+    let handle = (Result.get_ok (Vt.store_frame ~keeper_name:meta.name bytes)).Vt.handle
       |> Store.to_string in
     let invoke meta args = Masc.Keeper_image_read.handle ~config ~meta ~args () in
     let args = `Assoc ["artifact", `String handle] in
@@ -2916,7 +2920,7 @@ let test_native_image_read_artifact_and_authority () =
     in
     let private_frame_bytes = bytes ^ "private-ephemeral" in
     let private_handle =
-      Result.get_ok (Vt.store_frame ~keeper_name:meta.name private_frame_bytes)
+      (Result.get_ok (Vt.store_frame ~keeper_name:meta.name private_frame_bytes)).Vt.handle
       |> Store.to_string
     in
     expect_error (make_meta "other-image-owner")

@@ -357,6 +357,7 @@ let run ~executable ~base_path ~keeper_name request =
   match outcome with
   | Ok (summary, stored) ->
     Keeper_tool_execution.success (Yojson.Safe.to_string (result_json summary stored))
+    |> Keeper_tool_execution.with_made_attachments (List.map snd stored)
   | Error (Source_unreadable diagnostics) ->
     Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect

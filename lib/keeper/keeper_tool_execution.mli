@@ -48,6 +48,11 @@ type t = private
   ; file_target : Keeper_file_target.t option
       (** The file a completed filesystem tool call named, fixed when it
           executed. [None] for every call that is not a filesystem tool. *)
+  ; made_attachments : string list
+      (** The attachment ids this call's result hands over, in the order the
+          call stored them. Only {!with_made_attachments} adds one, from the
+          store's own record of the write. A reader takes the files a tool
+          made from here, never from ids that appear in its text. *)
   ; already_observed_by : Tool_dispatch.observer_id option
       (** A producer delivered this completion directly to this registration.
           Local to this execution, never derived from tool data or metadata. *)
@@ -128,6 +133,10 @@ val with_retained_artifacts : Tool_output.artifact_ref list -> t -> t
 (** Preserve producer-validated artifact roots in the execution carrier,
     including failed results whose Tool_result payload has no retention field.
     This changes no result data, disposition or effect evidence. *)
+
+val with_made_attachments : Attachment_store.meta list -> t -> t
+(** Name attachments this call stored for its result. This changes no result
+    data, disposition or effect evidence. *)
 
 val with_model_artifact : Tool_output.artifact_ref -> t -> t
 (** Attach the producer's complete public result without changing its effect

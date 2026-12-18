@@ -134,7 +134,7 @@ type identity =
   - 채팅 기록의 Slack 줄은 gateway 가 보낸 사람 판정에 쓴 글쓴이 workspace 를 `sender_workspace_id` 칸에 적는다. 줄의 `workspace_id` 는 배달이 적은 workspace(앱 쪽)라서 쓰지 않는다. 칸이 없는 줄은 `team = None` 이다. 이 칸 전에 쓴 줄이 그렇다.
 - 대시보드 메시지: 턴 길이 보낸 사람의 masc 사람을 확인했으면 `Masc_person`. 계정 없이 도는 설치는 `Operator_console`. 확인하지 못했으면 `Unknown` 이다.
   - chat/stream 과 AG-UI run 두 길은 게이트가 확인한 주체(사람이나 서비스)를 타입으로 받는다(`Server_route.Tool_principal`). 사람이면 chat operation 의 `dashboard_sender` 에 싣는다. 서비스 자격으로 보낸 글은 사람이 없다.
-  - 대화 기록 줄에 이 사람을 적는 일은 1층의 다음 조각이다. 그 전의 줄은 `Unknown` 이다.
+  - 대화 기록 줄은 그 사람을 `dashboard_sender` 칸에 적는다. 칸이 없는 줄은 `Unknown` 이다. 이 칸 전에 쓴 줄과 서비스 자격으로 보낸 줄이 그렇다.
 - 에이전트 세션의 메시지는 `Unknown` 이다. 이름을 아무도 확인하지 않았다.
 - Keeper 가 쓴 글(위임 메시지, 이 Keeper 의 이전 답)은 신원이 아니다. 그 글은 쓴 세션의 기록에서 나왔고, 그 기록을 함께 싣는다(§3.5).
 

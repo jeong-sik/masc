@@ -50,6 +50,7 @@ let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
     external_message_id = None;
     workspace_id = None;
     sender_workspace_id = None;
+    dashboard_sender = None;
     speaker;
     audio = None;
     blocks = None;

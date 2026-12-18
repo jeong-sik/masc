@@ -80,6 +80,7 @@ type scanned_row_fields =
   ; mutable external_message_id : Yojson.Safe.t option
   ; mutable workspace_id : Yojson.Safe.t option
   ; mutable sender_workspace_id : Yojson.Safe.t option
+  ; mutable dashboard_sender : Yojson.Safe.t option
   ; mutable speaker_id : Yojson.Safe.t option
   ; mutable speaker_name : Yojson.Safe.t option
   ; mutable speaker_authority : Yojson.Safe.t option
@@ -113,6 +114,7 @@ let scan_row_fields fields =
     ; external_message_id = None
     ; workspace_id = None
     ; sender_workspace_id = None
+    ; dashboard_sender = None
     ; speaker_id = None
     ; speaker_name = None
     ; speaker_authority = None
@@ -157,6 +159,8 @@ let scan_row_fields fields =
          if Option.is_none acc.workspace_id then acc.workspace_id <- Some value
        | "sender_workspace_id" ->
          if Option.is_none acc.sender_workspace_id then acc.sender_workspace_id <- Some value
+       | "dashboard_sender" ->
+         if Option.is_none acc.dashboard_sender then acc.dashboard_sender <- Some value
        | "speaker_id" ->
          if Option.is_none acc.speaker_id then acc.speaker_id <- Some value
        | "speaker_name" ->
@@ -390,10 +394,38 @@ let parse_json_decoded ~file_path json : parsed_line =
                    ~detail:"speaker_id/speaker_name without speaker_authority";
                  None, Some Missing_speaker_authority)
       in
+      let dashboard_sender, dashboard_sender_error =
+        let refuse detail =
+          (* Only the stream writes this field, from a parsed user id, on a
+             line its route received from a person; any other value is a
+             broken writer. The row stays valid. *)
+          let detail = "dashboard_sender " ^ detail in
+          report_persistence_read_drop
+            ~reason:Read_drop_reason.Invalid_payload
+            ~path:file_path
+            ~detail;
+          None, Some (Invalid_row_contract detail)
+        in
+        match scanned.dashboard_sender with
+        | None -> None, None
+        | Some (`String value) ->
+          (match speaker, speaker_error with
+           | Some { speaker_authority = Owner; _ }, (Some _ | None) ->
+             (match Authz_types.User_id.of_string value with
+              | Ok person -> Some person, None
+              | Error error -> refuse (Authz_id.error_to_string error))
+           | Some { speaker_authority = Keeper | External | Agent_session; _ }, (Some _ | None)
+           | None, None -> refuse "on a line that is not an owner's"
+           (* The speaker's own error was reported and is the row's strict
+              cause; the field is dropped with it. *)
+           | None, Some (_ : strict_decode_cause) -> None, None)
+        | Some (_ : Yojson.Safe.t) -> refuse "is not a string"
+      in
       let strict_decode_error =
-        match surface_error with
-        | Some _ -> surface_error
-        | None -> speaker_error
+        match surface_error, speaker_error with
+        | Some _, (Some _ | None) -> surface_error
+        | None, Some _ -> speaker_error
+        | None, None -> dashboard_sender_error
       in
       let audio =
         match scanned.audio with
@@ -742,7 +774,7 @@ let parse_json_decoded ~file_path json : parsed_line =
                    Some
                      { id; role; content; ts; attachments; tool_call_id; execution_id;
                        tool_call_name; surface; conversation_id;
-                       external_message_id; workspace_id; sender_workspace_id; speaker;
+                       external_message_id; workspace_id; sender_workspace_id; dashboard_sender; speaker;
                        audio; blocks;
                        mentions; turn_ref; reply_capture; failure_kind; stream_lifecycle;
                        approval_lifecycle; delivery_provenance; disposition;

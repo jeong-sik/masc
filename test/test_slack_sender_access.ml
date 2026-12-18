@@ -575,7 +575,7 @@ let a_slack_message_names_its_writer () =
 
 (* ---- who wrote a stored line: Keeper_surface_read.row_writer ---- *)
 
-let append_row (t : F.t) ~id ?sender_workspace_id ~surface ~speaker () =
+let append_row (t : F.t) ~id ?sender_workspace_id ?dashboard_sender ~surface ~speaker () =
   let delivery_key =
     match Keeper_chat_delivery_identity.Request_id.of_string id with
     | Ok request -> Keeper_chat_delivery_identity.Operation request
@@ -583,7 +583,7 @@ let append_row (t : F.t) ~id ?sender_workspace_id ~surface ~speaker () =
   in
   match
     Keeper_chat_store.append_user_message_once ~base_dir:t.base_path ~keeper_name:operator_keeper
-      ~delivery_key ~content:id ~surface ~speaker ?sender_workspace_id ()
+      ~delivery_key ~content:id ~surface ~speaker ?sender_workspace_id ?dashboard_sender ()
   with
   | Ok (_ : Keeper_chat_store.append_once_result) -> ()
   | Error detail -> failf "the row %s was not written: %s" id detail
@@ -604,9 +604,10 @@ let in_slack channel_id =
    keeps the writer's workspace, and each Slack line is asked in its own
    channel, so the channel's guest is a guest there only. The Admin's user id
    written from another workspace (Slack Connect), in a channel no grant names,
-   is no link of the Admin. A
-   line written without the writer's workspace, a dashboard line and the
-   Keeper's own line name nobody a link could find. *)
+   is no link of the Admin. A dashboard line names the person its route
+   verified: the Admin's is the principal's, a member's a linked person's. A
+   line written without the writer's workspace, a dashboard line that kept no
+   person and the Keeper's own line name nobody a link could find. *)
 let a_stored_line_names_its_writer () =
   with_installation (fun t ->
     grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
@@ -626,13 +627,19 @@ let a_stored_line_names_its_writer () =
            { guild_id = Some "1000"; channel_id = "2000"; channel_name = None
            ; parent_channel_id = None; thread_id = None })
       ~speaker:(connector_speaker "55500001111") ();
-    append_row t ~id:"dashboard" ~surface:(Surface_ref.Dashboard { session_id = None })
-      ~speaker:
-        { Keeper_chat_store.speaker_id = None
-        ; speaker_name = None
-        ; speaker_authority = Keeper_chat_store.Owner
-        }
-      ();
+    let dashboard ~id ?sender () =
+      append_row t ~id ?dashboard_sender:sender
+        ~surface:(Surface_ref.Dashboard { session_id = None })
+        ~speaker:
+          { Keeper_chat_store.speaker_id = None
+          ; speaker_name = None
+          ; speaker_authority = Keeper_chat_store.Owner
+          }
+        ()
+    in
+    dashboard ~id:"dashboard" ();
+    dashboard ~id:"dashboard-admin" ~sender:t.admin_user_id ();
+    dashboard ~id:"dashboard-member" ~sender:t.worker_user_id ();
     let rows =
       match
         Keeper_chat_store.load_history_page_result ~base_dir:t.base_path
@@ -653,7 +660,8 @@ let a_stored_line_names_its_writer () =
     check (list string) "each line"
       [ "admin=principal"; "member=linked_person"; "guest-here=guest"
       ; "guest-elsewhere=stranger"; "admin-no-workspace=unknown"; "admin-connect=stranger"
-      ; "discord=stranger"; "dashboard=unknown" ]
+      ; "discord=stranger"; "dashboard=unknown"; "dashboard-admin=principal"
+      ; "dashboard-member=linked_person" ]
       (List.map writer rows);
     match rows with
     | first :: _ ->
@@ -663,6 +671,45 @@ let a_stored_line_names_its_writer () =
 ;;
 
 (* ---- whom a turn works for: Keeper_turn_principal ---- *)
+
+(* A stored person is parsed when the line is read. A value that is not a user
+   id, or one on a line that is not an owner's, is a broken writer: the
+   permissive read keeps the line without it, and the fail-closed read refuses
+   the transcript. *)
+let a_stored_dashboard_person_is_parsed () =
+  with_installation (fun t ->
+    let base_dir = t.base_path and keeper_name = "dashboard-rows" in
+    let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name in
+    let line ~authority sender =
+      Yojson.Safe.to_string
+        (`Assoc
+            [ "id", `String "row"; "role", `String "user"; "ts", `Float 1.0
+            ; "content", `String "hi"; "speaker_authority", `String authority
+            ; "dashboard_sender", sender ])
+    in
+    let read_back row =
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun out -> output_string out (row ^ "\n"));
+      ( Keeper_chat_store.load_all ~base_dir ~keeper_name
+      , Keeper_chat_store.load_all_result ~base_dir ~keeper_name )
+    in
+    let admin = Authz_types.User_id.to_string t.admin_user_id in
+    (match read_back (line ~authority:"owner" (`String admin)) with
+     | [ { Keeper_chat_store.dashboard_sender = Some person; _ } ], Ok [ _ ] ->
+       check string "the owner's line keeps its person" admin
+         (Authz_types.User_id.to_string person)
+     | _ -> fail "the owner's line lost its person");
+    List.iter
+      (fun (label, row) ->
+        match read_back row with
+        | [ { Keeper_chat_store.dashboard_sender = None; _ } ]
+          , Error { Keeper_chat_store.cause = Keeper_chat_store.Invalid_row_contract _; _ } -> ()
+        | _ -> failf "%s was not refused" label)
+      [ "an id that does not parse", line ~authority:"owner" (`String "../x")
+      ; "a number", line ~authority:"owner" (`Int 7)
+      ; "an external line", line ~authority:"external" (`String admin)
+      ])
+;;
 
 let principal_label = function
   | L.Person p -> person p
@@ -919,6 +966,7 @@ let () =
         ; test_case "without accounts" `Quick without_accounts_every_account_is_unknown
         ; test_case "a Slack message's writer" `Quick a_slack_message_names_its_writer
         ; test_case "a stored line" `Quick a_stored_line_names_its_writer
+        ; test_case "a stored dashboard person" `Quick a_stored_dashboard_person_is_parsed
         ] )
     ; ( "principal"
       , [ test_case "who spoke" `Quick the_speaker_decides_the_principal

@@ -1477,6 +1477,7 @@ type turn_submission =
       ; workspace_id : string option
       ; extra_mentions : Keeper_identity.Keeper_id.t list
       ; passive_quote : Keeper_chat_store.passive_quote option
+      ; dashboard_sender : Authz_types.User_id.t option
       }
 
 let queued_turn_failure_kind_to_string = function
@@ -1751,6 +1752,10 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
     match submission with
     | Owner_operation { passive_quote; _ } -> passive_quote
   in
+  let operation_dashboard_sender =
+    match submission with
+    | Owner_operation { dashboard_sender; _ } -> dashboard_sender
+  in
   let queue_operation_id () =
     match submission with
     | Owner_operation { operation_id; _ } ->
@@ -1809,6 +1814,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ?external_message_id
         ?workspace_id
         ?sender_workspace_id:(Keeper_continuation_channel.slack_sender_team_id continuation_channel)
+        ?dashboard_sender:operation_dashboard_sender
         ?passive_quote:operation_passive_quote
         ~extra_mentions:operation_extra_mentions
         ()
@@ -2985,6 +2991,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
           ?workspace_id:source.workspace_id
           ?sender_workspace_id:
             (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
+          ?dashboard_sender:source.dashboard_sender
           ~extra_mentions:source.extra_mentions ()
         |> Result.map (fun _ -> included)) (Ok []) members
     |> Result.map (fun included -> Some (List.rev included))
@@ -3487,6 +3494,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                      ; workspace_id = operation_payload.source.workspace_id
                      ; extra_mentions = operation_payload.source.extra_mentions
                      ; passive_quote = operation_payload.passive_quote
+                     ; dashboard_sender = operation_payload.source.dashboard_sender
                      })
                 ~state
                 ~clock

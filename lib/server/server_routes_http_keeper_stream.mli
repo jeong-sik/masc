@@ -313,6 +313,10 @@ type turn_submission =
       ; passive_quote : Keeper_chat_store.passive_quote option
           (** What the turn quoted from its conversation's passive rows; its
               user row records it. *)
+      ; dashboard_sender : Authz_types.User_id.t option
+          (** The person the route verified as the message's writer
+              ({!Keeper_chat_operation_payload.decoded_source}); its user row
+              records it. *)
       }
 
 val process_single_turn :

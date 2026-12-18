@@ -51,6 +51,7 @@ let row ~id ~role ?tool_call_name ?delivery_provenance ?approval_lifecycle conte
   ; external_message_id = None
   ; workspace_id = None
   ; sender_workspace_id = None
+  ; dashboard_sender = None
   ; speaker = None
   ; audio = None
   ; blocks = None

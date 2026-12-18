@@ -59,8 +59,10 @@ val row_writer :
       kept ([sender_workspace_id]), asked in the line's own channel. A row
       without that workspace reads as [unknown].
     - A Discord connector line is its Discord account.
-    - A dashboard line, a Keeper's line, an agent session's line and a line
-      without a speaker read as [unknown]. *)
+    - A dashboard line is the masc person its route verified, which the row
+      kept ([dashboard_sender]). A dashboard line without one, a Keeper's
+      line, an agent session's line and a line without a speaker read as
+      [unknown]. *)
 
 (** [respond] filters [page.history_messages] to
     rows whose typed [surface] ([Surface_ref.lane_label]) equals

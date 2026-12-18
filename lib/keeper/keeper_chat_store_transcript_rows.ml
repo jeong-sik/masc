@@ -295,6 +295,7 @@ let projected_row_line raw_line (message : chat_message) =
       ?surface:message.surface ?conversation_id:message.conversation_id
       ?external_message_id:message.external_message_id ?workspace_id:message.workspace_id
       ?sender_workspace_id:message.sender_workspace_id
+      ?dashboard_sender:message.dashboard_sender
       ?speaker:message.speaker ?audio:message.audio ?blocks:message.blocks
       ~mentions:message.mentions ?turn_ref:message.turn_ref
       ?failure_kind:message.failure_kind

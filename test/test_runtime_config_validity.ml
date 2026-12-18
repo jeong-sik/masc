@@ -347,6 +347,7 @@ let test_deployment_agent_core_model_catalog_covers_glm_streaming_reasoning () =
            | Delta_field "reasoning_content" -> ()
            | No_streaming_reasoning
            | Delta_field _
+           | Delta_field_either _
            | Delta_field_and_details _
            | Template_parser ->
              failf "%s resolves to a dialect that drops reasoning deltas" label))
@@ -627,6 +628,7 @@ let test_openrouter_seed_runtimes_are_dispatchable () =
                  | Delta_field_and_details "reasoning" -> true
                  | Delta_field_and_details _
                  | Delta_field _
+                 | Delta_field_either _
                  | No_streaming_reasoning
                  | Template_parser -> false)))
       openrouter_seed_runtimes

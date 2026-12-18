@@ -1845,6 +1845,49 @@ let test_openai_chat_replay_field_mirrors_streaming_field () =
     Yojson.Safe.Util.(assistant |> member "reasoning_content" = `Null)
 ;;
 
+(* OpenCode Go streams deepseek-v4.1-flash reasoning under either member, so
+   its row declares both. Replay still writes one member: the first, which is
+   the one the gateway documents. Writing both would send the text twice. *)
+let test_openai_chat_replay_writes_the_first_of_two_declared_members () =
+  let capabilities =
+    { preserving_capabilities with
+      reasoning_streaming_format =
+        Capabilities.Delta_reasoning_field_either
+          { replayed = "reasoning_content"; also_read = "reasoning" }
+    }
+  in
+  let config =
+    Provider_config.make
+      ~kind:OpenAI_compat
+      ~model_id:"model-a"
+      ~base_url:"https://provider.example"
+      ~model_capabilities_override:capabilities
+      ()
+  in
+  let source = source_for_config config in
+  let body =
+    Backend_openai.build_request
+      ~config
+      ~messages:
+        [ with_source
+            source
+            Assistant
+            [ Thinking { content = "replayed"; signature = None }; Text "answer" ]
+        ]
+      ()
+    |> Yojson.Safe.from_string
+  in
+  let assistant = Yojson.Safe.Util.(body |> member "messages" |> to_list |> List.hd) in
+  check_bool
+    "reasoning replays into the first declared member"
+    true
+    Yojson.Safe.Util.(assistant |> member "reasoning_content" |> to_string = "replayed");
+  check_bool
+    "the second declared member is read only, never written"
+    true
+    Yojson.Safe.Util.(assistant |> member "reasoning" = `Null)
+;;
+
 let test_ollama_request_replays_native_thinking_field () =
   let capabilities =
     { preserving_capabilities with thinking_control_format = Ollama_think }
@@ -3399,6 +3442,10 @@ let () =
             "replay field mirrors the streaming field"
             `Quick
             test_openai_chat_replay_field_mirrors_streaming_field
+        ; Alcotest.test_case
+            "replay writes the first of two declared members"
+            `Quick
+            test_openai_chat_replay_writes_the_first_of_two_declared_members
         ; Alcotest.test_case
             "Ollama native boundary"
             `Quick

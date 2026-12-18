@@ -688,6 +688,12 @@ let test_ollama_cloud_openai_compat_streams_reasoning_delta () =
    | CAP.Delta_reasoning_field "reasoning" -> ()
    | CAP.Delta_reasoning_field field ->
      fail (Printf.sprintf "unexpected catalog reasoning stream field: %s" field)
+   | CAP.Delta_reasoning_field_either { replayed; also_read } ->
+     fail
+       (Printf.sprintf
+          "catalog reasoning stream override declared two members: %s|%s"
+          replayed
+          also_read)
    | CAP.Default_reasoning_streaming ->
      fail "catalog reasoning stream override was not applied"
    | CAP.No_reasoning_streaming ->
@@ -709,6 +715,8 @@ let test_ollama_cloud_openai_compat_streams_reasoning_delta () =
           field)
    | RD.Delta_field_and_details _ ->
      fail "ollama cloud OpenAI-compatible should not use reasoning_details streaming"
+   | RD.Delta_field_either _ ->
+     fail "ollama cloud OpenAI-compatible declares one reasoning member"
    | RD.No_streaming_reasoning ->
      fail "ollama cloud OpenAI-compatible reasoning stream field was dropped"
    | RD.Template_parser ->
@@ -924,7 +932,10 @@ let test_declared_reasoning_content_accumulates_as_typed_thinking () =
    | RD.Delta_field "reasoning_content" -> ()
    | RD.Delta_field other ->
      fail ("catalog qwen3.6 row resolved unexpected reasoning delta field: " ^ other)
-   | RD.No_streaming_reasoning | RD.Delta_field_and_details _ | RD.Template_parser ->
+   | RD.No_streaming_reasoning
+   | RD.Delta_field_either _
+   | RD.Delta_field_and_details _
+   | RD.Template_parser ->
      fail "catalog qwen3.6 row must resolve the reasoning_content streaming dialect");
   let parse raw =
     match OW.parse_openai_sse_chunk ~streaming_reasoning:dialect.streaming raw with

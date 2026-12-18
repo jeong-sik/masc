@@ -550,7 +550,9 @@ different from an unwritten key (#37435).
   `reasoning-effort`. `thinking-control-token` (the token string) requires
   `chat-template-token`.
 - `reasoning-streaming-format`: `none`, `default`, `template_parser`,
-  `delta:<field>`, `delta_details:<field>`.
+  `delta:<field>`, `delta:<field>|<field>`, `delta_details:<field>`. The
+  two-member form reads the first member, then the second when the first
+  carries no text; replay writes the first.
 - `anthropic-thinking-control`: `adaptive_default`,
   `adaptive_disabled_through_high`, `adaptive_between_tools`,
   `always_adaptive` (hyphen-joined spellings accepted too). Only for an

@@ -88,17 +88,19 @@ let non_empty_json_string = function
 
 (* The two members OpenAI-compatible chat deltas carry readable reasoning
    under: the DeepSeek-direct [reasoning_content] and the OpenRouter /
-   ollama.com [reasoning]. A catalog row declares exactly one of them and the
-   parser reads only that one; a chunk whose text rides the other member is a
-   misdeclared row, not a second place to look. *)
+   ollama.com [reasoning]. A catalog row declares one of them, or both when
+   its endpoint routes one model to upstreams that spell it differently, and
+   the parser reads only what the row declared; a chunk whose text rides a
+   member the row did not declare is a misdeclared row, not a second place to
+   look. *)
 let documented_reasoning_members = [ "reasoning_content"; "reasoning" ]
 
-(* The documented member other than [declared] that carries non-blank text
-   on this delta, if any. *)
+(* A documented member outside [declared] that carries non-blank text on
+   this delta, if any. *)
 let undeclared_reasoning_member ~declared delta =
   List.find_opt
     (fun member ->
-       (not (String.equal member declared))
+       (not (List.exists (String.equal member) declared))
        &&
        match Json_util.assoc_member_opt member delta with
        | None -> false
@@ -470,10 +472,65 @@ let parse_openai_sse_chunk ~streaming_reasoning data_str : openai_sse_parse_resu
                         (* Absent or only spacing. Text under the other
                            spelling is still the misdeclaration; without it the
                            spacing is this member's own slice. *)
-                        (match undeclared_reasoning_member ~declared:field delta with
+                        (match undeclared_reasoning_member ~declared:[ field ] delta with
                          | Some member ->
                            Reasoning_delta_undeclared_member { declared = field; member }
                          | None -> Reasoning_delta_read (declared, None)))
+                   | Reasoning_dialect.Delta_field_either { replayed; also_read } ->
+                     (* The row declares both members because its endpoint
+                        sends one model's reasoning under either. [replayed]
+                        is read first and [also_read] only when [replayed]
+                        carries no text, so one slice is never read twice and
+                        a malformed second member never fails a delta whose
+                        first member already holds the text. *)
+                     let read_member field =
+                       match Json_util.assoc_member_opt field delta with
+                       | None -> Ok None
+                       | Some value ->
+                         (match non_empty_json_string value with
+                          | Ok _ as ok -> ok
+                          | Error _ ->
+                            Error
+                              (Printf.sprintf
+                                 "malformed_delta_reasoning_field:%s:not_string"
+                                 field))
+                     in
+                     let has_text = function
+                       | Some value -> not (Api_common.string_is_blank value)
+                       | None -> false
+                     in
+                     (match read_member replayed with
+                      | Error reason -> Reasoning_delta_malformed reason
+                      | Ok replayed_value when has_text replayed_value ->
+                        Reasoning_delta_read (replayed_value, None)
+                      | Ok replayed_value ->
+                        (match read_member also_read with
+                         | Error reason -> Reasoning_delta_malformed reason
+                         | Ok also_read_value when has_text also_read_value ->
+                           Reasoning_delta_read (also_read_value, None)
+                         | Ok also_read_value ->
+                           (match
+                              undeclared_reasoning_member
+                                ~declared:[ replayed; also_read ]
+                                delta
+                            with
+                            | Some member ->
+                              Reasoning_delta_undeclared_member
+                                { declared =
+                                    String.concat
+                                      (String.make
+                                         1
+                                         Capability_vocab.reasoning_streaming_field_separator)
+                                      [ replayed; also_read ]
+                                ; member
+                                }
+                            | None ->
+                              (* Only spacing or nothing: the spacing is this
+                                 stream's own slice, under whichever member
+                                 sent it. *)
+                              (match replayed_value with
+                               | Some _ -> Reasoning_delta_read (replayed_value, None)
+                               | None -> Reasoning_delta_read (also_read_value, None)))))
                    | Reasoning_dialect.No_streaming_reasoning
                    | Reasoning_dialect.Template_parser -> Reasoning_delta_read (None, None)
                  in

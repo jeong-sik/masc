@@ -884,6 +884,79 @@ let test_parse_undeclared_reasoning_member_is_typed () =
     Alcotest.fail "expected Openai_undeclared_reasoning_member"
 ;;
 
+(* OpenCode Go routes deepseek-v4.1-flash to upstreams that spell the
+   reasoning member differently. This chunk came from the gateway on
+   2026-12-18, and the attempt failed on it while the row declared only
+   [reasoning_content]. Only its three-letter reasoning text is replaced. *)
+let opencode_upstream_reasoning_chunk =
+  {|{"id":"chatcmpl-704de8c0-a871-4c4c-aa74-a754701e692c","object":"chat.completion.chunk","created":1797586625,"model":"deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":null,"delta":{"reasoning":"The"}}]}|}
+;;
+
+let either_member_row_streaming () =
+  match
+    Llm_provider.Capability_vocab.reasoning_streaming_format_of_string
+      "delta:reasoning_content|reasoning"
+  with
+  | Some (Llm_provider.Capability_vocab.Delta_reasoning_field_either { replayed; also_read })
+    -> RD.Delta_field_either { replayed; also_read }
+  | Some _ | None -> Alcotest.fail "delta:<field>|<field> did not parse to the either form"
+;;
+
+let delta_reasoning_of parsed =
+  match parsed with
+  | OW.Openai_chunk chunk -> chunk.delta_reasoning
+  | OW.Openai_done | OW.Openai_empty | OW.Openai_provider_error _
+  | OW.Openai_parse_failed _
+  | OW.Openai_undeclared_reasoning_member _ -> Alcotest.fail "expected OpenAI chunk"
+;;
+
+let test_parse_either_member_row_reads_both_upstream_spellings () =
+  let streaming_reasoning = either_member_row_streaming () in
+  let parse data = OW.parse_openai_sse_chunk ~streaming_reasoning data in
+  Alcotest.(check (option string))
+    "the chunk that failed in production is read"
+    (Some "The")
+    (delta_reasoning_of (parse opencode_upstream_reasoning_chunk));
+  Alcotest.(check (option string))
+    "the documented member is read"
+    (Some "pondering")
+    (delta_reasoning_of
+       (parse
+          {|{"id":"c-doc","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":"pondering"},"finish_reason":null}]}|}));
+  Alcotest.(check (option string))
+    "a delta carrying both members is read once, first member first"
+    (Some "first")
+    (delta_reasoning_of
+       (parse
+          {|{"id":"c-both","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":"first","reasoning":"second"},"finish_reason":null}]}|}));
+  Alcotest.(check (option string))
+    "spacing under the second member stays the stream's own slice"
+    (Some "\n")
+    (delta_reasoning_of
+       (parse
+          {|{"id":"c-space","model":"deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning":"\n"},"finish_reason":null}]}|}))
+;;
+
+(* The either form names two different members and nothing else. A repeated
+   name or a third name is a typo in the catalog, refused at load. *)
+let test_either_member_declaration_refuses_typos () =
+  let parse = Llm_provider.Capability_vocab.reasoning_streaming_format_of_string in
+  List.iter
+    (fun raw ->
+       match parse raw with
+       | None -> ()
+       | Some _ -> Alcotest.failf "%S should not parse" raw)
+    [ "delta:reasoning|reasoning"
+    ; "delta:reasoning_content|reasoning|thinking"
+    ; "delta:|reasoning"
+    ; "delta:reasoning_content|"
+    ; "delta_details:reasoning_content|reasoning"
+    ];
+  match parse "delta:reasoning_content" with
+  | Some (Llm_provider.Capability_vocab.Delta_reasoning_field "reasoning_content") -> ()
+  | Some _ | None -> Alcotest.fail "a single member still parses to the one-member form"
+;;
+
 (* A blank declared member does not fall through either: the text under the
    other spelling is the same misdeclaration. *)
 let test_parse_blank_declared_member_does_not_fall_through () =
@@ -2823,6 +2896,14 @@ let () =
             "blank declared member does not fall through"
             `Quick
             test_parse_blank_declared_member_does_not_fall_through
+        ; test_case
+            "either-member row reads both upstream spellings"
+            `Quick
+            test_parse_either_member_row_reads_both_upstream_spellings
+        ; test_case
+            "either-member declaration refuses typos"
+            `Quick
+            test_either_member_declaration_refuses_typos
         ; test_case
             "spacing slices stay in reasoning text"
             `Quick

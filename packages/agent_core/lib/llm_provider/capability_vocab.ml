@@ -138,6 +138,10 @@ type reasoning_streaming_format =
   | Default_reasoning_streaming
   | No_reasoning_streaming
   | Delta_reasoning_field of string
+  | Delta_reasoning_field_either of
+      { replayed : string
+      ; also_read : string
+      }
   | Delta_reasoning_field_and_details of string
   | Template_reasoning_streaming
 
@@ -718,7 +722,13 @@ let content_inline_reasoning_of_string raw =
 ;;
 
 let reasoning_streaming_format_values =
-  [ "default"; "none"; "template_parser"; "delta:<field>"; "delta_details:<field>" ]
+  [ "default"
+  ; "none"
+  ; "template_parser"
+  ; "delta:<field>"
+  ; "delta:<field>|<field>"
+  ; "delta_details:<field>"
+  ]
 ;;
 
 let reasoning_streaming_format_syntax =
@@ -727,6 +737,7 @@ let reasoning_streaming_format_syntax =
 
 let reasoning_streaming_delta_prefix = "delta:"
 let reasoning_streaming_delta_details_prefix = "delta_details:"
+let reasoning_streaming_field_separator = '|'
 
 (* Both prefixes name the delta member that carries reasoning text.
    [delta_details:] additionally reads the sibling [reasoning_details] array,
@@ -734,10 +745,35 @@ let reasoning_streaming_delta_details_prefix = "delta_details:"
    item: gpt-5.5 streams [reasoning: null] with the real item in
    [reasoning_details[0]] (live probe 2026-09-10). Declaring [delta:] for such
    a model reads the null text and drops the item. *)
-let delta_field_of_normalized ~prefix normalized =
+let fields_after_prefix ~prefix normalized =
   let prefix_len = String.length prefix in
-  let field = String.sub normalized prefix_len (String.length normalized - prefix_len) in
-  if field = "" || String.contains field ' ' then None else Some field
+  String.sub normalized prefix_len (String.length normalized - prefix_len)
+;;
+
+let delta_member_name field =
+  if field = ""
+     || String.contains field ' '
+     || String.contains field reasoning_streaming_field_separator
+  then None
+  else Some field
+;;
+
+(* [delta:<field>|<field>] declares an endpoint that streams one model's
+   reasoning under either member. OpenCode Go routes deepseek-v4.1-flash to
+   upstreams that send [reasoning_content] or [reasoning] (observed
+   2026-12-16..18: attempts on a row declaring [reasoning_content] failed on
+   [reasoning] chunks with "chatcmpl-<uuid>" ids). The first member is read
+   first and is the one replay writes back. Two names for one member is a
+   typo, not a declaration. *)
+let delta_reasoning_format_of_fields fields =
+  match String.split_on_char reasoning_streaming_field_separator fields with
+  | [ field ] -> Option.map (fun field -> Delta_reasoning_field field) (delta_member_name field)
+  | [ replayed; also_read ] ->
+    (match delta_member_name replayed, delta_member_name also_read with
+     | Some replayed, Some also_read when not (String.equal replayed also_read) ->
+       Some (Delta_reasoning_field_either { replayed; also_read })
+     | Some _, Some _ | None, _ | _, None -> None)
+  | [] | _ :: _ :: _ :: _ -> None
 ;;
 
 let reasoning_streaming_format_of_string raw =
@@ -749,12 +785,13 @@ let reasoning_streaming_format_of_string raw =
     when String.starts_with
            ~prefix:reasoning_streaming_delta_details_prefix
            normalized ->
-    delta_field_of_normalized ~prefix:reasoning_streaming_delta_details_prefix normalized
+    fields_after_prefix ~prefix:reasoning_streaming_delta_details_prefix normalized
+    |> delta_member_name
     |> Option.map (fun field -> Delta_reasoning_field_and_details field)
   | normalized when String.starts_with ~prefix:reasoning_streaming_delta_prefix normalized
     ->
-    delta_field_of_normalized ~prefix:reasoning_streaming_delta_prefix normalized
-    |> Option.map (fun field -> Delta_reasoning_field field)
+    fields_after_prefix ~prefix:reasoning_streaming_delta_prefix normalized
+    |> delta_reasoning_format_of_fields
   | _ -> None
 ;;
 

@@ -97,6 +97,8 @@ let () =
         | Llm_provider.Reasoning_dialect.Delta_field_and_details f ->
           "delta_field_and_details:" ^ f
         | Llm_provider.Reasoning_dialect.Delta_field f -> "delta_field:" ^ f
+        | Llm_provider.Reasoning_dialect.Delta_field_either { replayed; also_read } ->
+          "delta_field_either:" ^ replayed ^ "|" ^ also_read
         | Llm_provider.Reasoning_dialect.No_streaming_reasoning -> "none"
         | Llm_provider.Reasoning_dialect.Template_parser -> "template_parser"));
   Eio_main.run

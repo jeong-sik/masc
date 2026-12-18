@@ -275,6 +275,11 @@ Accepted `reasoning_streaming_format` values are:
 - `none`
 - `template_parser`
 - `delta:<field>` (parse the named streaming delta field as reasoning)
+- `delta:<field>|<field>` (an endpoint that streams one model's reasoning
+  under either member, such as a gateway routing the model to upstreams
+  that spell it differently. The first member is read first and is the one
+  replay writes; the second is read only when the first carries no text.
+  A repeated name or a third name is refused.)
 - `delta_details:<field>` (parse that field *and* the sibling
   `reasoning_details` array). Use it when a model can send the typed item
   without readable text: gpt-5.5 through OpenRouter streams

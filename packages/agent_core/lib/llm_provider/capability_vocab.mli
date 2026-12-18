@@ -126,6 +126,10 @@ type reasoning_streaming_format =
   | Default_reasoning_streaming
   | No_reasoning_streaming
   | Delta_reasoning_field of string
+  | Delta_reasoning_field_either of
+      { replayed : string
+      ; also_read : string
+      }
   | Delta_reasoning_field_and_details of string
   | Template_reasoning_streaming
 
@@ -267,6 +271,10 @@ val reasoning_output_format_of_string : string -> reasoning_output_format option
 val content_inline_reasoning_values : string list
 val content_inline_reasoning_of_string : string -> content_inline_reasoning option
 val reasoning_streaming_format_syntax : string
+
+(** Joins the two members of a [delta:<field>|<field>] declaration. *)
+val reasoning_streaming_field_separator : char
+
 val reasoning_streaming_format_of_string : string -> reasoning_streaming_format option
 val sampling_parameter_values : string list
 val sampling_parameter_of_string : string -> sampling_parameter option

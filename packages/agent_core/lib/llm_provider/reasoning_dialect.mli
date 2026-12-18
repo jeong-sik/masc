@@ -53,6 +53,10 @@ type replay_policy = Reasoning_replay_contract.replay_policy =
 type streaming_reasoning = Reasoning_replay_contract.streaming_reasoning =
   | No_streaming_reasoning
   | Delta_field of string
+  | Delta_field_either of
+      { replayed : string
+      ; also_read : string
+      }
   | Delta_field_and_details of string
   | Template_parser
 

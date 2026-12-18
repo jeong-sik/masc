@@ -435,6 +435,7 @@ let test_lookup_provider_m_qwen3_mtp_explicit_provider () =
      | Reasoning_dialect.Delta_field field ->
        check string "vllm-qwen3-mtp reasoning delta field" "reasoning_content" field
      | Reasoning_dialect.No_streaming_reasoning
+     | Reasoning_dialect.Delta_field_either _
      | Reasoning_dialect.Delta_field_and_details _
      | Reasoning_dialect.Template_parser ->
        fail "vllm-qwen3-mtp should stream reasoning_content as a typed delta field");
@@ -1116,6 +1117,8 @@ let streaming_reasoning_to_string = function
   | Reasoning_dialect.No_streaming_reasoning -> "no_streaming_reasoning"
   | Reasoning_dialect.Template_parser -> "template_parser"
   | Reasoning_dialect.Delta_field actual -> "delta_field:" ^ actual
+  | Reasoning_dialect.Delta_field_either { replayed; also_read } ->
+    "delta_field_either:" ^ replayed ^ "|" ^ also_read
   | Reasoning_dialect.Delta_field_and_details actual ->
     "delta_field_and_details:" ^ actual
 ;;

@@ -22,6 +22,14 @@ type output_wire =
 type streaming_reasoning =
   | No_streaming_reasoning
   | Delta_field of string
+  | Delta_field_either of
+      { replayed : string
+      ; also_read : string
+      }
+  (** The endpoint streams one model's reasoning under either member, because
+      it routes the same model to upstreams that spell it differently.
+      [replayed] is read first and is the member written back on replay;
+      [also_read] is read when [replayed] carries no text. *)
   | Delta_field_and_details of string
   | Template_parser
 [@@deriving show, eq, yojson]

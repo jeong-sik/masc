@@ -11,13 +11,10 @@
 type slack_event = Slack_gateway_state.slack_event
 type trigger_policy = Slack_gateway_state.trigger_policy
 
-(** Which app a connection belongs to, and the bot it speaks as. A Keeper's
-    own app opens only once [auth.test] and [bots.info] named its bot (RFC
+(** Which Keeper's app a connection belongs to, and the bot it speaks as. An
+    app opens only once [auth.test] and [bots.info] named its bot (RFC
     a-keeper-has-its-own-slack-app §3.3 step 2). *)
-type identity =
-  | Shared_identity of { bot_user_id : string option }
-      (** [None] when the shared app's [auth.test] failed: it still opens. *)
-  | Keeper_identity of { keeper_name : string; bot : Slack_app.bot_identity }
+type identity = { keeper_name : string; bot : Slack_app.bot_identity }
 
 val run :
   sw:Eio.Switch.t ->
@@ -39,7 +36,7 @@ val run :
       {!Slack_apps} entry, which connector presence reads; a move to another
       phase announces the change there ({!Slack_apps.set_connection}).
     - Each [hello] is compared with the app table
-      ({!Slack_apps.claim_keeper_hello}, {!Slack_apps.claim_shared_hello}),
+      ({!Slack_apps.claim_keeper_hello}),
       and before each input the loop asks whether another app's [hello]
       closed this one ({!Slack_apps.closed_by_other}); see
       {!For_testing.input_to_step}.
@@ -83,9 +80,8 @@ val run :
        again before every step, so an operator changing it takes effect on the
        next inbound message rather than at the next reconnect.
     2. [Apps_connections_open] effect → {!Slack_rest_client.send} with the
-       app token → fresh WSS URL → {!Discord_wss_connection.connect}. The
-       shared app reconnects after every failure; a Keeper's own app closes
-       on one that does not pass ({!Slack_gateway_state.Close_on_rejection}).
+       app token → fresh WSS URL → {!Discord_wss_connection.connect}. A
+       failure that does not pass ({!Slack_app.retryable}) closes the app.
     3. Reader fiber on the connection's session switch: [read] →
        [Slack_gateway_state.parse_envelope] → [Envelope_received] → [step] →
        run effects ([Send_ack] via [send_text], [Emit_event] via [on_event]).

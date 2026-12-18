@@ -2,9 +2,10 @@
     from Slack's [app_context_changed] and [app_home_opened] events.
 
     Slack's [app_context_changed] may omit [user_id] on bot-token installs.
-    Entries are keyed by [(app, team_id, Some user_id)] when a user id is
-    known and [(app, team_id, None)] as the per-app/workspace fallback. Lookups
-    check the user-scoped key first and fall back to [(app, team_id, None)].
+    Entries are keyed by [(keeper_name, team_id, Some user_id)], the Keeper
+    naming its app, when a user id is known and [(keeper_name, team_id, None)]
+    as the per-app/workspace fallback. Lookups check the user-scoped key first
+    and fall back to [(keeper_name, team_id, None)].
     Updating with an empty entity list clears the target slot; capacity is
     bounded by LRU eviction rather than wall-clock expiry. *)
 
@@ -25,23 +26,23 @@ val length : t -> int
 
 val update :
   t ->
-  app:Slack_app.t ->
+  keeper_name:string ->
   team_id:string option ->
   ?user_id:string ->
   Slack_gateway_state.app_context_entity list ->
   unit
-(** Store [entities] for [(app, team_id, user_id)]. When [user_id] is omitted
-    or blank, updates the [(app, team_id)] fallback slot. When [entities] is
+(** Store [entities] for [(keeper_name, team_id, user_id)]. When [user_id] is omitted
+    or blank, updates the [(keeper_name, team_id)] fallback slot. When [entities] is
     empty, removes that slot instead of storing an empty entry. *)
 
 val lookup :
   t ->
-  app:Slack_app.t ->
+  keeper_name:string ->
   team_id:string option ->
   user_id:string ->
   Slack_gateway_state.app_context_entity list
-(** Resolve the cached viewing context for [(app, team_id, user_id)], checking
-    the exact user key first and falling back to [(app, team_id, None)].
+(** Resolve the cached viewing context for [(keeper_name, team_id, user_id)], checking
+    the exact user key first and falling back to [(keeper_name, team_id, None)].
     Returns [[]] when no cached viewing context exists. *)
 
 val clear : t -> unit

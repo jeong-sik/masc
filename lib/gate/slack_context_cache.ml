@@ -2,13 +2,13 @@
 
 module Key = struct
   type t =
-    { app : Slack_app.t
+    { keeper_name : string
     ; team_id : string option
     ; user_id : string option
     }
 
   let compare a b =
-    match Slack_app.compare a.app b.app with
+    match String.compare a.keeper_name b.keeper_name with
     | 0 ->
       (match Option.compare String.compare a.team_id b.team_id with
        | 0 -> Option.compare String.compare a.user_id b.user_id
@@ -71,9 +71,9 @@ let evict_lru_one_locked t =
   | Some (key, _) -> t.entries <- Key_map.remove key t.entries
   | None -> ()
 
-let update t ~app ~team_id ?user_id entities =
+let update t ~keeper_name ~team_id ?user_id entities =
   let key =
-    { Key.app
+    { Key.keeper_name
     ; team_id = non_empty_opt team_id
     ; user_id = non_empty_opt user_id
     }
@@ -99,19 +99,19 @@ let touch_and_read_locked t key =
       Key_map.add key { entry with last_used_seq = t.next_seq } t.entries;
     Some entry.entities
 
-let lookup t ~app ~team_id ~user_id =
+let lookup t ~keeper_name ~team_id ~user_id =
   let team_id = non_empty_opt team_id in
   let user_id = non_empty_opt (Some user_id) in
   with_mu t (fun () ->
     let exact =
       match user_id with
-      | Some _ -> touch_and_read_locked t { Key.app; team_id; user_id }
+      | Some _ -> touch_and_read_locked t { Key.keeper_name; team_id; user_id }
       | None -> None
     in
     match exact with
     | Some entities -> entities
     | None ->
-      (match touch_and_read_locked t { Key.app; team_id; user_id = None } with
+      (match touch_and_read_locked t { Key.keeper_name; team_id; user_id = None } with
        | Some entities -> entities
        | None -> []))
 

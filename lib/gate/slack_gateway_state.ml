@@ -180,14 +180,10 @@ type input =
   | Identity_rejected of Slack_app.identity_rejection
 
 type ignored_reason =
-  | Unbound_channel
   | Bot_echo
   | Observational_event
   | Empty_message
   | Oversized_message
-  | Keeper_has_own_app
-      (** A shared-app row names a Keeper whose own app receives instead
-          (RFC a-keeper-has-its-own-slack-app §3.4). *)
   | Sender_not_linked
   | Sender_not_allowed
   | Sender_unjudged
@@ -235,12 +231,9 @@ let parse_trigger_policy raw =
   | other -> Error (Printf.sprintf "unknown trigger_policy: %S" other)
 ;;
 
-type retry_rule = Always_retry | Close_on_rejection
-
 type config =
   { trigger_policy : trigger_policy
   ; bot_user_id : string option
-  ; retry_rule : retry_rule
   }
 
 type t =
@@ -364,11 +357,11 @@ let step t ~now_mono input =
     (t, [ Open_wss { url } ])
   | Awaiting_hello, Apps_connections_open_failed { error } -> (
     let detail = Slack_app.call_error_to_string error in
-    match t.config.retry_rule, Slack_app.retryable error with
-    | Always_retry, (true | false) | Close_on_rejection, true ->
+    match Slack_app.retryable error with
+    | true ->
       let t, delay = enter_reconnect_pending t ~now_mono ~reason:detail in
       (t, Schedule_backoff { delay_ms = delay } :: log `Warn ("apps.connections.open failed: " ^ detail))
-    | Close_on_rejection, false ->
+    | false ->
       (* RFC a-keeper-has-its-own-slack-app §3.3: a wrong or revoked
          app-level token is not retried forever. [Close_wss] closes a socket
          a reconnect left behind. *)

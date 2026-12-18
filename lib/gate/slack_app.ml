@@ -1,14 +1,3 @@
-type t =
-  | Shared
-  | Keeper_app of { keeper_name : string }
-
-let compare a b =
-  match a, b with
-  | Shared, Shared -> 0
-  | Shared, Keeper_app _ -> -1
-  | Keeper_app _, Shared -> 1
-  | Keeper_app { keeper_name = a }, Keeper_app { keeper_name = b } -> String.compare a b
-
 type slack_api_error =
   | Auth_rejected of string
   | Missing_scope
@@ -63,7 +52,7 @@ let call_error_to_string = function
 
 type identity_rejection =
   | App_id_mismatch
-  | Same_app_as of t
+  | Same_app_as of { keeper_name : string }
   | Hello_without_app_id
 
 type close_reason =
@@ -96,7 +85,7 @@ let call_error_equal a b =
 let identity_rejection_equal a b =
   match a, b with
   | App_id_mismatch, App_id_mismatch | Hello_without_app_id, Hello_without_app_id -> true
-  | Same_app_as a, Same_app_as b -> compare a b = 0
+  | Same_app_as a, Same_app_as b -> String.equal a.keeper_name b.keeper_name
   | ( (App_id_mismatch | Same_app_as _ | Hello_without_app_id)
     , (App_id_mismatch | Same_app_as _ | Hello_without_app_id) ) ->
     false
@@ -109,17 +98,15 @@ let close_reason_equal a b =
   | (Rejected _ | Identity _ | Gateway_unavailable), (Rejected _ | Identity _ | Gateway_unavailable) ->
     false
 
-let app_to_string = function
-  | Shared -> "the shared app"
-  | Keeper_app { keeper_name } -> "the app of Keeper " ^ keeper_name
+let app_of keeper_name = "the app of Keeper " ^ keeper_name
 
 let close_reason_to_string = function
   | Gateway_unavailable -> "no Slack gateway is running for this app"
   | Rejected error -> "refused: " ^ call_error_to_string error
   | Identity App_id_mismatch ->
     "the app-level token and the bot token belong to different Slack apps"
-  | Identity (Same_app_as other) ->
-    "the same Slack app is already open as " ^ app_to_string other
+  | Identity (Same_app_as { keeper_name }) ->
+    "the same Slack app is already open as " ^ app_of keeper_name
   | Identity Hello_without_app_id -> "Slack's hello named no app id"
 
 type token_kind = App_token | Bot_token
@@ -140,60 +127,39 @@ type keeper_app_state =
 type refusal =
   | Invalid_file of string
   | Missing_token of token_kind
-  | Same_token_as of t
-  | Rows_unreadable of Channel_gate_binding_store.binding_store_error
-
-type not_started =
-  | Rows_remain of { channels : string list; direct_messages : string list }
-  | Refused of refusal
+  | Same_token_as of { keeper_name : string }
 
 type keeper_app_entry =
-  | Not_started of not_started
+  | Not_started of refusal
   | Started of keeper_app_state
-
-type keeper_route = Shared_rows | Own_app
 
 let token_kind_to_string = function
   | App_token -> "app_token"
   | Bot_token -> "bot_token"
 
-let not_started_to_string = function
-  | Rows_remain { channels; direct_messages } ->
-    let named label = function
-      | [] -> []
-      | _ :: _ as ids -> [ label ^ " " ^ String.concat ", " ids ]
-    in
-    "shared-app binding rows still name this Keeper ("
-    ^ String.concat "; " (named "channels" channels @ named "direct messages of" direct_messages)
-    ^ ")"
-  | Refused (Invalid_file detail) -> "the app file is not valid: " ^ detail
-  | Refused (Missing_token kind) -> "the app file has no " ^ token_kind_to_string kind
-  | Refused (Same_token_as other) -> "a token is the same as " ^ app_to_string other ^ "'s"
-  | Refused (Rows_unreadable error) ->
-    "the binding rows are unreadable: "
-    ^ Channel_gate_binding_store.binding_store_error_to_string error
+let refusal_to_string = function
+  | Invalid_file detail -> "the app file is not valid: " ^ detail
+  | Missing_token kind -> "the app file has no " ^ token_kind_to_string kind
+  | Same_token_as { keeper_name } -> "a token is the same as " ^ app_of keeper_name ^ "'s"
 
 type unreachable =
+  | No_app_file
+  | App_not_started of refusal
   | App_verifying
   | App_closed of close_reason
 
 let unreachable_to_string = function
+  | No_app_file -> "the Keeper has no Slack app of its own"
+  | App_not_started refusal -> "the Keeper's Slack app did not start: " ^ refusal_to_string refusal
   | App_verifying -> "the Keeper's Slack app is not verified yet"
   | App_closed reason -> "the Keeper's Slack app is closed: " ^ close_reason_to_string reason
 
 type token_error =
   | Slack_disabled
-  | Shared_token_unset
   | Slack_config_invalid of string
   | App_unreachable of unreachable
-  | Shared_route_missing
-  | Shared_route_unreadable of Channel_gate_binding_store.binding_store_error
 
 let token_error_to_string = function
   | Slack_disabled -> "Slack connector disabled by [slack] enabled=false"
-  | Shared_token_unset -> "SLACK_BOT_TOKEN is unset or empty"
-  | Shared_route_missing -> "no matching Slack binding for this reply"
-  | Shared_route_unreadable error ->
-    Channel_gate_binding_store.binding_store_error_to_string error
   | Slack_config_invalid detail -> "Slack configuration rejected: " ^ detail
   | App_unreachable reason -> unreachable_to_string reason

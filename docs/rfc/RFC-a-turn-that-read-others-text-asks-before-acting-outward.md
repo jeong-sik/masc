@@ -132,7 +132,9 @@ type identity =
   - 주인공이 스레드에 쓴 글도 칸이 없을 수 있다. 채우지 않으면 `team = None` 이 되어 주인공의 글이 `Unknown` 으로 읽힌다. user id 만으로 연결을 찾지 않는다. 연결은 workspace 와 user id 의 쌍이기 때문이다.
   - 물어도 모르면 `team = None` 이다. Slack Connect 채널에서 앱이 설치된 workspace 로 채우면 틀린다. 그 값으로는 채우지 않는다.
   - 채팅 기록의 Slack 줄은 gateway 가 보낸 사람 판정에 쓴 글쓴이 workspace 를 `sender_workspace_id` 칸에 적는다. 줄의 `workspace_id` 는 배달이 적은 workspace(앱 쪽)라서 쓰지 않는다. 칸이 없는 줄은 `team = None` 이다. 이 칸 전에 쓴 줄이 그렇다.
-- 대시보드 메시지: 턴 길이 보낸 사람의 masc 사람을 확인했으면 `Masc_person`. 계정 없이 도는 설치는 `Operator_console`. 1층에서 대시보드 턴 길이 보낸 사람을 싣는지 확인한다(확인 필요). 싣지 못하면 `Unknown` 이다.
+- 대시보드 메시지: 턴 길이 보낸 사람의 masc 사람을 확인했으면 `Masc_person`. 계정 없이 도는 설치는 `Operator_console`. 확인하지 못했으면 `Unknown` 이다.
+  - chat/stream 과 AG-UI run 두 길은 게이트가 확인한 주체(사람이나 서비스)를 타입으로 받는다(`Server_route.Tool_principal`). 사람이면 chat operation 의 `dashboard_sender` 에 싣는다. 서비스 자격으로 보낸 글은 사람이 없다.
+  - 대화 기록 줄에 이 사람을 적는 일은 1층의 다음 조각이다. 그 전의 줄은 `Unknown` 이다.
 - 에이전트 세션의 메시지는 `Unknown` 이다. 이름을 아무도 확인하지 않았다.
 - Keeper 가 쓴 글(위임 메시지, 이 Keeper 의 이전 답)은 신원이 아니다. 그 글은 쓴 세션의 기록에서 나왔고, 그 기록을 함께 싣는다(§3.5).
 
@@ -147,7 +149,7 @@ type principal =
 
 | 말한 사람 | 주인공 |
 |---|---|
-| 대시보드(`Owner`) | 턴 길이 확인한 masc 사람이면 `Person`. 계정 없는 설치면 `Operator`. 그 밖은 `Nobody` |
+| 대시보드(`Owner`) | operation 의 `dashboard_sender` 가 있으면 그 `Person`. 계정 없는 설치면 `Operator`. 그 밖(서비스 자격)은 `Nobody` |
 | Slack 사람(`External`), 계정을 쓰는 설치 | 턴을 열 때 게이트와 같은 판정(`Slack_sender_access.decide`)을 다시 해서 `Linked_and_allowed p` 면 `Person p`. 메시지가 기다리는 사이 연결이 풀렸으면 `Nobody` |
 | Slack 사람, 계정 없는 설치. Discord 사람. user id 가 없는 화자 | `Nobody`. 아무도 확인하지 않았다 |
 | 에이전트 세션 | `Nobody` |
@@ -167,7 +169,6 @@ type principal =
 - 실을 칸이 아직 없는 경우는 `Nobody` 로 둔다. 모르는 주인공을 사람으로 채우지 않는다.
   - Keeper 가 보낸 메시지: 보낸 쪽이 주인공을 싣는 일은 3층이다.
   - 운영 Keeper 의 예약 회차: 예약 줄에 주인공을 적는 일은 3층이다.
-  - 계정을 쓰는 설치에서 운영 Keeper 가 받은 대시보드 메시지: 턴 길이 보낸 사람을 싣는 일은 1층의 다음 조각이다.
 
 판정할 때 zone 을 한 번 읽고, 그 한 장면에서 세션 기록의 신원마다 처지를 정한다.
 

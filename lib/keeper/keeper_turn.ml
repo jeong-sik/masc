@@ -944,6 +944,7 @@ let run_keeper_invocation_turn_admitted_inner
                                       | None -> None)
 		                                ~woken_by:[]
 		                                ?person_caller
+		                                ?dashboard_sender:source.dashboard_sender
 		                                ~turn_kind:Turn_record.Direct
                                 ~repetition_execution
 		                                ~skill_snapshot

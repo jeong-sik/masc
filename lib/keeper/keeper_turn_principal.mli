@@ -20,15 +20,17 @@ val slack_route_decision :
 val speaker :
   walk_owner:Keeper_turn_driver.walk_owner ->
   input_speaker:Keeper_input_speaker.t ->
+  dashboard_sender:Authz_types.User_id.t option ->
   accounts_off:(unit -> bool) ->
   channel_person:(unit -> Authz_types.User_id.t option) ->
   Authz_types.User_id.t Outside_text_laws.speaker
 (** Who spoke, as the laws name it.
     - A person's Keeper runs only its owner's turns, so a dashboard message,
       a channel message, an autonomous wake and a resume are the owner's.
-    - On any other Keeper a dashboard message is the console's when the
-      installation runs without accounts ([accounts_off]) and nobody's
-      otherwise: the dashboard route does not yet say which person sent it.
+    - On any other Keeper a dashboard message is the person the route
+      verified as its writer ([dashboard_sender]). Without one it is the
+      console's when the installation runs without accounts
+      ([accounts_off]) and nobody's otherwise.
       A channel message is the person [channel_person] names, or an
       unverified one. An autonomous wake and a resume are nobody's.
     - A message from another Keeper carries no principal yet, and an agent
@@ -47,6 +49,7 @@ val of_turn :
   keeper_name:string ->
   walk_owner:Keeper_turn_driver.walk_owner ->
   turn_speaker:turn_speaker ->
+  dashboard_sender:Authz_types.User_id.t option ->
   continuation_channel:Keeper_continuation_channel.t option ->
   principal
 (** {!speaker} with the zone read for what it asks: the installation runs

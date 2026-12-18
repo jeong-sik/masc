@@ -18,6 +18,7 @@ let plain_handler : Http_server_eio.request_handler = fun _request _reqd -> ()
 let state_handler : Server_route.state_handler = fun _state _request _reqd -> ()
 let token_handler : Server_route.token_handler = fun _state _token _request _reqd -> ()
 let actor_handler : Server_route.actor_handler = fun _state _actor _request _reqd -> ()
+let principal_handler : Server_route.principal_handler = fun _state _principal _request _reqd -> ()
 
 let single_route routes =
   match Router.routes routes with
@@ -80,6 +81,12 @@ let kinds : (string * (Router.t -> Router.t) * Route_access.t) list =
         "/x"
         actor_handler
     , Route_access.Tool_actor { tool_name = "masc_lane_evidence" } )
+  ; ( "tool_principal: the access of tool_actor"
+    , Server_route.post
+        (Server_route.Tool_principal { tool_name = "masc_keeper_turn" })
+        "/x"
+        principal_handler
+    , Route_access.Tool_actor { tool_name = "masc_keeper_turn" } )
   ; ( "self_authenticated"
     , Server_route.get
         (Server_route.Self_authenticated Route_access.Mcp_transport)

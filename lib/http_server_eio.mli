@@ -524,6 +524,14 @@ module Router : sig
       -> (state -> string -> Httpun.Request.t -> Http_reqd.t -> unit)
       -> request_handler
 
+    (** The same check as {!with_tool_actor_auth}. The handler gets the
+        principal that authorised the tool call as the gate resolved it, a
+        person or a service. *)
+    val with_tool_principal_auth
+      :  tool_name:string
+      -> (state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit)
+      -> request_handler
+
     (** Redirects a request that names a loopback alias to the canonical
         loopback host, and hands any other request to the handler. It checks no
         credential. The redirect keeps the admitted authority's scheme and
@@ -543,6 +551,10 @@ module Router : sig
     (** The [string] is the principal that authorised the tool call. *)
     type actor_handler =
       state -> string -> Httpun.Request.t -> Http_reqd.t -> unit
+
+    (** The principal that authorised the tool call, as the gate resolved it. *)
+    type principal_handler =
+      state -> Authz_types.Principal.t -> Httpun.Request.t -> Http_reqd.t -> unit
 
     (** The type parameter is the handler the kind wraps. The handler of a kind
         that wraps nothing sees the request itself. *)
@@ -570,6 +582,9 @@ module Router : sig
       | Tool : { tool_name : string } -> state_handler auth
       | Tool_observation : { tool_name : string } -> state_handler auth
       | Tool_actor : { tool_name : string } -> actor_handler auth
+      | Tool_principal : { tool_name : string } -> principal_handler auth
+          (** The access of [Tool_actor]. The handler gets the principal
+              itself, for a route that must know a person from a service. *)
       | Self_authenticated :
           Route_access.self_authenticated_reason
           -> request_handler auth

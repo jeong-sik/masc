@@ -307,15 +307,18 @@ let admission (cfg : config) = function
   | App_mention _ -> Turn  (* An app_mention is, by definition, a mention. *)
   | Reaction_added { message_author_id; user_id; _ } ->
     (* A reaction on this app's own message is said to the Keeper (RFC
-       a-keeper-uses-slack-to-the-full §3.3). Of the policies only
-       [User_only] narrows it, as for a direct message. *)
+       a-keeper-uses-slack-to-the-full §3.3). [User_only] narrows it to
+       that person, as for a direct message. [Mention_only] closes it: a
+       reaction mentions no one, so under that policy it is only counted
+       (user decision 2026-12-18). *)
     let on_own_message =
       Option.fold ~none:false ~some:(is_self cfg.bot_user_id) message_author_id
       && not (is_self cfg.bot_user_id user_id)
     in
     (match cfg.trigger_policy with
      | User_only id -> turn_if (on_own_message && String.equal user_id id)
-     | All | Mention_only | Mention_or_thread -> turn_if on_own_message)
+     | Mention_only -> Not_a_turn
+     | All | Mention_or_thread -> turn_if on_own_message)
   | Agent_session_stopped _ ->
     (* The policy chooses which messages start turns. The stop button is not
        a message: it reaches only work that answers its own thread. *)

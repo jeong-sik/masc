@@ -31,8 +31,9 @@
 
     A person's reaction on a message the app's bot wrote is a turn, answered
     in that message's thread ({!Server_slack_reaction_turn}, RFC
-    a-keeper-uses-slack-to-the-full §3.3). A guest's is not taken, and a
-    reactor turned away is told nothing. A reaction on any other message is
+    a-keeper-uses-slack-to-the-full §3.3), except under [mention_only]. A
+    guest's is not taken, and a reactor turned away is told nothing. A
+    reaction on any other message, or any reaction under [mention_only], is
     only counted.
 
     Off by default: with neither shared token the shared app does not start

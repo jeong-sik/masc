@@ -387,6 +387,8 @@ type gateway_effect =
     messages. *)
 type trigger_policy =
   | Mention_only
+      (** Only a mention starts a turn in channels. A reaction, even on the
+          app's own message, starts none and is only counted. *)
   | Mention_or_thread
       (** A mention starts a turn in channels. A person's reply in a channel
           thread without a mention goes to the host as

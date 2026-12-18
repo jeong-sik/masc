@@ -687,11 +687,6 @@ let format_surface_presence (p : Gate_surface.surface_presence) : string =
     | Gate_surface.Discord { workspace_id = Some guild_id; channel_id = None } ->
         Printf.sprintf "discord server %s" guild_id
     | Gate_surface.Discord { workspace_id = None; channel_id = None } -> "discord"
-    | Gate_surface.Slack { channel_id = Some channel; _ } ->
-        Printf.sprintf "slack #%s" channel
-    | Gate_surface.Slack { workspace_id = Some team_id; channel_id = None } ->
-        Printf.sprintf "slack direct messages %s" team_id
-    | Gate_surface.Slack { workspace_id = None; channel_id = None } -> "slack"
     | Gate_surface.Slack_app { workspace_id } ->
         Printf.sprintf "slack app %s" workspace_id
     | Gate_surface.Gate { channel; channel_id = Some channel_id } ->
@@ -1987,7 +1982,7 @@ let prepare_prompt_internal
       (fun (p : Gate_surface.surface_presence) ->
         match p.surface with
         | Gate_surface.Dashboard -> false
-        | Gate_surface.Discord _ | Gate_surface.Slack _ | Gate_surface.Slack_app _
+        | Gate_surface.Discord _ | Gate_surface.Slack_app _
         | Gate_surface.Gate _
           ->
             true)

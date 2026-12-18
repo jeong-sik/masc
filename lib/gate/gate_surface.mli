@@ -1,7 +1,8 @@
 (** Gate_surface — typed connector surface identity.
 
     A surface is one lane a keeper can hear from or speak to: the
-    dashboard, a bound Discord/Slack channel, or any other connector
+    dashboard, a bound Discord channel, the Keeper's own Slack app, or any
+    other connector
     speaking the generic gate protocol. Presence is derived from the current
     connector registry, not from persisted chat labels.
 
@@ -14,9 +15,6 @@ type t =
   | Discord of { workspace_id : string option; channel_id : string option }
       (** A server row of the binding store is [workspace_id = Some guild_id]
           with no channel: the Keeper reaches every channel of that server. *)
-  | Slack of { workspace_id : string option; channel_id : string option }
-      (** A direct-messages row is [workspace_id = Some team_id] with no
-          channel: the Keeper hears every DM to the app in that workspace. *)
   | Slack_app of { workspace_id : string }
       (** The Keeper's own Slack app in [workspace_id]: it reaches every
           channel it is a member of and every DM to that app (RFC
@@ -56,6 +54,6 @@ val connected_surfaces_for_keeper :
     tracked). A failed binding-store read is retained in [failures] while
     healthy connector surfaces remain available; it is never projected as an
     empty binding list. Connector entries come from
-    {!Channel_gate_connector.all}, so only connectors registered in
+    {!Channel_gate_connector.all_rows}, so only connectors registered in
     this process (server startup) are visible. Sorted for stable
     prompt rendering. *)

@@ -19,10 +19,6 @@ let surface_pp fmt (s : Surface.t) =
       Format.fprintf fmt "Discord{ws=%s;ch=%s}"
         (Option.value workspace_id ~default:"-")
         (Option.value channel_id ~default:"-")
-  | Surface.Slack { workspace_id; channel_id } ->
-      Format.fprintf fmt "Slack{ws=%s;ch=%s}"
-        (Option.value workspace_id ~default:"-")
-        (Option.value channel_id ~default:"-")
   | Surface.Slack_app { workspace_id } ->
       Format.fprintf fmt "Slack_app{ws=%s}" workspace_id
   | Surface.Gate { channel; channel_id } ->
@@ -42,7 +38,6 @@ let test_current_variant_labels () =
   let cases =
     [ Surface.Dashboard, "dashboard"
     ; Surface.Discord { workspace_id = None; channel_id = Some "d1" }, "discord"
-    ; Surface.Slack { workspace_id = None; channel_id = Some "s1" }, "slack"
     ; Surface.Slack_app { workspace_id = "T1" }, "slack"
     ; Surface.Gate { channel = "openclaw"; channel_id = Some "g1" }, "openclaw"
     ]
@@ -96,7 +91,7 @@ let with_binding_store entries f =
     f
 
 let register_discord () =
-  Channel_gate_connector.register (module Channel_gate_discord_state)
+  Channel_gate_connector.register_rows (module Channel_gate_discord_state)
 
 let test_dashboard_always_present () =
   register_discord ();
@@ -196,46 +191,9 @@ let test_bound_channels_blank_keeper_is_empty () =
            ~keeper_name:"surface-keeper"
          |> Result.get_ok))
 
-(* RFC a-slack-app-is-one-keepers-agent §3.1: a Slack direct-messages row
-   names the workspace and no channel, the way a Discord server row names the
-   server. The row lives beside the Slack bindings under the base path.
-   Registering Slack is global for this process, so this case runs last. *)
-
-let test_direct_messages_row_listed_as_a_workspace_surface () =
-  Channel_gate_connector.register (module Channel_gate_slack_state);
-  let dir = Filename.temp_dir "gate-surface-base" "" in
-  Adopted_workspace.with_adopted (Some dir) @@ fun () ->
-  Fun.protect
-    ~finally:(fun () -> remove_tree dir)
-    (fun () ->
-      (match
-         Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"
-           ~keeper_name:"surface-keeper" ~actor_name:"test"
-       with
-       | Ok _ -> ()
-       | Error detail -> fail detail);
-      let snapshot =
-        Surface.connected_surfaces_for_keeper ~keeper_name:"surface-keeper"
-      in
-      check int "no presence failures" 0 (List.length snapshot.failures);
-      check bool "the workspace's DM row is a surface" true
-        (List.mem
-           { Surface.surface =
-               Surface.Slack { workspace_id = Some "T123"; channel_id = None }
-           ; alive = false
-           }
-           snapshot.surfaces);
-      check bool "another Keeper does not get it" false
-        (List.exists
-           (fun (p : Surface.surface_presence) ->
-              match p.surface with
-              | Surface.Slack _ | Surface.Slack_app _ -> true
-              | Surface.Dashboard | Surface.Discord _ | Surface.Gate _ -> false)
-           (Surface.connected_surfaces_for_keeper ~keeper_name:"other-keeper")
-             .surfaces))
-
-(* RFC a-keeper-has-its-own-slack-app §3.6: an Own_app Keeper surfaces its
-   own Slack app with liveness from its own app's socket, not the shared one. *)
+(* RFC a-keeper-has-its-own-slack-app §3.6: a Keeper surfaces its own Slack
+   app with liveness from its own app's socket. Registering Slack is global
+   for this process, so this case runs last. *)
 let test_own_slack_app_listed_with_own_liveness () =
   Channel_gate_connector.register (module Channel_gate_slack_state);
   (* Earlier presence cases leave the Discord connector registered, so
@@ -258,7 +216,7 @@ let test_own_slack_app_listed_with_own_liveness () =
            (fun (p : Surface.surface_presence) ->
               match p.surface with
               | Surface.Slack_app _ -> true
-              | Surface.Dashboard | Surface.Discord _ | Surface.Slack _ | Surface.Gate _ -> false)
+              | Surface.Dashboard | Surface.Discord _ | Surface.Gate _ -> false)
            verifying.surfaces);
       let bot : Slack_app.bot_identity =
         { bot_user_id = "UOWN"; team_id = "T999"; bot_app_id = "A999"; bot_name = None; team_name = None }
@@ -273,8 +231,7 @@ let test_own_slack_app_listed_with_own_liveness () =
            ; alive = true
            }
            opened.surfaces);
-      Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name = "own-keeper" })
-        Slack_gateway_state.Disconnected;
+      Slack_apps.set_connection ~keeper_name:"own-keeper" Slack_gateway_state.Disconnected;
       let dropped = Surface.connected_surfaces_for_keeper ~keeper_name:"own-keeper" in
       check bool "disconnected own app surface is offline" true
         (List.mem
@@ -282,42 +239,6 @@ let test_own_slack_app_listed_with_own_liveness () =
            ; alive = false
            }
            dropped.surfaces))
-
-let test_corrupt_dm_file_preserves_slack_channel_surfaces () =
-  Channel_gate_connector.register (module Channel_gate_slack_state);
-  let dir = Filename.temp_dir "gate-surface-dm-corrupt" "" in
-  Adopted_workspace.with_adopted (Some dir) @@ fun () ->
-  Fun.protect
-    ~finally:(fun () -> remove_tree dir)
-    (fun () ->
-      (match
-         Channel_gate_slack_state.bind ~channel_id:"C123"
-           ~keeper_name:"surface-keeper" ~actor_name:"test"
-       with
-       | Ok _ -> ()
-       | Error detail -> fail detail);
-      let dm_path =
-        Filename.concat
-          (Filename.dirname (Slack_apps.apps_dir ~base_path:dir))
-          Channel_gate_slack_dm_binding.filename
-      in
-      Yojson.Safe.to_file dm_path (`Assoc [ ("bad", `Int 1) ]);
-      let snapshot =
-        Surface.connected_surfaces_for_keeper ~keeper_name:"surface-keeper"
-      in
-      check bool "healthy Slack channel surface is preserved" true
-        (List.mem
-           { Surface.surface =
-               Surface.Slack { workspace_id = None; channel_id = Some "C123" }
-           ; alive = false
-           }
-           snapshot.surfaces);
-      match snapshot.failures with
-      | [ failure ] ->
-        check string "DM read failure is reported for slack" "slack"
-          failure.connector_id
-      | failures ->
-        failf "expected one slack failure, got %d" (List.length failures))
 
 let test_discord_not_connected_without_run_loop () =
   check bool "no gateway => not connected" false
@@ -342,11 +263,7 @@ let () =
             test_binding_failure_is_not_empty_presence;
           test_case "discord not connected without run loop" `Quick
             test_discord_not_connected_without_run_loop;
-          test_case "a Slack DM row is a workspace surface" `Quick
-            test_direct_messages_row_listed_as_a_workspace_surface;
-          test_case "an Own_app Keeper lists its Slack app with own liveness" `Quick
+          test_case "a Keeper lists its own Slack app with own liveness" `Quick
             test_own_slack_app_listed_with_own_liveness;
-          test_case "corrupt Slack DM file preserves healthy channel surfaces"
-            `Quick test_corrupt_dm_file_preserves_slack_channel_surfaces;
         ] );
     ]

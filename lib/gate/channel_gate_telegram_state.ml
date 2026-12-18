@@ -46,7 +46,7 @@ let credential_source_of :
   | `Env -> Credential_env
   | `None -> Credential_none
 
-let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
+let read ?(audit_limit = 10) () : Channel_gate_connector.snapshot * Channel_gate_connector.rows =
   let binding_read =
     Store.read_bindings_result store
     |> Result.map_error Store.binding_store_error_to_string
@@ -96,19 +96,13 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
           ~some:(fun n -> `Intlit (Int64.to_string n)) next_offset
     | Not_configured | Starting | Degraded _ -> `Null, `Null
   in
-  { available
+  ( { available
   ; connected
   ; stale = false
   ; error
-  ; binding_read
-  ; target_rows = Channel_gate_connector.Channel_rows
-  ; binding_store_path = binding_store_path ()
-  ; audit_path = binding_audit_path ()
-  ; recent_audit = Store.read_recent_audit store ~limit:audit_limit
   ; updated_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ())
   ; bot_token_present = Some configured
   ; credential_source = Some (credential_source_of credential_source)
-  ; workspace_id = None
   ; imessage = None
   ; imessage_config = None
   ; runtime = Channel_gate_connector.Polling config_state
@@ -120,13 +114,23 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
       ]
   ; descriptor_details = []
   }
+  , { binding_read
+    ; target_rows = Channel_gate_connector.Channel_rows
+    ; binding_store_path = binding_store_path ()
+    ; audit_path = binding_audit_path ()
+    ; recent_audit = Store.read_recent_audit store ~limit:audit_limit
+    } )
 
-let status_json ?audit_limit () =
-  Channel_gate_connector.snapshot_status_json ~channel (snapshot ?audit_limit ())
+let snapshot () = fst (read ())
 
-let connector_json ?audit_limit () =
-  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel
-    (snapshot ?audit_limit ())
+let status_json () =
+  let snapshot, rows = read () in
+  Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
+
+let connector_json () =
+  let snapshot, rows = read () in
+  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel ~rows
+    snapshot
 
 let resolve_keeper_for_channel_result ~channel_id =
   Result.map (fun bindings -> Option.map (fun (binding:Store.binding) -> binding.keeper_name)

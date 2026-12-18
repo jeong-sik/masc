@@ -6,7 +6,6 @@ type bind_target =
       { target : Binding.target
       ; stance : Binding.stance
       }
-  | Slack_direct_messages of { team_id : string }
 
 type bind =
   { target : bind_target
@@ -16,7 +15,6 @@ type bind =
 type unbind_target =
   | Shared_channel_id of string
   | Discord_target of Binding.target
-  | Slack_direct_messages_team of string
 
 type unbind =
   { subject : unbind_target
@@ -44,13 +42,10 @@ let string_field fields name =
 type body_shape =
   | Channel_only
   | Discord_body
-  | Slack_body
 
 let body_shape connector_id =
   if String.equal connector_id Channel_gate_discord_state.connector_id
   then Discord_body
-  else if String.equal connector_id Channel_gate_slack_state.connector_id
-  then Slack_body
   else Channel_only
 ;;
 
@@ -60,7 +55,6 @@ let refuse_unread_fields ~connector_id ~shape fields =
   let unread =
     match shape with
     | Discord_body -> []
-    | Slack_body -> [ "trigger"; "unmentioned" ]
     | Channel_only -> [ "target_kind"; "target_id"; "trigger"; "unmentioned" ]
   in
   match List.find_opt (fun name -> List.mem_assoc name fields) unread with
@@ -91,8 +85,6 @@ let discord_target =
       | "server" -> Ok (Binding.Server id)
       | _ -> Error "target_kind must be channel or server")
 ;;
-
-let slack_kind_error = "target_kind must be channel or direct_messages"
 
 let stance_of_fields fields =
   let* trigger = string_field fields "trigger" in
@@ -133,19 +125,6 @@ let parse_bind ~connector_id json =
     let* stance = stance_of_fields fields in
     let* keeper_name = keeper_name_of fields in
     Ok { target = Discord_row { target; stance }; keeper_name }
-  | Slack_body ->
-    let* target =
-      target_of_fields
-        ~channel:(fun id -> Shared_channel id)
-        ~of_kind:(fun ~kind ~id ->
-          match kind with
-          | "channel" -> Ok (Shared_channel id)
-          | "direct_messages" -> Ok (Slack_direct_messages { team_id = id })
-          | _ -> Error slack_kind_error)
-        fields
-    in
-    let* keeper_name = keeper_name_of fields in
-    Ok { target; keeper_name }
   | Channel_only ->
     let* channel_id = string_field fields "channel_id" in
     (match channel_id with
@@ -169,18 +148,6 @@ let parse_unbind ~connector_id json =
   | Discord_body ->
     let* target = discord_target fields in
     Ok { subject = Discord_target target; expected_keeper_name }
-  | Slack_body ->
-    let* subject =
-      target_of_fields
-        ~channel:(fun id -> Shared_channel_id id)
-        ~of_kind:(fun ~kind ~id ->
-          match kind with
-          | "channel" -> Ok (Shared_channel_id id)
-          | "direct_messages" -> Ok (Slack_direct_messages_team id)
-          | _ -> Error slack_kind_error)
-        fields
-    in
-    Ok { subject; expected_keeper_name }
   | Channel_only ->
     let* channel_id = string_field fields "channel_id" in
     (match channel_id with

@@ -773,11 +773,7 @@ if [ "$HTTP_MODE" = "true" ]; then
     fi
     echo "  Executable: $SELECTED_EXE" >&2
     echo "  MASC dir: $RESOLVED_BASE_PATH/.masc" >&2
-    if [ -n "${MASC_HTTP_BASE_URL:-}" ]; then
-        echo "  MCP endpoint: ${MASC_HTTP_BASE_URL%/}/mcp" >&2
-    else
-        echo "  MCP endpoint: /mcp (set MASC_HTTP_BASE_URL for an absolute origin)" >&2
-    fi
+    echo "  MCP endpoint: /mcp (absolute origin: transport.http_base_url of runtime.toml)" >&2
     echo "  MCP Accept: application/json, text/event-stream" >&2
     launch_from_base_path "$SELECTED_EXE" start --host="$HOST" --port="$PORT" --base-path="$RESOLVED_BASE_PATH"
 else

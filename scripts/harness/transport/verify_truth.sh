@@ -36,7 +36,7 @@ fetch_transport_health_json() {
   local body=""
   for _ in {1..25}; do
     if body="$(curl -fsS --max-time 5 "${auth_args[@]}" \
-      "${MASC_HTTP_BASE_URL}/api/v1/dashboard/transport-health" 2>/dev/null)" &&
+      "${TRANSPORT_BASE_URL}/api/v1/dashboard/transport-health" 2>/dev/null)" &&
       jq -e '.streamable_http and .http2' \
         <<<"$body" >/dev/null 2>&1; then
       printf '%s\n' "$body"
@@ -59,13 +59,13 @@ probe_h2c() {
   local mcp_probe health_probe status version
   mcp_probe="$(curl --http2-prior-knowledge -sS --max-time 3 -o /dev/null \
     -w '%{http_code} %{http_version}' -X POST "${auth_args[@]}" \
-    "${MASC_HTTP_BASE_URL}/mcp" \
+    "${TRANSPORT_BASE_URL}/mcp" \
     -H "Content-Type: application/json" \
     -H "Accept: application/json, text/event-stream" \
     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"transport-truth-h2","version":"1.0"}}}' \
     2>/dev/null || true)"
   health_probe="$(curl --http2-prior-knowledge -sS --max-time 3 -o /dev/null \
-    -w '%{http_code} %{http_version}' "${MASC_HTTP_BASE_URL}/health" \
+    -w '%{http_code} %{http_version}' "${TRANSPORT_BASE_URL}/health" \
     2>/dev/null || true)"
   status="$(awk '{print $1}' <<<"$mcp_probe")"
   version="$(awk '{print $2}' <<<"$health_probe")"
@@ -88,7 +88,7 @@ probe_h2c() {
 probe_mcp_post() {
   local status
   status="$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' -X POST "${auth_args[@]}" \
-    "${MASC_HTTP_BASE_URL}/mcp" \
+    "${TRANSPORT_BASE_URL}/mcp" \
     -H "Content-Type: application/json" \
     -H "Accept: application/json, text/event-stream" \
     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"transport-truth-http","version":"1.0"}}}' \
@@ -129,7 +129,7 @@ compare_truth() {
   fi
 }
 
-health_json="$(curl -fsS --max-time 5 "${auth_args[@]}" "${MASC_HTTP_BASE_URL}/health")"
+health_json="$(curl -fsS --max-time 5 "${auth_args[@]}" "${TRANSPORT_BASE_URL}/health")"
 if jq -e '.version and .paths and .startup' <<<"$health_json" >/dev/null; then
   pass "/health returns structured server health"
 else

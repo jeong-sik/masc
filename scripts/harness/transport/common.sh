@@ -13,15 +13,14 @@ MASC_HTTP_PORT="${MASC_HTTP_PORT:-$(harness_pick_free_port)}"
 # gets a free port in its own runtime.toml, so it stays off an operator's
 # listener instead of skipping with bind_failed.
 TRANSPORT_HTTPS_PORT="$(harness_pick_free_port)"
-# Issue #8423: `MASC_HTTP_BASE_URL` is the documented name the OCaml
-# server reads (server_bootstrap_http.ml, env_config_core.ml). Transport
-# harness scripts use that same name directly so the probed endpoint matches
-# the configured server endpoint.
-MASC_HTTP_BASE_URL="${MASC_HTTP_BASE_URL:-http://127.0.0.1:${MASC_HTTP_PORT}}"
+# The address the harness probes. A server the harness starts reads the same
+# address from transport.http_base_url of its runtime.toml; the server reads
+# no variable for it.
+TRANSPORT_BASE_URL="${TRANSPORT_BASE_URL:-http://127.0.0.1:${MASC_HTTP_PORT}}"
 
 export ROOT_DIR
 export MASC_HTTP_PORT
-export MASC_HTTP_BASE_URL
+export TRANSPORT_BASE_URL
 
 PASS=0
 FAIL=0
@@ -71,25 +70,25 @@ cleanup_transport_server() {
 }
 
 ensure_server() {
-  if curl -fsS --max-time 2 "${MASC_HTTP_BASE_URL}/health/live" >/dev/null 2>&1; then
+  if curl -fsS --max-time 2 "${TRANSPORT_BASE_URL}/health/live" >/dev/null 2>&1; then
     local ready_deadline=$(( $(date +%s) + 25 ))
     while [[ "$(date +%s)" -lt "$ready_deadline" ]]; do
-      if curl -fsS --max-time 2 "${MASC_HTTP_BASE_URL}/health/ready" >/dev/null 2>&1; then
+      if curl -fsS --max-time 2 "${TRANSPORT_BASE_URL}/health/ready" >/dev/null 2>&1; then
         return 0
       fi
       sleep 1
     done
-    echo "ERROR: MASC server did not become ready on ${MASC_HTTP_BASE_URL}" >&2
+    echo "ERROR: MASC server did not become ready on ${TRANSPORT_BASE_URL}" >&2
     exit 1
   fi
   if [[ "${MASC_TRANSPORT_AUTOSTART:-1}" != "1" ]]; then
-    echo "ERROR: MASC server not running on ${MASC_HTTP_BASE_URL}" >&2
+    echo "ERROR: MASC server not running on ${TRANSPORT_BASE_URL}" >&2
     echo "Set MASC_TRANSPORT_AUTOSTART=1 or start a server manually." >&2
     exit 2
   fi
 
-  if [[ "$MASC_HTTP_BASE_URL" != "http://127.0.0.1:${MASC_HTTP_PORT}" ]]; then
-    echo "ERROR: cannot autostart a local fixture for the configured MASC_HTTP_BASE_URL" >&2
+  if [[ "$TRANSPORT_BASE_URL" != "http://127.0.0.1:${MASC_HTTP_PORT}" ]]; then
+    echo "ERROR: cannot autostart a local fixture for the configured TRANSPORT_BASE_URL" >&2
     exit 2
   fi
   local server_exe
@@ -99,7 +98,8 @@ ensure_server() {
   # The server reads the TLS port from runtime.toml only, so the file is
   # written before anything runs on the base path.
   harness_seed_server_config "$ROOT_DIR" "$TRANSPORT_SERVER_BASE_PATH"
-  printf '\n[transport]\nhttps_port = %s\n' "$TRANSPORT_HTTPS_PORT" \
+  printf '\n[transport]\nhttps_port = %s\nhttp_base_url = "%s"\n' \
+    "$TRANSPORT_HTTPS_PORT" "$TRANSPORT_BASE_URL" \
     >>"$TRANSPORT_SERVER_BASE_PATH/.masc/config/runtime.toml"
 
   # The isolated server is auth-required. A health probe does not prove MCP or
@@ -133,7 +133,7 @@ ensure_server() {
   trap cleanup_transport_server EXIT
 
   if ! harness_wait_for_health "$MASC_HTTP_PORT" 25; then
-    echo "ERROR: transport harness server failed to become healthy on ${MASC_HTTP_BASE_URL}" >&2
+    echo "ERROR: transport harness server failed to become healthy on ${TRANSPORT_BASE_URL}" >&2
     harness_print_log_tail "$TRANSPORT_SERVER_LOG_FILE"
     exit 1
   fi
@@ -160,7 +160,7 @@ probe_observer_sse() {
     args+=(-H "Authorization: Bearer ${token}")
   fi
   metadata="$(curl -sN --max-time 2 "$@" "${args[@]}" -o /dev/null \
-    -w '%{http_code} %{size_download} %{content_type}' "${MASC_HTTP_BASE_URL}/mcp?sse_kind=observer")" || rc=$?
+    -w '%{http_code} %{size_download} %{content_type}' "${TRANSPORT_BASE_URL}/mcp?sse_kind=observer")" || rc=$?
   [[ "$rc" = 0 || "$rc" = 28 ]] || return 1
   read -r code received media <<<"$metadata"
   case "$code" in

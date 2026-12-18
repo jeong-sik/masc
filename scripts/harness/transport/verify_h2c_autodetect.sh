@@ -33,7 +33,7 @@ listener_mode=""
 for _ in {1..25}; do
   transport_health_json="$(
     curl -fsS --max-time 5 "${auth_args[@]}" \
-      "${MASC_HTTP_BASE_URL}/api/v1/dashboard/transport-health" 2>/dev/null || true
+      "${TRANSPORT_BASE_URL}/api/v1/dashboard/transport-health" 2>/dev/null || true
   )"
   listener_mode="$(
     jq -er '.http2.listener_mode' <<<"$transport_health_json" 2>/dev/null || true
@@ -51,7 +51,7 @@ fi
 pass "HTTP listener reports auto mode"
 
 # Test 1: HTTP/1.1 always works
-if curl -sf --max-time 5 --http1.1 "${MASC_HTTP_BASE_URL}/health" >/dev/null 2>&1; then
+if curl -sf --max-time 5 --http1.1 "${TRANSPORT_BASE_URL}/health" >/dev/null 2>&1; then
   pass "HTTP/1.1 health check"
 else
   fail "HTTP/1.1 health check" "failed"
@@ -64,7 +64,7 @@ h2pk_proto="fail"
 for _ in {1..5}; do
   if h2pk_attempt="$(
     curl -sf --max-time 5 -o /dev/null -w '%{http_version}' \
-      --http2-prior-knowledge "${MASC_HTTP_BASE_URL}/health" 2>/dev/null
+      --http2-prior-knowledge "${TRANSPORT_BASE_URL}/health" 2>/dev/null
   )"; then
     h2pk_proto="$h2pk_attempt"
     if [[ "$h2pk_proto" == "2" || "$h2pk_proto" == "2.0" ]]; then
@@ -87,7 +87,7 @@ fi
 h2_mcp_code="transport_error"
 for _ in {1..5}; do
   if h2_mcp_attempt="$(
-    curl -sS --max-time 5 --http2-prior-knowledge -X POST "${MASC_HTTP_BASE_URL}/mcp" \
+    curl -sS --max-time 5 --http2-prior-knowledge -X POST "${TRANSPORT_BASE_URL}/mcp" \
       -H 'Content-Type: application/json' \
       -H 'Accept: application/json, text/event-stream' \
       "${auth_args[@]}" \
@@ -117,7 +117,7 @@ fi
 pids=()
 success=0
 for _ in 1 2 3 4; do
-  curl -sf --max-time 5 --http1.1 "${MASC_HTTP_BASE_URL}/health" >/dev/null 2>&1 &
+  curl -sf --max-time 5 --http1.1 "${TRANSPORT_BASE_URL}/health" >/dev/null 2>&1 &
   pids+=($!)
 done
 for pid in "${pids[@]}"; do
@@ -134,7 +134,7 @@ fi
 # /health reads the listener state directly; transport-health is a cached
 # snapshot, so it is not reread here.
 tls_health_json="$(
-  curl -fsS --max-time 5 "${MASC_HTTP_BASE_URL}/health" 2>/dev/null || printf '%s' "$transport_health_json"
+  curl -fsS --max-time 5 "${TRANSPORT_BASE_URL}/health" 2>/dev/null || printf '%s' "$transport_health_json"
 )"
 https_status="$(jq -er '.https_listener.status' <<<"$tls_health_json" 2>/dev/null || echo missing)"
 https_port="$(jq -er '.https_listener.port' <<<"$tls_health_json" 2>/dev/null || true)"

@@ -119,7 +119,7 @@ bot_token = "xoxb-..."
 
 - `slack` 칸은 새 버전을 깐 뒤에 넣는다. 옛 버전은 모르는 칸이 있으면 서버가 뜨지 않는다.
 - 비밀 파일의 규칙과 서버가 뜨지 않는 경우는 GitHub 로그인과 같다([account-server-setup.md](account-server-setup.md) 1절).
-- 서버에 `MASC_HTTP_BASE_URL` 이 있으면 Slack 안내 메시지에 연결 화면 주소가 들어간다. 없으면 「masc 대시보드의 계정 → Slack에서 연결 코드를 받아 이 앱에 DM으로 보내 주세요」라고만 쓴다.
+- `runtime.toml` 에 `transport.http_base_url` 이 있으면 Slack 안내 메시지에 연결 화면 주소가 들어간다. 없으면 「masc 대시보드의 계정 → Slack에서 연결 코드를 받아 이 앱에 DM으로 보내 주세요」라고만 쓴다.
 
 ## 5. 내 Slack 계정 잇기
 

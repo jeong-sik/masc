@@ -314,7 +314,7 @@ HTTP/1.1 연결 설정은 `Server_bootstrap_http.h1_config` 가 만들고 cleart
 라우팅, 인증, credential I/O보다 먼저 `Server_request_authority`가 요청의
 authority를 한 번만 분류한다. HTTP/1.1은 case-insensitive `Host` 필드 전체를
 읽어 `Missing | Single authority | Multiple | Malformed | Untrusted`로 닫고,
-configured bind identity 또는 명시된 base URL(`MASC_HTTP_BASE_URL`, 없으면 runtime.toml
+configured bind identity 또는 명시된 base URL(runtime.toml
 `transport.http_base_url`) identity와 일치하는
 `Single`만 request fiber에 바인딩한다. 바인딩 값은 `(scheme, authority,
 trust_class)`를 함께 보존한다. HTTP/2는 `:authority`만 authority 원천으로 쓰며

@@ -82,7 +82,6 @@ client_title = "MASC"
 `https://masc.example.org/oauth/masc-client.json`을 열어 HTTP 200 응답과
 동일한 주소의 `client_id`가 담긴 JSON을 확인하세요. 프록시가 로그인 화면으로
 보내거나 다른 주소로 연결하면 인증 서버가 문서를 읽지 못합니다.
-기존 `MASC_HTTP_BASE_URL` 환경변수가 설정돼 있으면 그 주소가 우선합니다.
 공개 HTTPS 도메인이 없거나 `cimd_enabled = false`이면 문서 경로는 404를
 반환합니다. 로컬 전용 환경에서도 저장된 앱이나 동적 등록을 쓸 수 있습니다.
 
@@ -208,18 +207,18 @@ Keeper 하나가 계정 여럿을 가질 수 있습니다.
 <접속한 masc 주소>/api/v1/keepers/oauth/callback
 ```
 
-일반 서비스는 요청이 들어온 주소를 그대로 따릅니다. `MASC_HTTP_BASE_URL` 에
-터널 공개 주소가 들어 있더라도 대시보드나 TUI 를 `http://127.0.0.1:<port>` 로
+일반 서비스는 요청이 들어온 주소를 그대로 따릅니다. `runtime.toml` 의
+`transport.http_base_url` 에 터널 공개 주소가 들어 있더라도 대시보드나 TUI 를 `http://127.0.0.1:<port>` 로
 열면 `http://127.0.0.1:<port>/api/v1/keepers/oauth/callback` 을 쓰고, 공개
 `https://` 주소로 열면 그 공개 콜백을 씁니다. 요청 맥락이 없을 때는
-`MASC_HTTP_BASE_URL` (없으면 바인딩 주소)을 씁니다. 대시보드의 `앱 설정`
+`transport.http_base_url` (없으면 바인딩 주소)을 씁니다. 대시보드의 `앱 설정`
 창이 해당 서비스가 실제로 쓸 콜백 주소를 그대로 보여줍니다.
 
 **Slack은 등록한 HTTPS를 먼저 사용합니다.** HTTPS가 없으면 이 컴퓨터에서
 `http://127.0.0.1` 또는 `http://localhost`로 연 대시보드의 콜백을 사용할 수 있습니다.
 Slack은 두 호스트를 별도로 취급합니다. 앱 설정에 표시된 포트와 경로까지 복사하세요.
 Calendly는 계속 HTTPS 콜백이 필요합니다. 원격으로 연결할 때는 MASC에 실제로
-도달하는 HTTPS 주소를 `MASC_HTTP_BASE_URL`로 설정하세요.
+도달하는 HTTPS 주소를 `runtime.toml` 의 `[transport] http_base_url` 에 적으세요.
 
 **1. Slack**
 

@@ -120,7 +120,9 @@ val start :
     state is kept inside the browser URL only. The consent window is given as
     [expires_in], its length in seconds, so a reader on another clock waits
     it out without comparing clocks. The window starts when discovery and
-    any registration are complete.
+    any registration are complete. [client] says which of the three the
+    consent names, so a screen can offer {!record_client_document_refused}
+    only for the document.
 
     Nothing is written here yet -- an operator who closes the browser leaves no
     trace on this side. A client registered for that login stays registered at
@@ -264,6 +266,38 @@ val reject_callback :
     a CIMD login whose provider also offers dynamic client registration, [iss]
     passed RFC 9207 verification, and the per-provider CIMD rejection marker
     was persisted. *)
+
+type client_document_refusal =
+  | No_login_awaiting
+      (** No attempt with this id is waiting for consent here: unknown,
+          already admitted, finished or past its window. *)
+  | Not_the_client_document
+      (** The attempt names a registered or operator app, not masc's
+          document. *)
+  | No_registration_fallback
+      (** The provider takes no dynamic registration, so recording the
+          refusal would leave the next login with no client at all. *)
+  | Record_failed of string
+
+val client_document_refusal_message : client_document_refusal -> string
+
+val record_client_document_refused :
+  base_path:string -> now:float -> keeper:string -> provider_id:string ->
+  account:Keeper_oauth_account.t -> attempt_id:string ->
+  (unit, client_document_refusal) result
+(** The operator saw the provider refuse masc's client document at its own
+    authorize page, which never sends the browser back (RFC 6749 4.1.2.1).
+    Recorded as the per-provider CIMD rejection a refused callback records,
+    so the next login registers with the provider. The attempt has to still
+    await consent, use masc's document and come from a provider that offers
+    dynamic registration; it is left waiting, and the next start for the
+    same Keeper and provider supersedes it. A CIMD login that later completes,
+    or a disconnect, clears the record.
+
+    The attempt is read under the pending table's lock and the record is
+    written after it. A callback for the same attempt that completes in
+    between clears the record first and this writes it again; the next login
+    then registers, which still signs in. *)
 
 type revocation =
   | Revoke_not_published

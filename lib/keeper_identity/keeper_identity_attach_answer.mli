@@ -18,6 +18,18 @@ type subject =
   ; provider_label : string
   }
 
+(** Which client the sign-in names to the provider. *)
+type sign_in_client =
+  | Client_document
+      (** masc's published Client ID Metadata Document: the provider reads
+          the client from masc's public URL. A provider that cannot read it
+          stops on its own page and never sends the browser back, so only
+          the operator sees the refusal. *)
+  | Registered_as of string
+      (** masc registered itself with the provider under this name for this
+          sign-in. *)
+  | Operator_app  (** The app the operator filed for this account. *)
+
 type t =
   | Attached of { subject : subject; tool_count : int; message : string }
       (** The catalog is written, with this many tools. *)
@@ -26,9 +38,7 @@ type t =
       ; authorize_url : string
       ; attempt_id : string
       ; expires_in_sec : float
-      ; registration_client_name : string option
-            (** Present when masc registered itself with the provider under
-                this name for this sign-in. *)
+      ; client : sign_in_client
       }
       (** Open [authorize_url] within [expires_in_sec]; the attachment is
           written when the provider sends the browser back to masc. *)

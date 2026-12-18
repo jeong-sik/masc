@@ -7,6 +7,11 @@ type subject =
   ; provider_label : string
   }
 
+type sign_in_client =
+  | Client_document
+  | Registered_as of string
+  | Operator_app
+
 type t =
   | Attached of { subject : subject; tool_count : int; message : string }
   | Sign_in_at of
@@ -14,7 +19,7 @@ type t =
       ; authorize_url : string
       ; attempt_id : string
       ; expires_in_sec : float
-      ; registration_client_name : string option
+      ; client : sign_in_client
       }
 
 (* Field names, written once for both directions. *)
@@ -28,7 +33,14 @@ let message_field = "message"
 let authorize_url_field = "authorize_url"
 let attempt_id_field = "attempt_id"
 let expires_in_field = "expires_in"
+let client_field = "client"
 let registration_client_name_field = "registration_client_name"
+
+(* The client kind is one closed word; the registered name travels beside it
+   only for the kind that has one. *)
+let client_document_kind = "document"
+let registered_kind = "registered"
+let operator_app_kind = "operator_app"
 
 let subject_fields { keeper; provider; account; provider_label } =
   [ keeper_field, `String keeper
@@ -45,7 +57,7 @@ let to_json = function
          ; tool_count_field, `Int tool_count
          ; message_field, `String message
          ])
-  | Sign_in_at { subject; authorize_url; attempt_id; expires_in_sec; registration_client_name } ->
+  | Sign_in_at { subject; authorize_url; attempt_id; expires_in_sec; client } ->
     `Assoc
       (subject_fields subject
        @ [ authorize_url_field, `String authorize_url
@@ -53,9 +65,11 @@ let to_json = function
          ; expires_in_field, `Float expires_in_sec
          ]
        @
-       match registration_client_name with
-       | Some name -> [ registration_client_name_field, `String name ]
-       | None -> [])
+       match client with
+       | Client_document -> [ client_field, `String client_document_kind ]
+       | Registered_as name ->
+         [ client_field, `String registered_kind; registration_client_name_field, `String name ]
+       | Operator_app -> [ client_field, `String operator_app_kind ])
 
 let missing name = Error (Printf.sprintf "the answer has no readable %s" name)
 
@@ -76,6 +90,21 @@ let subject_of fields =
   let* provider_label = string_field fields provider_label_field in
   Ok { keeper; provider; account; provider_label }
 
+let sign_in_client_of fields =
+  let named = List.assoc_opt registration_client_name_field fields in
+  match List.assoc_opt client_field fields, named with
+  | Some (`String kind), None when String.equal kind client_document_kind -> Ok Client_document
+  | Some (`String kind), None when String.equal kind operator_app_kind -> Ok Operator_app
+  | Some (`String kind), Some (`String name) when String.equal kind registered_kind ->
+    Ok (Registered_as name)
+  | Some (`String kind), Some _
+    when String.equal kind client_document_kind || String.equal kind operator_app_kind ->
+    Error (Printf.sprintf "the answer's %s %s carries a %s" client_field kind
+             registration_client_name_field)
+  | Some (`String kind), (None | Some _) when String.equal kind registered_kind ->
+    missing registration_client_name_field
+  | Some _, (None | Some _) | None, (None | Some _) -> missing client_field
+
 let of_json = function
   | `Assoc fields ->
     let open Result.Syntax in
@@ -88,13 +117,8 @@ let of_json = function
          | Some (`Float seconds) -> Ok seconds
          | Some _ | None -> missing expires_in_field
        in
-       let* registration_client_name =
-         match List.assoc_opt registration_client_name_field fields with
-         | None -> Ok None
-         | Some (`String name) -> Ok (Some name)
-         | Some _ -> missing registration_client_name_field
-       in
-       Ok (Sign_in_at { subject; authorize_url; attempt_id; expires_in_sec; registration_client_name })
+       let* client = sign_in_client_of fields in
+       Ok (Sign_in_at { subject; authorize_url; attempt_id; expires_in_sec; client })
      | None, Some (`Bool true) ->
        let* tool_count =
          match List.assoc_opt tool_count_field fields with
@@ -121,7 +145,7 @@ let subject_lines { keeper; provider; account; provider_label } =
 let lines = function
   | Attached { subject; tool_count; message = _ } ->
     subject_lines subject @ [ "attached: yes"; "tools: " ^ string_of_int tool_count ]
-  | Sign_in_at { subject; authorize_url; expires_in_sec; attempt_id = _; registration_client_name = _ } ->
+  | Sign_in_at { subject; authorize_url; expires_in_sec; attempt_id = _; client = _ } ->
     subject_lines subject
     @ [ "attached: not yet; open the URL below to sign in"
       ; "sign_in_url: " ^ authorize_url

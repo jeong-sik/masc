@@ -166,6 +166,15 @@ val take : t -> now:float -> state:string -> in_flight option
     find. An entry past its expiry is also nothing, and becomes [Expired] on the way
     past. *)
 
+val awaiting :
+  t -> now:float -> attempt_id:string -> keeper:string -> provider_id:string ->
+  account:Keeper_oauth_account.t -> in_flight option
+(** The exchange of an attempt still waiting for consent, read and left in
+    place. A provider that refuses the client at its own authorize page never
+    sends the browser back (RFC 6749 4.1.2.1), so the operator is the only
+    one who sees it; this is what their report is checked against. [None] is
+    an attempt that is unknown here, admitted, finished or past its window. *)
+
 val waiting : t -> now:float -> int
 (** How many exchanges are still inside their window. For an operator screen
     that wants to say a login is in progress; expired entries do not count

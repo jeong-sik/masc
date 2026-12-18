@@ -32,6 +32,8 @@ vi.mock('./observer', async () => {
 
 type Answer = { ok: true, value: unknown } | { ok: false, error: { kind: string, status?: number, message: string } }
 
+const REFUSAL_PATH = vi.hoisted(() => '/api/v1/keepers/oauth/client-document-refused')
+
 const transport = vi.hoisted(() => ({
   start: { authorize_url: 'https://auth.example.com/authorize?state=s', attempt_id: 'att-1', expires_in: 600 } as Record<string, unknown>,
   status: [] as Array<() => Promise<Answer>>,
@@ -41,6 +43,8 @@ const transport = vi.hoisted(() => ({
   statusPaths: [] as string[],
   // When set, the start answers only once it resolves.
   startHeld: null as Promise<void> | null,
+  /** The answer to the operator's report that the service refused the client document. */
+  refusal: { ok: true, value: { recorded: true } } as Answer,
 }))
 
 vi.mock('./transport', async () => {
@@ -49,6 +53,7 @@ vi.mock('./transport', async () => {
     ...actual,
     apiMutate: async (_method: string, path: string, body: unknown) => {
       transport.writes.push({ path, body })
+      if (path === REFUSAL_PATH) return transport.refusal
       if (transport.startHeld) await transport.startHeld
       return { ok: true, value: transport.start }
     },
@@ -103,6 +108,7 @@ beforeEach(() => {
   transport.writes = []
   transport.statusPaths = []
   transport.startHeld = null
+  transport.refusal = { ok: true, value: { recorded: true } }
   states = []
   settled = null
   handle = null
@@ -325,5 +331,92 @@ describe('Keeper OAuth popup flow', () => {
     expect(states.at(-1)?.message).toBe('Slack OAuth 상태 확인 실패: down')
     await vi.advanceTimersByTimeAsync(60_000)
     expect(transport.statusReads).toBe(5)
+  })
+})
+
+describe('A service that cannot read masc\'s client document', () => {
+  const LOGIN_PATH = '/api/v1/keepers/sangsu/oauth-login'
+  const consent = (attemptId: string, client: Record<string, unknown>) => ({
+    authorize_url: `https://auth.example.com/authorize?state=${attemptId}`,
+    attempt_id: attemptId,
+    expires_in: 600,
+    ...client,
+  })
+
+  function registerInsteadOf(state: ActiveKeeperOAuthFlow | undefined): () => KeeperOAuthFlowHandle {
+    const registerInstead = state?.registerInstead
+    if (!registerInstead) throw new Error('the waiting login offers no registration')
+    return registerInstead
+  }
+
+  it('offers registering instead only for a login that names the document', async () => {
+    transport.start = consent('att-1', { client: 'registered', registration_client_name: 'MASC' })
+    await start()
+    expect(states.at(-1)?.registerInstead).toBeNull()
+    handle?.cancel()
+    transport.start = consent('att-1', { client: 'operator_app' })
+    await start()
+    expect(states.at(-1)?.registerInstead).toBeNull()
+    handle?.cancel()
+    transport.start = consent('att-1', { client: 'document' })
+    await start()
+    expect(states.at(-1)?.registerInstead).toBeTypeOf('function')
+  })
+
+  it('records the refusal for the waiting attempt, then starts a login that registers', async () => {
+    transport.start = consent('att-1', { client: 'document' })
+    await start()
+    const registerInstead = registerInsteadOf(states.at(-1))
+    transport.start = consent('att-2', { client: 'registered', registration_client_name: 'MASC' })
+    handle = registerInstead()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.writes).toEqual([
+      { path: LOGIN_PATH, body: { provider: 'slack' } },
+      { path: REFUSAL_PATH, body: { keeper: 'sangsu', provider: 'slack', attempt_id: 'att-1' } },
+      { path: LOGIN_PATH, body: { provider: 'slack' } },
+    ])
+    expect(states.at(-1)).toMatchObject({ phase: 'awaiting_user', attemptId: 'att-2', registerInstead: null })
+    expect(settled).toBeNull()
+  })
+
+  it('opens the next login window inside the click and closes the waiting one', async () => {
+    transport.start = consent('att-1', { client: 'document' })
+    await start()
+    const registerInstead = registerInsteadOf(states.at(-1))
+    const opened = vi.mocked(window.open)
+    const waitingWindow = opened.mock.results[0]?.value
+    handle = registerInstead()
+    expect(opened).toHaveBeenCalledTimes(2)
+    expect(waitingWindow?.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the account of the waiting login in the report', async () => {
+    transport.start = consent('att-1', { client: 'document' })
+    handle = startKeeperOAuthPopupFlow({
+      keeper: 'sangsu',
+      provider: 'slack',
+      account: 'work',
+      providerLabel: 'Slack',
+      onUpdate: state => { states.push(state) },
+      onSettled: ok => { settled = ok },
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    handle = registerInsteadOf(states.at(-1))()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.writes[1]).toEqual({
+      path: REFUSAL_PATH,
+      body: { keeper: 'sangsu', provider: 'slack', attempt_id: 'att-1', account: 'work' },
+    })
+  })
+
+  it('starts no login when the refusal was not recorded', async () => {
+    transport.start = consent('att-1', { client: 'document' })
+    await start()
+    transport.refusal = { ok: false, error: { kind: 'http', status: 409, message: 'no login with this attempt is waiting' } }
+    handle = registerInsteadOf(states.at(-1))()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.writes.map(write => write.path)).toEqual([LOGIN_PATH, REFUSAL_PATH])
+    expect(states.at(-1)).toMatchObject({ phase: 'failed', registerInstead: null })
+    expect(settled).toBe(false)
   })
 })

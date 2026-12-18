@@ -393,6 +393,58 @@ let handle_disconnect ~clock state _agent_name req reqd =
           Http.Response.json_value ~compress:true ~request:req payload reqd)
 ;;
 
+(* The operator's report that the provider's own page refused masc's client
+   document. That page never sends the browser back (RFC 6749 4.1.2.1), so
+   the operator is the only witness. Admin, the same as starting the login it
+   refers to: what it records decides which client the next login uses. *)
+let handle_client_document_refused state _agent_name req reqd =
+  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+  Http.Request.read_body_async reqd (fun body_str ->
+    let answer =
+      match Yojson.Safe.from_string body_str with
+      | exception Yojson.Json_error detail -> Error (`Bad_request, detail)
+      | `Assoc pairs as body ->
+        let field key =
+          match List.assoc_opt key pairs with
+          | Some (`String value) -> Some value
+          | Some _ | None -> None
+        in
+        (match field "keeper", field "provider", field "attempt_id" with
+         | Some keeper, Some provider_id, Some attempt_id ->
+           (match Server_keeper_oauth.account_in_body body with
+            | Error message -> Error (`Bad_request, message)
+            | Ok account ->
+              (match
+                 Server_keeper_oauth.record_client_document_refused ~base_path
+                   ~now:(Time_compat.now ()) ~keeper ~provider_id ~account ~attempt_id
+               with
+               | Ok () -> Ok ()
+               | Error refusal ->
+                 (* A well-formed report that does not match a waiting
+                    document login conflicts with the login's state; a
+                    record that could not be written is this server's. *)
+                 let status =
+                   match refusal with
+                   | Server_keeper_oauth.No_login_awaiting
+                   | Server_keeper_oauth.Not_the_client_document
+                   | Server_keeper_oauth.No_registration_fallback -> `Conflict
+                   | Server_keeper_oauth.Record_failed _ -> `Internal_server_error
+                 in
+                 Error (status, Server_keeper_oauth.client_document_refusal_message refusal)))
+         | _ -> Error (`Bad_request, "keeper, provider and attempt_id are required"))
+      | _ -> Error (`Bad_request, "the request body is not an object")
+    in
+    match answer with
+    | Error (status, message) ->
+      Http.Response.json_value ~status ~compress:true ~request:req
+        (`Assoc [ "error", `String message ])
+        reqd
+    | Ok () ->
+      Http.Response.json_value ~compress:true ~request:req
+        (`Assoc [ "recorded", `Bool true ])
+        reqd)
+;;
+
 let handle_google_drive_quota ~clock state _agent_name req reqd =
   let config = Mcp_server.workspace_config state in
   let field = Server_utils.query_param req in
@@ -445,6 +497,7 @@ let add_routes ~clock router =
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/attempt-status" handle_attempt_status
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/client" handle_set_client
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/disconnect" (handle_disconnect ~clock)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/client-document-refused" handle_client_document_refused
 ;;
 
 module For_testing = struct

@@ -92,6 +92,13 @@ export interface ActiveKeeperOAuthFlow {
   readonly popupBlocked: boolean
   readonly message: string
   readonly logTail: string
+  /**
+   * Present while a login that names masc's client document waits for consent. A service that
+   * cannot read the document stops on its own page and never sends the browser back, so only the
+   * operator sees the refusal. Calling it records that refusal for the waiting attempt and starts
+   * the login again inside the same click; the service then gets an app registered for it.
+   */
+  readonly registerInstead: (() => KeeperOAuthFlowHandle) | null
 }
 
 export interface KeeperOAuthFlowHandle {
@@ -161,6 +168,28 @@ export function isTerminalOAuthAttemptKind(kind: OAuthAttemptKind): boolean {
   return TERMINAL_ATTEMPT_KINDS.has(kind)
 }
 
+/** Which client a login's consent names, as the login start answer says. */
+type SignInClient =
+  | { readonly kind: 'document' }
+  | { readonly kind: 'registered', readonly name: string }
+  | { readonly kind: 'operator_app' }
+
+/** `null` is an answer whose `client` this dashboard does not read: no receipt, no offer. */
+function decodeSignInClient(answer: Record<string, unknown>): SignInClient | null {
+  switch (answer.client) {
+    case 'document':
+      return { kind: 'document' }
+    case 'operator_app':
+      return { kind: 'operator_app' }
+    case 'registered':
+      return typeof answer.registration_client_name === 'string'
+        ? { kind: 'registered', name: answer.registration_client_name }
+        : null
+    default:
+      return null
+  }
+}
+
 /**
  * The account fields of a request: none for the `default` account, which is
  * what the server reads an absent account as, and `account` for any other.
@@ -176,6 +205,8 @@ export function startKeeperOAuthPopupFlow(params: {
   /** Which of the Keeper's accounts of the service logs in. Absent is `default`. */
   readonly account?: string
   readonly providerLabel: string
+  /** The attempt whose client document the service refused, recorded before this login starts. */
+  readonly refusedDocumentAttempt?: string
   readonly onUpdate: (state: ActiveKeeperOAuthFlow) => void
   readonly onSettled: (succeeded: boolean) => void
 }): KeeperOAuthFlowHandle {
@@ -209,6 +240,7 @@ export function startKeeperOAuthPopupFlow(params: {
     popupBlocked,
     message: `${params.providerLabel} OAuth 인증 시작 중…`,
     logTail: '',
+    registerInstead: null,
   }
 
   const emit = (patch: Partial<ActiveKeeperOAuthFlow>) => {
@@ -242,7 +274,7 @@ export function startKeeperOAuthPopupFlow(params: {
 
   const settle = (succeeded: boolean, patch: Partial<ActiveKeeperOAuthFlow>) => {
     if (disposed) return
-    state = { ...state, ...patch }
+    state = { ...state, ...patch, registerInstead: null }
     params.onUpdate(state)
     cleanup()
     if (succeeded) keeperIdentityChanged()
@@ -286,6 +318,26 @@ export function startKeeperOAuthPopupFlow(params: {
   }
 
   void (async () => {
+    if (params.refusedDocumentAttempt !== undefined) {
+      const refused = await apiMutate<Record<string, unknown>>(
+        'POST',
+        '/api/v1/keepers/oauth/client-document-refused',
+        {
+          keeper: params.keeper,
+          provider: params.provider,
+          attempt_id: params.refusedDocumentAttempt,
+          ...accountFields(params.account),
+        },
+      )
+      if (disposed || !isEpochCurrent(startEpoch)) return
+      if (!refused.ok) {
+        settle(false, {
+          phase: 'failed',
+          message: `${params.providerLabel} 앱 거절 기록 실패: ${refused.error.message}`,
+        })
+        return
+      }
+    }
     const res = await apiMutate<Record<string, unknown>>(
       'POST',
       `/api/v1/keepers/${encodeURIComponent(params.keeper)}/oauth-login`,
@@ -341,8 +393,10 @@ export function startKeeperOAuthPopupFlow(params: {
       }
     }
 
-    const registration = typeof res.value.registration_client_name === 'string'
-      ? `이번 연결에는 ${res.value.registration_client_name} 이름으로 새 앱을 등록했습니다. ` : ''
+    const client = decodeSignInClient(res.value)
+    const registration = client?.kind === 'registered'
+      ? `이번 연결에는 ${client.name} 이름으로 새 앱을 등록했습니다. ` : ''
+    const documentAttempt = client?.kind === 'document' ? attemptId : null
     emit({
       phase: 'awaiting_user',
       authorizeUrl: safeUrl,
@@ -350,7 +404,13 @@ export function startKeeperOAuthPopupFlow(params: {
       popupBlocked: !openedOk,
       message: registration + (openedOk
         ? `${params.providerLabel} 인증 창이 열렸습니다. 승인을 마치면 자동으로 연결됩니다.`
-        : `${params.providerLabel} 인증 링크가 준비되었습니다 (팝업이 차단된 경우 아래 버튼을 클릭하세요).`),
+        : `${params.providerLabel} 인증 링크가 준비되었습니다 (팝업이 차단된 경우 아래 버튼을 클릭하세요).`)
+        + (documentAttempt === null ? ''
+          : ` ${params.providerLabel} 화면이 앱을 찾을 수 없다고 하면 「앱을 등록해 다시 로그인」을 누르세요.`),
+      registerInstead: documentAttempt === null ? null : () => {
+        cleanup()
+        return startKeeperOAuthPopupFlow({ ...params, refusedDocumentAttempt: documentAttempt })
+      },
     })
 
     if (!attemptId) {
@@ -429,7 +489,7 @@ export function startKeeperOAuthPopupFlow(params: {
           return
         }
         if (parsed.kind === 'callback_admitted') {
-          emit({ phase: 'completing', message: `${params.providerLabel} 콜백 확인 중 — 도구 목록을 동기화하고 있습니다…` })
+          emit({ phase: 'completing', registerInstead: null, message: `${params.providerLabel} 콜백 확인 중 — 도구 목록을 동기화하고 있습니다…` })
           return
         }
         if (!isTerminalOAuthAttemptKind(parsed.kind)) return
@@ -499,6 +559,7 @@ export function startKeeperGithubDeviceFlow(params: {
     popupBlocked: false,
     message: 'GitHub CLI 디바이스 로그인 스트림을 시작하는 중…',
     logTail: '',
+    registerInstead: null,
   }
 
   const emit = (patch: Partial<ActiveKeeperOAuthFlow>) => {

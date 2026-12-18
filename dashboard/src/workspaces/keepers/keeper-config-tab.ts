@@ -711,6 +711,21 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     OAuth 인증 페이지 열기 ↗
                   </a>
                 `}
+                ${activeOAuthFlow.phase === 'awaiting_user' && activeOAuthFlow.registerInstead && html`
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    data-testid="keeper-config-oauth-register-instead"
+                    onClick=${() => {
+                      const registerInstead = activeOAuthFlow.registerInstead
+                      if (!registerInstead) return
+                      oauthFlowRef.current?.cancel()
+                      oauthFlowRef.current = registerInstead()
+                    }}
+                  >
+                    앱을 등록해 다시 로그인
+                  </button>
+                `}
                 ${activeOAuthFlow.deviceCode && html`
                   <span className="kp-pill" data-tone="brass">${activeOAuthFlow.deviceCode}</span>
                 `}

@@ -22,13 +22,13 @@ let attached =
   Answer.Attached
     { subject; tool_count = 10; message = "vin attached Figma Desktop (10 tools discovered)." }
 
-let sign_in ~registration_client_name =
+let sign_in ~client =
   Answer.Sign_in_at
     { subject = { subject with provider = "slack"; provider_label = "Slack" }
     ; authorize_url = "https://slack.example/oauth?state=s"
     ; attempt_id = "a1"
     ; expires_in_sec = 600.0
-    ; registration_client_name
+    ; client
     }
 
 let wire answer = Yojson.Safe.to_string (Answer.to_json answer)
@@ -40,8 +40,11 @@ let field_names_are_pinned () =
     {|{"keeper":"vin","provider":"figmadesktop","account":"default","provider_label":"Figma Desktop","attached":true,"tool_count":10,"message":"vin attached Figma Desktop (10 tools discovered)."}|}
     (wire attached);
   Alcotest.(check string) "sign-in"
-    {|{"keeper":"vin","provider":"slack","account":"default","provider_label":"Slack","authorize_url":"https://slack.example/oauth?state=s","attempt_id":"a1","expires_in":600.0,"registration_client_name":"masc"}|}
-    (wire (sign_in ~registration_client_name:(Some "masc")))
+    {|{"keeper":"vin","provider":"slack","account":"default","provider_label":"Slack","authorize_url":"https://slack.example/oauth?state=s","attempt_id":"a1","expires_in":600.0,"client":"registered","registration_client_name":"masc"}|}
+    (wire (sign_in ~client:(Answer.Registered_as "masc")));
+  Alcotest.(check string) "sign-in with the client document"
+    {|{"keeper":"vin","provider":"slack","account":"default","provider_label":"Slack","authorize_url":"https://slack.example/oauth?state=s","attempt_id":"a1","expires_in":600.0,"client":"document"}|}
+    (wire (sign_in ~client:Answer.Client_document))
 
 let round_trip () =
   List.iter
@@ -50,8 +53,9 @@ let round_trip () =
       | Ok read_back -> Alcotest.(check bool) name true (read_back = answer)
       | Error problem -> Alcotest.failf "%s: refused its own writing: %s" name problem)
     [ "attached", attached
-    ; "sign-in, registered", sign_in ~registration_client_name:(Some "masc")
-    ; "sign-in, not registered", sign_in ~registration_client_name:None
+    ; "sign-in, registered", sign_in ~client:(Answer.Registered_as "masc")
+    ; "sign-in, client document", sign_in ~client:Answer.Client_document
+    ; "sign-in, operator app", sign_in ~client:Answer.Operator_app
     ]
 
 let expect_error ~name text =
@@ -69,7 +73,15 @@ let refused_shapes () =
   expect_error ~name:"attached without a count" (with_subject {|"attached":true,"message":"m"|});
   expect_error ~name:"attached without a message" (with_subject {|"attached":true,"tool_count":1|});
   expect_error ~name:"attached false" (with_subject {|"attached":false,"tool_count":0,"message":"m"|});
-  expect_error ~name:"sign-in without an attempt" (with_subject {|"authorize_url":"https://s","expires_in":1.0|});
+  expect_error ~name:"sign-in without an attempt" (with_subject {|"authorize_url":"https://s","expires_in":1.0,"client":"document"|});
+  expect_error ~name:"sign-in without a client"
+    (with_subject {|"authorize_url":"https://s","attempt_id":"a","expires_in":1.0|});
+  expect_error ~name:"registered without its name"
+    (with_subject {|"authorize_url":"https://s","attempt_id":"a","expires_in":1.0,"client":"registered"|});
+  expect_error ~name:"a name on the client document"
+    (with_subject {|"authorize_url":"https://s","attempt_id":"a","expires_in":1.0,"client":"document","registration_client_name":"m"|});
+  expect_error ~name:"an unknown client"
+    (with_subject {|"authorize_url":"https://s","attempt_id":"a","expires_in":1.0,"client":"other"|});
   expect_error ~name:"sign-in without a window" (with_subject {|"authorize_url":"https://s","attempt_id":"a"|});
   expect_error ~name:"window not written as the server writes it"
     (with_subject {|"authorize_url":"https://s","attempt_id":"a","expires_in":"600"|});

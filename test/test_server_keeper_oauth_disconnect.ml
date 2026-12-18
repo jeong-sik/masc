@@ -1808,6 +1808,109 @@ let test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect
   check int "duplicate iss query parameter returns 400" 400 dup_status
 ;;
 
+(* A provider that cannot read masc's client document stops on its own
+   authorize page and never sends the browser back (RFC 6749 4.1.2.1), so the
+   operator reports it. The report is checked against the waiting attempt and
+   moves the next login to registration. *)
+let test_an_operator_report_of_a_refused_client_document_moves_the_next_login_to_registration () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router ~headers ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
+  with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
+  with_env "MASC_HTTP_PORT" "8935" @@ fun () ->
+  let registrations = ref 0 in
+  let registration_post ~url:_ ~headers:_ ~body:_ =
+    incr registrations;
+    Ok (201, Printf.sprintf {|{"client_id":"registered-%d"}|} !registrations)
+  in
+  let registration_url = ref None in
+  let discover ~mcp_url =
+    Fake_provider.discover ~mcp_url
+    |> Result.map (fun (metadata : Keeper_oauth_discovery.t) ->
+         { metadata with supports_public_cimd = true; registration_url = !registration_url })
+  in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post =
+        { Mcp_client.deadline_s = 60.
+        ; send = (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "unexpected mcp")
+        }
+    ; endpoint_post = (fun _ -> Alcotest.fail "unexpected endpoint")
+    ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "a login start redeemed a token")
+    ; discover
+    }
+  in
+  let start () =
+    match
+      Server_keeper_oauth.start ~account:Keeper_oauth_account.default
+        ~request_authority:(loopback_request_authority ()) ~transports ~registration_post
+        ~clock ~config:(workspace_config ()) ~keeper ~provider_id:"linear"
+        ~now:Unix.gettimeofday ()
+    with
+    | Error message -> Alcotest.failf "start failed: %s" message
+    | Ok answer ->
+      let open Yojson.Safe.Util in
+      let consent = member "authorize_url" answer |> to_string |> Uri.of_string in
+      ( member "client" answer |> to_string
+      , Uri.get_query_param consent "client_id"
+      , member "attempt_id" answer |> to_string )
+  in
+  let report ?(as_keeper = keeper) ?(provider = "linear") ?account attempt_id =
+    dispatch_json ~router ~headers ~path:"/api/v1/keepers/oauth/client-document-refused"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+             ([ "keeper", `String as_keeper
+              ; "provider", `String provider
+              ; "attempt_id", `String attempt_id
+              ]
+              @ Option.to_list
+                  (Option.map
+                     (fun account -> "account", `String (Keeper_oauth_account.to_string account))
+                     account))))
+      ()
+  in
+  let refused_marker provider_id =
+    Keeper_oauth_client_store.cimd_rejected
+      ~identity_dir:(Masc.Keeper_identity_tools.identity_dir ~base_path)
+      ~provider:(provider_or_fail provider_id)
+      ~client_id:("https://masc.example.org" ^ Server_keeper_oauth.client_metadata_path ())
+  in
+  let document = "https://masc.example.org" ^ Server_keeper_oauth.client_metadata_path () in
+  (* A provider with no registration endpoint has no other client to fall to. *)
+  let kind, client_id, only_document = start () in
+  check string "the answer names the client document" "document" kind;
+  check (option string) "consent names the document" (Some document) client_id;
+  let status, _ = report only_document in
+  check int "no registration to fall to: refused" 409 status;
+  let kind, _, _ = start () in
+  check string "the refused report left the document in use" "document" kind;
+  (* With registration offered, the report moves the next login to it. *)
+  registration_url := Some "https://auth.example.com/register";
+  let _, _, superseded_attempt = start () in
+  let _, _, refused = start () in
+  let status, answer = report "not-an-attempt" in
+  check int "an unknown attempt is refused" 409 status;
+  check bool "and says no login is waiting" true (Option.is_some (member answer "error"));
+  List.iter
+    (fun (name, (status, _)) -> check int name 409 status)
+    [ "a superseded attempt is refused", report superseded_attempt
+    ; "another Keeper's name is refused", report ~as_keeper:"another-keeper" refused
+    ; "another provider is refused", report ~provider:"slack" refused
+    ; "another account is refused", report ~account:(work_account ()) refused
+    ];
+  check bool "no record for the provider named in error" false (refused_marker "slack");
+  check bool "nothing recorded yet for the login's provider" false (refused_marker "linear");
+  let status, answer = report refused in
+  check int "the report is recorded" 200 status;
+  check bool "the answer says so" true (member answer "recorded" = Some (`Bool true));
+  let kind, client_id, registered = start () in
+  check string "the next login registers" "registered" kind;
+  check (option string) "consent names the registered client" (Some "registered-1") client_id;
+  let status, _ = report registered in
+  check int "a registered login has no document to refuse" 409 status;
+  check int "one registration in all" 1 !registrations
+;;
+
 let test_disconnect_refuses_revoke_when_discovered_issuer_changes () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
@@ -1915,6 +2018,8 @@ let () =
             `Quick test_google_drive_quota_401_refreshes_and_rbac_enforced;
           Alcotest.test_case "CIMD invalid_client falls back to DCR and clears on disconnect"
             `Quick test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect;
+          Alcotest.test_case "an operator report of a refused client document moves the next login to registration"
+            `Quick test_an_operator_report_of_a_refused_client_document_moves_the_next_login_to_registration;
           Alcotest.test_case "disconnect refuses revoke when discovered issuer changes"
             `Quick test_disconnect_refuses_revoke_when_discovered_issuer_changes;
         ] );

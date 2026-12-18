@@ -101,6 +101,20 @@ PKCE S256을 사용합니다. 동의 시간은 서버 탐색과 필요한 등록
 자동으로 동적 등록(DCR)으로 전환합니다(연결 해제 시 초기화).
 인증 서버가 거절하면 해당 시도는 끝납니다.
 
+서비스가 문서를 아예 읽지 못하면(예: MASC 앞의 방화벽이 서비스의 요청을 막음)
+서비스는 자기 승인 화면에서 멈추고 브라우저를 돌려보내지 않습니다(RFC 6749 §4.1.2.1).
+그래서 MASC는 거절을 알 수 없습니다. 로그인 시작 응답의 `client`는 이 로그인이
+쓰는 앱 방식을 `document`, `registered`(`registration_client_name`과 함께),
+`operator_app` 중 하나로 알려 줍니다. `document` 로그인이 기다리는 동안
+대시보드 로그인 칸에 **앱을 등록해 다시 로그인** 버튼이 보입니다. 이 버튼은
+admin 권한으로 `POST /api/v1/keepers/oauth/client-document-refused`에
+`{"keeper","provider","attempt_id"}`(필요하면 `account`)를 보내 같은 기록을 남기고,
+DCR로 로그인을 다시 시작합니다. 기다리는 중이 아닌 시도, 문서를 쓰지 않은 시도,
+등록 엔드포인트가 없는 서비스는 409로 거절합니다. 이 기록은 그 서비스를 쓰는
+모든 Keeper에 적용됩니다. 기록이 남아 있는 동안 로그인할 때마다 서비스에 앱을
+새로 등록합니다. 잘못 눌렀으면 `.masc/identity/cimd-rejected/<서비스>.json`을
+지우세요. 연결 해제도 기록을 지우지만 그 Keeper의 토큰까지 지웁니다.
+
 ## Figma와 원격 MCP 클라이언트
 
 Keeper 설정 또는 도구 → Keeper OAuth에서 **Figma → 지원 클라이언트 설정**을
@@ -741,6 +755,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `the provider refused the exchange` | 토큰 엔드포인트가 교환/갱신을 거절함(`invalid_client`, `invalid_grant`, `invalid_scope`, HTTP 403 WAF 차단 등) | 메시지 뒤에 붙은 오류 코드·설명·조치 안내를 확인하세요 |
 | `the callback named issuer ... / omitted the iss parameter` | RFC 9207 콜백 `iss` 값이 디스커버리된 인증 서버와 다르거나 누락됨 | 다시 로그인하세요. 서버가 `authorization_response_iss_parameter_supported = true`를 광고하면서 `iss`를 생략하는 경우에만 선언 TOML에 `oauth.allow_missing_callback_iss = true`를 설정하세요 |
 | `provider rejected MASC's public client metadata document` | 서비스가 CIMD 문서에 `invalid_client`를 반환함 | 로그인을 다시 시작하면 자동으로 동적 클라이언트 등록(DCR)으로 전환됩니다 |
+| 서비스 화면이 앱을 식별할 수 없다고 함(Atlassian: `failed to retrieve client`) | 서비스가 MASC 앱 문서를 받지 못해 돌려보내기 전에 멈춤 | 로그인이 기다리는 동안 대시보드 로그인 칸에서 **앱을 등록해 다시 로그인**을 누르세요 |
 | `this keeper logged in with authorization server ...` | 로그인 당시 저장된 인증 서버 `issuer`와 현재 디스커버리된 `issuer`가 다름 | 연결을 해제하고 다시 연결하세요 (다른 인증 서버로 자격 증명을 보내지 않음) |
 | `returned no refresh token` | 실패가 아니라 경고. 서비스는 붙었지만 토큰이 만료되고 갱신할 수 없음 | 만료되면 다시 붙이기 |
 | `callback echoed a state this exchange did not send` | 승인 창을 너무 오래 두었거나 서버가 재시작됨 | 다시 누르기 |

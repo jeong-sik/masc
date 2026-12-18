@@ -22,7 +22,7 @@ related: ["a-patch-cable-runs-a-named-keeper-walk", "the-radio-station-core-runs
 
 이 RFC 는 영수증과 장부의 규칙을 Rocq 표 둘로 쓰고, 두 표를 함께 놓고 약속을 증명한다. 그리고 Rocq 가 표에서 만들어 낸 OCaml 함수를 제품이 부르게 한다.
 
-- 실험은 끝났다. 정리 28개가 저장소의 검증 이미지에서 공리 없이 닫힌다(§3.4). 규칙이 25개, 전제를 깼을 때의 반례가 3개다.
+- 실험은 끝났다. 1층이 두 묶음을 저장소에 넣었다. 정리 29개가 저장소의 검증 이미지에서 공리 없이 닫힌다(§3.4). §3.2 표의 정리가 26개, 전제를 깼을 때의 반례가 3개다(§3.3).
 - 증명을 쓰다가 제품이 지키는지 확인하지 못한 전제 둘을 찾았다. 열린 장부가 가리키는 영수증이 지워질 수 있다(§5.2). 다른 도메인에서 Act 를 보내다 취소되면 Lane 이 받기 전에 장부가 읽힐 수 있다(§5.3). 둘 다 코드를 읽어 찾았고 재현하지 않았다.
 - 플러그인 작성자가 쓰는 공통 증명 틀은 이 RFC 에서 만들지 않는다(§8.1). 증명이 없는 Add-on 을 막는 Gate 도 만들지 않는다(§5.1).
 
@@ -169,6 +169,8 @@ Lane 표 `next` 다. 빈칸은 영수증을 그대로 둔다.
 
 저장이 rename 뒤에 실패하면 파일이 표보다 한 걸음 앞선다(`lib/fs_compat/atomic_replace.ml:196~199`). Lane 은 그 저장을 실패로 보고 다음 상태를 쓴다. `Running` 저장이 그렇게 실패하면 파일은 잠깐 `Running` 이었다가 `Failed_before_effect` 가 된다(`lane_addon_runtime.ml:1390~1395`). 워커는 불리지 않았으니 L4~L6 은 그대로다. 끝 상태 저장이 그렇게 실패하면 Lane 은 `Outcome_unknown` 으로 덮을 값을 기억해 둔다(`:1448~1450`). 워커가 끝날 때나 다음 읽기가 그 값을 먼저 쓴다(`:1314`, `:5146`). 그래서 읽는 쪽은 덮은 뒤의 값을 본다.
 
+틈이 하나 남는다. `Running` 저장이 rename 뒤에 실패하고, 이어 쓰는 `Failed_before_effect` 저장이 rename 전에 실패하는 경우다. Lane 은 예외를 내고 워커가 끝난다(`lane_addon_runtime.ml:1396`, `:2014~2018`). 파일은 `Running` 인데 Lane 이 든 영수증은 `Queued` 다(`:1387`). 이 길에는 덮을 값을 기억해 두는 코드가 없다. 그때 읽는 쪽이 `finalize_actions` 보다 먼저 쓰면(§4.2) 파일의 `Running` 을 보고 `Outcome_unknown` 을 쓴다(`:5161`). 이어서 `finalize_actions` 가 들고 있던 `Queued` 로 `Failed_before_effect` 를 덮어쓴다(`:1306`, `:1312~1314`). 끝난 영수증이 파일에서 한 번 바뀌니, 그 파일에서는 L2 가 깨진다. 워커는 불리지 않았으니 L4~L6 과 J1~J3 은 그대로다. 먼저 읽은 쪽이 호스트면 장부는 Lane 영수증에서 온 `outcome_unknown` 사유로 닫히고 영수증은 `Failed_before_effect` 로 남는다. 코드를 읽어 찾았고 재현하지 않았다. 4층은 판정하는 자리만 옮기니(§6) 이 틈은 4층 뒤에도 남는다.
+
 장부 표다. 「거절」은 장부를 그대로 두고 오류를 낸다.
 
 | 단계 | Lane 이 아직 하는 중 | Lane 이 결과 `o` 로 끝남 | 닿기 전 그만둠(사유 `r`) | 닫기 | 빚진 일 |
@@ -198,7 +200,7 @@ Lane 표 `next` 다. 빈칸은 영수증을 그대로 둔다.
 | `Read_during_act` | Act 가 돌아오기 전에 읽는다 | 제품이 `ledger_mutex` 로 막는다. 막지 못할 수 있는 경우는 §5.3 |
 | `Receipt_removed` | 영수증이 지워진다 | 제품이 막지 않는다(§5.2) |
 
-앞의 다섯이 제품이 허락하는 움직임이다. 뒤의 둘은 전제를 깨는 움직임이다.
+앞의 다섯은 전제가 지켜질 때의 움직임이다. 뒤의 둘은 전제를 깨는 움직임이다.
 
 모델은 제품보다 순서를 넓게 허락한다. 제품의 두 갈래를 따로 두지 않고 위 움직임으로 본다.
 
@@ -226,12 +228,12 @@ Lane 표 `next` 다. 빈칸은 영수증을 그대로 둔다.
 | C4 | `only_a_confirmed_result_owes_a_signal`, `an_emitted_ledger_owes_nothing` |
 | C5 | `a_missing_receipt_closes_without_a_result` |
 | J1 | `the_worker_runs_a_request_at_most_once` |
-| J2 | `a_published_completion_ran_once_and_confirmed` |
-| J3 | `a_request_the_lane_never_took_never_runs` |
+| J2 | `a_published_completion_ran_once_and_confirmed`, `a_confirmed_run_reaches_a_published_completion` |
+| J3 | `a_never_reached_ledger_means_no_receipt_and_no_run` |
 | J4 | `the_ledger_keeps_its_outcome` |
 | J5 | `a_restart_closes_every_open_ledger` |
 
-J1~J3 은 제품이 허락하는 다섯 움직임으로 만든 모든 순서에서 성립한다. J4 는 일곱 움직임 모두에서 성립한다. 이은 정리 여덟 개는 모두 장부 표의 `read` 위에서 증명했다. 3층에서 제품이 부를 함수와 같은 함수다.
+J1~J3 은 앞의 다섯 움직임으로 만든 모든 순서에서 성립한다. J4 는 일곱 움직임 모두에서 성립한다. J2 의 가정을 채우는 순서가 있다는 것은 `a_confirmed_run_reaches_a_published_completion` 이 보인다. 다섯 움직임만 쓴 순서 하나가 confirmed 장부를 닫는 데까지 간다. 이은 정리 아홉 개는 모두 장부 표의 `read` 위에서 증명했다. 3층에서 제품이 부를 함수와 같은 함수다.
 
 J5 는 표 안에서만 참이다. 제품에서는 두 가지가 더 성공해야 한다. confirmed 장부를 닫으려면 신호 내기가 성공해야 한다. 실패하면 장부는 열린 채 신호를 빚지고, 다음 패스가 다시 낸다. Lane 을 읽는 일도 성공해야 한다. 실패하면 장부는 열린 채 남는다(`patchbay_addon_host.ml:253~254`). 그 장부를 다시 읽는 때는 같은 사건이 다시 오거나 서버가 다시 시작할 때다(`lib/patchbay_runtime.ml:2628~2629` 의 주석).
 
@@ -267,7 +269,7 @@ J5 는 표 안에서만 참이다. 제품에서는 두 가지가 더 성공해�
   - `Running` 으로 가는 자리가 `detail` 도 쓰면 8건이 달라진다. `Running` 영수증, 워커가 도중에 끝난 영수증, 그 영수증을 읽은 장부의 사유다.
   - 인터페이스가 타입 등식을 감추면 `move` 가 컴파일되지 않는다(§4.2).
 
-실험은 등록부에 이 두 묶음만 둔 작은 나무에서 돌렸다. 로컬에서 12초가 걸렸다. 그 뒤 main 의 46개 묶음에 이 두 묶음을 더한 나무에서도 돌렸다. 그 나무의 증명과 뽑은 모듈은 기준 커밋의 것과 같다.
+실험은 등록부에 이 두 묶음만 둔 작은 나무에서 돌렸다. 로컬에서 12초가 걸렸다. 그 뒤 main `94ce08e9285` 의 46개 묶음에 이 두 묶음을 더한 나무에서도 돌렸다. 그 나무의 증명과 뽑은 모듈은 기준 커밋의 것과 같다.
 
 - 48개 묶음이 모두 통과했다.
 - 그 나무의 묶음 사이 보고서에서도 두 묶음은 정리 8개로 서로 이어진다. main 의 다른 묶음과 잇는 정리는 없다. 그 실행은 종료 코드 1 로 끝난다. main 의 `group_membership` 과 `radio_clock` 이 어느 이은 정리에도 들지 않아서다. 두 묶음 때문이 아니다.
@@ -278,7 +280,22 @@ J5 는 표 안에서만 참이다. 제품에서는 두 가지가 더 성공해�
 
 - `From Coq Require` 다섯 줄을 `From Stdlib Require` 로 바꾸면 두 묶음이 통과한다. 뽑은 파일은 바이트까지 같다.
 - 바꾸지 않으면 그 줄에서 실패한다.
-- 1층은 새 꼴로 넣는다. 48개 묶음을 함께 돌린 것은 옛 검증기에서 한 번뿐이다.
+- 48개 묶음을 함께 돌린 것은 옛 검증기에서 한 번뿐이다.
+
+1층은 두 묶음을 `From Stdlib Require` 꼴로 넣었다. 표와 뽑는 정의는 실험의 것 그대로다. 뽑은 파일 넷은 실험 때와 바이트까지 같다. 정리는 세 곳을 고쳤다.
+
+- `a_different_result_is_refused` 를 넓혔다. 실험의 정리는 열린 장부에 `settle` 로 온 결과만 다뤘다. 이제 결과가 적힌 장부는 닫혔든 아니든, 결과가 `settle` 로 오든 `abort_before_worker` 로 오든 다른 결과를 거절한다.
+- `a_confirmed_run_reaches_a_published_completion` 을 더했다(§3.2).
+- J3 의 정리 이름을 바꿨다. 실험 때 이름은 `a_request_the_lane_never_took_never_runs` 였다. 가정이 Lane 쪽에 있는 것처럼 읽혔다.
+
+그래서 장부 묶음은 선언이 48개, 이름을 올린 정리가 21개다(장부 12, 이은 정리 9). Lane 묶음은 그대로다.
+
+main `876cc4387ac` 의 47개 묶음에 두 묶음을 더한 가지에서 `bash proofs/verify.sh --with-tests --composition` 을 로컬에서 돌렸다. 검증기는 Rocq 9.3.1 이다.
+
+- 49개 묶음이 모두 통과했다.
+- 묶음 사이 보고서에서 두 묶음은 정리 9개로 서로 이어진다. main 의 다른 묶음과 잇는 정리는 없다.
+- 그 실행은 종료 코드 1 로 끝난다. main 의 `group_membership`, `outside_text`, `radio_clock` 이 어느 이은 정리에도 들지 않아서다. 두 묶음 때문이 아니다.
+- 두 묶음만 둔 나무에서는 새 검증기로 12~21초가 걸렸다(세 번).
 
 ### 3.5 증명이 보지 않는 것
 
@@ -503,7 +520,7 @@ Lane 의 상태와 패키지 답은 뽑은 타입과 생성자가 같다(`lib/la
 | 4 | Lane 영수증이 뽑은 함수를 부른다(§4.2) | 영수증 판정이 증명 없이 바뀌는 일 | `type-check` 통과. 기존 Lane 시험이 그대로 통과. Lane 의 상태 타입과 패키지 답 타입이 `.ml` 과 `.mli` 에서 뽑은 타입을 다시 내보낸다. 네 함수에서 상태를 손으로 적는 곳이 15곳에서 첫 `Queued` 하나로 준다. `state` 칸을 쓰는 식도 열한 곳에서 그 하나로 준다. 영수증을 바꾸는 열한 자리에서 `detail`·`executor`·`result` 를 채우는 식이 그대로이고, 사유 문자열 13개가 문자열 리터럴로 한 번씩 남는다. 자리마다 표에 넣는 값이 저장을 확인한 상태이고, 닿지 않는 `None` 갈래가 오류로 남는다(§4.2, §4.3) |
 
 - 1층은 증명 문서의 표 둘에 줄을 더한다. 묶음 표(`proofs/README.md`)는 사용처 칸에 부르는 곳이 아직 없다고 적는다. 3층과 4층이 그 칸을 채운다. 묶음 사이 표(`proofs/COMPOSITION.md`)는 이은 정리 하나와, 그 가정을 견줄 제품 코드를 적는다.
-- 뽑은 모듈 둘은 두는 자리가 다르다. 장부 라이브러리 `masc.patchbay_addon` 은 큰 라이브러리 `masc` 밖에 있고, `masc` 가 그것에 기댄다(`lib/patchbay_addon/dune:11~18`, `lib/dune:390`). 장부 쪽 모듈을 `masc` 안에 두면 장부가 부를 수 없다. 그래서 `lib/patchbay_loop_laws/dune` 과 같은 모양의 따로 라이브러리로 두고, 3층에서 장부의 `libraries` 에 더한다(`lib/patchbay_addon/dune:18`). Lane 코드는 `masc` 안에 있다. Lane 쪽 모듈을 `lib/lane_addon/` 에 뽑으면 고칠 `dune` 이 없다. `lib/librarian` 에 뽑는 묶음들이 그렇게 한다(`proofs/suites.tsv`). 실험 나무는 두 모듈을 `dune` 없는 폴더 둘에 뽑았다.
+- 뽑은 모듈 둘은 두는 자리가 다르다. 장부 라이브러리 `masc.patchbay_addon` 은 큰 라이브러리 `masc` 밖에 있고, `masc` 가 그것에 기댄다(`lib/patchbay_addon/dune:11~18`, `lib/dune` 의 `libraries` 목록). 장부 쪽 모듈을 `masc` 안에 두면 장부가 부를 수 없다. 그래서 `lib/patchbay_loop_laws/dune` 과 같은 모양의 따로 라이브러리로 두고, 3층에서 장부의 `libraries` 에 더한다(`lib/patchbay_addon/dune:18`). Lane 코드는 `masc` 안에 있다. Lane 쪽 모듈을 `lib/lane_addon/` 에 뽑으면 고칠 `dune` 이 없다. `lib/librarian` 에 뽑는 묶음들이 그렇게 한다(`proofs/suites.tsv`). 실험 나무는 두 모듈을 `dune` 없는 폴더 둘에 뽑았다.
 - 2층은 1층에 기대지 않는다. 재현되지 않으면 전제를 지키는 코드를 찾아 §3.5 에 적고 닫는다.
 - 2층의 시험은 설정 패스가 두 번 돌거나, 서버가 멈추기 전에 더 새 인스턴스가 이미 있어야 재현한다. 시작 뒤 첫 패스는 앞 서버의 가장 새 인스턴스를 지우지 않는다(§5.2).
 - 3층과 4층은 동작을 바꾸지 않는다. 그래서 새 시험을 쓰지 않는다.

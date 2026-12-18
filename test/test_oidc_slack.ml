@@ -130,14 +130,7 @@ let one query name =
 ;;
 
 let the_authorization_url_names_this_link () =
-  let team_id =
-    match Authz_types.Slack_team_id.of_string team with
-    | Ok team_id -> team_id
-    | Error (_ : Authz_id.error) -> Alcotest.fail "fixture team refused"
-  in
-  let address, query =
-    query_of (X.authorization_url client ~state:"state-1" ~nonce:"nonce-1" ~team:(Some team_id))
-  in
+  let address, query = query_of (X.authorization_url client ~state:"state-1" ~nonce:"nonce-1") in
   Alcotest.(check string) "endpoint" Oidc_slack.authorization_endpoint address;
   List.iter
     (fun (name, expected) ->
@@ -148,14 +141,11 @@ let the_authorization_url_names_this_link () =
     ; "redirect_uri", redirect_uri
     ; "state", "state-1"
     ; "nonce", "nonce-1"
-    ; "team", team
     ];
   Alcotest.(check (list string))
     "no PKCE and nothing else"
-    [ "client_id"; "nonce"; "redirect_uri"; "response_type"; "scope"; "state"; "team" ]
-    (List.sort String.compare (List.map fst query));
-  let _, without_team = query_of (X.authorization_url client ~state:"s" ~nonce:"n" ~team:None) in
-  Alcotest.(check (option string)) "no team hint" None (one without_team "team")
+    [ "client_id"; "nonce"; "redirect_uri"; "response_type"; "scope"; "state" ]
+    (List.sort String.compare (List.map fst query))
 ;;
 
 (* ---- the token answer ---- *)

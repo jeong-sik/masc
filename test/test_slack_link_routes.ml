@@ -331,9 +331,7 @@ let sign_out t cookie =
 
 let a_person_links_their_slack_account () =
   with_installation (fun t ->
-    let ((_, _, url) as back) = started ~body:(Printf.sprintf {|{"team":"%s"}|} team) t t.admin in
-    Alcotest.(check (option string)) "the team is shown first" (Some team) (Uri.get_query_param url "team");
-    let answer = came_back t back in
+    let answer = came_back t (started t t.admin) in
     Alcotest.(check int) ("linked: " ^ answer.R.body) 200 (code answer);
     Alcotest.(check (list string)) "the admin's link" [ team ^ "/" ^ user ] (accounts t t.admin);
     Alcotest.(check (list string)) "the member has none" [] (accounts t t.member))
@@ -475,7 +473,6 @@ let refused_requests_write_nothing () =
     check "a start with no CSRF token" (S.start t.routes (request ~csrf:false (Some t.admin)) ~body:"{}") 403;
     check "a list with no session" (S.list t.routes (read None)) 401;
     check "an unlink with no session" (S.unlink t.routes (request None) ~body:{|{"link_id":"x"}|}) 401;
-    check "a team that is not one" (S.start t.routes (request (Some t.admin)) ~body:{|{"team":"t1"}|}) 400;
     check "another member" (S.start t.routes (request (Some t.admin)) ~body:{|{"scope":"x"}|}) 400;
     check "an unlink of no id" (S.unlink t.routes (request (Some t.admin)) ~body:"{}") 400;
     check
@@ -540,8 +537,8 @@ let a_link_returns_to_the_screen_it_started_from () =
       ~status:409
       ~href:S.page_path;
     check
-      "linked already, from the dashboard with a team"
-      (came_back t (started ~body:(Printf.sprintf {|{"return":"dashboard","team":"%s"}|} team) t t.admin))
+      "linked already, from the dashboard"
+      (came_back t (started ~body:from_dashboard t t.admin))
       ~status:409
       ~href:dashboard;
     let ((_, declined_state, _) as declined) = started ~body:from_dashboard t t.member in
@@ -573,6 +570,7 @@ let a_link_returns_to_the_screen_it_started_from () =
       ; {|{"return":true}|}
       ; {|{"return":"dashboard","return":"dashboard"}|}
       ; {|{"return":"dashboard","scope":"x"}|}
+      ; {|{"team":"T0FIXTURE1"}|}
       ];
     Alcotest.(check (list string)) "the member's link" [ team ^ "/U0FIXTURE2" ] (accounts t t.member))
 ;;
@@ -670,10 +668,9 @@ let the_page_names_each_route_in_its_place () =
   let page = S.page ~nonce:(Csp_nonce.draw ()) in
   List.iter
     (fun expected -> Alcotest.(check bool) expected true (contains ~sub:expected page.R.body))
-    [ {|const team = new URLSearchParams(location.search).get("team");|}
-    ; {|post("/auth/slack/link/unlink", { link_id: link.link_id })|}
+    [ {|post("/auth/slack/link/unlink", { link_id: link.link_id })|}
     ; {|fetch("/api/v1/auth/slack-links")|}
-    ; {|post("/auth/slack/link/start", team ? { team: team } : {})|}
+    ; {|post("/auth/slack/link/start", {})|}
     ; {|post("/auth/slack/link/code", {})|}
     ; {|const code = body["code"];|}
     ; {|const until = body["expires_at_ms"];|}

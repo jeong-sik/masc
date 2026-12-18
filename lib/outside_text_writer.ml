@@ -45,6 +45,12 @@ let read_facts environment ~keeper ~place =
             }))
 ;;
 
+let at_place facts ~place =
+  match facts with
+  | Unread -> Unread
+  | Snapshot snapshot -> Snapshot { snapshot with channel = Slack_sender_access.granted_channel place }
+;;
+
 let guest_fact trusted ~keeper ~channel ~team_id ~slack_user_id : person Laws.account_fact =
   match keeper with
   | None -> Laws.No_grant

@@ -573,6 +573,95 @@ let a_slack_message_names_its_writer () =
   check bool "neither" true (writer () = L.Unknown_writer)
 ;;
 
+(* ---- who wrote a stored line: Keeper_surface_read.row_writer ---- *)
+
+let append_row (t : F.t) ~id ?sender_workspace_id ~surface ~speaker () =
+  let delivery_key =
+    match Keeper_chat_delivery_identity.Request_id.of_string id with
+    | Ok request -> Keeper_chat_delivery_identity.Operation request
+    | Error detail -> fail detail
+  in
+  match
+    Keeper_chat_store.append_user_message_once ~base_dir:t.base_path ~keeper_name:operator_keeper
+      ~delivery_key ~content:id ~surface ~speaker ?sender_workspace_id ()
+  with
+  | Ok (_ : Keeper_chat_store.append_once_result) -> ()
+  | Error detail -> failf "the row %s was not written: %s" id detail
+;;
+
+let connector_speaker account =
+  { Keeper_chat_store.speaker_id = Some account
+  ; speaker_name = None
+  ; speaker_authority = Keeper_chat_store.External
+  }
+;;
+
+let in_slack channel_id =
+  Surface_ref.Slack { team_id = Some team; channel_id; channel_name = None; thread_ts = None }
+;;
+
+(* Lines the Admin's turn reads back from the Keeper's chat history: the row
+   keeps the writer's workspace, and each Slack line is asked in its own
+   channel, so the channel's guest is a guest there only. The Admin's user id
+   written from another workspace (Slack Connect), in a channel no grant names,
+   is no link of the Admin. A
+   line written without the writer's workspace, a dashboard line and the
+   Keeper's own line name nobody a link could find. *)
+let a_stored_line_names_its_writer () =
+  with_installation (fun t ->
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
+    let slack ~id ?(channel = general) ?(sender = Some team) account =
+      append_row t ~id ?sender_workspace_id:sender ~surface:(in_slack channel)
+        ~speaker:(connector_speaker account) ()
+    in
+    slack ~id:"admin" "U0ADMIN1";
+    slack ~id:"member" "U0MEMBER1";
+    slack ~id:"guest-here" "U0STRANGER";
+    slack ~id:"guest-elsewhere" ~channel:"C0OTHER" "U0STRANGER";
+    slack ~id:"admin-no-workspace" ~sender:None "U0ADMIN1";
+    slack ~id:"admin-connect" ~channel:"C0OTHER" ~sender:(Some "T0OTHER") "U0ADMIN1";
+    append_row t ~id:"discord"
+      ~surface:
+        (Surface_ref.Discord
+           { guild_id = Some "1000"; channel_id = "2000"; channel_name = None
+           ; parent_channel_id = None; thread_id = None })
+      ~speaker:(connector_speaker "55500001111") ();
+    append_row t ~id:"dashboard" ~surface:(Surface_ref.Dashboard { session_id = None })
+      ~speaker:
+        { Keeper_chat_store.speaker_id = None
+        ; speaker_name = None
+        ; speaker_authority = Keeper_chat_store.Owner
+        }
+      ();
+    let rows =
+      match
+        Keeper_chat_store.load_history_page_result ~base_dir:t.base_path
+          ~keeper_name:operator_keeper ()
+      with
+      | Ok page -> page.Keeper_chat_store.history_messages
+      | Error error -> fail (Keeper_chat_history_page.error_to_string error)
+    in
+    let facts =
+      W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
+        ~place:A.Direct_message
+    in
+    let writer (m : Keeper_chat_store.chat_message) =
+      match Keeper_surface_read.row_writer ~facts ~principal:(L.Person t.admin_user_id) m with
+      | Some writer -> m.content ^ "=" ^ W.writer_label writer
+      | None -> m.content ^ "=-"
+    in
+    check (list string) "each line"
+      [ "admin=principal"; "member=linked_person"; "guest-here=guest"
+      ; "guest-elsewhere=stranger"; "admin-no-workspace=unknown"; "admin-connect=stranger"
+      ; "discord=stranger"; "dashboard=unknown" ]
+      (List.map writer rows);
+    match rows with
+    | first :: _ ->
+      check string "the Keeper's own line" "admin=-"
+        (writer { first with Keeper_chat_store.role = Keeper_chat_store.Role.Assistant })
+    | [] -> fail "no row was read back")
+;;
+
 (* ---- whom a turn works for: Keeper_turn_principal ---- *)
 
 let principal_label = function
@@ -749,6 +838,7 @@ let () =
         ; test_case "a link that may not act" `Quick a_link_that_may_not_act_is_a_stranger
         ; test_case "without accounts" `Quick without_accounts_every_account_is_unknown
         ; test_case "a Slack message's writer" `Quick a_slack_message_names_its_writer
+        ; test_case "a stored line" `Quick a_stored_line_names_its_writer
         ] )
     ; ( "principal"
       , [ test_case "who spoke" `Quick the_speaker_decides_the_principal

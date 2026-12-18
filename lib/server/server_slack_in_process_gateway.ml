@@ -516,7 +516,7 @@ let restore_original_source ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~us
   Ok (source, mentioned)
 
 let finish_ambient_original ~base_dir ~keeper_name ~matched ~conversation ~team_id ~channel_id
-    ~thread_ts ~ts ~user_id (original : Keeper_external_attention.item) =
+    ~thread_ts ~ts ~user_id ~sender_team_id (original : Keeper_external_attention.item) =
   let* (original_team, original_channel, original_thread, original_user, original_message), _ =
     restore_original_source ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id original in
   let* request_id = Keeper_chat_delivery_identity.Request_id.of_string original.event_id
@@ -526,11 +526,14 @@ let finish_ambient_original ~base_dir ~keeper_name ~matched ~conversation ~team_
     ~delivery_key:(Keeper_chat_delivery_identity.Connector_message request_id)
     ~surface:original.conversation.surface
     ~conversation_id:original.conversation.conversation_id ~external_message_id:original_message
+    ?sender_workspace_id:sender_team_id
     ~speaker:{Keeper_chat_store.speaker_id=Some original_user;
       speaker_name=original.actor.display_name; speaker_authority=original.actor.authority} ()
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
-  (* The attention record keeps no writer's workspace, so this route names
-     none and a Person Keeper never takes it for its owner. *)
+  (* The row keeps the writer's workspace of the event in hand, so a later
+     read finds the writer's link or grant. The attention record keeps none,
+     so this route names none and a Person Keeper never takes it for its
+     owner. *)
   let* channel = slack_continuation ~matched ~conversation ~team_id:original_team
     ~channel_id:original_channel ~thread_ts:original_thread ~user_id:original_user
     ~sender_team_id:None
@@ -2044,7 +2047,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
                | Gw.Message_create {user_id;thread_ts;_} | Gw.App_mention {user_id;thread_ts;_} ->
                  finish_ambient_original ~base_dir ~keeper_name:accepted.keeper_name
                    ~matched:accepted.matched ~conversation ~team_id
-                   ~channel_id ~thread_ts ~ts:event_id ~user_id original
+                   ~channel_id ~thread_ts ~ts:event_id ~user_id ~sender_team_id original
                | Gw.Reaction_added _ | Gw.Agent_session_stopped _
                | Gw.Feedback_given _ | Gw.Tool_approval_action _
                | Gw.App_home_opened _ | Gw.App_context_changed _
@@ -2322,7 +2325,7 @@ let handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id
          match route with
          | Ambient_route ->
            finish_ambient_original ~base_dir ~keeper_name ~matched:resolution.State.matched
-             ~conversation ~team_id ~channel_id ~thread_ts ~ts ~user_id original
+             ~conversation ~team_id ~channel_id ~thread_ts ~ts ~user_id ~sender_team_id original
          | Triggered_route ->
            recover_triggered ~conversation ~event_team_id ~parent_user_id ~mentioned_user_ids
              original)

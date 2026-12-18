@@ -17,7 +17,47 @@ let opt_string_field key = function
   | Some value when String.trim value <> "" -> [ (key, `String value) ]
   | Some _ | None -> []
 
-let message_json (m : Store.chat_message) : Yojson.Safe.t =
+(* Who wrote one user line (RFC a-turn-that-read-others-text-asks-before-acting-outward
+   §3.1), and for a Slack line the room it was written in: a channel grant
+   admits its writers there only. Only a connector row names an account, the
+   Slack one with the writer's workspace the row kept. A dashboard row names no
+   person yet, and a Keeper's or an agent session's has no identity that a link
+   or grant could find. *)
+let row_identity (m : Store.chat_message) =
+  match m.speaker with
+  | None -> Outside_text_laws.Unknown_writer, None
+  | Some { speaker_authority = Store.Owner | Store.Keeper | Store.Agent_session; _ } ->
+    Outside_text_laws.Unknown_writer, None
+  | Some { speaker_authority = Store.External; speaker_id; _ } ->
+    (match m.surface, speaker_id with
+     | Some (Surface_ref.Slack { team_id; channel_id; _ }), (Some _ | None) ->
+       ( Outside_text_writer.slack_writer ~team_id:m.sender_workspace_id ~user_id:speaker_id
+           ~bot_id:None
+       , Some (Slack_sender_access.Channel { team_id; channel_id }) )
+     | Some (Surface_ref.Discord _), Some user -> Outside_text_laws.Discord_account user, None
+     | Some (Surface_ref.Discord _), None
+     | ( Some
+           ( Surface_ref.Dashboard _ | Surface_ref.Webhook _ | Surface_ref.Agent
+           | Surface_ref.Broadcast | Surface_ref.Gate _ )
+       | None ),
+       (Some _ | None) -> Outside_text_laws.Unknown_writer, None)
+;;
+
+let row_writer ~facts ~principal (m : Store.chat_message) =
+  match m.role with
+  | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure | Store.Role.Tool ->
+    None
+  | Store.Role.User ->
+    let identity, place = row_identity m in
+    let facts =
+      match place with
+      | Some place -> Outside_text_writer.at_place facts ~place
+      | None -> facts
+    in
+    Some (Outside_text_writer.writer facts principal identity)
+;;
+
+let message_json ~writer (m : Store.chat_message) : Yojson.Safe.t =
   let speaker_fields =
     match m.speaker with
     | None -> []
@@ -28,6 +68,11 @@ let message_json (m : Store.chat_message) : Yojson.Safe.t =
             ( "speaker_authority",
               `String (Store.authority_label sp.speaker_authority) );
           ]
+  in
+  let writer_field =
+    match writer m with
+    | None -> []
+    | Some writer -> [ ("writer", `String (Outside_text_writer.writer_label writer)) ]
   in
   `Assoc
     ([ ("role", `String (Store.Role.to_label m.role));
@@ -46,7 +91,8 @@ let message_json (m : Store.chat_message) : Yojson.Safe.t =
          ]
        | Store.Conversation | Store.Fork_exchange | Store.Passive_row -> [])
     @ opt_string_field "tool_call_name" m.tool_call_name
-    @ speaker_fields)
+    @ speaker_fields
+    @ writer_field)
 
 let participant_json (p : participant) : Yojson.Safe.t =
   `Assoc
@@ -206,7 +252,7 @@ let classify_surface ~bindings ~whole_history ~(page_labels : string list)
       if List.mem surface page_labels || not whole_history then None
       else Some (Unknown_label page_labels)
 
-let respond_unverified ?passive_replay_error ~surface (page : Store.history_page) : string =
+let respond_unverified ?passive_replay_error ~writer ~surface (page : Store.history_page) : string =
   (* The store applies the limit before the lane filter. Every matching row
      must be returned before publishing that page's next cursor. *)
   let lane =
@@ -223,7 +269,7 @@ let respond_unverified ?passive_replay_error ~surface (page : Store.history_page
   Yojson.Safe.to_string
     (`Assoc
       ([ "surface", `String surface
-      ; "messages", `List (List.map message_json lane)
+      ; "messages", `List (List.map (message_json ~writer) lane)
       ; "participants", `List (List.map participant_json (roster lane))
       ; "lane_row_count", `Int (List.length lane)
       ; "returned", `Int (List.length lane)
@@ -237,7 +283,7 @@ let respond_unverified ?passive_replay_error ~surface (page : Store.history_page
    runtime supplied binding knowledge — a label that can be proven wrong is
    refused instead of answered with a silent zero-row page. Without
    [bindings] the projection stays unverified. *)
-let respond ?bindings ?passive_replay_error ~surface ~cursor
+let respond ?bindings ?passive_replay_error ~writer ~surface ~cursor
     (page : Store.history_page) : (string, string) result =
   let surface = String.trim surface in
   if surface = "" then
@@ -247,7 +293,7 @@ let respond ?bindings ?passive_replay_error ~surface ~cursor
        not a connector-wide channel registry."
   else
     match bindings with
-    | None -> Ok (respond_unverified ?passive_replay_error ~surface page)
+    | None -> Ok (respond_unverified ?passive_replay_error ~writer ~surface page)
     | Some bindings ->
         (match
            classify_surface ~bindings
@@ -255,7 +301,7 @@ let respond ?bindings ?passive_replay_error ~surface ~cursor
              ~page_labels:(page_labels page.history_messages) surface
          with
          | None ->
-             Ok (respond_unverified ?passive_replay_error ~surface page)
+             Ok (respond_unverified ?passive_replay_error ~writer ~surface page)
          | Some Unbound_connector ->
              Error
                (Printf.sprintf "surface %s is not connected: %s" surface

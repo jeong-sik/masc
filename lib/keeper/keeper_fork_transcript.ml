@@ -79,6 +79,7 @@ let commit ~before_replay ~base_dir ~keeper_name ~still_current ~receipt
     Codec.encode_line ~role:User ~message_id ~ts ~content ~provenance
       ~speaker ~surface:s.surface ?conversation_id:s.conversation_id
       ?workspace_id:s.workspace_id ?external_message_id:s.external_message_id
+      ?sender_workspace_id:(Keeper_continuation_channel.slack_sender_team_id s.continuation_channel)
       ~mentions:[] ~disposition:Fork_exchange ()) in
   let role,answer,row_id = response in
   let result = line ?row_id Terminal_result (fun ~message_id ~provenance ->

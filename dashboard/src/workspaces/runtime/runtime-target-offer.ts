@@ -8,18 +8,19 @@
  * quotas-says-who-works-what-is-usable-and-when-limits-free D4), and a declared
  * lane with at least one such runtime.
  *
- * The server keeps answers in process memory, so after a restart nothing reads
- * verified, and a runtime never called (a new account, a lane just edited)
- * never would. Hiding those left a field nothing to pick, so a field also
- * offers, apart and with their reason, what has not answered yet (`untried`)
- * and what rests until a stated time (`resting`). What is blocked (refused,
- * an account that cannot pay) is not offered, nor a lane none of whose
- * candidates the document knows, nor an undocumented value. The value a
- * field holds is described whatever it is. Standing comes from
+ * The rest is offered apart, grouped by readiness: not answered yet
+ * (`untried`), resting until a stated time (`resting`), and `blocked`. The
+ * server keeps answers in process memory, so after a restart nothing reads
+ * verified and a runtime never called never would. A failed attempt reads
+ * blocked until the runtime answers again, which takes someone calling it.
+ * Hiding any group left a field no way to reach it but `runtime.toml`.
+ * Standing is shown, never a gate: each field decides how far down the
+ * groups it lists. Undocumented values are not offered; the value a field
+ * holds is described whatever it is. Standing comes from
  * GET /api/v1/runtime/resolved.
  */
 
-import { standingShortLabel } from './standing-view'
+import { standingCauseLabel, standingShortLabel, standingStateLabel } from './standing-view'
 import type { RuntimeResolution, RuntimeResolvedPayload, RuntimeStanding } from './types'
 
 /** Where a lane or runtime stands for a field. A lane stands as its best
@@ -30,7 +31,8 @@ export type TargetReadiness = 'answers' | 'untried' | 'resting' | 'blocked'
 const READINESS_RANK: Readonly<Record<TargetReadiness, number>> = { answers: 0, untried: 1, resting: 2, blocked: 3 }
 
 const UNKNOWN_STANDING = '상태 모름'
-const NO_ANSWERING_RUNTIME = '확인된 런타임 없음'
+/** A lane none of whose candidates the runtime document knows. */
+export const NO_KNOWN_CANDIDATE = '쓸 수 있는 후보 없음'
 /** How many distinct models a lane line names before it counts the rest. */
 const LANE_MODELS_SHOWN = 3
 
@@ -69,6 +71,25 @@ export interface RuntimeTargetOffer {
   readonly untried: TargetGroup
   /** Held back until a stated time. */
   readonly resting: TargetGroup
+  /** Failed and not answered since, or refused by the account; a lane none of
+   *  whose candidates the document knows. */
+  readonly blocked: TargetGroup
+}
+
+/** The readiness groups after what answers, in the order a field lists them. */
+export const LATER_READINESS = ['untried', 'resting', 'blocked'] as const
+export type LaterReadiness = (typeof LATER_READINESS)[number]
+
+/** A group's name: the standing state the rest of the dashboard calls it by. */
+export function readinessLabel(readiness: LaterReadiness): string {
+  switch (readiness) {
+    case 'untried':
+      return standingStateLabel('unverified')
+    case 'resting':
+      return standingStateLabel('deferred')
+    case 'blocked':
+      return standingStateLabel('blocked')
+  }
 }
 
 export interface TargetGroup {
@@ -152,11 +173,32 @@ export function targetNotAnsweringReason(choice: TargetChoice): string | null {
   switch (choice.kind) {
     case 'lane': {
       const best = laneBest(choice.lane)
-      if (best === null) return NO_ANSWERING_RUNTIME
+      if (best === null) return NO_KNOWN_CANDIDATE
       return runtimeAnswers(best) ? null : standingShortLabel(best.standing)
     }
     case 'runtime':
       return runtimeAnswers(choice.runtime) ? null : standingShortLabel(choice.runtime.standing)
+    case 'unknown':
+      return UNKNOWN_STANDING
+  }
+}
+
+/** What a line under a readiness group adds to the group's name: the cause,
+ *  when the standing has one. A blocked account says so, as its state is
+ *  narrower than the group's. */
+function groupLineDetail(standing: RuntimeStanding): string | null {
+  if (standing.state === 'blocked_account') return standingShortLabel(standing)
+  return standing.cause === null ? null : standingCauseLabel(standing.cause, standing.state)
+}
+
+export function targetGroupDetail(choice: TargetChoice): string | null {
+  switch (choice.kind) {
+    case 'lane': {
+      const best = laneBest(choice.lane)
+      return best === null ? NO_KNOWN_CANDIDATE : groupLineDetail(best.standing)
+    }
+    case 'runtime':
+      return groupLineDetail(choice.runtime.standing)
     case 'unknown':
       return UNKNOWN_STANDING
   }
@@ -232,5 +274,6 @@ export function runtimeTargetOffer(
     runtimes: runtimes.answers,
     untried: { lanes: lanes.untried, runtimes: runtimes.untried },
     resting: { lanes: lanes.resting, runtimes: runtimes.resting },
+    blocked: { lanes: lanes.blocked, runtimes: runtimes.blocked },
   }
 }

@@ -92,10 +92,10 @@ describe('RuntimeTargetSelect', () => {
     expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'rt-b'])
   })
 
-  // After a restart nothing reads verified. A select has no search, so a
-  // declared lane not answered yet is offered in a group of its own; without
-  // it nothing could be assigned here until something had called it. A
-  // blocked lane and a runtime not known to answer stay out.
+  // After a restart nothing reads verified. A select has no search, so the
+  // declared lanes not known to answer are offered by readiness; without them
+  // nothing could be assigned here until something had called it. Runtimes
+  // not known to answer, a few hundred, stay out.
   const restarted = {
     ...document,
     runtimes: [runtime('rt-a', 'blocked'), runtime('rt-c', 'unverified')],
@@ -106,13 +106,15 @@ describe('RuntimeTargetSelect', () => {
   }
   const restartedValues = ['rt-a', 'rt-c', 'lane-new', 'lane-dead']
 
-  it('offers a declared lane not answered yet, and needs no notice for it', async () => {
+  it('offers the declared lanes not known to answer in a group per readiness, and needs no notice', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(runtimeResolvedGqlBody(restarted))))
     const view = drawSelect('', restartedValues)
     const select = view.getByLabelText('runtime') as HTMLSelectElement
 
     await waitFor(() => expect(select.querySelector('optgroup option[value="lane-new"]')).not.toBeNull())
-    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'lane-new'])
+    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'lane-new', 'lane-dead'])
+    const groupOf = (id: string) => select.querySelector(`option[value="${id}"]`)?.parentElement
+    expect(groupOf('lane-new')).not.toBe(groupOf('lane-dead'))
     expect(view.queryByRole('status')).toBeNull()
   })
 

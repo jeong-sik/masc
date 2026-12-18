@@ -2,7 +2,8 @@
  * Rows of the Keeper runtime picker (keeper-runtime-picker.ts): the value the
  * field holds, and one line per offered choice. A lane line names the models
  * it walks, so a lane whose name no longer says what it holds shows it. A
- * choice not known to answer, in the list or held by the field, says why.
+ * line under a readiness group adds its cause to the group's name; the value
+ * the field holds says why when it is not known to answer.
  */
 
 import type { useRovingButtons } from '../../components/primitives/use-manual-tabs'
@@ -42,17 +43,22 @@ function choiceName(choice: TargetChoice, named = false) {
   }
 }
 
-/** One offered choice. `named` marks a lane as one, for a group that holds
- *  lanes and runtimes together. */
+/** Under a readiness group: mark a lane as one, the group holding lanes and
+ *  runtimes together, and add the line's cause. */
+export interface GroupLine {
+  readonly detail: string | null
+}
+
+/** One offered choice. */
 export function choiceRow(
   choice: TargetChoice,
   value: string,
   onPick: (id: string) => void,
   button: ReturnType<typeof useRovingButtons>,
-  named = false,
+  grouped: GroupLine | null = null,
 ) {
   const id = targetChoiceId(choice)
-  const reason = targetNotAnsweringReason(choice)
+  const detail = grouped?.detail ?? null
   return html`
     <li key=${id}>
       <button
@@ -64,8 +70,8 @@ export function choiceRow(
         aria-pressed=${id === value}
         onClick=${() => onPick(id)}
       >
-        ${choiceName(choice, named)}
-        ${reason !== null && html`<span className="kp-pill" data-tone="warn">${reason}</span>`}
+        ${choiceName(choice, grouped !== null)}
+        ${detail !== null && html`<span className="kp-pill" data-tone="warn">${detail}</span>`}
       </button>
     </li>
   `

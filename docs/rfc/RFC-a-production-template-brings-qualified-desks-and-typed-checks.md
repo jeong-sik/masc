@@ -475,7 +475,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 - 턴이 정상으로 끝나면 실린 신호는 모두 받은 것으로 처리된다(`lib/keeper/keeper_heartbeat_loop.ml:1746-1749`).
 - 그래서 지시문이 신호 하나 때문에 「턴을 끝낸다」고 하면, 같은 턴에 온 다른 신호가 소리 없이 버려진다. 다른 흐름의 Goal 완료와 제작소의 Goal 완료가 같은 턴에 오면, 제작소의 결과물이 내보내지지 않는다.
 - 책상의 멈춤은 「그 Goal(글, Task)은 그만둔다」로 쓴다. 턴을 언제 끝낼지는 책상 지시문이 정하지 않는다. 공용 Keeper 프롬프트가 이미 턴이 오면 미완료 요청과 진행 중인 일을 이어 가라고 한다(`config/prompts/keeper.md:19`).
-- TRPG 탁자 템플릿도 탁자 일을 마치면 「턴을 끝냅니다」였다. 탁자 깨움끼리는 탁자 상태를 다시 읽으니 잃는 것이 없다. 하지만 Patchbay 신호와 운영자의 말은 한 턴에 함께 실릴 수 있다(`lib/keeper/keeper_heartbeat_stimulus_intake.ml` `source_scope`, `merge_source_scope`). 그래서 같이 고친다.
+- TRPG 템플릿도 TRPG Add-on 일을 마치면 「턴을 끝냅니다」였다. TRPG Add-on 깨움끼리는 그 상태를 다시 읽으니 잃는 것이 없다. 하지만 Patchbay 신호와 운영자의 말은 한 턴에 함께 실릴 수 있다(`lib/keeper/keeper_heartbeat_stimulus_intake.ml` `source_scope`, `merge_source_scope`). 그래서 같이 고친다.
 
 ### 9.4 엔진은 바꾸지 않는다
 

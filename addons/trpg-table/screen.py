@@ -51,7 +51,7 @@ class Words:
 
 
 KO = Words(
-    title="TRPG 탁자", round="라운드", situation="상황", question="질문", difficulty="난이도", party="파티",
+    title="TRPG", round="라운드", situation="상황", question="질문", difficulty="난이도", party="파티",
     down="쓰러짐", operator="운영자",
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",

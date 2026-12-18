@@ -1,7 +1,7 @@
 # The table is the installed trpg-table Add-on. addon:<run id>/<installation id> names it,
 # and both are trpg-table unless the declaration says otherwise.
 [patch]
-name = "TRPG 탁자"
+name = "TRPG 캠페인"
 description = "장면이 나오면 파티 전원이 깨어 행동을 선언합니다. 파티가 모두 놀면 겜마가 깨어 라운드를 닫고 다음 장면을 부릅니다."
 enabled = false
 operator_authority = false

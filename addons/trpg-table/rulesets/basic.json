@@ -3,7 +3,7 @@
     "title": {"en": "Basic", "ko": "기본"},
     "about": {
       "en": "The rules the table started with: a roll plus the modifier of the ability used meets the difficulty.",
-      "ko": "탁자가 처음부터 쓰던 규칙입니다. 굴림에 쓴 능력의 보정을 더해 난이도와 견줍니다."
+      "ko": "Add-on 이 처음부터 쓰던 규칙입니다. 굴림에 쓴 능력의 보정을 더해 난이도와 견줍니다."
     }
   },
   "abilities": [

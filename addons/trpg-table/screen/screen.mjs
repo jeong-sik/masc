@@ -58,7 +58,7 @@ const PAGE = document.body.dataset.page
 
 const WORDS = {
   ko: { live: '실시간', replay: '다시 보기', first: '처음', back: '한 칸 뒤로', play: '재생', pause: '멈춤',
-    forward: '한 칸 앞으로', toLive: '실시간으로', speed: '빠르기', frame: '장면', waiting: '탁자가 아직 열리지 않았습니다',
+    forward: '한 칸 앞으로', toLive: '실시간으로', speed: '빠르기', frame: '장면', waiting: '캠페인이 아직 열리지 않았습니다',
     reconnecting: '다시 잇는 중', deck: '다시 보기 조작' },
   en: { live: 'Live', replay: 'Replay', first: 'First', back: 'One back', play: 'Play', pause: 'Pause',
     forward: 'One forward', toLive: 'Go live', speed: 'Speed', frame: 'Frame', waiting: 'No campaign is open yet',

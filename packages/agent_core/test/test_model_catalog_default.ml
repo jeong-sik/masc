@@ -1895,6 +1895,10 @@ let test_deepseek_v4_1_flash_1214_catalog_rows () =
     (Some [ "low"; "high"; "max" ]) go_entry.accepted_reasoning_efforts;
   check (option (float 0.0001)) "opencode_go deepseek-v4.1-flash cache_read" (Some 0.02)
     go_entry.cache_read_multiplier;
+  check (option string) "opencode_go deepseek-v4.1-flash reads either member"
+    (Some "delta:reasoning_content|reasoning") go_entry.reasoning_streaming_format;
+  check (option string) "opencode_go deepseek-v4.1-flash replays on tools requests"
+    (Some "preserve_with_request_tools") go_entry.reasoning_replay;
   let ollama_entry = lookup "ollama_cloud" "deepseek-v4.1-flash:1214" in
   check (option int) "ollama_cloud deepseek-v4.1-flash:1214 context" (Some 1_048_576)
     ollama_entry.max_context_tokens;

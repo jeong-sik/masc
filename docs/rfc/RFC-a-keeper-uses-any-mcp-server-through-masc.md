@@ -145,7 +145,7 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
 ### L3 — 붙이기 전 검사, CLI, 오류 안내
 
 - 붙이기 전 검사: 토큰 없이 `initialize` 를 보내고 결과를 닫힌 판정으로 돌려준다. 판정은 닿지 않음, 로그인 필요(401 과 메타데이터 주소), 붙을 수 있음, 이상한 응답이다.
-- CLI: `masc identity probe <id>`. `status`·`login` 은 L3c 를 본다.
+- CLI: `masc identity probe <id>`(L3c), `masc identity attach --keeper <keeper> <id>`(L3d). `status` 는 만들지 않는다(L3c).
 - 오류에 붙이는 설정 안내는 두지 않는다. 처음에는 붙인 뒤 첫 호출이 JSON-RPC `-32600` 이면 선언의 `client_setup` 단계를 보여 주려 했다. 버린 이유:
   - 서버의 답이 이미 무엇을 하라고 말한다. Slack 은 스위치가 꺼진 앱에 `HTTP 400 {"code":-32600,"message":"App is not enabled for Slack MCP server access. Please enable it here: …"}` 로 답한다(2026-08-27 실측, `config/identity/slack.toml`). 이 메시지는 L3a 로 길이가 정해진 채 모델에게 간다. Slack 공개 문서에는 이 답이 없다(12-18 확인).
   - JSON-RPC 의 `-32600` 은 「요청 모양이 틀렸다」는 넓은 코드다. 코드 하나에 설정 안내를 붙이면 같은 코드를 쓰는 다른 원인에도 붙는다.
@@ -182,11 +182,33 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
   - 선언은 override 디렉터리, 다음에 이 실행 파일에 든 사본 순서로 읽는다. 서버는 자산 동기화로 같은 사본을 만들고 override 를 먼저 읽는다. 그래서 같은 빌드의 서버가 읽는 선언과 같다.
   - 요청은 이 호스트에서 나간다. Remote_ssh Keeper 의 endpoint 에서는 다른 답이 올 수 있다.
   - 종료 코드: 붙일 수 있는 서버의 답(`sign_in_needed`, `answers_without_credential`)이면 0, 답이 없거나 다른 답이면 1, 선언이 없거나 읽히지 않으면 2.
-- `masc identity status`·`login` 은 이 층에서 만들지 않는다. 대시보드의 연결 화면이 같은 것을 보여 주고, 대화에서는 L2 의 링크가 그 화면으로 간다. 터미널만 쓰는 운영자가 필요하다고 할 때 더한다.
+- `masc identity status` 는 만들지 않는다. 대시보드의 연결 화면이 같은 것을 보여 준다. 붙이기는 L3d 가 만든다.
 
 확인:
 
 - 자격 없이 답하는 서버, 401 과 메타데이터, 보내지 못함, 본문에 「unauthorized」를 쓴 500 을 각각 판정한다. 어느 요청에도 `Authorization` 이 없다(`test/test_keeper_identity_probe.ml`).
+
+#### L3d — 터미널에서 붙이기
+
+2026-12-18 에 Vin 과 kidsnote-slack-reader 에 Figma 데스크톱을 붙이려 했다. 붙이는 도구는 대시보드 화면뿐이었다. 관리자 토큰을 손으로 읽어 HTTP 를 부르는 일회용 명령은 주소와 토큰 경로를 박아 넣는다. 그래서 CLI 를 만든다.
+
+- `masc identity attach --keeper <keeper> <id>` 는 Keeper 화면이 보내는 요청(`POST /api/v1/keepers/<keeper>/oauth-login {"provider": <id>}`)을 실행 중인 서버에 보낸다.
+  - 서버는 `masc config set` 처럼 찾는다. 커널이 작업 폴더 lease 의 주인과 그 주인이 알린 포트를 말해 준다. 보낼 때마다 다시 묻는다(`Masc_cli_runtime_config_remote`).
+  - 인증은 `masc login` 이 남긴 운영자 세션이다. 401 이면 한 번 다시 로그인한다. 관리자 토큰 파일은 읽지 않는다.
+  - 경로는 서버의 상수(`keeper_api_prefix`, `keeper_suffix_oauth_login`)로 만든다. 포트는 `Workspace_connection` 이 정한다.
+  - 기다리는 시간은 서버가 도구 목록을 기다리는 `provider_call_deadline_sec` 와 같다. 같은 runtime.toml 에서 읽는다. 그 안에 답이 없으면 「붙었는지 모른다」고 말한다.
+- 서버의 답은 닫힌 합타입으로 읽는다(`Keeper_identity_attach_answer`).
+  - `Attached`: `attached: true` 와 `tool_count`. 카탈로그는 답하기 전에 쓰였다.
+  - `Sign_in_at`: `authorize_url` 과 `expires_in`. 브라우저 로그인이 끝나야 붙는다. 명령은 주소를 찍는다.
+  - 둘 다 있거나 둘 다 없거나 칸이 빠진 답은 무엇이 빠졌는지 말하고 1 로 끝난다.
+- 서버가 거절하면 그 `error` 를 찍는다. 붙이는 판단은 모두 서버가 한다. CLI 는 선언을 읽지 않는다.
+- 종료 코드: 붙었거나 로그인을 시작했으면 0, 서버가 없거나 거절했거나 답이 없으면 1.
+
+확인:
+
+- 서버의 두 답 모양과 거절할 모양 일곱 가지를 읽는다(`test/test_keeper_identity_attach_answer.ml`).
+- 2026-12-18 이 Mac 의 서버로 Vin(`kidsnote-vincent-agent-leader`)과 `kidsnote-slack-reader` 에 `figmadesktop` 을 붙였다. 둘 다 `tools: 10` 이고 카탈로그 파일이 생겼다.
+  - 처음에는 Figma 가 `-32603` 「The MCP server is only available if your active tab is a design or FigJam file.」로 거절했다. 카탈로그는 쓰이지 않았다. Design 파일 탭을 앞에 둔 뒤 붙었다.
 
 ### L4 — 도구 단위 상시 허가 (만들지 않는다)
 

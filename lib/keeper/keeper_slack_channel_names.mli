@@ -1,13 +1,25 @@
 (** The names of the Slack channels each app's bot is in, so a channel
     mention Slack left unlabelled reads as [#name] (RFC
     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D3, D4,
-    D5).
+    D5; RFC
+    the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+    D3).
 
-    Each app keeps its own names, in memory. An app reads a name only if its
-    own bot is in that channel: a private channel's name never reaches a
-    Keeper of another app, and it is not written to the connector name store
-    that the dashboard reads. An app reads all its names again each time it
-    opens, so nothing needs to outlive the process. *)
+    Each app keeps its own names, in memory. A Keeper's own app reads every
+    name its bot learned. The shared app's bot sits in the channels of many
+    owners, so a Keeper that reaches Slack through it reads a name only for a
+    channel bound to that Keeper or one the shared app passed that Keeper a
+    message from. Nothing is written to the connector name store that the
+    dashboard reads. An app reads all its names again each time it opens, so
+    nothing needs to outlive the process. *)
+
+(** Who reads a channel name. *)
+type reader =
+  | Own_app of { keeper_name : string }
+      (** A Keeper's own app: its bot's names. *)
+  | Shared_app_keeper of { keeper_name : string }
+      (** A Keeper that reaches Slack through the shared app: the shared
+          bot's names of that Keeper's channels. *)
 
 val learn :
   app:Slack_app.t ->
@@ -20,14 +32,19 @@ val learn :
     each to its last page, keeping each page's names as it comes. A type whose
     read fails stops there with one warning, and the other type is still
     read: a token without [groups:read] still learns its public channels.
-    Dropping first means a new token never shows the old token's channels. *)
+    Dropping first means a new token never shows the old token's channels.
+    The shared app also forgets which channels passed each Keeper a
+    message. *)
 
-val remember : app:Slack_app.t -> channel_id:string -> name:string -> unit
-(** A channel the app's bot was seen in, such as one a message arrived from
-    after the app opened. *)
+val remember : reader:reader -> channel_id:string -> name:string -> unit
+(** A channel the reader's app passed the reader a message from. For
+    {!Shared_app_keeper} the channel becomes one that Keeper names. *)
 
-val recall : app:Slack_app.t -> channel_id:string -> string option
-(** The name of a channel the app's bot is in, as this process learned it. *)
+val recall : reader:reader -> channel_id:string -> string option
+(** The name of a channel the reader may name, as this process learned it.
+    A {!Shared_app_keeper} gets the shared app's name only when the channel's
+    binding row names that Keeper, read on each call, or the shared app passed
+    that Keeper a message from it. *)
 
 val app_label : Slack_app.t -> string
 (** The app as a log line names it. *)

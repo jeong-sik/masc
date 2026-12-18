@@ -1530,7 +1530,7 @@
 }
 
 /* A long name does not widen its card; it is cut with an ellipsis and read whole in the module summary.
-   The empty 제어 모듈 card has no summary, so its short hint still sets its width. */
+   An empty card (제어 모듈, walk) has no summary, so its short lines still set its width. */
 .pb-strip-card:not(.pb-strip-card--empty) .pb-strip-title,
 .pb-strip-card:not(.pb-strip-card--empty) .pb-strip-sub {
   contain: inline-size;
@@ -1544,6 +1544,12 @@
 .pb-strip-card--empty {
   border-style: dashed;
   background: transparent;
+}
+
+/* The empty walk card starts a walk. Its button keeps its own width under the lines above it; the column would stretch it. */
+.pb-strip-card--empty .pb-btn {
+  align-self: flex-start;
+  margin-top: 6px;
 }
 
 .pb-strip-card--fault {

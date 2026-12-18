@@ -1260,13 +1260,59 @@ describe('PatchbayRack DOM integration', () => {
     expect(rack.getByTestId<HTMLSelectElement>('pb-walk-form-imp-guest-review').value).toBe('imp-guest-check')
 
     await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-remove-imp-guest')) })
-    expect(rack.queryByTestId('pb-zone-walks')).toBeNull()
+    expect(rack.queryByTestId('pb-mod-walk:imp-guest')).toBeNull()
+    // With no walk left, the shelf shows the empty walk slot.
+    expect(within(rack.getByTestId('pb-zone-walks')).getByTestId('pb-walk-blank').textContent).toContain('비어 있음')
     expect(rack.queryByTestId('patchbay-cable-guest-in')).toBeNull()
     expect(rack.queryByTestId('patchbay-cable-guest-out')).toBeNull()
 
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
     expect(saved[0]!.toml).not.toContain('[[walks]]')
     expect(saved[0]!.toml).not.toContain('guest_message')
+  })
+
+  it('shows an operator the empty walk slot of a patch with no walk and starts a walk from it', async () => {
+    const rack = await mountGuestPatch(
+      { operatorAuthority: false, walks: [], cables: [] },
+      { snapshot: { walkVocabulary: guestVocabulary, configuredKeeperNames: ['imp', 'b-1'] } },
+    )
+    // A patch with no cable opens in 편집.
+    const toggle = rack.getByTestId('pb-mode-toggle')
+    expect(toggle.dataset.mode).toBe('edit')
+    expect(within(rack.getByTestId('pb-zone-walks')).getByTestId('pb-walk-blank').textContent).toContain('비어 있음')
+
+    // 보기 shows only what the patch uses, so the slot is not there.
+    await act(async () => { fireEvent.click(toggle) })
+    expect(toggle.dataset.mode).toBe('view')
+    expect(rack.queryByTestId('pb-zone-walks')).toBeNull()
+    await act(async () => { fireEvent.click(toggle) })
+    expect(toggle.dataset.mode).toBe('edit')
+
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-blank-create')) })
+    expect(rack.getByTestId('pb-walk-create-form')).toBeTruthy()
+    expect(rack.queryByTestId('pb-walk-blank')).toBeNull()
+    // The button is gone with its card, so the form takes the focus.
+    expect(document.activeElement).toBe(rack.getByTestId('pb-walk-create-id'))
+
+    await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: 'imp-guest' } }) })
+    await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    expect(rack.getByTestId('pb-mod-walk:imp-guest')).toBeTruthy()
+
+    // The slot stays after the walks, for the one that reviews.
+    expect(rack.getByTestId('pb-walk-blank').textContent).not.toContain('비어 있음')
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-walk-blank-create')) })
+    await act(async () => { fireEvent.input(rack.getByTestId('pb-walk-create-id'), { target: { value: 'imp-guest-check' } }) })
+    await act(async () => { fireEvent.submit(rack.getByTestId('pb-walk-create-form')) })
+    expect(rack.getByTestId('pb-mod-walk:imp-guest-check')).toBeTruthy()
+  })
+
+  it('offers an operator no walk slot when there is no operator Keeper to borrow', async () => {
+    const rack = await mountGuestPatch(
+      { operatorAuthority: false, walks: [], cables: [] },
+      { snapshot: { walkVocabulary: { ...guestVocabulary, hostKeepers: [] } } },
+    )
+    expect(rack.getByTestId('pb-mode-toggle').dataset.mode).toBe('edit')
+    expect(rack.queryByTestId('pb-walk-blank')).toBeNull()
   })
 
   it('shows a writer who is not an operator what a walk declares and offers no form', async () => {
@@ -1287,6 +1333,7 @@ describe('PatchbayRack DOM integration', () => {
       { isAdmin: false, snapshot: { walkVocabulary: { ...guestVocabulary, hostKeepers: [] } } },
     )
     expect(rack.getByTestId('pb-mode-toggle').dataset.mode).toBe('edit')
+    expect(rack.queryByTestId('pb-walk-blank')).toBeNull()
 
     await act(async () => { fireEvent.click(rack.getByTestId('pb-add-menu-btn')) })
     expect(rack.getByTestId('pb-add-gate')).toBeTruthy()

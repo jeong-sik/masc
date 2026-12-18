@@ -173,6 +173,17 @@ let gateway_bot_token = function
   | Shared_gateway -> Env_config_slack.bot_token_opt ()
   | Keeper_gateway { bot_token; _ } -> Some bot_token
 
+(* Who reads the channel names an event of this app carries: the Keeper the
+   shared app chose reads only its own channels' names, a Keeper app's Keeper
+   reads its bot's (RFC
+   the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+   D3). *)
+let name_reader app ~keeper_name =
+  match app with
+  | Shared_gateway -> Keeper_slack_channel_names.Shared_app_keeper { keeper_name }
+  | Keeper_gateway { keeper_name = owner; _ } ->
+    Keeper_slack_channel_names.Own_app { keeper_name = owner }
+
 (* A Keeper app's workspace is the one its [auth.test] named at start. *)
 let record_event_workspace app team_id =
   match app with
@@ -335,7 +346,7 @@ let slack_delivery ~app ~bot_user_id ~matched ~conversation ~is_app_mention ~tea
    keeper bound to five channels showed the same [discord]/[slack] badge on
    all five before this, so the id was already better than nothing -- a name
    is better still. *)
-let resolve_channel_name ~base_dir ~app ~channel_id =
+let resolve_channel_name ~base_dir ~app ~keeper_name ~channel_id =
   let name =
     match
       Keeper_connector_names.recall ~base_dir ~connector:State.channel
@@ -358,11 +369,16 @@ let resolve_channel_name ~base_dir ~app ~channel_id =
             ~scope:Keeper_connector_names.Channel ~id:channel_id ~name ();
           Some name))
   in
-  (* The app's bot was just reached from this channel, so it is in it: a
-     later mention of the channel in this app may read by the name (RFC
-     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4). *)
+  (* The app's bot was just reached from this channel, so it is in it, and
+     the channel passed this Keeper a message: a later mention of the channel
+     to this Keeper may read by the name (RFC
+     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4;
+     RFC the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+     D3). *)
   Option.iter
-    (fun name -> Keeper_slack_channel_names.remember ~app:(slack_app_of app) ~channel_id ~name)
+    (fun name ->
+       Keeper_slack_channel_names.remember ~reader:(name_reader app ~keeper_name)
+         ~channel_id ~name)
     name;
   name
 
@@ -838,7 +854,7 @@ let accept_inbound ~app ~bot_user_id ~context_cache ~resolved_binding ~dispatch_
                             | Gw.Group_direct_message | Gw.App_home_messages)) ->
         Keeper_external_attention.Ambient
     in
-    let channel_name = resolve_channel_name ~base_dir ~app ~channel_id in
+    let channel_name = resolve_channel_name ~base_dir ~app ~keeper_name ~channel_id in
     let attention_event_id =
       record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
         ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
@@ -1107,9 +1123,12 @@ let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
 let render_text ~app ?user_directory ?bot_user_id ~keeper_name text =
   (* A channel mention Slack left unlabelled is named by the channels this
      app's bot is in, never another app's (RFC
-     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4). *)
+     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4),
+     and through the shared app only by this Keeper's channels (RFC
+     the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
+     D3). *)
   let channel ~channel_id =
-    Keeper_slack_channel_names.recall ~app:(slack_app_of app) ~channel_id
+    Keeper_slack_channel_names.recall ~reader:(name_reader app ~keeper_name) ~channel_id
   in
   match user_directory with
   | None -> Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label) ~channel text
@@ -1846,8 +1865,7 @@ let judge_reaction ~app ~team_id ~user_directory ~bot_user_id ~base_dir ~convers
                        | Some
                            ( Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message
                            | Gw.App_home_messages ) ->
-                         resolve_channel_name ~base_dir ~app
-                           ~channel_id)
+                         resolve_channel_name ~base_dir ~app ~keeper_name ~channel_id)
                   }))))
 
 (* Records the reaction and hands it to the Keeper's queue. An event Slack
@@ -2331,7 +2349,7 @@ let handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id
          Slack_observability.record_ambient Slack_observability.Ambient_dropped_too_long;
          Ok (Gw.Intentionally_ignored Gw.Oversized_message)
        end else
-         let channel_name = resolve_channel_name ~base_dir ~app ~channel_id in
+         let channel_name = resolve_channel_name ~base_dir ~app ~keeper_name ~channel_id in
          let* original = record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
            ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
            ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~text:written_text ~files

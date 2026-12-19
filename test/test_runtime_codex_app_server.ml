@@ -447,6 +447,19 @@ let fixture_account ?account_home () =
   | Error detail -> failwith detail
 ;;
 
+(* The folders a full posture's shell may not read, for a fixture turn. The
+   client never runs a shell here; the argv carries them. *)
+let fixture_full_shell_boundary =
+  { Runtime_codex_app_server.refused = [ "/fixture/refused" ]
+  ; reopened = [ "/fixture/reopened" ]
+  }
+;;
+
+let full_shell_boundary_of_posture = function
+  | Runtime_native_tools.Native_full -> Some fixture_full_shell_boundary
+  | Runtime_native_tools.Native_read | Runtime_native_tools.Native_none -> None
+;;
+
 let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_tools = []) ?model ?reasoning_effort
     ?(thread = Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start) ?(history = [])
     ?(developer_context = []) ?developer_instructions ?context_window ?(cwd = "/tmp")
@@ -454,6 +467,7 @@ let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolat
     ?on_thread_ready ?on_thread_ready_delay_s ?on_turn_started_delay_s ?on_stream_event
     ?on_prompt_sent ?on_terminal_http_failure ?on_context_submission ?on_context_submission_delay_s ?on_reasoning_effort_resolved ?on_undelivered_tool_result ?(prompt = "Return the fixture marker")
     ?(images = []) ?output_schema ?(native = Runtime_native_tools.codex_default)
+    ?(full_shell_boundary = full_shell_boundary_of_posture native)
     ?(git_author_environment = []) path =
   let observer_failure = ref None in
   let on_stream_event = Option.map (fun callback event ->
@@ -484,6 +498,7 @@ let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolat
       ; developer_instructions
       ; admission_timeout_s
       ; git_author_environment
+      ; full_shell_boundary
       }
     in
     let config = { config with output_schema } in
@@ -2983,6 +2998,21 @@ let check_posture_admission native result =
 
 let apps_override = "features.apps=false"
 
+(* MASC's own permissions profiles, as the client's command line defines them
+   (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §3.2). *)
+let read_profile_overrides =
+  [ "-c"; {|permissions.masc-keeper-read.filesystem={":minimal"="read",":workspace_roots"="read"}|}
+  ; "-c"; {|default_permissions="masc-keeper-read"|}
+  ]
+;;
+
+let fixture_full_profile_overrides =
+  [ "-c"; {|permissions.masc-keeper-full.extends=":workspace"|}
+  ; "-c"
+  ; {|permissions.masc-keeper-full.filesystem={"/fixture/refused"="deny",":workspace_roots"="write","/fixture/reopened"="write"}|}
+  ]
+;;
+
 (* How many times the argv turns the account's apps off: one "-c" followed by
    the override. *)
 let apps_override_count argv =
@@ -2993,9 +3023,26 @@ let apps_override_count argv =
   count 0 argv
 ;;
 
+(* An account home of a test's own, with [config] as its config.toml when
+   given. The argv a client on the account home starts with depends on that
+   file, so a case that pins the argv never reads the home of the process. *)
+let with_account_home ?config f =
+  let account_home = Filename.temp_dir "masc-codex-account-home-" "" in
+  let config_path = Filename.concat account_home "config.toml" in
+  Option.iter
+    (fun body -> Out_channel.with_open_bin config_path (fun output -> output_string output body))
+    config;
+  Fun.protect
+    ~finally:(fun () ->
+      if Sys.file_exists config_path then Sys.remove config_path;
+      Unix.rmdir account_home)
+    (fun () -> f account_home)
+;;
+
 let test_client_argv_carries_posture_and_sub_agent_overrides () =
+  with_account_home @@ fun account_home ->
   List.iter (fun (native, context_window) ->
-    let result, argv = run_capturing_client_argv ~native ?context_window () in
+    let result, argv = run_capturing_client_argv ~account_home ~native ?context_window () in
     check_posture_admission native result;
     let expected = ["app-server"; "--stdio"] @
       (match context_window with
@@ -3005,6 +3052,10 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
        | Runtime_native_tools.Native_read ->
          ["-c"; "features.shell_tool=false"; "-c"; "features.unified_exec=false"]
        | Runtime_native_tools.Native_full | Runtime_native_tools.Native_none -> []) @
+      read_profile_overrides @
+      (match native with
+       | Runtime_native_tools.Native_full -> fixture_full_profile_overrides
+       | Runtime_native_tools.Native_read | Runtime_native_tools.Native_none -> []) @
       ["-c"; "project_root_markers=[]"] @
       (* The model catalog picks the version when only features.multi_agent
          is off, so the switch that counts is [agents] enabled. *)
@@ -3017,6 +3068,41 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
     [Runtime_native_tools.Native_read, None;
      Runtime_native_tools.Native_full, Some 872000;
      Runtime_native_tools.Native_none, None]
+;;
+
+(* A client on the account home turns off each MCP server the account's
+   config.toml declares: those servers run outside the OS sandbox
+   (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §3.2). A name with a
+   dot stays one key inside the inline table. A config.toml that cannot be
+   parsed starts no client. *)
+let test_account_mcp_servers_are_turned_off () =
+  let config =
+    String.concat "\n"
+      [ "[mcp_servers.alpha]"; {|command = "alpha"|}; ""
+      ; {|[mcp_servers."dotted.name"]|}; {|command = "dotted"|}; "" ]
+  in
+  with_account_home ~config (fun account_home ->
+    let result, argv =
+      run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_read ()
+    in
+    check_posture_admission Runtime_native_tools.Native_read result;
+    check bool "each declared server is turned off by name" true
+      (List.mem {|mcp_servers={"alpha"={enabled=false},"dotted.name"={enabled=false}}|} argv));
+  with_account_home (fun account_home ->
+    let _, argv =
+      run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_read ()
+    in
+    check bool "an account home with no config.toml adds no MCP override" false
+      (List.exists (String.starts_with ~prefix:"mcp_servers") argv));
+  with_account_home ~config:"[mcp_servers" (fun account_home ->
+    let result, argv =
+      run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_read ()
+    in
+    (match result with
+     | Error (Runtime_codex_app_server.Invalid_config _) -> ()
+     | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+     | Ok _ -> fail "a client started on an account config.toml that does not parse");
+    check (list string) "no client was started" [] argv)
 ;;
 
 (* The readiness home writes its own feature list and repeats each key as a
@@ -4196,7 +4282,7 @@ let test_protocol_uses_spawn_cwd_and_named_permissions () =
           |> Unix.realpath);
        check string
          "named permissions"
-         ":read-only"
+         "masc-keeper-read"
          (params |> Yojson.Safe.Util.member "permissions" |> Yojson.Safe.Util.to_string);
        check bool
          "legacy sandbox omitted"
@@ -4205,13 +4291,11 @@ let test_protocol_uses_spawn_cwd_and_named_permissions () =
 ;;
 
 (* [permissions] takes a named profile id, which is a different value space
-   from the CLI's [SandboxMode]. codex-cli 0.153.2 answers
-   [permissionProfile/list] with exactly ":read-only", ":workspace" and
-   ":danger-full-access", so the full posture has to name ":workspace".
-   "workspace-write" is a [SandboxMode] value belonging to the [sandbox] field
-   this client never sends, and it names no profile: a thread asking for it
-   would be refused on the first turn a keeper ran with full native tools. *)
-let test_native_full_names_the_workspace_profile () =
+   from the CLI's [SandboxMode]. The full posture names MASC's own full
+   profile, which the command line defines over the vendor's [:workspace]
+   with the folders its shell may not read. Without those folders the full
+   posture is refused before any thread starts. *)
+let test_native_full_names_the_masc_full_profile () =
   let workspace = temp_workspace "masc-codex-full-profile-" in
   let capture_path = Filename.temp_file "masc-codex-full-profile-" ".jsonl" in
   Fun.protect
@@ -4248,13 +4332,22 @@ let test_native_full_names_the_workspace_profile () =
        in
        let params = Yojson.Safe.Util.member "params" thread_start in
        check string
-         "full posture names a listed profile id"
-         ":workspace"
+         "full posture names MASC's full profile"
+         "masc-keeper-full"
          (params |> Yojson.Safe.Util.member "permissions" |> Yojson.Safe.Util.to_string);
        check bool
          "legacy sandbox stays omitted under the full posture"
          true
-         (Yojson.Safe.Util.member "sandbox" params = `Null))
+         (Yojson.Safe.Util.member "sandbox" params = `Null));
+  with_fixture
+    [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
+    (fun fixture ->
+       match
+         run_fixture ~native:Runtime_native_tools.Native_full ~full_shell_boundary:None fixture
+       with
+       | Error (Runtime_codex_app_server.Invalid_config _) -> ()
+       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Ok _ -> fail "a full posture with no refused folders started a thread")
 ;;
 
 let test_child_environment_is_allowlisted () =
@@ -9480,9 +9573,9 @@ let () =
             `Quick
             test_protocol_uses_spawn_cwd_and_named_permissions
         ; test_case
-            "full posture names the workspace profile"
+            "full posture names MASC's full profile and needs refused folders"
             `Quick
-            test_native_full_names_the_workspace_profile
+            test_native_full_names_the_masc_full_profile
         ; test_case
             "readiness private home overrides inherited home"
             `Quick
@@ -9515,6 +9608,8 @@ let () =
             test_client_argv_carries_posture_and_sub_agent_overrides
         ; test_case "readiness home turns account apps off once" `Quick
             test_readiness_home_turns_account_apps_off_once
+        ; test_case "a client on the account home turns its MCP servers off" `Quick
+            test_account_mcp_servers_are_turned_off
         ; test_case "failed turn keeps typed error fields" `Quick
             test_failed_turn_keeps_typed_error_fields
         ; test_case "failed turn uses official context error enum" `Quick

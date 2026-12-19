@@ -569,7 +569,7 @@ let test_turn_starts_when_the_hook_is_in_force () =
       [ "initialize"; "initialized"; "account/read"; "hooks/list"; "thread/start"; "turn/start" ]
       (methods requests);
     let thread_start = Yojson.Safe.Util.(List.nth requests 4 |> member "params") in
-    check string "read profile" ":read-only"
+    check string "read profile" "masc-keeper-read"
       Yojson.Safe.Util.(member "permissions" thread_start |> to_string);
     check bool "ephemeral thread" true
       Yojson.Safe.Util.(member "ephemeral" thread_start |> to_bool))

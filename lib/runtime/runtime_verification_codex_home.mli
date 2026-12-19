@@ -52,6 +52,15 @@ val prepare :
     Keyring-only credentials are not extracted into files by verification.
     [purpose] defaults to [Verification]. *)
 
+val mcp_servers_off : string list -> string
+(** The [-c] override that turns off each MCP server named. The override
+    merges into the home's [mcp_servers]: a server it does not name stays
+    on. *)
+
+val configured_server_names : home:string -> (string list, string) result
+(** The MCP servers [home]'s config.toml declares; none when the home has no
+    config.toml. A file that cannot be read or parsed is an error. *)
+
 val cli_overrides : home:string -> string list
 (** Explicit CLI overrides prevent system or ancestor layers re-enabling tools. *)
 

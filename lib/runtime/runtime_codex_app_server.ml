@@ -40,6 +40,11 @@ type probe_mcp_server =
 
 let probe_mcp_server_name = "masc_probe"
 
+type full_shell_boundary =
+  { refused : string list
+  ; reopened : string list
+  }
+
 type config =
   { cli_path : string
   ; isolated_home : string option
@@ -52,6 +57,7 @@ type config =
   ; output_schema : Yojson.Safe.t option
   ; git_author_environment : (string * string) list
   ; user_home : string option
+  ; full_shell_boundary : full_shell_boundary option
   }
 
 let default_admission_timeout_s = Runtime_timeout_budget.codex_default_admission_timeout_s
@@ -78,6 +84,7 @@ let default_config () =
   ; output_schema = None
   ; git_author_environment = []
   ; user_home = None
+  ; full_shell_boundary = None
   }
 ;;
 
@@ -458,27 +465,33 @@ type error =
    Cannot be combined with `sandbox`." The field list below writes
    [permissions], so a [SandboxMode] value here names nothing.
 
-   The ids are read off the app-server rather than guessed. codex-cli 0.153.2,
-   [permissionProfile/list] over stdio (initialize, initialized, list — no
-   thread and no prompt) answers with exactly three:
-     ":read-only", ":workspace", ":danger-full-access".
-   The CLI's -s read-only|workspace-write|danger-full-access is [SandboxMode],
-   the [sandbox] field's vocabulary; "workspace-write" is absent from the
-   profile list and from the binary's own profile table. [Native_full] takes
-   ":workspace", which the vendor describes as allowing "writes inside the
-   active workspace roots and system temp directories"
-   (https://learn.chatgpt.com/docs/permissions).
+   The two ids are MASC's own profiles, defined on the command line
+   ([permission_profile_overrides]) rather than the vendor's [:read-only] and
+   [:workspace]: under [:read-only] [view_image] reads a file anywhere on
+   disk, and under [:workspace] the shell does
+   (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.2). Measured on
+   codex-cli 0.179.0 app-server: a profile defined with [-c] and named in
+   [thread/start] is the one the OS sandbox holds the tools to.
 
    Codex cannot disable its built-in tools, so [Native_none] alone is refused
    as config. With a pre-tool hook it is the client that asks first: the hook
    stands before each tool call, and the read profile still refuses a write
-   the hook let through. *)
-let permissions_profile_of_posture ~pre_tool_hook posture =
-  match posture, pre_tool_hook with
-  | Runtime_native_tools.Native_read, (Some _ | None) -> Ok ":read-only"
-  | Runtime_native_tools.Native_full, (Some _ | None) -> Ok ":workspace"
-  | Runtime_native_tools.Native_none, Some _ -> Ok ":read-only"
-  | Runtime_native_tools.Native_none, None ->
+   the hook let through. [Native_full] names its profile only with the folders
+   its shell may not read. *)
+let read_profile_id = "masc-keeper-read"
+let full_profile_id = "masc-keeper-full"
+
+let permissions_profile_of_posture ~pre_tool_hook ~full_shell_boundary posture =
+  match posture, pre_tool_hook, full_shell_boundary with
+  | Runtime_native_tools.Native_read, (Some _ | None), (Some _ | None) -> Ok read_profile_id
+  | Runtime_native_tools.Native_full, (Some _ | None), Some (_ : full_shell_boundary) ->
+    Ok full_profile_id
+  | Runtime_native_tools.Native_full, (Some _ | None), None ->
+    Error
+      (Invalid_config
+         "Codex native full needs the folders its shell may not read")
+  | Runtime_native_tools.Native_none, Some _, (Some _ | None) -> Ok read_profile_id
+  | Runtime_native_tools.Native_none, None, (Some _ | None) ->
     Error
       (Invalid_config
          "Codex cannot disable its built-in tools; use native read or full")
@@ -3114,7 +3127,8 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
   in
   let* subscription = parse_subscription account in
   let* permissions_profile =
-    permissions_profile_of_posture ~pre_tool_hook:config.pre_tool_hook config.native
+    permissions_profile_of_posture ~pre_tool_hook:config.pre_tool_hook
+      ~full_shell_boundary:config.full_shell_boundary config.native
   in
   (* A client with a hook starts no thread until Codex itself lists the hook
      as the one in force. Codex skips a hook it does not trust without saying
@@ -3503,6 +3517,37 @@ let probe_mcp_server_override probe =
     (String.concat "," (List.map toml_basic_string probe.probe_args))
 ;;
 
+(* MASC's two permissions profiles (RFC-a-keeper-built-in-tool-reads-only-its-own-folder
+   §3.2). The read profile reads the turn's workspace roots and the minimal
+   system set and nothing else. The full profile is the vendor's [:workspace]
+   with the refused folders denied and the workspace roots and reopened
+   folders writable again; the more specific entry wins. A config that
+   defines profiles must name a default, or the app-server does not start.
+   Each [-c] key is a dotted path whose names hold no dot; a path with dots
+   is a quoted key inside the inline table. *)
+let permission_profile_overrides full_shell_boundary =
+  let entry access path = toml_basic_string path ^ "=" ^ toml_basic_string access in
+  [ "-c"
+  ; Printf.sprintf "permissions.%s.filesystem={%s}" read_profile_id
+      (String.concat "," [ entry "read" ":minimal"; entry "read" ":workspace_roots" ])
+  ; "-c"
+  ; "default_permissions=" ^ toml_basic_string read_profile_id
+  ]
+  @
+  match full_shell_boundary with
+  | None -> []
+  | Some { refused; reopened } ->
+    [ "-c"
+    ; Printf.sprintf "permissions.%s.extends=%s" full_profile_id (toml_basic_string ":workspace")
+    ; "-c"
+    ; Printf.sprintf "permissions.%s.filesystem={%s}" full_profile_id
+        (String.concat ","
+           (List.map (entry "deny") refused
+            @ [ entry "write" ":workspace_roots" ]
+            @ List.map (entry "write") reopened))
+    ]
+;;
+
 (* The hook a client is started with: none, one whose key and hash are still
    to be read from [hooks/list], or the one a turn runs under. *)
 type started_hook =
@@ -3524,16 +3569,32 @@ let started_hook_of_config (config : config) =
    Native_none is started only with a hook, in a home that turns both off
    itself ([with_spawned_client] checks the home), so it adds nothing here.
    Upstream: codex-rs/core/src/tools/spec_plan.rs (register_shell_tools). *)
-let client_argv ~started_hook ~probe_mcp_server (config : config) =
-  [ config.cli_path; "app-server"; "--stdio" ]
+(* The overrides that come from the client's home. A private home repeats what
+   it turns off. A client on the account home turns off each MCP server the
+   account's config.toml declares: those servers run outside the OS sandbox,
+   so through them a turn could read what its permissions profile refuses
+   (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §3.2). On codex-cli
+   0.179.0 both a top-level and a code-mode model are offered such a server's
+   tools, and the override takes them away. *)
+let home_overrides ~account (config : config) =
+  match config.isolated_home with
+  | Some home -> Ok (Runtime_verification_codex_home.cli_overrides ~home)
+  | None ->
+    Runtime_verification_codex_home.configured_server_names
+      ~home:(Runtime_official_account.home (Runtime_account_access.account account))
+    |> Result.map (function
+      | [] -> []
+      | names -> [ Runtime_verification_codex_home.mcp_servers_off names ])
+    |> Result.map_error (fun detail ->
+      Invalid_config ("the account's Codex configuration cannot be read: " ^ detail))
+;;
+
+let client_argv ~started_hook ~probe_mcp_server ~cli_path ~home_overrides (config : config) =
+  [ cli_path; "app-server"; "--stdio" ]
   @ (match config.context_window with
      | None -> []
      | Some tokens -> [ "-c"; Printf.sprintf "model_context_window=%d" tokens ])
-  @ (match config.isolated_home with
-     | None -> []
-     | Some home ->
-       Runtime_verification_codex_home.cli_overrides ~home
-       |> List.concat_map (fun override -> [ "-c"; override ]))
+  @ List.concat_map (fun override -> [ "-c"; override ]) home_overrides
   @ (match config.native with
      | Runtime_native_tools.Native_read ->
        [ "-c"; "features.shell_tool=false"; "-c"; "features.unified_exec=false" ]
@@ -3549,6 +3610,7 @@ let client_argv ~started_hook ~probe_mcp_server (config : config) =
   @ (match probe_mcp_server with
      | None -> []
      | Some probe -> [ "-c"; probe_mcp_server_override probe ])
+  @ permission_profile_overrides config.full_shell_boundary
   @ project_root_overrides
   @ sub_agent_overrides
   (* This closes a path to the GitHub and other app
@@ -3572,6 +3634,27 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?started_hook ?pr
     | (Hook_to_read _ | Hook_in_force _), (Some _ | None) ->
       Error (Invalid_config "a pre-tool hook needs a private home prepared to ask first")
   in
+  (* Under a MASC permissions profile Codex's file-system sandbox helper runs
+     the client again by the path it was started with. Started through a link
+     (an installer's [~/.local/bin/codex]), the session does not start: "fs
+     sandbox helper failed". Started by its real path, or by a script that
+     runs the real path, it does (codex-cli 0.179.0,
+     RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.2). A command
+     that resolves to no file is refused as a missing executable, as the
+     spawn would. *)
+  let* cli_path =
+    match Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Codex ~command:config.cli_path with
+    | Error (Runtime_official_cli_install.Working_directory_unavailable error) ->
+      Error (Spawn_refused (Process_eio.Spawn_failed { executable = config.cli_path; error }))
+    | Ok path ->
+      (match Unix.realpath path with
+       | real_path -> Ok real_path
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+         Error (Spawn_refused (Process_eio.Executable_not_found config.cli_path))
+       | exception Unix.Unix_error (error, _, _) ->
+         Error (Spawn_refused (Process_eio.Spawn_failed { executable = config.cli_path; error })))
+  in
+  let* home_overrides = home_overrides ~account config in
   let* environment = client_environment ?isolated_home:config.isolated_home account in
   let environment =
     Runtime_child_environment.set
@@ -3583,7 +3666,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?started_hook ?pr
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in
     match
       Process_eio.spawn_streaming_child ~sw mgr ~cwd ~env:environment
-        (client_argv ~started_hook ~probe_mcp_server config)
+        (client_argv ~started_hook ~probe_mcp_server ~cli_path ~home_overrides config)
     with
     | Error refusal -> Error (Spawn_refused refusal)
     | Ok { Process_eio.process = proc; to_stdin = stdin_w; from_stdout = stdout_r; from_stderr = stderr_r } ->

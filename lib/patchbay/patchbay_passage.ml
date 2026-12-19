@@ -523,6 +523,11 @@ let index_delivered_row rows (line : t) =
 let merge_delivered_rows a b =
   Row_map.union (fun _ held added -> Some (held @ added)) a b
 
+let fold_delivered_rows rows ~init ~f =
+  Row_map.fold
+    (fun (keeper, event_id) (_ : row_cable list) acc -> f acc ~keeper ~event_id)
+    rows init
+
 type waiting = { rows : int; oldest_at : float }
 
 let merge_waiting (a : waiting) (b : waiting) =

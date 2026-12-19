@@ -742,6 +742,7 @@ TUI:
   - 같은 사건이 같은 Keeper 에 다시 와도 새 `Delivered` 줄은 생기지 않는다. 대기열에 있거나 끝난 줄은 다시 만들지 않는다(`keeper_registry_event_queue.mli:339-344`). 라우팅은 그때 `Already_held` 줄을 적는다(`patchbay_runtime.ml:923-930`, `:786`).
   - 빠진 줄은 그 Keeper 의 대기열에 더는 없는 케이블 줄이다. 대기열은 GraphQL 과 같은 함수로 읽는다(`graphql_patchbay.ml:945-1000`).
   - 케이블 줄을 받은 Keeper(`Patchbay_passage.row_keepers`, `lib/patchbay/patchbay_passage.mli:159-160`)만 본다. 구성원인지는 묻지 않는다. `keeper:<name>` 케이블의 대상도 본다.
+    - 구현은 이 Keeper 들을 줄 색인의 열쇠에서 읽는다(`Patchbay_passage.fold_delivered_rows`). 둘 다 Keeper 가 받은 `Delivered` 줄에서 오므로 `row_keepers` 와 같은 모음이고, 기록을 두 번 읽지 않는다.
 - 이 값은 기록 전체의 `Delivered` 줄을 읽어야 나온다.
   - 지금 저장소가 프로세스에 두는 것은 두 칸이다(`patchbay_passage_store.ml:77-81`). `lines` 는 모든 날의 케이블별 줄 수와 시각이다. 줄 하나하나는 두지 않는다. `rows` 는 대기 줄이 들어온 날의 줄 색인뿐이다.
   - 그래서 기록 전체의 줄 색인(`delivered_rows`, `patchbay_passage.mli:168-180`)을 쌓는 읽기를 저장소에 더한다. 색인은 `kept` 의 셋째 칸에 둔다.
@@ -753,6 +754,7 @@ TUI:
   - 지운 날 파일의 줄은 다음 계산이 기준에서 뺀다. 그 전까지 기준에 남은 줄은 「기준에 없던 줄이 있는가」의 답을 바꾸지 않는다.
   - 대기열을 못 읽은 Keeper(`queues_unread`, `graphql_patchbay.ml:984-989`)는 그 계산에서 기준을 바꾸지 않는다. 모르는 대기열을 빈 대기열로 보지 않는다(`docs/constitution.xml:206-210`).
   - passage 기록을 못 읽으면(`Error`) 그 계산에서 어느 기준도 바꾸지 않고 알리지 않는다. 대기열을 못 읽을 때와 같은 규칙이다. 다시 읽히는 계산이 그사이 빠진 줄을 알린다.
+    - 구현은 이 계산을 실패로 끝낸다. 일꾼이 backoff 로 다시 계산한다(`Proactive_refresh.start_on_change`). 그래서 입력이 더 오지 않아도 다시 읽힌다.
 - 그래서 줄이 들어올 때는 라우팅만 알린다. 새 줄은 아직 대기열에 있어 모음이 그대로다. 케이블 줄이 아닌 줄이 들고 나도 모음은 그대로다.
 - 패널 fork 가 바로 가져간 줄은 대기열에 들지 않는다(`patchbay_runtime.ml:884-901`). 이 길은 직접 받은 webhook 이 `Wake_now`·`Wake_steer` 이고 사건이 하나일 때뿐이다(`:882-889`). 그 passage 줄도 `Delivered` 라, 감시는 다음 계산에서 이 줄을 빠진 줄로 보고 한 번 알린다. ① 이 같은 답을 한 번 더 읽을 뿐 놓치는 갱신은 없다. 대기열에 들었다 빠진 줄과 이 줄은 계산하는 때의 상태로 가를 수 없다.
 - Keeper scope 이름 `keeper_queue` 로는 ① 을 부르지 않는다. ① 은 Workspace 읽기다. Keeper scope 알림은 그 Keeper 를 읽을 수 있는 사람에게만 간다(§2.1).
@@ -776,7 +778,10 @@ TUI:
   - 기간은 `maintenance.jsonl_retention_days` 다(기본 30, `config/runtime.toml:292`). 설정 표는 1 이상을 적는다(`lib/config/keeper_runtime_setting_registry.ml:1238`). 지우는 함수는 0 이하를 「지우지 않음」으로 읽는다(`lib/dated_jsonl/dated_jsonl.ml:2820-2826`). 그때는 색인과 모음에 한계가 없다.
   - 기간 말고 다른 한계는 없다. passage 저장소는 바이트 한도 없이 연다(`patchbay_passage_store.ml:12`).
   - 새 읽기는 날 파일을 처음에 한 번 읽고, 그 뒤에는 는 바이트만 읽는다(`lib/dated_jsonl_kept_days/dated_jsonl_kept_days.mli:40-43`).
-  - 서버를 다시 띄운 뒤 첫 계산은 모든 날 파일을 처음부터 읽는다. 이 읽기가 서버 시작을 막지 않게 한다. Shell 일꾼이 첫 게시를 먼저 하고 24시간 비용 읽기를 뒤로 미룬 꼴을 따른다(`server_dashboard_snapshot_sources.ml:216-224`).
+  - 서버를 다시 띄운 뒤 첫 계산은 모든 날 파일을 처음부터 읽는다. 이 읽기가 서버 시작을 막지 않게 한다.
+    - 구현: 계산은 pool 일(`Pool_work.cpu`)로 돈다. 일꾼 fiber 는 daemon 이라 서버 시작을 기다리게 하지 않는다. HTTP 읽기는 read pool 로 가서 이 일 뒤에 서지 않는다(`lib/core/pool_lane.mli`).
+    - Shell 첫 게시는 기다리지 않는다. 24시간 비용 읽기는 같은 일꾼 안의 promise 로 기다린다(`server_dashboard_snapshot_sources.ml:216-224`). 감시는 다른 일꾼이라, 기다리려면 두 일꾼 사이에 새 신호가 든다. read pool 이 없고 domain 이 하나인 pool 에서는 Shell 첫 시도가 이 읽기 뒤에 설 수 있다.
+    - timeout 은 24시간 비용 읽기처럼 120초다. timeout 이 끊은 계산은 pool 일까지 취소되고(`lib/core/executor_pool_submission.ml`) 저장소는 다 읽은 값만 남긴다. 짧으면 다음 시도도 처음부터 읽는다.
 
 서버 3 — passage 날 파일 삭제:
 

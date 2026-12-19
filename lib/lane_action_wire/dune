@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; The outcome names of one add-on act, read by the host and written by the
+;; add-on workers (layer 0 of the add-on OCaml RFC, #60623).
+
+(library
+ (name lane_action_wire)
+ (public_name masc.lane_action_wire)
+ (libraries masc.lane_action_laws yojson)
+ (preprocess (pps ppx_enumerate)))

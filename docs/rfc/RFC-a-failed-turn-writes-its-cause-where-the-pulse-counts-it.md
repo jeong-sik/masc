@@ -114,7 +114,7 @@ val of_wire : string -> t option
 
 닫힌 길은 이렇다.
 
-- `Agent_core.Error.t` 의 열 개 생성자, 그 안의 `api_error`·`provider_error`·`serialization_error`·`structured_response_state` 는 모두 닫힌 타입이다. `of_core_error` 는 이것을 `_ ->` 없이 고른다.
+- `Agent_core.Error.t` 는 생성자가 열한 개다. `Internal`·`Internal_carried` 를 뺀 아홉과 그 안의 `api_error`·`provider_error`·`serialization_error`·`structured_response_state` 는 모두 닫힌 타입이다. `of_core_error` 는 이것을 `_ ->` 없이 고른다.
 - `Internal _ | Internal_carried _` 는 직접 고르지 않는다. `Internal_carried` 의 `carrier` 는 열린 타입이다(`packages/agent_core/lib/base/error.mli:163`). masc 가 더한 carrier 는 여덟이다(`keeper_account_refusal.ml:27`, `keeper_provider_refusal.ml:15`, `keeper_official_client_session_refusal.ml:11`, `keeper_internal_error.ml:903`, `:905`, `:1272`, `keeper_required_tools.ml:6`).
 - 그래서 이미 있는 닫힌 `Keeper_terminal_reason.internal_cause`(`keeper_terminal_reason.ml:37-63`)를 거친다. 그 결과를 `_ ->` 없이 고르고, `Account_refused` 와 `Masc` 안쪽도 생성자마다 적는다. 열린 carrier 중 거기서 알아보지 못한 것만 `Opaque_internal` 이다. fallback 은 이 하나다.
 - Timeout 의 두 갈래는 `Llm_provider.Error.timeout_phase_is_local_admission`(`packages/agent_core/lib/llm_provider/error.mli:129-132`)으로 가른다. 이미 있는 타입 판정이다.

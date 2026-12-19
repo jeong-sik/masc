@@ -193,6 +193,8 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 - 접기는 이런 기록을 거절한다.
   - `roll` 의 난이도가 고른 선택지의 `dc` 와 다른 선언
   - 장면에 없는 번호를 고른 선언
+  - 한 라운드에 같은 자리가 두 번 한 선언
+  - 쓰러진 자리의 선언
   - 선택지 숫자가 기록에 담긴 룰셋 범위 밖인 장면
   - 정해진 끝(§4.2)과 다른 갈래의 `Ended`
   - 끝이 정해진 뒤의 선언, 자리 앉기, 라운드 닫기
@@ -342,18 +344,19 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 | R2 | 닫힌 라운드마다 목표 칸과 위험 칸의 합이 1 이상 오른다 | A7, A8, A9 |
 | R3 | 끝은 늦어도 `goal + danger - 1` 번째 라운드의 결과를 계산할 때 정해진다 | A7, A8, A9 |
 | R4 | 같은 선택지에서 성공이 여럿이어도 목표 칸은 `gain` 만큼만 오른다 | |
-| R5 | `PartyDown` 과 `GoalMet` 은 같은 라운드에 함께 정해지지 않는다. 캐릭터가 없으면 `PartyDown` 이 아니다 | |
+| R5 | 목표 칸을 채운 라운드는 `PartyDown` 이 아니라 `GoalMet` 으로 끝난다. 캐릭터가 없으면 `PartyDown` 이 아니다. 자리마다 한 번 선언하고, 굴린 자리는 서 있다는 것을 전제로 한다(§3.3 의 접기가 거절한다) | |
+| R6 | 새 캠페인은 두 칸이 모두 비어 끝이 정해지지 않은 채 열린다 | A9 |
 | L4 | (지금 법칙을 유지) 선택지 결과를 몇 번 적용해도 HP 는 0 이상 최대 HP 이하이고 오르지 않는다. 쓰러진 자리는 다시 일어서지 않는다 | A5 |
 
 가정은 룰셋 RFC §4.2 의 A1~A6 에 셋을 더한다.
 
 - A7: `option.gain.low ≥ 1`
 - A8: `option.danger.low ≥ 1`
-- A9: `tracks.goal`, `tracks.danger`, `tracks.idle` 이 모두 1 이상
+- A9: `tracks.goal`, `tracks.danger`, `tracks.idle` 이 모두 1 이상. `goal`·`danger` 의 하한은 R6 을, `idle` 의 하한은 R2 를 받친다. 버그 모델은 셋 중 하나만 0 인 룰셋 셋이다.
 
 버그 모델은 룰셋 RFC 와 같은 방식이다. 가정마다 그것을 어긴 룰셋 하나를 들고, 짝이 되는 법칙이 거짓임을 보인다. 예를 들어 `gain.low` 가 0 인 룰셋에서는 R2 가 거짓이다.
 
-- L4 의 `a_scene_never_heals`·`scenes_never_heal`(`TrpgRulesLaws.v:319`, `:329`)은 장면 효과 대신 선택지의 `hp_delta` 를 받는다. A5 버그 모델은 그대로 둔다.
+- L4 의 `a_scene_never_heals`·`scenes_never_heal` 은 HP 변화 하나하나에 대한 법칙이라 그대로 둔다. 라운드의 상처(`wounds`)에 대한 `failed_choices_never_heal` 을 더해 선택지에 잇는다. A5 버그 모델은 그대로 둔다.
 - 추출한 결과 함수와 Python 의 결과 계산을 같은 입력으로 견준다. 대조하는 Python 파일은 `scripts/ci/pr_source_changes.py` 의 `ROCQ_COMPARED` 에 더한다.
 
 ## 9. 측정
@@ -377,7 +380,7 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 
 | 층 | 내용 | 바뀌는 곳 |
 |---|---|---|
-| 1 | Rocq: R1~R5, L4 수정, A7~A9 와 버그 모델, 추출. 룰셋 리더의 `tracks`·`option` 과 하한, `basic.json`, 룰셋 대조 시험 | `proofs/trpg_rules/`, `addons/trpg-table/rulesets.py`, `addons/trpg-table/rulesets/`, `scripts/ci/` |
+| 1 | Rocq: R1~R6, L4 수정, A7~A9 와 버그 모델, 추출. 룰셋 리더의 `tracks`·`option` 과 하한, `basic.json`, 룰셋 대조 시험 | `proofs/trpg_rules/`, `addons/trpg-table/rulesets.py`, `addons/trpg-table/rulesets/`, `scripts/ci/` |
 | 2 | 패키지: 낭독 스키마 둘, 사건(`options`, `option`, `Epilogue`), 결과 계산, 끝, 낭독 요청과 프롬프트, 룰셋 규칙 문장, `trpg_turn`, Declare 와 `End` 동작, 운영자 질문, 투영과 readings, 시험, 결과 계산 대조 시험 | `addons/trpg-table/`, `scripts/ci/` |
 | 3 | 화면, Skill, 파티 그룹 지시문, 안내서 | `addons/trpg-table/screen*`, `addons/trpg-table/skills/`, `config/patch-templates/preset-trpg-table/`, `docs/guides/trpg-table.md` |
 

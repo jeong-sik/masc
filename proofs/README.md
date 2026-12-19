@@ -113,7 +113,7 @@ the product.
 | `outside_text` | `proofs/outside_text/OutsideTextLaws.v` | `lib/outside_text_laws/outside_text_laws.{ml,mli}` | `lib/outside_text_writer.ml` judges where the writer of a read text stands to the turn's principal. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it | 63 |
 | `lane_action` | `proofs/lane_action/LaneActionLaws.v` | `lib/lane_addon/lane_action_laws.{ml,mli}` | None yet. Layer 4 of the [add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#6-순서) makes `lib/lane_addon/lane_addon_runtime.ml` call it for each change to an action receipt | 8 |
 | `patchbay_addon_chain` | `proofs/patchbay_addon_chain/PatchbayAddonChainLaws.v` | `lib/patchbay_addon_chain_laws/patchbay_addon_chain_laws.{ml,mli}` | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to | 21 |
-| `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 14 |
+| `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 28 |
 | `reasoning_replay` | `proofs/reasoning_replay/ReasoningReplayLaws.v` | `lib/reasoning_replay_laws/reasoning_replay_laws.{ml,mli}` | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` | 15 |
 | `trpg_campaigns` | `proofs/trpg_campaigns/TrpgCampaignsLaws.v` | `proofs/trpg_campaigns/trpg_campaigns_laws.{ml,mli}` | None yet. [TRPG campaigns](#trpg-campaigns) | 13 |
 
@@ -2587,14 +2587,32 @@ and refusal of raw line breaks before the commit callback.
 
 [TrpgRulesLaws](trpg_rules/TrpgRulesLaws.v) models the numbers of a ruleset
 as `addons/trpg-table/rules.py` plays them: modifiers, the most hit points,
-checks, the dice a check rolls, the score a deal gives and what a scene does
-to hit points. Six assumptions are the checks `rulesets.py` makes when it
+checks, the dice a check rolls, the score a deal gives and what a change of
+hit points does. Nine assumptions are the checks `rulesets.py` makes when it
 reads a ruleset file. Under them a score in range has a modifier, a higher
 roll or score never turns a success into a failure, a seat sits down with one
-hit point at least, scenes never heal and never raise a fallen seat, a dealt
-score is a score, and a roll lies between its dice count and its count times
-the sides. For each assumption a ruleset that breaks only it makes its law
-fail.
+hit point at least, changes of hit points never heal and never raise a fallen
+seat, a dealt score is a score, and a roll lies between its dice count and its
+count times the sides. For each assumption a ruleset that breaks only it makes
+a law that rests on it fail.
+
+The model also holds a round of choices, as the RFC "a TRPG scene offers
+choices and the Add-on keeps their stakes" specifies it. A declaration is a
+roll on one choice that succeeded or failed, or holding back. `goal_rise` and
+`danger_rise` are how far a round moves the two tracks, `wounds` the hit
+point changes a seat takes, `finder` the seat that takes a choice's item and
+`decided` the ending the tracks decide. The order of the declarations moves
+neither track nor any seat's hit points, and picks only the seat that takes
+an item (R1, which rests on changes never healing). Every round moves a track
+(R2), so the tracks decide an ending by round `goal + danger - 1` at the
+latest (R3). A success on a choice that already has one moves the goal track
+no further (R4). The round that fills the goal track ends in `GoalMet`, never
+in `PartyDown`, because the seat that succeeded takes no wound, and a campaign
+without characters is never down (R5). A campaign opens with neither track
+full (R6). A round's wounds keep a seat's hit points between 0 and where they
+were (L4 for choices). R5 assumes each seat declares once in a round and a
+seat that rolls stands when it rolls. The choices RFC has the package's log
+reader refuse a round that breaks either.
 
 The worker is Python, so no OCaml calls the extraction.
 `scripts/ci/tests/test_rocq_trpg_rules.py` builds it with
@@ -2604,11 +2622,15 @@ decides the most hit points, and `sound` with every ruleset one number away
 from it that the reader accepts. Scores, difficulties and scene changes are
 asked in range and one past each end, every face of the check and deal dice
 is rolled, and the dice check also gets one die more or fewer and faces one
-past each end. The test also hands the six breaking rulesets to
+past each end. The test also hands the eleven breaking rulesets to
 `rulesets.ruleset_of` and expects each to be refused for the assumption it
 breaks. One number away from `sound`, from a lone-die ruleset and from each
 shipped ruleset, every ruleset the extraction says breaks an assumption must
 be refused too. Without `ocamlopt` the test fails.
+
+The package does not compute rounds of choices yet, so nothing compares
+`goal_rise`, `danger_rise`, `wounds`, `finder` or `decided` with Python. Layer
+2 of the choices RFC adds that comparison.
 
 ### Reasoning replay
 

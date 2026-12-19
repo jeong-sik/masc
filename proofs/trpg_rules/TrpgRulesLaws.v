@@ -1,7 +1,9 @@
 (** The numbers of a TRPG ruleset as addons/trpg-table/rules.py plays them,
     and the laws a ruleset keeps when the worker's reader accepts it
     (RFC: a TRPG campaign picks a ruleset and the game master draws each
-    scene, section 4).
+    scene, section 4). The result of a round of choices, the goal and
+    danger tracks and the ending they decide follow the RFC "a TRPG scene
+    offers choices and the Add-on keeps their stakes", sections 3, 4 and 8.
 
     The model keeps only what the laws read. Names, labels and sentences
     stay in the package; an ability is a number here, its place in the
@@ -9,7 +11,7 @@
     extracted functions beside rules.py over every ruleset the package
     ships and compares them line by line. *)
 
-From Stdlib Require Import BinInt Znat Lia List Bool.
+From Stdlib Require Import BinInt Znat Lia List Bool Permutation.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -35,7 +37,12 @@ Record ruleset := Ruleset {
   hp_base : Z;
   hp_ability : Z;
   hp_floor : Z;
-  scene_hp : range
+  scene_hp : range;
+  goal_track : Z;
+  danger_track : Z;
+  idle_track : Z;
+  option_gain : range;
+  option_danger : range
 }.
 
 (** * The rules *)
@@ -118,14 +125,156 @@ Fixpoint sort (l : list Z) : list Z :=
 Definition kept (rs : ruleset) (ds : list Z) : Z :=
   total (skipn (Z.to_nat (dropped rs)) (sort ds)).
 
-(** rules.Character.affected: hit points after a scene, kept between 0 and
-    the most the seat has. *)
+(** rules.Character.affected: hit points after one change of [delta], kept
+    between 0 and the most the seat has. *)
 Definition affected (hp delta most : Z) : Z := Z.max 0 (Z.min most (hp + delta)).
 
 Fixpoint after (hp most : Z) (deltas : list Z) : Z :=
   match deltas with
   | [] => hp
   | delta :: rest => after (affected hp delta most) most rest
+  end.
+
+(** * A round of choices *)
+
+(** One choice a scene offers, by what the laws read: what a success adds
+    to the goal track, what a failure adds to the danger track, and what a
+    failure does to the hit points of the seat that failed. The text, the
+    ability, the difficulty and the item stay in the package. *)
+Record offer := Offer { offer_gain : Z; offer_danger : Z; offer_hp : Z }.
+
+(** A seat's declaration in a round: a roll on the choice at [pick] that
+    succeeded or failed, or holding back. A pick with no roll, or a roll
+    with no pick, cannot be written. *)
+Inductive declaration : Set :=
+| Rolled (seat : nat) (pick : nat) (ok : bool)
+| HeldBack (seat : nat).
+
+Definition seat_of (d : declaration) : nat :=
+  match d with
+  | Rolled s _ _ => s
+  | HeldBack s => s
+  end.
+
+Definition succeeded (i : nat) (d : declaration) : bool :=
+  match d with
+  | Rolled _ j ok => Nat.eqb j i && ok
+  | HeldBack _ => false
+  end.
+
+Definition failed (i : nat) (d : declaration) : bool :=
+  match d with
+  | Rolled _ j ok => Nat.eqb j i && negb ok
+  | HeldBack _ => false
+  end.
+
+Definition rolled (d : declaration) : bool :=
+  match d with
+  | Rolled _ _ _ => true
+  | HeldBack _ => false
+  end.
+
+(** How far a track rises: the choices from place [i] on each add their
+    [amount] once when some declaration on them is [hit]. *)
+Fixpoint rises (hit : nat -> declaration -> bool) (amount : offer -> Z)
+    (os : list offer) (i : nat) (ds : list declaration) : Z :=
+  match os with
+  | [] => 0
+  | o :: rest => (if existsb (hit i) ds then amount o else 0) + rises hit amount rest (S i) ds
+  end.
+
+(** How far the goal track rises in a round: each choice some seat
+    succeeded on adds its gain once. *)
+Definition goal_rise (os : list offer) (ds : list declaration) : Z :=
+  rises succeeded offer_gain os 0 ds.
+
+(** How far the danger track rises in a round: each choice some seat
+    failed on adds its danger once, and a round nobody rolled in adds the
+    ruleset's idle step. *)
+Definition danger_rise (rs : ruleset) (os : list offer) (ds : list declaration) : Z :=
+  rises failed offer_danger os 0 ds + (if existsb rolled ds then 0 else idle_track rs).
+
+(** The hit point change one declaration gives [seat]: the choice's when
+    the seat failed on it, none otherwise. *)
+Definition wound_of (os : list offer) (seat : nat) (d : declaration) : list Z :=
+  match d with
+  | Rolled s j ok =>
+      if Nat.eqb s seat && negb ok then
+        match nth_error os j with
+        | Some o => [offer_hp o]
+        | None => []
+        end
+      else []
+  | HeldBack _ => []
+  end.
+
+(** The hit point changes a seat takes in a round: one for each choice it
+    failed on, in the order of the declarations. *)
+Fixpoint wounds (os : list offer) (seat : nat) (ds : list declaration) : list Z :=
+  match ds with
+  | [] => []
+  | d :: rest => wound_of os seat d ++ wounds os seat rest
+  end.
+
+(** Whether each character stands after a round. A character is its seat,
+    its hit points when the round began and the most it can have. *)
+Definition standing_after (os : list offer) (ds : list declaration)
+    (party : list (nat * Z * Z)) : list bool :=
+  map (fun c => match c with (s, hp, most) => 0 <? after hp most (wounds os s ds) end) party.
+
+(** The seat that takes the item of the choice at [i]: the first, in the
+    order of the declarations, that succeeded on it. *)
+Fixpoint finder (i : nat) (ds : list declaration) : option nat :=
+  match ds with
+  | [] => None
+  | d :: rest => if succeeded i d then Some (seat_of d) else finder i rest
+  end.
+
+(** Whether a round keeps the ruleset's ranges: each choice's gain, danger
+    and hit point change lie in the ruleset's, and each roll picks one of
+    the choices. *)
+Definition picks_within (n : nat) (d : declaration) : bool :=
+  match d with
+  | Rolled _ j _ => Nat.ltb j n
+  | HeldBack _ => true
+  end.
+
+Definition fair (rs : ruleset) (os : list offer) (ds : list declaration) : bool :=
+  forallb (fun o => holds (option_gain rs) (offer_gain o) && holds (option_danger rs) (offer_danger o)
+                    && holds (scene_hp rs) (offer_hp o)) os
+  && forallb (picks_within (length os)) ds.
+
+(** The ending the tracks decide. *)
+Inductive decision : Set :=
+| GoalMet
+| GoalMissed
+| PartyDown.
+
+Definition by_tracks (rs : ruleset) (g d : Z) : option decision :=
+  if goal_track rs <=? g then Some GoalMet
+  else if danger_track rs <=? d then Some GoalMissed
+  else None.
+
+(** After a round's result, whether each character stands, and the two
+    tracks: the party being down comes first, then the goal, then the
+    danger. A campaign without characters is never down. *)
+Definition decided (rs : ruleset) (standing : list bool) (g d : Z) : option decision :=
+  match standing with
+  | [] => by_tracks rs g d
+  | _ :: _ => if forallb negb standing then Some PartyDown else by_tracks rs g d
+  end.
+
+(** The tracks after a run of rounds, from zero. *)
+Fixpoint goal_after (rounds : list (list offer * list declaration)) : Z :=
+  match rounds with
+  | [] => 0
+  | (os, ds) :: rest => goal_rise os ds + goal_after rest
+  end.
+
+Fixpoint danger_after (rs : ruleset) (rounds : list (list offer * list declaration)) : Z :=
+  match rounds with
+  | [] => 0
+  | (os, ds) :: rest => danger_rise rs os ds + danger_after rs rest
   end.
 
 (** * What the laws assume
@@ -162,9 +311,21 @@ Definition deal_reaches (rs : ruleset) : bool :=
   && within (Range (deal_count rs - dropped rs) ((deal_count rs - dropped rs) * deal_sides rs))
        (score rs).
 
-(** A1 to A6 in order: true where the ruleset keeps the assumption. *)
+(** A7: a success on a choice moves the goal track. *)
+Definition gains_reach (rs : ruleset) : bool := 1 <=? low (option_gain rs).
+
+(** A8: a failure on a choice moves the danger track. *)
+Definition dangers_reach (rs : ruleset) : bool := 1 <=? low (option_danger rs).
+
+(** A9: each track has one step at least, and a round nobody rolled in
+    moves the danger track. *)
+Definition tracks_reach (rs : ruleset) : bool :=
+  (1 <=? goal_track rs) && (1 <=? danger_track rs) && (1 <=? idle_track rs).
+
+(** A1 to A9 in order: true where the ruleset keeps the assumption. *)
 Definition kept_assumptions (rs : ruleset) : list bool :=
-  [covers rs; steady rs; hp_named rs; floor_stands rs; scene_wounds rs; deal_reaches rs].
+  [covers rs; steady rs; hp_named rs; floor_stands rs; scene_wounds rs; deal_reaches rs;
+   gains_reach rs; dangers_reach rs; tracks_reach rs].
 
 (** * Lemmas *)
 
@@ -314,7 +475,7 @@ Proof.
   unfold floor_stands in Hf. apply Z.leb_le in Hf. lia.
 Qed.
 
-(** L4, one scene: hit points stay between 0 and the most, never rise,
+(** L4, one change: hit points stay between 0 and the most, never rise,
     and a seat that is down stays down. *)
 Theorem a_scene_never_heals : forall rs hp delta most,
   scene_wounds rs = true -> holds (scene_hp rs) delta = true -> 0 <= hp <= most ->
@@ -325,7 +486,7 @@ Proof.
   unfold affected. lia.
 Qed.
 
-(** L4, any number of scenes. *)
+(** L4, any number of changes. *)
 Theorem scenes_never_heal : forall rs deltas hp most,
   scene_wounds rs = true -> Forall (fun d => holds (scene_hp rs) d = true) deltas ->
   0 <= hp <= most ->
@@ -369,9 +530,323 @@ Proof.
   pose proof (total_bounds _ _ Faces). lia.
 Qed.
 
+(** * The laws of a round *)
+
+Lemma existsb_permutation : forall (f : declaration -> bool) l l',
+  Permutation l l' -> existsb f l = existsb f l'.
+Proof.
+  intros f l l' P. induction P as [| x l l' P IH | x y l | l l' l'' P1 IH1 P2 IH2]; simpl.
+  - reflexivity.
+  - rewrite IH. reflexivity.
+  - destruct (f x), (f y); reflexivity.
+  - rewrite IH1. exact IH2.
+Qed.
+
+Lemma rises_follow_hits : forall hit amount os i ds ds',
+  (forall j, existsb (hit j) ds = existsb (hit j) ds') ->
+  rises hit amount os i ds = rises hit amount os i ds'.
+Proof.
+  intros hit amount os. induction os as [| o rest IH]; intros i ds ds' H; simpl.
+  - reflexivity.
+  - rewrite H, (IH (S i) ds ds' H). reflexivity.
+Qed.
+
+Lemma total_permutation : forall l l', Permutation l l' -> total l = total l'.
+Proof. intros l l' P. induction P; simpl; lia. Qed.
+
+Lemma total_nonpositive : forall l, Forall (fun d => d <= 0) l -> total l <= 0.
+Proof. intros l F. induction F; simpl; lia. Qed.
+
+Lemma wounds_permutation : forall os seat ds ds',
+  Permutation ds ds' -> Permutation (wounds os seat ds) (wounds os seat ds').
+Proof.
+  intros os seat ds ds' P. induction P as [| x l l' P IH | x y l | l l' l'' P1 IH1 P2 IH2]; simpl.
+  - constructor.
+  - apply Permutation_app_head. exact IH.
+  - rewrite !app_assoc. apply Permutation_app_tail. apply Permutation_app_comm.
+  - eapply Permutation_trans; eassumption.
+Qed.
+
+Lemma after_is_total : forall deltas hp most,
+  Forall (fun d => d <= 0) deltas -> 0 <= hp <= most ->
+  after hp most deltas = Z.max 0 (hp + total deltas).
+Proof.
+  induction deltas as [| d rest IH]; intros hp most F H; simpl.
+  - lia.
+  - apply Forall_cons_iff in F as [Hd Hrest].
+    pose proof (total_nonpositive rest Hrest).
+    rewrite (IH (affected hp d most) most Hrest); unfold affected; lia.
+Qed.
+
+Lemma wounds_from_offers : forall rs os seat ds,
+  Forall (fun o => holds (scene_hp rs) (offer_hp o) = true) os -> scene_wounds rs = true ->
+  Forall (fun d => d <= 0) (wounds os seat ds).
+Proof.
+  intros rs os seat ds Fo Hw. unfold scene_wounds in Hw. apply Z.leb_le in Hw.
+  rewrite Forall_forall in Fo |- *.
+  induction ds as [| d rest IH]; simpl; intros w Hin.
+  - destruct Hin.
+  - apply in_app_or in Hin as [Hin | Hin]; [ | exact (IH w Hin) ].
+    destruct d as [s j ok | s]; simpl in Hin.
+    + destruct (Nat.eqb s seat && negb ok); [ | destruct Hin ].
+      destruct (nth_error os j) as [o |] eqn:E; [ | destruct Hin ].
+      destruct Hin as [<- | []].
+      apply nth_error_In in E. specialize (Fo o E). apply holds_bounds in Fo. lia.
+    + destruct Hin.
+Qed.
+
+(** R1: the order of the declarations changes neither track nor the hit
+    points of any seat. What it does decide is which seat takes an item
+    ([order_picks_the_finder]). The hit points rest on A5: a failed choice
+    never heals. *)
+Theorem order_moves_only_the_item : forall rs os ds ds' seat hp most,
+  scene_wounds rs = true -> Forall (fun o => holds (scene_hp rs) (offer_hp o) = true) os ->
+  0 <= hp <= most -> Permutation ds ds' ->
+  goal_rise os ds = goal_rise os ds'
+  /\ danger_rise rs os ds = danger_rise rs os ds'
+  /\ after hp most (wounds os seat ds) = after hp most (wounds os seat ds').
+Proof.
+  intros rs os ds ds' seat hp most Hw Fo Hh P.
+  assert (E : forall f, existsb f ds = existsb f ds') by (intros f; apply existsb_permutation, P).
+  split; [ | split ].
+  - unfold goal_rise. apply rises_follow_hits. intros j. apply E.
+  - unfold danger_rise.
+    rewrite (rises_follow_hits failed offer_danger os 0 ds ds' (fun j => E (failed j))), (E rolled).
+    reflexivity.
+  - rewrite (after_is_total _ hp most (wounds_from_offers rs os seat ds Fo Hw) Hh).
+    rewrite (after_is_total _ hp most (wounds_from_offers rs os seat ds' Fo Hw) Hh).
+    rewrite (total_permutation _ _ (wounds_permutation os seat ds ds' P)). reflexivity.
+Qed.
+
+Lemma rises_nonnegative : forall hit amount os i ds,
+  Forall (fun o => 0 <= amount o) os -> 0 <= rises hit amount os i ds.
+Proof.
+  intros hit amount os. induction os as [| o rest IH]; intros i ds F; simpl; [ lia | ].
+  apply Forall_cons_iff in F as [Ho Hrest]. specialize (IH (S i) ds Hrest).
+  destruct (existsb (hit i) ds); lia.
+Qed.
+
+Lemma rises_reach : forall hit amount os i ds k o,
+  Forall (fun o => 0 <= amount o) os -> nth_error os k = Some o ->
+  existsb (hit (i + k)%nat) ds = true -> amount o <= rises hit amount os i ds.
+Proof.
+  intros hit amount os. induction os as [| o' rest IH]; intros i ds k o F N Hk; simpl.
+  - destruct k; discriminate N.
+  - apply Forall_cons_iff in F as [Ho Hrest].
+    pose proof (rises_nonnegative hit amount rest (S i) ds Hrest).
+    destruct k as [| k]; simpl in N.
+    + injection N as <-. rewrite Nat.add_0_r in Hk. rewrite Hk. lia.
+    + replace (i + S k)%nat with (S i + k)%nat in Hk by lia.
+      specialize (IH (S i) ds k o Hrest N Hk).
+      destruct (existsb (hit i) ds); lia.
+Qed.
+
+Lemma a_roll_hits_its_pick : forall ds n,
+  forallb (picks_within n) ds = true -> existsb rolled ds = true ->
+  exists j, (j < n)%nat /\ (existsb (succeeded j) ds = true \/ existsb (failed j) ds = true).
+Proof.
+  intros ds n Hp Hr. apply existsb_exists in Hr as [d [Hin Hd]].
+  destruct d as [s j ok | s]; [ | discriminate Hd ].
+  rewrite forallb_forall in Hp. specialize (Hp _ Hin). simpl in Hp. apply Nat.ltb_lt in Hp.
+  exists j. split; [ exact Hp | ].
+  destruct ok; [ left | right ]; apply existsb_exists; eexists; split; try exact Hin;
+    simpl; rewrite Nat.eqb_refl; reflexivity.
+Qed.
+
+(** R2: every round moves the goal track or the danger track by one step
+    at least: a success moves the goal, a failure the danger, and a round
+    nobody rolled in the danger. *)
+Theorem every_round_moves_a_track : forall rs os ds,
+  gains_reach rs = true -> dangers_reach rs = true -> tracks_reach rs = true ->
+  fair rs os ds = true ->
+  1 <= goal_rise os ds + danger_rise rs os ds.
+Proof.
+  intros rs os ds Hg Hd Ht Hf.
+  unfold gains_reach in Hg. unfold dangers_reach in Hd. unfold tracks_reach in Ht.
+  apply Z.leb_le in Hg, Hd. apply andb_true_iff in Ht as [_ Hi]. apply Z.leb_le in Hi.
+  unfold fair in Hf. apply andb_true_iff in Hf as [Ho Hp]. rewrite forallb_forall in Ho.
+  assert (Gs : Forall (fun o => 1 <= offer_gain o) os).
+  { apply Forall_forall. intros o I. specialize (Ho o I).
+    apply andb_true_iff in Ho as [Ho _]. apply andb_true_iff in Ho as [G _].
+    apply holds_bounds in G. lia. }
+  assert (Ds : Forall (fun o => 1 <= offer_danger o) os).
+  { apply Forall_forall. intros o I. specialize (Ho o I).
+    apply andb_true_iff in Ho as [Ho _]. apply andb_true_iff in Ho as [_ D].
+    apply holds_bounds in D. lia. }
+  assert (G0 : Forall (fun o => 0 <= offer_gain o) os) by (revert Gs; apply Forall_impl; intros; lia).
+  assert (D0 : Forall (fun o => 0 <= offer_danger o) os) by (revert Ds; apply Forall_impl; intros; lia).
+  pose proof (rises_nonnegative succeeded offer_gain os 0 ds G0) as NG.
+  pose proof (rises_nonnegative failed offer_danger os 0 ds D0) as ND.
+  unfold goal_rise, danger_rise in *.
+  destruct (existsb rolled ds) eqn:R.
+  - destruct (a_roll_hits_its_pick ds (length os) Hp R) as [j [Hj [Hs | Hf]]];
+      (destruct (nth_error os j) as [o |] eqn:N; [ | apply nth_error_None in N; lia ]);
+      rewrite Forall_forall in Gs, Ds; pose proof (nth_error_In _ _ N) as I.
+    + pose proof (rises_reach succeeded offer_gain os 0 ds j o G0 N Hs).
+      specialize (Gs o I). lia.
+    + pose proof (rises_reach failed offer_danger os 0 ds j o D0 N Hf).
+      specialize (Ds o I). lia.
+  - lia.
+Qed.
+
+Lemma tracks_reach_the_rounds : forall rs rounds,
+  gains_reach rs = true -> dangers_reach rs = true -> tracks_reach rs = true ->
+  Forall (fun r => fair rs (fst r) (snd r) = true) rounds ->
+  Z.of_nat (length rounds) <= goal_after rounds + danger_after rs rounds.
+Proof.
+  intros rs rounds Hg Hd Ht F.
+  induction F as [| [os ds] rest Hr F IH]; simpl in *; [ lia | ].
+  pose proof (every_round_moves_a_track rs os ds Hg Hd Ht Hr). lia.
+Qed.
+
+(** R3: the tracks decide an ending by round [goal + danger - 1] at the
+    latest. *)
+Theorem the_end_comes_in_time : forall rs standing rounds,
+  gains_reach rs = true -> dangers_reach rs = true -> tracks_reach rs = true ->
+  Forall (fun r => fair rs (fst r) (snd r) = true) rounds ->
+  goal_track rs + danger_track rs - 1 <= Z.of_nat (length rounds) ->
+  decided rs standing (goal_after rounds) (danger_after rs rounds) <> None.
+Proof.
+  intros rs standing rounds Hg Hd Ht F L.
+  pose proof (tracks_reach_the_rounds rs rounds Hg Hd Ht F) as C.
+  assert (B : by_tracks rs (goal_after rounds) (danger_after rs rounds) <> None).
+  { unfold by_tracks.
+    destruct (goal_track rs <=? goal_after rounds) eqn:G; [ discriminate | ].
+    destruct (danger_track rs <=? danger_after rs rounds) eqn:D; [ discriminate | ].
+    apply Z.leb_gt in G, D. lia. }
+  unfold decided. destruct standing as [| b rest]; [ exact B | ].
+  destruct (forallb negb (b :: rest)); [ discriminate | exact B ].
+Qed.
+
+(** R4: a success on a choice that already has one moves the goal track
+    no further, wherever the two stand among the declarations. *)
+Theorem a_shared_success_counts_once : forall os ds d i,
+  succeeded i d = true -> existsb (succeeded i) ds = true ->
+  goal_rise os (d :: ds) = goal_rise os ds.
+Proof.
+  intros os ds d i Hd Hs. unfold goal_rise. apply rises_follow_hits. intros j. simpl.
+  destruct d as [s k ok | s]; [ | discriminate Hd ].
+  simpl in Hd |- *. apply andb_true_iff in Hd as [Hk Hok]. apply Nat.eqb_eq in Hk. subst k ok.
+  destruct (Nat.eqb i j) eqn:E; simpl; [ | reflexivity ].
+  apply Nat.eqb_eq in E. subst j. rewrite Hs. reflexivity.
+Qed.
+
+(** R1, the other half: the order of the declarations picks the seat that
+    takes the item. *)
+Theorem order_picks_the_finder :
+  finder 0 [Rolled 0 0 true; Rolled 1 0 true] = Some 0%nat
+  /\ finder 0 [Rolled 1 0 true; Rolled 0 0 true] = Some 1%nat.
+Proof. split; reflexivity. Qed.
+
+Lemma rises_positive_has_a_hit : forall hit amount os i ds,
+  0 < rises hit amount os i ds -> exists j, existsb (hit j) ds = true.
+Proof.
+  intros hit amount os. induction os as [| o rest IH]; intros i ds H; simpl in H; [ lia | ].
+  destruct (existsb (hit i) ds) eqn:E; [ exists i; exact E | ].
+  apply (IH (S i) ds). lia.
+Qed.
+
+Lemma no_seat_no_wound : forall os seat ds,
+  ~ In seat (map seat_of ds) -> wounds os seat ds = [].
+Proof.
+  intros os seat ds. induction ds as [| d rest IH]; intros N; [ reflexivity | ].
+  simpl in N. simpl. rewrite IH by tauto. rewrite app_nil_r.
+  destruct d as [s j ok | s]; simpl; [ | reflexivity ].
+  destruct (Nat.eqb s seat) eqn:E; simpl; [ | reflexivity ].
+  exfalso. apply N. left. simpl. apply Nat.eqb_eq. exact E.
+Qed.
+
+Lemma a_lone_success_takes_no_wound : forall os ds s i,
+  NoDup (map seat_of ds) -> In (Rolled s i true) ds -> wounds os s ds = [].
+Proof.
+  intros os ds s i. induction ds as [| d rest IH]; intros N Hin; [ destruct Hin | ].
+  simpl in N. apply NoDup_cons_iff in N as [Nd Nrest].
+  simpl. destruct Hin as [-> | Hin].
+  - simpl. rewrite Nat.eqb_refl. simpl. apply no_seat_no_wound. exact Nd.
+  - rewrite (IH Nrest Hin), app_nil_r.
+    destruct d as [s' j ok | s']; simpl; [ | reflexivity ].
+    destruct (Nat.eqb s' s) eqn:E; simpl; [ | reflexivity ].
+    exfalso. apply Nat.eqb_eq in E. subst s'. apply Nd. simpl.
+    apply (in_map seat_of) in Hin. exact Hin.
+Qed.
+
+(** R5: the round that fills the goal track ends in GoalMet, never in
+    PartyDown: the goal track rises only by a success, and the seat that
+    succeeded takes no wound. Each seat declares once in a round, and a
+    seat that rolls stands when it rolls. *)
+Theorem the_round_that_meets_the_goal_ends_in_goal_met : forall rs os ds party g d,
+  NoDup (map seat_of ds) ->
+  (forall s i ok, In (Rolled s i ok) ds -> exists hp most, In (s, hp, most) party /\ 1 <= hp) ->
+  g < goal_track rs -> goal_track rs <= g + goal_rise os ds ->
+  decided rs (standing_after os ds party) (g + goal_rise os ds) d = Some GoalMet.
+Proof.
+  intros rs os ds party g d N Stand Before After.
+  assert (G : 0 < goal_rise os ds) by lia.
+  destruct (rises_positive_has_a_hit _ _ _ _ _ G) as [i Hi].
+  apply existsb_exists in Hi as [dd [Hin Hs]].
+  destruct dd as [s j ok | s]; [ | discriminate Hs ].
+  simpl in Hs. apply andb_true_iff in Hs as [Hj Hok]. apply Nat.eqb_eq in Hj. subst j ok.
+  destruct (Stand s i true Hin) as [hp [most [Hp Hhp]]].
+  assert (Up : In true (standing_after os ds party)).
+  { unfold standing_after. apply in_map_iff. exists (s, hp, most). split; [ | exact Hp ].
+    rewrite (a_lone_success_takes_no_wound os ds s i N Hin). simpl. apply Z.ltb_lt. lia. }
+  assert (NotDown : forallb negb (standing_after os ds party) = false).
+  { destruct (forallb negb (standing_after os ds party)) eqn:F; [ | reflexivity ].
+    rewrite forallb_forall in F. specialize (F true Up). discriminate F. }
+  assert (Met : by_tracks rs (g + goal_rise os ds) d = Some GoalMet).
+  { unfold by_tracks. apply Z.leb_le in After. rewrite After. reflexivity. }
+  revert Up NotDown. unfold decided.
+  destruct (standing_after os ds party) as [| b rest]; intros Up NotDown; [ destruct Up | ].
+  rewrite NotDown. exact Met.
+Qed.
+
+(** R5: a campaign without characters is never down. *)
+Theorem no_party_is_never_down : forall rs g d, decided rs [] g d <> Some PartyDown.
+Proof.
+  intros rs g d. unfold decided, by_tracks.
+  destruct (goal_track rs <=? g); [ discriminate | ].
+  destruct (danger_track rs <=? d); discriminate.
+Qed.
+
+(** R6: with A9 a campaign opens undecided: neither track is full before
+    its first round. *)
+Theorem a_campaign_opens_undecided : forall rs, tracks_reach rs = true -> by_tracks rs 0 0 = None.
+Proof.
+  intros rs H. unfold tracks_reach in H. apply andb_true_iff in H as [H _].
+  apply andb_true_iff in H as [Hg Hd]. apply Z.leb_le in Hg, Hd. unfold by_tracks.
+  destruct (goal_track rs <=? 0) eqn:G; [ apply Z.leb_le in G; lia | ].
+  destruct (danger_track rs <=? 0) eqn:D; [ apply Z.leb_le in D; lia | reflexivity ].
+Qed.
+
+Lemma wounds_come_from_offers : forall os seat ds w,
+  In w (wounds os seat ds) -> exists o, In o os /\ w = offer_hp o.
+Proof.
+  intros os seat ds w. induction ds as [| d rest IH]; simpl; intros Hin; [ destruct Hin | ].
+  apply in_app_or in Hin as [Hin | Hin]; [ | exact (IH Hin) ].
+  destruct d as [s j ok | s]; simpl in Hin; [ | destruct Hin ].
+  destruct (Nat.eqb s seat && negb ok); [ | destruct Hin ].
+  destruct (nth_error os j) as [o |] eqn:E; [ | destruct Hin ].
+  destruct Hin as [<- | []]. exists o. split; [ exact (nth_error_In _ _ E) | reflexivity ].
+Qed.
+
+(** L4 for a round of choices: under A5 the wounds a round gives a seat
+    keep its hit points between 0 and where they were, and a fallen seat
+    stays down. *)
+Theorem failed_choices_never_heal : forall rs os seat ds hp most,
+  scene_wounds rs = true -> Forall (fun o => holds (scene_hp rs) (offer_hp o) = true) os ->
+  0 <= hp <= most ->
+  0 <= after hp most (wounds os seat ds) <= hp
+  /\ (hp = 0 -> after hp most (wounds os seat ds) = 0).
+Proof.
+  intros rs os seat ds hp most Hw Fo Hh. apply (scenes_never_heal rs); [ exact Hw | | exact Hh ].
+  apply Forall_forall. intros w Hin.
+  destruct (wounds_come_from_offers os seat ds w Hin) as [o [Ho ->]].
+  rewrite Forall_forall in Fo. exact (Fo o Ho).
+Qed.
+
 (** * Each assumption is needed
 
-    Each ruleset below breaks one assumption and keeps the other five, and
+    Each ruleset below breaks one assumption and keeps the other eight, and
     the law that rests on it fails there. The comparison test reads these
     rulesets from the extraction and checks that rulesets.py refuses each. *)
 
@@ -381,19 +856,23 @@ Definition sound : ruleset := {|
   modifiers := [-1; 0; 1];
   dice_count := 1; dice_sides := 4;
   hp_base := 2; hp_ability := 0; hp_floor := 1;
-  scene_hp := Range (-2) 0 |}.
+  scene_hp := Range (-2) 0;
+  goal_track := 2; danger_track := 2; idle_track := 1;
+  option_gain := Range 1 2; option_danger := Range 1 2 |}.
 
-Theorem sound_keeps_every_assumption : kept_assumptions sound = [true; true; true; true; true; true].
+Theorem sound_keeps_every_assumption : kept_assumptions sound = [true; true; true; true; true; true; true; true; true].
 Proof. reflexivity. Qed.
 
 Definition short_table : ruleset := {| abilities := abilities sound; score := score sound;
   deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
   modifiers := [-1; 0];
   dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
-  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound |}.
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound; goal_track := goal_track sound;
+  danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
 
 Theorem without_covers_a_score_has_no_modifier :
-  kept_assumptions short_table = [false; true; true; true; true; true]
+  kept_assumptions short_table = [false; true; true; true; true; true; true; true; true]
   /\ holds (score short_table) 3 = true /\ modifier short_table 3 = None.
 Proof. repeat split. Qed.
 
@@ -401,10 +880,12 @@ Definition falling_table : ruleset := {| abilities := abilities sound; score := 
   deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
   modifiers := [1; 0; 1];
   dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
-  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound |}.
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound; goal_track := goal_track sound;
+  danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
 
 Theorem without_steady_a_higher_score_fails :
-  kept_assumptions falling_table = [true; false; true; true; true; true]
+  kept_assumptions falling_table = [true; false; true; true; true; true; true; true; true]
   /\ success falling_table [3] 1 4 = true /\ success falling_table [3] 2 4 = false.
 Proof. repeat split. Qed.
 
@@ -412,10 +893,12 @@ Definition unnamed_hp : ruleset := {| abilities := abilities sound; score := sco
   deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
   modifiers := modifiers sound;
   dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
-  hp_ability := 7; hp_floor := hp_floor sound; scene_hp := scene_hp sound |}.
+  hp_ability := 7; hp_floor := hp_floor sound; scene_hp := scene_hp sound; goal_track := goal_track sound;
+  danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
 
 Theorem without_hp_named_a_seat_has_no_hit_points :
-  kept_assumptions unnamed_hp = [true; true; false; true; true; true]
+  kept_assumptions unnamed_hp = [true; true; false; true; true; true; true; true; true]
   /\ seated unnamed_hp [(0, 2)] = true /\ max_hp unnamed_hp [(0, 2)] = None.
 Proof. repeat split. Qed.
 
@@ -425,10 +908,12 @@ Definition low_floor : ruleset := {| abilities := abilities sound; score := scor
   deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
   modifiers := modifiers sound;
   dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := 1;
-  hp_ability := hp_ability sound; hp_floor := 0; scene_hp := scene_hp sound |}.
+  hp_ability := hp_ability sound; hp_floor := 0; scene_hp := scene_hp sound; goal_track := goal_track sound;
+  danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
 
 Theorem without_floor_stands_a_seat_sits_down_fallen :
-  kept_assumptions low_floor = [true; true; true; false; true; true]
+  kept_assumptions low_floor = [true; true; true; false; true; true; true; true; true]
   /\ seated low_floor [(0, 1)] = true /\ max_hp low_floor [(0, 1)] = Some 0.
 Proof. repeat split. Qed.
 
@@ -436,10 +921,12 @@ Definition healing_scene : ruleset := {| abilities := abilities sound; score := 
   deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
   modifiers := modifiers sound;
   dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
-  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := Range (-2) 2 |}.
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := Range (-2) 2; goal_track := goal_track sound;
+  danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
 
 Theorem without_scene_wounds_a_fallen_seat_stands :
-  kept_assumptions healing_scene = [true; true; true; true; false; true]
+  kept_assumptions healing_scene = [true; true; true; true; false; true; true; true; true]
   /\ holds (scene_hp healing_scene) 2 = true /\ affected 0 2 3 = 2.
 Proof. repeat split. Qed.
 
@@ -447,9 +934,81 @@ Definition wide_deal : ruleset := {| abilities := abilities sound; score := scor
   deal_count := 2; deal_sides := deal_sides sound; dropped := dropped sound;
   modifiers := modifiers sound;
   dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
-  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound |}.
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound; goal_track := goal_track sound;
+  danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
 
 Theorem without_deal_reaches_a_dealt_score_is_no_score :
-  kept_assumptions wide_deal = [true; true; true; true; true; false]
+  kept_assumptions wide_deal = [true; true; true; true; true; false; true; true; true]
   /\ deal_fit wide_deal [3; 3] = true /\ holds (score wide_deal) (kept wide_deal [3; 3]) = false.
 Proof. repeat split. Qed.
+
+Definition free_gain : ruleset := {| abilities := abilities sound; score := score sound;
+  deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
+  modifiers := modifiers sound;
+  dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound;
+  goal_track := goal_track sound; danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := Range 0 2; option_danger := option_danger sound |}.
+
+Theorem without_gains_reach_a_success_moves_no_track :
+  kept_assumptions free_gain = [true; true; true; true; true; true; false; true; true]
+  /\ fair free_gain [Offer 0 1 0] [Rolled 0 0 true] = true
+  /\ goal_rise [Offer 0 1 0] [Rolled 0 0 true]
+     + danger_rise free_gain [Offer 0 1 0] [Rolled 0 0 true] = 0.
+Proof. repeat split. Qed.
+
+Definition free_danger : ruleset := {| abilities := abilities sound; score := score sound;
+  deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
+  modifiers := modifiers sound;
+  dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound;
+  goal_track := goal_track sound; danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := Range 0 2 |}.
+
+Theorem without_dangers_reach_a_failure_moves_no_track :
+  kept_assumptions free_danger = [true; true; true; true; true; true; true; false; true]
+  /\ fair free_danger [Offer 1 0 0] [Rolled 0 0 false] = true
+  /\ goal_rise [Offer 1 0 0] [Rolled 0 0 false]
+     + danger_rise free_danger [Offer 1 0 0] [Rolled 0 0 false] = 0.
+Proof. repeat split. Qed.
+
+Definition idle_free : ruleset := {| abilities := abilities sound; score := score sound;
+  deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
+  modifiers := modifiers sound;
+  dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound;
+  goal_track := goal_track sound; danger_track := danger_track sound; idle_track := 0;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
+
+Theorem without_tracks_reach_a_round_held_back_moves_no_track :
+  kept_assumptions idle_free = [true; true; true; true; true; true; true; true; false]
+  /\ fair idle_free [Offer 1 1 0] [HeldBack 0] = true
+  /\ goal_rise [Offer 1 1 0] [HeldBack 0] + danger_rise idle_free [Offer 1 1 0] [HeldBack 0] = 0.
+Proof. repeat split. Qed.
+
+Definition goalless : ruleset := {| abilities := abilities sound; score := score sound;
+  deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
+  modifiers := modifiers sound;
+  dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound;
+  goal_track := 0; danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
+
+Theorem without_tracks_reach_a_campaign_opens_with_its_goal_met :
+  kept_assumptions goalless = [true; true; true; true; true; true; true; true; false]
+  /\ by_tracks goalless 0 0 = Some GoalMet.
+Proof. split; reflexivity. Qed.
+
+Definition dangerless : ruleset := {| abilities := abilities sound; score := score sound;
+  deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
+  modifiers := modifiers sound;
+  dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound;
+  goal_track := goal_track sound; danger_track := 0; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
+
+Theorem without_tracks_reach_a_campaign_opens_with_its_goal_missed :
+  kept_assumptions dangerless = [true; true; true; true; true; true; true; true; false]
+  /\ by_tracks dangerless 0 0 = Some GoalMissed.
+Proof. split; reflexivity. Qed.

@@ -100,12 +100,18 @@ let test_osc () =
   Alcotest.(check (list int)) "limits"
     (List.map (fun n -> int (field n cases)) [ "max_args"; "max_bundle_elements"; "max_bundle_depth" ])
     [ S.Osc.max_args; S.Osc.max_bundle_elements; S.Osc.max_bundle_depth ];
+  (* A refused type tag also carries the character Python named. *)
+  let named reason = function `Null -> reason | tag -> reason ^ " " ^ text tag in
   List.iter (fun v ->
     let got =
       match S.Osc.decode_packet (bytes_of "hex" v) with
       | Ok messages -> Ok (dumps (`List (List.map S.Osc.message_json messages)))
+      | Error (S.Osc.Unsupported_type_tag tag as e) -> Error (osc_reason e ^ " " ^ tag)
       | Error e -> Error (osc_reason e) in
-    Alcotest.(check (result string string)) (text (field "name" v)) (expected ~ok:"messages" ~reason:"reason" v) got)
+    let want =
+      Result.map_error (fun reason -> named reason (optional "tag" v)) (expected ~ok:"messages" ~reason:"reason" v)
+    in
+    Alcotest.(check (result string string)) (text (field "name" v)) want got)
     (items (field "decode" cases));
   List.iter (fun v ->
     Alcotest.(check (result string string)) (text (field "address" v)) (expected ~ok:"hex" ~reason:"reason" v)
@@ -125,7 +131,16 @@ let test_udp () =
       | "any" -> S.Udp_payload.Any
       | _ -> S.Udp_payload.Osc_only (Option.value (text_opt (field "prefix" v)) ~default:"") in
     check_signal (text (field "hex" v)) (field "signal" v) (S.Udp_payload.signal listen ~peer (bytes_of "hex" v)))
-    (items (field "signal" cases))
+    (items (field "signal" cases));
+  (* Python read a prefix that is not UTF-8 from argv with surrogate
+     escapes, so no address started with it. As bytes, "/\xc3" starts
+     "/\xc3\xa9", the address "/é". *)
+  let address = "/\xc3\xa9" in
+  let packet = address ^ "\000,\000\000\000" in
+  Alcotest.(check bool) "UTF-8 prefix keeps it" true
+    (Option.is_some (S.Udp_payload.signal (S.Udp_payload.Osc_only "/\xc3\xa9") ~peer packet));
+  Alcotest.(check bool) "a prefix that is not UTF-8 keeps nothing" true
+    (Option.is_none (S.Udp_payload.signal (S.Udp_payload.Osc_only "/\xc3") ~peer packet))
 
 let test_call () =
   let cases = fixture "call.json" in

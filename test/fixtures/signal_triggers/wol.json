@@ -48,6 +48,8 @@
 {"text": "0x:aa:bb:cc:dd:ee", "packet": null, "python": "Invalid MAC address: '0x:aa:bb:cc:dd:ee'"},
 {"text": "\u2028aabbccddeeff\u2029", "packet": "ffffffffffffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeff"},
 {"text": "\u00e9abbccddeeff", "packet": null, "python": "Invalid MAC address: '\u00e9abbccddeeff'"},
-{"text": "aabbccddeeff\u0000", "packet": null, "python": "Invalid MAC address: 'aabbccddeeff\\x00'"}
+{"text": "aabbccddeeff\u0000", "packet": null, "python": "Invalid MAC address: 'aabbccddeeff\\x00'"},
+{"text": "01:23:45:67:89:AB", "packet": "ffffffffffff0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab"},
+{"text": "a0-b1-c2-d3-e4-f5", "packet": "ffffffffffffa0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5"}
 ]
 }

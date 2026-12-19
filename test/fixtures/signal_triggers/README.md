@@ -55,8 +55,9 @@ files stay as the record of what it sent.
   fake clock that moves only when it waits or emits. Equal waits in a row
   are one `["wait", step, count]`.
 
-A refusal names its reason by the fixed text of Python's `ValueError`.
-A refusal without one came from `int()` where OCaml names the cron check.
+A refusal names its reason by the fixed text of Python's `ValueError`;
+a refused OSC type tag also names the tag. A cron refusal without a
+reason came from `int()` where OCaml names the cron check.
 `differ` lists what OCaml does on purpose unlike Python, with the reason.
 The listeners ran with a rate limiter that always allows, the peer
 `127.0.0.1:50000`, and `trigger_kind` and `observed_at` taken out.

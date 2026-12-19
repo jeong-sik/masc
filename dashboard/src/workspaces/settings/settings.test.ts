@@ -19,6 +19,7 @@ import {
   type WorkspaceInspectPayload,
 } from './index'
 import { sectionOfServerCategory } from './types'
+import { updateSettingsDrafts } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 
@@ -356,6 +357,36 @@ describe('workspaces/settings', () => {
     drop.click()
     await flushUi(20)
     expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+    // The page draws no field now, so focus goes to search as after 「모두 취소」.
+    expect(document.activeElement).toBe(container.querySelector('.set-search'))
+  })
+
+  it('moves focus to the next gone setting, then to the fields once the bar leaves', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    for (const key of ['gone_a', 'gone_b']) {
+      updateSettingsDrafts('runtime', (prev) => ({
+        ...prev,
+        [`server.${key}`]: { op: 'set_int', table: 'server', key, full_key: `server.${key}`, value: 1 },
+      }))
+    }
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const drops = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.set-save-bar-missing button'))
+    await vi.waitFor(() => expect(drops()).toHaveLength(2), { timeout: 3000 })
+
+    drops()[0]!.click()
+    await flushUi(20)
+    expect(drops()).toHaveLength(1)
+    expect(document.activeElement).toBe(drops()[0])
+
+    drops()[0]!.click()
+    await flushUi(20)
+    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+    expect(document.activeElement).toBe(container.querySelector('.set-field-groups'))
   })
 
   // A save that is still running when the screen goes and comes back forgets

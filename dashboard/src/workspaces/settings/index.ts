@@ -421,6 +421,19 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setPreview(null)
   }
 
+  // A draft whose setting is gone has no control to take focus back. The
+  // save bar moves focus inside itself first; when this was the last edit the
+  // bar leaves, and focus goes where 「모두 취소」 sends it.
+  const dropMissingDraft = (fullKey: string) => {
+    if (drafts.length === 1) (fieldsRef.current ?? searchRef.current)?.focus()
+    updateSettingsDrafts(target, (prev) => {
+      const next = { ...prev }
+      delete next[fullKey]
+      return next
+    })
+    setPreview(null)
+  }
+
   const unstageField = (fullKey: string) => {
     pendingField.current = fieldId(fullKey)
     updateSettingsDrafts(target, (prev) => {
@@ -1350,7 +1363,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         <${SettingsSaveBar}
           count=${adminLocked ? 0 : drafts.length}
           missing=${missingDrafts}
-          onDropMissing=${unstageField}
+          onDropMissing=${dropMissingDraft}
           busy=${busy}
           blocked=${stagedCount === 0 || hasInvalidNumber || !schemaData}
           previewButtonRef=${previewButton}

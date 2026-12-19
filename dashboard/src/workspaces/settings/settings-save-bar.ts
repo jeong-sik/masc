@@ -1,4 +1,4 @@
-import type { MouseEvent, RefObject } from 'react'
+import { useRef, type MouseEvent, type RefObject } from 'react'
 import { html } from '../../lib/html'
 
 interface SaveBarProps {
@@ -21,7 +21,18 @@ interface SaveBarProps {
 export function SettingsSaveBar({
   count, missing, onDropMissing, busy, blocked, previewButtonRef, onDiscard, onPreview,
 }: SaveBarProps) {
+  const discardButton = useRef<HTMLButtonElement>(null)
   if (count === 0) return null
+  // The pressed 「빼기」 leaves with its row, so focus moves first: to the next
+  // row's 「빼기」, then to the first action that can be pressed.
+  const dropMissing = (event: MouseEvent<HTMLButtonElement>, fullKey: string) => {
+    const row = event.currentTarget.closest('li')
+    const neighbour = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector('button') ?? null
+    const preview = previewButtonRef.current
+    const next = neighbour ?? (preview && !preview.disabled ? preview : discardButton.current)
+    next?.focus()
+    onDropMissing(fullKey)
+  }
   return html`
     <div className="set-save-bar" role="region" aria-label="저장하지 않은 변경" data-testid="settings-save-bar">
       <span className="set-save-bar-text">저장하지 않은 변경 ${count}개</span>
@@ -36,14 +47,14 @@ export function SettingsSaveBar({
                 className="btn-ghost"
                 aria-label=${`${fullKey} 변경 빼기`}
                 disabled=${busy === 'apply'}
-                onClick=${() => onDropMissing(fullKey)}
+                onClick=${(event: MouseEvent<HTMLButtonElement>) => dropMissing(event, fullKey)}
               >빼기</button>
             </li>
           `)}
         </ul>
       ` : null}
       <div className="set-save-bar-actions">
-        <button type="button" className="btn-ghost" disabled=${busy === 'apply'} onClick=${onDiscard}>
+        <button type="button" className="btn-ghost" ref=${discardButton} disabled=${busy === 'apply'} onClick=${onDiscard}>
           모두 취소
         </button>
         <button

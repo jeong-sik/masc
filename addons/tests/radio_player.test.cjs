@@ -2617,6 +2617,20 @@ test("video visibility uses a permitted feature immediately and returns after it
   assert.deepEqual(r.loads, [66]);
 });
 
+test("video visibility gives a listener who chose another service the permitted feature, not a held stand-in video", async t => {
+  // The song has no recording on the chosen service, so its video is only a stand-in.
+  for (const chosen of ["apple_music", "spotify"]) {
+    const r = viewReceiver(t);
+    r.listening.select(chosen);
+    r.hide();
+    r.radio.sync(withPromos(78, { track: onScreenSong(), station_fallback: null }));
+    await flush();
+    assert.deepEqual(r.loads, [], chosen);
+    assert.match(r.audio.src, /b{64}/, chosen);
+    assert.deepEqual(r.audio.plays, [0], chosen);
+  }
+});
+
 function timedVideoView(t) {
   const timers = new Map();
   const r = viewReceiver(t, { timers: {

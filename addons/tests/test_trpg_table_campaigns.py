@@ -111,7 +111,6 @@ class Campaigns_(unittest.TestCase):
             (lambda: (self.root / "notes").mkdir(), "is not a campaign folder"),
             (lambda: (self.root / "01").mkdir(), "is not a campaign folder"),
             (lambda: (self.root / "3").mkdir(), "campaign folders skip 2"),
-            (lambda: (self.root / "log.jsonl").write_text(""), "is not a campaign folder"),
         ):
             with self.subTest(message=message):
                 with tempfile.TemporaryDirectory() as other:
@@ -123,6 +122,34 @@ class Campaigns_(unittest.TestCase):
                     make()
                     with self.assertRaisesRegex(LogError, message):
                         Campaigns(self.state).current()
+
+    def test_a_plain_file_among_the_folders_is_passed_over(self):
+        self.open()
+        self.end()
+        (self.root / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+        (self.root / "1" / ".DS_Store").write_bytes(b"\x00")
+        self.assertEqual(Campaigns(self.state).current().state, Over(1, StoppedByOperator()))
+        self.open("request-2")
+        self.assertEqual(self.state_now(), Playing(2))
+
+    def test_the_operator_ends_a_campaign_once_no_question_is_open(self):
+        self.assertEqual(self.flow.end(1.0), Refused("no campaign is open at this table"))
+        self.open()
+        ended = self.flow.end(3.0)
+        self.assertEqual(ended, (e.Ended(StoppedByOperator(), 3.0),))
+        assert not isinstance(ended, Refused)
+        self.flow.write(ended)
+        self.assertEqual(self.state_now(), Over(1, StoppedByOperator()))
+        self.assertEqual(self.flow.end(4.0), Refused("campaign 1 ended as stopped by operator"))
+
+    def test_a_write_the_fold_refuses_is_not_written(self):
+        self.open()
+        log = self.root / "1" / "log.jsonl"
+        before = log.read_bytes()
+        # Two ends in one write: the first ends the campaign, and nothing follows an end.
+        with self.assertRaisesRegex(LogError, "no line follows its end"):
+            self.flow.write((e.Ended(StoppedByOperator(), 2.0), e.Ended(PartyDown(), 2.0)))
+        self.assertEqual(log.read_bytes(), before)
 
     def test_a_campaign_below_the_highest_that_did_not_end_is_an_error(self):
         self.open()

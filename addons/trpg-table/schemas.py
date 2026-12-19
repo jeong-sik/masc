@@ -32,6 +32,7 @@ class Action(StrEnum):
     DECLARE = "declare"
     RESOLVE = "resolve"
     SIT = "sit"
+    END = "end"
     EXPORT = "export"
 
 
@@ -91,6 +92,8 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
     Action.SIT: action_kind(
         Action.SIT, "The operator takes a seat at a table opened without one",
         {"seat": TEXT, "name": TEXT, "abilities": ABILITIES}, ["seat", "name", "abilities"]),
+    Action.END: action_kind(Action.END, "End the campaign being played, once no question of the table is open",
+                            {}, []),
     Action.EXPORT: action_kind(Action.EXPORT, "Return the whole log", {}, [])})
 # What a cable into in.act:resolve sends: the action by its id, and pointers, never words. The host
 # checks it against this schema as it checks any other action, so it is one alternative of it.

@@ -141,7 +141,7 @@ class OverStdio(unittest.TestCase):
         act = next(tool for tool in listed if tool["name"] == "lane_act")
         alternatives = act["inputSchema"]["properties"]["action"]["oneOf"]
         self.assertEqual([alternative["properties"].get("kind", {}).get("const") for alternative in alternatives],
-                         ["open", "declare", "resolve", "sit", "export", None])
+                         ["open", "declare", "resolve", "sit", "end", "export", None])
         self.assertEqual(alternatives[-1]["properties"]["action_id"], {"type": "string", "const": "resolve"})
         self.assertEqual(alternatives[0]["properties"]["theme"]["enum"], list(THEMES))
         opened = next(tool for tool in listed if tool["name"] == "trpg_open")
@@ -351,6 +351,28 @@ class OverStdio(unittest.TestCase):
         reply = self.worker.keeper(name, tool, arguments)
         assert reply["isError"] is False, reply
         return reply["structuredContent"]
+
+    def test_the_operator_ends_a_campaign_and_a_keeper_opens_the_next(self):
+        self.opened_by_a_keeper()
+        first = self.seen("trpg-gm", "trpg_table", {})
+        self.assertEqual(self.worker.act("e-1", {"kind": "end"})["result"]["ended"],
+                         {"ending": "stopped_by_operator"})
+        refused = self.worker.keeper("trpg-kiri", "trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "str"})
+        self.assertEqual(refused["structuredContent"]["message"], "campaign 1 ended as stopped by operator")
+        # The same open as the first is a new request: the campaign number is in its id.
+        again = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko"})
+        self.assertNotEqual(again["campaign"], first["campaign"])
+        self.assertEqual((again["round"], again["ended"], again["then"]), (0, None, "stop"))
+        self.assertTrue((self.state / "trpg-table" / "campaigns" / "2" / "log.jsonl").is_file())
+
+    def test_then_is_stop_unless_it_is_one_of_its_names(self):
+        for then in ("later", ["next"]):
+            with self.subTest(then=then):
+                refused = self.worker.keeper("trpg-gm", "trpg_open", {"premise": "p", "goal": GOAL, "language": "ko",
+                                                                      "then": then})
+                self.assertEqual(refused["isError"], True)
+        self.assertEqual(self.seen("trpg-gm", "trpg_open", {"premise": "p", "goal": GOAL, "language": "ko",
+                                                            "then": "next"})["then"], "next")
 
     def test_keepers_play_without_naming_a_seat_or_reading_a_lane(self):
         self.assertEqual(self.seen("kiri", "trpg_table", {}),

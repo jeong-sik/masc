@@ -31,7 +31,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from action_input import party_of_json, sit_of_json  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
-from endings import Then  # noqa: E402
+from endings import Then, ending_to_json  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import Frames  # noqa: E402
@@ -264,6 +264,8 @@ class Worker:
                                                 if "round" in fields else None)
                 case Action.SIT:
                     outcome = self.flow.sit(*sit_of_json(fields), time.time())
+                case Action.END:
+                    outcome = self.flow.end(time.time())
                 case Action.EXPORT:
                     return self.exported(request_id)
                 case _:
@@ -413,6 +415,8 @@ def result_of(lines: tuple[e.Event, ...]) -> dict[str, object]:
         return {"seat": first.seat, "joined": True}
     if isinstance(first, e.RoundClosed):
         return {"round": first.round_no, "closed": True}
+    if isinstance(first, e.Ended):
+        return {"ended": ending_to_json(first.ending)}
     return {}
 
 

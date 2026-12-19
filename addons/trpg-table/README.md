@@ -50,14 +50,16 @@ A table is played like this:
    next one.
 
 A campaign ends once, as one ending: the party down when it is at zero hit
-points, stopped by the operator when the operator ends a table where the
-model's answer could not be used, or broken when the Add-on cannot go on (a
+points, stopped by the operator when the operator sends `end` or ends a
+table where the model's answer could not be used, or broken when the Add-on cannot go on (a
 decision the host brought no answer to, an operator's answer the log cannot
 keep, a narration request that does not fit the frame). The model never ends
 a campaign. A refused answer is never repaired: the operator chooses
 between asking again, with the reason told to the model, and ending. Words
 the operator writes in place of a choice ask again too. The model reads them
-with the reason until the scene is narrated.
+with the reason until the scene is narrated. The `end` action is refused
+while the Add-on asks the operator a question: a campaign that ends empties
+the host's requests and would leave the question open there.
 
 ### Two kinds of table
 

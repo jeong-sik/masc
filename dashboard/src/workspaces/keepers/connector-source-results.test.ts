@@ -88,6 +88,23 @@ describe('Provider response shapes', () => {
     expect(connectorResult('atlassian_getJiraIssue', JSON.stringify({ key: 'CAST-9' }))).toBeNull()
   })
 
+  it('lists the keys a Jira search asked for alone', () => {
+    // A poll asks `fields: ["key"]`: Jira answers each issue with its id and key only.
+    const answer = JSON.stringify({ data: { isLast: true, issues: [{ id: '7', key: 'CAST-7' }, { id: '8', key: 'CAST-8' }] } })
+    const keys = connectorResult('atlassian_searchJiraIssuesUsingJql', answer, { cloudId: 'c', jql: 'project = CAST', fields: ['key'] })
+    expect(keys).toMatchObject({ kind: 'list', items: [{ kind: 'issue', title: 'CAST-7' }, { kind: 'issue', title: 'CAST-8' }] })
+    // Without that request a bare key is not read as an issue.
+    for (const input of [{ cloudId: 'c', jql: 'x' }, { cloudId: 'c', jql: 'x', fields: ['status'] }, undefined])
+      expect(connectorResult('atlassian_searchJiraIssuesUsingJql', answer, input)).toBeNull()
+    const keyOnly = { cloudId: 'c', jql: 'x', fields: ['key'] }
+    // An issue that still carries fields is read as before; a key that is not an issue key is not an issue.
+    expect(connectorResult('atlassian_searchJiraIssuesUsingJql',
+      JSON.stringify({ data: { isLast: true, issues: [{ id: '7', key: 'CAST-7', fields: {} }] } }), keyOnly))
+      .toMatchObject({ items: [{ title: 'CAST-7' }] })
+    expect(connectorResult('atlassian_searchJiraIssuesUsingJql',
+      JSON.stringify({ data: { isLast: true, issues: [{ id: '7', key: 'not an issue' }] } }), keyOnly)).toBeNull()
+  })
+
   it('keeps GitHub search and PR details including merged state and change counts', () => {
     const basic = { issue_number: 34, title: 'Keep the take', display_url: 'https://github.com/org/app/pull/34' }
     const results = show('github_search_pull_requests', { issues: [basic] })

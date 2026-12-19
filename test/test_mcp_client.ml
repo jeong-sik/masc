@@ -587,6 +587,23 @@ let test_unsupported_modern_version_falls_back_to_advertised_legacy () =
     [ "server/discover"; "initialize"; "notifications/initialized" ]
     (List.map method_of (sent_bodies sent))
 
+(* The probe asks the same question connect_legacy does: a refusal that
+   names only 2024-11-05 still leads to the handshake that accepts it. *)
+let test_a_refusal_naming_only_2024_11_05_falls_back_to_initialize () =
+  let post, sent, answer = recording () in
+  answer := (fun body ->
+      match method_of body with
+      | "server/discover" -> response ~status:400
+          {|{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2024-11-05"],"requested":"2026-07-28"}}}|}
+      | "initialize" -> response (initialize_answer "2024-11-05")
+      | _ -> response "{}");
+  (match Mcp_client.connect ~post ~url:"https://mcp.example.com" ~access_token:"token" () with
+   | Ok client -> check str "the first revision" "2024-11-05" (Mcp_client.negotiated_protocol_version client)
+   | Error error -> Alcotest.failf "fallback failed: %s" (Mcp_client.error_to_string error));
+  check (Alcotest.list str) "discovery, then the legacy handshake"
+    [ "server/discover"; "initialize"; "notifications/initialized" ]
+    (List.map method_of (sent_bodies sent))
+
 let test_response_id_must_match_the_request () =
   let post, _, answer = recording () in
   let client = connect_or_fail post answer in
@@ -1363,6 +1380,8 @@ let () =
             test_modern_header_error_does_not_fall_back;
           Alcotest.test_case "unsupported modern version selects legacy" `Quick
             test_unsupported_modern_version_falls_back_to_advertised_legacy;
+          Alcotest.test_case "a refusal naming only 2024-11-05 falls back" `Quick
+            test_a_refusal_naming_only_2024_11_05_falls_back_to_initialize;
           Alcotest.test_case "response id must match" `Quick
             test_response_id_must_match_the_request;
           Alcotest.test_case "timed-out call id is not reused" `Quick

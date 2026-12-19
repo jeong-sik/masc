@@ -477,6 +477,10 @@ let notify ~post t ~method_ =
    is optional in every revision read here. *)
 let first_published_protocol_version = "2024-11-05"
 
+(* The one answer to "can the initialize handshake settle on this
+   revision": what connect_legacy keeps from an initialize answer, and what
+   a server's server/discover list or -32022 refusal has to name before the
+   probe falls back to initialize. *)
 let accepts_initialize_answer version =
   String.equal version first_published_protocol_version
   || (Mcp_transport_protocol.is_supported_protocol_version version
@@ -558,7 +562,7 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
                             && List.mem v versions)
                   Mcp_transport_protocol.supported_protocol_versions with
           | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result; offers = Mcp_client_offer.features_of_result result })
-          | None when List.exists Mcp_transport_protocol.is_supported_protocol_version versions -> fallback ()
+          | None when List.exists accepts_initialize_answer versions -> fallback ()
           | None -> Error (malformed "the server offers no supported MCP version"))
        | Some _ | None -> ambiguous (malformed "server/discover returned no supportedVersions"))
     | Error (Rpc { code = -32022; data; _ } as error) ->
@@ -570,9 +574,7 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
                             && List.mem v versions && not (List.mem v tried))
                   Mcp_transport_protocol.supported_protocol_versions with
           | Some next -> probe next (next :: tried)
-          | None when List.exists
-              (fun v -> Mcp_transport_protocol.is_supported_protocol_version v
-                        && not (Mcp_transport_protocol.is_stateless_protocol_version v)) versions -> fallback ()
+          | None when List.exists accepts_initialize_answer versions -> fallback ()
           | None -> Error error)
        | Some _ | None -> Error error)
     | Error (Rpc { code = (-32020 | -32021); _ } as error) -> Error error

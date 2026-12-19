@@ -2011,6 +2011,7 @@ let replay_connector_post_with_senders
                       (fun token ->
                          Slack_rest_client.upload_files
                            ?clock:(Eio_context.get_clock_opt ())
+                           ~timeout_sec:(Env_config_slack.upload_timeout_sec ())
                            ~token
                            ~channel_id
                            ?thread_ts

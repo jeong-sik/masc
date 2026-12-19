@@ -355,7 +355,7 @@ let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) 
           keeps, so a slow file cannot hold the turn once per file. It starts
           with the first request: waiting for the app's token spends none. *)
        let deadline =
-         lazy (Eio.Time.now clock +. Masc_http_client.default_request_timeout_sec)
+         lazy (Eio.Time.now clock +. Env_config_slack.download_deadline_sec ())
        in
        let within_deadline request =
          let remaining = Lazy.force deadline -. Eio.Time.now clock in

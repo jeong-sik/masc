@@ -2802,8 +2802,9 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
     | Some _ ->
       Some
         (fun ~filename ~title ~content_type ~bytes ->
-           Slack_rest_client.upload_file ~clock ~token ~channel_id:channel
-             ?thread_ts ?title ~content_type ~filename ~bytes ())
+           Slack_rest_client.upload_file ~clock
+             ~timeout_sec:(Env_config_slack.upload_timeout_sec ()) ~token
+             ~channel_id:channel ?thread_ts ?title ~content_type ~filename ~bytes ())
   in
   let set_activity_status =
     match thread_ts with

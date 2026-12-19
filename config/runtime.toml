@@ -1878,6 +1878,18 @@ trigger_policy = "mention_or_thread"
 # frame per Slack app.
 ping_interval_sec = 30.0
 
+[slack_files]
+# Seconds all the files of one message sent to a Keeper on Slack may take to
+# be described and downloaded, more than 0. The files share this time: a file
+# still unread when it runs out reaches the Keeper as a line that names it as
+# not read. A large video needs more time than a picture.
+download_deadline_sec = 10.0
+
+# Seconds each request of a file upload to Slack may take, more than 0: asking
+# for the upload address, sending the bytes, and finishing the upload each get
+# this long. The bytes of a large video need more time than a picture's.
+upload_timeout_sec = 10.0
+
 # 운영자 Keeper 의 기록을 Admin 세션 말고 누가 읽는지 정한다. 채팅, 추론, 도구 인자와
 # 결과, raw trace 가 든다.
 # "admins": Admin 세션만 읽는다.

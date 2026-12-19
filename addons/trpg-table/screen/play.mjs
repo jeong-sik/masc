@@ -13,15 +13,30 @@
  * @typedef {{ sides: number, value: number, round: number, seat: string, index: number, told: Line[] }} Die
  */
 /**
+ * A shape of a scene's picture, on its grid, as the worker serves it (pictures.py). Colours are #rrggbb.
+ * @typedef {{ kind: 'rect', x: number, y: number, w: number, h: number, fill: string }
+ *   | { kind: 'ellipse', cx: number, cy: number, rx: number, ry: number, fill: string }
+ *   | { kind: 'polygon', points: [number, number][], fill: string }
+ *   | { kind: 'polyline', points: [number, number][], stroke: string }
+ *   | { kind: 'line', x1: number, y1: number, x2: number, y2: number, stroke: string }} Shape
+ */
+/**
+ * What the picture of a round came to, as the worker answers at /api/pictures by the lines it read
+ * by then: still being drawn, its shapes, or why it was refused.
+ * @typedef {{ kind: 'drawing' } | { kind: 'drawn', shapes: Shape[] } | { kind: 'refused', reason: string }} Pictured
+ */
+/**
  * The screen after one line of the log (frames.py). `at` is when the line was written, in seconds.
- * @typedef {{ seq: number, at: number, theme: string, language: string, lines: Line[], dice: Die[] }} Frame
+ * `picture` names the round whose picture the scene has, null before the first scene; it is
+ * null itself in a campaign that draws no pictures.
+ * @typedef {{ seq: number, at: number, theme: string, language: string, lines: Line[], dice: Die[],
+ *   picture: { round: number | null } | null }} Frame
  */
 /**
  * What a theme looks like: its paper, its inks, the cells of a bar of hit
  * points, the mark its rules are written in, or null for one line across them,
- * what is drawn behind the lines, and its dice.
+ * and its dice.
  * @typedef {{ paper: string, inks: Readonly<Record<Ink, string>>, bar: string, frame: string | null,
- *   motif: 'none' | 'torch' | 'waves' | 'stars',
  *   die: { face: string, facet: string, edge: string, numeral: string } }} Theme
  */
 /**
@@ -32,9 +47,16 @@
  * How the package lays its lines out (screen.py), as the worker says it at
  * /api/layout: how many columns a line has, the runs of code points that take
  * two of them, and the letters of a rule and of a bar of hit points, which the
- * page draws its own way. `limit` is the most frames one read brings.
+ * page draws its own way. `picture` is the grid a scene's picture is drawn on.
+ * `limit` is the most frames one read brings.
  * @typedef {{ columns: number, wide: readonly (readonly [number, number])[], rule: string, full: string,
- *   empty: string, limit: number }} Layout
+ *   empty: string, picture: Grid, limit: number }} Layout
+ */
+/** @typedef {{ width: number, height: number }} Grid */
+/**
+ * Where a scene's picture goes on the canvas, and how many pixels of the
+ * canvas each cell of its grid takes.
+ * @typedef {{ left: number, top: number, width: number, height: number, scale: number }} Box
  */
 /**
  * A line with the colour its ink has under a theme.
@@ -46,14 +68,14 @@ export const ROWS = 25
 /** A wide letter takes two cells. */
 export const CELL_WIDTH = 10
 export const CELL_HEIGHT = 20
-/**
- * A column is left on either side of the lines. Half a line is left above
- * them, and a whole line under them, where a theme's motif runs clear of the
- * text.
- */
+/** A column is left on either side of the lines, and half a line above and under them. */
 export const MARGIN_X = CELL_WIDTH
 export const MARGIN_Y = CELL_HEIGHT / 2
-export const MOTIF_BAND = CELL_HEIGHT
+/**
+ * A scene's picture stands above the lines, each cell of its grid a square
+ * of this many pixels: the grid's 160 columns take 640 of the 800 the lines do.
+ */
+export const PICTURE_SCALE = 4
 /** Under the lines, a tray where the dice are drawn: each with its seat above it and what came of it below. */
 export const DIE_SIZE = 96
 export const DIE_GAP = 18
@@ -147,17 +169,25 @@ export function trayColumns(/** @type {number} */ width) {
 }
 
 /**
- * The canvas a frame is drawn on, in its own pixels: lines of [columns]
- * columns, then the tray. A row of the tray has room for as many lines under
+ * The canvas a frame is drawn on, in its own pixels: the picture of its
+ * scene on [grid] when it shows one, in the middle; lines of [columns]
+ * columns; then the tray. A row of the tray has room for as many lines under
  * a die as the package tells of one.
  * @param {number} columns @param {number} lineCount @param {readonly { told: readonly unknown[] }[]} dice
+ * @param {Grid | null} grid
+ * @returns {{ width: number, height: number, box: Box | null, linesTop: number, linesBottom: number,
+ *   rowHeight: number }}
  */
-export function screenSize(columns, lineCount, dice) {
+export function screenSize(columns, lineCount, dice, grid) {
   const width = MARGIN_X + columns * CELL_WIDTH + MARGIN_X
+  const box = grid === null ? null : {
+    left: Math.floor((width - grid.width * PICTURE_SCALE) / 2), top: MARGIN_Y,
+    width: grid.width * PICTURE_SCALE, height: grid.height * PICTURE_SCALE, scale: PICTURE_SCALE }
+  const linesTop = box === null ? MARGIN_Y : box.top + box.height + MARGIN_Y
   const rowHeight = TOLD_TOP + Math.max(0, ...dice.map(({ told }) => told.length)) * TOLD_HEIGHT + TRAY_MARGIN
-  const linesBottom = MARGIN_Y + Math.max(ROWS, lineCount) * CELL_HEIGHT + MOTIF_BAND
+  const linesBottom = linesTop + Math.max(ROWS, lineCount) * CELL_HEIGHT + MARGIN_Y
   const height = linesBottom + Math.ceil(dice.length / trayColumns(width)) * rowHeight
-  return { width, height, linesBottom, rowHeight }
+  return { width, height, box, linesTop, linesBottom, rowHeight }
 }
 
 // Every die of a roll is a die of its own: each tumbles its own way and lands on its own.
@@ -179,7 +209,7 @@ export function seedOf(/** @type {Die} */ die) {
 }
 
 /** A fixed sequence from [seed], in [0, 1). */
-export function unit(/** @type {number} */ seed) {
+function unit(/** @type {number} */ seed) {
   let state = (seed + 0x6d2b79f5) >>> 0
   state = Math.imul(state ^ (state >>> 15), state | 1)
   state ^= state + Math.imul(state ^ (state >>> 7), state | 61)
@@ -301,6 +331,11 @@ export function campaignOf(search) {
 export function framesPath(/** @type {number} */ after, /** @type {number} */ limit, /** @type {number | null} */ campaign) {
   const named = campaign === null ? '' : `&campaign=${campaign}`
   return `/api/frames?after=${after}&limit=${limit}${named}`
+}
+
+/** Where the picture of round [round] in [edition] is asked for. */
+export function picturesPath(/** @type {string} */ edition, /** @type {number} */ round) {
+  return `/api/pictures?${new URLSearchParams({ edition, round: String(round) })}`
 }
 
 /**

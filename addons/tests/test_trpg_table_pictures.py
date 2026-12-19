@@ -1,13 +1,17 @@
 """The picture of each scene (addons/trpg-table/pictures.py, draws.py): a
 campaign opened with pictures asks for one with each scene and with its
 epilogue, the host's answer is read and kept or refused with its reason,
-and the last picture still comes once the campaign has ended."""
+and the last picture still comes once the campaign has ended. The screen
+names the round of each scene's picture in its frames, and answers what a
+round's picture came to by the lines read by then (frames.py, watch.py)."""
 from __future__ import annotations
 
+import http.client
 import json
 from pathlib import Path
 import sys
 import tempfile
+from typing import Any
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
@@ -21,6 +25,7 @@ import projection  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
 from endings import GoalMissed, StoppedByOperator, Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
+from frames import Drawing, Drawn, Frames, Page, Refused as PictureRefused, Unasked, Unserved  # noqa: E402
 from pictures import Ellipse, Line, Polygon, Polyline, Rect, picture_of  # noqa: E402
 from records import LogError  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
@@ -28,6 +33,7 @@ from rulesets import RULESETS  # noqa: E402
 from table import Log, Table  # noqa: E402
 from tally import tally_of  # noqa: E402
 from trpg_table_scenes import EPILOGUE, written  # noqa: E402
+from watch import Serving, Watch  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.", "Draw the scene.")
 BASIC = RULESETS["basic"]
@@ -351,6 +357,103 @@ class Pictures(unittest.TestCase):
         plain.narrate(written())
         with self.assertRaises(LogError):
             plain.flow.table_after((e.PictureRequested("draw-x-1", 1, 3.0),))
+
+
+
+class Screen(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+
+    def read(self, frames: Frames, campaign: int | None = None) -> Page:
+        frames.refresh()
+        page = frames.page(0, 100) if campaign is None else frames.of(campaign, 0, 100)
+        assert isinstance(page, Page), page
+        return page
+
+    def test_a_frame_names_the_round_of_its_scenes_picture_and_none_in_a_campaign_that_draws_none(self):
+        table = Harness(self.state)
+        frames = Frames(self.state, "t")
+        self.assertEqual([frame["picture"] for frame in self.read(frames).frames], [{"round": None}])
+        table.narrate(written())
+        table.flow.write(table.flow.resolve(5.0))  # type: ignore[arg-type]
+        table.narrate(written())
+        self.assertEqual([frame["picture"] for frame in self.read(frames).frames][-3:],
+                         [{"round": 1}, {"round": 1}, {"round": 2}])
+        plain = Path(self.temp.name) / "plain"
+        Harness(plain, pictures=False).narrate(written())
+        self.assertEqual({str(frame["picture"]) for frame in self.read(Frames(plain, "t")).frames}, {"None"})
+
+    def test_a_picture_that_comes_after_the_next_scene_is_still_the_picture_of_its_own(self):
+        table = Harness(self.state)
+        frames = Frames(self.state, "t")
+        table.narrate(written())
+        edition = self.read(frames).edition
+        self.assertEqual(frames.picture(edition, 1), Drawing())
+        table.flow.write(table.flow.resolve(5.0))  # type: ignore[arg-type]
+        table.narrate(written())
+        # Round 1's picture is answered once round 2 is told: the frames of round 1 read before still name it.
+        shown = [frame for frame in self.read(frames).frames if frame["picture"] == {"round": 1}]
+        self.assertTrue(table.draw(answered(DRAWN)))
+        self.assertEqual(self.read(frames).edition, edition)
+        self.assertEqual((frames.picture(edition, 1), frames.picture(edition, 2)), (Drawn(SHAPES), Drawing()))
+        self.assertTrue(shown)
+        self.assertTrue(table.draw({"status": "timed_out"}))
+        self.read(frames)
+        refused = frames.picture(edition, 2)
+        self.assertIsInstance(refused, PictureRefused)
+        self.assertEqual((frames.picture(edition, 3), frames.picture("t.9", 1)), (Unasked(3), Unserved("t.9")))
+
+    def test_an_ended_campaigns_last_picture_is_read_from_its_log_after_the_next_opens(self):
+        table = Harness(self.state)
+        table.narrate(written())
+        table.flow.write(table.flow.end(6.0))  # type: ignore[arg-type]
+        opened = table.flow.open("request-2", "다음 이야기", "탈출한다", Then.STOP, "ko", (BRIN,), 7.0, pictures=True)
+        assert not isinstance(opened, Refused)
+        table.flow.write(opened)
+        frames = Frames(self.state, "t")
+        first = self.read(frames, 1)
+        self.assertEqual(frames.picture(first.edition, 1), Drawing())
+        # The replay of campaign 1 is kept while the picture is drawn; its log gains the answer.
+        self.assertTrue(table.draw(answered(DRAWN)))
+        again = self.read(frames, 1)
+        self.assertEqual((again.edition, again.total), (first.edition, first.total + 1))
+        self.assertEqual(frames.picture(first.edition, 1), Drawn(SHAPES))
+        self.assertEqual(again.frames[:-1], first.frames)
+
+    def test_the_screen_answers_a_rounds_picture_by_the_edition_its_frames_came_in(self):
+        table = Harness(self.state)
+        table.narrate(written())
+        frames = Frames(self.state, "t")
+        edition = self.read(frames).edition
+        watch = Watch(frames, 0, lambda: 100.0)
+        watch.start()
+        self.addCleanup(watch.stop)
+        screen = watch.screen()
+        assert isinstance(screen, Serving), screen
+        port = int(screen.url.rsplit(":", 1)[1].rstrip("/"))
+
+        def get(path: str) -> tuple[int, dict[str, Any]]:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            self.addCleanup(connection.close)
+            connection.request("GET", path, headers={"Host": f"127.0.0.1:{port}"})
+            response = connection.getresponse()
+            return response.status, json.loads(response.read())
+
+        self.assertEqual(get(f"/api/pictures?edition={edition}&round=1"), (200, {"kind": "drawing"}))
+        self.assertTrue(table.draw(answered(DRAWN)))
+        frames.refresh()
+        status, body = get(f"/api/pictures?round=1&edition={edition}")
+        self.assertEqual((status, body["kind"], len(body["shapes"])), (200, "drawn", len(SHAPES)))
+        self.assertEqual(body["shapes"][0], {"kind": "rect", "x": 0, "y": 0, "w": 160, "h": 60, "fill": "#0b1a2e"})
+        self.assertEqual([get(f"/api/pictures?edition={edition}&round=2")[0], get("/api/pictures?edition=x.1&round=1")[0]],
+                         [404, 404])
+        for query in ("", f"edition={edition}", "round=1", "edition=&round=1", f"edition={edition}&round=0",
+                      f"edition={edition}&round=01", f"edition={edition}&round=1&round=2",
+                      f"edition={edition}&round=1&campaign=1", f"edition={'a' * 65}&round=1"):
+            with self.subTest(query=query):
+                self.assertEqual(get(f"/api/pictures?{query}")[0], 400)
 
 
 if __name__ == "__main__":

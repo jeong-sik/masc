@@ -16,7 +16,7 @@ const THEMES = JSON.parse(readFileSync(new URL('../trpg-table/screen/themes.json
  * How the worker says the lines are laid out. The frames here write no wide letter.
  * @type {import('../trpg-table/screen/play.mjs').Layout}
  */
-const LAYOUT = { columns: 78, wide: [], rule: '─', full: '█', empty: '░', limit: 100 }
+const LAYOUT = { columns: 78, wide: [], rule: '─', full: '█', empty: '░', picture: { width: 160, height: 90 }, limit: 100 }
 /** The name the worker wrote into this page. */
 const PAGE_NAME = 'this page'
 const UNOPENED = 'UNOPENED'
@@ -77,12 +77,15 @@ class Element {
 
 /**
  * A frame of [edition], as the worker serves it. A frame from [diceFrom] on
- * carries a die its own line rolled.
+ * carries a die its own line rolled. In a campaign that draws, every frame
+ * shows the scene of round [round].
  */
-function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme = 'classic', diceFrom = Infinity) {
+function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme = 'classic', diceFrom = Infinity,
+  round = /** @type {number | null | undefined} */ (undefined)) {
   const dice = seq < diceFrom ? []
     : [{ sides: 20, value: 17, round: seq, seat: 'kiri', index: 0, told: [{ text: LANDED, ink: null }, { text: CAME_OF, ink: 'green' }] }]
-  return { seq, at: seq, theme, language: 'en', lines: [{ text: `${edition}#${seq}`, ink: null }], dice }
+  return { seq, at: seq, theme, language: 'en', lines: [{ text: `${edition}#${seq}`, ink: null }], dice,
+    picture: round === undefined ? null : { round } }
 }
 
 /**
@@ -90,7 +93,9 @@ function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme =
  * What the server lists of the campaigns, whether that read fails or waits for the test to answer it,
  * and the query the page was opened with.
  * How many times the design slot changed, as the stream names it.
+ * The round whose scene a campaign that draws shows in every frame, and what its picture came to.
  * @typedef {{ edition: string, total: number, theme?: string, diceFrom?: number,
+ *   round?: number | null, pictured?: import('../trpg-table/screen/play.mjs').Pictured,
  *   layout?: import('../trpg-table/screen/play.mjs').Layout, search?: string, listFails?: boolean,
  *   holdLists?: boolean, listed?: number,
  *   campaigns?: Listing }} Served
@@ -127,6 +132,10 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
    * for any draw that throws.
    */
   let refused = false
+  /** Where the canvas drew each picture it scaled up: left, top, width, height. @type {number[][]} */
+  const images = []
+  /** What the page painted on a picture's grid, call by call, with the colour it painted in. @type {unknown[][]} */
+  const painted = []
   /** What the page told the console of. @type {unknown[]} */
   const logged = []
   /** @type {Map<string, Element>} */
@@ -141,6 +150,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     get: (kept, key) => key in kept ? kept[key]
       : key === 'createRadialGradient' ? () => ({ addColorStop() {} })
         : key === 'fillText' ? (/** @type {unknown} */ text) => words.push(String(text))
+          : key === 'drawImage' ? (/** @type {unknown} */ _grid, /** @type {number[]} */ ...at) => images.push(at)
           : key === 'strokeRect' ? (/** @type {number} */ x) => {
             if (x !== 2.5) return
             draws.push(words)
@@ -153,11 +163,31 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     },
   })
   const canvas = Object.assign(new Element('screen'), { width: 0, height: 0, getContext: () => refused ? null : context })
+  // A picture's grid keeps each call with the colour it paints in.
+  const cells = new Proxy(/** @type {Record<string | symbol, unknown>} */ ({}), {
+    get: (kept, key) => key in kept ? kept[key] : (/** @type {unknown[]} */ ...args) => {
+      const colour = key === 'fillRect' || key === 'fill' ? kept.fillStyle : key === 'stroke' ? kept.strokeStyle : null
+      painted.push([key, ...args, ...(colour === null ? [] : [colour])])
+    },
+    set: (kept, key, value) => {
+      kept[key] = value
+      return true
+    },
+  })
   elements.set('screen', canvas)
   const later = (/** @type {() => void} */ run, /** @type {number} */ ms) => setTimeout(run, ms).unref()
   /** @type {(() => void)[]} */
   const seeing = []
   Object.assign(globalThis, {
+    OffscreenCanvas: class {
+      constructor(/** @type {number} */ width, /** @type {number} */ height) {
+        Object.assign(this, { width, height })
+      }
+
+      getContext() {
+        return cells
+      }
+    },
     HTMLInputElement: class extends Element {},
     HTMLSelectElement: class extends Element {},
     HTMLButtonElement: class extends Element {},
@@ -221,6 +251,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
   const served = (/** @type {string} */ url) => {
     if (url === '/api/layout') return worker.layout ?? LAYOUT
     if (url === '/themes.json') return THEMES
+    if (url.startsWith('/api/pictures')) return worker.pictured ?? { kind: 'drawing' }
     const query = new URL(url, 'http://127.0.0.1').searchParams
     if (url.startsWith('/api/campaigns')) {
       const listing = worker.campaigns ?? { total: 0, current: null, campaigns: [], designs: NO_DESIGN }
@@ -232,7 +263,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     const last = Math.min(worker.total, after + Number(query.get('limit')))
     const frames = []
     for (let seq = after + 1; seq <= last; seq += 1) {
-      frames.push(frame(worker.edition, seq, worker.theme, worker.diceFrom))
+      frames.push(frame(worker.edition, seq, worker.theme, worker.diceFrom, worker.round))
     }
     return { edition: worker.edition, total: worker.total, frames, unopened: [{ text: UNOPENED, ink: null }] }
   }
@@ -248,6 +279,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     deck: () => elements.get('where')?.textContent,
     status: () => elements.get('status')?.textContent,
     colours,
+    images,
+    painted,
     /** The theme the page around the canvas is dressed in. */
     theme: () => Object.keys(THEMES.themes).find((name) => isDeepStrictEqual(cssOf(THEMES.themes[name]), around)),
     /** The words of the last draw. */
@@ -989,3 +1022,70 @@ test('a table that opens nothing from a design says nothing of designs, and an e
     await ended.answerAll()
     assert.equal(ended.designs(), null)
   })
+
+/** What the page asks of the picture of round [round] in [edition]. */
+function pictureRead(/** @type {string} */ edition, /** @type {number} */ round) {
+  return `/api/pictures?edition=${encodeURIComponent(edition)}&round=${round}`
+}
+
+/** The pictures the page asked for so far. */
+function asked(/** @type {{ made: string[] }} */ page) {
+  return page.made.filter((url) => url.startsWith('/api/pictures'))
+}
+
+test('a campaign that draws asks the picture of the round its scene shows, and paints it cell by cell above the lines',
+  async () => {
+    const shapes = [{ kind: 'rect', x: 0, y: 0, w: 160, h: 60, fill: '#0b1a2e' },
+      { kind: 'line', x1: 0, y1: 89, x2: 159, y2: 89, stroke: '#aabbcc' }]
+    const page = await open('drawn', { edition: 'A.0', total: 3, round: 2, pictured: { kind: 'drawn', shapes } })
+    assert.deepEqual([page.canvas(), asked(page)], ['A.0#3', [pictureRead('A.0', 2)]])
+    assert.deepEqual(page.painted.filter(([call]) => call === 'fillRect' || call === 'stroke').slice(-2),
+      [['fillRect', 0, 0, 160, 60, '#0b1a2e'], ['stroke', '#aabbcc']])
+    // The grid's 160 by 90 cells take 640 by 360 pixels, in the middle of the 800 the lines take, above them.
+    assert.deepEqual(page.images.at(-1), [80, 10, 640, 360])
+    // A picture answered is kept: the next frame of the same scene asks nothing, and draws it again.
+    const images = page.images.length
+    await page.hear('frame', frame('A.0', 4, 'classic', Infinity, 2))
+    assert.deepEqual([page.canvas(), asked(page).length, page.images.length], ['A.0#4', 1, images + 1])
+  })
+
+test('a picture still drawn is said, asked again once the page knows more lines, and kept once it is answered',
+  async () => {
+    const page = await open('drawing', { edition: 'A.0', total: 3, round: 2 })
+    assert.ok(page.drawn().includes('Drawing the scene'))
+    await page.hear('frame', frame('A.0', 4, 'classic', Infinity, 2))
+    assert.deepEqual(page.reads.map((read) => read.url), [pictureRead('A.0', 2)])
+    await page.answer(0, { kind: 'refused', reason: 'a colour is not #rrggbb' })
+    assert.ok(page.drawn().includes('This scene has no picture') && page.drawn().includes('a colour is not #rrggbb'))
+    await page.hear('frame', frame('A.0', 5, 'classic', Infinity, 2))
+    assert.deepEqual([page.canvas(), page.reads.length], ['A.0#5', 0])
+  })
+
+test('a picture that cannot be read leaves its scene on the canvas and says why in its place', async () => {
+  const page = await open('unread', { edition: 'A.0', total: 3, round: 2 })
+  await page.hear('frame', frame('A.0', 4, 'classic', Infinity, 2))
+  await page.refuse(0, 'the screen serves no edition A.0')
+  assert.equal(page.canvas(), 'A.0#4')
+  assert.ok(page.drawn().includes('The picture could not be read') && page.drawn().includes('the screen serves no edition A.0'))
+})
+
+test('a campaign that draws none asks for no picture and draws none', async () => {
+  const page = await open('undrawn', { edition: 'A.0', total: 3 })
+  await page.hear('frame', frame('A.0', 4))
+  assert.equal(page.canvas(), 'A.0#4')
+  assert.deepEqual([asked(page), page.images], [[], []])
+})
+
+test('before the first scene a campaign that draws keeps the place of its picture and asks for none', async () => {
+  const page = await open('unscened', { edition: 'A.0', total: 3, round: null })
+  assert.equal(page.canvas(), 'A.0#3')
+  assert.deepEqual([asked(page), page.images], [[], []])
+})
+
+test('the pictures kept are of the edition held: another edition asks again', async () => {
+  const page = await open('repictured', { edition: 'A.0', total: 3, round: 2, pictured: { kind: 'drawn', shapes: [] } })
+  Object.assign(page.worker, { edition: 'B.0', total: 3 })
+  await page.named('B.0', 3)
+  await page.answerAll()
+  assert.deepEqual(asked(page), [pictureRead('A.0', 2), pictureRead('B.0', 2)])
+})

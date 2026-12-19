@@ -113,8 +113,9 @@ class Frame(unittest.TestCase):
             assert table is not None
             self.assertEqual((shown["lines"], shown["dice"], shown["at"]), (lines(table), dice(table), table.at))
         last = page.frames[-1]
-        self.assertEqual((sorted(last), last["theme"], last["language"]),
-                         (["at", "dice", "language", "lines", "seq", "theme"], "sea", "ko"))
+        # A campaign opened without pictures has no place for one.
+        self.assertEqual((sorted(last), last["theme"], last["language"], last["picture"]),
+                         (["at", "dice", "language", "lines", "picture", "seq", "theme"], "sea", "ko", None))
 
     def test_a_replay_shows_the_dice_the_log_holds(self):
         self.play()

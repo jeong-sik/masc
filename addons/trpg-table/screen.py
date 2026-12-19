@@ -15,6 +15,7 @@ from endings import Broken, Cause, Ending, Name, name_of
 from events import Chose, HeldBack, Option
 from designs import Designs
 from exports import OPEN, waits_for_a_design
+from pictures import GRID_HEIGHT, GRID_WIDTH
 from rules import Check
 from table import Result, Table
 from tally import SHOWN, Finished, Tally, finished_of
@@ -159,8 +160,10 @@ def wide_letters() -> tuple[tuple[int, int], ...]:
 
 def layout() -> dict[str, object]:
     """What the page must know of these lines to draw them: how many columns a
-    line has, which letters take two, and which letters it draws its own way."""
-    return {"columns": WIDTH, "wide": wide_letters(), "rule": RULE, "full": FULL, "empty": EMPTY}
+    line has, which letters take two, and which letters it draws its own way.
+    Then the grid a scene's picture is drawn on (pictures.py)."""
+    return {"columns": WIDTH, "wide": wide_letters(), "rule": RULE, "full": FULL, "empty": EMPTY,
+            "picture": {"width": GRID_WIDTH, "height": GRID_HEIGHT}}
 
 
 def wrap(text: str, limit: int = WIDTH) -> list[str]:

@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import {
-  arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, face, framesPath, inkOf, live, pause, play, rebased,
-  rolled, rolls, seek, step, themeOf, tick, wideBy, withSpeed,
+  CELL_HEIGHT, MARGIN_Y, PICTURE_SCALE, arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, face, framesPath,
+  inkOf, live, pause, picturesPath, play, rebased, rolled, rolls, screenSize, seek, step, themeOf, tick, wideBy, withSpeed,
 } from '../trpg-table/screen/play.mjs'
 
 const PACKAGE = fileURLToPath(new URL('../trpg-table/', import.meta.url))
@@ -173,4 +173,28 @@ test('the page names a campaign by one whole number, and reads and links its fra
   assert.equal(framesPath(4, 100, null), '/api/frames?after=4&limit=100')
   assert.equal(framesPath(0, 100, 2), '/api/frames?after=0&limit=100&campaign=2')
   assert.deepEqual([campaignPage(5, 5), campaignPage(2, 5), campaignPage(2, null)], ['/', '/?campaign=2', '/?campaign=2'])
+})
+
+test('a scene\'s picture stands above the lines, in the middle, each cell of its grid a square', () => {
+  // The grid is the one the package draws on (pictures.py), as /api/layout says it.
+  const grid = /** @type {{ width: number, height: number }} */ (python(
+    'import json, screen; print(json.dumps(screen.layout()["picture"]))'))
+  const drawn = screenSize(78, 3, [], grid)
+  const plain = screenSize(78, 3, [], null)
+  assert.equal(drawn.width, plain.width)
+  assert.deepEqual(drawn.box, { left: (plain.width - grid.width * PICTURE_SCALE) / 2, top: MARGIN_Y,
+    width: grid.width * PICTURE_SCALE, height: grid.height * PICTURE_SCALE, scale: PICTURE_SCALE })
+  assert.ok(drawn.box !== null && drawn.box.left >= 0 && drawn.box.width <= plain.width)
+  // The lines start under the picture and keep their own height; a campaign that draws none starts them at the top.
+  assert.equal(drawn.linesTop, grid.height * PICTURE_SCALE + 2 * MARGIN_Y)
+  assert.deepEqual([plain.box, plain.linesTop], [null, MARGIN_Y])
+  assert.equal(drawn.linesBottom - drawn.linesTop, plain.linesBottom - plain.linesTop)
+  assert.equal(drawn.height - plain.height, drawn.linesTop - plain.linesTop)
+  assert.ok(plain.linesBottom - plain.linesTop >= 3 * CELL_HEIGHT)
+})
+
+test('a picture is asked by the edition its frames came in, written so any edition reads back the same', () => {
+  assert.equal(picturesPath('0f3a.c2', 7), '/api/pictures?edition=0f3a.c2&round=7')
+  const odd = new URL(picturesPath('a&round=1 b', 3), 'http://127.0.0.1').searchParams
+  assert.deepEqual([odd.getAll('edition'), odd.getAll('round')], [['a&round=1 b'], ['3']])
 })

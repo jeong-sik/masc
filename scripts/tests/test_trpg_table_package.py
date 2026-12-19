@@ -14,7 +14,7 @@ class Install(InstallCase):
         self.assertEqual(sorted(name for name in files if "/" not in name),
                          ["action_input.py", "answers.py", "asks.py", "campaign_folders.py", "campaigns.py", "endings.py",
                       "events.py", "exports.py", "flow.py", "frames.py",
-                          "lane.toml", "narrate.py", "projection.py", "protocol.py", "records.py", "rules.py",
+                          "lane.toml", "narrate.py", "projection.py", "protocol.py", "records.py", "rounds.py", "rules.py",
                           "rulesets.py", "scenes.py", "schemas.py", "screen.py", "server.py", "strict.py", "table.py", "tally.py",
                           "themes.py", "watch.py"])
         self.assertIn(f"skills/{PLAYER_SKILL}/SKILL.md", files)
@@ -52,7 +52,7 @@ class Install(InstallCase):
         for name, ruleset, message in (
             ("basic.json", {**basic, "dc": {"low": 30, "high": 5}}, "basic.dc.low must not be above basic.dc.high"),
             ("gentle.json", {**basic, "scene_hp": {"low": -10, "high": 2}}, "gentle.scene_hp must not reach above 0"),
-            ("wide.json", {**basic, "dc": {"low": 1, "high": 30}}, "wide.dc 1..30 reaches past narrate.json's dc 5..30"),
+            ("wide.json", {**basic, "dc": {"low": 1, "high": 30}}, "wide.dc 1..30 reaches past narrate.json's 5..30"),
             ("index.json", {"default": "gentle"}, "the default ruleset must be one of basic, not gentle"),
         ):
             with self.subTest(name=name, message=message):

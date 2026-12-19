@@ -5,9 +5,9 @@ it from its file), and so do the dice rolled: the caller owns the random
 source, so the same campaign, round and seat always roll the same numbers."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Iterable, Mapping
+from typing import Mapping
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,15 +207,6 @@ def dice_problem(ruleset: Ruleset, roll: Check) -> str | None:
 
 
 @dataclass(frozen=True, slots=True)
-class Effect:
-    """What one scene does to one seat: lost hit points, an item gained."""
-
-    seat: str
-    hp_delta: int
-    item: str | None
-
-
-@dataclass(frozen=True, slots=True)
 class Character:
     seat: str
     name: str
@@ -227,12 +218,6 @@ class Character:
     @property
     def down(self) -> bool:
         return self.hp <= 0
-
-    def affected(self, effect: Effect, most: int) -> Character:
-        """The character after [effect], its hit points kept between 0 and [most]."""
-        hp = max(0, min(most, self.hp + effect.hp_delta))
-        items = self.items if effect.item is None else (*self.items, effect.item)
-        return replace(self, hp=hp, items=items)
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,25 +245,4 @@ def abilities_problem(ruleset: Ruleset, abilities: Abilities) -> str | None:
     for ability in ids:
         if not ruleset.score.holds(abilities.score(ability)):
             return f"{ability} is outside {ruleset.name}'s scores {ruleset.score}"
-    return None
-
-
-def effects_problem(effects: Iterable[Effect], characters: tuple[Character, ...], loss: Range,
-                    *, opening: bool) -> str | None:
-    """Why a narration's effects cannot be applied, or None when they can. A
-    scene changes the hit points of a seat by a number in [loss]."""
-    seats = {character.seat for character in characters}
-    seen: set[str] = set()
-    for effect in effects:
-        if effect.seat not in seats:
-            return f"effect names {effect.seat}, which is not at the table"
-        if effect.seat in seen:
-            return f"two effects name {effect.seat}"
-        if not loss.holds(effect.hp_delta):
-            return f"{effect.seat} loses {effect.hp_delta}, outside {loss}"
-        if effect.item is not None and not effect.item.strip():
-            return f"{effect.seat} gains a blank item"
-        if opening:
-            return "an opening scene has no effects: nobody has acted yet"
-        seen.add(effect.seat)
     return None

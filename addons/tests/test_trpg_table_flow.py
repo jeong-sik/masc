@@ -1,6 +1,7 @@
 """The table between observations (addons/trpg-table/flow.py): a campaign is
-opened, a scene is narrated, seats declare, the operator's seat is asked, and
-the dice are decided by the campaign, the round and the seat."""
+opened, a scene offers choices, seats take them, the operator's seat is asked,
+the dice are decided by the campaign, the round and the seat, and the tracks
+decide the end the epilogue tells."""
 from __future__ import annotations
 
 import json
@@ -17,7 +18,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 
 import events as e  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
-from endings import StoppedByOperator, Then  # noqa: E402
+from endings import Broken, Cause, GoalMissed, StoppedByOperator, Then  # noqa: E402
 from flow import Flow, Prompts, Refused, SKIPPED, dealt  # noqa: E402
 from narrate import Fits  # noqa: E402
 from projection import rows  # noqa: E402
@@ -25,6 +26,7 @@ from rules import Abilities, Member, abilities_problem, max_hp  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
 from table import Table  # noqa: E402
 from themes import DEFAULT_THEME, THEMES  # noqa: E402
+from trpg_table_scenes import DOOR, EPILOGUE, LOCK, written  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 BASIC = RULESETS["basic"]
@@ -32,7 +34,7 @@ SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
-OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": []}
+OPENING = written()
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 
@@ -85,8 +87,8 @@ class Harness:
     def narrate(self, output: object) -> None:
         assert self.flow.deliver(self.listed("exact_output")["request_id"], answered("x", output), 2.0)
 
-    def declare(self, seat: str, ability: str = "str", intent: str = "문을 찬다") -> e.Declared | Refused:
-        outcome = self.flow.declare(seat, intent, ability, 4.0)
+    def declare(self, seat: str, option: int = 1, intent: str = "문을 찬다") -> e.Declared | Refused:
+        outcome = self.flow.declare(seat, option, intent, 4.0)
         if isinstance(outcome, Refused):
             return outcome
         self.flow.write(outcome)
@@ -197,7 +199,7 @@ class TakingSeats(unittest.TestCase):
         self.assertEqual([r["kind"] for r in self.table.flow.listing()], ["exact_output"])
 
     def test_the_first_declaration_seats_the_keeper_with_the_scores_it_was_dealt(self):
-        outcome = self.table.flow.declare("brin", "문을 찬다", "str", 4.0)
+        outcome = self.table.flow.declare("brin", 1, "문을 찬다", 4.0)
         assert not isinstance(outcome, Refused), outcome
         # One line holds the seat and the declaration, each once: two rows of one identity
         # would make the host refuse every later observation of the table.
@@ -305,7 +307,7 @@ class TakingSeats(unittest.TestCase):
         self.assertEqual(self.table.resolve(), Refused("round 1 is closed: the operator's seat has not declared"))
         ask_id = self.table.listed("ask")["request_id"]
         assert self.table.flow.deliver(ask_id, said(ask_id, [("intent", {"kind": "wrote", "text": "자물쇠를 뜯어연다"}),
-                                                            ("ability", {"kind": "chose", "choice_ids": ["dex"]})]), 6.0)
+                                                            ("option", {"kind": "chose", "choice_ids": ["2"]})]), 6.0)
         request = self.table.listed("exact_output")
         self.assertEqual(request["request_id"], f"narrate-{self.table.table().campaign_id}-2-1")
         self.assertEqual([d["seat"] for d in payload_of(request)["declarations"]], ["brin", "me"])
@@ -334,35 +336,43 @@ class Round(unittest.TestCase):
         self.assertEqual([q["mode"] for q in questions], ["single", "single"])
         self.assertEqual([q["free_text"] for q in questions], [{"kind": "allowed", "hint": None},
                                                                 {"kind": "choices_only"}])
-        self.assertEqual([c["choice_id"] for c in questions[1]["choices"]], [a.id for a in BASIC.abilities])
-        self.assertEqual(questions[0]["prompt"], "무엇을 합니까\n\n잠긴 문")
-        self.assertEqual(questions[1]["choices"][1]["label"], "민첩 (dex)")
+        # The second question offers the scene's choices by number, each with what it rolls and risks.
+        self.assertEqual([c["choice_id"] for c in questions[1]["choices"]], ["1", "2"])
+        self.assertEqual((questions[0]["prompt"], questions[1]["prompt"]), ("잠긴 문", "어느 길을 고릅니까"))
+        self.assertEqual((questions[1]["choices"][1]["label"], questions[1]["choices"][1]["description"]),
+                         ("자물쇠를 딴다", "민첩 · 난이도 14 · 성공 목표+2 열쇠 · 실패 HP-1 위험+2"))
 
     def test_the_die_is_decided_by_the_campaign_the_round_and_the_seat(self):
-        declared = self.table.declare("brin", "dex")
-        assert isinstance(declared, e.Declared) and declared.roll is not None
+        declared = self.table.declare("brin", 2)
+        assert isinstance(declared, e.Declared) and isinstance(declared.taken, e.Chose)
+        roll = declared.taken.roll
         die = random.Random(f"{self.table.table().seed}:1:brin").randrange(1, 21)
-        self.assertEqual(declared.roll.dice, (die,))
+        self.assertEqual(roll.dice, (die,))
         self.assertTrue(1 <= die <= 20)
-        self.assertEqual((declared.roll.modifier, declared.roll.dc), (1, 12))
-        # The same seat rolls the same die whatever ability it names, and a
+        # The second choice rolls dexterity (12, +1) at its own difficulty.
+        self.assertEqual((declared.taken.option, roll.modifier, roll.dc), (2, 1, LOCK["dc"]))
+        # The same seat rolls the same die whatever choice it takes, and a
         # worker restarted on the same log rolls it again the same way.
         with tempfile.TemporaryDirectory() as state:
             other = Harness(Path(state))
             other.open()
             other.narrate(OPENING)
-            again = other.declare("brin", "int")
-            assert isinstance(again, e.Declared) and again.roll is not None
-            self.assertEqual((again.roll.dice, again.roll.modifier), ((die,), 0))
+            again = other.declare("brin", 1)
+            assert isinstance(again, e.Declared) and isinstance(again.taken, e.Chose)
+            self.assertEqual((again.taken.roll.dice, again.taken.roll.modifier, again.taken.roll.dc),
+                             ((die,), 2, DOOR["dc"]))
             brin = other.table().member("brin")
             assert brin is not None
-            self.assertEqual(Flow(Campaigns(Path(state)), PROMPTS, always, lambda _lines: None).roll(other.table(), brin, "cha", 12).dice, (die,))
+            flow = Flow(Campaigns(Path(state)), PROMPTS, always, lambda _lines: None)
+            self.assertEqual(flow.roll(other.table(), brin, 2).dice, (die,))
 
     def test_a_seat_declares_once_a_round_and_the_operator_by_question_only(self):
         self.assertEqual(self.table.declare("no-one"), Refused("no-one is not at the table"))
         self.assertEqual(self.table.declare("me"), Refused("the operator's seat declares by answering its question"))
         self.assertEqual(self.table.declare("brin", intent="  "),
                          Refused("a declaration says what the character sets out to do"))
+        for option in (0, 3):
+            self.assertEqual(self.table.declare("brin", option), Refused(f"scene 1 offers choices 1 to 2, not {option}"))
         assert isinstance(self.table.declare("brin"), e.Declared)
         self.assertEqual(self.table.declare("brin"), Refused("brin already declared this round"))
 
@@ -375,17 +385,17 @@ class Round(unittest.TestCase):
 
     def test_the_round_closes_when_the_operator_has_answered(self):
         self.table.declare("brin")
-        self.table.declare("kiri", "int")
+        self.table.declare("kiri", 2)
         self.assertEqual([r["kind"] for r in self.table.flow.listing()], ["ask"])
         assert self.table.flow.deliver(self.table.listed("ask")["request_id"],
                                        said(self.table.listed("ask")["request_id"],
                                             [("intent", {"kind": "wrote", "text": "자물쇠를 뜯어연다"}),
-                                             ("ability", {"kind": "chose", "choice_ids": ["dex"]})]), 3.0)
+                                             ("option", {"kind": "chose", "choice_ids": ["2"]})]), 3.0)
         request = self.table.listed("exact_output")
         payload = payload_of(request)
         self.assertEqual((payload["round"], payload["last_scene"]["narration"]), (2, "지하 감옥"))
-        self.assertEqual([(d["seat"], d["ability"]) for d in payload["declarations"]],
-                         [("brin", "str"), ("kiri", "int"), ("me", "dex")])
+        self.assertEqual([(d["seat"], d["option"], d["choice"]) for d in payload["declarations"]],
+                         [("brin", 1, DOOR["text"]), ("kiri", 2, LOCK["text"]), ("me", 2, LOCK["text"])])
         self.assertEqual([d["success"] for d in payload["declarations"]],
                          [d.roll.success if d.roll else None
                           for d in self.table.table().declarations])
@@ -396,9 +406,9 @@ class Round(unittest.TestCase):
         self.table.declare("kiri")
         ask_id = self.table.listed("ask")["request_id"]
         assert self.table.flow.deliver(ask_id, said(ask_id, [("intent", {"kind": "skipped"}),
-                                                            ("ability", {"kind": "skipped"})]), 3.0)
-        self.assertEqual([(d.intent, d.ability, d.roll) for d in self.table.table().declarations if d.seat == "me"],
-                         [(SKIPPED, None, None)])
+                                                            ("option", {"kind": "skipped"})]), 3.0)
+        self.assertEqual([(d.intent, d.taken) for d in self.table.table().declarations if d.seat == "me"],
+                         [(SKIPPED, e.HeldBack())])
         self.assertEqual([r["kind"] for r in self.table.flow.listing()], ["exact_output"])
 
     def test_an_answer_with_half_a_declaration_holds_back_and_says_why(self):
@@ -406,10 +416,9 @@ class Round(unittest.TestCase):
         self.table.declare("kiri")
         ask_id = self.table.listed("ask")["request_id"]
         assert self.table.flow.deliver(ask_id, said(ask_id, [("intent", {"kind": "wrote", "text": "자물쇠를 뜯어연다"}),
-                                                            ("ability", {"kind": "skipped"})]), 3.0)
+                                                            ("option", {"kind": "skipped"})]), 3.0)
         mine = next(d for d in self.table.table().declarations if d.seat == "me")
-        self.assertEqual((mine.intent, mine.ability, mine.roll),
-                         (f"{SKIPPED}: the answer named no ability of the table", None, None))
+        self.assertEqual((mine.intent, mine.taken), (f"{SKIPPED}: the answer named no choice of the scene", e.HeldBack()))
         self.assertEqual([r["kind"] for r in self.table.flow.listing()], ["exact_output"])
 
     def test_an_ability_without_words_holds_back_and_says_why(self):
@@ -417,10 +426,10 @@ class Round(unittest.TestCase):
         self.table.declare("kiri")
         ask_id = self.table.listed("ask")["request_id"]
         assert self.table.flow.deliver(ask_id, said(ask_id, [("intent", {"kind": "wrote", "text": "  "}),
-                                                            ("ability", {"kind": "chose", "choice_ids": ["dex"]})]), 3.0)
+                                                            ("option", {"kind": "chose", "choice_ids": ["2"]})]), 3.0)
         mine = next(d for d in self.table.table().declarations if d.seat == "me")
         self.assertEqual((mine.intent, mine.roll),
-                         (f"{SKIPPED}: the answer named an ability but not what to do", None))
+                         (f"{SKIPPED}: the answer named a choice but not what to do", None))
 
     def test_a_question_the_host_brought_no_answer_to_holds_back_and_says_why(self):
         self.table.declare("brin")
@@ -433,7 +442,7 @@ class Round(unittest.TestCase):
     def answer(self) -> None:
         ask_id = self.table.listed("ask")["request_id"]
         assert self.table.flow.deliver(ask_id, said(ask_id, [("intent", {"kind": "wrote", "text": "자물쇠를 뜯어연다"}),
-                                                            ("ability", {"kind": "chose", "choice_ids": ["dex"]})]), 3.0)
+                                                            ("option", {"kind": "chose", "choice_ids": ["2"]})]), 3.0)
 
     def test_a_closed_round_takes_no_declaration(self):
         self.table.declare("brin")
@@ -461,6 +470,108 @@ class Round(unittest.TestCase):
             assert isinstance(outcome, tuple)
             self.assertEqual([type(line).__name__ for line in outcome], ["RoundClosed", "NarrationRequested"])
             self.assertEqual([d["seat"] for d in payload_of(table.listed("exact_output"))["declarations"]], ["brin"])
+
+class Choices(unittest.TestCase):
+    """What a round of choices comes to, and the end the tracks decide."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.table = Harness(Path(self.temp.name), KEEPERS)
+        self.table.open()
+        self.table.narrate(OPENING)
+
+    def test_a_round_moves_the_tracks_hurts_who_failed_and_gives_the_item_to_who_succeeded(self):
+        brin, kiri = self.table.declare("brin", 1), self.table.declare("kiri", 2)
+        assert isinstance(brin, e.Declared) and isinstance(brin.taken, e.Chose)
+        assert isinstance(kiri, e.Declared) and isinstance(kiri.taken, e.Chose)
+        door, lock = brin.taken.roll.success, kiri.taken.roll.success
+        self.table.resolve()
+        table = self.table.table()
+        goal = (int(DOOR["gain"]) if door else 0) + (int(LOCK["gain"]) if lock else 0)
+        danger = (0 if door else int(DOOR["danger"])) + (0 if lock else int(LOCK["danger"]))
+        self.assertEqual((table.goal_track, table.danger_track), (goal, danger))
+        full = max_hp(BASIC, SCORES)
+        self.assertEqual({member.seat: member.hp for member in table.characters},
+                         {"brin": full + (0 if door else int(DOOR["hp_delta"])),
+                          "kiri": full + (0 if lock else int(LOCK["hp_delta"]))})
+        self.assertEqual([member.items for member in table.characters], [(), ("열쇠",) if lock else ()])
+        # The narrator is told what the round came to; it never counts it.
+        payload = payload_of(self.table.listed("exact_output"))
+        self.assertEqual(payload["result"], {
+            "goal": goal, "danger": danger,
+            "lost": [{"seat": seat, "hp": -int(choice["hp_delta"])}
+                     for seat, choice, ok in (("brin", DOOR, door), ("kiri", LOCK, lock)) if not ok],
+            "found": [{"seat": "kiri", "item": "열쇠"}] if lock else []})
+        self.assertEqual(payload["tracks"], {"goal": {"value": goal, "length": BASIC.tracks.goal},
+                                             "danger": {"value": danger, "length": BASIC.tracks.danger}})
+
+    def idle_until_decided(self) -> None:
+        """Rounds nobody rolls in, each raising the danger by the idle step, until it fills."""
+        for _ in range(BASIC.tracks.danger // BASIC.tracks.idle - 1):
+            self.table.resolve()
+            self.table.narrate(OPENING)
+        self.table.resolve()
+
+    def test_a_round_nobody_rolled_in_raises_the_danger_by_the_idle_step(self):
+        self.table.resolve()
+        self.assertEqual((self.table.table().goal_track, self.table.table().danger_track), (0, BASIC.tracks.idle))
+
+    def test_once_the_tracks_decide_the_end_the_epilogue_is_asked_and_the_campaign_ends_so(self):
+        self.idle_until_decided()
+        table = self.table.table()
+        self.assertEqual((table.danger_track, table.ended), (BASIC.tracks.danger, None))
+        request = self.table.listed("exact_output")
+        self.assertEqual(payload_of(request)["ending"], "goal_missed")
+        self.assertEqual(sorted(request["schema"]["required"]), ["epilogue", "narration"])
+        decided = Refused("the campaign is decided as goal missed: only its epilogue is left")
+        self.assertEqual((self.table.declare("brin"), self.table.resolve(),
+                          self.table.flow.sit("me", "나", SCORES, 6.0)), (decided, decided, decided))
+        self.table.narrate(EPILOGUE)
+        ended = self.table.table()
+        told = ended.told
+        assert told is not None
+        self.assertEqual((ended.ended, told.narration, told.epilogue),
+                         (GoalMissed(), EPILOGUE["narration"], EPILOGUE["epilogue"]))
+        self.assertEqual(self.table.flow.listing(), ())
+
+    def test_a_scene_written_once_the_end_is_decided_is_refused_and_the_epilogue_asked_again(self):
+        self.idle_until_decided()
+        self.table.narrate(OPENING)
+        table = self.table.table()
+        self.assertIsNone(table.ended)
+        stall = table.stall
+        assert stall is not None
+        self.assertIn("the end is decided", stall.reason)
+
+    def test_the_operator_ends_a_decided_campaign_as_it_was_decided(self):
+        self.idle_until_decided()
+        self.assertEqual(self.table.flow.end(7.0), (e.Ended(GoalMissed(), 7.0),))
+
+    def test_a_round_closed_before_a_request_that_does_not_fit_is_counted_before_the_campaign_breaks(self):
+        fitting = [True]
+        table = Harness(Path(self.temp.name) / "tight", KEEPERS, lambda _request: fitting[0])
+        table.open()
+        table.narrate(OPENING)
+        brin = table.declare("brin", 1)
+        fitting[0] = False
+        kiri = table.declare("kiri", 2)
+        assert isinstance(brin, e.Declared) and isinstance(brin.taken, e.Chose)
+        assert isinstance(kiri, e.Declared) and isinstance(kiri.taken, e.Chose)
+        after = table.table()
+        self.assertEqual(after.ended, Broken(Cause.NARRATION_REQUEST_UNFIT,
+                                             "the narration request does not fit the frame"))
+        door, lock = brin.taken.roll.success, kiri.taken.roll.success
+        self.assertEqual([result.round_no for result in after.results], [1])
+        self.assertEqual((after.goal_track, after.danger_track),
+                         ((int(DOOR["gain"]) if door else 0) + (int(LOCK["gain"]) if lock else 0),
+                          (0 if door else int(DOOR["danger"])) + (0 if lock else int(LOCK["danger"]))))
+        full = max_hp(BASIC, SCORES)
+        self.assertEqual({member.seat: member.hp for member in after.characters},
+                         {"brin": full + (0 if door else int(DOOR["hp_delta"])),
+                          "kiri": full + (0 if lock else int(LOCK["hp_delta"]))})
+        self.assertEqual(table.flow.listing(), ())
+
 
 if __name__ == "__main__":
     unittest.main()

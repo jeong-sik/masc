@@ -1,5 +1,5 @@
 id = "trpg-table"
-revision = "0.7.0"
+revision = "0.8.0"
 title = "TRPG table"
 ui_category = "analysis"
 runtime = "host_process"
@@ -59,12 +59,14 @@ presentation = '''{
   "description": "A tabletop role-playing table: the table holds the state and rolls the dice, a model narrates each scene, Keeper seats and the operator declare what their characters do",
   "readings": [
     {"lane_id": "trpg/scene", "path": ["round"], "label": "Scene", "unit": "rounds", "format": "number"},
-    {"lane_id": "trpg/scene", "path": ["dc"], "label": "Difficulty of the check", "unit": null, "format": "number"},
     {"lane_id": "trpg/scene", "path": ["situation"], "label": "Situation", "unit": null, "format": "text"},
-    {"lane_id": "trpg/scene", "path": ["prompt"], "label": "What each character must decide", "unit": null, "format": "text"},
+    {"lane_id": "trpg/scene", "path": ["options"], "label": "Choices, each with the check it rolls and what it risks", "unit": null, "format": "json"},
     {"lane_id": "trpg/characters", "path": ["hp"], "label": "Hit points", "unit": null, "format": "number"},
     {"lane_id": "trpg/characters", "path": ["down"], "label": "Down", "unit": null, "format": "json"},
     {"lane_id": "trpg/table", "path": ["round_closed"], "label": "Round closed", "unit": null, "format": "json"},
+    {"lane_id": "trpg/table", "path": ["goal_track"], "label": "Goal track", "unit": null, "format": "number"},
+    {"lane_id": "trpg/table", "path": ["danger_track"], "label": "Danger track", "unit": null, "format": "number"},
+    {"lane_id": "trpg/table", "path": ["decided"], "label": "Ending the tracks decided, null until they do", "unit": null, "format": "json"},
     {"lane_id": "trpg/campaigns", "path": ["number"], "label": "Campaign", "unit": null, "format": "number"},
     {"lane_id": "trpg/campaigns", "path": ["goal"], "label": "Goal", "unit": null, "format": "text"},
     {"lane_id": "trpg/campaigns", "path": ["result"], "label": "How it ended and its score, null while it is played", "unit": null, "format": "json"},

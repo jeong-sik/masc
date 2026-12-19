@@ -45,16 +45,39 @@ A table is played like this:
 3. When the last player ends its turn the party is idle, and the game master
    wakes, reads the table, and calls `trpg_resolve`.
 4. If the operator's seat has not declared, the table asks it now, or waits
-   for the answer it already asked for. The next scene is asked for after it.
-   That scene resolves the round, costs or gives what it names, and opens the
-   next one.
+   for the answer it already asked for. The round's result is counted when
+   it closes, and the next scene is asked for after it.
 
-A campaign ends once, as one ending: the party down when it is at zero hit
-points, stopped by the operator when the operator sends `end` or ends a
-table where the model's answer could not be used, or broken when the Add-on cannot go on (a
-decision the host brought no answer to, an operator's answer the log cannot
-keep, a narration request that does not fit the frame). The model never ends
-a campaign. A refused answer is never repaired: the operator chooses
+### Choices and tracks
+
+A scene offers two to four choices. Each names what it is, the ability it is
+rolled with, its difficulty class, how far a success moves the goal track,
+how many hit points a failure costs the seat that failed and how far it
+moves the danger track, and at most one item a success finds. A seat takes
+one choice by its number and says how; the table rolls that choice's
+ability against its difficulty.
+
+A closed round comes to one result, read from the scene and the rolls:
+
+- Each choice some seat succeeded on raises the goal track by its gain, once.
+  Its item goes to the first seat that succeeded on it.
+- Each choice some seat failed on raises the danger track by its danger,
+  once, and costs every seat that failed on it its hit points.
+- A round nobody rolled in raises the danger track by the ruleset's idle step.
+
+The ruleset sets each track's length. After a result, the party down decides
+the end first, then a full goal track, then a full danger track. Once an end
+is decided no round is played: the next narration tells the epilogue of
+that end, and the epilogue ends the campaign as decided.
+
+A campaign ends once, as one ending: the goal met or missed and the party
+down, each only as the tracks or the party decided it; stopped by the
+operator when the operator sends `end` or ends a table where the model's
+answer could not be used; or broken when the Add-on cannot go on (a decision
+the host brought no answer to, an operator's answer the log cannot keep, a
+narration request that does not fit the frame). The operator's `end` after an
+end is decided ends the campaign as decided. The model never ends a
+campaign: it offers the choices, and the dice and the tracks decide. A refused answer is never repaired: the operator chooses
 between asking again, with the reason told to the model, and ending. Words
 the operator writes in place of a choice ask again too. The model reads them
 with the reason until the scene is narrated. The `end` action is refused
@@ -73,8 +96,8 @@ the host's requests and would leave the question open there.
 
 | Tool | Who calls | What it does |
 |---|---|---|
-| `trpg_table` | anyone at the table | The scene, the caller's character, the party and this round's declarations. `your_turn` says whether the table waits for the caller |
-| `trpg_turn` | a player | Declares what the character sets out to do and with which ability. The reply carries the check: each die, the modifier, the total and `success` |
+| `trpg_table` | anyone at the table | The scene and its choices, the tracks, the last round's result, the caller's character, the party and this round's declarations. `your_turn` says whether the table waits for the caller, and `decided` names the end the tracks or the party decided |
+| `trpg_turn` | a player | Takes one of the scene's choices by its number and says how. The reply carries the check: each die, the modifier, the total and `success` |
 | `trpg_resolve` | the game master | Closes the round |
 | `trpg_open` | the game master | Opens the next campaign with a premise, a goal, what follows it, a language, a theme and a ruleset |
 
@@ -96,9 +119,11 @@ reading in the Add-ons tab shows the address to open in a browser there, or
 why the worker could not take the port. The table plays on without its
 screen, and the worker tries the port again until it gets it.
 
-The screen is the table as text, drawn on a canvas: the party with its hit
-points and what it carries, the scene being played, the dice of the round
-before and of the round being played, and what the table waits for. The
+The screen is the table as text, drawn on a canvas: the goal and danger
+tracks, the party with its hit points and what it carries, the scene being
+played with each choice and what it rolls, gains and costs, the choice each
+seat took and its dice, the round before, the epilogue, and what the table
+waits for. The
 package lays out every line (`screen.py`), and the worker tells the page how:
 how many columns a line has, which letters take two of them, and which
 letters are a rule or a bar of hit points, which the page draws its own way.
@@ -234,11 +259,11 @@ file, and `rulesets/index.json` names the one a campaign that names none is
 played by. A ruleset names its abilities and how each reads in Korean and
 English, the range of a score, the modifier of each score, the dice a seat
 that joins by declaring is dealt, the dice a check rolls, a character's hit
-points, how hard a check may be, how many hit points a scene may cost a
-seat, and the rules the game master is told. `rulesets/basic.json` holds the
-rules the table started with. A check is the sum of its dice plus the
-modifier against the scene's difficulty class. A scene gives a seat at most
-one item.
+points, how hard a check may be, how many hit points a failed choice may
+cost, how far a choice may move each track, each track's length and the
+idle step, and the rules the game master is told. `rulesets/basic.json`
+holds the rules the table started with. A check is the sum of its dice plus
+the modifier against the chosen choice's difficulty class.
 
 A campaign is opened by one ruleset, and its first line, `campaign_opened`,
 holds that ruleset whole. The campaign is played by what the log holds: a
@@ -254,14 +279,16 @@ The worker reads every ruleset as it starts and does not start when one is
 not a ruleset: a field is missing or unknown, an ability is named twice, the
 modifiers leave a score out or fall as the score rises, the deal reaches
 past the scores, a range is upside down, a check rolls no die or a die of
-fewer than two sides, or a scene could heal. The host checks the model's
+fewer than two sides, a failed choice could heal, or a track or the idle
+step is shorter than one. The host checks the model's
 answer against `schemas/narrate.json` too, so its ranges hold those of every
 ruleset; a ruleset reaching past them stops the worker, and a log whose
 ruleset reaches past them is not read. Narrowing those ranges in a later
 package therefore leaves every campaign opened with wider ones unreadable.
-Each narration request also carries that schema with the difficulty class
-and the hit points of a scene narrowed to the campaign's ruleset, and the
-host checks the answer against it. The schema is part of the request, so a
+Each narration request also carries that schema with each choice's
+difficulty class, hit points and track steps narrowed to the campaign's
+ruleset, and the host checks the answer against it. Once the end is
+decided, the request asks for the narration and the epilogue only. The schema is part of the request, so a
 change to `schemas/narrate.json` changes the body of a narration still
 pending, as a change to the prompt does.
 

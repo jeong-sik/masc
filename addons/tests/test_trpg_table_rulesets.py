@@ -31,6 +31,7 @@ import schemas  # noqa: E402
 import screen  # noqa: E402
 from strict import obj, text  # noqa: E402
 from table import Table  # noqa: E402
+from trpg_table_scenes import written  # noqa: E402
 
 BASIC = json.loads((FOLDER / "basic.json").read_text(encoding="utf-8"))
 
@@ -237,10 +238,10 @@ def played() -> Table:
     with tempfile.TemporaryDirectory() as state:
         flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True, lambda _lines: None)
         flow.write(flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (Member("brin", "브린", False, scores),), 1.0))
-        opening = {"narration": "감옥", "situation": "문", "dc": 12, "prompt": "무엇을", "effects": []}
+        opening = written()
         assert flow.deliver(str(flow.listing()[0]["request_id"]),
                             {"status": "answered", "output": opening, "slot": "local.narrator"}, 2.0)
-        declared = flow.declare("brin", "문을 찬다", "str", 3.0)
+        declared = flow.declare("brin", 1, "문을 찬다", 3.0)
         assert not isinstance(declared, Refused), declared
         flow.write(declared)
         table = flow.table()
@@ -277,10 +278,10 @@ class ByTheRuleset(unittest.TestCase):
             other = dataclasses.replace(table, ruleset=three, seed=seed)
             rng = random.Random(f"{seed}:{table.round_no}:brin")
             dice = tuple(rng.randrange(1, 7) for _ in range(3))
-            roll = flow.roll(other, member, "str", 10)
+            roll = flow.roll(other, member, 1)
             self.assertEqual((roll.dice, roll.total), (dice, sum(dice) + roll.modifier))
             # One die of the same seed lands where the first of the three does.
-            self.assertEqual(flow.roll(dataclasses.replace(other, ruleset=self.OTHER), member, "str", 10).dice,
+            self.assertEqual(flow.roll(dataclasses.replace(other, ruleset=self.OTHER), member, 1).dice,
                              dice[:1])
 
     def test_a_campaign_opens_by_the_ruleset_it_names_and_by_no_other(self):
@@ -313,18 +314,17 @@ class ByTheRuleset(unittest.TestCase):
                                                       (character(gone, "brin", "브린", False, scores),), 1.0),
                                      e.NarrationRequested("narrate-c-1-1-1", 1, 1.0)])
             flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True, lambda _lines: None)
-            opening: dict[str, object] = {"narration": "감옥", "situation": "문", "dc": 12, "prompt": "무엇을",
-                                          "effects": []}
+            opening = written()
             assert flow.deliver(str(flow.listing()[0]["request_id"]),
                                 {"status": "answered", "output": opening, "slot": "local.narrator"}, 2.0)
-            lines = flow.declare("brin", "문을 찬다", "str", 3.0)
+            lines = flow.declare("brin", 1, "문을 찬다", 3.0)
             assert not isinstance(lines, Refused), lines
             flow.write(lines)
             table = flow.table()
         assert table is not None
         declared = lines[0]
-        assert isinstance(declared, e.Declared) and declared.roll is not None, declared
-        roll = declared.roll
+        assert isinstance(declared, e.Declared) and isinstance(declared.taken, e.Chose), declared
+        roll = declared.taken.roll
         rng = random.Random("7:1:brin")
         self.assertEqual(roll.dice, (rng.randrange(1, 7), rng.randrange(1, 7)))
         self.assertEqual(table.ruleset, gone)

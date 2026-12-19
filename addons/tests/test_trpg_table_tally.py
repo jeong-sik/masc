@@ -22,13 +22,18 @@ from rules import Abilities, Member  # noqa: E402
 from records import LogError  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
 from tally import SHOWN, tally_to_json  # noqa: E402
+from trpg_table_scenes import EPILOGUE, written  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
-SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
+# A constitution of 3 gives 6 hit points: one failed deadly choice fells the seat.
+SCORES = Abilities.of(dict(str=15, dex=12, con=3, int=10, wis=8, cha=13))
 PARTY = (Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES))
 PREMISE, GOAL = "두 도적이 감옥에서 깨어난다", "감옥에서 빠져나간다"
 SLOT = "local.narrator"
-OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": []}
+# A choice no roll of the basic ruleset passes, at the most a failure costs, and one that costs nothing.
+DEADLY = {"text": "불길을 뚫는다", "ability": "str", "dc": 30, "gain": 1, "hp_delta": -10, "danger": 1}
+SAFE = {"text": "숨는다", "ability": "dex", "dc": 5, "gain": 1, "hp_delta": 0, "danger": 1}
+OPENING = written(options=(DEADLY, SAFE))
 POINTS = RULESETS["basic"].points
 
 
@@ -60,12 +65,13 @@ class Tallies(unittest.TestCase):
         assert self.flow.deliver(request_id, {"status": "answered", "output": output, "slot": SLOT}, at)
 
     def play_a_round(self) -> None:
-        """Open, narrate the opening, have both seats roll, and hurt kiri."""
+        """Open, narrate the opening, have both seats roll, kiri on the deadly
+        choice that fells it, and narrate the next scene."""
         self.open()
         self.narrate(OPENING, 2.0)
-        for seat in ("brin", "kiri"):
-            self.write(self.flow.declare(seat, "문을 찬다", "str", 3.0))
-        self.narrate({**OPENING, "effects": [{"seat": "kiri", "hp_delta": -10}]}, 4.0)
+        for seat, option in (("brin", 2), ("kiri", 1)):
+            self.write(self.flow.declare(seat, option, "문을 찬다", 3.0))
+        self.narrate(OPENING, 4.0)
 
     def test_a_campaign_being_played_has_no_result_and_counts_as_it_goes(self):
         self.play_a_round()
@@ -79,7 +85,9 @@ class Tallies(unittest.TestCase):
 
     def test_an_ended_campaign_scores_by_the_points_its_ruleset_holds(self):
         self.play_a_round()
-        self.write((e.Ended(PartyDown(), 9.0),))
+        # Brin falls too: the party is down, and the epilogue ends the campaign.
+        self.write(self.flow.declare("brin", 1, "불길로 뛰어든다", 5.0))
+        self.narrate(EPILOGUE, 9.0)
         tally, = self.flow.tallies()
         assert tally.finished is not None
         successes = sum(seat.succeeded for seat in tally.seats)
@@ -90,10 +98,16 @@ class Tallies(unittest.TestCase):
         result = tally_to_json(tally)["result"]
         assert isinstance(result, dict)
         self.assertEqual((result["ending"], result["seconds"]), ("party_down", 8.0))
+        # Where the tracks stood at the end: brin's safe choice rose the goal track on a success and the
+        # danger track on a failure, and the two deadly choices failed (RFC: a TRPG scene offers
+        # choices, §5.2).
+        tracks = RULESETS["basic"].tracks
+        self.assertEqual(result["tracks"], {"goal": {"value": successes, "length": tracks.goal},
+                                            "danger": {"value": 3 - successes, "length": tracks.danger}})
         self.assertEqual(self.flow.opens_next(), True)
 
     def test_a_stop_or_a_break_opens_nothing_next(self):
-        for then, ending, opens in ((Then.STOP, PartyDown(), False),
+        for then, ending, opens in ((Then.STOP, StoppedByOperator(), False),
                                     (Then.NEXT, Broken(Cause.DECISION_UNANSWERED, "d"), False),
                                     (Then.NEXT, StoppedByOperator(), True)):
             with self.subTest(then=then, ending=ending), tempfile.TemporaryDirectory() as other:
@@ -108,9 +122,9 @@ class Tallies(unittest.TestCase):
                          Refused("the campaign already asks for next once it ends"))
         self.write(self.flow.set_then(Then.STOP, 2.0))
         self.assertEqual(self.flow.tallies()[0].then, Then.STOP)
-        self.write((e.Ended(PartyDown(), 3.0),))
+        self.write((e.Ended(StoppedByOperator(), 3.0),))
         self.assertEqual(self.flow.opens_next(), False)
-        self.assertEqual(self.flow.set_then(Then.NEXT, 4.0), Refused("campaign 1 ended as party down"))
+        self.assertEqual(self.flow.set_then(Then.NEXT, 4.0), Refused("campaign 1 ended as stopped by operator"))
 
     def test_the_last_campaigns_come_first_and_no_more_than_are_shown(self):
         for campaign in range(1, SHOWN + 3):
@@ -146,7 +160,7 @@ class Tallies(unittest.TestCase):
         opened = campaign_rows(self.flow.tallies())
         # A declaration, the round it closes and the next scene move the table, not the campaign's row.
         for seat in ("brin", "kiri"):
-            self.write(self.flow.declare(seat, "문을 찬다", "str", 3.0))
+            self.write(self.flow.declare(seat, 2, "숨는다", 3.0))
             self.assertEqual(campaign_rows(self.flow.tallies()), opened)
         self.narrate({**OPENING, "narration": "복도"}, 4.0)
         self.assertEqual((self.flow.tallies()[0].rounds, campaign_rows(self.flow.tallies())), (1, opened))

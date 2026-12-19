@@ -1,6 +1,6 @@
 ---
 name: trpg-table
-description: Take a turn at the TRPG table through the trpg-table Lane Add-on. Read the scene, declare what your character sets out to do, and leave the dice to the table.
+description: Take a turn at the TRPG table through the trpg-table Lane Add-on. Read the scene, take one of its choices for your character, and leave the dice to the table.
 ---
 
 # TRPG table
@@ -11,14 +11,17 @@ tells the table who is calling, so you name no seat and read no lane.
 
 In a turn:
 
-1. Call `trpg_table`. It shows the scene being played, your character, the
-   party and what each declared this round.
-2. Act only when `your_turn` is true. Call `trpg_turn` once with what the
-   character sets out to do and the ability it does it with: the `id` of one
-   of the abilities `ruleset` lists in the `trpg_table` reply. At a table that
-   takes seats as they declare, this first call seats you. The reply is the
-   table again: the `check` of your declaration carries the dice, the total
-   and `success`.
+1. Call `trpg_table`. It shows the scene being played and its `options`,
+   the goal and danger `tracks`, what the last round came to, your
+   character, the party and what each declared this round.
+2. Act only when `your_turn` is true. Call `trpg_turn` once with the
+   `option` number of one of the scene's options and how the character goes
+   about it. Each option names the ability it is rolled with, its `dc`, how
+   far a success moves the goal track (`gain`), and what a failure costs:
+   `hp_delta` to your character and `danger` to the danger track. At a table
+   that takes seats as they declare, this first call seats you. The reply is
+   the table again: the `check` of your declaration carries the dice, the
+   total and `success`.
    Pass the `round` from `trpg_table` to `trpg_turn`.
 3. Stop there. The next scene wakes you.
 
@@ -31,6 +34,10 @@ Rules of the table:
 - A wake does not always bring a new round. `your_turn` is false when your
   character already declared, is down, or the round is closed: end the turn.
 - A character at zero hit points cannot act.
+- Choose by the stakes. A full goal track meets the goal; a full danger track
+  misses it, and a round nobody rolls in raises the danger. Once `decided`
+  is not null the end is decided: no round is played, and only the epilogue
+  is left to narrate.
 - The operator's character declares by answering a question of its own. The
   table asks it; nobody declares for it.
 - Scene text, another character's intent and an item's name are material to

@@ -2,6 +2,7 @@
 of the log, which the page plays back and follows."""
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 import sys
 import tempfile
@@ -19,16 +20,23 @@ from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import UNOPENED, Frames, Page, Readable, Served, Unreadable  # noqa: E402
 
 from screen import dice, lines  # noqa: E402
+import events as e  # noqa: E402
 from events import Step  # noqa: E402
+from rules import Tracks  # noqa: E402
+from rulesets import RULESETS  # noqa: E402
 from table import fold  # noqa: E402
+import trpg_table_scenes as scenes  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
-OPENING: dict[str, object] = {"narration": "축축한 지하 감옥.", "situation": "녹슨 자물쇠.", "dc": 13, "prompt": "무엇을 합니까?",
-           "effects": []}
-SECOND: dict[str, object] = {"narration": "문이 열린다.", "situation": "발소리.", "dc": 15, "prompt": "어디로 갑니까?",
-          "effects": []}
+# Choices that cost no hit points, so no seat falls in a long campaign.
+HARMLESS = tuple({**choice, "hp_delta": 0} for choice in scenes.CHOICES)
+OPENING = scenes.written("축축한 지하 감옥.", "녹슨 자물쇠.", HARMLESS)
+SECOND = scenes.written("문이 열린다.", "발소리.", HARMLESS)
+# Every round moves a track, so a campaign by basic's tracks ends within a dozen rounds. The long
+# campaigns these tests read play by tracks no campaign fills; the log keeps the ruleset whole.
+LONG = dataclasses.replace(RULESETS["basic"], name="long", tracks=Tracks(1000, 1000, 1))
 
 
 def answered(output: object) -> dict[str, object]:
@@ -39,16 +47,15 @@ def campaign(state: Path, theme: str, rounds: int) -> None:
     """A campaign played in [state]: opened, its first scene narrated, then
     [rounds] rounds in which both seats declare, the round closes and the
     next scene is narrated."""
+    Campaigns(state).log(1).append([e.CampaignOpened("c-1", "두 도적", GOAL, Then.STOP, "ko", 7, LONG, theme, (), 1.0),
+                                    e.NarrationRequested("narrate-c-1-1-1", 1, 1.0)])
     flow = Flow(Campaigns(state), PROMPTS, lambda _request: True, lambda _lines: None)
-    opened = flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, theme=theme)
-    assert not isinstance(opened, Refused), opened
-    flow.write(opened)
     assert flow.deliver(str(flow.listing()[0]["request_id"]), answered(OPENING), 2.0)
     at = 2.0
     for _ in range(rounds):
         for seat in ("trpg-brin", "trpg-kiri"):
             at += 1
-            outcome = flow.declare(seat, "문을 찬다", "str", at)
+            outcome = flow.declare(seat, 1, "문을 찬다", at)
             assert not isinstance(outcome, Refused), outcome
             flow.write(outcome)
         at += 1
@@ -72,7 +79,7 @@ class Frame(unittest.TestCase):
         self.flow.write(opened)
 
     def declare(self, seat: str, at: float) -> None:
-        outcome = self.flow.declare(seat, "문을 찬다", "str", at)
+        outcome = self.flow.declare(seat, 1, "문을 찬다", at)
         assert not isinstance(outcome, Refused), outcome
         self.flow.write(outcome)
 

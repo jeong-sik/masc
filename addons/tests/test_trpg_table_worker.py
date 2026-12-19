@@ -24,6 +24,7 @@ SERVER = PACKAGE / "server.py"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 from themes import THEMES  # noqa: E402
+from trpg_table_scenes import DOOR, EPILOGUE, LOCK, written  # noqa: E402
 
 TOOLS = {"lane_observe", "lane_act", "lane_host_requests", "lane_host_result", "lane_call", "lane_tool_effects",
          "trpg_open", "trpg_resolve", "trpg_table", "trpg_turn"}
@@ -38,8 +39,7 @@ SCORES = [{"ability": ability, "score": score}
 OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko",
         "party": [{"seat": "brin", "name": "브린", "operator": False, "abilities": SCORES},
                   {"seat": "me", "name": "나", "operator": True, "abilities": SCORES}]}
-SCENE = {"narration": "축축한 지하 감옥", "situation": "잠긴 철문", "dc": 12, "prompt": "무엇을 합니까",
-         "effects": []}
+SCENE = written("축축한 지하 감옥", "잠긴 철문")
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 # A test that hangs on a read is killed after this long.
@@ -147,11 +147,12 @@ class OverStdio(unittest.TestCase):
         opened = next(tool for tool in listed if tool["name"] == "trpg_open")
         self.assertEqual((opened["inputSchema"]["properties"]["theme"]["enum"], opened["inputSchema"]["required"]),
                          (list(THEMES), ["premise", "goal", "language"]))
-        # The host keeps these schemas from the worker's start, and a campaign is played by its own ruleset,
-        # so no schema names an ability or a score's range: the table checks them by the campaign's ruleset.
+        # The host keeps these schemas from the worker's start, and a campaign is played by its own ruleset
+        # and its own scenes, so no schema names an ability, a score's range or how many choices a scene
+        # offers: the table checks them.
         turn = next(tool for tool in listed if tool["name"] == "trpg_turn")
-        for ability in (turn["inputSchema"]["properties"]["ability"], alternatives[1]["properties"]["ability"]):
-            self.assertEqual((ability["type"], ability["minLength"], "enum" in ability), ("string", 1, False))
+        for option in (turn["inputSchema"]["properties"]["option"], alternatives[1]["properties"]["option"]):
+            self.assertEqual((option["type"], option["minimum"], "maximum" in option), ("integer", 1, False))
         for scores in (alternatives[0]["properties"]["party"]["items"]["properties"]["abilities"],
                        alternatives[3]["properties"]["abilities"]):
             self.assertEqual(scores["items"]["properties"]["score"], {"type": "integer"})
@@ -188,7 +189,7 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(tools["lane_observe"]["properties"]["binding"],
                          json.loads(manifest["interface"]["binding_schema"]))
         self.scene()
-        self.worker.act("d-1", {"kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"})
+        self.worker.act("d-1", {"kind": "declare", "seat": "brin", "option": 1, "intent": "문을 찬다"})
         lanes = self.worker.lanes(self.worker.observe())
         # Every lane rings an output but the one that says where the screen is.
         self.assertEqual({lane for output in manifest["world"]["outputs"].values() for lane in output["lanes"]},
@@ -205,8 +206,7 @@ class OverStdio(unittest.TestCase):
 
     def test_a_round_over_stdio(self):
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "d-0",
-                                                          "action": {"kind": "declare", "seat": "brin", "intent": "문을 찬다",
-                                                                     "ability": "str"}}),
+                                                          "action": {"kind": "declare", "seat": "brin", "option": 1, "intent": "문을 찬다"}}),
                          "no campaign is open at this table")
         opened = self.worker.act("open-1", OPEN)
         self.assertEqual(opened["status"], "confirmed")
@@ -220,7 +220,7 @@ class OverStdio(unittest.TestCase):
         self.assertTrue(self.worker.deliver(narration["request_id"], narrated(SCENE)))
         question, = self.worker.requests()
         self.assertEqual(question["kind"], "ask")
-        declared = self.worker.act("d-1", {"kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"})
+        declared = self.worker.act("d-1", {"kind": "declare", "seat": "brin", "option": 1, "intent": "문을 찬다"})
         check = declared["result"]["check"]
         (die,) = check["dice"]
         self.assertEqual((declared["result"]["seat"], check["modifier"], check["dc"], check["total"]),
@@ -236,18 +236,17 @@ class OverStdio(unittest.TestCase):
         self.assertEqual((page["total"], len(page["frames"])), (len(written), len(written)))
         self.assertEqual([(shown["seat"], shown["value"]) for shown in page["frames"][-1]["dice"]], [("brin", die)])
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "d-2",
-                                                          "action": {"kind": "declare", "seat": "brin", "intent": "다시",
-                                                                     "ability": "str"}}),
+                                                          "action": {"kind": "declare", "seat": "brin", "option": 1, "intent": "다시"}}),
                          "brin already declared this round")
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "d-3",
-                                                          "action": {"kind": "declare", "seat": "brin", "intent": "문을 찬다",
-                                                                     "ability": "luck"}}),
-                         "luck is not an ability of the basic ruleset: str, dex, con, int, wis, cha")
+                                                          "action": {"kind": "declare", "seat": "brin", "option": 3,
+                                                                     "intent": "문을 찬다"}}),
+                         "scene 1 offers choices 1 to 2, not 3")
         ask_id = question["request_id"]
         self.assertTrue(self.worker.deliver(ask_id, {
             "status": "answered", "responder": {"name": "operator"}, "answered_at": 5.0,
             "answers": [{"question_id": f"{ask_id}intent", "response": {"kind": "wrote", "text": "열쇠를 찾는다"}},
-                        {"question_id": f"{ask_id}ability", "response": {"kind": "chose", "choice_ids": ["int"]}}]}))
+                        {"question_id": f"{ask_id}option", "response": {"kind": "chose", "choice_ids": ["2"]}}]}))
         resolution, = self.worker.requests()
         self.assertTrue(resolution["request_id"].endswith("-2-1"))
         self.assertFalse(self.worker.deliver(ask_id, {"status": "answered"}))
@@ -320,9 +319,9 @@ class OverStdio(unittest.TestCase):
                                                                   "action": {**OPEN, "party": party}}), problem)
         # The fields of an action are the ones its schema names for its kind.
         for action, problem in (({"kind": "resolve", "seat": "brin"}, "no such fields: seat"),
-                                ({"kind": "declare", "seat": "brin"}, "missing fields: ability, intent"),
+                                ({"kind": "declare", "seat": "brin"}, "missing fields: intent, option"),
                                 ({"kind": "declare", "seat": "brin", "intent": "문을 찬다", "dice": 20},
-                                 "missing fields: ability; no such fields: dice")):
+                                 "missing fields: option; no such fields: dice")):
             with self.subTest(action=action):
                 self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "a-1",
                                                                   "action": action}),
@@ -353,12 +352,34 @@ class OverStdio(unittest.TestCase):
         assert reply["isError"] is False, reply
         return reply["structuredContent"]
 
+    def test_tracks_that_fill_decide_the_end_and_the_epilogue_ends_the_campaign(self):
+        """Rounds nobody rolls in raise the danger until it fills. Every write
+        after that is measured as if the operator ended the campaign, which
+        once the end is decided ends it as decided."""
+        self.worker.act("open-1", {**OPEN, "party": OPEN["party"][:1]})
+        for round_no in range(1, 7):
+            narration, = self.worker.requests()
+            self.assertTrue(self.worker.deliver(narration["request_id"], narrated(SCENE)))
+            self.assertEqual(self.worker.act(f"r-{round_no}", {"kind": "resolve", "round": round_no})["result"],
+                             {"round": round_no, "closed": True})
+        epilogue, = self.worker.requests()
+        self.assertEqual(sorted(epilogue["schema"]["required"]), ["epilogue", "narration"])
+        decided = self.seen("trpg-gm", "trpg_table", {})
+        self.assertEqual((decided["decided"], decided["ended"], decided["tracks"]["danger"]["value"]),
+                         ("goal_missed", None, 6))
+        self.assertEqual(self.worker.keeper("brin", "trpg_turn", {"round": 7, "option": 1, "intent": "문을 찬다"})
+                         ["structuredContent"]["message"],
+                         "the campaign is decided as goal missed: only its epilogue is left")
+        self.assertTrue(self.worker.deliver(epilogue["request_id"], narrated(EPILOGUE)))
+        self.assertEqual(self.seen("trpg-gm", "trpg_table", {})["ended"], {"ending": "goal_missed"})
+        self.assertEqual(self.worker.requests(), [])
+
     def test_the_operator_ends_a_campaign_and_a_keeper_opens_the_next(self):
         self.opened_by_a_keeper()
         first = self.seen("trpg-gm", "trpg_table", {})
         self.assertEqual(self.worker.act("e-1", {"kind": "end"})["result"]["ended"],
                          {"ending": "stopped_by_operator"})
-        refused = self.worker.keeper("trpg-kiri", "trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "str"})
+        refused = self.worker.keeper("trpg-kiri", "trpg_turn", {"round": 1, "option": 1, "intent": "문을 찬다"})
         self.assertEqual(refused["structuredContent"]["message"], "campaign 1 ended as stopped by operator")
         # The same open as the first is a new request: the campaign number is in its id.
         again = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko"})
@@ -403,15 +424,20 @@ class OverStdio(unittest.TestCase):
         self.assertEqual((read["isError"], json.loads(read["content"][0]["text"]) == read["structuredContent"]),
                          (False, True))
         seen = read["structuredContent"]
-        self.assertEqual((seen["your_turn"], seen["at_the_table"], seen["round"], seen["scene"]["prompt"]),
-                         (True, False, 1, "무엇을 합니까"))
+        self.assertEqual((seen["your_turn"], seen["at_the_table"], seen["round"]), (True, False, 1))
+        # The scene offers its choices by number, each with what it rolls and puts at stake, and the
+        # tracks say how near the goal and the danger stand.
+        self.assertEqual(seen["scene"]["options"][1], {"option": 2, **LOCK})
+        self.assertEqual(seen["scene"]["options"][0], {"option": 1, **DOOR, "item": None})
+        self.assertEqual((seen["tracks"], seen["last_result"], seen["decided"]),
+                         ({"goal": {"value": 0, "length": 6}, "danger": {"value": 0, "length": 6}}, None, None))
         # The table tells the Keeper the rules it plays by, in the campaign's language: the abilities a
         # declaration names by id, and the dice a check rolls. No tool schema lists them.
         ruleset = seen["ruleset"]
         self.assertEqual((ruleset["name"], ruleset["title"], ruleset["dice"]), ("basic", "기본", {"count": 1, "sides": 20}))
         self.assertEqual(ruleset["abilities"][:2], [{"id": "str", "name": "힘"}, {"id": "dex", "name": "민첩"}])
         self.assertEqual([ability["id"] for ability in ruleset["abilities"]], ["str", "dex", "con", "int", "wis", "cha"])
-        turned = self.seen("trpg-kiri", "trpg_turn", {"round": 1, "intent": "자물쇠를 뜯어본다", "ability": "dex"})
+        turned = self.seen("trpg-kiri", "trpg_turn", {"round": 1, "option": 2, "intent": "자물쇠를 뜯어본다"})
         you, (declaration,) = turned["you"], turned["declarations"]
         self.assertEqual((turned["at_the_table"], you["seat"], you["declared"], turned["your_turn"]),
                          (True, "trpg-kiri", True, False))
@@ -419,7 +445,8 @@ class OverStdio(unittest.TestCase):
         modifier = (you["abilities"]["dex"] - 10) // 2
         check = declaration["check"]
         (die,) = check["dice"]
-        self.assertEqual((check["total"], check["success"]), (die + modifier, die + modifier >= 12))
+        self.assertEqual((declaration["option"], check["total"], check["success"], check["dc"]),
+                         (2, die + modifier, die + modifier >= LOCK["dc"], LOCK["dc"]))
         # The table the host observes has one row for the seat that sat down, as the Keeper's reply has.
         observed = self.worker.observe()
         identifiers = [row["id"] for row in observed["rows"]]
@@ -427,7 +454,7 @@ class OverStdio(unittest.TestCase):
         self.assertEqual([row["subject_id"].rsplit("/", 1)[-1] for row in
                           self.worker.lanes(observed)["trpg/characters"]], ["trpg-kiri"])
         self.assertEqual([member["seat"] for member in self.seen("trpg-kiri", "trpg_table", {})["party"]], ["trpg-kiri"])
-        again = self.worker.keeper("trpg-kiri", "trpg_turn", {"round": 1, "intent": "다시 찬다", "ability": "dex"})
+        again = self.worker.keeper("trpg-kiri", "trpg_turn", {"round": 1, "option": 2, "intent": "다시 찬다"})
         self.assertEqual((again["isError"], again["structuredContent"], again["_meta"]),
                          (True, {"code": "refused", "message": "trpg-kiri already declared this round"}, REFUSED))
         # A refusal is read the same way: its reason is the text.
@@ -435,12 +462,17 @@ class OverStdio(unittest.TestCase):
         # The game master closes the round, and the table that was dealt is dealt again after a restart.
         resolved = self.seen("trpg-gm", "trpg_resolve", {"round": 1})
         self.assertEqual((resolved["round_closed"], resolved["narration_pending"]), (True, True))
+        # The closed round is counted: a failed choice cost the seat its hit points.
+        counted = self.seen("trpg-kiri", "trpg_table", {})
+        lost = -int(LOCK["hp_delta"]) if not check["success"] else 0
+        self.assertEqual((counted["you"]["hp"], counted["last_result"]["lost"]),
+                         (you["hp"] - lost, [{"seat": "trpg-kiri", "hp": lost}] if lost else []))
         self.worker.close()
         again = Worker(self.state)
         self.addCleanup(again.close)
         self.assertTrue(again.requests()[0]["request_id"].endswith("-2-1"))
-        self.assertEqual(again.keeper("trpg-kiri", "trpg_table", {})["structuredContent"]["you"], you)
-        closed = again.keeper("brin", "trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "str"})
+        self.assertEqual(again.keeper("trpg-kiri", "trpg_table", {})["structuredContent"]["you"], counted["you"])
+        closed = again.keeper("brin", "trpg_turn", {"round": 1, "option": 1, "intent": "문을 찬다"})
         self.assertEqual((closed["isError"], closed["structuredContent"]["message"]),
                          (True, "round 1 is closed: declare in the next scene"))
 
@@ -451,13 +483,13 @@ class OverStdio(unittest.TestCase):
         pending, = self.worker.requests()
         self.assertTrue(self.worker.deliver(pending["request_id"], narrated(SCENE)))
         for caller, tool, args in (
-                ("kiri", "trpg_turn", {"round": viewed, "intent": "문을 찬다", "ability": "str"}),
+                ("kiri", "trpg_turn", {"round": viewed, "option": 1, "intent": "문을 찬다"}),
                 ("gm", "trpg_resolve", {"round": viewed})):
             stale = self.worker.keeper(caller, tool, args)
             self.assertEqual(stale["structuredContent"]["message"], "the table is at round 2, not 1")
         current = self.seen("kiri", "trpg_table", {})
         self.assertEqual((current["party"], current["round_closed"], self.worker.requests()), ([], False, []))
-        self.seen("kiri", "trpg_turn", {"round": current["round"], "intent": "살핀다", "ability": "wis"})
+        self.seen("kiri", "trpg_turn", {"round": current["round"], "option": 1, "intent": "살핀다"})
         self.assertTrue(self.seen("gm", "trpg_resolve", {"round": current["round"]})["narration_pending"])
 
     def test_the_theme_comes_from_the_package_s_list(self):
@@ -484,9 +516,9 @@ class OverStdio(unittest.TestCase):
         for tool, arguments, message in (
                 ("trpg_table", {"seat": "kiri"}, "trpg_table arguments: no such fields: seat"),
                 ("trpg_turn", {"round": 1, "intent": "문을 찬다"},
-                 "trpg_turn arguments: missing fields: ability"),
-                ("trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "luck"},
-                 "luck is not an ability of the basic ruleset: str, dex, con, int, wis, cha"),
+                 "trpg_turn arguments: missing fields: option"),
+                ("trpg_turn", {"round": 1, "option": 3, "intent": "문을 찬다"}, "scene 1 offers choices 1 to 2, not 3"),
+                ("trpg_turn", {"round": 1, "option": "1", "intent": "문을 찬다"}, "option must be an integer"),
                 ("trpg_open", {"premise": "또 하나의 캠페인", "goal": GOAL, "language": "ko"}, "campaign 1 is being played: one campaign at a time"),
                 ("trpg_resolve", {}, "trpg_resolve arguments: missing fields: round"),
                 ("trpg_resolve", {"round": True}, "round must be an integer"),
@@ -525,7 +557,7 @@ class OverStdio(unittest.TestCase):
         assert self.worker.deliver(ask_id, {
             "status": "answered", "responder": {"name": "operator"}, "answered_at": 5.0,
             "answers": [{"question_id": f"{ask_id}intent", "response": {"kind": "wrote", "text": "열쇠를 찾는다"}},
-                        {"question_id": f"{ask_id}ability", "response": {"kind": "chose", "choice_ids": ["int"]}}]})
+                        {"question_id": f"{ask_id}option", "response": {"kind": "chose", "choice_ids": ["2"]}}]})
         # The operator's declaration closes nothing at this table: the round closes when it is told to.
         self.assertEqual(self.worker.requests(), [])
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "r-0",
@@ -540,7 +572,7 @@ class OverStdio(unittest.TestCase):
 
     def test_a_cable_into_the_table_closes_the_round_and_does_nothing_else(self):
         self.opened_by_a_keeper()
-        self.seen("trpg-kiri", "trpg_turn", {"round": 1, "intent": "자물쇠를 뜯어본다", "ability": "dex"})
+        self.seen("trpg-kiri", "trpg_turn", {"round": 1, "option": 2, "intent": "자물쇠를 뜯어본다"})
         # The body of in.act:<action_id> is the host's: an id and pointers, never words.
         closed = self.worker.act("patchbay:0123456789abcdef", CABLED)
         self.assertEqual(closed["result"], {"round": 1, "closed": True})
@@ -564,13 +596,13 @@ class OverStdio(unittest.TestCase):
         ask_id = self.scene()
         # The round does not close on this declaration: kiri and the operator still owe one.
         refused = self.worker.call("lane_act", {"context": CONTEXT, "request_id": "d-1", "action": {
-            "kind": "declare", "seat": "brin", "intent": "문을 \ud800 찬다", "ability": "str"}})["structuredContent"]
+            "kind": "declare", "seat": "brin", "option": 1, "intent": "문을 \ud800 찬다"}})["structuredContent"]
         self.assertEqual(refused["status"], "failed_before_effect")
         # The reply cannot carry it either, so the refusal names the reply.
         self.assertIn("valid UTF-8", refused["result"]["reason"])
         self.assertNotIn("trpg/declarations", self.worker.lanes(self.worker.observe()))
         self.assertEqual([r["request_id"] for r in self.worker.requests()], [ask_id])
-        declared = self.worker.act("d-2", {"kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"})
+        declared = self.worker.act("d-2", {"kind": "declare", "seat": "brin", "option": 1, "intent": "문을 찬다"})
         self.assertEqual(declared["status"], "confirmed")
 
     def test_a_narration_with_text_the_log_cannot_keep_goes_to_the_operator_once(self):
@@ -595,7 +627,7 @@ class OverStdio(unittest.TestCase):
             self.assertTrue(reply["content"][0]["text"].startswith("the table's log cannot be read: line 2 of "),
                             reply["content"][0]["text"])
         refused = self.worker.call("lane_act", {"context": CONTEXT, "request_id": "d-1", "action": {
-            "kind": "declare", "seat": "brin", "intent": "문을 찬다", "ability": "str"}})["structuredContent"]
+            "kind": "declare", "seat": "brin", "option": 1, "intent": "문을 찬다"}})["structuredContent"]
         self.assertEqual((refused["status"], refused["output"]), ("failed_before_effect", {"rows": [], "coverage": []}))
         self.assertEqual(self.worker.rpc("ping", {})["result"], {})
 

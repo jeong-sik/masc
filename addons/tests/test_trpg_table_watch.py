@@ -27,6 +27,7 @@ from frames import Frames, Missing, Page, Unreadable  # noqa: E402
 
 from screen import EMPTY, FULL, RULE, WIDTH, lines, wide_letters  # noqa: E402
 from themes import FILE  # noqa: E402
+import trpg_table_scenes as scenes  # noqa: E402
 from watch import (  # noqa: E402
     LANE, NAME_SLOT, PAGE_LIMIT, PAGES, POLICY, SITE, Serving, Site, Unavailable, Watch, read_site,
 )
@@ -34,10 +35,8 @@ from watch import (  # noqa: E402
 PROMPTS = Prompts("You are the game master.")
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
-OPENING: dict[str, object] = {"narration": "축축한 지하 감옥.", "situation": "녹슨 자물쇠.", "dc": 13, "prompt": "무엇을 합니까?",
-           "effects": []}
-SECOND: dict[str, object] = {"narration": "문이 열린다.", "situation": "발소리.", "dc": 15, "prompt": "어디로 갑니까?",
-          "effects": []}
+OPENING = scenes.written("축축한 지하 감옥.", "녹슨 자물쇠.")
+SECOND = scenes.written("문이 열린다.", "발소리.")
 # A test that waits on the server gives up after this long.
 DEADLINE_SECONDS = 10
 
@@ -83,7 +82,7 @@ class Served(unittest.TestCase):
         self.port = int(screen.url.rsplit(":", 1)[1].rstrip("/"))
 
     def declare(self, seat: str, at: float) -> None:
-        outcome = self.flow.declare(seat, "문을 찬다", "str", at)
+        outcome = self.flow.declare(seat, 1, "문을 찬다", at)
         assert not isinstance(outcome, Refused), outcome
         self.flow.write(outcome)
 

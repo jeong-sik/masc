@@ -12,10 +12,10 @@ from typing import Mapping
 
 from answers import CHOICES_ONLY, WRITTEN
 from records import InvalidResult
-from rules import Ability
+from screen import stakes
 from table import OperatorAsk, Table
 
-INTENT, ABILITY = "intent", "ability"
+INTENT, OPTION = "intent", "option"
 CHOICE = "-choice"
 
 
@@ -30,18 +30,14 @@ class Choice:
 Words = Mapping[str, str]
 WORDS: Mapping[str, Words] = MappingProxyType({
     "ko": MappingProxyType({"refused": "낭독이 거절됐습니다", "retry": "다시 낭독을 청합니다",
-                            "end": "캠페인을 끝냅니다", "ability": "어떤 능력으로 합니까"}),
+                            "end": "캠페인을 끝냅니다", "option": "어느 길을 고릅니까"}),
     "en": MappingProxyType({"refused": "The narration was refused", "retry": "Ask for the narration again",
-                            "end": "End the campaign", "ability": "Which ability do you act with?"}),
+                            "end": "End the campaign", "option": "Which choice do you take?"}),
 })
 
 
 def words(table: Table, key: str) -> str:
     return WORDS.get(table.language, WORDS["en"])[key]
-
-
-def label(table: Table, ability: Ability) -> str:
-    return f"{ability.name.in_language(table.language)} ({ability.id})"
 
 
 def decision_questions(ask_id: str) -> tuple[str]:
@@ -50,8 +46,8 @@ def decision_questions(ask_id: str) -> tuple[str]:
 
 
 def operator_questions(ask_id: str) -> tuple[str, str]:
-    """The questions of an operator ask: what to do, then the ability."""
-    return (ask_id + INTENT, ask_id + ABILITY)
+    """The questions of an operator ask: what to do, then the choice."""
+    return (ask_id + INTENT, ask_id + OPTION)
 
 
 def decision_ask(table: Table) -> dict[str, object]:
@@ -69,15 +65,15 @@ def decision_ask(table: Table) -> dict[str, object]:
 
 def operator_ask(table: Table, ask: OperatorAsk) -> dict[str, object]:
     """Two questions to the operator's seat: what the character sets out to
-    do, in words, and the ability it does it with."""
+    do, in words, and the choice of the scene it takes, by its number."""
     member, scene = table.operator(), table.scene
     if member is None or scene is None:
         raise InvalidResult("the operator's seat is asked nothing")
-    intent_question, ability_question = operator_questions(ask.ask_id)
+    intent_question, option_question = operator_questions(ask.ask_id)
     return {"kind": "ask", "request_id": ask.ask_id, "questions": [
         {"question_id": intent_question, "header": member.name,
-         "prompt": f"{scene.prompt}\n\n{scene.situation}", "mode": "single", "free_text": WRITTEN, "choices": []},
-        {"question_id": ability_question, "header": member.name, "prompt": words(table, "ability"),
+         "prompt": scene.situation, "mode": "single", "free_text": WRITTEN, "choices": []},
+        {"question_id": option_question, "header": member.name, "prompt": words(table, "option"),
          "mode": "single", "free_text": CHOICES_ONLY,
-         "choices": [{"choice_id": ability.id, "label": label(table, ability), "description": None}
-                     for ability in table.ruleset.abilities]}]}
+         "choices": [{"choice_id": str(number), "label": option.text, "description": stakes(table, option)}
+                     for number, option in enumerate(scene.options, start=1)]}]}

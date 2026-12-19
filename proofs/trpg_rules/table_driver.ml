@@ -14,6 +14,17 @@
      K n die*n                   -> the score dealt dice give
      A hp delta most             -> the hit points after one change of delta
      L                           -> which assumptions the ruleset keeps
+     O n (gain danger hp)*n m (kind seat pick ok)*m k (seat hp most)*k
+                                 -> a round of choices: the goal and danger
+                                    tracks' rise, whether it is fair, each
+                                    character's wounds (a count, then each)
+                                    and whether it stands, and the seat that
+                                    takes each choice's item, or none. A
+                                    declaration of kind 0 rolled on [pick]
+                                    and [ok] is 1 when it succeeded; kind 1
+                                    held back, its pick and ok 0.
+     D k standing*k goal danger  -> the ending the tracks decide, or none;
+                                    standing is 1 for a character standing
      N goal danger idle gain_low gain_high danger_low danger_high hp_low hp_high
                                  -> whether the design is within the ruleset,
                                     and the ruleset it narrows to
@@ -118,6 +129,48 @@ let scores = function
       | _ -> failwith "more numbers than scores")
   | [] -> failwith "a count is missing"
 
+let rec offers_of = function
+  | gain :: danger :: hp :: rest -> { offer_gain = gain; offer_danger = danger; offer_hp = hp } :: offers_of rest
+  | [] -> []
+  | _ -> failwith "a choice holds three numbers"
+
+let rec declarations_of = function
+  | 0 :: seat :: pick :: ok :: rest -> Rolled (seat, pick, ok = 1) :: declarations_of rest
+  | 1 :: seat :: 0 :: 0 :: rest -> HeldBack seat :: declarations_of rest
+  | [] -> []
+  | _ -> failwith "a declaration is a kind, a seat, a pick and whether it succeeded"
+
+let rec party_of = function
+  | seat :: hp :: most :: rest -> ((seat, hp), most) :: party_of rest
+  | [] -> []
+  | _ -> failwith "a character holds three numbers"
+
+let decision_name = function
+  | Some GoalMet -> "goal_met"
+  | Some GoalMissed -> "goal_missed"
+  | Some PartyDown -> "party_down"
+  | None -> "none"
+
+let round_answer rs numbers =
+  let offers, rest = match numbers with count :: rest -> take (3 * count) rest | [] -> failwith "a count is missing" in
+  let offers = offers_of offers in
+  let ds, rest = match rest with count :: rest -> take (4 * count) rest | [] -> failwith "a count is missing" in
+  let ds = declarations_of ds in
+  let party, rest = match rest with count :: rest -> take (3 * count) rest | [] -> failwith "a count is missing" in
+  if rest <> [] then failwith "more numbers than the round holds";
+  let party = party_of party in
+  let wounded =
+    List.concat_map
+      (fun ((seat, _), _) ->
+        let taken = wounds offers seat ds in
+        string_of_int (List.length taken) :: List.map string_of_int taken)
+      party
+  in
+  [ string_of_int (goal_rise offers ds); string_of_int (danger_rise rs offers ds); flag (fair rs offers ds) ]
+  @ wounded
+  @ List.map flag (standing_after offers ds party)
+  @ List.mapi (fun i _ -> maybe (finder i ds)) offers
+
 let answer rs kind numbers =
   match (kind, numbers) with
   | "M", [ score ] -> [ maybe (modifier rs score) ]
@@ -134,6 +187,11 @@ let answer rs kind numbers =
   | "K", _ -> [ string_of_int (kept rs (dice numbers)) ]
   | "A", [ hp; delta; most ] -> [ string_of_int (affected hp delta most) ]
   | "L", [] -> List.map flag (kept_assumptions rs)
+  | "O", _ -> round_answer rs numbers
+  | "D", count :: rest -> (
+      match take count rest with
+      | standing, [ goal; danger ] -> [ decision_name (decided rs (List.map (fun s -> s = 1) standing) goal danger) ]
+      | _ -> failwith "an ending names whether each character stands and the two tracks")
   | "N", [ goal; danger; idle; gain_low; gain_high; danger_low; danger_high; hp_low; hp_high ] ->
       let d =
         {

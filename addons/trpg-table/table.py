@@ -11,10 +11,14 @@ from typing import Protocol, Sequence, assert_never, cast
 from records import Log as AppendOnlyLog
 from records import LogError
 
-from endings import Ending, Then, said
-from events import (CampaignOpened, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, Ended, Event,
-                    NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated,
-                    SeatJoined, Step, ThenSet, step_of_json, step_to_json)
+from endings import Ending, GoalMet, GoalMissed, PartyDown, Then, said
+from events import (CampaignOpened, Chose, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, Ended, Epilogue,
+                    Event, HeldBack, NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, Option,
+                    RoundClosed, SceneNarrated, SeatJoined, Step, Taken, ThenSet, step_of_json, step_to_json)
+from rounds import Decision as Decided
+from rounds import Offer, Rolled, danger_rise, decided, fair, finder, goal_rise, hp_after, wounds
+from rounds import HeldBack as Held
+from rounds import Taken as Counted
 from rules import Abilities, Character, Check, Ruleset, abilities_problem, character, dice_problem, max_hp
 
 FOLDER = "trpg-table"
@@ -25,8 +29,7 @@ class Scene:
     round_no: int
     narration: str
     situation: str
-    dc: int
-    prompt: str
+    options: tuple[Option, ...]
     at: float
 
 
@@ -35,9 +38,41 @@ class Declaration:
     round_no: int
     seat: str
     intent: str
-    ability: str | None
-    roll: Check | None
+    taken: Taken
     at: float
+
+    @property
+    def roll(self) -> Check | None:
+        """The dice the seat rolled, or None when it held back."""
+        match self.taken:
+            case Chose(_, roll):
+                return roll
+            case HeldBack():
+                return None
+            case _:
+                assert_never(self.taken)
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """What round `round_no` came to: how far each track rose, the hit points
+    each seat lost, and who found which item, in the order of the scene's
+    choices."""
+
+    round_no: int
+    goal: int
+    danger: int
+    lost: tuple[tuple[str, int], ...]
+    found: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Told:
+    """How the campaign ended, as the narrator told it."""
+
+    round_no: int
+    narration: str
+    epilogue: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +137,14 @@ class Table:
     at: float
     closed: bool
     resolving: bool
+    # The two tracks, the last round whose result is counted, what each counted round came to, the end
+    # the tracks or the party decided, and the story of that end.
+    goal_track: int
+    danger_track: int
+    settled: int
+    results: tuple[Result, ...]
+    decided: Decided | None
+    told: Told | None
 
     @property
     def scene(self) -> Scene | None:
@@ -137,9 +180,10 @@ class Table:
         return tuple(sorted(set(self.expected_seats()) - self.declared_seats()))
 
     def waiting_for(self) -> tuple[str, ...]:
-        """The seats the round waits for. Before the first scene and after the
-        campaign ended no round is played, and it waits for none."""
-        return () if self.ended is not None or self.scene is None else self.undeclared()
+        """The seats the round waits for. Before the first scene, once the end
+        is decided and after the campaign ended no round is played, and it
+        waits for none."""
+        return () if self.ended is not None or self.decided is not None or self.scene is None else self.undeclared()
 
     def complete(self) -> bool:
         """True when the table was opened with its party and every seat that
@@ -163,18 +207,27 @@ def step(table: Table, event: Event) -> Table:
         case CampaignOpened():
             raise LogError("a campaign is opened once, as the first line of the log")
         case NarrationRequested():
-            # The refusal stands until a scene is narrated: the model is told
-            # what was wrong with its last answer.
-            return replace(table, pending=Pending(event.request_id, event.round_no, table.characters), at=event.at)
+            # The first ask for the scene after a round counts what the round came to. The refusal
+            # stands until a scene is narrated: the model is told what was wrong with its last answer.
+            counted = settled(table) if due(table, event.round_no) else table
+            return replace(counted, pending=Pending(event.request_id, event.round_no, counted.characters),
+                           at=event.at)
         case SceneNarrated():
-            characters = table.characters
-            for effect in event.effects:
-                characters = tuple(c.affected(effect, table.max_hp_of(c)) if c.seat == effect.seat else c
-                                   for c in characters)
-            return replace(table, characters=characters,
-                           scenes=(*table.scenes, Scene(event.round_no, event.narration, event.situation,
-                                                        event.dc, event.prompt, event.at)),
+            if table.decided is not None:
+                raise LogError(f"the end of campaign {table.campaign_id} is decided: no scene follows it")
+            if event.round_no != table.round_no + 1:
+                raise LogError(f"scene {event.round_no} follows round {table.round_no}")
+            problem = scene_problem(table.ruleset, event.options)
+            if problem is not None:
+                raise LogError(f"scene {event.round_no}: {problem}")
+            return replace(table, scenes=(*table.scenes, Scene(event.round_no, event.narration, event.situation,
+                                                               event.options, event.at)),
                            pending=None, refusals=0, stall=None, resolving=False, at=event.at)
+        case Epilogue():
+            if table.decided is None:
+                raise LogError("an epilogue tells an end the tracks or the party decided, and none is")
+            return replace(table, told=Told(event.round_no, event.narration, event.epilogue), pending=None,
+                           stall=None, at=event.at)
         case NarrationRefused():
             # The operator's words stand until the scene is narrated, as the refusal does.
             words = None if table.stall is None else table.stall.words
@@ -189,30 +242,148 @@ def step(table: Table, event: Event) -> Table:
                 raise LogError("the operator wrote about a narration that was not refused")
             return replace(table, decision=None, stall=replace(table.stall, words=event.words), at=event.answered_at)
         case Declared():
-            if event.ability is not None and table.ruleset.ability(event.ability) is None:
-                raise LogError(f"{event.seat} declared with {event.ability}, which {table.ruleset.name} does not score")
-            problem = None if event.roll is None else dice_problem(table.ruleset, event.roll)
+            problem = declared_problem(table, event)
             if problem is not None:
-                raise LogError(f"{event.seat} declared with a roll that does not fit: {problem}")
+                raise LogError(f"{event.seat} declared in round {event.round_no}: {problem}")
             return replace(table, declarations=(*table.declarations, Declaration(
-                event.round_no, event.seat, event.intent, event.ability, event.roll, event.at)), at=event.at)
+                event.round_no, event.seat, event.intent, event.taken, event.at)), at=event.at)
         case OperatorAsked():
             return replace(table, operator_ask=OperatorAsk(event.ask_id, event.round_no), at=event.at)
         case OperatorAnswered():
             return replace(table, operator_ask=None, at=event.answered_at)
         case RoundClosed():
+            if table.decided is not None:
+                raise LogError(f"the end of campaign {table.campaign_id} is decided: no round closes after it")
             return replace(table, resolving=True, rounds_closed=table.rounds_closed + 1, at=event.at)
         case SeatJoined():
+            if table.decided is not None:
+                raise LogError(f"the end of campaign {table.campaign_id} is decided: nobody sits after it")
             scored(table.ruleset, event.seat, event.abilities)
             return replace(table, characters=(*table.characters, character(
                 table.ruleset, event.seat, event.name, event.operator, event.abilities)), at=event.at)
         case ThenSet():
             return replace(table, then=event.then, at=event.at)
         case Ended():
+            problem = ending_problem(table.decided, event.ending)
+            if problem is not None:
+                raise LogError(f"campaign {table.campaign_id} {problem}")
             return replace(table, ended=event.ending, pending=None, stall=None, decision=None, operator_ask=None,
                            resolving=False, at=event.at)
         case _:
             assert_never(event)
+
+
+def ending_of(decision: Decided) -> Ending:
+    match decision:
+        case Decided.GOAL_MET:
+            return GoalMet()
+        case Decided.GOAL_MISSED:
+            return GoalMissed()
+        case Decided.PARTY_DOWN:
+            return PartyDown()
+        case _:
+            assert_never(decision)
+
+
+def ending_problem(decision: Decided | None, ending: Ending) -> str | None:
+    """Why [ending] cannot end a campaign whose tracks decided [decision], or
+    None when it can. A decided end is the only end; an end only the tracks
+    or the party decide is never written otherwise."""
+    if decision is not None:
+        decided_ending = ending_of(decision)
+        return None if ending == decided_ending else f"was decided as {said(decided_ending)}, not {said(ending)}"
+    match ending:
+        case GoalMet() | GoalMissed() | PartyDown():
+            return f"ends as {said(ending)} only once the tracks or the party decide it"
+        case _:
+            return None
+
+
+def scene_problem(ruleset: Ruleset, options: tuple[Option, ...]) -> str | None:
+    """Why [options] are not choices a scene of [ruleset] offers, or None."""
+    offers = tuple(Offer(option.gain, option.danger, option.hp_delta) for option in options)
+    if not fair(ruleset, offers, ()):
+        return f"a choice's gain, danger or hit point change lies outside {ruleset.name}'s ranges"
+    for option in options:
+        if ruleset.ability(option.ability) is None:
+            return f"a choice rolls {option.ability}, which {ruleset.name} does not score"
+        if not ruleset.dc.holds(option.dc):
+            return f"a choice's difficulty {option.dc} lies outside {ruleset.dc}"
+    return None
+
+
+def declared_problem(table: Table, event: Declared) -> str | None:
+    """Why [event] is not a declaration this table takes, or None: one for
+    each seat at the table that can act, in the round its scene asks, on one
+    of that scene's choices and rolled at the choice's difficulty. Only the
+    operator's seat holds back."""
+    if table.decided is not None:
+        return "the end of the campaign is decided"
+    if table.scene is None or event.round_no != table.round_no:
+        return f"the table is at round {table.round_no}"
+    member = table.member(event.seat)
+    if member is None:
+        return "the seat is not at the table"
+    if member.down:
+        return "the seat is down"
+    if event.seat in table.declared_seats():
+        return "the seat already declared"
+    match event.taken:
+        case Chose(option, roll):
+            if not 1 <= option <= len(table.scene.options):
+                return f"scene {table.round_no} offers no choice {option}"
+            if roll.dc != table.scene.options[option - 1].dc:
+                return f"the roll's difficulty {roll.dc} is not choice {option}'s"
+            problem = dice_problem(table.ruleset, roll)
+            return None if problem is None else f"the roll does not fit: {problem}"
+        case HeldBack():
+            return None if member.operator else "only the operator's seat holds back"
+        case _:
+            assert_never(event.taken)
+
+
+def due(table: Table, round_no: int) -> bool:
+    """Whether asking for scene [round_no] counts the round before it: the
+    first ask after the round's scene, and never twice."""
+    return table.scene is not None and round_no == table.round_no + 1 and table.settled < table.round_no
+
+
+def counted(declaration: Declaration) -> Counted:
+    match declaration.taken:
+        case Chose(option, roll):
+            return Rolled(declaration.seat, option - 1, roll.success)
+        case HeldBack():
+            return Held(declaration.seat)
+        case _:
+            assert_never(declaration.taken)
+
+
+def settled(table: Table) -> Table:
+    """The table once what its last round came to is counted (rounds.py):
+    the hit points and items of each seat, the two tracks, and the end they
+    decide, if any."""
+    scene = table.scene
+    if scene is None:
+        raise ValueError("no round is played before the first scene")
+    offers = tuple(Offer(option.gain, option.danger, option.hp_delta) for option in scene.options)
+    taken = tuple(counted(d) for d in table.declarations if d.round_no == scene.round_no)
+    found = tuple((seat, option.item) for pick, option in enumerate(scene.options)
+                  if option.item is not None and (seat := finder(pick, taken)) is not None)
+    lost: list[tuple[str, int]] = []
+    characters: list[Character] = []
+    for member in table.characters:
+        hp = hp_after(member.hp, table.max_hp_of(member), wounds(offers, member.seat, taken))
+        if hp != member.hp:
+            lost.append((member.seat, member.hp - hp))
+        items = tuple(item for seat, item in found if seat == member.seat)
+        characters.append(replace(member, hp=hp, items=(*member.items, *items)))
+    goal = table.goal_track + goal_rise(offers, taken)
+    danger = table.danger_track + danger_rise(table.ruleset.tracks, offers, taken)
+    standing = tuple(not member.down for member in characters)
+    result = Result(scene.round_no, goal - table.goal_track, danger - table.danger_track, tuple(lost), found)
+    return replace(table, characters=tuple(characters), goal_track=goal, danger_track=danger,
+                   settled=scene.round_no, results=(*table.results, result),
+                   decided=decided(table.ruleset.tracks, standing, goal, danger))
 
 
 def scored(ruleset: Ruleset, seat: str, abilities: Abilities) -> None:
@@ -236,7 +407,8 @@ def opened(first: Event) -> Table:
                   language=first.language, seed=first.seed,
                   ruleset=first.ruleset, theme=first.theme, characters=first.characters, scenes=(), declarations=(),
                   pending=None, refusals=0, rounds_closed=0, narrations_refused=0, stall=None, decision=None,
-                  operator_ask=None, ended=None, opened_at=first.at, at=first.at, closed=closed, resolving=False)
+                  operator_ask=None, ended=None, opened_at=first.at, at=first.at, closed=closed, resolving=False,
+                  goal_track=0, danger_track=0, settled=0, results=(), decided=None, told=None)
     for member in first.characters:
         scored(table.ruleset, member.seat, member.abilities)
     return table

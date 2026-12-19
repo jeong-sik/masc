@@ -1,63 +1,110 @@
 {
   "type": "object",
-  "description": "One scene of the table: how the declared actions turned out, and what the party faces now.",
-  "additionalProperties": false,
-  "required": [
-    "narration",
-    "situation",
-    "dc",
-    "prompt",
-    "effects"
-  ],
-  "properties": {
-    "narration": {
-      "type": "string",
-      "minLength": 1,
-      "description": "What happened as the party acted, or the opening of the story when nobody has acted yet."
-    },
-    "situation": {
-      "type": "string",
-      "minLength": 1,
-      "description": "What the party faces now: the thing the next check is about."
-    },
-    "dc": {
-      "type": "integer",
-      "minimum": 5,
-      "maximum": 30,
-      "description": "The difficulty class of the check the party faces."
-    },
-    "prompt": {
-      "type": "string",
-      "minLength": 1,
-      "description": "One question each character now answers with what they set out to do."
-    },
-    "effects": {
-      "type": "array",
-      "description": "What the scene cost or gave each seat. At most one entry per seat, naming only seats at the table. Empty when nobody has acted yet.",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "seat"
-        ],
-        "properties": {
-          "seat": {
-            "type": "string",
-            "minLength": 1
-          },
-          "hp_delta": {
-            "type": "integer",
-            "minimum": -10,
-            "maximum": 0,
-            "description": "Hit points the seat lost in this scene. Leave it out when the seat lost none."
-          },
-          "item": {
-            "type": "string",
-            "minLength": 1,
-            "description": "An item the seat gained in this scene, if any."
+  "description": "One answer of the narrator: a scene with the choices the party has now, or, once the campaign's end is decided, how it ended.",
+  "oneOf": [
+    {
+      "type": "object",
+      "title": "Scene",
+      "description": "What the last round came to, told as a story, and the choices the party has now.",
+      "additionalProperties": false,
+      "required": [
+        "narration",
+        "situation",
+        "options"
+      ],
+      "properties": {
+        "narration": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What happened as the party acted, as the request counts it, or the opening of the story when nobody has acted yet."
+        },
+        "situation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the party faces now."
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "description": "The choices the party has now. Two of them roll different abilities, and no two hold the same numbers and item.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text",
+              "ability",
+              "dc",
+              "gain",
+              "hp_delta",
+              "danger"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What a character does, in one line."
+              },
+              "ability": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The ability the choice rolls, by its id."
+              },
+              "dc": {
+                "type": "integer",
+                "minimum": 5,
+                "maximum": 30,
+                "description": "How hard the check is."
+              },
+              "gain": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3,
+                "description": "How far a success moves the goal track."
+              },
+              "hp_delta": {
+                "type": "integer",
+                "minimum": -10,
+                "maximum": 0,
+                "description": "Hit points a seat that fails loses."
+              },
+              "danger": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3,
+                "description": "How far a failure moves the danger track."
+              },
+              "item": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What a success finds. Leave it out when the choice finds nothing."
+              }
+            }
           }
         }
       }
+    },
+    {
+      "type": "object",
+      "title": "Epilogue",
+      "description": "How the campaign ended, once the request says its end is decided.",
+      "additionalProperties": false,
+      "required": [
+        "narration",
+        "epilogue"
+      ],
+      "properties": {
+        "narration": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the last round came to, as the request counts it."
+        },
+        "epilogue": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How the story ends, by the end the request names."
+        }
+      }
     }
-  }
+  ]
 }

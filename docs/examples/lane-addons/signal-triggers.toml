@@ -1,8 +1,10 @@
-# Multi-protocol Patchbay Signal Triggers installation example.
+# The Signal Triggers package this server carries. Put this file in
+# .masc/config/lane-addons/ and run `masc carried-addon-setup --declared`,
+# which writes the packages the declarations name.
 # Each [[webhooks]] entry exposes a dedicated Patchbay jack (addon:signals/signal-triggers.out.<port>).
 id = "signal-triggers"
 run_id = "signals"
-manifest_path = "../../../addons/signal-triggers/lane.toml"
+package = "signal-triggers"
 operator_authority = true
 
 [[webhooks]]

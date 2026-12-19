@@ -45,7 +45,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 ### 서버가 가진 패키지
 
 `package = "candle-appraiser"`처럼 이름을 적으면 서버 빌드가 함께 가진 패키지를 쓴다.
-이름은 여섯이다.
+이름은 일곱이다.
 
 | 이름 | 실행 방식 | 싣는 파일 |
 |---|---|---|
@@ -54,6 +54,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 | `webhook` | `host_process`, `masc-addon-worker webhook` | `addons/webhook/lane.toml` |
 | `camera` | `host_process`, `masc-addon-worker camera` | `addons/camera/lane.toml` |
 | `operator-quiz` | `host_process`, `masc-addon-worker operator-quiz` | `addons/operator-quiz/lane.toml`과 `schemas/` 아래 `.json` 파일 |
+| `signal-triggers` | `host_process`, `masc-addon-worker signal-triggers` | `addons/signal-triggers/lane.toml` |
 
 서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.
 `<revision>`은 그 서버 빌드가 가진 manifest의 값이다.
@@ -75,7 +76,7 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 - DOS·MSX `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
   worker를 masc 옆에 깐 실행에서만 이 옵션을 준다. 옵션이 없으면 이름만 한 줄 적고 건너뛴다.
   worker를 깔지 않은 설치가 새 패키지를 옛 worker와 짝짓지 않게 하려는 것이다.
-- `webhook`·`camera`·`operator-quiz`는 옵션 없이 쓴다. 이 셋을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
+- `webhook`·`camera`·`operator-quiz`·`signal-triggers`는 옵션 없이 쓴다. 이 넷을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
 
 - 폴더가 없으면 패키지가 설치되지 않았다고 거절한다.
 - 파일이 빠졌거나, 더 있거나, 바이트가 다르면 그 파일 이름을 적어 거절한다.

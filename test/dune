@@ -5196,7 +5196,7 @@
  ; Shipped manifests and their checked-in declarations are read as files;
  ; the relative manifest_path in each example resolves inside _build.
  (deps ../docs/examples/lane-addons/webhook.toml ../docs/examples/lane-addons/camera.toml
-       ../addons/signal-triggers/lane.toml ../docs/examples/lane-addons/signal-triggers.toml
+       ../docs/examples/lane-addons/signal-triggers.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ; The DOS and MSX host manifests are compared with their lane.toml.
        ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml

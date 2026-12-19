@@ -637,7 +637,8 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
                | Lane_addon_carried.Dos_machine_host | Lane_addon_carried.Msx_machine_host ->
                    check string (name ^ " is the host variant of the package its manifest declares")
                      (package.id ^ "-host") name
-               | Lane_addon_carried.Webhook | Lane_addon_carried.Camera | Lane_addon_carried.Operator_quiz ->
+               | Lane_addon_carried.Webhook | Lane_addon_carried.Camera | Lane_addon_carried.Operator_quiz
+               | Lane_addon_carried.Signal_triggers ->
                    check string (name ^ " declares its own id") name package.id
                | Lane_addon_carried.Candle_appraiser -> failf "%s: expected a container package" name);
               (* Every install puts masc-addon-worker beside masc, so only the
@@ -1612,9 +1613,23 @@ let operator_quiz_worker_speaks_the_host_contract () = with_directory (fun _root
    | [Lane_addon_host_request.Read_records {source_id = "board"; start = Lane_addon_records.Since _; _}] -> ()
    | _ -> fail "the first request of a session reads the granted Board since the quiz began"))
 
-let shipped_signal_triggers_package_and_catalog () = with_directory (fun root packages _directory ->
-  let declaration = load_in_repository ~path:(repo_file "docs/examples/lane-addons/signal-triggers.toml") |> unwrap in
+(* The signal-triggers example names the carried package too; its worker is
+   masc-addon-worker, looked up beside MASC. *)
+let shipped_signal_triggers_package_and_catalog () = with_directory (fun root packages directory ->
+  let path = Filename.concat directory "signal-triggers.toml" in
+  write path (In_channel.with_open_bin (repo_file "docs/examples/lane-addons/signal-triggers.toml") In_channel.input_all);
+  (match load_declaration ~path with
+   | Ok _ -> fail "a signal-triggers package that is not installed was accepted"
+   | Error message ->
+       check bool "the refusal names the setup" true (contains message "masc carried-addon-setup writes it"));
+  let folder = place_carried packages Lane_addon_carried.Signal_triggers in
+  let declaration = load_declaration ~path |> unwrap in
   check string "signal-triggers package identity" "signal-triggers" declaration.package.id;
+  check (list string) "the worker is masc-addon-worker" ["masc-addon-worker"; "signal-triggers"]
+    declaration.package.command;
+  check bool "looked up beside MASC" true (match declaration.package.execution with
+    | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
+    | Lane_addon_types.Container _ -> false);
   check bool "signal-triggers is dynamic port package" true
     (Lane_webhook_config.is_dynamic_port_package declaration.package.id);
   check (option string) "signal-triggers send action" (Some "send") declaration.package.action_tool;
@@ -1627,9 +1642,8 @@ let shipped_signal_triggers_package_and_catalog () = with_directory (fun root pa
       "websocket";
     ]
     (List.map fst declaration.package.outputs |> List.sort String.compare);
-  let folder = Filename.concat packages "signal-triggers-0.1.0" in Unix.mkdir folder 0o700;
-  let path = Filename.concat folder "lane.toml" in
-  write path (In_channel.with_open_bin (repo_file "addons/signal-triggers/lane.toml") In_channel.input_all);
+  check bool "the carried folder is signal-triggers-0.2.0-<digest>" true
+    (String.starts_with ~prefix:"signal-triggers-0.2.0-" (Filename.basename folder));
   let catalog = Lane_addon_catalog.discover ~base_path:root ~root:packages ~load_package:(fun ~path ->
     Lane_addon_manifest.load ~path |> Result.map (fun (package:Lane_addon_types.package) ->
       {Lane_addon_catalog.id=package.id;title=package.title;revision=package.revision;

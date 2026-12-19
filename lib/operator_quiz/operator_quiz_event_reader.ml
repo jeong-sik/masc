@@ -1,7 +1,5 @@
 module Field = Addon_records.Field
-module Grant = Addon_records.Grant
 module Json = Addon_records.Json
-module Source = Addon_records.Source
 open Operator_quiz_parts
 open Operator_quiz_event
 
@@ -14,9 +12,25 @@ let all read items =
     | item :: rest -> let* item = read item in go (item :: done_) rest in
   go [] items
 
-let an_object value label =
+let rec each check = function
+  | [] -> Ok ()
+  | value :: rest -> let* () = check value in each check rest
+
+(* Python's json.loads keeps the last of two equal keys, so a kept object
+   holding one would read as another value than the line wrote, and could
+   not be written back. Refused at every depth. *)
+let rec distinct_keys label value =
   match value with
-  | `Assoc fields -> Ok fields
+  | `Assoc fields ->
+    (match Json.repeated (List.map fst fields) with
+     | Some key -> refuse (label ^ " names " ^ key ^ " twice")
+     | None -> each (distinct_keys label) (List.map snd fields))
+  | `List values -> each (distinct_keys label) values
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Ok ()
+
+let kept_object value label =
+  match value with
+  | `Assoc fields -> let* () = distinct_keys label value in Ok fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> refuse (label ^ " must be an object")
 
 let an_array value label =
@@ -65,7 +79,7 @@ let author_context_recorded fields =
 
 let posed fields =
   let get = Field.get fields in
-  let* question = an_object (get "question") "posed.question" in
+  let* question = kept_object (get "question") "posed.question" in
   let* sources = an_array (get "sources") "posed.sources" in
   let* session_id = Field.text (get "session_id") "session_id" in
   let* ask_id = Field.text (get "ask_id") "ask_id" in
@@ -79,7 +93,7 @@ let posed fields =
 let answer_received fields =
   let get = Field.get fields in
   let* answers = an_array (get "answers") "answer_received.answers" in
-  let* responder = an_object (get "responder") "answer_received.responder" in
+  let* responder = kept_object (get "responder") "answer_received.responder" in
   let* ask_id = Field.text (get "ask_id") "ask_id" in
   let* answers = all Answer.of_json answers in
   let* answered_at = Field.number (get "answered_at") "answered_at" in

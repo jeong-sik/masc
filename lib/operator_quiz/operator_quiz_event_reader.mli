@@ -9,4 +9,6 @@ val of_json : Yojson.Safe.t -> (Operator_quiz_event.t, Operator_quiz_parts.log_e
     of [quiz_log.py]. Two rules are stricter than Python's: [output] must
     name an exact output of the package, where Python took any non-blank
     text, and an object naming a key twice is refused, where Python kept
-    the last. *)
+    the last: the event itself, and every object at any depth inside
+    [posed.question] and [answer_received.responder], the two fields kept
+    as written (["posed.question names header twice"]). *)

@@ -232,6 +232,29 @@ let a_session_names_the_grants_it_reads_exactly () =
       {|[{"source_id":"board","kind":"board","paths":[]},{"source_id":"board","kind":"board","paths":[]}]|};
       "no grant", "[]" ]
 
+(* Python kept the last of two equal keys. The question and the responder
+   are kept as written, so one naming a key twice at any depth does not
+   read, and is not written. *)
+let a_kept_object_naming_a_key_twice_does_not_read dir =
+  let log = Q.Log.create dir in
+  ok "append" (Q.Log.append log [ opened () ]);
+  let choices = json {|[{"choice_id":"a","label":"Facts","label":"Plans","description":null}]|} in
+  let twice_in_choices = List.map (function "choices", _ -> "choices", choices | field -> field) question in
+  let answer responder =
+    E.Answer_received { ask_id = "ask-1"; answers = [ { P.Answer.question_id = "q1"; response = P.Response.Chose [ "a" ] } ];
+                        responder; answered_at = 2.0 } in
+  List.iter (fun (expected, events) ->
+    write_file (Q.Log.path log)
+      (String.concat "" (List.map (fun event -> Yojson.Safe.to_string (E.to_json event) ^ "\n") (opened () :: events)));
+    let problem = refused expected (Q.Log.read (Q.Log.create dir)) in
+    Alcotest.(check bool) problem true (contains problem expected && contains problem "line 2");
+    ignore (refused ("append: " ^ expected) (Q.Log.append log events)))
+    [ "posed.question names header twice",
+      [ posed_with ~question:(question @ [ "header", `String "last" ]) (P.Key.Choices [ "a" ]) ];
+      "posed.question names label twice", [ posed_with ~question:twice_in_choices (P.Key.Choices [ "a" ]) ];
+      "answer_received.responder names surface twice",
+      [ answer [ "client", json {|{"surface":"tui","surface":"web"}|} ] ] ]
+
 let an_event_that_would_not_read_back_is_not_written dir =
   let log = Q.Log.create dir in
   ignore (refused "no question" (Q.Log.append log [ opened ~questions:0 () ]));
@@ -361,6 +384,8 @@ let () =
         Alcotest.test_case "a lesson event is an unknown event" `Quick a_lesson_event_is_an_unknown_event;
         Alcotest.test_case "a session names the grants it reads exactly" `Quick
           a_session_names_the_grants_it_reads_exactly;
+        Alcotest.test_case "a kept object naming a key twice does not read" `Quick
+          (with_dir a_kept_object_naming_a_key_twice_does_not_read);
         Alcotest.test_case "an event that would not read back is not written" `Quick
           (with_dir an_event_that_would_not_read_back_is_not_written) ];
       "sessions",

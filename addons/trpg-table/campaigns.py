@@ -55,7 +55,13 @@ class Play:
     """Any other write: a declaration, a round closed, a narration, an operator's answer."""
 
 
-Request = Open | Finish | Play
+@dataclass(frozen=True, slots=True)
+class Picture:
+    """The picture of a scene the campaign asked one for, drawn or refused.
+    It comes after its scene, so it may come after the end too."""
+
+
+Request = Open | Finish | Play | Picture
 
 
 def transition(state: State, request: Request) -> State | None:
@@ -67,18 +73,24 @@ def transition(state: State, request: Request) -> State | None:
             return None  # no campaign to end
         case Empty(), Play():
             return None  # no campaign to play
+        case Empty(), Picture():
+            return None  # no scene was asked a picture
         case Playing(), Open():
             return None  # one campaign at a time
         case Playing(number), Finish(ending):
             return Over(number, ending)
         case Playing(), Play():
             return state
+        case Playing(), Picture():
+            return state  # a picture plays nothing
         case Over(number, _), Open():
             return Playing(number + 1)
         case Over(), Finish():
             return None  # an ended campaign stays ended
         case Over(), Play():
             return None  # an ended campaign takes no event
+        case Over(), Picture():
+            return state  # the pictures of its scenes, and it stays ended
         case _:
             assert_never((state, request))
 

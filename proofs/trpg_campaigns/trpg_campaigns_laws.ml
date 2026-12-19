@@ -51,6 +51,7 @@ type request =
 | Open
 | Finish of ending
 | Play
+| Picture
 
 (** val step : state -> request -> state option **)
 
@@ -60,17 +61,20 @@ let step t r =
     (match r with
      | Open -> Some (Playing (Stdlib.Int.succ 0))
      | Finish _ -> None
-     | Play -> None)
+     | Play -> None
+     | Picture -> None)
   | Playing n ->
     (match r with
      | Open -> None
      | Finish e -> Some (Over (n, e))
-     | Play -> Some (Playing n))
-  | Over (n, _) ->
+     | Play -> Some (Playing n)
+     | Picture -> Some (Playing n))
+  | Over (n, e) ->
     (match r with
      | Open -> Some (Playing (Stdlib.Int.succ n))
      | Finish _ -> None
-     | Play -> None)
+     | Play -> None
+     | Picture -> Some (Over (n, e)))
 
 (** val next : state -> request -> state **)
 

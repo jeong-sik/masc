@@ -2723,8 +2723,10 @@ specifies them. The Add-on is empty, playing campaign `n` or over with
 campaign `n` ended. `step` writes out every pair of a state and a request.
 While a campaign is played a new one is refused; an empty Add-on or one whose
 campaign ended takes one, numbered one past the last. An ended campaign keeps
-its ending and takes no write but a new campaign, and an empty Add-on takes
-nothing but a new campaign. The number never falls, and a campaign opened
+its ending and takes no write but a new campaign or a picture of its scenes,
+and an empty Add-on takes nothing but a new campaign. A picture, drawn or
+refused, leaves the state as it was, so the last pictures may come after the
+end. The number never falls, and a campaign opened
 after any requests takes a number past every campaign before them, so no two
 campaigns share one.
 

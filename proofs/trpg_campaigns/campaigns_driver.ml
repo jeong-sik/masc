@@ -19,7 +19,7 @@
                                       -> the points of an ended campaign
 
    A state is "empty", "playing n" or "over n ending". A request is "open",
-   "play" or "finish ending". An ending is "goal_met", "goal_missed",
+   "play", "picture" or "finish ending". An ending is "goal_met", "goal_missed",
    "party_down", "stopped_by_operator" or "broken cause", and a cause is
    "operator_answer_unkeepable", "decision_unanswered",
    "narration_request_unfit" or "narration_answer_unkeepable". A then is
@@ -81,6 +81,7 @@ let flag_of = function
 let request_of = function
   | [ "open" ] -> Open
   | [ "play" ] -> Play
+  | [ "picture" ] -> Picture
   | "finish" :: ending -> Finish (ending_of ending)
   | words -> failwith ("no such request: " ^ String.concat " " words)
 

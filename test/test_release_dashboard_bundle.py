@@ -204,7 +204,9 @@ class Distribution(unittest.TestCase):
                      "masc-exec-ssh-bootstrap-" + self.arch,
                      "masc-native-addon-launcher-" + self.arch,
                      "masc-browser-addon-worker-" + self.arch,
-                     "masc-addon-worker-" + self.arch]:
+                     "masc-addon-worker-" + self.arch,
+                     "masc-codex-walk-hook-" + self.arch,
+                     "masc-codex-walk-probe-" + self.arch]:
             shutil.copy2(self.binary, mirror / name)
         companions = [(name, self.binary) for name in sorted(bundle.COMPANIONS)]
         runtime = None
@@ -324,8 +326,10 @@ class Distribution(unittest.TestCase):
         # The browser Add-on runs the worker found on PATH and the launcher found
         # beside the real masc first, then on PATH (#45119): both land in the
         # prefix, and the launcher sits beside the installed release's masc.
-        # masc-addon-worker is found only beside the real masc.
-        for program in ("masc-native-addon-launcher", "masc-browser-addon-worker", "masc-addon-worker"):
+        # masc-addon-worker is found only beside the real masc, and so are
+        # the hook and the probe a walk on Codex runs.
+        for program in ("masc-native-addon-launcher", "masc-browser-addon-worker", "masc-addon-worker",
+                        "masc-codex-walk-hook", "masc-codex-walk-probe"):
             self.assertTrue(os.access(self.prefix / program, os.X_OK), program)
             self.assertEqual((self.prefix / program).resolve().parent, installed.parent, program)
         bundle.verify_tree(installed.parent, self.asset)

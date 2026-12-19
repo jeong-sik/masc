@@ -26,7 +26,8 @@ TRANSACTION = ".masc-install-transaction"
 COMPANIONS = {"masc-tui", "masc-deployment-preflight-helper",
               "masc-check-runtime-deployment-preflight", "masc-exec-ssh-bootstrap",
               "masc-native-addon-launcher",
-              "masc-browser-addon-worker", "masc-addon-worker"}
+              "masc-browser-addon-worker", "masc-addon-worker",
+              "masc-codex-walk-hook", "masc-codex-walk-probe"}
 
 
 def runtime_members(archive):

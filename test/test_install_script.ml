@@ -401,6 +401,12 @@ let stage_release_mirror base_path =
   let addon_worker = Filename.concat dir ("masc-addon-worker-" ^ suffix) in
   unlink_if_exists addon_worker;
   Unix.symlink (Unix.realpath (real_masc_binary ())) addon_worker;
+  let codex_walk_hook = Filename.concat dir ("masc-codex-walk-hook-" ^ suffix) in
+  unlink_if_exists codex_walk_hook;
+  Unix.symlink (Unix.realpath (real_masc_binary ())) codex_walk_hook;
+  let codex_walk_probe = Filename.concat dir ("masc-codex-walk-probe-" ^ suffix) in
+  unlink_if_exists codex_walk_probe;
+  Unix.symlink (Unix.realpath (real_masc_binary ())) codex_walk_probe;
   (* The installer places but does not execute the guest shim. As with the
      companion fixtures, reuse the test binary bytes and retain the production
      asset name so missing-shim failures cannot hide wizard behavior. *)
@@ -483,7 +489,9 @@ with tarfile.open(archive, 'w:gz') as output:
       ; "masc-exec-ssh-bootstrap", ssh_bootstrap
       ; "masc-native-addon-launcher", addon_launcher
       ; "masc-browser-addon-worker", browser_addon_worker
-      ; "masc-addon-worker", addon_worker ]
+      ; "masc-addon-worker", addon_worker
+      ; "masc-codex-walk-hook", codex_walk_hook
+      ; "masc-codex-walk-probe", codex_walk_probe ]
   in
   let package_command =
     String.concat " "
@@ -552,7 +560,9 @@ let install_real_masc_binary prefix mirror_dir =
     ; "masc-exec-ssh-bootstrap", "masc-exec-ssh-bootstrap-" ^ suffix
     ; "masc-native-addon-launcher", "masc-native-addon-launcher-" ^ suffix
     ; "masc-browser-addon-worker", "masc-browser-addon-worker-" ^ suffix
-    ; "masc-addon-worker", "masc-addon-worker-" ^ suffix ]
+    ; "masc-addon-worker", "masc-addon-worker-" ^ suffix
+    ; "masc-codex-walk-hook", "masc-codex-walk-hook-" ^ suffix
+    ; "masc-codex-walk-probe", "masc-codex-walk-probe-" ^ suffix ]
     |> List.map (fun (name, asset) -> (name, Filename.concat mirror_tag_dir asset))
   in
   let companion_args =

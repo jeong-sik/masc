@@ -21,6 +21,7 @@
 #     masc-deployment-preflight-helper-<arch>,
 #     masc-check-runtime-deployment-preflight-<arch>
 #     masc-exec-ssh-bootstrap-<arch>
+#     masc-codex-walk-hook-<arch>, masc-codex-walk-probe-<arch>
 #   arch is the release arch label (e.g. linux-x64, linux-arm64, macos-arm64)
 #   and must match the host so install.sh's detect_asset resolves to it.
 set -euo pipefail
@@ -45,6 +46,8 @@ ASSETS=(
   "masc-native-addon-launcher-$ARCH"
   "masc-browser-addon-worker-$ARCH"
   "masc-addon-worker-$ARCH"
+  "masc-codex-walk-hook-$ARCH"
+  "masc-codex-walk-probe-$ARCH"
   "masc-dashboard-$ARCH.tar.gz"
   "masc-release-dashboard-bundle-$ARCH.py"
   "masc-runtime-$ARCH.tar.gz"
@@ -123,7 +126,7 @@ case "$ARCH" in
   macos-*) PATH="$(dirname "$(readlink "$prefix/masc")")/python/bin:$PATH"; export PATH ;;
 esac
 
-for a in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker; do
+for a in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker masc-codex-walk-hook masc-codex-walk-probe; do
   [ -x "$prefix/$a" ] || { echo "install-smoke: installer did not place $a" >&2; exit 1; }
 done
 echo "install-smoke: installer placed all required executables"

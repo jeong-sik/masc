@@ -49,3 +49,4 @@ proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_add
 proofs/patchbay_addon_chain	MascPatchbayAddonChain	PatchbayAddonChainLaws.v	patchbay_addon_chain_laws	lib/patchbay_addon_chain_laws	21
 proofs/trpg_rules	MascTrpgRules	TrpgRulesLaws.v	trpg_rules_laws	proofs/trpg_rules	14
 proofs/reasoning_replay	MascReasoningReplay	ReasoningReplayLaws.v	reasoning_replay_laws	lib/reasoning_replay_laws	15
+proofs/trpg_campaigns	MascTrpgCampaigns	TrpgCampaignsLaws.v	trpg_campaigns_laws	proofs/trpg_campaigns	13

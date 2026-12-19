@@ -14,6 +14,14 @@ val parse_binding_fields :
   (Runtime_schema.binding list, parse_error list) result
 (** Read one explicit binding table, including the bindings it expands into. *)
 
+val parse_model_sets :
+  declared_models:string list ->
+  Otoml.t ->
+  ((string * string list) list, parse_error list) result
+(** Each [model_sets.<name>] with the model ids it lists, an entry with
+    [efforts] spelled as one id per effort. A listed id outside
+    [declared_models] is refused. *)
+
 val parse_bindings :
   declared_models:string list ->
   Otoml.t ->

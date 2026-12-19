@@ -23,8 +23,8 @@ val add :
     alone is not taken as a sign-in. The rows are appended inside the config
     write lock, with the raw save's validation, and the answer names the
     provider and the runtimes added. A home some provider declares already,
-    or a model table of it that a removed account left, is refused with
-    409. *)
+    or a model table of it that runtime.toml declares already, is refused
+    with 409. *)
 
 module For_testing : sig
   val signed_in_reference :

@@ -24,8 +24,8 @@ let error_message = function
     Printf.sprintf "The provider %s declares this account already." provider_id
   | Model_declared model_key ->
     Printf.sprintf
-      "runtime.toml declares the model %s of this account already, which a removed account \
-       leaves behind. Remove that model table, then add the account."
+      "runtime.toml declares the model %s of this account already. Remove that model table, \
+       then add the account."
       model_key
 
 type t =

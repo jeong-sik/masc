@@ -11,9 +11,6 @@ type filter
 val filter : string -> filter option
 (** [None] when the text is empty once stripped. *)
 
-val target : filter -> string
-(** The text stripped, as the signal names it. *)
-
 type processes
 (** Process ids with their command names. *)
 

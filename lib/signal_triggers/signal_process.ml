@@ -3,8 +3,6 @@ type filter = { target : string; needle : string }
 let filter text =
   match Signal_text.strip text with "" -> None | target -> Some { target; needle = Signal_text.lower target }
 
-let target filter = filter.target
-
 module Pids = Map.Make (Int)
 
 type processes = string Pids.t

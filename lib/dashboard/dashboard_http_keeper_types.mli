@@ -48,16 +48,5 @@ val latest_receipt_ts_of_keeper_rows :
 
 val nonempty_string_opt : string -> string option
 val percentile_sorted_float : float array -> float -> float
-val keeper_decisions_dashboard_surface : string
-(** Surface identifier for the keeper-decisions read model. *)
-
-(** {1 K2 decisions feed helpers} *)
-
-val k2_feed_limit : int -> int
-(** Pure: clamp the feed limit to [1, 200]. *)
-
 val decision_tail_max_bytes : int
 (** Maximum bytes one dashboard read takes from a Keeper's active decision log. *)
-
-val keeper_decisions_retention_json : keeper_count:int -> Yojson.Safe.t
-(** Pure: retention metadata JSON for the keeper-decisions feed. *)

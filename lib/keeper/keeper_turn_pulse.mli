@@ -73,11 +73,20 @@ val record :
 val get : base_path:string -> keeper_name:string -> pulse option
 (** [None] when the keeper was neither seeded nor recorded. *)
 
+val window_first_slot : now:float -> int
+(** The start of the first of the 48 half-hour slots that end with
+    [slot_start now]: the window {!turns_in_window} counts and the dashboard
+    draws. *)
+
 val turns_in_window : now:float -> pulse -> int
 (** Count [ok + failed] turns across the 48 half-hour slots ending at
     [slot_start now] ({!window_seconds}). Slots older than that window or
     stamped after [slot_start now] do not count, so a keeper that has been
     quiet for more than a day reports [0] rather than its last active day. *)
+
+val failed_in_window : now:float -> pulse -> int
+(** The [failed] turns of the same slots {!turns_in_window} counts: what a
+    Pulse fail chip shows for the keeper. *)
 
 val recent_turns_json : base_path:string -> keeper_name:string -> Yojson.Safe.t
 (** A keeper row's [recent_turns] field: [{known_since, slots}] with one
@@ -103,5 +112,30 @@ val seed_from_decision_log :
     [None]. *)
 
 val seed_all_from_decision_logs : ?now:float -> config:Workspace.config -> unit -> unit
+
+(** One line of a decision log's tail, as {!read_decision_logs} hands it to
+    its reader. *)
+type tail_line =
+  | Unparsable_line  (** Not a JSON object. *)
+  | Row of { fields : (string * Yojson.Safe.t) list; at : float option }
+      (** A JSON object's fields. [at] is its [ts_unix], when it has one. *)
+
+val read_decision_logs :
+  site:string ->
+  item:(tail_line -> 'a option) ->
+  now:float ->
+  window_start:float ->
+  config:Workspace.config ->
+  keeper_name:string ->
+  (float * 'a list, Keeper_memory_recall_exn_class.t) result
+(** Read [decisions.jsonl], and [decisions.jsonl.1] when the primary log is
+    missing or was read whole, the way the seed reads them: from each file's
+    end, at most 4 MiB and 10,000 lines, until a row older than
+    [window_start]. [item] sees every line in the window newest first; a row
+    stamped after [now] is skipped, and so is a last line still being
+    appended. The answer is when the reading is known
+    from (as for the seed's [known_since]) and the items newest first. A log
+    that exists but cannot be read is [Error]; [site] names the reader in the
+    read-error record. *)
 
 val reset_for_tests : unit -> unit

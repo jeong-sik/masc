@@ -546,5 +546,4 @@ let keeper_config_json (config : Workspace.config) (name : string)
     memory_search, etc.).  Each event is normalized to a flat record so
     the dashboard can render a single chronology without knowing the
     original schema variants. *)
-let keeper_decisions_json = Dashboard_http_keeper_feeds.keeper_decisions_json
 ;;

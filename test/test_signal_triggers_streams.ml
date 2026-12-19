@@ -445,21 +445,25 @@ let check_steps what want got =
   let want = List.map Yojson.Safe.to_string (unpack want) and got = List.map Yojson.Safe.to_string got in
   Alcotest.(check (list string)) what want got
 
+(* Python returned no event where the port says why it dropped one. *)
+let event_of = function Some (S.Sse.Event event) -> Some event | Some (Dropped _) | None -> None
+let events_of outcomes = List.filter_map (fun outcome -> event_of (Some outcome)) outcomes
+
 let line_steps lines =
   let _, steps =
     List.fold_left (fun (parser, steps) line ->
-      let parser, event = S.Sse.feed_line parser line in
-      (parser, `Assoc (("event", event_json event) :: parser_state parser) :: steps))
+      let parser, outcome = S.Sse.feed_line parser line in
+      (parser, `Assoc (("event", event_json (event_of outcome)) :: parser_state parser) :: steps))
       (S.Sse.parser, []) lines in
   List.rev steps
 
 let chunk_steps chunks =
-  let _, steps =
-    List.fold_left (fun (decoder, steps) chunk ->
-      let decoder, events = S.Sse.feed decoder chunk in
-      (decoder, `Assoc (("events", `List (List.map (fun e -> event_json (Some e)) events)) :: parser_state (S.Sse.decoder_parser decoder)) :: steps))
-      (S.Sse.decoder S.Sse.parser, []) chunks in
-  List.rev steps
+  let decoder = S.Sse.decoder S.Sse.parser in
+  List.rev
+    (List.fold_left (fun steps chunk ->
+       let events = events_of (S.Sse.feed decoder chunk) in
+       `Assoc (("events", `List (List.map (fun e -> event_json (Some e)) events)) :: parser_state (S.Sse.decoder_parser decoder)) :: steps)
+       [] chunks)
 
 let test_sse_lines () =
   let cases = fixture "sse.json" in
@@ -489,10 +493,49 @@ let test_sse_splits () =
 
 let test_sse_subscriber () =
   List.iter (fun v ->
-    let filter = text_opt (field "filter" v) and url = text (field "url" v) in
-    let _, events = List.fold_left (fun (decoder, events) chunk -> let decoder, more = S.Sse.feed decoder (hex (text chunk)) in (decoder, events @ more)) (S.Sse.decoder S.Sse.parser, []) (items (field "chunks" v)) in
-    check_signals (Printf.sprintf "filter %s" (Option.value filter ~default:"none")) (field "signals" v) (List.filter_map (S.Sse.signal ~url ~filter) events))
+    let given = text_opt (field "filter" v) and url = text (field "url" v) in
+    let filter = Option.bind given S.Sse.event_filter in
+    let decoder = S.Sse.decoder S.Sse.parser in
+    let events = List.concat_map (fun chunk -> events_of (S.Sse.feed decoder (hex (text chunk)))) (items (field "chunks" v)) in
+    check_signals (Printf.sprintf "filter %s" (Option.value given ~default:"none")) (field "signals" v) (List.filter_map (S.Sse.signal ~url ~filter) events))
     (items (field "subscriber" (fixture "sse.json")))
+
+let feed_lines parser lines =
+  List.fold_left (fun (parser, found) line ->
+    let parser, outcome = S.Sse.feed_line parser line in
+    (parser, found @ Option.to_list outcome))
+    (parser, []) lines
+
+(* The subscriber's reconnect: the event being gathered goes, its id line
+   too; the last dispatched id and the retry delay stay. *)
+let test_sse_reset () =
+  let parser, _ = feed_lines S.Sse.parser [ "id: 1"; "retry: 1500"; "data: a"; "" ] in
+  let parser, _ = feed_lines parser [ "id: 2"; "event: x"; "data: b" ] in
+  Alcotest.(check (option string)) "id before its dispatch" (Some "1") (S.Sse.last_event_id parser);
+  let parser = S.Sse.reset_event parser in
+  Alcotest.(check (option string)) "id after reset" (Some "1") (S.Sse.last_event_id parser);
+  Alcotest.(check (option int)) "retry after reset" (Some 1500) (S.Sse.retry_ms parser);
+  let parser, found = feed_lines parser [ "data: c"; "" ] in
+  Alcotest.(check (list string)) "event after reset"
+    [ {|{"event":"message","id":"1","format":"text","text":"c"}|} ]
+    (List.map (fun e -> dumps (`Assoc (S.Sse.event_fields e))) (events_of found));
+  Alcotest.(check (option string)) "id after the next dispatch" (Some "1") (S.Sse.last_event_id parser)
+
+let drop_name = function S.Sse.Data_too_long -> "data_too_long" | Line_too_long -> "line_too_long"
+let drops outcomes = List.filter_map (function S.Sse.Dropped reason -> Some (drop_name reason) | Event _ -> None) outcomes
+
+(* Python dropped these events without a word; the port says why. *)
+let test_sse_drops () =
+  let feed text = drops (S.Sse.feed (S.Sse.decoder S.Sse.parser) text) in
+  let data size = "data: " ^ String.make size 'd' ^ "\n" in
+  let line = String.make (S.Sse.max_line_bytes + 1) 'l' ^ "\n" in
+  Alcotest.(check (list string)) "data" [ "data_too_long" ] (feed (data 200_000 ^ data 70_000 ^ "\n"));
+  Alcotest.(check (list string)) "line" [ "line_too_long" ] (feed (data 1 ^ line ^ "\n" ^ data 1 ^ "\n"));
+  Alcotest.(check (list string)) "comment line" [ "line_too_long" ] (feed (":" ^ line ^ "\n"));
+  Alcotest.(check (list string)) "first reason" [ "data_too_long" ] (feed (data 200_000 ^ data 70_000 ^ line ^ "\n"));
+  let _, found = feed_lines S.Sse.parser [ "data: " ^ String.make S.Sse.max_data_bytes 'd'; ""; "data: next"; "" ] in
+  Alcotest.(check (list string)) "lines" [ "data_too_long" ] (drops found);
+  Alcotest.(check int) "next event" 1 (List.length (events_of found))
 
 let () =
   Alcotest.run "signal_triggers streams"
@@ -506,5 +549,6 @@ let () =
            Alcotest.test_case "runs" `Quick test_mqtt_runs ] );
        ( "sse",
          [ Alcotest.test_case "lines" `Quick test_sse_lines; Alcotest.test_case "chunks" `Quick test_sse_chunks;
-           Alcotest.test_case "splits" `Quick test_sse_splits; Alcotest.test_case "subscriber" `Quick test_sse_subscriber ] ) ]
+           Alcotest.test_case "splits" `Quick test_sse_splits; Alcotest.test_case "subscriber" `Quick test_sse_subscriber;
+           Alcotest.test_case "reset" `Quick test_sse_reset; Alcotest.test_case "drops" `Quick test_sse_drops ] ) ]
     @ Test_signal_triggers_tone.tests)

@@ -19,63 +19,84 @@ val max_id_length : int
 
 type data = Json of Yojson.Safe.t | Text of string
 
-type event = {
+(* Only the parser makes one. *)
+type event = private {
   name : string;  (** The [event] field, [message] when none was given. *)
-  id : string option;  (** The last [id] the stream set, this event's or an earlier one's. *)
+  id : string option;  (** The last event id once this event was dispatched. *)
   data : data;  (** The [data] lines joined by newlines. *)
 }
 
+type drop_reason =
+  | Data_too_long  (** The event's data passed {!max_data_bytes}. *)
+  | Line_too_long  (** A line past {!max_line_bytes} fell in the event. *)
+
+type dispatched =
+  | Event of event
+  | Dropped of drop_reason  (** The event ended at its blank line and was not made, as in Python. *)
+
 type parser
 (** What the stream has set: the last event id, the retry delay, and the
-    event being gathered. A value; {!feed_line} gives the next one. *)
+    event being gathered, its [id] field included. A value; {!feed_line}
+    gives the next one. *)
 
 val parser : parser
 (** A subscriber's parser before its first connection. *)
 
 val last_event_id : parser -> string option
-(** Sent as [Last-Event-ID] when the subscriber reconnects to the same
-    origin. *)
+(** The id as of the last dispatched event. Sent as [Last-Event-ID] when
+    the subscriber reconnects to the same origin. *)
 
 val retry_ms : parser -> int option
 
 val reset_event : parser -> parser
-(** Drops the event being gathered, keeping the last event id and the
-    retry delay: what the subscriber did before each connection. *)
+(** Drops the event being gathered, its [id] field included, keeping the
+    last event id and the retry delay: what the subscriber does before
+    each connection. *)
 
-val feed_line : parser -> string -> parser * event option
+val feed_line : parser -> string -> parser * dispatched option
 (** [SseEventParser.feed_line] for one line's bytes, read as UTF-8 with
     U+FFFD for invalid runs ({!Signal_text.decode_replace}), any [\r] and
     [\n] at its end dropped.
 
-    - A blank line ends the event: with [data] gathered and none dropped,
-      the event, {!Json} when {!Signal_json.of_string} reads the joined
-      data and {!Text} otherwise. Either way a new event starts.
+    - A blank line dispatches the event. The last event id takes the
+      event's [id] field, or keeps the one before when it had none. With
+      [data] gathered, the event, {!Json} when {!Signal_json.of_string}
+      reads the joined data and {!Text} otherwise; {!Dropped} when the
+      data was given up; nothing when there was no data. Either way a new
+      event starts.
     - A line starting with [:] is a comment.
     - Otherwise the field is the text before the first [:] (the whole line
       when there is none) and the value what follows it, one leading space
       removed. [event] names the event ([message] when the value is
       empty). [data] adds a line, unless the event's data would pass
       {!max_data_bytes}: then the event is dropped at its blank line.
-      [id] sets the last event id when the value is at most
+      [id] sets the event's id when the value is at most
       {!max_id_length} bytes of printable ASCII ([0x20] to [0x7E]), the
       empty value included. [retry] sets the delay to the value's ASCII
       digits, at most {!max_retry_ms}. Other fields are ignored.
 
-    Differs from Python on purpose: a [retry] value of more than 4,300
-    digits sets the delay as a shorter one would, so [000...07] is 7 and
-    a large number {!max_retry_ms}. Python's [int()] refused such a
-    string; the [ValueError] ended the connection and lost the events read
-    in the same chunk. *)
+    Differs from Python on purpose:
+    - An [id] field becomes the last event id when its event is
+      dispatched, as the WHATWG event stream interpretation says. Python
+      set it on the [id] line, so a connection that ended inside an event
+      sent that event's id as [Last-Event-ID] and the server resumed past
+      an event the subscriber never got.
+    - A [retry] value of more than 4,300 digits sets the delay as a
+      shorter one would, so [000...07] is 7 and a large number
+      {!max_retry_ms}. Python's [int()] refused such a string; the
+      [ValueError] ended the connection and lost the events read in the
+      same chunk. *)
 
 type decoder
-(** One connection's line framing in front of a parser. *)
+(** One connection's line framing in front of a parser. It changes in
+    place: one connection feeds it in order. *)
 
 val decoder : parser -> decoder
 (** A connection's decoder, before its first byte. *)
 
 val decoder_parser : decoder -> parser
 
-val feed : decoder -> string -> decoder * event list
+val feed : decoder -> string -> dispatched list
 (** [_SseLineDecoder.feed]: the events the bytes end, in order.
 
     - A UTF-8 byte order mark at the start of the connection is dropped.
@@ -84,16 +105,22 @@ val feed : decoder -> string -> decoder * event list
     - A line past {!max_line_bytes} is not fed to the parser, and the
       event it falls in is dropped. While such a line goes on, its bytes
       are not kept: the decoder never holds more than {!max_line_bytes}
-      bytes. *)
+      bytes of a line. *)
 
 val event_fields : event -> (string * Yojson.Safe.t) list
 (** The dict the parser returned: [event], [id] ([null] when none), then
     [format: "json"] and [data], or [format: "text"] and [text]. *)
 
-val signal : url:string -> filter:string option -> event -> (Signal_kind.t * (string * Yojson.Safe.t) list) option
+type event_filter = private string
+(** An event name, not empty. *)
+
+val event_filter : string -> event_filter option
+(** The [--sse-event] text. Empty is no filter, as Python's [if
+    event_filter] read it. *)
+
+val signal : url:string -> filter:event_filter option -> event -> (Signal_kind.t * (string * Yojson.Safe.t) list) option
 (** The [sse] signal for an event, without [trigger_kind] and
-    [observed_at]: [url] then {!event_fields}. [None] when a filter names
-    another event; [Some ""], as Python's empty [--sse-event], keeps every
-    event. [url] is the subscription URL as [_redact_url] wrote it, the
-    user info, query and fragment removed; the caller makes it. The rate
-    limiter comes after. *)
+    [observed_at]: [url] then {!event_fields}. [None] when the filter
+    names another event. [url] is the subscription URL as [_redact_url]
+    wrote it, the user info, query and fragment removed; the caller makes
+    it. The rate limiter comes after. *)

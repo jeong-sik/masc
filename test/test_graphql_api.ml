@@ -10715,7 +10715,8 @@ let test_keeper_failed_turns_reads_causes_from_decision_logs () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path:_ ~config ->
   let now = Unix.gettimeofday () in
-  let row ?cause ?(event = "turn") ?trace_id ?turn_id ?runtime ?error ~outcome ago =
+  let row ?cause ?(event = "turn") ?(path = Some "autonomous_cycle") ?trace_id ?turn_id
+      ?runtime ?error ~outcome ago =
     let opt name f = function Some v -> [ (name, f v) ] | None -> [] in
     Yojson.Safe.to_string
       (`Assoc
@@ -10723,6 +10724,7 @@ let test_keeper_failed_turns_reads_causes_from_decision_logs () =
           ; ("ts_unix", `Float (now -. ago))
           ; ("outcome", `String outcome)
           ]
+          @ opt "execution_path" (fun p -> `String p) path
           @ opt "failure_cause" (fun c -> `String c) cause
           @ opt "trace_id" (fun t -> `String t) trace_id
           @ opt "turn_id" (fun t -> `Int t) turn_id
@@ -10745,6 +10747,8 @@ let test_keeper_failed_turns_reads_causes_from_decision_logs () =
     ; row ~outcome:"success" 240.
     ; row ~outcome:"error" ~cause:"made_up" 180.
     ; "not json"
+    ; "42"
+    ; row ~outcome:"error" ~cause:"rate_limited" ~path:None 150.
     ; row ~outcome:"error" 120.
     ; row ~outcome:"error" ~cause:"rate_limited" ~trace_id:"t1" ~turn_id:3
         ~runtime:"rt-a" ~error:"429 Too Many Requests" 60.
@@ -10764,6 +10768,7 @@ let test_keeper_failed_turns_reads_causes_from_decision_logs () =
          hiddenKeepers } }"
       ()
   in
+  let after = Unix.gettimeofday () in
   let json = Yojson.Safe.from_string response.body in
   Alcotest.(check bool) "no errors" true (json |> member "errors" = `Null);
   let answer = json |> member "data" |> member "keeperFailedTurns" in
@@ -10784,9 +10789,12 @@ let test_keeper_failed_turns_reads_causes_from_decision_logs () =
     (alpha |> member "executedRuntimeId" |> to_string_option);
   Alcotest.(check (option string)) "error" (Some "429 Too Many Requests")
     (alpha |> member "error" |> to_string_option);
-  Alcotest.(check int) "an unknown cause and a line that is not JSON" 2
+  Alcotest.(check int)
+    "a line that is not JSON, one that is not an object, a row without an \
+     execution path: the chip counts none of them"
+    3
     (answer |> member "unreadableRows" |> to_int);
-  Alcotest.(check int) "a failed row written without a cause" 1
+  Alcotest.(check int) "failed rows without a cause or with one this build does not know" 2
     (answer |> member "failedRowsWithoutCause" |> to_int);
   Alcotest.(check int) "gamma is counted, not left out" 1
     (answer |> member "hiddenKeepers" |> to_int);
@@ -10799,7 +10807,9 @@ let test_keeper_failed_turns_reads_causes_from_decision_logs () =
          (k |> member "keeper" |> to_string, k |> member "knownSince" |> to_number))
        (answer |> member "knownSince" |> to_list));
   Alcotest.(check bool) "the window is the chip's 48 half-hour slots" true
-    (window_start > now -. 86_400. && window_start <= now -. 84_600.)
+    (Float.rem window_start 1800. = 0.
+     && window_start > now -. 86_400.
+     && window_start <= after -. 84_600.)
 
 let test_worker_reads_admitted_keeper_records () =
   let module Log = Masc.Keeper_tool_call_log in

@@ -24,11 +24,12 @@ type reading =
           read. Later than the window start when the tail read stopped first. *)
   ; rows : row list  (** Newest first. *)
   ; unreadable_rows : int
-      (** Lines that are not JSON, and turn rows whose [outcome] or
-          [failure_cause] could not be read. The chip does not count them. *)
+      (** Lines that are not JSON objects, and turn rows without a time or
+          whose [outcome] or [execution_path] could not be read. The chip
+          does not count them either. *)
   ; failed_rows_without_cause : int
-      (** [outcome = "error"] rows written without [failure_cause], before
-          causes were written. *)
+      (** Failed turn rows the chip counts whose [failure_cause] is missing
+          (written before causes were) or is not one this build knows. *)
   }
 
 val window_start : now:float -> float

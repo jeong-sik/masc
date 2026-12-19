@@ -76,7 +76,8 @@ val detector : ?target_hz:float -> ?dtmf:bool -> ?peak_db:float -> int -> (detec
     defaults: a tone needs -35 dBFS and an energy ratio of 0.25.
 
     Differs from Python on purpose: a target or a peak that can never make
-    a hit is refused. Python ran with it and never reported it. *)
+    a hit is refused, and the detector's other parts with it. Python ran
+    with it and never reported it. *)
 
 val sample_rate : detector -> int
 

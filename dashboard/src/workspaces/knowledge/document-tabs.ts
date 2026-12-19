@@ -5,7 +5,8 @@
  * - Drag-and-drop + Alt+ArrowLeft/ArrowRight tab reordering
  * - Dirty indicator dot + accessible inline close confirmation guard (no window.confirm)
  * - Overflow popover menu when open tabs exceed visible budget
- * - 100% semantic OKLCH CSS tokens, 0 inline styles, >=44px mobile touch targets
+ * - 100% semantic OKLCH CSS tokens, 0 inline styles
+ * - Not drawn on a phone: there a document is opened from its list, one at a time
  */
 
 import { html } from '../../lib/html'
@@ -19,6 +20,12 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
+
+/** A phone draws no strip, so a list row carries the strip's dot for a
+ *  document with unsaved edits, read as "저장되지 않은 변경". */
+export function UnsavedRowMark({ testId }: { readonly testId: string }) {
+  return html`<span className="kn-row-dirty" data-testid=${testId}><span className="sr-only">저장되지 않은 변경</span></span>`
+}
 
 export interface DocumentTabItem {
   readonly id: string

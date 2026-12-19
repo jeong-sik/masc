@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
 import { html } from '../../lib/html'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, type AuthSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { clearWorkspaceMediaCache } from '../../lib/workspace-media-cache'
 import { resetRouterForTests } from '../../routes/router'
+import { viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import {
   isPublishedArtifactDetailGqlUrl,
@@ -294,6 +295,16 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
       expect(view.queryByTestId('document-tabs')).not.toBeNull()
     })
 
+    // A phone opens one artifact from the list: no strip of open ones.
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 428 })
+      expect(view.queryByTestId('document-tabs')).toBeNull()
+      expect(view.queryByTestId('artifact-check-toggle')).not.toBeNull()
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
+
     const toggle = view.getByTestId('artifact-check-toggle')
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
     toggle.click()
@@ -457,6 +468,17 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
       'unsaved edit in A',
     )
     expect(view.queryByTestId(`doc-tab-dirty-${artA}`)).not.toBeNull()
+
+    // A phone has no strip, so the list row carries the mark.
+    expect(view.queryByTestId(`row-dirty-${artA}`)).toBeNull()
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 428 })
+      expect(view.queryByTestId(`doc-tab-dirty-${artA}`)).toBeNull()
+      expect(view.queryByTestId(`row-dirty-${artA}`)).not.toBeNull()
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
   })
 })
 

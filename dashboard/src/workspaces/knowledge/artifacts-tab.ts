@@ -2,7 +2,8 @@
  * `3 Knowledge > Artifacts` Tab (`artifacts-tab.ts`)
  *
  * - `MasterDetail` + `VirtualList`: Published HTML / Markdown artifact list (`Query.publishedArtifacts`).
- * - Multi-document `DocumentTabs` bar with dirty indicator dot & tab reorder/close guard.
+ * - Multi-document `DocumentTabs` bar with dirty indicator dot & tab reorder/close guard. A phone
+ *   has no bar: it opens one artifact from the list, and the list marks one with unsaved edits.
  * - Artifact Check (`✓ 확인됨` / `확인`) badge & toggle wired to `published-artifact-checks.ts`.
  * - Collaborative block-based Markdown editing (`ArtifactDraftEditor`) for Markdown artifacts.
  * - Safe sandboxed HTML iframe preview (`sandbox=""`) with authenticated `/api/v1/media/<sha256>`
@@ -74,7 +75,7 @@ import { VirtualList } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { ArtifactShareControl } from './artifact-share'
-import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
+import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
   asNonEmptyString,
@@ -110,6 +111,11 @@ function toPublishedArtifactWire(item: PublishedArtifactItem): PublishedArtifact
 type HtmlHydrationState =
   | { readonly key: string; readonly kind: 'ready'; readonly result: SandboxedHtmlMediaHydrationResult }
   | { readonly key: string; readonly kind: 'error'; readonly message: string }
+
+/** The strip's dot and a phone's row mark both read this. */
+function hasUnsavedBlocks(dirtyBlocks: Readonly<Record<string, DraftDirtyBlockMap>>, id: string): boolean {
+  return Object.keys(dirtyBlocks[id] ?? {}).length > 0
+}
 
 function dirtyBlockMapsEqual(a: DraftDirtyBlockMap | undefined, b: DraftDirtyBlockMap): boolean {
   const aKeys = a ? Object.keys(a) : []
@@ -509,12 +515,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const byId = new Map(bundle.artifacts.map((a) => [a.id, a]))
     return openTabIds.map((id) => {
       const found = byId.get(id) ?? (doc?.artifact.id === id ? doc.artifact : null)
-      const dirtyCount = Object.keys(dirtyBlocksByArtifactId[id] ?? {}).length
       return {
         id,
         kind: 'artifact' as const,
         title: found?.title ?? id.slice(0, 16),
-        dirty: dirtyCount > 0,
+        dirty: hasUnsavedBlocks(dirtyBlocksByArtifactId, id),
         badge: found ? found.format.toUpperCase() : undefined,
       }
     })
@@ -908,7 +913,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                     onClick=${() => openArtifactTab(a.id)}
                   >
                     <div className="kn-row-top">
-                      <span className="kn-row-title">${a.title}</span>
+                      <span className="kn-row-title">${mobile && hasUnsavedBlocks(dirtyBlocksByArtifactId, a.id) && html`<${UnsavedRowMark} testId=${`row-dirty-${a.id}`} />`}${a.title}</span>
                       <div className="kn-row-badges">
                         ${isChecked && html`
                           <span className="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>
@@ -1170,7 +1175,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const detailPane = detailContent
     ? html`
         <div className="kn-detail-with-tabs">
-          <${DocumentTabs}
+          ${!mobile && html`<${DocumentTabs}
             tabs=${tabItems}
             activeId=${selectedId}
             ariaLabel="열린 아티팩트 문서 탭"
@@ -1182,7 +1187,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             onReorder=${(fromIdx: number, toIdx: number) => {
               setOpenTabIds((prev) => reorderDocumentTabs(prev, fromIdx, toIdx))
             }}
-          />
+          />`}
           ${detailContent}
         </div>
       `

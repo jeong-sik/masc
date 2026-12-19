@@ -2,8 +2,8 @@
     signals two scans in a row make ([validate_fs_glob_pattern],
     [scan_directory_snapshot] and [diff_fs_snapshots] of [detectors.py],
     with the glob of Python 3.14's [pathlib]). The directory is read
-    through {!tree}, which the caller backs with the file system; polling
-    stays with the caller. *)
+    through {!type-tree}, which the caller backs with the file system;
+    polling stays with the caller. *)
 
 type glob
 (** A pattern relative to the watched directory: parts between [/], each
@@ -33,37 +33,63 @@ type entry =
   | File of file  (** A regular file. *)
   | Other  (** A symbolic link, whatever it points to, or anything else. *)
 
-type tree = {
-  lstat : string list -> entry option;
-      (** The entry at a path below the directory, not following its last
-          part when it is a link; [None] when there is none. *)
-  read_dir : string list -> (string * entry) list option;
-      (** A directory's names, without [.] and [..], each with
-          {!lstat}'s answer; [None] when it cannot be read. *)
+type ('directory, 'error) tree = {
+  entry : 'directory -> string -> (entry option, 'error) result;
+      (** What a name in an open directory is, the name not followed when
+          it is a link ([fstatat] with [AT_SYMLINK_NOFOLLOW]); [Ok None]
+          when there is none ([ENOENT]). *)
+  read_dir : 'directory -> ((string * entry) list, 'error) result;
+      (** The open directory's names, without [.] and [..], each with
+          [entry]'s answer. A name gone before it was looked at is left
+          out. *)
+  with_child : 'a. 'directory -> string -> ('directory -> 'a) -> ('a option, 'error) result;
+      (** The directory a name in an open directory stands for, opened
+          without following a link ([openat] with [O_NOFOLLOW] and
+          [O_DIRECTORY]), given to the function and closed when it
+          returns or raises. [Ok None] when the name is gone or is not a
+          directory, a link included ([ENOENT], [ENOTDIR], [ELOOP]). *)
 }
-(** The watched directory, already resolved. A path is its parts from the
-    directory down; {!scan} asks only for paths whose every part but the
-    last is a directory, so no link is ever followed. *)
+(** The watched directory, read through open directories: ['directory]
+    is the caller's open directory, ['error] its account of a call that
+    failed. Every name is looked up in the open directory that holds it,
+    so a directory swapped for a link while a scan runs is never
+    followed. *)
+
+type 'error failure = { path : string; error : 'error }
+(** Where a scan stopped: the path below the watched directory, its parts
+    joined by [/] (the empty path is the watched directory itself), and
+    the tree's error there. *)
 
 type snapshot
 
-val scan : tree -> glob -> snapshot
-(** The regular files whose path matches the glob, through directories
-    only: what [scan_directory_snapshot] kept of [Path.glob]'s results.
-    Part by part: [**] stands for the directory and every directory
-    under it; exact text is looked up with [lstat], so a file system that
-    ignores case finds it in any case and the path keeps the glob's; a
-    pattern is matched against each name [read_dir] gives.
+val scan : ('directory, 'error) tree -> 'directory -> glob -> (snapshot, 'error failure) result
+(** The regular files under the open watched directory whose path
+    matches the glob, through directories only: what
+    [scan_directory_snapshot] kept of [Path.glob]'s results. Part by
+    part: [**] stands for the directory and every directory under it;
+    exact text is looked up with [entry], so a file system that ignores
+    case finds it in any case and the path keeps the glob's; a pattern is
+    matched against each name [read_dir] gives.
 
-    Differs from Python on purpose: a name that is not UTF-8 never
-    matches. Python matched it as text with lone surrogates, which the
-    signal then wrote as [\udcXX] escapes. *)
+    Each directory is read at most once for each part of the glob still
+    to apply there, so a glob of several [**] costs the directories times
+    the parts. A [**] that ends the glob reads each directory once.
 
-val files : snapshot -> (string * int) list
-(** Each file's path, its parts joined by [/], with its size, in path
-    order. *)
+    An error from the tree ends the scan. The caller keeps the snapshot
+    it had and makes no signal for that poll.
 
-type change =
+    Differs from Python on purpose:
+    - Python's glob passed over a directory it could not read as if it
+      were empty, and the diff then reported every file under it
+      deleted. Here the scan fails, so a directory that stays unreadable
+      stops the watch's signals until it can be read.
+    - Python opened each directory by its path. Here the scan holds one
+      open directory for each level it is below the watched one.
+    - A name that is not UTF-8 never matches. Python matched it as text
+      with lone surrogates, which the signal then wrote as [\udcXX]
+      escapes. *)
+
+type change = private
   | Created of { path : string; size : int }
   | Modified of { path : string; size : int }
       (** Its size or modification time changed.

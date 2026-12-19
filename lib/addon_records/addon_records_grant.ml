@@ -34,14 +34,21 @@ let of_json value =
 
 let refuse text = Error (`Invalid_binding text)
 
+(* An object that names a key twice is refused by the key it repeats. *)
+let distinct label fields =
+  match Addon_records_json.repeated (List.map fst fields) with
+  | Some key -> refuse (Printf.sprintf "%s names %s twice" label key)
+  | None -> Ok fields
+
 let entry value =
   match value with
-  | `Assoc fields when Option.is_none (Addon_records_json.repeated (List.map fst fields)) ->
+  | `Assoc fields ->
+    let* fields = distinct "a binding.records entry" fields in
     (match Field.get fields "source_id" with
      | `String source_id -> Ok (source_id, fields)
      | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
        refuse "each binding.records entry needs a source_id")
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     refuse "each binding.records entry needs a source_id"
 
 let repository_paths source_id = function
@@ -68,6 +75,7 @@ let grant value =
     refuse ("grant kind " ^ Addon_records_json.repr other ^ " is not one this package reads")
 
 let of_binding binding =
+  let* binding = distinct "binding" binding in
   match Field.get binding "records" with
   | `List (_ :: _ as records) ->
     let rec go read = function
@@ -81,6 +89,7 @@ let of_binding binding =
     refuse "binding.records must name at least one grant"
 
 let since_of_binding binding =
+  let* binding = distinct "binding" binding in
   let problem = refuse "binding.since must be a finite, non-negative Unix timestamp in seconds" in
   let seconds = match Field.get binding "since" with
     | `Int n -> Some (Float.of_int n)

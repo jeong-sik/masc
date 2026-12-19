@@ -26,15 +26,18 @@ val of_json : Yojson.Safe.t -> (t, [> Addon_records_errors.log_error ]) result
 val of_binding : (string * Yojson.Safe.t) list -> (t list, [> Addon_records_errors.invalid_binding ]) result
 (** The grants a session reads, from [binding.records]. The host checks the
     grant itself; the package keeps the source ids, kinds and paths it lists
-    requests for. Refused: no records, an entry that is not an object, that
-    names a key twice or has no string [source_id], a repository entry
+    requests for. Refused: a binding or an entry that names a key twice,
+    as ["binding names <key> twice"] or ["a binding.records entry names
+    <key> twice"]; no records; an entry that is not an object or has no
+    string [source_id]; a repository entry
     without a nonempty array of nonempty string paths, a kind this package
     does not read, and a source named twice. A blank source id or path is
     taken here as Python took it; the log then refuses to keep it. *)
 
 val since_of_binding : (string * Yojson.Safe.t) list -> (float, [> Addon_records_errors.invalid_binding ]) result
 (** [binding.since]: a finite, non-negative Unix time in seconds, used when
-    a record source has no usable cursor. A boolean is refused. *)
+    a record source has no usable cursor. A boolean is refused, and so is
+    a binding that names a key twice. *)
 
 val covers : string list -> string -> bool
 (** The host's grant rule: a granted path ending in [/] covers what is

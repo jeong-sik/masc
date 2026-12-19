@@ -351,6 +351,76 @@ let a_large_body_is_written_whole dir =
   Alcotest.(check bool) "the file is the body" true (String.equal text (read_file (ok "path" (R.Blobs.path blobs digest))));
   Alcotest.(check (list string)) "no temporary file" [ digest ^ ".json" ] (Array.to_list (Sys.readdir dir))
 
+(* -- Bindings (grants_of_binding, since_of_binding) -------------------------- *)
+
+let binding text =
+  match Json.of_string text with
+  | Ok (`Assoc fields) -> fields
+  | Ok _ | Error _ -> Alcotest.failf "not a binding: %s" text
+
+let outcome show = function
+  | Ok value -> "ok " ^ show value
+  | Error error -> "refused " ^ message error
+
+let show_grants grants =
+  String.concat ";" (List.map (fun (grant : Grant.t) ->
+    Printf.sprintf "%s:%s:%s" grant.source_id (Grant.kind_name grant.kind) (String.concat "," (Grant.paths grant))) grants)
+
+(* Each outcome is what records.py gives for the same text, from python3. *)
+let bindings_read_as_python_reads_them () =
+  List.iter (fun (text, want) ->
+    Alcotest.(check string) text want (outcome show_grants (Grant.of_binding (binding text))))
+    [
+      {|{"records":[{"source_id":"b","kind":"board"},|}
+      ^ {|{"source_id":"r","kind":"repository","paths":["docs/","a.md"]},|}
+      ^ {|{"source_id":"w","kind":"wiki"},{"source_id":"g","kind":"github_pulls","paths":[1]}]}|},
+      {|ok b:board:;r:repository:docs/,a.md;w:wiki:;g:github_pulls:|};
+      {|{}|}, {|refused binding.records must name at least one grant|};
+      {|{"records":[]}|}, {|refused binding.records must name at least one grant|};
+      {|{"records":{}}|}, {|refused binding.records must name at least one grant|};
+      {|{"records":["b"]}|}, {|refused each binding.records entry needs a source_id|};
+      {|{"records":[{"kind":"board"}]}|}, {|refused each binding.records entry needs a source_id|};
+      {|{"records":[{"source_id":1,"kind":"board"}]}|},
+      {|refused each binding.records entry needs a source_id|};
+      {|{"records":[{"source_id":"r","kind":"repository"}]}|}, {|refused repository grant r needs paths|};
+      {|{"records":[{"source_id":"r","kind":"repository","paths":[]}]}|},
+      {|refused repository grant r needs paths|};
+      {|{"records":[{"source_id":"r","kind":"repository","paths":["a",""]}]}|},
+      {|refused repository grant r needs paths|};
+      {|{"records":[{"source_id":"r","kind":"repository","paths":["a",2]}]}|},
+      {|refused repository grant r needs paths|};
+      {|{"records":[{"source_id":"x","kind":"mail"}]}|},
+      {|refused grant kind 'mail' is not one this package reads|};
+      {|{"records":[{"source_id":"x"}]}|}, {|refused grant kind None is not one this package reads|};
+      {|{"records":[{"source_id":"x","kind":1.5}]}|},
+      {|refused grant kind 1.5 is not one this package reads|};
+      {|{"records":[{"source_id":"b","kind":"board"},{"source_id":"b","kind":"wiki"}]}|},
+      {|refused binding.records names a source twice|};
+      {|{"records":[{"source_id":"","kind":"board"}]}|}, {|ok :board:|};
+      {|{"records":[{"source_id":"b","kind":"board","kind":"wiki"}]}|},
+      "refused a binding.records entry names kind twice";
+      {|{"records":[{"source_id":"b","kind":"board"}],"records":[]}|},
+      "refused binding names records twice" ];
+  List.iter (fun (text, want) ->
+    Alcotest.(check string) text want (outcome Json.float_repr (Grant.since_of_binding (binding text))))
+    [
+      {|{"since":0}|}, {|ok 0.0|};
+      {|{"since":1734567890.5}|}, {|ok 1734567890.5|};
+      {|{"since":-1}|}, {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{"since":-0.5}|}, {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{"since":-0.0}|}, {|ok -0.0|};
+      {|{"since":true}|}, {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{"since":"1"}|}, {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{"since":null}|}, {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{}|}, {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{"since":Infinity}|},
+      {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{"since":NaN}|}, {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{"since":1e400}|}, {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{"since":1|} ^ String.make 400 '0' ^ "}", {|refused binding.since must be a finite, non-negative Unix timestamp in seconds|};
+      {|{"since":12345678901234567890}|}, {|ok 1.2345678901234567e+19|};
+      {|{"since":1,"since":2}|}, "refused binding names since twice" ]
+
 (* -- What a result may hold ------------------------------------------------- *)
 
 let board_page records =
@@ -397,6 +467,7 @@ let () =
         [ Alcotest.test_case "pin text round-trips" `Quick pins_round_trip;
           Alcotest.test_case "malformed pins are refused" `Quick malformed_pins_are_refused ] );
       ("next_read", [ Alcotest.test_case "pieces, then pages, then files" `Quick next_read_order ]);
+      ("bindings", [ Alcotest.test_case "bindings read as Python reads them" `Quick bindings_read_as_python_reads_them ]);
       ( "results",
         [ Alcotest.test_case "a result the log cannot keep is refused" `Quick a_result_the_log_cannot_keep_is_refused ] );
       ( "python bytes",

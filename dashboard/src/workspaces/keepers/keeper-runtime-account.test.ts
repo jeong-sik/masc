@@ -213,6 +213,27 @@ describe('Keeper runtime account', () => {
     expect(headerRuntimeRow(beta)).toBe(UNREAD_RUNTIME)
   })
 
+  it('reads each cause the schema names as its own cause', async () => {
+    const spelled = {
+      SOURCE_UNAVAILABLE: 'source_unavailable',
+      SOURCE_UNRECOGNIZED: 'source_unrecognized',
+      NOT_REPORTED: 'not_reported',
+      INVALID_EMAIL: 'invalid_email',
+      ENVIRONMENT_CREDENTIAL: 'environment_credential',
+    } as const
+    const rows = Object.keys(spelled).map((cause) => ({
+      integrationId: `claude_${cause}`,
+      account: { __typename: 'SetupAccountNotRead', cause },
+    }))
+    stubInventoryFetch({ ...INVENTORY_GQL, accountEmails: rows })
+    const read = await loadSetupInventory('mount')
+    expect(read.kind).toBe('value')
+    const causes = read.kind === 'value'
+      ? (read.data.account_emails ?? []).map((row) => [row.integration_id, row.state === 'not_read' ? row.cause : null])
+      : []
+    expect(causes).toEqual(Object.entries(spelled).map(([wire, cause]) => [`claude_${wire}`, cause]))
+  })
+
   it('refuses a read row without an email, a state the server does not send and a cause it does not spell', async () => {
     const withRows = (rows: readonly unknown[]) => ({ ...INVENTORY_GQL, accountEmails: rows })
     for (const row of [

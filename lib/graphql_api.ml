@@ -13755,9 +13755,7 @@ let setup_account_unread_cause_typ =
     ~values:
       (List.map
          (fun v -> Schema.enum_value (setup_account_unread_cause_name v) ~value:v)
-         Runtime_account_email.
-           [ Source_unavailable; Source_unrecognized; Not_reported; Invalid_email;
-             Environment_credential ])
+         Runtime_account_email.all_of_missing)
 
 let setup_account_not_read_typ =
   Schema.obj "SetupAccountNotRead"

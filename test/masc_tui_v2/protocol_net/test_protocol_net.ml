@@ -4676,14 +4676,20 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
         }],
         "accountEmails": [
           {"integrationId": "codex_a", "account": {"__typename": "SetupAccountRead", "email": "a@example.com", "plan": ["promax"]}},
-          {"integrationId": "claude_b", "account": {"__typename": "SetupAccountNotRead", "cause": "ENVIRONMENT_CREDENTIAL"}}
+          {"integrationId": "claude_b", "account": {"__typename": "SetupAccountNotRead", "cause": "ENVIRONMENT_CREDENTIAL"}},
+          {"integrationId": "claude_c", "account": {"__typename": "SetupAccountNotRead", "cause": "SOURCE_UNAVAILABLE"}},
+          {"integrationId": "claude_d", "account": {"__typename": "SetupAccountNotRead", "cause": "SOURCE_UNRECOGNIZED"}},
+          {"integrationId": "claude_e", "account": {"__typename": "SetupAccountNotRead", "cause": "NOT_REPORTED"}},
+          {"integrationId": "claude_f", "account": {"__typename": "SetupAccountNotRead", "cause": "INVALID_EMAIL"}}
         ]
       }}}|}
   in
   let inv = expect_ok "setup_inventory" (Wire_runtime.decode_setup_inventory inv_json) in
   Alcotest.(check int) "1 setup integration" 1 (List.length inv.integrations);
   Alcotest.(check (list (pair string string))) "account rows keep email, plan and cause"
-    [ ("codex_a", "a@example.com · promax"); ("claude_b", "? environment_credential") ]
+    [ ("codex_a", "a@example.com · promax"); ("claude_b", "? environment_credential");
+      ("claude_c", "? source_unavailable"); ("claude_d", "? source_unrecognized");
+      ("claude_e", "? not_reported"); ("claude_f", "? invalid_email") ]
     (List.map
        (fun (row : Wire_runtime.setup_account_email) ->
          (row.integration_id, Wire_runtime.setup_account_line row.account))

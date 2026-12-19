@@ -378,25 +378,19 @@ export interface SetupIntegration {
 
 /** Why a client's login file named no account, spelled as the setup routes
  *  send it. */
-export type AccountUnreadCause =
-  | 'source_unavailable'
-  | 'source_unrecognized'
-  | 'not_reported'
-  | 'invalid_email'
-  | 'environment_credential'
+export const ACCOUNT_UNREAD_CAUSES = [
+  'source_unavailable',
+  'source_unrecognized',
+  'not_reported',
+  'invalid_email',
+  'environment_credential',
+] as const
+
+export type AccountUnreadCause = (typeof ACCOUNT_UNREAD_CAUSES)[number]
 
 /** The cause a setup route spells, or null for a spelling it does not send. */
 export function parseAccountUnreadCause(raw: string): AccountUnreadCause | null {
-  switch (raw) {
-    case 'source_unavailable':
-    case 'source_unrecognized':
-    case 'not_reported':
-    case 'invalid_email':
-    case 'environment_credential':
-      return raw
-    default:
-      return null
-  }
+  return ACCOUNT_UNREAD_CAUSES.find((cause) => cause === raw) ?? null
 }
 
 /** The account a client's login file names: its email and plan, or why the

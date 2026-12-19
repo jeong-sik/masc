@@ -115,9 +115,9 @@ export function accountUnreadCauseLabel(cause: AccountUnreadCause): string {
     case 'not_reported':
       return '로그인 파일에 이메일 없음'
     case 'invalid_email':
-      return '이메일 형식이 아님'
+      return '표시할 수 없는 이메일 값'
     case 'environment_credential':
-      return '환경 변수 자격 증명으로 실행'
+      return '다른 자격 증명으로 실행'
   }
 }
 

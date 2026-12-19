@@ -54,7 +54,11 @@ WIDEST_ID = 2 ** 53
 # What came of an action, as its receipt says it.
 CONFIRMED, FAILED_BEFORE_EFFECT = "confirmed", "failed_before_effect"
 FAILURE = "io.github.jeong-sik/masc.lane.failure"
-SEAT = re.compile(r"[a-z0-9._-]{1,128}")
+# The longest name a Keeper may have, and so a seat.
+SEAT_MOST = 128
+SEAT = re.compile(rf"[a-z0-9._-]{{1,{SEAT_MOST}}}")
+# A Keeper not seated at the table with the longest name SEAT takes: trpg_table answers it widest.
+WIDEST_UNSEATED = "-" * SEAT_MOST
 _T = TypeVar("_T")
 
 
@@ -290,11 +294,19 @@ class Worker:
         Answers with the reply and the lines it was measured for: the caller
         keeps them once the reply fits."""
         after = self.flow.table_after(lines)
+        tallies = self.flow.tallies_after(lines)
         answer: dict[str, object] = {"status": CONFIRMED, "result": result_of(lines),
-                                     "output": {"rows": self.shown(after, self.flow.tallies_after(lines)),
-                                                "coverage": []}}
+                                     "output": {"rows": self.shown(after, tallies), "coverage": []}}
         if len((reply(WIDEST_ID, tool_result(answer, CONFIRMED)) + "\n").encode("utf-8")) > self.max_reply_bytes:
             raise TooLarge()
+        # What trpg_table then answers each Keeper, a Keeper's own write included: every seat at the
+        # table, and one not seated under the longest name. A write that would leave a Keeper unable to
+        # read the table is refused before effect.
+        campaigns = exports.campaigns_of(tallies, self.flow.opens_next_after(lines))
+        for caller in (WIDEST_UNSEATED, *(member.seat for member in after.characters)):
+            read = {**exports.view(after, caller), **campaigns}
+            if len((reply(WIDEST_ID, keeper_reply(read)) + "\n").encode("utf-8")) > self.max_reply_bytes:
+                raise TooLarge()
         return answer, lines
 
     def written(self, request_id: str, lines: tuple[e.Event, ...]) -> dict[str, object]:
@@ -346,7 +358,8 @@ class Worker:
                     premise, goal, then_of(fields), language, (), now, theme_of(fields), ruleset_of(fields))
             case exports.TABLE:
                 arguments_of(exports.TABLE, arguments)
-                return {**exports.view(self.flow.table(), seat), **exports.campaigns_of(self.flow.tallies())}
+                return {**exports.view(self.flow.table(), seat),
+                        **exports.campaigns_of(self.flow.tallies(), self.flow.opens_next())}
             case exports.TURN:
                 fields = arguments_of(exports.TURN, arguments)
                 outcome = self.flow.declare(seat, string(fields["intent"], "intent"), string(fields["ability"], "ability"),
@@ -358,11 +371,10 @@ class Worker:
                 raise Refusal(f"{other!r} is not a tool of this table")
         if isinstance(outcome, Refused):
             raise Refusal(outcome.reason)
+        # Measured before anything is written, as the operator's reply is: this reply is the table
+        # without the campaigns, which prepared measures with them.
         self.prepared(outcome)
         seen = exports.view(self.flow.table_after(outcome), seat)
-        # Measured before anything is written, as the operator's reply is.
-        if len((reply(WIDEST_ID, keeper_reply(seen)) + "\n").encode("utf-8")) > self.max_reply_bytes:
-            raise TooLarge()
         try:
             self.flow.write(outcome)
         except OSError as error:

@@ -107,13 +107,11 @@ def _scene(scene: Scene) -> dict[str, object]:
             "prompt": scene.prompt}
 
 
-def campaigns_of(tallies: tuple[Tally, ...]) -> dict[str, object]:
+def campaigns_of(tallies: tuple[Tally, ...], opens: bool) -> dict[str, object]:
     """The campaigns trpg_table shows, the last first, and whether the game
     master opens the next one: only once the last campaign ended, asked for
     the next and did not break."""
-    last = tallies[0].finished if tallies else None
-    return {"campaigns": [tally_to_json(tally) for tally in tallies],
-            "opens_next": last is not None and last.opens_next}
+    return {"campaigns": [tally_to_json(tally) for tally in tallies], "opens_next": opens}
 
 
 def view(table: Table | None, caller: str) -> dict[str, object]:

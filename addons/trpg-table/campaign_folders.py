@@ -47,12 +47,15 @@ class Current:
 class Campaigns:
     """Reads the campaign folders under `<state>/trpg-table/campaigns`. The
     worker is their only writer. Each campaign's log is folded once, and
-    only the lines it gains are stepped after that."""
+    only the lines it gains are stepped after that. A campaign below the
+    highest ended before the next opened and never changes: its tally is
+    counted once and its lines are let go."""
 
     def __init__(self, state: Path):
         self.root = state / FOLDER / CAMPAIGNS
         self._logs: dict[int, Log] = {}
-        self._endings: dict[int, Ending] = {}
+        # The tally and ending of each campaign below the highest.
+        self._closed: dict[int, tuple[Tally, Ending]] = {}
         # Each campaign's lines folded so far and the table they fold to.
         self._tables: dict[int, tuple[list[Step], Table | None]] = {}
         # Each campaign's tally and the table it was counted from.
@@ -104,18 +107,23 @@ class Campaigns:
             raise LogError(f"campaign folders skip {', '.join(map(str, missing))} under {self.root}")
         return found
 
-    def _ending(self, campaign: int) -> Ending:
-        """The ending of a campaign below the highest. Every one of them was
-        opened and ended before the next opened."""
-        if campaign not in self._endings:
-            table = self.table(campaign)
-            if table is None:
+    def _closed_tally(self, campaign: int) -> tuple[Tally, Ending]:
+        """The tally and ending of a campaign below the highest. Every one of
+        them was opened and ended before the next opened."""
+        kept = self._closed.get(campaign)
+        if kept is None:
+            tally = self.tally(campaign)
+            if tally is None:
                 raise LogError(f"campaign {campaign} under {self.root} holds no complete line")
-            if table.ended is None:
+            if tally.finished is None:
                 raise LogError(f"campaign {campaign} under {self.root} did not end, and campaign {campaign + 1} "
                                "follows it")
-            self._endings[campaign] = table.ended
-        return self._endings[campaign]
+            kept = (tally, tally.finished.ending)
+            self._closed[campaign] = kept
+            self._tables.pop(campaign, None)
+            self._tallies.pop(campaign, None)
+            self._logs.pop(campaign, None)
+        return kept
 
     def tally(self, campaign: int) -> Tally | None:
         """Campaign [campaign]'s tally, None before its first complete line.
@@ -132,13 +140,16 @@ class Campaigns:
     def tallies(self, most: int) -> tuple[Tally, ...]:
         """The tallies of the [most] campaigns opened last, the last first. A
         campaign still being played comes first, without a result. A highest
-        folder opened in part holds no campaign yet and is not shown."""
+        folder opened in part holds no campaign yet and is not shown; every
+        folder below it holds an ended campaign, or it is an error."""
+        numbers = self.numbers()
         shown: list[Tally] = []
-        for campaign in reversed(self.numbers()):
+        for campaign in reversed(numbers):
             if len(shown) == most:
                 break
-            tally = self.tally(campaign)
-            if tally is not None:
+            if campaign < numbers[-1]:
+                shown.append(self._closed_tally(campaign)[0])
+            elif (tally := self.tally(campaign)) is not None:
                 shown.append(tally)
         return tuple(shown)
 
@@ -146,7 +157,7 @@ class Campaigns:
         """The state of the Add-on, read from its folders."""
         numbers = self.numbers()
         for campaign in numbers[:-1]:
-            self._ending(campaign)
+            self._closed_tally(campaign)
         if not numbers:
             return Current(Empty(), None, None, 1)
         highest = numbers[-1]
@@ -156,7 +167,8 @@ class Campaigns:
             if highest == 1:
                 return Current(Empty(), None, None, 1)
             below = self.log(highest - 1)
-            return Current(Over(highest - 1, self._ending(highest - 1)), self.table(highest - 1), below, highest)
+            return Current(Over(highest - 1, self._closed_tally(highest - 1)[1]), self.table(highest - 1), below,
+                           highest)
         if table.ended is None:
             return Current(Playing(highest), table, self.log(highest), highest + 1)
         return Current(Over(highest, table.ended), table, self.log(highest), highest + 1)

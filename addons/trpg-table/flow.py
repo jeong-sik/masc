@@ -18,7 +18,7 @@ from asks import Choice, decision_ask, decision_questions, operator_ask, operato
 from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, narration_result_of, responses_to)
 from campaign_folders import Campaigns, request_of
-from campaigns import Empty, Open, Over, Play, Playing, State, number, transition
+from campaigns import Empty, Open, Over, Play, Playing, State, number, opens_next, state_opens_next, transition
 from endings import Broken, Cause, PartyDown, StoppedByOperator, Then, said
 from records import InvalidResult, LogError
 from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
@@ -185,6 +185,19 @@ class Flow:
     def tallies(self) -> tuple[Tally, ...]:
         """The tallies of the campaigns opened last, the last first."""
         return self.campaigns.tallies(SHOWN)
+
+    def opens_next(self) -> bool:
+        """Whether the game master opens the next campaign now, as the proved
+        decision reads it from the state and the then of the campaign opened
+        last."""
+        current = self.campaigns.current()
+        return current.table is not None and state_opens_next(current.table.then, current.state)
+
+    def opens_next_after(self, lines: Lines) -> bool:
+        """The same once [lines] are written: only lines that end the campaign
+        can open the next."""
+        after = self.table_after(lines)
+        return after.ended is not None and opens_next(after.then, after.ended)
 
     def tallies_after(self, lines: Lines) -> tuple[Tally, ...]:
         """The same once [lines] are written: an open puts the new campaign

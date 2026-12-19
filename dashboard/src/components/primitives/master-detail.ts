@@ -25,6 +25,7 @@
  */
 
 import { html } from '../../lib/html'
+import { isMobileViewport } from '../../shell/shell-state'
 import {
   type ReactNode,
   useEffect,
@@ -401,10 +402,12 @@ export function MasterDetail(props: MasterDetailProps) {
         style=${resizable ? { '--md-master-w': `${masterWidth}px` } : undefined}
       >
         <div ref=${switchRef} className="md-switch" role="group" aria-label=${tCommon('viewRegion')}>
+          <!-- A phone shows the list's button alone in the detail, as "‹ <list>": there it is a
+            way back, not a toggle. -->
           <button
             type="button"
             className="md-switch-btn"
-            aria-pressed=${shownPane === 'master'}
+            aria-pressed=${isMobileViewport.value && shownPane === 'detail' ? undefined : shownPane === 'master'}
             onClick=${() => take('master')}
           >${masterLabel}</button>
           <button

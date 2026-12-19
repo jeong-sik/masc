@@ -1299,10 +1299,25 @@ let test_muse_bridge_tool_keeps_its_server_under_any_kind () =
   in
   check bool "the operator's masc Read is denied under read-and-mcp" false
     (allowed read_and_mcp operator_read);
-  check bool "a native read_file is still a native read" true
-    (allowed read_and_mcp
-       (frame
-          [ "title", `String "read_file"; "name", `String "read_file"; "kind", `String "read" ]));
+  (* A native read names its path, inside the Keeper's folder: under the
+     read posture a read that names no path is refused
+     (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §2.2). *)
+  let inside = Unix.realpath (Filename.temp_file "masc-acp-native-read-" ".txt") in
+  Fun.protect ~finally:(fun () -> Sys.remove inside) (fun () ->
+    let read_in_folder =
+      match Runtime_acp_client.read_root_of_dir (Filename.dirname inside) with
+      | Ok root ->
+        Runtime_acp_client.Allow_read_and_masc_mcp
+          { mcp_server_name = bridge; allowed_tool_names; read_roots = [ root ] }
+      | Error detail -> fail detail
+    in
+    let native_read fields =
+      frame ([ "title", `String "read_file"; "name", `String "read_file"; "kind", `String "read" ] @ fields)
+    in
+    check bool "a native read_file in its folder is still a native read" true
+      (allowed read_in_folder (native_read [ "locations", `List [ `Assoc [ "path", `String inside ] ] ]));
+    check bool "a native read_file that names no path is refused" false
+      (allowed read_in_folder (native_read [])));
   check bool "a kind the client does not know keeps a bridge tool native" false
     (allowed mcp_only
        (frame

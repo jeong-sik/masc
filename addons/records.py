@@ -107,9 +107,14 @@ class Log(Generic[Event]):
         events: list[Event] = []
         for number, line in enumerate(lines, start=len(self._events) + 1):
             try:
-                events.append(self._of_json(json.loads(line.decode("utf-8"))))
-            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                decoded = json.loads(line.decode("utf-8"))
+            # json.loads raises a JSONDecodeError for text that is not JSON, a plain ValueError for an
+            # integer longer than Python converts (4300 digits), and a RecursionError for nesting
+            # deeper than its decoder goes: each is a line that is not JSON.
+            except (UnicodeDecodeError, ValueError, RecursionError) as error:
                 raise LogError(f"line {number} of {self.path} is not JSON: {error}") from error
+            try:
+                events.append(self._of_json(decoded))
             except LogError as error:
                 raise LogError(f"line {number} of {self.path}: {error}") from error
         if lines:

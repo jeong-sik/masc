@@ -99,7 +99,9 @@ the host's requests and would leave the question open there.
 | `trpg_table` | anyone at the table | The scene and its choices, the tracks, the last round's result, the caller's character, the party and this round's declarations. `your_turn` says whether the table waits for the caller, and `decided` names the end the tracks or the party decided |
 | `trpg_turn` | a player | Takes one of the scene's choices by its number and says how. The reply carries the check: each die, the modifier, the total and `success` |
 | `trpg_resolve` | the game master | Closes the round |
-| `trpg_open` | the game master | Opens the next campaign with a premise, a goal, what follows it, a language, a theme and a ruleset |
+| `trpg_open` | the game master | Opens the next campaign with a premise, a goal, what follows it, a language, a theme and a ruleset, or from a scenario designer's proposal by its id (`design`), which brings the premise, the goal and the ruleset it narrowed |
+| `trpg_design` | a scenario designer | Proposes the premise, goal and difficulty of the campaign that opens next, and why. The difficulty narrows the ruleset the proposal names, the ended campaign's unless it changes the rules: each track no longer and each range no wider. The reply is the proposal's id, such as `2-1` |
+| `trpg_design_note` | the game master | Notes what the latest proposal for the campaign that opens next is at odds with |
 
 Both `trpg_turn` and `trpg_resolve` require the `round` returned by `trpg_table`.
 If the scene changed, read the new scene before deciding what to do.
@@ -131,6 +133,16 @@ The page puts each letter on the column the package counted for it, so a line
 keeps its shape whatever the font. It draws nothing until it has read the
 layout and the themes, and a read that fails is made again when the page next
 shows a frame.
+
+Under the deck the page says the proposal the campaign shown opened from and
+why, and on the live page the campaign that opens next from a design: whether
+the table waits for one, then its proposals and notes, the last first. The
+package words these lines in the last campaign's language, as it words each
+campaign's label, and the page reads them with the campaign list
+(`/api/campaigns`). The stream counts how many times they changed: a proposal,
+a note, or a campaign that ends asking for a design. It sends the count in a
+`design` event, and in `table` when it starts again, so a page that was away
+reads the list again.
 
 A campaign is opened under a theme, and its first line keeps the theme.
 The `theme` input of `trpg_open` lists the themes there are.
@@ -203,10 +215,10 @@ machine, the port needs a tunnel of its own; this package opens none.
 |---|---|
 | `/` | The page: `screen/index.html` and its modules |
 | `/?campaign=<n>` | The same page, for campaign `n` |
-| `/api/campaigns?after=<n>&limit=<count>` | The tallies of the campaigns after the `n` last, the last first, each with a label in its language, how many there are, and the number of the campaign opened last (`current`) |
+| `/api/campaigns?after=<n>&limit=<count>` | The tallies of the campaigns after the `n` last, the last first, each with a label in its language and the line on the proposal it opened from (`opened`), how many there are, the number of the campaign opened last (`current`), and the lines on the campaign that opens next (`designs`) |
 | `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, and `limit`, the most frames one request gives |
 | `/api/frames?after=<n>&limit=<count>[&campaign=<n>]` | The frames after line `n`, their edition, and how many lines the log holds: of the campaign opened last, or of an ended campaign `campaign` names; a campaign that did not end before the last opened is 404 |
-| `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds and the page served, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
+| `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds, the page served and how many times the design lines changed, then `frame` sends each frame, `design` the count when the design lines change, and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
 | `/themes.json` | What each theme looks like, and the default one: `screen/themes.json` |
 
 The page is plain JavaScript modules with no build step, and it draws in 2D
@@ -224,6 +236,15 @@ without WebAssembly.
   campaigns. A campaign being played holds what it opened with and its
   `then`, so the row changes when a campaign opens or ends or its `then`
   changes, not each round. An ended campaign's row holds its tally.
+- `design` selects `trpg/design`, the latest proposal for the campaign that
+  opens next. It changes when a designer proposes, not when a note is made,
+  so a cable from it wakes the game master and the game master's note does
+  not wake the game master.
+- `design_notes` selects `trpg/design-notes`, the latest note on a proposal
+  for that campaign and how many there are. It changes when a note is made,
+  so a cable from it wakes the designer.
+- Both rows are of the number the next campaign opens with: an open moves the
+  number on and they go.
 - `in.act:resolve` closes the round from a cable. A patch with this cable
   declares `operator_authority = true`. A schedule into it paces a table by
   the clock.
@@ -249,10 +270,23 @@ narrations refused, and once it ended, the ending, its score and whether the
 next campaign opens. The score is the ruleset's `points`: `goal` when the goal
 was met, `success` for each successful check and `survivor` for each
 character still standing. The next campaign opens only when the campaign
-ended, its `then` is `next` and it did not break. `trpg_table` answers the
+ended, its `then` is `next` or `design` and it did not break; with `design`
+it opens from a scenario designer's proposal. `trpg_table` answers the
 last five tallies, the last first, and `opens_next`. While a campaign is
 played the operator changes its `then` with the `then` action; an ended
 campaign keeps the `then` it ended with.
+
+Proposals and notes are kept apart from the campaigns, in one strict log at
+`<state>/trpg-table/designs/log.jsonl`: `design_proposed` (the campaign it is
+for and its place among the proposals for it, who, when, the premise, the
+goal, the ruleset, the difficulty and the reason) and `design_noted` (the
+proposal, who, when and the note). A note names the latest proposal for its
+campaign, so a last note on the last proposal was written after it. A
+design log that cannot be read stops the design tools and an open from a
+design, and says why in `trpg_table`'s `design`; the campaigns go on. A
+campaign opened from a proposal holds `design_applied` with its id as the
+event right after `campaign_opened`, and `campaign_opened` holds the ruleset
+as the proposal narrowed it. The table refuses the event anywhere else.
 
 The rules are data. Each file under `rulesets/` is one ruleset, named by its
 file, and `rulesets/index.json` names the one a campaign that names none is

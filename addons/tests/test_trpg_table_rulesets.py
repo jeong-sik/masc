@@ -179,7 +179,7 @@ class Designs(unittest.TestCase):
     def test_a_difficulty_is_taken_only_within_the_ruleset_and_the_refusal_names_the_field(self):
         self.assertIsNone(design_problem(difficulty_of(self.difficulty(), "design"), DEFAULT, "design"))
         for changes, message in (
-            ({"tracks": {"goal": 7, "danger": 6, "idle": 1}}, "design.tracks.goal 7 is longer than basic's 6"),
+            ({"tracks": {"goal": 11, "danger": 10, "idle": 1}}, "design.tracks.goal 11 is longer than basic's 10"),
             ({"tracks": {"goal": 6, "danger": 6, "idle": 2}}, "design.tracks.idle 2 is longer than basic's 1"),
             ({"dc": {"low": 4, "high": 20}}, "design.dc 4..20 reaches past basic's 5..30"),
             ({"dc": {"low": 5, "high": 31}}, "design.dc 5..31 reaches past basic's 5..30"),

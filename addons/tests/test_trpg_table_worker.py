@@ -41,7 +41,7 @@ OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "g
                   {"seat": "me", "name": "나", "operator": True, "abilities": SCORES}]}
 SCENE = written("축축한 지하 감옥", "잠긴 철문")
 # A proposal a scenario designer may make with the basic ruleset.
-DESIGN = {"premise": "안개 낀 항구", "goal": "등대를 다시 켠다", "reason": "지난 판은 세 라운드에 끝났다",
+DESIGN = {"premise": "안개 낀 항구", "goal": "등대를 다시 켠다", "reason": "지난 판은 세 라운드에 끝났다", "ruleset": "basic",
           "difficulty": {"tracks": {"goal": 4, "danger": 5, "idle": 1}, "dc": {"low": 10, "high": 15},
                          "option": {"gain": {"low": 1, "high": 1}, "danger": {"low": 1, "high": 2}},
                          "scene_hp": {"low": -4, "high": -1}}}
@@ -370,7 +370,7 @@ class OverStdio(unittest.TestCase):
         after that is measured as if the operator ended the campaign, which
         once the end is decided ends it as decided."""
         self.worker.act("open-1", {**OPEN, "party": OPEN["party"][:1]})
-        for round_no in range(1, 7):
+        for round_no in range(1, 11):
             narration, = self.worker.requests()
             self.assertTrue(self.worker.deliver(narration["request_id"], narrated(SCENE)))
             self.assertEqual(self.worker.act(f"r-{round_no}", {"kind": "resolve", "round": round_no})["result"],
@@ -379,8 +379,8 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(sorted(epilogue["schema"]["required"]), ["epilogue", "narration"])
         decided = self.seen("trpg-gm", "trpg_table", {})
         self.assertEqual((decided["decided"], decided["ended"], decided["tracks"]["danger"]["value"]),
-                         ("goal_missed", None, 6))
-        self.assertEqual(self.worker.keeper("brin", "trpg_turn", {"round": 7, "option": 1, "intent": "문을 찬다"})
+                         ("goal_missed", None, 10))
+        self.assertEqual(self.worker.keeper("brin", "trpg_turn", {"round": 11, "option": 1, "intent": "문을 찬다"})
                          ["structuredContent"]["message"],
                          "the campaign is decided as goal missed: only its epilogue is left")
         self.assertTrue(self.worker.deliver(epilogue["request_id"], narrated(EPILOGUE)))
@@ -446,7 +446,7 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(seen["scene"]["options"][1], {"option": 2, **LOCK})
         self.assertEqual(seen["scene"]["options"][0], {"option": 1, **DOOR, "item": None})
         self.assertEqual((seen["tracks"], seen["last_result"], seen["decided"]),
-                         ({"goal": {"value": 0, "length": 6}, "danger": {"value": 0, "length": 6}}, None, None))
+                         ({"goal": {"value": 0, "length": 10}, "danger": {"value": 0, "length": 10}}, None, None))
         # The table tells the Keeper the rules it plays by, in the campaign's language: the abilities a
         # declaration names by id, and the dice a check rolls. No tool schema lists them.
         ruleset = seen["ruleset"]

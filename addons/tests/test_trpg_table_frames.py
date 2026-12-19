@@ -152,7 +152,7 @@ class Frame(unittest.TestCase):
         frames = Frames(self.state, "t")
         frames.refresh()
         version, served = frames.watch(-1, 0)
-        self.assertEqual(served, Readable("t.0", 1))
+        self.assertEqual(served, Readable("t.0", 1, 0))
         seen: list[tuple[int, Served]] = []
         waiter = threading.Thread(target=lambda: seen.append(frames.watch(version, 10)))
         waiter.start()
@@ -160,7 +160,7 @@ class Frame(unittest.TestCase):
         frames.refresh()
         waiter.join(5)
         self.assertFalse(waiter.is_alive())
-        self.assertEqual(seen[0][1], Readable("t.0", 2))
+        self.assertEqual(seen[0][1], Readable("t.0", 2, 0))
         self.assertNotEqual(seen[0][0], version)
 
     def test_a_watcher_with_nothing_new_waits_out_its_time(self):
@@ -169,7 +169,7 @@ class Frame(unittest.TestCase):
         frames.refresh()
         version, _ = frames.watch(-1, 0)
         frames.refresh()
-        self.assertEqual(frames.watch(version, 0.05), (version, Readable("t.0", 1)))
+        self.assertEqual(frames.watch(version, 0.05), (version, Readable("t.0", 1, 0)))
 
     def test_a_log_that_cannot_be_read_is_said_and_not_shown_empty(self):
         folder = self.state / "trpg-table" / "campaigns" / "1"
@@ -280,7 +280,7 @@ class Frame(unittest.TestCase):
         version, _ = frames.watch(-1, 0)
         self.open()
         frames.refresh()
-        self.assertEqual(frames.watch(version, 0), (version + 1, Readable("t.1", 1)))
+        self.assertEqual(frames.watch(version, 0), (version + 1, Readable("t.1", 1, 0)))
 
     def test_a_deleted_log_is_an_unopened_table_of_the_next_edition(self):
         self.play()
@@ -289,7 +289,7 @@ class Frame(unittest.TestCase):
         version, _ = frames.watch(-1, 0)
         (self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").unlink()
         frames.refresh()
-        self.assertEqual(frames.watch(version, 0), (version + 1, Readable("t.1", 0)))
+        self.assertEqual(frames.watch(version, 0), (version + 1, Readable("t.1", 0, 0)))
         self.assertEqual(frames.page(0, 10), Page("t.1", 0, ()))
         # A new campaign is another edition again: its first frame is frame 1.
         self.open()

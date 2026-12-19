@@ -34,6 +34,8 @@ from pathlib import Path
 import threading
 
 from campaign_folders import Campaigns
+from campaigns import designs_next
+from designs import FOLDER as DESIGNS, NONE, DesignLog, Designs
 from events import Step
 from records import LogError
 from screen import Line, dice, lines
@@ -64,9 +66,12 @@ class Page:
 
 @dataclass(frozen=True, slots=True)
 class Readable:
-    """The edition of the frames served, and how many lines the log holds."""
+    """The edition of the frames served, how many lines the log holds, and
+    how many times the design lines changed: a proposal or a note written, or
+    whether the next campaign opens from a design."""
     edition: str
     total: int
+    designed: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,10 +101,17 @@ class Archive:
 @dataclass(frozen=True, slots=True)
 class Listed:
     """Tallies [after + 1] onwards, the last campaign first, how many
-    campaigns there are, and the number of the last, None before the first."""
+    campaigns there are, and the number of the last, None before the first.
+    Then the proposals and notes, or why they cannot be read, the number the
+    next campaign opens with, whether it opens from a design, and the last
+    campaign's language, None before the first."""
     total: int
     current: int | None
     tallies: tuple[Tally, ...]
+    designs: Designs | str
+    opens: int
+    designs_next: bool
+    language: str | None
 
 
 def _marked(read: list[Step] | tuple[Step, ...], start: int, last: Table | None) -> tuple[Table | None, list[Table]]:
@@ -158,6 +170,16 @@ class Frames:
         self._number: int | None = None
         self._archive: tuple[int, Archive] | None = None
         self._tallies: tuple[Tally, ...] = ()
+        # The number the next campaign opens with.
+        self._opens = 1
+        # The proposals and notes, or why the design log cannot be read, and how many times the design
+        # slot changed: those, or whether the next campaign opens from a design. The design log is read
+        # on its own: one that cannot be read stops the designs alone (designer RFC §5.1), so the frames
+        # go on.
+        self._design_log = DesignLog(self._campaigns.folder / DESIGNS)
+        self._designs: Designs | str = NONE
+        self._designs_next = False
+        self._designed = 0
 
     def _edition(self) -> str:
         return f"{self._reader}.{self._replaced}"
@@ -173,7 +195,8 @@ class Frames:
         with self._changed:
             changed = False
             try:
-                log = self._campaigns.current().log
+                current = self._campaigns.current()
+                log = current.log
                 folder = None if log is None else log.path.parent
                 read = [] if log is None else log.lines()
                 # Lines held are kept when the same log still starts with them. Another campaign's
@@ -197,6 +220,17 @@ class Frames:
                 self._read = True
                 self._number = None if folder is None else int(folder.name)
                 self._tallies = tallies
+                self._opens = current.opens
+            try:
+                designs: Designs | str = self._design_log.read()
+            except (LogError, OSError) as error:
+                designs = str(error)
+            # A campaign that ends asking for a design changes the slot with no line of the design log.
+            last = self._tallies[0].finished if self._tallies else None
+            next_designed = last is not None and designs_next(self._tallies[0].then, last.ending)
+            if (designs, next_designed) != (self._designs, self._designs_next):
+                self._designs, self._designs_next, self._designed = designs, next_designed, self._designed + 1
+                changed = True
             if changed or problem != self._problem:
                 self._problem = problem
                 self._version += 1
@@ -250,7 +284,8 @@ class Frames:
         with self._changed:
             if self._problem is not None:
                 return Unreadable(self._problem)
-            return Listed(len(self._tallies), self._number, self._tallies[after:after + limit])
+            return Listed(len(self._tallies), self._number, self._tallies[after:after + limit], self._designs,
+                          self._opens, self._designs_next, self._tallies[0].language if self._tallies else None)
 
     def watch(self, version: int, timeout: float) -> tuple[int, Served]:
         """Waits up to [timeout] seconds for a change after [version]. Returns
@@ -260,4 +295,4 @@ class Frames:
             self._changed.wait_for(lambda: self._version != version, timeout)
             if self._problem is not None:
                 return self._version, Unreadable(self._problem)
-            return self._version, Readable(self._edition(), len(self._lines))
+            return self._version, Readable(self._edition(), len(self._lines), self._designed)

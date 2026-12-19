@@ -486,7 +486,7 @@ class Worker:
             case exports.DESIGN:
                 fields = arguments_of(exports.DESIGN, arguments)
                 proposed = self.flow.propose(seat, now, string(fields["premise"], "premise"),
-                                             string(fields["goal"], "goal"), ruleset_of(fields),
+                                             string(fields["goal"], "goal"), string(fields["ruleset"], "ruleset"),
                                              argued(difficulty, fields["difficulty"]), string(fields["reason"], "reason"))
                 if isinstance(proposed, Refused):
                     raise Refusal(proposed.reason)

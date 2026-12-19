@@ -58,7 +58,8 @@ Running the table:
   whether it opens from a design (`designs_next`) and waits for one
   (`waiting`), and the proposals and notes for it, the last first.
 - A scenario designer calls `trpg_design` to propose the next campaign's
-  premise, goal and difficulty, and why. The game master calls
+  premise, goal, ruleset and difficulty, and why. The ruleset is always named:
+  the ended campaign's, unless the proposal changes the rules. The game master calls
   `trpg_design_note` on the latest proposal to say what it is at odds with.
 - `trpg_table` also answers `campaigns`, the last campaigns' tallies with the
   last first, and `opens_next`. A campaign's `result` is null while it is

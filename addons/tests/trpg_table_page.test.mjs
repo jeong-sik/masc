@@ -25,6 +25,17 @@ const LANDED = 'd20 17 +2 = 19'
 const CAME_OF = 'DC 12 success'
 /** A log longer than two pages: the page reads its first and its last page when it opens. */
 const LONG = 400
+/** The campaign that opens next, as the server lists it when nothing opens from a design. */
+const NO_DESIGN = /** @type {string[]} */ ([])
+/**
+ * What the server lists of the campaigns and of the one that opens next.
+ * @typedef {{ total: number, current: number | null, designs: string[],
+ *   campaigns: { number: number, label: string, opened: string | null }[] }} Listing
+ */
+/** A campaign as the server lists it, opened directly. */
+function entry(/** @type {number} */ number, /** @type {string} */ label) {
+  return { number, label, opened: /** @type {string | null} */ (null) }
+}
 /** What the page says when a draw fails because the browser gave it no canvas. */
 const NO_CANVAS = 'the browser gives this page no canvas to draw on'
 
@@ -78,10 +89,11 @@ function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme =
  * What the worker of a test serves.
  * What the server lists of the campaigns, whether that read fails or waits for the test to answer it,
  * and the query the page was opened with.
+ * How many times the design slot changed, as the stream names it.
  * @typedef {{ edition: string, total: number, theme?: string, diceFrom?: number,
  *   layout?: import('../trpg-table/screen/play.mjs').Layout, search?: string, listFails?: boolean,
- *   holdLists?: boolean,
- *   campaigns?: { total: number, current: number | null, campaigns: { number: number, label: string }[] } }} Served
+ *   holdLists?: boolean, designed?: number,
+ *   campaigns?: Listing }} Served
  */
 /**
  * A browser with one page in it, and the worker the page reads: the worker
@@ -120,11 +132,10 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
   /** @type {Map<string, Element>} */
   const elements = new Map()
   const ids = ['reader', 'status', 'where', 'deck', 'first', 'back', 'play', 'forward', 'live', 'scrub', 'speed',
-    'campaign']
+    'campaign', 'design']
   for (const id of ids) elements.set(id, new Element(id))
-  // The picker starts hidden, as index.html writes it.
-  const listed = /** @type {Element} */ (elements.get('campaign'))
-  listed.hidden = true
+  // The picker and the designs start hidden, as index.html writes them.
+  for (const id of ['campaign', 'design']) /** @type {Element} */ (elements.get(id)).hidden = true
   // Drawing does nothing but keep the words; the frame drawn last around the canvas ends a draw.
   const context = new Proxy(/** @type {Record<string | symbol, unknown>} */ ({}), {
     get: (kept, key) => key in kept ? kept[key]
@@ -212,7 +223,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     if (url === '/themes.json') return THEMES
     const query = new URL(url, 'http://127.0.0.1').searchParams
     if (url.startsWith('/api/campaigns')) {
-      const listing = worker.campaigns ?? { total: 0, current: null, campaigns: [] }
+      const listing = worker.campaigns ?? { total: 0, current: null, campaigns: [], designs: NO_DESIGN }
       const from = Number(query.get('after'))
       return { ...listing, campaigns: listing.campaigns.slice(from, from + Number(query.get('limit'))) }
     }
@@ -252,6 +263,11 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     stream: () => streams[streams.length - 1],
     reloads: () => reloads,
     went,
+    /** What the page says of the designs, line by line, or null while it is hidden. */
+    designs: () => {
+      const shown = /** @type {Element} */ (elements.get('design'))
+      return shown.hidden ? null : shown.textContent.split('\n')
+    },
     /** The campaigns the picker offers, and whether it shows. */
     picker: () => {
       const picker = /** @type {Element} */ (elements.get('campaign'))
@@ -307,7 +323,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     },
     /** The stream names [edition], its lines, and the page that its worker serves. */
     named: async (/** @type {string} */ edition, /** @type {number} */ total, served = PAGE_NAME) => {
-      await page.hear('table', { edition, total, page: served })
+      await page.hear('table', { edition, total, page: served, designed: page.worker.designed ?? 0 })
     },
     seek: async (/** @type {number} */ seq) => {
       const scrub = /** @type {Element} */ (elements.get('scrub'))
@@ -770,8 +786,8 @@ test('a page opened in a tab no one sees reads its frames, and follows once it i
 })
 
 /** Two campaigns, as the server lists them: the second is being played. */
-const TWO = { total: 2, current: 2, campaigns: [{ number: 2, label: '2 · being played' },
-  { number: 1, label: '1 · Stopped by the operator · Score 20' }] }
+const TWO = { total: 2, current: 2, campaigns: [entry(2, '2 · being played'),
+  entry(1, '1 · Stopped by the operator · Score 20')], designs: NO_DESIGN }
 
 test('the picker lists the campaigns, the one being played chosen, and opens the page of the one picked', async () => {
   const page = await open('picker', { edition: 'A.0', total: 3, campaigns: TWO })
@@ -821,7 +837,7 @@ test('the page of an ended campaign loads anew when its worker serves another ed
 test('a tab opened before the first campaign shows the picker once the stream names a campaign', async () => {
   const page = await open('before', { edition: 'A.0', total: 0 })
   assert.deepEqual(page.picker(), { hidden: true, options: [] })
-  page.worker.campaigns = { total: 1, current: 1, campaigns: [{ number: 1, label: '1 · being played' }] }
+  page.worker.campaigns = { total: 1, current: 1, campaigns: [entry(1, '1 · being played')], designs: NO_DESIGN }
   Object.assign(page.worker, { edition: 'A.1', total: 1 })
   await page.named('A.1', 1)
   assert.deepEqual(page.picker(), { hidden: false, options: [{ text: '1 · being played', value: '1', selected: true }] })
@@ -832,7 +848,7 @@ test('a list that failed is read again once the stream names another edition', a
   assert.equal(page.picker().hidden, true)
   page.worker.listFails = false
   // Campaign 3 opened: the picker lists it, chosen, and a pick of 2 goes to its page.
-  page.worker.campaigns = { total: 3, current: 3, campaigns: [{ number: 3, label: '3 · being played' }, ...TWO.campaigns] }
+  page.worker.campaigns = { ...TWO, total: 3, current: 3, campaigns: [entry(3, '3 · being played'), ...TWO.campaigns] }
   Object.assign(page.worker, { edition: 'A.3', total: 1 })
   await page.named('A.3', 1)
   assert.deepEqual(page.picker().options.map((option) => [option.value, option.selected ?? false]),
@@ -843,7 +859,7 @@ test('a list that failed is read again once the stream names another edition', a
 
 test('a list that comes after a later one was asked for is dropped', async () => {
   const page = await open('crossed', { edition: 'A.0', total: 3, campaigns: TWO })
-  const three = { total: 3, current: 3, campaigns: [{ number: 3, label: '3 · being played' }, ...TWO.campaigns] }
+  const three = { ...TWO, total: 3, current: 3, campaigns: [entry(3, '3 · being played'), ...TWO.campaigns] }
   // Two editions are named before either list comes back; the later list is answered first.
   page.worker.holdLists = true
   await page.named('A.1', 3)
@@ -856,12 +872,61 @@ test('a list that comes after a later one was asked for is dropped', async () =>
 })
 
 test('the picker lists every campaign, a page of the list at a time', async () => {
-  const campaigns = Array.from({ length: 150 }, (_, index) => ({ number: 150 - index, label: `${150 - index}` }))
+  const campaigns = Array.from({ length: 150 }, (_, index) => entry(150 - index, `${150 - index}`))
   const page = await load('many', { edition: 'A.0.c20', total: 3, search: '?campaign=20',
-    campaigns: { total: 150, current: 150, campaigns } })
+    campaigns: { total: 150, current: 150, campaigns, designs: NO_DESIGN } })
   await page.answerAll()
   assert.deepEqual(page.made.filter((url) => url.startsWith('/api/campaigns')),
     ['/api/campaigns?after=0&limit=100', '/api/campaigns?after=100&limit=100'])
   const options = page.picker().options
   assert.deepEqual([options.length, options.find((option) => option.selected)?.value], [150, '20'])
 })
+
+/** What the server words of campaign 3, the next to open, as screen.next_designs says it. */
+const WAITING = ['Next campaign 3 · waiting for a design']
+const PROPOSED = ['Next campaign 3', 'proposal 3-2 · goal 6 danger 4 · DC 10~15 · danger 4 after a note',
+  'note 3-1 · danger as long as the last campaign']
+
+test('the page says the proposal its campaign opened from and the ones for the next, and reads them again as the stream says',
+  async () => {
+    const opened = { ...TWO, campaigns: [{ ...entry(2, '2 (proposal 2-1) · being played'), opened: 'proposal 2-1 · danger 5' },
+      TWO.campaigns[1]] }
+    const page = await open('designs', { edition: 'A.0', total: 3, campaigns: opened })
+    assert.deepEqual(page.designs(), ['proposal 2-1 · danger 5'])
+    // Campaign 2 ended asking for a design: the table waits for one until the designer proposes.
+    page.worker.campaigns = { ...opened, designs: WAITING }
+    page.worker.designed = 1
+    await page.hear('design', { designed: 1 })
+    assert.deepEqual(page.designs(), ['proposal 2-1 · danger 5', ...WAITING])
+    const lists = () => page.made.filter((url) => url.startsWith('/api/campaigns')).length
+    const read = lists()
+    // A stream that starts again names the same edition and count: nothing changed, so nothing is read.
+    await page.named('A.0', 3)
+    assert.equal(lists(), read)
+    // The designer proposed while the stream was away: the stream that starts again names another count.
+    page.worker.campaigns = { ...opened, designs: PROPOSED }
+    page.worker.designed = 2
+    await page.named('A.0', 3)
+    assert.deepEqual(page.designs(), ['proposal 2-1 · danger 5', ...PROPOSED])
+    await page.hear('design', { designed: 2 })
+    assert.equal(lists(), read + 1)
+    // The worker started again: its count starts again too, and only the new edition's count is compared.
+    page.worker.designed = 1
+    Object.assign(page.worker, { edition: 'B.0', total: 3 })
+    await page.named('B.0', 3)
+    assert.equal(lists(), read + 2)
+    page.worker.campaigns = { ...opened, designs: WAITING }
+    await page.hear('design', { designed: 2 })
+    assert.equal(lists(), read + 3)
+    assert.deepEqual(page.designs(), ['proposal 2-1 · danger 5', ...WAITING])
+  })
+
+test('a table that opens nothing from a design says nothing of designs, and an ended campaign\'s page not the next one',
+  async () => {
+    const page = await open('no designs', { edition: 'A.0', total: 3, campaigns: TWO })
+    assert.equal(page.designs(), null)
+    const ended = await load('ended designs', { edition: 'A.0.c1', total: 3, search: '?campaign=1',
+      campaigns: { ...TWO, designs: PROPOSED } })
+    await ended.answerAll()
+    assert.equal(ended.designs(), null)
+  })

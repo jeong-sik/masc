@@ -55,6 +55,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 #live { color: var(--accent); }
 body[data-mode="live"] #live { border-color: var(--accent); }
 #status { margin: 8px 0 0; color: var(--dim); }
+/* The proposal the campaign opened from, and the proposals and notes for the next one. */
+.design { margin: 8px 0 0; white-space: pre-wrap; font: 13px/1.5 Menlo, "DejaVu Sans Mono", Consolas, monospace; }
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; }
 }

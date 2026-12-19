@@ -1611,6 +1611,9 @@ let test_concurrent_execution_opt_ins_are_exact () =
     ; "keeper_fork_status"
     (* Reads declarations and catalog directories; writes nothing. *)
     ; "keeper_identity_link"
+    (* A read changes nothing on the service it reaches, and the retained
+       artifacts it writes are named by the hash of their bytes. *)
+    ; "keeper_identity_resource"
     (* Reads one file or stored image; the only write keeps the verified bytes
        in the content-addressed vision store, which names a file by the hash of
        its bytes, replaces it atomically and is not pruned on this path. *)

@@ -116,22 +116,24 @@ let ask_json (a : Keeper_ask.ask) =
              a.questions) );
     ]
 
-(* Where the answer goes back to. A question asked in a Slack conversation
-   returns there, so the person who was asked hears the Keeper go on in that
-   thread. Intake gives a Slack answer a turn of that conversation alone
-   ([Keeper_heartbeat_stimulus_intake.source_scope]), which is what lets the
-   woken turn name it. An answer with any other channel shares a turn with
-   work that has none, and that turn names no conversation
+(* Where the answer goes back to. A question asked in a Slack or Discord
+   conversation returns there, so the person who was asked hears the Keeper
+   go on in that conversation. Intake gives such an answer a turn of that
+   conversation alone ([Keeper_heartbeat_stimulus_intake.source_scope]), which
+   is what lets the woken turn name it. An answer with any other channel
+   shares a turn with work that has none, and that turn names no conversation
    ([Keeper_unified_turn.continuation_channel_of_wake]), so those answers come
    back as the asking Keeper's own work. *)
 let continuation_of_ask ~keeper_name turn_channel =
   match turn_channel with
-  | Some (Keeper_continuation_channel.Slack _ as conversation) -> conversation
   | Some
-      ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
-      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
-      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
-      | Keeper_continuation_channel.Unrouted _ )
+      ((Keeper_continuation_channel.Slack _ | Keeper_continuation_channel.Discord _) as
+       conversation) ->
+      conversation
+  | Some
+      ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Telegram _
+      | Keeper_continuation_channel.Imessage _ | Keeper_continuation_channel.Gate _
+      | Keeper_continuation_channel.Keeper _ | Keeper_continuation_channel.Unrouted _ )
   | None -> (
       match Keeper_continuation_channel.keeper ~keeper_name with
       | Ok channel -> channel
@@ -140,12 +142,15 @@ let continuation_of_ask ~keeper_name turn_channel =
              invent one for; record why rather than pick a surface. *)
           Keeper_continuation_channel.unrouted detail)
 
-(* [post_to_slack] shows the recorded question in the Slack conversation its
-   answer returns to and says what became of that, or [None] when the question
-   has no such conversation. It runs after the question is on record, so the
-   question stands whatever it reports. *)
-let handle_ask ?source_turn_ref ?continuation_channel ?post_to_slack ~tool_name ~start_time
-    (ctx : context) : Tool_result.result option =
+(* [post_to_slack] and [post_to_discord] show the recorded question in the
+   Slack or Discord conversation its answer returns to and say what became of
+   that, or [None] when the question has no such conversation. They run after
+   the question is on record, so the question stands whatever they report.
+   [discord_origin] is who may answer a question asked in a Discord
+   conversation, from how the asking turn was built; the record refuses a
+   Discord question without it. *)
+let handle_ask ?source_turn_ref ?continuation_channel ?discord_origin ?post_to_slack
+    ?post_to_discord ~tool_name ~start_time (ctx : context) : Tool_result.result option =
   (* A Keeper reaches its tools under its keeper_name — there is no
      alias or nickname spelling to unwrap. A name the registry does not know
      fails the registry check, which is the honest answer for a caller that
@@ -188,7 +193,7 @@ let handle_ask ?source_turn_ref ?continuation_channel ?post_to_slack ~tool_name 
           match
             Keeper_ask.ask ~ask_id ~keeper_name ~questions ?context ?task_id ?goal_id
               ?source_turn_ref
-              ~continuation ~asked_at ()
+              ~continuation ?discord_origin ~asked_at ()
           with
           | Error e -> reject (Keeper_ask.invalid_ask_to_string e)
           | Ok a -> (
@@ -211,15 +216,18 @@ let handle_ask ?source_turn_ref ?continuation_channel ?post_to_slack ~tool_name 
                   Log.Keeper.info
                     "keeper_ask: keeper=%s ask_id=%s questions=%d open=%d" keeper_name
                     a.ask_id (List.length a.questions) open_count;
-                  let slack_post =
-                    match Option.bind post_to_slack (fun post -> post a) with
+                  let posted field post =
+                    match Option.bind post (fun post -> post a) with
                     | None -> []
-                    | Some outcome -> [ ("slack_post", outcome) ]
+                    | Some outcome -> [ (field, outcome) ]
+                  in
+                  let posts =
+                    posted "slack_post" post_to_slack @ posted "discord_post" post_to_discord
                   in
                   let body =
                     match ask_json a with
                     | `Assoc fields ->
-                        `Assoc (fields @ (("open_count", `Int open_count) :: slack_post))
+                        `Assoc (fields @ (("open_count", `Int open_count) :: posts))
                     | other -> other
                   in
                   Some
@@ -298,6 +306,10 @@ let row_json (ask_id, ((a : Keeper_ask.ask), resolution)) =
       ("asked_at", `Float a.asked_at);
       ("context", match a.context with None -> `Null | Some c -> `String c);
       ("continuation", Keeper_continuation_channel.to_yojson a.continuation);
+      ( "discord_origin",
+        match a.discord_origin with
+        | None -> `Null
+        | Some origin -> Discord_ask_origin.to_yojson origin );
       ("questions", `List (List.map question_summary_json a.questions));
       ("resolution", resolution_json resolution);
     ]

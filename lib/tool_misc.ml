@@ -226,7 +226,8 @@ let ask_context (ctx : context) arguments : Mcp_tool_runtime_ask.context =
 (* The wire name is parsed once and the operations are matched, so an operation
    added to [Tool_schemas_misc.misc_operation] is a compile error here. [None]
    means the name is not this facade's -- the tag dispatcher owns that case. *)
-let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?post_ask_to_slack ?(lane_access = Lane_addon_sources.Unauthenticated)
+let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin ?post_ask_to_slack
+    ?post_ask_to_discord ?(lane_access = Lane_addon_sources.Unauthenticated)
     ?(browser_principal=Lane_addon_call_context.Anonymous) ?keeper_caller ?judged_keeper ctx ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   (* An MCP caller's row is written by the MCP call path, which the chat stream
@@ -433,7 +434,8 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?post_ask_to_slack ?
       Some (handle_tool_help ~schemas:ctx.help_schemas ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_ask ->
       Mcp_tool_runtime_ask.handle_ask ?source_turn_ref:ask_source_turn_ref
-        ?continuation_channel:ask_continuation_channel ?post_to_slack:post_ask_to_slack
+        ?continuation_channel:ask_continuation_channel ?discord_origin:ask_discord_origin
+        ?post_to_slack:post_ask_to_slack ?post_to_discord:post_ask_to_discord
         ~tool_name:name ~start_time:start (ask_context ctx args)
   | Some Tool_schemas_misc.Misc_ask_status ->
       Mcp_tool_runtime_ask.handle_ask_status ~tool_name:name ~start_time:start

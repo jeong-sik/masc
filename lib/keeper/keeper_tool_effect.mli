@@ -61,8 +61,9 @@ val ask_effect :
   Outside_text_laws.effect_kind
 (** [Answers_here] when the question goes to the conversation the turn came
     from ({!Keeper_continuation_channel.same_conversation}). A question of a
-    Slack turn goes back to its thread; any other goes to the Keeper's own ask
-    queue, which is not the conversation of a Discord or dashboard turn. *)
+    Slack or Discord turn goes back to that conversation; any other goes to
+    the Keeper's own ask queue, which is not the conversation of a dashboard
+    turn. *)
 
 val attached_service : t
 (** A tool of a connected service: [Writes_outside], whatever the service says

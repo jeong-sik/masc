@@ -3491,6 +3491,16 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
     | Keeper_tool_access.Refused _ -> None
   in
   let ask_source_turn_ref = Option.bind source_context Keeper_tool_call_log_context.source_turn_ref in
+  (* Who may answer a question asked in Discord follows from how this turn was
+     built: its kind, which the run set before its first request, and its
+     conversation. Neither comes from the call's arguments. An unobserved turn
+     kind names no one, and the ask refuses a Discord question without it. *)
+  let ask_discord_origin =
+    Option.bind
+      (Option.bind source_context (fun (turn : Keeper_tool_call_log_context.turn_context) ->
+         turn.turn_kind))
+      (fun turn_kind -> Discord_ask_origin.of_turn ~turn_kind continuation_channel)
+  in
   let candle operation =
     Some (Keeper_candle_tools.handle ~operation ~base_path:config.base_path
       ~keeper_name:meta.name ~keeper_names:(Play_seat.keeper_names config)
@@ -3549,6 +3559,7 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
    | (Some (Tool_schemas_misc.Misc_dos_restore), None)
    | (Some (Tool_schemas_misc.Misc_pull_requests), None) ->
      Tool_misc.dispatch ?ask_source_turn_ref ?ask_continuation_channel:continuation_channel
+       ?ask_discord_origin
        ~post_ask_to_slack:(post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant)
        ~lane_access:(Lane_addon_sources.Keeper meta.name)
        ~browser_principal:(Lane_addon_call_context.Keeper meta.name)

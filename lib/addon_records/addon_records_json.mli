@@ -31,6 +31,10 @@ val dumps :
     order. A float refusal comes first; invalid UTF-8 is reported only after
     the whole value is written, as Python's encode does. *)
 
+val writable : Yojson.Safe.t -> (unit, unwritable) result
+(** Whether {!dumps} with [allow_nan:false] writes the value, without
+    writing it: [Ok ()] exactly when it would. *)
+
 val digest : Yojson.Safe.t -> (string, unwritable) result
 (** The lowercase SHA-256 of [dumps ~sort_keys:true ~separators:Compact
     ~allow_nan:false], which is [records.digest] of Python. Floats are

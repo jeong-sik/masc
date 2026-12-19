@@ -46,12 +46,16 @@ val parse :
     records are. A page of records gives each post, comment, commit or wiki
     page; a pull request gives itself, each review whose body is not blank,
     then each review comment. A UTF-8 file gives itself; a base64 file
-    gives nothing. Refused, before anything of it is kept: a request whose
-    source the session does not grant, a result of another shape, a status
-    the request cannot end as, a record of another kind than its grant
-    reads, a record this package could not cite later, a piece that is not
-    strict base64 or does not end at its [next_offset]. An object that
-    names a key twice is refused. *)
+    gives nothing.
+
+    Refused, before anything of it is kept, in this order: a result the
+    log could not keep ({!Addon_records_json.writable}: a NaN or infinite
+    float, text that is not UTF-8, an object anywhere in it that names a
+    key twice); a request whose source the session does not grant; a
+    result of another shape; a status the request cannot end as; a record
+    of another kind than its grant reads; a record this package could not
+    cite later; a piece that is not strict base64 or does not end at its
+    [next_offset]. *)
 
 val whole :
   Addon_records_request.t ->

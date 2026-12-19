@@ -186,10 +186,11 @@ let str = function
 
 let parse request result grants =
   let source = Request.source_id request in
-  match List.find_opt (fun (grant : Grant.t) -> Some grant.source_id = source) grants with
-  | None ->
+  match Json.writable result, List.find_opt (fun (grant : Grant.t) -> Some grant.source_id = source) grants with
+  | Error problem, (Some _ | None) -> refuse ("a result the log cannot keep: " ^ Json.describe problem)
+  | Ok (), None ->
     refuse ("a read of " ^ Option.value source ~default:"None" ^ ", which the session does not grant")
-  | Some grant ->
+  | Ok (), Some grant ->
     let* fields = obj result "a read result" in
     let status = get fields "status" in
     (match request, status with

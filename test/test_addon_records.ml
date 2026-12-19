@@ -337,6 +337,29 @@ let a_body_file_is_what_python_writes dir =
     (Result.map_error Json.describe (Json.digest (ok "read" (R.Blobs.read blobs digest))));
   Alcotest.(check string) "a digest is hex" "'../x' is not a digest" (refused "path" (R.Blobs.path blobs "../x"))
 
+(* -- What a result may hold ------------------------------------------------- *)
+
+let board_page records =
+  `Assoc [ "status", `String "records"; "source_id", `String "board"; "sha256", `String (String.make 64 '0');
+           "records", `List records; "next_cursor", `Null; "complete", `Bool true ]
+
+let post fields =
+  `Assoc ([ "kind", `String "post"; "id", `String "p-1f"; "author", `String "kim"; "title", `String "T";
+            "body", `String "B" ] @ fields)
+
+let records_request = Request.Read_records { request_id = "r1"; source_id = "board"; position = Request.After None }
+
+let a_result_the_log_cannot_keep_is_refused () =
+  Alcotest.(check bool) "a float post time is kept" true
+    (Result.is_ok (Read_result.parse records_request (board_page [ post [ "created_at", `Float 1.5 ] ]) [ board ]));
+  List.iter (fun (what, result) ->
+    Alcotest.(check bool) what true
+      (contains (refused what (Read_result.parse records_request result [ board ])) "a result the log cannot keep"))
+    [ "NaN", board_page [ post [ "created_at", `Float Float.nan ] ];
+      "not UTF-8", board_page [ post [ "created_at", `Int 1; "extra", `String "\xff\xfe" ] ];
+      "a repeated key where no field is read",
+      board_page [ post [ "created_at", `Int 1; "extra", `Assoc [ "a", `Int 1; "a", `Int 2 ] ] ] ]
+
 let () =
   Alcotest.run "addon_records"
     [ ( "last_cursor",
@@ -360,6 +383,8 @@ let () =
         [ Alcotest.test_case "pin text round-trips" `Quick pins_round_trip;
           Alcotest.test_case "malformed pins are refused" `Quick malformed_pins_are_refused ] );
       ("next_read", [ Alcotest.test_case "pieces, then pages, then files" `Quick next_read_order ]);
+      ( "results",
+        [ Alcotest.test_case "a result the log cannot keep is refused" `Quick a_result_the_log_cannot_keep_is_refused ] );
       ( "python bytes",
         [ Alcotest.test_case "digest equals Python's" `Quick digest_equals_python;
           Alcotest.test_case "a body file is what Python writes" `Quick (with_dir a_body_file_is_what_python_writes) ] ) ]

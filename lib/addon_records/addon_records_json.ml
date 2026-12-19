@@ -132,6 +132,23 @@ let dumps ~sort_keys ~separators ~allow_nan value =
   | Error problem -> Error problem
   | Ok () -> if !utf8 then Ok (Buffer.contents buffer) else Error Not_utf8
 
+let writable value =
+  let utf8 = ref true in
+  let text value = if not (String.is_valid_utf_8 value) then utf8 := false in
+  let rec all = function [] -> Ok () | value :: rest -> Result.bind (go value) (fun () -> all rest)
+  and go = function
+    | `Null | `Bool _ | `Int _ | `Intlit _ -> Ok ()
+    | `Float x -> if Float.is_finite x then Ok () else Error (Not_finite x)
+    | `String value -> Ok (text value)
+    | `List values -> all values
+    | `Assoc fields ->
+      (match repeated (List.map fst fields) with
+       | Some key -> Error (Repeated_key key)
+       | None -> List.iter (fun (key, _) -> text key) fields; all (List.map snd fields)) in
+  match go value with
+  | Error problem -> Error problem
+  | Ok () -> if !utf8 then Ok () else Error Not_utf8
+
 let digest value =
   Result.map (fun text -> Digestif.SHA256.(digest_string text |> to_hex))
     (dumps ~sort_keys:true ~separators:Compact ~allow_nan:false value)

@@ -989,6 +989,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   // Deleting a post cannot be undone, so the button only asks first. The
   // question belongs to the post it was asked about and goes with it.
   const [deleteAskedFor, setDeleteAskedFor] = useState<string | null>(null)
+  const deleteButtonRef = useRef<HTMLButtonElement>(null)
   const postAttachmentsRef = useRef(postAttachments)
   postAttachmentsRef.current = postAttachments
   const replyAttachmentsRef = useRef(replyAttachments)
@@ -2221,6 +2222,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                   </button>
                   <button
                     type="button"
+                    ref=${deleteButtonRef}
                     className="kn-btn-danger"
                     disabled=${busy}
                     aria-expanded=${deleteAskedFor === activePost.id ? 'true' : 'false'}
@@ -2237,7 +2239,10 @@ export function BoardTab(props: WorkspaceViewProps) {
               className="kn-notice kn-notice--err kn-delete-confirm">
               <span>이 글을 지웁니다. 되돌릴 수 없습니다.</span>
               <div className="kn-actions">
-                <button type="button" className="btn-ghost" autoFocus=${true} onClick=${() => setDeleteAskedFor(null)}>취소</button>
+                <button type="button" className="btn-ghost" autoFocus=${true} onClick=${() => {
+                  setDeleteAskedFor(null)
+                  deleteButtonRef.current?.focus()
+                }}>취소</button>
                 <button
                   type="button"
                   className="kn-btn-danger"

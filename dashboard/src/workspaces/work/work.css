@@ -825,6 +825,14 @@
 }
 
 .wk-notice--err { border-color: var(--err-border); background: var(--err-soft); color: var(--err-fg); }
+
+.wk-delete-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
 .wk-notice--ok { border-color: var(--ok-border); background: var(--ok-soft); color: var(--ok-fg); }
 .wk-notice--warn { border-color: var(--warn-border); background: var(--warn-soft); color: var(--warn-fg); }
 .wk-notice--info { border-color: var(--info-border); background: var(--info-soft); color: var(--info-fg); }

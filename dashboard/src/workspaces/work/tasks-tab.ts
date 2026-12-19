@@ -413,6 +413,10 @@ export function TasksTab(props: TasksTabProps) {
   const [linkGoalId, setLinkGoalId] = useState('')
   const [cancelReason, setCancelReason] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  // Deleting a Task cannot be undone, so the button only asks first. The
+  // question belongs to the Task it was asked about and goes with it.
+  const [deleteAskedFor, setDeleteAskedFor] = useState<string | null>(null)
+  const deleteButtonRef = useRef<HTMLButtonElement>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
   const mountedRef = useRef(true)
 
@@ -1193,16 +1197,43 @@ export function TasksTab(props: TasksTabProps) {
                     <button type="button" className="wk-btn-warn" disabled=${busyAction !== null} onClick=${() => void handleCancelTask(selectedTask)}>
                       Cancel Task
                     </button>
-                    <button type="button" className="wk-btn-danger" disabled=${busyAction !== null} onClick=${() => void handleDeleteTask(selectedTask)}>
+                    <button type="button" ref=${deleteButtonRef} className="wk-btn-danger" disabled=${busyAction !== null}
+                      aria-expanded=${deleteAskedFor === selectedTask.id ? 'true' : 'false'}
+                      onClick=${() => setDeleteAskedFor(selectedTask.id)}>
                       Delete Task
                     </button>
                   </div>
                 `}
                 ${canAdminThisTask && (selectedTask.status === 'Done' || selectedTask.status === 'Cancelled') && html`
                   <div className="wk-actions wk-mt-1">
-                    <button type="button" className="wk-btn-danger" disabled=${busyAction !== null} onClick=${() => void handleDeleteTask(selectedTask)}>
+                    <button type="button" ref=${deleteButtonRef} className="wk-btn-danger" disabled=${busyAction !== null}
+                      aria-expanded=${deleteAskedFor === selectedTask.id ? 'true' : 'false'}
+                      onClick=${() => setDeleteAskedFor(selectedTask.id)}>
                       Delete Task
                     </button>
+                  </div>
+                `}
+                ${canAdminThisTask && deleteAskedFor === selectedTask.id && html`
+                  <div role="alertdialog" aria-label="Task 삭제 확인" data-testid="task-delete-confirm"
+                    className="wk-notice wk-notice--err wk-delete-confirm wk-mt-1">
+                    <span>이 Task를 지웁니다. 되돌릴 수 없습니다.</span>
+                    <div className="wk-actions">
+                      <button type="button" className="btn-ghost" autoFocus=${true} onClick=${() => {
+                        setDeleteAskedFor(null)
+                        deleteButtonRef.current?.focus()
+                      }}>취소</button>
+                      <button
+                        type="button"
+                        className="wk-btn-danger"
+                        disabled=${busyAction !== null}
+                        onClick=${() => {
+                          setDeleteAskedFor(null)
+                          void handleDeleteTask(selectedTask)
+                        }}
+                      >
+                        삭제 확인
+                      </button>
+                    </div>
                   </div>
                 `}
                 ${!canAdminTask && !selectedTaskArchived && html`

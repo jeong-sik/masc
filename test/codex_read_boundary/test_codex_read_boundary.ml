@@ -240,15 +240,15 @@ let test_the_read_posture_views_only_its_working_folder () =
         fail ("an image outside the working folder came back as " ^ came_back_to_string other)))
 ;;
 
-(* The folder that holds the client's executable: three folders up from its
-   real path, for the standalone install ([releases/<version>/bin/codex])
-   and for npm's ([node_modules/@openai/codex/bin/codex.js], whose native
-   executable is in a sibling package). The standalone installer puts it
-   under [~/.codex], which a Keeper on that account home refuses. *)
+(* A folder that holds the client's install, as the account home [~/.codex]
+   holds a standalone install: the folder above the one the full profile
+   reads again ({!Client.executable_folder}). On Linux Codex's sandbox helper
+   runs the client's executable again inside bubblewrap, so the turn starts
+   only if that folder is read again (run 50506412842). *)
 let install_folder cli_path =
-  let rec up times path = if times = 0 then path else up (times - 1) (Filename.dirname path) in
   match Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Codex ~command:cli_path with
-  | Ok path when not (Filename.is_relative path) -> up 3 (Unix.realpath path)
+  | Ok path when not (Filename.is_relative path) ->
+    Filename.dirname (Client.executable_folder (Unix.realpath path))
   | Ok path -> fail ("the Codex executable was not found: " ^ path)
   | Error error -> fail (Runtime_official_cli_install.path_error_message error)
 ;;

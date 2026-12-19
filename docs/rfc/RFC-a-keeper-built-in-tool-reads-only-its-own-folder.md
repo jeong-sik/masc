@@ -130,7 +130,8 @@ masc 가 넘기는 인자는 이렇다.
 - Linux 는 층 2 의 CI 측정(`test/codex_read_boundary`, `test/codex_asks_first`)이 잰다. 아래는 AppArmor 프로필을 불러온 run 50506412842 의 결과다.
   - `read` 프로필 시험과 `codex_asks_first` 는 통과했다.
   - `full` 에서 Codex 실행 파일이 든 폴더를 `deny` 하면 `thread/start` 가 끝난다(`bwrap: execvp <실행 파일>: Permission denied`). Codex 는 AGENTS.md 를 읽으려고 자기 실행 파일을 bubblewrap 안에서 다시 실행한다. 거절한 폴더는 그 안에서 보이지 않는다.
-  - 그래서 Linux 에서는 B1 이 성립하지 않는다. 독립 실행 파일 설치(`~/.codex/packages`)와 기본 계정 홈(`~/.codex`)을 같이 쓰는 Yolo Keeper 는 턴을 시작하지 못한다.
+  - 그래서 Linux 에서는 B1 이 성립하지 않는다. 독립 실행 파일 설치(`~/.codex/packages`)와 기본 계정 홈(`~/.codex`)을 같이 쓰는 Yolo Keeper 는 턴을 시작하지 못했다.
+  - 이제 `full` 프로필은 거절 폴더 안의 Codex 설치 폴더를 다시 읽는다(§3.2).
 
 ### 1.3 ACP 호스트
 
@@ -224,6 +225,11 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
   - `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈(CODEX_HOME)을 `"deny"` 로 둔다. 계정 홈을 막아도 클라이언트는 돈다(A6). 셸은 로그인 파일을 읽지 못한다(A6b).
   - `":workspace_roots" = "write"`(S2). 더 구체적인 항목이 이긴다.
   - Keeper HOME(MASC 사용자 폴더 안)도 `"write"` 로 다시 연다. 셸이 돌리는 도구가 HOME 에 캐시와 설정을 둔다.
+  - Codex 설치 폴더를 감싸는 가장 가까운 항목이 거절 폴더면, 그 설치 폴더를 `"read"` 로 다시 연다(§1.2). Linux 에서는 샌드박스 도우미가 Codex 실행 파일을 bubblewrap 안에서 다시 실행한다. 실행 파일은 비밀이 아니고, 거절 폴더의 나머지는 그대로 막힌다.
+    - 설치 폴더는 실제 경로로 정한다. 독립 설치(`releases/<버전>/bin/codex`)는 `codex-package.json` 이 있는 버전 폴더다. 그 폴더에 셸 도구(`codex-path/rg`)도 있다.
+    - npm 설치(`node_modules/@openai/codex/bin/codex.js`)는 `@openai` 폴더다. 네이티브 실행 파일이 든 플랫폼 패키지(`@openai/codex-<플랫폼>`)가 그 안에 있다.
+    - 그 밖의 실행 파일은 자기 폴더다.
+    - 가장 가까운 항목이 다시 연 폴더(`"write"`)면 더하지 않는다. `"read"` 를 더하면 쓰기를 빼앗는다.
   - 거절 목록이 없는 `full` 은 설정 오류로 시작하지 않는다.
 - `thread/start` 의 `permissions` 로 이 이름을 고른다.
 - 프로그램이 정한 `none`(먼저 묻는 훅이 있는 턴)도 `masc-keeper-read` 를 쓴다.
@@ -233,7 +239,7 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
   - Codex Keeper 는 계정 `config.toml` 의 MCP 서버를 더 이상 받지 못한다. MASC 도구는 그대로다.
   - `read` 자세의 `view_image` 는 Keeper 폴더 밖 이미지를 열지 못한다.
   - Yolo Codex Keeper 의 셸은 `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈을 읽지 못한다.
-  - Linux 호스트는 Codex 의 샌드박스 전제가 있어야 한다. OS 패키지 bubblewrap 이고, Ubuntu 24.04 에서는 `bwrap-userns-restrict` AppArmor 프로필도 불러와야 한다(§1.2). 없으면 Codex Keeper 턴이 `thread/start` 에서 bubblewrap 오류로 끝난다. Linux 의 Yolo Keeper 는 셸이 거절하는 폴더 안에 Codex 실행 파일이 있어도 `thread/start` 에서 끝난다(§1.2). 전에는 `read` 자세가 샌드박스 없이 시작했다.
+  - Linux 호스트는 Codex 의 샌드박스 전제가 있어야 한다. OS 패키지 bubblewrap 이고, Ubuntu 24.04 에서는 `bwrap-userns-restrict` AppArmor 프로필도 불러와야 한다(§1.2). 없으면 Codex Keeper 턴이 `thread/start` 에서 bubblewrap 오류로 끝난다. 전에는 `read` 자세가 샌드박스 없이 시작했다.
 
 ### 3.3 ACP
 

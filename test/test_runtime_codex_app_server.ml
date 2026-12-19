@@ -2966,7 +2966,7 @@ let test_invalid_elicitation_keeps_protocol_error () =
 (* Runs one fixture turn and returns its result with the argv the client was
    started with. The fixture writes "$@" before it reads its first frame, so a
    turn refused after the spawn still leaves the argv behind. *)
-let run_capturing_client_argv ?account_home ?isolated_home ?context_window ~native () =
+let run_capturing_client_argv ?account_home ?isolated_home ?context_window ?full_shell_boundary ~native () =
   let argv_path = Filename.temp_file "codex-native-argv-" ".txt" in
   Fun.protect ~finally:(fun () -> Sys.remove argv_path) (fun () ->
     let result =
@@ -2980,7 +2980,7 @@ let run_capturing_client_argv ?account_home ?isolated_home ?context_window ~nati
                 ("printf '%s\\n' \"$@\" > " ^ shell_quote argv_path) :: rest)
             | _ -> fail "invalid fixture script" in
           Out_channel.with_open_bin path (fun output -> output_string output instrumented);
-          run_fixture ?account_home ?isolated_home ~native ?context_window path) in
+          run_fixture ?account_home ?isolated_home ~native ?context_window ?full_shell_boundary path) in
     result, In_channel.with_open_bin argv_path In_channel.input_lines)
 ;;
 
@@ -3068,6 +3068,67 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
     [Runtime_native_tools.Native_read, None;
      Runtime_native_tools.Native_full, Some 872000;
      Runtime_native_tools.Native_none, None]
+;;
+
+(* The folder of the client's install that the full profile reads again
+   when a refused folder holds it (RFC-a-keeper-built-in-tool-reads-only-its-own-folder
+   §1.2): the version folder of a standalone install, the [@openai] folder of
+   an npm install, and the folder of any other executable. *)
+let test_executable_folder_names_the_install () =
+  let root = Unix.realpath (Filename.temp_dir "masc-codex-install-" "") in
+  let made relative =
+    let path = Filename.concat root relative in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_bin path (fun (_ : out_channel) -> ());
+    path
+  in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    let standalone = made "standalone/releases/v1/bin/codex" in
+    ignore (made "standalone/releases/v1/codex-package.json" : string);
+    check string "a standalone install reads its version folder"
+      (Filename.concat root "standalone/releases/v1")
+      (Runtime_codex_app_server.executable_folder standalone);
+    let npm = made "npm/node_modules/@openai/codex/bin/codex.js" in
+    check string "an npm install reads the folder that holds the platform package"
+      (Filename.concat root "npm/node_modules/@openai")
+      (Runtime_codex_app_server.executable_folder npm);
+    let other = made "other/bin/codex" in
+    check string "any other executable reads its own folder"
+      (Filename.concat root "other/bin")
+      (Runtime_codex_app_server.executable_folder other))
+;;
+
+(* On Linux Codex's sandbox helper runs the client's executable again inside
+   the sandbox, so the full profile reads its folder again when the nearest
+   folder of the boundary that holds it is a refused one, and only then. The
+   fixture client lies in the temporary directory. *)
+let test_full_profile_reads_a_refused_executable_folder_again () =
+  with_account_home @@ fun account_home ->
+  let folder = Unix.realpath (Filename.get_temp_dir_name ()) in
+  let above = Filename.dirname folder in
+  let quoted path = "\"" ^ path ^ "\"" in
+  let full_filesystem = "permissions.masc-keeper-full.filesystem=" in
+  let profile entries = Some (full_filesystem ^ "{" ^ String.concat "," entries ^ "}") in
+  let run refused reopened =
+    let result, argv =
+      run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_full
+        ~full_shell_boundary:{ Runtime_codex_app_server.refused; reopened } ()
+    in
+    check_posture_admission Runtime_native_tools.Native_full result;
+    List.find_opt (String.starts_with ~prefix:full_filesystem) argv
+  in
+  check (option string) "a refused folder that holds the client reads its folder again"
+    (profile [ quoted above ^ {|="deny"|}; {|":workspace_roots"="write"|}; quoted folder ^ {|="read"|} ])
+    (run [ above ] []);
+  check (option string) "a refused folder that is the client's folder is read"
+    (profile [ {|":workspace_roots"="write"|}; quoted folder ^ {|="read"|} ])
+    (run [ folder ] []);
+  check (option string) "a reopened folder nearer the client keeps it writable"
+    (profile [ quoted above ^ {|="deny"|}; {|":workspace_roots"="write"|}; quoted folder ^ {|="write"|} ])
+    (run [ above ] [ folder ]);
+  check (option string) "a refused folder that does not hold the client adds nothing"
+    (profile [ {|"/fixture/refused"="deny"|}; {|":workspace_roots"="write"|} ])
+    (run [ "/fixture/refused" ] [])
 ;;
 
 (* A client on the account home turns off each MCP server the account's
@@ -9596,6 +9657,10 @@ let () =
             test_invalid_elicitation_keeps_protocol_error
         ; test_case "read posture disables native host shell; no posture allows sub-agents" `Quick
             test_client_argv_carries_posture_and_sub_agent_overrides
+        ; test_case "the executable folder names the install" `Quick
+            test_executable_folder_names_the_install
+        ; test_case "the full profile reads a refused executable folder again" `Quick
+            test_full_profile_reads_a_refused_executable_folder_again
         ; test_case "readiness home turns account apps off once" `Quick
             test_readiness_home_turns_account_apps_off_once
         ; test_case "a client on the account home turns its MCP servers off" `Quick

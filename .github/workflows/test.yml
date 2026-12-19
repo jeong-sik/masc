@@ -234,7 +234,9 @@ jobs:
       # bubblewrap package alone (run 50502913361) both fail with
       # "loopback: Failed RTM_NEWADDR". Codex's sandbox prerequisites for
       # Ubuntu 24.04 load the bwrap-userns-restrict profile from
-      # apparmor-profiles, as this step does.
+      # apparmor-profiles, as this step does; with it the loopback failure is
+      # gone (run 50506412842). The step prints the bwrap profiles the kernel
+      # holds, and fails when there are none.
       - name: Install the Codex CLI for the real-Codex measurements
         if: inputs.suite != ''
         timeout-minutes: 10
@@ -261,10 +263,11 @@ jobs:
             fi
           done
           [ "${selected}" = true ] || exit 0
-          sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles apparmor-utils
+          sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
           sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
             /etc/apparmor.d/bwrap-userns-restrict
           sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          sudo grep bwrap /sys/kernel/security/apparmor/profiles
           prefix="${RUNNER_TEMP}/codex-cli"
           npm install --prefix "${prefix}" --ignore-scripts --no-audit --no-fund "${CODEX_CLI_PACKAGE}"
           cli="${prefix}/node_modules/.bin/codex"

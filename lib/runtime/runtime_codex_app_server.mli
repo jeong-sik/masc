@@ -69,11 +69,24 @@ val probe_mcp_server_name : string
     them it may read and write again. A Keeper's turn refuses the workspace's
     [.masc], the user's MASC config directory and the account home, and
     reopens the Keeper's own HOME; the turn's workspace roots are always
-    reopened. *)
+    reopened. The client's {!executable_folder} is read again when the
+    nearest of these folders that holds it is a refused one. *)
 type full_shell_boundary =
   { refused : string list
   ; reopened : string list
   }
+
+val executable_folder : string -> string
+(** [executable_folder real_path] is the folder of the client's install that
+    the full profile reads again when a refused folder holds it: on Linux
+    Codex's file-system sandbox helper runs the client's own executable
+    inside bubblewrap, and a refused folder that holds it ends the session at
+    [thread/start]. [real_path] is the real path the client is started by.
+    - The standalone installer's [releases/<version>/bin/codex]: the version
+      folder, which holds [codex-package.json] and the tools the client runs.
+    - npm's [node_modules/@openai/codex/bin/codex.js]: the [@openai] folder,
+      which holds the platform package with the native executable.
+    - Any other path is the executable itself: its folder. *)
 
 type config =
   { cli_path : string

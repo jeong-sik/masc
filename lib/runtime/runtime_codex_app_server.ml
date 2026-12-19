@@ -3516,6 +3516,32 @@ let probe_mcp_server_override probe =
     (String.concat "," (List.map toml_basic_string probe.probe_args))
 ;;
 
+(* The vendor's install layouts that {!executable_folder} reads. *)
+let standalone_release_manifest = "codex-package.json"
+let npm_scope = "@openai"
+let npm_package = "codex"
+let npm_bin_folder = "bin"
+let npm_script = "codex.js"
+
+let executable_folder real_path =
+  let up = Filename.dirname in
+  let named name path = String.equal (Filename.basename path) name in
+  let bin = up real_path in
+  let package = up bin in
+  let scope = up package in
+  if Sys.file_exists (Filename.concat package standalone_release_manifest)
+  then package
+  else if named npm_script real_path && named npm_bin_folder bin && named npm_package package
+          && named npm_scope scope
+  then scope
+  else bin
+;;
+
+(* Which kind of entry of the full profile holds a path. *)
+type boundary_entry =
+  | Refused_entry
+  | Reopened_entry
+
 (* MASC's two permissions profiles (RFC-a-keeper-built-in-tool-reads-only-its-own-folder
    §3.2). The read profile reads the turn's workspace roots and the minimal
    system set and nothing else. The full profile is the vendor's [:workspace]
@@ -3525,8 +3551,16 @@ let probe_mcp_server_override probe =
    Each [-c] key is a dotted path whose names hold no dot; a path with dots
    is a quoted key inside the inline table. A key given twice is not TOML and
    the app-server does not start, so each path is given once, and a path both
-   refused and reopened is reopened. *)
-let permission_profile_overrides full_shell_boundary =
+   refused and reopened is reopened.
+
+   When the nearest entry that holds [executable_folder] is a refused folder,
+   the full profile reads that folder again: on Linux Codex's file-system
+   sandbox helper runs the client's own executable inside bubblewrap, and a
+   denied folder that holds it ends the session at [thread/start] (§1.2,
+   run 50506412842). The executable is not a secret, and the rest of the
+   refused folder stays denied. A folder inside a reopened one is already
+   writable, and a read entry there would take writing away. *)
+let permission_profile_overrides ~executable_folder full_shell_boundary =
   let entry access path = toml_basic_string path ^ "=" ^ toml_basic_string access in
   [ "-c"
   ; Printf.sprintf "permissions.%s.filesystem={%s}" read_profile_id
@@ -3543,6 +3577,25 @@ let permission_profile_overrides full_shell_boundary =
       List.sort_uniq String.compare refused
       |> List.filter (fun path -> not (List.mem path reopened))
     in
+    let nearest =
+      List.fold_left
+        (fun nearest (path, kind) ->
+          if Runtime_antigravity_policy.path_is_within ~root:path executable_folder
+          then
+            match nearest with
+            | Some (held, _) when String.length held >= String.length path -> nearest
+            | Some _ | None -> Some (path, kind)
+          else nearest)
+        None
+        (List.map (fun path -> path, Refused_entry) refused
+         @ List.map (fun path -> path, Reopened_entry) reopened)
+    in
+    let read_again =
+      match nearest with
+      | Some (_, Refused_entry) -> [ executable_folder ]
+      | Some (_, Reopened_entry) | None -> []
+    in
+    let refused = List.filter (fun path -> not (List.mem path read_again)) refused in
     [ "-c"
     ; Printf.sprintf "permissions.%s.extends=%s" full_profile_id (toml_basic_string ":workspace")
     ; "-c"
@@ -3550,7 +3603,8 @@ let permission_profile_overrides full_shell_boundary =
         (String.concat ","
            (List.map (entry "deny") refused
             @ [ entry "write" ":workspace_roots" ]
-            @ List.map (entry "write") reopened))
+            @ List.map (entry "write") reopened
+            @ List.map (entry "read") read_again))
     ]
 ;;
 
@@ -3616,7 +3670,7 @@ let client_argv ~started_hook ~probe_mcp_server ~cli_path ~home_overrides (confi
   @ (match probe_mcp_server with
      | None -> []
      | Some probe -> [ "-c"; probe_mcp_server_override probe ])
-  @ permission_profile_overrides config.full_shell_boundary
+  @ permission_profile_overrides ~executable_folder:(executable_folder cli_path) config.full_shell_boundary
   @ project_root_overrides
   @ sub_agent_overrides
   (* This closes a path to the GitHub and other app

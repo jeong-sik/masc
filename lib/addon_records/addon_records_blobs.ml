@@ -16,17 +16,9 @@ let path blobs digest =
 let not_kept digest = `Log_error ("the log names " ^ digest ^ " and it is not kept")
 
 let write_file path text =
-  match Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC; Unix.O_CLOEXEC ] 0o666 with
-  | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "open" path error)
-  | descriptor ->
-    let written = match
-        ignore (Unix.write_substring descriptor text 0 (String.length text) : int);
-        Unix.fsync descriptor
-      with
-      | () -> Ok ()
-      | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "write" path error) in
-    Disk.close descriptor;
-    written
+  Disk.using path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o666
+    ~missing:(fun () -> Error (Disk.io "open" path Unix.ENOENT))
+    (fun descriptor -> Disk.write_all descriptor text; Ok (Unix.fsync descriptor))
 
 let write blobs digest value =
   let* target = path blobs digest in
@@ -47,19 +39,10 @@ let write blobs digest value =
 (* The file's first [limit] bytes, or all of them; a negative limit reads
    all, as Python's read(-1) does. *)
 let contents ?limit digest file =
-  match Unix.openfile file [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (not_kept digest)
-  | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "open" file error)
-  | descriptor ->
-    let read = match
-        (match limit with
-         | Some limit when limit >= 0 -> Disk.read_at descriptor 0 limit
-         | Some _ | None -> Disk.read_from descriptor 0)
-      with
-      | text -> Ok text
-      | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "read" file error) in
-    Disk.close descriptor;
-    read
+  Disk.using file [ Unix.O_RDONLY ] 0 ~missing:(fun () -> Error (not_kept digest)) (fun descriptor ->
+    match limit with
+    | Some limit when limit >= 0 -> Ok (Disk.read_at descriptor 0 limit)
+    | Some _ | None -> Ok (Disk.read_from descriptor 0))
 
 let read blobs digest =
   let* file = path blobs digest in

@@ -75,15 +75,13 @@ module Make (Event : EVENT) = struct
 
   (* The events and the byte length of the complete lines. *)
   let scan log =
-    match Unix.openfile log.path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> forget log; Ok ([], 0)
-    | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "open" log.path error)
-    | descriptor ->
-      let read = match unread log descriptor with
-        | read -> Ok read
-        | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "read" log.path error) in
-      Disk.close descriptor;
-      let* start, data = read in
+    let read = Disk.using log.path [ Unix.O_RDONLY ] 0
+        ~missing:(fun () -> forget log; Ok None)
+        (fun descriptor -> Ok (Some (unread log descriptor))) in
+    match read with
+    | Error problem -> Error problem
+    | Ok None -> Ok ([], 0)
+    | Ok (Some (start, data)) ->
       let complete = match String.rindex_opt data '\n' with Some at -> at + 1 | None -> 0 in
       let lines = if complete = 0 then [] else String.split_on_char '\n' (String.sub data 0 (complete - 1)) in
       let first = List.length log.events + 1 in
@@ -102,19 +100,13 @@ module Make (Event : EVENT) = struct
   let read log = Result.map fst (scan log)
 
   let write_all log complete payload =
-    match Unix.openfile log.path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_CLOEXEC ] 0o600 with
-    | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "open" log.path error)
-    | descriptor ->
-      let written = match
-          Unix.ftruncate descriptor complete;  (* cut off an unfinished write *)
-          ignore (Unix.lseek descriptor complete Unix.SEEK_SET : int);
-          ignore (Unix.write_substring descriptor payload 0 (String.length payload) : int);
-          Unix.fsync descriptor
-        with
-        | () -> Ok ()
-        | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "write" log.path error) in
-      Disk.close descriptor;
-      written
+    Disk.using log.path [ Unix.O_WRONLY; Unix.O_CREAT ] 0o600
+      ~missing:(fun () -> Error (Disk.io "open" log.path Unix.ENOENT))
+      (fun descriptor ->
+        Unix.ftruncate descriptor complete;  (* cut off an unfinished write *)
+        ignore (Unix.lseek descriptor complete Unix.SEEK_SET : int);
+        Disk.write_all descriptor payload;
+        Ok (Unix.fsync descriptor))
 
   let append log events =
     match events with

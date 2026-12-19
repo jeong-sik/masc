@@ -52,5 +52,11 @@ module Make (Event : EVENT) : sig
   (** Appends the events after the history decodes, and syncs the file
       before returning; a new file's folder is synced too. An event that
       {!unreadable} refuses is refused before anything is written, so the
-      log stays readable. An unfinished last write is cut off first. *)
+      log stays readable. An unfinished last write is cut off first.
+
+      The batch goes out in [write] calls of at most 64 KiB. A process
+      killed between two calls leaves the lines of the batch that were
+      written whole; the next append cuts off the torn rest, so the log
+      stays readable but may keep the first lines of an unfinished batch,
+      as the Python worker's write loop could. *)
 end

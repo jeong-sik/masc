@@ -121,6 +121,8 @@ let peek_reads_the_request_from_the_head dir =
   ok "write" (R.Blobs.write blobs digest entry);
   Alcotest.(check bool) "the request" true (ok "peek" (R.Blobs.peek_request blobs digest) = Some request);
   Alcotest.(check bool) "not in ten bytes" true (ok "peek" (R.Blobs.peek_request ~limit:10 blobs digest) = None);
+  Alcotest.(check bool) "a limit past the file reads what is there" true
+    (ok "peek" (R.Blobs.peek_request ~limit:max_int blobs digest) = Some request);
   Alcotest.(check bool) "an unkept digest" true
     (contains (refused "unkept" (R.Blobs.peek_request blobs (String.make 64 'f'))) "is not kept")
 
@@ -337,6 +339,18 @@ let a_body_file_is_what_python_writes dir =
     (Result.map_error Json.describe (Json.digest (ok "read" (R.Blobs.read blobs digest))));
   Alcotest.(check string) "a digest is hex" "'../x' is not a digest" (refused "path" (R.Blobs.path blobs "../x"))
 
+(* A body over the 64 KiB one write call takes goes out whole, through its
+   temporary file, which the rename leaves behind no trace of. *)
+let a_large_body_is_written_whole dir =
+  let blobs = R.Blobs.create dir in
+  let body = `Assoc [ "text", `String (String.init 300_000 (fun at -> Char.chr (0x61 + (at mod 26)))); "n", `Int 1 ] in
+  let digest = ok "digest" (Result.map_error (fun _ -> `Log_error "digest") (Json.digest body)) in
+  ok "write" (R.Blobs.write blobs digest body);
+  let text = ok "dumps" (Result.map_error (fun problem -> `Log_error (Json.describe problem))
+                           (Json.dumps ~sort_keys:true ~separators:Json.Spaced ~allow_nan:false body)) in
+  Alcotest.(check bool) "the file is the body" true (String.equal text (read_file (ok "path" (R.Blobs.path blobs digest))));
+  Alcotest.(check (list string)) "no temporary file" [ digest ^ ".json" ] (Array.to_list (Sys.readdir dir))
+
 (* -- What a result may hold ------------------------------------------------- *)
 
 let board_page records =
@@ -387,4 +401,5 @@ let () =
         [ Alcotest.test_case "a result the log cannot keep is refused" `Quick a_result_the_log_cannot_keep_is_refused ] );
       ( "python bytes",
         [ Alcotest.test_case "digest equals Python's" `Quick digest_equals_python;
-          Alcotest.test_case "a body file is what Python writes" `Quick (with_dir a_body_file_is_what_python_writes) ] ) ]
+          Alcotest.test_case "a body file is what Python writes" `Quick (with_dir a_body_file_is_what_python_writes);
+          Alcotest.test_case "a large body is written whole" `Quick (with_dir a_large_body_is_written_whole) ] ) ]

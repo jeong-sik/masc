@@ -5,6 +5,19 @@
 val io : string -> string -> Unix.error -> [> Addon_records_errors.io_error ]
 (** [io operation path error] *)
 
+val using :
+  string ->
+  Unix.open_flag list ->
+  Unix.file_perm ->
+  missing:(unit -> ('a, ([> Addon_records_errors.io_error ] as 'e)) result) ->
+  (Unix.file_descr -> ('a, 'e) result) ->
+  ('a, 'e) result
+(** Opens the file close-on-exec, runs the function and closes the
+    descriptor on every path, also when the function raises. An absent file
+    gives [missing ()]. A [Unix.Unix_error] raised by the open or inside the
+    function becomes an [`Io_error]; any other exception is raised again
+    after the close. *)
+
 val fsync_directory : string -> (unit, [> Addon_records_errors.io_error ]) result
 (** Syncs a folder, so an entry created or renamed in it survives a crash. *)
 
@@ -14,11 +27,15 @@ val make_directory : string -> (unit, [> Addon_records_errors.io_error ]) result
     folder that exists is left as it is. *)
 
 val read_from : Unix.file_descr -> int -> string
-(** The bytes from the offset to the end. Raises [Unix.Unix_error]. *)
+(** The bytes from the offset to the end. A read interrupted by a signal is
+    retried. Raises [Unix.Unix_error]. *)
 
 val read_at : Unix.file_descr -> int -> int -> string
-(** At most [length] bytes from the offset, fewer at the end of the file.
-    Raises [Unix.Unix_error]. *)
+(** At most [length] bytes from the offset: never more than the file holds
+    past it, so a large [length] allocates only what is there. Raises
+    [Unix.Unix_error]. *)
 
-val close : Unix.file_descr -> unit
-(** Closes, ignoring a failure: the bytes were already synced or only read. *)
+val write_all : Unix.file_descr -> string -> unit
+(** Writes every byte, one [write] call after another, retrying a call a
+    signal interrupted. Each call writes at most 64 KiB. Raises
+    [Unix.Unix_error]; a call that writes nothing raises [EIO]. *)

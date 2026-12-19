@@ -54,10 +54,12 @@ let test_a_cli_refusal_rests_only_on_its_account_standing () =
     (Slots.rests (Slots.Http_unfit { slot_id = ""; reason = "the slot has a blank id" }))
 ;;
 
-let test_the_registry_lists_http_slots_then_cli_slots () =
+let test_the_registry_lists_cli_slots_in_declared_order () =
   let slots =
     Slots.of_resolved_lane
-      { Runtime_exact_output_registry.selected_slots = []; cli_slots = [ "ghost.a"; "ghost.b" ] }
+      { Runtime_exact_output_registry.slots =
+          [ Cli { runtime_id = "ghost.a" }; Cli { runtime_id = "ghost.b" } ]
+      }
   in
   check (list string) "the CLI slots in declared order" [ "ghost.a"; "ghost.b" ]
     (List.map Slots.id slots);
@@ -179,9 +181,7 @@ let test_a_slot_its_own_declaration_cannot_start_does_not_stop_the_walk () =
   in
   let slots =
     Slots.of_resolved_lane
-      { Runtime_exact_output_registry.selected_slots = [ slot ]
-      ; cli_slots = [ "ghost.b" ]
-      }
+      { Runtime_exact_output_registry.slots = [ Http slot; Cli { runtime_id = "ghost.b" } ] }
   in
   match
     Slots.walk
@@ -225,7 +225,7 @@ let () =
         ; test_case
             "the registry lists http slots then cli slots"
             `Quick
-            test_the_registry_lists_http_slots_then_cli_slots
+            test_the_registry_lists_cli_slots_in_declared_order
         ; test_case
             "a cli slot with no runtime fails without running a client"
             `Quick

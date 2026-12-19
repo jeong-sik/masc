@@ -943,7 +943,7 @@ let test_an_off_lane_sends_nothing () =
       { owner; enabled = false; slot_ids = [ "only" ]; max_output_tokens = None; thinking = None }
     in
     (match
-       Runtime_exact_output_registry.publish ~lanes:[ lane ]
+       Runtime_exact_output_registry.publish ~cli_runtime_ids:[] ~lanes:[ lane ]
          (F.resolver_snapshot ~source:base_path [ { F.id = "only"; base_url = server.base_url } ])
      with
      | Ok _ -> ()

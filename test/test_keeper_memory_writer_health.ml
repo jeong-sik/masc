@@ -249,8 +249,7 @@ let declared : Masc.Librarian_machine.declared =
           ; max_output_tokens = 4096
           ; thinking = None
           }
-      ; http = []
-      ; cli =
+      ; slots =
           [ { id = slot_id
             ; target = Cli { runtime_id = slot_id; api_name = "claude-sonnet-5"; binding = cli_binding }
             ; window = 200_000
@@ -258,7 +257,7 @@ let declared : Masc.Librarian_machine.declared =
           ]
       ; unadmitted = []
       }
-  ; resolved = { Runtime_exact_output_registry.selected_slots = []; cli_slots = [] }
+  ; resolved = { Runtime_exact_output_registry.slots = [] }
   }
 ;;
 
@@ -438,7 +437,7 @@ let refused_without_a_size config (input : Masc.Librarian_ask.input)
     ; slots =
         List.map
           (fun slot -> slot, Masc.Librarian_slot_outcome.Refused Unsized)
-          (input.lane.http @ input.lane.cli)
+          input.lane.slots
     }
 ;;
 

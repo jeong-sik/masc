@@ -945,8 +945,8 @@ let test_repo_seed_wizard_choices_have_an_exact_output_target () =
              | Error _ -> None
              | Ok binding ->
                (match provider.transport with
-                (* A CLI runtime reaches its lane through cli_slots, which are
-                   runtime ids, so the catalog never sees it. *)
+                (* A CLI runtime is a slot by its runtime id, run by its
+                   own client, so the catalog never sees it. *)
                 | Runtime_schema.Cli _ -> None
                 | Runtime_schema.Http _ -> Some (Runtime_schema.binding_key binding))))
         cfg.providers
@@ -1212,9 +1212,9 @@ let test_exact_lane_activity_preserves_configuration () =
     | Ok config -> (match config.Runtime_schema.exact_output_lane_decls with
       | [lane] -> lane | _ -> fail "expected one lane")
     | Error _ -> fail "lane activity did not parse" in
-  let original = one "slots=[\"slot-b\",\"slot-a\"]\ncli_slots=[\"cli\"]\nthinking=false\nmax_output_tokens=123\n" in
+  let original = one "slots=[\"slot-b\",\"cli\",\"slot-a\"]\nthinking=false\nmax_output_tokens=123\n" in
   check bool "omission accepts existing configuration" true original.enabled;
-  let off = one "enabled=false\nslots=[\"slot-b\",\"slot-a\"]\ncli_slots=[\"cli\"]\nthinking=false\nmax_output_tokens=123\n" in
+  let off = one "enabled=false\nslots=[\"slot-b\",\"cli\",\"slot-a\"]\nthinking=false\nmax_output_tokens=123\n" in
   check bool "disable changes only activity" true
     (Runtime_schema.equal_exact_output_lane_decl {original with enabled=false} off);
   check bool "off can be configured before selecting candidates" false (one "enabled=false\n").enabled;
@@ -1246,67 +1246,46 @@ let test_exact_output_lane_config_is_ordered_and_rejects_duplicates () =
   | Error _ -> ()
   | Ok _ -> fail "duplicate exact-output slots must fail config parsing"
 
-let test_exact_output_lane_cli_slots_parse_in_order () =
+(* An exact lane writes every slot in one [slots] list, in walk order, and
+   the parser keeps that order whatever the ids name: their kind comes from
+   the runtime table at load, not from the key. A [cli_slots] key is refused
+   at its own path. *)
+let test_exact_output_lane_slots_mix_kinds_in_order () =
   let config =
     "[runtime.exact_output_lanes.hitl_auto_judge]\n\
-     slots = [\"slot-a\"]\n\
-     cli_slots = [\"antigravity_acp.acp-agy-gemini-3-8-flash-high\", \"claude_subscription.claude-opus-5-5\"]\n"
+     slots = [\"antigravity_acp.acp-agy-gemini-3-8-flash-high\", \"slot-a\", \
+     \"claude_subscription.claude-opus-5-5\"]\n"
   in
   (match Runtime_toml.parse_string config with
-   | Error _ -> fail "cli_slots must parse"
+   | Error _ -> fail "a mixed slot list must parse"
    | Ok config ->
      (match config.Runtime_schema.exact_output_lane_decls with
       | [ lane ] ->
-        check (list string) "cli declaration order is preserved"
+        check (list string) "declaration order is preserved"
           [ "antigravity_acp.acp-agy-gemini-3-8-flash-high"
+          ; "slot-a"
           ; "claude_subscription.claude-opus-5-5"
           ]
-          lane.official_clients
+          lane.slot_ids
       | _ -> fail "exactly one exact-output lane must parse"));
-  let cli_only = "[runtime.exact_output_lanes.hitl_auto_judge]\nslots = []\ncli_slots = [\"codex.codex\"]\n" in
-  (match Runtime_toml.parse_string cli_only with
-   | Ok config ->
-     (match config.Runtime_schema.exact_output_lane_decls with
-      | [ lane ] ->
-        check (list string) "CLI-only has no HTTP slots" [] lane.slot_ids;
-        check (list string) "CLI-only runtime" [ "codex.codex" ] lane.official_clients
-      | _ -> fail "exactly one CLI-only lane must parse")
-   | Error _ -> fail "CLI-only lane must parse without an HTTP target");
-  (match Runtime_toml.parse_string
-     "[runtime.exact_output_lanes.hitl_auto_judge]\nslots = []\ncli_slots = []\n" with
+  (match Runtime_toml.parse_string "[runtime.exact_output_lanes.hitl_auto_judge]\nslots = []\n" with
    | Error _ -> ()
-   | Ok _ -> fail "a lane without HTTP or CLI slots must be rejected");
-  let cli_only_without_slots =
-    "[runtime.exact_output_lanes.hitl_auto_judge]\ncli_slots = [\"codex.codex\"]\n"
-  in
-  (match Runtime_toml.parse_string cli_only_without_slots with
-   | Ok config ->
-     (match config.Runtime_schema.exact_output_lane_decls with
-      | [ lane ] ->
-        check (list string) "absent slots means no HTTP slot" [] lane.slot_ids;
-        check (list string) "the CLI slot stands alone" [ "codex.codex" ]
-          lane.official_clients
-      | _ -> fail "exactly one CLI-only lane must parse")
-   | Error _ -> fail "a lane that declares only cli_slots must parse");
+   | Ok _ -> fail "a lane with no slot must be rejected");
   (match Runtime_toml.parse_string "[runtime.exact_output_lanes.hitl_auto_judge]\n" with
    | Error _ -> ()
-   | Ok _ -> fail "a lane table that declares neither list must be rejected");
-  let absent = "[runtime.exact_output_lanes.hitl_auto_judge]\nslots = [\"slot-a\"]\n" in
-  (match Runtime_toml.parse_string absent with
-   | Error _ -> fail "a lane without cli_slots must parse"
-   | Ok config ->
-     (match config.Runtime_schema.exact_output_lane_decls with
-      | [ lane ] ->
-        check (list string) "absent cli_slots means HTTP-only" [] lane.official_clients
-      | _ -> fail "exactly one exact-output lane must parse"));
-  let duplicate =
-    "[runtime.exact_output_lanes.hitl_auto_judge]\n\
-     slots = [\"slot-a\"]\n\
-     cli_slots = [\"rt.x\", \"rt.x\"]\n"
-  in
-  match Runtime_toml.parse_string duplicate with
-  | Error _ -> ()
-  | Ok _ -> fail "duplicate cli slots must fail config parsing"
+   | Ok _ -> fail "a lane table that declares no slots must be rejected");
+  match
+    Runtime_toml.parse_string
+      "[runtime.exact_output_lanes.hitl_auto_judge]\n\
+       slots = [\"slot-a\"]\ncli_slots = [\"codex.codex\"]\n"
+  with
+  | Ok _ -> fail "a cli_slots key must fail config parsing"
+  | Error errors ->
+    check bool "the cli_slots key is named at its path" true
+      (List.exists
+         (fun (error : Runtime_toml.parse_error) ->
+            String.equal error.path "runtime.exact_output_lanes.hitl_auto_judge.cli_slots")
+         errors)
 
 let test_exact_output_lane_rejects_unknown_key () =
   let config =
@@ -1368,8 +1347,8 @@ let test_exact_output_lane_rejects_unknown_lane_id () =
 let test_addon_exact_output_lanes_load_with_builtin_rules () =
   let config =
     "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"slot-a\"]\n\n\
-     [runtime.addon_exact_lanes.operator-quiz.author]\nslots = [\"slot-a\"]\n\
-     cli_slots = [\"rt.x\"]\nmax_output_tokens = 8192\n\n\
+     [runtime.addon_exact_lanes.operator-quiz.author]\nslots = [\"slot-a\", \"rt.x\"]\n\
+     max_output_tokens = 8192\n\n\
      [runtime.addon_exact_lanes.operator-quiz.grade]\nenabled = false\nslots = [\"slot-b\"]\n\n\
      [runtime.addon_exact_lanes.\"team.quiz\".author]\nslots = [\"slot-a\"]\n"
   in
@@ -1388,7 +1367,8 @@ let test_addon_exact_output_lanes_load_with_builtin_rules () =
           (Runtime_schema.exact_lane_owner_of_key (key lane) = Some lane.owner))
       lanes;
     let find wanted = List.find (fun lane -> key lane = wanted) lanes in
-    check (list string) "an add-on lane keeps its cli_slots" [ "rt.x" ] (find "operator-quiz/author").official_clients;
+    check (list string) "an add-on lane keeps its slots in order" [ "slot-a"; "rt.x" ]
+      (find "operator-quiz/author").slot_ids;
     check (option int) "and its output budget" (Some 8192) (find "operator-quiz/author").max_output_tokens;
     check bool "an add-on lane may be off: none is required" false (find "operator-quiz/grade").enabled;
     check string "a declaration id that is not a bare key is quoted in the table name"
@@ -1410,8 +1390,8 @@ let test_curator_models_belong_to_the_actual_installation () =
        (List.exists (fun (error : Runtime_toml.parse_error) ->
           String.equal error.path "runtime.exact_output_lanes.workspace_curator_exact") errors));
   let source =
-    "[runtime.addon_exact_lanes.\"custom.curator\".classification]\nslots = [\"model.classify\"]\ncli_slots = [\"cli.classify\"]\n\n\
-     [runtime.addon_exact_lanes.\"custom.curator\".briefing]\nslots = [\"model.brief\"]\ncli_slots = [\"cli.brief\"]\n" in
+    "[runtime.addon_exact_lanes.\"custom.curator\".classification]\nslots = [\"model.classify\", \"cli.classify\"]\n\n\
+     [runtime.addon_exact_lanes.\"custom.curator\".briefing]\nslots = [\"model.brief\", \"cli.brief\"]\n" in
   match Runtime_toml.parse_string source with
   | Error _ -> fail "actual installation output routes must parse"
   | Ok config ->
@@ -1420,8 +1400,7 @@ let test_curator_models_belong_to_the_actual_installation () =
     List.iter (fun (output,http,cli) ->
       let lane = List.find (fun (lane : Runtime_schema.exact_output_lane_decl) ->
         String.equal (Runtime_schema.exact_lane_key lane.owner) ("custom.curator/" ^ output)) lanes in
-      check (list string) "output HTTP candidates" [http] lane.slot_ids;
-      check (list string) "output CLI candidates" [cli] lane.official_clients;
+      check (list string) "output candidates of both kinds" [http; cli] lane.slot_ids;
       match lane.owner with
       | Runtime_schema.Addon owner ->
         check string "actual installation identity" "custom.curator" owner.declaration_id;
@@ -2418,9 +2397,9 @@ let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
     Server_runtime_bootstrap.For_testing.mandatory_exact_output_lane_violations lanes
     |> List.map mandatory_lane_violation_pair
   in
-  let lane_decl ?(slot_ids = []) ?(official_clients = []) id =
+  let lane_decl ?(slot_ids = []) id =
     { Runtime_schema.owner = Option.get (Runtime_schema.exact_lane_owner_of_key id)
-    ; enabled = true; slot_ids; official_clients; max_output_tokens = None; thinking = None }
+    ; enabled = true; slot_ids; max_output_tokens = None; thinking = None }
   in
   match lane_ids with
   | [] | [ _ ] -> fail "this case needs at least two mandatory lanes"
@@ -2438,10 +2417,10 @@ let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
       (violations declared);
     check
       (list (pair string string))
-      "every lane with slots or cli_slots: nothing reported"
+      "every lane with a slot of either kind: nothing reported"
       []
       (violations
-         (lane_decl ~official_clients:[ "cli.runtime" ] first
+         (lane_decl ~slot_ids:[ "cli.runtime" ] first
           :: List.map (fun lane_id -> lane_decl ~slot_ids:[ "provider.model" ] lane_id) rest));
     (match
        Server_runtime_bootstrap.For_testing.require_explicit_mandatory_exact_output_lanes
@@ -4652,11 +4631,10 @@ let test_off_exact_lanes_retain_unavailable_candidates () =
   let admission text =
     let config = match Runtime_toml.parse_string text with
       | Ok value -> value | Error _ -> fail "dormant lane TOML did not parse" in
-    Runtime_exact_output_registry.check_publication ~required_lane_ids:[]
+    Runtime_exact_output_registry.check_publication ~cli_runtime_ids:[] ~required_lane_ids:[]
       ~lanes:config.exact_output_lane_decls resolver in
   List.iter (fun lane ->
-    let active = exact_lane_runtime_toml ~lane ~slot:"local.absent"
-      ^ "cli_slots = [\"local.missing-client\"]\n" in
+    let active = exact_lane_runtime_toml ~lane ~slot:"local.absent" in
     let off = Toml_line_editor.edit_table_bool active
       ~path:("runtime.exact_output_lanes." ^ lane) ~key:"enabled" ~value:false |> Result.get_ok in
     with_temp_runtime_toml off (fun path ->
@@ -4673,7 +4651,7 @@ let test_off_exact_lanes_retain_unavailable_candidates () =
     with_temp_runtime_toml active (fun path ->
       match load_list_text ~config_path:path with
       | Error _ -> ()
-      | Ok _ -> failf "enabled %s admitted an unresolved CLI candidate" lane))
+      | Ok _ -> failf "enabled %s admitted a slot that names no runtime" lane))
     ["librarian_exact"; "verifier_exact"]
 ;;
 
@@ -4693,11 +4671,15 @@ let test_verifier_exact_slot_must_name_a_configured_route () =
            (String_util.contains_substring msg "local.absent"))
 ;;
 
-(* The sibling lanes dispatch through the registry alone, so a catalog-only
-   target id is correct for them — hitl_auto_judge holds one today
-   (glm-coding.glm-5.3-flash-nothink, which is no configured runtime). Load
-   must not reject it, or the check above takes the fleet down with it. *)
+(* Under a replacement catalog the sibling lanes dispatch through the
+   registry alone, so a catalog-only target id is correct for them. Load must
+   not reject it; the registry admits or drops it at publish. The load reads
+   only the variable, not the file it names. *)
 let test_sibling_exact_lanes_keep_catalog_only_slots () =
+  Masc_test_deps.with_process_env
+    Runtime.agent_core_model_catalog_env_var_name
+    (Some "/nonexistent/replacement-catalog.toml")
+  @@ fun () ->
   List.iter
     (fun lane ->
        with_temp_runtime_toml
@@ -4712,7 +4694,7 @@ let test_sibling_exact_lanes_keep_catalog_only_slots () =
 
 (* (#38779) An exact slot on an HTTP
    provider without [exact-body-timeout-s] used to load as valid and then be
-   refused on every request, falling to cli_slots with one WARN per request
+   refused on every request, falling to the next slot with one WARN per request
    that named neither the key nor where it goes. The provider below declares
    [connect-timeout-s] on purpose: that deadline ends at the response headers
    and must not be read as enough. *)
@@ -4832,9 +4814,9 @@ let test_exact_slot_with_body_deadline_loads () =
     Yojson.Safe.Util.(report |> member "status" |> to_string)
 ;;
 
-(* Official clients are not HTTP targets: the rule reads [slots] of HTTP
-   runtimes only, so the same provider without the key records nothing when
-   the lane walks official clients. *)
+(* Official clients are not HTTP targets: the rule reads the HTTP runtimes
+   among [slots] only, so the same provider without the key records nothing
+   when the lane walks an official client. *)
 let test_exact_cli_slots_carry_no_body_deadline_rule () =
   with_runtime_binding_targets @@ fun () ->
   let gaps, _report =
@@ -4843,10 +4825,9 @@ let test_exact_cli_slots_carry_no_body_deadline_rule () =
          ~body_timeout:None
          ~lane:
            "[runtime.exact_output_lanes.librarian_exact]\n\
-            slots = []\n\
-            cli_slots = [\"subscription.seeded\"]\n")
+            slots = [\"subscription.seeded\"]\n")
   in
-  check (list string) "cli_slots carry no body deadline rule" [] (gap_triples gaps)
+  check (list string) "CLI slots carry no body deadline rule" [] (gap_triples gaps)
 ;;
 
 (* Under a replacement catalog the exact targets are its [[targets]] rows,
@@ -6063,10 +6044,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     match
       Runtime_exact_output_registry.resolve_lane registry ~lane_id
     with
-    | Ok resolved ->
-      List.map
-        (fun (slot : Runtime_exact_output_registry.selected_slot) -> slot.slot_id)
-        resolved.selected_slots
+    | Ok resolved -> List.map Runtime_exact_output_registry.lane_slot_id resolved.slots
     | Error error ->
       failf
         "exact-output lane %S must exist: %s"
@@ -6763,12 +6741,14 @@ let test_codex_app_server_materializes_as_turn_runtime () =
     | Ok (runtimes, default, _, _, _) ->
       check int "one runtime" 1 (List.length runtimes);
       check string "default id" "codex.codex" default.id;
-      check string "picker and exact writer agree on Codex destination" "cli_slots"
-        (Runtime.exact_slot_list_key_of_api_format default.provider.api_format);
-      check string "HTTP bindings append to the other declared list" "slots"
-        (Runtime.exact_slot_list_key_of_api_format Runtime_schema.Chat_completions_api);
-      check string "ACP clients append to cli_slots" "cli_slots"
-        (Runtime.exact_slot_list_key_of_api_format Runtime_schema.Acp_runtime);
+      let kind api_format =
+        Runtime_schema.exact_slot_kind_key
+          (Runtime_schema.exact_slot_kind_of_api_format api_format)
+      in
+      check string "a Codex binding is a CLI slot" "cli" (kind default.provider.api_format);
+      check string "an HTTP binding is an HTTP slot" "http"
+        (kind Runtime_schema.Chat_completions_api);
+      check string "an ACP client is a CLI slot" "cli" (kind Runtime_schema.Acp_runtime);
       (match default.execution with
        | Runtime_execution.Agent_core _
        | Runtime_execution.Claude_code _ ->
@@ -8011,8 +7991,8 @@ let () =
             test_exact_output_lane_config_is_ordered_and_rejects_duplicates
         ; test_case "off exact lanes retain unavailable candidates" `Quick test_off_exact_lanes_retain_unavailable_candidates
         ; test_case "exact lane activity preserves settings and required lanes" `Quick test_exact_lane_activity_preserves_configuration;
-          test_case "exact-output lane cli_slots parse in order" `Quick
-            test_exact_output_lane_cli_slots_parse_in_order;
+          test_case "exact-output lane slots mix kinds in order" `Quick
+            test_exact_output_lane_slots_mix_kinds_in_order;
           test_case "exact-output lane rejects unknown keys" `Quick
             test_exact_output_lane_rejects_unknown_key;
           test_case "exact-output lane rejects unknown lane ids" `Quick
@@ -8144,7 +8124,7 @@ let () =
             test_exact_slot_without_body_deadline_loads_degraded;
           test_case "exact slot with a body deadline loads" `Quick
             test_exact_slot_with_body_deadline_loads;
-          test_case "exact cli_slots carry no body deadline rule" `Quick
+          test_case "exact CLI slots carry no body deadline rule" `Quick
             test_exact_cli_slots_carry_no_body_deadline_rule;
           test_case "replacement catalog targets skip the body deadline rule" `Quick
             test_replacement_catalog_targets_skip_the_body_deadline_rule;

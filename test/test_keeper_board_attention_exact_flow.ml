@@ -373,7 +373,7 @@ let test_missing_lane_is_setup_error_without_dispatch () =
           ~source:"Board attention missing-lane conformance"
           [ fixture ]
       in
-      (match Runtime_exact_output_registry.publish ~lanes:[] snapshot with
+      (match Runtime_exact_output_registry.publish ~cli_runtime_ids:[] ~lanes:[] snapshot with
        | Ok _ -> ()
        | Error error ->
          Alcotest.failf

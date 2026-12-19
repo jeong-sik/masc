@@ -458,8 +458,7 @@ let test_declared_lane () : Masc.Librarian_machine.declared =
           ; max_output_tokens = 1024
           ; thinking = None
           }
-      ; http = []
-      ; cli =
+      ; slots =
           [ { id = "test.fast"
             ; target = Cli { runtime_id = "test.fast"; api_name = "test-model"; binding = cli_binding }
             ; window = 200_000
@@ -467,7 +466,7 @@ let test_declared_lane () : Masc.Librarian_machine.declared =
           ]
       ; unadmitted = []
       }
-  ; resolved = { Runtime_exact_output_registry.selected_slots = []; cli_slots = [] }
+  ; resolved = { Runtime_exact_output_registry.slots = [] }
   }
 ;;
 

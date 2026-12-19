@@ -26,8 +26,7 @@ let lane ?(unadmitted = []) cli : Lane.t =
       ; max_output_tokens = 4096
       ; thinking = None
       }
-  ; http = []
-  ; cli
+  ; slots = cli
   ; unadmitted
   }
 ;;

@@ -154,7 +154,7 @@ let test_non_official_ids_are_refused_before_the_runner () =
     (* An id no runtime.toml binding declares at all: [Runtime.get_runtime_by_id]
        answers [None], so this is a distinct, correctly-labeled case from a
        binding that resolves but is not an official client (below). Before
-       runtime.ml validated every exact-output lane's cli_slots at load
+       runtime.ml validated every exact-output lane slot at load
        (#38983-class defect), both cases answered the same
        "is not an official-client runtime" message, which sent an operator
        chasing a client-configuration problem that was actually a typo. *)

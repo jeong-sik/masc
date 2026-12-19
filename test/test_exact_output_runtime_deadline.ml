@@ -97,7 +97,7 @@ let expected_plan ~connect ~body =
 let published_target () =
   let registry = Registry.current () |> require_ok "published registry" in
   match Registry.resolve_lane registry ~lane_id with
-  | Ok { selected_slots = [ slot ]; _ } -> slot.admitted_target
+  | Ok { slots = [ Registry.Http slot ] } -> slot.admitted_target
   | _ -> fail "expected one admitted Librarian slot"
 
 let with_runtime_fixture f =
@@ -211,7 +211,7 @@ let lane_unavailable registry lane =
    declares only [connect-timeout-s] would read the Exact body with no
    deadline (#36979). Boot loads the file anyway and records the slot as left
    out of every lane, naming it and its provider (#38779). Every lane here
-   names only that slot and no cli_slots, so each is emptied: each is
+   names only that slot and no CLI slot, so each is emptied: each is
    unavailable on its own, and the registry still publishes because an
    emptied mandatory lane is not required at publication. *)
 (* RFC operator-quiz §4.3 K1: an add-on lane takes the built-in lanes' body
@@ -271,7 +271,7 @@ let test_connect_only_declaration_is_left_out_at_boot () =
        check bool (lane ^ " is unavailable on its own") true (lane_unavailable registry lane))
     expected_lane_ids
 
-(* One mandatory lane is all gaps with no cli_slots, the other mandatory lane
+(* One mandatory lane is all gaps with no CLI slot, the other mandatory lane
    has a keyed slot, and the Librarian lane has one of each. The registry
    publishes; the keyed lane works; the emptied lane alone is unavailable and
    reported; the mixed lane admits the keyed slot and drops the gap slot. *)
@@ -342,8 +342,7 @@ let test_a_lane_emptied_by_gaps_is_unavailable_alone () =
     (lane_unavailable registry emptied);
   let selected lane =
     match Registry.resolve_lane registry ~lane_id:lane with
-    | Ok { selected_slots; _ } ->
-      List.map (fun (slot : Registry.selected_slot) -> slot.slot_id) selected_slots
+    | Ok resolved -> List.map Registry.lane_slot_id resolved.slots
     | Error _ -> failf "lane %s must resolve" lane
   in
   check (list string) "the keyed mandatory lane works" [ "openai-responses.probe" ]
@@ -559,8 +558,7 @@ let degradation_status () =
 
 let selected_slot_ids registry lane =
   match Registry.resolve_lane registry ~lane_id:lane with
-  | Ok { selected_slots; _ } ->
-    List.map (fun (slot : Registry.selected_slot) -> slot.slot_id) selected_slots
+  | Ok resolved -> List.map Registry.lane_slot_id resolved.slots
   | Error _ -> []
 
 let first_mandatory_lane () =

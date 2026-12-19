@@ -40,7 +40,7 @@ let test_stale_authority_is_withdrawn () =
     ~target_binding_policy:Exact.Exclude_unbound_targets
     ~catalog:Exact.Embedded_default () with
     | Ok snapshot -> snapshot | Error _ -> Alcotest.fail "embedded resolver unavailable" in
-  ignore (Runtime_exact_output_registry.publish ~lanes:[] snapshot |> Result.get_ok);
+  ignore (Runtime_exact_output_registry.publish ~cli_runtime_ids:[] ~lanes:[] snapshot |> Result.get_ok);
   check Alcotest.bool "prior authority published" true
     (Result.is_ok (Runtime_exact_output_registry.current ()));
   ignore (Runtime_exact_output_registry.unpublish () |> Result.get_ok);

@@ -2151,6 +2151,39 @@ let test_exact_lane_slots_writer () =
         (string_contains msg "at least one slot"))
 ;;
 
+let official_client_bindings =
+  {|[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+
+[models.codex]
+api-name = "gpt-5.6-sol"
+max-context = 400000
+
+[models.mini]
+api-name = "gpt-5.6-sol"
+max-context = 400000
+
+[codex.codex]
+max-concurrent = 2
+
+[codex.mini]
+max-concurrent = 2
+|}
+;;
+
+(* The base file, loaded, with the official clients and [lane] written after
+   it, as [test_first_run_fallback_order_and_preservation] extends it: the lane
+   writers read the file and validate the whole text they commit. *)
+let with_official_client_runtime_file ?lane f =
+  with_runtime_file (fun path ->
+    write_file path
+      (String.concat "\n\n"
+         ([ String.trim (read_file path); String.trim official_client_bindings ]
+          @ Option.to_list lane));
+    f path)
+;;
+
 (* The slots the file declares for an exact lane, read by the parser the
    server loads it with. *)
 let exact_lane_slots path lane =
@@ -2430,27 +2463,6 @@ max-context = 400000
 ;;
 
 (* Two official-client bindings beside the HTTP ones the base file declares. *)
-let official_client_bindings =
-  {|[providers.codex]
-protocol = "codex-app-server"
-command = "codex"
-
-[models.codex]
-api-name = "gpt-5.6-sol"
-max-context = 400000
-
-[models.mini]
-api-name = "gpt-5.6-sol"
-max-context = 400000
-
-[codex.codex]
-max-concurrent = 2
-
-[codex.mini]
-max-concurrent = 2
-|}
-;;
-
 let test_multiple_official_client_accounts_are_distinct_runtimes () =
   let source = {|[providers.claude_one]
 protocol = "claude-code"
@@ -2572,17 +2584,6 @@ tools-support = true
              (Runtime_config_error.string_of_drop_reason reason))))
 ;;
 
-(* The base file, loaded, with the official clients and [lane] written after
-   it, as [test_first_run_fallback_order_and_preservation] extends it: the lane
-   writers read the file and validate the whole text they commit. *)
-let with_official_client_runtime_file ?lane f =
-  with_runtime_file (fun path ->
-    write_file path
-      (String.concat "\n\n"
-         ([ String.trim (read_file path); String.trim official_client_bindings ]
-          @ Option.to_list lane));
-    f path)
-;;
 
 (* An exact lane writes every slot in one list, and the runtime table says
    which kind each is, so an append puts an official client at the end like
@@ -4569,48 +4570,46 @@ let candidates_of lanes name =
   | Some lane -> Runtime_lane.ordered_candidates lane
 ;;
 
-(* [cli_slots] of verifier_exact go through the same direct-runtime admission
-   as its slots, and one unknown id fails the whole lane at every judgement,
-   so the load refuses a CLI slot that names a lane rather than a runtime. *)
-let test_a_verifier_cli_slot_naming_a_lane_is_refused () =
+(* verifier_exact admits every slot through the direct-runtime admission, and
+   one unknown id fails the whole lane at every judgement, so the load
+   refuses a slot that names a lane rather than a runtime. *)
+let test_a_verifier_slot_naming_a_lane_is_refused_at_load () =
   let config =
     String.trim runtime_config
     ^ "\n\n[runtime.lanes.judge]\ncandidates = [\"openai.gpt\"]\n\
        \n[runtime.exact_output_lanes.verifier_exact]\n\
-       slots = [\"openai.gpt\"]\ncli_slots = [\"judge\"]\n"
+       slots = [\"openai.gpt\", \"judge\"]\n"
   in
   match load_lane_config config with
-  | Ok _ -> Alcotest.fail "a verifier CLI slot naming a lane loaded"
+  | Ok _ -> Alcotest.fail "a verifier slot naming a lane loaded"
   | Error msg ->
-    let needle = {|[runtime.exact_output_lanes.verifier_exact].cli_slots entry "judge"|} in
+    let needle = {|[runtime.exact_output_lanes.verifier_exact].slots entry "judge"|} in
     if not (string_contains msg needle)
     then Alcotest.failf "the refusal %S does not name %S" msg needle
 ;;
 
-(* Regression for the 2026-09-24 defect: only [verifier_exact]'s [cli_slots]
-   were reference-checked at load, so a typo'd id on any sibling lane
-   ([librarian_exact], [hitl_auto_judge], [board_attention_exact]) loaded
-   fine and then failed every [Keeper_lane_cli_oneshot] attempt at run time
-   with a misleading "is not an official-client runtime" message (192 times
-   in one server log, on [librarian_exact]). [exact_lane_cli_slot_references]
-   is one function over every declared lane, so the same refusal must reach
-   every sibling lane, not just the one this incident happened to hit. *)
-let test_a_sibling_lane_cli_slot_naming_an_unknown_id_is_refused () =
+(* RFC exact-lane-walks-one-slot-list section 3.2, row "names nothing": under
+   the runtime bindings a slot is admitted only as a runtime, so an id that
+   names none would be admitted nowhere. Every lane refuses it at load,
+   naming the lane, the key and the id (Q4). Regression for the 2026-09-24
+   typo that loaded and then failed 192 calls on [librarian_exact]. *)
+let test_a_slot_naming_nothing_is_refused_under_the_runtime_bindings () =
+  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   List.iter
     (fun lane_id ->
        let config =
          String.trim runtime_config
          ^ Printf.sprintf
              "\n\n[runtime.exact_output_lanes.%s]\n\
-              slots = [\"openai.gpt\"]\ncli_slots = [\"codex_subscription.gpt-6-luna-xhigh\"]\n"
+              slots = [\"openai.gpt\", \"codex_subscription.gpt-6-luna-xhigh\"]\n"
              lane_id
        in
        match load_lane_config config with
-       | Ok _ -> Alcotest.failf "%s: an unknown cli_slots id loaded" lane_id
+       | Ok _ -> Alcotest.failf "%s: a slot naming nothing loaded" lane_id
        | Error msg ->
          let needle =
            Printf.sprintf
-             {|[runtime.exact_output_lanes.%s].cli_slots entry "codex_subscription.gpt-6-luna-xhigh"|}
+             {|[runtime.exact_output_lanes.%s].slots entry "codex_subscription.gpt-6-luna-xhigh"|}
              lane_id
          in
          Alcotest.(check bool)
@@ -4624,39 +4623,90 @@ let test_a_sibling_lane_cli_slot_naming_an_unknown_id_is_refused () =
     [ "librarian_exact"; "hitl_auto_judge"; "board_attention_exact" ]
 ;;
 
-(* [cli_slots] dispatches through [Keeper_lane_cli_oneshot.run] on every lane
-   alike, which requires an official-client runtime
-   ([Runtime_execution.Official_client]); a [cli_slots] entry that resolves to
-   a provider-dispatched (HTTP) runtime is a load error distinct from an
-   unresolved id, because the id is not missing. *)
-let test_a_sibling_lane_cli_slot_naming_an_http_runtime_is_refused () =
+(* Section 3.2, row "names nothing, replacement catalog": the id is a catalog
+   target the registry admits or drops at publish, so the load takes it. The
+   load reads only the variable, not the file it names. *)
+let test_a_slot_naming_nothing_loads_under_a_replacement_catalog () =
+  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG"
+    (Some "/nonexistent/agent-core-models.toml")
+  @@ fun () ->
   let config =
     String.trim runtime_config
     ^ "\n\n[runtime.exact_output_lanes.librarian_exact]\n\
-       slots = [\"runpod_mtp.qwen\"]\ncli_slots = [\"openai.gpt\"]\n"
+       slots = [\"catalog.only\"]\n"
   in
   match load_lane_config config with
-  | Ok _ -> Alcotest.fail "an HTTP runtime named in cli_slots loaded"
-  | Error msg ->
-    Alcotest.(check bool)
-      "the refusal names the lane and the offending cli_slots entry"
-      true
-      (string_contains msg {|[runtime.exact_output_lanes.librarian_exact].cli_slots entry "openai.gpt"|});
-    Alcotest.(check bool)
-      "the refusal says why, not just that the id is unknown"
-      true
-      (string_contains msg "dispatched over HTTP rather than an official-client CLI");
-    Alcotest.(check bool)
-      "the refusal does NOT fall back to the not-found wording (the id did resolve)"
-      false
-      (string_contains msg "not found among")
+  | Error msg -> Alcotest.failf "a catalog target under a replacement catalog must load: %s" msg
+  | Ok _ -> ()
 ;;
 
-(* RFC exact-request-waits-only-for-a-seat §3.2: a cli slot is a client process
-   on this machine and no provider stops an overflow, so its binding declares
-   the seats the lane may take. A builtin and an add-on lane are held to it
-   alike, and the refusal names the lane table and the runtime to fix. The
-   same runtime in [slots] is not a cli slot and stays out of the rule. *)
+(* Section 3.2, rows "official client" and "Agent Core": the kind of a slot is
+   what its id names in the runtime table, so one list holds both and the
+   CLI set the registry is handed is the official clients alone. *)
+let test_a_slot_kind_comes_from_the_runtime_table () =
+  let config =
+    String.concat
+      "\n\n"
+      [ String.trim runtime_config
+      ; String.trim official_client_bindings
+      ; "[runtime.exact_output_lanes.librarian_exact]\n\
+         slots = [\"codex.codex\", \"openai.gpt\"]"
+      ]
+  in
+  match load_lane_config config with
+  | Error msg -> Alcotest.failf "a lane of both kinds must load: %s" msg
+  | Ok (runtimes, _, _, _, _) ->
+    Alcotest.(check (list string))
+      "the official clients are the CLI slots; the Agent Core runtimes are not"
+      [ "codex.codex"; "codex.mini" ]
+      (List.sort String.compare (Runtime.exact_output_cli_runtime_ids runtimes))
+;;
+
+(* Section 3.2, row "turned off" (Q5): a slot whose binding or provider says
+   [enabled = false] loads and is left to the registry to drop, so turning
+   one provider off does not refuse the whole file. *)
+let test_a_turned_off_slot_loads () =
+  let config =
+    String.concat
+      "\n\n"
+      [ String.trim runtime_config
+      ; "[providers.dormant]\nenabled = false\nprotocol = \"openai-compatible-http\"\n\
+         endpoint = \"https://dormant.example/v1\"\nexact-body-timeout-s = 120.0\n\n\
+         [dormant.qwen]\nmax-concurrent = 1"
+      ; "[runtime.exact_output_lanes.librarian_exact]\n\
+         slots = [\"openai.gpt\", \"dormant.qwen\"]"
+      ]
+  in
+  match load_lane_config config with
+  | Error msg -> Alcotest.failf "a turned-off slot must not refuse the file: %s" msg
+  | Ok _ -> ()
+;;
+
+(* The one list is the only slot key: a [cli_slots] key is refused at load,
+   naming the table and the key, not read as an older spelling. *)
+let test_a_cli_slots_key_is_refused () =
+  let config =
+    String.concat
+      "\n\n"
+      [ String.trim runtime_config
+      ; String.trim official_client_bindings
+      ; "[runtime.exact_output_lanes.librarian_exact]\n\
+         slots = [\"openai.gpt\"]\ncli_slots = [\"codex.codex\"]"
+      ]
+  in
+  match load_lane_config config with
+  | Ok _ -> Alcotest.fail "a cli_slots key loaded"
+  | Error msg ->
+    Alcotest.(check bool) "the refusal names the table" true
+      (string_contains msg "exact_output_lanes.librarian_exact");
+    Alcotest.(check bool) "the refusal names the key" true
+      (string_contains msg "\"cli_slots\"")
+;;
+
+(* RFC exact-request-waits-only-for-a-seat section 3.2: a CLI slot is a client
+   process on this machine and no provider stops an overflow, so its binding
+   declares the seats the lane may take. A builtin and an add-on lane are held
+   to it alike, and the refusal names the lane table and the runtime to fix. *)
 let test_a_cli_slot_whose_binding_declares_no_seats_is_refused () =
   List.iter
     (fun table ->
@@ -4665,7 +4715,7 @@ let test_a_cli_slot_whose_binding_declares_no_seats_is_refused () =
            "\n\n"
            [ String.trim runtime_config
            ; String.trim undeclared_claude_code_bindings
-           ; Printf.sprintf "[%s]\ncli_slots = [\"claude_cli.sonnet\"]" table
+           ; Printf.sprintf "[%s]\nslots = [\"claude_cli.sonnet\"]" table
            ]
        in
        with_temp_dir "runtime-cli-slot-seats" @@ fun dir ->
@@ -4673,15 +4723,11 @@ let test_a_cli_slot_whose_binding_declares_no_seats_is_refused () =
        write_file path config;
        match Runtime.load_list ~config_path:path with
        | Error
-           (Runtime_config_error.Exact_lane_cli_slot_unservable
-              ({ reason = Runtime_config_error.Seats_undeclared; _ } as unservable)) ->
+           (Runtime_config_error.Exact_lane_cli_slot_seats_undeclared undeclared as failure) ->
          Alcotest.(check string) "the refusal names the lane" table
-           (Runtime_schema.exact_lane_table_name unservable.owner);
-         Alcotest.(check string) "the offending entry" "claude_cli.sonnet" unservable.slot_id;
-         let text =
-           Runtime_config_error.to_diagnostic_text ~config_path:path
-             (Runtime_config_error.Exact_lane_cli_slot_unservable unservable)
-         in
+           (Runtime_schema.exact_lane_table_name undeclared.owner);
+         Alcotest.(check string) "the offending entry" "claude_cli.sonnet" undeclared.slot_id;
+         let text = Runtime_config_error.to_diagnostic_text ~config_path:path failure in
          Alcotest.(check bool) "the refusal names the table" true
            (string_contains text (Printf.sprintf "[%s]" table));
          Alcotest.(check bool) "the refusal names the key to add" true
@@ -4702,7 +4748,7 @@ let test_a_cli_slot_whose_binding_declares_seats_loads () =
       "\n\n"
       [ String.trim runtime_config
       ; String.trim declared
-      ; "[runtime.exact_output_lanes.librarian_exact]\ncli_slots = [\"claude_cli.sonnet\"]"
+      ; "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"claude_cli.sonnet\"]"
       ]
   in
   match load_lane_config config with
@@ -4728,30 +4774,32 @@ max-concurrent = 2
 
 (* An ACP client has no output-schema channel. The CLI runner puts the schema
    in the prompt and parses the reply strictly, so the client stands in an
-   exact lane's cli_slots like any official client whose binding declares
-   seats, and the lane editor writes it there. *)
+   exact lane's slots as a CLI slot like any official client whose binding declares
+   seats, and the lane editor appends it like any other slot. *)
 let test_an_acp_client_with_declared_seats_is_a_cli_slot () =
   let config =
     String.concat
       "\n\n"
       [ String.trim runtime_config
       ; String.trim acp_client_bindings
-      ; "[runtime.exact_output_lanes.librarian_exact]\ncli_slots = [\"muse_acp.ember\"]"
+      ; "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"muse_acp.ember\"]"
       ]
   in
   (match load_lane_config config with
    | Error msg -> Alcotest.failf "an ACP cli slot with declared seats must load: %s" msg
-   | Ok _ -> ());
+   | Ok (runtimes, _, _, _, _) ->
+     Alcotest.(check bool) "the ACP client is a CLI slot" true
+       (List.mem "muse_acp.ember" (Runtime.exact_output_cli_runtime_ids runtimes)));
   with_official_client_runtime_file
     ~lane:(String.trim acp_client_bindings
-           ^ "\n\n[runtime.exact_output_lanes.board_attention_exact]\nslots = [\"catalog.only\"]")
+           ^ "\n\n[runtime.exact_output_lanes.board_attention_exact]\nslots = [\"openai.gpt\"]")
     (fun path ->
        Runtime.append_exact_output_lane_slot ~runtime_config_path:path
          ~lane:Runtime.Board_attention ~slot:"muse_acp.ember" ()
        |> lane_write_ok "append an ACP client";
-       Alcotest.(check (list string)) "the ACP client is a CLI slot"
-         [ "muse_acp.ember" ]
-         (exact_lane_cli_slots path "board_attention_exact"))
+       Alcotest.(check (list string)) "the ACP client joins the end of the list"
+         [ "openai.gpt"; "muse_acp.ember" ]
+         (exact_lane_slots path "board_attention_exact"))
 ;;
 
 (* One official client account runs its client processes under one number,
@@ -4799,59 +4847,12 @@ let test_official_client_runtimes_of_one_account_declaring_one_number_load () =
   | Ok _ -> ()
 ;;
 
-let test_an_undeclared_official_client_in_slots_is_not_held_to_seats () =
-  let config =
-    String.concat
-      "\n\n"
-      [ String.trim runtime_config
-      ; String.trim undeclared_claude_code_bindings
-      ; "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"claude_cli.sonnet\"]"
-      ]
-  in
-  match load_lane_config config with
-  | Error msg -> Alcotest.failf "a slots entry is not a cli slot and must load: %s" msg
-  | Ok _ -> ()
-;;
-
-let test_a_sibling_lane_cli_slot_naming_an_official_client_is_accepted () =
-  let config =
-    String.concat
-      "\n\n"
-      [ String.trim runtime_config
-      ; String.trim official_client_bindings
-      ; "[runtime.exact_output_lanes.librarian_exact]\n\
-         slots = [\"openai.gpt\"]\ncli_slots = [\"codex.codex\"]"
-      ]
-  in
-  match load_lane_config config with
-  | Error msg -> Alcotest.failf "a librarian_exact cli_slots naming an official client must load: %s" msg
-  | Ok _ -> ()
-;;
-
-(* The design boundary [runtime_slot_references]'s comment documents:
-   a sibling lane's [slots] (unlike its [cli_slots]) is consumed exclusively
-   through [Runtime_exact_output_registry], which admits an id against the
-   AGENT_CORE catalog rather than [runtime.toml]'s runtime list -- a
-   catalog-only id such as ["catalog.only"] (used the same way by other lane
-   writer tests in this file) is not a runtime.toml typo, and refusing it at
-   load would break a configuration dispatch already handles. This pins that
-   boundary so a future change to [exact_lane_cli_slot_references] cannot
-   silently widen to cover [slots] too. *)
-let test_a_sibling_lane_slots_entry_may_be_catalog_only () =
-  let config =
-    String.trim runtime_config
-    ^ "\n\n[runtime.exact_output_lanes.librarian_exact]\n\
-       slots = [\"catalog.only\"]\n"
-  in
-  match load_lane_config config with
-  | Error msg -> Alcotest.failf "a catalog-only slots id on a sibling lane must load: %s" msg
-  | Ok _ -> ()
-;;
-
-(* The other side of that boundary: [librarian_memory] reads each [slots] id's
-   window from its runtime, so a catalog-only id there refuses to load instead
-   of leaving the lane without a value on every pass. *)
+(* [librarian_memory] reads each slot's window from its runtime, so a
+   catalog-only id there refuses to load even under a replacement catalog. *)
 let test_a_librarian_memory_slots_entry_must_name_a_runtime () =
+  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG"
+    (Some "/nonexistent/agent-core-models.toml")
+  @@ fun () ->
   let config =
     String.trim runtime_config
     ^ "\n\n[runtime.exact_output_lanes.librarian_memory]\n\
@@ -5386,21 +5387,22 @@ let () =
             `Quick
             test_an_inline_exact_lane_is_refused
         ; Alcotest.test_case
-            "a verifier CLI slot naming a lane is refused"
+            "a verifier slot naming a lane is refused at load"
             `Quick
-            test_a_verifier_cli_slot_naming_a_lane_is_refused
+            test_a_verifier_slot_naming_a_lane_is_refused_at_load
         ; Alcotest.test_case
-            "a sibling lane's CLI slot naming an unknown id is refused"
+            "a slot naming nothing is refused under the runtime bindings"
             `Quick
-            test_a_sibling_lane_cli_slot_naming_an_unknown_id_is_refused
+            test_a_slot_naming_nothing_is_refused_under_the_runtime_bindings
         ; Alcotest.test_case
-            "a sibling lane's CLI slot naming an HTTP runtime is refused"
+            "a slot naming nothing loads under a replacement catalog"
             `Quick
-            test_a_sibling_lane_cli_slot_naming_an_http_runtime_is_refused
+            test_a_slot_naming_nothing_loads_under_a_replacement_catalog
         ; Alcotest.test_case
-            "a sibling lane's CLI slot naming an official client is accepted"
-            `Quick
-            test_a_sibling_lane_cli_slot_naming_an_official_client_is_accepted
+            "a slot's kind comes from the runtime table" `Quick
+            test_a_slot_kind_comes_from_the_runtime_table
+        ; Alcotest.test_case "a turned-off slot loads" `Quick test_a_turned_off_slot_loads
+        ; Alcotest.test_case "a cli_slots key is refused" `Quick test_a_cli_slots_key_is_refused
         ; Alcotest.test_case
             "a cli slot whose binding declares no seats is refused" `Quick
             test_a_cli_slot_whose_binding_declares_no_seats_is_refused
@@ -5417,13 +5419,6 @@ let () =
         ; Alcotest.test_case
             "official client runtimes of one account declaring one number load" `Quick
             test_official_client_runtimes_of_one_account_declaring_one_number_load
-        ; Alcotest.test_case
-            "an undeclared official client in slots is not held to seats" `Quick
-            test_an_undeclared_official_client_in_slots_is_not_held_to_seats
-        ; Alcotest.test_case
-            "a sibling lane's slots entry may be catalog-only"
-            `Quick
-            test_a_sibling_lane_slots_entry_may_be_catalog_only
         ; Alcotest.test_case
             "a librarian_memory slots entry must name a runtime"
             `Quick

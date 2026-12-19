@@ -6,6 +6,9 @@ module Verification = Masc.Verification_run_registry
 module Goal_verification = Masc.Goal_verification_run_registry
 module Typesafeai = Masc.Typesafeai_config
 
+let http ?(admitted = true) id = { Projection.id; kind = Runtime_schema.Exact_http; admitted }
+let cli ?(admitted = true) id = { Projection.id; kind = Runtime_schema.Exact_cli; admitted }
+
 let verifier_lane_id = Standalone_lane.to_id Standalone_lane.Verifier
 
 let exact_run ~run_id ~lane ~started_at ~status : Exact.run =
@@ -85,13 +88,8 @@ let test_runs_without_a_slot_are_split_by_why () =
       ~now:110.
       ~resolve_lane:(fun lane_id ->
         Projection.Configured
-          { bindings = []; admitted_slots = [ lane_id ^ "-primary" ]
-          ; cli_slots = []
-          ; dropped_slots = []
-          ; declared_slots = [ lane_id ^ "-primary" ]
-          ; declared_cli_slots = []
-          ; admission_error = None
-          })
+          { bindings = []; declared_slots = [ http (lane_id ^ "-primary") ]; dropped_slots = []
+      ; admission_error = None })
       ~jev_readiness:Typesafeai.Off
       ~exact_runs
       ~verification_runs:[]
@@ -174,13 +172,8 @@ let test_snapshot_names_every_lane_and_keeps_observed_truth () =
   in
   let resolve_lane lane_id =
     Projection.Configured
-      { bindings = []; admitted_slots = [ lane_id ^ "-primary" ]
-      ; cli_slots = []
-      ; dropped_slots = []
-      ; declared_slots = [ lane_id ^ "-primary" ]
-      ; declared_cli_slots = []
-      ; admission_error = None
-      }
+      { bindings = []; declared_slots = [ http (lane_id ^ "-primary") ]; dropped_slots = []
+      ; admission_error = None }
   in
   let json =
     Projection.For_testing.snapshot_json_with
@@ -191,7 +184,7 @@ let test_snapshot_names_every_lane_and_keeps_observed_truth () =
       ~verification_runs
       ~goal_verification_runs:[]
   in
-  check string "schema" "masc.standalone_llm_lanes.v2"
+  check string "schema" "masc.standalone_llm_lanes.v3"
     (json |> Yojson.Safe.Util.member "schema" |> Yojson.Safe.Util.to_string);
   check bool
     "observation only"
@@ -239,8 +232,8 @@ let test_snapshot_names_every_lane_and_keeps_observed_truth () =
 let test_board_lane_projects_credential_free_jev_readiness () =
   let http_lane =
     Projection.Configured
-      { bindings = []; admitted_slots = [ "primary" ]; cli_slots = []; dropped_slots = []
-      ; declared_slots = [ "primary" ]; declared_cli_slots = []; admission_error = None }
+      { bindings = []; declared_slots = [ http "primary" ]; dropped_slots = []
+      ; admission_error = None }
   in
   let snapshot ?(configuration = http_lane) jev_readiness =
     Projection.For_testing.snapshot_json_with
@@ -289,11 +282,11 @@ let test_board_lane_projects_credential_free_jev_readiness () =
        in
        check string "readiness follows the resolved transport" expected actual)
     [ (Projection.Configured
-         { bindings = []; admitted_slots = []; cli_slots = [ "cli" ]; dropped_slots = []
-         ; declared_slots = []; declared_cli_slots = [ "cli" ]; admission_error = None }, "cli_only")
+         { bindings = []; declared_slots = [ http ~admitted:false "http"; cli "cli" ]
+         ; dropped_slots = [ "http" ]; admission_error = None }, "cli_only")
     ; (Projection.Configured
-         { bindings = []; admitted_slots = []; cli_slots = []; dropped_slots = []
-         ; declared_slots = []; declared_cli_slots = []; admission_error = None }, "lane_unavailable")
+         { bindings = []; declared_slots = [ cli ~admitted:false "cli" ]
+         ; dropped_slots = [ "cli" ]; admission_error = None }, "lane_unavailable")
     ; Projection.Unconfigured "no lane", "lane_unavailable"
     ; Projection.Registry_unavailable "no registry", "lane_unavailable"
     ];
@@ -362,26 +355,21 @@ let test_no_verdict_is_failed_and_unmeasured_elapsed_skips_p50 () =
   in
   let resolve_lane lane_id =
     Projection.Configured
-      { bindings = []; admitted_slots =
-          (if String.equal lane_id "hitl_auto_judge" then [] else [ "slot" ])
-      ; cli_slots =
-          (if String.equal lane_id "hitl_auto_judge"
-           then [ "antigravity_subscription.gemini-3-7-flash-high" ]
-           else [])
+      { bindings = []
       ; dropped_slots =
           (if String.equal lane_id "librarian_exact"
            then [ "slot-typo" ]
            else [])
       ; declared_slots =
           (if String.equal lane_id "librarian_exact"
-           then [ "slot"; "slot-typo" ]
+           then [ http "slot"; http ~admitted:false "slot-typo" ]
            else if String.equal lane_id "hitl_auto_judge"
-           then []
-           else [ "slot" ])
-      ; declared_cli_slots =
-          (if String.equal lane_id "hitl_auto_judge"
-           then [ "antigravity_subscription.gemini-3-7-flash-high"; "cli-backup" ]
-           else [])
+           then
+             [ cli "antigravity_subscription.gemini-3-7-flash-high"
+             ; http "slot"
+             ; cli "cli-backup"
+             ]
+           else [ http "slot" ])
       ; admission_error = None
       }
   in
@@ -428,30 +416,37 @@ let test_no_verdict_is_failed_and_unmeasured_elapsed_skips_p50 () =
     (match field "hitl_auto_judge" "dropped_slots" with
      | `List [] -> true
      | _ -> false);
-  check bool "the declared CLI order survives the observation" true
-    (field "hitl_auto_judge" "declared_cli_slots"
-     = `List
-         [ `String "antigravity_subscription.gemini-3-7-flash-high"
-         ; `String "cli-backup"
-         ]);
-  (* The declared cli suffix is on the wire,
-     and a lane whose only slots are cli ones is ready, not degraded. *)
-  check bool
-    "cli slots are surfaced per lane"
-    true
-    (match field "hitl_auto_judge" "cli_slots" with
-     | `List [ `String "antigravity_subscription.gemini-3-7-flash-high" ] -> true
-     | _ -> false);
+  (* masc.standalone_llm_lanes.v3: one declared list in file order, each
+     slot with its kind and whether the registry admitted it. *)
+  let declared lane_id =
+    field lane_id "declared_slots"
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun slot ->
+      Yojson.Safe.Util.
+        ( member "id" slot |> to_string
+        , member "kind" slot |> to_string
+        , member "admitted" slot |> to_bool ))
+  in
+  check (list (triple string string bool))
+    "the declared order survives the observation, kinds mixed"
+    [ "antigravity_subscription.gemini-3-7-flash-high", "cli", true
+    ; "slot", "http", true
+    ; "cli-backup", "cli", true
+    ]
+    (declared "hitl_auto_judge");
+  check (list (triple string string bool))
+    "a dropped slot stays declared and is not admitted"
+    [ "slot", "http", true; "slot-typo", "http", false ]
+    (declared "librarian_exact");
+  List.iter
+    (fun name ->
+       check bool (name ^ " is no longer written") true
+         (field "hitl_auto_judge" name = `Null))
+    [ "admitted_slots"; "cli_slots"; "declared_cli_slots" ];
   check string
-    "a cli-only lane is ready"
+    "a lane that walks a slot is ready"
     "ready"
-    (field "hitl_auto_judge" "configuration_state" |> Yojson.Safe.Util.to_string);
-  check bool
-    "an http-only lane carries an empty cli list"
-    true
-    (match field "librarian_exact" "cli_slots" with
-     | `List [] -> true
-     | _ -> false)
+    (field "hitl_auto_judge" "configuration_state" |> Yojson.Safe.Util.to_string)
 ;;
 
 let test_latest_terminal_uses_completion_time () =
@@ -487,13 +482,8 @@ let test_latest_terminal_uses_completion_time () =
       ~now:120.
       ~resolve_lane:(fun lane_id ->
         Projection.Configured
-          { bindings = []; admitted_slots = [ lane_id ^ "-primary" ]
-      ; cli_slots = []
-      ; dropped_slots = []
-      ; declared_slots = [ lane_id ^ "-primary" ]
-      ; declared_cli_slots = []
-      ; admission_error = None
-      })
+          { bindings = []; declared_slots = [ http (lane_id ^ "-primary") ]; dropped_slots = []
+      ; admission_error = None })
       ~jev_readiness:Typesafeai.Off
       ~exact_runs
       ~verification_runs:[]
@@ -1100,13 +1090,8 @@ let test_detail_preserves_outcome_when_original_payloads_are_unavailable () =
 let test_a_lane_that_could_not_admit_reads_degraded () =
   let resolve_lane lane_id =
     Projection.Configured
-      { bindings = []; admitted_slots = [ lane_id ^ "-primary" ]
-      ; cli_slots = [ lane_id ^ "-cli" ]
-      ; dropped_slots = []
-      ; declared_slots = [ lane_id ^ "-primary" ]
-      ; declared_cli_slots = [ lane_id ^ "-cli" ]
-      ; admission_error = Some "requires admitted exact-output slots"
-      }
+      { bindings = []; declared_slots = [ http (lane_id ^ "-primary"); cli (lane_id ^ "-cli") ]; dropped_slots = []
+      ; admission_error = Some "requires admitted exact-output slots" }
   in
   let json =
     Projection.For_testing.snapshot_json_with
@@ -1127,13 +1112,8 @@ let test_a_lane_that_could_not_admit_reads_degraded () =
   (* And a lane with the same shape and no error keeps the word it had. *)
   let clean_lane lane_id =
     Projection.Configured
-      { bindings = []; admitted_slots = [ lane_id ^ "-primary" ]
-      ; cli_slots = [ lane_id ^ "-cli" ]
-      ; dropped_slots = []
-      ; declared_slots = [ lane_id ^ "-primary" ]
-      ; declared_cli_slots = [ lane_id ^ "-cli" ]
-      ; admission_error = None
-      }
+      { bindings = []; declared_slots = [ http (lane_id ^ "-primary"); cli (lane_id ^ "-cli") ]; dropped_slots = []
+      ; admission_error = None }
   in
   let clean =
     Projection.For_testing.snapshot_json_with
@@ -1184,7 +1164,8 @@ let test_every_lane_has_one_row_with_its_own_spec () =
 let test_off_lane_keeps_declarations_and_running_observation () =
   let json = Projection.For_testing.snapshot_json_with ~now:100.
     ~resolve_lane:(fun _ -> Projection.Disabled
-      {declared_slots=["first";"second"];declared_cli_slots=["cli"]})
+      {declared_slots=[http ~admitted:false "first"; http ~admitted:false "second";
+                       cli ~admitted:false "cli"]})
     ~jev_readiness:Typesafeai.Off
     ~exact_runs:[exact_run ~run_id:"accepted-before-off" ~lane:Exact.Librarian
       ~started_at:50. ~status:Exact.Running]
@@ -1194,8 +1175,8 @@ let test_off_lane_keeps_declarations_and_running_observation () =
   check string "off is configuration, not missing data" "off" (lane |> member "configuration_state" |> to_string);
   check string "off is visible while accepted work finishes" "off" (lane |> member "status" |> to_string);
   check int "running work remains observed" 1 (lane |> member "running_count" |> to_int);
-  check (list string) "candidate order retained" ["first";"second"]
-    (lane |> member "declared_slots" |> to_list |> List.map to_string)
+  check (list string) "candidate order retained" ["first";"second";"cli"]
+    (lane |> member "declared_slots" |> to_list |> List.map (fun slot -> member "id" slot |> to_string))
 ;;
 
 let test_slot_history_keeps_original_binding_after_republication () =
@@ -1273,7 +1254,8 @@ body_timeout_s=30.0
   let rows=Masc.Exact_slot_projection.slots_json
     ~owner:(Runtime_schema.Builtin Standalone_lane.Librarian)
     ~current_http:["A",current_binding;"A",ignored_binding]
-    ~declared_http:["A";"B";"C";"A"] ~declared_cli:["A";"A"]
+    ~declared:Runtime_schema.[ Exact_http, "A"; Exact_http, "B"; Exact_http, "C"; Exact_http, "A";
+                              Exact_cli, "A"; Exact_cli, "A" ]
     ~runs:[other_owner;overlapping;run]
     |> Yojson.Safe.Util.to_list in
   let field=Yojson.Safe.Util.member in
@@ -1305,7 +1287,7 @@ body_timeout_s=30.0
   let last = {run with run_id="z";
     slot_observations=Some (Ok [observation "H" failed 20. 21.; accepted; cli Semantic_rejected])} in
   let rows = Masc.Exact_slot_projection.slots_json ~owner ~current_http:[]
-      ~declared_http:["A";"A"] ~declared_cli:["A";"A"]
+      ~declared:Runtime_schema.[ Exact_http, "A"; Exact_http, "A"; Exact_cli, "A"; Exact_cli, "A" ]
       ~runs:[other_owner;first;last]
     |> Yojson.Safe.Util.to_list in
   check (list string) "declarations precede first-seen historical keys"

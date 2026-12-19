@@ -89,8 +89,7 @@ max-concurrent = 2
 default = "official.vision"
 %s
 [runtime.exact_output_lanes.verifier_exact]
-slots = []
-cli_slots = ["official.vision"]
+slots = ["official.vision"]
 |} command reasoning_effort vision_input fallback_section media_section
 
 let with_fixture mode test =
@@ -285,8 +284,7 @@ max-concurrent = 2
 [runtime]
 default = "claude.vision"
 [runtime.exact_output_lanes.verifier_exact]
-slots = []
-cli_slots = ["fallback.vision"]
+slots = ["fallback.vision"]
 |} command fallback in
   let config_path = Filename.concat root "runtime.toml" in
   write config_path config_text;

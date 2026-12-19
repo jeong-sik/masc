@@ -726,13 +726,13 @@ let test_runtime_text_transform () =
     Edited.runtime_text_with
       ~current_assignments:[ "routingtest", "openai.gpt"; "budgettest", "openai.gpt" ]
       ~current_lanes:
-        [ { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian); enabled = true; slots = [ "openai.gpt"; "runpod_mtp.qwen" ]; cli_slots = []; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
-        ; { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Hitl_auto_judge); enabled = true; slots = [ "openai.gpt" ]; cli_slots = []; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
+        [ { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian); enabled = true; slots = [ "openai.gpt"; "runpod_mtp.qwen" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
+        ; { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Hitl_auto_judge); enabled = true; slots = [ "openai.gpt" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
         ]
       ~assignments:[ "routingtest", "runpod_mtp.qwen" ]
       ~lanes:
-        [ { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian); enabled = true; slots = [ "runpod_mtp.qwen" ]; cli_slots = []; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
-        ; { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Hitl_auto_judge); enabled = true; slots = [ "openai.gpt" ]; cli_slots = []; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
+        [ { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian); enabled = true; slots = [ "runpod_mtp.qwen" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
+        ; { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Hitl_auto_judge); enabled = true; slots = [ "openai.gpt" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
         ]
       runtime_fixture
   in
@@ -774,7 +774,7 @@ let test_runtime_text_carries_addon_lanes () =
          lane.Preset.owner = Preset.Current_lane author) captured);
   let text =
     Edited.runtime_text_with ~current_assignments:[] ~current_lanes:captured ~assignments:[]
-      ~lanes:[ { Preset.owner = Preset.Current_lane author; enabled = false; slots = [ "runpod_mtp.qwen" ]; cli_slots = []; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None } ]
+      ~lanes:[ { Preset.owner = Preset.Current_lane author; enabled = false; slots = [ "runpod_mtp.qwen" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None } ]
       source
   in
   match Preset.runtime_of_text text with
@@ -804,7 +804,6 @@ let test_runtime_text_carries_the_lane_request_settings () =
     { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian)
     ; enabled = true
     ; slots = [ "openai.gpt"; "runpod_mtp.qwen" ]
-    ; cli_slots = []
     ; max_output_tokens = Preset.Recorded max_output_tokens
     ; thinking = Preset.Recorded thinking
     }
@@ -927,7 +926,7 @@ let test_restore_keeps_refused_runtime_declarations ~accepted_siblings () =
       else ["routingtest", "removed.runtime"; "budgettest", "openai.gpt"] in
     let lanes = List.map (fun (lane : Preset.lane) ->
       match Preset.lane_key lane.owner with
-      | "librarian_exact" -> {lane with cli_slots = ["removed.cli"]}
+      | "librarian_exact" -> {lane with slots = lane.slots @ ["removed.cli"]}
       | "hitl_auto_judge" when accepted_siblings -> {lane with slots = ["runpod_mtp.qwen"]}
       | _ -> lane) current.lanes in
     let target = {current with assignments; lanes} in
@@ -1104,7 +1103,8 @@ let test_saved_lane_request_settings_shape () =
       [ "a string budget", "max_output_tokens", `String "4096"
       ; "a zero budget", "max_output_tokens", `Int 0
       ; "a negative budget", "max_output_tokens", `Int (-1)
-      ; "a string thinking flag", "thinking", `String "false" ])
+      ; "a string thinking flag", "thinking", `String "false"
+      ; "a cli_slots list beside slots", "cli_slots", `List [ `String "codex.codex" ] ])
 ;;
 
 let test_unavailable_saved_lane_is_visible_and_skipped () =
@@ -1112,7 +1112,7 @@ let test_unavailable_saved_lane_is_visible_and_skipped () =
     let snapshot = or_fail (Preset.capture ~base_path ~name:"with-unavailable" ~description:"") in
     let unavailable =
       { Preset.owner = Preset.Unavailable_lane "not_in_this_runtime"
-      ; enabled = true; slots = ["gone.model"]; cli_slots = []
+      ; enabled = true; slots = ["gone.model"]
       ; max_output_tokens = Preset.Unrecorded; thinking = Preset.Recorded (Some false) } in
     let snapshot = { snapshot with lanes = unavailable :: snapshot.lanes } in
     or_fail (Preset.save ~base_path snapshot);

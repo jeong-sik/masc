@@ -783,12 +783,12 @@ let test_lane_resolution_preserves_frozen_order_and_drops_rejected_slots () =
   with_configured_verifier_cli @@ fun () ->
   let snapshot = load_verifier_snapshot () in
   (match
-     Runtime.publish_exact_output_registry
+     Runtime.publish_exact_output_registry ~cli_runtime_ids:[ "official.verifier" ]
        ~lanes:
          [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
            ; enabled = true
-           ; slot_ids = [ "http.verifier-b"; "verifier-missing"; "http.verifier-a" ]
-           ; official_clients = [ "official.verifier" ]
+           ; slot_ids =
+               [ "http.verifier-b"; "verifier-missing"; "http.verifier-a"; "official.verifier" ]
            ; max_output_tokens = Some 4_096; thinking = None
            }
          ; { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
@@ -853,7 +853,7 @@ let test_rejected_slot_diagnosis_names_a_runtime_id () =
      so the verdict comes from the runtime lookup alone. *)
   let snapshot = load_verifier_snapshot () in
   (match
-     Runtime.publish_exact_output_registry
+     Runtime.publish_exact_output_registry ~cli_runtime_ids:[ "official.verifier" ]
        ~lanes:
          [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
            ; enabled = true
@@ -961,14 +961,15 @@ let with_mixed_verifier_clients ?(config = mixed_client_config) f =
        f path)
 ;;
 
+(* [official_clients] are written after [slot_ids] in the lane's one list and
+   are the CLI set boot would hand the registry. *)
 let publish_verifier_lane ~slot_ids ~official_clients =
   match
-    Runtime.publish_exact_output_registry
+    Runtime.publish_exact_output_registry ~cli_runtime_ids:official_clients
       ~lanes:
         [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
           ; enabled = true
-          ; slot_ids
-          ; official_clients
+          ; slot_ids = slot_ids @ official_clients
           ; max_output_tokens = Some 4_096; thinking = None
           }
         ]
@@ -997,6 +998,18 @@ let projected_strings lane key =
   Yojson.Safe.Util.(lane |> member key |> to_list |> List.map to_string)
 ;;
 
+(* The CLI slots the projection says the registry admitted, from the one
+   declared list. *)
+let admitted_cli_slots lane =
+  Yojson.Safe.Util.(
+    lane
+    |> member "declared_slots"
+    |> to_list
+    |> List.filter (fun slot ->
+      String.equal (member "kind" slot |> to_string) "cli" && member "admitted" slot |> to_bool)
+    |> List.map (fun slot -> member "id" slot |> to_string))
+;;
+
 let test_rejected_cli_slot_leaves_the_lane_usable () =
   with_mixed_verifier_clients
   @@ fun _path ->
@@ -1018,7 +1031,7 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
   Alcotest.(check (list string))
     "the projection shows only the cli slot that can judge"
     [ judging_client ]
-    (projected_strings lane "cli_slots");
+    (admitted_cli_slots lane);
   Alcotest.(check (list string))
     "the unusable cli slot is shown as dropped"
     [ native_only_client ]
@@ -1082,7 +1095,7 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
   Alcotest.(check (list string))
     "no cli slot survives"
     []
-    (projected_strings lane "cli_slots");
+    (admitted_cli_slots lane);
   Alcotest.(check (list string))
     "the declared slot is shown as dropped"
     [ native_only_client ]
@@ -1111,7 +1124,7 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
 let setup_config =
   mixed_client_config
   ^ Printf.sprintf
-      "[runtime.exact_output_lanes.verifier_exact]\nslots = [%S, %S]\ncli_slots = []\n"
+      "[runtime.exact_output_lanes.verifier_exact]\nslots = [%S, %S]\n"
       judging_client
       native_only_client
 ;;
@@ -1136,10 +1149,6 @@ let test_setup_never_writes_a_verifier_slot_that_cannot_judge () =
      | None -> Alcotest.fail "setup dropped the verifier_exact lane declaration"
      | Some lane ->
        Alcotest.(check (list string))
-         "the client that cannot judge is not written as a cli slot"
-         []
-         lane.official_clients;
-       Alcotest.(check (list string))
          "the declared slots keep only what can judge"
          [ judging_client ]
          lane.slot_ids)
@@ -1151,7 +1160,7 @@ let test_setup_never_writes_a_verifier_slot_that_cannot_judge () =
 let setup_config_with_declared_cli_slots =
   mixed_client_config
   ^ Printf.sprintf
-      "[runtime.exact_output_lanes.verifier_exact]\nslots = []\ncli_slots = [%S, %S]\n"
+      "[runtime.exact_output_lanes.verifier_exact]\nslots = [%S, %S]\n"
       native_only_client
       judging_client
 ;;
@@ -1178,11 +1187,10 @@ let test_setup_keeps_a_declared_cli_slot_that_can_judge () =
        Alcotest.(check (list string))
          "the declared cli slot that can judge survives; the other does not"
          [ judging_client ]
-         lane.official_clients;
-       Alcotest.(check (list string)) "no HTTP slot is invented" [] lane.slot_ids)
+         lane.slot_ids)
 ;;
 
-(* The registry numbers cli slots after the DECLARED catalog slots, so a
+(* The registry numbers every slot by its place in the DECLARED list, so a
    catalog slot it rejected still occupies its position. A projection that
    counted only the admitted ones would print a position that names a
    different line of runtime.toml than the boot report does. *)

@@ -18,8 +18,7 @@ image_generator = "codex_subscription.gpt-5.6"
 candidates = ["codex_acct1.gpt-5.6", "codex_subscription.gpt-5.6"]
 
 [runtime.exact_output_lanes.verifier_exact]
-slots = ["codex_subscription.gpt-5.6"]
-cli_slots = ["codex_acct1.gpt-5.6"]
+slots = ["codex_subscription.gpt-5.6", "codex_acct1.gpt-5.6"]
 
 [runtime.assignments]
 tester = "codex_acct1.gpt-5.6"
@@ -153,9 +152,8 @@ let test_the_account_and_what_routes_to_it_go () =
     [ "codex_subscription.gpt-5.6" ] (lane config "coding");
   (match config.exact_output_lane_decls with
    | [ verifier ] ->
-     Alcotest.(check (list string)) "the exact lane keeps its slot"
-       [ "codex_subscription.gpt-5.6" ] verifier.slot_ids;
-     Alcotest.(check (list string)) "and loses the cli slot" [] verifier.official_clients
+     Alcotest.(check (list string)) "the exact lane keeps its other slot"
+       [ "codex_subscription.gpt-5.6" ] verifier.slot_ids
    | lanes -> Alcotest.failf "%d exact lanes" (List.length lanes));
   Alcotest.(check (option string)) "the vision_reader override was cleared"
     None config.media.vision_reader;
@@ -272,18 +270,15 @@ let test_the_models_only_the_account_names_go_with_it () =
     (contains ~sub:"[model_sets.spare]\nmodels = [\"listed\"]" text)
 
 let test_disabled_exact_lane_can_lose_last_account () =
-  List.iter (fun key ->
-    let source = fixture ^ Printf.sprintf
-      "\n[runtime.exact_output_lanes.librarian_exact]\nenabled = false\n%s = [\"codex_acct1.gpt-5.6\"]\n" key in
+    let source = fixture
+      ^ "\n[runtime.exact_output_lanes.librarian_exact]\nenabled = false\nslots = [\"codex_acct1.gpt-5.6\"]\n" in
     let result = removed ~text:source "codex_acct1" in
     let config = loaded result.text in
     Alcotest.(check bool) "account provider removed" false
       (List.exists (fun (p : S.provider) -> p.id="codex_acct1") config.providers);
     let lane = List.find (fun (lane : S.exact_output_lane_decl) -> (Runtime_schema.exact_lane_key lane.owner)="librarian_exact") config.exact_output_lane_decls in
     Alcotest.(check bool) "optional lane remains explicitly off" false lane.enabled;
-    Alcotest.(check (list string)) "HTTP candidates removed" [] lane.slot_ids;
-    Alcotest.(check (list string)) "CLI candidates removed" [] lane.official_clients)
-    ["slots";"cli_slots"]
+    Alcotest.(check (list string)) "every slot removed" [] lane.slot_ids
 
 (* RFC operator-quiz §4.3 K1: an add-on lane is an exact-output lane like any
    other, so removing an account takes its slots out of the add-on table. *)
@@ -313,7 +308,7 @@ let test_what_has_no_replacement_is_refused () =
       , R.Lane_emptied "solo" )
     ; ( "an exact lane with no other slot"
       , fixture
-        ^ "\n[runtime.exact_output_lanes.hitl_auto_judge]\nslots = []\ncli_slots = [\"codex_acct1.gpt-5.6\"]\n"
+        ^ "\n[runtime.exact_output_lanes.hitl_auto_judge]\nslots = [\"codex_acct1.gpt-5.6\"]\n"
       , R.Exact_lane_emptied "hitl_auto_judge" )
     ; ( "an add-on exact lane with no other slot"
       , fixture

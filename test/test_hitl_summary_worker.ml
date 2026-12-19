@@ -134,11 +134,11 @@ let publish_lane ?(official_clients = []) ?(max_output_tokens = Some 4_096) ?run
   match
     Runtime.publish_exact_output_registry
       ?runtime_observations
+      ~cli_runtime_ids:official_clients
       ~lanes:
         [ { Runtime_schema.owner = Option.get (Runtime_schema.exact_lane_owner_of_key (Worker.For_testing.lane_id))
           ; enabled = true
-          ; slot_ids
-          ; official_clients
+          ; slot_ids = slot_ids @ official_clients
           ; max_output_tokens; thinking = None
           }
         ]

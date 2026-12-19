@@ -66,7 +66,6 @@ let visit visited slot seat =
 let walk ?(now = Unix.gettimeofday) ?(on_advance = fun ~failed:_ ~next:_ -> Ok ()) ?(on_pass = fun _ -> ()) visited slots =
   Walk.walk
     ~now
-    ~kind:(fun slot -> slot.kind)
     ~quota_scope_of:(fun slot -> slot.quota_scope)
     ~candidate_backpressure_of:(fun slot -> slot.backpressure)
     ~seats:(fun slot -> slot.seats)
@@ -517,18 +516,51 @@ let test_curator_singleton_and_account_deadline () =
   check string "the first occurrence returns at its deadline" "pair" called
 ;;
 
-let test_http_slots_are_walked_before_cli_slots_until_the_hard_cut () =
+(* RFC exact-lane-walks-one-slot-list section 8: the walk reads one list and
+   kind plays no part in its order, so a CLI slot written ahead of an HTTP
+   slot is called first and [http, cli, http] is walked as written. *)
+let test_the_walk_follows_the_declared_order_whatever_the_kind () =
+  let walked_in_order label declared =
+    let slots =
+      List.map
+        (fun (id, kind) -> make id kind (seats_of (scheduler ())) (Fails { rests = false }))
+        declared
+    in
+    check (list bool) (label ^ ": the declared kinds")
+      (List.map (fun (_, kind) -> kind = Walk.Cli) declared)
+      (List.map (fun slot -> slot.kind = Walk.Cli) slots);
+    let visited = ref [] in
+    (match walk visited slots with
+     | Walk.Exhausted { passed; standing = _ } ->
+       check (list string) (label ^ ": passed in declared order")
+         (List.map (fun (id, _) -> "failed " ^ id) declared)
+         (passed_names passed)
+     | Walk.Answered _ | Walk.Stopped _ -> fail "the walk was meant to be exhausted");
+    check visits (label ^ ": visited in declared order")
+      (List.map (fun (id, _) -> id, true) declared)
+      !visited
+  in
+  walked_in_order "[cli, http]" [ "c1", Walk.Cli; "h1", Walk.Http ];
+  walked_in_order "[http, cli, http]" [ "h1", Walk.Http; "c1", Walk.Cli; "h2", Walk.Http ]
+;;
+
+(* One split over the one list: the slots nothing rests keep their declared
+   order whatever their kind, and a resting slot goes behind them. *)
+let test_a_resting_slot_goes_behind_the_ready_ones_of_either_kind () =
   let visited = ref [] in
-  (match
-     walk visited
-       [ make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = false })
-       ; make "h1" Walk.Http (seats_of (scheduler ())) (Fails { rests = false })
-       ]
-   with
-   | Walk.Exhausted { passed; standing = _ } ->
-     check (list string) "the HTTP slot first" [ "failed h1"; "failed c1" ] (passed_names passed)
-   | Walk.Answered _ | Walk.Stopped _ -> fail "the walk was meant to be exhausted");
-  check visits "in that order" [ "h1", true; "c1", true ] !visited
+  let called, passed =
+    answered
+      (walk visited
+         [ make ~quota_scope:(spent_account "resting-cli") "c1" Walk.Cli
+             (seats_of (scheduler ())) Answers
+         ; make "h1" Walk.Http (seats_of (scheduler ())) (Fails { rests = false })
+         ; make "c2" Walk.Cli (seats_of (scheduler ())) (Fails { rests = false })
+         ])
+  in
+  check string "the resting slot answers last" "c1" called;
+  check (list string) "the ready slots fail first, in declared order"
+    [ "failed h1"; "failed c2" ] passed;
+  check visits "visited ready slots first" [ "h1", true; "c2", true; "c1", true ] !visited
 ;;
 
 let () =
@@ -573,9 +605,13 @@ let () =
             `Quick
             test_a_slot_its_provider_holds_is_passed_and_not_called
         ; test_case
-            "HTTP slots are walked before CLI slots until the hard cut"
+            "the walk follows the declared order whatever the kind"
             `Quick
-            test_http_slots_are_walked_before_cli_slots_until_the_hard_cut
+            test_the_walk_follows_the_declared_order_whatever_the_kind
+        ; test_case
+            "a resting slot goes behind the ready ones of either kind"
+            `Quick
+            test_a_resting_slot_goes_behind_the_ready_ones_of_either_kind
         ; test_case
             "a lane rests only when every slot refused for its standing"
             `Quick

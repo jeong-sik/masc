@@ -72,8 +72,7 @@ let declared ?(prompt = "memory prompt") () : Machine.declared =
           ; max_output_tokens = 4096
           ; thinking = None
           }
-      ; http = []
-      ; cli =
+      ; slots =
           [ { id = "claude_code.fast"
             ; target = Cli { runtime_id = "claude_code.fast"; api_name = "claude-sonnet-5"; binding = cli_binding }
             ; window = 200_000
@@ -81,7 +80,7 @@ let declared ?(prompt = "memory prompt") () : Machine.declared =
           ]
       ; unadmitted = []
       }
-  ; resolved = { Registry.selected_slots = []; cli_slots = [] }
+  ; resolved = { Registry.slots = [] }
   }
 ;;
 

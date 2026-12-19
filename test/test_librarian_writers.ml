@@ -389,11 +389,10 @@ let declared : Machine.declared =
           ; max_output_tokens = 4096
           ; thinking = None
           }
-      ; http = []
-      ; cli = [ lane_slot ]
+      ; slots = [ lane_slot ]
       ; unadmitted = []
       }
-  ; resolved = { Runtime_exact_output_registry.selected_slots = []; cli_slots = [] }
+  ; resolved = { Runtime_exact_output_registry.slots = [] }
   }
 ;;
 

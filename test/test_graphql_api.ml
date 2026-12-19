@@ -11786,14 +11786,12 @@ let test_preset_detail_query_union_and_cache () =
         [ { owner = Masc.Prompt_preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian)
           ; enabled = true
           ; slots = [ "slot-a" ]
-          ; cli_slots = []
           ; max_output_tokens = Masc.Prompt_preset.Recorded (Some 2048)
           ; thinking = Masc.Prompt_preset.Recorded None
           }
         ; { owner = Masc.Prompt_preset.Unavailable_lane "retired_lane"
           ; enabled = false
           ; slots = []
-          ; cli_slots = []
           ; max_output_tokens = Masc.Prompt_preset.Unrecorded
           ; thinking = Masc.Prompt_preset.Unrecorded
           }

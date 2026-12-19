@@ -38,9 +38,12 @@ let test_callback ?(cli_errors = []) ?expected_limit ~base_path ~registry ~keepe
     | Some (base_url, _) -> [{Fixture.id = "capacity-first"; base_url}; terminal] in
   let resolver = Fixture.resolver_snapshot ~source:"capacity-callback-fixture" targets in
   (match Runtime_exact_output_registry.publish
+      ~cli_runtime_ids:(List.map fst cli_errors)
       ~lanes:[{Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian;
-        enabled = true; slot_ids = List.map (fun (target : Fixture.target_fixture) -> target.id) targets;
-        official_clients = List.map fst cli_errors;
+        enabled = true;
+        slot_ids =
+          List.map (fun (target : Fixture.target_fixture) -> target.id) targets
+          @ List.map fst cli_errors;
         max_output_tokens = Some 4_096; thinking = None}] resolver with
    | Ok _ -> ()
    | Error error -> Alcotest.fail (Runtime_exact_output_registry.publication_error_to_string error));

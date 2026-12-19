@@ -113,12 +113,13 @@ schema = "out.json"
   let d = match declarations.declarations with
     | [d] -> d
     | _ -> fail (String.concat "; " (List.map (fun (issue : Config.issue) -> issue.message) declarations.issues)) in
-  let configured = Standalone_lane_projection.Configured {bindings=[];admitted_slots=["a.m"];cli_slots=[];
-    declared_slots=["a.m"];declared_cli_slots=[];dropped_slots=[];admission_error=None} in
+  let configured = Standalone_lane_projection.Configured {bindings=[];
+    declared_slots=[{id="a.m"; kind=Runtime_schema.Exact_http; admitted=true}];
+    dropped_slots=[];admission_error=None} in
   let configuration (addon : Runtime_schema.addon_lane) = match addon.output with
     | "author" when addon.declaration_id = "quiz" -> configured
     | "grade" -> Standalone_lane_projection.Unconfigured "no table"
-    | _ -> Standalone_lane_projection.Disabled {declared_slots=[];declared_cli_slots=[]} in
+    | _ -> Standalone_lane_projection.Disabled {declared_slots=[]} in
   let tables ~declaration_id = if declaration_id = "quiz" then ["author"; "old"] else ["other"] in
   let outputs = Inventory.For_testing.exact_outputs ~configuration ~tables d in
   check (list string) "declared outputs, then a table the package does not declare"

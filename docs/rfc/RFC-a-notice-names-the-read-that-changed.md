@@ -630,6 +630,10 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - 이 기준은 workspace scope 마다 둔다. scope 를 다시 설치하면 빈 채로 시작한다(`Server_observation_refresh.install_scoped`, 쓰는 꼴 `server_dashboard_observation_broadcast.ml:87-88`).
   - 게시는 지금처럼 늘 한다. REST·GraphQL 이 읽는 캐시는 그대로 갱신된다(`lib/server/server_bootstrap_maintenance.ml:424-431`, `server_dashboard_http_execution_surfaces.ml:358-370`).
 - Shell 일꾼은 `runtime_resolved` 를 더 내지 않는다(`server_dashboard_snapshot_sources.ml:236`). `runtime_resolved` 는 런타임 입력이 바뀔 때만 남는다(`server_dashboard_observation_broadcast.ml:39`, `:68-70`).
+- 런타임 문서의 살아 있는 두 칸은 마지막으로 읽은 때의 값이다. 제공자 동시 요청 슬롯 수와 마지막 성공 시각이다.
+  - quotas RFC 가 이 둘을 standing 비교에서 일부러 뺐다. 바뀌어도 알리지 않는다(`docs/rfc/RFC-quotas-says-who-works-what-is-usable-and-when-limits-free.md:84`, `:281`).
+  - 지금까지는 Shell 재빌드의 `runtime_resolved` 가 이 두 칸도 자주 새로 읽었다. L5 뒤에는 런타임 입력, Keeper 목록 변경, probe(Lanes), 다시 연결, Lanes 의 「슬롯 새로 고침」 단추에서 읽는다.
+  - 이 두 칸에 따로 읽기와 알림을 두지 않는다. 슬롯 표시는 quotas RFC 가 지울 계획이다(B3b).
 - Keeper 목록이 바뀌면 `runtime_resolved`(W)도 낸다(`Every_keeper_row`, `server_dashboard_observation_broadcast.ml:34`).
   - 런타임 문서는 Keeper 이름마다 lane 을 적는다(`lib/runtime_resolved_view.ml:149-161`). 지금은 Shell 재빌드의 `runtime_resolved` 가 이 변경을 우연히 덮는다.
   - 이 입력은 Keeper 를 만들거나 지울 때, runtime 목록이 바뀔 때(`lib/server/server_runtime_assignment_broadcast.ml`), Candle 반감기를 바꿀 때(`lib/server/server_candle_broadcast.ml:6`) 온다. 모두 드물다.

@@ -224,12 +224,9 @@ let whole request (retained : retained) pieces grants =
        && String.equal Digestif.SHA256.(digest_string data |> to_hex) retained.sha256
     then Ok ()
     else refuse "the result put together does not match its digest" in
-  let* original =
-    if not (String.is_valid_utf_8 data) then refuse "the result put together is not JSON: it is not UTF-8"
-    else
-      match Yojson.Safe.from_string data with
-      | value -> Ok value
-      | exception Yojson.Json_error problem -> refuse ("the result put together is not JSON: " ^ problem) in
+  let* original = match Json.of_string data with
+    | Ok value -> Ok value
+    | Error problem -> refuse ("the result put together is not JSON: " ^ problem) in
   let* result, material = parse request original grants in
   match result with
   | Answer answer -> Ok (answer, material)

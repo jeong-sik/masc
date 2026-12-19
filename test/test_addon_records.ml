@@ -191,6 +191,30 @@ let an_undecodable_line_refuses_reads_and_writes dir =
   Alcotest.(check bool) "an unknown field is named with its line" true
     (contains problem "line 2 of" && contains problem "noted has unknown field extra")
 
+(* json.loads refuses each of these lines; Yojson alone took them. *)
+let the_log_reads_only_what_json_loads_reads dir =
+  List.iter (fun (what, line) ->
+    let log = Log.create (Filename.concat dir what) in
+    Sys.mkdir (Log.directory log) 0o700;
+    write_file (Log.path log) (line ^ "\n");
+    Alcotest.(check bool) what true (contains (refused what (Log.read log)) "line 1 of"))
+    [ "tab", "{\"event\":\"noted\",\"name\":\"a\tb\",\"at\":1.0}";
+      "comment", "{\"event\":\"noted\",\"name\":\"a\",\"at\":1.0} // note";
+      "bare key", "{event:\"noted\",\"name\":\"a\",\"at\":1.0}";
+      "NaN", "{\"event\":\"noted\",\"name\":\"a\",\"at\":NaN}" ];
+  let log = Log.create dir in
+  write_file (Log.path log) "{\"event\":\"noted\",\"name\":\"a\\tb\",\"at\":Infinity}\n";
+  Alcotest.check events "an escaped tab and Infinity read, as in Python" [ { Event.name = "a\tb"; at = Float.infinity } ]
+    (ok "read" (Log.read log))
+
+let nesting_is_capped () =
+  let nested depth = String.make depth '[' ^ String.make depth ']' in
+  Alcotest.(check bool) "512 deep" true (Result.is_ok (Json.of_string (nested Json.max_depth)));
+  Alcotest.(check bool) "513 deep" true (Result.is_error (Json.of_string (nested (Json.max_depth + 1))));
+  Alcotest.(check bool) "trailing text" true (Result.is_error (Json.of_string "[1] x"));
+  Alcotest.(check bool) "a value then the rest" true
+    (Json.prefix_of_string {|"request": {"a": [1]}, "result": {|} 10 = Ok (`Assoc [ "a", `List [ `Int 1 ] ]))
+
 let an_event_that_would_not_read_back_is_refused dir =
   let log = Log.create dir in
   Alcotest.(check (option string)) "NaN" (Some "Out of range float values are not JSON compliant: nan")
@@ -328,7 +352,10 @@ let () =
           Alcotest.test_case "an undecodable line refuses reads and writes" `Quick
             (with_dir an_undecodable_line_refuses_reads_and_writes);
           Alcotest.test_case "an event that would not read back is refused" `Quick
-            (with_dir an_event_that_would_not_read_back_is_refused) ] );
+            (with_dir an_event_that_would_not_read_back_is_refused);
+          Alcotest.test_case "the log reads only what json.loads reads" `Quick
+            (with_dir the_log_reads_only_what_json_loads_reads);
+          Alcotest.test_case "nesting is capped" `Quick nesting_is_capped ] );
       ( "pins",
         [ Alcotest.test_case "pin text round-trips" `Quick pins_round_trip;
           Alcotest.test_case "malformed pins are refused" `Quick malformed_pins_are_refused ] );

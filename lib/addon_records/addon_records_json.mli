@@ -63,3 +63,22 @@ val contains : string -> sub:string -> bool
 
 val repeated : string list -> string option
 (** The first of the names, in code point order, that occurs twice. *)
+
+val max_depth : int
+(** 512: how deep objects and arrays may nest in text {!of_string} reads. *)
+
+val of_string : string -> (Yojson.Safe.t, string) result
+(** The value of a JSON text, read as strictly as Python's [json.loads]: RFC
+    8259 JSON in UTF-8, plus the [NaN], [Infinity] and [-Infinity] tokens
+    json.loads takes by default (the field readers then refuse NaN where
+    Python does). Refused: text that is not UTF-8, comments, keys that are
+    not strings, trailing commas, a raw control character inside a string,
+    leading zeros, text after the value, and nesting deeper than
+    {!max_depth}. A lone high surrogate escape, which Python reads into a
+    string it cannot encode, is refused here. Repeated keys are kept for
+    the readers to refuse. *)
+
+val prefix_of_string : string -> int -> (Yojson.Safe.t, string) result
+(** The one value that starts at the offset, after any JSON white space,
+    read as {!of_string} reads; what follows it is ignored, as Python's
+    [raw_decode] ignores it. *)

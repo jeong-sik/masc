@@ -41,9 +41,9 @@ module Make (Event : EVENT) = struct
     | Error Json.Not_utf8 -> Some (Event.name event ^ " holds text UTF-8 cannot encode")
     | Error ((Json.Not_finite _ | Json.Repeated_key _) as problem) -> Some (Json.describe problem)
     | Ok text ->
-      (match Yojson.Safe.from_string text with
-       | exception Yojson.Json_error problem -> Some problem
-       | value ->
+      (match Json.of_string text with
+       | Error problem -> Some problem
+       | Ok value ->
          (match Event.of_json value with
           | Error (`Log_error problem) -> Some problem
           | Ok back -> if Event.equal back event then None else Some (Event.name event ^ " reads back differently")))
@@ -66,14 +66,12 @@ module Make (Event : EVENT) = struct
 
   let decode log number text =
     let problem detail = Error (`Log_error (Printf.sprintf "line %d of %s %s" number log.path detail)) in
-    if not (String.is_valid_utf_8 text) then problem "is not JSON: it is not UTF-8"
-    else
-      match Yojson.Safe.from_string text with
-      | exception Yojson.Json_error detail -> problem ("is not JSON: " ^ detail)
-      | value ->
-        (match Event.of_json value with
-         | Ok event -> Ok event
-         | Error (`Log_error detail) -> Error (`Log_error (Printf.sprintf "line %d of %s: %s" number log.path detail)))
+    match Json.of_string text with
+    | Error detail -> problem ("is not JSON: " ^ detail)
+    | Ok value ->
+      (match Event.of_json value with
+       | Ok event -> Ok event
+       | Error (`Log_error detail) -> Error (`Log_error (Printf.sprintf "line %d of %s: %s" number log.path detail)))
 
   (* The events and the byte length of the complete lines. *)
   let scan log =

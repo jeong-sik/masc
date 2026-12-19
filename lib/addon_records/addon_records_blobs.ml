@@ -64,12 +64,9 @@ let contents ?limit digest file =
 let read blobs digest =
   let* file = path blobs digest in
   let* text = contents digest file in
-  let problem detail = Error (`Log_error (digest ^ " is not JSON: " ^ detail)) in
-  if not (String.is_valid_utf_8 text) then problem "it is not UTF-8"
-  else
-    match Yojson.Safe.from_string text with
-    | value -> Ok value
-    | exception Yojson.Json_error detail -> problem detail
+  match Json.of_string text with
+  | Ok value -> Ok value
+  | Error detail -> Error (`Log_error (digest ^ " is not JSON: " ^ detail))
 
 (* Python's head.decode("utf-8", "ignore"): bytes that do not decode are
    dropped, as a character cut at the limit is. *)
@@ -103,9 +100,7 @@ let peek_request ?(limit = 8192) blobs digest =
     (match String.index_from_opt head start ':' with
      | None -> Ok None
      | Some colon ->
-       let rest = String.sub head (colon + 1) (String.length head - colon - 1) in
-       (* One JSON value from the start of [rest]; what follows is the result. *)
-       (match Yojson.Safe.from_lexbuf (Yojson.Safe.init_lexer ()) ~stream:true (Lexing.from_string rest) with
-        | `Assoc _ as request -> Ok (Some request)
-        | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Ok None
-        | exception (Yojson.Json_error _ | Yojson.End_of_input) -> Ok None))
+       (* One JSON value after the colon; what follows is the result. *)
+       (match Json.prefix_of_string head (colon + 1) with
+        | Ok (`Assoc _ as request) -> Ok (Some request)
+        | Ok (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | Error _ -> Ok None))

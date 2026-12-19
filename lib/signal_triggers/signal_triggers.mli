@@ -1,8 +1,9 @@
 (** The signal-triggers bridge's wire: signal kinds and protocols, JSON as
     the Python bridge read and wrote it, the signed request per protocol,
     the codecs that turn a datagram, a call, a knock, a clock, a stream's
-    frames or a frame of audio into a signal's fields (add-on OCaml RFC
-    #60623, layer 6). *)
+    frames or a frame of audio into a signal's fields, and the readers that
+    turn a command's output, a directory listing or a poll into the
+    signals of a change (add-on OCaml RFC #60623, layer 6). *)
 
 module Kind = Signal_kind
 module Protocol = Signal_protocol
@@ -25,3 +26,10 @@ module Mqtt = Signal_mqtt
 module Mqtt_topic = Signal_mqtt_topic
 module Sse = Signal_sse
 module Tone = Signal_tone
+module Device = Signal_device
+module Wifi = Signal_wifi
+module Fs = Signal_fs
+module Git = Signal_git
+module Process = Signal_process
+module Power = Signal_power
+module Http_poll = Signal_http_poll

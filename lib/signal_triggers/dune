@@ -7,7 +7,9 @@
 ;; strict_json_loads in detectors.py. Its codecs replace the Wake-on-LAN,
 ;; OSC, UDP, call, port-knock, MIDI, cron, WebSocket, MQTT, SSE and audio
 ;; tone parts of detectors.py and the payloads bridge.py built from them.
-;; Nothing runs it yet.
+;; Its readers replace the device, Wi-Fi and file snapshot parsing of
+;; detectors.py and the git, process, power and http_poll state of
+;; watchers.py. Nothing runs it yet.
 
 (library
  (name signal_triggers)

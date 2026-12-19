@@ -276,6 +276,15 @@ describe('the button', () => {
     expect(operations).toEqual([{ name: 'WebPushDeviceDeleteMutation', variables: { id: 'b' } }])
   })
 
+  it('keeps the server listing this browser while the browser keeps its subscription', async () => {
+    const held = subscription(ENDPOINT, KEY_BYTES)
+    held.unsubscribe.mockRejectedValueOnce(new Error('the push service is unreachable'))
+    stubWorker(held)
+    const operations = stubServer(() => ({ body: { data: { deleteWebPushSubscription: true } } }))
+    expect(await stopReceiving(device('b', ENDPOINT), true)).toEqual({ ok: false, error: 'the push service is unreachable' })
+    expect(operations).toEqual([])
+  })
+
   it('removes another browser on the server and keeps this one subscribed', async () => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     stubWorker(held)

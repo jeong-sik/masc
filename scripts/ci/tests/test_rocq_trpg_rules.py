@@ -52,6 +52,7 @@ REFUSED_FOR = {
 sys.path[:0] = [str(PACKAGE), str(PACKAGE.parent)]
 try:
     import records
+    import rounds
     import rules
     import rulesets
 finally:
@@ -150,6 +151,69 @@ def questions(ruleset):
                 yield line("A", hp, delta, most), line("A", hp, delta, most, after)
     # rulesets.py read the ruleset, so it keeps every assumption.
     yield "L", line("L", *[flag(True)] * ASSUMPTIONS)
+
+
+def offer_pools(ruleset):
+    """Lists of one to three choices from two that keep the ruleset's ranges,
+    then each fair list of two with one choice that leaves a range by one."""
+    gain, danger, hp = ruleset.option.gain, ruleset.option.danger, ruleset.scene_hp
+    kept = [rounds.Offer(gain.low, danger.high, hp.high), rounds.Offer(gain.high, danger.low, hp.low)]
+    unfair = [rounds.Offer(gain.low - 1, danger.low, hp.high), rounds.Offer(gain.high, danger.high + 1, hp.low),
+              rounds.Offer(gain.low, danger.low, hp.low - 1), rounds.Offer(gain.low, danger.low, hp.high + 1)]
+    for count in range(1, 4):
+        yield from (tuple(offers) for offers in product(kept, repeat=count))
+    for offer in unfair:
+        yield (*kept, offer)
+
+
+def choices_of(count):
+    """What one seat may do in a round with [count] choices: nothing, hold
+    back, or roll on each choice and one past them, succeeding or not."""
+    yield None
+    yield "held"
+    for pick in range(count + 1):
+        for ok in (True, False):
+            yield (pick, ok)
+
+
+def taken_words(seat, choice):
+    if choice == "held":
+        return rounds.HeldBack(str(seat)), [1, seat, 0, 0]
+    pick, ok = choice
+    return rounds.Rolled(str(seat), pick, ok), [0, seat, pick, int(ok)]
+
+
+def round_questions(ruleset):
+    """Rounds of two seats, in both orders, and a third seat that holds back,
+    for two parties: one where a failure can fell a seat and one where it
+    cannot."""
+    parties = ([(0, 1, 10), (1, 3, 10)], [(0, 10, 10), (1, 1, 10)], [])
+    for offers in offer_pools(ruleset):
+        offer_words = [len(offers), *(word for offer in offers for word in (offer.gain, offer.danger, offer.hp_delta))]
+        for first, second in product(choices_of(len(offers)), repeat=2):
+            for order in ((0, first), (1, second)), ((1, second), (0, first)), ((0, first), (1, second), (2, "held")):
+                made = [taken_words(seat, choice) for seat, choice in order if choice is not None]
+                taken = tuple(one for one, _ in made)
+                for party in parties:
+                    standing = tuple(rounds.Standing(str(seat), hp, most) for seat, hp, most in party)
+                    words = ["O", *offer_words, len(made), *(word for _, each in made for word in each),
+                             len(party), *(word for character in party for word in character)]
+                    wounded = [word for character in standing
+                               for wounds in [rounds.wounds(offers, character.seat, taken)]
+                               for word in (len(wounds), *wounds)]
+                    finders = [rounds.finder(pick, taken) for pick in range(len(offers))]
+                    yield line(*words), line(
+                        *words, rounds.goal_rise(offers, taken), rounds.danger_rise(ruleset.tracks, offers, taken),
+                        flag(rounds.fair(ruleset, offers, taken)), *wounded,
+                        *(flag(stands) for stands in rounds.standing_after(offers, taken, standing)),
+                        *(maybe(None if seat is None else int(seat)) for seat in finders))
+    for count in range(3):
+        for standing in product((False, True), repeat=count):
+            for goal in (ruleset.tracks.goal - 1, ruleset.tracks.goal):
+                for danger in (ruleset.tracks.danger - 1, ruleset.tracks.danger):
+                    words = ["D", count, *(int(stands) for stands in standing), goal, danger]
+                    decision = rounds.decided(ruleset.tracks, standing, goal, danger)
+                    yield line(*words), line(*words, "none" if decision is None else decision.value)
 
 
 def played(ruleset):
@@ -297,6 +361,20 @@ class TrpgRulesComparisonTest(unittest.TestCase):
         for ruleset in (variant for shipped in rulesets.RULESETS.values() for variant in played(shipped)):
             with self.subTest(ruleset=ruleset.name):
                 self.compare(ruleset)
+
+    def test_rounds_of_choices_come_to_what_the_proved_rules_say(self):
+        """Each shipped ruleset and sound: how far the tracks rise, each
+        seat's wounds and whether it stands, who takes each item, whether a
+        round is fair, and the ending the tracks decide."""
+        sound = read("sound", self.fixtures()["sound"])
+        self.assertIsNotNone(sound)
+        for ruleset in (*rulesets.RULESETS.values(), sound):
+            with self.subTest(ruleset=ruleset.name):
+                asked, expected = zip(*round_questions(ruleset))
+                answers = self.ask([line(*numbers(ruleset)), *asked])
+                self.assertEqual(len(answers), len(expected))
+                for got, want in zip(answers, expected):
+                    self.assertEqual(got, want)
 
     def test_sound_and_every_ruleset_near_it_answer_as_the_proved_rules(self):
         """sound drops no die of a deal, and a ruleset one number from it

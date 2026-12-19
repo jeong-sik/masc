@@ -53,6 +53,7 @@ class RocqInputs(unittest.TestCase):
             "addons/trpg-table/strict.py",
             "addons/trpg-table/campaigns.py",
             "addons/trpg-table/endings.py",
+            "addons/trpg-table/rounds.py",
             "addons/records.py",
             "addons/trpg-table/rulesets/basic.json",
         ):

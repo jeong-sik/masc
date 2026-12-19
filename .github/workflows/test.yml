@@ -219,15 +219,21 @@ jobs:
             sudo apt-get install -y --no-install-recommends "${packages[@]}" ffmpeg
           fi
 
-      # codex_asks_first/test_codex_asks_first runs a real Codex CLI against a
-      # stand-in model provider on the loopback address, so no login and no
-      # model call leave the runner. The suite reads the CLI's path from
-      # MASC_TEST_CODEX_CLI and skips its cases when the variable is unset:
-      # a run that does not name the suite, the full run included, installs
-      # nothing here and reports the cases as skipped. The package has no
+      # codex_asks_first/test_codex_asks_first and
+      # codex_read_boundary/test_codex_read_boundary run a real Codex CLI
+      # against a stand-in model provider on the loopback address, so no
+      # login and no model call leave the runner. Each suite reads the CLI's
+      # path from MASC_TEST_CODEX_CLI and skips its cases when the variable
+      # is unset: a run that names neither suite, the full run included,
+      # installs nothing here and reports the cases as skipped. The package has no
       # install script, and its only dependencies are the per-platform
-      # binaries pinned to the same version.
-      - name: Install the Codex CLI for the asks-first measurement
+      # binaries pinned to the same version. Under MASC's permissions
+      # profiles Codex loads AGENTS.md through its Linux sandbox, which is
+      # bubblewrap. The OS package carries the AppArmor profile that lets it
+      # create user namespaces on ubuntu-24.04; the bwrap bundled with Codex
+      # fails there with "loopback: Failed RTM_NEWADDR", as Codex's own
+      # sandbox prerequisites say.
+      - name: Install the Codex CLI for the real-Codex measurements
         if: inputs.suite != ''
         timeout-minutes: 10
         env:
@@ -247,11 +253,13 @@ jobs:
             else
               continue
             fi
-            if [ "${suite_source}" -ef test/codex_asks_first/test_codex_asks_first.ml ]; then
+            if [ "${suite_source}" -ef test/codex_asks_first/test_codex_asks_first.ml ] ||
+               [ "${suite_source}" -ef test/codex_read_boundary/test_codex_read_boundary.ml ]; then
               selected=true
             fi
           done
           [ "${selected}" = true ] || exit 0
+          sudo apt-get install -y --no-install-recommends bubblewrap
           prefix="${RUNNER_TEMP}/codex-cli"
           npm install --prefix "${prefix}" --ignore-scripts --no-audit --no-fund "${CODEX_CLI_PACKAGE}"
           cli="${prefix}/node_modules/.bin/codex"

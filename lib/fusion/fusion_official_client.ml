@@ -109,6 +109,7 @@ let codex_config ~runtime ~system_prompt ~output_schema
   ; output_schema
   ; git_author_environment = []
   ; user_home = None
+  ; full_shell_boundary = None
   }
 ;;
 

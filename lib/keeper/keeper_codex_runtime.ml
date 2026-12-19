@@ -1089,12 +1089,14 @@ let recovery_failure_of_attempt ~thread_mode ~gate_continuation error =
    about it stays the keeper's.
 
    Checked against codex-cli 0.149.1 on 2026-08-25, profile ids re-read from
-   0.153.2 on 2026-09-04. MASC reaches the read-only posture through the named
-   permissions profile [:read-only] ([thread/start]'s [permissions]), not
-   through [sandbox] and its [SandboxMode] vocabulary, which this client never
-   sends. Such a session refuses a built-in patch with the wording this note
-   contradicts: "patch rejected: writing is blocked by read-only sandbox"
-   (openai/codex#30712, #24806).
+   0.153.2 on 2026-09-04. MASC reaches the read-only posture through its own
+   named permissions profile [masc-keeper-read] ([thread/start]'s
+   [permissions]), whose file-system entries are all read, not through
+   [sandbox] and its [SandboxMode] vocabulary, which this client never
+   sends. Under the vendor's [:read-only] a session refused a built-in patch
+   with the wording this note contradicts: "patch rejected: writing is blocked
+   by read-only sandbox" (openai/codex#30712, #24806); the wording under
+   [masc-keeper-read] is not re-read.
 
    The MASC tools go on working because Codex does not apply the sandbox to
    MCP-provided tools. That is reported as a hole rather than a promise --
@@ -1525,6 +1527,26 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         observe_transport_uncertain ();
         Printexc.raise_with_backtrace exn backtrace
     in
+    (* RFC-a-keeper-built-in-tool-reads-only-its-own-folder §3.2: a Yolo
+       Keeper's shell reads the system but not the server's private folders
+       (the workspace's .masc and the user's MASC config directory) nor the
+       account home that holds the sign-in. Its own folder and HOME lie under
+       the config directory and are reopened; the profile reopens the
+       workspace roots itself. On codex-cli 0.179.0 the client still runs
+       with its account home refused, and the shell cannot read it. *)
+    let full_shell_boundary =
+      match native_posture with
+      | Runtime_native_tools.Native_full ->
+        Some
+          { Runtime_codex_app_server.refused =
+              List.map Fs_compat.realpath_lenient
+                (Common.masc_dir_from_base_path ~base_path
+                 :: Runtime_official_account.home (Runtime_account_access.account account)
+                 :: Option.to_list config_dir)
+          ; reopened = [ Fs_compat.realpath_lenient user_home ]
+          }
+      | Runtime_native_tools.Native_read | Runtime_native_tools.Native_none -> None
+    in
     let client_config =
       { Runtime_codex_app_server.cli_path = config.cli_path
       ; isolated_home = None
@@ -1539,6 +1561,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       ; output_schema = None
       ; git_author_environment
       ; user_home = Some user_home
+      ; full_shell_boundary
       }
     in
     let* (host_dynamic_tools, _) =

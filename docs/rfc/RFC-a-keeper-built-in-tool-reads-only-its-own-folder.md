@@ -123,7 +123,9 @@ masc 가 넘기는 인자는 이렇다.
 
 - 프로필을 정의한 설정은 `default_permissions` 가 없으면 app-server 가 끝난다.
 - 실행 파일 폴더 항목은 필요 없다(A7). 링크로 띄울 때만 깨진다(A8).
-- Linux(ubuntu-24.04 러너, 같은 0.179.0): 이 프로필에서는 `thread/start` 가 AGENTS.md 를 bubblewrap 샌드박스로 읽는다. Codex 에 딸린 bwrap 으로는 `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted` 로 세션이 시작되지 않았다. `:read-only` 에서는 같은 러너에서 세션이 시작됐다. Codex 는 이 오류를 사용자 이름공간 실패로 분류하고, OS 패키지 bubblewrap 을 깔라고 한다. 그 패키지가 ubuntu 24.04 에서 bwrap 의 AppArmor 프로필을 가져온다.
+- Linux(ubuntu-24.04 러너, 같은 0.179.0): 이 프로필에서는 `thread/start` 가 AGENTS.md 를 bubblewrap 샌드박스로 읽는다. `:read-only` 에서는 같은 러너에서 세션이 시작됐다.
+  - Codex 에 딸린 bwrap(run 50500897508)도, OS 패키지 bubblewrap 0.9.0(run 50502913361)도 `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted` 로 세션을 열지 못했다. Codex 는 이 오류를 사용자 이름공간 실패로 분류한다.
+  - Codex 문서의 Ubuntu 24.04 전제: OS 패키지 bubblewrap 을 깔고, `apparmor-profiles` 의 `bwrap-userns-restrict` 프로필을 `/etc/apparmor.d` 에 두고 `apparmor_parser -r` 로 불러온다. 그래도 안 되면 `kernel.apparmor_restrict_unprivileged_userns=0` 이다.
 - 실행 파일이 거절한 폴더 안에 있어도 돈다(B1~B3). 독립 실행 파일 설치는 실행 파일을 `~/.codex` 아래 둔다. 그 계정 홈을 거절해도 Keeper 는 돈다.
 - Linux 는 층 2 의 CI 측정(`test/codex_read_boundary`)이 잰다.
 
@@ -228,7 +230,7 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
   - Codex Keeper 는 계정 `config.toml` 의 MCP 서버를 더 이상 받지 못한다. MASC 도구는 그대로다.
   - `read` 자세의 `view_image` 는 Keeper 폴더 밖 이미지를 열지 못한다.
   - Yolo Codex Keeper 의 셸은 `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈을 읽지 못한다.
-  - Linux 호스트는 Codex 의 샌드박스 전제(OS 패키지 bubblewrap)가 있어야 한다. 없으면 Codex Keeper 턴이 `thread/start` 에서 bubblewrap 오류로 끝난다. 전에는 `read` 자세가 샌드박스 없이 시작했다.
+  - Linux 호스트는 Codex 의 샌드박스 전제가 있어야 한다. OS 패키지 bubblewrap 이고, Ubuntu 24.04 에서는 `bwrap-userns-restrict` AppArmor 프로필도 불러와야 한다(§1.2). 없으면 Codex Keeper 턴이 `thread/start` 에서 bubblewrap 오류로 끝난다. 전에는 `read` 자세가 샌드박스 없이 시작했다.
 
 ### 3.3 ACP
 

@@ -229,10 +229,12 @@ jobs:
       # install script, and its only dependencies are the per-platform
       # binaries pinned to the same version. Under MASC's permissions
       # profiles Codex loads AGENTS.md through its Linux sandbox, which is
-      # bubblewrap. The OS package carries the AppArmor profile that lets it
-      # create user namespaces on ubuntu-24.04; the bwrap bundled with Codex
-      # fails there with "loopback: Failed RTM_NEWADDR", as Codex's own
-      # sandbox prerequisites say.
+      # bubblewrap. On ubuntu-24.04 AppArmor keeps bwrap from creating user
+      # namespaces: the bwrap bundled with Codex (run 50500897508) and the OS
+      # bubblewrap package alone (run 50502913361) both fail with
+      # "loopback: Failed RTM_NEWADDR". Codex's sandbox prerequisites for
+      # Ubuntu 24.04 load the bwrap-userns-restrict profile from
+      # apparmor-profiles, as this step does.
       - name: Install the Codex CLI for the real-Codex measurements
         if: inputs.suite != ''
         timeout-minutes: 10
@@ -259,7 +261,10 @@ jobs:
             fi
           done
           [ "${selected}" = true ] || exit 0
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles apparmor-utils
+          sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
+            /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
           prefix="${RUNNER_TEMP}/codex-cli"
           npm install --prefix "${prefix}" --ignore-scripts --no-audit --no-fund "${CODEX_CLI_PACKAGE}"
           cli="${prefix}/node_modules/.bin/codex"

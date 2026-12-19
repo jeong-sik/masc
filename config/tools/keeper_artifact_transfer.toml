@@ -6,9 +6,9 @@ storage_list returns your registered storage names and access (read or read_writ
 
 host_list lists files the host placed in your private to-keeper folder. from_host copies a listed name to your sandbox path. to_host copies your sandbox file to your private from-keeper folder. name defaults to the last part of path. A different file with the same host output name is preserved.
 
-export reads the file at path and returns {"artifact": "<sha256>"}. Put that string in masc_keeper_delegate artifacts or keeper_skill_validate artifact. materialize writes the bytes of artifact to path, replacing a different file there.
+export reads the file at path and returns {"artifact": "<sha256>"}. Put that string in masc_keeper_delegate artifacts or keeper_skill_validate artifact. materialize writes the bytes of artifact to path, replacing a different file there. artifact is any stored blob's sha256: the one an export returned, or the sha256= value of a [masc:blob ...] marker a tool result left for an image, an SVG or a document.
 
-attach reads the file at path and returns it as one of your attachments, with its attachment_id (att_<64 hex>). Put that id in keeper_surface_post attachment_ids to send the file to Slack or Discord. name sets the file name people see and defaults to the last part of path. A file whose format the server does not read, such as an archive, is kept as a download; a file that opens as HTML or SVG markup is refused. Your unposted attachments share one temporary budget and the oldest is dropped when it overflows, so attach right before posting. The bytes never pass through the model."""
+attach reads the file at path and returns it as one of your attachments, with its attachment_id (att_<64 hex>). Put that id in keeper_surface_post attachment_ids to send the file to Slack or Discord. name sets the file name people see and defaults to the last part of path. A file whose format the server does not read, such as an archive, is kept as a download; a file that opens as HTML or SVG markup is refused, so save an SVG as a raster image first (in the general sandbox image, convert icon.svg icon.png). Your unposted attachments share one temporary budget and the oldest is dropped when it overflows, so attach right before posting. The bytes never pass through the model."""
 
 defer_loading = true
 
@@ -36,7 +36,7 @@ description = "File path relative to this Keeper's sandbox, such as reports/summ
 [[params]]
 name = "artifact"
 type = "string"
-description = "Required for materialize: the artifact sha256 string from the export result."
+description = "Required for materialize: a stored blob's sha256, from an export result or from the sha256= value of a [masc:blob ...] marker."
 
 [[params]]
 name = "name"

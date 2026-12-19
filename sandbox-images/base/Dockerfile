@@ -33,6 +33,13 @@ FROM debian:bookworm-slim
 # Nanum fonts retain Korean glyphs in rendered output. Pillow handles raster
 # images; Pandoc and Impress produce and render slides; FFmpeg handles media.
 #
+# ImageMagick: the one image command models already know. `convert` moves a
+# picture between PNG, JPEG, GIF and WebP, resizes it and sets JPEG or WebP
+# quality. librsvg2-bin goes with it: on this OS ImageMagick reads an SVG only
+# when rsvg-convert is installed. It writes no SVG: `convert a.png a.svg`
+# leaves a PNG with an .svg name. A PDF is read with pdftoppm, because
+# Debian's ImageMagick policy refuses PDF.
+#
 # The shell and checkout prerequisites are not a toolchain choice. They are what MASC itself asks the
 # guest for, and an image that ships without them breaks a contract MASC
 # already made. Which language toolchain a Keeper needs stays the operator's
@@ -45,9 +52,11 @@ RUN apt-get update \
        file \
        findutils \
        ffmpeg \
+       imagemagick \
        fontconfig \
        fonts-nanum \
        libreoffice-impress \
+       librsvg2-bin \
        pandoc \
        poppler-utils \
        gh \

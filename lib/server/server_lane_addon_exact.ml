@@ -134,6 +134,54 @@ let stop_failures ~slot = function
 
 (* The request as one prompt, for a one-shot CLI. [None] when the request has
    an assistant turn, which one prompt cannot keep. *)
+(* The fingerprint a walk binds this slot's target under. *)
+let slot_target_fingerprint (slot : Registry.selected_slot) =
+  match flow_candidate slot with
+  | Ok candidate ->
+    Some (Exact.target_identity_fingerprint (Exact.flow_candidate_identity candidate).Exact.target_identity)
+  | Error Exact.Blank_flow_candidate_id -> None
+
+(* RFC-exact-request-skips-a-slot-that-refused-its-input 3.2. While a slot is
+   held the walk cannot end the request as an input refusal. An HTTP slot
+   whose provider refused this request for its size is left out of such a
+   walk when its id and target are the ones that refused. The request body is
+   the same, so the slot answers differently only when something outside its
+   id and target changed: the lane's output limit or thinking, a credential,
+   a limit its provider raised. Such a change reaches the slot when no slot
+   is held (section 9, D1). With no held slot nothing is left out, so a walk
+   that ends the request without an answer sent to every slot and carries
+   each refusal in its own receipt. A held slot is never left out: it is
+   walked as held. *)
+let skip_size_refused ~size_refused (order : Slots.t Standing.exact_order) =
+  match order.held with
+  | [] -> []
+  | _ :: _ ->
+    let refused (slot : Registry.selected_slot) =
+      match slot_target_fingerprint slot with
+      | None -> false
+      | Some target ->
+        List.exists
+          (fun (refusal : Receipt.http_slot) ->
+             String.equal refusal.slot_id slot.slot_id
+             && String.equal refusal.target_fingerprint target)
+          size_refused
+    in
+    List.filter_map
+      (function
+        | Slots.Http_slot slot -> if refused slot then Some slot.slot_id else None
+        | Slots.Cli_slot _ -> None)
+      order.walk
+
+(* The order of [slots] at [now], and the HTTP slots a walk starting then
+   leaves out. [now] is read from the clock the walk orders by
+   ([Exact_lane_slots.walk]). *)
+let order_at ~now ~size_refused slots =
+  let order =
+    Standing.order_exact ~now ~quota_scope_of:Slots.quota_scope_of
+      ~candidate_backpressure_of:Slots.candidate_backpressure_of slots
+  in
+  order, skip_size_refused ~size_refused order
+
 let cli_prompt messages =
   let rec texts acc = function
     | [] -> Some (String.concat "\n\n" (List.rev acc))
@@ -142,7 +190,7 @@ let cli_prompt messages =
   in
   texts [] messages
 
-let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~skipped ~schema
+let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema
     (request : Addon.request) ~validate =
   let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Exact.Json_syntax in
   let messages =
@@ -156,14 +204,18 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~skippe
            Llm_provider.Types.make_message ~role [ Llm_provider.Types.text_block message.text ])
         request.messages
   in
-  (* A skipped slot leaves no failure: the held slot keeps the request open. *)
-  let walked = List.filter (fun slot -> not (List.mem (Slots.id slot) skipped)) slots in
   match Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
   | None, _ | _, None ->
     let detail = "the server execution context is unavailable" in
     { Addon.outcome = Addon.Call_refused (Addon.Provider_unavailable { detail })
-    ; receipt = Receipt.not_walked ~declared:slots ~excluded:skipped ~detail }
+    ; receipt = Receipt.not_walked ~declared:slots ~excluded:[] ~detail }
   | Some net, Some clock ->
+    (* The slots left out are read again as the walk starts, at its clock:
+       a hold that ended since the runner checked the lane leaves nothing
+       out. A skipped slot leaves no failure: the held slot keeps the
+       request open. *)
+    let _order, skipped = order_at ~now:(Eio.Time.now clock) ~size_refused slots in
+    let walked = List.filter (fun slot -> not (List.mem (Slots.id slot) skipped)) slots in
     let guard dispatch = Eio.Fiber.check (); before_dispatch dispatch in
     let result =
       Slots.walk ?runner:cli_runner ~net ~clock ~base_dir:base_path ~admission_class ~messages ~requirement
@@ -214,44 +266,6 @@ let resolve ~lane_key =
     | Ok { Registry.selected_slots = []; cli_slots = []; _ } -> Error Addon.No_admitted_slots
     | Ok resolved -> Ok resolved
 
-(* The fingerprint a walk binds this slot's target under. *)
-let slot_target_fingerprint (slot : Registry.selected_slot) =
-  match flow_candidate slot with
-  | Ok candidate ->
-    Some (Exact.target_identity_fingerprint (Exact.flow_candidate_identity candidate).Exact.target_identity)
-  | Error Exact.Blank_flow_candidate_id -> None
-
-(* RFC-exact-request-skips-a-slot-that-refused-its-input 3.2. While a slot is
-   held the walk cannot end the request as an input refusal. An HTTP slot
-   whose provider refused this request for its size is left out of such a
-   walk when its id and target are the ones that refused. The request body is
-   the same, so the slot answers differently only when something outside its
-   id and target changed: the lane's output limit or thinking, a credential,
-   a limit its provider raised. Such a change reaches the slot when no slot
-   is held (section 9, D1). With no held slot nothing is left out, so a walk
-   that ends the request without an answer sent to every slot and carries
-   each refusal in its own receipt. A held slot is never left out: it is
-   walked as held. *)
-let skip_size_refused ~size_refused (order : Slots.t Standing.exact_order) =
-  match order.held with
-  | [] -> []
-  | _ :: _ ->
-    let refused (slot : Registry.selected_slot) =
-      match slot_target_fingerprint slot with
-      | None -> false
-      | Some target ->
-        List.exists
-          (fun (refusal : Receipt.http_slot) ->
-             String.equal refusal.slot_id slot.slot_id
-             && String.equal refusal.target_fingerprint target)
-          size_refused
-    in
-    List.filter_map
-      (function
-        | Slots.Http_slot slot -> if refused slot then Some slot.slot_id else None
-        | Slots.Cli_slot _ -> None)
-      order.walk
-
 (* The earliest stated time when no slot may be called now. [resolve] admits
    a lane only with a slot, the order keeps every slot in [walk] or [held],
    and [skip_size_refused] leaves a slot out only beside a held one, so an
@@ -265,19 +279,18 @@ let runner_with ~cli_runner ~base_path : Addon.runner =
   fun ~before_dispatch ~admission_class ~lane_key ~schema ~size_refused request ->
   Result.bind (resolve ~lane_key) (fun resolved ->
     let slots = Slots.of_resolved_lane resolved in
-    (* NDT-OK: the wall clock decides only whether a rest or a provider-stated
-       time has passed. The walk orders the slots again when it starts. *)
-    let order =
-      Standing.order_exact ~now:(Unix.gettimeofday ()) ~quota_scope_of:Slots.quota_scope_of
-        ~candidate_backpressure_of:Slots.candidate_backpressure_of slots
+    let call ~validate =
+      call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema request
+        ~validate
     in
-    let skipped = skip_size_refused ~size_refused order in
-    match every_slot_held ~skipped order with
-    | Some until -> Error (Addon.Every_slot_held { until })
-    | None ->
-      Ok (fun ~validate ->
-        call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~skipped ~schema request
-          ~validate))
+    match Eio_context.get_clock_opt () with
+    (* [call] reports the missing execution context. *)
+    | None -> Ok call
+    | Some clock ->
+      let order, skipped = order_at ~now:(Eio.Time.now clock) ~size_refused slots in
+      (match every_slot_held ~skipped order with
+       | Some until -> Error (Addon.Every_slot_held { until })
+       | None -> Ok call))
 
 let runner ~base_path = runner_with ~cli_runner:None ~base_path
 (* No carried package checks its answers or its dispatch any more: every

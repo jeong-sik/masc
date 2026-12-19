@@ -41,7 +41,9 @@ type http = { http_walk:http_walk; response_observations:response_observations }
 type slot_kind = Http | Cli [@@deriving yojson]
 type declared_slot = { id:string; kind:slot_kind } [@@deriving yojson]
 (* One slot the walk passed or ended on. A [Held] or [Seats_full] slot was
-   not called. A flow step keeps the slot's one-candidate flow. *)
+   not called. A flow step keeps the slot's one-candidate flow. A
+   [Stopped_before_visit] slot is where the walk stopped because the lane
+   failed to record its visit or the move to it: nothing was sent to it. *)
 type step =
   | Held of { slot_id:string; until:float }
   | Seats_full of string
@@ -52,6 +54,7 @@ type step =
   | Cli_unfit of string
   | Cli_seats_unpublished of { runtime_id:string; provider_id:string }
   | Cli_answered of string
+  | Stopped_before_visit of string
 [@@deriving yojson]
 type ending = Answered of string | Exhausted | Stopped of string | Not_walked of string
 [@@deriving yojson]
@@ -207,11 +210,11 @@ let flow_slot_answers (h : http_walk) =
 let http_slot_answers receipt = List.concat_map (function
   | Http_flow {flow;_} -> flow_slot_answers flow
   | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_failed _ | Cli_unfit _
-  | Cli_seats_unpublished _ | Cli_answered _ -> []) receipt.steps
+  | Cli_seats_unpublished _ | Cli_answered _ | Stopped_before_visit _ -> []) receipt.steps
 let response_observations receipt = List.concat_map (function
   | Http_flow {observations;_} -> observations
   | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_failed _ | Cli_unfit _
-  | Cli_seats_unpublished _ | Cli_answered _ -> []) receipt.steps
+  | Cli_seats_unpublished _ | Cli_answered _ | Stopped_before_visit _ -> []) receipt.steps
 let answered_slot receipt = match receipt.ending with
   | Answered slot -> Some slot
   | Exhausted | Stopped _ | Not_walked _ -> None
@@ -372,19 +375,20 @@ let validate_observations (h : http_walk) observations =
 
 let step_slot = function
   | Held {slot_id;_} | Seats_full slot_id | Http_unfit {slot_id;_} | Http_unstartable {slot_id;_}
-  | Http_flow {slot_id;_} | Cli_unfit slot_id | Cli_answered slot_id -> slot_id
+  | Http_flow {slot_id;_} | Cli_unfit slot_id | Cli_answered slot_id
+  | Stopped_before_visit slot_id -> slot_id
   | Cli_seats_unpublished {runtime_id;_} -> runtime_id
   | Cli_failed observation -> Failure.cli_observation_slot observation
 (* The kind of slot a step can belong to; a slot of either kind can be passed
-   without a call. *)
+   or stopped at without a call. *)
 let step_kind = function
-  | Held _ | Seats_full _ -> None
+  | Held _ | Seats_full _ | Stopped_before_visit _ -> None
   | Http_unfit _ | Http_unstartable _ | Http_flow _ -> Some Http
   | Cli_failed _ | Cli_unfit _ | Cli_seats_unpublished _ | Cli_answered _ -> Some Cli
 type role = Passed | Answer | Stop
 let step_role = function
   | Held _ | Seats_full _ | Http_unfit _ | Cli_failed _ | Cli_unfit _ | Cli_seats_unpublished _ -> Passed
-  | Http_unstartable _ -> Stop
+  | Http_unstartable _ | Stopped_before_visit _ -> Stop
   | Cli_answered _ -> Answer
   | Http_flow {flow;_} -> (match flow.terminal with
       | Accepted _ -> Answer
@@ -397,7 +401,7 @@ let validate_step = function
   | Held {slot_id=_;until} -> check (Float.is_finite until) "held slot without a finite time"
   | Http_unfit {detail;_} | Http_unstartable {detail;_} -> check (String.trim detail<>"") "HTTP step without detail"
   | Cli_seats_unpublished {provider_id;_} -> check (String.trim provider_id<>"") "CLI step without provider"
-  | Seats_full _ | Cli_failed _ | Cli_unfit _ | Cli_answered _ -> Ok ()
+  | Seats_full _ | Cli_failed _ | Cli_unfit _ | Cli_answered _ | Stopped_before_visit _ -> Ok ()
 let validate receipt =
   let ids=List.map (fun slot -> slot.id) receipt.declared in
   let* ()=check (receipt.version=receipt_version && valid_names ids && valid_names receipt.excluded)
@@ -419,8 +423,6 @@ let validate receipt =
   check (match receipt.ending with
     | Answered slot -> ends_on Answer slot
     | Stopped slot -> ends_on Stop slot
-      || (ending_steps=[] && not (List.mem slot step_ids)
-          && List.exists (fun declared -> String.equal declared.id slot) walked)
     | Exhausted -> ending_steps=[]
       && List.sort String.compare step_ids=List.sort String.compare (List.map (fun slot -> slot.id) walked)
     | Not_walked detail -> receipt.steps=[] && String.trim detail<>"")
@@ -444,8 +446,9 @@ let of_walk ~callback_error_to_string ~rejection_to_string ~declared ~excluded r
         | Exact_lane_slots.Http_stopped {slot_id;error} ->
           [flow_step slot_id (http_failure ~callback_error_to_string ~rejection_to_string error)]
         (* A record that failed before the visit or the move sent nothing to
-           the slot, so the slot has no step. *)
-        | Exact_lane_slots.Record_failed _ -> [] in
+           the slot. The slot still ends the steps, so no later step can be
+           read as visited after the stop. *)
+        | Exact_lane_slots.Record_failed _ -> [Stopped_before_visit (Exact_lane_slots.id slot)] in
       passed before@stopped,Stopped (Exact_lane_slots.id slot) in
   let receipt={version=receipt_version;declared=List.map declared_slot declared;excluded;steps;ending} in
   let* ()=validate receipt in

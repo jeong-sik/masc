@@ -46,8 +46,9 @@ val of_walk :
 
     Each slot the walk passed is a step in the order it passed them: held,
     passed as full, or visited and failed. A walk that answered or stopped
-    ends on the step of that slot. A walk stopped by its [on_advance] ends on
-    the slot it was moving to, which has no step. An HTTP visit keeps its
+    ends on the step of that slot. A walk stopped because the lane failed to
+    record a visit or the move to a slot ends on a step for that slot, which
+    was sent nothing; no step follows it. An HTTP visit keeps its
     one-candidate flow evidence, same-attempt HTTP status, completed
     response-body digest and Responses lifecycle observations; missing
     observations stay missing and do not establish remote completion, and an

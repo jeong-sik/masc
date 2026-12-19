@@ -1179,6 +1179,60 @@ let test_http_flow_preserves_host_admission_class ?(revoke_while_queued=false) a
      | [] | _::_ -> fail "expected one original provider admission wait");
     check int "only permitted original sends HTTP" (if revoke_while_queued then 0 else 1) (F.post_count server))
 
+(* RFC exact-lane-walks-one-slot-list 3.4: a request a CLI slot cannot be
+   asked (here an assistant turn) skips the CLI slots without taking their
+   seats. Its only HTTP slot is busy and the CLI account has free seats: the
+   request waits in line for the HTTP seat and is answered there, instead of
+   taking the free CLI seat, passing the HTTP slot as full and ending unfit. *)
+let test_a_conversation_waits_for_its_http_seat_beside_a_free_cli_seat () =
+  with_case (fun ~sw ~net ~clock ~base_path ~store:_ ->
+    let module Provider = Agent_core.Llm_provider in
+    let module Admission = Provider.Provider_admission in
+    let server=F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
+    let binding=Provider.Provider_config.make
+      ~kind:Provider.Provider_config.OpenAI_compat ~provider_id:"openai-responses"
+      ~model_id:"gpt-5.6-luna" ~base_url:server.base_url ~request_path:"/v1/chat/completions"
+      ~api_key:"synthetic-no-network"
+      ~max_concurrent_requests:1 ~connect_timeout_s:F.fixture_post_connect_timeout_seconds () in
+    let target : Agent_core.Exact_output.declared_target =
+      {target_ref="openai-responses.busy-seat"; binding;
+       credential=Agent_core.Exact_output.Credential_resolved binding.api_key;
+       body_timeout_s=Some F.fixture_post_body_timeout_seconds;
+       model_declaration=Agent_core.Exact_output.No_model_declaration} in
+    let snapshot=match Agent_core.Exact_output.load_resolver_snapshot
+        ~catalog:(Agent_core.Exact_output.Embedded_with_targets [target]) () with
+      | Ok snapshot -> snapshot | Error _ -> fail "busy-seat fixture target did not load" in
+    ignore (F.publish_registry ~lane_id ~slot_ids:[target.target_ref]
+      ~cli_slot_ids:[F.cli_primary_runtime] snapshot);
+    let cli_calls=ref 0 in
+    let cli_runner : Keeper_lane_cli_oneshot.runner =
+      fun ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ ->
+        incr cli_calls; Ok (Yojson.Safe.to_string question) in
+    let original=request ~messages:conversation "busy-http-seat" in
+    let call=match Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner
+        ~before_dispatch:(fun _ -> Ok ()) ~admission_class:Provider.Admission_class.Standard
+        ~lane_key:lane_id ~schema ~size_refused:[] original with
+      | Ok call -> call | Error _ -> fail "the runner refused the busy-seat lane" in
+    let validate=Exact.validate_answer ~output:(List.hd package.exact_outputs) original in
+    let finished,resolve=Eio.Promise.create () in
+    Admission.with_admission ~config:binding (fun () ->
+      Eio.Fiber.fork ~sw (fun () -> Eio.Promise.resolve resolve (call ~validate));
+      check bool "the call has not ended while the HTTP seat is taken" false
+        (Eio.Promise.is_resolved finished);
+      (match Admission.snapshot_for ~config:binding with
+       | None -> fail "the provider scheduler was not created"
+       | Some state -> check int "the call waits in line for the HTTP seat" 1 state.queue_length);
+      check int "the CLI slot was not run" 0 !cli_calls);
+    let result=F.await_within_fixture_budget ~clock
+      ~failure:"the waiting call did not finish after the seat freed" finished in
+    (match result.outcome with
+     | Exact.Call_ended (Exact.Answered {slot;_}) ->
+       check string "the HTTP slot answers once its seat frees" target.target_ref slot
+     | Call_ended (Invalid_output _ | Input_refused _ | Output_limit_reached _)
+     | Call_refused _ -> fail "a conversation must wait for its HTTP seat");
+    check int "one HTTP request" 1 (F.post_count server);
+    check int "the CLI slot was never run" 0 !cli_calls)
+
 let test_returned_answer_survives_dispatch_authority_change () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
     let permitted=ref true in
@@ -1280,13 +1334,21 @@ let test_cli_stop_before_dispatch_receipt () =
         | Ok decoded -> Yojson.Safe.equal (Receipt.to_json decoded) (Receipt.to_json receipt)
         | Error _ -> false);
      check (option string) "a stop names no answering slot" None (Receipt.answered_slot receipt);
-     check (list string) "the stopped slot has no step" ["unresolved"]
-       (List.map snd (receipt_steps receipt));
-     let sent_to_stopped=change_field "steps" (function
-       | `List steps -> `List (steps@[`List [`String "Cli_failed";
-           `Assoc ["runtime_id",`String "stopped";"cause",`List [`String "Invalid_json_answer"]]]])
+     check (list (pair string string)) "the stopped slot ends the steps"
+       ["Cli_failed","unresolved";"Stopped_before_visit","stopped"] (receipt_steps receipt);
+     let with_steps edit=change_field "steps" (function
+       | `List steps -> `List (edit steps)
        | _ -> fail "the receipt has no steps") (Receipt.to_json receipt) in
-     check bool "the stopped slot was not sent to" true (Result.is_error (Receipt.of_json sent_to_stopped)))
+     let later_failed=`List [`String "Cli_failed";
+       `Assoc ["runtime_id",`String "later";"cause",`List [`String "Invalid_json_answer"]]] in
+     check bool "the stopped slot was not sent to" true
+       (Result.is_error (Receipt.of_json (with_steps (fun steps ->
+          List.filteri (fun i _ -> i<>1) steps@[`List [`String "Cli_failed";
+            `Assoc ["runtime_id",`String "stopped";"cause",`List [`String "Invalid_json_answer"]]]]))));
+     check bool "no slot is visited after the stop" true
+       (Result.is_error (Receipt.of_json (with_steps (fun steps -> steps@[later_failed]))));
+     check bool "the stopped slot is itself a step" true
+       (Result.is_error (Receipt.of_json (with_steps (List.filteri (fun i _ -> i<>1))))))
 
 let test_worker_names_do_not_grant_background () =
   with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
@@ -1434,6 +1496,8 @@ let () =
         ; test_case "the cli tail answers after the http slots" `Quick test_the_cli_tail_answers_after_the_http_slots
         ; test_case "HTTP preserves conversation roles" `Quick test_http_preserves_conversation_roles
         ; test_case "CLI refuses assistant history before dispatch" `Quick test_cli_refuses_assistant_without_dispatch
+        ; test_case "a conversation waits for its HTTP seat beside a free CLI seat" `Quick
+            test_a_conversation_waits_for_its_http_seat_beside_a_free_cli_seat
         ; test_case "request shape advances HTTP without replacing baseline" `Quick test_requested_shape_advances_http_without_replacing_baseline
         ; test_case "act object survives HTTP proof reopen and Browser delivery" `Quick
             (test_consumer_act_answer_survives_host_proof Object_action)

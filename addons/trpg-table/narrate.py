@@ -15,10 +15,10 @@ from typing import Callable, cast
 
 from records import InvalidResult, LogError
 
-from events import Effect, effect_of_json
-from rules import Character, Ruleset, effects_problem
-from scenes import SCENE_FIELDS, schema_of
-from table import Declaration, Scene, Table
+from events import Chose, HeldBack, Option
+from rules import Character, Ruleset
+from scenes import BOUNDS, schema_of
+from table import Declaration, Result, Scene, Table
 
 OUTPUT = "narrate"
 Fits = Callable[[dict[str, object]], bool]
@@ -26,13 +26,16 @@ Fits = Callable[[dict[str, object]], bool]
 
 # What prompts/narrate.md leaves to the ruleset, each by the token that stands for it. One pass finds
 # them all, so neither what fills a token nor what is left around one is read as another token.
-TOKENS = ("{{dc_min}}", "{{dc_max}}", "{{hp_delta_min}}", "{{hp_delta_max}}", "{{rules}}")
+TOKENS = ("{{dc_min}}", "{{dc_max}}", "{{hp_delta_min}}", "{{hp_delta_max}}", "{{gain_min}}", "{{gain_max}}",
+          "{{danger_min}}", "{{danger_max}}", "{{options_min}}", "{{options_max}}", "{{rules}}")
 TOKEN = re.compile("|".join(re.escape(token) for token in TOKENS))
 
 
 def _said(ruleset: Ruleset) -> tuple[str, ...]:
     """What [ruleset] puts where each of TOKENS stands, in their order."""
     return (str(ruleset.dc.low), str(ruleset.dc.high), str(ruleset.scene_hp.low), str(ruleset.scene_hp.high),
+            str(ruleset.option.gain.low), str(ruleset.option.gain.high), str(ruleset.option.danger.low),
+            str(ruleset.option.danger.high), str(BOUNDS.options.low), str(BOUNDS.options.high),
             "\n".join(f"- {rule}" for rule in ruleset.rules))
 
 
@@ -62,9 +65,15 @@ class Draft:
 
     narration: str
     situation: str
-    dc: int
-    prompt: str
-    effects: tuple[Effect, ...]
+    options: tuple[Option, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class EpilogueDraft:
+    """The story of a decided end, as the model wrote it."""
+
+    narration: str
+    epilogue: str
 
 
 def target_of(table: Table) -> int:
@@ -73,23 +82,42 @@ def target_of(table: Table) -> int:
     return table.round_no + 1 if table.pending is None else table.pending.round_no
 
 
+def _option(option: Option) -> dict[str, object]:
+    return {"text": option.text, "ability": option.ability, "dc": option.dc, "gain": option.gain,
+            "hp_delta": option.hp_delta, "danger": option.danger, "item": option.item}
+
+
 def _scene(scene: Scene) -> dict[str, object]:
-    return {"narration": scene.narration, "situation": scene.situation, "prompt": scene.prompt, "dc": scene.dc}
+    return {"narration": scene.narration, "situation": scene.situation,
+            "options": [_option(option) for option in scene.options]}
 
 
-def _declaration(declaration: Declaration) -> dict[str, object]:
-    roll = declaration.roll
-    return {"seat": declaration.seat, "intent": declaration.intent,
-            "ability": declaration.ability,
-            "dice": None if roll is None else list(roll.dice), "modifier": None if roll is None else roll.modifier,
-            "total": None if roll is None else roll.total, "dc": None if roll is None else roll.dc,
-            "success": None if roll is None else roll.success}
+def _declaration(table: Table, declaration: Declaration) -> dict[str, object]:
+    held: dict[str, object] = {"seat": declaration.seat, "intent": declaration.intent, "option": None,
+                               "choice": None, "dice": None, "modifier": None, "total": None, "dc": None,
+                               "success": None}
+    match declaration.taken:
+        case Chose(option, roll):
+            scene = table.scene_of(declaration.round_no)
+            choice = None if scene is None else scene.options[option - 1].text
+            return {**held, "option": option, "choice": choice, "dice": list(roll.dice), "modifier": roll.modifier,
+                    "total": roll.total, "dc": roll.dc, "success": roll.success}
+        case HeldBack():
+            return held
+
+
+def _result(result: Result) -> dict[str, object]:
+    return {"goal": result.goal, "danger": result.danger,
+            "lost": [{"seat": seat, "hp": hp} for seat, hp in result.lost],
+            "found": [{"seat": seat, "item": item} for seat, item in result.found]}
 
 
 def _round(table: Table, round_no: int) -> dict[str, object]:
     scene = table.scene_of(round_no)
+    counted = next((result for result in table.results if result.round_no == round_no), None)
     return {"round": round_no, **(_scene(scene) if scene is not None else {}),
-            "declarations": [_declaration(d) for d in table.declarations if d.round_no == round_no]}
+            "declarations": [_declaration(table, d) for d in table.declarations if d.round_no == round_no],
+            "result": None if counted is None else _result(counted)}
 
 
 def _party(table: Table) -> tuple[Character, ...]:
@@ -103,26 +131,33 @@ def payload(table: Table, history: int) -> dict[str, object]:
     target = target_of(table)
     last = table.scene_of(target - 1)
     stall = table.stall if table.stall is not None and table.stall.round_no == target else None
+    counted = next((result for result in table.results if result.round_no == target - 1), None)
+    tracks = table.ruleset.tracks
     return {"language": table.language, "premise": table.premise, "goal": table.goal, "round": target,
             "party": [{"seat": c.seat, "name": c.name, "operator": c.operator, "hp": c.hp, "max_hp": table.max_hp_of(c),
                        "down": c.down, "items": list(c.items), "abilities": c.abilities.to_json()}
                       for c in _party(table)],
+            "tracks": {"goal": {"value": table.goal_track, "length": tracks.goal},
+                       "danger": {"value": table.danger_track, "length": tracks.danger}},
             "history": [_round(table, r) for r in range(max(1, target - 1 - history), target - 1)],
             "last_scene": None if last is None else _scene(last),
-            "declarations": [_declaration(d) for d in table.declarations if d.round_no == target - 1],
+            "declarations": [_declaration(table, d) for d in table.declarations if d.round_no == target - 1],
+            "result": None if counted is None else _result(counted),
+            "ending": None if table.decided is None else table.decided.value,
             "refused": None if stall is None else stall.reason,
             "operator_words": None if stall is None else stall.words}
 
 
 def request(table: Table, template: str, fits: Fits) -> dict[str, object]:
     """The host request for the table's pending narration, its prompt filled
-    from [template] by the table's ruleset. Rounds are left out of the
-    history, oldest first, until the request fits the frame."""
+    from [template] by the table's ruleset: a scene with its choices, or the
+    epilogue once the end is decided. Rounds are left out of the history,
+    oldest first, until the request fits the frame."""
     if table.pending is None:
         raise ValueError("the table waits for no narration")
     system = prompt_of(template, table.ruleset)
     history = max(0, table.pending.round_no - 2)
-    schema = schema_of(table.ruleset)
+    schema = schema_of(table.ruleset, table.decided is not None)
     while True:
         body: dict[str, object] = {
             "kind": "exact_output", "request_id": table.pending.request_id, "output": OUTPUT, "system": system,
@@ -136,28 +171,77 @@ def request(table: Table, template: str, fits: Fits) -> dict[str, object]:
 
 # -- reading the answer --------------------------------------------------------
 
-def draft_of(output: object, table: Table) -> Draft | str:
-    """The scene the model wrote, or why it cannot be one."""
+def _texts(fields: dict[str, object], names: tuple[str, ...], label: str) -> tuple[str, ...] | str:
+    """The fields [names] as text with something besides spaces, or why not."""
+    values = tuple(fields[name] for name in names)
+    if not all(isinstance(value, str) and value.strip() for value in values):
+        return f"{label} {', '.join(names)} are non-blank text"
+    return tuple(cast(str, value).strip() for value in values)
+
+
+def _option_of(value: object, ruleset: Ruleset, index: int) -> Option | str:
+    label = f"choice {index}"
+    if not isinstance(value, dict):
+        return f"{label} is an object"
+    fields = cast(dict[str, object], value)
+    required = ("text", "ability", "dc", "gain", "hp_delta", "danger")
+    if not set(required) <= set(fields) or not set(fields) <= set(BOUNDS.option):
+        return f"{label} holds {', '.join(required)} and may hold item"
+    words = _texts(fields, ("text", "ability"), label)
+    if isinstance(words, str):
+        return words
+    item = fields.get("item")
+    if item is not None and not (isinstance(item, str) and item.strip()):
+        return f"{label}'s item is non-blank text"
+    numbers: list[int] = []
+    for name, allowed in (("dc", ruleset.dc), ("gain", ruleset.option.gain), ("hp_delta", ruleset.scene_hp),
+                          ("danger", ruleset.option.danger)):
+        number = fields[name]
+        if isinstance(number, bool) or not isinstance(number, int) or not allowed.holds(number):
+            return f"{label}'s {name} is an integer in {allowed}"
+        numbers.append(number)
+    text, ability = words
+    if ruleset.ability(ability) is None:
+        return f"{label} rolls {ability}, which {ruleset.name} does not score"
+    dc, gain, hp_delta, danger = numbers
+    return Option(text, ability, dc, gain, hp_delta, danger, None if item is None else cast(str, item).strip())
+
+
+def _options_of(value: object, ruleset: Ruleset) -> tuple[Option, ...] | str:
+    if not isinstance(value, list) or not BOUNDS.options.holds(len(cast(list[object], value))):
+        return f"options is an array of {BOUNDS.options} choices"
+    options: list[Option] = []
+    for index, raw in enumerate(cast(list[object], value), start=1):
+        option = _option_of(raw, ruleset, index)
+        if isinstance(option, str):
+            return option
+        options.append(option)
+    if len({option.ability for option in options}) < 2:
+        return "the choices roll two abilities at least"
+    stakes = [(option.ability, option.dc, option.gain, option.hp_delta, option.danger, option.item)
+              for option in options]
+    if len(set(stakes)) < len(stakes):
+        return "no two choices hold the same ability, numbers and item"
+    return tuple(options)
+
+
+def draft_of(output: object, table: Table) -> Draft | EpilogueDraft | str:
+    """What the model wrote: a scene, or once the end is decided its story;
+    or why it cannot be the one the table asked for."""
     if not isinstance(output, dict):
         raise InvalidResult("the narrate output must be an object")
     fields = cast(dict[str, object], output)
-    if set(fields) != set(SCENE_FIELDS):
-        return f"the scene has exactly the fields {sorted(SCENE_FIELDS)}"
-    narration, situation, prompt, dc, effects = (fields[k] for k in
-                                                 ("narration", "situation", "prompt", "dc", "effects"))
-    if not isinstance(narration, str) or not isinstance(situation, str) or not isinstance(prompt, str):
-        return "narration, situation and prompt are text"
-    if not all(t.strip() for t in (narration, situation, prompt)):
-        return "narration, situation and prompt are non-blank text"
-    if isinstance(dc, bool) or not isinstance(dc, int) or not table.ruleset.dc.holds(dc):
-        return f"dc is an integer in {table.ruleset.dc}"
-    if not isinstance(effects, list):
-        return "effects is an array"
-    try:
-        applied = tuple(effect_of_json(effect) for effect in cast(list[object], effects))
-    except (LogError, ValueError) as error:
-        return str(error)
-    problem = effects_problem(applied, _party(table), table.ruleset.scene_hp, opening=target_of(table) == 1)
-    if problem is not None:
-        return problem
-    return Draft(narration.strip(), situation.strip(), dc, prompt.strip(), applied)
+    if table.decided is not None:
+        if set(fields) != set(BOUNDS.epilogue):
+            return f"the end is decided: the answer has exactly the fields {sorted(BOUNDS.epilogue)}"
+        told = _texts(fields, ("narration", "epilogue"), "the answer's")
+        return told if isinstance(told, str) else EpilogueDraft(*told)
+    if set(fields) != set(BOUNDS.scene):
+        return f"the scene has exactly the fields {sorted(BOUNDS.scene)}"
+    words = _texts(fields, ("narration", "situation"), "the scene's")
+    if isinstance(words, str):
+        return words
+    options = _options_of(fields["options"], table.ruleset)
+    if isinstance(options, str):
+        return options
+    return Draft(words[0], words[1], options)

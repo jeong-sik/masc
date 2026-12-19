@@ -29,6 +29,6 @@
   "points": {"goal": 100, "success": 5, "survivor": 20},
   "rules": [
     "The dice decide: a failed check does not succeed, however well it was described, and a successful one does, however unlikely it looked.",
-    "A failed check costs something; a successful one may."
+    "A failed check costs what its choice put at stake; a successful one costs nothing and moves the party toward its goal."
   ]
 }

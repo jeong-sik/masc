@@ -702,6 +702,17 @@ function isCurrent(observation: Observed<unknown>, problem?: string | null): boo
   return observation.kind === 'value' && !observation.stale && problem == null
 }
 
+/** A value the list may show as the current one: a re-read of it may be out,
+ *  but it is not `doubted`: late (late-read.ts), or stale since before the
+ *  view opened. */
+function isShown(observation: Observed<unknown>, doubted: boolean, problem?: string | null): boolean {
+  return observation.kind === 'value' && !doubted && problem == null
+}
+
+function isStaleValue(observation: Observed<unknown>): boolean {
+  return observation.kind === 'value' && observation.stale
+}
+
 function renderSourceAlert(label: string, observation: Observed<unknown>, problem?: string | null, inset = true) {
   if (observation.kind === 'loading') return null
   const reason = observation.kind === 'failed' ? observation.error.message
@@ -782,6 +793,39 @@ export function InboxTab(props: WorkspaceViewProps) {
   const linkedAskId = linkedSource === 'keeper_ask' ? props.entityId : undefined
   const filter = linkedSource ?? requestedFilter
   const filterCurrent = filter === 'all' ? availableSources.every((source) => current[source]) : current[filter]
+  // What the list shows. The cache marks a value stale while a re-read of it
+  // is out, and the Inbox's sources are re-read every few seconds, each for
+  // about half a second: the counts and the empty line keep the last value
+  // until a re-read is late, when the sync pill says so. Deciding an item,
+  // marking the view synced and calling a linked item gone still wait for a
+  // value that is not stale at all (`current`).
+  // `late` counts from when this view opened. A value already stale then went
+  // unread while the view was closed, so it shows once a read lands after
+  // the open.
+  const [opened] = useState(() => ({
+    at: Date.now(),
+    stale: {
+      tool_approval: isStaleValue(approvalsObs),
+      keeper_ask: isStaleValue(asksObs),
+      channel_gate: isStaleValue(gateObs),
+      goal_confirmation: isStaleValue(goalsObs),
+      schedule_failure: isStaleValue(scheduleFailuresObs),
+    } satisfies Record<InboxSource, boolean>,
+  }))
+  const doubted = (source: InboxSource, observation: Observed<unknown>) => lateReads[source]
+    || (opened.stale[source] && observation.kind === 'value' && observation.updatedAt < opened.at)
+  const shown: Record<InboxSource | 'audit', boolean> = {
+    tool_approval: canReadMember && isShown(approvalsObs, doubted('tool_approval', approvalsObs)),
+    keeper_ask: canReadMember && isShown(asksObs, doubted('keeper_ask', asksObs)),
+    channel_gate: canReadMember && isShown(gateObs, doubted('channel_gate', gateObs), gate?.queueError),
+    goal_confirmation: canReadMember && isShown(goalsObs, doubted('goal_confirmation', goalsObs)),
+    schedule_failure: canReadMember && isShown(scheduleFailuresObs, doubted('schedule_failure', scheduleFailuresObs)),
+    audit: canReadMember && isShown(gateObs, doubted('channel_gate', gateObs), gate?.auditError),
+  }
+  // A viewer who may not read the Inbox has no sources, and no sources are
+  // not an empty Inbox.
+  const allShown = canReadMember && availableSources.every((source) => shown[source])
+  const filterShown = filter === 'all' ? allShown : shown[filter]
   const [listSelection, setSelectedKey] = useState<string | null>(null)
   const selectedKey = linkedKey ?? listSelection
   const [detailVisible, setDetailVisible] = useState(false)
@@ -956,6 +1000,9 @@ export function InboxTab(props: WorkspaceViewProps) {
     return () => { if (visibleInboxAsk.peek() === owner) visibleInboxAsk.value = null }
   }, [askOnScreen, epoch])
   const linkedItemAbsent = Boolean(linkedSource && current[linkedSource] && !selectedEntry)
+  // The page keeps saying so through a re-read that is not late: on a phone
+  // the detail would otherwise drop back to the list and return each time.
+  const showLinkedItemAbsent = Boolean(linkedSource && shown[linkedSource] && !selectedEntry)
   const askHeading = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef<{ askId: string; from: Element | null } | null>(null)
 
@@ -1402,13 +1449,13 @@ export function InboxTab(props: WorkspaceViewProps) {
     return loadInbox('manual', [filter === 'audit' ? 'channel_gate' : filter])
   }
   const chips: readonly { id: InboxFilter; label: string; count: number; ready: boolean }[] = [
-    { id: 'all', label: 'All Open', count: entries.length, ready: availableSources.every((source) => current[source]) },
-    { id: 'tool_approval', label: 'Tool Approvals', count: approvals.length, ready: current.tool_approval },
-    { id: 'keeper_ask', label: 'Keeper Asks', count: asks.length, ready: current.keeper_ask },
-    { id: 'channel_gate', label: 'Channel Gate', count: gates.length, ready: current.channel_gate },
-    { id: 'goal_confirmation', label: 'Goal Confirm', count: goals.length, ready: current.goal_confirmation },
-    { id: 'schedule_failure', label: 'Schedule Failures', count: scheduleFailures.length, ready: current.schedule_failure },
-    { id: 'audit', label: '24h Decisions', count: audit.length, ready: current.audit && !gate?.auditPartial },
+    { id: 'all', label: 'All Open', count: entries.length, ready: allShown },
+    { id: 'tool_approval', label: 'Tool Approvals', count: approvals.length, ready: shown.tool_approval },
+    { id: 'keeper_ask', label: 'Keeper Asks', count: asks.length, ready: shown.keeper_ask },
+    { id: 'channel_gate', label: 'Channel Gate', count: gates.length, ready: shown.channel_gate },
+    { id: 'goal_confirmation', label: 'Goal Confirm', count: goals.length, ready: shown.goal_confirmation },
+    { id: 'schedule_failure', label: 'Schedule Failures', count: scheduleFailures.length, ready: shown.schedule_failure },
+    { id: 'audit', label: '24h Decisions', count: audit.length, ready: shown.audit && !gate?.auditPartial },
   ]
   const decisionPill = busy
     ? html`<span className="wk-status-pill wk-status-pill--info" role="status" title="결정 응답을 기다리는 중…"><${InlineSpinner} /><span className="wk-status-pill-text">결정 응답을 기다리는 중…</span></span>`
@@ -1450,7 +1497,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         ${chipsBar}
         ${decisionErrorNotice}
         <div className="wk-pane-head">
-          <h2 className="wk-pane-title">24h Decisions <span className="wk-chip-count">(${current.audit && !gate?.auditPartial ? audit.length : '—'})</span></h2>
+          <h2 className="wk-pane-title">24h Decisions <span className="wk-chip-count">(${shown.audit && !gate?.auditPartial ? audit.length : '—'})</span></h2>
           <div className="wk-pane-status-slot" data-testid="inbox-audit-sync-slot">
             ${auditSyncPill}
           </div>
@@ -1459,7 +1506,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         ${gate?.auditPartial && html`
           <div className="wk-notice wk-notice--warn" role="note">조회 범위 제한으로 최근 24시간의 결정 이력이 일부만 표시됩니다.</div>
         `}
-        ${(current.audit || audit.length > 0) && html`
+        ${(shown.audit || audit.length > 0) && html`
           <${DataTable}
             data=${audit}
             columns=${auditColumns}
@@ -1484,7 +1531,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   )
   // A phone names the list by its tab above; the sync state keeps a line only when it has one.
   const mobile = isMobileViewport.value
-  const queueCount = filterCurrent ? filteredEntries.length : '—'
+  const queueCount = filterShown ? filteredEntries.length : '—'
   const syncSlot = html`
     <div className="wk-pane-status-slot" data-testid="inbox-queue-sync-slot">
       ${queueSyncPill}
@@ -1513,7 +1560,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         ariaLabel="통합 HITL 대기열"
         keyboardNavigation=${true}
         getItemKey=${(e: InboxEntry) => e.key}
-        empty=${filterCurrent
+        empty=${filterShown
           ? html`<div className="wk-detail-pad"><span className="dtable-absent">처리가 필요한 항목이 없습니다.</span></div>`
           : null}
         renderItem=${(entry: InboxEntry) => {
@@ -2009,8 +2056,8 @@ export function InboxTab(props: WorkspaceViewProps) {
         <${MasterDetail}
           splitId="work-inbox"
           master=${masterPane}
-          detail=${linkedSource && linkedItemAbsent ? html`<${LinkedItemAbsent} kind=${linkedItemKind[linkedSource]} id=${props.entityId!} class="wk-notice wk-notice--warn wk-inset" />` : detailPane}
-          hasSelection=${selectedEntry !== null || linkedItemAbsent}
+          detail=${linkedSource && showLinkedItemAbsent ? html`<${LinkedItemAbsent} kind=${linkedItemKind[linkedSource]} id=${props.entityId!} class="wk-notice wk-notice--warn wk-inset" />` : detailPane}
+          hasSelection=${selectedEntry !== null || showLinkedItemAbsent}
           selectionKey=${selectedKey}
           linkedKey=${linkedKey}
           showMasterOnUnlink=${true}

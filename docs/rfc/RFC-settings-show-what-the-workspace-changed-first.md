@@ -1,0 +1,176 @@
+---
+rfc: "settings-show-what-the-workspace-changed-first"
+title: "Settings Show What the Workspace Changed First"
+status: Draft
+created: 2026-12-19
+updated: 2026-12-19
+author: vincent
+related: ["exact-lane-walks-one-slot-list"]
+---
+
+# RFC settings-show-what-the-workspace-changed-first: 설정 화면은 바꾼 값부터 보인다
+
+## 0. 요약
+
+대시보드 「워크스페이스 설정」의 사이드바는 칸 수를 보여 준다. 운영 워크스페이스(2026-12-19)에서 합이 3,708이고, 「프로바이더 · 모델」 하나가 3,267이다.
+그런데 모델·프로바이더 밖에서 이 워크스페이스가 기본값과 다르게 쓴 값은 14개다. 그중 9개가 라우팅이다.
+
+이 RFC 는 서버가 칸마다 「파일에 썼는가, 쓴 값이 이 빌드의 기본값과 같은가」를 타입으로 알려 주게 한다.
+대시보드는 그 타입으로 바꾼 값부터 보여 주고, 기본값 그대로인 칸은 접고, 빈 선택 칸은 그리지 않는다.
+저장 전에는 값 전후와 적용 시점을 사람이 읽는 말로 보여 준다. 숫자는 단위에 맞는 그림으로 보여 준다.
+
+시안: Design 캔버스 「MASC 워크스페이스 설정 재설계 시안」(홈 · 근거 · 모델 목록 세 장).
+
+## 1. 지금 (`2c2f6ec1044`)
+
+### 1.1 칸 3,708개의 출처 (2026-12-19 운영 워크스페이스 실측)
+
+| 칸 | 수 | 근거 |
+|---|---|---|
+| 모델 능력 정보 (`models.*`) | 1,679 | 모델 241개 × 약 7칸. `api-name`, `streaming`, `tools-support`, `max-context`, `capabilities.*` |
+| 빈 선택 칸 | 약 982 (계산) | `config_schema_projection.ml:1125-1210` 4단계가 프로바이더 39·모델 241·바인딩 211 마다 2칸씩 값 없는 칸을 넣는다 |
+| 프로바이더 정의 (`providers.*`) | 268 | 프로바이더 39개 |
+| 바인딩 · 기타 | 338 | 3,267 에서 위 셋을 뺀 값 |
+| 나머지 6개 분류 | 441 | 라우팅 144, 샌드박스 163, 일반 40, 음성 40, Keeper 30, 보드 24 |
+
+사이드바 숫자는 서버 JSON 의 `field_count`(`config_schema_projection.ml:1723`, 칸 수)를 그대로 쓴다(`dashboard/src/workspaces/settings/index.ts:597`).
+
+### 1.2 사람이 실제로 바꾸는 것
+
+- 모델·프로바이더를 뺀 runtime.toml 값 가운데 이 빌드의 `config/runtime.toml` 과 값이 다른 키는 14개다.
+  `runtime.default`, exact lane `slots` 다섯, lane `candidates` 둘, `fusion.presets.trio.panel`, `discord.trigger_policy`,
+  `wire_capture.max_bytes`, `sandbox.microvm_memory`, `skills.sources`, `typesafeai.excluded_keepers`.
+- 레인이나 Keeper 배정에 이름이 나오는 모델은 241개 중 59개다.
+- `runtime_config_write` audit 585건(2026-11-19 ~ 12-19 KST):
+  TUI 선호 169, raw 저장 125, Keeper 런타임 배정 118, 설정 폼 저장 96, lane 라우팅 77.
+  설정 폼 96건 중 78건이 Keeper 파일, 18건이 runtime.toml 이다. 74건(77%)이 값을 하나만 바꿨다.
+
+### 1.3 화면이 기본값을 모른다
+
+- `provenance` 는 키가 파일에 있으면 `project` 다. 이 빌드가 내놓는 값과 같은 값을 그대로 적은 키도 `project` 다.
+  그래서 대시보드는 「바꾼 값」을 가려낼 수 없다.
+- 레지스트리 행의 `default_value` 는 표시용 문자열(`Registry.default_display`)이고 `current_value` 는 타입 있는 값이다.
+  둘을 비교하면 `300` 과 `"300"` 처럼 모양이 다르다.
+- 빈 선택 칸은 현재값과 기본값이 모두 `null` 이다. `runtime.default` 처럼 비어 있어도 보여야 하는 칸도 같은 모양이라 둘을 가려낼 수 없다.
+
+### 1.4 대시보드가 글자로 짐작한다
+
+- `dashboard/src/workspaces/settings/types.ts:80` `matchCanonicalCategoryId` 는 서버 분류 id 와 제목에 `includes('provider')` 같은 부분 문자열 비교를 한다.
+  서버 분류는 닫힌 합(`config_category`, 7개)인데, 대시보드에는 서버가 내지 않는 별칭 17개가 남아 있다.
+- `index.ts:137` `imageCapability` 는 키가 `supports_image_input` 으로 끝나는지 본다.
+- 모든 칸에 영어 배지 넷(`provenance`, `reload_scope`, `secret`, `read-only`)이 붙는다.
+
+## 2. 결과
+
+- 사이드바 숫자는 그 분류에서 기본값과 다르게 쓴 값의 수다. 0이면 숫자를 쓰지 않는다.
+- 첫 화면은 요약이다. 기본값과 다른 값, 요청이 흘러가는 길(기본 runtime, lane 후보), 적용 시점 범례를 보여 준다.
+- 각 분류는 바꾼 값을 먼저 보여 준다. 기본값 그대로인 칸은 「기본값 그대로 N개」 아래에 접는다.
+- 빈 선택 칸은 입력칸으로 그리지 않는다. 그 항목의 「옵션 추가」에서 꺼낸다.
+- 저장은 화면 아래 고정 바에서 한다. 미리보기는 값 전후 카드, 영향, 적용 시점(바로 / 다음 턴부터 / 재시작 뒤)을 보여 준다. diff 는 접어 둔다.
+- 프로바이더·모델은 입력칸 목록이 아니라 모델 한 줄의 목록과 옆 서랍이다.
+- 숫자는 서버가 알려 준 단위로 보여 준다. 간격은 시간 눈금으로, 범위는 슬라이더로 그린다.
+- 대시보드는 키 이름의 글자로 분류·단위·능력을 짐작하지 않는다.
+
+## 3. 설계
+
+### 3.1 칸의 값 상태 (서버, 층 1)
+
+`Config_schema_projection.field_spec` 에 닫힌 합 하나를 더한다.
+
+```ocaml
+type value_state =
+  | Optional_unset          (* 항목이 받을 수 있는 선택 키. 값도 기본값도 없다 *)
+  | Inherited               (* 이 대상의 파일에 없다. 기본값, 환경변수, 상위 설정이 정한다 *)
+  | Written_as_shipped      (* 파일에 썼고, 이 빌드의 config/runtime.toml 과 같은 값이다 *)
+  | Written_unlike_shipped  (* 파일에 썼고, 이 빌드가 같은 키에 둔 값과 다르다 *)
+  | Written_unshipped       (* 파일에 썼고, 이 빌드는 그 키에 값을 두지 않는다 *)
+```
+
+「바꾼 값」과 「더한 값」을 가른다. 운영 워크스페이스(2026-12-19)에서 기본 파일에 없는 키를 쓴 칸은
+라우팅 135, 샌드박스 106, 프로바이더·모델 약 1,850개다. lane, SSH endpoint, 모델 정의처럼 워크스페이스가 선언한 것이다.
+기본 파일에 있는 키를 다른 값으로 바꾼 칸은 그보다 훨씬 적다(§1.2 의 14개).
+둘을 한 상태로 두면 사이드바 숫자가 다시 수백이 된다.
+레지스트리 키 106개 중 기본값이 코드에만 있고 기본 파일에 없는 키는 4개다. 이 넷은 써도 `Written_unshipped` 다.
+
+- runtime 대상은 워크스페이스 runtime.toml 과 이 빌드에 들어 있는 `config/runtime.toml`(`Embedded_config`)을 비교한다.
+  두 파일 모두 `Keeper_toml_loader.parse_toml` 로 읽는다. 줄 끝과 문자열 이스케이프를 같게 다듬어야 같은 값이 같게 읽힌다.
+  키마다 TOML 값을 비교하고, 값 비교는 `toml_value` 의 모든 생성자를 적은 동등 함수로 한다.
+  표는 키 순서와 쓴 모양(`[표]`·`{ 인라인 }`·`[[배열]]`)이 달라도 같은 내용이면 같다.
+  들어 있는 파일은 처음 읽을 때 한 번 풀어 둔다.
+- 4단계 선택 칸은 만들 때 `Optional_unset` 을 받는다. `null` 인지 보고 짐작하지 않는다.
+- Keeper·그룹 대상에는 비교할 기본 파일이 없다. 파일에 쓴 칸은 `Written_unshipped`, 아니면 `Inherited` 다.
+- 이 빌드의 `config/runtime.toml` 을 읽지 못하면 스키마 읽기는 `Store_unavailable` 로 끝난다.
+  레지스트리의 `default_display` 도 이때 이미 `Config_error` 를 낸다. 빌드가 깨진 것이다.
+- REST JSON 은 `"value_state"`, GraphQL 은 `valueState: ConfigValueState!` 로 낸다.
+- `provenance` 는 그대로 둔다. 값이 어디서 왔는지(파일·환경변수·Keeper)와 기본값과 같은지는 다른 질문이다.
+
+알려진 한계:
+
+- `sandbox.microvm_memory` 의 `2048m` 과 `2g` 는 같은 크기지만 TOML 문자열이 달라서 `Written_unlike_shipped` 다.
+  메모리 크기를 타입으로 읽는 일은 이 RFC 밖이다.
+- 비어 있을 때 정해진 값으로 읽히는데 그 값이 코드에만 있는 키는, 바꿔 써도 `Written_unshipped` 다.
+  그래서 「기본값과 다름」에 세이지 않는다. 커넥터 키 6개가 그렇다.
+  `slack.enabled`·`poll_enabled`·`poll_interval_sec`, `discord.enabled`, `telegram.enabled`, `imessage.enabled` 이다.
+  예: Slack 을 끄면 `slack.enabled = false` 가 「이 워크스페이스가 더한 값」에 들어간다.
+  층 1b 가 이 6개의 기본값을 `config/runtime.toml` 로 옮기고, 읽는 곳이 비어 있으면 그 파일을 읽는다.
+  부팅과 대시보드 저장 뒤 실시간 반영이 같은 함수로 읽는다.
+  `slack.trigger_policy`·`discord.trigger_policy` 는 이미 그 파일에 있었고, 코드에 있던 같은 값의 상수만 지운다.
+  `imessage.poll_interval_sec` 는 옮기지 않는다. 워크스페이스 파일이 환경변수보다 먼저라서,
+  새 워크스페이스가 이 값을 적고 시작하면 `MASC_IMESSAGE_POLL_INTERVAL_SEC` 가 듣지 않는다.
+  그래서 이 칸은 바꿔 써도 「이 워크스페이스가 더한 값」에 들어가고 사이드바 숫자에 세이지 않는다.
+  층 2 의 숫자가 이 칸을 세야 하므로 층 1b 는 층 2 보다 먼저 들어간다.
+  값 상태가 칸의 `default_value` 와 따로 비교하면 기본값이 두 곳이 되므로 그렇게 하지 않는다.
+- 비어 있는 것이 따로 뜻이 있는 키는 기본값이 없다. 쓰면 `Written_unshipped` 가 맞다.
+  `(none)`·`(derived)` 레지스트리 키, failsafe 로 도는 `turn.*_timeout_sec`, HOME 에서 길을 찾는 `imessage.*_path` 가 그렇다.
+
+### 3.2 설정 셸 (대시보드, 층 2)
+
+- 분류 매핑은 서버의 7개 id 를 그대로 받는다. `matchCanonicalCategoryId` 의 부분 문자열 비교와 서버가 내지 않는 별칭을 지운다.
+- 사이드바 숫자: 그 분류에서 `value_state = written_unlike_shipped` 이거나 `provenance = env_override` 인 칸의 수. 0 이면 숫자를 그리지 않는다.
+  저장하지 않은 변경이 있으면 그 수를 「고침 N」으로 대신 보인다.
+- 요약 화면: 기본값과 다른 값 목록, 적용 시점 범례, 기본 runtime 과 lane 수. lane 순서 편집은 이 RFC 가 만들지 않고 lane 편집기로 보낸다(§3.6).
+- 칸 목록: 「기본값과 다름」(`written_unlike_shipped`·`env_override`)을 펼쳐 먼저 보인다.
+  「이 워크스페이스가 더한 값」(`written_unshipped`), 「기본값 그대로」(`inherited`·`written_as_shipped`), 「비어 있는 선택 칸」(`optional_unset`)은 접고, 펼칠 때만 그린다.
+  선택 칸은 층 3 의 「옵션 추가」가 생기면 목록에서 뺀다. 그 전에 빼면 그 키를 고칠 길이 없어진다.
+- 배지: 바뀐 칸에만 「기본값과 다름」. 적용 시점은 아이콘과 한국어(바로 반영 / 다음 턴부터 반영 / 서버 재시작 필요). `read-only` 는 잠금 아이콘, `secret` 은 값 자리의 가림으로만 보인다.
+- 묶음을 연 상태는 대상·분류·묶음마다 따로 기억한다. 한 분류에서 연 묶음이 모델 칸 수천 개의 분류에서 열리지 않는다.
+- 저장: 아래 고정 바 「저장하지 않은 변경 N개 · 되돌리기 · 바뀌는 것 보기」. 미리보기는 지금의 dry-run 을 그대로 쓴다. 값 전후 카드와 적용 시점을 먼저, 파일에서 바뀌는 줄(unified diff)은 접어서 보인다.
+
+### 3.3 프로바이더 · 모델 목록 (서버·대시보드, 층 3)
+
+- 서버: `entity_group` 문자열(`"provider:pid"`)을 닫힌 합 `entity` 로 바꾼다.
+  `Provider of id | Model of id | Binding of {provider; model} | Lane of id | Exact_lane of id | Addon_lane of id | Ssh_pool of id | Section of {id; title}`.
+  TUI 의 `Wire_config.entity_group_of_string`(앞머리 잘라 읽기, `Group_custom` 남은 자리)도 같이 바꾼다.
+- 대시보드: 모델 한 줄(프로바이더, 컨텍스트, 능력 칩, 쓰는 곳). 「쓰는 모델 / 전체」로 거른다. 줄을 누르면 서랍에서 고치고, 선택 키는 「옵션 추가」로 꺼낸다.
+  능력 칩은 서버가 준 값으로만 그린다. `imageCapability` 의 키 끝 비교를 지운다.
+
+### 3.4 단위와 그림 (서버·대시보드, 층 4)
+
+- 레지스트리 행(`Keeper_runtime_setting_registry.setting`)에 숫자 단위를 필수 인자로 더한다. 행을 만드는 함수가 모두 받으므로 빠진 행은 컴파일되지 않는다.
+- 대시보드는 단위로 그림을 고른다. 초 단위 간격은 「1시간 동안 깨어나는 때」 눈금, 바이트는 MiB·GiB, 범위가 있는 숫자는 기본값 표시가 있는 슬라이더다.
+
+### 3.5 참고한 제품
+
+| 제품 | 가져온 것 | 가져오지 않은 것 |
+|---|---|---|
+| VS Code 설정 | 바뀐 설정 걸러 보기(`@modified`), 칸 왼쪽의 바뀜 표시 | 「자주 쓰는 설정」 목록. 사람이 고르는 목록이라 실측과 어긋난다 |
+| macOS 시스템 설정 | 분류 하나에 한 화면, 켜고 끄는 칸은 스위치 | 숨은 고급 설정을 따로 두는 방식. 여기서는 「모든 키(고급)」 표가 남는다 |
+| GitHub·Vercel 설정 | 저장하지 않은 변경이 있으면 아래 고정 바 | 칸마다 즉시 저장. masc 는 CAS dry-run 을 거쳐야 한다 |
+| Firefox `about:config` | 모든 키를 한 표로 보는 길 | 첫 화면으로 쓰기 |
+
+### 3.6 하지 않는 것
+
+- lane 후보 순서·분배·출력 한도 편집. [exact-lane-walks-one-slot-list](RFC-exact-lane-walks-one-slot-list.md) 와 lane 그림 편집기 작업(task-5369)이 맡는다. 설정 요약은 읽기만 하고 그 편집기로 보낸다.
+- 칸 사용 횟수 측정. 패치 audit 이 바뀐 키를 남기지 않지만(`op_count` 만), 그것을 고치는 일은 기능과 붙지 않는 측정이라 하지 않는다.
+- 옛 JSON 모양 호환. `entity_group` 은 층 3 에서 hard cut 한다.
+
+## 4. 층
+
+| 층 | 내용 | 확인 |
+|---|---|---|
+| 0 | 이 RFC | 문서 |
+| 1 | §3.1 `value_state` (REST, GraphQL, `schema.graphql`) | `test_server_config_roundtrip` 에 값 상태 다섯 경우, `test_graphql_api` SDL 일치 |
+| 1b | §3.1 한계: 코드에만 있는 커넥터 기본값 6개를 `config/runtime.toml` 로 옮기고, 읽는 곳이 그 파일을 읽음 | 커넥터 설정 시험, `test_server_config_roundtrip` 에 `slack.enabled = false` 가 `written_unlike_shipped` |
+| 2 | §3.2 설정 셸 | dashboard 검사, vitest, 대시보드 화면 실측 |
+| 3 | §3.3 `entity` 닫힌 합과 모델 목록 | TUI 왕복 시험, dashboard 검사, 화면 실측 |
+| 4 | §3.4 단위와 그림 | 레지스트리 컴파일, dashboard 검사, 화면 실측 |

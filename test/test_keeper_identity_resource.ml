@@ -122,7 +122,7 @@ let seed_keeper_toml ~base_path ?attached_allow () =
     match attached_allow with
     | None -> ""
     | Some names ->
-      Printf.sprintf "\n[tools]\nattached_allow = [%s]\n"
+      Printf.sprintf "\n[keeper.tools]\nattached_allow = [%s]\n"
         (String.concat ", " (List.map (fun name -> Printf.sprintf "%S" name) names))
   in
   write_file path
@@ -423,21 +423,24 @@ let test_a_blob_document_is_kept_as_a_byte_artifact () =
           { uri = "skill://x/data.bin"; mime_type = Some "application/octet-stream"; base64 = "YmluYXJ5"; annotations = None } ]
   in
   check (Alcotest.bool) "the adapter makes an answer, not an error" false answer.Mcp_client.is_error;
-  let output, blocks, _ = project ~base_path ~ceiling:inline_ceiling_bytes (Ok answer) in
-  (match blocks with
-   | [ reference; kept ] ->
-       check (Alcotest.bool) "the first block is the reference to the address" true
-         (String.starts_with ~prefix:"MCP resource reference: " reference);
-       check (Alcotest.bool) "the second names the blob's address and media type" true
-         (String.starts_with ~prefix:"MCP resource skill://x/data.bin (application/octet-stream):" kept);
-       check (Alcotest.bool) "and carries a marker" true (contains ~needle:"[masc:blob sha256=" kept)
-   | _ -> Alcotest.fail "the model was not given a reference and an artifact");
+  let _output, blocks, _ = project ~base_path ~ceiling:inline_ceiling_bytes (Ok answer) in
+  (* Three blocks, as a tool answer that brings media leaves them: the
+     address, the artifact under it, and the manifest of what was kept. *)
+  let sha256 =
+    match blocks with
+    | [ reference; kept; manifest ] ->
+        check (Alcotest.bool) "the first block is the reference to the address" true
+          (String.starts_with ~prefix:"MCP resource reference: " reference);
+        check (Alcotest.bool) "the second names the blob's address and media type" true
+          (String.starts_with ~prefix:"MCP resource skill://x/data.bin (application/octet-stream):" kept);
+        check (Alcotest.bool) "and carries a marker" true (contains ~needle:"[masc:blob sha256=" kept);
+        check (Alcotest.bool) "the third is the manifest of the artifact" true
+          (String.starts_with ~prefix:"[masc:blob sha256=" manifest);
+        String.sub kept (position ~needle:"sha256=" kept + 7) 64
+    | _ -> Alcotest.fail "the model was not given a reference, an artifact and the manifest"
+  in
   (* The marker's hash is the address of the bytes in the workspace blob
      store: the model reads them by it, and so does this case. *)
-  let sha256 =
-    String.sub output.Agent_core.Types.content
-      (position ~needle:"sha256=" output.Agent_core.Types.content + 7) 64
-  in
   check Alcotest.string "the bytes are kept under that address" "binary" (fetch ~base_path sha256)
 ;;
 
@@ -598,18 +601,22 @@ let test_a_listing_names_every_address () =
   let execution = completed (handle ~base_path ~transports listing) in
   check (Alcotest.int) "one list request" 1 (count sent "resources/list");
   let listing = Yojson.Safe.from_string (List.hd (blocks_of execution)) in
-  let uris =
-    match Yojson.Safe.Util.member "resources" listing with
-    | `List rows ->
-        List.map
-          (fun row ->
-             match Yojson.Safe.Util.member "uri" row with
-             | `String uri -> uri
-             | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
-               Alcotest.fail "a listed resource has no address")
-          rows
+  (* One text block holding the rows as a JSON list: an address is copied
+     exactly, and nothing is wrapped around the list. *)
+  let rows =
+    match listing with
+    | `List rows -> rows
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
-        Alcotest.fail "the listing holds no resources"
+        Alcotest.fail "the listing is not a list"
+  in
+  let uris =
+    List.map
+      (fun row ->
+         match Yojson.Safe.Util.member "uri" row with
+         | `String uri -> uri
+         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+           Alcotest.fail "a listed resource has no address")
+      rows
   in
   check (Alcotest.list Alcotest.string) "every address, as the service lists them"
     [ "skill://x/guide"; "skill://x/rules" ] uris;

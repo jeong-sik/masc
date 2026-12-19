@@ -243,23 +243,31 @@ let test_natural_vision_routing_and_tool_gating () =
 
   (* Vision-capable runtime: keeper_image_read admitted, keeper_analyze_image hidden *)
   check bool "keeper_image_read admitted on vision runtime" true
-    (Keeper_tools_agent_core.descriptor_admitted Image_input_admitted read_img);
+    (Keeper_tools_agent_core.descriptor_admitted ~attached_service:false Image_input_admitted read_img);
   check bool "keeper_analyze_image hidden on vision runtime" false
-    (Keeper_tools_agent_core.descriptor_admitted Image_input_admitted analyze_img);
+    (Keeper_tools_agent_core.descriptor_admitted ~attached_service:false Image_input_admitted analyze_img);
 
   (* Text-only runtime: keeper_image_read hidden, keeper_analyze_image admitted *)
   check bool "keeper_image_read hidden on text-only runtime" false
-    (Keeper_tools_agent_core.descriptor_admitted Image_input_unavailable read_img);
+    (Keeper_tools_agent_core.descriptor_admitted ~attached_service:false Image_input_unavailable read_img);
   check bool "keeper_analyze_image admitted on text-only runtime" true
-    (Keeper_tools_agent_core.descriptor_admitted Image_input_unavailable analyze_img);
+    (Keeper_tools_agent_core.descriptor_admitted ~attached_service:false Image_input_unavailable analyze_img);
 
   (* Image generation gated independently on generator availability *)
   check bool "keeper_generate_image admitted when generator exists" true
-    (Keeper_tools_agent_core.descriptor_admitted
+    (Keeper_tools_agent_core.descriptor_admitted ~attached_service:false
        ~image_generation_admitted:true Image_input_unavailable gen_img);
   check bool "keeper_generate_image hidden when no generator exists" false
-    (Keeper_tools_agent_core.descriptor_admitted
+    (Keeper_tools_agent_core.descriptor_admitted ~attached_service:false
        ~image_generation_admitted:false Image_input_admitted gen_img);
+
+  (* The document reader is offered only beside a tool of an attached service,
+     whatever the runtime does with images *)
+  let identity_resource = desc_of "keeper_identity_resource" in
+  check bool "keeper_identity_resource hidden when no attached service tool is offered" false
+    (Keeper_tools_agent_core.descriptor_admitted ~attached_service:false Image_input_admitted identity_resource);
+  check bool "keeper_identity_resource offered beside an attached service tool" true
+    (Keeper_tools_agent_core.descriptor_admitted ~attached_service:true Image_input_unavailable identity_resource);
 
   (* PreToolUse admission hook enforces both directions *)
   let check_hook ~accepts_image_input ~tool_name ~expect_skip =

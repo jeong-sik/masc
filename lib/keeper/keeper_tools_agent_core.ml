@@ -36,8 +36,13 @@ type listing_placement =
 
 type image_admission = Image_input_admitted | Image_input_unavailable
 
-let descriptor_admitted ?(image_generation_admitted = true) admission (descriptor : Keeper_tool_descriptor.t) =
+(* [attached_service] says whether the Keeper's turn offers a tool of an
+   attached service. Only then does it offer the one tool that reads such a
+   service's documents. *)
+let descriptor_admitted ?(image_generation_admitted = true) ~(attached_service : bool) admission
+      (descriptor : Keeper_tool_descriptor.t) =
   match descriptor.runtime_handler with
+  | Keeper_tool_descriptor.Tool_identity_resource -> attached_service
   | Keeper_tool_descriptor.Tool_read_image ->
     (match admission with
      | Image_input_admitted -> true

@@ -21,6 +21,7 @@ let reader (handler : Keeper_tool_descriptor.runtime_handler) =
   | Tool_artifact_read
   | Tool_skill_validate
   | Tool_identity_link
+  | Tool_identity_resource
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish | Tool_skill_update
   | Tool_workspace_memory_read
   | Tool_memory_search

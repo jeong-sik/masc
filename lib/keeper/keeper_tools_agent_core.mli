@@ -77,9 +77,13 @@ type image_admission = Image_input_admitted | Image_input_unavailable
 
 val descriptor_admitted :
   ?image_generation_admitted:bool ->
+  attached_service:bool ->
   image_admission ->
   Keeper_tool_descriptor.t ->
   bool
+(** [attached_service] says whether the Keeper's turn offers a tool of an
+    attached service. Only then does it offer the one tool that reads such a
+    service's documents. *)
 (** One typed descriptor rule for constructing and independently checking a
     candidate's model surface:
     - [Tool_read_image] requires [Image_input_admitted];

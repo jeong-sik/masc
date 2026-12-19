@@ -374,6 +374,7 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 - #60751 전의 base 이미지에는 ImageMagick 이 없다. 모델이 아는 `convert`·`magick` 는 없고, 있는 도구는 제각각 부르는 법을 알아야 한다. `python3-cairosvg` 는 `cairosvg` 명령을 넣지 않아 `python3 -m cairosvg` 로 불러야 한다(2026-12-19 측정).
 - `ocaml` 이미지의 Dockerfile 에는 ffmpeg·Pillow·CairoSVG·ImageMagick 가 없다(`sandbox-images/ocaml/Dockerfile:27-74`). 바닥 이미지에 있는지는 보지 않았다.
 - `network_mode = "none"` 인 샌드박스는 주소를 받지 못한다. `enableBase64Response` 로 화면은 모델에게 가지만 바이트는 샌드박스에 남지 않는다.
+- `remote_ssh` Keeper 는 샌드박스 이미지를 쓰지 않는다. 셸 명령은 끝점 호스트에서 돌고 도구는 그 호스트 것을 쓴다. base 이미지에 넣은 도구는 거기에 없다. 끝점 호스트에 `imagemagick librsvg2-bin` 을 직접 넣어야 하고, 호스트마다 있는 도구가 다르다. 위 표의 `curl`·`convert` 행은 docker·microVM Keeper 에만 그대로 된다. Keeper 의 비밀 env 는 끝점의 `env_allowlist` 에 적힌 이름만 명령과 함께 간다(#60845, `docs/operations/ssh-endpoints-runbook.md`).
 
 **[결정]** base 이미지에 ImageMagick 을 넣는다.
 

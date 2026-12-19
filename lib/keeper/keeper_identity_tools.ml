@@ -776,9 +776,41 @@ type account_choice =
   | Only of Keeper_oauth_account.t
   | Named_by_call of Keeper_oauth_account.t * Keeper_oauth_account.t list
 
+(* The argument a {!Named_by_call} call takes and masc removes before the
+   call is approved or sent. *)
+let account_parameter = "account"
+
 let choice_accounts = function
   | Only account -> [ account ]
   | Named_by_call (first, rest) -> first :: rest
+;;
+
+(* Which account a call names in its [account] argument. A call offered with
+   several accounts takes the one it names, and names it even when one of
+   them is left. A call with one account takes no such argument, but a model
+   that saw several in an earlier turn may still send one: naming the one
+   account is accepted, and naming another is refused rather than sent as
+   this one. *)
+let account_named_by (choice : account_choice) name =
+  let accounts = choice_accounts choice in
+  let names = String.concat ", " (List.map Keeper_oauth_account.to_string accounts) in
+  let named name =
+    match
+      List.find_opt
+        (fun account -> String.equal (Keeper_oauth_account.to_string account) name)
+        accounts
+    with
+    | Some account -> Ok account
+    | None ->
+      Error
+        (Printf.sprintf "%s %S is not one this tool can use; name one of: %s" account_parameter name
+           names)
+  in
+  match choice, name with
+  | Only account, None -> Ok account
+  | Only _, Some name | Named_by_call _, Some name -> named name
+  | Named_by_call _, None ->
+    Error (Printf.sprintf "%s is required; name one of: %s" account_parameter names)
 ;;
 
 type offered_tool = {
@@ -933,9 +965,67 @@ let external_blob_mime declared =
    that one is the budget of a head-and-tail preview. *)
 let stored_reply_head_bytes = 4096
 
+(* Injected transports are a test's. Production builds bounded ones from a
+   clock: the one given, else the process's. [None] when the process has no
+   clock: such a process cannot bound a request and makes none. *)
+let clocked_transports ?transports ?clock () =
+  match transports with
+  | Some transports -> Some (transports, None)
+  | None ->
+    (match
+       (match clock with
+        | Some clock -> Some clock
+        | None -> Eio_context.get_clock_opt ())
+     with
+     | Some clock -> Some (http_transports ~clock, Some clock)
+     | None -> None)
+;;
+
+(* A call or a read with no clock to bound it is a precondition failure like
+   a missing credential, and the model is told it is deterministic. The clock
+   is returned for the operator input a call may need. *)
+let resolve_transports ?transports ?clock () =
+  match clocked_transports ?transports ?clock () with
+  | Some (transports, clock) -> Ok (transports, clock)
+  | None -> Error (Precondition "this process has no clock to bound the call with; nothing was sent")
+;;
+
+let read_transports ?transports ?clock () =
+  match clocked_transports ?transports ?clock () with
+  | Some (transports, _) -> Ok transports
+  | None -> Error "this process has no clock to bound the read with; nothing was sent"
+;;
+
 (* Raw received data belongs to the execution trace, never the model view.
    Register each durable root immediately, including when later projection fails. *)
-let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts answer =
+(* What a producer uses to describe a failure of its own kind. The stores are
+   the ones the success path writes through, so a failure's words are held to
+   the same inline ceiling as an answer. *)
+type failure_tools =
+  { failed_with :
+      recoverable:bool ->
+      error_class:Agent_core.Types.tool_error_class option ->
+      compose:(string -> string) -> string -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result
+  ; scope_failure :
+      post_send:bool -> credential:credential_place -> Mcp_client.scope_challenge ->
+      (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result
+  ; failed :
+      recoverable:bool ->
+      error_class:Agent_core.Types.tool_error_class option ->
+      string -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result
+  }
+
+(* The model's view of one received answer and its projection, whatever
+   producer asked for it. The received bytes are stored durably before
+   anything is projected; the inline ceiling, the stored artifact, the head
+   block and the audience filtering are one code path for a tool call and
+   for a read of a document. How a failure is described is the producer's:
+   a tool call has an effect whose outcome may be unknown, a read has
+   none. {!call_failure} and {!read_failure} are the two. *)
+let project (type e) ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts
+      ~(describe_failure : failure_tools -> e -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result)
+      ~(describe_retained_failure : failure_tools -> string -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result)
+      (answer : (Mcp_client.tool_result, e) result) =
   let roots = ref [] in
   let model_artifact = ref None in
   let shared_images = ref [] in
@@ -971,11 +1061,8 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
         (compose (Printf.sprintf "[the service's %d-byte reply could not be stored: %s]"
           (String.length remote) detail))
   in
-  let received_failure detail =
-    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
-      ("the service returned an answer, but its model projection could not be retained: "
-       ^ detail ^ "; the effect is unknown, so check its state before retrying")
-  in
+  (* An answer that came back and could not be kept or projected. What that
+     means is the producer's: a call may have had an effect, a read has none. *)
   let scope_failure ~post_send ~credential (challenge : Mcp_client.scope_challenge) =
     let guidance =
       match credential with
@@ -1010,6 +1097,8 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
     | None ->
       failed ~recoverable:false ~error_class base
   in
+  let tools = { failed_with; scope_failure; failed } in
+  let received_failure detail = describe_retained_failure tools detail in
   let tool_result = match answer with
   | Ok (result : Mcp_client.tool_result) ->
     let raw = `Assoc
@@ -1122,30 +1211,39 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                      | Some _ -> Keeper_mcp_view.stored ~marker:content projection.shared_view);
                    shared_images := projection.shared_images;
                    Ok { Agent_core.Types.content; content_blocks; _meta = None })))
-  | Error (Input_stopped reason) ->
-    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown) (stopped_message reason)
-  | Error (Precondition message) ->
-    failed_with ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+  | Error error -> describe_failure tools error
+  in
+  { tool_result; model_artifact = !model_artifact; shared_view = !shared_view; shared_images = !shared_images }
+;;
+
+(* How a failed tool call reaches the model. The proof
+   {!call_proof_of_call_error} reads from the error decides whether an effect
+   may have begun, so the words differ where it may have and where it did
+   not. *)
+let call_failure (tools : failure_tools) (call_error : call_error) = match call_error with
+  | Input_stopped reason ->
+    tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown) (stopped_message reason)
+  | Precondition message ->
+    tools.failed_with ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
       ~compose:Fun.id message
-  | Error (Transient_precondition message) ->
-    failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Transient)
+  | Transient_precondition message ->
+    tools.failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Transient)
       ~compose:Fun.id message
-  | Error (Session_record_unwritten message) ->
-    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic) message
-  | Error (Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _; _ }) ->
-    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
+  | Session_record_unwritten message ->
+    tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic) message
+  | Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _; _ } ->
+    tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
       "the service returned an authorization error after the request was sent; the effect may have occurred, so check its state before retrying"
-  | Error (Mcp { phase = Session_open; error = Mcp_client.Unauthorized _; credential })
-  | Error
-      (Mcp
-         { phase = (Session_open | Tool_call)
-         ; error = Mcp_client.Before_tool_call (Mcp_client.Unauthorized _)
-         ; credential
-         }) ->
+  | Mcp { phase = Session_open; error = Mcp_client.Unauthorized _; credential }
+  | Mcp
+      { phase = (Session_open | Tool_call)
+      ; error = Mcp_client.Before_tool_call (Mcp_client.Unauthorized _)
+      ; credential
+      } ->
     (* Not something the model can fix by trying again. Whoever attached
        this Keeper has to attach it again, or log in again where the login
        lives. *)
-    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+    tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
       (match credential with
        | This_host ->
          "this keeper's credential for that service is no longer accepted; attach \
@@ -1153,7 +1251,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
        | Keeper_endpoint ->
          "the service no longer accepts the GitHub login on this keeper's \
           Remote_ssh endpoint; log in again on that endpoint")
-  | Error (Mcp { error = Mcp_client.Http _ as error; credential; _ } as call_error) ->
+  | Mcp { error = Mcp_client.Http _ as error; credential; _ } as call_error ->
     (match Mcp_client.insufficient_scope_challenge error with
      | Some challenge ->
        let post_send =
@@ -1161,15 +1259,15 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
          | Effect_never_began -> false
          | Outcome_unknown -> true
        in
-       scope_failure ~post_send ~credential challenge
+       tools.scope_failure ~post_send ~credential challenge
      | None ->
        let detail = Mcp_client.error_to_string error in
        (match call_proof_of_call_error call_error with
         | Effect_never_began ->
-          failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
+          tools.failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
             ~compose:Fun.id detail
         | Outcome_unknown ->
-          failed_with
+          tools.failed_with
             ~recoverable:false
             ~error_class:(Some Agent_core.Types.Unknown)
             ~compose:(fun detail ->
@@ -1178,60 +1276,56 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                  is unknown: read the service's state before sending it again"
                 detail)
             detail))
-  | Error
-      (Mcp
+  | Mcp
          { phase = (Session_open | Tool_call)
          ; error = Mcp_client.Before_tool_call (Mcp_client.Http _ as inner)
          ; credential
-         }) ->
+         } ->
     (match Mcp_client.insufficient_scope_challenge inner with
-     | Some challenge -> scope_failure ~post_send:false ~credential challenge
+     | Some challenge -> tools.scope_failure ~post_send:false ~credential challenge
      | None ->
-       failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
+       tools.failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
          ~compose:(fun detail -> "the tool request was not sent: " ^ detail)
          (Mcp_client.error_to_string inner))
-  | Error (Mcp { error = Mcp_client.Input_required _; _ }) ->
-    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
+  | Mcp { error = Mcp_client.Input_required _; _ } ->
+    tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
       "the service requires additional input; this operation has not completed and may already have applied effects, so check its state before starting it again"
-  | Error (Mcp { error = Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed as error; _ }) ->
-    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+  | Mcp { error = Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed as error; _ } ->
+    tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
       (Mcp_client.error_to_string error
        ^ ". Refresh the service catalog and authorize a new request.")
-  | Error (Mcp { error = Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog as error; _ }) ->
-    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+  | Mcp { error = Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog as error; _ } ->
+    tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
       (Mcp_client.error_to_string error
        ^ ". Refresh the service catalog and choose an available tool.")
   (* Neither left, so the effect never began. Only an [Unsent] one can work
      without someone fixing the endpoint first. Matched before the generic
      arm below, which would call both worth retrying. *)
-  | Error
-      (Mcp
+  | Mcp
          { error =
              (Mcp_client.Unsendable _ | Mcp_client.Before_tool_call (Mcp_client.Unsendable _))
              as error
          ; _
-         }) ->
-    failed_with ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+         } ->
+    tools.failed_with ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
       ~compose:Fun.id (Mcp_client.error_to_string error)
-  | Error
-      (Mcp
+  | Mcp
          { error = (Mcp_client.Unsent _ | Mcp_client.Before_tool_call (Mcp_client.Unsent _)) as error
          ; _
-         }) ->
-    failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Transient)
+         } ->
+    tools.failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Transient)
       ~compose:Fun.id (Mcp_client.error_to_string error)
-  | Error (Mcp { error = Mcp_client.Before_tool_call error; _ }) ->
-    failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
+  | Mcp { error = Mcp_client.Before_tool_call error; _ } ->
+    tools.failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
       ~compose:(fun detail -> "the tool request was not sent: " ^ detail)
       (Mcp_client.error_to_string error)
-  | Error
-      (Mcp
+  | Mcp
          { error =
              ( Mcp_client.Transport _ | Mcp_client.Rpc _
              | Mcp_client.Malformed _ | Mcp_client.Tool_schema_changed
              | Mcp_client.Tool_not_in_catalog ) as error
          ; _
-         } as call_error) ->
+         } as call_error ->
     let detail = Mcp_client.error_to_string error in
     let error_class =
       match error with
@@ -1245,10 +1339,10 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
        Use the same transport evidence that replay uses. *)
     (match call_proof_of_call_error call_error with
      | Effect_never_began ->
-       failed_with ~recoverable:true ~error_class:(Some error_class)
+       tools.failed_with ~recoverable:true ~error_class:(Some error_class)
          ~compose:Fun.id detail
      | Outcome_unknown ->
-       failed_with
+       tools.failed_with
          ~recoverable:false
          ~error_class:(Some Agent_core.Types.Unknown)
          ~compose:(fun detail ->
@@ -1257,8 +1351,185 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
               is unknown: read the service's state before sending it again"
              detail)
          detail)
+
+(* The model's view of one call. A transport or server failure is
+   recoverable only when the failure proves the effect never began
+   ({!effect_disposition_of_call_error}). An unknown outcome is not
+   recoverable merely because the remote tool claims to be read-only.
+
+   Received content, structured content and error flag are stored durably
+   before projection. [retain_artifacts] registers every stored root with
+   the exact execution owner; raw result references never enter model text
+   or metadata. Audience filtering and native media projection are shared
+   with replay. Native images require [accepts_image_input] and a supported
+   MIME type. Other media become individually readable durable byte artifacts,
+   owned by a public manifest containing only references this producer created.
+   External declarations of either internal manifest or private receipt MIME
+   are stored as ordinary binary bytes; their original MIME stays in the
+   description and raw receipt and grants no retention authority.
+   An exact manifest marker remains in both the fallback and authoritative
+   blocks, so history alone retains those children after execution logs retire.
+   A tool-reported error uses byte references for all visible media because
+   its error carrier has no native blocks. Original MIME values stay in the
+   model-facing descriptions. Text exceeding [inline_ceiling_bytes] becomes a reference to
+   only model-visible text, present in both the summary and authoritative
+   blocks beside native media. Storage or projection failure after receipt
+   is nonrecoverable with unknown effect, never proof that the call had no
+   effect. Transport error retry safety keeps its phase-based contract. *)
+let call_retained_failure (tools : failure_tools) detail =
+  tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
+    ("the service returned an answer, but its model projection could not be retained: "
+     ^ detail ^ "; the effect is unknown, so check its state before retrying")
+;;
+
+let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts answer =
+  project ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts
+    ~describe_failure:call_failure ~describe_retained_failure:call_retained_failure answer
+;;
+
+(* Why a read of an attached provider's documents did not answer. A read
+   changes nothing on the service, so none of these carries an effect or an
+   outcome to keep. *)
+type read_error =
+  | Read_refused of string
+      (** No read was sent, and the same call will not answer until something
+          outside it changes: this process has no clock to bound the request
+          with, this Keeper holds no credential the service takes, or the
+          service publishes no resources. Learning the last one opens a
+          session, which is a request of its own. *)
+  | Read_unavailable of string
+      (** No read was sent, for a reason a later attempt may clear: a network
+          blip, or a 5xx or 429 from the token endpoint while renewing. *)
+  | Read_failed of { error : Mcp_client.error; credential : credential_place }
+      (** The session did not open, the service answered and said no, or its
+          answer could not be read. Which request failed is not kept: a read
+          has no outcome to preserve, so one failure means the same before
+          and after the request. *)
+
+(* How a failed read reaches the model. No failure speaks of an effect or of
+   a state to check: a read changes nothing on the service, so sending it
+   again is always safe. [recoverable] says whether the same call can answer
+   later. *)
+let read_failure (tools : failure_tools) (read_error : read_error) =
+  match read_error with
+  | Read_refused message ->
+    tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic) message
+  | Read_unavailable message ->
+    tools.failed ~recoverable:true ~error_class:(Some Agent_core.Types.Transient) message
+  (* Not something the model can fix by trying again. Whoever attached this
+     Keeper has to attach it again, or log in again where the login lives.
+     The one renewal a refused credential allows was already tried. *)
+  | Read_failed { error = Mcp_client.Unauthorized _; credential } ->
+    tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+      (match credential with
+       | This_host ->
+         "this keeper's credential for that service is no longer accepted; attach \
+          it again"
+       | Keeper_endpoint ->
+         "the service no longer accepts the GitHub login on this keeper's \
+          Remote_ssh endpoint; log in again on that endpoint")
+  | Read_failed { error = Mcp_client.Http _ as error; credential } ->
+    (match Mcp_client.insufficient_scope_challenge error with
+     | Some challenge -> tools.scope_failure ~post_send:false ~credential challenge
+     | None ->
+        tools.failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
+          ~compose:Fun.id (Mcp_client.error_to_string error))
+  | Read_failed { error = Mcp_client.Transport _ | Mcp_client.Unsent _ as error } ->
+    tools.failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Transient)
+      ~compose:Fun.id (Mcp_client.error_to_string error)
+  | Read_failed
+      { error =
+          ( Mcp_client.Unsendable _ | Mcp_client.Rpc _ | Mcp_client.Input_required _
+          | Mcp_client.Tool_schema_changed | Mcp_client.Tool_not_in_catalog
+          | Mcp_client.Malformed _ | Mcp_client.Before_tool_call _ ) as error
+      ; _
+      } ->
+    tools.failed_with ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+      ~compose:Fun.id (Mcp_client.error_to_string error)
+
+(* The same moment for a read: the document came back and could not be kept
+   or read. Nothing was changed on the service, so the words speak of no
+   effect and of no state to check. *)
+and read_retained_failure (tools : failure_tools) detail =
+  tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
+    ("the service returned a document, but it could not be kept or read: " ^ detail
+     ^ "; nothing was changed on the service")
+;;
+
+(* A [resources/read] answer in the shape {!project} reads. Every item
+   becomes the embedded resource block MCP defines for it, with its address,
+   media type and annotations: the document is named to the model, the
+   service's audience mark on it is kept ({!Keeper_mcp_content} reads it as
+   it reads one on a tool answer), and a blob no runtime shows natively is
+   kept as a byte artifact under its own address. The answer is not an error
+   and carries no structured content. [text] is empty and the output contract
+   the empty one: nothing on this path reads either. *)
+let read_answer_of_contents (contents : Mcp_client_offer.contents list) : Mcp_client.tool_result =
+  let mime_type = function
+    | None -> []
+    | Some mime_type -> [ "mimeType", `String mime_type ]
   in
-  { tool_result; model_artifact = !model_artifact; shared_view = !shared_view; shared_images = !shared_images }
+  let annotations = function
+    | None -> []
+    | Some annotations -> [ "annotations", annotations ]
+  in
+  let embedded = function
+    | Mcp_client_offer.Text { uri; mime_type = mime; text; annotations = marks } ->
+      `Assoc ([ "uri", `String uri; "text", `String text ] @ mime_type mime @ annotations marks)
+    | Mcp_client_offer.Blob { uri; mime_type = mime; base64; annotations = marks } ->
+      `Assoc ([ "uri", `String uri; "blob", `String base64 ] @ mime_type mime @ annotations marks)
+  in
+  { Mcp_client.is_error = false
+  ; text = ""
+  ; contract = Mcp_output_contract.empty
+  ; content = `List (List.map (fun resource -> `Assoc [ "type", `String "resource"; "resource", embedded resource ]) contents)
+  ; structured_content = None
+  }
+;;
+
+(* A [resources/list] answer in the same shape: one text block holding every
+   address as JSON, so an address is copied exactly. *)
+let read_answer_of_listing (resources : Mcp_client_offer.resource list) : Mcp_client.tool_result =
+  let optional key = function None -> [] | Some value -> [ key, `String value ] in
+  let row (resource : Mcp_client_offer.resource) =
+    `Assoc
+      ([ "uri", `String resource.uri; "name", `String resource.name ]
+       @ optional "title" resource.title
+       @ optional "description" resource.description
+       @ optional "mimeType" resource.mime_type)
+  in
+  { Mcp_client.is_error = false
+  ; text = ""
+  ; contract = Mcp_output_contract.empty
+  ; content =
+      `List
+        [ `Assoc
+            [ "type", `String "text"
+            ; "text", `String (Yojson.Safe.to_string (`List (List.map row resources)))
+            ]
+        ]
+  ; structured_content = None
+  }
+;;
+
+(* What a read asks of an attached provider. *)
+type read =
+  | List_documents
+      (** every document address the provider publishes *)
+  | Read_document of { uri : string }
+      (** the document at one address, named by the provider or by one of its tools *)
+
+(* The model's view of one read. The received answer and the document are
+   kept and shown the way a tool answer is ({!tool_result_of_call}): held to
+   [inline_ceiling_bytes], stored with its beginning as a block of its own
+   when it is longer, filtered by audience. Only the failure differs. A read
+   sends no media natively to the model: this path does not know which
+   runtime the lane froze, so a document that is an image is a byte artifact
+   the model reads by its address. *)
+let tool_result_of_read ~base_path ~inline_ceiling_bytes ~retain_artifacts answer =
+  project ~base_path ~inline_ceiling_bytes ~accepts_image_input:false ~retain_artifacts
+    ~describe_retained_failure:read_retained_failure
+    ~describe_failure:read_failure answer
 ;;
 
 let store_tokens ~base_path ~keeper_name ~(provider : Provider.t) ~account
@@ -1529,15 +1800,34 @@ let invoke ~observation ~input ~attachment ~presented ~config ~keeper_name ~prov
     |> Result.map_error (fun error -> Mcp_client.Initial_failure error)
 ;;
 
-let run_call_once ~input ~attachment ~transports ~(config : Workspace.config) ~keeper_name
-      ~(provider : Provider.t) ~remote_name ~arguments ~catalog_authority () =
+(* How the session path reports its own failures in a producer's error type.
+   A tool call keeps the phase apart, because replay reads it as the effect's
+   disposition. A read has no effect to keep. [refused_credential] says that
+   an error is a 401 which one renewal may clear. *)
+type 'e session_errors =
+  { precondition : string -> 'e
+  ; transient_precondition : string -> 'e
+  ; session_open : Mcp_client.error -> credential_place -> 'e
+  ; refused_credential : 'e -> bool
+  }
+
+(* One session as this Keeper's account at a provider, with [request] run on
+   it once. The credential is renewed first when its stored expiry is inside
+   the declaration's window. The session is then opened with whatever is
+   presented after that, and [request] receives it with the attachment that
+   stayed current. That ending attachment is returned beside the outcome: a
+   proactive renewal publishes a new credential revision, so a forced renewal
+   that follows has to start from the ending attachment. The one captured
+   before is no longer current then, and a refresh asked through it is
+   refused as superseded. *)
+let session_once (type e) ~(errors : e session_errors) ~attachment ~transports
+      ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) ~request () =
   let base_path = config.Workspace.base_path in
   let { token_post; discover; _ } = transports in
   let ready =
     let* presented =
-      Result.map_error (fun message -> Precondition message)
-        (presented_for ~config ~keeper_name ~provider ~account:(account_of attachment))
-    in
+      Result.map_error errors.precondition
+        (presented_for ~config ~keeper_name ~provider ~account:(account_of attachment)) in
     match presented with
     (* gh on the endpoint owns that login, and a no-credential server has
        none; either way this host holds nothing to renew. *)
@@ -1545,9 +1835,10 @@ let run_call_once ~input ~attachment ~transports ~(config : Workspace.config) ~k
     | Bearer stored_token ->
       Result.map
         (fun (credential : credential) -> Bearer credential.access_token, credential.attachment)
-        (Result.map_error (function
-           | Renew_permanent message -> Precondition message
-           | Renew_transient message -> Transient_precondition message)
+        (Result.map_error
+           (function
+             | Renew_permanent message -> errors.precondition message
+             | Renew_transient message -> errors.transient_precondition message)
            (renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider
              (* [Time_compat.now] rather than the raw clock: masc reads time
                 through one module so a deterministic boundary has one place to
@@ -1556,16 +1847,115 @@ let run_call_once ~input ~attachment ~transports ~(config : Workspace.config) ~k
              ~now:(Time_compat.now ()) ~access_token:stored_token ()))
   in
   match ready with
-  | Error error -> Error error, attachment
+  | Error error -> (Error error, attachment)
   | Ok (presented, attachment) ->
-    let credential = credential_place_of presented in
-    let result =
-      match connect_presented ~transports ~provider presented with
-      (* A session that never came up carries proof the call was not sent;
-         an error after [call_tool] does not, and the two must stay apart
-         because replay reads the phase as the effect's disposition. *)
-      | Error error -> Error (Mcp { phase = Session_open; error; credential })
-      | Ok (client, post) -> (
+    (match connect_presented ~transports ~provider presented with
+     (* A session that never came up carries proof the request was not sent.
+        An error after the request was handed to the transport does not, and
+        a tool call keeps the two apart because replay reads the phase as the
+        effect's disposition. *)
+     | Error error -> (Error (errors.session_open error (credential_place_of presented)), attachment)
+     | Ok (client, post) -> (request ~attachment ~presented ~client ~post, attachment))
+;;
+
+(* [session_once], and once more after a forced renewal when the service
+   refused the credential where one renewal may clear it. A tool call is sent
+   again only when the refusal proves it was not sent: a 401 from the tool
+   request itself has an unknown outcome and cannot authorize a replay. A read
+   is sent again whatever came back with the 401, because it has no outcome
+   to keep. gh owns its login and rewrites its own file, a no-credential
+   server that answers 401 wants a credential its declaration does not name,
+   and an operator's bearer is replaced by the operator, not by masc: none of
+   them is renewed. *)
+let with_session (type e) ~(errors : e session_errors) ~transports ~(config : Workspace.config)
+      ~keeper_name ~(provider : Provider.t) ~account
+      ~(request :
+          attachment:Keeper_oauth_pending.attachment ->
+          presented:presented -> client:Mcp_client.t -> post:Mcp_client.post -> (_, e) result)
+      () =
+  let base_path = config.Workspace.base_path in
+  let once attachment =
+    session_once ~errors ~attachment ~transports ~config ~keeper_name ~provider ~request () in
+  match Provider.accepts_account provider account with
+  (* gh's one login would answer for any name: refused, not sent as it. *)
+  | Error reason -> Error (errors.precondition reason)
+  | Ok () ->
+    let attachment =
+      Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
+        ~keeper:keeper_name ~provider_id:provider.id ~account in
+    match once attachment with
+    | (Ok answer, _) -> Ok answer
+    | (Error error, attachment) ->
+        (* The attachment the first attempt ended with, not the one it
+           captured: when its first step renewed the credential, only that
+           one is still current. *)
+        if not (errors.refused_credential error) then Error error
+        else
+          match provider.Provider.credential_source with
+          | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> Error error
+          | Provider.Oauth_exchange ->
+            (match
+               force_refresh ~attachment ~token_post:transports.token_post
+                 ~discover:transports.discover ~base_path ~keeper_name ~provider
+                 ~now:(Time_compat.now ()) ()
+             with
+             | Error _ -> Error error
+             | Ok credential -> fst (once credential.attachment))
+;;
+
+(* A tool call's failures on the session path. [refused_credential] splits a
+   call's outcomes as [run_call] always did: a 401 before the tool was sent
+   can refresh and retry, and every other outcome is returned as it is. *)
+let call_session_errors : call_error session_errors =
+  { precondition = (fun message -> Precondition message)
+  ; transient_precondition = (fun message -> Transient_precondition message)
+  ; session_open = (fun error credential -> Mcp { phase = Session_open; error; credential })
+  ; refused_credential =
+      (function
+        | Mcp { phase = Session_open; error = Mcp_client.Unauthorized _; _ }
+        | Mcp { error = Mcp_client.Before_tool_call (Mcp_client.Unauthorized _); _ } -> true
+        | Input_stopped _ | Precondition _ | Transient_precondition _ | Session_record_unwritten _ ->
+          false
+        | Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _; _ } -> false
+        | Mcp
+            { phase = (Session_open | Tool_call)
+            ; error =
+                ( Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
+                | Mcp_client.Http _ | Mcp_client.Rpc _ | Mcp_client.Malformed _
+                | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
+                | Mcp_client.Tool_not_in_catalog | Mcp_client.Before_tool_call _ )
+            } -> false)
+  }
+;;
+
+(* A call reads the token and connects independently rather than holding a
+   connection for the turn. Bound calls read the current catalog and check
+   its schema and hint against the approval before sending a tool request. *)
+let run_call ~transports ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) ~account ~remote_name ~arguments
+      ?(catalog_authority = Mcp_client.Unbound) ?input_clock () =
+  let base_path = config.Workspace.base_path in
+  match Provider.accepts_account provider account with
+  (* Asked here too, before the operator who may answer the service's
+     question is looked for: an account this provider refuses is refused
+     first, as it was before the session path was shared. *)
+  | Error reason -> Error (Precondition reason)
+  | Ok () ->
+    let* input =
+      match input_clock, catalog_authority with
+      | Some clock, Mcp_client.Bound (Some _) ->
+        let fingerprint = provider_authority_sha256 provider in
+        let declared () =
+          match Keeper_oauth_declarations.find provider.id with
+          | Some (Declared current) -> String.equal fingerprint (provider_authority_sha256 current)
+          | Some (Unreadable _) | None -> false in
+        (match Keeper_mcp_pending.host ~clock ~base_path ~keeper:keeper_name ~provider ~account
+                 ~tool:remote_name ~arguments ~declared with
+         | Some host -> Ok (Some host)
+         | None -> Error (Precondition "the Keeper owner or service origin is no longer available"))
+      | None, _ | Some _, (Unbound | Bound None) -> Ok None
+    in
+    with_session ~errors:call_session_errors ~transports ~config ~keeper_name ~provider ~account
+      ~request:(fun ~attachment ~presented ~client ~post ->
         (* The call may read tools/list. A later refresh owns any newer result,
            even if this call returns from that read last. *)
         let observation = ref (Keeper_oauth_pending.observe_catalog attachment) in
@@ -1599,74 +1989,52 @@ let run_call_once ~input ~attachment ~transports ~(config : Workspace.config) ~k
           Error (Input_stopped reason)
         | Error (Mcp_client.Initial_failure error) ->
           Option.iter reconcile (stale_catalog_sign error);
-          Error (Mcp { phase = Tool_call; error; credential }))
-    in
-    result, attachment
+          Error (Mcp { phase = Tool_call; error; credential = credential_place_of presented }))
+      ()
 ;;
 
-(* A 401 before the tool was sent can refresh and retry. A 401 from the tool
-   request itself has an unknown outcome and cannot authorize a replay. *)
-let run_call ~transports ~(config : Workspace.config) ~keeper_name
-      ~(provider : Provider.t) ~account ~remote_name ~arguments
-      ?(catalog_authority = Mcp_client.Unbound) ?input_clock () =
-  match Provider.accepts_account provider account with
-  (* gh's one login would answer for any name: refused, not sent as it. *)
-  | Error reason -> Error (Precondition reason)
-  | Ok () ->
-  let base_path = config.Workspace.base_path in
-  let attachment =
-    Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
-      ~keeper:keeper_name ~provider_id:provider.id ~account
-  in
-  let* input =
-    match input_clock, catalog_authority with
-    | Some clock, Mcp_client.Bound (Some _) ->
-      let fingerprint = provider_authority_sha256 provider in
-      let declared () =
-        match Keeper_oauth_declarations.find provider.id with
-        | Some (Declared current) -> String.equal fingerprint (provider_authority_sha256 current)
-        | Some (Unreadable _) | None -> false in
-      (match Keeper_mcp_pending.host ~clock ~base_path ~keeper:keeper_name ~provider ~account
-               ~tool:remote_name ~arguments ~declared with
-       | Some host -> Ok (Some host)
-       | None -> Error (Precondition "the Keeper owner or service origin is no longer available"))
-    | None, _ | Some _, (Unbound | Bound None) -> Ok None
-  in
-  let result, attachment =
-    run_call_once ~input ~attachment ~transports ~config ~keeper_name ~provider
-      ~remote_name ~arguments ~catalog_authority ()
-  in
-  match result with
-  | (Error (Mcp { phase = Session_open; error = Mcp_client.Unauthorized _; _ })
-    | Error (Mcp { error = Mcp_client.Before_tool_call (Mcp_client.Unauthorized _); _ })) as unauthorized -> (
-    match provider.Provider.credential_source with
-    (* gh owns this credential and rewrites its own file; masc holds no refresh
-       token to spend, so a 401 here is genuinely re-attach. A no-credential
-       server that answers 401 wants a credential its declaration does not
-       name, which no refresh can supply either. An operator's bearer is
-       replaced by the operator, not by masc. *)
-    | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> unauthorized
-    | Provider.Oauth_exchange -> (
-      match
-        force_refresh ~attachment ~token_post:transports.token_post ~discover:transports.discover
-          ~base_path ~keeper_name ~provider ~now:(Time_compat.now ()) ()
-      with
-      | Error _ -> unauthorized
-      | Ok credential ->
-        fst (run_call_once ~input ~attachment:credential.attachment ~transports ~config ~keeper_name ~provider
-          ~remote_name ~arguments ~catalog_authority ())))
-  | (Ok _ | Error (Precondition _ | Transient_precondition _ | Session_record_unwritten _
-                  | Input_stopped _)
-    | Error (Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _; _ })
-    | Error (Mcp { phase = (Session_open | Tool_call)
-                 ; error = (Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
-                           | Mcp_client.Http _ | Mcp_client.Rpc _
-                           | Mcp_client.Malformed _ | Mcp_client.Input_required _
-                           | Mcp_client.Tool_schema_changed | Mcp_client.Tool_not_in_catalog
-                           | Mcp_client.Before_tool_call _)
-                 ; _ })) as other -> other
+(* A read's failures on the session path. A refused credential is renewed and
+   the read sent again wherever the 401 came from: nothing was changed, so
+   there is no outcome to keep. *)
+let read_session_errors : read_error session_errors =
+  { precondition = (fun message -> Read_refused message)
+  ; transient_precondition = (fun message -> Read_unavailable message)
+  ; session_open = (fun error credential -> Read_failed { error; credential })
+  ; refused_credential =
+      (function
+        | Read_failed { error = Mcp_client.Unauthorized _ } -> true
+        | Read_refused _ | Read_unavailable _ -> false
+        | Read_failed
+            { error =
+                ( Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
+                | Mcp_client.Http _ | Mcp_client.Rpc _ | Mcp_client.Input_required _
+                | Mcp_client.Tool_schema_changed | Mcp_client.Tool_not_in_catalog
+                | Mcp_client.Malformed _ | Mcp_client.Before_tool_call _ )
+            } -> false)
+  }
 ;;
 
+(* One read of an attached provider's documents, as this Keeper's account
+   there. The session is the one a tool call opens, with the same renewal. A
+   server that did not declare [resources] is asked nothing but the session:
+   opening it is how masc learns that, and the read itself is not sent. *)
+let run_read ~transports ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) ~account
+      (read : read) () =
+  with_session ~errors:read_session_errors ~transports ~config ~keeper_name ~provider ~account
+    ~request:(fun ~attachment:_ ~presented ~client ~post ->
+      (match Mcp_client.offers client with
+       | { Mcp_client_offer.resources = false; _ } ->
+         Error (Read_refused "that service publishes no resources")
+       | { Mcp_client_offer.resources = true; _ } ->
+         (match read with
+          | Read_document { uri } ->
+            Mcp_client.read_resource ~post client ~uri |> Result.map read_answer_of_contents
+          | List_documents ->
+            Mcp_client.list_resources ~post client |> Result.map read_answer_of_listing)
+         |> Result.map_error (fun error ->
+             Read_failed { error; credential = credential_place_of presented })))
+    ()
+;;
 let with_fresh_bearer_token ~transports ~(config : Workspace.config) ~keeper_name
       ~(provider : Provider.t) ~account ~now f =
   let* () = Provider.accepts_account provider account in
@@ -1811,8 +2179,6 @@ let prepare_catalog_watch ~(post : Mcp_client.post) ~config ~keeper_name
         ~on_event:(fun event -> current () && on_event event)
   in
   Ok { current; listen }
-
-let account_parameter = "account"
 
 let schema_takes_account = function
   | `Assoc fields ->
@@ -1970,77 +2336,229 @@ let agent_tools_of_accounts ~(provider : Provider.t) catalogs =
   |> offering_of
 ;;
 
-let for_turn ~base_path ~keeper_name =
-  (* Read once for the turn, not once per provider. An unreadable switch
-     store marks every declared provider unusable rather than offering
-     tools an operator may have turned off — the same reading the store
-     itself gives an unreadable file. *)
-  let switched_off =
-    Keeper_identity_switch.disabled_providers_for_keeper ~base_path ~keeper_name
+(* A declared service this Keeper is attached to, as a turn found it. *)
+type attached_service = {
+  provider : Provider.t;
+  choice : account_choice;
+      (** The accounts this Keeper holds at the service, read whether their
+          catalogs read or not. One account or several is this listing's
+          count, not the count of catalogs that read: with one of two
+          unreadable, a call meant for it must still name an account rather
+          than go to the other. *)
+  catalogs : (Keeper_oauth_account.t * catalog) list;
+      (** The accounts whose catalog reads, in account order. *)
+  unreadable : (Keeper_oauth_account.t * string) list;
+      (** The accounts whose catalog does not read, each with why. *)
+}
+
+(* What a turn found when it looked for one declared service. Only
+   [Attached] with a catalog that reads offers tools. A document read
+   reaches a service on the same terms ({!read_admission}). *)
+type service_state =
+  | Unreadable_declaration of { id : string; problem : string }
+      (** A declaration nobody can read is not this Keeper's problem to
+          solve, but a turn that silently offered fewer tools because of it
+          would leave nobody able to tell. *)
+  | Unusable of { provider : Provider.t; problem : string }
+      (** Which services are switched off could not be read, or this
+          Keeper's accounts at the service could not be listed. An unreadable
+          switch store makes every declared service unusable, the same
+          reading the store itself gives an unreadable file, rather than
+          offering tools an operator may have turned off. *)
+  | Switched_off of Provider.t
+      (** By an operator. Nothing is broken: the identity screen says off
+          while the audit log says who and when. *)
+  | Not_attached of Provider.t
+  | Attached of attached_service
+;;
+
+(* Every declared service as this Keeper's turn finds it, in declaration
+   order. A disk read of what was written down when each account attached,
+   not a call to a provider. Read once for the turn, not once per
+   provider. *)
+let service_states ~base_path ~keeper_name =
+  let switched_off = Keeper_identity_switch.disabled_providers_for_keeper ~base_path ~keeper_name in
+  let attached ~provider ~choice accounts =
+    (* Each account's catalog, read once. One that does not read is
+       remembered with why and left out. *)
+    let catalogs, unreadable =
+      List.fold_left
+        (fun (catalogs, unreadable) account ->
+           match load ~base_path ~keeper_name ~provider_id:provider.Provider.id ~account with
+           | Ok (Some catalog) -> ((account, catalog) :: catalogs, unreadable)
+           (* Detached between the listing and this read. *)
+           | Ok None -> (catalogs, unreadable)
+           | Error problem -> (catalogs, (account, problem) :: unreadable))
+        ([], []) accounts
+    in
+    Attached
+      { provider; choice
+      ; catalogs = List.rev catalogs
+      ; unreadable = List.rev unreadable }
   in
-  List.fold_left
-    (fun acc declaration ->
-      match declaration with
-      (* A declaration nobody can read is not this Keeper's problem to
-         solve, but a turn that silently offered fewer tools because of it
-         would leave nobody able to tell. *)
-      | Keeper_oauth_declarations.Unreadable { id; problem } ->
-        { acc with unusable = (id, problem) :: acc.unusable }
-      | Keeper_oauth_declarations.Declared provider ->
-        (match switched_off with
-         | Error problem ->
-           { acc with unusable = (provider.Provider.id, problem) :: acc.unusable }
-         | Ok off when List.mem provider.Provider.id off ->
-           (* Switched off by an operator. Not [unusable]: nothing is
-              broken, and the identity screen says off while the audit log
-              says who and when. Reporting it every turn would be noise
-              about a choice. *)
-           acc
-         | Ok _ ->
-           let unusable_as account problem =
-             let name =
-               if Keeper_oauth_account.is_default account then provider.Provider.id
-               else
-                 Printf.sprintf "%s as %s" provider.Provider.id
-                   (Keeper_oauth_account.to_string account)
-             in
-             name, problem
-           in
-           (match
-              attached_accounts ~base_path ~keeper_name ~provider_id:provider.Provider.id
-            with
-            | Error problem ->
-              { acc with unusable = (provider.Provider.id, problem) :: acc.unusable }
-            | Ok accounts ->
-              (* Each account's catalog, read once. One that does not read is
-                 reported and left out; the others are still offered. *)
-              let catalogs, problems =
-                List.fold_left
-                  (fun (catalogs, problems) account ->
-                    match
-                      load ~base_path ~keeper_name ~provider_id:provider.Provider.id ~account
-                    with
-                    | Ok (Some catalog) -> catalogs @ [ account, catalog ], problems
-                    (* Detached between the listing and this read. *)
-                    | Ok None -> catalogs, problems
-                    | Error problem -> catalogs, unusable_as account problem :: problems)
-                  ([], []) accounts
-              in
-              (* One account or several is the listing's count, not how many
-                 catalogs read: with one of two unreadable, a call meant for
-                 it must still name an account rather than go to the other. *)
-              let offering =
-                match accounts, catalogs with
-                (* Never attached, or nothing read. *)
-                | _, [] -> { offered = []; unusable = [] }
-                | [ _ ], [ (account, catalog) ] -> agent_tools ~provider ~account catalog
-                | _, _ :: _ -> agent_tools_of_accounts ~provider catalogs
-              in
-              { offered = acc.offered @ offering.offered
-              ; unusable =
-                  List.rev_append offering.unusable (List.rev_append (List.rev problems) acc.unusable)
-              })))
-    { offered = []; unusable = [] }
+  List.map
+    (fun declaration ->
+       match declaration with
+       | Keeper_oauth_declarations.Unreadable { id; problem } ->
+         Unreadable_declaration { id; problem }
+       | Keeper_oauth_declarations.Declared provider ->
+         (match switched_off with
+          | Error problem -> Unusable { provider; problem }
+          | Ok off when List.mem provider.Provider.id off -> Switched_off provider
+          | Ok _ ->
+            (match attached_accounts ~base_path ~keeper_name ~provider_id:provider.Provider.id with
+             | Error problem -> Unusable { provider; problem }
+             | Ok [] -> Not_attached provider
+             | Ok [ account ] -> attached ~provider ~choice:(Only account) [ account ]
+             | Ok (first :: rest) ->
+               attached ~provider ~choice:(Named_by_call (first, rest)) (first :: rest))))
     (Keeper_oauth_declarations.all ())
-  |> fun acc -> { acc with unusable = List.rev acc.unusable }
+;;
+
+(* The tools a turn offers from one attached service, and what it could not
+   offer from it. An account whose catalog does not read is reported under
+   its own name, so a problem with one of several accounts is told apart
+   from the service. *)
+let offering_of_service (service : attached_service) =
+  let { provider; choice; catalogs; unreadable } = service in
+  let accounts = choice_accounts choice in
+  let unusable_as account problem =
+    let name =
+      if Keeper_oauth_account.is_default account then provider.Provider.id
+      else
+        Printf.sprintf "%s as %s" provider.Provider.id (Keeper_oauth_account.to_string account)
+    in
+    name, problem
+  in
+  let offering =
+    match accounts, catalogs with
+    (* Nothing reads. *)
+    | _, [] -> { offered = []; unusable = [] }
+    | [ _ ], [ (account, catalog) ] -> agent_tools ~provider ~account catalog
+    | _, _ :: _ -> agent_tools_of_accounts ~provider catalogs
+  in
+  (* An account whose catalog does not read comes first, in account order,
+     and what the offering itself could not use comes after: the order
+     [for_turn] has always reported. *)
+  { offered = offering.offered
+  ; unusable =
+      List.map (fun (account, problem) -> unusable_as account problem) unreadable @ offering.unusable
+  }
+;;
+
+let for_turn ~base_path ~keeper_name =
+  List.fold_left
+    (fun acc state ->
+       match state with
+       (* A declaration nobody can read is not this Keeper's problem to
+          solve, but a turn that silently offered fewer tools because of it
+          would leave nobody able to tell. *)
+       | Unreadable_declaration { id; problem } ->
+         { acc with unusable = acc.unusable @ [ (id, problem) ] }
+       | Unusable { provider; problem } ->
+         { acc with unusable = acc.unusable @ [ (provider.Provider.id, problem) ] }
+       (* Switched off by an operator. Not [unusable]: nothing is broken,
+          and the identity screen says off while the audit log says who
+          and when. Reporting it every turn would be noise about a
+          choice. A service this Keeper never attached to contributes
+          nothing either. *)
+       | Switched_off _ | Not_attached _ -> acc
+       | Attached service ->
+         let offering = offering_of_service service in
+         { offered = acc.offered @ offering.offered
+         ; unusable = acc.unusable @ offering.unusable })
+    { offered = []; unusable = [] }
+    (service_states ~base_path ~keeper_name)
+;;
+
+(* Whether a read can reach the service a call names, right now, and through
+   which of this Keeper's accounts.
+
+   A tool call is admitted by being offered: a switched-off service and a
+   detached account leave no tool to call. This tool takes the service's
+   name from the model, so it is admitted when it is called. A read reaches
+   a service on the same terms as its tools in the turn: attached with a
+   catalog that reads, not switched off, and with at least one tool the
+   Keeper's profile keeps in the offering. The accounts it may name are the
+   ones whose catalog reads, as they are for a tool call: a read meant for an
+   account whose catalog does not read is refused, not sent as another. The
+   error says why the service cannot be read and which services can, so the
+   model can choose.
+
+   [kept] narrows an attached service's offered tools to the ones the
+   Keeper's profile keeps, and is asked only when something depends on it:
+   a service that offers no tool does not, and a Keeper attached to nothing
+   is told so without its profile being read. *)
+let read_admission ~base_path ~keeper_name ~kept ~provider_id =
+  let states = service_states ~base_path ~keeper_name in
+  let id_of_state = function
+    | Unreadable_declaration { id; _ } -> id
+    | Unusable { provider; _ } | Switched_off provider | Not_attached provider
+    | Attached { provider; _ } -> provider.Provider.id
+  in
+  (* The accounts a read may name, from the catalogs that read. [None] when
+     nothing reads. One account takes no name; several take the one named. *)
+  let readable_choice (service : attached_service) =
+    match List.map fst service.catalogs with
+    | [] -> None
+    | [ account ] -> Some (Only account)
+    | first :: rest -> Some (Named_by_call (first, rest))
+  in
+  (* Why an attached service cannot be read. [Ok None] when it can. *)
+  let unreadable_reason (service : attached_service) =
+    match service with
+    | { catalogs = []; unreadable; _ } ->
+      Ok
+        (Some
+           (match unreadable with
+            | [] -> "this Keeper holds no catalog for it"
+            | _ ->
+              Printf.sprintf "the catalog it wrote for this Keeper does not read: %s"
+                (String.concat "; " (List.map snd unreadable))))
+    | { catalogs = _ :: _; _ } ->
+      let offered = (offering_of_service service).offered in
+      (match offered with
+       | [] -> Ok (Some "none of its tools can be offered to this Keeper")
+       | _ :: _ ->
+         let+ kept = kept offered in
+         (match kept with
+          | [] -> Some "the Keeper's profile keeps none of its tools"
+          | _ :: _ -> None))
+  in
+  (* A service whose profile cannot be read counts as unreadable here. The
+     service the call named is told the reason itself below. *)
+  let readable (state : service_state) =
+    match state with
+    | Attached service ->
+      (match unreadable_reason service with
+       | Ok None -> Some service.provider.Provider.id
+       | Ok (Some _) | Error _ -> None)
+    | Unreadable_declaration _ | Unusable _ | Switched_off _ | Not_attached _ -> None
+  in
+  let readable_sentence =
+    match List.filter_map readable states with
+    | [] -> "This Keeper can read no attached service right now."
+    | ids ->
+      Printf.sprintf "Services this Keeper can read: %s." (String.concat ", " ids)
+  in
+  let refuse detail = Error (detail ^ " " ^ readable_sentence) in
+  match List.find_opt (fun state -> String.equal (id_of_state state) provider_id) states with
+  | Some (Attached ({ provider; _ } as service)) ->
+    (match (unreadable_reason service, readable_choice service) with
+     | Ok None, Some choice -> Ok (choice, provider)
+     | Ok (Some reason), _ -> refuse (Printf.sprintf "%s is attached, but %s" provider_id reason)
+     | Error problem, _ -> refuse problem
+     | Ok None, None -> refuse (Printf.sprintf "%s is attached, but this Keeper holds no catalog for it" provider_id))
+  | Some (Unreadable_declaration { problem; _ }) ->
+    refuse (Printf.sprintf "The declaration of %s cannot be read: %s" provider_id problem)
+  | Some (Unusable { problem; _ }) ->
+    refuse (Printf.sprintf "%s cannot be reached now: %s" provider_id problem)
+  | Some (Switched_off _) ->
+    refuse (Printf.sprintf "An operator switched %s off for this Keeper" provider_id)
+  | Some (Not_attached _) ->
+    refuse
+      (Printf.sprintf
+         "This Keeper is not attached to %s; a person attaches it from this Keeper's config page"
+         provider_id)
+  | None -> refuse (Printf.sprintf "No service is declared as %S" provider_id)
 ;;

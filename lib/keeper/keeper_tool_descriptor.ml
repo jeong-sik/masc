@@ -83,6 +83,7 @@ type runtime_handler =
   | Tool_artifact_read
   | Tool_skill_validate
   | Tool_identity_link
+  | Tool_identity_resource
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish
@@ -224,6 +225,7 @@ let runtime_handler_to_string = function
   | Tool_artifact_read -> "tool_artifact_read"
   | Tool_skill_validate -> "tool_skill_validate"
   | Tool_identity_link -> "tool_identity_link"
+  | Tool_identity_resource -> "tool_identity_resource"
   | Tool_artifact_draft -> "tool_artifact_draft"
   | Tool_artifact_publish -> "tool_artifact_publish"
   | Tool_skill_publish -> "tool_skill_publish"
@@ -296,6 +298,7 @@ let lane_addon_export = function
   | Tool_artifact_read
   | Tool_skill_validate
   | Tool_identity_link
+  | Tool_identity_resource
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish
@@ -395,9 +398,11 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   | Tool_masc_wiki_dispatch ->
       Some Keeper_tool_reach.Masc_state
   (* Web search runs curl through Tool_local_runtime_http; fetch and the
-     browser leave the host. *)
+     browser leave the host, and so does a read of an attached service's
+     documents: the service's own server answers it. *)
   | Tool_web_search | Tool_web_fetch | Tool_browser_tabs | Tool_browser_read
-  | Tool_browser_session | Tool_browser_goto | Tool_browser_act | Tool_browser_interact ->
+  | Tool_browser_session | Tool_browser_goto | Tool_browser_act | Tool_browser_interact
+  | Tool_identity_resource ->
       Some Keeper_tool_reach.Network
   (* Upload, delete and list go to the provider's Files API
      (Llm_provider.Provider_files): storage, not a model call. *)
@@ -650,6 +655,7 @@ let descriptor
   | Tool_artifact_read
       | Tool_skill_validate
       | Tool_identity_link
+      | Tool_identity_resource
       | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
       | Tool_skill_update
       | Tool_workspace_memory_read
@@ -1991,6 +1997,22 @@ let internal_descriptors : t list =
       ~ordinary_execution_mode:Concurrent
       ~policy:(read_only_in_process_policy ())
       ~handler:Tool_identity_link
+      ()
+  ; in_process_descriptor_with_schema_source
+      ~capability_identity:Internal_name_identity
+      ~keeper_model_projection:Internal_name
+      ~input_schema_source:Canonical_registry
+      ~id:"keeper.identity.resource"
+      ~name:Keeper_runtime_schemas_toml.identity_resource.name
+      ~description:Keeper_runtime_schemas_toml.identity_resource.description
+      ~input_schema:Keeper_runtime_schemas_toml.identity_resource.input_schema
+      (* Concurrent: a read changes nothing on the service, as
+         keeper_surface_read and keeper_artifact_read change nothing, and
+         the only writes are retained artifacts named by the hash of their
+         bytes. It asks for no approval for the same reason. *)
+      ~ordinary_execution_mode:Concurrent
+      ~policy:(read_only_in_process_policy ())
+      ~handler:Tool_identity_resource
       ()
   ; in_process_descriptor_with_schema_source
       ~capability_identity:Internal_name_identity

@@ -283,6 +283,15 @@ Calendly는 계속 HTTPS 콜백이 필요합니다. 원격으로 연결할 때�
 도구 이름은 `<서비스>_<원래이름>` 입니다. Jira 이슈 조회는 `atlassian_getJiraIssue`
 가 됩니다. 서비스가 이름을 겹쳐 써도 섞이지 않습니다.
 
+서비스 도구가 스킬을 먼저 읽으라고 하거나 `skill://` 주소를 가리키면
+`keeper_identity_resource` 로 읽습니다. `provider` 에는 서비스 도구 이름의 접두사를
+넘깁니다(`figma_get_metadata` 의 `figma`). `action` 을 `read` 로 하고 `uri` 를 함께
+넘기면 그 문서를 읽습니다. `list` 로 하면 서비스가 내놓는 주소를 모두 받습니다.
+Keeper 가 그 서비스에 붙어 있어야 하고, 프로필이 그 서비스의 도구를 하나 이상 남겨
+둬야 합니다. 읽기는 서비스를 바꾸지 않으므로 승인을 묻지 않습니다. 문서가 길어서 다
+보여 줄 수 없으면 저장하고, 나머지는 Keeper 가 마커로 `keeper_artifact_read` 로
+읽습니다.
+
 도구 실행 상세를 볼 수 있는 사람은 Dashboard의 **Keeper 채팅**과 **도구 상세**에서
 검색·조회 결과를 카드로 볼 수 있습니다. Confluence 문서, Jira 이슈, Atlassian Rovo 검색,
 GitHub 이슈와 PR, Google Drive 파일을 지원합니다. 제목 옆에 원문 링크가 있으면 새 탭으로

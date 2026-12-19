@@ -425,6 +425,202 @@ describe('Multi-Page /tool-result Continuation, Pretty-Printing & 409 Recovery',
   })
 })
 
+describe('A stored reference in the chat tool card', () => {
+  const keeper = 'code-reviewer-sister'
+  const tool = 'example_capture'
+  const executionId = 'stored-frame'
+  const digest = 'c'.repeat(64)
+  const marker = `[masc:blob sha256=${digest} bytes=81920 mime=text/plain preview=""]`
+  const recordedRoute = `/api/v1/keepers/${keeper}/tool-result`
+  const artifactRoute = `/api/v1/keeper-tool-result-artifacts/${keeper}`
+  const recorded = {
+    keeper, execution_id: executionId, state: 'page', source_id: 'a'.repeat(64),
+    recorded_bytes: marker.length, is_error: false, body_sha256: 'b'.repeat(64),
+    page: {
+      ok: true, sha256: 'b'.repeat(64), offset: 0, next_offset: marker.length, encoding: 'utf-8',
+      total_bytes: marker.length, eof: true, content: marker,
+    },
+  }
+  // The operator route names the artifact's digest as the source of its pages.
+  const artifactPage = (offset: number, totalBytes: number, eof: boolean, content: string) => ({
+    keeper, execution_id: executionId, state: 'page', source_id: digest, recorded_bytes: 81920,
+    is_error: false, body_sha256: digest,
+    page: {
+      ok: true, sha256: digest, offset, next_offset: offset + content.length, encoding: 'utf-8',
+      total_bytes: totalBytes, eof, content,
+    },
+  })
+
+  // The recorded route answers the marker. `artifact` answers the operator
+  // route that pages the stored original, by offset and source id.
+  function server(
+    artifact: (offset: string | null, sourceId: string | null) => Response | Promise<Response>,
+  ) {
+    const routes: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return jsonResponse({
+        messages: [{ id: 'frame', role: 'assistant', ts: 1, content: 'Done', blocks: [
+          { t: 'trace', trace: [{ kind: 'tool', name: tool, execution_id: executionId, status: 'ok' }] },
+        ] }],
+        has_more: false, next_cursor: null,
+      })
+      if (url.includes('/chat/operations')) return jsonResponse({ operations: [] })
+      if (url.includes('/tool-result')) {
+        routes.push(url)
+        return jsonResponse(recorded)
+      }
+      if (url.includes('/keeper-tool-result-artifacts/')) {
+        routes.push(url)
+        const params = new URL(url, 'http://localhost').searchParams
+        return artifact(params.get('offset'), params.get('source_id'))
+      }
+      return jsonResponse({})
+    }))
+    return routes
+  }
+  // What a request named: its path and query.
+  function request(route: string) {
+    const url = new URL(route, 'http://localhost')
+    return { path: url.pathname, params: Object.fromEntries(url.searchParams) }
+  }
+  const sentPaths = (routes: readonly string[]) => routes.map((route) => request(route).path)
+
+  async function openChat(item: KeeperRosterItem = makeRosterKeeper()) {
+    const view = render(html`<${KeeperChatTab} keeper=${item} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+    return { view, card }
+  }
+  const shownText = (card: HTMLElement) => card.querySelector('.kp-block-pre')?.textContent
+
+  beforeEach(setupAuth)
+  afterEach(() => {
+    cleanup()
+    releaseAllViewStreams()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('distinguishes a stored response from the size of its marker in chat and tool details', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const routes = server(() => jsonResponse({
+      keeper, execution_id: executionId, state: 'unavailable', reason: 'original_not_retained',
+    }))
+    const entry: KeeperToolCallEntry = {
+      ts: 1, record_kind: 'tool_call', keeper, tool, duration_ms: 12, wire_outcome: 'ok', disposition: 'completed',
+      execution_id: executionId, input: {}, output: 'inline preview',
+    }
+    const detail = render(html`<${KeeperToolCallInspector} keeperName=${keeper} ownership=${{ kind: 'operator' }} entry=${entry} />`)
+    await detail.findByText(/저장 참조.*80\.0 KB/)
+    expect(detail.getByTestId('tool-call-inspector-meta').textContent).not.toContain(formatByteSize(marker.length))
+    expect(detail.getByRole('alert').textContent).toContain('저장소에 이 원본이 더 이상 없습니다.')
+    detail.unmount()
+    const { view: chat, card } = await openChat()
+    await chat.findByText('저장 참조 · 80.0 KB')
+    expect(shownText(card)).toBe(marker)
+    expect(chat.getByTestId('tool-section-bar').textContent).not.toContain(formatByteSize(marker.length))
+    expect(chat.getByRole('alert').textContent).toContain('저장소에 이 원본이 더 이상 없습니다.')
+    // Both unavailable reasons are final: the card offers no retry.
+    expect(chat.queryByTestId('tool-result-stored-retry')).toBeNull()
+    expect(sentPaths(routes)).toEqual([recordedRoute, artifactRoute, recordedRoute, artifactRoute])
+  })
+
+  it('keeps the label and pages the stored original in chat', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const head = '{"threads":[{"id":"t1"},'
+    const tail = '{"id":"t2"}]}'
+    const totalBytes = head.length + tail.length
+    let finish!: (response: Response) => void
+    const held = new Promise<Response>((resolve) => { finish = resolve })
+    const routes = server((offset) => offset === null
+      ? jsonResponse(artifactPage(0, totalBytes, false, head))
+      : held)
+    const { view: chat, card } = await openChat()
+    await waitFor(() => expect(shownText(card)).toBe(head))
+    // The label names the stored size. The progress counts the original's pages.
+    const progress = `${formatByteSize(head.length)} / ${formatByteSize(totalBytes)}`
+    expect(chat.getByText('저장 참조 · 80.0 KB · 일부 표시')).toBeTruthy()
+    expect(chat.getByTestId('tool-section-bar').textContent).toContain(progress)
+    expect(chat.getByTestId('tool-result-pager').textContent).toContain(progress)
+
+    fireEvent.click(chat.getByRole('button', { name: '더 불러오기 (+16KB)' }))
+    await waitFor(() => expect(chat.getByTestId('tool-result-pager').textContent)
+      .toContain(`불러오는 중… (${progress})`))
+    finish(jsonResponse(artifactPage(head.length, totalBytes, true, tail)))
+    await waitFor(() => expect(shownText(card)).toContain('"t2"'))
+    expect(chat.queryByTestId('tool-result-pager')).toBeNull()
+    expect(chat.getByText('저장 참조 · 80.0 KB')).toBeTruthy()
+    expect(chat.queryByRole('alert')).toBeNull()
+    // The first page is asked for by execution alone. A continuation adds the
+    // offset and the source the operator route named.
+    const page = { execution_id: executionId, max_bytes: '16384' }
+    expect(routes.map(request)).toEqual([
+      { path: recordedRoute, params: page },
+      { path: artifactRoute, params: page },
+      { path: artifactRoute, params: { ...page, offset: String(head.length), source_id: digest } },
+    ])
+  })
+
+  // Each answer leaves the marker in the card and states why.
+  async function keepsMarker(answer: () => Response, reason: string) {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const routes = server(answer)
+    const { view: chat, card } = await openChat()
+    await chat.findByText('저장 참조 · 80.0 KB')
+    expect(shownText(card)).toBe(marker)
+    expect(chat.getByRole('alert').textContent).toContain(reason)
+    expect(chat.getByTestId('tool-section-bar').textContent).not.toContain(formatByteSize(marker.length))
+    expect(chat.queryByTestId('tool-result-pager')).toBeNull()
+    expect(sentPaths(routes)).toEqual([recordedRoute, artifactRoute])
+  }
+
+  it('keeps the marker and says so when the server answers a reference again', () => keepsMarker(
+    () => jsonResponse(artifactPage(0, marker.length, true, marker)), '서버가 저장 참조를 풀지 못했습니다.'))
+
+  it('keeps the marker and says so while the turn that owns the call is still open', () => keepsMarker(
+    () => jsonResponse({ keeper, execution_id: executionId, state: 'pending' }),
+    '이 호출이 속한 턴이 끝나면 저장된 원본을 읽을 수 있습니다.'))
+
+  it('keeps the marker and says so when the operator route fails', () => keepsMarker(
+    () => new Response('unreadable', { status: 500 }), '저장된 원본을 불러오지 못했습니다'))
+
+  it('offers a retry when the stored original could not be read, and the retry reads it', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const original = 'the whole stored original'
+    let attempts = 0
+    const routes = server(() => {
+      attempts += 1
+      return attempts === 1
+        ? new Response('unreadable', { status: 500 })
+        : jsonResponse(artifactPage(0, original.length, true, original))
+    })
+    const { view: chat, card } = await openChat()
+    await chat.findByText('저장 참조 · 80.0 KB')
+    expect(shownText(card)).toBe(marker)
+    expect(chat.getByRole('alert').textContent).toContain('저장된 원본을 불러오지 못했습니다')
+    fireEvent.click(chat.getByTestId('tool-result-stored-retry'))
+    await waitFor(() => expect(shownText(card)).toBe(original))
+    expect(chat.queryByRole('alert')).toBeNull()
+    // The retry asks for the recorded page again and then for the artifact.
+    expect(sentPaths(routes)).toEqual([recordedRoute, artifactRoute, recordedRoute, artifactRoute])
+  })
+
+  it('asks only the recorded route without the permission to read the artifact', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-owner' })
+    const routes = server(() => jsonResponse(artifactPage(0, 81920, false, '{"threads":[}')))
+    const { view: chat, card } = await openChat(
+      makeRosterKeeper({ ownership: { kind: 'person', ownerAccountId: 'acct-owner' } }))
+    await chat.findByText('저장 참조 · 80.0 KB')
+    expect(shownText(card)).toBe(marker)
+    expect(chat.queryByRole('alert')).toBeNull()
+    expect(chat.queryByTestId('tool-result-pager')).toBeNull()
+    expect(chat.getByTestId('tool-section-bar').textContent).not.toContain(formatByteSize(marker.length))
+    expect(sentPaths(routes)).toEqual([recordedRoute])
+  })
+})
+
 describe('Private native images in the original tool result', () => {
   const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
   const image = { sha256: '431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460', bytes: 68, mime_type: 'image/png' }
@@ -498,26 +694,6 @@ describe('Private native images in the original tool result', () => {
     releaseAllViewStreams()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
-  })
-
-  it('distinguishes a stored response from the size of its marker in chat and tool details', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
-    const marker = `[masc:blob sha256=${'c'.repeat(64)} bytes=81920 mime=text/plain preview=""]`
-    const calls = server({
-      ...page, mcp_images: undefined, recorded_bytes: marker.length,
-      page: { ...page.page, content: marker, next_offset: marker.length, total_bytes: marker.length },
-    })
-    const detail = inspector()
-    await detail.findByText(/저장 참조.*80\.0 KB/)
-    expect(detail.getByTestId('tool-call-inspector-meta').textContent).not.toContain(formatByteSize(marker.length))
-    detail.unmount()
-    const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const card = await chat.findByTestId('chat-tool-card') as HTMLDetailsElement
-    card.open = true
-    fireEvent(card, new Event('toggle'))
-    await chat.findByText(/저장 참조.*80\.0 KB/)
-    expect(chat.getByTestId('tool-section-bar').textContent).not.toContain(formatByteSize(marker.length))
-    expect(calls).toEqual(['original', 'original'])
   })
 
   it.each(['inspector', 'chat', 'inline'])('preserves a recorded 64-bit number in the original in %s', async surface => {

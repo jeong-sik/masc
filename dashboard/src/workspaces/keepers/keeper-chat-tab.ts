@@ -183,6 +183,7 @@ import {
   formatByteSize,
   formatToolResultProgress,
   isLongToolOutput,
+  readStoredOriginal,
   storedResultLabel,
   type ToolResultState,
 } from './tool-result-state'
@@ -1163,20 +1164,20 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const startEpoch = currentSessionEpoch()
     const ctrl = new AbortController()
     toolFetchControllersRef.current.set(trimmed, ctrl)
+    const isCurrent = () =>
+      mountedRef.current
+      && activeKeeperRef.current === targetKeeper
+      && isEpochCurrent(startEpoch)
+      && canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
+      && toolFetchControllersRef.current.get(trimmed) === ctrl
+      && !ctrl.signal.aborted
     updateToolResultCache(trimmed, { status: 'loading' })
     try {
       // Keep the settled read separate from the otherwise identical in-flight
       // preview a second pane may still be awaiting.
       const res = await fetchKeeperToolResultApi(targetKeeper, trimmed, TOOL_RESULT_PAGE_BYTES, ctrl.signal,
         request === 'settled' ? { offset: 0 } : undefined)
-      if (
-        !mountedRef.current
-        || activeKeeperRef.current !== targetKeeper
-        || !isEpochCurrent(startEpoch)
-        || !canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
-        || toolFetchControllersRef.current.get(trimmed) !== ctrl
-        || ctrl.signal.aborted
-      ) {
+      if (!isCurrent()) {
         if (toolFetchControllersRef.current.get(trimmed) === ctrl) {
           requestedExecIdsRef.current.delete(trimmed)
         }
@@ -1192,7 +1193,23 @@ function KeeperChatView(props: KeeperChatTabProps) {
       if (payload.state === 'pending') {
         requestedExecIdsRef.current.delete(trimmed)
       }
-      updateToolResultCache(trimmed, applyToolResultPage(undefined, payload))
+      const recorded = applyToolResultPage(undefined, payload)
+      // The operator route holds the artifact a stored reference names. The
+      // recorded page and the artifact's first page reach the card together,
+      // so the marker does not flash before the original replaces it.
+      const next = canAccessAdmin(authSession.peek())
+        ? await readStoredOriginal({
+          read: fetchKeeperToolResultApi,
+          keeperName: targetKeeper, executionId: trimmed, recorded, signal: ctrl.signal,
+        })
+        : recorded
+      if (!isCurrent()) {
+        if (toolFetchControllersRef.current.get(trimmed) === ctrl) {
+          requestedExecIdsRef.current.delete(trimmed)
+        }
+        return
+      }
+      updateToolResultCache(trimmed, next)
     } finally {
       if (toolFetchControllersRef.current.get(trimmed) === ctrl) {
         toolFetchControllersRef.current.delete(trimmed)
@@ -3339,7 +3356,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
   ) => {
     const cachedRes = opts?.cachedRes
     const executionId = opts?.executionId
-    const progressText = opts?.reference ? null : formatToolResultProgress(cachedRes)
+    // A recorded reference is whole at its marker, whose size is not the size
+    // of what it names, so it shows no progress. Pages of its stored original do.
+    const progressText = opts?.reference && cachedRes?.eof !== false ? null : formatToolResultProgress(cachedRes)
     const isExpandedPre = expandedPreKeys[preKey] === true
     const isLong = isLongToolOutput(text)
     const isPaginatedCachedResult = cachedRes?.status === 'loaded'
@@ -3589,6 +3608,22 @@ function KeeperChatView(props: KeeperChatTabProps) {
         `}
       </div>
     `}
+    ${cachedRes?.status === 'loaded' && cachedRes.storedError && html`
+      <div className="kp-block-status" role="alert">
+        ${cachedRes.storedError}
+        ${canReadPrivateContent && tb.executionId && !cachedRes.storedFinal && html`
+          ${' '}
+          <button
+            type="button"
+            className="btn-ghost kp-toggle-btn"
+            data-testid="tool-result-stored-retry"
+            onClick=${() => void requestToolResult(tb.executionId!, 'explicit')}
+          >
+            다시 시도
+          </button>
+        `}
+      </div>
+    `}
     ${!displayResult && !cachedRes && tb.executionId && (canReadPrivateContent
       ? html`
           <div className="kp-block-status">
@@ -3783,7 +3818,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const preview = !!tb.executionId && (needsOriginal(tb) || (isExpanded && readOnOpen(tb)))
       && cachedRes?.status !== 'loaded'
     const cards = connectorCards.get(tb)
-    const reference = cachedRes?.status === 'loaded' && !cachedRes.eof ? undefined : storedResultLabel(displayResult)
+    // Pages of a stored original keep the label of the reference they resolve.
+    const reference = cachedRes?.status === 'loaded' && cachedRes.original === 'artifact'
+      ? cachedRes.storedLabel
+      : cachedRes?.status === 'loaded' && !cachedRes.eof ? undefined : storedResultLabel(displayResult)
     const original = html`
       ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
       ${displayResult && renderToolPreSection('result', preview ? '결과 미리보기' : '결과 (Result)', displayResult, `${cardKey}:result`, {

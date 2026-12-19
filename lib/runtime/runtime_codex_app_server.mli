@@ -53,6 +53,18 @@ type trusted_pre_tool_hook = private
   ; trusted_hash : string
   }
 
+(** A stdio MCP server {!run_turn} attaches to a client whose pre-tool hook
+    is in force, under the name {!probe_mcp_server_name}. It is for measuring
+    what the hook is asked: on codex-cli 0.179.0 a call that reads an MCP
+    resource reaches the hook only when a server is attached, and ends before
+    the hook is asked otherwise. A walk attaches none. *)
+type probe_mcp_server =
+  { probe_command : string
+  ; probe_args : string list
+  }
+
+val probe_mcp_server_name : string
+
 type config =
   { cli_path : string
   ; isolated_home : string option
@@ -278,6 +290,18 @@ type reasoning_part = Summary of int | Content of int
 
 type text_completion_source = Item_content | Adopted_anonymous_content
 
+(** How Codex reports one run of a hook ended. On codex-cli 0.179.0 a hook
+    before a tool call that lets the call through is [Hook_run_completed], and
+    one that refuses the call, exits with another status, is missing or runs
+    past its time limit is [Hook_run_blocked]. A status this client does not
+    know is carried by the name Codex gave it. *)
+type hook_run_end =
+  | Hook_run_completed
+  | Hook_run_blocked
+  | Hook_run_failed
+  | Hook_run_stopped
+  | Hook_run_end_unrecognized of string
+
 type stream_event =
   | Turn_started of
       { turn_id : string
@@ -321,6 +345,11 @@ type stream_event =
       (** An active turn's [contextCompaction] item completed. Previously
           delivered context may have been replaced, independently of usage
           notifications. This is not a native tool effect. *)
+  | Pre_tool_hook_run_finished of hook_run_end
+      (** One [hook/completed] of this thread for a hook before a tool call.
+          It arrives on its own and names no call, so a reader counts these
+          and does not pair one with a call. A frame this client cannot read
+          is logged and emits nothing. *)
   | Elicitation_cancelled of
       { server_name : string
       ; mode : elicitation_mode
@@ -729,6 +758,9 @@ val run_turn :
   ?on_turn_starting:(thread_id:string -> (unit, string) result) ->
   ?on_turn_started:(thread_id:string -> turn_id:string -> (unit, string) result) ->
   ?on_stream_event:(stream_event -> unit) ->
+  ?probe_mcp_server:probe_mcp_server ->
+  (* Admitted only with [config.pre_tool_hook] set; anything else fails as
+     config. *)
   account:authorized_account ->
   (* The account the app-server starts on. Its environment comes from this
      value alone. *)

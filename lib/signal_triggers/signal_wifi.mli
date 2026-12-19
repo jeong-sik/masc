@@ -21,7 +21,9 @@ type airport =
   | Not_associated  (** No network: the bridge asked nothing more. *)
   | Unnamed
       (** The bridge then ran [ipconfig getsummary] and read its output
-          with {!of_macos}. *)
+          with {!of_macos}. When [ipconfig] exited other than 0, the
+          bridge raised [OSError]: the probe failed, which a caller
+          reports as a failed probe, not as no network. *)
 
 val of_networksetup : string -> airport
 (** [networksetup -getairportnetwork] output, as [_probe_wifi_ssid] read

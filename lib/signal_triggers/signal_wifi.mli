@@ -8,12 +8,26 @@
     commands stays with the caller. *)
 
 val of_macos : string -> string option
-(** [networksetup -getairportnetwork] or [ipconfig getsummary] output.
+(** [ipconfig getsummary] output, or [networksetup -getairportnetwork]
+    output, which the bridge first checked as {!of_networksetup} does.
     The first line that is [Current Wi-Fi Network:] and some text decides:
     the text stripped, or [None] when it is empty, [<redacted>] or starts
     with [You are not associated]. Before such a line, an [SSID :] line
     with text other than [<redacted>] answers its text. Whitespace is
     [str.isspace]'s ({!Signal_text.is_space}). *)
+
+type airport =
+  | Named of string  (** The SSID: the bridge asked nothing more. *)
+  | Not_associated  (** No network: the bridge asked nothing more. *)
+  | Unnamed
+      (** The bridge then ran [ipconfig getsummary] and read its output
+          with {!of_macos}. *)
+
+val of_networksetup : string -> airport
+(** [networksetup -getairportnetwork] output, as [_probe_wifi_ssid] read
+    it on macOS: [Not_associated] when the text holds
+    [You are not associated] anywhere, whatever else it names; else the
+    SSID {!of_macos} reads, or [Unnamed] when it reads none. *)
 
 val of_nmcli : string -> string option
 (** [nmcli -t -f active,ssid dev wifi] output: the first line whose

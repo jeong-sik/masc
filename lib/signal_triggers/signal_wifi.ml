@@ -43,6 +43,12 @@ let of_macos raw =
       match read_macos_line line with Decides ssid -> ssid | Names ssid -> Some ssid | Neither -> go rest) in
   go (Signal_text.splitlines (Signal_text.decode_replace raw))
 
+type airport = Named of string | Not_associated | Unnamed
+
+let of_networksetup raw =
+  if Signal_text.occurs ~sub:not_associated (Signal_text.decode_replace raw) then Not_associated
+  else match of_macos raw with Some ssid -> Named ssid | None -> Unnamed
+
 (* nmcli -t escapes the backslash and the colon with a backslash. *)
 let escaped_length = 2
 

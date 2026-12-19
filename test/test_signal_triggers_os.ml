@@ -21,6 +21,7 @@ let text = function `String value -> value | _ -> Alcotest.fail "a string"
 let text_opt = function `Null -> None | value -> Some (text value)
 let int = function `Int value -> value | _ -> Alcotest.fail "an int"
 let int_opt = function `Null -> None | value -> Some (int value)
+let bool = function `Bool value -> value | _ -> Alcotest.fail "a bool"
 let items = function `List values -> values | _ -> Alcotest.fail "a list"
 let dumps value = match S.Json.to_string value with Ok text -> text | Error _ -> Alcotest.fail "unwritable"
 
@@ -53,7 +54,19 @@ let test_wifi () =
   check "macos" S.Wifi.of_macos;
   check "nmcli" S.Wifi.of_nmcli;
   check "nmcli_differ" S.Wifi.of_nmcli;
-  check "iwgetid" S.Wifi.of_iwgetid
+  check "iwgetid" S.Wifi.of_iwgetid;
+  (* _probe_wifi_ssid on macOS: whether it ran ipconfig, and its answer. *)
+  List.iteri
+    (fun i row ->
+      let ran, ssid =
+        match S.Wifi.of_networksetup (text (field "networksetup" row)) with
+        | S.Wifi.Named ssid -> (false, Some ssid)
+        | S.Wifi.Not_associated -> (false, None)
+        | S.Wifi.Unnamed -> (true, S.Wifi.of_macos (text (field "ipconfig" row))) in
+      let what = Printf.sprintf "airport %d" i in
+      Alcotest.(check bool) (what ^ " ran ipconfig") (bool (field "ran_ipconfig" row)) ran;
+      Alcotest.(check (option string)) what (text_opt (field "ssid" row)) ssid)
+    (rows "airport" file)
 
 (* -------------------------------------------------------------- devices *)
 

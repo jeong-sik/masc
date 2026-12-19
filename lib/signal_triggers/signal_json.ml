@@ -29,15 +29,20 @@ let check_depth text =
 let digit_count digits =
   String.length digits - if String.length digits > 0 && digits.[0] = '-' then 1 else 0
 
+module Keys = Map.Make (String)
+
 (* Python's dict: a key named again keeps its first place and takes the
-   later value. *)
+   later value. A map, not Hashtbl: the keys come from the network, and an
+   unseeded Hashtbl turns keys made to collide into quadratic work. *)
 let last_values fields =
-  let last = Hashtbl.create 16 in
-  List.iter (fun (key, value) -> Hashtbl.replace last key value) fields;
-  List.filter_map (fun (key, _) ->
-    match Hashtbl.find_opt last key with
-    | Some value -> Hashtbl.remove last key; Some (key, value)
-    | None -> None) fields
+  let last = List.fold_left (fun last (key, value) -> Keys.add key value last) Keys.empty fields in
+  let rec keep kept last = function
+    | [] -> List.rev kept
+    | (key, _) :: rest ->
+      (match Keys.find_opt key last with
+       | Some value -> keep ((key, value) :: kept) (Keys.remove key last) rest
+       | None -> keep kept last rest) in
+  keep [] last fields
 
 let unpaired = "a \\u escape leaves a surrogate unpaired"
 

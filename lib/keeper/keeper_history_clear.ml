@@ -10,12 +10,12 @@ type retained_input =
 (* Frozen bytes, rather than a checkpoint with a mutable Context, carry intent. *)
 type action = Payload of { source : Keeper_checkpoint_ref.t option; bytes : string;
                           remove_undecodable : bool; cleared_message_count : int;
-                          allow_turn_reset : bool }
+                          kept_message_count : int; allow_turn_reset : bool }
             | No_payload of canonical
 type plan = { authority : authority; session_dir : string; action : action }
 type head_change = Empties_head | Removes_undecodable_head | No_head
 type history =
-  | Emptied of { cleared_message_count : int; checkpoint_found : bool }
+  | Emptied of { cleared_message_count : int; kept_message_count : int; checkpoint_found : bool }
   | Removed of { checkpoint_path : string; undecodable : Store.checkpoint_load_error }
 type receipt =
   { authority : authority
@@ -175,6 +175,7 @@ let prepare ~(authority:authority) ~session_dir ~preserve_system =
     Ok {authority;session_dir;action=Payload {source;
       bytes;remove_undecodable;
       cleared_message_count=List.length original.messages - List.length messages;
+      kept_message_count=List.length messages;
       allow_turn_reset}}
 
 (* What the planned change does to the head. *)
@@ -204,7 +205,7 @@ let execute plan =
   let {authority;session_dir;action} = plan in
   let session_id = Keeper_id.Trace_id.to_string authority.trace_id in
   match action with
-  | Payload {source;bytes;remove_undecodable=remove;cleared_message_count;allow_turn_reset} ->
+  | Payload {source;bytes;remove_undecodable=remove;cleared_message_count;kept_message_count;allow_turn_reset} ->
     let* frozen = decode bytes in
     let* snapshot = Store.exact_snapshot_of_value ~expected_session_id:authority.trace_id frozen
       |> Result.map_error (fun error -> Canonical_unreadable error) in
@@ -219,18 +220,18 @@ let execute plan =
     if not (Keeper_checkpoint_ref.equal checkpoint (Store.exact_snapshot_reference snapshot))
     then Error (Invalid_clear "installed history differs from its retained clear payload") else
     Ok {authority;checkpoint=Some checkpoint;allow_turn_reset;
-        history=Emptied {cleared_message_count;checkpoint_found=true}}
+        history=Emptied {cleared_message_count;kept_message_count;checkpoint_found=true}}
   | No_payload Undecodable ->
     let* removed = remove_undecodable ~session_dir ~session_id in
     let history = match removed with
       | Some undecodable -> Removed {checkpoint_path=Store.agent_core_checkpoint_path ~session_dir ~session_id;undecodable}
-      | None -> Emptied {cleared_message_count=0;checkpoint_found=false} in
+      | None -> Emptied {cleared_message_count=0;kept_message_count=0;checkpoint_found=false} in
     Ok {authority;checkpoint=authority.observed;allow_turn_reset=false;history}
   | No_payload (Absent | Superseded) ->
     let* current = canonical ~session_dir ~session_id in
     (match current with
      | Absent | Superseded ->
        Ok {authority;checkpoint=authority.observed;allow_turn_reset=false;
-           history=Emptied {cleared_message_count=0;checkpoint_found=false}}
+           history=Emptied {cleared_message_count=0;kept_message_count=0;checkpoint_found=false}}
      | Present _ | Undecodable -> Error (Invalid_clear "canonical history appeared before the no-payload clear"))
   | No_payload (Present _) -> Error (Invalid_clear "a decoded history requires a retained clear payload")

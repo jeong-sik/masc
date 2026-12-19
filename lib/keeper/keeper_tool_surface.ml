@@ -535,21 +535,43 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                   match Keeper_owner_registry.commit_history_clear ~base_path:config.base_path ~keeper_name:name ~writer ~receipt with
                   | Error error -> after_effect (Keeper_owner_registry.command_error_to_string error)
                   | Ok () ->
-                    (let keepers_dir =
-                       Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
-                     in
-                     match Keeper_canonical_turn_store.record_history_reset ~keepers_dir ~keeper_id:name with
-                     | Ok () -> ()
-                     | Error err ->
-                       Log.Keeper.warn
-                         ~keeper_name:name
-                         "canonical turn store history reset watermark skipped: %s"
-                         (Keeper_canonical_turn_store.store_error_to_string err));
+                    let turn_store_reset =
+                      let keepers_dir =
+                        Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
+                      in
+                      match Keeper_canonical_turn_store.record_history_reset ~keepers_dir ~keeper_id:name with
+                      | Ok () -> true
+                      | Error err ->
+                        Log.Keeper.warn
+                          ~keeper_name:name
+                          "canonical turn store history reset watermark skipped: %s"
+                          (Keeper_canonical_turn_store.store_error_to_string err);
+                        false in
                     Keeper_context_runtime.dispatch_keeper_phase_event ~config ~keeper_name:name
                       (Keeper_state_machine.Operator_clear_requested {preserve_system;reason});
                     ignore (Keeper_turn_failure_streak.reset ~base_path:config.base_path ~keeper_name:name);
+                    (* RFC a-turn-that-read-others-text-asks-before-acting-outward
+                       §3.3: the record starts again when the stored
+                       conversation is empty. Kept System messages can hold
+                       retained tool results and summaries, and without the
+                       turn store watermark the next turn hydrates turns from
+                       before the clear, so either keeps the record. A line not
+                       written keeps it too: more asks, no writer lost. *)
+                    let session_record_started =
+                      match Keeper_history_clear.history receipt, turn_store_reset with
+                      | Emptied {kept_message_count=0;cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, true
+                      | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, true ->
+                        (match Keeper_session_record.append ~session_dir:session.session_dir Keeper_session_record.Started with
+                         | Ok () -> true
+                         | Error detail ->
+                           Log.Keeper.warn ~keeper_name:name
+                             "session record keeps its writers after the clear: %s" detail;
+                           false)
+                      | Emptied {kept_message_count=(_ : int);cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, (true | false)
+                      | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, false ->
+                        false in
                     let history_fields = match Keeper_history_clear.history receipt with
-                      | Emptied {cleared_message_count;checkpoint_found} ->
+                      | Emptied {cleared_message_count;kept_message_count=(_ : int);checkpoint_found} ->
                         ["cleared_message_count",`Int cleared_message_count;
                          "checkpoint_found",`Bool checkpoint_found;"preserve_system_prompt",`Bool preserve_system]
                       | Removed {checkpoint_path;undecodable} ->
@@ -561,7 +583,8 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                       ["name",`String name;"phase_before",`String phase_before;
                        "phase_after",`String (match Keeper_registry.get ~base_path:config.base_path name with
                          | Some entry -> Keeper_state_machine.phase_to_string entry.phase | None -> "unknown");
-                       "official_client_session_cleared",`Bool true;"reason",`String reason]))) with
+                       "official_client_session_cleared",`Bool true;
+                       "session_record_started",`Bool session_record_started;"reason",`String reason]))) with
               | Ok result -> result
               | Error detail ->
                 failure ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Effect_outcome_unknown

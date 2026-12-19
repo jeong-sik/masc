@@ -57,13 +57,16 @@ const announce = (data: object) => resourceCache.invalidateTopics(
 const topicNotice = (topic: string) =>
   ({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['workspace'] })
 const datasetNotice = (dataset: string) => ({ type: 'workspace_dataset_changed', dataset })
+const keeperNotice = (topic: string, keeper: string) =>
+  ({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['keeper', keeper] })
 
 it('keeps Task reads fresh for schedule changes', async () => {
   const { reads, read } = countTaskAndScheduleReads()
   await read()
-  for (const topic of ['schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation', 'schedules']) {
+  // The queue belongs to a Keeper the page does not list.
+  for (const notice of [topicNotice('scheduled_automation'), keeperNotice('keeper_queue', 'acme-porter')]) {
     const previous = reads.schedules
-    announce(topicNotice(topic))
+    announce(notice)
     await read()
     expect(reads).toEqual({ planning: 1, execution: 1, schedules: previous + 1 })
   }

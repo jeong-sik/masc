@@ -3761,7 +3761,7 @@ describe('workspaces/work', () => {
   })
 
   it.each(['initial read', 'Tasks tab', 'unmounted route'] as const)(
-    'preserves the schedule refresh owed by a former Keeper queue event during %s',
+    'preserves the schedule refresh owed by a former Keeper queue notice during %s',
     async (phase) => {
       let pageReads = 0
       let historyReads = 0
@@ -3826,7 +3826,8 @@ describe('workspaces/work', () => {
         queued = false
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         events.enqueue(new TextEncoder().encode(
-          'event: keeper_event_queue_changed\ndata: {"keeper":"former-keeper"}\n\n',
+          'data: {"type":"workspace_dataset_changed","dataset":"dashboard_observation",'
+            + '"topic":"keeper_queue","scope":["keeper","former-keeper"]}\n\n',
         ))
         await Promise.resolve()
         await Promise.resolve()

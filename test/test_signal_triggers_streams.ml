@@ -84,15 +84,6 @@ let opcode_name = function
   | Ping -> "ping"
   | Pong -> "pong"
 
-let opcode_of_int = function
-  | 0x0 -> S.Websocket.Continuation
-  | 0x1 -> Text
-  | 0x2 -> Binary
-  | 0x8 -> Close
-  | 0x9 -> Ping
-  | 0xA -> Pong
-  | other -> Alcotest.failf "opcode %d" other
-
 let opcode_of_name name = List.find (fun op -> String.equal (opcode_name op) name) S.Websocket.[ Continuation; Text; Binary; Close; Ping; Pong ]
 
 let ws_reason = function

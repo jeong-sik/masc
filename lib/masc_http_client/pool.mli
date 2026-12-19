@@ -53,6 +53,12 @@ val default_config : config
        idle_ttl_seconds = 60.0; connect_timeout_seconds = 5.0;
        connect_failure_cooldown_seconds = 5.0 }]. *)
 
+val client_config : Piaf.Config.t
+(** The configuration of every client the pool creates. HTTP/1.1 only, and no
+    redirect is followed: a request that carries a credential in a header is
+    not sent again to another address by the client. Both values are the
+    pool's own and do not depend on the library's defaults. *)
+
 val shutdown : t -> unit
 (** Idempotently stop accepting idle connections and close parked client scopes.
     Parent switch teardown also closes these scopes without an explicit call.

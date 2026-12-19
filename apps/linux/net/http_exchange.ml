@@ -32,8 +32,16 @@ let csrf_header_name = "x-masc-csrf-token"
 (* HTTP/1.1 at most. piaf asks for HTTP/2 over TLS by default, and then
    writes the bare host to :authority beside the Host header below, which
    names the port; RFC 9113 §8.3.1 calls a request whose two disagree
-   malformed. masc serves chat/stream and the reads over HTTP/1.1. *)
-let client_config = { Piaf.Config.default with max_http_version = Piaf.Versions.HTTP.HTTP_1_1 }
+   malformed. masc serves chat/stream and the reads over HTTP/1.1. No redirect
+   is followed, and [Chat_transport] answers a 3xx as a refusal: a client that
+   follows a redirect sends the bearer, the session cookie and the CSRF token
+   to the address the response names. Both values are written here and do not
+   depend on the library's defaults. *)
+let client_config =
+  { Piaf.Config.default with
+    max_http_version = Piaf.Versions.HTTP.HTTP_1_1
+  ; follow_redirects = false
+  }
 
 let is_unreserved byte =
   (byte >= 'A' && byte <= 'Z')

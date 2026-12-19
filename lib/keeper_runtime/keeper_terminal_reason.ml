@@ -231,6 +231,30 @@ type failure_class =
   | Internal_error
   | No_failure_policy
 
+type account_refusal_kind =
+  | Account_setup
+  | Account_permission
+
+let account_refusal_kind = function
+  | Keeper_account_refusal.Account_home_unresolved
+  | Keeper_account_refusal.Account_home_invalid
+  | Keeper_account_refusal.Key_unusable _
+  | Keeper_account_refusal.Runtime_reassigned
+  | Keeper_account_refusal.Unknown_keeper
+  | Keeper_account_refusal.Authorization_not_bootstrapped -> Account_setup
+  | Keeper_account_refusal.Access_not_published
+  | Keeper_account_refusal.Operator_turn_refused
+  | Keeper_account_refusal.Authorization_zone_uncertain
+  | Keeper_account_refusal.Channel_not_allowed
+  | Keeper_account_refusal.Caller_not_authorized
+  | Keeper_account_refusal.Pat_expired
+  | Keeper_account_refusal.Pat_scope_not_explicit
+  | Keeper_account_refusal.Scope_or_grant_refused
+  | Keeper_account_refusal.Owner_inactive
+  | Keeper_account_refusal.Provider_account_unavailable
+  | Keeper_account_refusal.Host_account_refused -> Account_permission
+;;
+
 let failure_class_of_agent_error = function
   | Agent_core.Error.TerminalToolEffectFailed _ -> Terminal_effect_failed
   | Agent_core.Error.UnrecognizedStopReason _
@@ -336,24 +360,9 @@ let failure_class = function
      | Carried_agent agent_error -> failure_class_of_agent_error agent_error
      | Session_refused refusal -> Official_client_session_refused refusal
      | Account_refused refusal ->
-       (match refusal with
-        | Keeper_account_refusal.Account_home_unresolved
-        | Keeper_account_refusal.Account_home_invalid
-        | Keeper_account_refusal.Key_unusable _
-        | Keeper_account_refusal.Runtime_reassigned
-        | Keeper_account_refusal.Unknown_keeper
-        | Keeper_account_refusal.Authorization_not_bootstrapped -> Config_invalid
-        | Keeper_account_refusal.Access_not_published
-        | Keeper_account_refusal.Operator_turn_refused
-        | Keeper_account_refusal.Authorization_zone_uncertain
-        | Keeper_account_refusal.Channel_not_allowed
-        | Keeper_account_refusal.Caller_not_authorized
-        | Keeper_account_refusal.Pat_expired
-        | Keeper_account_refusal.Pat_scope_not_explicit
-        | Keeper_account_refusal.Scope_or_grant_refused
-        | Keeper_account_refusal.Owner_inactive
-        | Keeper_account_refusal.Provider_account_unavailable
-        | Keeper_account_refusal.Host_account_refused -> Authorization_refused)
+       (match account_refusal_kind refusal with
+        | Account_setup -> Config_invalid
+        | Account_permission -> Authorization_refused)
      | Provider_refused (Keeper_provider_refusal.Key_refused _) -> Authorization_refused
      | Provider_refused (Keeper_provider_refusal.Spawn_refused _) ->
        Provider_runtime_failure Persistent

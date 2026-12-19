@@ -423,6 +423,7 @@ let telemetry_reported_effective (entry : raw_entry) : bool =
 let coverage_reason_of_entry (entry : raw_entry) : string option =
   match entry.outcome with
   | Keeper_decision_outcome.Failed -> Some "error_turn"
+  | Keeper_decision_outcome.Rested -> Some "rested_turn"
   | Keeper_decision_outcome.(Success | Checkpoint | Input_required) ->
     (match entry.coverage_reason with
      | Some _ as reason -> reason
@@ -441,7 +442,7 @@ let coverage_stage_of_entry (entry : raw_entry) : string option =
   | Some _ as stage -> stage
   | None ->
     (match entry.outcome with
-     | Keeper_decision_outcome.Failed -> Some "unknown"
+     | Keeper_decision_outcome.(Failed | Rested) -> Some "unknown"
      | Keeper_decision_outcome.(Success | Checkpoint | Input_required) ->
        (match entry.usage_reported, entry.telemetry_reported with
         | Some false, _ | _, Some false -> Some "agent_core"
@@ -469,7 +470,7 @@ let coverage_reason_counts_of_entries (entries : raw_entry list)
             entry, stay uncounted. All constructors are named so a new
             outcome fails this match instead of silently landing here. *)
          | Keeper_decision_outcome.(Success | Checkpoint | Input_required), None
-         | Keeper_decision_outcome.Failed, _ -> acc)
+         | Keeper_decision_outcome.(Failed | Rested), _ -> acc)
       StringMap.empty
       entries
   in
@@ -495,7 +496,7 @@ let most_common_stage_of_entries (entries : raw_entry list) : string option =
          (* Stage counts need a reason too: a counted outcome missing either
             stays uncounted, as does every Failed entry. *)
          | Keeper_decision_outcome.(Success | Checkpoint | Input_required), _, _
-         | Keeper_decision_outcome.Failed, _, _ -> acc)
+         | Keeper_decision_outcome.(Failed | Rested), _, _ -> acc)
       StringMap.empty
       entries
   in

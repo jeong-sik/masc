@@ -1180,6 +1180,7 @@ let run_keeper_cycle
                       ~raw_error:e_str
                       err
                   in
+                  let failure_cause = Keeper_turn_failure_cause.of_core_error err in
                   Keeper_unified_metrics.append_decision_record
                     ~config
                     ~meta:updated_meta
@@ -1187,7 +1188,10 @@ let run_keeper_cycle
                     ~turn_ctx_cell
                     ~observation
                     ~latency_ms
-                    ~outcome:Keeper_decision_outcome.Failed
+                    ~turn_end:
+                      (match provider_rest with
+                       | Some _ -> Keeper_unified_metrics_decision.Ended_rested failure_cause
+                       | None -> Keeper_unified_metrics_decision.Ended_failed failure_cause)
                     ~lane
                     ~degraded_retry_applied
                     ~degraded_retry_deferred

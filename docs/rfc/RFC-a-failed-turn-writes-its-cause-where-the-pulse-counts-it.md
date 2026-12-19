@@ -230,5 +230,9 @@ gh stack 으로 쌓는다. 맨 아래만 main 이 base 다.
 
 - 패널을 열면 묶음의 Keeper 마다 decisions.jsonl 과 `.1` 의 꼬리를 최대 4 MiB 씩 읽는다. 묶음이 크면 느리다. 첫 화면에서는 읽지 않고, 패널을 열 때만 읽는다.
 - 원인 묶음이 운영 원인과 안 맞으면 한 칸이 너무 커진다. 1a 에서 12-18 로그의 원인과 맞춰 본다.
-- 되돌리기가 비싸다. 옛 바이너리는 `"rested"` 를 모르는 `outcome` 으로 거절한다(`model_inference_metrics_entry.ml:247` `Invalid_outcome`). 옛 seed 도 그 줄을 세지 않는다. 배포 뒤 쓴 쉼 줄은 되돌린 바이너리에서 지표와 칩 모두에서 빠진다. 24시간이 지나면 창에서 나간다.
+- 되돌리기가 비싸다. 옛 바이너리는 `"rested"` 를 모르는 `outcome` 으로 읽는다(`model_inference_metrics_entry.ml:247` `Invalid_outcome`).
+  - 이 줄은 schema 위반으로 센다. 창 안에 한 줄만 있어도 모델 지표 읽기 전체가 `Decision_rows_invalid` 로 실패한다(`model_inference_metrics_reader.ml:189-193`).
+  - 그래서 `modelsMetrics`·`runtimeMetrics` 와 Keeper 프롬프트의 lane 줄이 그동안 비어 있다.
+  - 옛 seed 는 그 줄을 세지 않으므로 칩에서도 빠진다.
+  - 쉼 줄이 창에서 나가면(최대 24시간) 돌아온다.
 - 모델 추론 지표의 `error_turn` 수가 쉼만큼 줄어든다. 이전 날짜와 비교할 때 이 차이를 감안한다.

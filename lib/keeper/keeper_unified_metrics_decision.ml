@@ -27,6 +27,27 @@ let execution_path_of_string = function
   | _ -> None
 ;;
 
+type turn_end =
+  | Ended_success
+  | Ended_checkpoint
+  | Ended_input_required
+  | Ended_failed of Keeper_turn_failure_cause.t
+  | Ended_rested of Keeper_turn_failure_cause.t
+
+let outcome_of_turn_end = function
+  | Ended_success -> Keeper_decision_outcome.Success
+  | Ended_checkpoint -> Keeper_decision_outcome.Checkpoint
+  | Ended_input_required -> Keeper_decision_outcome.Input_required
+  | Ended_failed _ -> Keeper_decision_outcome.Failed
+  | Ended_rested _ -> Keeper_decision_outcome.Rested
+;;
+
+let failure_cause_fields = function
+  | Ended_failed cause | Ended_rested cause ->
+    [ "failure_cause", `String (Keeper_turn_failure_cause.to_wire cause) ]
+  | Ended_success | Ended_checkpoint | Ended_input_required -> []
+;;
+
 let append_decision_record
     ~(config : Workspace.config)
     ~(meta : keeper_meta)
@@ -34,7 +55,7 @@ let append_decision_record
     ~(turn_ctx_cell : Keeper_tool_call_log.turn_ctx_cell)
     ~(observation : Keeper_world_observation.world_observation)
     ~(latency_ms : int)
-    ~(outcome : Keeper_decision_outcome.t)
+    ~(turn_end : turn_end)
     ~(lane : Keeper_execution_outcome.lane)
     ~(degraded_retry_applied : Keeper_error_classify.degraded_retry option)
     ~(degraded_retry_deferred : Keeper_error_classify.degraded_retry option)
@@ -45,6 +66,7 @@ let append_decision_record
     ?terminal_reason
     ?executed_runtime_id
     () : unit =
+  let outcome = outcome_of_turn_end turn_end in
   let execution_path, channel, wake_reasons =
     match lane with
     | Keeper_execution_outcome.Direct -> Direct_turn, Keeper_world_observation.Reactive, `Null
@@ -128,9 +150,9 @@ let append_decision_record
     | None -> (
         match outcome, error with
         | Keeper_decision_outcome.Success, _ -> Keeper_turn_terminal.success ()
-        | Keeper_decision_outcome.(Checkpoint | Input_required | Failed), Some _ ->
+        | Keeper_decision_outcome.(Checkpoint | Input_required | Failed | Rested), Some _ ->
           Keeper_turn_terminal.of_code ~source:"decision_error" "unknown_error"
-        | Keeper_decision_outcome.(Checkpoint | Input_required | Failed), None ->
+        | Keeper_decision_outcome.(Checkpoint | Input_required | Failed | Rested), None ->
           Keeper_turn_terminal.of_code "unknown_error")
   in
   let terminal_reason_code = Keeper_turn_terminal.code terminal_reason in
@@ -173,6 +195,9 @@ let append_decision_record
         ("channel", `String (Keeper_world_observation.channel_to_string channel));
         ("wake_reasons", wake_reasons);
         ("outcome", `String (Keeper_decision_outcome.to_string outcome));
+      ]
+      @ failure_cause_fields turn_end
+      @ [
         (* Which path wrote the row. Without it the two are indistinguishable
            once [fallback_reason] is gone, and a cross-path disagreement cannot
            be measured from the log at all. *)

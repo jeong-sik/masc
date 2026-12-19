@@ -49,11 +49,14 @@ let below path name = if String.equal path watched then name else path ^ separat
 let found path entry progress =
   match entry with File file -> { progress with files = Paths.add path file progress.files } | Directory | Other -> progress
 
-(* The first failure at a path stands for the others: two routes to one
-   directory fail the same way. *)
+(* One failure a path. Two routes to one place can fail at different
+   steps: a failed listing learned that a directory is there, which a
+   failed lookup never did, so the listing's failure stands. *)
 let failing path step error progress =
-  if Paths.mem path progress.failures then progress
-  else { progress with failures = Paths.add path { path; step; error } progress.failures }
+  match Paths.find_opt path progress.failures, step with
+  | Some { step = Listing; _ }, (Listing | Lookup) | Some { step = Lookup; _ }, Lookup -> progress
+  | (Some { step = Lookup; _ } | None), Listing | None, Lookup ->
+    { progress with failures = Paths.add path { path; step; error } progress.failures }
 
 let scan tree root (glob : glob) =
   (* An open directory's names that are UTF-8, with their characters:

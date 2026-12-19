@@ -261,6 +261,18 @@ let test_unread_names () =
   let now_directory =
     partly "a directory" (tree ~refused:[ "logs" ] ~fold:Fun.id [ ([ "logs" ], S.Fs.Directory); ([ "logs"; "a" ], file 1); ([ "keep" ], file 2) ]) everything in
   Alcotest.check unread_check "a directory" [ ("logs", "listing", "refused logs") ] (unread now_directory);
+  (* Two routes to [a]: the [**] at the top looks it up, and the one
+     below opens it. What one route reads is newer than what the other
+     keeps, and a failed opening says a directory is there. *)
+  let twice = glob "**/a/x" "**/a/x" in
+  let nested size = [ ([ "a" ], S.Fs.Directory); ([ "a"; "a" ], S.Fs.Directory); ([ "a"; "a"; "x" ], file size) ] in
+  let before = (scanned "twice" (tree ~fold:Fun.id (nested 1)) twice).S.Fs.found in
+  let looked = partly "looked up" (tree ~unknown:[ "a" ] ~fold:Fun.id (nested 2)) twice in
+  Alcotest.check unread_check "looked up" [ ("a", "lookup", "unknown a") ] (unread looked);
+  Alcotest.check changes_check "read by the other route" [ ("modified", "a/a/x", 2) ] (snd (changes ~previous:before looked));
+  let both = partly "both" (tree ~unknown:[ "a" ] ~refused:[ "a" ] ~fold:Fun.id (nested 2)) twice in
+  Alcotest.check unread_check "both" [ ("a", "listing", "refused a") ] (unread both);
+  Alcotest.check changes_check "both" [] (snd (changes ~previous:before both));
   Alcotest.check changes_check "a directory" [ ("deleted", "logs", 0) ] (snd (changes ~previous:was_file now_directory))
 
 (* Directories read for a glob of several [**] over a chain of [a]: at

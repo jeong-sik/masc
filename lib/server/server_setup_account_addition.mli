@@ -31,6 +31,30 @@ val add :
     or a model table of it that runtime.toml declares already, is refused
     with 409. *)
 
+val prepare :
+  Runtime_client_models.client ->
+  account_home:string ->
+  string list ->
+  (Runtime_account_addition.t, Httpun.Status.t * string) result
+(** The addition of the account home with the models named, each a catalog
+    model of the client: 400 for a model the catalog does not suggest, 503
+    when the catalog could not be read. *)
+
+val commit :
+  Mcp_server.server_state ->
+  actor:string ->
+  body:string ->
+  account_home:string ->
+  Runtime_account_addition.t ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+(** Appends the addition inside the config write lock and answers as {!add}
+    does. Under the lock the home must still be an owned, private directory,
+    since a removal of an unused home takes the same lock: 409 when it is
+    gone. The write is audited as the account's addition, [body] being the
+    request it came from. *)
+
 module For_testing : sig
   val signed_in_reference :
     Runtime_setup_login_receipt.t ->
@@ -38,4 +62,13 @@ module For_testing : sig
   (** The account home reference of a login {!add} accepts: complete, the
       client reported the account authenticated, and the registry holds the
       home. Any other login is refused, 409 while it has not signed in. *)
+
+  val append_present :
+    account_home:string ->
+    Runtime_account_addition.t ->
+    string ->
+    (string, Httpun.Status.t * string) result
+  (** What {!commit} does to runtime.toml [text] under the config write lock:
+      409 when the account home is no longer an owned, private directory,
+      otherwise {!Runtime_account_addition.append} with its answers. *)
 end

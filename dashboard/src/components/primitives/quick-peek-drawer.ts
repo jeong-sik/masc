@@ -10,6 +10,7 @@ import { html } from '../../lib/html'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 import { isEditableTarget } from '../../lib/keyboard'
+import { isMobileViewport } from '../../shell/shell-state'
 import { SplitHandle, useSplitSize } from './split-handle'
 
 export type QuickPeekMode = 'auto' | 'push' | 'overlay'
@@ -153,6 +154,10 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
 
   if (!props.open) return null
 
+  // A phone's drawer is the whole screen wide: it has no width to drag or widen, and its
+  // left edge is where the reader swipes back.
+  const phone = isMobileViewport.value
+
   return html`
     ${isOverlay && html`
       <div
@@ -172,7 +177,7 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
       data-resizable="true"
       style=${{ '--qpeek-w': `${drawerWidth}px` } as Record<string, string>}
     >
-      <${SplitHandle}
+      ${!phone && html`<${SplitHandle}
         id="quick-peek"
         orientation="vertical"
         value=${drawerWidth}
@@ -185,7 +190,7 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
         reverse=${true}
         label="미리보기 서랍 너비 조절"
         className="qpeek-split-handle"
-      />
+      />`}
       <header className="qpeek-head">
         <div>
           <h2 className="qpeek-title">${props.title}</h2>
@@ -193,7 +198,7 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
         </div>
         <div className="qpeek-actions">
           ${props.headerActions}
-          <button
+          ${!phone && html`<button
             type="button"
             className="btn-ghost"
             aria-pressed=${wide ? 'true' : 'false'}
@@ -202,7 +207,7 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
             onClick=${toggleWide}
           >
             ⤢
-          </button>
+          </button>`}
           <button
             ref=${closeBtnRef}
             type="button"

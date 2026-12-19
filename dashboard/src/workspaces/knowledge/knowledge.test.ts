@@ -693,6 +693,34 @@ describe('workspaces/knowledge', () => {
     }
   })
 
+  it.each([false, true])('a phone keeps the feed note for a skipped scan only, not for the 200 cap or the hidden count (skipped: %s)', async (skipped) => {
+    const width = viewportWidth.value
+    try {
+      const post = gqlBoardPostRow({ postId: 'post-a', title: 'Post A', body: 'Body A', author: 'sangsu', hearth: 'arch', votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:00:00Z' })
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const gql = parseGraphqlOp(input, init)
+        if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+        if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+        if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post], { hasMore: true, filteredOutCount: 14, signalScanTruncated: skipped })
+        return jsonResponse({})
+      }) as typeof fetch
+      const note = () => container.querySelector('[role="note"]')?.textContent ?? null
+
+      viewportWidth.value = 428
+      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+      expect(container.textContent).toContain('Post A')
+      if (skipped) expect(note()).toContain('신호 필터가 오래된 글 일부를 건너뛰었을 수 있습니다.')
+      else expect(note()).toBeNull()
+
+      await act(async () => { viewportWidth.value = 1440 })
+      expect(note()).toContain(skipped ? '신호 필터가 오래된 글 일부를 건너뛰었을 수 있습니다.' : '200건까지만 표시합니다.')
+      expect(note()).toContain('숨긴 글 14건')
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
+  })
+
   it.each([false, true])('shows absence for a Board deep link with BoardPostNotFound (cached post: %s)', async (cachedPost) => {
     const post = gqlBoardPostRow({ postId: 'post-missing', title: 'Stale Board title', body: 'Stale content', author: 'librarian' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

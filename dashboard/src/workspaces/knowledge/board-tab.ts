@@ -2100,7 +2100,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
       ${bundle.filterError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${bundle.filterError}</div>`}
 
-      ${(bundle.signalScanTruncated || bundle.hasMore || bundle.filteredOutCount > 0) && html`
+      ${(bundle.signalScanTruncated || (!mobile && (bundle.hasMore || bundle.filteredOutCount > 0))) && html`
         <div className="kn-notice kn-notice--info kn-inset" role="note">
           ${bundle.signalScanTruncated
             ? '신호 필터가 오래된 글 일부를 건너뛰었을 수 있습니다. 전체 글에서 보세요.'

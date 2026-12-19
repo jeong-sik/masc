@@ -120,8 +120,31 @@ let inherited_server_names ~directory =
   |> List.sort_uniq String.compare
 ;;
 
-let auth_file = "auth.json"
-let auth_path ~codex_home = Filename.concat codex_home auth_file
+(* A private home holds no login of its own. Codex writes a refreshed login
+   into the home it runs in: from a copy, the new tokens would stay in the
+   copy and go with it, and the source home would keep a refresh token that
+   has been used. Through a link Codex writes the source home's file
+   (codex-cli 0.179.0 follows the link to write and leaves the link in
+   place; RFC-a-walk-runs-on-a-runtime-that-asks-first §3.8). [Writer_lock]
+   is the lock Codex takes in its own home before it reads a login to change
+   it: linked, every home of one login takes the same one. *)
+type shared_login_file =
+  | Login
+  | Writer_lock
+
+let shared_login_files = [ Login; Writer_lock ]
+
+let shared_login_file_name = function
+  | Login -> "auth.json"
+  | Writer_lock -> "auth.lock"
+;;
+
+(* The lock Codex takes beside the file a login resolves to, before it
+   writes that file. Codex finds it through the [Login] link, so a private
+   home holds no link for it. *)
+let commit_lock_file = shared_login_file_name Login ^ ".lock"
+let source_lock_files = [ shared_login_file_name Writer_lock; commit_lock_file ]
+let auth_path ~codex_home = Filename.concat codex_home (shared_login_file_name Login)
 
 let prepare ?(purpose = Verification) ~source_home ~directory () =
   let ( let* ) = Result.bind in
@@ -140,12 +163,20 @@ let prepare ?(purpose = Verification) ~source_home ~directory () =
       Fun.protect ~finally:(fun () -> close_out channel) (fun () -> output_string channel content)
     in
     write "config.toml" config;
-    let auth = auth_path ~codex_home:source in
-    if Sys.file_exists auth then write auth_file (Fs_compat.load_file auth);
+    (* [source] is absolute ([Runtime_account_home.of_string]), so each link
+       names its file whatever the directory Codex is started in. The lock
+       may not exist yet: Codex creates it through the link. *)
+    if Sys.file_exists (auth_path ~codex_home:source)
+    then
+      List.iter
+        (fun file ->
+           let name = shared_login_file_name file in
+           Unix.symlink (Filename.concat source name) (Filename.concat destination name))
+        shared_login_files;
     Ok destination
   with
   | Otoml.Type_error _ | Otoml.Parse_error _ ->
     Error "An inherited Codex configuration could not be inspected safely."
   | Sys_error _ | Unix.Unix_error _ ->
-    Error "The selected Codex connection could not be copied into its private home."
+    Error "The selected Codex connection could not be set up in its private home."
 ;;

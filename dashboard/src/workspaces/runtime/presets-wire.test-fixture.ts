@@ -2,7 +2,7 @@
 // `Prompt_preset.*_to_json` write them, extra fields included.
 
 export const manifest = (name: string, extra: Record<string, unknown> = {}) => ({
-  schema_version: 1,
+  schema_version: 2,
   name,
   description: `${name} description`,
   created_at: '2026-10-07T02:15:46Z',
@@ -21,7 +21,7 @@ export const listing = (names: readonly string[], unreadable: readonly unknown[]
 })
 
 export const snapshot = (name: string) => ({
-  schema_version: 1,
+  schema_version: 2,
   name,
   description: `${name} description`,
   created_at: '2026-10-07T02:15:46Z',

@@ -211,6 +211,64 @@ let test_decode_malformed_marker () =
        | O.Decoded _ -> Alcotest.fail "malformed should NOT decode as Stored")
     bad_markers
 
+(* A preview is text a model reads. Written with %S, each byte of a Korean
+   name became the three characters of a decimal escape. Valid UTF-8 is now
+   written as it is. A failed decode reports more than one byte for a
+   sequence cut after its second or third byte, so every byte that is no
+   part of a sequence is written on its own. The reader returns the original
+   bytes in every case. *)
+let test_preview_keeps_its_text () =
+  let holds hay needle =
+    let needle_length = String.length needle and hay_length = String.length hay in
+    let rec loop i =
+      i + needle_length <= hay_length
+      && (String.sub hay i needle_length = needle || loop (i + 1))
+    in
+    loop 0
+  in
+  let valid_utf8 text =
+    let ok = ref true and i = ref 0 in
+    while !i < String.length text do
+      let decoded = String.get_utf_8_uchar text !i in
+      if not (Uchar.utf_decode_is_valid decoded) then ok := false;
+      i := !i + max 1 (Uchar.utf_decode_length decoded)
+    done;
+    !ok
+  in
+  let written label ~raw ~escaped preview =
+    let artifact_ref = ref_exn ~sha256:(String.make 64 'e') ~bytes:1 ~preview ~mime:"text/plain" in
+    let encoded = O.encode_for_agent_core (O.Stored artifact_ref) in
+    Alcotest.(check bool) (label ^ ": the marker is valid UTF-8") true (valid_utf8 encoded);
+    List.iter
+      (fun part ->
+        Alcotest.(check bool) (Printf.sprintf "%s: the marker holds %S" label part) true
+          (holds encoded part))
+      (raw @ escaped);
+    match O.decode_from_agent_core encoded with
+    | O.Decoded { preview = decoded; _ } ->
+      Alcotest.(check string) (label ^ ": reads back as written") preview decoded
+    | O.Not_marker -> Alcotest.failf "%s: the marker was not recognised" label
+    | O.Invalid_marker { detail } -> Alcotest.failf "%s: %s" label detail
+  in
+  written "Korean" ~raw:[ {|preview="표지 cover"|} ] ~escaped:[] "표지 cover";
+  written "quote and backslash" ~raw:[] ~escaped:[ {|a \"b\" \\ c|} ] {|a "b" \ c|};
+  written "control and stray bytes" ~raw:[] ~escaped:[ "\\010"; "\\255"; "\\195" ]
+    ("a\nb" ^ "\xff" ^ "\xc3");
+  written "empty" ~raw:[] ~escaped:[ {|preview=""|} ] "";
+  written "a closing bracket and a bracket at the end" ~raw:[ {|a]b]|} ] ~escaped:[] "a]b]";
+  written "emoji then a stray lead byte"
+    ~raw:[ "x\xf0\x9f\x98\x80y" ] ~escaped:[ "\\195" ] ("x" ^ "\xf0\x9f\x98\x80" ^ "y\xc3");
+  written "three-byte sequence cut by A" ~raw:[] ~escaped:[ "\\224"; "\\160" ] "\xe0\xa0A";
+  written "encoded surrogate cut by A" ~raw:[] ~escaped:[ "\\237"; "\\145" ] "\xed\x91A";
+  written "four-byte sequence cut by A" ~raw:[] ~escaped:[ "\\240"; "\\159"; "\\152" ]
+    "\xf0\x9f\x98A";
+  written "two-byte sequence cut at the end" ~raw:[] ~escaped:[ "\\225"; "\\129" ] "\xe1\x81";
+  written "four-byte sequence cut at the end" ~raw:[] ~escaped:[ "\\240"; "\\159"; "\\152" ]
+    "\xf0\x9f\x98";
+  written "out of range code point"
+    ~raw:[] ~escaped:[ "\\244"; "\\144"; "\\128"; "\\128" ] "\xf4\x90\x80\x80";
+  written "overlong slash" ~raw:[] ~escaped:[ "\\192"; "\\175" ] "\xc0\xaf"
+
 (* --- Tool_blob_store basic --- *)
 
 let test_put_returns_stored () =
@@ -3086,6 +3144,8 @@ let () =
             test_decode_non_marker;
           Alcotest.test_case "malformed = Invalid_marker" `Quick
             test_decode_malformed_marker;
+          Alcotest.test_case "a preview keeps its text" `Quick
+            test_preview_keeps_its_text;
         ] );
       ( "blob store basic",
         [

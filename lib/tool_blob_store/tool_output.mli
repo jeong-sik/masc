@@ -15,7 +15,12 @@
       durable artifact references omit it.
     - {!decode_from_agent_core} distinguishes [Not_marker], a valid {!Stored}, and
       [Invalid_marker] — a marker-shaped payload that fails to parse is a
-      visible, typed outcome. *)
+      visible, typed outcome.
+
+    A preview is text. Its valid UTF-8 is written as it stands, so a Korean
+    name reaches a model unescaped. A quote, a backslash, a control byte and a
+    byte that belongs to no sequence are written escaped. A marker is
+    therefore ASCII or valid UTF-8 whatever the preview holds. *)
 
 (** {1 sha256 validation (SSOT, re-exported by {!Tool_blob_store})} *)
 

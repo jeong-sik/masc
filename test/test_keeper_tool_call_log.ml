@@ -2312,7 +2312,7 @@ let test_output_valid_utf8_untouched () =
         Alcotest.(check string) "valid UTF-8 preserved verbatim" korean output
     | _ -> Alcotest.fail "expected exactly one entry")
 
-(* When the tool output is the OCaml [%S]-quoted [masc:blob ...] marker
+(* When the tool output is the quoted [masc:blob ...] marker
    produced by Tool_output.encode_for_agent_core, the persisted record must
    normalize it into a structured _blob object so that telemetry readers
    (UI, jq scripts) see a clean JSON shape instead of doubly-escaped

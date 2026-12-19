@@ -923,11 +923,11 @@ let start_flush_fiber ~sw ~clock =
 ;;
 
 (** [blob_aware_output_json safe_output] wraps a tool-output string for
-    persistence as the [output] field. When [safe_output] is the OCaml
-    [%S]-quoted [masc:blob ...] marker produced by
+    persistence as the [output] field. When [safe_output] is the quoted
+    [masc:blob ...] marker produced by
     [Tool_output.encode_for_agent_core], the wire format escapes the inner
-    preview JSON twice (OCaml string-literal + JSON string), which makes
-    the telemetry record illegible and inflates disk usage by 30-40%.
+    preview JSON a second time (the marker's quoting + JSON string), which
+    can make the telemetry record illegible and inflate disk usage.
 
     We decode the marker and emit a structured object instead:
       {"_blob": {"sha256":"...", "bytes":N, "mime":"...", "preview":"..."}}

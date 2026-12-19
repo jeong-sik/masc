@@ -226,10 +226,11 @@ let a_split_atom_at_the_boundary_never_gets_demoted_half () =
 (* --- 1. Bound soundness (RFC-0363 §6 test 2) -------------------------- *)
 
 (* The placeholder must bound the real marker for every byte range, because
-   [encode_for_agent_core] renders the preview with [%S] — bytes outside 0x20-0x7E
-   expand fourfold — and the JSON encoder then escapes those escapes. A Korean
-   body and a body of raw high bytes are the cases that broke the RFC's first
-   draft, where the bound was stated as a flat 200-300 bytes. *)
+   [encode_for_agent_core] quotes the preview (a quote becomes two characters,
+   a control or stray byte four) and the JSON encoder then escapes those
+   escapes again. A Korean body and a body of raw high bytes are the cases
+   that broke the RFC's first draft, where the bound was stated as a flat
+   200-300 bytes. *)
 let short_aged_result_uses_exact_preview () =
   let messages = history_with_tool_bodies [String.make 700 'a'] in
   let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
@@ -655,7 +656,7 @@ let a_short_korean_block_stays_on_lanes_that_escape_twice () = with_demotion_sto
 (* A stored reference is not stored again and a corrupt marker stays
    visible, inside the blocks as in [content]. Both are longer than a marker
    of their own, so only the marker check keeps them: the stored preview is
-   Korean, which [%S] writes as four bytes per byte. *)
+   4 KiB of Korean head and tail. *)
 let structured_markers_are_left_as_they_are () = with_demotion_store @@ fun store ->
   let stored =
     Tool_output.encode_for_agent_core

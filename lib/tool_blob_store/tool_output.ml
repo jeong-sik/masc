@@ -343,6 +343,44 @@ let marker_prefix = "[masc:blob sha256="
 
 let is_marker s = String.starts_with ~prefix:marker_prefix s
 
+(* The quoted preview of a marker. The reader takes only a quote and a
+   backslash escaped, reads a decimal \ddd, and passes every other byte as it
+   is. A preview is text. Written with %S, each byte outside printable ASCII
+   became three characters, so a Korean name reached a model as \234\176\179
+   and read as nothing. A valid UTF-8 sequence is written as it stands.
+
+   Everything else is written one byte at a time in decimal: a control byte,
+   and a byte of a sequence that does not decode. One byte at a time, because
+   a failed decode reports how many bytes it consumed to fail (three for a
+   four-byte sequence cut after its third byte), and stepping by that number
+   here would drop the bytes it consumed. Whatever the preview holds, the
+   marker is ASCII or valid UTF-8. *)
+let preview_quoted preview =
+  let buf = Buffer.create (String.length preview + 16) in
+  let len = String.length preview in
+  let decimal byte = Buffer.add_string buf (Printf.sprintf "\\%03d" (Char.code byte)) in
+  let rec loop i =
+    if i < len then begin
+      let decoded = String.get_utf_8_uchar preview i in
+      let width = Uchar.utf_decode_length decoded in
+      if Uchar.utf_decode_is_valid decoded then (
+        if width = 1 then (
+          match String.unsafe_get preview i with
+          | '"' -> Buffer.add_string buf {|\"|}
+          | '\\' -> Buffer.add_string buf {|\\|}
+          | c when Char.code c < 0x20 || Char.code c = 0x7f -> decimal c
+          | c -> Buffer.add_char buf c)
+        else Buffer.add_substring buf preview i width;
+        loop (i + width))
+      else (
+        decimal (String.unsafe_get preview i);
+        loop (i + 1))
+    end
+  in
+  loop 0;
+  Buffer.contents buf
+;;
+
 let encode_for_agent_core = function
   | Stored { sha256; bytes; preview; mime; answer_fingerprint } ->
     let semantic =
@@ -350,8 +388,8 @@ let encode_for_agent_core = function
       | None -> ""
       | Some fingerprint -> Printf.sprintf " answer_sha256=%s" fingerprint
     in
-    Printf.sprintf "[masc:blob sha256=%s bytes=%d mime=%s%s preview=%S]"
-      sha256 bytes mime semantic preview
+    Printf.sprintf "[masc:blob sha256=%s bytes=%d mime=%s%s preview=\"%s\"]"
+      sha256 bytes mime semantic (preview_quoted preview)
 
 let encode_structured_handle = function
   | Stored reference ->

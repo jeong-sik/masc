@@ -78,6 +78,11 @@ describe('parseToolBlobMarker', () => {
     expect(m?.preview).toBe('\uc784\ub354')
   })
 
+  it('reads a preview whose UTF-8 stands as it is', () => {
+    const m = `[masc:blob sha256=${sha} bytes=21 mime=text/plain preview="<frame id=\\"1:2\\" name=\ud45c\uc9c0">"]`
+    expect(parseToolBlobMarker(m)?.preview).toBe('<frame id="1:2" name=\ud45c\uc9c0">')
+  })
+
   it('decodes embedded escaped quote', () => {
     const m = `[masc:blob sha256=${sha} bytes=10 mime=text/plain preview="he said \\"hi\\""]`
     const parsed = parseToolBlobMarker(m)

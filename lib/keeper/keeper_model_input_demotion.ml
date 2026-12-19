@@ -476,8 +476,8 @@ let with_reference kind (block : Agent_core.Types.content_block) reference =
 
    200 B is the preview these markers had until #54361. With it a marker is
    at most about 1,730 B on a lane that escapes it twice (a preview of quote
-   characters: [%S] doubles each byte and each JSON encoder doubles it
-   again), below the 2,048 B the request assembly demotes from. *)
+   characters: the marker's quoting doubles each byte and each JSON encoder
+   doubles it again), below the 2,048 B the request assembly demotes from. *)
 let result_marker_preview_max_bytes = 200
 
 let result_marker_preview bytes =

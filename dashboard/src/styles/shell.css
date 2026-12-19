@@ -1087,9 +1087,10 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
 }
 
 /* Mobile operator touch-target SSOT (SPEC §3.9): 44px hit floor invariant across density.
-   A field a phone types into is one whatever its class, the same set the 16px rule names. */
-.ap-shell[data-mobile="true"] select:not([multiple]),
-.ap-shell[data-mobile="true"] :where(
+   A field a phone types into is one whatever its class, the same set the 16px rule names.
+   Like that rule, it reaches dialogs portaled to body, outside the shell. */
+body:has(.ap-shell[data-mobile="true"]) select:not([multiple]),
+body:has(.ap-shell[data-mobile="true"]) :where(
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"]),
   .btn-primary,
   .btn-ghost,
@@ -1134,7 +1135,8 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
   .ct-search,
   .ct-work-search,
   .pb-wiz-search-wrap,
-  .cc-files label
+  .cc-files label,
+  .cs-search
 ) {
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
@@ -1142,18 +1144,29 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
 
 /* A search drawn on its wrapper takes the floor there; the borderless input inside fills
    the wrapper and adds no second floor. */
-.ap-shell[data-mobile="true"] :where(.ct-search, .ct-work-search, .pb-wiz-search-wrap, .cc-files label) input {
+body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .ct-work-search, .pb-wiz-search-wrap, .cc-files label, .cs-search) input {
   min-height: 0;
 }
 
+/* A modal dialog on a phone is a sheet of controls: each button and select in it is a 44px
+   target, and a button named only by aria-label (an icon, a ✕) is 44px wide as well. */
+body:has(.ap-shell[data-mobile="true"]) [role="dialog"][aria-modal="true"] :where(button, select) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+body:has(.ap-shell[data-mobile="true"]) [role="dialog"][aria-modal="true"] :where(button[aria-label]) {
+  min-width: var(--mobile-touch-target-min);
+}
+
 /* The top bar's pills lose their words on a phone, so each icon keeps a full-width target. */
-.ap-shell[data-mobile="true"] :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-pill, .ln-view-btn, .wc-period > button, .ap-copy, .kst-btn) {
+body:has(.ap-shell[data-mobile="true"]) :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-pill, .ln-view-btn, .wc-period > button, .ap-copy, .kst-btn) {
   min-width: var(--mobile-touch-target-min);
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
 }
 
-.ap-shell[data-mobile="true"] :where(.ap-topbar .ap-pill, .ln-view-btn) {
+body:has(.ap-shell[data-mobile="true"]) :where(.ap-topbar .ap-pill, .ln-view-btn) {
   justify-content: center;
 }
 
@@ -1161,13 +1174,13 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
    around it, as iOS controls do: a link in a row, a pill, the line that opens
    advanced details. None of them sits right above another control. A copy button
    does, in lines of ids stacked with no gap, so it gets a real 44px box above. */
-.ap-shell[data-mobile="true"] :where(.wc-link, .ln-pill--interactive, .ap-advanced > summary) {
+body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, .ap-advanced > summary) {
   position: relative;
   overflow: visible;
   touch-action: manipulation;
 }
 
-.ap-shell[data-mobile="true"] :where(.wc-link, .ln-pill--interactive, .ap-advanced > summary)::after {
+body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, .ap-advanced > summary)::after {
   content: '';
   position: absolute;
   top: 50%;

@@ -278,6 +278,10 @@
 - The connector timeline has a 「요약」 button that shows, for the last 1, 6 or 24 hours or a chosen range, what each readable Keeper did, the decisions waiting for an answer, and what to look at across Keepers (#60840).
 - `keeper_identity_resource`: a Keeper that is attached to a work service reads the documents that service publishes beside its tools, such as the skill documents Figma's tools say to load first. The tool takes `provider`, `action` (`read` with a `uri`, or `list`), and `account` when the Keeper holds several accounts there. A read changes nothing on the service, so it asks for no approval. The service is admitted when the call is made: the Keeper has to be attached to it and its profile has to keep at least one of the service's tools. Before, no Keeper tool could read such a document (#60852).
 - The connector timeline shows Figma layer structure answers that end with a note for the model, Jira searches that asked for issue keys only, and Railway log queries as cards: Railway rows say when older rows remain and carry the query's warnings (#60866).
+- A click on a Keeper in the connector timeline's period summary filters the timeline to that Keeper and the period the summary counted, shown as a removable chip; the timeline reads that period from the server, a later day or hour pick replaces it, and the saved view does not keep it (#60871).
+- `GET /api/v1/keepers/<name>/tool-calls` takes `from` and `until` (Unix seconds) and answers that Keeper's calls in `[from, until)`, the newest `limit` kept, with a `window` object saying whether rows were left out; a one-sided or reversed period answers 400 `invalid_activity_window`. `GET /api/v1/external-activity/mine/calls` takes the same period for a person's own Keeper (#60871).
+- `GET /api/v1/keepers/<name>/activity-summary` answers `counted_from`, where the counting starts: the oldest row read when the summary was cut, else the later of `from` and the ledger's oldest row; `[counted_from, until)` is the period its links filter to (#60871).
+- The radio public receiver reports the page and radio modules it runs with each schedule poll, and the add-on detail shows whether they match the published worker (`Public receiver page`, `Public receiver code`, seconds since the last report) (#60892).
 
 ### Changed
 
@@ -495,6 +499,20 @@
 - Dashboard: on a phone, the controls in Task, Goal, Schedule, Board, Wiki and Artifact detail panes press at 44px, and a Wiki page folds its contents into one line above the body instead of a box that scrolled inside the pane (#60867)
 - The unused account folder list names each folder's account: the setup route returns an `account` line read from the folder's own login file (email and plan, or why it was not read), and Settings → Providers & Models shows the folders in a card of their own, one line each like the host provider rows, with a failed check marked on the closed line and a warning that stays after its folder leaves the list (#60868).
 - Dashboard: on a phone, Pulse's failed-turn counts, its goal, handoff and failed-turn rows, and short Repos text buttons take a 44px touch target (#60877)
+- Dashboard: on a phone, Wiki and Artifacts open one document at a time from the list, without the strip of open documents above it; a list row marks a document with unsaved edits, and a Wiki page leaves its content hash out of the line of facts (#60873)
+- The input tag a Keeper reads quotes every value, ids included: Slack and Discord channel, team, thread and guild ids, the Telegram chat id and Gate address keys. A line break in a connector id no longer ends the tag. (#60874)
+- GraphQL `SetupAccountNotRead.cause` is the enum `SetupAccountUnreadCause` instead of a string, and the dashboard shows why an account was not read in Korean words (for example 「로그인 파일을 읽지 못함」) on the provider rows, the quota screen and the unused account folders, refusing a cause it does not know (#60879).
+- Dashboard: in a Keeper's chat tab, a tool card whose recorded result is a stored reference shows the stored original page by page, under the reference's label, for a session that may read it. When the original cannot be read, the card keeps the reference, states why and offers a retry (#60883).
+- Dashboard: on a phone held sideways, the Ask strip puts the question beside who asks, and a Keeper chat leaves out the waiting strip when the status chip shows the same rows, so the conversation gets up to 61px more (#60890)
+- An account addition refused before runtime.toml was written now says why instead of asking the operator to check the list: every refusal of `/api/v1/setup/host-accounts/add` and `/unused/add` carries the code `runtime_config_not_written` whatever its status, and the dashboard reads a 5xx with that code as a refusal while a 5xx without it stays an unknown outcome (#60903).
+- A radio public receiver started with `--serve-site` takes the page each worker publish ships within one schedule poll, swapping its copy only when every page file arrives and matches the page the worker names; the worker is now the only source of the listener page (#60904).
+- Dashboard: a phone screen now ends where its tab bar starts. The bar is the shell's last row instead of a fixed overlay, so the 19px strip between a list pane and the bar is gone on every phone screen (#60905)
+- Dashboard: on a phone held sideways, a Keeper's one-row header joins the top bar after its name above a conversation, so the conversation gains 49px; its status menu opens below the bar (#60906)
+- Dashboard: a phone's Board list no longer shows the note on the 200-post cap and the posts the signal filter hides, so the list starts 52px higher; its search field says it looks in the newest 200 posts instead, and a search with no match in a capped feed says so on every screen (#60911)
+- `runtime.toml` 바인딩의 `price-input`·`price-output` 은 유한한 0 이상만, `num-ctx` 는 1 이상만 받아요. 전에는 음수 가격도 읽혀 비용 계산에 들어갔고, 0 이하 `num-ctx` 는 요청할 때가 되어서야 거절됐어요. 설정 스키마도 이 아래 경계를 알려요 (#60913)
+- Dashboard: a phone's Goals phase filter keeps its 단계: prefix for screen readers only, so the search beside it has 28px more room for its text (#60915)
+- Dashboard: a phone shows the four Schedules counts as a caption of label and number over the list instead of four tiles, so the list gains 49px at 428 wide (#60916)
+- Dashboard: a phone's schedule rows show the time without the date and zone the day header and the detail already give, and the Keeper, last run and recurrence lines take the width under the status (#60918)
 
 ### Fixed
 
@@ -647,6 +665,7 @@
 - A Keeper turn cut by an exception (operator interrupt, restart, cancellation) now names the raw-trace run its sink closed, as a failed turn does, so retention keeps the trace and the dashboard can read the original results of the tools that turn ran (#60859).
 - 설정의 호스트 제공자 목록은 서버가 키를 쓸 수 있는 제공자(runtime.toml 에 선언된 HTTP 제공자)에만 「API 키」를 보여요. CLI 로 붙는 제공자에 키를 저장하면 늘 거절됐어요. 「+ API 키 등록」도 그런 제공자의 id 를 미리 채우고, 하나도 없으면 꺼져요. GraphQL `SetupIntegration` 에 `apiKeyWritable` 이 더해졌어요 (#60860)
 - `keeper_identity_resource`: a document read the service answers with a permanent status, such as 404, is no longer reported to the model as retryable. Only a rate limit (429) and a server error (5xx) are (#60870).
+- 설정 스키마가 `compaction-keep-ratio` 와 `agent-compaction-threshold` 의 위쪽 경계(1 미만)를 알려요. 전에는 파서가 1 이상을 거절하는데도 스키마는 위쪽이 열려 있다고 말했어요. 실수 범위 JSON 에 `max_exclusive` 가, GraphQL `ConfigFloatRange` 에 `maxExclusive` 가 더해졌어요. 새 대시보드는 이 키가 없는 실수 범위를 거절하니, 서버를 먼저 올려요 (#60895)
 
 ### Documentation
 
@@ -789,6 +808,14 @@
   with a NUL, which Python wrote and then read back as other text, and
   writes `Nil` as the `N` tag, which Python refused (#60853).
 - Tests only: three cases of the Keeper identity document reader suite (`test/test_keeper_identity_resource.ml`) now expect what the reader actually returns; no behavior change (#60858).
+- Operator context stage 1a: read and write `places.toml` (named places, replaced whole as a 0600 file) and judge a position inside, overlapping or outside each place; no caller yet (#60768).
+- Operator context stage 1b: typed signal values, browser spellings, and the in-memory table of open dashboard tabs with per-tab report numbers, connection and viewing; no caller yet (#60769).
+- Operator context stage 1c: `operator_context.json` keeps each registered device's last value per signal with no coordinates, and takes a report only inside the file's turn after the caller's number check; no caller yet (#60770).
+- A chat turn adds the writers of what it takes to its session record before it runs: each message's writer (the verified dashboard person, the Slack or Discord account, an unknown agent session, a Keeper's message as a row without its record) and the writer of each line the host quotes into it (a Discord reply target, an earlier message in the room). A turn whose writers cannot be recorded does not run. Nothing reads the record yet (#60881).
+- `scripts/changelog-fragments.py assemble` no longer appends a fragment's PR
+  number to a closing code fence. When a folded bullet ends in a fenced block,
+  the citation goes on its own line after the fence, so the block stays closed
+  and `release-coverage` still finds the PR (#60891).
 
 ### Removed
 

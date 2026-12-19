@@ -130,7 +130,9 @@ recorded inputs (the `dsp` rows, and in `coefficients` every Goertzel
 coefficient a detector computes); otherwise the floats within 1e-9 and
 only the stable hits.
 
-The generator ran as the ones above did:
+The generator is not kept in the repository. It is too long for a PR
+body, so its source is in two comments on the PR that added these
+files. It ran as the ones above did:
 
 ```sh
 python3 -I gen_stream_goldens.py SRC test/fixtures/signal_triggers

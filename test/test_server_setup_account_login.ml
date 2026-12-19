@@ -194,6 +194,11 @@ account-home = "/srv/accounts/claude-a"
 protocol = "claude-code"
 command = "claude"
 
+[providers.codex_b]
+protocol = "codex-app-server"
+command = "codex"
+account-home = "/srv/accounts/codex-b"
+
 [providers.vibe_acp]
 protocol = "acp"
 driver = "mistral_vibe"
@@ -224,6 +229,10 @@ streaming = true
     (account operator "claude_code_ambient" Client.Claude);
   check string "a client row makes a new account" "new home"
     (account operator "claude-code" Client.Claude);
+  check string "a declared Codex provider signs in to its own home" "declared /srv/accounts/codex-b"
+    (account operator "codex_b" Client.Codex);
+  check string "the Codex client row makes a new account" "new home"
+    (account operator "codex" Client.Codex);
   check string "an ACP provider signs in to the host store" "host store"
     (account operator "vibe_acp" Client.Mistral_vibe)
 

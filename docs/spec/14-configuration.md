@@ -267,9 +267,6 @@ Antigravity from a TUI or browser connected to the server. Login runs in the
 selected account's environment. It never changes the server environment or sends
 operator input to a Keeper.
 
-In dashboard runtime setup, the login panel retains the selected account
-through model discovery and save.
-
 `POST /api/v1/setup/host-accounts/login` (the operator) and
 `POST /api/v1/setup/accounts/login` (a person) accept `integration_id` and an
 optional `terminal_size`. The row the id names decides the account:

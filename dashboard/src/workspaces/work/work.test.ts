@@ -1798,6 +1798,54 @@ describe('workspaces/work', () => {
     expect(shownTaskHistory(container)).toEqual(['step-100'])
   })
 
+  it('keeps the tool approvals and asks current through raw Keeper events that name neither list', async () => {
+    const reads = { approvals: 0, asks: 0 }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) {
+        reads.approvals += 1
+        return jsonResponse({ data: keeperToolApprovalsData([{ approvalId: 'ap-raw', keeper: 'k1' }]) })
+      }
+      if (isKeeperAsksOpenRead(url)) {
+        reads.asks += 1
+        return jsonResponse({ data: gqlKeeperAsksListData() })
+      }
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
+      return jsonResponse({ goals: [] })
+    })
+
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
+    const observer = startObserverStream({
+      autoReconnect: false,
+      fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+    })
+    try {
+      await flushUi()
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+      expect(reads).toEqual({ approvals: 1, asks: 1 })
+
+      // These name a Keeper, not a wait or an ask. The server sends `tool_approval_waits` or `keeper_asks`
+      // when one of those lists changes, so these frames mark neither list and read neither again.
+      const raw = ['keeper_waiting_inventory_changed', 'keeper_tool_approval_mode_changed', 'approval:summary_updated']
+      const delivered = new Promise<void>((resolve) => {
+        let left = raw.length
+        const off = subscribeObserverFrames(() => { if (--left === 0) { off(); resolve() } })
+      })
+      events.enqueue(new TextEncoder().encode(raw.map((type) =>
+        `event: ${type}\ndata: ${JSON.stringify({ type, keeper_name: 'k1', name: 'k1' })}\n\n`).join('')))
+      await delivered
+      await flushUi()
+      expect(resourceCache.peek('work:inbox:tool-approvals')).toMatchObject({ kind: 'value', stale: false })
+      expect(resourceCache.peek('work:inbox:keeper-asks')).toMatchObject({ kind: 'value', stale: false })
+      expect(reads).toEqual({ approvals: 1, asks: 1 })
+    } finally {
+      events.close()
+      await observer
+    }
+  })
+
   it('skips observer reads for a rejected Inbox source until an explicit read succeeds', async () => {
     let rejectApprovals = true
     let approvalReads = 0

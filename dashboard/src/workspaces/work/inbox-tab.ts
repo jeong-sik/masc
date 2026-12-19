@@ -558,13 +558,18 @@ async function readAwaitingGoalsRelay(signal: AbortSignal): Promise<Result<GoalI
   }
 }
 
-/** `writeTopics` are the names this dashboard's own writes invalidate. */
+/**
+ * `writeTopics` are the names this dashboard's own writes invalidate. The tool approvals and the asks have none:
+ * the alias table in `observer.ts` also makes `tool_approval` and `ask` of raw Keeper events that read neither list
+ * again, so a list filed under them would stay stale. Their own writes here read the list at once, and the
+ * server's `tool_approval_waits` or `keeper_asks` notice follows every change, the Shell's decisions included.
+ */
 const inboxReads = {
   tool_approval: {
     key: 'work:inbox:tool-approvals',
     label: '도구 승인',
     path: '/graphql',
-    writeTopics: ['tool_approval'],
+    writeTopics: [],
     decode: (): ToolApprovalWait[] => {
       throw new Error('tool_approval reads via readToolApprovalWaits')
     },
@@ -573,7 +578,7 @@ const inboxReads = {
     key: 'work:inbox:keeper-asks',
     label: 'Keeper 질문',
     path: '/graphql',
-    writeTopics: ['ask'],
+    writeTopics: [],
     decode: (): KeeperAskItem[] => {
       throw new Error('keeper_ask reads via readOpenKeeperAsksRelay')
     },

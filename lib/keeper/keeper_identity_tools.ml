@@ -844,6 +844,7 @@ type call_error =
          a network blip while renewing, a 5xx/429 from the token endpoint. Kept
          apart from [Precondition] so the model is told it can retry rather than
          that the call is permanently impossible. *)
+  | Session_record_unwritten of string
   | Mcp of {
       phase : call_phase;
       error : Mcp_client.error;
@@ -860,7 +861,7 @@ type call_proof =
 
 let call_proof_of_call_error : call_error -> call_proof = function
   | Input_stopped _ -> Outcome_unknown
-  | Precondition _ | Transient_precondition _ -> Effect_never_began
+  | Precondition _ | Transient_precondition _ | Session_record_unwritten _ -> Effect_never_began
   (* A session that never came up carries proof the call was not sent. *)
   | Mcp { phase = Session_open; _ } -> Effect_never_began
   | Mcp { phase = Tool_call; error = Mcp_client.Before_tool_call _; _ } -> Effect_never_began
@@ -899,7 +900,8 @@ let stopped_message reason =
 
 let call_error_to_string = function
   | Input_stopped reason -> stopped_message reason
-  | Precondition message | Transient_precondition message -> message
+  | Precondition message | Transient_precondition message | Session_record_unwritten message ->
+    message
   | Mcp { error; _ } -> Mcp_client.error_to_string error
 ;;
 
@@ -1128,6 +1130,8 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
   | Error (Transient_precondition message) ->
     failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Transient)
       ~compose:Fun.id message
+  | Error (Session_record_unwritten message) ->
+    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic) message
   | Error (Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _; _ }) ->
     failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
       "the service returned an authorization error after the request was sent; the effect may have occurred, so check its state before retrying"
@@ -1651,7 +1655,8 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
       | Ok credential ->
         fst (run_call_once ~input ~attachment:credential.attachment ~transports ~config ~keeper_name ~provider
           ~remote_name ~arguments ~catalog_authority ())))
-  | (Ok _ | Error (Precondition _ | Transient_precondition _ | Input_stopped _)
+  | (Ok _ | Error (Precondition _ | Transient_precondition _ | Session_record_unwritten _
+                  | Input_stopped _)
     | Error (Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _; _ })
     | Error (Mcp { phase = (Session_open | Tool_call)
                  ; error = (Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _

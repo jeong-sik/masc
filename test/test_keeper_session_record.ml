@@ -138,6 +138,55 @@ let test_torn_tail_is_no_line () =
   check (list string) "the unfinished start is not a line" [ render slack ] (recorded session_dir)
 ;;
 
+let enter session_dir writers =
+  match Record.enter ~session_dir writers with
+  | Ok () -> ()
+  | Error detail -> fail detail
+;;
+
+let line_count session_dir =
+  match Record.read_lines ~session_dir with
+  | Ok lines -> List.length lines
+  | Error detail -> fail detail
+;;
+
+let test_enter_adds_what_is_missing () =
+  with_session
+  @@ fun session_dir ->
+  enter session_dir [ slack ];
+  check int "an unrecorded session gets no line" 0 (line_count session_dir);
+  append session_dir Record.Started;
+  enter session_dir [ slack; web; slack ];
+  check
+    (list string)
+    "both writers"
+    (List.sort compare [ render slack; render web ])
+    (recorded session_dir);
+  check int "one line for the call" 2 (line_count session_dir);
+  enter session_dir [ web ];
+  enter session_dir [];
+  check int "writers on record add no line" 2 (line_count session_dir);
+  enter session_dir [ web; L.Unknown_writer ];
+  check int "a new writer adds a line" 3 (line_count session_dir);
+  check
+    (list string)
+    "the new writer is held"
+    (List.sort compare [ render slack; render web; render L.Unknown_writer ])
+    (recorded session_dir)
+;;
+
+(* A directory where the record file goes: every read of it fails. *)
+let test_enter_refuses_an_unreadable_record () =
+  with_session
+  @@ fun session_dir ->
+  append session_dir Record.Started;
+  Sys.remove (Record.path ~session_dir);
+  Unix.mkdir (Record.path ~session_dir) 0o700;
+  match Record.enter ~session_dir [ slack ] with
+  | Error (_ : string) -> ()
+  | Ok () -> fail "a record that could not be read let the text in"
+;;
+
 let () =
   run
     "keeper_session_record"
@@ -151,6 +200,10 @@ let () =
             test_older_session_is_unrecorded
         ; test_case "a bad line reads as unrecorded" `Quick test_bad_line_is_unrecorded
         ; test_case "an unfinished append is no line" `Quick test_torn_tail_is_no_line
+        ; test_case "entering adds only the writers not held" `Quick
+            test_enter_adds_what_is_missing
+        ; test_case "entering refuses a record it cannot read" `Quick
+            test_enter_refuses_an_unreadable_record
         ] )
     ]
 ;;

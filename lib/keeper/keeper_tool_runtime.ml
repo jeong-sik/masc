@@ -753,12 +753,43 @@ let handle_in_process ctx descriptor args =
   | Tool_ide_annotate -> None
 ;;
 
+(* The writers go on the session record before the call runs
+   ({!Keeper_tool_entry}). *)
+let record_entry ctx ~descriptor ~args =
+  Keeper_tool_entry.record
+    ~config:ctx.config
+    ~meta:ctx.meta
+    (Keeper_tool_effect.of_call
+       ~network_mode:(Keeper_tool_entry.call_network ctx.meta)
+       descriptor
+       args)
+;;
+
+let unrecorded_call ~descriptor detail =
+  let data =
+    `Assoc
+      [ "ok", `Bool false
+      ; "error", `String "session_record_unwritten"
+      ; "tool", `String descriptor.Keeper_tool_descriptor.internal_name
+      ; "detail", `String (Keeper_tool_entry.refusal detail)
+      ]
+  in
+  Keeper_tool_execution.failure_data
+    ~class_:Tool_result.Runtime_failure
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    ~message:(Yojson.Safe.to_string data)
+    data
+;;
+
 (* [handle] hands itself to the shell-ir owner as a value: a masc stage
    found inside a shell line dispatches through the same routing as a
    direct call, without a forward reference or a module cycle. *)
 let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
-  match descriptor.Keeper_tool_descriptor.executor with
-  | Filesystem -> handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args
-  | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) descriptor args
-  | In_process -> handle_in_process ctx descriptor args
+  match record_entry ctx ~descriptor ~args with
+  | Error detail -> Some (unrecorded_call ~descriptor detail)
+  | Ok () ->
+    (match descriptor.Keeper_tool_descriptor.executor with
+     | Filesystem -> handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args
+     | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) descriptor args
+     | In_process -> handle_in_process ctx descriptor args)
 ;;

@@ -233,6 +233,13 @@ let send_call
   match resolve_transports ?transports ?clock () with
   | Error error -> Error error
   | Ok (transports, input_clock) ->
+    (* What a service answers is anyone's text (RFC
+       a-turn-that-read-others-text-asks-before-acting-outward §3.4); it goes
+       on the session record before the call leaves ({!Keeper_tool_entry}). *)
+    match Keeper_tool_entry.record ~config ~meta Keeper_tool_effect.attached_service with
+    | Error detail ->
+      Error (Keeper_identity_tools.Session_record_unwritten (Keeper_tool_entry.refusal detail))
+    | Ok () ->
     Keeper_identity_tools.run_call
       ?input_clock
       ~transports

@@ -1,0 +1,36 @@
+(** A Keeper tool call's entry on the session record: RFC
+    a-turn-that-read-others-text-asks-before-acting-outward §3.3. The writers
+    its result may bring in go on the record before it runs. A call whose
+    writers could not be recorded does not run: refusing it afterwards would
+    leave its effect done and invite the model to do it again. *)
+
+val call_network :
+  Keeper_meta_contract.keeper_meta -> Keeper_types_profile_sandbox.network_mode option
+(** The network a command call runs under (§3.4). The sandbox profile decides
+    where a command runs: an SSH endpoint's host is no sandbox masc closes, so
+    its network is not known. *)
+
+val record :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  Keeper_tool_effect.t ->
+  (unit, string) result
+(** Puts {!Keeper_tool_effect.writers_before_call} on the session record of
+    [meta]'s trace ({!Keeper_session_record.enter}). [Ok] with no line when
+    the call brings in no writer. [Error] when they could not be recorded:
+    the call must not run. *)
+
+val refusal : string -> string
+(** What the model is told of a call that did not run because its writers
+    could not be recorded. *)
+
+val recorded_tool :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  Keeper_tool_effect.t ->
+  Agent_core.Tool.t ->
+  Agent_core.Tool.t
+(** The tool, whose every call first records the given effect's writers
+    and does not run when it cannot. For the tools that do not pass
+    {!Keeper_tool_runtime.handle}: the Skill reader and the attached-tool
+    listing. *)

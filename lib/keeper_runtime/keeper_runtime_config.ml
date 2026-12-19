@@ -245,6 +245,8 @@ let type_matches kind value =
     false
 ;;
 
+module Field_kind = Shared_types.Config_field_kind
+
 let range_matches range value =
   match range with
   | Keeper_runtime_setting_registry.Unbounded -> true
@@ -271,12 +273,12 @@ let range_matches range value =
      | Some value ->
        Float.is_finite value
        && (match lower with
-           | Some (Shared_types.Config_field_kind.Inclusive minimum) -> value >= minimum
-           | Some (Shared_types.Config_field_kind.Exclusive minimum) -> value > minimum
+           | Some (Field_kind.Inclusive minimum) -> value >= minimum
+           | Some (Field_kind.Exclusive minimum) -> value > minimum
            | None -> true)
        && (match upper with
-           | Some (Shared_types.Config_field_kind.Inclusive maximum) -> value <= maximum
-           | Some (Shared_types.Config_field_kind.Exclusive maximum) -> value < maximum
+           | Some (Field_kind.Inclusive maximum) -> value <= maximum
+           | Some (Field_kind.Exclusive maximum) -> value < maximum
            | None -> true)
      | None -> false)
 ;;
@@ -318,12 +320,15 @@ let validate_setting_value key row value =
          ~severity:Error
          (match row.value_range with
           | Keeper_runtime_setting_registry.Float_range
-              { lower = Some (Shared_types.Config_field_kind.Exclusive minimum); upper = None }
+              { lower = Some (Field_kind.Exclusive minimum); upper = None }
             when Float.equal minimum 0.0 ->
             "expected a finite, positive number of seconds"
           | ( Keeper_runtime_setting_registry.Unbounded
             | Keeper_runtime_setting_registry.Integer_range _
-            | Keeper_runtime_setting_registry.Float_range _ ) as range ->
+            | Keeper_runtime_setting_registry.Float_range
+                { lower = Some (Field_kind.Inclusive _ | Field_kind.Exclusive _) | None
+                ; upper = Some (Field_kind.Inclusive _ | Field_kind.Exclusive _) | None
+                } ) as range ->
             Printf.sprintf
               "value is outside the declared range %s"
               (Keeper_runtime_setting_registry.value_range_label range)))

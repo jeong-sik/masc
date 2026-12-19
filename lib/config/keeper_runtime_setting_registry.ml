@@ -79,14 +79,16 @@ type setting =
 
 let int_range ?min ?max () = Integer_range { min_inclusive = min; max_inclusive = max }
 
-let inclusive = Option.map (fun value -> Kind.Inclusive value)
+let inclusive_bound = Option.map (fun value -> Kind.Inclusive value)
 
 (* A float from [min] (on it) to [max] (on it); either end may be left out. *)
-let float_range ?min ?max () = Float_range { lower = inclusive min; upper = inclusive max }
+let float_range ?min ?max () =
+  Float_range { lower = inclusive_bound min; upper = inclusive_bound max }
+;;
 
 (* A float strictly above [above], up to [max] (on it). *)
 let float_above ?max above =
-  Float_range { lower = Some (Kind.Exclusive above); upper = inclusive max }
+  Float_range { lower = Some (Kind.Exclusive above); upper = inclusive_bound max }
 ;;
 
 let display_bool value = if value then "true" else "false"

@@ -24,10 +24,30 @@ val prepared_as : purpose -> home:string -> bool
 (** Whether [home]'s configuration turns off exactly the features a home
     prepared for this purpose turns off. A home that cannot be read is not. *)
 
+(** The files of the source home a private home shares by a symbolic link
+    and never copies. *)
+type shared_login_file =
+  | Login (** [auth.json]: the file-backed login. *)
+  | Writer_lock
+  (** [auth.lock]: the lock Codex takes in its home before it reads a login
+      to change it. *)
+
+val shared_login_files : shared_login_file list
+val shared_login_file_name : shared_login_file -> string
+
+val source_lock_files : string list
+(** The lock files a Codex started in a private home may create in the
+    source home: {!constructor:Writer_lock} through its link, and the lock
+    Codex takes beside the file a login resolves to. *)
+
 val prepare :
   ?purpose:purpose -> source_home:string -> directory:string -> unit -> (string, string) result
-(** Create a private CODEX_HOME under the caller-owned ephemeral directory. Copies
-    auth.json if present; never copies or changes the original configuration.
+(** Create a private CODEX_HOME under the caller-owned ephemeral directory.
+    When the source home holds a file-backed login, the private home gets a
+    symbolic link to each of {!val:shared_login_files} there, so a login
+    Codex refreshes is written to the source home's file. The login is never
+    copied, and the original configuration is never copied or changed.
+    Removing the private home must remove the links and not what they name.
     The caller supplies the already selected source; HOME is never reselected.
     Keyring-only credentials are not extracted into files by verification.
     [purpose] defaults to [Verification]. *)

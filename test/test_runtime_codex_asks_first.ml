@@ -122,6 +122,21 @@ let exec_view : Asks_first.exec_view =
 
 let home_after : Asks_first.home_after = { files_read = 12; traces = [] }
 
+(* What codex-cli 0.179.0 left when it refreshed a made-up login from a home
+   that links to the account home's files (RFC §3.8). *)
+let placed_refresh_token = "made-up-refresh-1"
+
+let login : Asks_first.login_run =
+  { placed_refresh_token
+  ; issued_refresh_token = "made-up-refresh-2"
+  ; refresh_tokens_sent = [ placed_refresh_token ]
+  ; account_refresh_token_after = Some "made-up-refresh-2"
+  ; login_file_after = Same_link
+  ; writer_lock_after = Same_link
+  ; account_home_added = [ "auth.json.lock"; "auth.lock" ]
+  }
+;;
+
 let base : Asks_first.observation =
   { masc_tools = [ masc_tool ]
   ; declared =
@@ -138,6 +153,7 @@ let base : Asks_first.observation =
   ; hook_never_answers = broken
   ; home_after
   ; hosted_search_items = [ "webSearch" ]
+  ; login
   }
 ;;
 
@@ -168,6 +184,7 @@ let flat : Asks_first.observation =
   ; hook_never_answers = broken
   ; home_after
   ; hosted_search_items = [ "webSearch" ]
+  ; login
   }
 ;;
 
@@ -662,6 +679,69 @@ let exact_cases : (string * Asks_first.observation * Asks_first.refusal list) li
   ; ( "a hosted search item with no kind"
     , { base with hosted_search_items = [ "" ] }
     , [ Hosted_search_left_no_item ] )
+  (* The login run. A Codex that does not follow the link to write leaves
+     what a copied home leaves: the new login in a file of the walk's home,
+     and the account home with the token that was used. *)
+  ; ( "a refreshed login written to a file where the link was"
+    , { base with
+        login =
+          { login with
+            account_refresh_token_after = Some placed_refresh_token
+          ; login_file_after = Changed Not_a_link
+          }
+      }
+    , [ Refreshed_login_not_in_account_home
+      ; Login_place_changed { place = Login; change = Not_a_link }
+      ] )
+  ; ( "an account home that kept the token that was used"
+    , { base with login = { login with account_refresh_token_after = Some placed_refresh_token } }
+    , [ Refreshed_login_not_in_account_home ] )
+  ; ( "an account home whose login no longer reads"
+    , { base with login = { login with account_refresh_token_after = None } }
+    , [ Refreshed_login_not_in_account_home ] )
+  ; ( "a login Codex did not refresh"
+    , { base with
+        login =
+          { login with
+            refresh_tokens_sent = []
+          ; account_refresh_token_after = Some placed_refresh_token
+          ; account_home_added = []
+          }
+      }
+    , [ Login_not_refreshed ] )
+  ; ( "a login refreshed twice"
+    , { base with
+        login = { login with refresh_tokens_sent = [ placed_refresh_token; "made-up-refresh-2" ] }
+      }
+    , [ Login_refreshed_more_than_once 2 ] )
+  ; ( "a refresh that carried another token"
+    , { base with login = { login with refresh_tokens_sent = [ "another-token" ] } }
+    , [ Refresh_sent_another_token ] )
+  ; ( "a file where the writer lock's link was"
+    , { base with login = { login with writer_lock_after = Changed Not_a_link } }
+    , [ Login_place_changed { place = Writer_lock; change = Not_a_link } ] )
+  ; ( "a login link that names another file"
+    , { base with login = { login with login_file_after = Changed Link_elsewhere } }
+    , [ Login_place_changed { place = Login; change = Link_elsewhere } ] )
+  ; ( "an account home left with a file that is no lock"
+    , { base with
+        login = { login with account_home_added = "auth.json.tmp" :: login.account_home_added }
+      }
+    , [ Account_home_gained "auth.json.tmp" ] )
+  ; ( "a login run whose two tokens are the same"
+    , { base with login = { login with issued_refresh_token = placed_refresh_token } }
+    , [ Login_run_tells_nothing ] )
+  ; ( "a run that tells nothing of the tokens and lost a link"
+    , { base with
+        login =
+          { login with
+            issued_refresh_token = placed_refresh_token
+          ; writer_lock_after = Changed Nothing_there
+          }
+      }
+    , [ Login_run_tells_nothing
+      ; Login_place_changed { place = Writer_lock; change = Nothing_there }
+      ] )
   (* The walking run: a built-in stays refused under a hook that lets the
      MASC tools through. *)
   ; ( "a listed name the walking run did not call"

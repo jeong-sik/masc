@@ -1,12 +1,13 @@
 (* The Codex walk measurement against a real Codex executable
    (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.4 and §7,
-   layer 1b): the nine conditions admit a model that puts its tools inside
+   layers 1b and 3a): the conditions admit a model that puts its tools inside
    [exec] and refuse one that declares a tool search.
 
    The executable is the one MASC_TEST_CODEX_CLI names. Without the variable
    the cases are skipped: no Codex is installed where the suites usually run.
    With it, an executable that cannot be started fails the case. No model is
-   called and no login is read: the provider is a stand-in on loopback.
+   called and no login of the machine is read: the provider is a stand-in on
+   loopback, and the one login a run uses is made up there.
 
    The model names are the catalog names of codex-cli 0.179.0, the version
    the test workflow installs for this suite. *)

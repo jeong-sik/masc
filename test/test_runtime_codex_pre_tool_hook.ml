@@ -50,12 +50,17 @@ let test_verification_home_is_unchanged () =
 (* A directory of this test's own. Everything in it is removed afterwards. *)
 let with_directory f =
   let directory = Filename.temp_dir "masc-codex-asks-first-" "" in
+  (* A prepared home may hold links to its account home's login. A link is
+     removed and never followed: the lock's link can name no file yet. *)
   let rec remove path =
-    if Sys.is_directory path
-    then (
+    match Unix.lstat path with
+    | { Unix.st_kind = Unix.S_DIR; _ } ->
       Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path)
-    else Sys.remove path
+      Sys.rmdir path
+    | { Unix.st_kind =
+          Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
+      ; _
+      } -> Sys.remove path
   in
   Fun.protect ~finally:(fun () -> remove directory) (fun () -> f directory)
 ;;
@@ -82,6 +87,64 @@ let test_home_purpose_is_read_back () =
     check bool "not a verification home" false (Home.prepared_as Home.Verification ~home);
     check bool "a home that is not there" false
       (Home.prepared_as Home.Asks_first ~home:(Filename.concat directory "absent")))
+;;
+
+(* Where the link at [path] points, when a link stands there. *)
+let link_target path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+  | { Unix.st_kind = Unix.S_LNK; _ } -> Some (Unix.readlink path)
+  | { Unix.st_kind =
+        Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
+    ; _
+    } -> None
+;;
+
+let shared_login_places home =
+  List.map
+    (fun file ->
+       let name = Home.shared_login_file_name file in
+       name, link_target (Filename.concat home name))
+    Home.shared_login_files
+;;
+
+(* A private home holds no copy of the login. Each shared file is a link to
+   the account home's file of the same name, the lock's too though no lock
+   file is there yet, so what Codex writes for a refreshed login lands in the
+   account home. *)
+let test_home_links_to_the_account_login () =
+  with_directory (fun directory ->
+    let source_home = Filename.concat directory "account" in
+    Sys.mkdir source_home 0o700;
+    write_file (Filename.concat source_home "config.toml") account_config;
+    write_file (Home.auth_path ~codex_home:source_home) "a made-up login";
+    match Home.prepare ~purpose:Home.Asks_first ~source_home ~directory () with
+    | Error detail -> fail detail
+    | Ok home ->
+      check
+        (list (pair string (option string)))
+        "each shared file is a link to the account home's"
+        (List.map
+           (fun file ->
+              let name = Home.shared_login_file_name file in
+              name, Some (Filename.concat source_home name))
+           Home.shared_login_files)
+        (shared_login_places home))
+;;
+
+let test_home_without_a_login_has_no_link () =
+  with_directory (fun directory ->
+    let home = home_of ~directory Home.Verification in
+    check
+      (list (pair string (option string)))
+      "nothing stands at the shared places"
+      (List.map (fun file -> Home.shared_login_file_name file, None) Home.shared_login_files)
+      (shared_login_places home);
+    List.iter
+      (fun file ->
+         check bool "no file either" false
+           (Sys.file_exists (Filename.concat home (Home.shared_login_file_name file))))
+      Home.shared_login_files)
 ;;
 
 let session_flag_key = "/<session-flags>/config.toml:pre_tool_use:0:0"
@@ -712,6 +775,10 @@ let () =
       , [ test_case "an asks-first home leaves hooks on" `Quick test_asks_first_home_leaves_hooks_on
         ; test_case "a verification home is unchanged" `Quick test_verification_home_is_unchanged
         ; test_case "a home's purpose is read back" `Quick test_home_purpose_is_read_back
+        ; test_case "a home links to the account home's login" `Quick
+            test_home_links_to_the_account_login
+        ; test_case "a home made without a login holds no link" `Quick
+            test_home_without_a_login_has_no_link
         ] )
     ; ( "listing"
       , [ test_case "a listing is decoded" `Quick test_listing_is_decoded

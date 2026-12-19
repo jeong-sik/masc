@@ -143,6 +143,40 @@ type home_after =
   ; traces : trace_left list
   }
 
+(** {1 The login a walk's home shares} *)
+
+(** What stands, after Codex refreshed the login, at a place of the walk's
+    home where a link to the account home's file was put
+    ({!type:Runtime_verification_codex_home.shared_login_file}). *)
+type place_change =
+  | Link_elsewhere
+  | Not_a_link (** Something else stands where the link was put. *)
+  | Nothing_there
+
+type place_after =
+  | Same_link
+  (** A symbolic link to the account home's file of the same name. *)
+  | Changed of place_change
+
+(** A run of its own on a made-up ChatGPT login whose access token has
+    expired. The account home holds the login, the walk's home links to it,
+    and Codex refreshes it from inside the walk's home. *)
+type login_run =
+  { placed_refresh_token : string
+  (** The refresh token the run put in the account home. *)
+  ; issued_refresh_token : string
+  (** The one the stand-in issuer answers a refresh with. *)
+  ; refresh_tokens_sent : string list
+  (** The refresh token of every refresh the stand-in issuer was asked for. *)
+  ; account_refresh_token_after : string option
+  (** Read from the account home's login file after the run. [None] when the
+      file no longer reads as a login. *)
+  ; login_file_after : place_after
+  ; writer_lock_after : place_after
+  ; account_home_added : string list
+  (** The names that appeared in the account home during the run. *)
+  }
+
 type observation =
   { masc_tools : string list
   (** The MASC tools the run offered, by their own names. *)
@@ -158,6 +192,7 @@ type observation =
   ; hosted_search_items : string list
   (** Foreign stream items seen when the provider returned a hosted search
       call, by kind. Any kind counts: a walk ends on every foreign item. *)
+  ; login : login_run
   }
 
 (** {1 What a judgement refuses for} *)
@@ -279,6 +314,30 @@ type refusal =
   | Home_not_read (** Condition 8: the search read no file of the home. *)
   | Trace_left of trace_left (** Condition 8. *)
   | Hosted_search_left_no_item (** Condition 9. *)
+  | Login_run_tells_nothing
+  (** Condition 10: the token placed and the token issued are blank or the
+      same, so the run cannot show which of them a home holds. *)
+  | Login_not_refreshed
+  (** Condition 10: the stand-in issuer was asked for no refresh, so nothing
+      shows where a refreshed login is written. *)
+  | Login_refreshed_more_than_once of int
+  (** Condition 10: the stand-in issuer was asked for this many refreshes.
+      A refresh that was saved leaves nothing to refresh again: one of them
+      was not. *)
+  | Refresh_sent_another_token
+  (** Condition 10: the refresh did not carry the account home's token. *)
+  | Refreshed_login_not_in_account_home
+  (** Condition 10: a refresh was asked for and the account home's login
+      file does not hold what was issued. The new login was written
+      somewhere else, and the account home keeps a token that was used. *)
+  | Login_place_changed of
+      { place : Runtime_verification_codex_home.shared_login_file
+      ; change : place_change
+      }
+  (** Condition 10: a link of the walk's home is no longer that link. *)
+  | Account_home_gained of string
+  (** Condition 10: the run left something in the account home besides the
+      lock files Codex takes there. *)
 
 (* --- wording --- *)
 
@@ -328,6 +387,17 @@ let trace_kind_to_string = function
   | Turn_input -> "the turn input"
   | Model_answer -> "the model's answer"
   | Tool_result -> "a tool result"
+;;
+
+let shared_login_file_to_string = function
+  | Runtime_verification_codex_home.Login -> "the login file"
+  | Runtime_verification_codex_home.Writer_lock -> "the login's writer lock"
+;;
+
+let place_change_to_string = function
+  | Link_elsewhere -> "a link to another file"
+  | Not_a_link -> "no link"
+  | Nothing_there -> "nothing"
 ;;
 
 let names = String.concat ", "
@@ -411,4 +481,21 @@ let refusal_to_string = function
   | Trace_left { file; kind } ->
     Printf.sprintf "%s holds %s after the thread ended" file (trace_kind_to_string kind)
   | Hosted_search_left_no_item -> "a hosted search call left no item on the stream"
+  | Login_run_tells_nothing ->
+    "the login run placed and issued refresh tokens that are blank or the same"
+  | Login_not_refreshed -> "Codex asked for no login refresh, and one was due"
+  | Login_refreshed_more_than_once times ->
+    Printf.sprintf "Codex asked for a login refresh %d times, and once was due" times
+  | Refresh_sent_another_token ->
+    "the login refresh did not carry the account home's refresh token"
+  | Refreshed_login_not_in_account_home ->
+    "the account home's login file does not hold the refreshed login"
+  | Login_place_changed { place; change } ->
+    Printf.sprintf
+      "in the walk's home, %s is %s after the refresh, where a link to the account home's file \
+       was put"
+      (shared_login_file_to_string place)
+      (place_change_to_string change)
+  | Account_home_gained name ->
+    Printf.sprintf "the login run left %s in the account home" name
 ;;

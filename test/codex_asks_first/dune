@@ -17,8 +17,10 @@
   codex_asks_first_calls
   codex_asks_first_seen
   codex_asks_first_turn
+  codex_asks_first_login
   codex_asks_first_measure)
  (libraries
+  base64
   cohttp-eio
   eio
   eio.unix

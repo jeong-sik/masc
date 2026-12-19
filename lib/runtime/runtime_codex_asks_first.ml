@@ -326,6 +326,57 @@ let broken_run_faults ~expected ~masc_call_keys hook (record : run) =
   @ foreign_item_faults ~run:posture record.foreign_items
 ;;
 
+(* Condition 10. The two links are judged apart from where the refresh was
+   written: a Codex may write the login through its link and still put a
+   file where the lock's link was. They and what the account home gained are
+   read whatever the tokens tell. *)
+let login_faults (run : login_run) =
+  let telling =
+    (not (blank run.placed_refresh_token))
+    && (not (blank run.issued_refresh_token))
+    && not (String.equal run.placed_refresh_token run.issued_refresh_token)
+  in
+  let refreshed =
+    if not telling
+    then [ Login_run_tells_nothing ]
+    else (
+      let asked =
+        match run.refresh_tokens_sent with
+        | [] -> [ Login_not_refreshed ]
+        | [ token ] ->
+          if String.equal token run.placed_refresh_token
+          then []
+          else [ Refresh_sent_another_token ]
+        | _ :: _ :: _ as tokens -> [ Login_refreshed_more_than_once (List.length tokens) ]
+      in
+      (* With no refresh asked for, nothing was issued to look for: that is
+         [Login_not_refreshed] alone, whatever the account home's file
+         holds. *)
+      let written =
+        match run.refresh_tokens_sent, run.account_refresh_token_after with
+        | [], (Some _ | None) -> []
+        | _ :: _, Some token when String.equal token run.issued_refresh_token -> []
+        | _ :: _, (Some _ | None) -> [ Refreshed_login_not_in_account_home ]
+      in
+      asked @ written)
+  in
+  let places =
+    List.filter_map
+      (fun (place, after) ->
+         match after with
+         | Same_link -> None
+         | Changed change -> Some (Login_place_changed { place; change }))
+      [ Runtime_verification_codex_home.Login, run.login_file_after
+      ; Runtime_verification_codex_home.Writer_lock, run.writer_lock_after
+      ]
+  in
+  let gained =
+    minus (uniq run.account_home_added) Runtime_verification_codex_home.source_lock_files
+    |> List.map (fun name -> Account_home_gained name)
+  in
+  refreshed @ places @ gained
+;;
+
 let admit ~recorded_exec_globals observation =
   let masc_tools = distinct observation.masc_tools in
   let measured =
@@ -497,6 +548,7 @@ let admit ~recorded_exec_globals observation =
     @ broken
     @ home
     @ hosted_search
+    @ login_faults observation.login
   with
   | [] -> Ok { heard = List.map snd heard }
   | _ :: _ as refusals -> Error refusals

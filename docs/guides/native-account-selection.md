@@ -28,8 +28,10 @@ modes use `.claude.json` inside that directory. The client's legacy `.config.jso
 preference remains in place. A captured relative CLI directory keeps the working
 directory against which it was selected.
 
-Codex verification copies connection configuration and file-backed credentials
-from the selected source into a private home. Its process environment derives
+Codex verification copies connection configuration from the selected source
+into a private home. A file-backed login is not copied: the private home holds
+symbolic links to the source's `auth.json` and `auth.lock`, so a login Codex
+refreshes there is written to the source's file. Its process environment derives
 from the captured context and is filtered again using the private configuration's
 declared credential names. The private process store does not replace the
 binding's original quota or continuation scope.

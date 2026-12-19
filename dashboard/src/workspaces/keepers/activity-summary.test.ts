@@ -95,14 +95,16 @@ describe('ActivitySummaryPanel', () => {
     const attention = Array.from(view.container.querySelectorAll('.as-attention'), node => node.textContent)
     expect(attention).toEqual([
       'beta실패한 호출 4건 · 외부 서비스 응답 없음',
-      'alpha턴 7이 「오류」로 끝났습니다 · 호출 3건',
+      'alpha턴 7의 끝: 오류 · 호출 3건',
       'alpha앞 턴과 같은 호출 2건 · 턴 1개',
       'alpha실패한 호출 1건 · 분류 없음',
     ])
-    expect(view.container.querySelector('.as-coverage')?.textContent).toContain('alpha: 가장 최근 호출만 셌습니다.')
+    expect(view.container.querySelector('.as-coverage')?.textContent).toMatch(/alpha: .+ 이후 호출만 셌습니다\./)
     expect(view.container.querySelector('.as-coverage')?.textContent).toContain('gamma: 읽지 못했습니다. timeout')
-    // beta's ledger starts at the window start: nothing is missing before it.
-    expect(view.container.querySelector('.as-coverage')?.textContent).not.toContain('beta:')
+    // The ledger starts at or before the window: nothing is missing before it.
+    expect(view.container.querySelector('.as-coverage')?.textContent).not.toContain('기록은')
+    // What is counted and what could not be read come before the columns.
+    expect(view.container.querySelector('.as-coverage + .as-columns')).not.toBeNull()
     fireEvent.click(view.getByText('beta', { selector: '.as-attention button' }))
     expect(onKeeper).toHaveBeenCalledWith('beta')
   })
@@ -120,6 +122,46 @@ describe('ActivitySummaryPanel', () => {
     await waitFor(() => expect(read).toHaveBeenLastCalledWith('alpha', from, until, expect.any(AbortSignal)))
     fireEvent.click(view.getByText('응답을 기다리는 결정 2건 보기'))
     expect(onWaiting).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not call a failed read an empty period', async () => {
+    const read = vi.fn(async () =>
+      err({ kind: 'network' as const, message: 'turn_log_unavailable', retryable: true, status: 503, code: null }))
+    const view = render(html`<${ActivitySummaryPanel} keepers=${['alpha', 'beta']} waiting=${0}
+      onKeeper=${() => undefined} read=${read} now=${now} />`)
+    await waitFor(() => expect(view.container.querySelectorAll('.as-coverage [data-failed]').length).toBe(2))
+    expect(view.queryByText('이 기간에 호출한 Keeper가 없습니다.')).toBeNull()
+    expect(view.queryByText('눈여겨볼 것이 없습니다.')).toBeNull()
+  })
+
+  it('never shows one period\'s answers under another', async () => {
+    const pending: ((value: ReturnType<typeof ok<ActivitySummary>>) => void)[] = []
+    const read = vi.fn((keeper: string) => new Promise<ReturnType<typeof ok<ActivitySummary>>>(resolve => {
+      pending.push(resolve)
+      void keeper
+    }))
+    const view = render(html`<${ActivitySummaryPanel} keepers=${['alpha']} waiting=${0}
+      onKeeper=${() => undefined} read=${read} now=${now} />`)
+    expect(view.queryByText('이 기간에 호출한 Keeper가 없습니다.')).toBeNull()
+    await waitFor(() => expect(pending.length).toBe(1))
+    await act(async () => { pending[0]?.(ok(summary('alpha'))) })
+    await waitFor(() => expect(view.container.querySelector('.as-keeper')).not.toBeNull())
+    await act(async () => {
+      fireEvent.change(view.getByLabelText('기간'), { target: { value: '6h' } })
+    })
+    expect(view.container.querySelector('.as-keeper')).toBeNull()
+    expect(view.getByText('1명 읽는 중')).toBeTruthy()
+  })
+
+  it('names Keepers by their label and says once where the ledger starts', async () => {
+    const read = vi.fn(async (keeper: string) => ok(summary(keeper, { ledgerFrom: 2000 })))
+    const view = render(html`<${ActivitySummaryPanel} keepers=${['alpha', 'beta']} waiting=${0}
+      label=${(name: string) => name.toUpperCase()} onKeeper=${() => undefined} read=${read} now=${now} />`)
+    await waitFor(() => expect(view.container.querySelectorAll('.as-keeper').length).toBe(2))
+    expect(Array.from(view.container.querySelectorAll('.as-keeper .as-name'), node => node.textContent))
+      .toEqual(['ALPHA', 'BETA'])
+    expect(view.container.querySelectorAll('.as-coverage li').length).toBe(1)
+    expect(view.container.querySelector('.as-coverage')?.textContent).toMatch(/^기록은 .+부터 있습니다\.$/)
   })
 
   it('says so when no Keeper called in the period', async () => {

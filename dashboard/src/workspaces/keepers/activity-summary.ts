@@ -5,6 +5,7 @@ import { currentSessionEpoch } from '../../core/auth'
 import {
   fetchActivitySummaryApi, type ActivitySummary, type Attention, type FailureClass, type TurnOutcome,
 } from './activity-summary-api'
+import { TAIL_READ_WIDTH } from './connector-timeline-read'
 import './activity-summary.css'
 
 // The 「요약」 of the connector timeline (RFC
@@ -14,8 +15,6 @@ import './activity-summary.css'
 
 const SECOND_MS = 1000
 const HOUR_S = 3600
-// The log index serializes its reads; the timeline's tail reads use the same width.
-const READ_WIDTH = 3
 const TOP_TOOLS = 3
 
 const presets = { '1h': '최근 1시간', '6h': '최근 6시간', '24h': '최근 24시간', custom: '직접 지정' } as const
@@ -66,7 +65,7 @@ function inputSeconds(value: string): number | null {
 function attentionText(item: Attention) {
   switch (item.kind) {
     case 'ended_not_completed':
-      return `턴 ${item.turn.turn}이 「${outcomeLabels[item.outcome]}」로 끝났습니다 · 호출 ${item.calls}건`
+      return `턴 ${item.turn.turn}의 끝: ${outcomeLabels[item.outcome]} · 호출 ${item.calls}건`
     case 'failed_calls':
       return `실패한 호출 ${item.calls}건 · ${item.failureClass ? failureLabels[item.failureClass] : '분류 없음'}`
     case 'repeated_calls':
@@ -98,16 +97,27 @@ interface Props {
   readonly waiting: number
   readonly onWaiting?: () => void
   readonly onKeeper: (name: string) => void
+  readonly label?: (name: string) => string
   readonly read?: ReadSummary
   readonly now?: () => number
 }
 
-export function ActivitySummaryPanel({ keepers, waiting, onWaiting, onKeeper, read = fetchActivitySummaryApi, now = Date.now }: Props) {
+const named = (name: string) => name
+
+export function ActivitySummaryPanel({
+  keepers, waiting, onWaiting, onKeeper, label = named, read = fetchActivitySummaryApi, now = Date.now,
+}: Props) {
   const [preset, setPreset] = useState<Preset>('1h')
   const [range, setRange] = useState<SummaryRange>(() => presetRange('1h', now()))
+  const [round, setRound] = useState(0)
   const [draft, setDraft] = useState(() => ({ from: localInput(range.from), until: localInput(range.until) }))
-  const [reads, setReads] = useState<ReadonlyMap<string, Read>>(new Map())
   const keeperKey = keepers.join('\n')
+  // Reads belong to one period and one round: an answer for another one is
+  // never shown under this period, and a Keeper without an answer is loading.
+  const readKey = `${keeperKey}|${range.from}|${range.until}|${round}`
+  const [answered, setAnswered] = useState<{ readonly key: string; readonly reads: ReadonlyMap<string, Read> }>(
+    { key: '', reads: new Map() })
+  const reads = answered.key === readKey ? answered.reads : new Map<string, Read>()
 
   // Reading the summaries is a fetch: the only external system here.
   useEffect(() => {
@@ -115,10 +125,13 @@ export function ActivitySummaryPanel({ keepers, waiting, onWaiting, onKeeper, re
     const epoch = currentSessionEpoch()
     const active = () => !controller.signal.aborted && currentSessionEpoch() === epoch
     const names = keeperKey ? keeperKey.split('\n') : []
-    setReads(new Map(names.map(name => [name, { state: 'loading' } as const])))
     const queue = [...names]
     const publish = (name: string, value: Read) => {
-      if (active()) setReads(previous => new Map(previous).set(name, value))
+      if (!active()) return
+      setAnswered(previous => ({
+        key: readKey,
+        reads: new Map(previous.key === readKey ? previous.reads : []).set(name, value),
+      }))
     }
     async function worker() {
       for (let name = queue.shift(); name !== undefined && active(); name = queue.shift()) {
@@ -132,9 +145,9 @@ export function ActivitySummaryPanel({ keepers, waiting, onWaiting, onKeeper, re
         }
       }
     }
-    void Promise.all(Array.from({ length: Math.min(READ_WIDTH, names.length) }, worker))
+    void Promise.all(Array.from({ length: Math.min(TAIL_READ_WIDTH, names.length) }, worker))
     return () => controller.abort()
-  }, [keeperKey, range, read])
+  }, [readKey, read])
 
   const choose = (next: Preset) => {
     setPreset(next)
@@ -143,7 +156,7 @@ export function ActivitySummaryPanel({ keepers, waiting, onWaiting, onKeeper, re
   }
   const recount = () => {
     if (preset !== 'custom') setRange(presetRange(preset, now()))
-    else setRange({ ...range })
+    setRound(n => n + 1)
   }
   const from = inputSeconds(draft.from)
   const until = inputSeconds(draft.until)
@@ -152,21 +165,31 @@ export function ActivitySummaryPanel({ keepers, waiting, onWaiting, onKeeper, re
   const summaries: ActivitySummary[] = []
   const failed: [string, string][] = []
   let loading = 0
-  for (const [name, value] of reads) {
-    if (value.state === 'ok') summaries.push(value.summary)
-    else if (value.state === 'failed') failed.push([name, value.message])
+  for (const name of keepers) {
+    const value = reads.get(name)
+    if (value?.state === 'ok') summaries.push(value.summary)
+    else if (value?.state === 'failed') failed.push([name, value.message])
     else loading++
   }
+  // Nothing is said to be absent while a Keeper is unread or failed.
+  const settled = loading === 0 && failed.length === 0
   const busy = summaries.filter(s => s.calls > 0).sort((a, b) => b.calls - a.calls)
   const quiet = summaries.length - busy.length
   const most = busy[0]?.calls ?? 0
   const attention = summaries
     .flatMap(s => s.attention.map(item => ({ keeper: s.keeper, item })))
     .sort((a, b) => b.item.calls - a.item.calls)
-  const coverage = summaries.flatMap(s => [
-    ...(s.truncated ? [`${s.keeper}: 가장 최근 호출만 셌습니다.`] : []),
-    ...(s.ledgerFrom !== null && s.ledgerFrom > s.from ? [`${s.keeper}: 기록은 ${at(s.ledgerFrom)}부터 있습니다.`] : []),
-  ])
+  const cut = summaries.filter(s => s.truncated).map(s => {
+    const counted = s.turns.reduce<number | null>(
+      (earliest, turn) => earliest === null || turn.firstCallAt < earliest ? turn.firstCallAt : earliest, null)
+    return counted === null
+      ? `${label(s.keeper)}: 가장 최근 호출만 셌습니다.`
+      : `${label(s.keeper)}: ${at(counted)} 이후 호출만 셌습니다.`
+  })
+  // The ledger is one store for every Keeper: where it starts is said once.
+  const ledgerStarts = Array.from(new Set(summaries.flatMap(s =>
+    s.ledgerFrom !== null && s.ledgerFrom > s.from ? [s.ledgerFrom] : [])))
+  const coverage = [...ledgerStarts.map(start => `기록은 ${at(start)}부터 있습니다.`), ...cut]
 
   return html`
     <section className="as-panel" aria-label="기간 요약">
@@ -194,14 +217,19 @@ export function ActivitySummaryPanel({ keepers, waiting, onWaiting, onKeeper, re
         </button>
         ${loading > 0 && html`<span className="as-loading" aria-live="polite">${loading}명 읽는 중</span>`}
       </div>
+      ${(coverage.length > 0 || failed.length > 0) && html`
+        <ul className="as-coverage">
+          ${coverage.map(line => html`<li key=${line}>${line}</li>`)}
+          ${failed.map(([name, message]) => html`<li key=${name} data-failed="true">${label(name)}: 읽지 못했습니다. ${message}</li>`)}
+        </ul>`}
       <div className="as-columns">
         <div className="as-column">
           <h3>지금 하는 일</h3>
-          ${busy.length === 0 && loading === 0 && html`<p className="as-empty">이 기간에 호출한 Keeper가 없습니다.</p>`}
+          ${busy.length === 0 && settled && html`<p className="as-empty">이 기간에 호출한 Keeper가 없습니다.</p>`}
           <ul>
             ${busy.map(s => html`
               <li key=${s.keeper} className="as-keeper">
-                <button type="button" className="as-name" onClick=${() => onKeeper(s.keeper)}>${s.keeper}</button>
+                <button type="button" className="as-name" onClick=${() => onKeeper(s.keeper)}>${label(s.keeper)}</button>
                 <span className="as-bar" aria-hidden="true"><span style=${{ width: `${(s.calls / most) * 100}%` }} /></span>
                 <span className="as-counts">${countsLine(s)}</span>
                 <small>${topTools(s).map(([tool, calls]) => `${tool} ${calls}`).join(' · ')}</small>
@@ -217,21 +245,16 @@ export function ActivitySummaryPanel({ keepers, waiting, onWaiting, onKeeper, re
         </div>
         <div className="as-column">
           <h3>봐야 할 것</h3>
-          ${attention.length === 0 && loading === 0 && html`<p className="as-empty">눈여겨볼 것이 없습니다.</p>`}
+          ${attention.length === 0 && settled && html`<p className="as-empty">눈여겨볼 것이 없습니다.</p>`}
           <ul>
             ${attention.map(({ keeper, item }, i) => html`
               <li key=${`${keeper}-${i}`} className="as-attention" data-kind=${item.kind}>
-                <button type="button" className="as-name" onClick=${() => onKeeper(keeper)}>${keeper}</button>
+                <button type="button" className="as-name" onClick=${() => onKeeper(keeper)}>${label(keeper)}</button>
                 <span>${attentionText(item)}</span>
               </li>`)}
           </ul>
         </div>
       </div>
-      ${(coverage.length > 0 || failed.length > 0) && html`
-        <ul className="as-coverage">
-          ${coverage.map(line => html`<li key=${line}>${line}</li>`)}
-          ${failed.map(([name, message]) => html`<li key=${name} data-failed="true">${name}: 읽지 못했습니다. ${message}</li>`)}
-        </ul>`}
     </section>
   `
 }

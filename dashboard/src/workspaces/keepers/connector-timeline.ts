@@ -721,10 +721,11 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       ${summaryOpen && !linked && html`<${ActivitySummaryPanel} keepers=${summaryKeepers} waiting=${decisions ? waiting : 0}
         onWaiting=${() => {
           setFilters({ flow: 'decision', outcome: 'waiting' })
-          setBeforeWaiting(filters)
+          setBeforeWaiting(beforeWaiting ?? filters)
           returnToStart()
           close()
         }}
+        label=${(name: string) => accounts?.personal.get(name) ?? name}
         onKeeper=${(name: string) => { patch({ keepers: [name] }); returnToStart() }} />`}
       ${counts.size > 1 && html`
         <nav className="ct-services" ref=${rail} aria-label="서비스별 활동">

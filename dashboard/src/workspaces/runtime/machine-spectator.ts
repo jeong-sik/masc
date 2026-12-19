@@ -602,6 +602,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   useEffect(() => { shownWidth.current = fitWidth }, [fitWidth])
   const holder = seatLine(seat)
   const shownFeed = feed.kind === 'unreadable' || (feed.kind === 'entries' && feed.entries.length > 0)
+  // The label names what the next click does. A fixed 「소리 켜기」 still read
+  // as "turn on" while the sound was on, with only a pressed tint to say
+  // otherwise, so a second click turned the sound off again.
+  const soundLabel = soundSwitch === 'off' ? '소리 켜기' : '소리 끄기'
   return html`
     <div style=${{ display: 'grid', gap: 'var(--sp-2)' }}>
       <div className="wka-h">
@@ -613,8 +617,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           <span role="status" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${status}</span>
         </span>
         <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
-          <button type="button" className="btn-ghost" aria-pressed=${soundSwitch !== 'off'}
-            onClick=${toggleSound}>소리 켜기</button>
+          <button type="button" className="btn-ghost" onClick=${toggleSound}>${soundLabel}</button>
           ${soundSwitch === 'stalled' && html`
             <button type="button" className="btn-ghost" onClick=${resumeSound}>소리가 멈췄어요 · 다시 켜기</button>
           `}

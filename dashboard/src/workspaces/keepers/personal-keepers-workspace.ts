@@ -49,7 +49,8 @@ import {
   parseKeeperEntityTab,
   type KeeperEntityTab,
 } from '../../routes/router'
-import { pushShellToast } from '../../shell/shell-state'
+import { ShellIcon } from '../../shell/icons'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import type { WorkspaceViewProps } from '../types'
 import {
   isSignedInAccountMember,
@@ -542,6 +543,31 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   `
   }
 
+  const mobile = isMobileViewport.value
+  const createButton = html`
+    <button
+      type="button"
+      className=${mobile ? 'btn-ghost kp-icon-btn' : 'btn-primary'}
+      aria-label=${mobile ? 'Keeper 만들기' : undefined}
+      data-testid="ma-create-keeper-btn"
+      onClick=${() => setCreateOpen(true)}
+    >
+      ${mobile ? html`<${ShellIcon} name="plus" size=${22} />` : '+ Create Keeper'}
+    </button>
+  `
+  // The count is unknown until the first read lands, and after a failed one.
+  const count = (keepersLoading && keepers.length === 0) || keepersError ? null : keepers.length
+  const search = (placeholder: string) => html`
+    <input
+      type="search"
+      className="kp-input"
+      placeholder=${placeholder}
+      aria-label="개인 Keeper 검색"
+      value=${query}
+      onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
+    />
+  `
+
   return html`
     <div
       ref=${props.workspaceRef}
@@ -555,36 +581,30 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       <aside className="kp-roster" aria-label="개인 Keeper 목록" tabIndex="-1">
         <div className="kp-roster-head">
           ${props.scopeSlot}
-          <div className="kp-roster-top">
-            <h2 className="kp-roster-title">
-              <span className="kp-roster-title-text" title=${`Personal Keepers (${keepers.length})`}>
-                Personal (<span className="tnum">${keepers.length}</span>)
-              </span>
-            </h2>
-            <button
-              type="button"
-              className="btn-primary"
-              data-testid="ma-create-keeper-btn"
-              onClick=${() => setCreateOpen(true)}
-            >
-              + Create Keeper
-            </button>
-          </div>
+          ${mobile ? html`
+            <h2 className="sr-only">Personal Keepers${count !== null && ` (${count})`}</h2>
+            <div className="kp-roster-find">
+              ${search(count !== null ? `개인 Keeper ${count}개 검색` : '개인 Keeper 검색')}
+              ${createButton}
+            </div>
+          ` : html`
+            <div className="kp-roster-top">
+              <h2 className="kp-roster-title">
+                <span className="kp-roster-title-text" title=${`Personal Keepers (${keepers.length})`}>
+                  Personal (<span className="tnum">${keepers.length}</span>)
+                </span>
+              </h2>
+              ${createButton}
+            </div>
 
-          <button type="button" className="btn-ghost btn-compact"
-            onClick=${() => props.onNavigate(KEEPER_TIMELINE.personal)}>${KEEPER_TIMELINE.label}</button>
-          <div className="kp-roster-note" data-testid="ma-roster-role">
-            <span className="kp-pill" data-tone="info">${session.role}</span>
-          </div>
+            <button type="button" className="btn-ghost btn-compact"
+              onClick=${() => props.onNavigate(KEEPER_TIMELINE.personal)}>${KEEPER_TIMELINE.label}</button>
+            <div className="kp-roster-note" data-testid="ma-roster-role">
+              <span className="kp-pill" data-tone="info">${session.role}</span>
+            </div>
 
-          <input
-            type="search"
-            className="kp-input"
-            placeholder="개인 Keeper, 런타임 검색…"
-            aria-label="개인 Keeper 검색"
-            value=${query}
-            onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
-          />
+            ${search('개인 Keeper, 런타임 검색…')}
+          `}
         </div>
 
         ${keepersLoading && keepers.length === 0
@@ -595,7 +615,9 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
               ? html`
                   <div className="kp-empty" data-testid="ma-keepers-empty">
                     ${keepers.length === 0
-                      ? '소유한 개인 Keeper가 없습니다. "+ Create Keeper"로 새 Keeper를 만드세요.'
+                      ? mobile
+                        ? '소유한 개인 Keeper가 없습니다. + 단추로 새 Keeper를 만드세요.'
+                        : '소유한 개인 Keeper가 없습니다. "+ Create Keeper"로 새 Keeper를 만드세요.'
                       : '검색 조건에 일치하는 개인 Keeper가 없습니다.'}
                   </div>
                 `

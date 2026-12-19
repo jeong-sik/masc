@@ -1,0 +1,71 @@
+/**
+ * Adding a Codex or Claude Code account the operator signed in to through a
+ * client row of the setup inventory: the catalog models offered for it
+ * (GET /api/v1/setup/host-accounts/models/<row>), and the runtime.toml rows
+ * that declare it with the models chosen (POST /api/v1/setup/host-accounts/add).
+ */
+
+import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
+import { apiGet, apiMutate } from '../core/transport'
+import { asNumber, asString, asStringArray, isRecord } from '../components/common/normalize'
+import { announceRuntimeTomlWriteUncertain } from '../lib/runtime-toml-source-generation'
+import { announceRuntimeTomlCommit } from './dashboard-runtime'
+
+export interface HostAccountModel {
+  readonly id: string
+  readonly maxContext: number
+  /** The catalog's declaration; null when it declares none. */
+  readonly supportsImageInput: boolean | null
+}
+
+export interface HostAccountAdded {
+  readonly providerId: string
+  readonly runtimeIds: readonly string[]
+}
+
+function decodeModel(row: unknown): HostAccountModel {
+  if (!isRecord(row)) throw new Error('Expected a catalog model')
+  const id = asString(row.id)
+  const maxContext = asNumber(row.max_context)
+  if (id === undefined || maxContext === undefined) throw new Error('Expected a catalog model id and context')
+  const image = row.supports_image_input
+  return { id, maxContext, supportsImageInput: typeof image === 'boolean' ? image : null }
+}
+
+function decodeModels(raw: unknown): readonly HostAccountModel[] {
+  if (!isRecord(raw) || !Array.isArray(raw.models)) throw new Error('Expected the catalog models')
+  return raw.models.map(decodeModel)
+}
+
+function decodeAdded(raw: unknown): HostAccountAdded {
+  if (!isRecord(raw) || raw.ok !== true) throw new Error('Expected an account addition receipt')
+  const providerId = asString(raw.provider_id)
+  if (providerId === undefined || !Array.isArray(raw.runtime_ids)) throw new Error('Expected the added provider and runtimes')
+  return { providerId, runtimeIds: asStringArray(raw.runtime_ids) }
+}
+
+export function loadHostAccountModels(integrationId: string, signal?: AbortSignal) {
+  return apiGet<readonly HostAccountModel[]>(
+    `/api/v1/setup/host-accounts/models/${encodeURIComponent(integrationId)}`,
+    { decode: decodeModels, signal },
+  )
+}
+
+export async function addHostAccount(loginId: string, models: readonly string[]) {
+  const epoch = currentSessionEpoch()
+  const result = await apiMutate<HostAccountAdded>(
+    'POST',
+    '/api/v1/setup/host-accounts/add',
+    { login_id: loginId, models },
+    { decode: decodeAdded },
+  )
+  if (result.ok) {
+    if (isEpochCurrent(epoch)) announceRuntimeTomlCommit(result.value)
+    return { ...result, outcomeUncertain: false }
+  }
+  const { kind, status } = result.error
+  const outcomeUncertain = kind === 'network' || kind === 'timeout' || kind === 'decode'
+    || (status !== null && status >= 500)
+  if (outcomeUncertain && isEpochCurrent(epoch)) announceRuntimeTomlWriteUncertain()
+  return { ...result, outcomeUncertain }
+}

@@ -445,6 +445,60 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     expect(verifyBodies).toEqual([])
   })
 
+  it('checks a finished login once when a receipt read and the stream both see it complete', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-once' })
+    const verifyBodies: unknown[] = []
+    const receipt = { login_id: 'login-once', integration_id: 'openai_codex', account_ref: 'pa-codex-01' }
+    let loginStream!: ReadableStreamDefaultController<Uint8Array>
+    const encoder = new TextEncoder()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
+        verifyBodies.push(JSON.parse(String(init.body)))
+        return jsonResponse(verifiedBody('pa-codex-01.gpt-5-codex'))
+      }
+      if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            loginStream = controller
+            controller.enqueue(encoder.encode(`event: started\ndata: ${JSON.stringify({ ...receipt, status: 'running' })}\n\n`))
+          },
+        })
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url === '/api/v1/setup/accounts/login/login-once') {
+        return jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' })
+      }
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+        return jsonResponse({
+          data: {
+            providerAccounts: {
+              accounts: [{ providerAccountId: 'pa-codex-01', integrationId: 'openai_codex', kind: 'LOGIN', blocked: null }],
+              runtimes: [],
+            },
+          },
+        })
+      }
+      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ProviderAccountsTab} />`, { container })
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1))
+    buttons(container).find((b) => b.textContent?.trim() === 'Re-auth')!.click()
+    const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
+    await vi.waitFor(() => expect(panel()?.textContent).toContain('running'))
+
+    panel()!.querySelector<HTMLButtonElement>('[data-label="영수증 상태 새로고침"]')!.click()
+    await vi.waitFor(() => expect(verifyBodies).toHaveLength(1))
+    loginStream.enqueue(encoder.encode(`event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', authentication: 'verified' })}\n\n`))
+    loginStream.close()
+    await flushUi(50)
+    expect(verifyBodies).toHaveLength(1)
+  })
+
   it('surfaces HTTP 200 verification failure/unavailable/malformed payloads as errors instead of green success toast', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'user-verify-1',

@@ -2,7 +2,7 @@
 # and both are trpg-table unless the declaration says otherwise.
 [patch]
 name = "TRPG 캠페인"
-description = "장면이 나오면 파티 전원이 깨어 행동을 선언합니다. 파티가 모두 놀면 겜마가 깨어 라운드를 닫고 다음 장면을 부릅니다."
+description = "장면이 나오면 파티 전원이 깨어 행동을 선언합니다. 파티가 모두 놀면 겜마가 깨어 라운드를 닫고 다음 장면을 부릅니다. 캠페인이 끝나면 겜마가 다음 캠페인을 열고, 시나리오 설계자를 두면 둘이 다음 판의 난이도를 맞춥니다."
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -20,6 +20,42 @@ exclude_actor = false
 id = "party-idle-to-gm"
 from = "group:trpg-party.out.all_idle"
 to = "group:trpg-gm.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# A campaign opened or ended: the game master opens the next one when the tally says so.
+[[cables]]
+id = "campaigns-to-gm"
+from = "addon:trpg-table/trpg-table.out.campaigns"
+to = "group:trpg-gm.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# A campaign ended asking for a design: the designer proposes the next one.
+[[cables]]
+id = "campaigns-to-designer"
+from = "addon:trpg-table/trpg-table.out.campaigns"
+to = "group:trpg-designer.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# A proposal for the next campaign: the game master opens from it or notes it.
+[[cables]]
+id = "design-to-gm"
+from = "addon:trpg-table/trpg-table.out.design"
+to = "group:trpg-gm.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# The game master's note on a proposal: the designer proposes again.
+[[cables]]
+id = "notes-to-designer"
+from = "addon:trpg-table/trpg-table.out.design_notes"
+to = "group:trpg-designer.in.dispatch_one"
 wake = "now"
 when = "any"
 exclude_actor = false

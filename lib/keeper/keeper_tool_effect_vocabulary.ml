@@ -208,19 +208,9 @@ let voice =
 ;;
 
 let image_read input =
-  match Json_util.assoc_member_opt "path" input with
-  | Some (`String path) when String.trim path <> "" -> known L.Within workspace_files
-  | Some
-      ( `Assoc (_ : (string * Yojson.Safe.t) list)
-      | `Bool (_ : bool)
-      | `Float (_ : float)
-      | `Int (_ : int)
-      | `Intlit (_ : string)
-      | `List (_ : Yojson.Safe.t list)
-      | `Null
-      | `String (_ : string) )
-  | None ->
-    known L.Within unknown
+  match Keeper_image_source.sandbox_path input with
+  | Some (_ : string) -> known L.Within workspace_files
+  | None -> known L.Within unknown
 ;;
 
 let web_search = known L.Sends_to_network At_handler

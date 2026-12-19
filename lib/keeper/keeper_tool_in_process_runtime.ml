@@ -3965,14 +3965,14 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
         "error", `String "invalid_args"; "failure_class", `String "policy_rejection"; "detail", `String detail])) in
   match args with
   | (`Assoc fields as args) ->
-  (match Json_util.assoc_member_opt "path" args,
-        Json_util.assoc_member_opt "artifact" args with
-  | None, _ ->
+  (* The call's writers read the same source ([Keeper_image_source]): a
+     sandbox path, or a stored image without one. *)
+  (match Json_util.assoc_member_opt "path" args, Keeper_image_source.sandbox_path args with
+  | None, (_ : string option) ->
       Keeper_vision_tool.handle_with_outcome
         ?base_path:(Option.map (fun (config : Workspace.config) -> config.base_path) config)
         ?complete ?tool_use_id ?trace_id ?sw ?clock ?net ~meta ~args ()
-  | Some _, Some _ -> invalid "Provide exactly one of artifact or path."
-  | Some (`String path), None when String.trim path <> "" ->
+  | Some (_ : Yojson.Safe.t), Some path ->
       (match Json_util.assoc_member_opt "query" args, config, sw, clock, net with
        | Some (`String query), Some config, Some _, Some _, Some _ when String.trim query <> "" ->
            let prepared =
@@ -4020,7 +4020,10 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
              (Yojson.Safe.to_string (`Assoc ["ok", `Bool false;
                "error", `String "eio_context_unavailable"; "failure_class", `String "runtime_failure"]))
        | _ -> invalid "query must be a non-empty string.")
-  | Some _, None -> invalid "path must be a non-empty sandbox image path.")
+  | Some (_ : Yojson.Safe.t), None ->
+      invalid
+        "Provide a non-empty sandbox image path alone, or an artifact or attachment_id \
+         without path.")
   | _ -> invalid "Image analysis arguments must be an object."
 ;;
 

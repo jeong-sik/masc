@@ -475,6 +475,12 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     [bundle.shell, keepersList, waitingApprovals, waitingAsks, waitingGates, waitingGoalConfirmations, waitingVerifications],
   )
   const attentionEntries = useMemo(() => groupAttentionRows(attentionItems), [attentionItems])
+  // A cause group that leaves the queue is forgotten while rendering, so one
+  // that comes back later starts closed like any new group.
+  const shownCauses = new Set(attentionEntries.flatMap((entry) => entry.kind === 'cause' ? [entry.cause.key] : []))
+  if ([...openCauses].some((key) => !shownCauses.has(key))) {
+    setOpenCauses((cur) => new Set([...cur].filter((key) => shownCauses.has(key))))
+  }
   // The pill counts rows, so the preview button counts rows too, not entries.
   const attentionPreviewRows = attentionEntryRows(attentionEntries.slice(0, ATTENTION_PREVIEW_ROWS))
   const attentionHiddenRows = attentionItems.length - attentionPreviewRows

@@ -1513,6 +1513,29 @@ describe('PulseWorkspace DOM Integration', () => {
       .toEqual(['/work/inbox', '/work/inbox', '/work/inbox', '/work/tasks'])
   })
 
+  it('opens a cause group that left the queue and came back closed, like any new group', async () => {
+    const nowSec = Date.now() / 1000
+    const stopped = [
+      submitted('stopped-a', { kind: 'stopped', cause: 'not_reviewed', detail: 'no evaluator runtime' }, (nowSec - 600) * 1000),
+      submitted('stopped-b', { kind: 'stopped', cause: 'not_reviewed', detail: 'no evaluator runtime' }, (nowSec - 900) * 1000),
+    ]
+    pendingVerifications.value = stopped
+    vi.stubGlobal('fetch', queueFetch())
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const toggle = (): HTMLButtonElement | null =>
+      view.container.querySelector<HTMLButtonElement>('.pulse-attn-cause .pulse-attn-actions button[aria-expanded]')
+    await waitFor(() => expect(toggle()?.getAttribute('aria-expanded')).toBe('false'))
+    fireEvent.click(toggle()!)
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true')
+
+    act(() => { pendingVerifications.value = [] })
+    await waitFor(() => expect(toggle()).toBeNull())
+    act(() => { pendingVerifications.value = stopped })
+    await waitFor(() => expect(toggle()?.getAttribute('aria-expanded')).toBe('false'))
+  })
+
   it('lists the rejections nobody has answered as one row that opens their filter in Work', async () => {
     const oldest = new Date(Date.now() - 2 * 3600 * 1000).toISOString()
     vi.stubGlobal('fetch', queueFetch({

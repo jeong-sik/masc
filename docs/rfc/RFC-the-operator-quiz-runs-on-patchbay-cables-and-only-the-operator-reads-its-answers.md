@@ -27,7 +27,9 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
 - walk 가 `author`·`grade` 를 채운다(§3.4 C4). 사용자 결정(2026-12-20)이다.
   - `runtime.toml` 에 표가 없는 exact output 의 요청이 `out.exact:<출력>` 으로 울린다. 운영자는 그 잭에서 walk 의 `in.run` 으로 케이블 하나를 긋는다.
   - 호스트가 그 walk 의 영수증을 읽는다. 답이 스키마에 맞으면 요청의 결과로 적는다. walk 가 Add-on 으로 답을 보내는 케이블은 없다. 그래서 새 고리가 없고, 고리 법칙과 Rocq 고리 모델을 고치지 않는다.
-  - 울림은 번호마다, 서버 프로세스마다 한 번이다. 울림을 받은 walk 가 모두 막히거나 실패하면 번호가 하나 늘고 다시 울린다. 호스트는 정비 박자(60초)나 다른 호스트 사건에 영수증을 읽는다.
+  - 울림은 번호마다, 서버 프로세스마다 한 번이다. 호스트는 정비 박자(60초)나 다른 호스트 사건에 영수증을 읽는다.
+  - 답이 없으면 walk 의 끝으로 정한다. 리뷰가 막았거나, 답이 틀렸거나, 요청이 너무 크면 결과로 적는다. 다시 돌아 지날 수 있는 끝이면 번호가 하나 늘고 다시 울린다.
+  - provider 가 밝힌 시각이나 운영자의 바꿈을 기다려야 하는 끝이면 그때까지 쉰다. 쉬는 동안 다시 울리지 않는다.
   - Fusion 은 채우지 않는다. Fusion 의 답은 자유 글이다(`docs/constitution.xml:177`).
   - 채점 요청은 Keeper 에게 가지 않는다. walk 는 세션 없이 돌고 Keeper 이름으로 아무것도 적지 않는다.
 - Keeper 에게 여는 퀴즈 출력은 없다. 코치 Keeper 는 운영자가 골라 보낸 것만 받는다. 운영자 패치나 운영자의 증거 전달이다(§3.1).
@@ -43,11 +45,14 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
   - C4 의 잭 하나(`out.exact:<출력>`), 포인터 종류 하나(`Exact_request_ref`), 사실 하나(`Addon_exact_requested`). 이것이 없으면 요청을 walk 에 넘길 길이 없다. `out.all` 은 이 사실을 듣지 않는다(§3.4 C4a).
   - exact 기록의 새 값 셋(§3.4 C4c). 기록은 워커가 받은 결과를 누가 정했는지 적는 증거다.
     - 시도 `Filled { patch_walks; final }`: walk 의 끝이 결과를 정했다. 이것이 없으면 walk 의 결과를 slot 호출의 끝(`Completed_call`)으로 적어야 한다. 그러면 기록이 하지 않은 provider 호출을 말한다. `invalid_output`·`input_refused` 결과에는 누가 정했는지 적을 칸도 없다.
-    - 「끝나지 않음」 까닭 `Patch_walk_unanswered { patch_walks }`: 울림을 받은 walk 가 모두 끝났고 쓸 답이 없다. 이것이 없으면 그 끝을 `invalid_output` 결과로 적어야 한다. 그러면 기록이 모델이 틀린 답을 냈다고 거짓을 말하고, 요청은 다시 시도되지 않는다. 울림 번호도 이 수에서 나온다.
+    - 「끝나지 않음」 까닭 `Patch_walk_unanswered { patch_walks }`: 울림을 받은 walk 가 모두 끝났고 쓸 답이 없다. 그 가운데 다시 돌아 지날 수 있는 끝이 있다. 이것이 없으면 그 끝을 `invalid_output` 결과로 적어야 한다. 그러면 기록이 모델이 틀린 답을 냈다고 거짓을 말하고, 요청은 다시 시도되지 않는다. 울림 번호도 이 수에서 나온다.
     - 결과의 `answered_by = Slot _ | Patch_walk _`. 지금 `Answered` 의 `slot` 칸을 바꾼다. 이것이 없으면 walk 의 이름이 slot 칸에 들어가 Candle 이 그것을 slot 으로 적는다.
-  - walk 의 새 끝 하나(`Input_too_large`, §3.4 C4b). walk 의 런타임이 요청이 너무 크다고 거절했다. 이것이 없으면 너무 큰 `author` 요청이 퀴즈의 `input_refused` 로 가지 못하고 끝없이 다시 울린다.
-  - 새 읽기 하나. walk 와 Fusion 이 `Exact_request_ref` 로 exact 요청 글(`system`, `messages`, 스키마)을 읽는다(§3.4 C4a). 두 모듈은 운영자 권한 패치에만 둔다. 채점 요청에는 정답과 운영자의 답이 있다. 이 글은 Keeper 에게 가지 않는다(§3.4 C4 「노출」).
-  - 울림의 진행(보냄, 받은 walk, 아무도 받지 않음)은 기록에 적지 않는다. 프로세스의 메모리에만 둔다. 서버가 다시 뜨면 같은 번호를 다시 보내고, walk 영수증이 같은 walk 를 다시 돌리지 않는다(§3.4 C4d).
+  - walk 의 새 끝 둘(§3.4 C4b). 런타임이 요청이 너무 크다고 거절했다(`Input_too_large`). provider 가 기다릴 시각을 밝혔다(`Provider_held`, 시각을 같이 나른다).
+    - 크기가 없으면 너무 큰 `author` 요청이 퀴즈의 `input_refused` 로 가지 못하고 끝없이 다시 울린다.
+    - 시각이 없으면 그 시각까지 박자마다 다시 울려 채점 글 사본이 쌓인다.
+  - 새 읽기 하나. walk 와 Fusion 이 `Exact_request_ref` 로 exact 요청 글(`system`, `messages`, 스키마)을 읽는다(§3.4 C4a). 두 모듈은 운영자 권한 패치에만 둔다. C3a 의 `read_ref` 는 이 포인터를 거절한다. 채점 요청에는 정답과 운영자의 답이 있다. 이 글은 Keeper 에게 가지 않는다(§3.4 C4 「노출」).
+  - 울림의 진행(보냄, 받은 walk, 아무도 받지 않음, 쉼)은 기록에 적지 않는다. 설치마다 프로세스 메모리의 표에 둔다. 서버가 다시 뜨면 같은 번호를 다시 보내고, walk 영수증이 같은 walk 를 다시 돌리지 않는다(§3.4 C4d).
+  - 호스트 사건 하나. 패치를 저장하거나 지우면 쉬던 exact 요청이 있는 설치를 깨운다(§3.4 C4d). 이것이 없으면 케이블을 나중에 그은 요청이 그 설치의 다음 호스트 사건까지 멈춘다.
   - 새 Gate, 새 바인딩 기록 칸, 새 설정 키, 새 템플릿 카드 키, 새 passage 수신자, walk 배선 법칙의 새 규칙은 없다. 누가 채우는지는 `runtime.toml` 의 표가 이미 말한다(§3.4 C4). 템플릿의 walk 주인 고르기는 템플릿 패치에 walk 가 있는지로 뜬다. 템플릿 적용에도 서버 검사를 더하지 않는다. walk 의 주인은 켤 때 지금 법칙이 본다(§3.2 A4).
 
 이 문서에서 쓰는 말이다.
@@ -574,6 +579,7 @@ output_binding = "chosen_installation"
   - 퀴즈는 V1 뒤로 늘 `Operator_only` 다. 그래서 C3a 는 V1 뒤에 온다.
 - 동작: `act_request_id` 는 이 설치가 받은 Patchbay 동작이어야 한다. `ref` 는 그 동작 본문의 `refs` 가운데 하나여야 한다. Lane 영수증이 받은 본문을 보관한다(`lane_addon_runtime.ml:5335~5336`). 그 밖은 `not_allowed` 다. 운영자 권한 케이블이 가리킨 것만 읽는다.
 - 읽기: Fusion·walk 에 주는 읽기를 그대로 쓴다(`lib/patchbay_fusion_brief.mli:1~16`). Task, Goal, Board 글과 댓글, 앞선 심의, webhook 본문, Add-on 출력과 동작 결과, walk 답을 글로 읽는다(`lib/patchbay_fusion_brief.ml:164~176`). Board 의 Direct 글은 읽지 않는다(`lib/patchbay_fusion_brief.mli:14~15`).
+  - 포인터 종류는 `_ ->` 없이 경우마다 따진다. 뒤에 오는 C4a 가 exact 요청 포인터를 더하면 컴파일러가 이 자리를 보인다. C4a 는 그 종류를 `not_allowed` 로 적는다.
 - 답: 읽은 글을 Lane store 에 블롭으로 보관하고 그 SHA-256 과 함께 준다. `read_records` 의 페이지와 같다. 퀴즈의 인용 확인이 보관된 바이트를 본다(`operator_quiz_flow.ml:203`).
 - 글로 읽지 않는 종류(예약 회차, 판정)는 `unreadable` 로 답한다. 기록이 없으면 끝난 실패이고, 저장소를 못 읽으면 다음 호스트 사건까지 기다린다.
 
@@ -617,9 +623,10 @@ wake = "now"
 1. 워커가 요청 `r` 을 목록에 올린다. 그 출력에 `runtime.toml` 표가 없다. 호스트의 `run` 이 `r` 의 울림 번호 `n` 으로 사건 하나를 낸다. 사건은 `out.exact:<출력>` 에서 나간다.
 2. 케이블이 그 사건을 walk 의 `in.run` 에 넣는다. Gate·Switch 를 지나도 된다. walk host 가 영수증을 잡고 walk 를 돌린다.
 3. walk 가 끝나면 영수증이 정착한다.
-4. 호스트가 다음에 `r` 을 돌릴 때 그 영수증을 읽는다. 답이 스키마에 맞으면 결과로 적는다. 아니면 기다리거나 다음 번호로 다시 묻는다.
+4. 호스트가 다음에 `r` 을 돌릴 때 그 영수증을 읽는다. 답이 스키마에 맞으면 결과로 적는다.
+5. 답이 없으면 walk 의 끝으로 정한다. 같은 입력으로는 바뀌지 않는 끝이면 결과(`invalid_output`, `input_refused`)로 적는다. 다시 돌아 지날 수 있는 끝이면 다음 번호로 다시 묻는다. provider 가 밝힌 시각이나 운영자의 바꿈을 기다려야 하면 그때까지 쉰다(C4d).
 
-다섯 층으로 나눈다. C4a 는 잭·포인터·brief, C4b 는 walk 의 크기 거절, C4c 는 exact 기록의 새 값, C4d 는 울리고 읽기, C4e 는 카드와 안내서다.
+다섯 층으로 나눈다. C4a 는 잭·포인터·brief, C4b 는 walk 의 새 끝(크기 거절, 밝힌 기다림), C4c 는 exact 기록의 새 값, C4d 는 울리고 읽기, C4e 는 카드와 안내서다.
 
 ##### 누가 채우나
 
@@ -674,7 +681,8 @@ wake = "now"
 - 기록은 사건의 출처와 주제로 찾는다. 포인터 id 는 풀지 않는다. 같은 셋으로 `make_exact_request_ref` 를 다시 불러 같은지 본다. 기록의 `digest` 가 `revision_digest` 와 다르면 `Record_unreadable` 이다.
 - `all_payload_ref_kinds` 에 들어간다. 그래서 `in.run` 과 `in.deliberate` 가 받는다(`patchbay_first_class.ml:646~649`).
 - 이것은 새 읽기다. walk 와 Fusion 이 exact 요청 글을 읽는다. 두 모듈은 운영자 권한 패치에만 둔다(`patchbay_first_class.ml:631~636`). §0 에 적는다.
-- Keeper 에게 가는 행은 포인터만 싣는다. 포인터를 글로 읽는 곳은 walk 와 Fusion 둘뿐이다(`rg "Patchbay_fusion_brief\." lib`).
+- Keeper 에게 가는 행은 포인터만 싣는다. 포인터를 글로 읽는 곳은 walk 와 Fusion 이다(`rg "Patchbay_fusion_brief\." lib`).
+- C3a 의 `read_ref` 도 brief 를 부른다. 이 층은 `read_ref` 의 종류 `match` 에 `Exact_request_ref` → `not_allowed` 를 적는다. 받아 주면 운영자 권한 동작을 받은 `Operator_only` 설치는 어느 것이든 다른 설치의 채점 요청 글(정답, 운영자의 답)을 자기 행에 넣는다.
 
 대시보드 `dashboard/src/workspaces/lanes/patchbay-model.ts`.
 
@@ -685,26 +693,42 @@ wake = "now"
 
 고칠 파일이 많다. 경우마다 따지는 `match` 에 갈래가 하나씩 는다. `rg -l -w "Out_addon_output|Addon_output_ref|Addon_output_committed" lib test` 가 37 파일을 보인다(`399cad3b8f4`). `_ ->` 를 더하지 않는다. 이 층은 아직 울리지 않는다.
 
-##### C4b. walk 의 크기 거절
+##### C4b. walk 의 새 끝: 크기 거절과 밝힌 기다림
 
-- 지금 walk 의 런타임이 요청이 너무 크다고 거절하면 그 walk 는 `Walk_crashed` 다(`lib/keeper/keeper_patch_walk_ending.mli:42~45`, `lib/keeper/keeper_patch_walk_ending.ml:82~84`). 영수증에는 `Failed Walk_error` 로 남는다.
-- 호스트가 이것을 다른 실패와 같이 읽으면 너무 큰 `author` 요청이 끝없이 다시 울린다. 퀴즈가 재료를 줄이는 길은 `input_refused` 하나다(`lib/operator_quiz/operator_quiz_flow.ml:229~234`).
-- 그래서 크기 거절을 walk 의 끝까지 이름 있는 값으로 나른다.
+지금 walk 의 lane 이 실패하면 끝은 둘 가운데 하나다. 모든 후보가 거절했으면 `Walk_refused`, 그 밖은 `Walk_crashed` 다(`lib/keeper/keeper_patch_walk_ending.ml:108~122`). 호스트가 이 둘만 보면 두 가지를 놓친다.
+
+- 크기. 런타임이 요청이 너무 크다고 거절해도 `Walk_crashed` 다(`lib/keeper/keeper_patch_walk_ending.mli:42~45`, `lib/keeper/keeper_patch_walk_ending.ml:82~84`). 리뷰 단계의 크기 거절도 `Review_crashed` 다(`:124~128`).
+  - 호스트가 이것을 다시 울리면 너무 큰 `author` 요청이 끝없이 돈다. 퀴즈가 재료를 줄이는 길은 `input_refused` 하나다(`lib/operator_quiz/operator_quiz_flow.ml:229~234`).
+- 밝힌 기다림. lane 은 provider 가 밝힌 시각까지 부르지 않은 후보(`held`)를 알린다. 그 시각은 typed 값이다(`lib/keeper_runtime/keeper_runtime_walk_evidence.mli:18~23`).
+  - 그래도 끝은 `Walk_crashed` 이고 시각은 버려진다(`keeper_patch_walk_ending.ml:112~114`).
+  - 호스트가 이것을 모르면 그 시각까지 박자마다 다시 울린다. 울릴 때마다 채점 글을 실은 영수증이 하나 남는다.
 
 walk 법칙 모델(`proofs/patch_walk/PatchWalkLaws.v`).
 
 - 새 종류 `size_refusal := Size_context_overflow | Size_body_refused`.
-- `walk_end` 에 `Walk_too_large of size_refusal`, `failure` 에 `Input_too_large of size_refusal` 를 더한다(`lib/patch_walk_laws/patch_walk_laws.mli:215~226`).
-- walk 의 걸음은 `Walk_too_large s` 를 `Failed (Input_too_large s)` 로 정한다. 다른 실패처럼 `out.failed` 로 나간다.
-- `walk_end`·`failure` 를 경우마다 따지는 정리에 갈래가 는다. `proofs/patch_walk/Assumptions.v` 에 `Print Assumptions` 줄을 더한다. `proofs/suites.tsv:42` 의 묶음이 `lib/patch_walk_laws/patch_walk_laws.ml(i)` 를 다시 뽑는다.
+- 끝 타입에 기다림 자리 `W` 를 더한다. `failure W`, `walk_end D W`, `review_end W`, `outcome D W` 다. 법칙은 `W` 를 비교하지 않고 나르기만 한다.
+- `walk_end` 에 `Walk_too_large s` 와 `Walk_held w` 를 더한다. `review_end` 에 `Review_too_large s` 와 `Review_held w`, `failure` 에 `Input_too_large s` 와 `Provider_held w` 를 더한다(`lib/patch_walk_laws/patch_walk_laws.mli:215~231`).
+- `after_walk` 는 `Walk_too_large s` 를 `Failed (Input_too_large s)` 로, `Walk_held w` 를 `Failed (Provider_held w)` 로 정한다. `after_review` 도 같다. 다른 실패처럼 `out.failed` 로 나간다.
+- 단계는 나누지 않는다. walk 의 끝이든 리뷰의 끝이든 호스트가 하는 일이 같다.
+- 끝 타입을 경우마다 따지는 정리에 갈래가 는다. 새 정리는 `proofs/patch_walk/Assumptions.v` 에 `Print Assumptions` 줄로 더한다.
+- `proofs/suites.tsv:42` 의 마지막 칸(지금 93)은 그 묶음이 나열한 정리 수다(`proofs/verify.sh:164~165`, `:198`). 정리를 더한 만큼 고친다. 같은 줄이 `lib/patch_walk_laws/patch_walk_laws.ml(i)` 를 다시 뽑는다.
+
+시각을 법칙 밖에 따로 나르지 않는 까닭: `Failed Provider_held` 와 시각을 따로 나르면 짝이 어긋날 수 있다. 시각 없는 `Provider_held` 나 시각이 붙은 다른 끝을 타입이 막지 못한다. 자리 `W` 하나면 그런 짝이 생기지 않는다.
 
 OCaml.
 
-- `Keeper_patch_walk_ending.lane_end` 에 `Lane_too_large of size` 를 더한다(`keeper_patch_walk_ending.ml:108~116`). 기다리는 후보가 없고(`held = []`), 모든 후보의 오류가 크기 거절일 때다. 크기 거절은 `Keeper_context_overflow.is_size_refusal` 이 정한다(`lib/keeper/keeper_context_overflow.ml:7~10`).
-  - 종류는 lane 이 돌려준 오류(`error`)로 정한다. `ContextOverflow` 는 `Size_context_overflow`, `Request_body_refused_by_provider` 는 `Size_body_refused` 다.
-  - 크기 거절 하나와 rate limit 하나가 섞이면 지금처럼 `Walk_crashed` 다. 다른 후보는 그 입력을 받을 수 있다.
-- 리뷰가 너무 크면 지금처럼 `Review_crashed` 다(`:124~127`). 리뷰의 끝은 exact 결과가 되지 않는다.
-- 영수증의 이름 코덱(`lib/patch_walk_store/patch_walk_names.ml(i)`)에 새 이름을 더한다. 새 값이라 옛 파일을 읽는 길은 필요 없다.
+- `Keeper_patch_walk_ending.lane_end` 를 넷으로 나눈다(`keeper_patch_walk_ending.ml:108~116`). 위에서부터 처음 맞는 것이다.
+  1. `Lane_held { until }`: 기다리는 후보가 있고(`held ≠ []`), 부른 후보의 오류(`attempt_errors`, `lib/keeper/keeper_turn_driver.ml:4627~4629`)가 모두 거절이나 크기 거절이다. `until` 은 가장 이른 시각이다. 그 시각이 지나야 남은 후보가 그 입력을 받을 수 있다.
+  2. `Lane_too_large s`: 기다리는 후보가 없고, 모든 오류가 거절이나 크기 거절이며, 크기 거절이 하나 이상이다. 거절한 후보는 다시 불러도 거절한다. 남은 후보는 입력이 줄어야 받는다.
+     - 크기 거절은 `Keeper_context_overflow.is_size_refusal` 이 정한다(`lib/keeper/keeper_context_overflow.ml:7~10`).
+     - `s` 는 처음 크기 거절의 종류다. `ContextOverflow` 는 `Size_context_overflow`, `Request_body_refused_by_provider` 는 `Size_body_refused` 다.
+  3. `Lane_refused`: 기다리는 후보가 없고 모두 거절이다. 지금과 같다.
+  4. `Lane_crashed`: 그 밖이다. 바쁨, rate limit, 네트워크처럼 다시 부르면 지날 수 있는 오류가 하나라도 있다. 지금과 같다.
+- `of_failure` 와 `review_of_failure` 는 넷을 `walk_end`·`review_end` 의 새 값으로 옮긴다(`:118~128`).
+- 영수증 결과는 `Failed of float Patch_walk_laws.failure` 다(`lib/patch_walk_store/patch_walk_receipt_record.mli:32~36`). 시각은 Unix 초다. 이름 코덱(`lib/patch_walk_store/patch_walk_names.ml(i)`)은 크기의 종류와 시각을 같이 적는다. 새 값이라 옛 파일을 읽는 길은 필요 없다.
+- Patchbay 사건은 시각을 싣지 않는다. `Walk_failed` 는 `unit Patch_walk_laws.failure` 를 싣는다(`lib/patchbay/patchbay_signal.mli:77`, `lib/patchbay/patchbay_signal.ml:92`, `:366`). 영수증에서 사건을 만드는 곳이 시각을 지운다(`lib/patchbay/patchbay_producer.ml:417`). 사건 JSON 에는 이름이 는다(`lib/patchbay/patchbay_json.ml:268`, `:444`).
+- 끝 타입을 적은 곳이 자리 하나를 더 받는다. `lib/keeper/keeper_patch_walk_run.mli:13`, `lib/keeper/keeper_patch_walk_run.ml:10`, `:97`, `:102`, `lib/patchbay_walk_host.ml:319`, `:479` 다.
+- 끝을 경우마다 따지는 곳이 갈래를 받는다. 이름 코덱, `test/test_keeper_patch_walk_run.ml:55~69`, `test/test_keeper_patch_walk_lane.ml:77~87`, `test/walk_store_codec_cases.ml:23~31` 이다.
 - 손님 walk 와 다른 walk 도 같은 값을 받는다. 그 끝은 지금처럼 `out.failed` 로 나간다.
 
 ##### C4c. exact 기록의 새 값
@@ -714,7 +738,7 @@ OCaml.
 - `type patch_walk_ref = { patch_id : string; walk_id : string }`.
   - 이 모듈에서 「walk」는 이미 slot 을 차례로 도는 일을 가리킨다(`Keeper_exact_walk_receipt`, `lib/keeper/keeper_exact_walk_receipt.mli:1~3`). 그래서 새 이름에는 `patch_walk` 를 붙인다.
 - `recorded_attempt`(`lane_addon_exact.ml:451~459`)에 `Filled of { patch_walks : patch_walk_ref list; final : call_final }` 를 더한다. walk 의 끝이 결과를 정했다.
-- `not_final`(`lane_addon_exact.mli:172~176`)에 `Patch_walk_unanswered of { patch_walks : patch_walk_ref list }` 를 더한다. 울림 하나를 받은 walk 가 모두 끝났고 쓸 답이 없다.
+- `not_final`(`lane_addon_exact.mli:172~176`)에 `Patch_walk_unanswered of { patch_walks : patch_walk_ref list }` 를 더한다. 울림 하나를 받은 walk 가 모두 끝났고 쓸 답이 없다. 그 가운데 다시 돌아 지날 수 있는 끝이 있다(C4d 판정의 4번).
 - 울림 번호는 적지 않는다. 1 더하기 그 앞의 `Patch_walk_unanswered` 수다. 기록에서 계산되는 값을 다시 적지 않는다.
 - 끝난 모양의 자세한 까닭(막힘의 종류, 실패의 종류)은 다시 적지 않는다. `patch_walks` 와 울림 번호가 가리키는 walk 영수증이 적는다.
 
@@ -728,6 +752,8 @@ OCaml.
   - Python 워커 공용 코덱 `addons/exact_worker.py:128~140`. `"slot"` 이나 `"patch_walk"` 하나를 받는다. 이 코덱을 쓰는 워커는 candle-appraiser 하나다(`rg -l exact_worker addons`).
   - Candle 서버는 워커가 돌려준 결과를 다시 읽는다(`lib/server/server_candle_appraiser.ml:42~56`, `:169~179`). Candle 의 판정 기록은 slot id 를 요구한다(`lib/candle/candle_appraisal.ml:6`, `:76~82`). `Patch_walk _` 답은 판정으로 쓰지 않는다. 답을 읽지 못한 때와 같은 `candle_appraisal_rejected` 로 거절한다(`server_candle_appraiser.ml:174`). walk 가 Candle 을 채우려면 그 기록부터 바꿔야 한다. 이 RFC 는 그 일을 하지 않는다.
   - 퀴즈는 `slot` 을 읽지 않는다(`lib/operator_quiz/operator_quiz_results.ml:27~45`). trpg-table 은 모르는 칸을 건너뛴다(`addons/trpg-table/answers.py:10~13`).
+- 만드는 곳. slot 길의 끝이 `Answered` 를 만든다(`lib/server/server_lane_addon_exact.ml:264~268`). 거기서 `answered_by = Slot <slot id>` 가 된다.
+- 시험에서 `Answered` 를 만들거나 푸는 줄도 고친다. `test/test_lane_addon_exact_runner.ml:135`, `:1283`, `test/test_lane_addon_host_cycle.ml:20`, `:88`, `:932` 다.
 
 `validate_record`(`lane_addon_exact.ml:581~611`)의 새 법칙.
 
@@ -752,42 +778,67 @@ OCaml.
 
 Lane runtime 은 Patchbay 를 모른다. Patchbay 가 함수 둘을 꽂는다. 새 자리는 `Lane_addon_runtime.install_exact_patch_walks` 다. 지금 관찰자 둘을 꽂는 자리 옆이다(`lib/patchbay_runtime.ml:2876~2878`). 꽂힌 것이 없으면 지금처럼 `Deferred (Lane_unavailable Lane_unconfigured)` 다.
 
-- `ring : ring_request -> on_done:(ring_pass -> unit) -> (unit, unheard) result`.
-  - 바로 돌아온다. 길은 서버의 fiber 에서 돈다. 관찰자가 쓰는 `fork_for_addon` 과 같다(`patchbay_runtime.ml:2612~2626`). 관찰자도 「빨리 돌아와야 한다」는 약속을 진다(`lib/lane_addon/lane_addon_runtime.mli:800~804`, `:809~812`). 그래서 길이 호스트 사이클의 exact 자리(`max_exact_in_flight`, `lane_addon_runtime.ml:1868`)를 잡지 않는다.
-  - fiber 를 띄우지 못하면 `Error No_server_fiber` 다. `fork_for_addon` 은 서버 switch 나 설정이 없으면 아무것도 하지 않고 그 사실을 돌려주지 않는다(`:2626`). `ring` 은 띄웠는지를 돌려준다. 그래서 칸이 `Ringing` 에 머물지 않는다.
-  - fiber 는 먼저 그 출력을 듣는 켜진 케이블이 있는지 본다. `cabled_addon_outputs` 와 같은 읽기다(`patchbay_runtime.ml:2642~2657`). 없으면 `No_listening_cable` 을 `on_done` 에 준다.
-  - 있으면 routing pass 하나로 울림 사건을 보낸다. `whole_pass`(`:1590~1601`)처럼 서버가 멈추는 중인지, 못 읽은 패치(`pass.unread`)가 있는지 먼저 본다. 그 오류 글을 다시 읽어 까닭을 가르지 않는다.
-  - pass 의 결과는 효과와 그 결과의 짝 목록이다(`:1516~1525`). 효과가 `Trigger_patch_walk { patch_id; walk; … }` 이고 결과가 `Delivery_delivered` 나 `Delivery_already_held` 인 것을 모은다(`lib/patchbay/patchbay_engine.mli:231~242`, `patchbay_runtime.ml:797~801`). 두 케이블이 같은 walk 에 닿으면 효과가 둘이다. (패치 id, walk id) 로 하나로 친다.
-  - 모은 walk 가 있으면 `Reached walks`, 없으면 `Unheard No_walk_took` 을 `on_done` 에 준다. fiber 는 예외를 잡아 `Unheard Pass_raised` 를 준다. 취소는 그대로 올린다. Gate 나 Switch 를 지나 닿은 walk 도 같은 사건으로 잡혔다(`patchbay_engine.mli:312~320`). 그래서 `Reached` 에 든다.
-- `read : ring_request -> patch_walk_ref -> patch_walk_reading`. 그 walk 의 영수증을 읽는다.
-  - 열쇠는 `Patch_walk_key.of_strings ~patch_id ~walk_id ~event_id` 다. walk host 가 잡을 때 쓰는 것과 같다(`lib/patchbay_walk_host.ml:498~501`).
-  - 영수증은 `Patch_walk_receipt.read` 로 읽는다(`lib/patch_walk_store/patch_walk_receipt.mli:99~102`). 답은 `Patch_walk_answer_store.read` 로 읽는다(`lib/patch_walk_store/patch_walk_answer_store.mli:65~72`).
+`ring : ring_request -> on_done:(ring_result -> unit) -> (unit, unheard) result`.
+
+- 바로 돌아온다. 길은 서버의 fiber 에서 돈다. 관찰자도 「빨리 돌아와야 한다」는 약속을 진다(`lib/lane_addon/lane_addon_runtime.mli:800~804`, `:809~812`). 그래서 길이 호스트 사이클의 exact 자리(`max_exact_in_flight`, `lane_addon_runtime.ml:1868`)를 잡지 않는다.
+- fiber 를 띄우는 자리는 walk host 와 같다(`lib/patchbay_walk_host.ml:59~75`). 서버 switch 가 있으면 그 위에 띄우고, 없으면 주인 domain 에 보낸다(`owner_post`).
+  - 서버 설정이 없거나 둘 다 없으면 `Error No_server_fiber` 다. switch 가 취소되는 중이면 `Error Server_stopping` 이다.
+  - 관찰자가 쓰는 `fork_for_addon` 은 쓰지 않는다. 그 함수는 취소와 자리 없음을 삼키고 아무것도 돌려주지 않는다(`patchbay_runtime.ml:2625~2626`). walk host 의 `fork` 도 취소를 삼킨다(`patchbay_walk_host.ml:70`). `ring` 은 띄웠는지를 돌려준다. 그래서 칸이 `Ringing` 에 머물지 않는다.
+- fiber 는 패치를 한 번 읽는다(`read_patches`, `patchbay_runtime.ml:1439~1465`).
+  - 못 읽은 패치(`unread`)가 있으면 `Unheard Patches_unread` 다. routing pass 도 이때 아무것도 보내지 않는다(`:1595~1596`). 못 읽은 패치에 듣는 케이블이 있을 수 있다. 그래서 「듣는 walk 없음」으로 정하지 않는다.
+  - 켜진 패치에 `out.exact:<출력>` 에서 walk 의 `in.run` 까지 가는 길이 없으면 `No_walk_listens` 다. 길은 Gate·Switch 를 지나 따라간다. `Patchbay_loop.ways_in` 이 따라가는 법과 같다(`lib/patchbay/patchbay_loop.ml:254~309`). 그 함수를 내보내 쓴다. 늘 닫힌 Gate(`gate_never_opens`)는 길이 아니다. Fusion·Keeper·Add-on 만 듣는 출력도 여기에 든다.
+- 길이 있으면 routing pass 하나로 울림 사건을 보낸다. `whole_pass`(`patchbay_runtime.ml:1590~1601`)처럼 서버가 멈추는 중이면 `Unheard Server_stopping` 이다. 오류 글을 다시 읽어 까닭을 가르지 않는다.
+- pass 의 결과는 효과와 그 결과의 짝 목록이다(`patchbay_runtime.ml:1516~1525`). 효과가 `Trigger_patch_walk { patch_id; walk; … }` 이고 결과가 `Delivery_delivered` 나 `Delivery_already_held` 인 것을 모은다(`lib/patchbay/patchbay_engine.mli:231~242`, `patchbay_runtime.ml:797~801`). 두 케이블이 같은 walk 에 닿으면 효과가 둘이다. (패치 id, walk id) 로 하나로 친다.
+- 모은 walk 가 있으면 `Reached walks` 를 `on_done` 에 준다. Gate 나 Switch 를 지나 닿은 walk 도 같은 사건으로 잡혔다(`patchbay_engine.mli:312~320`). 그래서 `Reached` 에 든다.
+- 모은 walk 가 없으면 `Unheard No_walk_took` 이다. 길은 있는데 Gate 가 지금 닫혔거나 walk host 가 받지 않았다. Gate 는 Goal 단계, 그룹의 쉬는 멤버, 승인으로 열린다(`lib/patchbay/patchbay_signal.ml:218`). 패치 저장 없이도 열린다.
+- fiber 는 예외를 잡아 `Unheard Pass_raised` 를 준다. 취소는 그대로 올린다.
+- 울림은 거절을 지켜 다시 보내는 출처가 아니다. 같은 번호를 다시 보내는 것은 `Unheard` 뒤뿐이다.
+  - 그래서 같은 `out.exact` 를 듣는 Keeper·Fusion·Add-on 이 잠깐 거절해도, walk 하나라도 닿았으면 그 번호로 다시 보내지 않는다.
+  - Add-on 동작의 끝 같은 출처는 거절을 지켜 다음 정비 박자에 다시 보낸다(`patchbay_runtime.ml:1778~1785`). 울림은 그렇게 하지 않는다. 호스트가 결과로 읽는 것은 walk 뿐이다. 다른 수신자의 배달은 결과에 들지 않는다.
+
+`read : ring_request -> patch_walk_ref -> patch_walk_reading`. 그 walk 의 영수증을 읽는다.
+
+- 열쇠는 `Patch_walk_key.of_strings ~patch_id ~walk_id ~event_id` 다. walk host 가 잡을 때 쓰는 것과 같다(`lib/patchbay_walk_host.ml:498~501`).
+- 영수증은 `Patch_walk_receipt.read` 로 읽는다(`lib/patch_walk_store/patch_walk_receipt.mli:99~102`). 답은 `Patch_walk_answer_store.read` 로 읽는다(`lib/patch_walk_store/patch_walk_answer_store.mli:65~72`).
 
 새 값. 모두 닫힌 종류다. 글로 까닭을 나르지 않는다.
 
 | 값 | 생성자 |
 |---|---|
-| `ring_pass` | `Ringing`, `Reached of patch_walk_ref list`, `No_listening_cable`, `Unheard of unheard` |
-| `unheard` | `No_server_fiber`, `Patches_unread`, `Server_stopping`, `Pass_raised`, `No_walk_took` |
-| `patch_walk_reading` | `Still_running`, `Answer of string`, `Too_large of input_refusal`, `No_answer of no_answer`, `Unreadable` |
-| `no_answer` | `Blocked`, `Failed`, `Answer_gone` |
+| `ring_result` | `Reached of patch_walk_ref list`, `No_walk_listens`, `Unheard of unheard` |
+| `unheard` | `No_server_fiber`, `Server_stopping`, `Patches_unread`, `Pass_raised`, `No_walk_took` |
+| `patch_walk_reading` | `Still_running`, `Unreadable_now of Patch_walk_store_error.t`, `Ended of patch_walk_end` |
+| `patch_walk_end` | `Answer of string`, `Unusable of unusable`, `Too_large of input_refusal`, `Held of { until : float }`, `Runtime_refused`, `Again of again` |
+| `unusable` | `Blocked of Patch_walk_laws.block_reason`, `Many_verdicts` |
+| `again` | `Walk_error`, `Review_error`, `No_verdict`, `Answer_gone`, `Receipt_gone`, `Store_fault of Patch_walk_store_error.t` |
 
-- `No_listening_cable` 은 `unheard` 에 넣지 않는다. 듣는 케이블이 없는 출력은 지금의 표 없는 출력과 같게 다룬다(아래). 기다림 값이 이것을 담지 못하게 타입을 나눈다.
-- `Pass_raised`: pass 가 예외로 끝났다. 그 전에 walk 몇에 닿았을 수 있다(`patchbay_runtime.ml:1586~1589`). 같은 번호를 다시 보내면 그 walk 는 `Already_held` 로 다시 모인다.
-- `No_walk_took`: 케이블은 있는데 walk 가 받지 않았다. Gate 가 닫혔거나, Fusion 만 들었거나, walk host 가 거절했다.
+`read` 이 주는 값. 셋째 칸은 그 끝이 요청에 무엇을 하는지다. 아래 판정이 쓴다.
 
-`read` 이 주는 값.
+| 영수증 | `patch_walk_reading` | 끝의 종류 |
+|---|---|---|
+| `Claimed` | `Still_running` | 기다림 |
+| `Answered`·`Answered_reviewed`, 답 파일이 읽힘 | `Ended (Answer 본문)` | 답 |
+| 같고, 답 파일이 없음(`Answer_missing`) | `Ended (Again Answer_gone)` | 다시 |
+| `Blocked r` | `Ended (Unusable (Blocked r))` | 끝 |
+| `Failed Review_many_verdicts` | `Ended (Unusable Many_verdicts)` | 끝 |
+| `Failed (Input_too_large s)` | `Ended (Too_large 종류)`. `Size_context_overflow` 는 `Context_overflow`, `Size_body_refused` 는 `Request_body_refused` 다(`lane_addon_exact.mli:72~76`) | 끝 |
+| `Failed (Provider_held until)` | `Ended (Held { until })` | 쉼 |
+| `Failed Runtime_refused`, `Failed Review_runtime_refused` | `Ended Runtime_refused` | 쉼 |
+| `Failed Walk_error`, `Failed Review_error`, `Failed Review_no_verdict` | `Ended (Again …)` | 다시 |
+| 영수증이 없음 | `Ended (Again Receipt_gone)` | 다시 |
+| 저장소 오류 `Io` | `Unreadable_now e` | 기다림 |
+| 그 밖의 저장소 오류 13 가지 | `Ended (Again (Store_fault e))` | 다시 |
 
-| 영수증 | `patch_walk_reading` |
-|---|---|
-| `Claimed` | `Still_running` |
-| `Settled`·`Emitted`, `Answered`·`Answered_reviewed`, 답 파일이 읽힘 | `Answer 본문` |
-| 같고, 답 파일이 지워짐(`Answer_missing`) | `No_answer Answer_gone` |
-| `Blocked _` | `No_answer Blocked` |
-| `Failed (Input_too_large s)` | `Too_large`. `Size_context_overflow` 는 `Context_overflow`, `Size_body_refused` 는 `Request_body_refused` 다(`lane_addon_exact.mli:72~76`) |
-| 그 밖의 `Failed _` | `No_answer Failed` |
-| 영수증이 없거나 저장소를 못 읽음 | `Unreadable` |
-
+- 「끝」은 같은 입력으로 다시 돌아도 같은 끝이다.
+  - 리뷰가 막은 답(`Blocked`)은 입력 탓일 수 있다. 채점 요청에는 정답이 있다. 헌법은 입력 탓일 수 있는 까닭으로 끝난 판단을 다시 하지 않는다(`docs/constitution.xml:153~158`).
+  - 판정을 둘 넘게 낸 리뷰는 쓸 수 없는 출력이다. slot 길도 쓸 수 없는 출력(`Output_unusable`)은 다시 묻지 않는다(`lib/server/server_lane_addon_exact.ml:17~19`).
+  - 크기 거절은 입력이 줄어야 지난다.
+- 「다시」는 다시 돌아 지날 수 있는 끝이다.
+  - 판정 없이 답한 리뷰도 여기에 든다. 헌법은 판정 보고 도구를 부르지 않고 답한 자리를 다음 시도의 근거로 본다(`docs/constitution.xml:92~94`).
+  - 영수증이 없거나 그 파일이 맞지 않는 것은 `Reached` 와 맞지 않는다. walk host 는 영수증을 잡은 뒤에야 `Delivered` 를 준다(`lib/patchbay_walk_host.ml:408~418`). 그 walk 는 답 없이 끝난 것으로 친다. 다음 번호는 새 열쇠라 새 영수증이다.
+- 「쉼」은 그냥 다시 울리면 같은 끝이 나는 끝이다. provider 가 밝힌 시각이나 운영자의 바꿈을 기다린다. 헌법은 provider 가 밝힌 시각까지만 더 기다린다(`docs/constitution.xml:85~87`).
+- 「기다림」은 아직 끝을 모른다. `Io` 는 잠깐 못 읽은 것이다. 다음 박자에 다시 읽는다. 호스트 상태에 그 오류가 보인다.
+- `read` 는 저장소 오류 14 가지를 `_ ->` 없이 나눈다(`lib/patch_walk_store/patch_walk_store_error.mli:6~47`).
 - walk 답은 영수증이 `Emitted` 가 되고 `retention_days` 뒤 지워진다(`lib/patch_walk_store/patch_walk_answer_prune.mli:3~8`). 끝을 받는 케이블이 없는 walk 는 정착하자마자 `Emitted` 다(`lib/patchbay_walk_host.ml:186~190`). 호스트가 `retention_days` 안에 읽지 못하면 `Answer_gone` 이다. 서버가 그만큼 꺼져 있던 경우다.
 
 ###### 울림 번호와 사건 id
@@ -798,14 +849,24 @@ Lane runtime 은 Patchbay 를 모른다. Patchbay 가 함수 둘을 꽂는다. �
 - Gate·Switch 를 지나도 같은 사건이 간다(`patchbay_engine.mli:312~320`). 그래서 그 뒤의 walk 도 같은 열쇠다.
 - 「시도 자리」와 다르다. `proof_matches_attempt` 의 순번은 attempts 목록의 자리다(`lane_addon_exact.ml:872~873`).
 
-###### 한 번 울리는 표
+###### 울림 표
 
-프로세스마다 표 하나를 메모리에 둔다. 열쇠는 (저장소, 선언, 요청, 울림 번호)이고 값은 `ring_pass` 다. `claim` 표(`lane_addon_exact.ml:1098~1102`) 옆에 둔다. 기록에 쓰지 않는다.
+표는 설치마다 하나다. 호스트 항목(`lib/lane_addon/lane_addon_runtime.ml:227`)이 표를 갖고 `run` 에 인자로 넘긴다. 모듈 전역 값이 아니다. 시험은 빈 표를 새로 만든다. 시험용으로 표를 비우는 함수는 두지 않는다. 기록에 쓰지 않는다.
 
-- 표에 칸이 없으면 이 프로세스는 그 번호를 보낸 적이 없다. 서버가 다시 뜨면 표가 비므로 같은 번호를 다시 보낸다. 같은 사건 id 라 이미 잡은 walk 는 `Already_held` 다(`patchbay_walk_host.ml:503~505`). 잃은 울림도 이렇게 되찾는다.
+- 열쇠는 (요청 id, 울림 번호)다. 칸은 `Ringing | Rang of ring_result | Resting of rest` 다.
+- `rest` 는 `Held_until of { until : float } | Walk_runtime_refused | No_walk_listens` 다.
+- `on_done` 은 `ring_result` 만 받는다. `Ringing` 이나 `Resting` 을 결과로 받는 일은 타입이 막는다.
+- 표는 mutex 하나로 지킨다. `on_done` 은 다른 domain 의 fiber 에서 올 수 있다. walk host 의 정착 표도 mutex 로 지킨다(`lib/patchbay_walk_host.ml:89~95`).
+
+칸의 수명.
+
+- `run` 이 울리기 직전에 `Ringing` 을 적는다.
+- `on_done` 은 같은 열쇠의 칸이 `Ringing` 일 때만 `Rang` 으로 바꾼다. 칸이 없거나 다른 칸이면 아무것도 하지 않는다. 그사이 slot 이 결과를 적었거나 요청이 목록에서 빠진 경우다.
+- 요청의 결과를 적은 `run` 은 그 요청의 칸을 모두 지운다.
+- 호스트 사이클이 끝나면 목록에 없는 요청의 칸을 지운다. 워커가 거둔 요청의 칸이 남지 않는다.
+- 패치 저장은 `Walk_runtime_refused`·`No_walk_listens` 칸을 지운다(아래 「패치 저장은 호스트 사건이다」).
+- 표에 칸이 없으면 이 프로세스는 그 번호를 보낸 적이 없다. 서버가 다시 뜨면 표가 비므로 같은 번호를 다시 보낸다. 같은 사건 id 라 이미 잡은 walk 는 `Already_held` 다(`patchbay_walk_host.ml:503~505`). 잃은 울림도 이렇게 되찾는다. 쉬던 요청은 다시 뜬 뒤 한 번 더 울린다.
 - 서버가 다시 뜨면 워커 초기화가 첫 호스트 사건이다(`lane_addon_runtime.ml:1978~1979`). 돌던 walk 는 `recover_walks` 가 다시 돌린다(`lib/server/server_bootstrap_maintenance.ml:546~549`).
-- `on_done` 은 표의 칸만 바꾼다. 기록을 쓰지 않고 `claim` 을 잡지 않는다.
-- 요청이 결과를 얻거나 번호가 바뀌면 그 칸을 지운다.
 
 ###### `run` 의 새 갈래
 
@@ -813,22 +874,32 @@ runner 가 `Error Lane_unconfigured` 를 주고, 인스턴스에 선언이 있�
 
 | 표의 칸 | 하는 일 | 기록 |
 |---|---|---|
-| 없음 | 기록이 저장소에 없으면 지금 모양(`attempts = []`, `final = None`)으로 먼저 저장한다. brief 가 그 기록을 읽는다. 그다음 `Ringing` 을 적고 `ring` 을 부른다. `Patch_walk_ringing` 을 준다. `ring` 이 `Error u` 면 칸을 `Unheard u` 로 바꾸고 `Patch_walk_unheard u` 를 준다 | 기록이 없을 때만 한 번 쓴다 |
-| `Ringing` | `Patch_walk_ringing` 을 준다 | 쓰지 않는다 |
-| `No_listening_cable` | 지금과 같다. `Deferred (Lane_unavailable Lane_unconfigured)` 를 덧붙이고 `Not_final` 로 돌아간다. 칸을 지운다 | 지금처럼 쓴다 |
-| `Unheard u` | `Patch_walk_unheard u` 를 준다 | 쓰지 않는다 |
-| `Reached walks` | walk 마다 `read` 하고 아래 표대로 정한다 | 정할 때만 쓴다 |
+| 없음 | 기록이 저장소에 없으면 지금 모양(`attempts = []`, `final = None`)으로 먼저 저장한다. brief 가 그 기록을 읽는다. `Ringing` 을 적고 `ring` 을 부른다. `Ok` 면 `Awaiting Patch_walk_ringing` 이다. `Error u` 면 칸을 지우고 `Awaiting (Patch_walk_unheard u)` 다 | 새 요청일 때만 한 번 쓴다 |
+| `Ringing` | `Awaiting Patch_walk_ringing` | 쓰지 않는다 |
+| `Rang (Unheard u)` | 칸을 지우고 `Awaiting (Patch_walk_unheard u)` 다. 다음 `run` 이 같은 번호를 다시 보낸다 | 쓰지 않는다 |
+| `Rang No_walk_listens` | 지금처럼 `Deferred (Lane_unavailable Lane_unconfigured)` 를 덧붙이고 `Not_final` 로 돌아간다. 칸을 `Resting No_walk_listens` 로 바꾼다 | 한 번 쓴다 |
+| `Rang (Reached walks)` | walk 마다 `read` 하고 아래대로 정한다 | 정할 때만 쓴다 |
+| `Resting (Held_until { until })` | 지금이 `until` 앞이면 `Awaiting (Patch_walk_resting r)` 다. 지났으면 칸을 지우고 「없음」처럼 울린다 | 쓰지 않는다 |
+| `Resting Walk_runtime_refused`, `Resting No_walk_listens` | `Awaiting (Patch_walk_resting r)` | 쓰지 않는다 |
 
-`Reached walks` 의 판정. walk 는 (패치 id, walk id) 순서로 본다.
+`Rang (Reached walks)` 의 판정. walk 는 (패치 id, walk id) 순서로 본다.
 
-1. 답이 하나라도 쓸 만하면 결과다. 본문을 JSON 으로 읽고 `validate_answer`(`lane_addon_exact.ml:159~164`)와 `authorization.validate_output` 을 건다. 처음 지나는 답 `w` 로 `Filled { patch_walks = [w]; final = Answered { output; answered_by = Patch_walk w; usage = None } }` 를 덧붙이고 기록의 `final` 을 적는다.
-2. 아니고 `Still_running` 이나 `Unreadable` 이 하나라도 있으면 기다린다. `Patch_walk_awaited` 를 준다.
-3. 아니면 모든 walk 가 끝났고 쓸 답이 없다.
-   - 모두 `Answer` 인데 하나도 지나지 못했으면 `Filled { patch_walks; final = Invalid_output { detail } }` 다. 모델이 답했고 그 답이 틀렸다. slot 길의 `invalid_output` 과 같은 사실이다(`lane_addon_exact.mli:83~84`).
-   - 모두 `Too_large` 면 `Filled { patch_walks; final = Input_refused 종류 }` 다. 종류는 첫 walk 의 것이다. 퀴즈는 이것을 받아 재료를 줄인다.
-   - 그 밖이면 `Deferred (Patch_walk_unanswered { patch_walks })` 를 덧붙이고 `Not_final` 로 돌아간다. 표의 칸을 지운다. 다음 번호는 다음 `run` 이 보낸다.
+1. 쓸 만한 답이 하나라도 있으면 결과다. `Answer` 본문을 JSON 으로 읽고 `validate_answer`(`lane_addon_exact.ml:159~164`)와 `authorization.validate_output` 을 건다. 처음 지나는 답 `w` 로 `Filled { patch_walks = [w]; final = Answered { output; answered_by = Patch_walk w; usage = None } }` 를 덧붙이고 기록의 `final` 을 적는다.
+2. 아니고 `Still_running` 이 하나라도 있으면 `Awaiting Patch_walk_awaited` 다.
+3. 아니고 `Unreadable_now e` 가 있으면 처음 것으로 `Awaiting (Patch_walk_unreadable { walk; error = e })` 다.
+4. 아니면 모든 walk 가 끝났다. 「다시」나 「쉼」이 하나라도 있으면 `Deferred (Patch_walk_unanswered { patch_walks })` 를 덧붙이고 `Not_final` 로 돌아간다. 이 번호의 칸을 지운다. 다음 번호의 칸은 이렇게 둔다.
+   - 「다시」가 하나라도 있으면 두지 않는다. 다음 `run` 이 다음 번호를 보낸다.
+   - 아니고 `Held` 가 있으면 `Resting (Held_until { until })` 이다. `until` 은 가장 이른 시각이다.
+   - 아니면 `Resting Walk_runtime_refused` 다.
+5. 아니면 모든 끝이 「끝」이다. 결과를 적고 그 요청의 칸을 모두 지운다.
+   - `Too_large` 가 하나라도 있으면 `Filled { patch_walks; final = Input_refused 종류 }` 다. 종류는 처음 `Too_large` 의 것이다. 퀴즈는 이것을 받아 재료를 줄인다.
+   - 아니면 `Filled { patch_walks; final = Invalid_output { detail } }` 다. 답이 틀렸거나 리뷰가 막았다. `detail` 은 walk 마다의 끝을 적는다.
 
-- 고치지 않는다. 코드 울타리를 벗기거나, 앞뒤 글을 자르거나, 비슷한 키를 맞추지 않는다.
+- 「다시」와 「쉼」이 「끝」보다 앞선다. 다른 walk 가 같은 입력에 답할 수 있다. slot 길도 같다. 지날 수 있는 거절이 있으면 결과를 적지 않고, `invalid_output` 은 모든 slot 이 답했을 때만이다(`lib/server/server_lane_addon_exact.ml:27~55`).
+- 고치지 않는다. 코드 울타리를 벗기거나, 앞뒤 글을 자르거나, 비슷한 키를 맞추지 않는다. 울타리로 감싼 JSON 도 `invalid_output` 이다.
+  - slot 은 스키마를 provider 에 넘긴다. walk 는 넘기지 않는다. walk 의 답은 자유 글이다(`lib/keeper/keeper_patch_walk_run.mli:10~11`).
+  - 스키마를 넘기려면 모든 walk 의 실행 길을 바꿔야 한다. 손님 walk 도 같은 길을 쓴다. 이 RFC 는 하지 않는다.
+  - 대신 brief 가 스키마를 글로 싣는다(C4a). 안내서는 지시문에 「코드 울타리 없이 JSON 하나만」을 적게 한다(C4e).
 - 결과를 적은 `run` 이 바로 워커에게 결과를 준다(`lane_addon_runtime.ml:1672~1673`). 따로 깨울 일이 없다.
 - walk 의 결과는 `run` 이 `claim` 안에서만 적는다. walk host 와 `ring` 의 fiber 는 exact 기록을 쓰지 않는다. 그래서 `claim` 을 두고 다투는 일이 없다.
 
@@ -837,45 +908,70 @@ walk 둘이 받은 경우. walk A 가 2초에 실패하고 B 가 60초에 답한
 - 남는 경우 하나: 서버가 다시 뜬 뒤 다시 보낸 울림이 앞 프로세스에서 울림을 받은 walk 에 닿지 않을 때다. 운영자가 그사이 그 케이블을 지웠거나 Gate 가 닫혔다. 그 walk 의 답은 읽히지 않는다. Gate 가 다시 열리면 아래 박자에서 다시 보내고, 그 walk 는 `Already_held` 로 다시 닿는다.
 - 울림을 받은 walk 를 기록에 적지 않는 까닭: 다시 보내면 같은 목록이 다시 나온다. 패치를 미리 읽어 목록을 정하려면 `run` 안에서 모든 패치를 읽고 검사해야 한다(`patchbay_runtime.ml:1439~1465`). 그 일은 호스트 사이클의 exact 자리를 잡는다.
 
+###### `run` 의 답
+
+- `run` 의 답을 `ran = Ran of attempt | Awaiting of ring_wait` 로 바꾼다. `attempt`(`lane_addon_exact.mli:178~180`)는 그대로다.
+  - `ring_wait = Patch_walk_ringing | Patch_walk_awaited | Patch_walk_unreadable of { walk : patch_walk_ref; error : Patch_walk_store_error.t } | Patch_walk_unheard of unheard | Patch_walk_resting of rest`.
+  - `attempt` 에 갈래를 더하지 않는 까닭: slot 길도 `attempt` 를 따진다(`lane_addon_exact.ml:1371~1375`, `:1570~1574`). 그 길은 기다림을 만들지 않는다. 더하면 그곳들에 일어날 수 없는 갈래가 생긴다.
+- `run` 을 부르는 곳이 `Ran` 을 푼다. `lane_addon_runtime.ml:1642` 와 그 답을 따지는 `:1672~1675`, 시험 `test/test_lane_addon_exact_runner.ml:96`, `:1135`, `:1303`, `:1327`, `:1358` 이다. `attempt` 를 따지는 시험 줄(`:136`, `:381`, `:424`, `:435`, `:457`)은 그대로다.
+- `not_final` 은 기록에 적는 값이다. 기다림은 여기에 넣지 않는다. 그래서 `Deferred (Patch_walk_awaited _)` 같은 기록은 타입이 만들 수 없다.
+- 호스트 상태의 기다림 `exact_wait`(`lane_addon_runtime.ml:186`, `:1673~1675`, `:1882~1884`)의 `reason` 은 `Waiting_not_final of not_final | Waiting_ring of ring_wait` 가 된다. 상태 JSON 이 둘을 보인다.
+
 ###### 호스트가 끝을 아는 때
 
 walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호스트 사이클에 영수증을 읽는다. 따로 도는 고리를 두지 않는다.
 
 - 정비 박자가 깨운다. 지금 `wake_expired_exact_waits` 가 박자마다 호스트의 기다림을 보고 깨운다(`lane_addon_runtime.ml:6680~6699`, `:6708~6717`). 박자는 `config/runtime.toml:299` 의 60초다.
-  - `Patch_walk_ringing`, `Patch_walk_awaited`: 깨운다. 다음 `run` 이 영수증을 읽는다.
-  - `Patch_walk_unanswered`: 깨운다. 다음 `run` 이 다음 번호를 보낸다. 다른 호스트 사건이 없는 퀴즈도 다시 묻는다. 헌법은 계정 한도로 쉰 일을 기존 박자에 다시 깨운다(`docs/constitution.xml:165~167`).
-  - `Patch_walk_unheard`: 그 칸을 표에서 지우고 깨운다. 다음 `run` 이 같은 번호를 다시 보낸다. 다시 열린 Gate 나 다시 읽힌 패치를 이렇게 만난다.
-  - `Lane_unconfigured`: 지금처럼 깨우지 않는다. 듣는 케이블이 없던 요청이다. 깨우면 그런 요청마다 박자마다 `Deferred` 를 쓴다. 칸은 지워져 있으니 그 설치의 다음 호스트 사건이 케이블을 다시 본다. 새로 그은 케이블은 이렇게 만난다.
-- 다른 호스트 사건도 같다. 워커의 답, 동작, 새로 읽기, lane 바뀜이 오면 그 사이클의 `run` 이 읽는다.
+  - `Patch_walk_ringing`, `Patch_walk_awaited`, `Patch_walk_unreadable _`, `Patch_walk_unheard _`: 깨운다. 다음 `run` 이 표를 보고 읽거나 다시 보낸다.
+  - 기록의 까닭 `Patch_walk_unanswered`: 깨운다. 다음 `run` 이 다음 번호를 보내거나, 쉬는 칸을 보고 `Patch_walk_resting` 을 준다. 헌법은 잠깐 실패한 일을 정해진 박자 간격으로 다시 묻는다(`docs/constitution.xml:84~87`, `:165~167`).
+  - `Patch_walk_resting (Held_until { until })`: `until` 이 지났을 때만 깨운다. `Every_slot_held` 와 같은 규칙이다(`lane_addon_runtime.ml:6687~6689`).
+  - `Patch_walk_resting (Walk_runtime_refused | No_walk_listens)`: 깨우지 않는다. 패치 저장이 깨운다.
+  - `Lane_unconfigured`: 지금처럼 깨우지 않는다.
+- 다른 호스트 사건도 같다. 워커의 답, 동작, 새로 읽기, lane 바뀜이 오면 그 사이클의 `run` 이 표를 본다.
 - walk 가 끝나고 결과가 적히기까지 많아야 박자 하나다.
-- 정착이 호스트를 깨우는 길을 두지 않는 까닭: walk host 는 영수증만 안다. 그 영수증이 어느 설치의 울림인지는 사건 id 글자를 풀어야 안다. 글자로 종류를 가르지 않는다.
+- 정착이 호스트를 깨우는 길은 두지 않는다. 만들 수는 있다. walk host 는 사건의 출처(`Mod_addon { run_id; installation_id }`)와 포인터 종류(`Exact_request_ref`)를 타입으로 안다. 두지 않는 까닭은 둘이다.
+  - 박자 길은 어차피 있어야 한다. 서버가 다시 뜬 뒤 `recover_walks` 가 돌리는 walk 는 사건의 출처를 모른다. 영수증의 claim 은 주제와 글만 싣는다(`lib/patch_walk_store/patch_walk_receipt_record.mli:11~25`). 쉼과 `Unheard` 도 박자가 깨운다.
+  - 같은 사실을 두 길로 나르면 시험할 길도 둘이다. 두 번째 길로 줄어드는 것은 많아야 박자 하나(60초)의 늦음이다.
 
-###### 기다림은 기록에 없다
+###### 패치 저장은 호스트 사건이다
 
-- `run` 의 답(`attempt`, `lane_addon_exact.mli:178~180`)에 새 갈래 `Awaiting of ring_wait` 를 둔다. `ring_wait = Patch_walk_ringing | Patch_walk_awaited | Patch_walk_unheard of unheard` 다. `attempt` 를 따지는 곳은 `lane_addon_runtime.ml` 하나다(`rg "Lane_addon_exact\.(Final|Not_final)\b" lib`).
-- `not_final` 은 기록에 적는 값이다. 여기에 넣지 않는다. 그래서 `Deferred (Patch_walk_awaited _)` 같은 기록은 타입이 만들 수 없다.
-- 호스트 상태의 기다림 `exact_wait`(`lane_addon_runtime.ml:186`, `:1673~1675`, `:1882~1884`)의 `reason` 은 `Waiting_not_final of not_final | Waiting_ring of ring_wait` 가 된다. 상태 JSON 이 둘을 보인다.
+- 지금 호스트를 깨우는 것은 lane 바뀜(`lane_addon_runtime.ml:1972`), 워커 초기화(`:1979`), 동작 끝(`:2031`), 도구 호출(`:3126`), 운영자의 답(`:6794`), 박자(`:6699`)다. 패치 저장은 없다.
+- 그래서 듣는 walk 가 없던 요청은 운영자가 나중에 케이블을 그어도 그 설치의 다음 호스트 사건까지 기다린다. walk 주인 런타임이 거절해 쉬던 요청도 같다.
+- `savePatch` 와 `deletePatch` 가 성공하면(`lib/graphql_patchbay.ml:5361~5362`, `:5389~5390`) `Patchbay_runtime` 을 거쳐 새 `Lane_addon_runtime.routes_changed` 를 부른다.
+  - 이 함수는 모든 설치의 표에서 `Walk_runtime_refused`·`No_walk_listens` 칸을 지운다. 지운 칸이 있는 설치만 깨운다.
+  - `Held_until` 칸은 지우지 않는다. provider 가 밝힌 시각은 패치와 상관없다.
+- 손으로 고친 패치 파일은 이 사건을 내지 않는다. 그때는 그 설치의 다음 호스트 사건이나 서버 재시작을 기다린다.
+- walk 주인 Keeper 의 런타임을 고친 것도 호스트 사건이 아니다. 운영자는 그 패치를 다시 저장한다. 호스트 상태에 `Patch_walk_resting Walk_runtime_refused` 가 보인다.
 
 ###### 몇 번 도나
 
 - 요청 하나는 호스트 사이클 하나에 `run` 한 번이다. 결과가 없으면 그 사이클에서 다시 돌지 않는다(`lane_addon_runtime.ml:1588`, `:1803~1805`, `:1831`). pass 를 여러 번 돌아도 같다.
-- `run` 한 번은 많아야 하나를 한다. 울리거나, 읽고 정하거나, 아무것도 하지 않는다.
-- `Patch_walk_unanswered` 를 적은 `run` 은 울리지 않는다. 그래서 번호 하나가 늘려면 사이클 둘이 필요하다. 다른 사건이 없는 퀴즈는 박자 둘에 많아야 번호 하나다.
-- 기록 쓰기: 새 요청은 첫 울림 전에 한 번 저장한다. 받은 울림은 결정 때 한 번(`Filled` 나 `Patch_walk_unanswered`)이다. 사이클마다 쓰지 않는다. 아무도 받지 않은 울림은 쓰지 않는다. 길은 박자마다 많아야 한 번 돈다. 그때마다 passage 에 줄이 남는다.
-- 듣는 케이블이 없는 출력은 지금처럼 `Deferred` 를 덧붙인다(`lane_addon_exact.ml:1509~1512`). 다만 호스트 사건 하나에 사이클 둘이 돈다. 울리는 사이클과, 박자가 깨워 `Deferred` 를 적는 사이클이다. 패치 읽기도 하나 는다.
+- `run` 한 번은 많아야 하나를 한다. 울리거나, 읽고 정하거나, 표만 보고 돌아간다.
+- 번호 하나가 늘려면 사이클 둘이 필요하다. 울리는 사이클과 읽고 정하는 사이클이다. `Patch_walk_unanswered` 를 적은 `run` 은 울리지 않는다.
+- 박자는 설치 하나의 호스트 사이클 전체를 깨운다. 지금 `Every_slot_held` 도 그렇다(`lane_addon_runtime.ml:6680~6699`). 그 사이클에서 목록의 모든 요청이 `run` 을 한 번 돈다.
+  - 같은 설치의 slot 요청은 그때 runner 를 다시 부른다. 다른 호스트 사건에서도 그렇다.
+  - 쉬는 요청은 표만 본다. 쓰지 않는다.
+  - 듣는 walk 가 없는 요청은 `Deferred (Lane_unconfigured)` 를 한 번 적고 쉰다. 지금은 호스트 사건마다 적는다(`lane_addon_exact.ml:1509~1512`).
+- 기다리는 요청 하나가 박자마다 끝없이 도는 경우와 그 값.
+  - walk 가 늘 「다시」로 끝난다: 박자 둘에 울림 하나다. 울림마다 walk 실행 하나, walk 영수증 하나(채점 글 사본), `Deferred` 한 줄, passage 한 줄이다.
+  - 아무 walk 도 받지 않는다(`Unheard`): 박자 둘에 routing pass 하나와 passage 한 줄이다(`patchbay_runtime.ml:1585~1586`). 기록과 영수증은 쓰지 않는다.
+  - walk 가 오래 돈다(`Patch_walk_awaited`): 박자마다 영수증 읽기 하나다. 쓰지 않는다.
 
 ###### 한 요청이 끝나지 않는 경우
 
 - 시간이 지나도 죽이지 않는다(`docs/constitution.xml:192`).
-- walk 가 늘 실패한다: 번호가 늘고 `Patch_walk_unanswered` 가 쌓인다. 운영자는 walk 의 주인 런타임을 고치거나 slot 표를 둔다.
-- 아무 walk 도 받지 않는다(Gate 가 닫힘, Fusion 만 들음, 패치를 못 읽음): 박자마다 다시 보낸다. 기록은 그대로다. 호스트 상태에 `Patch_walk_unheard` 와 까닭이 보인다.
+- walk 가 늘 「다시」로 끝난다: 번호가 늘고 `Patch_walk_unanswered` 가 쌓인다. 운영자는 walk 의 주인 런타임을 고치거나 slot 표를 둔다.
+- walk 주인 런타임이 walk 를 거절한다: 한 번 적고 쉰다. 운영자가 런타임을 고치고 패치를 다시 저장하면 다시 울린다.
+- provider 가 시각을 밝혔다: 그 시각까지 쉰다. 시각이 지나면 박자가 깨운다.
+- 듣는 walk 가 없다: 한 번 적고 쉰다. 케이블을 그은 패치를 저장하면 다시 울린다.
+- Gate 가 닫혔거나 walk host 가 받지 않았다: 박자 둘마다 같은 번호를 다시 보낸다. 기록은 그대로다. 호스트 상태에 `Patch_walk_unheard` 와 까닭이 보인다.
 
 ###### Fusion 은 채우지 않는다
 
 - Fusion 의 답은 자유 글이고 JSON 을 요구하지 않는다(`docs/constitution.xml:177`). 채우려면 Fusion 이 JSON 을 약속해야 한다. 그 계약을 이 RFC 가 바꾸지 않는다.
 - `out.exact` → Fusion 은 된다. 심의가 요청을 글로 읽는다. 호스트는 Fusion 의 결과를 읽지 않는다. `ring` 이 모으는 것은 walk 배달뿐이다.
 - 그 심의 뒤에 돈 walk 도 채우지 못한다. 그 walk 의 사건은 심의의 끝이고 울림이 아니다. 울림 사건으로 잡은 walk 만 `Reached` 에 든다.
-- Fusion 만 들으면 `Unheard No_walk_took` 이다. 박자마다 다시 보내도 같은 사건이라 Fusion 은 새로 돌지 않는다(`lib/patchbay_fusion_host.mli:5~9`).
+- Fusion 만 들으면 듣는 walk 가 없는 출력이다(`No_walk_listens`). 한 번 적고 쉰다. Fusion 은 같은 사건으로 다시 돌지 않는다(`lib/patchbay_fusion_host.mli:5~9`).
 
 ###### 다시 묻기의 상한
 
@@ -885,22 +981,30 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
   - 재료가 하나 이하면 세션이 `Author_input_refused` 로 끝난다.
   - 그래서 세션 하나의 `author` 요청은 많아야 `2 + ⌈log₂ max(1, m₀)⌉` 개다. `m₀` 는 첫 요청의 재료 수다.
 - `grade` 결과는 다시 묻지 않는다. 모든 결과가 판정이나 채점 실패로 끝난다(`lib/operator_quiz/operator_quiz_results.ml:140~152`). 새 채점 요청은 운영자의 답(`operator_quiz_flow.ml:238~247`)과 운영자의 이의에서만 나온다.
-- walk 로 채우면 결과는 `answered`, `invalid_output`, `input_refused` 다. `input_refused` 는 C4b 의 크기 거절에서만 나온다. 그때 퀴즈가 `reduce` 를 부른다. 막힘·실패는 결과가 아니라 같은 요청의 다음 번호다. 요청 수를 늘리지 않는다.
+- walk 로 채우면 결과는 `answered`, `invalid_output`, `input_refused` 다.
+  - `input_refused` 는 C4b 의 크기 거절에서만 나온다. 그때 퀴즈가 `reduce` 를 부른다.
+  - 리뷰가 막은 답과 틀린 답은 `invalid_output` 이다. `author` 면 세션이 실패로 끝난다(`lib/operator_quiz/operator_quiz_results.ml:40`, `operator_quiz_flow.ml:234`). 다시 묻지 않는다.
+  - 「다시」·「쉼」 끝은 결과가 아니라 같은 요청의 다음 번호다. 요청 수를 늘리지 않는다.
 - 이 상한은 호스트 법칙이 아니다. D 가 증명한다. D1 에 정리 `author_requests_bounded` 와 뽑은 함수 `narrow` 를 더한다. `(범위, 재료 수)` 가 사전식으로 줄어든다. D2 에서 `reduce` 가 `narrow` 를 부른다(§3.6).
 
 ###### 호스트가 지키는 상한과 지키지 않는 것
 
-- 지킨다: 울림 번호 하나와 (패치, walk) 쌍 하나에 walk 실행 하나, 요청 하나에 결과 하나, 번호 하나를 사이클 둘보다 빨리 늘리지 않음.
+- 지킨다: 울림 번호 하나와 (패치, walk) 쌍 하나에 walk 실행 하나, 요청 하나에 결과 하나, 번호 하나를 사이클 둘보다 빨리 늘리지 않음, 「쉼」 끝 뒤에 밝힌 시각이나 패치 저장 전에 다시 울리지 않음.
 - 되밀기(backpressure)는 walk 풀이다. 동시에 도는 walk 수는 `runtime.toml` `[patch_walks] max_concurrent` 이고 넘는 것은 기다린다(`lib/keeper/keeper_patch_walk_run.mli:31~32`).
 - 지키지 않는다: 워커가 내는 요청의 총수, 한 요청의 울림 번호 수. slot 길도 `Provider_refused` 를 호스트 사건마다 다시 시도하고 수를 세지 않는다(`lane_addon_exact.mli:170~171`).
-- 상한(cap)이나 쉬는 시간(cooldown)은 두지 않는다. 몇 번이 많은지 정할 사실이 없다. 헌법은 누적 숫자로 행동을 막는 게이트를 금한다(`docs/constitution.xml:396~400`).
-- 끝없이 묻는 워커와 늘 실패하는 walk 는 운영자에게 보인다. exact 기록에 `Patch_walk_unanswered` 가, walk 영수증이 번호마다 하나씩 쌓인다. 운영자는 케이블을 뽑거나 slot 표를 둔다.
+- 상한(cap)이나 쉬는 시간(cooldown)은 두지 않는다. 몇 번이 많은지 정할 사실이 없다. 헌법은 누적 숫자로 행동을 막는 게이트를 금한다(`docs/constitution.xml:396~400`). 「쉼」은 정해진 시간이 아니다. provider 가 밝힌 시각이나 운영자의 바꿈이라는 사실을 기다린다.
+- 늘 「다시」로 끝나는 walk 는 운영자에게 보인다. exact 기록에 `Patch_walk_unanswered` 가, walk 영수증이 번호마다 하나씩 쌓인다. 운영자는 케이블을 뽑거나 slot 표를 둔다.
 
 ##### C4e. 카드와 안내서
 
 - 카드의 `out.exact:<출력>` 은 표가 있으면 「slot 이 채움 · 울리지 않음」, 표가 없으면 「울림 · walk 가 채움」으로 그린다. 표를 읽는 일은 A1b 의 slot 표시와 같다.
 - 받는 잭은 없다. 케이블은 `out.exact:<출력>` → `walk:<id>.in.run` 하나다. 대시보드는 지금 규칙으로 그린다. 운영자 권한이 없으면 `in.run` 을 고를 수 없다(`patchbay_first_class.ml:631~636`).
-- 안내서 `docs/guides/operator-quiz.md` 에 「walk 로 채우기」 절과 위 채점 walk 예시를 싣는다. walk 의 끝을 긋지 않아도 된다고 적는다. 결과가 늦으면 박자 하나라고 적는다.
+- 안내서 `docs/guides/operator-quiz.md` 에 「walk 로 채우기」 절과 위 채점 walk 예시를 싣는다. 절에 적는 것은 이렇다.
+  - walk 의 끝은 긋지 않아도 된다.
+  - 케이블을 먼저 긋고 저장한 뒤 `runtime.toml` 표를 지운다(§5 「C4 뒤」).
+  - walk 지시문에 「코드 울타리 없이 JSON 하나만」을 적는다. 울타리로 감싼 답은 `invalid_output` 이다(C4d).
+  - walk 가 끝난 뒤 결과가 적히기까지 많아야 박자 하나(60초)다.
+  - 호스트 상태의 `Patch_walk_resting` 과 `Patch_walk_unheard` 가 뜻하는 것. walk 주인 런타임을 고친 뒤에는 패치를 다시 저장한다.
 - `docs/guides/lane-addon-toml.md` 의 exact lane 절에 「표가 없으면 울린다」를 적는다.
 
 ##### 노출: 채점 요청은 Keeper 에게 가지 않는다
@@ -909,8 +1013,9 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
 
 | 자리 | 누가 읽나 |
 |---|---|
-| Lane store 의 exact 기록 | 지금은 `Lane_addon_exact` 와 저장소 검사만 읽는다(`rg load_exact_request lib`). C4a 뒤에는 brief 가 `Lane_addon_exact` 를 거쳐 읽는다. brief 를 부르는 곳은 walk 와 Fusion 이다. Keeper 도구 길이 없다. `Lane_addon_exact` 는 기록을 지우지 않는다 |
+| Lane store 의 exact 기록 | 지금은 `Lane_addon_exact` 와 저장소 검사만 읽는다(`rg load_exact_request lib`). C4a 뒤에는 brief 가 `Lane_addon_exact` 를 거쳐 읽는다. brief 를 부르는 곳은 walk, Fusion, C3a 의 `read_ref` 다. `read_ref` 는 `Exact_request_ref` 를 거절한다(C4a). Keeper 도구 길이 없다. `Lane_addon_exact` 는 기록을 지우지 않는다 |
 | 울림 사건과 Keeper 행 | 포인터만 싣는다. 포인터를 글로 읽는 곳은 walk 와 Fusion 이다 |
+| Fusion 심의 증거 | `out.exact` → Fusion 이면 심의가 요청 글을 질문으로 받는다. 증거 파일 `<masc_dir>/fusion/evidence/<run_id>.json` 이 그 질문과 프롬프트를 싣는다(`lib/patchbay_fusion/fusion_evidence_store.mli:3~4`, `lib/patchbay_fusion/fusion_evidence_store.ml:531~534`). 수신자에게는 공개 결과만 간다. 심의의 끝을 받는 walk 는 brief 로 그 질문을 읽는다(`lib/patchbay_fusion_brief.ml:49~60`). 그 walk 도 운영자 권한 패치에만 있다 |
 | 이미 저장된 `out.all` 케이블 | 울림을 듣지 않는다(C4a). walk 가 요청 글을 읽으려면 운영자가 `out.exact:<출력>` 을 새로 긋는다 |
 | walk 영수증의 입력 글 | `Patchbay_walk_host` 와 C4d 의 `read` 가 읽는다. `read` 는 정착한 결과만 보고 입력 글은 쓰지 않는다. GraphQL 과 대시보드는 walk 영수증을 읽지 않는다(`rg -l "Patch_walk_receipt" lib dashboard/src`) |
 | walk 실행 | 주인 Keeper 의 런타임으로 돌되 세션이 없다. 버리는 이름과 자기 폴더로 돌고, 그 폴더는 끝나면 지운다(`lib/keeper/keeper_turn_driver.ml:4608~4630`, `lib/keeper/keeper_patch_walk_run.mli:1~8`, `lib/keeper/keeper_request_source.mli:1~9`) |
@@ -924,10 +1029,11 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
 채점 글의 사본.
 
 - walk 영수증은 입력 글 전체를 싣는다(`lib/patchbay_walk_host.ml:397~412`). 영수증은 지우지 않는다. 같은 사건이 walk 를 다시 돌리지 않게 막는 것이 영수증이다(`lib/patch_walk_store/patch_walk_answer_prune.mli:8~10`).
-- 그래서 요청 하나에 사본이 「울림 번호 수 × 울림을 받은 walk 수」만큼 남는다. 늘 실패하는 walk 는 박자 둘마다 하나를 더한다.
+- 그래서 요청 하나에 사본이 「울림 번호 수 × 울림을 받은 walk 수」만큼 남는다. 번호는 「다시」 끝이면 박자 둘마다, 「쉼」 끝이면 밝힌 시각이나 패치 저장마다 하나 는다. 「끝」이면 늘지 않는다.
 - 사본을 읽는 곳은 위 표의 walk 영수증 줄과 같다. exact 기록과 같은 운영자 저장소(`.masc`) 안이다.
+- 운영자가 `out.exact` 를 Fusion 에 그었으면 울림 번호마다 심의 증거 파일 하나가 사본을 싣는다. 같은 번호를 다시 보내도 심의는 다시 돌지 않는다(`lib/patchbay_fusion_host.mli:5~9`). 증거 저장소에는 지우는 함수가 없다(`lib/patchbay_fusion/fusion_evidence_store.ml(i)`).
 - walk 답 파일과 도구 기록(`calls.jsonl`)은 `retention_days` 뒤 지워진다(`patch_walk_answer_prune.mli:3~11`).
-- 영수증의 보관 기간을 바꾸는 일은 모든 walk 에 걸린다. 이 RFC 는 하지 않는다. 늘 실패하는 walk 는 위 「한 요청이 끝나지 않는 경우」대로 운영자에게 보인다.
+- 영수증의 보관 기간을 바꾸는 일은 모든 walk 에 걸린다. 이 RFC 는 하지 않는다. 늘 「다시」로 끝나는 walk 는 위 「한 요청이 끝나지 않는 경우」대로 운영자에게 보인다.
 
 ### 3.5 Rack 계약이 덮는 것
 
@@ -1000,10 +1106,10 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 | C2c | 시계 모듈 화면 | `schema.graphql`, `lib/graphql_patchbay.ml`, `dashboard/src/workspaces/lanes/` | 없다 | 브라우저 실측 |
 | C3a | 호스트 요청 `read_ref` | `lib/lane_addon/lane_addon_host_request.ml(i)`, `lane_addon_runtime.ml`, `lib/patchbay_fusion_brief.ml(i)`, `docs/guides/lane-addon-toml.md` | (1) 동작 본문에 없는 포인터는 `not_allowed` 다. (2) `Operator_only` 가 아닌 설치의 `read_ref` 는 `not_allowed` 다. (3) Board 글 포인터는 글과 SHA-256 을 준다 | 시험 셋 통과 |
 | C3b | 퀴즈 `compose_from_refs`, pin `cable_ref` | `lib/addon_records/addon_records_pin.ml(i)`, `lib/operator_quiz/`, `lib/operator_quiz_worker/`, `addons/operator-quiz/lane.toml`, `docs/guides/operator-quiz.md` | (1) 케이블 포인터의 글로 만든 질문의 인용 확인이 그 블롭을 본다. (2) 글로 읽힌 포인터가 없으면 세션이 `no_material` 로 끝난다 | 시험 둘 통과 |
-| C4a | 잭 `out.exact:<출력>`, 포인터 종류 `Exact_request_ref`, 사실 `Addon_exact_requested`, `heard_on_all`, 고리 법칙의 OCaml 읽기, brief 가 `Exact_request_ref` 를 글로 읽기, 대시보드의 잭 이름 읽기. 아직 울리지 않는다 | `lib/patchbay_stage/patchbay_first_class.ml(i)`, `lib/patchbay/patchbay_signal.ml(i)`, `lib/patchbay_addon/patchbay_addon_chain.ml(i)`, `lib/patchbay/patchbay_loop.ml`, `lib/patchbay_fusion_brief.ml(i)`, `dashboard/src/workspaces/lanes/patchbay-model.ts`, `patchbay.test.ts`, 그리고 경우를 따지는 나머지 파일(§3.4 C4a 의 37 파일) | (1) `out_port_matches_fact Out_all (Addon_exact_requested _)` 은 거짓이고 `Out_addon_exact o` 는 참이다. `out.all` 에 `exact_request_ref` 걸러내기를 단 케이블은 `Filter_ref_never_produced` 로 거절된다(`test/test_patchbay_core.ml`). (2) `out.exact:grade` → Gate → `walk:grader.in.run` 에 `walk:grader.out.answered` → 그 Add-on 의 `in.refresh` 를 더한 패치는 저장이 거절된다. 그 케이블을 빼면 저장된다(`test/test_patchbay_loop.ml`). (3) brief 가 `Exact_request_ref` 를 요청 글과 스키마로 읽고, 기록의 digest 가 다르면 `Record_unreadable` 이다. (4) 대시보드가 `out.exact:grade` 를 `addon_exact` 로 읽는다 | 시험 넷 통과. `_ ->` 를 더하지 않고 모든 `match` 에 갈래를 적는다 |
-| C4b | walk 의 크기 거절. walk 법칙 모델의 `size_refusal`, `Walk_too_large`, `Input_too_large`. `lane_end` 의 `Lane_too_large` | `proofs/patch_walk/PatchWalkLaws.v`, `proofs/patch_walk/Assumptions.v`, 다시 뽑는 `lib/patch_walk_laws/patch_walk_laws.ml(i)`, `lib/keeper/keeper_patch_walk_ending.ml(i)`, `lib/patch_walk_store/patch_walk_names.ml(i)`, `test/test_keeper_patch_walk_run.ml`, `test/test_patch_walk_store.ml` | (1) 모든 후보가 `ContextOverflow` 로 거절한 walk 는 `Failed (Input_too_large Size_context_overflow)` 로 정착하고 `out.failed` 로 나간다. (2) 크기 거절 하나와 rate limit 하나가 섞이면 지금처럼 `Failed Walk_error` 다. (3) 새 이름이 영수증 코덱을 오간다 | `rocq-proofs` 통과. `Print Assumptions` 가 공리 없이 닫힌다. 시험 셋 통과 |
-| C4c | exact 기록의 새 값. `patch_walk_ref`, 시도 `Filled`, 까닭 `Patch_walk_unanswered`, `answered_by`. 아직 아무도 적지 않는다 | `lib/lane_addon/lane_addon_exact.ml(i)`(타입, 13 곳의 `match`, 코덱, `validate_record`), `lib/lane_addon/lane_addon_runtime.ml`(`wake_expired_exact_waits` 의 갈래), `addons/exact_worker.py`, `lib/server/server_candle_appraiser.ml`, `test/test_lane_addon_exact.ml`, `test/test_candle_appraiser_contract.ml`, `addons/tests/test_candle_appraiser.py` | (1) `Filled` 와 `Patch_walk_unanswered` 가 코덱을 오간다. `validate_record` 는 C4c 의 법칙을 어긴 기록을 거절한다(빈 `patch_walks`, `answered_by = Slot _` 인 `Filled`, `Filled` 와 다른 `final`). (2) `answered` 에 `"slot"` 과 `"patch_walk"` 가 둘 다 있거나 둘 다 없으면 OCaml 과 Python 코덱이 모두 거절한다. (3) Candle 은 `Patch_walk _` 답을 `candle_appraisal_rejected` 로 거절한다 | 시험 셋 통과 |
-| C4d | 울리고 읽기. `install_exact_patch_walks`, 메모리의 울림 표, `run` 의 새 갈래, `Awaiting`, 호스트 상태의 `Waiting_ring`, 박자에 깨우기 | `lib/lane_addon/lane_addon_exact.ml(i)`(`run` 의 갈래, 울림 표), `lib/lane_addon/lane_addon_runtime.ml(i)`(`install_exact_patch_walks`, 호스트 상태, `wake_expired_exact_waits`), `lib/patchbay_addon/patchbay_addon_chain.ml(i)`(울림 사건), `lib/patchbay_runtime.ml`(`ring`, `read`, 꽂기), `test/test_lane_addon_exact.ml`, `test/test_patchbay_runtime.ml`, `test/test_lane_addon_host_cycle.ml` | (1) 표가 없는 출력의 요청이 한 번 울린다. 같은 프로세스의 다음 사이클은 울리지 않고 기록에 쓰지 않는다. 표가 빈 새 프로세스는 같은 사건 id 로 다시 보내고 walk 는 `Already_held` 다. (2) walk 답 JSON 이 그 요청의 `answered` 가 되고 `Filled` 가 적힌다. JSON 이 아니거나 스키마에 맞지 않는 답만 있으면 `invalid_output` 이다. 모든 walk 가 크기 거절이면 `input_refused` 다. (3) walk 둘이 받고 하나가 먼저 실패해도 다른 하나의 답이 결과가 된다. 둘 다 실패하면 `Patch_walk_unanswered` 가 적히고, 다음 `run` 이 번호 2 의 새 사건 id 로 보낸다. (4) Gate 를 지나 닿은 walk 도 읽는다. Gate 가 닫혀 있으면 기록에 쓰지 않고 박자마다 다시 보낸다. 열리면 채운다. (5) 기다리는 요청은 다른 호스트 사건 없이 박자에 깨어 읽힌다. (6) 표가 있는 출력은 울리지 않는다. 듣는 케이블이 없는 출력은 지금처럼 `Deferred (Lane_unavailable Lane_unconfigured)` 다 | 시험 여섯 통과 |
+| C4a | 잭 `out.exact:<출력>`, 포인터 종류 `Exact_request_ref`, 사실 `Addon_exact_requested`, `heard_on_all`, 고리 법칙의 OCaml 읽기, brief 가 `Exact_request_ref` 를 글로 읽기, `read_ref` 의 거절, 대시보드의 잭 이름 읽기. 아직 울리지 않는다 | `lib/patchbay_stage/patchbay_first_class.ml(i)`, `lib/patchbay/patchbay_signal.ml(i)`, `lib/patchbay_addon/patchbay_addon_chain.ml(i)`, `lib/patchbay/patchbay_loop.ml`, `lib/patchbay_fusion_brief.ml(i)`, C3a 의 `read_ref`(`lib/lane_addon/lane_addon_runtime.ml`), `dashboard/src/workspaces/lanes/patchbay-model.ts`, `patchbay.test.ts`, 그리고 경우를 따지는 나머지 파일(§3.4 C4a 의 37 파일) | (1) `out_port_matches_fact Out_all (Addon_exact_requested _)` 은 거짓이고 `Out_addon_exact o` 는 참이다. `out.all` 에 `exact_request_ref` 걸러내기를 단 케이블은 `Filter_ref_never_produced` 로 거절된다(`test/test_patchbay_core.ml`). (2) 턴을 지나는 고리. `keeper:k.out.turn_closed` → 케이블 동작 하나를 가진 Add-on 의 `in.act:<id>`, 그 Add-on 의 `out.exact:grade` → Gate → `walk:grader.in.run`, `walk:grader.out.answered` → `keeper:k.in.inbox`(`wake = "now"`). 이 패치는 저장이 고리로 거절된다(`test/test_patchbay_loop.ml`, `lib/patchbay/patchbay_engine.mli:393~394`). 턴 없는 고리 법칙은 이 고리를 보지 않는다. 고리가 Keeper 의 턴을 지난다(`lib/patchbay/patchbay_signal.ml:789`). 그래서 `read_out_port` 가 `out.exact` 를 `OP_Other` 로 읽으면 이 패치가 저장되고 시험이 실패한다. (3) brief 가 `Exact_request_ref` 를 요청 글과 스키마로 읽고, 기록의 digest 가 다르면 `Record_unreadable` 이다. (4) 대시보드가 `out.exact:grade` 를 `addon_exact` 로 읽는다. (5) `read_ref` 가 동작 본문의 `Exact_request_ref` 를 `not_allowed` 로 답한다 | 시험 다섯 통과. `_ ->` 를 더하지 않고 모든 `match` 에 갈래를 적는다 |
+| C4b | walk 의 새 끝. walk 법칙 모델의 `size_refusal`, 기다림 자리 `W`, `Walk_too_large`·`Walk_held`, `Review_too_large`·`Review_held`, `Input_too_large`·`Provider_held`. `lane_end` 의 `Lane_too_large`·`Lane_held` | `proofs/patch_walk/PatchWalkLaws.v`, `proofs/patch_walk/Assumptions.v`, `proofs/suites.tsv`(`:42` 의 마지막 칸), 다시 뽑는 `lib/patch_walk_laws/patch_walk_laws.ml(i)`, `lib/keeper/keeper_patch_walk_ending.ml(i)`, `lib/keeper/keeper_patch_walk_run.ml(i)`, `lib/patch_walk_store/patch_walk_names.ml(i)`, `lib/patch_walk_store/patch_walk_receipt_record.ml(i)`, `lib/patchbay/patchbay_signal.ml(i)`, `lib/patchbay/patchbay_producer.ml`, `lib/patchbay/patchbay_json.ml`, `lib/patchbay_walk_host.ml`, `test/test_keeper_patch_walk_run.ml`, `test/test_keeper_patch_walk_lane.ml`, `test/walk_store_codec_cases.ml`, `test/test_patch_walk_store.ml` | (1) 모든 후보가 `ContextOverflow` 로 거절한 walk 는 `Failed (Input_too_large Size_context_overflow)` 로 정착하고 `out.failed` 로 나간다. 리뷰 단계의 크기 거절도 같다. (2) 크기 거절 하나와 거절 하나가 섞이면 `Input_too_large` 다. 크기 거절 하나와 rate limit 하나가 섞이면 지금처럼 `Failed Walk_error` 다. (3) 부른 후보가 모두 거절하고 남은 후보가 밝힌 시각을 기다리면 `Failed (Provider_held t)` 이고 `t` 는 가장 이른 시각이다. (4) 새 값이 영수증 코덱을 오가고, Patchbay 사건에는 시각이 없다 | `rocq-proofs` 통과. `Print Assumptions` 가 공리 없이 닫힌다. 시험 넷 통과 |
+| C4c | exact 기록의 새 값. `patch_walk_ref`, 시도 `Filled`, 까닭 `Patch_walk_unanswered`, `answered_by`. 아직 아무도 적지 않는다 | `lib/lane_addon/lane_addon_exact.ml(i)`(타입, 13 곳의 `match`, 코덱, `validate_record`), `lib/lane_addon/lane_addon_runtime.ml`(`wake_expired_exact_waits` 의 갈래), `lib/server/server_lane_addon_exact.ml`(`:264~268`), `addons/exact_worker.py`, `lib/server/server_candle_appraiser.ml`, `test/test_lane_addon_exact.ml`, `test/test_lane_addon_exact_runner.ml`(`:135`, `:1283`), `test/test_lane_addon_host_cycle.ml`(`:20`, `:88`, `:932`), `test/test_candle_appraiser_contract.ml`, `addons/tests/test_candle_appraiser.py` | (1) `Filled` 와 `Patch_walk_unanswered` 가 코덱을 오간다. `validate_record` 는 C4c 의 법칙을 어긴 기록을 거절한다(빈 `patch_walks`, `answered_by = Slot _` 인 `Filled`, `Filled` 와 다른 `final`). (2) `answered` 에 `"slot"` 과 `"patch_walk"` 가 둘 다 있거나 둘 다 없으면 OCaml 과 Python 코덱이 모두 거절한다. (3) Candle 은 `Patch_walk _` 답을 `candle_appraisal_rejected` 로 거절한다 | 시험 셋 통과 |
+| C4d | 울리고 읽기. `install_exact_patch_walks`, 설치마다의 울림 표, `run` 의 새 갈래와 답 `ran`, 호스트 상태의 `Waiting_ring`, 박자에 깨우기, 패치 저장이 깨우기 | `lib/lane_addon/lane_addon_exact.ml(i)`(`run` 의 갈래, `ran`, 표와 읽기의 타입), `lib/lane_addon/lane_addon_runtime.ml(i)`(`install_exact_patch_walks`, 호스트 항목의 표, `routes_changed`, 호스트 상태, `wake_expired_exact_waits`, `run` 을 부르는 `lane_addon_runtime.ml:1642`, `:1672~1675`), `lib/patchbay_addon/patchbay_addon_chain.ml(i)`(울림 사건), `lib/patchbay/patchbay_loop.ml(i)`(길 찾기 내보내기), `lib/patchbay_runtime.ml(i)`(`ring`, `read`, 꽂기, `routes_changed` 부르기), `lib/graphql_patchbay.ml`(저장·지우기 뒤 부르기), `test/test_lane_addon_exact.ml`, `test/test_lane_addon_exact_runner.ml`(`run` 을 부르는 `:96`, `:1135`, `:1303`, `:1327`, `:1358`), `test/test_patchbay_runtime.ml`, `test/test_lane_addon_host_cycle.ml` | (1) 표가 없는 출력의 요청이 한 번 울린다. 같은 프로세스의 다음 사이클은 울리지 않고 기록에 쓰지 않는다. 표가 빈 새 프로세스는 같은 사건 id 로 다시 보내고 walk 는 `Already_held` 다. (2) walk 답 JSON 이 그 요청의 `answered` 가 되고 `Filled` 가 적힌다. 코드 울타리로 감싼 JSON 만 있으면 `invalid_output` 이다. 리뷰가 막아도 `invalid_output` 이다. 모든 walk 가 크기 거절이면 `input_refused` 다. (3) walk 둘이 받고 하나가 먼저 실패해도 다른 하나의 답이 결과가 된다. 하나는 틀린 답, 하나는 `Walk_error` 면 `Patch_walk_unanswered` 가 적히고, 다음 `run` 이 번호 2 의 새 사건 id 로 보낸다. (4) `Provider_held t` 로 끝나면 `Patch_walk_unanswered` 를 적고, `t` 전에는 다른 호스트 사건이 와도 울리지 않는다. `t` 가 지난 박자가 번호 2 를 보낸다. (5) walk 주인 런타임이 거절하면 한 번 적고 쉰다. 패치를 저장하면 번호 2 를 보낸다. (6) 듣는 walk 가 없으면 `Deferred (Lane_unavailable Lane_unconfigured)` 를 한 번 적고 쉰다. 케이블을 그은 패치를 저장하면 울린다. 못 읽은 패치가 있으면 `Patches_unread` 이고 쉬지 않는다. (7) Gate 를 지나 닿은 walk 도 읽는다. Gate 가 닫혀 있으면 기록에 쓰지 않고 박자 둘마다 다시 보낸다. 열리면 채운다. (8) 영수증을 읽다 `Io` 가 나면 기다리고 다음 박자에 다시 읽는다. 답 파일의 digest 가 다르면 번호 2 로 보낸다. (9) 표가 있는 출력은 울리지 않는다 | 시험 아홉 통과 |
 | C4e | 카드와 안내서 | `lib/graphql_patchbay.ml`, `schema.graphql`, `dashboard/src/workspaces/lanes/patchbay-rack.ts` 와 그 시험, `docs/guides/operator-quiz.md`(「walk 로 채우기」 절과 채점 walk 예시), `docs/guides/lane-addon-toml.md`, `changelog.d/` | 없다. 화면 문구를 보는 시험은 만들지 않는다 | 브라우저 실측 스크린숏을 PR 본문에 둔다. 표가 없는 `grade` 잭에 「울림 · walk 가 채움」이 보인다 |
 
 - 순서는 의존 순서다.
@@ -1015,7 +1121,8 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
   - D1·D2 는 앞 층에 기대지 않는다. C 앞에 둔다(§3.6).
   - C4a 는 A1a 뒤다. A1a 가 exact output 을 출력 잭에서 뺀 뒤에 요청 잭을 따로 더한다.
   - C4b 와 C4c 는 C4a 에 기대지 않는다. C4b 는 walk 의 끝만, C4c 는 exact 기록의 값만 더한다. 둘 다 아직 아무도 쓰지 않는다.
-  - C4d 는 C4a·C4b·C4c 뒤다. 울림 잭, walk 의 크기 끝, 기록의 새 값을 모두 쓴다. C4d 전에는 아무것도 울리지 않는다.
+  - C4d 는 C4a·C4b·C4c 뒤다. 울림 잭, walk 의 새 끝, 기록의 새 값을 모두 쓴다. C4d 전에는 아무것도 울리지 않는다.
+  - C4a 는 C3a 뒤다. C3a 는 넷째 스택, C4a 는 다섯째 스택에 있다. 그래서 C4a 가 `read_ref` 의 종류 `match` 에 `Exact_request_ref` 갈래를 적는다.
   - C4e 는 C4d 뒤다. 카드가 「walk 가 채움」을 보이는 것은 서버가 채운 뒤다. C4e 의 카드는 A1b 의 slot 표시를 쓴다.
   - C4 는 퀴즈 파일을 고치지 않는다. 퀴즈의 다시 묻기 상한은 D 가 증명한다(§3.4 C4d).
 - 호스트 기능과 퀴즈 변경은 한 층에 섞지 않는다.
@@ -1075,11 +1182,16 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 
 ### C4 뒤
 
-- walk 로 채우려는 exact output 의 `runtime.toml` 표(`[runtime.addon_exact_lanes.<설치>.<출력>]`)를 지운다. 표가 있으면 지금처럼 slot 이 채운다.
-- 운영자 권한 패치에 walk 하나와 케이블 하나(`out.exact:<출력>` → `walk:<id>.in.run`)를 긋는다. 안내서 「walk 로 채우기」 절의 예시다. walk 의 끝은 긋지 않아도 된다.
+- 순서가 있다. 먼저 운영자 권한 패치에 walk 하나와 케이블 하나(`out.exact:<출력>` → `walk:<id>.in.run`)를 긋고 저장한다. 안내서 「walk 로 채우기」 절의 예시다. walk 의 끝은 긋지 않아도 된다.
+- 그다음 그 exact output 의 `runtime.toml` 표(`[runtime.addon_exact_lanes.<설치>.<출력>]`)를 지운다. 표를 지운 것이 호스트 사건이라 기다리던 요청이 바로 울린다. 표가 있는 동안은 지금처럼 slot 이 채운다.
+  - 순서를 바꿔도 멈추지는 않는다. 듣는 walk 가 없던 요청은 쉬다가, 케이블을 그은 패치를 저장할 때 울린다. 손으로 고친 패치 파일은 저장 사건을 내지 않는다.
+- walk 지시문에 「코드 울타리 없이 JSON 하나만」을 적는다. 울타리로 감싼 답은 `invalid_output` 이다.
 - walk 가 끝나면 많아야 정비 박자 하나(60초) 뒤에 결과가 적힌다.
-- walk 가 막히거나 실패하면 그 요청은 다음 번호로 다시 울린다. 계속 실패하면 exact 기록에 `Patch_walk_unanswered` 가, walk 영수증이 번호마다 하나씩 쌓인다. 그때 walk 의 주인 런타임을 고치거나 slot 표를 둔다.
-- Gate 가 닫혀 있거나 Fusion 만 들으면 요청은 기다린다. 호스트 상태에 `Patch_walk_unheard` 와 그 까닭이 보인다.
+- 리뷰가 막거나 답이 틀리면 그 요청은 `invalid_output` 으로 끝난다. 요청이 너무 크면 `input_refused` 이고 퀴즈가 재료를 줄인다.
+- walk 가 잠깐 실패하면 다음 번호로 다시 울린다. 계속 실패하면 exact 기록에 `Patch_walk_unanswered` 가, walk 영수증이 번호마다 하나씩 쌓인다. 그때 walk 의 주인 런타임을 고치거나 slot 표를 둔다.
+- walk 주인 런타임이 walk 를 거절하면 요청은 쉰다. 호스트 상태에 `Patch_walk_resting` 이 보인다. 런타임을 고친 뒤 그 패치를 다시 저장한다.
+- provider 가 기다릴 시각을 밝혔으면 그 시각까지 쉰다. 시각이 지나면 다시 울린다.
+- Gate 가 닫혀 있으면 요청은 기다린다. 호스트 상태에 `Patch_walk_unheard` 와 그 까닭이 보인다. Fusion 만 듣는 출력은 듣는 walk 가 없는 출력이다.
 - walk 의 `keeper` 는 운영 Keeper 다. 채점 walk 는 `tools = []`, `memory = "none"` 으로 둔다.
 - 다시 slot 으로 바꾸려면 표를 다시 둔다. 기다리던 요청은 다음 호스트 사건에 slot 이 채운다.
 - `out.all` 케이블은 울림을 받지 않는다. 지금의 `out.all` 케이블은 C4 뒤에도 같은 사건만 받는다. 울림을 받으려면 `out.exact:<출력>` 을 긋는다.
@@ -1103,4 +1215,4 @@ C4 방식은 같은 날 한 번 고쳤다.
 - 고친 결정: 호스트가 walk 의 영수증을 읽는다(사용자 결정, 2026-12-20).
   - 케이블은 Add-on → walk 하나다. 돌아오는 케이블이 없으니 고리가 없다. 「고리 법칙은 짝지은 답만 받는다」는 받을 답이 없어 할 일이 없다. 고리 법칙과 Rocq 고리 모델(`proofs/patchbay_loop/`)은 그대로다.
   - 결과는 `run` 이 `claim` 안에서 적는다. 다른 곳은 exact 기록을 쓰지 않는다.
-  - Rocq 를 고치는 곳은 walk 법칙의 크기 끝 하나다(§3.4 C4b). 고리 때문이 아니라 너무 큰 요청을 퀴즈에 돌려주기 위해서다.
+  - Rocq 를 고치는 곳은 walk 법칙의 끝 타입이다(§3.4 C4b). 크기 거절과 provider 가 밝힌 기다림을 이름 있는 값으로 나른다. 고리 때문이 아니라 그 끝을 호스트가 읽기 위해서다.

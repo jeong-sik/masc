@@ -915,6 +915,36 @@ let env_entries_for_keeper ~base_path ~keeper_name =
   overlay [] (secret_roots ~base_path ~keeper_name)
 ;;
 
+type scoped_env_entry = { value : string; scope : secret_scope }
+
+(* One entry of the overlay {!env_entries_for_keeper} builds. The roots are
+   read in the same order and any that cannot be read is the error it is
+   there, so the entry and the list never disagree about what a Keeper
+   holds. The entry is the last root's that has the name, which is the one
+   the overlay takes it from, and its scope is that root's. *)
+let env_entry_for_keeper ~base_path ~keeper_name name =
+  let shared_root = (base_secret_root_info ~base_path).root in
+  let rec walk found = function
+    | [] -> Ok found
+    | info :: rest ->
+      (match load_env_root info with
+       | Error _ as error -> error
+       | Ok entries ->
+         (match List.assoc_opt name entries with
+          | Some value ->
+            walk
+              (Some
+                 { value
+                 ; scope =
+                     ( if String.equal info.root shared_root then Shared_secret
+                       else Keeper_secret )
+                 })
+              rest
+          | None -> walk found rest))
+  in
+  walk None (secret_roots ~base_path ~keeper_name)
+;;
+
 let docker_args_for_keeper ~base_path ~keeper_name ~container_name () =
   match load_secret_roots ~base_path ~keeper_name with
   | Error _ as err -> err

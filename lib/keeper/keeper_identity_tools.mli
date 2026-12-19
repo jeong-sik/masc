@@ -420,6 +420,47 @@ type call_projection = private
           only after a successful call and complete model projection. *)
   }
 
+(** What a producer uses to describe a failure of its own kind through
+    {!project}. The stores are the ones the success path writes through, so
+    a failure's words are held to the same inline ceiling as an answer.
+    [scope_failure] is the MCP challenge; a producer that never meets one
+    leaves it unused. *)
+type failure_tools =
+  { failed_with :
+      recoverable:bool ->
+      error_class:Agent_core.Types.tool_error_class option ->
+      compose:(string -> string) -> string -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result
+  ; scope_failure :
+      post_send:bool -> credential:credential_place -> Mcp_client.scope_challenge ->
+      (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result
+  ; failed :
+      recoverable:bool ->
+      error_class:Agent_core.Types.tool_error_class option ->
+      string -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result
+  }
+
+val project :
+  base_path:string ->
+  inline_ceiling_bytes:int ->
+  accepts_image_input:bool ->
+  retain_artifacts:(Tool_output.artifact_ref list -> unit) ->
+  describe_failure:(failure_tools -> 'e -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result) ->
+  describe_retained_failure:(failure_tools -> string -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result) ->
+  (Mcp_client.tool_result, 'e) result ->
+  call_projection
+(** The model's view of one received answer, whatever producer asked for
+    it: {!tool_result_of_call} and {!tool_result_of_read} are this with the
+    two failures they have. A producer with another kind of failure calls
+    this with how that failure reads, in [describe_failure], and how a
+    failure to keep an answer reads, in [describe_retained_failure].
+
+    The received answer is stored durably before anything is projected, and
+    every stored root is handed to [retain_artifacts] as it is written. The
+    inline ceiling, the stored artifact, the head block and the audience
+    filtering are one code path for every producer. What reaches here is
+    shown as it is: a producer whose answer may hold a secret redacts it
+    first. *)
+
 val tool_result_of_call :
   base_path:string ->
   inline_ceiling_bytes:int ->

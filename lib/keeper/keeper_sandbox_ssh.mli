@@ -181,6 +181,12 @@ val create :
     without a ControlMaster socket. Relative identity
     and known-hosts paths resolve against [base_path]. *)
 
+val admitted_secret_name : endpoint:Exec_ssh_endpoint.t -> string -> bool
+(** Whether a Keeper's secret env reaches [endpoint] under [name]: the
+    endpoint lists the name in [env_allowlist], the wire does not refuse it
+    ({!Exec_ssh_protocol.denylisted_env_name}) and it is not a GitHub token
+    name. {!secret_env_for_keeper} keeps exactly the entries this admits. *)
+
 val secret_env_for_keeper :
   base_path:string ->
   keeper_name:string ->

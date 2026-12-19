@@ -57,6 +57,24 @@ val env_entries_for_keeper :
     child process an environment or Docker an env file. Only the [env]
     directories are read; [files/] is not walked. *)
 
+(** One entry of that overlay, and the scope it was read from. *)
+type scoped_env_entry = { value : string; scope : secret_scope }
+
+val env_entry_for_keeper :
+  base_path:string ->
+  keeper_name:string ->
+  string ->
+  (scoped_env_entry option, string) result
+(** [env_entry_for_keeper ~base_path ~keeper_name name] is one entry of what
+    {!env_entries_for_keeper} lists, read the same way and in one pass, so
+    the value and the scope are of the same moment: the Keeper's own entry
+    when that scope has [name], else the shared one. A caller that treats a
+    shared value differently from the Keeper's own asks this and not the
+    list. For the Keeper named [base] the shared directory is its own, and
+    the scope is [Shared_secret]: every Keeper reads that directory.
+    [Ok None] when neither scope has the entry. A root that cannot be read
+    is [Error], as it is for the list. *)
+
 val docker_args_for_keeper :
   base_path:string ->
   keeper_name:string ->

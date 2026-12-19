@@ -414,12 +414,14 @@ let test_cli_prompt_drift_is_not_reported_as_no_cli_declaration () =
   | Ok _ -> fail "a missing fitted prompt must not produce working contexts"
   | Error error ->
     check int "prompt drift does not call the CLI runner" 0 !calls;
-    check bool
-      "prompt drift keeps its own terminal reason"
-      true
-      (Astring.String.is_infix
-         ~affix:"fallback skipped: fitted prompt is not one text message"
-         (Runtime.For_testing.classified_error_detail error))
+    (match Runtime.For_testing.classified_error_passed error with
+     | [ Masc.Exact_lane_walk.Failed
+           { slot = _; failure = Masc.Exact_lane_slots.Cli_unfit { runtime_id } } ] ->
+       check string "the declared CLI slot is passed as unfit, not missing"
+         Fixture.cli_primary_runtime runtime_id
+     | passed ->
+       failf "prompt drift must pass the one CLI slot as unfit, got %d passes"
+         (List.length passed))
 ;;
 
 let test_complete_domain_rejection_reaches_http_successor () =

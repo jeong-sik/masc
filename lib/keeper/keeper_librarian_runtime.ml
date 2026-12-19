@@ -532,6 +532,11 @@ module For_testing = struct
   let classified_error_detail = extraction_error_to_string
   let classified_error_kind = extraction_error_kind
   let classified_error_evidence = extraction_failure_evidence
+
+  let classified_error_passed = function
+    | Prompt_render_failed (_ : string) -> []
+    | Lane_failed error -> Keeper_librarian_walk.passed error
+  ;;
   let execute_working_context_classified = execute_working_context_classified
   let record_failure = record_failure
 end

@@ -94,6 +94,11 @@ let domain_rejected : (Exact_lane_slots.t, slot_failure) Exact_lane_walk.passed 
 
 (* An exhausted walk in which some slot's answer was rejected, whatever else
    failed beside it. A walk that stopped ended on masc's own failure. *)
+let passed = function
+  | Setup_failed (_ : setup_error) -> []
+  | Unanswered { passed; projection = _; ended = _; receipt = _ } -> passed
+;;
+
 let answer_rejected = function
   | { ended = Stopped _; _ } -> false
   | { ended = Exhausted; passed; _ } -> List.exists domain_rejected passed
@@ -131,7 +136,7 @@ let failure_detail : slot_failure -> string = function
       (Keeper_lane_cli_oneshot.Invalid_domain_output
          { runtime_id; detail = Keeper_librarian.parse_error_to_string rejection })
   | Exact_lane_slots.Cli_unfit { runtime_id } ->
-    runtime_id ^ ": official-client fallback skipped: fitted prompt is not one text message"
+    runtime_id ^ ": not asked: the request is not one text message"
   | Exact_lane_slots.Cli_seats_unpublished { runtime_id; provider_id } ->
     runtime_id ^ ": account " ^ provider_id ^ " published no seats"
 ;;
@@ -268,7 +273,7 @@ let cli_prompt_of_messages ~keeper_id (messages : Llm_provider.Types.message lis
       } ] ) as messages ->
     Log.Keeper.warn
       ~keeper_name:keeper_id
-      "librarian cli fallback skipped: fitted prompt is not one text message (%d messages)"
+      "librarian asks no CLI slot: the fitted prompt is not one text message (%d messages)"
       (List.length messages);
     None
 ;;

@@ -25,6 +25,11 @@ type served_slot =
 
 val served_slot_id : served_slot -> string
 
+type no_callback_error = |
+(** The walk's record callbacks record nothing, so none fails. *)
+
+type slot_failure = (Keeper_librarian.parse_error, no_callback_error) Exact_lane_slots.failure
+
 type unanswered
 (** A walk no slot answered: the slots left out before it, the slots it
     passed in order, how it ended, and its receipt. *)
@@ -36,6 +41,10 @@ type error =
 val error_to_string : error -> string
 (** Every slot the walk left out, passed or stopped at, in the walk's order,
     after whether any HTTP slot was sent a generation request. *)
+
+val passed : error -> (Exact_lane_slots.t, slot_failure) Exact_lane_walk.passed list
+(** Every slot the walk passed, in the order it passed them; empty when no
+    slot was walked. *)
 
 val answer_rejected : unanswered -> bool
 (** [true] for a walk that ran to its end in which some slot answered and

@@ -63,6 +63,12 @@ module For_testing : sig
   (** What the walk's receipt says about the input; empty for a pass that
       walked no slot. *)
 
+  val classified_error_passed
+    :  classified_error
+    -> (Exact_lane_slots.t, Keeper_librarian_walk.slot_failure) Exact_lane_walk.passed list
+  (** Every slot the walk passed, in order; empty for a pass that walked no
+      slot. *)
+
   val execute_working_context_classified
     :  ?cli_runner:Keeper_lane_cli_oneshot.runner
     -> clock:_ Eio.Time.clock

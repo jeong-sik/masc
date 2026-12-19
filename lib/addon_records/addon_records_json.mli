@@ -1,0 +1,65 @@
+(** JSON text as Python's [json.dumps] writes it, with [ensure_ascii=False],
+    so the log lines, kept bodies and digests of a package stay byte for
+    byte what its Python worker wrote. Also the few Python string rules the
+    records read by: what [str.strip] removes, and [repr] for refusals. *)
+
+type unwritable =
+  | Not_finite of float  (** NaN or an infinity, with [allow_nan=False]. *)
+  | Not_utf8  (** A string or key that is not valid UTF-8: a Python string
+                  that held it could not be encoded. *)
+  | Repeated_key of string
+      (** An object that names a key twice. A Python dict cannot hold one. *)
+
+val describe : unwritable -> string
+(** Python's [ValueError] text for [Not_finite]
+    (["Out of range float values are not JSON compliant: nan"]); a plain
+    sentence for the other two. *)
+
+type separators =
+  | Compact  (** [(",", ":")] *)
+  | Spaced  (** Python's default [(", ", ": ")] *)
+
+val dumps :
+  sort_keys:bool -> separators:separators -> allow_nan:bool -> Yojson.Safe.t -> (string, unwritable) result
+(** The text [json.dumps] writes: strings escape only the double quote, the
+    backslash and the control characters below U+0020 (newline, return,
+    tab, backspace and form feed by name, the rest as a [u00XX] escape) and
+    keep every other character as UTF-8. Floats
+    are written as Python's [repr] ({!float_repr}); [`Intlit] digits as they
+    are. With [allow_nan] a non-finite float is [NaN], [Infinity] or
+    [-Infinity]. With [sort_keys] the keys of each object are in code point
+    order. A float refusal comes first; invalid UTF-8 is reported only after
+    the whole value is written, as Python's encode does. *)
+
+val digest : Yojson.Safe.t -> (string, unwritable) result
+(** The lowercase SHA-256 of [dumps ~sort_keys:true ~separators:Compact
+    ~allow_nan:false], which is [records.digest] of Python. Floats are
+    digested: a page's records carry the host's float times. *)
+
+val float_repr : float -> string
+(** Python's [repr] of a finite float: the shortest digits that read back
+    as the same float; fixed notation from 1e-4 up to 1e16, otherwise an
+    exponent of at least two digits ([1e+16], [1.5e-05]). An integral value
+    keeps [.0]. Raises [Invalid_argument] for NaN or an infinity. *)
+
+val repr : Yojson.Safe.t -> string
+(** Python's [repr] of the value json.loads gives for it: [None], [True],
+    ['text'], [[1, 2]], [{'a': 1}]. Used in refusal texts. *)
+
+val repr_string : string -> string
+(** Python's [repr] of a string: single quotes unless the text holds a
+    single quote and no double quote; backslash, the quote, [\t], [\n],
+    [\r] escaped; other characters below U+0020 and U+007F to U+00A0 and
+    U+00AD as [\xNN]. Python also escapes the rarer non-printable
+    characters past U+00AD; this keeps them as they are. *)
+
+val is_blank : string -> bool
+(** Whether Python's [str.strip()] leaves nothing: every character is one of
+    the 29 code points Python counts as white space. A string that is not
+    valid UTF-8 is not blank. *)
+
+val contains : string -> sub:string -> bool
+(** Python's [sub in text]. The empty [sub] is in every text. *)
+
+val repeated : string list -> string option
+(** The first of the names, in code point order, that occurs twice. *)

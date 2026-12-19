@@ -377,6 +377,19 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
     }
   })
 
+  it('hides a fleet broadcast copied into the Keeper history until the broadcast toggle shows it', () => {
+    const row = decodeHistoryRow({
+      id: 'msg-broadcast',
+      role: 'user',
+      content: '배포 끝났어요',
+      ts: 1_700_000_061,
+      surface: 'broadcast',
+    })!
+    const parsed = parseChatMessageBlocks(row)
+    expect(shouldRenderChatEntry(row, parsed, DEFAULT_CHAT_BLOCK_PREFS)).toBe(false)
+    expect(shouldRenderChatEntry(row, parsed, { ...DEFAULT_CHAT_BLOCK_PREFS, broadcast: 'shown' })).toBe(true)
+  })
+
   it('hides completely empty non-streaming entries without error detail via shouldRenderChatEntry', () => {
     const emptyRow = decodeHistoryRow({
       id: 'msg-empty',

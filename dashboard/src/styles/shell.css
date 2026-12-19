@@ -18,6 +18,8 @@
   :root {
     --ws-pad: var(--sp-2);
     --card-pad: var(--sp-2);
+    /* A control's floor on a phone is a touch target, wherever it reads --btn-h. */
+    --btn-h: var(--mobile-touch-target-min);
   }
 }
 
@@ -1084,9 +1086,11 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
   touch-action: manipulation;
 }
 
-/* Mobile operator touch-target SSOT (SPEC §3.9): 44px hit floor invariant across density */
+/* Mobile operator touch-target SSOT (SPEC §3.9): 44px hit floor invariant across density.
+   A field a phone types into is one whatever its class, the same set the 16px rule names. */
 .ap-shell[data-mobile="true"] select:not([multiple]),
 .ap-shell[data-mobile="true"] :where(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"]),
   .btn-primary,
   .btn-ghost,
   .btn-danger,
@@ -1121,14 +1125,28 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
   .set-nav-btn,
   .ap-touch-label,
   .wc-period > button,
-  .wc-pagination > button
+  .wc-pagination > button,
+  .qo-now-turn-keeper,
+  .rp-repo-btn,
+  .rp-textbtn,
+  .conn-shortcut,
+  .ct-search,
+  .ct-work-search,
+  .pb-wiz-search-wrap,
+  .cc-files label
 ) {
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
 }
 
+/* A search drawn on its wrapper takes the floor there; the borderless input inside fills
+   the wrapper and adds no second floor. */
+.ap-shell[data-mobile="true"] :where(.ct-search, .ct-work-search, .pb-wiz-search-wrap, .cc-files label) input {
+  min-height: 0;
+}
+
 /* The top bar's pills lose their words on a phone, so each icon keeps a full-width target. */
-.ap-shell[data-mobile="true"] :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-pill, .ln-view-btn, .wc-period > button, .ap-copy) {
+.ap-shell[data-mobile="true"] :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-pill, .ln-view-btn, .wc-period > button, .ap-copy, .kst-btn) {
   min-width: var(--mobile-touch-target-min);
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;

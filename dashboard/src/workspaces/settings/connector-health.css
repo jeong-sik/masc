@@ -15,6 +15,11 @@
 }
 .conn-panel .conn-add:hover { border-color: var(--info-fg); }
 
+/* A phone taps the connector links and checks as 44px targets. */
+.ap-shell[data-mobile="true"] :is(.conn-panel .conn-add, .conn-panel .conn-check-button, .conn-activity-heading a, .conn-record a) {
+  min-height: var(--mobile-touch-target-min);
+}
+
 .conn-webhook {
   color: var(--fg-2);
   border: 1px solid var(--line-1);

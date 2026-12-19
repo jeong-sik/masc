@@ -52,6 +52,12 @@
   text-align: left;
   cursor: pointer;
 }
+/* A phone taps a running Keeper as a 44px row: the row's other cells sit on its middle,
+   in the shared columns and in a narrow pane's block per turn alike. */
+.ap-shell[data-mobile="true"] .qo-now-turn > * {
+  align-self: center;
+}
+
 .qo-now-turn-keeper:hover,
 .qo-now-turn-keeper:focus-visible { text-decoration: underline; }
 

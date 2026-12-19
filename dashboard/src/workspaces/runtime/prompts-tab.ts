@@ -334,8 +334,8 @@ export function PromptsTab(_props: WorkspaceViewProps) {
         </select>
       </div>
       <div style=${{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        <label><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 조각까지 보기</label>
-        <label><input type="checkbox" checked=${onlyOverrides} onChange=${() => setOnlyOverrides(v => !v)} /> override 만</label>
+        <label className="ap-touch-label"><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 조각까지 보기</label>
+        <label className="ap-touch-label"><input type="checkbox" checked=${onlyOverrides} onChange=${() => setOnlyOverrides(v => !v)} /> override 만</label>
       </div>
       ${catalogObs.kind === 'failed' && html`<div role="alert" className="ap-error">프롬프트 목록을 읽지 못했어요: ${catalogObs.error.message}</div>`}
       ${catalog !== null && catalog.held_back.length > 0 && html`

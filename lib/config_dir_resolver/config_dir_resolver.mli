@@ -47,6 +47,8 @@ val runtime_toml_filename : string
 
 val candle_toml_filename : string
 
+val places_toml_filename : string
+
 val inputs_from_env : unit -> inputs
 (** Snapshot the current process inputs (cwd, executable, workspace). *)
 
@@ -156,6 +158,10 @@ val candle_toml_path_for_base_path : base_path:string -> string
 (** Canonical [candle.toml] path for an explicit workspace, under the same
     config root as {!runtime_toml_path_for_base_path}. The file need not exist:
     no file means the Candle reward currency is off. *)
+
+val places_toml_path_for_base_path : base_path:string -> string
+(** Canonical [places.toml] path for an explicit workspace: the operator's
+    named places. The file need not exist: no file means no places. *)
 
 val keeper_toml_path_in_config_root : config_root:string -> string -> string
 (** [keeper_toml_path_in_config_root ~config_root name] is [keepers/<name>.toml]

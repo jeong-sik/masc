@@ -108,7 +108,14 @@ let r_counts_items_with_a_miss_and_a_later_local_day_attempt () =
   Alcotest.check value "recovery" (fraction 2 3) (field "recovery" (measures (observe history)))
 
 let r_reads_the_day_in_the_operators_time_zone () =
-  Alcotest.check value "recovery in UTC" (fraction 1 2) (field "recovery" (measures (observe ~zone:(zone "UTC") history)))
+  Alcotest.check value "recovery in UTC" (fraction 1 2) (field "recovery" (measures (observe ~zone:(zone "UTC") history)));
+  (* Sitka moved to the American side on 1867-10-19: a miss on the 19th,
+     a miss back on the 18th, then right on the 19th. The first miss has
+     no later day; the second has, so the item counts as recovered. *)
+  let sitka = [ answered 1 "i1" "ledger" (-3225234600.) Incorrect; answered 2 "i1" "ledger" (-3225213000.) Incorrect;
+                answered 3 "i1" "ledger" (-3225191400.) Correct ] in
+  Alcotest.check value "a later miss on an earlier date" (fraction 1 1)
+    (field "recovery" (measures (observe ~zone:(zone "America/Sitka") ~now:(-3225191390.) (List.concat sitka))))
 
 let p_is_graded_attempts_over_posed_questions () =
   let measures = measures (observe history) in

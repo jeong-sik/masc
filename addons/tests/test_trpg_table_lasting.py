@@ -11,17 +11,21 @@ import tempfile
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+GOAL = "감옥에서 빠져나간다"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
 import events as e  # noqa: E402
+from campaign_folders import Campaigns  # noqa: E402
+from endings import (Broken, Cause, GoalMet, GoalMissed, PartyDown, StoppedByOperator, Then,  # noqa: E402
+                     ending_of_json)
 from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
 from narrate import Fits  # noqa: E402
 from projection import CHARACTERS, DECLARATIONS, SCENES, TABLE, rows  # noqa: E402
 from records import LogError  # noqa: E402
 from rules import Abilities, Check, Dice, Effect, Member, character  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
-from table import Log, STORY_CONCLUDED, Table, fold  # noqa: E402
+from table import Log, Table, fold  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 BASIC = RULESETS["basic"]
@@ -31,8 +35,7 @@ SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
-OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": [],
-           "ended": False}
+OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": []}
 
 
 def always(_request: dict[str, object]) -> bool:
@@ -65,12 +68,12 @@ class Harness:
     def __init__(self, state: Path, party: tuple[Member, ...] = PARTY, fits: Fits = always):
         self.state = state
         self.party = party
-        self.flow = Flow(Log(state), PROMPTS, fits)
+        self.flow = Flow(Campaigns(state), PROMPTS, fits)
 
     def open(self) -> None:
-        outcome = self.flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", self.party, 1.0)
+        outcome = self.flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", self.party, 1.0)
         assert not isinstance(outcome, Refused), outcome
-        self.flow.log.append(list(outcome))
+        self.flow.write(outcome)
 
     def table(self) -> Table:
         table = self.flow.table()
@@ -87,7 +90,7 @@ class Harness:
         outcome = self.flow.declare(seat, intent, ability, 4.0)
         if isinstance(outcome, Refused):
             return outcome
-        self.flow.log.append(list(outcome))
+        self.flow.write(outcome)
         first = outcome[0]
         assert isinstance(first, e.Declared)
         return first
@@ -105,7 +108,7 @@ class Lasting(unittest.TestCase):
         table.narrate(OPENING)
         table.declare("brin")
         before = table.flow.listing()
-        self.assertEqual(Flow(Log(self.state), PROMPTS, always).listing(), before)
+        self.assertEqual(Flow(Campaigns(self.state), PROMPTS, always).listing(), before)
         self.assertEqual([r["kind"] for r in before], ["ask"])
 
     def test_a_restarted_worker_lists_the_same_narration_request(self):
@@ -119,7 +122,7 @@ class Lasting(unittest.TestCase):
         before = table.listed("exact_output")
         self.assertEqual([r["kind"] for r in table.flow.listing()], ["exact_output"])
         self.assertEqual(table.flow.listing()[0], before)
-        self.assertEqual(Flow(Log(self.state), PROMPTS, always).listing()[0], before)
+        self.assertEqual(Flow(Campaigns(self.state), PROMPTS, always).listing()[0], before)
         self.assertIn('"refused":null', before["messages"][0]["text"])
 
     def test_the_events_of_one_write_are_all_there_or_none_is(self):
@@ -130,19 +133,19 @@ class Lasting(unittest.TestCase):
         table.open()
         table.narrate(OPENING)
         table.declare("brin")
-        path = self.state / "trpg-table" / "log.jsonl"
+        path = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
         raw = path.read_bytes()
         # the open with its request, the scene with its question, the declaration
         self.assertEqual([len(json.loads(line)["events"]) for line in raw.split(b"\n") if line], [2, 2, 1])
         for cut in range(len(raw)):
             path.write_bytes(raw[:cut])
-            fresh = Flow(Log(self.state), PROMPTS, always)
+            fresh = Flow(Campaigns(self.state), PROMPTS, always)
             current = fresh.table()
             stuck = current is not None and current.ended is None and fresh.listing() == ()
             self.assertFalse(stuck, f"the log cut after {cut} bytes leaves the table waiting for nothing")
         # A line without its end is not read, and the next write cuts it off.
         path.write_bytes(raw[:-10])
-        self.assertEqual([type(event) for event in Log(self.state).read()][-1], e.OperatorAsked)
+        self.assertEqual([type(event) for event in Campaigns(self.state).log(1).read()][-1], e.OperatorAsked)
         Harness(self.state).declare("kiri")
         self.assertEqual([len(json.loads(line)["events"]) for line in path.read_bytes().split(b"\n") if line],
                          [2, 2, 1])
@@ -150,13 +153,18 @@ class Lasting(unittest.TestCase):
     def test_a_log_written_before_rulesets_is_refused_by_the_line_it_has_in_the_old_shape(self):
         """No reader of the old shape is kept: the package stops on the first
         line of it and names that line's kind."""
-        opened = e.event_to_json(e.CampaignOpened("c-1", "premise", "ko", 7, BASIC, "dungeon", (), 1.0))
+        opened = e.event_to_json(e.CampaignOpened("c-1", "premise", GOAL, Then.STOP, "ko", 7, BASIC, "dungeon", (), 1.0))
         old_open = {key: value for key, value in opened.items() if key not in ("ruleset", "theme")}
+        # The shape before campaigns had a goal and what follows them.
+        aimless = {key: value for key, value in opened.items() if key not in ("goal", "then")}
         old_roll = {"kind": "declared", "round_no": 1, "seat": "brin", "intent": "문을 찬다", "ability": "str",
                     "roll": {"die": 10, "modifier": 2, "dc": 12}, "at": 3.0}
         for line, message in (
-            (old_open, r"campaign_opened fields must be exactly \['at', 'campaign_id', 'characters', 'kind', "
-                       r"'language', 'premise', 'ruleset', 'seed', 'theme'\]"),
+            (old_open, r"campaign_opened fields must be exactly \['at', 'campaign_id', 'characters', 'goal', 'kind', "
+                       r"'language', 'premise', 'ruleset', 'seed', 'theme', 'then'\]"),
+            (aimless, r"campaign_opened fields must be exactly \[.*'goal'.*'then'\]"),
+            ({"kind": "scene_narrated", "round_no": 1, "narration": "n", "situation": "s", "dc": 12, "prompt": "p",
+              "effects": [], "ended": True, "at": 2.0}, "event fields must be exactly"),
             (old_roll, r"roll fields must be exactly \['dc', 'dice', 'modifier'\]"),
             ({"kind": "theme_chosen", "theme": "sea", "at": 3.0}, "theme_chosen"),
             # The log keeps only a theme the package knows, so a restarted worker reads what it wrote.
@@ -169,7 +177,7 @@ class Lasting(unittest.TestCase):
         """The log holds the ruleset whole: a campaign opened by rules the
         package no longer has is played by them still."""
         other = dataclasses.replace(BASIC, name="gone", dice=Dice(2, 6))
-        line = e.event_to_json(e.CampaignOpened("c-1", "premise", "ko", 7, other, "dungeon", (), 1.0))
+        line = e.event_to_json(e.CampaignOpened("c-1", "premise", GOAL, Then.STOP, "ko", 7, other, "dungeon", (), 1.0))
         read = e.event_of_json(json.loads(json.dumps(line)))
         assert isinstance(read, e.CampaignOpened)
         self.assertEqual(read.ruleset, other)
@@ -194,12 +202,12 @@ class Lasting(unittest.TestCase):
 
     def test_a_log_whose_seats_or_declarations_the_ruleset_cannot_play_is_refused(self):
         brin = character(BASIC, "brin", "브린", False, SCORES)
-        opened = [e.CampaignOpened("c-1", "premise", "ko", 7, BASIC, "dungeon", (brin,), 1.0),
-                  e.SceneNarrated(1, "낭독", "상황", 12, "질문", (), False, 2.0)]
+        opened = [e.CampaignOpened("c-1", "premise", GOAL, Then.STOP, "ko", 7, BASIC, "dungeon", (brin,), 1.0),
+                  e.SceneNarrated(1, "낭독", "상황", 12, "질문", (), 2.0)]
         self.assertIsNotNone(fold(opened))
         lucky = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, luck=13))
         for broken, message in (
-            ([e.CampaignOpened("c-1", "premise", "ko", 7, BASIC, "dungeon",
+            ([e.CampaignOpened("c-1", "premise", GOAL, Then.STOP, "ko", 7, BASIC, "dungeon",
                                (character(BASIC, "brin", "브린", False, lucky),), 1.0)],
              "brin: the scores name con, dex, int, luck, str, wis; basic scores str, dex, con, int, wis, cha"),
             ([*opened, e.SeatJoined(1, "kiri", "kiri", False, Abilities.of({**SCORES.to_json(), "str": 19}), 3.0)],
@@ -215,11 +223,12 @@ class Lasting(unittest.TestCase):
                 fold(broken)
 
     def test_a_log_that_does_not_open_a_campaign_is_an_error(self):
-        (self.state / "trpg-table").mkdir()
-        (self.state / "trpg-table" / "log.jsonl").write_text('{"kind": "ended", "reason": "x", "at": 1.0}\n',
-                                                               encoding="utf-8")
+        folder = self.state / "trpg-table" / "campaigns" / "1"
+        folder.mkdir(parents=True)
+        (folder / "log.jsonl").write_text('{"events": [{"kind": "ended", "ending": "goal_met", "at": 1.0}]}\n',
+                                          encoding="utf-8")
         with self.assertRaises(LogError):
-            fold(Log(self.state).read())
+            fold(Log(folder).read())
         self.assertIsNone(fold(()))
 
     def test_scene_rows_change_once_a_round(self):
@@ -268,7 +277,7 @@ class Lasting(unittest.TestCase):
 
         def narrow(request: dict[str, object]) -> bool:
             return len(json.dumps(request, ensure_ascii=False)) < limit
-        cut = next(r for r in Flow(Log(self.state), PROMPTS, narrow).listing() if r["kind"] == "exact_output")
+        cut = next(r for r in Flow(Campaigns(self.state), PROMPTS, narrow).listing() if r["kind"] == "exact_output")
         self.assertEqual(payload_of(cut)["history"], [])
         self.assertEqual(cut["request_id"], full["request_id"])
         self.assertFalse(narrow(full))
@@ -278,11 +287,11 @@ class Codec(unittest.TestCase):
 
     def facts(self) -> list[e.Event]:
         roll = Check(dice=(10,), modifier=2, dc=12)
-        return [e.CampaignOpened("c-1", "premise", "ko", 7, BASIC, "sea",
+        return [e.CampaignOpened("c-1", "premise", GOAL, Then.NEXT, "ko", 7, BASIC, "sea",
                                  (character(BASIC, "brin", "브린", False, SCORES),), 1.0),
                 e.NarrationRequested("narrate-c-1-1-1", 1, 2.0),
                 e.SceneNarrated(1, "낭독", "상황", 12, "질문", (Effect("brin", -2, "rope"), Effect("kiri", 0, None)),
-                                False, 3.0),
+                                3.0),
                 e.NarrationRefused("narrate-c-1-1-1", 1, "why", 4.0),
                 e.DecisionAsked("decision-narrate-c-1-1-1", "narrate-c-1-1-1", 5.0),
                 e.DecisionAnswered("decision-narrate-c-1-1-1", True, {"name": "operator"}, 6.0),
@@ -292,7 +301,9 @@ class Codec(unittest.TestCase):
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),
                 e.RoundClosed(1, 10.5),
                 e.SeatJoined(2, "kiri", "키리", False, SCORES, 11.5),
-                e.Ended(STORY_CONCLUDED, 12.0)]
+                *(e.Ended(ending, 12.0) for ending in (
+                    GoalMet(), GoalMissed(), PartyDown(), StoppedByOperator(),
+                    *(Broken(cause, "왜") for cause in Cause)))]
 
     def test_every_fact_reads_back_as_it_was_written(self):
         for fact in self.facts():
@@ -307,6 +318,17 @@ class Codec(unittest.TestCase):
         for not_a_line in ({}, {"events": []}, {"events": {}, "kind": "x"}, [], {"kind": "ended"}, None):
             with self.subTest(line=not_a_line), self.assertRaises(LogError):
                 e.step_of_json(not_a_line)
+
+    def test_an_end_names_one_ending_and_only_a_broken_one_says_why(self):
+        self.assertEqual(ending_of_json({"ending": "broken", "cause": "decision_unanswered", "detail": "d"}, (), "x"),
+                         Broken(Cause.DECISION_UNANSWERED, "d"))
+        for fields in ({"kind": "ended", "reason": "story_concluded", "at": 1.0},
+                       {"kind": "ended", "ending": "story_concluded", "at": 1.0},
+                       {"kind": "ended", "ending": "goal_met", "detail": "d", "at": 1.0},
+                       {"kind": "ended", "ending": "broken", "at": 1.0},
+                       {"kind": "ended", "ending": "broken", "cause": "tired", "detail": "d", "at": 1.0}):
+            with self.subTest(fields=fields), self.assertRaises(LogError):
+                e.event_of_json(fields)
 
 
 if __name__ == "__main__":

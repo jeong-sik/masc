@@ -9,23 +9,26 @@ import threading
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+GOAL = "감옥에서 빠져나간다"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
+from campaign_folders import Campaigns  # noqa: E402
+from endings import Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import UNOPENED, Frames, Page, Readable, Served, Unreadable  # noqa: E402
 
 from screen import dice, lines  # noqa: E402
 from events import Step  # noqa: E402
-from table import Log, fold  # noqa: E402
+from table import fold  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 OPENING: dict[str, object] = {"narration": "축축한 지하 감옥.", "situation": "녹슨 자물쇠.", "dc": 13, "prompt": "무엇을 합니까?",
-           "effects": [], "ended": False}
+           "effects": []}
 SECOND: dict[str, object] = {"narration": "문이 열린다.", "situation": "발소리.", "dc": 15, "prompt": "어디로 갑니까?",
-          "effects": [], "ended": False}
+          "effects": []}
 
 
 def answered(output: object) -> dict[str, object]:
@@ -36,10 +39,10 @@ def campaign(state: Path, theme: str, rounds: int) -> None:
     """A campaign played in [state]: opened, its first scene narrated, then
     [rounds] rounds in which both seats declare, the round closes and the
     next scene is narrated."""
-    flow = Flow(Log(state), PROMPTS, lambda _request: True)
-    opened = flow.open("request-1", "두 도적", "ko", (), 1.0, theme=theme)
+    flow = Flow(Campaigns(state), PROMPTS, lambda _request: True)
+    opened = flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, theme=theme)
     assert not isinstance(opened, Refused), opened
-    flow.log.append(list(opened))
+    flow.write(opened)
     assert flow.deliver(str(flow.listing()[0]["request_id"]), answered(OPENING), 2.0)
     at = 2.0
     for _ in range(rounds):
@@ -47,11 +50,11 @@ def campaign(state: Path, theme: str, rounds: int) -> None:
             at += 1
             outcome = flow.declare(seat, "문을 찬다", "str", at)
             assert not isinstance(outcome, Refused), outcome
-            flow.log.append(list(outcome))
+            flow.write(outcome)
         at += 1
         resolved = flow.resolve(at)
         assert not isinstance(resolved, Refused), resolved
-        flow.log.append(list(resolved))
+        flow.write(resolved)
         at += 1
         assert flow.deliver(str(flow.listing()[0]["request_id"]), answered(SECOND), at)
 
@@ -61,17 +64,17 @@ class Frame(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.state = Path(self.temp.name)
-        self.flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
+        self.flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True)
 
     def open(self) -> None:
-        opened = self.flow.open("request-1", "두 도적", "ko", (), 1.0, theme="sea")
+        opened = self.flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, theme="sea")
         assert not isinstance(opened, Refused), opened
-        self.flow.log.append(list(opened))
+        self.flow.write(opened)
 
     def declare(self, seat: str, at: float) -> None:
         outcome = self.flow.declare(seat, "문을 찬다", "str", at)
         assert not isinstance(outcome, Refused), outcome
-        self.flow.log.append(list(outcome))
+        self.flow.write(outcome)
 
     def narrate(self, scene: dict[str, object], at: float) -> None:
         assert self.flow.deliver(str(self.flow.listing()[0]["request_id"]), answered(scene), at)
@@ -83,11 +86,11 @@ class Frame(unittest.TestCase):
         self.declare("trpg-kiri", 3.5)
         resolved = self.flow.resolve(4.0)
         assert not isinstance(resolved, Refused), resolved
-        self.flow.log.append(list(resolved))
+        self.flow.write(resolved)
         self.narrate(SECOND, 5.0)
 
     def written(self) -> list[Step]:
-        return Frames(self.state, "t")._log.read()  # pyright: ignore[reportPrivateUsage]
+        return Campaigns(self.state).log(1).lines()
 
     def test_a_frame_is_the_screen_after_each_line_of_the_log(self):
         self.play()
@@ -162,9 +165,9 @@ class Frame(unittest.TestCase):
         self.assertEqual(frames.watch(version, 0.05), (version, Readable("t.0", 1)))
 
     def test_a_log_that_cannot_be_read_is_said_and_not_shown_empty(self):
-        folder = self.state / "trpg-table"
-        folder.mkdir()
-        (folder / "log.jsonl").write_text('{"events": [{"kind": "ended", "reason": "x", "at": 1.0}]}\n',
+        folder = self.state / "trpg-table" / "campaigns" / "1"
+        folder.mkdir(parents=True)
+        (folder / "log.jsonl").write_text('{"events": [{"kind": "ended", "ending": "goal_met", "at": 1.0}]}\n',
                                           encoding="utf-8")
         frames = Frames(self.state, "t")
         frames.refresh()
@@ -179,7 +182,7 @@ class Frame(unittest.TestCase):
         frames.refresh()
         before = frames.page(0, 100)
         assert isinstance(before, Page)
-        log = self.state / "trpg-table" / "log.jsonl"
+        log = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
         kept = log.with_name("kept.jsonl")
         log.rename(kept)
         # Opening a folder fails with an OSError for whoever runs the test, as a log without permissions does.
@@ -223,8 +226,8 @@ class Frame(unittest.TestCase):
         # Another campaign, longer than this one, takes the log's place between two reads.
         with tempfile.TemporaryDirectory() as other:
             campaign(Path(other), "space", 2)
-            replacement = (Path(other) / "trpg-table" / "log.jsonl").read_bytes()
-        (self.state / "trpg-table" / "log.jsonl").write_bytes(replacement)
+            replacement = (Path(other) / "trpg-table" / "campaigns" / "1" / "log.jsonl").read_bytes()
+        (self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").write_bytes(replacement)
         frames.refresh()
         page = frames.page(0, 100)
         assert isinstance(page, Page)
@@ -245,8 +248,8 @@ class Frame(unittest.TestCase):
         # Both logs are longer than the stretch after which the reader keeps a table.
         with tempfile.TemporaryDirectory() as other:
             campaign(Path(other), "space", 60)
-            replacement = (Path(other) / "trpg-table" / "log.jsonl").read_bytes()
-        (self.state / "trpg-table" / "log.jsonl").write_bytes(replacement)
+            replacement = (Path(other) / "trpg-table" / "campaigns" / "1" / "log.jsonl").read_bytes()
+        (self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").write_bytes(replacement)
         frames.refresh()
         lines_of_log = self.written()
         self.assertGreater(len(lines_of_log), 200)
@@ -266,7 +269,7 @@ class Frame(unittest.TestCase):
         frames = Frames(self.state, "t")
         frames.refresh()
         version, _ = frames.watch(-1, 0)
-        (self.state / "trpg-table" / "log.jsonl").unlink()
+        (self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").unlink()
         frames.refresh()
         self.assertEqual(frames.watch(version, 0), (version + 1, Readable("t.1", 0)))
         self.assertEqual(frames.page(0, 10), Page("t.1", 0, ()))

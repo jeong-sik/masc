@@ -16,14 +16,16 @@ from typing import Any
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+GOAL = "감옥에서 빠져나간다"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
+from campaign_folders import Campaigns  # noqa: E402
+from endings import Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import Frames, Page, Unreadable  # noqa: E402
 
 from screen import EMPTY, FULL, RULE, WIDTH, lines, wide_letters  # noqa: E402
-from table import Log  # noqa: E402
 from themes import FILE  # noqa: E402
 from watch import (  # noqa: E402
     LANE, NAME_SLOT, PAGE_LIMIT, PAGES, POLICY, SITE, Serving, Site, Unavailable, Watch, read_site,
@@ -33,9 +35,9 @@ PROMPTS = Prompts("You are the game master.")
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 OPENING: dict[str, object] = {"narration": "축축한 지하 감옥.", "situation": "녹슨 자물쇠.", "dc": 13, "prompt": "무엇을 합니까?",
-           "effects": [], "ended": False}
+           "effects": []}
 SECOND: dict[str, object] = {"narration": "문이 열린다.", "situation": "발소리.", "dc": 15, "prompt": "어디로 갑니까?",
-          "effects": [], "ended": False}
+          "effects": []}
 # A test that waits on the server gives up after this long.
 DEADLINE_SECONDS = 10
 
@@ -65,10 +67,10 @@ class Served(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.state = Path(self.temp.name)
-        self.flow = Flow(Log(self.state), PROMPTS, lambda _request: True)
-        opened = self.flow.open("request-1", "두 도적", "ko", (), 1.0, theme="dungeon")
+        self.flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True)
+        opened = self.flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, theme="dungeon")
         assert not isinstance(opened, Refused), opened
-        self.flow.log.append(list(opened))
+        self.flow.write(opened)
         assert self.flow.deliver(str(self.flow.listing()[0]["request_id"]), answered(OPENING), 2.0)
         self.declare("trpg-brin", 3.0)
         self.frames = Frames(self.state, "w")
@@ -83,7 +85,7 @@ class Served(unittest.TestCase):
     def declare(self, seat: str, at: float) -> None:
         outcome = self.flow.declare(seat, "문을 찬다", "str", at)
         assert not isinstance(outcome, Refused), outcome
-        self.flow.log.append(list(outcome))
+        self.flow.write(outcome)
 
     def request(self, path: str, headers: dict[str, str] | None = None, method: str = "GET",
                 host: str | None = None) -> http.client.HTTPResponse:
@@ -101,7 +103,7 @@ class Served(unittest.TestCase):
         return response.status, json.loads(response.read())
 
     def written(self) -> int:
-        return len(Frames(self.state, "w")._log.read())  # pyright: ignore[reportPrivateUsage]
+        return len(Campaigns(self.state).log(1).lines())
 
     @staticmethod
     def events(response: http.client.HTTPResponse, count: int) -> list[dict[str, str]]:
@@ -266,7 +268,7 @@ class Served(unittest.TestCase):
         self.declare("trpg-kiri", 4.0)
         resolved = self.flow.resolve(5.0)
         assert not isinstance(resolved, Refused), resolved
-        self.flow.log.append(list(resolved))
+        self.flow.write(resolved)
         assert self.flow.deliver(str(self.flow.listing()[0]["request_id"]), answered(SECOND), 6.0)
         self.frames.refresh()
         now = self.written()
@@ -288,19 +290,19 @@ class Served(unittest.TestCase):
         written = self.written()
         stream = self.request(f"/api/live?after={written}")
         self.events(stream, 1)
-        (self.state / "trpg-table" / "log.jsonl").unlink()
+        (self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").unlink()
         self.frames.refresh()
         self.assertEqual(self.named(self.events(stream, 1)[0]), {"edition": "w.1", "total": 0})
-        opened = self.flow.open("request-2", "새 원정", "ko", (), 10.0, theme="space")
+        opened = self.flow.open("request-2", "새 원정", GOAL, Then.STOP, "ko", (), 10.0, theme="space")
         assert not isinstance(opened, Refused), opened
-        self.flow.log.append(list(opened))
+        self.flow.write(opened)
         self.frames.refresh()
         first, = self.events(stream, 1)
         self.assertEqual((first["event"], first["id"], json.loads(first["data"])["theme"]), ("frame", "1", "space"))
 
     def test_a_longer_log_put_in_under_a_stream_sends_only_the_frames_after_it(self):
         written = self.written()
-        path = self.state / "trpg-table" / "log.jsonl"
+        path = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
         stream = self.request(f"/api/live?after={written}")
         self.events(stream, 1)
         kept = path.read_bytes()
@@ -314,14 +316,14 @@ class Served(unittest.TestCase):
         self.assertEqual(self.named(self.events(stream, 1)[0]), {"edition": "w.1", "total": longer})
         resolved = self.flow.resolve(5.0)
         assert not isinstance(resolved, Refused), resolved
-        self.flow.log.append(list(resolved))
+        self.flow.write(resolved)
         self.frames.refresh()
         after, = self.events(stream, 1)
         self.assertEqual((after["event"], after["id"]), ("frame", str(longer + 1)))
 
     def test_a_log_that_can_be_read_again_is_named_on_the_stream(self):
         written = self.written()
-        path = self.state / "trpg-table" / "log.jsonl"
+        path = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
         stream = self.request(f"/api/live?after={written}")
         self.events(stream, 1)
         kept = path.read_bytes()
@@ -340,7 +342,7 @@ class Served(unittest.TestCase):
 
     def test_frames_read_as_the_log_is_replaced_wait_for_the_stream_to_name_their_edition(self):
         written = self.written()
-        path = self.state / "trpg-table" / "log.jsonl"
+        path = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
 
         def replace() -> None:
             path.write_bytes(path.read_bytes().replace(b'"premise":"', b'"premise":"x', 1))
@@ -365,7 +367,7 @@ class Served(unittest.TestCase):
         self.assertEqual((after["event"], after["id"]), ("frame", str(written + 1)))
 
     def test_an_unreadable_log_is_said_on_the_page_and_on_the_stream(self):
-        path = self.state / "trpg-table" / "log.jsonl"
+        path = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
         path.write_text(path.read_text(encoding="utf-8").replace('"kind"', '"kinds"', 1), encoding="utf-8")
         self.frames.refresh()
         status, body = self.json("/api/frames?after=0&limit=1")

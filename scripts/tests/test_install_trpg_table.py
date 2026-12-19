@@ -203,7 +203,8 @@ class Install(InstallCase):
                         "clientInfo": {"name": "t", "version": "1"}}},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "lane_act", "arguments": {
                 "context": {"instance_id": "trpg-table-1", "incarnation": "trpg-table-1"}, "request_id": "open-1",
-                "action": {"kind": "open", "premise": "Two thieves wake in a cell", "language": "ko", "party": [
+                "action": {"kind": "open", "premise": "Two thieves wake in a cell", "goal": "Get out of the cell",
+                           "language": "ko", "party": [
                     {"seat": "brin", "name": "Brin", "operator": False, "abilities": abilities}]}}}}))
         # No PYTHONPATH and another working directory: the worker has only its own package beside it.
         env = {key: value for key, value in self.env.items() if key != "PYTHONPATH"}
@@ -214,7 +215,7 @@ class Install(InstallCase):
         replies = [json.loads(line) for line in worker.stdout.splitlines()]
         self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "masc-trpg-table")
         self.assertEqual(replies[1]["result"]["structuredContent"]["status"], "confirmed", replies[1])
-        log = (state / "trpg-table" / "log.jsonl").read_text(encoding="utf-8").splitlines()
+        log = (state / "trpg-table" / "campaigns" / "1" / "log.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual([event["kind"] for event in json.loads(log[0])["events"]],
                          ["campaign_opened", "narration_requested"])
         self.assertEqual(sorted(path.name for path in published.iterdir() if path.is_dir()),

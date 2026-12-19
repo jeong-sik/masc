@@ -398,6 +398,33 @@
   font-size: var(--fs-12);
 }
 
+/* A phone reads the Board under one search field and one row of filters:
+   signal, sort and Hearth. */
+.ap-shell[data-mobile="true"] .kn-board-filter-bar {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ap-shell[data-mobile="true"] .kn-board-filter-bar > .kn-input {
+  flex: 1 0 100%;
+}
+
+/* The Hearth list takes the width the signal chips and the sort leave, so a
+   390px phone keeps the row whole and cuts the Hearth name short. */
+.ap-shell[data-mobile="true"] .kn-board-filter-bar > .kn-toolbar {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+}
+
+.ap-shell[data-mobile="true"] .kn-board-filter-bar > .kn-hearth-bar {
+  flex: 1 1 0;
+}
+
+.ap-shell[data-mobile="true"] .kn-board-filter-bar .kn-hearth-select {
+  flex: 1 1 auto;
+}
+
 .kn-chip {
   display: inline-flex;
   align-items: center;

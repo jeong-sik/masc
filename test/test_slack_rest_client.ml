@@ -726,6 +726,29 @@ let test_upload_step2_binary_request_builder () =
     ; "/png"
     ]
 
+(* Slack drops [blocks] when [initial_comment] is also sent, so a message
+   that carries blocks sends no comment, and a blank comment sends nothing. *)
+let test_upload_step3_message_is_a_comment_or_blocks () =
+  let fields_of message =
+    let _url, _headers, body =
+      R.build_complete_upload_request ~token:"xoxb-upload"
+        ~files:[ { R.file_id = "F1"; title = None } ]
+        ~channel_id:"C999" ~message ()
+    in
+    assoc_fields body
+  in
+  let first = `Assoc [ ("type", `String "markdown"); ("text", `String "Totals") ] in
+  let rest = [ `Assoc [ ("type", `String "divider") ] ] in
+  let blocks = first :: rest in
+  let fields = fields_of (R.Blocks (first, rest)) in
+  check_field_absent fields "initial_comment";
+  check string "blocks go as one JSON string"
+    (Yojson.Safe.to_string (`List blocks))
+    (field_string fields "blocks");
+  let fields = fields_of (R.Comment "   ") in
+  check_field_absent fields "initial_comment";
+  check_field_absent fields "blocks"
+
 let test_upload_step3_complete_builder_and_parser () =
   let url, headers, body =
     R.build_complete_upload_request ~token:"xoxb-upload"
@@ -734,7 +757,7 @@ let test_upload_step3_complete_builder_and_parser () =
         ; { R.file_id = "F2"; title = None }
         ]
       ~channel_id:"C999" ~thread_ts:"1700000000.000100"
-      ~initial_comment:"Attached charts" ()
+      ~message:(R.Comment "Attached charts") ()
   in
   check string "url" "https://slack.com/api/files.completeUploadExternal" url;
   check string "Authorization" "Bearer xoxb-upload"
@@ -996,6 +1019,8 @@ let () =
             test_upload_step2_binary_request_builder;
           test_case "step 3 completeUploadExternal builder and parser" `Quick
             test_upload_step3_complete_builder_and_parser;
+          test_case "step 3 message is a comment or blocks" `Quick
+            test_upload_step3_message_is_a_comment_or_blocks;
         ] );
       ( "build_post_message_request",
         [

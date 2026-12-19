@@ -1982,7 +1982,7 @@ let replay_connector_post_with_senders
                            ~token
                            ~channel_id
                            ?thread_ts
-                           ~initial_comment
+                           ~message:(Slack_rest_client.Comment initial_comment)
                            ~files:prepared_files
                            ()
                          |> Result.map (fun ids -> List.nth_opt ids 0))

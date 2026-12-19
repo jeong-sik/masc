@@ -19,8 +19,9 @@ type not_admitted =
   (** The command resolves to no file, or the file could not be read; the
       text names the command and why. *)
   | Not_measured of string
-  (** The measurement could not start or did not finish; the text says why.
-      A candidate that was not measured is not judged at all. *)
+  (** The measurement could not be set up, or its run of the executable
+      failed; the text says why. A candidate that was not measured is not
+      judged at all. *)
   | Refused of Runtime_codex_asks_first.refusal list
   (** The measuring run broke these conditions. *)
 
@@ -57,11 +58,14 @@ val judge_on
 
     The first call for a candidate starts its measurement, a fiber of the
     server's root switch, and waits for it; a call that arrives meanwhile
-    waits for the same run. What the run saw is kept, a failure to measure
-    included, so each candidate is measured once in a process, whichever
-    ground asked first. The conditions are judged at every call against the
-    names the ground records then, so a change of that list needs no new
-    measurement.
+    waits for the same run. What a run of the executable found is kept, a
+    run that failed included: such a candidate carries no walk while the
+    process lives, and is not measured at every call. A measurement that
+    could not be set up (a program not found, a directory, the desk or the
+    made-up account not made) never started the executable and keeps
+    nothing, nor does one that was cancelled; the next call measures again.
+    The conditions are judged at every call against the names the ground
+    records then, so a change of that list needs no new measurement.
 
     Called from a fiber, on any domain. Without the server's root switch and
     Eio environment ({!Eio_context}) nothing is measured or kept and the

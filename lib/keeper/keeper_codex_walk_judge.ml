@@ -75,7 +75,10 @@ let in_private_directory prefix f =
   | exception Unix.Unix_error (error, _, name) ->
     Error (Printf.sprintf "a directory could not be made: %s: %s" name (Unix.error_message error))
   | directory ->
-    (* A removal that fails must not replace what the measurement found. *)
+    (* A removal that fails must not replace what the measurement found. The
+       removal runs when the measurement was cancelled too: in a server it
+       goes through a system thread, which a cancelled fiber may not enter
+       unless it is shielded, as a switch's release is. *)
     let finally () =
       match Fs_compat.remove_tree directory with
       | () -> ()
@@ -85,7 +88,7 @@ let in_private_directory prefix f =
           directory
           (Printexc.to_string failed)
     in
-    Fun.protect ~finally (fun () -> f directory)
+    Eio_guard.protect ~finally (fun () -> f directory)
 ;;
 
 let subdirectory parent name =
@@ -120,11 +123,18 @@ let limits () : Measure.limits =
   }
 ;;
 
+type seen = (Judge.observation, string) result
+
+(* [Error]: the measurement could not be set up, and the executable was
+   never started. That says nothing about the candidate. [Ok]: what the run
+   of the executable found. *)
+type run = (seen, string) result
+
 (* The desk lives as long as this one measurement, on a switch and in a
    directory of its own: a walk's late question cannot reach it, a desk that
    fails ends this measurement only, and no socket of an earlier process is
    in its way. *)
-let measure ~env ~locate candidate =
+let measure ~env ~locate candidate : run =
   let* hook_program = locate Program.Hook in
   let* probe_program = locate Program.Probe in
   in_private_directory "masc-codex-measure-" (fun parent ->
@@ -145,7 +155,7 @@ let measure ~env ~locate candidate =
         let measured : Measure.candidate =
           { cli_path = candidate.executable.path; model = candidate.model }
         in
-        Measure.measure ~env setting measured)))
+        Ok (Measure.measure ~env setting measured))))
 ;;
 
 module Candidates = Hashtbl.Make (struct
@@ -163,10 +173,9 @@ module Candidates = Hashtbl.Make (struct
     let hash candidate = Hashtbl.hash (candidate.executable.path, candidate.model)
   end)
 
-type seen = (Judge.observation, string) result
-
-(* What each candidate's measurement saw, or will have seen. Read and
-   written on the domain that owns the server's root switch only. *)
+(* What each candidate's run found, or will have found. A measurement that
+   was not set up, or was cancelled, is taken out again when it ends. Read
+   and written on the domain that owns the server's root switch only. *)
 let measurements : seen Eio.Promise.t Candidates.t = Candidates.create 4
 
 (* The file a command resolved to before it changed is never asked about
@@ -195,34 +204,42 @@ let started ~sw ~env ~locate candidate =
   let seen, resolver = Eio.Promise.create () in
   forget_earlier_files_of candidate;
   Candidates.replace measurements candidate seen;
+  let named = Printf.sprintf "Codex %s with %s" candidate.executable.path candidate.model in
+  (* Those who wait are answered either way; a later question measures
+     again. *)
+  let not_kept detail =
+    Candidates.remove measurements candidate;
+    Eio.Promise.resolve resolver (Error detail)
+  in
   Eio.Fiber.fork ~sw (fun () ->
-    Log.Keeper.info
-      "measuring Codex %s with %s for walks"
-      candidate.executable.path
-      candidate.model;
-    let outcome =
-      match measure ~env ~locate candidate with
-      | outcome -> outcome
-      | exception (Eio.Cancel.Cancelled _ as cancelled) ->
-        (* The root switch is ending. A run that was cut short saw nothing
-           to keep; those who wait are told so. *)
-        Candidates.remove measurements candidate;
-        Eio.Promise.resolve resolver (Error "the measurement was cancelled");
-        raise cancelled
-      (* A fiber of the root switch: what the measurement raises is its own
-         failure, not the server's. *)
-      | exception failed -> Error ("the measurement raised " ^ Printexc.to_string failed)
-    in
-    (match outcome with
-     | Ok _ ->
-       Log.Keeper.info "measured Codex %s with %s" candidate.executable.path candidate.model
-     | Error detail ->
-       Log.Keeper.warn
-         "Codex %s with %s was not measured and carries no walk: %s"
-         candidate.executable.path
-         candidate.model
-         detail);
-    Eio.Promise.resolve resolver outcome);
+    Log.Keeper.info "measuring %s for walks" named;
+    match measure ~env ~locate candidate with
+    | Error detail ->
+      Log.Keeper.warn "%s could not be measured, and nothing is kept: %s" named detail;
+      not_kept detail
+    | Ok (Ok _ as found) ->
+      Log.Keeper.info "measured %s" named;
+      Eio.Promise.resolve resolver found
+    | Ok (Error detail as found) ->
+      Log.Keeper.warn
+        "the measuring run of %s failed, so it carries no walk while this server lives: %s"
+        named
+        detail;
+      Eio.Promise.resolve resolver found
+    | exception (Eio.Cancel.Cancelled _ as cancelled) ->
+      (* The root switch is ending. *)
+      not_kept "the measurement was cancelled";
+      raise cancelled
+    (* A fiber of the root switch: what the measurement raises is its own
+       failure, not the server's. It is kept like a run that failed: the
+       failures of setting up are all returned. *)
+    | exception failed ->
+      let detail = "the measurement raised " ^ Printexc.to_string failed in
+      Log.Keeper.warn
+        "the measuring run of %s failed, so it carries no walk while this server lives: %s"
+        named
+        detail;
+      Eio.Promise.resolve resolver (Error detail));
   seen
 ;;
 

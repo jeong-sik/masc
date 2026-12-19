@@ -144,7 +144,7 @@ function SlackAppsList({ slackApps, canAdmin }: { readonly slackApps: SlackAppsS
               ${copyState === 'copied' ? '클립보드에 복사했습니다' : copyState === 'failed' ? '복사 권한이 거부되었습니다' : ''}
             </span>
           </div>
-          <pre className="mono" style=${{ margin: 0, padding: 'var(--sp-1)', background: 'var(--input-bg)', borderRadius: 'var(--radius-sm)', overflowX: 'auto', maxHeight: '180px', fontSize: '10px' }}>${SLACK_AGENT_MANIFEST_JSON}</pre>
+          <pre className="mono" style=${{ margin: 0, padding: 'var(--sp-1)', background: 'var(--input-bg)', borderRadius: 'var(--radius-sm)', overflowX: 'auto', maxHeight: '180px', fontSize: 'var(--fs-10)' }}>${SLACK_AGENT_MANIFEST_JSON}</pre>
         </div>
       </details>
     </div>

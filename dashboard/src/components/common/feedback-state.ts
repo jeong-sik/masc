@@ -73,7 +73,7 @@ export function EmptyState({
       ${icon
         ? html`
             <span
-              className="ap-feedback-badge inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[10px]"
+              className="ap-feedback-badge inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono"
               aria-hidden="true"
               data-feedback-icon
             >
@@ -103,7 +103,7 @@ export function LoadingState({ class: cx, children }: LoadingStateProps) {
       ...${feedbackStateAttrs(summary)}
     >
       <span
-        className="ap-feedback-badge mb-3 inline-flex h-6 min-w-6 animate-pulse items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[10px] text-[var(--color-fg-accent)]"
+        className="ap-feedback-badge mb-3 inline-flex h-6 min-w-6 animate-pulse items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[var(--color-fg-accent)]"
         aria-hidden="true"
         data-feedback-icon
       >
@@ -127,7 +127,7 @@ export function ErrorState({ message, class: cx }: ErrorStateProps) {
       role="alert"
       ...${feedbackStateAttrs(summary)}
     >
-      <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--err-border)] px-1 font-mono text-[10px]" aria-hidden="true" data-feedback-icon>
+      <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--r-0)] border border-[var(--err-border)] px-1 font-mono text-(length:--fs-10)" aria-hidden="true" data-feedback-icon>
         ER
       </span>
       <span>${message || tCommon('errorOccurred')}</span>

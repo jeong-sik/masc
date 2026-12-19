@@ -14,6 +14,7 @@
     "lint": "oxlint src",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.sw.json",
     "check:unreached": "node scripts/check-unreached-modules.mjs",
+    "check:text-sizes": "node scripts/check-text-sizes.mjs",
     "relay": "relay-compiler --noWatchman",
     "relay:check": "relay-compiler --noWatchman --validate",
     "preview": "vite preview",

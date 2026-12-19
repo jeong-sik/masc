@@ -28,3 +28,8 @@ Print Assumptions old_lifetime_gets_nothing.
 Print Assumptions reset_clears.
 Print Assumptions buggy_no_priority_overtakes.
 Print Assumptions buggy_old_lifetime_granted.
+Print Assumptions holds_only_while_live.
+Print Assumptions effect_under_claim.
+Print Assumptions isolation_per_resource.
+Print Assumptions buggy_per_call_claims_interleave.
+Print Assumptions buggy_unclaimed_reply_interleaves.

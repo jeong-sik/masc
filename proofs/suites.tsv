@@ -50,4 +50,4 @@ proofs/patchbay_addon_chain	MascPatchbayAddonChain	PatchbayAddonChainLaws.v	patc
 proofs/trpg_rules	MascTrpgRules	TrpgRulesLaws.v	trpg_rules_laws	proofs/trpg_rules	28
 proofs/reasoning_replay	MascReasoningReplay	ReasoningReplayLaws.v	reasoning_replay_laws	lib/reasoning_replay_laws	15
 proofs/trpg_campaigns	MascTrpgCampaigns	TrpgCampaignsLaws.v	trpg_campaigns_laws	proofs/trpg_campaigns	13
-proofs/keeper_fork_effects	MascKeeperForkEffects	KeeperForkEffectsLaws.v	keeper_fork_effects_laws	lib/keeper_scheduling_laws	28
+proofs/keeper_fork_effects	MascKeeperForkEffects	KeeperForkEffectsLaws.v	keeper_fork_effects_laws	lib/keeper_scheduling_laws	33

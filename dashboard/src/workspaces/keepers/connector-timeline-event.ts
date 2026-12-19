@@ -14,6 +14,7 @@ import { formatBytes } from '../knowledge/types'
 import { receiptStatus, rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
 import { WebhookReceiptRow, type useDeliverySummaries } from './connector-webhook-receipt'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
+import { Clamped } from './connector-clamp'
 
 const outcomeIcon = {
   waiting: Clock3, judging: CircleDashed, queued: Clock3, answered: CircleCheck, approved: CircleCheck,
@@ -99,10 +100,14 @@ function MessageLine({ message, sender }: { message: ChatMessage; sender: string
   const files = message.files ?? []
   const rest = files.length - shownFiles
   return html`
-    ${(message.text || files.length === 0 || author) && html`
-      <p className="ct-message" data-empty=${message.text ? undefined : 'true'}>
+    ${message.text ? html`
+      <${Clamped} as="p" className="ct-message">
         ${author && html`<strong title=${message.authorId ?? undefined}><bdi>${author}</bdi></strong> `}
-        ${message.text ? html`<bdi>${message.text}${message.truncated && '…'}</bdi>` : files.length === 0 && '본문 없음'}
+        <bdi>${message.text}${message.truncated && '…'}</bdi>
+      <//>` : (files.length === 0 || author) && html`
+      <p className="ct-message" data-empty="true">
+        ${author && html`<strong title=${message.authorId ?? undefined}><bdi>${author}</bdi></strong> `}
+        ${files.length === 0 && '본문 없음'}
       </p>`}
     ${files.length > 0 && html`
       <ul className="ct-files" aria-label=${'첨부 파일 ' + files.length + '개'}>

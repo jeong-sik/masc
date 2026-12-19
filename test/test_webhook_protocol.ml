@@ -28,6 +28,14 @@ let rule : P.t -> rule = function
   | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Cloudevents_hmac_v1 -> Hmac
   | Bearer_v1 | Cloudevents_v1 -> Token
 
+(* The two token protocols name themselves in the refusal. *)
+let not_visible : P.t -> string = function
+  | Bearer_v1 -> "bearer_v1 token must contain visible ASCII characters without whitespace or control characters"
+  | Cloudevents_v1 ->
+    "cloudevents_v1 token must contain visible ASCII characters without whitespace or control characters"
+  | Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Vercel_v1
+  | Cloudevents_hmac_v1 -> fail "only a token protocol refuses a key that is not visible ASCII"
+
 let empty = Refused "empty webhook key"
 let serialization = Refused "invalid Standard Webhooks key serialization"
 let symmetric = Refused "invalid Standard Webhooks symmetric key"
@@ -83,9 +91,7 @@ let test_keys () =
       let expected = match expected with
         | Key bytes -> Ok bytes
         | Refused why -> Error why
-        | Not_visible ->
-          Error (P.to_string protocol
-                 ^ " token must contain visible ASCII characters without whitespace or control characters") in
+        | Not_visible -> Error (not_visible protocol) in
       check (result string string) label expected (P.decode_key protocol key)) keys) P.all
 
 let () =

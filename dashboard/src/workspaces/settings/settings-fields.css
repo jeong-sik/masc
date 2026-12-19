@@ -1,0 +1,64 @@
+/* Settings field groups and badges. A category page opens what differs
+   from the defaults and folds the rest behind a group head. */
+
+.set-field-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.set-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.set-field-group-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  align-self: flex-start;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.set-field-group-head:hover {
+  background: var(--bg-3);
+}
+
+.set-field-group-head:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.set-field-group-count {
+  font-size: var(--fs-11);
+  font-weight: 400;
+  color: var(--fg-3);
+}
+
+.set-pill--changed {
+  border-color: var(--brass-border);
+  background: var(--brass-soft);
+  color: var(--brass-1);
+}
+
+.set-pill--env {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+}
+
+.set-pill--reload {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-0);
+}

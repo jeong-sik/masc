@@ -63,6 +63,7 @@ describe('KeeperConfigTab multi-line instructions', () => {
               current_value: STORED,
               default_value: '',
               provenance: 'keeper',
+              value_state: 'written_unshipped',
               reload_scope: 'next_turn',
               secret: false,
               writable: true,
@@ -127,6 +128,7 @@ const CONTEXT_AND_RUNTIME_SCHEMA = {
         current_value: 400,
         default_value: null,
         provenance: 'keeper',
+        value_state: 'written_unshipped',
         reload_scope: 'next_turn',
         secret: false,
         writable: true,
@@ -141,6 +143,7 @@ const CONTEXT_AND_RUNTIME_SCHEMA = {
         current_value: 'runtime-a',
         default_value: null,
         provenance: 'project',
+        value_state: 'written_unshipped',
         reload_scope: 'next_turn',
         secret: false,
         writable: true,
@@ -202,7 +205,7 @@ function category(id: string, fields: readonly unknown[]) {
 function keeperField(key: string, type: string, value: unknown, table = 'keeper') {
   return {
     table, key, full_key: `${table}.${key}`, type, current_value: value,
-    default_value: null, provenance: 'keeper', reload_scope: 'next_turn', secret: false, writable: true,
+    default_value: null, provenance: 'keeper', value_state: 'written_unshipped', reload_scope: 'next_turn', secret: false, writable: true,
   }
 }
 
@@ -727,9 +730,9 @@ describe('KeeperConfigTab categories', () => {
   })
 
   it('can declare Docker even when the schema projects it as default, without inventing other choices', async () => {
-    const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), default_value: 'docker', provenance: 'default', enum_values: ['docker', 'microvm'] }
-    const network = { ...keeperField('network_mode', 'enum', 'none'), default_value: 'none', provenance: 'default', enum_values: ['none', 'inherit'] }
-    const native = { ...keeperField('native', 'enum', null, 'keeper.tools'), provenance: 'default', enum_values: ['none', 'read'] }
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), default_value: 'docker', provenance: 'default', value_state: 'inherited', enum_values: ['docker', 'microvm'] }
+    const network = { ...keeperField('network_mode', 'enum', 'none'), default_value: 'none', provenance: 'default', value_state: 'inherited', enum_values: ['none', 'inherit'] }
+    const native = { ...keeperField('native', 'enum', null, 'keeper.tools'), provenance: 'default', value_state: 'inherited', enum_values: ['none', 'read'] }
     const api = stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_RUNTIME_SCHEMA,
       categories: [category('sandbox_infra', [profile, network, native])],

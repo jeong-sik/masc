@@ -19,6 +19,7 @@
  * - Export World Config (GET /api/v1/world/configuration/export).
  */
 
+import { ChevronDown, ChevronRight, Clock, Lock, RotateCw, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import {
@@ -69,7 +70,7 @@ import {
   type ConfigFieldSpec as ConfigField,
   type ConfigPatchChange,
   type ConfigPatchResult,
-  type ConfigProvenance,
+  type ConfigReloadScope,
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import type { WorkspaceViewProps } from '../types'
@@ -78,6 +79,16 @@ import { ConnectorsPanel } from './connectors-panel'
 import { HostProvidersPanel } from './host-providers-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { useConfigActionFocus } from './use-config-action-focus'
+import {
+  FIELD_GROUP_ORDER,
+  changedFieldCount,
+  fieldGroupOf,
+  fieldGroupOpensFirst,
+  fieldGroupTitle,
+  groupFields,
+  type FieldGroupId,
+} from './settings-field-groups'
+import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import {
@@ -113,16 +124,11 @@ interface ConfigPreview {
   readonly result: ConfigPatchResult
 }
 
-function provenanceClass(prov: ConfigProvenance): string {
-  switch (prov) {
-    case 'env_override': return 'set-pill set-pill--env'
-    case 'keeper': return 'set-pill set-pill--keeper'
-    case 'project':
-    case 'global':
-      return 'set-pill set-pill--file'
-    case 'default':
-    case 'unknown':
-      return 'set-pill'
+function reloadScopeIcon(scope: ConfigReloadScope) {
+  switch (scope) {
+    case 'hot_reload': return Zap
+    case 'next_turn': return Clock
+    case 'restart_required': return RotateCw
   }
 }
 
@@ -196,6 +202,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [activeCategoryId, setActiveCategoryId] = useState<string>(() => resolveInitialCategoryId(routeQuery.section))
   const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey(routeQuery.key))
   const [viewMode, setViewMode] = useState<SettingsViewMode>('cards')
+  const [openGroups, setOpenGroups] = useState<Partial<Record<FieldGroupId, boolean>>>({})
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
@@ -313,6 +320,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return activeCategory?.fields ?? []
   }, [categories, activeCategory, effectiveSearchQuery])
+  // Search reaches every field flat; a category page shows what differs first.
+  const fieldGroups = useMemo(
+    () => (effectiveSearchQuery ? null : groupFields(visibleFields)),
+    [visibleFields, effectiveSearchQuery],
+  )
+  const isGroupOpen = (id: FieldGroupId) => openGroups[id] ?? fieldGroupOpensFirst(id, target)
 
   const fieldsRef = useRef<HTMLDivElement>(null)
   const fieldPrefix = useId()
@@ -594,13 +607,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       title: cat.title,
       label: settingsCategoryLabel(cat.id, cat.title, uiLang),
       edited: cat.fields.filter((field) => field.full_key in staged).length,
-      count: schemaData ? cat.field_count : undefined,
+      changed: changedFieldCount(cat.fields),
     }))
     const topTabs: CategoryChoice[] = []
     if (canInspectConnectors) topTabs.push(connectorsTab)
     if (canInspectStorage) topTabs.push(storageTab)
     return [...topTabs, ...choices]
-  }, [adminLocked, categories, schemaData, staged, uiLang, canInspectConnectors, canInspectStorage])
+  }, [adminLocked, categories, staged, uiLang, canInspectConnectors, canInspectStorage])
 
   const fieldIdentity = (field: ConfigField) => {
     const id = fieldId(field.full_key)
@@ -772,6 +785,29 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     `
   }
 
+  // A field says whether it differs from the default and when a save takes
+  // effect. Where its value comes from in the file stays out of sight.
+  const fieldBadges = (field: ConfigField) => {
+    const reload = reloadScopeNotice(field.reload_scope)
+    const ReloadIcon = reloadScopeIcon(field.reload_scope)
+    return html`
+      <div className="set-field-badges">
+        ${field.provenance === 'env_override'
+          ? html`<span className="set-pill set-pill--env">환경변수</span>`
+          : fieldGroupOf(field) === 'changed' && html`<span className="set-pill set-pill--changed">기본값과 다름</span>`}
+        <span
+          className=${`set-pill set-pill--reload ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
+          title=${reload.detail}
+        >
+          <${ReloadIcon} size=${12} aria-hidden="true" />${reload.label}
+        </span>
+        ${!field.writable && html`
+          <span className="set-pill set-pill--reload"><${Lock} size=${12} aria-hidden="true" />읽기 전용</span>
+        `}
+      </div>
+    `
+  }
+
   const renderFieldRow = (field: ConfigField) => {
     const isModified = staged[field.full_key] !== undefined
 
@@ -784,16 +820,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         <div className="set-field-head">
           ${fieldIdentity(field)}
 
-          <div className="set-field-badges">
-            <span className=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
-            <span
-              className=${`mono set-pill ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
-            >
-              ${field.reload_scope}
-            </span>
-            ${field.secret && html`<span className="mono set-pill set-pill--secret">secret</span>`}
-            ${!field.writable && html`<span className="mono set-pill">read-only</span>`}
-          </div>
+          ${fieldBadges(field)}
         </div>
 
         ${field.description && html`
@@ -807,19 +834,19 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     `
   }
 
-  const renderFieldTable = () => html`
-    <div className="set-field-table-wrap ap-scroll-shadow" ref=${fieldsRef} data-testid="settings-field-table"
+  const renderFieldTable = (fields: readonly ConfigField[]) => html`
+    <div className="set-field-table-wrap ap-scroll-shadow" data-testid="settings-field-table"
       role="region" aria-label="설정 표" tabIndex=${0}>
       <table className="set-field-table">
         <thead>
           <tr>
-            <th scope="col">Key</th>
-            <th scope="col">Scope</th>
-            <th scope="col">Value</th>
+            <th scope="col">설정</th>
+            <th scope="col">상태</th>
+            <th scope="col">값</th>
           </tr>
         </thead>
         <tbody>
-          ${visibleFields.map((field) => {
+          ${fields.map((field) => {
             const isModified = staged[field.full_key] !== undefined
             return html`
               <tr
@@ -828,16 +855,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                 className=${isModified ? 'is-modified' : undefined}
               >
                 <th scope="row">${fieldIdentity(field)}</th>
-                <td>
-                  <div className="set-field-badges">
-                    <span className=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
-                    <span
-                      className=${`mono set-pill ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
-                    >
-                      ${field.reload_scope}
-                    </span>
-                  </div>
-                </td>
+                <td>${fieldBadges(field)}</td>
                 <td>${renderFieldInput(field, true)}</td>
               </tr>
             `
@@ -846,6 +864,35 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       </table>
     </div>
   `
+
+  const renderFields = (fields: readonly ConfigField[]) => viewMode === 'table'
+    ? renderFieldTable(fields)
+    : html`<div className="set-field-list">${fields.map(renderFieldRow)}</div>`
+
+  // A folded group draws nothing, so a category of thousands of model fields
+  // costs only its open groups.
+  const renderFieldGroups = (groups: ReadonlyMap<FieldGroupId, readonly ConfigField[]>) =>
+    FIELD_GROUP_ORDER.map((id) => {
+      const fields = groups.get(id) ?? []
+      if (fields.length === 0) return null
+      const open = isGroupOpen(id)
+      const Chevron = open ? ChevronDown : ChevronRight
+      return html`
+        <section key=${id} className="set-field-group" data-testid=${`settings-group-${id}`}>
+          <button
+            type="button"
+            className="set-field-group-head"
+            aria-expanded=${open ? 'true' : 'false'}
+            onClick=${() => setOpenGroups((prev) => ({ ...prev, [id]: !open }))}
+          >
+            <${Chevron} size=${14} aria-hidden="true" />
+            <span>${fieldGroupTitle(id, target)}</span>
+            <span className="mono tnum set-field-group-count">${fields.length}</span>
+          </button>
+          ${open && renderFields(fields)}
+        </section>
+      `
+    })
 
   const onSearchKeyDown = (event: ReactKeyboardEvent) => {
     if (!isUnmodifiedKeyDown(event)) return
@@ -1126,7 +1173,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           <h2>
             ${effectiveSearchQuery
               ? `검색 결과: "${effectiveSearchQuery}" (${visibleFields.length})`
-              : `${activeCategory ? settingsCategoryLabel(activeCategory.id, activeCategory.title) : '설정'} (${visibleFields.length})`}
+              : activeCategory ? settingsCategoryLabel(activeCategory.id, activeCategory.title) : '설정'}
           </h2>
           <div className="set-inspector-actions">
             <${SegmentedControl}
@@ -1170,11 +1217,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           <${EmptyState} compact message="이 카테고리에 표시할 설정 필드가 없습니다." />
         `}
 
-        ${visibleFields.length > 0 && (
-          viewMode === 'table'
-            ? renderFieldTable()
-            : html`<div className="set-field-list" ref=${fieldsRef} role="group" aria-label="설정 항목" tabIndex=${-1}>${visibleFields.map(renderFieldRow)}</div>`
-        )}
+        ${visibleFields.length > 0 && html`
+          <div className="set-field-groups" ref=${fieldsRef} role="group" aria-label="설정 항목" tabIndex=${-1}>
+            ${fieldGroups ? renderFieldGroups(fieldGroups) : renderFields(visibleFields)}
+          </div>
+        `}
       </section>
       `}
     </div>

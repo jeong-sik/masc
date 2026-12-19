@@ -559,24 +559,6 @@
   color: var(--fg-1);
 }
 
-.set-pill--env {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
-  color: var(--warn-fg);
-}
-
-.set-pill--keeper {
-  border-color: var(--brass-border);
-  background: var(--brass-soft);
-  color: var(--brass-1);
-}
-
-.set-pill--file {
-  border-color: var(--info-border);
-  background: var(--info-soft);
-  color: var(--info-fg);
-}
-
 .set-pill--scope {
   border-color: var(--line-1);
   background: var(--bg-3);
@@ -587,12 +569,6 @@
   border-color: var(--warn-border);
   background: var(--bg-3);
   color: var(--warn-fg);
-}
-
-.set-pill--secret {
-  border-color: var(--err-border);
-  background: var(--err-soft);
-  color: var(--err-fg);
 }
 
 .set-field-desc {
@@ -773,7 +749,6 @@
   display: flex;
   gap: var(--sp-2);
 }
-
 
 .set-shell[data-resizable="true"] {
   grid-template-columns: minmax(180px, min(var(--set-nav-w, 220px), 40%)) 6px minmax(0, 1fr);

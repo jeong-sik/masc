@@ -292,7 +292,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
           file_sha256: 'abc123def456',
           categories: [
             {
-              id: 'runtime_media',
+              id: 'routing_failover',
               title: 'Media Routing',
               field_count: 3,
               fields: [
@@ -306,6 +306,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
                   current_value: '',
                   default_value: '',
                   provenance: 'default',
+                  value_state: 'inherited',
                   reload_scope: 'next_turn',
                   writable: true,
                   secret: false,
@@ -320,6 +321,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
                   current_value: true,
                   default_value: true,
                   provenance: 'default',
+                  value_state: 'inherited',
                   reload_scope: 'hot_reload',
                   writable: false,
                   secret: false,
@@ -334,6 +336,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
                   current_value: true,
                   default_value: true,
                   provenance: 'default',
+                  value_state: 'inherited',
                   reload_scope: 'hot_reload',
                   writable: false,
                   secret: false,
@@ -350,6 +353,8 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
     `)
 
     fireEvent.click(await view.findByRole('button', { name: (name) => name.includes(tSettingsCategory('routing')) }))
+    // Fields left at the default start folded; the chips show once that group opens.
+    fireEvent.click(await view.findByRole('button', { name: (name) => name.includes('기본값 그대로') }))
     await waitFor(() => {
       expect(view.getByTestId('settings-cap-models.gpt4o.capabilities.supports_image_input').textContent?.trim()).toBe('Vision')
       expect(view.getByTestId('settings-cap-models.gpt4o.capabilities.supports_image_output').textContent?.trim()).toBe('Image Gen')

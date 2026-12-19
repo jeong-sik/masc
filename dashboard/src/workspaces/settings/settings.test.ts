@@ -17,7 +17,7 @@ import {
   SettingsWorkspace,
   type WorkspaceInspectPayload,
 } from './index'
-import { matchCanonicalCategoryId } from './types'
+import { sectionOfServerCategory } from './types'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -38,7 +38,7 @@ const SAMPLE_SCHEMA = {
   file_sha256: 'sha256-initial-11111111',
   categories: [
     {
-      id: 'general',
+      id: 'observability_ops',
       title: 'General & UI',
       field_count: 1,
       fields: [{
@@ -47,8 +47,9 @@ const SAMPLE_SCHEMA = {
         full_key: 'server.log_level',
         type: 'enum',
         current_value: 'info',
-        default_value: 'info',
+        default_value: 'warn',
         provenance: 'project',
+        value_state: 'written_unlike_shipped',
         reload_scope: 'hot_reload',
         secret: false,
         writable: true,
@@ -57,7 +58,7 @@ const SAMPLE_SCHEMA = {
       }],
     },
     {
-      id: 'providers',
+      id: 'runtime_providers',
       title: 'Providers & Models',
       field_count: 1,
       fields: [{
@@ -68,6 +69,7 @@ const SAMPLE_SCHEMA = {
         current_value: 'sk-redacted',
         default_value: null,
         provenance: 'env_override',
+        value_state: 'inherited',
         reload_scope: 'restart_required',
         secret: true,
         writable: true,
@@ -409,20 +411,93 @@ describe('workspaces/settings', () => {
     })
   })
 
-  it('matches canonical settings categories without bare "ui" substring false positives', () => {
-    expect(matchCanonicalCategoryId({ id: 'general', title: 'General & UI', field_count: 0, fields: [] })).toBe('general')
-    expect(matchCanonicalCategoryId({ id: 'appearance', title: 'UI Preferences', field_count: 0, fields: [] })).toBe('general')
-    expect(matchCanonicalCategoryId({ id: 'build_release', title: 'Build & Quick Guide', field_count: 0, fields: [] })).toBe('build_release')
-    expect(matchCanonicalCategoryId({ id: 'suite_req', title: 'Required Suite Equipment', field_count: 0, fields: [] })).toBe('suite_req')
-    expect(matchCanonicalCategoryId({ id: 'board_memory_candle', title: 'Board, Memory & Candle', field_count: 0, fields: [] })).toBe('board_memory_candle')
-    // All 7 closed server category IDs map deterministically regardless of localized title text
-    expect(matchCanonicalCategoryId({ id: 'observability_ops', title: '관측', field_count: 0, fields: [] })).toBe('general')
-    expect(matchCanonicalCategoryId({ id: 'runtime_providers', title: '공급자', field_count: 0, fields: [] })).toBe('providers')
-    expect(matchCanonicalCategoryId({ id: 'routing_failover', title: '라우팅', field_count: 0, fields: [] })).toBe('routing')
-    expect(matchCanonicalCategoryId({ id: 'keepers_autonomy', title: '키퍼', field_count: 0, fields: [] })).toBe('keepers')
-    expect(matchCanonicalCategoryId({ id: 'sandbox_infra', title: '샌드박스', field_count: 0, fields: [] })).toBe('sandbox')
-    expect(matchCanonicalCategoryId({ id: 'economy_connectors', title: '연동', field_count: 0, fields: [] })).toBe('voice')
-    expect(matchCanonicalCategoryId({ id: 'memory_knowledge', title: '메모리', field_count: 0, fields: [] })).toBe('board_memory_candle')
+  it('opens the section the server category names, and keeps any other category as its own', () => {
+    const category = (id: string) => ({ id, title: id, field_count: 0, fields: [] })
+    expect(sectionOfServerCategory(category('observability_ops'))).toBe('general')
+    expect(sectionOfServerCategory(category('runtime_providers'))).toBe('providers')
+    expect(sectionOfServerCategory(category('routing_failover'))).toBe('routing')
+    expect(sectionOfServerCategory(category('keepers_autonomy'))).toBe('keepers')
+    expect(sectionOfServerCategory(category('sandbox_infra'))).toBe('sandbox')
+    expect(sectionOfServerCategory(category('economy_connectors'))).toBe('voice')
+    expect(sectionOfServerCategory(category('memory_knowledge'))).toBe('board_memory_candle')
+    // A title is never read: an id the server does not send keeps its own section.
+    expect(sectionOfServerCategory({ id: 'appearance', title: 'UI Preferences', field_count: 0, fields: [] })).toBe('appearance')
+  })
+
+  // The sidebar counts only values that differ from this build's defaults,
+  // and a category page opens those first. Untouched and empty optional
+  // fields stay folded and are not drawn until their group opens.
+  it('counts the fields that differ from the defaults and folds the rest', async () => {
+    const field = (fullKey: string, provenance: string, valueState: string) => ({
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+      key: fullKey.split('.')[1]!,
+      full_key: fullKey,
+      label: fullKey,
+      provenance,
+      value_state: valueState,
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1,
+          data: {
+            ...SAMPLE_SCHEMA,
+            categories: [
+              {
+                id: 'observability_ops',
+                title: 'General & UI',
+                field_count: 5,
+                fields: [
+                  field('server.log_level', 'project', 'written_unlike_shipped'),
+                  field('server.token', 'env_override', 'inherited'),
+                  field('server.port', 'default', 'inherited'),
+                  field('server.host', 'project', 'written_as_shipped'),
+                  field('server.extra', 'default', 'optional_unset'),
+                ],
+              },
+              {
+                id: 'runtime_providers',
+                title: 'Providers & Models',
+                field_count: 1,
+                fields: [field('providers.mode', 'default', 'inherited')],
+              },
+            ],
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-field-key="server.log_level"]')).not.toBeNull()
+    }, { timeout: 3000 })
+
+    const navCount = (label: string) => {
+      const button = Array.from(container.querySelectorAll('nav button'))
+        .find((b) => b.getAttribute('title') === label)
+      return button?.querySelector('.set-nav-count .sr-only')?.textContent ?? null
+    }
+    expect(navCount(SETTINGS_CATEGORY_COPY.general.en)).toBe('기본값과 다른 값 2개')
+    expect(navCount(SETTINGS_CATEGORY_COPY.providers.en)).toBeNull()
+
+    expect(container.querySelector('[data-field-key="server.token"]')).not.toBeNull()
+    for (const folded of ['server.port', 'server.host', 'server.extra']) {
+      expect(container.querySelector(`[data-field-key="${folded}"]`)).toBeNull()
+    }
+    const asDefault = container.querySelector('[data-testid="settings-group-as_default"] button')!
+    expect(asDefault.getAttribute('aria-expanded')).toBe('false')
+    expect(asDefault.textContent).toContain('2')
+
+    fireEvent.click(asDefault)
+    expect(container.querySelector('[data-field-key="server.port"]')).not.toBeNull()
+    expect(container.querySelector('[data-field-key="server.host"]')).not.toBeNull()
+    expect(container.querySelector('[data-field-key="server.extra"]')).toBeNull()
   })
 
   it('renders Export World Config for admin sessions and skips all schema reads for non-admin sessions', async () => {

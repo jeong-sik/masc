@@ -17,6 +17,21 @@ function decodeProvenance(raw: unknown): ConfigProvenance {
   return WIRE_PROVENANCES.find((provenance) => provenance === raw) ?? 'unknown'
 }
 
+/** Whether the target's own file writes a field, and for the workspace
+ *  runtime.toml whether the written value is the one this build ships
+ *  (`value_state_to_string`, config_schema_projection.ml). */
+const WIRE_VALUE_STATES = ['optional_unset', 'inherited', 'written_as_shipped', 'written_unlike_shipped', 'written_unshipped'] as const
+
+export type ConfigValueState = (typeof WIRE_VALUE_STATES)[number]
+
+function decodeValueState(fullKey: string, raw: unknown): ConfigValueState {
+  const state = WIRE_VALUE_STATES.find((known) => known === raw)
+  if (state === undefined) {
+    throw new Error(`Configuration field ${fullKey} has unknown value_state ${JSON.stringify(raw)}`)
+  }
+  return state
+}
+
 /**
  * What a settings field holds, as the server's `type` names it. A screen picks
  * the editor from this alone. `string` is one line; `text` keeps line breaks,
@@ -43,6 +58,7 @@ export interface ConfigFieldSpec {
   readonly current_value: unknown
   readonly default_value: unknown
   readonly provenance: ConfigProvenance
+  readonly value_state: ConfigValueState
   readonly reload_scope: ConfigReloadScope
   readonly secret: boolean
   readonly writable: boolean
@@ -203,6 +219,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       current_value: field.current_value,
       default_value: field.default_value,
       provenance: decodeProvenance(field.provenance),
+      value_state: decodeValueState(field.full_key, field.value_state),
       reload_scope: field.reload_scope,
       secret: field.secret !== false,
       writable: field.writable === true,

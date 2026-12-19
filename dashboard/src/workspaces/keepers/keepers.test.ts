@@ -3384,6 +3384,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                     current_value: 'manual',
                     default_value: 'manual',
                     provenance: 'keeper',
+                    value_state: 'written_unshipped',
                     reload_scope: 'next_turn',
                     secret: false,
                     writable: true,
@@ -4025,7 +4026,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             keeper: 'code-reviewer-sister',
             file_exists: true,
             file_sha256: 'deadbeef1234',
-            categories: [{ id: 'autonomy', title: 'Autonomy', field_count: 1, fields: [{ table: 'keeper', key: 'activation_mode', full_key: 'keeper.activation_mode', type: 'enum', current_value: 'manual', default_value: 'manual', provenance: 'keeper', reload_scope: 'next_turn', secret: false, writable: true, description: 'mode', enum_values: ['manual', 'autonomous'] }] }],
+            categories: [{ id: 'autonomy', title: 'Autonomy', field_count: 1, fields: [{ table: 'keeper', key: 'activation_mode', full_key: 'keeper.activation_mode', type: 'enum', current_value: 'manual', default_value: 'manual', provenance: 'keeper', value_state: 'written_unshipped', reload_scope: 'next_turn', secret: false, writable: true, description: 'mode', enum_values: ['manual', 'autonomous'] }] }],
           },
         })
       }
@@ -5436,6 +5437,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                   current_value: schemaCalls >= 3 ? 'autonomous' : 'manual',
                   default_value: 'manual',
                   provenance: 'keeper',
+                  value_state: 'written_unshipped',
                   reload_scope: 'next_turn',
                   secret: false,
                   writable: true,
@@ -5455,6 +5457,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                   current_value: 'remote_ssh',
                   default_value: 'apple_container',
                   provenance: 'keeper',
+                  value_state: 'written_unshipped',
                   reload_scope: 'restart_required',
                   secret: false,
                   writable: true,

@@ -3292,13 +3292,15 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const isExpandedPre = expandedPreKeys[preKey] === true
     const isLong = isLongToolOutput(text)
     const isPaginatedCachedResult = cachedRes?.status === 'loaded'
-    const defaultFolded = !isPaginatedCachedResult && shouldDefaultCollapse(text)
+    // A phone has no inner scroll for a section, so a long one starts folded
+    // even after its pages load.
+    const defaultFolded = (mobile || !isPaginatedCachedResult) && shouldDefaultCollapse(text)
     const isFolded = foldedPreKeys[preKey] ?? defaultFolded
     const trimmedText = text.trim()
     const canTreeView =
       (trimmedText.startsWith('{') && trimmedText.endsWith('}'))
       || (trimmedText.startsWith('[') && trimmedText.endsWith(']'))
-    const isTreeView = canTreeView && treePreKeys[preKey] === true
+    const isTreeView = !mobile && canTreeView && treePreKeys[preKey] === true
     const lineCount = text === '' ? 0 : text.split('\n').length
     const byteCount = TOOL_UTF8_ENCODER.encode(text).length
     const sizeBadge = `${formatByteSize(byteCount)} · ${lineCount.toLocaleString()}줄`
@@ -3346,7 +3348,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ${sourceView !== null ? '원문' : '코드'}
             </button>
           `}
-          ${canTreeView && markdown === null && !isFolded && html`
+          ${!mobile && canTreeView && markdown === null && !isFolded && html`
             <button
               type="button"
               className="btn-ghost kp-toggle-btn"
@@ -3364,7 +3366,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           >
             ${copiedPreKey === preKey ? '복사됨' : '복사'}
           </button>
-          ${!isFolded && !isTreeView && sourceView === null && isLong && html`
+          ${!mobile && !isFolded && !isTreeView && sourceView === null && isLong && html`
             <button
               type="button"
               className="btn-ghost kp-toggle-btn"

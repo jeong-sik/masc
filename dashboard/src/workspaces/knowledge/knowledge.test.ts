@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('uplot', () => {
@@ -693,7 +693,7 @@ describe('workspaces/knowledge', () => {
     }
   })
 
-  it.each([false, true])('a phone keeps the feed note for a skipped scan only, not for the 200 cap or the hidden count (skipped: %s)', async (skipped) => {
+  it.each([false, true])('a phone says the 200 cap in its search, and keeps the feed note for a skipped scan only (skipped: %s)', async (skipped) => {
     const width = viewportWidth.value
     try {
       const post = gqlBoardPostRow({ postId: 'post-a', title: 'Post A', body: 'Body A', author: 'sangsu', hearth: 'arch', votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:00:00Z' })
@@ -712,8 +712,16 @@ describe('workspaces/knowledge', () => {
       expect(container.textContent).toContain('Post A')
       if (skipped) expect(note()).toContain('신호 필터가 오래된 글 일부를 건너뛰었을 수 있습니다.')
       else expect(note()).toBeNull()
+      const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+      expect(search.placeholder).toBe('최근 200건에서 검색…')
+      // A search that finds nothing says where it looked.
+      await act(async () => { fireEvent.input(search, { target: { value: 'no such post' } }) })
+      await flushUi()
+      expect(container.textContent).toContain('최근 200건 안에 맞는 글이 없습니다.')
+      await act(async () => { fireEvent.input(search, { target: { value: '' } }) })
 
       await act(async () => { viewportWidth.value = 1440 })
+      expect(container.querySelector<HTMLInputElement>('input[type="search"]')!.placeholder).toBe('제목, 본문, 작성자 검색…')
       expect(note()).toContain(skipped ? '신호 필터가 오래된 글 일부를 건너뛰었을 수 있습니다.' : '200건까지만 표시합니다.')
       expect(note()).toContain('숨긴 글 14건')
     } finally {

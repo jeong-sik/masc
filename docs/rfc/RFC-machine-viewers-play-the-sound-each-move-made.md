@@ -3,7 +3,7 @@ rfc: "machine-viewers-play-the-sound-each-move-made"
 title: "The DOS and MSX viewers play the sound each move made"
 status: Draft
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-19
 author: claude
 supersedes: []
 superseded_by: null
@@ -314,7 +314,8 @@ GET /api/v1/lane-addons/live/sound.wav?source_kind=dos_capture&incarnation=<i>&c
 
 - 소리는 꺼진 채 시작한다.
 - 꺼져 있으면 AudioContext 를 만들지 않는다. 토막도 받지 않는다.
-- **소리 켜기** 버튼을 누르면, 그 클릭 처리기 안에서 AudioContext 를 만들고 `resume()` 한다. 버튼에는 `aria-pressed` 를 단다.
+- **소리 켜기** 버튼을 누르면, 그 클릭 처리기 안에서 AudioContext 를 만들고 `resume()` 한다. 켜진 동안 버튼 글자는 「소리 끄기」다. 글자가 다음 클릭이 할 일을 말한다.
+  - 처음에는 글자를 「소리 켜기」로 두고 `aria-pressed` 로만 상태를 알렸다. 켠 뒤에도 단추가 「켜기」로 읽혀, 다시 눌러 소리를 끄는 일이 생겼다(2026-12-19). 글자가 상태를 말하므로 `aria-pressed` 는 달지 않는다.
 - 화면 클릭이나 키 입력은 소리를 켜지 않는다. 사용자 동작이지만 켜겠다는 뜻은 아니다.
 - AudioContext 가 `running` 이 아니게 되면 「소리가 멈췄어요 · 다시 켜기」를 보인다. 사용자 동작 밖에서 `resume()` 을 부르지 않는다.
 

@@ -21,9 +21,10 @@ from campaign_folders import Campaigns  # noqa: E402
 from endings import Then  # noqa: E402
 from flow import Flow, Prompts, Refused, dealt  # noqa: E402
 from records import LogError  # noqa: E402
-from rules import Abilities, Ability, Deal, Dice, HitPoints, Member, Said, character, max_hp, modifier  # noqa: E402
-from rulesets import (DEFAULT, DEFAULT_NAME, FOLDER, INDEX, RULESETS, read, ruleset_of, ruleset_to_json,  # noqa: E402
-                      rulesets_of)
+from rules import (Abilities, Ability, Deal, Dice, HitPoints, Member, Range, Said, Stakes, Tracks,  # noqa: E402
+                   character, max_hp, modifier)
+from rulesets import (DEFAULT, DEFAULT_NAME, FOLDER, INDEX, RULESETS, Difficulty, apply_design,  # noqa: E402
+                      design_problem, difficulty_of, read, ruleset_of, ruleset_to_json, rulesets_of)
 import events as e  # noqa: E402
 import exports  # noqa: E402
 import schemas  # noqa: E402
@@ -140,6 +141,63 @@ class Rulesets(unittest.TestCase):
             (folder / INDEX).write_text('{"default": "basic", "default": "gentle"}', encoding="utf-8")
             with self.assertRaisesRegex(LogError, "index.json is not JSON in UTF-8 with each key once"):
                 read(folder)
+
+
+class Designs(unittest.TestCase):
+    """A scenario designer narrows a ruleset for one campaign (RFC: the TRPG
+    game master agrees each campaign with a scenario designer, §3.2)."""
+
+    @staticmethod
+    def difficulty(**changes: object) -> dict[str, object]:
+        """basic's own values as a difficulty, with [changes] in place."""
+        return {"tracks": dict(BASIC["tracks"]), "dc": dict(BASIC["dc"]),
+                "option": copy.deepcopy(BASIC["option"]), "scene_hp": dict(BASIC["scene_hp"]), **changes}
+
+    def test_a_difficulty_is_read_by_the_readers_of_the_same_fields_of_a_ruleset(self):
+        example = {"tracks": {"goal": 4, "danger": 6, "idle": 1}, "dc": {"low": 10, "high": 15},
+                   "option": {"gain": {"low": 1, "high": 1}, "danger": {"low": 1, "high": 2}},
+                   "scene_hp": {"low": -6, "high": 0}}
+        self.assertEqual(difficulty_of(example, "design"),
+                         Difficulty(Tracks(4, 6, 1), Range(10, 15), Stakes(Range(1, 1), Range(1, 2)), Range(-6, 0)))
+        for value, message in (
+            ({k: v for k, v in example.items() if k != "dc"}, r"design fields must be exactly \['dc', 'option'"),
+            ({**example, "points": {}}, r"design fields must be exactly \['dc', 'option'"),
+            ({**example, "dc": {"low": 15, "high": 10}}, "design.dc.low must not be above design.dc.high"),
+            ({**example, "tracks": {"goal": 0, "danger": 6, "idle": 1}}, "design.tracks.goal must be 1 at least"),
+            ({**example, "tracks": {"goal": 4, "danger": 6, "idle": 0}}, "design.tracks.idle must be 1 at least"),
+            ({**example, "option": {"gain": {"low": 0, "high": 1}, "danger": {"low": 1, "high": 2}}},
+             "design.option.gain.low must be 1 at least"),
+            ([], "design must be an object"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(LogError, message):
+                difficulty_of(value, "design")
+
+    def test_a_difficulty_is_taken_only_within_the_ruleset_and_the_refusal_names_the_field(self):
+        self.assertIsNone(design_problem(difficulty_of(self.difficulty(), "design"), DEFAULT, "design"))
+        for changes, message in (
+            ({"tracks": {"goal": 7, "danger": 6, "idle": 1}}, "design.tracks.goal 7 is longer than basic's 6"),
+            ({"tracks": {"goal": 6, "danger": 6, "idle": 2}}, "design.tracks.idle 2 is longer than basic's 1"),
+            ({"dc": {"low": 4, "high": 20}}, "design.dc 4..20 reaches past basic's 5..30"),
+            ({"option": {"gain": {"low": 1, "high": 3}, "danger": {"low": 1, "high": 2}}},
+             "design.option.gain 1..3 reaches past basic's 1..2"),
+            ({"option": {"gain": {"low": 1, "high": 2}, "danger": {"low": 2, "high": 3}}},
+             "design.option.danger 2..3 reaches past basic's 1..2"),
+            ({"scene_hp": {"low": -11, "high": 0}}, "design.scene_hp -11..0 reaches past basic's -10..0"),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(design_problem(difficulty_of(self.difficulty(**changes), "design"), DEFAULT,
+                                                "design"), message)
+
+    def test_a_narrowed_ruleset_changes_the_difficulty_only_and_reads_back_the_same(self):
+        narrow = difficulty_of(self.difficulty(tracks={"goal": 3, "danger": 4, "idle": 1}, dc={"low": 8, "high": 12},
+                                               scene_hp={"low": -3, "high": -1}), "design")
+        narrowed = apply_design(narrow, DEFAULT)
+        self.assertEqual((narrowed.tracks, narrowed.dc, narrowed.option, narrowed.scene_hp),
+                         (narrow.tracks, narrow.dc, narrow.option, narrow.scene_hp))
+        self.assertEqual(dataclasses.replace(narrowed, tracks=DEFAULT.tracks, dc=DEFAULT.dc, option=DEFAULT.option,
+                                             scene_hp=DEFAULT.scene_hp), DEFAULT)
+        # The reader takes it as it takes a file: a narrowed ruleset is a ruleset.
+        self.assertEqual(ruleset_of(DEFAULT.name, ruleset_to_json(narrowed)), narrowed)
 
 
 class Written(unittest.TestCase):

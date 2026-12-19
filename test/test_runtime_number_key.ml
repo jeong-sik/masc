@@ -133,10 +133,14 @@ let takes_effect number table value =
 ;;
 
 (* Each bound the kind declares, with a value on it and a value past it. A
-   number with no lower bound is checked at one ordinary value. *)
+   number with no lower bound is checked at one ordinary value, and one with
+   no upper bound at a large one: a parser that holds the number tighter than
+   its declaration fails here, where the settings screen would offer a value
+   the runtime refuses. *)
 let edges number =
   let float_literal = Printf.sprintf "%.1f" in
   let step = 0.5 in
+  let large = 1_000_000 in
   match Key.kind number with
   | Kind.Integer { min_inclusive; max_inclusive; unit = _ } ->
     (match min_inclusive with
@@ -144,15 +148,16 @@ let edges number =
      | None -> [ "1", true ])
     @ (match max_inclusive with
        | Some highest -> [ string_of_int highest, true; string_of_int (highest + 1), false ]
-       | None -> [])
-  | Kind.Float { min_inclusive; min_exclusive; max_inclusive; unit = _ } ->
+       | None -> [ string_of_int large, true ])
+  | Kind.Float { min_inclusive; min_exclusive; max_inclusive; max_exclusive; unit = _ } ->
     (match min_inclusive, min_exclusive with
      | Some lowest, _ -> [ float_literal lowest, true; float_literal (lowest -. step), false ]
      | None, Some above -> [ float_literal above, false; float_literal (above +. step), true ]
      | None, None -> [ "1.0", true ])
-    @ (match max_inclusive with
-       | Some highest -> [ float_literal highest, true; float_literal (highest +. step), false ]
-       | None -> [])
+    @ (match max_inclusive, max_exclusive with
+       | Some highest, _ -> [ float_literal highest, true; float_literal (highest +. step), false ]
+       | None, Some below -> [ float_literal below, false; float_literal (below -. step), true ]
+       | None, None -> [ float_literal (float_of_int large), true ])
   | Kind.Boolean
   | Kind.Line
   | Kind.Text

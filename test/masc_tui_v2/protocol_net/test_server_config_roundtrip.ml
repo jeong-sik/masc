@@ -593,6 +593,7 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
        api-name = \"m-model\"\n\
        max-context = 1048576\n\
        temperature = 0.7\n\
+       compaction-keep-ratio = 0.5\n\
        [models.m.capabilities]\n\
        max-output-tokens = 8192\n\
        [p.m]\n\
@@ -641,6 +642,10 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
       "a connect timeout is above zero"
       (Some "0.0")
       (bound "min_exclusive" "providers.p.connect-timeout-s");
+    Alcotest.(check (option string))
+      "a share of the history kept stays below the whole"
+      (Some "1.0")
+      (bound "max_exclusive" "models.m.compaction-keep-ratio");
     (* The word match takes any key with "token" in it for a secret; a
        declared number is a count of tokens, shown as it is. *)
     let member_of name full_key =

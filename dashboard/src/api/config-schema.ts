@@ -125,11 +125,13 @@ const WIRE_NUMBER_UNITS = [
 export type ConfigNumberUnit = (typeof WIRE_NUMBER_UNITS)[number]
 
 /** The bounds the server checks a number against. `min` is exclusive when
- *  `min_exclusive` says so; either side may be open. */
+ *  `min_exclusive` says so and `max` when `max_exclusive` does; either side
+ *  may be open. */
 export interface ConfigNumberRange {
   readonly min: number | null
   readonly min_exclusive: boolean
   readonly max: number | null
+  readonly max_exclusive: boolean
 }
 
 export type ConfigFieldKind =
@@ -301,14 +303,23 @@ function decodeNumberRange(fullKey: string, type: 'integer' | 'float', raw: unkn
   const max = decodeBound(fullKey, raw, 'max_inclusive')
   switch (type) {
     case 'integer':
-      return { min, min_exclusive: false, max }
+      return { min, min_exclusive: false, max, max_exclusive: false }
     case 'float': {
-      const exclusive = decodeBound(fullKey, raw, 'min_exclusive')
-      if (exclusive === null) return { min, min_exclusive: false, max }
-      if (min !== null) throw new Error(`Configuration field ${fullKey} has both an inclusive and an exclusive minimum`)
-      return { min: exclusive, min_exclusive: true, max }
+      const lower = oneSide(fullKey, 'minimum', min, decodeBound(fullKey, raw, 'min_exclusive'))
+      const upper = oneSide(fullKey, 'maximum', max, decodeBound(fullKey, raw, 'max_exclusive'))
+      return { min: lower.bound, min_exclusive: lower.exclusive, max: upper.bound, max_exclusive: upper.exclusive }
     }
   }
+}
+
+/** One side of a float range, sent as an inclusive and an exclusive bound
+ *  of which at most one is set. */
+function oneSide(
+  fullKey: string, side: 'minimum' | 'maximum', inclusive: number | null, exclusive: number | null,
+): { readonly bound: number | null; readonly exclusive: boolean } {
+  if (exclusive === null) return { bound: inclusive, exclusive: false }
+  if (inclusive !== null) throw new Error(`Configuration field ${fullKey} has both an inclusive and an exclusive ${side}`)
+  return { bound: exclusive, exclusive: true }
 }
 
 function decodeFieldKind(fullKey: string, type: string, enumValues: unknown, unit: unknown, range: unknown): ConfigFieldKind {

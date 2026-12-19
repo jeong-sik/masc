@@ -381,6 +381,7 @@ type config_float_range_view =
   { cfr_min_inclusive : float option
   ; cfr_min_exclusive : float option
   ; cfr_max_inclusive : float option
+  ; cfr_max_exclusive : float option
   }
 
 type config_secret_value_view =
@@ -1610,6 +1611,8 @@ let make_fields (type ctx)
             ~resolve:(fun _ (r : config_float_range_view) -> r.cfr_min_exclusive)
         ; Schema.field "maxInclusive" ~typ:Schema.float ~args:Arg.[]
             ~resolve:(fun _ (r : config_float_range_view) -> r.cfr_max_inclusive)
+        ; Schema.field "maxExclusive" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (r : config_float_range_view) -> r.cfr_max_exclusive)
         ]
   in
   let config_bool_value_typ =
@@ -1727,13 +1730,19 @@ let make_fields (type ctx)
             ~resolve:(fun _ (f : Csp.field_spec) ->
               match f.kind with
               | Cfk.Float
-                  { min_inclusive = None; min_exclusive = None; max_inclusive = None; _ } ->
+                  { min_inclusive = None
+                  ; min_exclusive = None
+                  ; max_inclusive = None
+                  ; max_exclusive = None
+                  ; _
+                  } ->
                 None
-              | Cfk.Float { min_inclusive; min_exclusive; max_inclusive; _ } ->
+              | Cfk.Float { min_inclusive; min_exclusive; max_inclusive; max_exclusive; _ } ->
                 Some
                   { cfr_min_inclusive = min_inclusive
                   ; cfr_min_exclusive = min_exclusive
                   ; cfr_max_inclusive = max_inclusive
+                  ; cfr_max_exclusive = max_exclusive
                   }
               | Cfk.Boolean | Cfk.Integer _ | Cfk.Line | Cfk.Text | Cfk.Enum _
               | Cfk.Runtime_target _ | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)

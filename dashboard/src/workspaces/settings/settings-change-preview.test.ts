@@ -60,7 +60,7 @@ describe('ChangeCards', () => {
     key: 'interval_sec',
     full_key: 'heartbeat.interval_sec',
     env: { name: 'MASC_KEEPALIVE_INTERVAL_SEC', precedence },
-    kind: { type: 'integer', unit: null, range: { min: null, min_exclusive: false, max: null } },
+    kind: { type: 'integer', unit: null, range: { min: null, min_exclusive: false, max: null, max_exclusive: false } },
     current_value: 300,
     provenance: 'env_override',
   })
@@ -89,7 +89,7 @@ describe('numberAfterSave', () => {
     table: 'imessage',
     key: 'poll_interval_sec',
     full_key: 'imessage.poll_interval_sec',
-    kind: { type: 'float', unit: 'seconds_between', range: { min: 0.5, min_exclusive: false, max: 300 } },
+    kind: { type: 'float', unit: 'seconds_between', range: { min: 0.5, min_exclusive: false, max: 300, max_exclusive: false } },
     current_value: 5,
     default_value: 2,
     provenance: 'project',

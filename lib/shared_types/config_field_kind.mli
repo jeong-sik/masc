@@ -14,6 +14,9 @@ type t =
       min_inclusive : float option;
       min_exclusive : float option;
       max_inclusive : float option;
+      max_exclusive : float option;
+          (** An upper bound the value stays below, as a share that must not
+              reach the whole. At most one of the two upper bounds is set. *)
       unit : Number_unit.t option;
     }
   | Line  (** One line of text. A line break is not part of the value. *)

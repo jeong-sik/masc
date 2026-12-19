@@ -60,20 +60,28 @@ describe('fetchConfigSchemaApi field kinds', () => {
     const integer = await read('integer', { kind: 'integer', min_inclusive: 1, max_inclusive: null })
     if (!integer.ok) throw new Error(integer.error.message)
     expect(integer.value.categories[0]!.fields[0]!.kind).toEqual({
-      type: 'integer', unit: null, range: { min: 1, min_exclusive: false, max: null },
+      type: 'integer', unit: null, range: { min: 1, min_exclusive: false, max: null, max_exclusive: false },
     })
-    const float = await read('float', { kind: 'float', min_inclusive: null, min_exclusive: 0, max_inclusive: 2 })
+    const float = await read('float', { kind: 'float', min_inclusive: null, min_exclusive: 0, max_inclusive: 2, max_exclusive: null })
     if (!float.ok) throw new Error(float.error.message)
     expect(float.value.categories[0]!.fields[0]!.kind).toEqual({
-      type: 'float', unit: null, range: { min: 0, min_exclusive: true, max: 2 },
+      type: 'float', unit: null, range: { min: 0, min_exclusive: true, max: 2, max_exclusive: false },
+    })
+    // A share of a whole, such as the part of the history kept, stays below 1.
+    const share = await read('float', { kind: 'float', min_inclusive: 0, min_exclusive: null, max_inclusive: null, max_exclusive: 1 })
+    if (!share.ok) throw new Error(share.error.message)
+    expect(share.value.categories[0]!.fields[0]!.kind).toEqual({
+      type: 'float', unit: null, range: { min: 0, min_exclusive: false, max: 1, max_exclusive: true },
     })
     for (const [type, range] of [
       ['integer', OMIT],
-      ['integer', { kind: 'float', min_inclusive: null, min_exclusive: null, max_inclusive: null }],
+      ['integer', { kind: 'float', min_inclusive: null, min_exclusive: null, max_inclusive: null, max_exclusive: null }],
       ['integer', { kind: 'integer', max_inclusive: null }],
       ['integer', { kind: 'integer', min_inclusive: '1', max_inclusive: null }],
-      ['float', { kind: 'float', min_inclusive: 0, min_exclusive: 0, max_inclusive: null }],
-      ['float', { kind: 'float', min_inclusive: null, max_inclusive: null }],
+      ['float', { kind: 'float', min_inclusive: 0, min_exclusive: 0, max_inclusive: null, max_exclusive: null }],
+      ['float', { kind: 'float', min_inclusive: null, min_exclusive: null, max_inclusive: 1, max_exclusive: 1 }],
+      ['float', { kind: 'float', min_inclusive: null, max_inclusive: null, max_exclusive: null }],
+      ['float', { kind: 'float', min_inclusive: null, min_exclusive: null, max_inclusive: null }],
     ] as const) {
       expect((await read(type, range)).ok, JSON.stringify([type, range])).toBe(false)
     }

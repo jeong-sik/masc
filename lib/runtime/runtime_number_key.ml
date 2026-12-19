@@ -114,9 +114,14 @@ let whole ?min unit =
   }
 ;;
 
-let fractional_kind ?min ?above ?max unit : Kind.t =
+let fractional_kind ?min ?above ?max ?below unit : Kind.t =
   Kind.Float
-    { min_inclusive = min; min_exclusive = above; max_inclusive = max; unit = Some unit }
+    { min_inclusive = min
+    ; min_exclusive = above
+    ; max_inclusive = max
+    ; max_exclusive = below
+    ; unit = Some unit
+    }
 ;;
 
 (* Read with [Runtime_toml_base.strict_float_find]: 30 is refused. *)
@@ -125,8 +130,8 @@ let float_only ?min ?above ?max unit =
 ;;
 
 (* Read as any number: 1 and 1.0 are the same value. *)
-let fractional ?min ?above ?max unit =
-  { kind = fractional_kind ?min ?above ?max unit; literal = Either_literal }
+let fractional ?min ?above ?max ?below unit =
+  { kind = fractional_kind ?min ?above ?max ?below unit; literal = Either_literal }
 ;;
 
 let declaration = function
@@ -153,8 +158,8 @@ let declaration = function
   (* Each of these is a share of another value its description names: the
      context window, the history kept, the lane's limit. *)
   | Context_rollover_threshold -> fractional ~above:0.0 ~max:1.0 Number_unit.Multiple
-  | Compaction_keep_ratio -> fractional ~min:0.0 Number_unit.Multiple
-  | Agent_compaction_threshold -> fractional ~above:0.0 Number_unit.Multiple
+  | Compaction_keep_ratio -> fractional ~min:0.0 ~below:1.0 Number_unit.Multiple
+  | Agent_compaction_threshold -> fractional ~above:0.0 ~below:1.0 Number_unit.Multiple
   (* A factor on repeated tokens; 1.0 leaves them alone. *)
   | Repeat_penalty -> fractional ~above:0.0 Number_unit.Multiple
   | Price_input | Price_output -> fractional Number_unit.Plain

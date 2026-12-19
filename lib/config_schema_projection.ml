@@ -180,10 +180,16 @@ let registry_row_kind (row : Registry.setting) : Config_field_kind.t =
   | Registry.Integer unit, (Registry.Unbounded | Registry.Float_range _) ->
     Config_field_kind.Integer { min_inclusive = None; max_inclusive = None; unit = Some unit }
   | Registry.Float unit, Registry.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
-    Config_field_kind.Float { min_inclusive; min_exclusive; max_inclusive; unit = Some unit }
+    Config_field_kind.Float
+      { min_inclusive; min_exclusive; max_inclusive; max_exclusive = None; unit = Some unit }
   | Registry.Float unit, (Registry.Unbounded | Registry.Integer_range _) ->
     Config_field_kind.Float
-      { min_inclusive = None; min_exclusive = None; max_inclusive = None; unit = Some unit }
+      { min_inclusive = None
+      ; min_exclusive = None
+      ; max_inclusive = None
+      ; max_exclusive = None
+      ; unit = Some unit
+      }
   | Registry.String, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)
     -> Config_field_kind.Line
 ;;
@@ -1139,6 +1145,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               { min_inclusive = Some 0.5
               ; min_exclusive = None
               ; max_inclusive = Some 300.0
+              ; max_exclusive = None
               ; unit = Some Shared_types.Number_unit.Seconds_between
               })
          ~default:(Code_default (Val_float 2.0)) ~reload:Hot_reload
@@ -1398,6 +1405,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                       { min_inclusive = None
                       ; min_exclusive = None
                       ; max_inclusive = None
+                      ; max_exclusive = None
                       ; unit = None
                       }
                   | Keeper_toml_loader.Toml_string _ -> Config_field_kind.Line

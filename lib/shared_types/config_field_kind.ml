@@ -9,6 +9,7 @@ type t =
       min_inclusive : float option;
       min_exclusive : float option;
       max_inclusive : float option;
+      max_exclusive : float option;
       unit : Number_unit.t option;
     }
   | Line
@@ -62,7 +63,7 @@ let wire_members = function
             ] );
       ]
       @ unit_member unit
-  | Float { min_inclusive; min_exclusive; max_inclusive; unit } ->
+  | Float { min_inclusive; min_exclusive; max_inclusive; max_exclusive; unit } ->
       [
         ("type", `String "float");
         ( "range",
@@ -72,6 +73,7 @@ let wire_members = function
               ("min_inclusive", float_bound min_inclusive);
               ("min_exclusive", float_bound min_exclusive);
               ("max_inclusive", float_bound max_inclusive);
+              ("max_exclusive", float_bound max_exclusive);
             ] );
       ]
       @ unit_member unit

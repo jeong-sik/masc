@@ -83,7 +83,7 @@ describe('number units', () => {
 
 describe('sliderScale', () => {
   const float = (min: number, max: number) =>
-    ({ type: 'float', unit: 'multiple', range: { min, min_exclusive: false, max } }) as const
+    ({ type: 'float', unit: 'multiple', range: { min, min_exclusive: false, max, max_exclusive: false } }) as const
 
   it('steps a float range by a power of ten and snaps a position onto that grid', () => {
     const scale = sliderScale(float(0.1, 2), 1)!
@@ -98,12 +98,12 @@ describe('sliderScale', () => {
   // 15..3600 steps by 10. 15 is off the grid: one step up lands on 20, and a
   // position past either bound comes back to it.
   it('steps from an off-grid value to the next grid point and keeps inside the field bounds', () => {
-    const scale = sliderScale({ type: 'integer', unit: 'seconds', range: { min: 15, min_exclusive: false, max: 3600 } }, 30)!
+    const scale = sliderScale({ type: 'integer', unit: 'seconds', range: { min: 15, min_exclusive: false, max: 3600, max_exclusive: false } }, 30)!
     expect(scale.step).toBe(10)
     expect(scale.snap(15)).toBe(15)
     expect(scale.snap(34)).toBe(30)
     expect(scale.snap(3600)).toBe(3600)
-    const wide = sliderScale({ type: 'integer', unit: 'pixels', range: { min: 256, min_exclusive: false, max: 8192 } }, 2048)!
+    const wide = sliderScale({ type: 'integer', unit: 'pixels', range: { min: 256, min_exclusive: false, max: 8192, max_exclusive: false } }, 2048)!
     expect([wide.step, wide.snap(8192), wide.snap(256)]).toEqual([10, 8192, 256])
     expect(scale.stepFrom(15, 1)).toBe(20)
     expect(scale.stepFrom(15, -1)).toBe(15)
@@ -112,8 +112,15 @@ describe('sliderScale', () => {
   })
 
   it('gives no slider to a plain number or a range far wider than the value', () => {
-    expect(sliderScale({ type: 'integer', unit: 'plain', range: { min: 1, min_exclusive: false, max: 65_535 } }, 8935)).toBeNull()
-    expect(sliderScale({ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 86_400 } }, 60)).toBeNull()
+    expect(sliderScale({ type: 'integer', unit: 'plain', range: { min: 1, min_exclusive: false, max: 65_535, max_exclusive: false } }, 8935)).toBeNull()
+    expect(sliderScale({ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 86_400, max_exclusive: false } }, 60)).toBeNull()
+  })
+
+  // A drag to either end writes that bound, which an exclusive bound refuses.
+  it('gives no slider to a range with an exclusive bound', () => {
+    expect(sliderScale(float(0, 1), 0.5)).not.toBeNull()
+    expect(sliderScale({ type: 'float', unit: 'multiple', range: { min: 0, min_exclusive: false, max: 1, max_exclusive: true } }, 0.5)).toBeNull()
+    expect(sliderScale({ type: 'float', unit: 'multiple', range: { min: 0, min_exclusive: true, max: 1, max_exclusive: false } }, 0.5)).toBeNull()
   })
 })
 
@@ -124,7 +131,7 @@ describe('NumberPicture', () => {
     const onChange = vi.fn()
     const { container } = render(html`
       <${NumberPicture}
-        kind=${{ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60 } }}
+        kind=${{ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60, max_exclusive: false } }}
         current=${10}
         written=${10}
         after=${10}
@@ -152,14 +159,14 @@ describe('NumberPicture', () => {
   it('draws nothing for bytes or an open range that does not repeat', () => {
     const bytes = render(html`
       <${NumberPicture}
-        kind=${{ type: 'integer', unit: 'bytes', range: { min: 1, min_exclusive: false, max: 1_073_741_824 } }}
+        kind=${{ type: 'integer', unit: 'bytes', range: { min: 1, min_exclusive: false, max: 1_073_741_824, max_exclusive: false } }}
         current=${1} written=${1} after=${1} defaultValue=${1} labelledBy="label" disabled=${false} onChange=${vi.fn()}
       />
     `)
     expect(bytes.container.innerHTML).toBe('')
     const open = render(html`
       <${NumberPicture}
-        kind=${{ type: 'float', unit: 'seconds', range: { min: 0, min_exclusive: true, max: null } }}
+        kind=${{ type: 'float', unit: 'seconds', range: { min: 0, min_exclusive: true, max: null, max_exclusive: false } }}
         current=${1} written=${1} after=${1} defaultValue=${1} labelledBy="label" disabled=${false} onChange=${vi.fn()}
       />
     `)
@@ -170,7 +177,7 @@ describe('NumberPicture', () => {
   it('draws no slider while the field holds no number', () => {
     const { container } = render(html`
       <${NumberPicture}
-        kind=${{ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60 } }}
+        kind=${{ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60, max_exclusive: false } }}
         current=${null} written=${null} after=${null} defaultValue=${10}
         labelledBy="label" disabled=${false} onChange=${vi.fn()}
       />
@@ -179,7 +186,7 @@ describe('NumberPicture', () => {
   })
 
   it('draws no slider for a value outside its range', () => {
-    const kind = { type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60 } } as const
+    const kind = { type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60, max_exclusive: false } } as const
     for (const value of [0, 90]) {
       const { container, unmount } = render(html`
         <${NumberPicture}
@@ -196,7 +203,7 @@ describe('NumberPicture', () => {
   it('draws what the server uses after the save, not what the file holds', () => {
     const { container } = render(html`
       <${NumberPicture}
-        kind=${{ type: 'integer', unit: 'seconds_between', range: { min: 1, min_exclusive: false, max: null } }}
+        kind=${{ type: 'integer', unit: 'seconds_between', range: { min: 1, min_exclusive: false, max: null, max_exclusive: false } }}
         current=${300} written=${60} after=${300} defaultValue=${300}
         labelledBy="label" disabled=${false} onChange=${vi.fn()}
       />
@@ -209,7 +216,7 @@ describe('NumberPicture', () => {
     const onChange = vi.fn()
     const { container } = render(html`
       <${NumberPicture}
-        kind=${{ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60 } }}
+        kind=${{ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60, max_exclusive: false } }}
         current=${60} written=${60} after=${60} defaultValue=${10}
         labelledBy="label" disabled=${false} onChange=${onChange}
       />
@@ -227,7 +234,7 @@ describe('NumberPicture', () => {
 describe('changeValueText', () => {
   it('reads a number in its unit on the change cards', () => {
     const field = {
-      kind: { type: 'integer', unit: 'seconds_between', range: { min: null, min_exclusive: false, max: null } },
+      kind: { type: 'integer', unit: 'seconds_between', range: { min: null, min_exclusive: false, max: null, max_exclusive: false } },
       secret: false,
     } as unknown as ConfigFieldSpec
     expect(changeValueText(field, 300)).toBe(formatSeconds(300))

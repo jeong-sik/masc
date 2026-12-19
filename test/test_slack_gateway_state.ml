@@ -237,9 +237,9 @@ let test_user_only_narrows_an_app_mention () =
                ; ts = "1"; bot_id = None; files = []; team_id = None; sender_team_id = None
                })))
   in
-  check bool "another person's mention starts no turn" false
-    (List.mem "emit_event" (effects ~policy:(S.User_only "UOWNER") ~user:"U9"));
-  check bool "the named person's mention does" true
+  check (list string) "another person's mention is only acknowledged" [ "send_ack" ]
+    (effects ~policy:(S.User_only "UOWNER") ~user:"U9");
+  check bool "the named person's mention starts a turn" true
     (List.mem "emit_event" (effects ~policy:(S.User_only "UOWNER") ~user:"UOWNER"))
 
 (* The writer's own workspace, which a Slack link is found by: [user_team]
@@ -1045,6 +1045,13 @@ let test_user_only_still_narrows_a_direct_message () =
   in
   check (list string) "another person's DM is recorded, not answered"
     [ "emit_ambient" ] effects
+
+(* The message copy of a channel mention carries what the app_mention copy
+   leaves out under [User_only]: another person's mention is recorded. *)
+let test_user_only_records_another_persons_mention () =
+  check (list string) "the message copy is ambient" [ "emit_ambient" ]
+    (step_wire ~policy:(S.User_only "UOWNER")
+       (wire_message ~channel_type:"channel" ~user:"U9" ~text:"<@UBOT> hi" ()))
 
 let test_channel_message_still_needs_a_mention () =
   let effects =
@@ -1893,6 +1900,8 @@ let () =
             test_direct_message_starts_a_turn_without_a_mention
         ; test_case "user_only still narrows a DM" `Quick
             test_user_only_still_narrows_a_direct_message
+        ; test_case "user_only records another person's mention" `Quick
+            test_user_only_records_another_persons_mention
         ; test_case "a channel message still needs a mention" `Quick
             test_channel_message_still_needs_a_mention
         ; test_case "a thread reply is the host's call under mention_or_thread" `Quick

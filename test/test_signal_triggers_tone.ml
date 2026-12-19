@@ -45,10 +45,38 @@ let to_hex bytes =
 let sha256 bytes = Digestif.SHA256.(to_hex (digest_string bytes))
 let key_exn name = match S.Tone.key_of_string name with Some key -> key | None -> Alcotest.failf "key %S" name
 
-(* round(x) of CPython for the sine helper: half to even. *)
+(* round(x) of CPython for the synthesizers: half to even. *)
 let round_half_even x =
   let rounded = Float.round x in
   if Float.abs (x -. rounded) = 0.5 then 2.0 *. Float.round (x /. 2.0) else rounded
+
+let full_scale = 32767.0
+
+(* synthesize_dtmf_pcm16 of detectors.py, the test tone of the Python
+   tests: no bridge path called it. [int(sample_rate * duration)] samples
+   of the key's two tones, each of [amplitude] full scale, rounded half to
+   even and clamped. [None] where Python raised: the count not finite or
+   below 0, or a sample not finite. *)
+let synthesize_dtmf ~sample_rate ~duration ~amplitude key =
+  let count = Float.of_int sample_rate *. duration in
+  if not (Float.is_finite count && count > -1.0) then None
+  else begin
+    let count = Float.to_int count and low, high = S.Tone.frequencies key and rate = Float.of_int sample_rate in
+    let out = Bytes.create (2 * count) in
+    let rec go index =
+      if index = count then Some (Bytes.to_string out)
+      else begin
+        let at = Float.of_int index in
+        let tone frequency = sin (2.0 *. Float.pi *. frequency *. at /. rate) in
+        let scaled = amplitude *. (tone low +. tone high) *. full_scale in
+        if not (Float.is_finite scaled) then None
+        else begin
+          Bytes.set_int16_le out (2 * index) (Float.to_int (Float.max (-32768.0) (Float.min full_scale (round_half_even scaled))));
+          go (index + 1)
+        end
+      end in
+    go 0
+  end
 
 let pcm_of_samples samples =
   let out = Bytes.create (2 * List.length samples) in
@@ -76,8 +104,7 @@ let noise ~seed ~count ~scale =
 let rec build recipe =
   match items recipe with
   | `String "dtmf" :: [ key; rate; duration; amplitude ] ->
-    Option.get
-      (S.Tone.synthesize_dtmf ~sample_rate:(int rate) ~duration:(number duration) ~amplitude:(number amplitude) (key_exn (text key)))
+    Option.get (synthesize_dtmf ~sample_rate:(int rate) ~duration:(number duration) ~amplitude:(number amplitude) (key_exn (text key)))
   | `String "sine" :: [ hz; rate; duration; amplitude ] ->
     sine ~hz:(number hz) ~rate:(int rate) ~duration:(number duration) ~amplitude:(number amplitude)
   | `String "noise" :: [ seed; count; scale ] -> noise ~seed:(int seed) ~count:(int count) ~scale:(int scale)
@@ -145,7 +172,7 @@ let test_synth () =
     let name = text (field "key" v) and rate = int (field "rate" v) in
     let duration = float_of (field "duration" v) and amplitude = float_of (field "amplitude" v) in
     let what = Printf.sprintf "%S %d %h %h" name rate duration amplitude in
-    let got = Option.bind (S.Tone.key_of_string name) (S.Tone.synthesize_dtmf ~sample_rate:rate ~duration ~amplitude) in
+    let got = Option.bind (S.Tone.key_of_string name) (synthesize_dtmf ~sample_rate:rate ~duration ~amplitude) in
     match optional "sha256" v with
     | `String digest ->
       let pcm = match got with Some pcm -> pcm | None -> Alcotest.failf "%s: refused" what in
@@ -210,26 +237,31 @@ let test_analyze () =
     (items (field "analyze" cases));
   if !skipped > 0 then Printf.printf "skipped %d hits that move with this libm's last bits\n" !skipped
 
+let detector_reason = function
+  | S.Tone.Bad_sample_rate _ -> "bad_sample_rate"
+  | Rate_below_a_frame _ -> "rate_below_a_frame"
+  | Nothing_to_detect -> "nothing_to_detect"
+  | Unheard_dtmf _ -> "unheard_dtmf"
+  | Unheard_target _ -> "unheard_target"
+  | Unreachable_peak _ -> "unreachable_peak"
+
 let test_refused () =
   List.iter (fun v ->
     let config = field "detector" v in
-    let got =
-      match detector_of config with
-      | Ok _ -> "accepted"
-      | Error (S.Tone.Bad_sample_rate _) -> "rate"
-      | Error (Unheard_target _) -> "target"
-      | Error (Unreachable_peak _) -> "peak" in
-    let want =
-      if int (field "rate" config) <= 0 then "rate"
-      else match optional "target_hz" config with `Null -> "peak" | _ -> "target" in
-    Alcotest.(check string) (Yojson.Safe.to_string config) want got)
+    let got = match detector_of config with Ok _ -> "accepted" | Error e -> detector_reason e in
+    Alcotest.(check string) (Yojson.Safe.to_string config) (text (field "reason" v)) got)
     (items (field "refused" (Lazy.force fixture)))
 
+(* A frame holds two samples or more: a rate below that is refused. *)
 let test_frame_bytes () =
   List.iter (fun v ->
     let rate = int (field "rate" v) in
-    let detector = Result.get_ok (S.Tone.detector rate) in
-    Alcotest.(check (option int)) (string_of_int rate) (match field "bytes" v with `Null -> None | b -> Some (int b)) (S.Tone.frame_bytes detector))
+    let got =
+      match S.Tone.detector ~peak_db:0.0 rate with
+      | Ok detector -> Some (S.Tone.frame_bytes detector)
+      | Error (Rate_below_a_frame _) -> None
+      | Error e -> Alcotest.failf "%d: %s" rate (detector_reason e) in
+    Alcotest.(check (option int)) (string_of_int rate) (match field "bytes" v with `Null -> None | b -> Some (int b)) got)
     (items (field "frame_bytes" (Lazy.force fixture)))
 
 (* run_audio_frequency_watcher on a stream: frames of frame_bytes, a clock
@@ -238,7 +270,7 @@ let test_runs () =
   List.iter (fun v ->
     let name = text (field "name" v) in
     let detector = Result.get_ok (detector_of (field "detector" v)) in
-    let size = Option.get (S.Tone.frame_bytes detector) in
+    let size = S.Tone.frame_bytes detector in
     let stream = String.concat "" (List.map build (items (field "frames" v))) in
     let rec go offset clock cooldown signals =
       if offset + size > String.length stream then (List.rev signals, List.length clock)

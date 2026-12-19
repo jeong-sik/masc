@@ -1,8 +1,7 @@
 (** Tones in 16-bit audio: the Goertzel detector of [detectors.py]
     ([pcm16_to_floats], [goertzel_power], [rms_dbfs], [FrequencyHit],
-    [GoertzelFrequencyDetector]), its test tone [synthesize_dtmf_pcm16],
-    and what [run_audio_frequency_watcher] of [bridge.py] did with a hit.
-    Capturing audio stays with the caller.
+    [GoertzelFrequencyDetector]) and what [run_audio_frequency_watcher]
+    of [bridge.py] did with a hit. Capturing audio stays with the caller.
 
     Floats are computed as Python computed them: the same operations in
     the same order, each product rounded before it is added (no fused
@@ -25,15 +24,6 @@ val key_to_string : key -> string
 val frequencies : key -> float * float
 (** The row and column tones in Hz: 697, 770, 852 or 941, and 1209, 1336,
     1477 or 1633. *)
-
-val synthesize_dtmf : ?sample_rate:int -> ?duration:float -> ?amplitude:float -> key -> string option
-(** [synthesize_dtmf_pcm16]: [int(sample_rate * duration)] samples
-    (defaults 16,000 Hz and 0.1 s) of the two tones, each of [amplitude]
-    (default 0.4) full scale, little-endian 16-bit, rounded half to even
-    and clamped. [None] where Python raised: the count not finite or
-    below 0, or a sample not finite. A count past
-    [Sys.max_string_length / 2] is [None] too, where Python ran out of
-    memory. *)
 
 (** {1 The detector's arithmetic} *)
 
@@ -63,6 +53,13 @@ type detector
 
 type detector_error =
   | Bad_sample_rate of int  (** Not positive, as Python refused. *)
+  | Rate_below_a_frame of int
+      (** Below 20 Hz: 100 ms holds fewer than two samples, and the
+          watcher refused to start. *)
+  | Nothing_to_detect  (** No DTMF, no target and no peak. *)
+  | Unheard_dtmf of int
+      (** A rate of 3,266 Hz or less: the 1633 Hz column is not below half
+          of it, so keys A to D never made a hit. *)
   | Unheard_target of float
       (** Not strictly between 0 and half the sample rate, or NaN: its
           power is always 0, so it never made a hit. *)
@@ -73,15 +70,17 @@ type detector_error =
 val detector : ?target_hz:float -> ?dtmf:bool -> ?peak_db:float -> int -> (detector, detector_error) result
 (** [GoertzelFrequencyDetector(sample_rate=..., target_hz=...,
     dtmf=..., peak_db=...)] with the thresholds the bridge left at their
-    defaults: a tone needs -35 dBFS and an energy ratio of 0.25.
+    defaults: a tone needs -35 dBFS and an energy ratio of 0.25. The
+    reasons are checked in the order {!detector_error} lists them.
 
-    Differs from Python on purpose: a target or a peak that can never make
-    a hit is refused, and the detector's other parts with it. Python ran
-    with it and never reported it. *)
+    Differs from Python on purpose: a detector with nothing to detect, or
+    a part that can never make a hit, is refused, and its other parts
+    with it. Python ran with it and never reported it. *)
 
 val sample_rate : detector -> int
 
-type hit =
+(* Only {!analyze} makes one: its numbers are finite. *)
+type hit = private
   | Dtmf of { rms_db : float; energy_ratio : float; key : key }
   | Frequency of { rms_db : float; target_hz : float; energy_ratio : float }
   | Peak of { rms_db : float }
@@ -112,11 +111,11 @@ val signal : hit -> Signal_kind.t * (string * Yojson.Safe.t) list
 
 (** {1 The watcher} *)
 
-val frame_bytes : detector -> int option
+val frame_bytes : detector -> int
 (** The bytes the watcher read as one frame: 100 ms of samples,
-    [int(sample_rate * 0.1) * 2]. [None] below two samples, where the
-    watcher refused to start. A stream that ended in the middle of a frame
-    ended the watcher; that last part was not analyzed. *)
+    [int(sample_rate * 0.1) * 2], at least two samples. A stream that
+    ended in the middle of a frame ended the watcher; that last part was
+    not analyzed. *)
 
 type cooldown
 (** When the watcher last reported a hit. A value; {!admit} gives the next

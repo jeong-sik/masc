@@ -70,45 +70,23 @@ let frequencies key =
    into one fused multiply-add, which rounds once where Python rounded
    twice. *)
 let product a b = Sys.opaque_identity (a *. b)
-let full_scale = 32767.0
-let lowest_sample = -32768.0
-
-(* round(x) for a float: half to even, as CPython's float.__round__. *)
-let round_half_even x =
-  let rounded = Float.round x in
-  if Float.abs (x -. rounded) = 0.5 then 2.0 *. Float.round (x /. 2.0) else rounded
-
-let synthesize_dtmf ?(sample_rate = 16000) ?(duration = 0.1) ?(amplitude = 0.4) key =
-  let count = Float.of_int sample_rate *. duration in
-  if not (Float.is_finite count && count > -1.0 && count < Float.of_int (Sys.max_string_length / 2)) then None
-  else begin
-    let count = Float.to_int count and low, high = frequencies key and rate = Float.of_int sample_rate in
-    let out = Bytes.create (2 * count) in
-    let rec go index =
-      if index = count then Some (Bytes.to_string out)
-      else begin
-        let at = Float.of_int index in
-        let tone frequency = sin (2.0 *. Float.pi *. frequency *. at /. rate) in
-        let scaled = amplitude *. (tone low +. tone high) *. full_scale in
-        if not (Float.is_finite scaled) then None
-        else begin
-          Bytes.set_int16_le out (2 * index)
-            (Float.to_int (Float.max lowest_sample (Float.min full_scale (round_half_even scaled))));
-          go (index + 1)
-        end
-      end in
-    go 0
-  end
-
 let pcm_scale = 32768.0
-let samples pcm = Array.init (String.length pcm / 2) (fun index -> Float.of_int (String.get_int16_le pcm (2 * index)) /. pcm_scale)
+let bytes_per_sample = 2
+
+let samples pcm =
+  Array.init (String.length pcm / bytes_per_sample) (fun index ->
+    Float.of_int (String.get_int16_le pcm (bytes_per_sample * index)) /. pcm_scale)
 
 (* Python's max(a, b): [a] unless [b] is strictly greater. *)
 let py_max a b = if b > a then b else a
 
+(* Strictly between 0 and half the rate: a frequency the samples can hold.
+   False for NaN. *)
+let heard ~sample_rate hz = hz > 0.0 && hz < Float.of_int sample_rate /. 2.0
+
 let goertzel_power samples ~sample_rate target =
   let count = Array.length samples and rate = Float.of_int sample_rate in
-  if count < 2 || sample_rate <= 0 || target <= 0.0 || target >= rate /. 2.0 then 0.0
+  if count < 2 || sample_rate <= 0 || not (heard ~sample_rate target) then 0.0
   else begin
     let coefficient = 2.0 *. cos (2.0 *. Float.pi *. target /. rate) in
     let rec go index previous before =
@@ -141,21 +119,38 @@ let mean_square samples =
 
 let silence_db = -120.0
 let silence_energy = 1e-12
-let level_of energy = if energy <= silence_energy then silence_db else 10.0 *. log10 energy
+let decibels_per_decade = 10.0
+let level_of energy = if energy <= silence_energy then silence_db else decibels_per_decade *. log10 energy
 let rms_dbfs samples = if Array.length samples = 0 then silence_db else level_of (mean_square samples)
 
-type detector = { rate : int; target : float option; dtmf : bool; peak : float option }
+type detector = { rate : int; target : float option; dtmf : bool; peak : float option; frame_bytes : int }
 
-type detector_error = Bad_sample_rate of int | Unheard_target of float | Unreachable_peak of float
+type detector_error =
+  | Bad_sample_rate of int
+  | Rate_below_a_frame of int
+  | Nothing_to_detect
+  | Unheard_dtmf of int
+  | Unheard_target of float
+  | Unreachable_peak of float
 
 let full_scale_db = 0.0
+let frame_seconds = 0.1
+let min_frame_bytes = 4
+
+(* int(sample_rate * 0.1) * 2, as the watcher read a frame. *)
+let frame_bytes_at sample_rate = bytes_per_sample * Float.to_int (Float.of_int sample_rate *. frame_seconds)
+let dtmf_heard sample_rate = Array.for_all (heard ~sample_rate) rows && Array.for_all (heard ~sample_rate) columns
 
 let detector ?target_hz ?(dtmf = false) ?peak_db sample_rate =
+  let frame_bytes = frame_bytes_at sample_rate in
   match (target_hz, peak_db) with
   | _, _ when sample_rate <= 0 -> Error (Bad_sample_rate sample_rate)
-  | Some hz, _ when not (hz > 0.0 && hz < Float.of_int sample_rate /. 2.0) -> Error (Unheard_target hz)
+  | _, _ when frame_bytes < min_frame_bytes -> Error (Rate_below_a_frame sample_rate)
+  | None, None when not dtmf -> Error Nothing_to_detect
+  | _, _ when dtmf && not (dtmf_heard sample_rate) -> Error (Unheard_dtmf sample_rate)
+  | Some hz, _ when not (heard ~sample_rate hz) -> Error (Unheard_target hz)
   | _, Some db when Float.is_nan db || db > full_scale_db -> Error (Unreachable_peak db)
-  | (Some _ | None), (Some _ | None) -> Ok { rate = sample_rate; target = target_hz; dtmf; peak = peak_db }
+  | (Some _ | None), (Some _ | None) -> Ok { rate = sample_rate; target = target_hz; dtmf; peak = peak_db; frame_bytes }
 
 let sample_rate detector = detector.rate
 
@@ -167,6 +162,11 @@ type hit =
 let min_rms_db = -35.0
 let min_energy_ratio = 0.25
 let dominance = 3.0
+
+(* A pure tone's power over the squared sample count is a quarter of its
+   squared amplitude, and its mean square a half: twice the one over the
+   other is 1. *)
+let tone_share = 2.0
 
 (* max(scores, key=...): the first of the strongest. *)
 let strongest powers =
@@ -183,7 +183,7 @@ let dtmf_hit samples ~rate ~energy ~level =
   let column_powers = Array.map (goertzel_power samples ~sample_rate:rate) columns in
   let row = strongest row_powers and column = strongest column_powers in
   let row_power = row_powers.(row) and column_power = column_powers.(column) in
-  let ratio = 2.0 *. (row_power +. column_power) /. energy in
+  let ratio = tone_share *. (row_power +. column_power) /. energy in
   if
     row_power > 0.0 && column_power > 0.0 && ratio >= min_energy_ratio
     && row_power > second row_powers *. dominance
@@ -192,7 +192,7 @@ let dtmf_hit samples ~rate ~energy ~level =
   else None
 
 let target_hit samples ~rate ~energy ~level target_hz =
-  let ratio = 2.0 *. goertzel_power samples ~sample_rate:rate target_hz /. energy in
+  let ratio = tone_share *. goertzel_power samples ~sample_rate:rate target_hz /. energy in
   if ratio >= min_energy_ratio then Some (Frequency { rms_db = level; target_hz; energy_ratio = ratio }) else None
 
 (* Python also asked for two samples and a mean square above 1e-12 before
@@ -230,12 +230,7 @@ let hit_fields hit =
   | Peak { rms_db } -> [ ("mode", `String "peak"); rms rms_db ]
 
 let signal hit = (Signal_kind.Audio_freq, hit_fields hit)
-let frame_seconds = 0.1
-let min_frame_bytes = 4
-
-let frame_bytes detector =
-  let bytes = 2 * Float.to_int (Float.of_int detector.rate *. frame_seconds) in
-  if bytes < min_frame_bytes then None else Some bytes
+let frame_bytes detector = detector.frame_bytes
 
 type cooldown = float
 

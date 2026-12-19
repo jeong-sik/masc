@@ -43,6 +43,9 @@ Running the table:
   them: the tool's `theme` and `ruleset` inputs list them. `then` says what
   follows once it ends. One campaign is played at a time, and it keeps the
   ruleset it opened with.
+- `trpg_table` also answers `campaigns`, the last campaigns' tallies with the
+  last first, and `opens_next`. A campaign's `result` is null while it is
+  played; once it ended it says how, its score and whether the next opens.
 - `trpg_resolve` closes the round and asks for the next scene. Call it once
   every character that will act has declared. Pass the `round` from `trpg_table`.
   The scene waits for the

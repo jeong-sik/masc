@@ -34,7 +34,8 @@ val is_enabled : unit -> bool
 (** [true] iff {!connector_state} is [Enabled]. *)
 
 (** Installed from the resolved runtime.toml during server bootstrap, before
-    any connector starts. Missing [slack.enabled] preserves [Enabled]. *)
+    any connector starts. A workspace file without [slack.enabled] takes the
+    value this build's config/runtime.toml holds. *)
 val configure_connector : connector_state -> unit
 
 (** Operator-facing configuration reason, without credential values. *)
@@ -82,3 +83,8 @@ val upload_timeout_toml_key : string
 (** Seconds each request of a Slack file upload may take, from
     [slack_files.upload_timeout_sec] in runtime.toml (more than zero). *)
 val upload_timeout_sec : unit -> float
+
+val poll_interval_min_sec : int
+(** The shortest [slack.poll_interval_sec] the polling lane accepts. A shorter
+    cadence spends Slack's [conversations.history] budget. The lane, the
+    dashboard's save check and the settings schema all read it here. *)

@@ -31,8 +31,9 @@ val is_enabled : unit -> bool
 
 val configure_connector : connector_state -> unit
 (** Installed from the resolved [runtime.toml] during server bootstrap, before
-    the gateway starts, and updated live on hot-toggle. Missing [telegram.enabled]
-    preserves [Enabled]. *)
+    the gateway starts, and updated live on hot-toggle. A workspace file
+    without [telegram.enabled] takes the value this build's config/runtime.toml
+    holds. *)
 
 val unavailable_reason_of_state : connector_state -> string option
 (** Describe a captured state without reading the live toggle again. *)

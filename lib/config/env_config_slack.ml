@@ -121,3 +121,5 @@ let bot_token_opt () =
      | Some (_, bot_token) -> Some bot_token
      | None -> Sys.getenv_opt "SLACK_BOT_TOKEN" |> trim_opt)
 ;;
+
+let poll_interval_min_sec = 60

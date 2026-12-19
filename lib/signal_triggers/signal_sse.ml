@@ -7,20 +7,19 @@ let default_name = "message"
 type data = Json of Yojson.Safe.t | Text of string
 type event = { name : string; id : string option; data : data }
 
-type parser = {
-  last_event_id : string option;
-  retry_ms : int option;
-  name : string;
-  lines : string list;  (* data lines, newest first *)
-  data_bytes : int;
-  oversized : bool;
-}
+(* The event's data so far: its lines, newest first, with their bytes and a
+   newline each; or dropped, once they passed max_data_bytes or a line past
+   max_line_bytes fell in the event. *)
+type gathered = Lines of { lines : string list; bytes : int } | Dropped
 
-let parser = { last_event_id = None; retry_ms = None; name = default_name; lines = []; data_bytes = 0; oversized = false }
+type parser = { last_event_id : string option; retry_ms : int option; name : string; gathered : gathered }
+
+let no_data = Lines { lines = []; bytes = 0 }
+let parser = { last_event_id = None; retry_ms = None; name = default_name; gathered = no_data }
 let last_event_id parser = parser.last_event_id
 let retry_ms parser = parser.retry_ms
-let reset_event parser = { parser with name = default_name; lines = []; data_bytes = 0; oversized = false }
-let mark_oversized parser = { parser with oversized = true; lines = [] }
+let reset_event parser = { parser with name = default_name; gathered = no_data }
+let mark_oversized parser = { parser with gathered = Dropped }
 
 (* str.rstrip("\r\n") *)
 let without_line_end line =
@@ -43,10 +42,9 @@ let field_and_value line =
     (String.sub line 0 colon, if String.starts_with ~prefix:" " value then String.sub value 1 (String.length value - 1) else value)
 
 let dispatch parser =
-  match parser.lines with
-  | [] -> (reset_event parser, None)
-  | _ :: _ when parser.oversized -> (reset_event parser, None)
-  | _ :: _ as lines ->
+  match parser.gathered with
+  | Dropped | Lines { lines = []; bytes = _ } -> (reset_event parser, None)
+  | Lines { lines; bytes = _ } ->
     let joined = String.concat "\n" (List.rev lines) in
     let data = match Signal_json.of_string joined with Ok value -> Json value | Error _ -> Text joined in
     (reset_event parser, Some { name = parser.name; id = parser.last_event_id; data })
@@ -58,11 +56,12 @@ let feed_line parser raw =
   else
     match field_and_value line with
     | "event", value -> ({ parser with name = (if String.length value = 0 then default_name else value) }, None)
-    | "data", value ->
-      let data_bytes = parser.data_bytes + String.length value + 1 in
-      if data_bytes > max_data_bytes then ({ (mark_oversized parser) with data_bytes }, None)
-      else if parser.oversized then ({ parser with data_bytes }, None)
-      else ({ parser with data_bytes; lines = value :: parser.lines }, None)
+    | "data", value -> (
+      match parser.gathered with
+      | Dropped -> (parser, None)
+      | Lines { lines; bytes } ->
+        let bytes = bytes + String.length value + 1 in
+        ({ parser with gathered = (if bytes > max_data_bytes then Dropped else Lines { lines = value :: lines; bytes }) }, None))
     | "id", value when String.length value <= max_id_length && String.for_all is_printable_ascii value ->
       ({ parser with last_event_id = Some value }, None)
     | "retry", value when String.length value > 0 && String.for_all is_ascii_digit value ->

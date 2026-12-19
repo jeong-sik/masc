@@ -351,6 +351,10 @@ added and removed:
   with 409 unless an account is signed in on the home. It then writes the rows
   `host-accounts/add` writes for a login. Both additions check inside the
   config write lock that the home is still on disk: 409 when a removal took it.
+  Every refusal of either addition carries `"code": "runtime_config_not_written"`,
+  whatever its status: the route refused before it replaced runtime.toml. A
+  5xx without that code came from outside the route, so whether the rows
+  landed is unknown until the file is read again.
 - `POST /api/v1/setup/host-accounts/unused/remove` takes exactly `client` and
   `account_id`. It holds the home's login key, so a login running on the home
   refuses the removal with 409. Inside the config write lock the home must

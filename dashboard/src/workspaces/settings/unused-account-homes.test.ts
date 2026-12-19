@@ -266,6 +266,38 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
     expect(card?.querySelector('[role="alert"]')?.textContent).toContain('다시 추가하기 전에 목록을 확인하세요')
   })
 
+  it('names an addition the server refused before writing, and does not read the list again', async () => {
+    const server = serve(() => [codexHome], {
+      [`${UNUSED}/add`]: () => jsonResponse(
+        { error: 'The official client could not be started.', code: 'runtime_config_not_written' },
+        503,
+      ),
+    })
+    mount()
+    const codex = await vi.waitFor(() => {
+      const found = row(container, 'codex/codex-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    button(codex, 'unused-account-home-add')!.click()
+    const picker = await vi.waitFor(() => {
+      const group = container.querySelector<HTMLElement>('[data-testid="host-account-models"]')
+      expect(group?.querySelectorAll('input[type="checkbox"]').length).toBe(2)
+      return group!
+    })
+    fireEvent.click(picker.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[0]!)
+    const add = button(picker, 'host-account-add')!
+    await vi.waitFor(() => expect(add.disabled).toBe(false))
+    const readsBefore = server.listReads
+    add.click()
+
+    const card = container.querySelector('[data-testid="unused-account-homes"]')
+    await vi.waitFor(() =>
+      expect(card?.querySelector('[role="alert"]')?.textContent).toBe('계정 추가 실패: The official client could not be started.'))
+    expect(server.listReads).toBe(readsBefore)
+    expect(row(container, 'codex/codex-login-1')).not.toBeNull()
+  })
+
   it('keeps a failed removal\'s reason after its folder leaves the list', async () => {
     let homes: readonly unknown[] = [claudeHome]
     serve(() => homes, {

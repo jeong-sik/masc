@@ -3,6 +3,11 @@
     models offered for it, and the runtime.toml rows that declare it with the
     models chosen ({!Runtime_account_addition}). *)
 
+val refuse : status:Httpun.Status.t -> request:Httpun.Request.t -> Http_reqd.t -> string -> unit
+(** Answers a refused addition: the sentence, with the code
+    [runtime_config_not_written] whatever the [status], since an addition is
+    refused only before runtime.toml is replaced. *)
+
 val setup_error : Server_runtime_setup_actions.error -> Httpun.Status.t * string
 (** The answer for a setup inventory or runtime.toml that could not be used:
     503 for a file or executable that could not be read, 400 for a row this
@@ -29,7 +34,7 @@ val add :
     write lock, with the raw save's validation, and the answer names the
     provider and the runtimes added. A home some provider declares already,
     or a model table of it that runtime.toml declares already, is refused
-    with 409. *)
+    with 409. Every refusal is answered by {!refuse}. *)
 
 val prepare :
   Runtime_client_models.client ->

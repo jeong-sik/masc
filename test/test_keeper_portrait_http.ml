@@ -1158,7 +1158,7 @@ let test_directives_bind_full_workspace_before_effects () =
     check (list string) "workspace refusals create no Keeper files" before_files
       (Sys.readdir (Filename.dirname meta_path) |> Array.to_list |> List.sort String.compare);
     check bool "refused directives never wake a same-name foreign lane" false
-      (Atomic.get foreign.fiber_wakeup);
+      (Keeper_wake_flag.get foreign.fiber_wakeup);
     (* The matching pair still reaches the existing pause/resume owner path. *)
     let matching = ["expected_workspace", expected base root] in
     check int "matching pause applies" 200
@@ -1176,14 +1176,14 @@ let test_directives_bind_full_workspace_before_effects () =
     check bool "owner resumed" false (paused ());
     let local = match Keeper_registry.get ~base_path:config.base_path keeper with
       | Some entry -> entry | None -> fail "local Keeper registry entry disappeared" in
-    Atomic.set local.fiber_wakeup false;
-    Atomic.set foreign.fiber_wakeup false;
+    Keeper_wake_flag.set local.fiber_wakeup false;
+    Keeper_wake_flag.set foreign.fiber_wakeup false;
     check int "matching wakeup applies" 200
       (post ~router ~headers directive (body "wakeup" matching)).status;
     check bool "wake signal reaches the requested workspace" true
-      (Atomic.get local.fiber_wakeup);
+      (Keeper_wake_flag.get local.fiber_wakeup);
     check bool "same-name foreign lane is never signalled" false
-      (Atomic.get foreign.fiber_wakeup)))
+      (Keeper_wake_flag.get foreign.fiber_wakeup)))
 
 let test_purchase_equip_and_remote_portrait () =
   with_router (fun ~config ~fx router ->

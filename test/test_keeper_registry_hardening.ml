@@ -554,23 +554,23 @@ let test_wakeup_running_reports_typed_outcome () =
    | KR.Signaled | KR.Deferred_not_running _ | KR.Deferred_lifecycle _ ->
      fail "missing keeper did not return Deferred_unregistered");
   let running = register "running" in
-  Atomic.set running.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set running.fiber_wakeup false;
   (match
      KR.wakeup_running ~intent:KR.Hitl_resolution ~base_path "running"
    with
-   | KR.Signaled -> check bool "running keeper is signaled" true (Atomic.get running.fiber_wakeup)
+   | KR.Signaled -> check bool "running keeper is signaled" true (Masc.Keeper_wake_flag.get running.fiber_wakeup)
    | KR.Deferred_unregistered | KR.Deferred_not_running _
    | KR.Deferred_lifecycle _ ->
      fail "running keeper was not signaled");
   let offline_meta = make_meta "offline" in
   let offline = KR.register_offline ~base_path offline_meta.name offline_meta in
-  Atomic.set offline.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set offline.fiber_wakeup false;
   (match
      KR.wakeup_running ~intent:KR.Hitl_resolution ~base_path "offline"
    with
    | KR.Deferred_not_running phase ->
      check string "deferred phase is explicit" "offline" (KSM.phase_to_string phase);
-     check bool "offline keeper is not signaled" false (Atomic.get offline.fiber_wakeup)
+     check bool "offline keeper is not signaled" false (Masc.Keeper_wake_flag.get offline.fiber_wakeup)
    | KR.Signaled | KR.Deferred_unregistered | KR.Deferred_lifecycle _ ->
      fail "offline keeper did not return Deferred_not_running")
 ;;
@@ -593,12 +593,12 @@ let test_wakeup_reaches_failing_keeper () =
         | KR.Failure_observed _ -> true
         | KR.No_failure_observed -> false)
    | None -> fail "failing keeper left the registry");
-  Atomic.set failing.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set failing.fiber_wakeup false;
   match KR.wakeup_running ~intent:KR.Hitl_resolution ~base_path "failing" with
   | KR.Signaled ->
     (match KR.get ~base_path "failing" with
      | Some entry ->
-       check bool "failing keeper receives the wake" true (Atomic.get entry.fiber_wakeup)
+       check bool "failing keeper receives the wake" true (Masc.Keeper_wake_flag.get entry.fiber_wakeup)
      | None -> fail "failing keeper left the registry")
   | KR.Deferred_not_running phase ->
     fail ("failing keeper refused the wake: " ^ KSM.phase_to_string phase)
@@ -610,8 +610,8 @@ let test_wakeup_running_exact_preserves_owner_lane () =
   KR.For_testing.clear ();
   let captured = register "exact-owner" in
   let peer = register "exact-peer" in
-  Atomic.set captured.fiber_wakeup false;
-  Atomic.set peer.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set captured.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set peer.fiber_wakeup false;
   (match KR.wakeup_running_exact ~intent:KR.Reactive_signal captured with
    | KR.Exact_wake_signaled -> ()
    | KR.Exact_wake_missing
@@ -620,9 +620,9 @@ let test_wakeup_running_exact_preserves_owner_lane () =
    | KR.Exact_wake_lifecycle_denied _
    | KR.Exact_wake_lifecycle_reserved _ ->
      fail "current exact owner was not signaled");
-  check bool "current exact owner is signaled" true (Atomic.get captured.fiber_wakeup);
-  check bool "peer remains untouched" false (Atomic.get peer.fiber_wakeup);
-  Atomic.set captured.fiber_wakeup false;
+  check bool "current exact owner is signaled" true (Masc.Keeper_wake_flag.get captured.fiber_wakeup);
+  check bool "peer remains untouched" false (Masc.Keeper_wake_flag.get peer.fiber_wakeup);
+  Masc.Keeper_wake_flag.set captured.fiber_wakeup false;
   (match
      KR.update_entry ~base_path "exact-owner" (fun entry ->
        { entry with last_error = Some "immutable record update" })
@@ -638,11 +638,11 @@ let test_wakeup_running_exact_preserves_owner_lane () =
    | KR.Exact_wake_lifecycle_reserved _ ->
      fail "same-lane immutable update changed exact ownership");
   check bool "same lane record update remains signalable" true
-    (Atomic.get captured.fiber_wakeup);
-  Atomic.set captured.fiber_wakeup false;
+    (Masc.Keeper_wake_flag.get captured.fiber_wakeup);
+  Masc.Keeper_wake_flag.set captured.fiber_wakeup false;
   let replacement = register "exact-owner" in
-  Atomic.set replacement.fiber_wakeup false;
-  Atomic.set peer.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set replacement.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set peer.fiber_wakeup false;
   (match KR.wakeup_running_exact ~intent:KR.Reactive_signal captured with
    | KR.Exact_wake_replaced -> ()
    | KR.Exact_wake_signaled
@@ -652,11 +652,11 @@ let test_wakeup_running_exact_preserves_owner_lane () =
    | KR.Exact_wake_lifecycle_reserved _ ->
      fail "stale exact owner did not report replacement");
   check bool "replaced captured lane is not signaled" false
-    (Atomic.get captured.fiber_wakeup);
+    (Masc.Keeper_wake_flag.get captured.fiber_wakeup);
   check bool "replacement lane is not signaled" false
-    (Atomic.get replacement.fiber_wakeup);
+    (Masc.Keeper_wake_flag.get replacement.fiber_wakeup);
   check bool "peer remains untouched after replacement" false
-    (Atomic.get peer.fiber_wakeup)
+    (Masc.Keeper_wake_flag.get peer.fiber_wakeup)
 ;;
 
 let test_wakeup_running_exact_reports_deferred_outcomes () =
@@ -698,7 +698,7 @@ let test_wakeup_running_exact_reports_deferred_outcomes () =
 let test_wakeup_running_exact_respects_lifecycle_owner_and_replacement () =
   KR.For_testing.clear ();
   let captured = register "exact-reserved" in
-  Atomic.set captured.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set captured.fiber_wakeup false;
   let token =
     match
       Reservation.acquire
@@ -725,7 +725,7 @@ let test_wakeup_running_exact_respects_lifecycle_owner_and_replacement () =
           | KR.Exact_wake_lifecycle_denied _ ->
             fail "unowned exact wake crossed lifecycle ownership");
          check bool "reserved captured lane is not signaled" false
-           (Atomic.get captured.fiber_wakeup);
+           (Masc.Keeper_wake_flag.get captured.fiber_wakeup);
          let replacement_meta = make_meta captured.name in
          let replacement =
            match
@@ -738,7 +738,7 @@ let test_wakeup_running_exact_respects_lifecycle_owner_and_replacement () =
            | Ok replacement -> replacement
            | Error _ -> fail "lifecycle owner could not install replacement lane"
          in
-         Atomic.set replacement.fiber_wakeup false;
+         Masc.Keeper_wake_flag.set replacement.fiber_wakeup false;
          (match KR.wakeup_running_exact ~intent:KR.Attention_result captured with
           | KR.Exact_wake_lifecycle_reserved _ -> ()
           | KR.Exact_wake_signaled
@@ -748,10 +748,10 @@ let test_wakeup_running_exact_respects_lifecycle_owner_and_replacement () =
           | KR.Exact_wake_lifecycle_denied _ ->
             fail "exact wake observed an in-transaction replacement");
          check bool "in-transaction replacement is not signaled" false
-           (Atomic.get replacement.fiber_wakeup);
+           (Masc.Keeper_wake_flag.get replacement.fiber_wakeup);
          replacement)
   in
-  Atomic.set replacement.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set replacement.fiber_wakeup false;
   (match KR.wakeup_running_exact ~intent:KR.Attention_result captured with
    | KR.Exact_wake_replaced -> ()
    | KR.Exact_wake_signaled
@@ -761,9 +761,9 @@ let test_wakeup_running_exact_respects_lifecycle_owner_and_replacement () =
    | KR.Exact_wake_lifecycle_reserved _ ->
      fail "post-transaction stale wake did not report replacement");
   check bool "stale lane stays unsignaled after replacement" false
-    (Atomic.get captured.fiber_wakeup);
+    (Masc.Keeper_wake_flag.get captured.fiber_wakeup);
   check bool "replacement lane stays unsignaled" false
-    (Atomic.get replacement.fiber_wakeup)
+    (Masc.Keeper_wake_flag.get replacement.fiber_wakeup)
 ;;
 
 
@@ -915,8 +915,8 @@ let test_nested_keeper_directives_and_event_intake () =
       let nested = KR.For_testing.register ~base_path:child_input name meta in
       check (list string) "nested registration reads the already durable payload"
         [ "before-registration" ] (post_ids (Atomic.get nested.event_queue));
-      Atomic.set parent.fiber_wakeup false;
-      Atomic.set nested.fiber_wakeup false;
+      Masc.Keeper_wake_flag.set parent.fiber_wakeup false;
+      Masc.Keeper_wake_flag.set nested.fiber_wakeup false;
       let module Signal = Masc.Keeper_working_context_signal in
       let module Memory_lane = Masc.Keeper_memory_lane in
       let observed_owner = ref None in
@@ -939,8 +939,8 @@ let test_nested_keeper_directives_and_event_intake () =
       check (option (pair string string))
         "the Working Context wake uses the child memory lane, input and owner"
         (Some (child_input, "Child Keeper")) !observed_owner;
-      check bool "only child receives the live wake" true (Atomic.get nested.fiber_wakeup);
-      check bool "child wake never signals parent" false (Atomic.get parent.fiber_wakeup);
+      check bool "only child receives the live wake" true (Masc.Keeper_wake_flag.get nested.fiber_wakeup);
+      check bool "child wake never signals parent" false (Masc.Keeper_wake_flag.get parent.fiber_wakeup);
       let durable ~base_path =
         match Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:name with
         | Ok queue -> post_ids queue
@@ -1096,13 +1096,13 @@ let test_reactive_wakeup_defers_offline_lane_after_queue_commit () =
          ; payload = Keeper_event_queue.Bootstrap
          }
        in
-       Atomic.set entry.fiber_wakeup false;
+       Masc.Keeper_wake_flag.set entry.fiber_wakeup false;
        Masc.Keeper_keepalive_signal.wakeup_keeper
          ~base_path:dir
          ~stimulus
          meta.name;
        check bool "offline reactive wake flag remains clear" false
-         (Atomic.get entry.fiber_wakeup);
+         (Masc.Keeper_wake_flag.get entry.fiber_wakeup);
        match
          registry_snapshot ~base_path:dir meta.name
          |> Keeper_event_queue.to_list

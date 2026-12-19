@@ -4,7 +4,9 @@
 
     The content type, the path and the query are the bytes of the request
     as Python's [http.server] read them: one character per byte
-    (ISO-8859-1). A raw [é] sent as UTF-8 in a query thus becomes [Ã©], as
+    (ISO-8859-1). The caller splits the request target as Python's
+    [urlsplit] did: it removes tab, CR and LF, and cuts the fragment at
+    [#] before the path and the query come here. A raw [é] sent as UTF-8 in a query thus becomes [Ã©], as
     it did in Python; [%C3%A9] becomes [é]. *)
 
 type value =

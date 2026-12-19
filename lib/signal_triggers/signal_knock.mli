@@ -54,7 +54,8 @@ val looks_like_browser_probe : string -> bool
     starts with an HTTP method and a space ([GET], [POST], [PUT],
     [DELETE], [HEAD], [OPTIONS], [PATCH], [CONNECT], [TRACE]) or with
     [host:] in any case, after any leading [\r] and [\n]. Such a
-    connection is not a knock. *)
+    connection is not a knock. Python looked at the first 64 bytes of the
+    connection only; the caller passes at most those. *)
 
 val signal : protocol -> peer:string -> t -> Signal_kind.t * (string * Yojson.Safe.t) list
 (** The [port_knock] signal for a finished sequence, without

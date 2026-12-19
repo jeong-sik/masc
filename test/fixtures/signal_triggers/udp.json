@@ -100,7 +100,7 @@
 {"listen": "osc", "prefix": "/\u00e9", "hex": "", "signal": null}
 ],
 "differ": [
-{"hex": "3165343030", "python": "format json, data inf", "ocaml": "a number past a float; Python decoded json inf, and json.dumps then refused the payload, so the listener's thread ended", "fields": "{\"format\":\"text\",\"text\":\"1e400\",\"bytes\":5}"},
+{"hex": "3165343030", "python": "format json, data inf", "ocaml": "a number past a float; Python decoded json inf, json.dumps then refused the payload, and the datagram was dropped with a delivery-failed log", "fields": "{\"format\":\"text\",\"text\":\"1e400\",\"bytes\":5}"},
 {"hex": "5b2d31653939395d", "python": "format json, data [-inf]", "ocaml": "a number past a float, as 1e400", "fields": "{\"format\":\"text\",\"text\":\"[-1e999]\",\"bytes\":8}"},
 {"hex": "225c756438303022", "python": "format json, data '\\ud800'", "ocaml": "a \\u escape that leaves a surrogate unpaired has no UTF-8 form", "fields": "{\"format\":\"text\",\"text\":\"\\\"\\\\ud800\\\"\",\"bytes\":8}"},
 {"hex": "7b225c7564633030223a317d", "python": "format json, data {'\\udc00': 1}", "ocaml": "a \\u escape that leaves a surrogate unpaired has no UTF-8 form", "fields": "{\"format\":\"text\",\"text\":\"{\\\"\\\\udc00\\\":1}\",\"bytes\":12}"}

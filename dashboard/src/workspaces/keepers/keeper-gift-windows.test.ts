@@ -1,7 +1,9 @@
 import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { resetObserverStateForTests, startObserverStream, subscribeObserverFrames, viewProvenance } from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperGiftWindows } from './keeper-gift-windows'
 
@@ -15,13 +17,36 @@ function response(keeper: string, gifts: unknown[]) {
   return new Response(JSON.stringify({ keeper, gifts }), { status: 200, headers: { 'content-type': 'application/json' } })
 }
 
+/** Opens a live change stream and returns a function that writes a dataset notice to it. */
+async function openObserver() {
+  let writer!: ReadableStreamDefaultController<Uint8Array>
+  let sequence = 0
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller } })
+  void startObserverStream({
+    autoReconnect: false,
+    fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+  })
+  await waitFor(() => expect(viewProvenance.value).toBe('LIVE SSE'))
+  return async (dataset: string) => {
+    const id = String(++sequence)
+    const delivered = new Promise<void>(resolve => {
+      const unsubscribe = subscribeObserverFrames(frame => {
+        if (frame.id === id) { unsubscribe(); resolve() }
+      })
+    })
+    const data = JSON.stringify({ type: 'workspace_dataset_changed', dataset })
+    writer.enqueue(new TextEncoder().encode(`id: ${id}\nevent: workspace_dataset_changed\ndata: ${data}\n\n`))
+    await act(async () => { await delivered })
+  }
+}
+
 describe('paired gift postcards', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     bumpSessionEpoch()
     authSession.value = makeSignedInSession({ role: 'admin' })
   })
-  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  afterEach(() => { cleanup(); resetObserverStateForTests(); vi.unstubAllGlobals() })
 
   it('reveals the other half only after reading both records for the selected transfer', async () => {
     const requests: string[] = []
@@ -89,6 +114,19 @@ describe('paired gift postcards', () => {
     await waitFor(() => expect(counterReads).toBe(2))
     expect(await view.findByRole('button', { name: '내 창문만 보기' })).toBeTruthy()
     expect((view.getByRole('combobox') as HTMLSelectElement).value).toBe('14')
+  })
+
+  it('reads the gifts again when a notice names the ledger, not the receipt index', async () => {
+    const announce = await openObserver()
+    const get = vi.fn(async () => response('lumen', [{ ...source, seq: 29 }, source]))
+    vi.stubGlobal('fetch', get)
+    const view = render(html`<${KeeperGiftWindows} keeper=${giver} linked=${true} />`)
+    await view.findByRole('combobox', { name: '선물 기록' })
+    expect(get).toHaveBeenCalledTimes(1)
+    await announce('candle_shop_receipts')
+    expect(get).toHaveBeenCalledTimes(1)
+    await announce('candle_ledger')
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
   })
 
   it('rejects a late match after a session change', async () => {

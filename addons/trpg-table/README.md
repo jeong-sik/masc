@@ -157,7 +157,9 @@ campaign's label, and the page reads them with the campaign list
 (`/api/campaigns`). The stream counts how many times the list changed: a
 campaign's label (one that opens or ends), a proposal, a note, or whether the
 next campaign waits for a design. It sends the count in a `list` event, and in
-`table` when it starts again, so a page that was away reads the list again.
+`table` when it starts again, so a page that was away reads the list again when
+the count is not the one it read. A list the page could not read is said under
+the deck until a read of it works.
 
 A campaign is opened under a theme, and its first line keeps the theme.
 The `theme` input of `trpg_open` lists the themes there are.

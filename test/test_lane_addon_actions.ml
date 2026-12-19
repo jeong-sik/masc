@@ -783,6 +783,47 @@ let test_detach_during_a_refused_cleanup_write_runs_its_own_cleanup () =
     await clock (fun () -> phase () = "detached");
     check int "the refused cleanup, then the one the Detach asked for" 2 !stops)))) [false;true]
 
+(* A binding is written only for an instance the manager holds. Once the
+   manager lets an instance go, a configuration pass may delete its record
+   and its receipts after it, and a binding written then would read as an
+   instance that never took a request it ran. A Detach whose cleanup ends at
+   once writes twice: the cleanup its verdict, then the Detach the state it
+   answers with. The writer holds each of those writes back until the test
+   has read whether Inspect still lists the instance as live. *)
+let test_a_binding_is_written_only_while_the_instance_is_held () = with_fixture (fun clock fixture ->
+  let armed = Atomic.make false and waiting = Atomic.make 0 in
+  let gate = Mutex.create () and opened = Condition.create () and passed = ref 0 in
+  (* Runs on the offload system thread, so it blocks with a system mutex. The
+     persistence mutex admits one write at a time, so the turns are in order. *)
+  let writer ~store ~instance_id json =
+    if Atomic.get armed then (
+      let turn = Atomic.fetch_and_add waiting 1 + 1 in
+      Mutex.lock gate;
+      while !passed < turn do Condition.wait opened gate done;
+      Mutex.unlock gate);
+    Store.save_binding_staged store ~instance_id json in
+  let pass turn = Mutex.lock gate; passed := turn; Condition.broadcast opened; Mutex.unlock gate in
+  Runtime.For_testing.with_binding_writer writer (fun () ->
+    let id = attach clock fixture ~acting:false in
+    let seen = ref [] in
+    Atomic.set armed true;
+    Eio.Fiber.first
+      (fun () ->
+        (* The gate opens on every way out of the watcher, a failed read or a
+           cancellation included. A Detach whose write is parked on the system
+           thread cannot be cancelled, so nothing else would end it. *)
+        Fun.protect ~finally:(fun () -> pass max_int) (fun () ->
+          let rec watch turn =
+            await clock (fun () -> Atomic.get waiting >= turn);
+            seen := text "runtime_presence" (inspect fixture id) :: !seen;
+            pass turn;
+            watch (turn + 1) in
+          watch 1))
+      (fun () -> ignore (dispatch fixture Runtime.Detach ["instance_id",str id] |> unwrap));
+    check bool "the Detach wrote the instance's record" true (!seen <> []);
+    check (list string) "every write found the instance held"
+      (List.map (fun _ -> "live") !seen) !seen))
+
 let test_confirmed_receipt_requires_result () = with_fixture (fun clock fixture ->
   let id = attach clock fixture ~acting:true in
   let request_id = "retained-confirmation" in
@@ -1315,6 +1356,8 @@ let () = run "Lane action workflow" ["canonical request identity",[
   test_case "binding publication commits the held observation without rewriting it" `Quick test_binding_publication_commits_the_held_observation;
   test_case "a worker ending during the commit's binding write stays failed" `Quick test_worker_ending_during_the_commit_stays_failed;
   test_case "a Detach during a refused cleanup's write runs its own cleanup" `Quick test_detach_during_a_refused_cleanup_write_runs_its_own_cleanup;
+  test_case "a binding is written only while the instance is held" `Quick
+    test_a_binding_is_written_only_while_the_instance_is_held;
   test_case "persisted confirmation requires its received result without replay" `Quick test_confirmed_receipt_requires_result;
   test_case "queued receipt, normalized dedup and retained output" `Quick test_one_request_one_effect;
   test_case "identity, schema and actor before effect" `Quick test_validation_precedes_effect;

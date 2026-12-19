@@ -111,6 +111,9 @@ type instance_folder = Observation_folder of string | Action_folder of string
     {!instance_key} of its instance id. *)
 val instance_key : string -> string
 (** The name an instance's binding record and folders carry. *)
+val binding_path_of_key : string -> string
+(** The binding record of the instance with that {!instance_key}, relative to
+    {!root}: [binding_path id = binding_path_of_key (instance_key id)]. *)
 val instance_folder_key : instance_folder -> string
 val instance_folder_path : instance_folder -> string
 (** Relative to {!root}. *)

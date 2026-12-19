@@ -344,6 +344,42 @@ server serves.
 the workspace, its `.masc` directory and a symlink to the workspace read the
 same store.
 
+### Lane Add-on action receipts
+
+An action receipt is
+`.masc/lane-addons/actions/<instance digest>/<request ID digest>.json`, and
+the binding record of its instance is
+`.masc/lane-addons/bindings/<instance digest>.json`. A refused receipt's
+`fresh state` line names that binding first, when it exists, and then the
+receipt. A receipt that is missing under a binding reads as a request the
+instance never took, and a Patchbay ledger that was still preparing that
+request's dispatch would then record that the worker was not reached,
+although the worker may have run it. With the binding gone the ledger records
+an unknown outcome instead. Delete the binding before the receipt: a deletion
+that stops halfway leaves the receipt, which the next check refuses again.
+When several receipts of one instance are refused, each line names the same
+binding.
+
+Deleting the binding forgets that instance:
+
+- A server that stops normally and whose cleanup succeeds leaves no worker of
+  it behind. A cleanup that failed is in the server log
+  (`Lane Add-on worker cleanup failed`, `[Shutdown] LANE: ... did not detach`),
+  and the binding is then the only record that names the worker. That worker,
+  and one a server that died left, is cleaned up without the record only where
+  something still looks. A container is found by its labels, in a runtime that
+  a declaration or another binding uses. A host process slot is taken over
+  when the same installation starts again.
+- The binding also says which visibility and runtime own the persistent state
+  of its installation. Until that installation attaches again and saves a new
+  binding, a declaration of the same installation ID under a visibility that
+  does not cover that state, or under another runtime, is not refused. Another
+  binding of that installation keeps the refusal.
+- The instance's other receipts stay until the first configuration pass of
+  the new build removes the folders no binding claims. That pass removes none
+  while the instance ID of a binding cannot be read. A ledger read after the
+  removal records an unknown outcome.
+
 ### Run registries
 
 The exact-lane, fusion, verification and Goal verification run registries drop

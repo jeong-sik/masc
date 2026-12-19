@@ -1016,13 +1016,26 @@ let notify_observation_committed m (e : entry) ~seq ~output_ids =
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn -> Log.Misc.warn "Lane observation committed observer failed instance=%s seq=%d: %s"
           e.instance_id seq (Printexc.to_string exn)
-let persist m e =
+(* Whether the manager holds this entry: [attach_live_entry] puts it in
+   [m.entries] and [release_detached] takes it out. *)
+let holds m e = match Hashtbl.find_opt m.entries e.instance_id with
+  | Some held -> held == e
+  | None -> false
+(* An instance's record belongs to its entry while the manager holds the
+   entry, and to the store afterwards ([release_detached]). [attaching] is
+   the one write before that: [attach_live_entry] saves the first record and
+   only then lets readers see the entry. *)
+let persist ?(attaching = false) m e =
   let committed = ref None in
   let result = Eio.Mutex.use_ro e.persistence_mutex (fun () ->
   (* Capture mutable state on the owning domain after serializing writes.
      The I/O thread sees only the immutable snapshot. Every write, including
      a late one after detach, derives the file from the same state under this
-     mutex, so the last write leaves the record that state calls for. *)
+     mutex, so the last write leaves the record that state calls for.
+     An entry the manager let go writes nothing: a configuration pass may
+     already have deleted its record. This is read under the mutex, where
+     [release_detached] takes the entry out. *)
+  if not (attaching || holds m e) then Ok () else
   let held = e.held in
   let seq, output = match held with Some (seq, output, _, _) -> seq, output | None -> e.seq, e.output in
   if leaves_no_record ~seq ~resource:(Option.map (fun c -> c.worker.resource) e.connection) e.state
@@ -1104,9 +1117,25 @@ let fork_isolated ~sw f =
   try f () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> Log.Misc.error "Lane Add-on background boundary: %s" (Printexc.to_string exn))
+(* Lets a detached entry go. From then on the instance's record belongs to
+   the store: a configuration pass deletes the binding of an instance this
+   process no longer holds when a newer one supersedes it, and its receipts
+   after it ([remove_superseded]). [retained_action] reads a binding with no
+   receipt as an instance that never took the request, so a binding written
+   again after that removal would turn a request the worker ran into one that
+   never reached it. The entry therefore leaves [m.entries] under the
+   persistence mutex: a binding write that began earlier lands first, and
+   [persist] writes nothing for an entry it does not find there. The wait is
+   the persists already queued on that mutex, and it is not cancelled, so
+   every caller lets the entry go as it did when this did not wait. The
+   run and the cleanup of one entry both come here, and the entry is let go
+   once: the second finds it no longer held. *)
 let release_detached m e =
-  if is_detached e.state && not e.running && not e.cleanup_running
-  then (Hashtbl.remove m.entries e.instance_id; wake_dependents m e; m.configuration_nudge ())
+  let let_go = Eio.Cancel.protect (fun () -> Eio.Mutex.use_ro e.persistence_mutex (fun () ->
+    let ended = holds m e && is_detached e.state && not e.running && not e.cleanup_running in
+    if ended then Hashtbl.remove m.entries e.instance_id;
+    ended)) in
+  if let_go then (wake_dependents m e; m.configuration_nudge ())
 let publish_resource lifecycle e resource detail =
   Lane_addon_resource_events.publish lifecycle
     { instance_id = e.instance_id; run_id = e.run_id;
@@ -1230,7 +1259,10 @@ let rec stop_entry ~sw ~backend m e =
              Detaching here means a Detach came after the verdict, while the
              log, the event or the binding write yielded, saw the flag still
              set and started nothing. Its Detaching state is answered by the
-             cleanup it asked for, or its wait for a settled state never ends. *)
+             cleanup it asked for, or its wait for a settled state never ends.
+             A Detach that came while [release_detached] waited found the flag
+             cleared and started its own cleanup; [stop_entry] then starts
+             nothing here. *)
           match e.state with
           | Lifecycle.Detaching _ -> stop_entry ~sw ~backend m e
           | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Failed _ | Lifecycle.Detached _ -> ())
@@ -2716,6 +2748,26 @@ let operator_schema ~config ~access ~instance_id ~expected_incarnation =
   with_operator_connection ~config ~access ~instance_id ~expected_incarnation
     (fun _m _e connection ~admit:_ -> Ok (connection.operator_schema ()))
 
+(* A call whose effect on the worker is unknown ends its instance: nothing
+   more is admitted, the installation turns failed with [detail], and the
+   worker is stopped on the server's switch. A call can end after its
+   instance was detached, since a Detach does not wait for calls in flight.
+   That instance has already ended, its cleanup having reached its verdict,
+   so it is left as it is: it is not turned failed again, and its cleanup
+   does not run a second time. The log line is what the instance's side keeps
+   of that call. The caller gets its own error either way. *)
+let end_after_unknown_effect ~sw m e detail =
+  if is_detached e.state then
+    Log.Misc.warn "Lane Add-on instance %s was already detached when a call ended with an unknown effect: %s"
+      e.instance_id detail
+  else (
+    retire_admission e;
+    e.state <- fail_state e (Lifecycle.Effect_outcome_unknown detail);
+    notify_exports m e;
+    (match persist m e with Ok () -> () | Error error ->
+      Log.Misc.error "Lane Add-on instance %s state after a call with an unknown effect was not saved: %s"
+        e.instance_id error);
+    stop_entry ~sw ~backend:(backend ~store:m.store ~artifact_store:m.artifact_store ()) m e)
 let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments =
   with_operator_connection ~config ~access ~instance_id ~expected_incarnation
     (fun m e connection ~admit ->
@@ -2723,11 +2775,7 @@ let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments 
       let* sw = Option.to_result ~none:Operator_unavailable (Eio_context.get_root_switch_opt ()) in
       let retire () =
         (* No provider error, request or result enters retained lifecycle state. *)
-        retire_admission e;
-        e.state <- fail_state e (Lifecycle.Effect_outcome_unknown "private operator call outcome unknown");
-        notify_exports m e;
-        ignore (persist m e);
-        stop_entry ~sw ~backend:(backend ~store:m.store ~artifact_store:m.artifact_store ()) m e in
+        end_after_unknown_effect ~sw m e "private operator call outcome unknown" in
       e.active_tool_calls <- e.active_tool_calls + 1;
       Fun.protect ~finally:(fun () -> finish_tool_call m e 1) (fun () ->
         try
@@ -2824,12 +2872,7 @@ let call_manager_browser_service m ~access ~(service:browser_service) ~command =
       | Browser_addon_wire.Issue {only_if_idle=true;_} -> ()
       | Browser_addon_wire.Issue {only_if_idle=false;_} ->
         Browser_addon_client.revoke client;
-        retire_admission e;
-        e.state<-fail_state e (Lifecycle.Effect_outcome_unknown "browser call cancelled after dispatch; effect outcome unknown");
-        notify_exports m e;
-        (match persist m e with Ok () -> () | Error detail ->
-          Log.Misc.error "Cancelled browser Add-on state persistence: %s" detail);
-        stop_entry ~sw ~backend:(backend ~store:m.store ~artifact_store:m.artifact_store ()) m e
+        end_after_unknown_effect ~sw m e "browser call cancelled after dispatch; effect outcome unknown"
       | Snapshot|Retire|Upload_stage _|Upload_discard _|Download_claim _|Download_commit _|Download_release _|Poll _|Deliver _|Disconnect _ -> () in
     e.active_tool_calls<-e.active_tool_calls+1;
     Fun.protect ~finally:(fun () -> finish_tool_call m e 1) (fun () ->
@@ -3075,7 +3118,6 @@ let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~pri
       | _ -> Error (Unavailable "Add-on tool connection is unavailable") in
     let* sw = match Eio_context.get_root_switch_opt () with
       | Some sw -> Ok sw | None -> Error (Unavailable "Add-on background owner is unavailable") in
-    let worker_backend = backend ~store:m.store ~artifact_store:m.artifact_store () in
     (* The worker declares, on its private effect port, which exports leave its
        observation as it was; the host cannot see worker-owned state and takes
        that word as it takes the worker's rows. A declared read neither marks
@@ -3142,12 +3184,7 @@ let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~pri
          retire both projections before handing cleanup to the server-owned
          switch. *)
       if !reached then Eio.Cancel.protect (fun () ->
-        retire_admission e;
-        e.state <- fail_state e (Lifecycle.Effect_outcome_unknown "exported tool call cancelled; effect outcome unknown");
-        notify_exports m e;
-        (match persist m e with Ok () -> () | Error detail ->
-          Log.Misc.error "Cancelled Add-on tool state persistence: %s" detail);
-        stop_entry ~sw ~backend:worker_backend m e)
+        end_after_unknown_effect ~sw m e "exported tool call cancelled; effect outcome unknown")
       else (match declared with
         | Lane_addon_call_context.Reads_only -> ()
         | Lane_addon_call_context.May_change -> wake_after_return := true);
@@ -4471,7 +4508,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
      the worker switch, so provider work cannot outlive its worker. *)
   let* _prepared = prepare_sampling_handler ~sw ~store:m.store
     ~instance_id:e.instance_id ~package ~binding in
-  let* () = persist m e in
+  let* () = persist ~attaching:true m e in
   Hashtbl.add m.entries e.instance_id e;
   log_attached ~configuration ~package ~run_id ~instance_id:e.instance_id;
   wake e; run ~sw ~read_browser_document:(read_browser_document m)
@@ -5240,8 +5277,10 @@ type action_reading =
 (* The receipt is read before the binding. [remove_superseded] takes an
    instance's binding before its receipts, so a binding that is on disk after
    a receipt was found missing means the instance never stored one. A
-   receipt file deleted by hand and a binding written again after its removal
-   are outside that order. Read the other way round, a removal between the
+   receipt file deleted by hand while its binding stays is outside that
+   order. A binding written again after its removal would be too, and
+   [persist] writes none for an instance the manager let go
+   ([release_detached]). Read the other way round, a removal between the
    two reads would pass for an instance that never stored one. A
    binding that could not be read shows neither: the open can fail on a path
    that holds no file. *)

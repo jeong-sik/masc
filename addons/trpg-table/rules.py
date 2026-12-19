@@ -101,6 +101,17 @@ class Stakes:
 
 
 @dataclass(frozen=True, slots=True)
+class Points:
+    """What an ended campaign scores: [goal] once when it met its goal,
+    [success] for each successful check and [survivor] for each character
+    still standing (campaign RFC §4.2)."""
+
+    goal: int
+    success: int
+    survivor: int
+
+
+@dataclass(frozen=True, slots=True)
 class Ruleset:
     """A ruleset as rulesets.py read it from its file. `modifiers` holds one
     modifier for each score of `score`, lowest score first. `rules` are the
@@ -119,6 +130,7 @@ class Ruleset:
     scene_hp: Range
     tracks: Tracks
     option: Stakes
+    points: Points
     rules: tuple[str, ...]
 
     def ability(self, ability_id: str) -> Ability | None:

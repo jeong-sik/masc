@@ -98,7 +98,7 @@ class Read(unittest.TestCase):
 
 
 def opened(state: Path) -> Flow:
-    flow = Flow(Campaigns(state), Prompts("You are the game master."), lambda _request: True)
+    flow = Flow(Campaigns(state), Prompts("You are the game master."), lambda _request: True, lambda _lines: None)
     outcome = flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", PARTY, 1.0)
     assert isinstance(outcome, tuple), outcome
     flow.write(outcome)

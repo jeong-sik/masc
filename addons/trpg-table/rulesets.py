@@ -19,14 +19,14 @@ from types import MappingProxyType
 from typing import Mapping
 
 from records import LogError
-from rules import Ability, Deal, Dice, HitPoints, Range, Ruleset, Said, Stakes, Tracks
+from rules import Ability, Deal, Dice, HitPoints, Points, Range, Ruleset, Said, Stakes, Tracks
 from strict import array, integer, keys, obj, text
 
 FOLDER = Path(__file__).resolve().parent / "rulesets"
 INDEX = "index.json"
 # What a ruleset file holds, field by field.
 FIELDS = ("labels", "abilities", "score", "deal", "modifiers", "dice", "hp", "dc", "scene_hp", "tracks", "option",
-          "rules")
+          "points", "rules")
 # A modifier table names each score as JSON names an object's keys: in decimal, one way each.
 WHOLE = re.compile(r"0|-?[1-9][0-9]*")
 
@@ -152,6 +152,19 @@ def _stakes(value: object, label: str) -> Stakes:
     return stakes
 
 
+def _points(value: object, label: str) -> Points:
+    """Three whole numbers, none below 0: a campaign never scores less for
+    meeting its goal, a success or a survivor."""
+    fields = obj(value, label)
+    keys(fields, ("goal", "success", "survivor"), label)
+    points = Points(integer(fields["goal"], f"{label}.goal"), integer(fields["success"], f"{label}.success"),
+                    integer(fields["survivor"], f"{label}.survivor"))
+    for key, worth in (("goal", points.goal), ("success", points.success), ("survivor", points.survivor)):
+        if worth < 0:
+            raise LogError(f"{label}.{key} must be 0 at least")
+    return points
+
+
 def _rules(value: object, label: str) -> tuple[str, ...]:
     rules = tuple(_words(rule, f"{label}[{index}]") for index, rule in enumerate(array(value, label)))
     if not rules:
@@ -181,6 +194,7 @@ def ruleset_of(name: str, value: object) -> Ruleset:
                    dc=_range(fields["dc"], f"{name}.dc"), scene_hp=scene_hp,
                    tracks=_tracks(fields["tracks"], f"{name}.tracks"),
                    option=_stakes(fields["option"], f"{name}.option"),
+                   points=_points(fields["points"], f"{name}.points"),
                    rules=_rules(fields["rules"], f"{name}.rules"))
 
 
@@ -206,6 +220,8 @@ def ruleset_to_json(ruleset: Ruleset) -> dict[str, object]:
         "dc": _range_to_json(ruleset.dc), "scene_hp": _range_to_json(ruleset.scene_hp),
         "tracks": {"goal": ruleset.tracks.goal, "danger": ruleset.tracks.danger, "idle": ruleset.tracks.idle},
         "option": {"gain": _range_to_json(ruleset.option.gain), "danger": _range_to_json(ruleset.option.danger)},
+        "points": {"goal": ruleset.points.goal, "success": ruleset.points.success,
+                   "survivor": ruleset.points.survivor},
         "rules": list(ruleset.rules)}
 
 

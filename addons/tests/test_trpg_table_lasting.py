@@ -68,7 +68,7 @@ class Harness:
     def __init__(self, state: Path, party: tuple[Member, ...] = PARTY, fits: Fits = always):
         self.state = state
         self.party = party
-        self.flow = Flow(Campaigns(state), PROMPTS, fits)
+        self.flow = Flow(Campaigns(state), PROMPTS, fits, lambda _lines: None)
 
     def open(self) -> None:
         outcome = self.flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", self.party, 1.0)
@@ -108,7 +108,7 @@ class Lasting(unittest.TestCase):
         table.narrate(OPENING)
         table.declare("brin")
         before = table.flow.listing()
-        self.assertEqual(Flow(Campaigns(self.state), PROMPTS, always).listing(), before)
+        self.assertEqual(Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None).listing(), before)
         self.assertEqual([r["kind"] for r in before], ["ask"])
 
     def test_a_restarted_worker_lists_the_same_narration_request(self):
@@ -122,7 +122,7 @@ class Lasting(unittest.TestCase):
         before = table.listed("exact_output")
         self.assertEqual([r["kind"] for r in table.flow.listing()], ["exact_output"])
         self.assertEqual(table.flow.listing()[0], before)
-        self.assertEqual(Flow(Campaigns(self.state), PROMPTS, always).listing()[0], before)
+        self.assertEqual(Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None).listing()[0], before)
         self.assertIn('"refused":null', before["messages"][0]["text"])
 
     def test_the_events_of_one_write_are_all_there_or_none_is(self):
@@ -139,7 +139,7 @@ class Lasting(unittest.TestCase):
         self.assertEqual([len(json.loads(line)["events"]) for line in raw.split(b"\n") if line], [2, 2, 1])
         for cut in range(len(raw)):
             path.write_bytes(raw[:cut])
-            fresh = Flow(Campaigns(self.state), PROMPTS, always)
+            fresh = Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)
             current = fresh.table()
             stuck = current is not None and current.ended is None and fresh.listing() == ()
             self.assertFalse(stuck, f"the log cut after {cut} bytes leaves the table waiting for nothing")
@@ -277,7 +277,7 @@ class Lasting(unittest.TestCase):
 
         def narrow(request: dict[str, object]) -> bool:
             return len(json.dumps(request, ensure_ascii=False)) < limit
-        cut = next(r for r in Flow(Campaigns(self.state), PROMPTS, narrow).listing() if r["kind"] == "exact_output")
+        cut = next(r for r in Flow(Campaigns(self.state), PROMPTS, narrow, lambda _lines: None).listing() if r["kind"] == "exact_output")
         self.assertEqual(payload_of(cut)["history"], [])
         self.assertEqual(cut["request_id"], full["request_id"])
         self.assertFalse(narrow(full))
@@ -301,6 +301,7 @@ class Codec(unittest.TestCase):
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),
                 e.RoundClosed(1, 10.5),
                 e.SeatJoined(2, "kiri", "키리", False, SCORES, 11.5),
+                e.ThenSet(Then.STOP, 11.7),
                 *(e.Ended(ending, 12.0) for ending in (
                     GoalMet(), GoalMissed(), PartyDown(), StoppedByOperator(),
                     *(Broken(cause, "왜") for cause in Cause)))]

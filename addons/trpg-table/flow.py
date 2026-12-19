@@ -11,19 +11,20 @@ import hashlib
 import json
 from pathlib import Path
 import random
-from typing import assert_never
+from typing import Callable, assert_never
 
 import narrate as n
 from asks import Choice, decision_ask, decision_questions, operator_ask, operator_questions
 from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, narration_result_of, responses_to)
 from campaign_folders import Campaigns, request_of
-from campaigns import Empty, Open, Over, Play, Playing, State, transition
+from campaigns import Empty, Open, Over, Play, Playing, State, number, opens_next, state_opens_next, transition
 from endings import Broken, Cause, PartyDown, StoppedByOperator, Then, said
 from records import InvalidResult, LogError
 from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS
 from table import Pending, Table, advance, step
+from tally import SHOWN, Tally, tally_of
 from themes import DEFAULT_THEME, THEMES
 import events as e
 
@@ -65,6 +66,8 @@ class Prompts:
 
 Lines = tuple[e.Event, ...]
 Outcome = Lines | Refused
+# Why the worker's replies cannot hold the table some lines leave, or None when they can.
+Holds = Callable[[Lines], str | None]
 
 
 def _digest(*parts: str) -> str:
@@ -124,10 +127,11 @@ def refusal(state: State) -> str:
 
 
 class Flow:
-    def __init__(self, campaigns: Campaigns, prompts: Prompts, fits: n.Fits):
+    def __init__(self, campaigns: Campaigns, prompts: Prompts, fits: n.Fits, holds: Holds):
         self.campaigns = campaigns
         self.prompts = prompts
         self.fits = fits
+        self.holds = holds
 
     def table(self) -> Table | None:
         """The table of the last campaign opened. A log that cannot be read is
@@ -181,6 +185,42 @@ class Flow:
             return Refused("the table asks the operator's seat what it does: answer that question first")
         return (e.Ended(StoppedByOperator(), now),)
 
+    def tallies(self) -> tuple[Tally, ...]:
+        """The tallies of the campaigns opened last, the last first."""
+        return self.campaigns.tallies(SHOWN)
+
+    def opens_next(self) -> bool:
+        """Whether the game master opens the next campaign now, as the proved
+        decision reads it from the state and the then of the campaign opened
+        last."""
+        current = self.campaigns.current()
+        return current.table is not None and state_opens_next(current.table.then, current.state)
+
+    def opens_next_after(self, lines: Lines) -> bool:
+        """The same once [lines] are written: only lines that end the campaign
+        can open the next."""
+        after = self.table_after(lines)
+        return after.ended is not None and opens_next(after.then, after.ended)
+
+    def tallies_after(self, lines: Lines) -> tuple[Tally, ...]:
+        """The same once [lines] are written: an open puts the new campaign
+        first, any other write changes the last campaign's tally."""
+        current = self.campaigns.current()
+        kept = self.campaigns.tallies(SHOWN)
+        if isinstance(request_of(lines), Open):
+            return (tally_of(current.opens, self.table_after(lines)), *kept)[:SHOWN]
+        return (tally_of(number(current.state), self.table_after(lines)), *kept[1:])
+
+    def set_then(self, then: Then, now: float) -> Outcome:
+        """Change what follows the campaign being played once it ends. An
+        ended campaign keeps the then it ended with."""
+        table = self.playing()
+        if isinstance(table, Refused):
+            return table
+        if table.then == then:
+            return Refused(f"the campaign already asks for {then.value} once it ends")
+        return (e.ThenSet(then, now),)
+
     def playing(self) -> Table | Refused:
         """The campaign being played, or why none takes a write."""
         current = self.campaigns.current()
@@ -221,6 +261,8 @@ class Flow:
             return Refused("a campaign opens with a premise")
         if not goal.strip():
             return Refused("a campaign opens with a goal")
+        if len(goal.strip().splitlines()) != 1:
+            return Refused("the goal is one line of text")
         if not language.strip():
             return Refused("a campaign opens in a language")
         if theme not in THEMES:
@@ -351,22 +393,25 @@ class Flow:
             lines = self.decided(table, ask_result_of(result), now)
         else:
             lines = self.operator_declared(table, ask_result_of(result), now)
+        # Text the log cannot keep is never written, and neither is a table the
+        # worker's replies could not hold: the log is read first, since the
+        # replies are measured as text. The table goes on by the same roads a
+        # refusal or a held-back seat take.
         problem = _unkeepable(lines)
-        if problem is not None:
-            # Text the log cannot keep is never written. The table goes on by
-            # the same roads a refusal or a held-back seat take.
-            lines = self.without(table, request_id, problem, now)
+        reason = self.holds(lines) if problem is None else f"the answer holds text the log cannot keep: {problem}"
+        if reason is not None:
+            lines = self.without(table, request_id, reason, now)
         self.write(lines)
         return True
 
-    def without(self, table: Table, request_id: str, problem: str, now: float) -> Lines:
-        """The lines for an answer the log cannot keep."""
+    def without(self, table: Table, request_id: str, reason: str, now: float) -> Lines:
+        """The lines for an answer the table cannot keep, and why."""
         if table.pending is not None and request_id == table.pending.request_id:
-            return narration_refused(table.pending, f"the answer holds text the log cannot keep: {problem}", now)
+            return narration_refused(table.pending, reason, now)
         if table.decision is not None and request_id == table.decision.ask_id:
             return (e.DecisionAnswered(request_id, False, {"status": UNKEEPABLE}, now),
-                    e.Ended(Broken(Cause.OPERATOR_ANSWER_UNKEEPABLE, problem), now))
-        return self.operator_declared(table, Unanswered(UNKEEPABLE, problem), now)
+                    e.Ended(Broken(Cause.OPERATOR_ANSWER_UNKEEPABLE, reason), now))
+        return self.operator_declared(table, Unanswered(UNKEEPABLE, reason), now)
 
     # -- the writes behind deliver ------------------------------------------
 

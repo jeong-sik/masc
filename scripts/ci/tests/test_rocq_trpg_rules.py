@@ -197,6 +197,8 @@ def ruleset_file(words):
         "tracks": {"goal": goal, "danger": danger, "idle": idle},
         "option": {"gain": {"low": gain_low, "high": gain_high},
                    "danger": {"low": danger_low, "high": danger_high}},
+        # The rules model reads no points; the campaign comparison does.
+        "points": {"goal": 100, "success": 5, "survivor": 20},
         "rules": ["A check meets its difficulty."],
     }
 

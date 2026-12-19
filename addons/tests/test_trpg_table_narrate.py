@@ -99,7 +99,7 @@ class Bounds(unittest.TestCase):
 
     def test_a_scene_goes_up_to_the_bounds_of_the_ruleset_and_no_further(self):
         with tempfile.TemporaryDirectory() as state:
-            flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True)
+            flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True, lambda _lines: None)
             opened = flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (Member("brin", "브린", False, SCORES),), 1.0)
             assert not isinstance(opened, Refused), opened
             flow.write(opened)
@@ -135,7 +135,7 @@ class Bounds(unittest.TestCase):
         # The file's schema is read once and stays as it is.
         self.assertEqual(BASE, json.loads(SCHEMA.read_text(encoding="utf-8")))
         with tempfile.TemporaryDirectory() as state:
-            flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True)
+            flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True, lambda _lines: None)
             opened = flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0)
             assert not isinstance(opened, Refused), opened
             flow.write(opened)

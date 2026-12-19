@@ -37,7 +37,7 @@ class Campaigns_(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name)
         self.root = self.state / "trpg-table" / "campaigns"
-        self.flow = Flow(Campaigns(self.state), PROMPTS, always)
+        self.flow = Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)
 
     def open(self, request_id: str = "request-1", then: Then = Then.NEXT) -> e.CampaignOpened:
         outcome = self.flow.open(request_id, PREMISE, GOAL, then, "ko", PARTY, 1.0)
@@ -102,6 +102,32 @@ class Campaigns_(unittest.TestCase):
         self.assertEqual(self.state_now(), Playing(2))
         self.assertEqual(len((torn / "log.jsonl").read_bytes().splitlines()), 1)
 
+    def test_a_folder_opened_in_part_keeps_only_the_campaign_below_it_read(self):
+        for number in (1, 2):
+            self.open(f"request-{number}")
+            self.end()
+        (self.root / "3").mkdir()
+        campaigns = Campaigns(self.state)
+        for _ in range(2):
+            self.assertEqual(campaigns.current().state, Over(2, StoppedByOperator()))
+            self.assertEqual([tally.number for tally in campaigns.tallies(5)], [2, 1])
+        # Campaign 1 is read once and let go; campaign 2 is the table the Add-on shows.
+        self.assertEqual((sorted(campaigns._logs), sorted(campaigns._closed)), ([2, 3], [1]))
+
+    def test_two_folders_opened_in_part_are_an_error_and_nothing_is_opened(self):
+        # Only the highest folder may be a write cut short. Below it, the next open would write after
+        # campaign 1's end.
+        self.open()
+        self.end()
+        for number in (2, 3):
+            (self.root / str(number)).mkdir()
+        written = (self.root / "1" / "log.jsonl").read_bytes()
+        for read in (lambda: Campaigns(self.state).current(), lambda: Campaigns(self.state).tallies(5),
+                     lambda: self.flow.open("request-2", PREMISE, GOAL, Then.STOP, "ko", PARTY, 2.0)):
+            with self.assertRaisesRegex(LogError, "campaign 2 .* holds no complete line, and campaign 3 follows it"):
+                read()
+        self.assertEqual((self.root / "1" / "log.jsonl").read_bytes(), written)
+
     def test_a_first_folder_without_a_complete_line_is_an_add_on_that_opened_nothing(self):
         (self.root / "1").mkdir(parents=True)
         self.assertEqual((self.state_now(), Campaigns(self.state).current().opens), (Empty(), 1))
@@ -117,7 +143,7 @@ class Campaigns_(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as other:
                     self.state = Path(other)
                     self.root = self.state / "trpg-table" / "campaigns"
-                    self.flow = Flow(Campaigns(self.state), PROMPTS, always)
+                    self.flow = Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)
                     self.open()
                     self.end()
                     make()
@@ -142,6 +168,39 @@ class Campaigns_(unittest.TestCase):
         self.flow.write(ended)
         self.assertEqual(self.state_now(), Over(1, StoppedByOperator()))
         self.assertEqual(self.flow.end(4.0), Refused("campaign 1 ended as stopped by operator"))
+
+    def test_an_end_waits_for_the_question_of_the_table_to_be_answered(self):
+        self.open()
+        request, = self.flow.listing()
+        # A refused narration asks the operator how to go on.
+        self.assertTrue(self.flow.deliver(str(request["request_id"]), {"status": "failed", "reason": "x"}, 2.0))
+        self.assertEqual(self.flow.end(3.0),
+                         Refused("the table asks how to go on: answer that question, or end through it"))
+
+    def test_an_end_waits_for_the_operator_seat_to_answer(self):
+        self.flow = Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)
+        outcome = self.flow.open("request-1", PREMISE, GOAL, Then.NEXT, "ko",
+                                 (Member("me", "나", True, SCORES),), 1.0)
+        assert not isinstance(outcome, Refused), outcome
+        self.flow.write(outcome)
+        request, = self.flow.listing()
+        scene = {"narration": "n", "situation": "s", "dc": 12, "prompt": "q", "effects": []}
+        self.assertTrue(self.flow.deliver(str(request["request_id"]),
+                                          {"status": "answered", "slot": "local.narrator", "output": scene}, 2.0))
+        self.assertEqual(self.flow.end(3.0),
+                         Refused("the table asks the operator's seat what it does: answer that question first"))
+
+    def test_a_goal_is_one_line(self):
+        for goal in ("나간다\n그리고 돌아온다", "나간다\r\n돌아온다"):
+            with self.subTest(goal=goal):
+                self.assertEqual(self.flow.open("request-1", PREMISE, goal, Then.NEXT, "ko", PARTY, 1.0),
+                                 Refused("the goal is one line of text"))
+
+    def test_a_file_where_the_campaign_folders_go_is_an_error(self):
+        self.root.parent.mkdir(parents=True)
+        self.root.write_text("")
+        with self.assertRaisesRegex(LogError, "is a file where the campaign folders go"):
+            Campaigns(self.state).current()
 
     def test_an_end_while_a_scene_is_asked_for_leaves_its_late_answer_unkept(self):
         self.open()

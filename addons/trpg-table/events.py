@@ -149,6 +149,14 @@ class SeatJoined:
 
 
 @dataclass(frozen=True, slots=True)
+class ThenSet:
+    """The operator changed what follows the campaign once it ends."""
+
+    then: Then
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
 class Ended:
     ending: Ending
     at: float
@@ -169,12 +177,13 @@ class Kind(StrEnum):
     OPERATOR_ANSWERED = "operator_answered"
     ROUND_CLOSED = "round_closed"
     SEAT_JOINED = "seat_joined"
+    THEN_SET = "then_set"
     ENDED = "ended"
 
 
 Event = (CampaignOpened | NarrationRequested | SceneNarrated | NarrationRefused | DecisionAsked
          | DecisionAnswered | DecisionWritten | Declared | OperatorAsked | OperatorAnswered | RoundClosed
-         | SeatJoined | Ended)
+         | SeatJoined | ThenSet | Ended)
 
 
 def check_to_json(roll: Check | None) -> dict[str, object] | None:
@@ -283,6 +292,8 @@ def event_to_json(event: Event) -> dict[str, object]:
         case SeatJoined():
             return {"kind": Kind.SEAT_JOINED.value, "round_no": event.round_no, "seat": event.seat, "name": event.name,
                     "operator": event.operator, "abilities": event.abilities.to_json(), "at": event.at}
+        case ThenSet():
+            return {"kind": Kind.THEN_SET.value, "then": event.then.value, "at": event.at}
         case Ended():
             return {"kind": Kind.ENDED.value, **ending_to_json(event.ending), "at": event.at}
         case _:
@@ -371,6 +382,9 @@ def event_of_json(value: object) -> Event:
             return SeatJoined(integer(fields["round_no"], "round_no"), text(fields["seat"], "seat"),
                               text(fields["name"], "name"), boolean(fields["operator"], "operator"),
                               abilities_of(fields["abilities"], "event.abilities"), real(fields["at"], "at"))
+        case Kind.THEN_SET:
+            keys(fields, ("kind", "then", "at"), "event")
+            return ThenSet(then_of(fields["then"], "then"), real(fields["at"], "at"))
         case Kind.ENDED:
             return Ended(ending_of_json(fields, ("kind", "at"), kind.value), real(fields["at"], "at"))
         case None:

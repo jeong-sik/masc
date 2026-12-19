@@ -15,7 +15,7 @@ class Install(InstallCase):
                          ["action_input.py", "answers.py", "asks.py", "campaign_folders.py", "campaigns.py", "endings.py",
                       "events.py", "exports.py", "flow.py", "frames.py",
                           "lane.toml", "narrate.py", "projection.py", "protocol.py", "records.py", "rules.py",
-                          "rulesets.py", "scenes.py", "schemas.py", "screen.py", "server.py", "strict.py", "table.py",
+                          "rulesets.py", "scenes.py", "schemas.py", "screen.py", "server.py", "strict.py", "table.py", "tally.py",
                           "themes.py", "watch.py"])
         self.assertIn(f"skills/{PLAYER_SKILL}/SKILL.md", files)
         self.assertIn("prompts/narrate.md", files)

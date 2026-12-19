@@ -178,6 +178,10 @@ without WebAssembly.
   rings when any of them changes: whose turn it is, whether the campaign
   ended, whether the round is closed. A chronicler or an illustrator is woken
   from here.
+- `campaigns` selects `trpg/campaigns`, one row for each of the last five
+  campaigns. A campaign being played holds what it opened with and its
+  `then`, so the row changes when a campaign opens or ends or its `then`
+  changes, not each round. An ended campaign's row holds its tally.
 - `in.act:resolve` closes the round from a cable. A patch with this cable
   declares `operator_authority = true`. A schedule into it paces a table by
   the clock.
@@ -196,6 +200,17 @@ leaves nothing of itself behind. The worker lists the same request with the
 same body after a restart. The dice of a declaration and the scores a seat
 is dealt are decided by the campaign, the round and the seat, so a restarted
 worker rolls nothing again.
+
+A campaign's tally is read from the table its log folds to and never stored:
+each seat's declarations, checks rolled and succeeded, the rounds closed, the
+narrations refused, and once it ended, the ending, its score and whether the
+next campaign opens. The score is the ruleset's `points`: `goal` when the goal
+was met, `success` for each successful check and `survivor` for each
+character still standing. The next campaign opens only when the campaign
+ended, its `then` is `next` and it did not break. `trpg_table` answers the
+last five tallies, the last first, and `opens_next`. While a campaign is
+played the operator changes its `then` with the `then` action; an ended
+campaign keeps the `then` it ended with.
 
 The rules are data. Each file under `rulesets/` is one ruleset, named by its
 file, and `rulesets/index.json` names the one a campaign that names none is

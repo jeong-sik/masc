@@ -32,6 +32,7 @@ class Action(StrEnum):
     DECLARE = "declare"
     RESOLVE = "resolve"
     SIT = "sit"
+    THEN = "then"
     END = "end"
     EXPORT = "export"
 
@@ -92,6 +93,9 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
     Action.SIT: action_kind(
         Action.SIT, "The operator takes a seat at a table opened without one",
         {"seat": TEXT, "name": TEXT, "abilities": ABILITIES}, ["seat", "name", "abilities"]),
+    Action.THEN: action_kind(
+        Action.THEN, "Change what follows the campaign being played once it ends",
+        {"then": {**THEN, "description": "next opens the next campaign once this one ends, stop stops"}}, ["then"]),
     Action.END: action_kind(Action.END, "End the campaign being played, once no question of the table is open",
                             {}, []),
     Action.EXPORT: action_kind(Action.EXPORT, "Return the whole log", {}, [])})

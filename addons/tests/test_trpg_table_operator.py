@@ -66,7 +66,7 @@ class Harness:
     def __init__(self, state: Path, party: tuple[Member, ...] = PARTY, fits: Fits = always):
         self.state = state
         self.party = party
-        self.flow = Flow(Campaigns(state), PROMPTS, fits)
+        self.flow = Flow(Campaigns(state), PROMPTS, fits, lambda _lines: None)
 
     def open(self) -> None:
         outcome = self.flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", self.party, 1.0)
@@ -198,7 +198,7 @@ class Refusal(unittest.TestCase):
         self.assertEqual([payload_of(again)[name] for name in ("refused", "operator_words")],
                          ["dc is an integer in 5..30", "더 짧게 써 주세요"])
         # The log holds the words, so a restarted worker asks for the same scene.
-        self.assertEqual(Flow(Campaigns(self.table.state), PROMPTS, always).listing(), self.table.flow.listing())
+        self.assertEqual(Flow(Campaigns(self.table.state), PROMPTS, always, lambda _lines: None).listing(), self.table.flow.listing())
         # They stand while the scene has not come, and go with it.
         self.refused(refused)
         decision = self.table.listed("ask")["request_id"]

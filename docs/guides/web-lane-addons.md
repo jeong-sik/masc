@@ -15,8 +15,7 @@ worker와 제공할 기능을 선언한다. 예를 들어 MSX 패키지는 `[wor
 
 서버가 선언을 적용하면 실행마다 별도의 `instance_id`와 incarnation이 생긴다. 설치 ID는
 worker를 교체한 뒤에도 설정과 저장 상태의 소유자를 찾는 데 쓰인다.
-예를 들어 `msx-machine`은 자체 MSX 머신을 띄우고, `msx-observer`는 이미 연결된 머신의
-캡처를 읽는다. `[world]`는 패키지가 제공할 연결을 정의하는 manifest 섹션이다.
+예를 들어 `msx-machine`은 자체 MSX 머신을 띄운다. `[world]`는 패키지가 제공할 연결을 정의하는 manifest 섹션이다.
 
 | 패키지 | 연결 뒤 생기는 것 | 어디서 확인하나 |
 | --- | --- | --- |

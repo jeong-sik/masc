@@ -2,15 +2,15 @@
 
 빈 디렉터리에서 작은 worker 하나를 띄우고, 그 출력을 다른 Add-on과
 `lane_output`으로 연결하는 가장 짧은 경로입니다. 예제는 한 개의 `value` 행과
-그 입력이 완전하다는 `coverage`를 반환합니다. 소비자는 MASC에 이미 있는
-`output-statistics`를 사용하므로 두 번째 worker를 새로 작성할 필요는 없습니다.
+그 입력이 완전하다는 `coverage`를 반환합니다. 소비자는 받은 출력의 행 수를
+세는 두 번째 worker이며, 첫 worker를 복사해 함수 하나만 바꿉니다.
 
 완료하면 다음을 확인할 수 있습니다.
 
 - Dashboard **Lanes → Add-ons**(`#/lanes/addons`)의 **모듈 목록**에
-  `first-addon`과 `output-statistics` 모듈이 보입니다.
+  `first-addon`과 `count-rows` 모듈이 보입니다.
 - `first-addon`을 **관측**한 뒤 `hello` 행의 `fields.message`를 확인합니다.
-- `output-statistics`에는 `first-addon`의 `hello` 출력을 읽은
+- `count-rows`에는 `first-addon`의 `hello` 출력을 읽은
   `observed_row_count = 1` 필드가 보입니다.
 
 이 과정은 Keeper나 게임, 브라우저의 소유권을 바꾸지 않습니다. 관측과 출력
@@ -253,22 +253,53 @@ Attach**는 파일 선언을 만드는 절차가 아니라 패키지를 즉시 �
 
 ## 5. 다른 Add-on 출력과 `lane_output`으로 잇는다
 
-소비자로 기존 `output-statistics`를 준비합니다. MASC checkout이
-`/absolute/path/to/masc`라고 가정합니다.
+소비자로 받은 출력의 행 수를 세는 `count-rows`를 만듭니다. `first-addon`
+디렉터리를 `count-rows`로 복사하고 `server.py`의 `observe`를 다음으로 바꿉니다.
+host가 `lane_output` 입력을 `sources`로 넘기므로 그 인자를 받습니다.
 
-```sh
-cp -R /absolute/path/to/masc/addons/output-statistics ./output-statistics
-cp /absolute/path/to/masc/addons/protocol.py ./protocol.py
-docker build -f output-statistics/Dockerfile \
-  -t masc-lane-output-statistics:0.1.0 .
+```python
+def observe(sources):
+    rows, coverage = [], []
+    for source in sources:
+        outputs = [item for item in source["observations"] if item.get("kind") == "lane_output"]
+        for item in outputs:
+            producer = item["producer"]["installation_id"]
+            rows.append({
+                "id": f"count/{source['source_id']}/{item['id']}",
+                "lane_id": f"outputs/{producer}/count",
+                "kind": "value",
+                "title": "Rows in the supplied output",
+                "observed_at": item["observed_at"],
+                "subject_id": producer,
+                "clock": None,
+                "actor": None,
+                "fields": {"observed_row_count": len(item["output"]["rows"])},
+                "evidence": item["evidence"],
+                "related_ids": [],
+            })
+        coverage.append({
+            "source_id": source["source_id"],
+            "incarnation": source["incarnation"],
+            "cursor": source["cursor"],
+            "complete": source["complete"] and bool(outputs),
+            "detail": source["detail"],
+        })
+    return {"rows": rows, "coverage": coverage}
 ```
 
-같은 설정 디렉터리에 `output-statistics.toml`을 만듭니다.
+`tools/call` 분기의 `output = observe()`는
+`output = observe(params["arguments"]["sources"])`로 바꾸고, `serverInfo`의
+`name`도 `count-rows`로 바꿉니다. `lane.toml`에서는 `id`를 `count-rows`,
+`title`을 `Row count`, `image`를 `count-rows:0.1.0`으로 바꾸고
+`[world.outputs.hello]` 표를 지웁니다. 이미지는 3단계처럼
+`docker build -t count-rows:0.1.0 .`로 만듭니다.
+
+같은 설정 디렉터리에 `count-rows.toml`을 만듭니다.
 
 ```toml
-id = "output-statistics"
+id = "count-rows"
 run_id = "first-addon-demo"
-manifest_path = "/absolute/path/to/output-statistics/lane.toml"
+manifest_path = "/absolute/path/to/count-rows/lane.toml"
 
 [binding]
 
@@ -286,14 +317,12 @@ revision과 완료된 observation sequence를 함께 캡처하므로 임의의 �
 instance를 지정하지 않습니다. 다른 run, 없는 생산자, 없는 출력 이름은
 전체 출력으로 대체하지 않고 incomplete coverage가 됩니다.
 
-`output-statistics` 모듈을 선택하고 **관측**을 누른 뒤, `GET
-/api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=<instance_id>/outputs/first-addon/statistics`의
-`rows`에서 `observed_row_count = 1`, `observed_by_kind.value = 1`을 확인합니다.
-여기서 `<instance_id>`는 `output-statistics`의 instance ID입니다.
-`input_complete = true`도 생산자와 소비자 coverage가 모두 완전할 때만
-기대합니다. 같은 출력을 다시 읽어도 누적 세기가 늘어나지는 않습니다.
-반환되는 값은 `first-addon`이 이번 완료 출력에 실제로 공급한 행 수이며
-세계 전체 사건 수가 아닙니다.
+`count-rows` 모듈을 선택하고 **관측**을 누른 뒤, `GET
+/api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=<instance_id>/outputs/first-addon/count`의
+`rows`에서 `observed_row_count = 1`을 확인합니다. 여기서 `<instance_id>`는
+`count-rows`의 instance ID입니다. 같은 출력을 다시 읽어도 누적 세기가 늘지
+않습니다. 반환되는 값은 `first-addon`이 이번 완료 출력에 실제로 공급한 행
+수이며 세계 전체 사건 수가 아닙니다.
 
 `lane_output`은 읽기 전용 연결입니다. 순환 연결은 거절되고, 생산자 교체·삭제는
 소비자에게 입력 부재를 알립니다. 원래 행의 ID·시각·actor·evidence는

@@ -16,9 +16,6 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | [vst-phrase](vst-phrase/README.md) | Retains the native score companion's latest instrument, render and player state. | Reads an explicit local snapshot; native VSTs, licenses and audio playback remain on the user's host. |
 | [msx-machine](msx-machine/README.md) | Owns MSX tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
 | [dos-machine](dos-machine/README.md) | Owns DOS tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
-| [msx-observer](msx-observer/) | Projects captures with the existing MSX frame clock and machine incarnation. | Borrows the attached MSX worker through retained host snapshots; does not send input or own the machine. |
-| [output-statistics](output-statistics/README.md) | Counts rows and row kinds in each supplied completed output. | Owns its worker; no cumulative event count or machine state. |
-| [value-difference](value-difference/README.md) | Measures signed changes and directions between supplied numeric values, including DOS counters. | Keeps independent source baselines in worker memory; owns no upstream machine. |
 | [candle-appraiser](candle-appraiser/README.md) | Produces Grade, Relation and Weights judgments through the host's Exact runner. | The worker retains judgment requests and results. The host validates them and settles the Candle ledger. |
 | [dos-world](dos-world/README.md) | Runs a homebrew DOS counter, accepts an optional action and emits guest-state and screen artifacts. | Owns its DOS/WASM machine inside its worker; replacement starts a new machine. |
 | [operator-quiz](operator-quiz/README.md) | Asks the operator multiple-choice questions written from granted Board and repository records, and grades each answer by its key. | Keeps sessions, keys and attempts in a log on its persistent volume; the host retains the read pages, exact outputs, questions and answers. |
@@ -54,7 +51,7 @@ installs, updates and removes its worker; a separate manual Attach request is no
 required. Saving TOML does not build or download the environment, and desired
 configuration is distinct from applied revision and successful observation.
 See [TOML installation](../docs/guides/lane-addon-toml.md), the
-[MSX declaration](../docs/examples/lane-addons/msx-frames.toml) and
+[MSX declaration](../docs/examples/lane-addons/msx-machine.toml) and
 [DOS declaration](dos-world/install.toml).
 
 The [operator guide](../docs/guides/web-lane-addons.md) covers attachment,
@@ -66,9 +63,8 @@ surface for all packages.
 consumer's `binding.sources` to another installation in the same run using
 `kind = "lane_output"` and `selection = "latest_completed"`.
 [Named outputs](../docs/guides/lane-output-ports.md) let that source select an
-`output_id` declared by the producer: MSX publishes `frames`, DOS publishes
-`guest`, value-difference publishes `difference`, and statistics publishes
-`statistics`. Unknown names are unavailable;
+`output_id` declared by the producer: MSX publishes `screen`, DOS publishes
+`guest` and vst-phrase publishes `phrase`. Unknown names are unavailable;
 a known port with no matching rows is an empty supplied output. Original row
 identities and whole-producer coverage remain attached to the selected evidence.
 
@@ -77,7 +73,7 @@ package Dockerfiles. These are example image build commands for CI, using the
 repository root and `addons` build context:
 
 ```sh
-docker build -f addons/msx-observer/Dockerfile -t masc-lane-msx-observer:0.2.0 addons
+docker build -f addons/vst-phrase/Dockerfile -t masc-lane-vst-phrase:0.1.1 addons
 ```
 
 `max_reply_bytes` is declared once and several host limits read it today:
@@ -91,11 +87,9 @@ if namespacing exceeds that observation envelope; relation counts do not
 grant extra host storage capacity. Raising it raises every one of those
 limits together.
 
-Each manifest specifies its worker's resource envelope. The MSX, statistics
-and value-difference examples use half a CPU, 128 MiB memory,
-16 processes and a
-4 MiB maximum reply; DOS uses one CPU, 512 MiB, 64 processes and the same reply
-bound. These apply to package environments, not Keeper activity. Qualification
+Each manifest specifies its worker's resource envelope. vst-phrase uses half
+a CPU, 128 MiB memory, 16 processes and a 4 MiB maximum reply; DOS uses one
+CPU, 512 MiB, 64 processes and the same reply bound. These apply to package environments, not Keeper activity. Qualification
 records the applied envelope and measured impact; declarations alone do not
 constitute performance acceptance.
 
@@ -155,12 +149,10 @@ Each test file runs in its own Python process, because every worker is a
 top-level `server.py` and one interpreter would hand a later file the first
 add-on's `server` module.
 
-These tests execute the Python stdio workers and cover Web counterexamples,
-source coverage, actor provenance, MSX incarnations, supplied-row statistics and
-frame differences. The HTTP test measures served HTML with fixture client and
-document identities. Actual DOS execution has its separate package workflow.
-Package tests alone do not establish browser/Keeper action, Docker isolation,
-live MSX behavior or performance acceptance. The linked guides distinguish
+These tests execute the Python stdio workers of the packages that still have
+one. Actual DOS execution has its separate package workflow. Package tests
+alone do not establish browser/Keeper action, Docker isolation, live MSX
+behavior or performance acceptance. The linked guides distinguish
 qualified host/package revisions from production deployment.
 
 ## Sources

@@ -605,6 +605,7 @@ type ConfigFloatRange {
   minInclusive: Float
   minExclusive: Float
   maxInclusive: Float
+  maxExclusive: Float
 }
 
 type ConfigFloatValue {

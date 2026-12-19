@@ -128,8 +128,8 @@ interface SliderScale {
  * plain numbers (a port) and ranges far wider than the value get none.
  */
 export function sliderScale(kind: NumberKind, reference: number): SliderScale | null {
-  const { min, max, min_exclusive } = kind.range
-  if (min === null || max === null || min_exclusive || max <= min) return null
+  const { min, max, min_exclusive, max_exclusive } = kind.range
+  if (min === null || max === null || min_exclusive || max_exclusive || max <= min) return null
   switch (kind.unit) {
     case 'bytes':
     case 'kibibytes':

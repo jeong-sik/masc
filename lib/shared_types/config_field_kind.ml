@@ -1,3 +1,7 @@
+type bound =
+  | Inclusive of float
+  | Exclusive of float
+
 type t =
   | Boolean
   | Integer of {
@@ -6,9 +10,8 @@ type t =
       unit : Number_unit.t option;
     }
   | Float of {
-      min_inclusive : float option;
-      min_exclusive : float option;
-      max_inclusive : float option;
+      lower : bound option;
+      upper : bound option;
       unit : Number_unit.t option;
     }
   | Line
@@ -40,6 +43,14 @@ let int_bound = function
   | Some i -> `Int i
   | None -> `Null
 
+let inclusive = function
+  | Some (Inclusive value) -> Some value
+  | Some (Exclusive _) | None -> None
+
+let exclusive = function
+  | Some (Exclusive value) -> Some value
+  | Some (Inclusive _) | None -> None
+
 let float_bound = function
   | Some f -> `Float f
   | None -> `Null
@@ -62,16 +73,17 @@ let wire_members = function
             ] );
       ]
       @ unit_member unit
-  | Float { min_inclusive; min_exclusive; max_inclusive; unit } ->
+  | Float { lower; upper; unit } ->
       [
         ("type", `String "float");
         ( "range",
           `Assoc
             [
               ("kind", `String "float");
-              ("min_inclusive", float_bound min_inclusive);
-              ("min_exclusive", float_bound min_exclusive);
-              ("max_inclusive", float_bound max_inclusive);
+              ("min_inclusive", float_bound (inclusive lower));
+              ("min_exclusive", float_bound (exclusive lower));
+              ("max_inclusive", float_bound (inclusive upper));
+              ("max_exclusive", float_bound (exclusive upper));
             ] );
       ]
       @ unit_member unit

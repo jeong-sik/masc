@@ -180,10 +180,22 @@ let registry_row_kind (row : Registry.setting) : Config_field_kind.t =
   | Registry.Integer unit, (Registry.Unbounded | Registry.Float_range _) ->
     Config_field_kind.Integer { min_inclusive = None; max_inclusive = None; unit = Some unit }
   | Registry.Float unit, Registry.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
-    Config_field_kind.Float { min_inclusive; min_exclusive; max_inclusive; unit = Some unit }
-  | Registry.Float unit, (Registry.Unbounded | Registry.Integer_range _) ->
+    (* The registry checks both lower bounds when both are set; the narrower
+       one is the end a value meets. *)
+    let lower =
+      match min_inclusive, min_exclusive with
+      | Some lowest, Some above when above >= lowest -> Some (Config_field_kind.Exclusive above)
+      | Some lowest, (Some _ | None) -> Some (Config_field_kind.Inclusive lowest)
+      | None, Some above -> Some (Config_field_kind.Exclusive above)
+      | None, None -> None
+    in
     Config_field_kind.Float
-      { min_inclusive = None; min_exclusive = None; max_inclusive = None; unit = Some unit }
+      { lower
+      ; upper = Option.map (fun highest -> Config_field_kind.Inclusive highest) max_inclusive
+      ; unit = Some unit
+      }
+  | Registry.Float unit, (Registry.Unbounded | Registry.Integer_range _) ->
+    Config_field_kind.Float { lower = None; upper = None; unit = Some unit }
   | Registry.String, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)
     -> Config_field_kind.Line
 ;;
@@ -1136,9 +1148,8 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"poll_interval_sec"
          ~kind:
            (Config_field_kind.Float
-              { min_inclusive = Some 0.5
-              ; min_exclusive = None
-              ; max_inclusive = Some 300.0
+              { lower = Some (Config_field_kind.Inclusive 0.5)
+              ; upper = Some (Config_field_kind.Inclusive 300.0)
               ; unit = Some Shared_types.Number_unit.Seconds_between
               })
          ~default:(Code_default (Val_float 2.0)) ~reload:Hot_reload
@@ -1394,12 +1405,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                     Config_field_kind.Integer
                       { min_inclusive = None; max_inclusive = None; unit = None }
                   | Keeper_toml_loader.Toml_float _ ->
-                    Config_field_kind.Float
-                      { min_inclusive = None
-                      ; min_exclusive = None
-                      ; max_inclusive = None
-                      ; unit = None
-                      }
+                    Config_field_kind.Float { lower = None; upper = None; unit = None }
                   | Keeper_toml_loader.Toml_string _ -> Config_field_kind.Line
                   | Keeper_toml_loader.Toml_string_array _ -> Config_field_kind.String_list
                   | Keeper_toml_loader.Toml_array _

@@ -206,7 +206,7 @@ function category(id: string, fields: readonly unknown[]) {
 // The server sends a number's bounds with it, open ones as null.
 const OPEN_RANGES: Readonly<Record<string, unknown>> = {
   integer: { kind: 'integer', min_inclusive: null, max_inclusive: null },
-  float: { kind: 'float', min_inclusive: null, min_exclusive: null, max_inclusive: null },
+  float: { kind: 'float', min_inclusive: null, min_exclusive: null, max_inclusive: null, max_exclusive: null },
 }
 
 function keeperField(key: string, type: string, value: unknown, table = 'keeper') {

@@ -365,7 +365,7 @@ let observe
     board_cursor =
       { bc_ts = entry.board_cursor_ts; bc_post_id = entry.board_cursor_post_id };
     fiber_stop_flag = Atomic.get entry.fiber_stop;
-    fiber_wakeup_flag = Atomic.get entry.fiber_wakeup;
+    fiber_wakeup_flag = Keeper_wake_flag.get entry.fiber_wakeup;
     idle_seconds =
       (let last = entry.meta.runtime.usage.last_turn_ts in
        if last <= 0.0 then 0

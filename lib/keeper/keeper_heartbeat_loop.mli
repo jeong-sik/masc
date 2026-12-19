@@ -402,7 +402,7 @@ val refresh_work_as_heartbeat :
 val run_heartbeat_loop :
   proactive_warmup_sec:int -> registry_entry:Keeper_registry.registry_entry ->
   'a context -> keeper_meta -> bool Atomic.t ->
-  wakeup:bool Atomic.t -> cadence_sleeping:bool Atomic.t -> unit
+  wakeup:Keeper_wake_flag.t -> cadence_sleeping:bool Atomic.t -> unit
 
 module For_testing : sig
   val select_hitl_resolutions :

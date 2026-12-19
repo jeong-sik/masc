@@ -132,8 +132,8 @@ let keeper_status ~base_path keeper_name : Patchbay_engine.member_status =
                 || Atomic.get entry.waiting_for_inference
               in
               let cycle_due =
-                Atomic.get entry.fiber_wakeup
-                || Atomic.get entry.cycle_before_turn
+                Keeper_wake_flag.get entry.fiber_wakeup
+                || Keeper_wake_flag.get entry.cycle_before_turn
               in
               if in_turn || turn_about_to_open ~base_path ~cycle_due ~meta:entry.meta keeper_name
               then Patchbay_engine.Member_busy

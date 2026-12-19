@@ -29,8 +29,8 @@ type param_in =
 
 type param = private {
   name : string;
-      (** What the model writes as the argument's name. Unique inside its
-          read and never empty. *)
+      (** What the model writes as the argument's name. It has the shape of a
+          read's name, {!read.name}. Unique inside its read. *)
   in_ : param_in;
   required : bool;
       (** A path parameter is always required. A declaration that makes one
@@ -44,10 +44,13 @@ type read = private {
       (** A lowercase letter, then lowercase letters, digits and [_]. Unique
           among the reads. *)
   description : string;
-      (** Empty when the declaration gives none or gives an empty one. *)
+      (** Says in one line what the read returns. A read cannot do without it,
+          since it is what a model reads to choose a read. Never blank. *)
   path : string;
-      (** Starts with one [/] and holds no [?] or [#]. Each [{name}] in it is
-          one parameter with {!in_} = {!Path}, and each path parameter is a
+      (** Starts with one [/] and holds no [?] or [#]. Every brace of it opens
+          a [{name}] or closes the one before it: none is left open, closed
+          with none open, or opened inside a name. Each [{name}] in it is one
+          parameter with {!in_} = {!Path}, and each path parameter is a
           [{name}] in it. *)
   params : param list;
       (** In declaration order. *)

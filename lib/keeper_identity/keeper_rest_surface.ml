@@ -39,8 +39,7 @@ let classify = function
   | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlOffsetDateTime _
   | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ -> S_other
 
-(* A field is named the way the operator sees it: [under "rest.reads[0]" "path"]
-   is [rest.reads[0].path]. *)
+(* A field is named the way the operator sees it: [under "rest.reads[0]" "path"] is [rest.reads[0].path]. *)
 let under at key = at ^ "." ^ key
 let item at index = Printf.sprintf "%s[%d]" at index
 let shape_of entries key = Option.map classify (List.assoc_opt key entries)
@@ -50,8 +49,7 @@ let wrong_type ~field expected = Error (Wrong_type { field; expected })
 let admit ~at key accepted expected value =
   if accepted value then Ok value else wrong_type ~field:(under at key) expected
 
-(* Refuses a key the table does not read, so one written into the wrong table
-   is not dropped without a word. *)
+(* Refuses a key the table does not read, so one written into the wrong table is not lost. *)
 let only_fields ~at ~known entries =
   match
     List.find_opt (fun (name, _) -> not (List.exists (String.equal name) known)) entries
@@ -59,8 +57,7 @@ let only_fields ~at ~known entries =
   | Some (name, _) -> Error (Unknown_field (under at name))
   | None -> Ok ()
 
-(* A string, [default] when absent. Blank is refused, since an empty name or
-   address is none. *)
+(* A string, [default] when absent. Blank is refused: an empty name, address or description is none. *)
 let string_field ~at ?default entries key =
   match shape_of entries key, default with
   | None, Some value -> Ok value
@@ -75,9 +72,8 @@ let admitted ~at ?default entries key accepted expected =
   let* value = string_field ~at ?default entries key in
   admit ~at key accepted expected value
 
-(* A string that may be blank, [default] when absent. A description that says
-   nothing is as good as none, and [token_prefix = ""] puts nothing before
-   the key. *)
+(* A string that may be blank, [default] when absent: a description that says
+   nothing is as good as none, and [token_prefix = ""] puts nothing before the key. *)
 let blank_string ~at ~default entries key =
   match shape_of entries key with
   | None -> Ok default
@@ -118,64 +114,66 @@ let first_duplicate names =
   find [] names
 
 (* Letters, digits and [- _ . / :]: no place for a user info's [@], a query's
-   [?], a fragment's [#] or a backslash. The host is read from the text, since
-   [Uri.host] answers [Some ""] for [https:///v2] and the HTTP client sends an
-   empty host to localhost, which is where the Keeper's key would go. The
-   authority runs from after [https://] to the first [/] and the host is what
-   stands before a port's [:], so the host is empty exactly when the first
-   character after [https://] is [/] or [:], or is nothing at all. *)
-let address_chars = "-_./:"
-
+   [?] or a fragment's [#]. The host is read from the text, since [Uri.host]
+   answers [Some ""] for [https:///v2] and the HTTP client sends an empty host
+   to localhost, where the Keeper's key would go. The authority ends at the
+   first [/] and the host at the first [:], so the host is empty exactly when
+   the first character after [https://] is [/] or [:], or is nothing at all. *)
 let is_address value =
   let start = String.length "https://" in
   String.starts_with ~prefix:"https://" value
   && String.for_all
-       (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) address_chars)
+       (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) "-_./:")
        value
   && String.length value > start
   && value.[start] <> '/'
   && value.[start] <> ':'
 
-(* A lowercase letter, then lowercase letters, digits and [_]. *)
-let is_read_name name =
+(* The shape of a read's name and of a parameter's name. *)
+let name_rule = "lowercase letters, digits and _, starting with a lowercase letter"
+let is_name name =
   String.length name >= 1
   && Char.Ascii.is_lower name.[0]
   && String.for_all
        (fun c -> Char.Ascii.is_lower c || Char.Ascii.is_digit c || Char.equal c '_')
        name
 
-(* One [/] to start with, not the two of an empty first segment. [?] and [#]
-   would end the path. *)
+(* One [/] to start with, not the two of an empty first segment. [?] and [#] would end the path. *)
 let is_path path =
   String.starts_with ~prefix:"/" path
   && not (String.starts_with ~prefix:"//" path)
   && not (String.exists (Char.equal '?') path)
   && not (String.exists (Char.equal '#') path)
 
-(* Each {name} of a path, in order. A [}] with no [{] before it is text. *)
+(* Each {name} of a path, in order. [None] when a brace is left open, closes
+   with none open, or opens inside a name: a stray brace would otherwise reach
+   the address as text. *)
+let brace_rule = "a path whose {names} are closed and hold no brace"
 let placeholders path =
-  let rec scan from names =
-    match String.index_from_opt path from '{' with
-    | None -> List.rev names
-    | Some opens ->
-      (match String.index_from_opt path (opens + 1) '}' with
-       | None -> List.rev names
-       | Some closes ->
-         let name = String.sub path (opens + 1) (closes - opens - 1) in
-         scan (closes + 1) (name :: names))
+  let rec scan from opens names =
+    if from >= String.length path then
+      (match opens with Some _ -> None | None -> Some (List.rev names))
+    else if Char.equal path.[from] '{' then
+      (match opens with
+       | None -> scan (from + 1) (Some (from + 1)) names
+       | Some _ -> None)
+    else if Char.equal path.[from] '}' then
+      (match opens with
+       | Some start -> scan (from + 1) None (String.sub path start (from - start) :: names)
+       | None -> None)
+    else scan (from + 1) opens names
   in
-  scan 0 []
+  scan 0 None []
 
 (* One [[rest.reads.params]] table. [names] are the {names} of its read's path. *)
 let param ~at ~names entries =
   let* () = only_fields ~at ~known:[ "name"; "in"; "required"; "description" ] entries in
-  let* name = string_field ~at entries "name" in
+  let* name = admitted ~at entries "name" is_name name_rule in
   let* place = string_field ~at entries "in" in
   let* in_ =
-    match place with
-    | "path" -> Ok Path
-    | "query" -> Ok Query
-    | _ -> wrong_type ~field:(under at "in") "\"path\" or \"query\""
+    if String.equal place "path" then Ok Path
+    else if String.equal place "query" then Ok Query
+    else wrong_type ~field:(under at "in") "\"path\" or \"query\""
   in
   let* required = bool_field ~at entries ~default:true "required" in
   let* description = blank_string ~at ~default:"" entries "description" in
@@ -196,13 +194,15 @@ let param ~at ~names entries =
 (* One [[rest.reads]] table. *)
 let read ~at entries =
   let* () = only_fields ~at ~known:[ "name"; "description"; "path"; "params" ] entries in
-  let* name =
-    admitted ~at entries "name" is_read_name
-      "lowercase letters, digits and _, starting with a lowercase letter"
-  in
-  let* description = blank_string ~at ~default:"" entries "description" in
+  let* name = admitted ~at entries "name" is_name name_rule in
+  let* description = string_field ~at entries "description" in
   let* path =
     admitted ~at entries "path" is_path "a path that starts with / but not //, with no ? or #"
+  in
+  let* names =
+    match placeholders path with
+    | Some names -> Ok names
+    | None -> wrong_type ~field:(under at "path") brace_rule
   in
   (* [[rest.reads.params]] after [[rest.reads.params]], or an inline array of
      tables. Absent means the read takes no parameter. *)
@@ -213,7 +213,6 @@ let read ~at entries =
     | Some (S_string _ | S_bool _ | S_table _ | S_other) ->
       wrong_type ~field:(under at "params") "an array of tables"
   in
-  let names = placeholders path in
   let* params = read_all ~at:(under at "params") items (param ~names) in
   (* Each path parameter is a {name} of the path and no query parameter is,
      and the names are distinct. So a {name} that has a parameter has

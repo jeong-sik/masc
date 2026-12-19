@@ -139,7 +139,7 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 
 패키지는 masc 와 같이 바뀐다. 새 masc 를 깔면 설치가 `masc carried-addon-setup --declared` 를 다시 불러 새 `operator-quiz-<revision>-<digest>/` 폴더를 쓴다. 선언은 바꾸지 않는다. 설치 ID 와 패키지 ID 가 그대로라 상태 폴더도 그대로다.
 
-`0.7.0` 은 worker 를 Python 컨테이너에서 OCaml host process 로 옮겼다. log 의 모양은 `0.6.6` 과 바이트까지 같다. 다만 수업을 따라가던 사건(`lesson_seen`, `follows_lesson`)은 읽지 않는다. 그런 줄이 든 log 는 통째로 거절된다. 컨테이너로 돌던 설치를 옮기는 법은 아래 「컨테이너 설치에서 넘어오기」에 있다.
+`0.7.0` 은 worker 를 Python 컨테이너에서 OCaml host process 로 옮겼다. 컨테이너로 돌던 설치를 옮기는 법은 아래 「컨테이너 설치에서 넘어오기」에 있다.
 
 출제가 막혔을 때:
 
@@ -157,7 +157,7 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 옛 선언의 `manifest_path` 가 어디를 가리키는지 먼저 본다.
 
 - 저장소 밖에 복사한 패키지 폴더를 가리키면, 새 masc 를 깔아도 옛 설치는 그 폴더의 Python worker 로 계속 돈다. 넘길 때를 운영자가 고른다.
-- 저장소 소스(`addons/operator-quiz/lane.toml`)를 가리키면, 새 소스를 받은 뒤 그 선언은 새 manifest 를 읽는다. 새 manifest 로는 같은 설치 ID 로 붙지 않는다. 새 소스를 받기 전에 넘긴다.
+- 저장소 소스(`addons/operator-quiz/lane.toml`)를 가리키면, 새 소스를 받은 뒤 그 선언은 더 붙지 않는다. 같은 설치 ID 로 새 manifest 를 읽기 때문이다. 새 소스를 받기 전에 아래 순서로 새 선언으로 옮긴다.
 
 넘기는 순서:
 
@@ -169,39 +169,9 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 6. `runtime.toml` 의 표 이름을 새 ID 로 바꾼다: `[runtime.addon_exact_lanes.operator-quiz-host.author]`, `[runtime.addon_exact_lanes.operator-quiz-host.grade]`. 표가 없으면 `author` 요청이 `lane_unconfigured` 로 기다린다.
 7. Schedule 의 `installation_id` 를 새 ID 로 바꾼다(`masc_schedule_lane_act_update`). 옛 ID 를 부르는 Schedule 은 설치를 찾지 못한다.
 
-새 설치는 빈 상태에서 시작한다. 첫 세션은 그 세션이 열린 시각부터 기록을 읽는다. 옛 설치의 R, P, G 와 복습 항목은 이어지지 않는다.
+새 설치는 빈 상태에서 시작한다. 옛 volume 의 상태는 새 설치로 옮기지 않는다. 첫 세션은 그 세션이 열린 시각부터 기록을 읽는다. 옛 설치의 R, P, G 와 복습 항목은 이어지지 않는다.
 
 되돌리기: 새 선언을 지우고 옛 선언(옛 설치 ID, 옛 이미지, 옛 패키지 폴더)을 되살린다. 저장소 소스를 가리키던 선언이면 `0.6.6` 의 `addons/operator-quiz/` 를 저장소 밖에 꺼내 두고 그곳을 가리킨다. 옛 volume 은 그대로 있다. 넘긴 뒤 새 설치에 쌓인 상태는 따라가지 않는다.
-
-### 옛 상태를 가져오기(고를 수 있다)
-
-log 의 모양이 같아서, 옛 volume 의 `operator-quiz/` 폴더를 새 설치의 상태 폴더로 복사할 수 있다. 서버는 이 일을 하지 않는다. 운영자가 위 7 번(Schedule) 전에 아래 순서로 한다.
-
-1. 새 설치가 한 번 붙으면, 첫 `compose` 전에 새 선언에 `enabled = false` 를 적는다. worker 가 내려갈 때까지 기다린다. 상태 폴더는 설치가 처음 붙을 때 생긴다. 아직 붙지 않은 상태 폴더에 미리 파일을 두면, 서버는 그 폴더를 「내용이 있고 주인 표시가 없다」며 쓰지 않는다.
-2. 새 설치의 상태 폴더를 찾는다. `owner` 파일에 새 설치 ID 와 `operator-quiz` 가 적힌 폴더다.
-
-   ```sh
-   grep -lF '["operator-quiz-host","operator-quiz"]' <작업 공간>/.masc/lane-addons/native-state/*/owner
-   ```
-
-   그 `owner` 파일 옆의 `state/` 가 상태 폴더다. `state/operator-quiz` 가 이미 있으면 다른 이름으로 옮긴다.
-3. 옛 volume 이름을 찾는다. label 에 옛 설치 ID 와 `operator-quiz` 가 적힌 volume 이다.
-
-   ```sh
-   docker volume ls --filter label=masc.lane.state.owner --format '{{.Name}} {{.Label "masc.lane.state.owner"}}'
-   ```
-
-4. 옛 이미지로 volume 의 `operator-quiz/` 를 꺼내 상태 폴더에 푼다. 파일의 주인은 호스트 사용자가 된다.
-
-   ```sh
-   docker run --rm -v <옛 volume>:/state:ro --entrypoint tar masc-lane-operator-quiz:0.2.6 -C /state -cf - operator-quiz \
-     | tar -C <상태 폴더> -xf -
-   ```
-
-5. 새 선언의 `enabled = false` 를 지운다.
-
-- 옮긴 log 를 새 worker 가 읽지 못하면 관측과 action 이 모두 `the quiz log cannot be read` 로 거절된다. 수업을 따라가던 사건이 든 log 가 그렇다. 그때는 `state/operator-quiz` 를 다른 이름으로 옮기고 빈 상태로 시작한다.
-- 옛 volume 은 그대로 남는다. 복사한 뒤 새 설치에 쌓인 것은 옛 volume 으로 돌아가지 않는다.
 
 ## 매일 쓰기
 

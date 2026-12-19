@@ -75,6 +75,8 @@ import {
   keeperStatusSentence,
   type KeeperRestartButton,
 } from './keeper-status-sentence'
+import { keeperHealthLabel } from './keeper-health'
+import { COMMON_COPY } from '../../lib/copy'
 
 export interface KeeperHeaderProps {
   readonly keeper: KeeperRosterItem
@@ -281,7 +283,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   // is red here.
   const retrying = keeper.attention.state === 'retrying'
   const showHealth = !idleHealth || keeper.active_turn === null || failing || retrying || resting || keeper.paused
-  const healthLabel = failing ? '막힘' : retrying ? KEEPER_RETRYING_LABEL : keeper.health
+  const healthLabel = failing ? '막힘' : retrying ? KEEPER_RETRYING_LABEL : keeperHealthLabel(keeper.health)
   // The turn in the Chat progress line's words. The server's own sentence stays behind the pill.
   const turnPreview = keeper.active_turn?.preview ?? null
   const turnCandidate = turnPreview?.runtime_id
@@ -434,7 +436,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
               `}
               ${showHealth && html`
                 <span className="kp-pill" data-tone=${failing ? 'bad' : resting || keeper.paused ? 'warn' : retrying ? 'info' : 'ok'}>
-                  ${failing ? `⚠ ${healthLabel}` : resting ? '⏸ 휴식 중' : keeper.paused ? 'Paused' : healthLabel}
+                  ${failing ? `⚠ ${healthLabel}` : resting ? '⏸ 휴식 중' : keeper.paused ? COMMON_COPY.paused.ko : healthLabel}
                 </span>
               `}
               <span

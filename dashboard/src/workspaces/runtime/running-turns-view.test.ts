@@ -47,7 +47,7 @@ describe('the turns running now (RFC quotas D2)', () => {
       ['zeta', 'streaming', [], WORK, 'claude-opus-5-5', 130],
     ])
     expect(view.counts).toEqual({ streaming: 1, tool: 1, waiting: 0, preparing: 1, failed: 0, unobserved: 0 })
-    expect(runningTurnsHead(view)).toBe('턴 3 · 받는 중 1 · 도구 1 · 준비 1')
+    expect(runningTurnsHead(view)).toBe('턴 3 · 응답 받는 중 1 · 도구 실행 중 1 · 준비 중 1')
   })
 
   it('lays a later preview from the stream over its own turn', () => {
@@ -96,6 +96,6 @@ describe('the turns running now (RFC quotas D2)', () => {
       ['quiet', 'unobserved', null, null, null, 100],
     ])
     expect(view.unread).toEqual(['lost'])
-    expect(runningTurnsHead(view)).toBe('턴 2 · 받는 중 1 · 활동 모름 1')
+    expect(runningTurnsHead(view)).toBe('턴 2 · 응답 받는 중 1 · 활동 모름 1')
   })
 })

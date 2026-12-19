@@ -251,7 +251,7 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
   return html`
     <div className="rack-inputs" role="group" aria-label="입력" data-testid="addon-inputs">
       <span className="rack-inputs-title">입력</span>
-      ${rows.value.length === 0 && html`<span className="rack-inputs-none">파일에 적힌 입력이 없어요.</span>`}
+      ${rows.value.length === 0 && html`<span className="rack-inputs-none">입력 없음</span>`}
       <ul>
         ${rows.value.map((row) => html`
           <li key=${`${row.standing}:${row.input.sourceId}`} data-standing=${row.standing} data-source-id=${row.input.sourceId}>
@@ -272,7 +272,7 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
         `)}
       </ul>
       ${candidates.length === 0
-        ? html`<span className="rack-inputs-none" data-testid="addon-inputs-no-candidates">이 묶음에는 지금 돌고 있는 다른 모듈이 없어서 이을 출력이 없어요.</span>`
+        ? html`<span className="rack-inputs-none" data-testid="addon-inputs-no-candidates">이을 출력 없음 · 이 묶음에 도는 다른 모듈 없음</span>`
         : html`
           <span className="rack-inputs-join">
             <select aria-label="이을 출력" value=${chosen} disabled=${locked !== null}
@@ -514,7 +514,7 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
   return html`
     <div className="rack-inputs" role="group" aria-label="기록 권한" data-testid="addon-records">
       <span className="rack-inputs-title">기록 권한</span>
-      ${rows.value.length === 0 && html`<span className="rack-inputs-none">파일에 적힌 기록 권한이 없어요.</span>`}
+      ${rows.value.length === 0 && html`<span className="rack-inputs-none">기록 권한 없음</span>`}
       <ul>
         ${rows.value.map((row) => html`
           <li key=${`${row.standing}:${row.record.sourceId}`} data-standing=${row.standing} data-source-id=${row.record.sourceId}>

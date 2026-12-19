@@ -339,7 +339,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     // Type text and submit
     const textarea = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
     fireEvent.input(textarea, { target: { value: '봐줘' } })
-    fireEvent.click(view.getByRole('button', { name: 'Queue ↵' }))
+    fireEvent.click(view.getByRole('button', { name: '보내기 ↵' }))
 
     await waitFor(() => {
       expect(chatPostBody).not.toBeNull()
@@ -433,8 +433,8 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     const textarea = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
     fireEvent.input(textarea, { target: { value: '실패한 첨부와 함께 전송 시도' } })
 
-    const queueBtn = view.getByRole('button', { name: 'Queue ↵' }) as HTMLButtonElement
-    const steerBtn = view.getByRole('button', { name: 'Steer ⌘↵' }) as HTMLButtonElement
+    const queueBtn = view.getByRole('button', { name: '보내기 ↵' }) as HTMLButtonElement
+    const steerBtn = view.getByRole('button', { name: '끼어들기 ⌘↵' }) as HTMLButtonElement
     expect(queueBtn.disabled).toBe(true)
     expect(steerBtn.disabled).toBe(true)
     expect(view.getByTestId('attachment-error-blocker').textContent).toContain('재시도하거나 제거')

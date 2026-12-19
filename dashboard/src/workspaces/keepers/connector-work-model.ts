@@ -1,5 +1,6 @@
 import type { ConnectorTimelineTarget } from '../../routes/paths'
-import type { GoalItem, GoalPhase, TaskItem, TaskStatus } from '../work/types'
+import { COMMON_COPY, TASK_STATUS_COPY } from '../../lib/copy'
+import type { GoalItem, GoalPhase, TaskItem } from '../work/types'
 import { newestFirst, rowKeeper, type TimelineRow } from './connector-timeline-model'
 import { workGoalId } from './connector-timeline-scope'
 
@@ -12,13 +13,9 @@ export interface WorkCatalog {
   goals: ReadonlyMap<string, Goal>
 }
 
-const taskStates = {
-  Todo: '시작 전', Claimed: '배정', InProgress: '진행 중',
-  AwaitingVerification: '검토 대기', Done: '완료', Cancelled: '취소',
-} satisfies Record<TaskStatus, string>
 const goalStates = {
   Executing: '진행 중', Verifying: '검증 중', Awaiting_confirmation: '확인 대기',
-  Blocked: '진행 막힘', Paused: '일시 정지', Completed: '완료', Dropped: '중단',
+  Blocked: '진행 막힘', Paused: COMMON_COPY.paused.ko, Completed: '완료', Dropped: '중단',
 } satisfies Record<GoalPhase, string>
 
 export interface WorkRef { kind: WorkKind; id: string }
@@ -49,7 +46,7 @@ function makeGroup({ kind, id }: WorkRef, row: TimelineRow, catalog: WorkCatalog
   const title = task?.title ?? goal?.title ?? (row.flow === 'patch' ? row.patchName : kind === 'other' ? '연결 정보가 없는 활동' : id)
   return {
     kind, id, title, key: workKey(kind, id), latest: row, rows: [],
-    state: task ? taskStates[task.status] : goal ? goalStates[goal.phase] : null,
+    state: task ? TASK_STATUS_COPY[task.status].ko : goal ? goalStates[goal.phase] : null,
     assignee: task?.assignee ?? null,
     waiting: 0, attention: 0, fromCurrentTask: 0, keepers: new Set(), related: new Set(),
   }

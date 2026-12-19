@@ -1323,7 +1323,6 @@ body[data-resizing="row"] {
 .rack-group[data-browsers="true"] .rack-group-h { flex-wrap: wrap; overflow-wrap: anywhere; }
 .rack-group[data-browsers="true"] .rack-group-h > :last-child { margin-inline-start: auto; }
 .rack-group[data-browsers="true"] .rack-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
-.rack-browser-hint { margin: var(--sp-2) var(--sp-2) 0; color: var(--fg-2); font-size: var(--fs-12); }
 .rack-module[data-browser="true"] {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-height: 0;
   border-top-width: 1px; border-inline-start: 3px solid var(--rack-lamp, var(--line-2));

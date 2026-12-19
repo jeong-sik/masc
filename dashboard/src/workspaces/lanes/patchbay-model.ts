@@ -24,6 +24,7 @@ import {
 } from './patchbay-address'
 import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from './patchbay-undelivered'
+import { COMMON_COPY } from '../../lib/copy'
 
 export type { LaneArchetype }
 
@@ -2230,7 +2231,7 @@ const GOAL_PHASE_LABELS: Record<GoalPhase, string> = {
   Verifying: '검증 중',
   Awaiting_confirmation: '확인 대기',
   Blocked: '차단됨',
-  Paused: '일시 정지',
+  Paused: COMMON_COPY.paused.ko,
   Completed: '완료',
   Dropped: '중단',
 }

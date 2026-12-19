@@ -51,7 +51,7 @@ describe('the waiting rows of the Keeper header', () => {
         onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`
     }
     const view = render(renderHeader('observed', 'retry_later', terminal))
-    expect(view.getByText('healthy')).toBeTruthy()
+    expect(view.getByText('정상')).toBeTruthy()
     expect(view.queryByTestId('keeper-last-provider-request')).toBeNull()
     fireEvent.click(view.getByTestId('keeper-meta-menu'))
     const previous = view.getByTestId('keeper-last-provider-request')

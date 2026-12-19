@@ -79,6 +79,7 @@ import {
   type VerificationRequestItem,
 } from './types'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
+import { TASK_STATUS_COPY } from '../../lib/copy'
 import {
   goalListKey,
   goalTopics,
@@ -1403,7 +1404,7 @@ export function GoalsTab(props: GoalsTabProps) {
                       >
                         <div className="wk-row-top">
                           <span className="wk-row-title">${t.title}</span>
-                          <span className="wk-badge">${t.status}</span>
+                          <span className="wk-badge">${TASK_STATUS_COPY[t.status].ko}</span>
                         </div>
                         <div className="wk-row-meta">
                           <span className="mono">${t.id}</span>

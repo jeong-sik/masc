@@ -1667,7 +1667,7 @@ describe('workspaces/work', () => {
     execution = gqlTasks([], { done: 7 })
     refresh.click()
     await flushUi()
-    expect(container.textContent).toContain('종료된 실행 Task 7건이 현재 목록의 표시 범위 밖에 있습니다.')
+    expect(container.textContent).toContain('끝난 Task 7건 생략')
     expect(container.textContent).toContain('표시 범위에 해당하는 Task가 없습니다.')
   })
 

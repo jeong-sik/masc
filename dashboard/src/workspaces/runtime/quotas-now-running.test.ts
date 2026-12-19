@@ -102,8 +102,8 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
       ['qo-now-turn-zeta', 'streaming'],
       ['qo-now-turn-alpha', 'tool'],
     ])
-    expect(host.querySelector('[data-testid="qo-now-running-head"]')?.textContent).toBe('턴 2 · 받는 중 1 · 도구 1')
-    expect(cell('alpha', 'activity')).toBe('도구 Bash')
+    expect(host.querySelector('[data-testid="qo-now-running-head"]')?.textContent).toBe('턴 2 · 응답 받는 중 1 · 도구 실행 중 1')
+    expect(cell('alpha', 'activity')).toBe('Bash · 도구 실행 중')
     // A runtime no account names is shown by its provider.
     expect(under('alpha')).toEqual({ account: 'Z.AI Coding', model: 'glm-5.3-flash' })
     expect(under('zeta')).toEqual({
@@ -200,7 +200,7 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
     })
 
     expect(under('alpha').account).toBe('Claude Code')
-    expect(cell('early', 'activity')).toBe('준비')
+    expect(cell('early', 'activity')).toBe('준비 중')
     expect(under('early')).toEqual({ account: '런타임 고르기 전', model: undefined })
   })
 

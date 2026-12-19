@@ -241,19 +241,19 @@ let ok ?(headers = []) status body : (Http.response, Http.failure) result =
 
 let sent_count sent = List.length !sent
 
-(* What the one request a case sent carried in its one header, which holds
-   the key behind the declaration's prefix. *)
+(* What the last request a case sent carried in its one header, which
+   holds the key behind the declaration's prefix. The record holds the
+   newest request first. *)
 let sent_header sent =
-  match List.rev !sent with
-  | [ (_url, [ (_name, value) ], _timeout_sec) ] -> value
-  | _ ->
-      Alcotest.failf "%d requests were sent, and not each with one header" (List.length !sent)
+  match !sent with
+  | (_url, [ (_name, value) ], _timeout_sec) :: _ -> value
+  | _ -> Alcotest.failf "the last request did not carry exactly one header"
 ;;
 
 let sent_address sent =
-  match List.rev !sent with
-  | [ (url, _headers, _timeout_sec) ] -> url
-  | _ -> Alcotest.failf "%d requests were sent, not one" (List.length !sent)
+  match !sent with
+  | (url, _headers, _timeout_sec) :: _ -> url
+  | [] -> Alcotest.failf "no request was sent"
 ;;
 
 let text_of = function

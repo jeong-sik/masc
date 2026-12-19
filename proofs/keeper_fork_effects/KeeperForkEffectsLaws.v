@@ -474,7 +474,7 @@ Definition scopes_meet (xs ys : list S) : bool :=
   existsb (fun x => existsb (scope_conflicts x) ys) xs.
 
 (** [Ordered] conflicts with no claim, [Whole] included: its receiver
-    applies writes one at a time and judges conflicts itself (RFC §2.2).
+    applies writes one at a time and judges conflicts itself (RFC §2.3).
     Two holders of one scope conflict only if [scope_conflicts] is
     reflexive, which the callers keep (README, Keeper fork effects). *)
 Definition conflict (c d : claim) : bool :=

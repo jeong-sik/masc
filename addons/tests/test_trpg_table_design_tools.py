@@ -3,6 +3,7 @@ the table's tools, over the worker's stdio as the host drives it
 (designer RFC §3, §4, §5)."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import importlib.util
 import json
 from pathlib import Path
@@ -181,19 +182,27 @@ class Agreed(unittest.TestCase):
         self.assertEqual(self.seen(GM, "trpg_table", {})["opens_next"], True)
 
     def test_a_design_log_that_cannot_be_read_stops_the_designs_and_the_campaigns_go_on(self):
+        self.broken_design_log_stops_only_the_designs(
+            lambda log: log.write_text('{"kind": "design_rejected"}\n', encoding="utf-8"), "design_rejected")
+
+    def test_a_design_log_the_system_cannot_open_stops_the_designs_as_a_bad_line_does(self):
+        # A folder where the file goes: reading it fails in the system, not in a line.
+        self.broken_design_log_stops_only_the_designs(lambda log: log.mkdir(), "Errno")
+
+    def broken_design_log_stops_only_the_designs(self, broken: Callable[[Path], object], said: str) -> None:
         self.seen(GM, "trpg_open", OPENED)
         designs = self.state / "trpg-table" / "designs"
         designs.mkdir(parents=True)
-        (designs / "log.jsonl").write_text('{"kind": "design_rejected"}\n', encoding="utf-8")
+        broken(designs / "log.jsonl")
         design = self.design()
-        self.assertIn("design_rejected", design["unreadable"])
+        self.assertIn(said, design["unreadable"])
         self.assertEqual(self.worker.observe()["rows"][0]["lane_id"], "trpg/table")
         narration, = self.worker.requests()
         self.assertTrue(self.worker.deliver(narration["request_id"], narrated(SCENE)))
         refused = self.worker.keeper(DESIGNER, "trpg_design", DESIGN)
         self.assertEqual(refused["isError"], True)
         self.assertIn("the design log cannot be read", refused["structuredContent"]["message"])
-        self.assertIn("design_rejected", refused["structuredContent"]["message"])
+        self.assertIn(said, refused["structuredContent"]["message"])
         self.assertEqual(refused["structuredContent"]["message"].count("the design log cannot be read"), 1)
         # The campaign ended asking for a design it cannot read: the next one waits, as with none.
         self.assertEqual(self.worker.act("end-1", {"kind": "end"})["status"], "confirmed")
@@ -202,7 +211,7 @@ class Agreed(unittest.TestCase):
         # The operator's Open from a design says why, as the game master's tool does.
         opened = self.worker.act("open-2", {"kind": "open", "design": "2-1", "language": "ko", "party": []})
         self.assertEqual(opened["status"], "failed_before_effect")
-        self.assertRegex(opened["result"]["reason"], "^the design log cannot be read: .*design_rejected")
+        self.assertRegex(opened["result"]["reason"], f"^the design log cannot be read: .*{said}")
 
     def test_a_proposal_the_replies_cannot_hold_is_refused_and_nothing_is_written(self):
         narrow = self.state / "narrow"

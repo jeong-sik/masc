@@ -199,8 +199,9 @@ class DesignLog:
                 count, designs = 0, NONE
             for design in lines[count:]:
                 designs = step(designs, design)
-        except LogError as error:
-            # Said here once, so an action and a Keeper tool that stop on it say the same.
+        # A line that is not a design and a file the system cannot read stop the designs alike: the
+        # campaigns go on (§5.1). Said here once, so an action and a Keeper tool say the same.
+        except (LogError, OSError) as error:
             raise DesignLogError(f"the design log cannot be read: {error}") from error
         self._folded = (len(lines), lines[-1] if lines else None, designs)
         return designs

@@ -1592,6 +1592,13 @@ let read_addressed ~base_path ~codebase ?keeper_name ~limit ~offset () =
    different fact and stays [Ok []]: there is no ledger to be unable to read. *)
 let read_recent ?keeper_name ?(n = 100) () = index_rows ?keeper_name ~n ()
 
+let read_between ?keeper_name ~from ~until ~limit () =
+  match store () with
+  | None -> Ok { Keeper_tool_call_index.rows = []; truncated = false; ledger_from = None }
+  | Some store ->
+    Keeper_tool_call_index.rows_between ~store ?keeper_name ~from ~until ~limit ()
+    |> Result.map_error (fun detail -> Index_unavailable detail)
+
 
 let ts_of_entry (json : Yojson.Safe.t) : float option =
   match json with

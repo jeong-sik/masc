@@ -161,6 +161,28 @@ let test_optional_fields () =
   check bool "absent file target" true (Option.is_none row.file_target)
 ;;
 
+let test_the_turn_and_the_input_digest () =
+  let row =
+    read
+      (`Assoc
+          (base
+           @ [ "trace_id", `String "trace-1"
+             ; "keeper_turn_id", `Int 7
+             ; "input_fingerprint", `String "sha256:ab"
+             ]))
+  in
+  check
+    (option string)
+    "the turn is the trace and its number"
+    (Some (Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id:"trace-1" ~absolute_turn:7)))
+    (Option.map Ids.Turn_ref.to_string row.turn_ref);
+  check (option string) "the input digest" (Some "sha256:ab") row.input_fingerprint;
+  let trace_only = read (`Assoc (base @ [ "trace_id", `String "trace-1" ])) in
+  check bool "a trace with no turn number names no turn" true (Option.is_none trace_only.turn_ref);
+  let turn_only = read (`Assoc (base @ [ "keeper_turn_id", `Int 7 ])) in
+  check bool "a turn number with no trace names no turn" true (Option.is_none turn_only.turn_ref)
+;;
+
 let test_a_row_it_cannot_read_is_refused_naming_the_key () =
   let named key fields =
     check bool key true (contains ~sub:key (refusal (`Assoc fields)))
@@ -169,6 +191,8 @@ let test_a_row_it_cannot_read_is_refused_naming_the_key () =
   named "ts" [ "tool", `String "Read" ];
   named "duration_ms" (base @ [ "duration_ms", `String "slow" ]);
   named "batch_index" (base @ [ "batch_index", `Float 1.5 ]);
+  named "keeper_turn_id" (base @ [ "keeper_turn_id", `String "7" ]);
+  named "input_fingerprint" (base @ [ "input_fingerprint", `Int 1 ]);
   named "failure_class" (base @ [ "failure_class", `String "mystery" ]);
   named "execution_mode" (base @ [ "execution_mode", `String "parallel" ]);
   named "file_target" (base @ [ "file_target", `String "a.ml" ]);
@@ -235,6 +259,13 @@ let test_indexed_reads () =
         Test_file_fixture.append_bytes path (line ^ "\n")
       in
       append "199" [];
+      (match View.read_between ~keeper_name ~from:1700.0 ~until:1701.0 ~limit:5 () with
+       | Ok window ->
+         check (list (option string)) "the window's row" [ Some "199" ]
+           (List.map (fun (row : View.row) -> row.execution_id) window.rows);
+         check bool "a whole window" false window.truncated;
+         check (option (float 0.0)) "the oldest row" (Some 1700.5) window.ledger_from
+       | Error error -> fail (View.error_message error));
       append "bad" [ "failure_class", `String " " ];
       let lookup execution_ids =
         View.read_by_execution_ids ~config ~keeper_name ~execution_ids
@@ -263,7 +294,8 @@ let test_indexed_reads () =
         | Ok _ -> fail "invalid call was accepted or skipped"
       in
       expect_bad_row (lookup [ "199"; "bad" ]);
-      expect_bad_row (View.read_page ~config ~keeper_name ~limit:2))
+      expect_bad_row (View.read_page ~config ~keeper_name ~limit:2);
+      expect_bad_row (View.read_between ~keeper_name ~from:1700.0 ~until:1701.0 ~limit:5 ()))
 ;;
 
 let () =
@@ -278,6 +310,8 @@ let () =
             test_the_outcome_follows_disposition_then_wire_outcome
         ; test_case "absent or null fields and blank optional text" `Quick
             test_optional_fields
+        ; test_case "the turn is the trace and its number, the input its digest" `Quick
+            test_the_turn_and_the_input_digest
         ; test_case "refuses a row it cannot read, naming the key" `Quick
             test_a_row_it_cannot_read_is_refused_naming_the_key
         ; test_case "refuses blank or non-string failure classes" `Quick
@@ -285,6 +319,8 @@ let () =
         ; test_case "file ranges are one-based and inclusive" `Quick test_file_range
         ] )
     ; ( "indexed reads"
-      , [ test_case "enforces ID limits and rejects unreadable rows" `Quick test_indexed_reads ] )
+      , [ test_case "enforces ID limits and rejects unreadable rows in every read" `Quick
+            test_indexed_reads
+        ] )
     ]
 ;;

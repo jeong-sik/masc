@@ -1,4 +1,10 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val fst : ('a1 * 'a2) -> 'a1 **)
 
 let fst = function
@@ -17,6 +23,15 @@ let length x =
   | _ :: l' -> Stdlib.Int.succ (length0 l')
   in length0 x
 
+(** val app : 'a1 list -> 'a1 list -> 'a1 list **)
+
+let app x =
+  let rec app0 l m =
+    match l with
+    | [] -> m
+    | a :: l1 -> a :: (app0 l1 m)
+  in app0 x
+
 type comparison =
 | Eq
 | Lt
@@ -28,6 +43,14 @@ module Coq__1 = struct
  let rec add = (+)
 end
 include Coq__1
+
+module Nat =
+ struct
+  (** val ltb : int -> int -> bool **)
+
+  let ltb n m =
+    (<=) (Stdlib.Int.succ n) m
+ end
 
 module Pos =
  struct
@@ -347,6 +370,14 @@ module Z =
       n
  end
 
+(** val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list **)
+
+let map f =
+  let rec map0 = function
+  | [] -> []
+  | a :: l0 -> (f a) :: (map0 l0)
+  in map0
+
 (** val skipn : int -> 'a1 list -> 'a1 list **)
 
 let skipn n =
@@ -404,7 +435,9 @@ let within inner outer =
 type ruleset = { abilities : int list; score : range; deal_count : int;
                  deal_sides : int; dropped : int; modifiers : int list;
                  dice_count : int; dice_sides : int; hp_base : int;
-                 hp_ability : int; hp_floor : int; scene_hp : range }
+                 hp_ability : int; hp_floor : int; scene_hp : range;
+                 goal_track : int; danger_track : int; idle_track : int;
+                 option_gain : range; option_danger : range }
 
 (** val modifier : ruleset -> int -> int option **)
 
@@ -488,6 +521,131 @@ let kept rs ds =
 let affected hp delta most =
   Z.max 0 (Z.min most (Z.add hp delta))
 
+(** val after : int -> int -> int list -> int **)
+
+let rec after hp most = function
+| [] -> hp
+| delta :: rest -> after (affected hp delta most) most rest
+
+type offer = { offer_gain : int; offer_danger : int; offer_hp : int }
+
+type declaration =
+| Rolled of int * int * bool
+| HeldBack of int
+
+(** val seat_of : declaration -> int **)
+
+let seat_of = function
+| Rolled (s, _, _) -> s
+| HeldBack s -> s
+
+(** val succeeded : int -> declaration -> bool **)
+
+let succeeded i = function
+| Rolled (_, j, ok) -> (&&) ((=) j i) ok
+| HeldBack _ -> false
+
+(** val failed : int -> declaration -> bool **)
+
+let failed i = function
+| Rolled (_, j, ok) -> (&&) ((=) j i) (negb ok)
+| HeldBack _ -> false
+
+(** val rolled : declaration -> bool **)
+
+let rolled = function
+| Rolled (_, _, _) -> true
+| HeldBack _ -> false
+
+(** val rises :
+    (int -> declaration -> bool) -> (offer -> int) -> offer list -> int ->
+    declaration list -> int **)
+
+let rec rises hit amount os i ds =
+  match os with
+  | [] -> 0
+  | o :: rest ->
+    Z.add (if existsb (hit i) ds then amount o else 0)
+      (rises hit amount rest (Stdlib.Int.succ i) ds)
+
+(** val goal_rise : offer list -> declaration list -> int **)
+
+let goal_rise os ds =
+  rises succeeded (fun o -> o.offer_gain) os 0 ds
+
+(** val danger_rise : ruleset -> offer list -> declaration list -> int **)
+
+let danger_rise rs os ds =
+  Z.add (rises failed (fun o -> o.offer_danger) os 0 ds)
+    (if existsb rolled ds then 0 else rs.idle_track)
+
+(** val wound_of : offer list -> int -> declaration -> int list **)
+
+let wound_of os seat = function
+| Rolled (s, j, ok) ->
+  if (&&) ((=) s seat) (negb ok)
+  then (match nth_error os j with
+        | Some o -> o.offer_hp :: []
+        | None -> [])
+  else []
+| HeldBack _ -> []
+
+(** val wounds : offer list -> int -> declaration list -> int list **)
+
+let rec wounds os seat = function
+| [] -> []
+| d :: rest -> app (wound_of os seat d) (wounds os seat rest)
+
+(** val standing_after :
+    offer list -> declaration list -> ((int * int) * int) list -> bool list **)
+
+let standing_after os ds party =
+  map (fun c ->
+    let (y, most) = c in
+    let (s, hp) = y in Z.ltb 0 (after hp most (wounds os s ds))) party
+
+(** val finder : int -> declaration list -> int option **)
+
+let rec finder i = function
+| [] -> None
+| d :: rest -> if succeeded i d then Some (seat_of d) else finder i rest
+
+(** val picks_within : int -> declaration -> bool **)
+
+let picks_within n = function
+| Rolled (_, j, _) -> Nat.ltb j n
+| HeldBack _ -> true
+
+(** val fair : ruleset -> offer list -> declaration list -> bool **)
+
+let fair rs os ds =
+  (&&)
+    (forallb (fun o ->
+      (&&) (holds rs.option_gain o.offer_gain)
+        (holds rs.option_danger o.offer_danger))
+      os)
+    (forallb (picks_within (length os)) ds)
+
+type decision =
+| GoalMet
+| GoalMissed
+| PartyDown
+
+(** val by_tracks : ruleset -> int -> int -> decision option **)
+
+let by_tracks rs g d =
+  if Z.leb rs.goal_track g
+  then Some GoalMet
+  else if Z.leb rs.danger_track d then Some GoalMissed else None
+
+(** val decided : ruleset -> bool list -> int -> int -> decision option **)
+
+let decided rs standing g d =
+  match standing with
+  | [] -> by_tracks rs g d
+  | _ :: _ ->
+    if forallb negb standing then Some PartyDown else by_tracks rs g d
+
 (** val covers : ruleset -> bool **)
 
 let covers rs =
@@ -530,11 +688,28 @@ let deal_reaches rs =
     (within { low = (Z.sub rs.deal_count rs.dropped); high =
       (Z.mul (Z.sub rs.deal_count rs.dropped) rs.deal_sides) } rs.score)
 
+(** val gains_reach : ruleset -> bool **)
+
+let gains_reach rs =
+  Z.leb 1 rs.option_gain.low
+
+(** val dangers_reach : ruleset -> bool **)
+
+let dangers_reach rs =
+  Z.leb 1 rs.option_danger.low
+
+(** val tracks_reach : ruleset -> bool **)
+
+let tracks_reach rs =
+  (&&) ((&&) (Z.leb 1 rs.goal_track) (Z.leb 1 rs.danger_track))
+    (Z.leb 1 rs.idle_track)
+
 (** val kept_assumptions : ruleset -> bool list **)
 
 let kept_assumptions rs =
   (covers rs) :: ((steady rs) :: ((hp_named rs) :: ((floor_stands rs) :: (
-    (scene_wounds rs) :: ((deal_reaches rs) :: [])))))
+    (scene_wounds rs) :: ((deal_reaches rs) :: ((gains_reach rs) :: (
+    (dangers_reach rs) :: ((tracks_reach rs) :: []))))))))
 
 (** val sound : ruleset **)
 
@@ -543,7 +718,10 @@ let sound =
     deal_count = 1; deal_sides = ((fun p->1+2*p) 1); dropped = 0; modifiers =
     (((~-) 1) :: (0 :: (1 :: []))); dice_count = 1; dice_sides =
     ((fun p->2*p) ((fun p->2*p) 1)); hp_base = ((fun p->2*p) 1); hp_ability =
-    0; hp_floor = 1; scene_hp = { low = ((~-) ((fun p->2*p) 1)); high = 0 } }
+    0; hp_floor = 1; scene_hp = { low = ((~-) ((fun p->2*p) 1)); high = 0 };
+    goal_track = ((fun p->2*p) 1); danger_track = ((fun p->2*p) 1);
+    idle_track = 1; option_gain = { low = 1; high = ((fun p->2*p) 1) };
+    option_danger = { low = 1; high = ((fun p->2*p) 1) } }
 
 (** val short_table : ruleset **)
 
@@ -552,7 +730,10 @@ let short_table =
     sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
     modifiers = (((~-) 1) :: (0 :: [])); dice_count = sound.dice_count;
     dice_sides = sound.dice_sides; hp_base = sound.hp_base; hp_ability =
-    sound.hp_ability; hp_floor = sound.hp_floor; scene_hp = sound.scene_hp }
+    sound.hp_ability; hp_floor = sound.hp_floor; scene_hp = sound.scene_hp;
+    goal_track = sound.goal_track; danger_track = sound.danger_track;
+    idle_track = sound.idle_track; option_gain = sound.option_gain;
+    option_danger = sound.option_danger }
 
 (** val falling_table : ruleset **)
 
@@ -561,7 +742,10 @@ let falling_table =
     sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
     modifiers = (1 :: (0 :: (1 :: []))); dice_count = sound.dice_count;
     dice_sides = sound.dice_sides; hp_base = sound.hp_base; hp_ability =
-    sound.hp_ability; hp_floor = sound.hp_floor; scene_hp = sound.scene_hp }
+    sound.hp_ability; hp_floor = sound.hp_floor; scene_hp = sound.scene_hp;
+    goal_track = sound.goal_track; danger_track = sound.danger_track;
+    idle_track = sound.idle_track; option_gain = sound.option_gain;
+    option_danger = sound.option_danger }
 
 (** val unnamed_hp : ruleset **)
 
@@ -571,7 +755,9 @@ let unnamed_hp =
     modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
     sound.dice_sides; hp_base = sound.hp_base; hp_ability = ((fun p->1+2*p)
     ((fun p->1+2*p) 1)); hp_floor = sound.hp_floor; scene_hp =
-    sound.scene_hp }
+    sound.scene_hp; goal_track = sound.goal_track; danger_track =
+    sound.danger_track; idle_track = sound.idle_track; option_gain =
+    sound.option_gain; option_danger = sound.option_danger }
 
 (** val low_floor : ruleset **)
 
@@ -580,7 +766,9 @@ let low_floor =
     sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
     modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
     sound.dice_sides; hp_base = 1; hp_ability = sound.hp_ability; hp_floor =
-    0; scene_hp = sound.scene_hp }
+    0; scene_hp = sound.scene_hp; goal_track = sound.goal_track;
+    danger_track = sound.danger_track; idle_track = sound.idle_track;
+    option_gain = sound.option_gain; option_danger = sound.option_danger }
 
 (** val healing_scene : ruleset **)
 
@@ -590,7 +778,9 @@ let healing_scene =
     modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
     sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
     hp_floor = sound.hp_floor; scene_hp = { low = ((~-) ((fun p->2*p) 1));
-    high = ((fun p->2*p) 1) } }
+    high = ((fun p->2*p) 1) }; goal_track = sound.goal_track; danger_track =
+    sound.danger_track; idle_track = sound.idle_track; option_gain =
+    sound.option_gain; option_danger = sound.option_danger }
 
 (** val wide_deal : ruleset **)
 
@@ -599,4 +789,42 @@ let wide_deal =
     ((fun p->2*p) 1); deal_sides = sound.deal_sides; dropped = sound.dropped;
     modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
     sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
-    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp }
+    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
+    sound.goal_track; danger_track = sound.danger_track; idle_track =
+    sound.idle_track; option_gain = sound.option_gain; option_danger =
+    sound.option_danger }
+
+(** val free_gain : ruleset **)
+
+let free_gain =
+  { abilities = sound.abilities; score = sound.score; deal_count =
+    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
+    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
+    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
+    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
+    sound.goal_track; danger_track = sound.danger_track; idle_track =
+    sound.idle_track; option_gain = { low = 0; high = ((fun p->2*p) 1) };
+    option_danger = sound.option_danger }
+
+(** val free_danger : ruleset **)
+
+let free_danger =
+  { abilities = sound.abilities; score = sound.score; deal_count =
+    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
+    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
+    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
+    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
+    sound.goal_track; danger_track = sound.danger_track; idle_track =
+    sound.idle_track; option_gain = sound.option_gain; option_danger =
+    { low = 0; high = ((fun p->2*p) 1) } }
+
+(** val idle_free : ruleset **)
+
+let idle_free =
+  { abilities = sound.abilities; score = sound.score; deal_count =
+    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
+    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
+    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
+    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
+    sound.goal_track; danger_track = sound.danger_track; idle_track = 0;
+    option_gain = sound.option_gain; option_danger = sound.option_danger }

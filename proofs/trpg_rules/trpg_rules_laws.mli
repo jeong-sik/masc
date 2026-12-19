@@ -1,9 +1,13 @@
 
+val negb : bool -> bool
+
 val fst : ('a1 * 'a2) -> 'a1
 
 val snd : ('a1 * 'a2) -> 'a2
 
 val length : 'a1 list -> int
+
+val app : 'a1 list -> 'a1 list -> 'a1 list
 
 type comparison =
 | Eq
@@ -11,6 +15,11 @@ type comparison =
 | Gt
 
 val add : int -> int -> int
+
+module Nat :
+ sig
+  val ltb : int -> int -> bool
+ end
 
 module Pos :
  sig
@@ -72,6 +81,8 @@ module Z :
   val of_nat : int -> int
  end
 
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+
 val skipn : int -> 'a1 list -> 'a1 list
 
 val nth_error : 'a1 list -> int -> 'a1 option
@@ -89,7 +100,9 @@ val within : range -> range -> bool
 type ruleset = { abilities : int list; score : range; deal_count : int;
                  deal_sides : int; dropped : int; modifiers : int list;
                  dice_count : int; dice_sides : int; hp_base : int;
-                 hp_ability : int; hp_floor : int; scene_hp : range }
+                 hp_ability : int; hp_floor : int; scene_hp : range;
+                 goal_track : int; danger_track : int; idle_track : int;
+                 option_gain : range; option_danger : range }
 
 val modifier : ruleset -> int -> int option
 
@@ -115,6 +128,52 @@ val kept : ruleset -> int list -> int
 
 val affected : int -> int -> int -> int
 
+val after : int -> int -> int list -> int
+
+type offer = { offer_gain : int; offer_danger : int; offer_hp : int }
+
+type declaration =
+| Rolled of int * int * bool
+| HeldBack of int
+
+val seat_of : declaration -> int
+
+val succeeded : int -> declaration -> bool
+
+val failed : int -> declaration -> bool
+
+val rolled : declaration -> bool
+
+val rises :
+  (int -> declaration -> bool) -> (offer -> int) -> offer list -> int ->
+  declaration list -> int
+
+val goal_rise : offer list -> declaration list -> int
+
+val danger_rise : ruleset -> offer list -> declaration list -> int
+
+val wound_of : offer list -> int -> declaration -> int list
+
+val wounds : offer list -> int -> declaration list -> int list
+
+val standing_after :
+  offer list -> declaration list -> ((int * int) * int) list -> bool list
+
+val finder : int -> declaration list -> int option
+
+val picks_within : int -> declaration -> bool
+
+val fair : ruleset -> offer list -> declaration list -> bool
+
+type decision =
+| GoalMet
+| GoalMissed
+| PartyDown
+
+val by_tracks : ruleset -> int -> int -> decision option
+
+val decided : ruleset -> bool list -> int -> int -> decision option
+
 val covers : ruleset -> bool
 
 val rising : int list -> bool
@@ -128,6 +187,12 @@ val floor_stands : ruleset -> bool
 val scene_wounds : ruleset -> bool
 
 val deal_reaches : ruleset -> bool
+
+val gains_reach : ruleset -> bool
+
+val dangers_reach : ruleset -> bool
+
+val tracks_reach : ruleset -> bool
 
 val kept_assumptions : ruleset -> bool list
 
@@ -144,3 +209,9 @@ val low_floor : ruleset
 val healing_scene : ruleset
 
 val wide_deal : ruleset
+
+val free_gain : ruleset
+
+val free_danger : ruleset
+
+val idle_free : ruleset

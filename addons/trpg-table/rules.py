@@ -82,6 +82,25 @@ class HitPoints:
 
 
 @dataclass(frozen=True, slots=True)
+class Tracks:
+    """How many steps the goal track and the danger track hold, and how far
+    the danger track rises in a round nobody rolled in."""
+
+    goal: int
+    danger: int
+    idle: int
+
+
+@dataclass(frozen=True, slots=True)
+class Stakes:
+    """What a choice a scene offers may put at stake: how far a success moves
+    the goal track, and how far a failure moves the danger track."""
+
+    gain: Range
+    danger: Range
+
+
+@dataclass(frozen=True, slots=True)
 class Ruleset:
     """A ruleset as rulesets.py read it from its file. `modifiers` holds one
     modifier for each score of `score`, lowest score first. `rules` are the
@@ -98,6 +117,8 @@ class Ruleset:
     hp: HitPoints
     dc: Range
     scene_hp: Range
+    tracks: Tracks
+    option: Stakes
     rules: tuple[str, ...]
 
     def ability(self, ability_id: str) -> Ability | None:

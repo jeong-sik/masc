@@ -22,16 +22,18 @@ SUITE = ROOT / "proofs/trpg_rules"
 PACKAGE = ROOT / "addons/trpg-table"
 # The flags the verifier compiles an extraction with (proofs/verify.sh).
 FLAGS = ("-w", "+4+32+69", "-w", "+33+37", "-warn-error", "+a")
-# The order kept_assumptions answers in, A1 to A6 of the RFC.
-ASSUMPTIONS = 6
+# The order kept_assumptions answers in: A1 to A6 of the ruleset RFC, then A7
+# to A9 of the choices RFC (a TRPG scene offers choices, section 8).
+ASSUMPTIONS = 9
 # A ruleset whose scores run from 0 to twice a lone die: a deal near it that
 # drops every die deals 0, and one that drops -1 deals 2 to 4, both inside the
 # scores. Only the reader's `dropped` check refuses them, where near sound and
 # the shipped rulesets the reach check refuses them as well. Its numbers are
 # the driver line: abilities, scores 0..4, a deal of 1d2 dropping none, five
 # modifiers, a check of 1d4, hit points 2 + the modifier at least 1, scenes
-# -2..0.
-LONE_DIE = [1, 0, 0, 4, 1, 2, 0, 5, -1, 0, 0, 1, 1, 1, 4, 2, 0, 1, -2, 0]
+# -2..0, tracks of 2 and 2 with an idle step of 1, and choices that gain 1..2
+# and risk 1..2.
+LONE_DIE = [1, 0, 0, 4, 1, 2, 0, 5, -1, 0, 0, 1, 1, 1, 4, 2, 0, 1, -2, 0, 2, 2, 1, 1, 2, 1, 2]
 # What rulesets.py names when it refuses each ruleset that breaks one assumption.
 REFUSED_FOR = {
     "short_table": "modifiers must hold exactly the scores",
@@ -40,6 +42,9 @@ REFUSED_FOR = {
     "low_floor": "hp.floor must be 1 at least",
     "healing_scene": "scene_hp must not reach above 0",
     "wide_deal": "deal deals",
+    "free_gain": "option.gain.low must be 1 at least",
+    "free_danger": "option.danger.low must be 1 at least",
+    "idle_free": "tracks.idle must be 1 at least",
 }
 
 sys.path[:0] = [str(PACKAGE), str(PACKAGE.parent)]
@@ -58,7 +63,10 @@ def numbers(ruleset):
             ruleset.deal.count, ruleset.deal.sides, ruleset.deal.dropped,
             len(ruleset.modifiers), *ruleset.modifiers, ruleset.dice.count, ruleset.dice.sides,
             ruleset.hp.base, ids.index(ruleset.hp.ability), ruleset.hp.floor,
-            ruleset.scene_hp.low, ruleset.scene_hp.high]
+            ruleset.scene_hp.low, ruleset.scene_hp.high,
+            ruleset.tracks.goal, ruleset.tracks.danger, ruleset.tracks.idle,
+            ruleset.option.gain.low, ruleset.option.gain.high,
+            ruleset.option.danger.low, ruleset.option.danger.high]
 
 
 def line(*words):
@@ -156,7 +164,8 @@ def played(ruleset):
 def nearby(words):
     """Every ruleset one number away from the driver line [words]: each
     number of the score range, the deal, the modifiers, the dice, the hit
-    points and the scene range, one down and one up. The abilities and the
+    points, the scene range, the tracks and the stakes of a choice, one down
+    and one up. The abilities and the
     number of modifiers stay, so each is still a ruleset file."""
     start = 1 + words[0]
     for place in (*range(start, start + 5), *range(start + 6, len(words))):
@@ -170,7 +179,8 @@ def ruleset_file(words):
     ids, rest = rest[:count], rest[count:]
     low, high, deal_count, deal_sides, dropped, modifier_count, *rest = rest
     modifiers, rest = rest[:modifier_count], rest[modifier_count:]
-    dice_count, dice_sides, hp_base, hp_ability, hp_floor, scene_low, scene_high = rest
+    (dice_count, dice_sides, hp_base, hp_ability, hp_floor, scene_low, scene_high,
+     goal, danger, idle, gain_low, gain_high, danger_low, danger_high) = rest
     said = {"en": "A ruleset", "ko": "규칙"}
     return {
         "labels": {"title": said, "about": said},
@@ -182,6 +192,9 @@ def ruleset_file(words):
         "hp": {"base": hp_base, "ability": f"a{hp_ability}", "floor": hp_floor},
         "dc": {"low": 1, "high": 20},
         "scene_hp": {"low": scene_low, "high": scene_high},
+        "tracks": {"goal": goal, "danger": danger, "idle": idle},
+        "option": {"gain": {"low": gain_low, "high": gain_high},
+                   "danger": {"low": danger_low, "high": danger_high}},
         "rules": ["A check meets its difficulty."],
     }
 

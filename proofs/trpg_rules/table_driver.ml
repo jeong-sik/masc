@@ -43,7 +43,22 @@ let ruleset_of words =
       | low :: high :: deal_count :: deal_sides :: dropped :: count :: rest -> (
           let modifiers, rest = take count rest in
           match rest with
-          | [ dice_count; dice_sides; hp_base; hp_ability; hp_floor; scene_low; scene_high ] ->
+          | [
+           dice_count;
+           dice_sides;
+           hp_base;
+           hp_ability;
+           hp_floor;
+           scene_low;
+           scene_high;
+           goal_track;
+           danger_track;
+           idle_track;
+           gain_low;
+           gain_high;
+           danger_low;
+           danger_high;
+          ] ->
               {
                 abilities;
                 score = { low; high };
@@ -57,8 +72,13 @@ let ruleset_of words =
                 hp_ability;
                 hp_floor;
                 scene_hp = { low = scene_low; high = scene_high };
+                goal_track;
+                danger_track;
+                idle_track;
+                option_gain = { low = gain_low; high = gain_high };
+                option_danger = { low = danger_low; high = danger_high };
               }
-          | _ -> failwith "a ruleset line ends with seven numbers")
+          | _ -> failwith "a ruleset line ends with fourteen numbers")
       | _ -> failwith "a ruleset line is too short")
 
 let words_of rs =
@@ -66,6 +86,15 @@ let words_of rs =
   @ [ rs.score.low; rs.score.high; rs.deal_count; rs.deal_sides; rs.dropped; List.length rs.modifiers ]
   @ rs.modifiers
   @ [ rs.dice_count; rs.dice_sides; rs.hp_base; rs.hp_ability; rs.hp_floor; rs.scene_hp.low; rs.scene_hp.high ]
+  @ [
+      rs.goal_track;
+      rs.danger_track;
+      rs.idle_track;
+      rs.option_gain.low;
+      rs.option_gain.high;
+      rs.option_danger.low;
+      rs.option_danger.high;
+    ]
 
 let flag b = if b then "true" else "false"
 let maybe = function Some v -> string_of_int v | None -> "none"
@@ -113,6 +142,9 @@ let fixtures =
     ("low_floor", low_floor);
     ("healing_scene", healing_scene);
     ("wide_deal", wide_deal);
+    ("free_gain", free_gain);
+    ("free_danger", free_danger);
+    ("idle_free", idle_free);
   ]
 
 let print words = print_endline (String.concat " " words)

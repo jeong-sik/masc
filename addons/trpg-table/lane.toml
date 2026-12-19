@@ -18,7 +18,7 @@ tool = "lane_act"
 # that Keeper's name is the seat: a player names no seat and reads no lane.
 [world.tools]
 invocation = "host_context"
-export = ["trpg_open", "trpg_resolve", "trpg_table", "trpg_turn"]
+export = ["trpg_design", "trpg_design_note", "trpg_open", "trpg_resolve", "trpg_table", "trpg_turn"]
 
 [world.state]
 mode = "persistent"
@@ -50,6 +50,17 @@ lanes = ["trpg/table", "trpg/characters", "trpg/declarations"]
 [world.outputs.campaigns]
 lanes = ["trpg/campaigns"]
 
+# Changes when a scenario designer proposes the next campaign: the output to
+# wake the game master with. A note does not change it.
+[world.outputs.design]
+lanes = ["trpg/design"]
+
+# Changes when the game master notes a proposal: the output to wake the
+# designer with. Only this row counts the notes, so a note never wakes the
+# game master who wrote it.
+[world.outputs.design_notes]
+lanes = ["trpg/design-notes"]
+
 [resources]
 max_reply_bytes = 4194304
 
@@ -71,6 +82,10 @@ presentation = '''{
     {"lane_id": "trpg/campaigns", "path": ["goal"], "label": "Goal", "unit": null, "format": "text"},
     {"lane_id": "trpg/campaigns", "path": ["result"], "label": "How it ended and its score, null while it is played", "unit": null, "format": "json"},
     {"lane_id": "trpg/campaigns", "path": ["rounds"], "label": "Rounds, null while it is played", "unit": null, "format": "json"},
+    {"lane_id": "trpg/design", "path": ["proposal"], "label": "Latest proposal for the next campaign", "unit": null, "format": "text"},
+    {"lane_id": "trpg/design", "path": ["reason"], "label": "Why that difficulty", "unit": null, "format": "text"},
+    {"lane_id": "trpg/design-notes", "path": ["note"], "label": "Latest note on a proposal", "unit": null, "format": "text"},
+    {"lane_id": "trpg/design-notes", "path": ["notes"], "label": "Notes for the next campaign", "unit": null, "format": "number"},
     {"lane_id": "trpg/screen", "path": ["text"], "label": "Screen, to open in a browser on this machine", "unit": null, "format": "text"}
   ],
   "actions": [

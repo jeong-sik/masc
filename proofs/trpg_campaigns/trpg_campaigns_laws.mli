@@ -37,13 +37,18 @@ val next : state -> request -> state
 
 val number : state -> int
 
+val next_number : state -> int
+
 type choice =
 | Next
+| Design
 | Stop
 
 val broken : ending -> bool
 
 val opens_next : choice -> ending -> bool
+
+val designs_next : choice -> ending -> bool
 
 val state_opens_next : choice -> state -> bool
 

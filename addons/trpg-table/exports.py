@@ -5,15 +5,17 @@ worker who is calling, and that name is the seat. One call shows a Keeper the
 scene, its character and the round; one call declares."""
 from __future__ import annotations
 
+from designs import ID_PATTERN, Designs, Noted, Proposed
 from endings import Then, ending_to_json
 from events import Chose, HeldBack, Option
 from rules import Character, Check
-from rulesets import DEFAULT_NAME, RULESETS
+from rulesets import DEFAULT_NAME, RULESETS, Difficulty, difficulty_to_json
 from themes import DEFAULT_THEME, THEMES
 from table import Declaration, Result, Scene, Table
-from tally import Tally, tally_to_json, tracks_of, tracks_to_json
+from tally import SHOWN, Tally, tally_to_json, tracks_of, tracks_to_json
 
 OPEN, TABLE, TURN, RESOLVE = "trpg_open", "trpg_table", "trpg_turn", "trpg_resolve"
+DESIGN, NOTE = "trpg_design", "trpg_design_note"
 
 TEXT: dict[str, object] = {"type": "string", "minLength": 1}
 # A ruleset names its abilities, and a campaign is played by the one its log names, so no schema here
@@ -29,6 +31,7 @@ PREMISE: dict[str, object] = {**TEXT, "description": "The campaign in a paragrap
 GOAL: dict[str, object] = {**TEXT, "description": "What the party sets out to achieve, in one line"}
 THEN: dict[str, object] = {"type": "string", "enum": list(Then),
                            "description": f"What follows the campaign once it ends: {Then.NEXT} opens the next one, "
+                                          f"{Then.DESIGN} opens the next one from a scenario designer's proposal, "
                                           f"{Then.STOP} stops. {Then.STOP} when left out"}
 LANGUAGE: dict[str, object] = {**TEXT, "description": "The language every scene is written in, such as ko"}
 THEME: dict[str, object] = {"type": "string", "enum": list(THEMES),
@@ -41,6 +44,22 @@ RULESET: dict[str, object] = {"type": "string", "enum": list(RULESETS),
 
 def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> dict[str, object]:
     return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+
+
+# A proposal's id: the number of the campaign it is for, and its place among the proposals for it.
+PROPOSAL: dict[str, object] = {"type": "string", "pattern": f"^{ID_PATTERN}$",
+                               "description": f"A proposal's id as {TABLE} lists it under design, such as 4-2"}
+_SPAN = _closed({"low": {"type": "integer"}, "high": {"type": "integer"}}, ("low", "high"))
+_STEPS: dict[str, object] = {"type": "integer", "minimum": 1}
+# What a designer narrows, as rulesets.difficulty_of reads it. Whether it lies within the ruleset is the table's to say.
+DIFFICULTY: dict[str, object] = {
+    **_closed({"tracks": _closed({"goal": _STEPS, "danger": _STEPS, "idle": _STEPS}, ("goal", "danger", "idle")),
+               "dc": _SPAN, "option": _closed({"gain": _SPAN, "danger": _SPAN}, ("gain", "danger")),
+               "scene_hp": _SPAN},
+              ("tracks", "dc", "option", "scene_hp")),
+    "description": f"How long each track is, and the ranges of a check's difficulty, of an option's gain and "
+                   f"danger, and of a failure's hit point change: each within the ruleset's, as {TABLE} lists "
+                   "them under design.rulesets"}
 
 
 def _tool(name: str, description: str, schema: dict[str, object], readonly: bool) -> dict[str, object]:
@@ -67,15 +86,33 @@ TOOLS = [
           _closed({"round": ROUND}, ("round",)), False),
     _tool(OPEN, "Open the next campaign and ask for its first scene. One campaign is played at a time: a call "
                 "while one is being played is refused. Seats are taken by declaring; the operator takes a seat from "
-                "the Add-ons screen. `goal` is what the party sets out to achieve, `then` what follows once the "
-                "campaign ends, `theme` the look of the screen, `ruleset` the rules.",
-          _closed({"premise": PREMISE, "goal": GOAL, "then": THEN, "language": LANGUAGE, "theme": THEME,
-                   "ruleset": RULESET},
-                  ("premise", "goal", "language")),
+                "the Add-ons screen. Open it one of two ways. Directly: give `premise` and `goal`, what the party "
+                "sets out to achieve, and `ruleset`, the rules, if not the default. From a scenario designer's "
+                "proposal: give `design`, its id, and none of those three, which come from the proposal. Either "
+                "way `then` is what follows once the campaign ends and `theme` the look of the screen.",
+          _closed({"premise": PREMISE, "goal": GOAL, "design": PROPOSAL, "then": THEN, "language": LANGUAGE,
+                   "theme": THEME, "ruleset": RULESET},
+                  ("language",)),
+          False),
+    _tool(DESIGN, "Propose the premise, goal and difficulty of the campaign that opens next. The difficulty "
+                  "narrows a ruleset of the package: each track no longer and each range no wider than the "
+                  f"ruleset's, as {TABLE} lists them under design.rulesets. Read the campaigns {TABLE} lists and "
+                  "the notes on your last proposal first. The reply is the proposal's id; the game master opens "
+                  "the campaign from it or notes what is at odds with it.",
+          _closed({"premise": PREMISE, "goal": GOAL, "ruleset": RULESET, "difficulty": DIFFICULTY,
+                   "reason": {**TEXT, "description": "Why this difficulty, in one line"}},
+                  ("premise", "goal", "difficulty", "reason")),
+          False),
+    _tool(NOTE, "Note what a proposal for the campaign that opens next is at odds with: the ended campaign's tally, "
+                "or its own premise and goal. Note only what you can point at; a proposal with nothing to point at "
+                f"is one to open with {OPEN}.",
+          _closed({"proposal": PROPOSAL, "note": {**TEXT, "description": "What the proposal is at odds with"}},
+                  ("proposal", "note")),
           False),
 ]
 # What a call leaves in the worker's last observation, in the worker's own words.
-EFFECTS: dict[str, str] = {TABLE: "reads_only", TURN: "may_change", RESOLVE: "may_change", OPEN: "may_change"}
+EFFECTS: dict[str, str] = {TABLE: "reads_only", TURN: "may_change", RESOLVE: "may_change", OPEN: "may_change",
+                           DESIGN: "may_change", NOTE: "may_change"}
 
 
 def _member(table: Table, member: Character, declared: frozenset[str]) -> dict[str, object]:
@@ -133,6 +170,42 @@ def campaigns_of(tallies: tuple[Tally, ...], opens: bool) -> dict[str, object]:
     master opens the next one: only once the last campaign ended, asked for
     the next and did not break."""
     return {"campaigns": [tally_to_json(tally) for tally in tallies], "opens_next": opens}
+
+
+def proposal_of(proposal: Proposed) -> dict[str, object]:
+    return {"proposal": str(proposal.proposal), "by": proposal.by, "premise": proposal.premise, "goal": proposal.goal,
+            "ruleset": proposal.ruleset, "difficulty": difficulty_to_json(proposal.difficulty),
+            "reason": proposal.reason}
+
+
+def note_of(note: Noted) -> dict[str, object]:
+    return {"proposal": str(note.proposal), "by": note.by, "note": note.note}
+
+
+def waits_for_a_design(designs: Designs, number: int, designs_next: bool) -> bool:
+    """Whether the open waits for a proposal: the next campaign opens from a
+    design, and it has none, or the last note names the last proposal. A
+    note names the latest proposal as it is written, so a last note on the
+    last proposal came after it: the game master spoke last."""
+    proposals, notes = designs.proposed_for(number), designs.noted_for(number)
+    return designs_next and (not proposals or (bool(notes) and notes[-1].proposal == proposals[-1].proposal))
+
+
+def design_of(designs: Designs | str, number: int, designs_next: bool) -> dict[str, object]:
+    """What trpg_table shows of the designs (designer RFC §5.3): the number the
+    next campaign opens with, whether it opens from a design and waits for
+    one, the widest difficulty each ruleset takes, and the proposals and
+    notes for that number, the last first. A design log that cannot be read
+    shows why, and the campaigns go on."""
+    rulesets = [{"name": ruleset.name, "difficulty": difficulty_to_json(Difficulty(ruleset.tracks, ruleset.dc,
+                                                                                    ruleset.option, ruleset.scene_hp))}
+                for ruleset in RULESETS.values()]
+    shown: dict[str, object] = {"next": number, "designs_next": designs_next, "rulesets": rulesets}
+    if isinstance(designs, str):
+        return {**shown, "waiting": designs_next, "unreadable": designs, "proposals": [], "notes": []}
+    return {**shown, "waiting": waits_for_a_design(designs, number, designs_next), "unreadable": None,
+            "proposals": [proposal_of(p) for p in reversed(designs.proposed_for(number)[-SHOWN:])],
+            "notes": [note_of(n) for n in reversed(designs.noted_for(number)[-SHOWN:])]}
 
 
 def view(table: Table | None, caller: str) -> dict[str, object]:

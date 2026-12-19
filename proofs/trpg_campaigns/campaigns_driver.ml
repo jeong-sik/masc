@@ -9,7 +9,9 @@
 
      S state ; request                -> the state the request leads to, or none
      N state                          -> the number of the last campaign opened
+     X state                          -> the number the next campaign opens with
      O then ; ending                  -> whether the next campaign opens
+     D then ; ending                  -> whether it waits for a design
      T then ; state                   -> the same, read from a state
      P goal success survivor ; rolls ; standing ; ending
                                       -> the points of an ended campaign
@@ -18,7 +20,7 @@
    "play" or "finish ending". An ending is "goal_met", "goal_missed",
    "party_down", "stopped_by_operator" or "broken cause", and a cause is
    "operator_answer_unkeepable", "decision_unanswered" or
-   "narration_request_unfit". A then is "next" or "stop". Rolls and standing
+   "narration_request_unfit". A then is "next", "design" or "stop". Rolls and standing
    are 1 for a success or a character up and 0 otherwise, possibly none. *)
 
 open Trpg_campaigns_laws
@@ -62,6 +64,7 @@ let state_words = function
 
 let choice_of = function
   | [ "next" ] -> Next
+  | [ "design" ] -> Design
   | [ "stop" ] -> Stop
   | words -> failwith ("no such then: " ^ String.concat " " words)
 
@@ -97,10 +100,15 @@ let answer question =
           | None -> [ "none" ])
       | _ -> failwith "S takes a state and a request")
   | "N" :: state -> [ string_of_int (number (state_of state)) ]
+  | "X" :: state -> [ string_of_int (next_number (state_of state)) ]
   | "O" :: words -> (
       match segments words with
       | [ choice; ending ] -> [ flag (opens_next (choice_of choice) (ending_of ending)) ]
       | _ -> failwith "O takes a then and an ending")
+  | "D" :: words -> (
+      match segments words with
+      | [ choice; ending ] -> [ flag (designs_next (choice_of choice) (ending_of ending)) ]
+      | _ -> failwith "D takes a then and an ending")
   | "T" :: words -> (
       match segments words with
       | [ choice; state ] -> [ flag (state_opens_next (choice_of choice) (state_of state)) ]

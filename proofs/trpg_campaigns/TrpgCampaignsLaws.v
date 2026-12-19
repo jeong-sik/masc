@@ -76,6 +76,12 @@ Definition number (t : state) : nat :=
   | Over n _ => n
   end.
 
+(** The number the next campaign opens with, the one a scenario designer's
+    proposal is for (RFC: the TRPG game master agrees each campaign with a
+    scenario designer, section 3.3). That an open takes it is
+    [open_takes_the_next_number]. *)
+Definition next_number (t : state) : nat := S (number t).
+
 (** C1: while a campaign is played, a new one is refused. *)
 Theorem playing_refuses_open : forall n, step (Playing n) Open = None.
 Proof. reflexivity. Qed.
@@ -133,9 +139,12 @@ Qed.
 
 (** * The next campaign *)
 
-(** What a campaign asks for once it ends: the next campaign, or a stop. *)
+(** What a campaign asks for once it ends: the next campaign, opened by the
+    game master; the next campaign, opened from a scenario designer's
+    proposal; or a stop. *)
 Inductive choice : Set :=
 | Next
+| Design
 | Stop.
 
 Definition broken (e : ending) : bool :=
@@ -153,6 +162,16 @@ Definition broken (e : ending) : bool :=
 Definition opens_next (c : choice) (e : ending) : bool :=
   match c with
   | Next => negb (broken e)
+  | Design => negb (broken e)
+  | Stop => false
+  end.
+
+(** Whether the next campaign waits for a scenario designer's proposal: it
+    opens, and from a design. *)
+Definition designs_next (c : choice) (e : ending) : bool :=
+  match c with
+  | Next => false
+  | Design => negb (broken e)
   | Stop => false
   end.
 
@@ -160,12 +179,32 @@ Definition opens_next (c : choice) (e : ending) : bool :=
 Theorem a_stop_or_a_break_opens_nothing :
   (forall e, opens_next Stop e = false)
   /\ (forall c k, opens_next c (Broken k) = false).
-Proof. split; [ reflexivity | intros [|] k; reflexivity ]. Qed.
+Proof. split; [ reflexivity | intros [| |] k; reflexivity ]. Qed.
 
 (** C8: asking for the next campaign opens it unless the campaign broke. *)
 Theorem next_opens_unless_broken :
   forall e, opens_next Next e = negb (broken e).
 Proof. reflexivity. Qed.
+
+(** C8: a campaign that asks for a design opens the next one exactly when
+    one that asks for the next would; only who writes it differs. *)
+Theorem a_design_opens_as_next_does :
+  forall e, opens_next Design e = opens_next Next e.
+Proof. reflexivity. Qed.
+
+(** C8: the next campaign waits for a design only when it opens and the
+    campaign asked for one. *)
+Theorem designs_next_is_opening_by_design :
+  forall c e, designs_next c e = true <-> c = Design /\ opens_next c e = true.
+Proof.
+  intros [| |] e; simpl; split.
+  - discriminate.
+  - intros [H _]; discriminate H.
+  - intros H; split; [ reflexivity | exact H ].
+  - intros [_ H]; exact H.
+  - discriminate.
+  - intros [H _]; discriminate H.
+Qed.
 
 (** The same decision read from the Add-on's state: a campaign that has
     not ended, or no campaign at all, opens nothing. *)
@@ -176,23 +215,30 @@ Definition state_opens_next (c : choice) (t : state) : bool :=
   | Over _ e => opens_next c e
   end.
 
-(** C8: the next campaign opens only when the campaign has ended, asked
-    for the next one and did not break. *)
+(** C8: the next campaign opens only when the campaign has ended, did not
+    ask for a stop and did not break. *)
 Theorem opens_next_needs_an_ended_campaign :
   forall c t, state_opens_next c t = true <->
-    exists n e, t = Over n e /\ c = Next /\ broken e = false.
+    exists n e, t = Over n e /\ c <> Stop /\ broken e = false.
 Proof.
   intros c [| n | n e]; simpl; split.
   - intros H; discriminate H.
   - intros (n' & e' & H & _); discriminate H.
   - intros H; discriminate H.
   - intros (n' & e' & H & _); discriminate H.
-  - destruct c; simpl; intros H; [ | discriminate H ].
-    exists n, e. split; [ reflexivity | split; [ reflexivity | ] ].
-    destruct (broken e); simpl in H; [ discriminate H | reflexivity ].
-  - intros (n' & e' & H & Hc & Hb). injection H as Hn He. subst. simpl.
-    rewrite Hb. reflexivity.
+  - intros H. exists n, e. split; [ reflexivity | ].
+    destruct c; simpl in H; [ | | discriminate H ];
+      (split; [ discriminate | destruct (broken e); [ discriminate H | reflexivity ] ]).
+  - intros (n' & e' & H & Hc & Hb). injection H as Hn He. subst.
+    destruct c; simpl; [ rewrite Hb; reflexivity | rewrite Hb; reflexivity | contradiction Hc; reflexivity ].
 Qed.
+
+(** C10: a campaign that ends keeps the number the next campaign opens
+    with, so a proposal made while it was played is for the campaign that
+    opens after it. *)
+Theorem an_end_keeps_the_next_number :
+  forall n e t', step (Playing n) (Finish e) = Some t' -> next_number t' = next_number (Playing n).
+Proof. intros n e t' H. simpl in H. injection H as <-. reflexivity. Qed.
 
 (** * Points *)
 

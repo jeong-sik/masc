@@ -18,11 +18,14 @@ from asks import Choice, decision_ask, decision_questions, operator_ask, operato
 from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, narration_result_of, responses_to)
 from campaign_folders import Campaigns, request_of
-from campaigns import Empty, Open, Over, Play, Playing, State, number, opens_next, state_opens_next, transition
+from campaigns import (Empty, Open, Over, Play, Playing, State, designs_next, number, opens_next, state_opens_next,
+                       transition)
+from designs import FOLDER as DESIGNS, Design, DesignLog, Designs, Noted, ProposalId, Proposed, narrowed, note_problem
+from designs import proposal_problem, step as design_step
 from endings import Broken, Cause, Ending, StoppedByOperator, Then, said
 from records import InvalidResult, LogError
 from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
-from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS
+from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS, Difficulty
 from table import Log, Pending, Table, advance, ending_of, step
 from tally import SHOWN, Tally, tally_of
 from themes import DEFAULT_THEME, THEMES
@@ -138,6 +141,7 @@ class Flow:
         self.prompts = prompts
         self.fits = fits
         self.holds = holds
+        self.designs = DesignLog(campaigns.folder / DESIGNS)
 
     def table(self) -> Table | None:
         """The table of the last campaign opened. A log that cannot be read is
@@ -215,6 +219,38 @@ class Flow:
         after = self.table_after(lines)
         return after.ended is not None and opens_next(after.then, after.ended)
 
+    def designs_next(self) -> bool:
+        """Whether the next campaign opens from a design now: the campaign
+        opened last ended, asked for a design and did not break."""
+        current = self.campaigns.current()
+        match current.state:
+            case Over(_, ended) if current.table is not None:
+                return designs_next(current.table.then, ended)
+            case Empty() | Playing() | Over():
+                return False
+            case _:
+                assert_never(current.state)
+
+    def designs_next_after(self, lines: Lines) -> bool:
+        """The same once [lines] are written: only lines that end the campaign
+        can make the next one wait for a design."""
+        after = self.table_after(lines)
+        return after.ended is not None and designs_next(after.then, after.ended)
+
+    def next_after(self, lines: Lines) -> int:
+        """The number the next campaign opens with once [lines] are written:
+        one more after an open."""
+        current = self.campaigns.current()
+        return current.opens + 1 if lines and isinstance(request_of(lines), Open) else current.opens
+
+    def designs_now(self) -> Designs | str:
+        """The proposals and notes, or why the design log cannot be read. The
+        campaigns go on either way (designer RFC §5.1)."""
+        try:
+            return self.read_designs()
+        except LogError as error:
+            return str(error)
+
     def tallies_after(self, lines: Lines) -> tuple[Tally, ...]:
         """The same once [lines] are written: an open puts the new campaign
         first, any other write changes the last campaign's tally."""
@@ -259,6 +295,28 @@ class Flow:
         rules = RULESETS.get(ruleset)
         if rules is None:
             return Refused(f"the ruleset is one of {', '.join(RULESETS)}, not {ruleset}")
+        return self._opened(current.opens, request_id, premise, goal, rules, None, then, language, party, now, theme)
+
+    def open_designed(self, request_id: str, proposal: ProposalId, then: Then, language: str,
+                      party: tuple[Member, ...], now: float, theme: str = DEFAULT_THEME) -> Outcome:
+        """Open the next campaign from a scenario designer's proposal: its
+        premise, its goal and the package ruleset it narrows, checked again
+        as it opens. The log keeps the narrowed ruleset whole, and the
+        proposal's id right after the open (designer RFC §4.4)."""
+        current = self.campaigns.current()
+        if transition(current.state, Open()) is None:
+            return Refused(refusal(current.state))
+        found = narrowed(self.designs.read(), current.opens, proposal, RULESETS)
+        if isinstance(found, str):
+            return Refused(found)
+        proposed, rules = found
+        return self._opened(current.opens, request_id, proposed.premise, proposed.goal, rules, proposal, then, language,
+                            party, now, theme)
+
+    def _opened(self, number: int, request_id: str, premise: str, goal: str, rules: Ruleset,
+                design: ProposalId | None, then: Then, language: str, party: tuple[Member, ...], now: float,
+                theme: str) -> Outcome:
+        """Campaign [number] as it opens, by either way of opening it."""
         seats = [member.seat for member in party]
         if len(set(seats)) != len(seats):
             return Refused("two party members share a seat")
@@ -283,12 +341,48 @@ class Flow:
         # The campaign's number goes into its id and seed: the same premise
         # opened again is another campaign, and a narration answer meant for
         # the one before never lands in it.
-        opens = str(current.opens)
+        opens = str(number)
         campaign_id = "c-" + _digest(opens, request_id)[:16]
         characters = tuple(character(rules, m.seat, m.name.strip(), m.operator, m.abilities) for m in party)
         opened = e.CampaignOpened(campaign_id, premise.strip(), goal.strip(), then, language,
                                   int(_digest("seed", opens, request_id)[:12], 16), rules, theme, characters, now)
-        return (opened, *self.advance((opened,), 1, now))
+        first: Lines = (opened,) if design is None else (opened, e.DesignApplied(design))
+        return (*first, *self.advance(first, 1, now))
+
+    # -- designs ------------------------------------------------------------
+
+    def read_designs(self) -> Designs:
+        """Every proposal and note so far. A design log that cannot be read is
+        an error: the design tools and an open from a design stop, and the
+        campaigns go on."""
+        return self.designs.read()
+
+    def propose(self, by: str, now: float, premise: str, goal: str, ruleset: str, difficulty: Difficulty,
+                reason: str) -> Proposed | Refused:
+        """A proposal for the campaign that opens next, or why it is refused,
+        naming the field (designer RFC §3.3). A campaign being played does not
+        stop it: the proposal is for the one after."""
+        problem = proposal_problem(premise, goal, reason, ruleset, difficulty, RULESETS)
+        if problem is not None:
+            return Refused(problem)
+        campaign = self.campaigns.current().opens
+        place = len(self.read_designs().proposed_for(campaign)) + 1
+        return Proposed(ProposalId(campaign, place), by, now, premise.strip(), goal.strip(), ruleset, difficulty,
+                        reason.strip())
+
+    def note(self, by: str, now: float, proposal: ProposalId, note: str) -> Noted | Refused:
+        """A note on a proposal for the campaign that opens next, or why it is
+        refused (designer RFC §4.1)."""
+        problem = note_problem(self.read_designs(), self.campaigns.current().opens, proposal, note)
+        if problem is not None:
+            return Refused(problem)
+        return Noted(proposal, by, now, note.strip())
+
+    def write_design(self, design: Design) -> None:
+        """Append [design] to the design log. The log refuses a line it would
+        not read back, and the fold one out of place."""
+        design_step(self.read_designs(), design)
+        self.designs.append(design)
 
     def declare(self, seat: str, option: int, intent: str, now: float, round_no: int | None = None) -> Outcome:
         """What one seat sets out to do this round: one of the scene's

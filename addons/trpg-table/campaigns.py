@@ -2,9 +2,10 @@
 
 `transition` is the model's `step`, pair for pair. The worker decides with it
 whether a request is taken. `opens_next` decides whether the game master
-opens the next campaign, and `score` what an ended campaign scores.
-scripts/ci/tests/test_rocq_trpg_campaigns.py compares all three with the
-extracted model. The folders the state is read from are campaign_folders.py's."""
+opens the next campaign, `designs_next` whether it waits for a scenario
+designer's proposal, `next_number` which number it opens with, and `score`
+what an ended campaign scores. scripts/ci/tests/test_rocq_trpg_campaigns.py
+compares them with the extracted model. The folders the state is read from are campaign_folders.py's."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -93,14 +94,32 @@ def number(state: State) -> int:
             assert_never(state)
 
 
+def next_number(state: State) -> int:
+    """The number the next campaign opens with, the one a scenario designer's
+    proposal is for (designer RFC §3.3)."""
+    return number(state) + 1
+
+
 def opens_next(then: Then, ending: Ending) -> bool:
-    """Whether the game master opens the next campaign after one that asked
-    for [then] ended as [ending]. A broken campaign may break the same way
-    again, so it waits for the operator (C8)."""
+    """Whether the next campaign opens after one that asked for [then] ended
+    as [ending]: by the game master, or from a design. A broken campaign may
+    break the same way again, so it waits for the operator (C8)."""
     match then:
-        case Then.NEXT:
+        case Then.NEXT | Then.DESIGN:
             return not isinstance(ending, Broken)
         case Then.STOP:
+            return False
+        case _:
+            assert_never(then)
+
+
+def designs_next(then: Then, ending: Ending) -> bool:
+    """Whether the next campaign waits for a scenario designer's proposal: it
+    opens, and from a design (C8)."""
+    match then:
+        case Then.DESIGN:
+            return not isinstance(ending, Broken)
+        case Then.NEXT | Then.STOP:
             return False
         case _:
             assert_never(then)

@@ -140,7 +140,9 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 | `proposal` | 제안 id |
 | `note` | 제안이 무엇과 어긋나는가. 한 줄 이상 |
 
-- 다음에 열릴 번호의 제안에만 메모를 남길 수 있다. 지난 번호의 제안이면 거절한다.
+- 다음에 열릴 번호의 최신 제안에만 메모를 남길 수 있다. 지난 번호의 제안이나, 뒤에 다른 제안이 온 제안이면 거절한다.
+  - 제안과 메모는 따로 보인다. 그래서 옛 제안에 단 메모는 새 제안보다 앞인지 뒤인지 답에서 가릴 수 없다.
+  - 최신 제안에만 메모하면 「최신 메모가 최신 제안을 가리킨다」와 「최신 메모가 최신 제안보다 뒤다」가 같다. 지시문 두 곳(§4.3)이 이 뜻으로 읽는다.
 - 메모는 요청이다. 설계자에게 답할 의무를 만들지 않는다. 설계자가 다시 제안하지 않아도 TRPG Add-on 은 기다리지 않는다.
 - TRPG Add-on 은 언제든 열기를 받는다. 다만 겜마 지시문은 자기 메모가 최신이면 열지 않는다(§4.3). 그 사이에 아무 행도 바뀌지 않으면 판은 「설계 기다림」에 머문다(§4.5).
 
@@ -267,7 +269,9 @@ lanes = ["trpg/design-notes"]
 - `records.Log` 를 그대로 쓴다. 한 번의 쓰기가 한 줄이다.
 - 리더는 이런 줄을 거절한다.
   - 모르는 필드나 빠진 필드가 있는 줄
-  - 없는 제안을 가리키는 메모
+  - 없는 제안을 가리키는 메모, 그 번호의 최신 제안이 아닌 제안을 가리키는 메모
+  - 번호나 순번이 1보다 작은 제안
+- 제안 id 의 두 수는 각각 아홉 자리까지다. Python 은 4300 자리가 넘는 수를 읽지 못하고 예외를 낸다. 자리 수를 묶지 않으면 긴 id 하나가 worker 를 멈춘다.
 - 거절하면 제안 도구와 `design` 열기만 멈추고, 캠페인 진행은 그대로 간다. 까닭은 화면과 도구 답에 보인다.
 
 ### 5.2 옛 기록과 운영에 올리기
@@ -330,7 +334,8 @@ lanes = ["trpg/design-notes"]
 - `opens_next Design e` 는 `opens_next Next e` 와 같다(`:153-157`).
 - `designs_next c e` 를 더한다. `Design` 이고 `Broken` 이 아닐 때만 참이다.
 - `next_number t` 를 더한다. 열기가 쓸 번호, 곧 `S (number t)` 다(`number Empty = 0`). 제안이 겨눈 번호가 열기가 쓰는 번호라는 것은 이미 `open_takes_the_next_number`(`TrpgCampaignsLaws.v:91-96`)가 말한다. 새 법칙으로 다시 두지 않는다.
-- `next_number` 의 Python 짝은 결산 RFC 층 2 의 `Current.opens`(`campaign_folders.py`)다. 대조 시험은 폴더 상태마다 `Current.opens` 가 `next_number` 와 같은지 본다.
+- `next_number` 의 Python 짝은 `campaigns.next_number` 다. 대조 시험은 모델 상태마다 그 값이 추출과 같은지 본다.
+  - 결산 RFC 층 2 의 `Current.opens`(`campaign_folders.py`)는 폴더에서 읽은 상태에 이 함수를 부른 값이다. 폴더를 상태로 읽는 일은 결산 RFC 층 2 의 시험이 맡는다.
 - 지금 정리 셋은 `Design` 까지 넓혀 다시 증명한다.
   - `a_stop_or_a_break_opens_nothing`(`:160`)
   - `next_opens_unless_broken`(`:166`)

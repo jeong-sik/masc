@@ -12,8 +12,9 @@ from records import Log as AppendOnlyLog
 from records import LogError
 
 from endings import Ending, GoalMet, GoalMissed, PartyDown, Then, said
-from events import (CampaignOpened, Chose, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, Ended, Epilogue,
-                    Event, HeldBack, NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, Option,
+from designs import ProposalId
+from events import (CampaignOpened, Chose, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, DesignApplied,
+                    Ended, Epilogue, Event, HeldBack, NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, Option,
                     RoundClosed, SceneNarrated, SeatJoined, Step, Taken, ThenSet, step_of_json, step_to_json)
 from rounds import Decision as Decided
 from rounds import Offer, Rolled, danger_rise, decided, fair, finder, goal_rise, hp_after, wounds
@@ -145,6 +146,8 @@ class Table:
     results: tuple[Result, ...]
     decided: Decided | None
     told: Told | None
+    # The proposal the campaign opened from, if it opened from one.
+    design: ProposalId | None
 
     @property
     def scene(self) -> Scene | None:
@@ -206,6 +209,8 @@ def step(table: Table, event: Event) -> Table:
     match event:
         case CampaignOpened():
             raise LogError("a campaign is opened once, as the first line of the log")
+        case DesignApplied():
+            raise LogError("a design is applied once, as the event right after the campaign opens")
         case NarrationRequested():
             # The first ask for the scene after a round counts what the round came to. The refusal
             # stands until a scene is narrated: the model is told what was wrong with its last answer.
@@ -408,26 +413,35 @@ def opened(first: Event) -> Table:
                   ruleset=first.ruleset, theme=first.theme, characters=first.characters, scenes=(), declarations=(),
                   pending=None, refusals=0, rounds_closed=0, narrations_refused=0, stall=None, decision=None,
                   operator_ask=None, ended=None, opened_at=first.at, at=first.at, closed=closed, resolving=False,
-                  goal_track=0, danger_track=0, settled=0, results=(), decided=None, told=None)
+                  goal_track=0, danger_track=0, settled=0, results=(), decided=None, told=None, design=None)
     for member in first.characters:
         scored(table.ruleset, member.seat, member.abilities)
     return table
 
 
-def fold(events: Sequence[Event]) -> Table | None:
-    """The table a log names. No lines is no campaign yet."""
-    if not events:
-        return None
+def opening(events: Sequence[Event]) -> tuple[Table, Sequence[Event]]:
+    """The table the first events of a log open, and the events after them:
+    the campaign opened, and the design it opened from if the next event names
+    one. step refuses a design anywhere else."""
     table = opened(events[0])
-    for event in events[1:]:
-        table = step(table, event)
+    if len(events) > 1 and isinstance(events[1], DesignApplied):
+        return replace(table, design=events[1].proposal), events[2:]
+    return table, events[1:]
+
+
+def fold(lines: Sequence[Step]) -> Table | None:
+    """The table a log's lines name, read line by line as the worker reads
+    them. No lines is no campaign yet."""
+    table: Table | None = None
+    for line in lines:
+        table = advance(table, line)
     return table
 
 
 def advance(table: Table | None, line: Step) -> Table:
     """The table after one more line of its log. Before the first line there is
     no table, and that line opens it. A line holds one event at least."""
-    current, rest = (opened(line[0]), line[1:]) if table is None else (table, line)
+    current, rest = opening(line) if table is None else (table, line)
     for event in rest:
         current = step(current, event)
     return current

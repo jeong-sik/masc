@@ -17,6 +17,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 
 import events as e  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
+from designs import ProposalId  # noqa: E402
 from endings import (Broken, Cause, GoalMet, GoalMissed, PartyDown, StoppedByOperator, Then,  # noqa: E402
                      ending_of_json)
 from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
@@ -37,6 +38,11 @@ BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
 OPENING = written()
+
+
+def one_a_line(events: list[e.Event]) -> list[tuple[e.Event, ...]]:
+    """A log that writes each of [events] on its own line."""
+    return [(event,) for event in events]
 
 
 def always(_request: dict[str, object]) -> bool:
@@ -186,7 +192,7 @@ class Lasting(unittest.TestCase):
         read = e.event_of_json(json.loads(json.dumps(line)))
         assert isinstance(read, e.CampaignOpened)
         self.assertEqual(read.ruleset, other)
-        table = fold([read])
+        table = fold([(read,)])
         assert table is not None
         self.assertEqual((table.ruleset.name, table.ruleset.dice), ("gone", Dice(2, 6)))
         # The ruleset in the log is read as a package file is: one the package would refuse is refused.
@@ -209,7 +215,7 @@ class Lasting(unittest.TestCase):
         brin = character(BASIC, "brin", "브린", False, SCORES)
         opened = [e.CampaignOpened("c-1", "premise", GOAL, Then.STOP, "ko", 7, BASIC, "dungeon", (brin,), 1.0),
                   scene(1, 2.0)]
-        self.assertIsNotNone(fold(opened))
+        self.assertIsNotNone(fold(one_a_line(opened)))
         lucky = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, luck=13))
         for broken, message in (
             ([e.CampaignOpened("c-1", "premise", GOAL, Then.STOP, "ko", 7, BASIC, "dungeon",
@@ -238,7 +244,7 @@ class Lasting(unittest.TestCase):
             ([*opened, e.Epilogue(1, "n", "e", 3.0)], "an epilogue tells an end the tracks or the party decided, and none is"),
         ):
             with self.subTest(message=message), self.assertRaisesRegex(LogError, message):
-                fold(broken)
+                fold(one_a_line(broken))
 
     def test_a_log_that_does_not_open_a_campaign_is_an_error(self):
         folder = self.state / "trpg-table" / "campaigns" / "1"
@@ -246,7 +252,7 @@ class Lasting(unittest.TestCase):
         (folder / "log.jsonl").write_text('{"events": [{"kind": "ended", "ending": "goal_met", "at": 1.0}]}\n',
                                           encoding="utf-8")
         with self.assertRaises(LogError):
-            fold(Log(folder).read())
+            fold(Log(folder).lines())
         self.assertIsNone(fold(()))
 
     def test_scene_rows_change_once_a_round(self):
@@ -328,7 +334,8 @@ class Codec(unittest.TestCase):
                 e.Epilogue(3, "문이 열렸다", "둘은 감옥을 빠져나갔다", 11.9),
                 *(e.Ended(ending, 12.0) for ending in (
                     GoalMet(), GoalMissed(), PartyDown(), StoppedByOperator(),
-                    *(Broken(cause, "왜") for cause in Cause)))]
+                    *(Broken(cause, "왜") for cause in Cause))),
+                e.DesignApplied(ProposalId(4, 2))]
 
     def test_every_fact_reads_back_as_it_was_written(self):
         for fact in self.facts():

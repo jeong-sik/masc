@@ -109,7 +109,7 @@ class Frame(unittest.TestCase):
         self.assertEqual((page.total, [f["seq"] for f in page.frames]),
                          (len(lines_of_log), list(range(1, len(lines_of_log) + 1))))
         for number, shown in enumerate(page.frames, start=1):
-            table = fold([event for line in lines_of_log[:number] for event in line])
+            table = fold(lines_of_log[:number])
             assert table is not None
             self.assertEqual((shown["lines"], shown["dice"], shown["at"]), (lines(table), dice(table), table.at))
         last = page.frames[-1]
@@ -220,7 +220,7 @@ class Frame(unittest.TestCase):
             for shown in page.frames:
                 number = shown["seq"]
                 assert isinstance(number, int)
-                table = fold([event for line in lines_of_log[:number] for event in line])
+                table = fold(lines_of_log[:number])
                 assert table is not None
                 self.assertEqual((shown["lines"], shown["dice"], shown["at"]), (lines(table), dice(table), table.at))
 
@@ -242,7 +242,7 @@ class Frame(unittest.TestCase):
         self.assertGreater(len(lines_of_log), old.total)
         self.assertEqual((page.edition, page.total), ("t.1", len(lines_of_log)))
         for number, shown in enumerate(page.frames, start=1):
-            table = fold([event for line in lines_of_log[:number] for event in line])
+            table = fold(lines_of_log[:number])
             assert table is not None
             self.assertEqual((shown["theme"], shown["lines"], shown["dice"]), ("space", lines(table), dice(table)))
 
@@ -267,7 +267,7 @@ class Frame(unittest.TestCase):
             for shown in page.frames:
                 number = shown["seq"]
                 assert isinstance(number, int)
-                table = fold([event for line in lines_of_log[:number] for event in line])
+                table = fold(lines_of_log[:number])
                 assert table is not None
                 self.assertEqual((shown["theme"], shown["lines"], shown["dice"]), ("space", lines(table), dice(table)))
 

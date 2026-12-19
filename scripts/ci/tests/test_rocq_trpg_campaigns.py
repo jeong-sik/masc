@@ -3,7 +3,8 @@ the TRPG package's campaigns.py (RFC: a TRPG table plays campaign after
 campaign and tallies each one, section 6.4).
 
 The laws in proofs/trpg_campaigns hold for the extracted `step`,
-`opens_next`, `state_opens_next` and `score`. This test builds them with the
+`next_number`, `opens_next`, `designs_next`, `state_opens_next` and `score`
+(and the designer RFC, section 6.2). This test builds them with the
 verifier's OCaml, asks them and campaigns.py the same questions for every
 state, request, then and ending below and for tallies up to a few checks and
 characters, and fails at the first answer that differs. The names an ending and a cause take in the log are
@@ -125,6 +126,14 @@ class TrpgCampaignsComparisonTest(unittest.TestCase):
                          [line(question, "->", str(campaigns.number(state)))
                           for question, state in zip(asked, STATES)])
 
+    def test_every_state_names_the_next_number_the_proved_model_does(self):
+        """The number a design is proposed for and the folder the next open
+        writes to (campaign_folders.Current.opens reads it here)."""
+        asked = [line("X", *state_words(state)) for state in STATES]
+        self.assertEqual(self.ask(asked),
+                         [line(question, "->", str(campaigns.next_number(state)))
+                          for question, state in zip(asked, STATES)])
+
     def test_the_next_campaign_opens_as_the_proved_decision_says(self):
         asked, expected = [], []
         for then in endings.Then:
@@ -132,6 +141,9 @@ class TrpgCampaignsComparisonTest(unittest.TestCase):
                 question = line("O", then.value, ";", *ending_words(ending))
                 asked.append(question)
                 expected.append(line(question, "->", str(campaigns.opens_next(then, ending)).lower()))
+                question = line("D", then.value, ";", *ending_words(ending))
+                asked.append(question)
+                expected.append(line(question, "->", str(campaigns.designs_next(then, ending)).lower()))
             for state in STATES:
                 question = line("T", then.value, ";", *state_words(state))
                 asked.append(question)

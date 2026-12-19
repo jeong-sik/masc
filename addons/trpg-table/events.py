@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypeAlias, assert_never
 
+from designs import ProposalId, proposal_id_of
 from endings import Ending, Then, ending_of_json, ending_to_json, then_of
 from records import LogError
 from rules import Abilities, Character, Check, Ruleset
@@ -193,6 +194,15 @@ class SeatJoined:
 
 
 @dataclass(frozen=True, slots=True)
+class DesignApplied:
+    """The campaign opened from a scenario designer's proposal. It is the
+    second event of the log and nowhere else: the open writes it right after
+    the campaign opens (designer RFC §4.4)."""
+
+    proposal: ProposalId
+
+
+@dataclass(frozen=True, slots=True)
 class ThenSet:
     """The operator changed what follows the campaign once it ends."""
 
@@ -210,6 +220,7 @@ class Kind(StrEnum):
     """The events by the names the log gives them."""
 
     CAMPAIGN_OPENED = "campaign_opened"
+    DESIGN_APPLIED = "design_applied"
     NARRATION_REQUESTED = "narration_requested"
     SCENE_NARRATED = "scene_narrated"
     EPILOGUE = "epilogue"
@@ -226,7 +237,7 @@ class Kind(StrEnum):
     ENDED = "ended"
 
 
-Event = (CampaignOpened | NarrationRequested | SceneNarrated | Epilogue | NarrationRefused | DecisionAsked
+Event = (CampaignOpened | DesignApplied | NarrationRequested | SceneNarrated | Epilogue | NarrationRefused | DecisionAsked
          | DecisionAnswered | DecisionWritten | Declared | OperatorAsked | OperatorAnswered | RoundClosed
          | SeatJoined | ThenSet | Ended)
 
@@ -306,6 +317,8 @@ def event_to_json(event: Event) -> dict[str, object]:
                     "ruleset": {"name": event.ruleset.name, "file": ruleset_to_json(event.ruleset)},
                     "theme": event.theme,
                     "characters": [character_to_json(member) for member in event.characters]}
+        case DesignApplied():
+            return {"kind": Kind.DESIGN_APPLIED.value, "proposal": str(event.proposal)}
         case NarrationRequested():
             return {"kind": Kind.NARRATION_REQUESTED.value, "request_id": event.request_id, "round_no": event.round_no,
                     "at": event.at}
@@ -381,6 +394,9 @@ def event_of_json(value: object) -> Event:
                                   _ruleset_of(fields["ruleset"]), _theme_of(fields["theme"]),
                                   tuple(_character_of(member) for member in array(fields["characters"], "characters")),
                                   real(fields["at"], "at"))
+        case Kind.DESIGN_APPLIED:
+            keys(fields, ("kind", "proposal"), kind.value)
+            return DesignApplied(proposal_id_of(fields["proposal"], "proposal"))
         case Kind.NARRATION_REQUESTED:
             keys(fields, ("kind", "request_id", "round_no", "at"), "event")
             return NarrationRequested(text(fields["request_id"], "request_id"),

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from campaigns import opens_next, score
+from designs import ProposalId
 from endings import Ending, Then, ending_to_json
 from rules import Said
 from table import Table
@@ -78,6 +79,8 @@ class Tally:
     theme: str
     ruleset: str
     ruleset_title: Said
+    # The proposal the campaign opened from, if it opened from one: its ruleset is narrowed by it.
+    design: ProposalId | None
     seats: tuple[Seat, ...]
     rounds: int
     refused: int
@@ -106,7 +109,7 @@ def tally_of(number: int, table: Table) -> Tally:
         seats.append(Seat(member.seat, member.name, member.operator, member.hp, member.down, len(declared),
                           len(rolled), sum(roll.success for roll in rolled)))
     return Tally(number, table.campaign_id, table.premise, table.goal, table.then, table.language, table.theme,
-                 table.ruleset.name, table.ruleset.title, tuple(seats),
+                 table.ruleset.name, table.ruleset.title, table.design, tuple(seats),
                  table.rounds_closed, table.narrations_refused, table.opened_at, finished_of(table))
 
 
@@ -118,6 +121,7 @@ def tally_to_json(tally: Tally) -> dict[str, object]:
         "number": tally.number, "campaign": tally.campaign_id, "premise": tally.premise, "goal": tally.goal,
         "then": tally.then.value, "language": tally.language, "theme": tally.theme, "ruleset": tally.ruleset,
         "ruleset_title": {"en": tally.ruleset_title.en, "ko": tally.ruleset_title.ko},
+        "design": None if tally.design is None else str(tally.design),
         "seats": [{"seat": s.seat, "name": s.name, "operator": s.operator, "hp": s.hp, "down": s.down,
                    "declared": s.declared, "rolled": s.rolled, "succeeded": s.succeeded} for s in tally.seats],
         "rounds": tally.rounds, "refused_narrations": tally.refused, "opened_at": tally.opened_at,

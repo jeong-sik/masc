@@ -94,8 +94,9 @@ let file_text = function
   | None -> None
 
 (* (file or "").lower(): the same equalities as str.lower(), for the
-   reason given at pmset_charging. *)
-let lowered file = match file_text file with Some text -> String.lowercase_ascii text | None -> ""
+   reason given at pmset_charging. An absent file and an empty one equal
+   no word. *)
+let lowered file = Option.map String.lowercase_ascii (file_text file)
 
 (* cap.isascii() and cap.isdigit(), then int(cap) held to 0..100. A file
    cut at sysfs_read_limit bytes is never `Too_long. *)
@@ -110,22 +111,22 @@ let status_of text = List.assoc_opt text status_words
 
 let of_supplies supplies =
   let step (online, percent, charging) supply =
-    if String.equal (lowered supply.scope) peripheral_scope then (online, percent, charging)
+    if Option.equal String.equal (lowered supply.scope) (Some peripheral_scope) then (online, percent, charging)
     else
-      let kind = lowered supply.kind in
-      if List.mem kind external_kinds then
+      match lowered supply.kind with
+      | Some kind when List.mem kind external_kinds ->
         let online =
           match file_text supply.online with
           | Some text when String.equal text online_text -> Some true
           | Some text when String.equal text offline_text && Option.is_none online -> Some false
           | Some _ | None -> online in
         (online, percent, charging)
-      else if String.equal kind battery_kind then
+      | Some kind when String.equal kind battery_kind ->
         let percent =
           match Option.bind (file_text supply.capacity) capacity_of with Some value -> Some value | None -> percent in
-        let charging = match status_of (lowered supply.status) with Some state -> Some state | None -> charging in
+        let charging = match Option.bind (lowered supply.status) status_of with Some state -> Some state | None -> charging in
         (online, percent, charging)
-      else (online, percent, charging) in
+      | Some _ | None -> (online, percent, charging) in
   let by_name = List.stable_sort (fun a b -> String.compare a.name b.name) supplies in
   let online, percent, charging = List.fold_left step (None, None, None) by_name in
   let source =

@@ -15,23 +15,26 @@ let current_directory = "."
    their arguments. *)
 let bridge_scripts = [ "addons/signal-triggers/hub.py"; "addons/signal-triggers/bridge.py" ]
 
-let drop_leading_dashes word =
+(* The word without its leading dashes; [None] when nothing is left. *)
+let without_leading_dashes word =
   let rec go index = if index < String.length word && Char.equal word.[index] login_dash then go (index + 1) else index in
   let start = go 0 in
-  String.sub word start (String.length word - start)
+  if start = String.length word then None else Some (String.sub word start (String.length word - start))
 
-(* Path(word).name: the last part that is neither empty nor [.]. *)
+(* Path(word).name: the last part that is neither empty nor [.]; [None]
+   when there is none. *)
 let path_name word =
   List.fold_left
-    (fun name part -> if String.length part = 0 || String.equal part current_directory then name else part)
-    "" (String.split_on_char path_separator word)
+    (fun name part -> if String.length part = 0 || String.equal part current_directory then name else Some part)
+    None (String.split_on_char path_separator word)
 
-let or_word word name = if String.length name = 0 then word else name
-
+(* The first word of the command line, its leading dashes dropped when it
+   starts with one (a login shell), else its last path part; the word
+   itself when that leaves nothing. *)
 let command_name args =
   let word = match Signal_text.split_first args with Some (word, _) -> word | None -> args in
-  if String.length word > 0 && Char.equal word.[0] login_dash then or_word word (drop_leading_dashes word)
-  else or_word word (path_name word)
+  let name = if String.length word > 0 && Char.equal word.[0] login_dash then without_leading_dashes word else path_name word in
+  Option.value name ~default:word
 
 let read_line filter ~exclude processes raw =
   match Signal_text.split_first (Signal_text.strip raw) with

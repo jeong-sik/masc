@@ -75,7 +75,7 @@ import { VirtualList } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { ArtifactShareControl } from './artifact-share'
-import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
+import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
   asNonEmptyString,
@@ -111,6 +111,11 @@ function toPublishedArtifactWire(item: PublishedArtifactItem): PublishedArtifact
 type HtmlHydrationState =
   | { readonly key: string; readonly kind: 'ready'; readonly result: SandboxedHtmlMediaHydrationResult }
   | { readonly key: string; readonly kind: 'error'; readonly message: string }
+
+/** The strip's dot and a phone's row mark both read this. */
+function hasUnsavedBlocks(dirtyBlocks: Readonly<Record<string, DraftDirtyBlockMap>>, id: string): boolean {
+  return Object.keys(dirtyBlocks[id] ?? {}).length > 0
+}
 
 function dirtyBlockMapsEqual(a: DraftDirtyBlockMap | undefined, b: DraftDirtyBlockMap): boolean {
   const aKeys = a ? Object.keys(a) : []
@@ -510,12 +515,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const byId = new Map(bundle.artifacts.map((a) => [a.id, a]))
     return openTabIds.map((id) => {
       const found = byId.get(id) ?? (doc?.artifact.id === id ? doc.artifact : null)
-      const dirtyCount = Object.keys(dirtyBlocksByArtifactId[id] ?? {}).length
       return {
         id,
         kind: 'artifact' as const,
         title: found?.title ?? id.slice(0, 16),
-        dirty: dirtyCount > 0,
+        dirty: hasUnsavedBlocks(dirtyBlocksByArtifactId, id),
         badge: found ? found.format.toUpperCase() : undefined,
       }
     })
@@ -909,7 +913,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                     onClick=${() => openArtifactTab(a.id)}
                   >
                     <div className="kn-row-top">
-                      <span className="kn-row-title">${mobile && Object.keys(dirtyBlocksByArtifactId[a.id] ?? {}).length > 0 && html`<span className="kn-row-dirty" data-testid=${`row-dirty-${a.id}`}><span className="sr-only">저장되지 않은 변경</span></span>`}${a.title}</span>
+                      <span className="kn-row-title">${mobile && hasUnsavedBlocks(dirtyBlocksByArtifactId, a.id) && html`<${UnsavedRowMark} testId=${`row-dirty-${a.id}`} />`}${a.title}</span>
                       <div className="kn-row-badges">
                         ${isChecked && html`
                           <span className="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>

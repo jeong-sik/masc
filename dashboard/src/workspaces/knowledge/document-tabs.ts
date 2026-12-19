@@ -21,6 +21,12 @@ import {
 } from 'react'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 
+/** A phone draws no strip, so a list row carries the strip's dot for a
+ *  document with unsaved edits, read as "저장되지 않은 변경". */
+export function UnsavedRowMark({ testId }: { readonly testId: string }) {
+  return html`<span className="kn-row-dirty" data-testid=${testId}><span className="sr-only">저장되지 않은 변경</span></span>`
+}
+
 export interface DocumentTabItem {
   readonly id: string
   readonly kind: 'wiki' | 'artifact'

@@ -301,6 +301,33 @@ describe('WikiTab body links', () => {
     }
   })
 
+  it('A phone marks the + while a new page waits unsaved, and + brings the draft back', async () => {
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 428 })
+      await openWikiWithPageA([])
+      const create = () => container.querySelector<HTMLButtonElement>('.kn-wiki-head button[data-opens-detail]')!
+      const back = () => container.querySelector<HTMLButtonElement>('.md-switch-btn')!
+      const slug = () => container.querySelector<HTMLInputElement>('#wiki-slug')
+      expect(create().getAttribute('data-unsaved')).toBeNull()
+
+      act(() => create().click()); await settle()
+      fireEvent.input(slug()!, { target: { value: 'draft-x' } }); await settle()
+      act(() => back().click()); await settle()
+      expect(create().getAttribute('data-unsaved')).toBe('true')
+      expect(create().getAttribute('aria-label')).toBe('새 페이지 · 저장되지 않은 초안')
+
+      act(() => create().click()); await settle()
+      expect(slug()!.value).toBe('draft-x')
+      const cancel = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '취소')!
+      act(() => cancel.click()); await settle()
+      expect(create().getAttribute('data-unsaved')).toBeNull()
+      expect(create().getAttribute('aria-label')).toBe('새 페이지')
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
+  })
+
   it('A page lists its body headings in a table of contents that scrolls the body to each', async () => {
     const scrolled: Element[] = []
     // jsdom has no scrollIntoView.

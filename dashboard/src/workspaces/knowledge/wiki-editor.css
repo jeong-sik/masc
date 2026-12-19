@@ -269,6 +269,22 @@
   flex: none;
 }
 
+/* A phone's + while a new page waits unsaved: the same dot, on the button. */
+.btn-icon[data-unsaved="true"] {
+  position: relative;
+}
+
+.btn-icon[data-unsaved="true"]::after {
+  content: '';
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-2);
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-fg);
+}
+
 /* Before a list row's title: the document has edits not saved yet. */
 .kn-row-dirty {
   margin-inline-end: var(--sp-2);

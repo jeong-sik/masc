@@ -59,7 +59,7 @@ import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
 import { WikiPageDetail, wikiPageDetailData, wikiPageDetailInlineFragment, wikiPageDetailQuery } from './wiki-page-detail'
 import { WikiSearchResults } from './wiki-search-results'
 import { WikiLogPanel } from './wiki-log-panel'
-import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
+import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import {
   EditorFormatBar,
   SlashCommandMenu,
@@ -728,6 +728,8 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   // A phone's head row has room for the view picker and two icons.
   const mobile = isMobileViewport.value
   const createFace = createButtonFace(mobile, false, '새 페이지')
+  // A new page has no row yet: on a phone its + carries the unsaved dot.
+  const newPageWaits = mobile && newPageDraft !== null
   const masterPane = html`
     <div className="kn-pane-col">
       <div className="kn-pane-head kn-wiki-head">
@@ -738,7 +740,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           ${canReadDiagnostics && html`<option value="log">Log</option>`}
         </select>
         <div className="kn-actions">
-          ${!editLocked && html`<button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} data-opens-detail onClick=${startNewPage}>${createFace.content}</button>`}
+          ${!editLocked && html`<button type="button" className=${createFace.className} aria-label=${newPageWaits ? `${createFace.ariaLabel} · 저장되지 않은 초안` : createFace.ariaLabel} data-unsaved=${newPageWaits ? 'true' : undefined} data-opens-detail onClick=${startNewPage}>${createFace.content}</button>`}
           <${RefreshButton} targetLabel="Wiki 목록" onRefresh=${refreshByHand} icon=${refreshIcon(mobile)} />
         </div>
       </div>
@@ -820,7 +822,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                       onClick=${() => selectWikiTab(p.slug)}
                     >
                       <div className="kn-row-top">
-                        <span className="kn-row-title">${mobile && draftsBySlug.has(p.slug) && html`<span className="kn-row-dirty" data-testid=${`row-dirty-${p.slug}`}><span className="sr-only">저장되지 않은 변경</span></span>`}${p.title}</span>
+                        <span className="kn-row-title">${mobile && draftsBySlug.has(p.slug) && html`<${UnsavedRowMark} testId=${`row-dirty-${p.slug}`} />`}${p.title}</span>
                         ${p.source !== null && html`<span className="kn-badge">${mapWikiSource(p.source)}</span>`}
                       </div>
                       <div className="kn-row-meta">

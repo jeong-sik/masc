@@ -202,7 +202,11 @@ export function useProviderAccountsRead(): ProviderAccountsRead {
   useEffect(() => {
     void loadProviderAccounts('mount')
   }, [epoch, session.kind])
-  useFollowReads(PROVIDER_ACCOUNTS_READS, () => void loadProviderAccounts('sse'))
+  useFollowReads(PROVIDER_ACCOUNTS_READS, () => {
+    // A name this build does not have marks no cached answer, so the entry is marked here.
+    resourceCache.invalidateKey(PROVIDER_ACCOUNTS_KEY)
+    void loadProviderAccounts('sse')
+  })
 
   return {
     accountsObs,

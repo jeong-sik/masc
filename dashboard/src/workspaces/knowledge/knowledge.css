@@ -182,6 +182,11 @@
   line-height: 1.25;
 }
 
+/* A phone keeps the 44px touch floor that the compact look gives up on a desk. */
+.ap-shell[data-mobile="true"] :is(.kn-btn-compact, .kn-btn-ml) {
+  min-height: var(--mobile-touch-target-min);
+}
+
 .kn-btn-ml,
 .btn-ghost.kn-btn-ml {
   margin-left: var(--sp-2);

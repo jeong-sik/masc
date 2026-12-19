@@ -3318,7 +3318,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
       && !cachedRes.eof
       && !cachedRes.isBinary,
     )
+    // One box per section: a bar that sticks while its section is read stays in
+    // that section, and never sits on the bar of the section before it.
     return html`
+      <div className="kp-tool-section">
       <div className="kp-block-subbar" data-testid="tool-section-bar" data-folded=${isFolded ? 'true' : 'false'}>
         <div className="kp-pill-row">
           <span className="kp-block-sublabel">
@@ -3483,6 +3486,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           </div>
         </div>
       `}
+      </div>
     `
   }
 

@@ -1829,6 +1829,13 @@ details[open] > .kp-sub-summary::before {
   font-style: italic;
 }
 
+.kp-tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
 .kp-block-subbar {
   display: flex;
   flex-wrap: wrap;

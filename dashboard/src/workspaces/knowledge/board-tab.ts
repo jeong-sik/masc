@@ -85,7 +85,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import {
   asFiniteNumber,
   asNonEmptyString,
@@ -1884,6 +1884,8 @@ export function BoardTab(props: WorkspaceViewProps) {
   }, [allHearthOptions, selectedHearth])
 
   const overflowHearthCount = Math.max(0, allHearthOptions.length - TOP_HEARTH_CHIP_LIMIT)
+  // A phone picks a Hearth from the one list that holds them all, beside the other filters.
+  const mobile = isMobileViewport.value
 
   const renderNowBucketMs = Math.floor(Date.now() / 15_000) * 15_000
   const getBoardRowKey = useCallback((e: FoldedBoardEntry) => e.head.id, [])
@@ -1918,7 +1920,19 @@ export function BoardTab(props: WorkspaceViewProps) {
     `
   }, [selectedPostId, renderNowBucketMs])
 
-  const masterPane = useMemo(() => html`
+  const masterPane = useMemo(() => {
+    // A phone puts the search first, on screen and for the keyboard and reader alike.
+    const searchField = html`
+      <input
+        type="search"
+        className="kn-input"
+        placeholder="제목, 본문, 작성자 검색…"
+        value=${query}
+        onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+        aria-label="게시판 검색"
+      />
+    `
+    return html`
     <div className="kn-pane-col">
       <div className="kn-pane-head">
         <h2 className="kn-pane-title">Board <span className="kn-chip-count">(${foldedFeed.length})</span></h2>
@@ -1932,7 +1946,8 @@ export function BoardTab(props: WorkspaceViewProps) {
         </div>
       </div>
 
-      <div className="kn-filter-bar">
+      <div className="kn-filter-bar kn-board-filter-bar">
+        ${mobile && searchField}
         <div className="kn-toolbar">
           <div className="kn-chips" role="group" aria-label="피드 신호 필터">
             <button
@@ -1965,18 +1980,11 @@ export function BoardTab(props: WorkspaceViewProps) {
           </select>
         </div>
 
-        <input
-          type="search"
-          className="kn-input"
-          placeholder="제목, 본문, 작성자 검색…"
-          value=${query}
-          onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-          aria-label="게시판 검색"
-        />
+        ${!mobile && searchField}
 
         ${(allHearthOptions.length > 0 || selectedHearth !== '') && html`
           <div className="kn-hearth-bar">
-            <div className="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
+            ${!mobile && html`<div className="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
               <button
                 type="button"
                 className="kn-chip"
@@ -1997,15 +2005,18 @@ export function BoardTab(props: WorkspaceViewProps) {
                   ${item.label} <span className="kn-chip-count">${item.count}</span>
                 </button>
               `)}
-            </div>
-            ${overflowHearthCount > 0 && html`
+            </div>`}
+            ${(mobile || overflowHearthCount > 0) && html`
               <select
                 className="kn-select kn-hearth-select"
                 aria-label="전체 Hearth 선택"
                 value=${selectedHearth}
                 onChange=${(e: SyntheticEvent) => setSelectedHearth((e.target as HTMLSelectElement).value)}
               >
-                <option value="">더보기 (+${overflowHearthCount})</option>
+                <option value="">${mobile ? '전체 Hearth' : `더보기 (+${overflowHearthCount})`}</option>
+                ${selectedHearth !== '' && !allHearthOptions.some((item) => item.value === selectedHearth) && html`
+                  <option value=${selectedHearth}>${selectedHearth}</option>
+                `}
                 ${allHearthOptions.map((item) => html`
                   <option key=${item.key} value=${item.value}>
                     ${item.label} (${item.count})
@@ -2111,7 +2122,8 @@ export function BoardTab(props: WorkspaceViewProps) {
             />
           `}
     </div>
-  `, [
+  `
+  }, [
     foldedFeed,
     canWriteBoard,
     showCreate,
@@ -2123,6 +2135,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     selectedHearth,
     visibleHearthChips,
     overflowHearthCount,
+    mobile,
     newTitle,
     newHearth,
     newBody,

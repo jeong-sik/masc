@@ -47,7 +47,9 @@ val after_call :
 
 val withheld : string -> string
 (** What the model is told of a result held back because the writers of its
-    rows could not be recorded. The call ran. *)
+    rows could not be recorded. The call ran. Its error code is the one a
+    refusal before the call carries ([session_record_unwritten]); the effect
+    phase and this text tell the two apart. *)
 
 val refusal : string -> string
 (** What the model is told of a call that did not run because its writers

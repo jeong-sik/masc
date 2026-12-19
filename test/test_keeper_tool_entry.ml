@@ -357,6 +357,48 @@ let test_a_read_through_handle_adds_the_rows_it_shows () =
   check bool "an empty page adds no writer" true (same_writers [] (recorded_writers session_dir))
 ;;
 
+(* A history line the dashboard gate verified names its writer, and the read
+   adds that writer, not anyone's. *)
+let test_a_history_read_adds_the_writers_of_its_lines () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  let person =
+    match Authz_types.User_id.of_string "alice" with
+    | Ok person -> person
+    | Error (_ : Authz_types.User_id.error) -> fail "the fixture user id"
+  in
+  let delivery_key =
+    match Keeper_chat_delivery_identity.Request_id.of_string "history-line" with
+    | Ok id -> Keeper_chat_delivery_identity.Operation id
+    | Error detail -> fail detail
+  in
+  (match
+     Masc.Keeper_chat_store.append_user_message_once
+       ~base_dir:ctx.config.Masc.Workspace.base_path
+       ~keeper_name:ctx.meta.name
+       ~delivery_key
+       ~content:"hello"
+       ~surface:(Masc.Surface_ref.Dashboard { session_id = None })
+       ~dashboard_sender:person
+       ~speaker:
+         { Masc.Keeper_chat_store.speaker_id = None
+         ; speaker_name = None
+         ; speaker_authority = Masc.Keeper_chat_store.Owner
+         }
+       ()
+   with
+   | Ok (Masc.Keeper_chat_store.Appended _ | Masc.Keeper_chat_store.Already_present _) -> ()
+   | Error detail -> fail detail);
+  let result = surface_read ctx in
+  check bool "the page was read" true (result.disposition = Tool_result.Completed ());
+  check
+    bool
+    "its line's writer"
+    true
+    (same_writers [ L.Masc_person person ] (recorded_writers session_dir))
+;;
+
 let test_a_read_through_handle_does_not_run_on_an_unreadable_record () =
   with_runtime
   @@ fun ctx session_dir ->
@@ -395,6 +437,8 @@ let () =
             test_a_read_needs_a_record_that_reads
         ; test_case "a read through handle adds the rows it shows" `Quick
             test_a_read_through_handle_adds_the_rows_it_shows
+        ; test_case "a history read adds the writers of its lines" `Quick
+            test_a_history_read_adds_the_writers_of_its_lines
         ; test_case "a read through handle does not run on an unreadable record" `Quick
             test_a_read_through_handle_does_not_run_on_an_unreadable_record
         ] )

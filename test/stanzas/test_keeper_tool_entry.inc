@@ -1,4 +1,12 @@
 (test
  (name test_keeper_tool_entry)
  (modules test_keeper_tool_entry)
- (libraries masc_test_deps masc.outside_text_laws alcotest eio_main unix yojson))
+ (libraries
+  masc_test_deps
+  masc.auth
+  masc.keeper_chat_delivery_identity
+  masc.outside_text_laws
+  alcotest
+  eio_main
+  unix
+  yojson))

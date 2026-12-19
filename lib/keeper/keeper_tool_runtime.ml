@@ -772,6 +772,35 @@ let session_record_unwritten ~descriptor ~effect_disposition detail =
 (* [handle] hands itself to the shell-ir owner as a value: a masc stage
    found inside a shell line dispatches through the same routing as a
    direct call, without a forward reference or a module cycle. *)
+(* The step after a call that returned: the writers its handler named go on
+   the record before the result goes back ({!Keeper_tool_entry.after_call}). *)
+let after_the_call (ctx : context) ~descriptor call_effect answered =
+  Option.map
+    (fun (execution : Keeper_tool_execution.t) ->
+       match
+         Keeper_tool_entry.after_call
+           ~config:ctx.config
+           ~meta:ctx.meta
+           call_effect
+           ~read_writers:execution.read_writers
+       with
+       | Ok () -> execution
+       | Error detail ->
+         (* A failed read keeps what it said of its effect. *)
+         let effect_disposition =
+           match execution.disposition with
+           | Tool_result.Failed (_ : Tool_result.tool_failure_class) ->
+             execution.failure_effect_disposition
+           | Tool_result.Completed () | Tool_result.Deferred () ->
+             Tool_result.Proven_post_effect
+         in
+         session_record_unwritten
+           ~descriptor
+           ~effect_disposition
+           (Keeper_tool_entry.withheld detail))
+    answered
+;;
+
 (* The writers of a call's result go on the session record before the result
    goes back ({!Keeper_tool_entry}): those known before the call, before it
    runs; those its handler names, after it ran. *)
@@ -790,34 +819,32 @@ let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
          ~effect_disposition:Tool_result.Proven_pre_effect
          (Keeper_tool_entry.refusal detail))
   | Ok () ->
-    let answered =
+    let run () =
       match descriptor.Keeper_tool_descriptor.executor with
       | Filesystem -> handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args
       | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) descriptor args
       | In_process -> handle_in_process ctx descriptor args
     in
-    Option.map
-      (fun (execution : Keeper_tool_execution.t) ->
-         match
-           Keeper_tool_entry.after_call
-             ~config:ctx.config
-             ~meta:ctx.meta
-             call_effect
-             ~read_writers:execution.read_writers
-         with
-         | Ok () -> execution
-         | Error detail ->
-           (* A failed read keeps what it said of its effect. *)
-           let effect_disposition =
-             match execution.disposition with
-             | Tool_result.Failed (_ : Tool_result.tool_failure_class) ->
-               execution.failure_effect_disposition
-             | Tool_result.Completed () | Tool_result.Deferred () ->
-               Tool_result.Proven_post_effect
-           in
-           session_record_unwritten
-             ~descriptor
-             ~effect_disposition
-             (Keeper_tool_entry.withheld detail))
-      answered
+    (match run () with
+     | answered -> after_the_call ctx ~descriptor call_effect answered
+     | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as stop) ->
+       raise stop
+     | exception failure ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       (* The caller answers with the exception's text in place of a result,
+          so a read that waited for its handler's writers records anyone's. *)
+       (match
+          Keeper_tool_entry.after_call
+            ~config:ctx.config
+            ~meta:ctx.meta
+            call_effect
+            ~read_writers:None
+        with
+        | Ok () -> Printexc.raise_with_backtrace failure backtrace
+        | Error detail ->
+          Some
+            (session_record_unwritten
+               ~descriptor
+               ~effect_disposition:Tool_result.Effect_outcome_unknown
+               (Keeper_tool_entry.withheld detail))))
 ;;

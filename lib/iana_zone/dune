@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; An IANA time zone read from the system's TZif files (RFC 8536), for the
+;; add-on workers that count local days: operator-quiz now, radio later
+;; (add-on OCaml RFC #60623, layer 5). It replaces Python's zoneinfo there.
+
+(library
+ (name iana_zone)
+ (public_name masc.iana_zone))

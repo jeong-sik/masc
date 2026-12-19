@@ -18,7 +18,8 @@ let plain_handler : Http_server_eio.request_handler = fun _request _reqd -> ()
 let state_handler : Server_route.state_handler = fun _state _request _reqd -> ()
 let token_handler : Server_route.token_handler = fun _state _token _request _reqd -> ()
 let actor_handler : Server_route.actor_handler = fun _state _actor _request _reqd -> ()
-let principal_handler : Server_route.principal_handler = fun _state _principal _request _reqd -> ()
+let principal_handler : Server_route.principal_handler =
+  fun _state _principal _pat_binding _request _reqd -> ()
 
 let single_route routes =
   match Router.routes routes with

@@ -182,11 +182,14 @@ val with_tool_actor_auth
   -> unit
 
 (** The check of {!with_tool_actor_auth}. The handler gets the principal the
-    gate resolved, so a route can tell a person from a service. *)
+    gate resolved, so a route can tell a person from a service, and the PAT
+    the request came with, so a route that admits a person's Keeper turn
+    keeps the token's scope. *)
 val with_tool_principal_auth
   :  tool_name:string
   -> (Mcp_server.server_state
       -> Authz_types.Principal.t
+      -> Authz_types.Pat_binding.t
       -> Httpun.Request.t
       -> Http_reqd.t
       -> unit)

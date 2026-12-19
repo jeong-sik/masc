@@ -99,6 +99,11 @@ val source_to_json :
   user_row_origin:Keeper_chat_store.user_row_origin ->
   (Yojson.Safe.t, string) result
 
+val dashboard_writer : decoded_source -> Authz_types.User_id.t option
+(** The person who wrote a dashboard message, as the route admitted them: a
+    person Keeper's [person_caller], else the [dashboard_sender] an Operator
+    Keeper's message names. The message's chat row keeps it. *)
+
 val source_to_json_with_dashboard_sender :
   dashboard_sender:Authz_types.User_id.t option ->
   submitted_by:string ->

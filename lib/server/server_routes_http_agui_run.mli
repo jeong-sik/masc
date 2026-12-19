@@ -30,6 +30,7 @@ val handle :
   sw:Eio.Switch.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   principal:Authz_types.Principal.t ->
+  pat_binding:Authz_types.Pat_binding.t ->
   Mcp_server.server_state ->
   Httpun.Request.t ->
   Http_reqd.t ->
@@ -37,7 +38,9 @@ val handle :
 (** Answers one request under {!path_prefix}. The response runs in a fiber
     forked on [sw]; its failure is logged and does not fail [sw]. The
     operation a turn submits names [principal], the one the route's gate
-    verified, and a person as the message's [dashboard_sender]. *)
+    verified, and a person as
+    {!Server_routes_http_keeper_stream.dashboard_person} decides with the
+    PAT [pat_binding] the request came with. *)
 
 module For_testing : sig
   type item =

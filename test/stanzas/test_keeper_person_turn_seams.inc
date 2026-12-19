@@ -25,6 +25,7 @@
   masc.masc_tool_blob_store
   masc.masc_types
   masc.runtime
+  masc.server
   sqlite3
   unix
   yojson))

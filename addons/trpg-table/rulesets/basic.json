@@ -26,6 +26,7 @@
   "scene_hp": {"low": -10, "high": 0},
   "tracks": {"goal": 6, "danger": 6, "idle": 1},
   "option": {"gain": {"low": 1, "high": 2}, "danger": {"low": 1, "high": 2}},
+  "points": {"goal": 100, "success": 5, "survivor": 20},
   "rules": [
     "The dice decide: a failed check does not succeed, however well it was described, and a successful one does, however unlikely it looked.",
     "A failed check costs something; a successful one may."

@@ -219,6 +219,45 @@ jobs:
             sudo apt-get install -y --no-install-recommends "${packages[@]}" ffmpeg
           fi
 
+      # codex_asks_first/test_codex_asks_first runs a real Codex CLI against a
+      # stand-in model provider on the loopback address, so no login and no
+      # model call leave the runner. The suite reads the CLI's path from
+      # MASC_TEST_CODEX_CLI and skips its cases when the variable is unset:
+      # a run that does not name the suite, the full run included, installs
+      # nothing here and reports the cases as skipped. The package has no
+      # install script, and its only dependencies are the per-platform
+      # binaries pinned to the same version.
+      - name: Install the Codex CLI for the asks-first measurement
+        if: inputs.suite != ''
+        timeout-minutes: 10
+        env:
+          TARGET_SUITES: ${{ inputs.suite }}
+          CODEX_CLI_PACKAGE: "@openai/codex@0.179.0"
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a requested <<< "${TARGET_SUITES}"
+          selected=false
+          for suite in "${requested[@]}"; do
+            suite="${suite// /}"
+            [ -n "${suite}" ] || continue
+            if [ -f "test/${suite}.ml" ]; then
+              suite_source="test/${suite}.ml"
+            elif [ -f "${suite}.ml" ]; then
+              suite_source="${suite}.ml"
+            else
+              continue
+            fi
+            if [ "${suite_source}" -ef test/codex_asks_first/test_codex_asks_first.ml ]; then
+              selected=true
+            fi
+          done
+          [ "${selected}" = true ] || exit 0
+          prefix="${RUNNER_TEMP}/codex-cli"
+          npm install --prefix "${prefix}" --ignore-scripts --no-audit --no-fund "${CODEX_CLI_PACKAGE}"
+          cli="${prefix}/node_modules/.bin/codex"
+          "${cli}" --version
+          echo "MASC_TEST_CODEX_CLI=${cli}" >> "${GITHUB_ENV}"
+
       - name: Prepare managed presentation verification inputs
         if: inputs.minimal == false
         run: python3 scripts/ci/prepare-presentation-verifier.py

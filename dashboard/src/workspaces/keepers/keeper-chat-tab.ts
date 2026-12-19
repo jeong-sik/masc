@@ -13,6 +13,8 @@
 
 import type { WorkspaceInspectPayload } from '../types'
 import { html, lazy } from '../../lib/html'
+import { ShellIcon } from '../../shell/icons'
+import { isMobileViewport } from '../../shell/shell-state'
 import { useEagerState } from '../../lib/eager-state'
 import {
   Suspense,
@@ -632,7 +634,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
   }, [keeper.name, discordEpoch])
   const canReadPrivateContent = canAccessKeeperPrivateContent(keeper.ownership, discordSession)
   const canRunQueuedNext = canAdminOperatorKeeper(keeper.ownership, discordSession)
-  const canTranscribeVoice = canAccessAdmin(discordSession)
+  // A phone composes like a message thread: iOS dictation replaces the
+  // server-side microphone, and the debug tools stay on a keyboard device.
+  const mobile = isMobileViewport.value
+  const canTranscribeVoice = canAccessAdmin(discordSession) && !mobile
   const canAttach = !isSharedWorkspaceReadOnly(discordSession)
   const canTokenReadChat = canAccessKeeperChat(keeper.ownership, discordSession)
   const turnRecordsCacheKey = keeperTurnRecordsCacheKey(keeper.name, 60)
@@ -3824,16 +3829,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
   }, [tailSig, loadingHistory, isSwitchingKeeper, visibleEntries.length, scrollToBottom])
 
-  return html`
-    <div
-      ref=${chatShellRef}
-      className="kp-chat-shell"
-      data-companion-open=${sidePanelOpen ? 'true' : 'false'}
-      data-reply-evidence-open=${activeReplyEvidence !== null ? 'true' : undefined}
-      data-companion-resizable="true"
-      style=${sidePanelOpen ? { '--kp-companion-w': `${companionWidth}px` } : undefined}
-    >
-      <div className="kp-chat-main">
+  // On a phone the toolbar is the first row of the history, so the messages
+  // keep the screen and the earlier ones load from where they would appear.
+  const chatToolbar = html`
         <div className="kp-chat-toolbar">
           <div className="kp-pill-row">
             <${PopoverMenu}
@@ -3884,25 +3882,40 @@ function KeeperChatView(props: KeeperChatTabProps) {
               </button>
             `}
           </div>
-          <div className="kp-pill-row">
-            <button
-              type="button"
-              className="btn-ghost"
-              aria-pressed=${btwOpen ? 'true' : 'false'}
-              onClick=${() => setBtwOpen((v) => !v)}
-            >
-              /btw 사이드 질의
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              aria-pressed=${companionOpen ? 'true' : 'false'}
-              onClick=${toggleCompanion}
-            >
-              ${companionOpen ? 'Debug 닫기 (⌘.)' : 'Debug 열기 (⌘.)'}
-            </button>
-          </div>
+          ${!mobile && html`
+            <div className="kp-pill-row">
+              <button
+                type="button"
+                className="btn-ghost"
+                aria-pressed=${btwOpen ? 'true' : 'false'}
+                onClick=${() => setBtwOpen((v) => !v)}
+              >
+                /btw 사이드 질의
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                aria-pressed=${companionOpen ? 'true' : 'false'}
+                onClick=${toggleCompanion}
+              >
+                ${companionOpen ? 'Debug 닫기 (⌘.)' : 'Debug 열기 (⌘.)'}
+              </button>
+            </div>
+          `}
         </div>
+  `
+
+  return html`
+    <div
+      ref=${chatShellRef}
+      className="kp-chat-shell"
+      data-companion-open=${sidePanelOpen ? 'true' : 'false'}
+      data-reply-evidence-open=${activeReplyEvidence !== null ? 'true' : undefined}
+      data-companion-resizable="true"
+      style=${sidePanelOpen ? { '--kp-companion-w': `${companionWidth}px` } : undefined}
+    >
+      <div className="kp-chat-main">
+        ${!mobile && chatToolbar}
 
         ${historyError && html`<div className="ap-error" role="alert">${historyError}</div>`}
         ${autonomous?.error && html`<div className="ap-error" role="alert">자율 턴 기록을 읽지 못했습니다: ${autonomous.error}</div>`}
@@ -3915,6 +3928,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             aria-label="Keeper 대화 기록"
             onScroll=${handleChatScroll}
           >
+            ${mobile && chatToolbar}
             <div className="kp-chat-feed" ref=${chatFeedRef}>
             ${(loadingHistory || isSwitchingKeeper) && scopedMessages.length === 0
               ? html`<div className="kp-empty">대화 기록 불러오는 중…</div>`
@@ -4398,8 +4412,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
           <textarea
             ref=${composerRef}
             className="kp-textarea"
-            rows=${3}
-            placeholder=${`${keeper.name}에게 메시지 입력…`}
+            rows=${mobile ? 1 : 3}
+            placeholder=${mobile ? '메시지' : `${keeper.name}에게 메시지 입력…`}
             aria-label="Keeper 채팅 입력"
             value=${draft}
             onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
@@ -4428,10 +4442,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ${canAttach && html`
                 <button
                   type="button"
-                  className="btn-ghost"
+                  className=${mobile ? 'btn-ghost kp-composer-icon' : 'btn-ghost'}
+                  aria-label=${mobile ? '첨부' : undefined}
                   onClick=${() => openAttachmentPickerRef.current?.()}
                 >
-                  첨부
+                  ${mobile ? html`<${ShellIcon} name="plus" size=${22} />` : '첨부'}
                 </button>
               `}
               ${canTranscribeVoice && composerScope !== null && html`
@@ -4446,24 +4461,27 @@ function KeeperChatView(props: KeeperChatTabProps) {
             <div className="kp-composer-actions">
               <button
                 type="button"
-                className="btn-ghost"
+                className=${mobile ? 'btn-primary kp-composer-icon kp-composer-send' : 'btn-ghost'}
                 disabled=${composerSubmitDisabled}
                 title="턴이 돌고 있으면 끝난 뒤 보냅니다."
+                aria-label=${mobile ? '보내기' : undefined}
                 aria-keyshortcuts=${composerSubmitDisabled ? undefined : 'Enter'}
                 onClick=${() => void submitMessage('queue')}
               >
-                보내기 ↵
+                ${mobile ? html`<${ShellIcon} name="send" size=${20} />` : '보내기 ↵'}
               </button>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled=${composerSubmitDisabled}
-                title="돌고 있는 턴을 끊어 보고 보냅니다. 끊지 못하면 차례를 기다립니다."
-                aria-keyshortcuts=${composerSubmitDisabled ? undefined : 'Meta+Enter Control+Enter'}
-                onClick=${() => void submitMessage('steer')}
-              >
-                끼어들기 ⌘↵
-              </button>
+              ${(!mobile || turnLive) && html`
+                <button
+                  type="button"
+                  className=${mobile ? 'btn-ghost' : 'btn-primary'}
+                  disabled=${composerSubmitDisabled}
+                  title="돌고 있는 턴을 끊어 보고 보냅니다. 끊지 못하면 차례를 기다립니다."
+                  aria-keyshortcuts=${composerSubmitDisabled ? undefined : 'Meta+Enter Control+Enter'}
+                  onClick=${() => void submitMessage('steer')}
+                >
+                  ${mobile ? '끼어들기' : '끼어들기 ⌘↵'}
+                </button>
+              `}
             </div>
           </div>
         <//>

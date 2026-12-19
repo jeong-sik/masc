@@ -2330,6 +2330,94 @@ details[open] > .kp-sub-summary::before {
   }
 }
 
+/* A phone conversation: the message list is the one thing that scrolls, and
+   the composer is a single row under it: attach, the growing field, send.
+   Rows the composer adds (turn progress, attachments) sit above that row. */
+.ap-shell[data-mobile="true"] .kp-chat-main {
+  overflow: hidden;
+}
+
+/* The first row of the history on a phone: quiet, and each control a full touch target. */
+.ap-shell[data-mobile="true"] .kp-chat-toolbar {
+  justify-content: center;
+  padding-block: var(--sp-2);
+  border-bottom: none;
+  background: transparent;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-toolbar .btn-ghost {
+  height: auto;
+  min-height: var(--mobile-touch-target-min);
+}
+
+/* A late or failed read is one row a phone can read past: the words, then the retry. */
+.ap-shell[data-mobile="true"] .kp-stage > .kp-read-notices {
+  margin: 0;
+  gap: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-stage > .kp-read-notices .kp-read-notice {
+  flex-wrap: nowrap;
+  padding: 0 0 0 var(--sp-3);
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer {
+  position: static;
+  flex-flow: row wrap;
+  align-items: flex-end;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .kp-composer > * {
+  flex: 1 1 100%;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-footer {
+  display: contents;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-meta,
+.ap-shell[data-mobile="true"] .kp-composer-actions {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: var(--sp-1);
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-meta {
+  order: 1;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer .kp-textarea {
+  order: 2;
+  flex: 1 1 0;
+  min-height: var(--mobile-touch-target-min);
+  max-height: 40dvh;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: calc(var(--mobile-touch-target-min) / 2);
+  resize: none;
+  field-sizing: content;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-actions {
+  order: 3;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-send {
+  order: 1;
+}
+
+.kp-composer-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--mobile-touch-target-min);
+  padding: 0;
+  border-radius: 50%;
+}
+
 .kp-ctx-ring {
   display: inline-flex;
   align-items: center;

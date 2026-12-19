@@ -46,6 +46,7 @@ import {
   currentRoute,
   evaluateRouteAccess,
   initAPlusRouter,
+  isKeeperDetail,
   isKeeperTimeline,
   isRouteLockedForSession,
   navigate,
@@ -626,6 +627,9 @@ function readWindowFocused(): boolean {
 export function App(): ReactElement {
   const mobile = isMobileViewport.value
   const route = currentRoute.value
+  // A phone dives into one Keeper the way a message thread opens: the
+  // Keeper's own bar (with its way back) replaces the top bar and the tabs.
+  const dive = mobile && isKeeperDetail(route)
   const paletteMounted = commandPaletteMounted.value
   const [windowFocused, setWindowFocused] = useState<boolean>(readWindowFocused)
 
@@ -768,6 +772,7 @@ export function App(): ReactElement {
         className="ap-shell"
         data-workspace=${route.workspace}
         data-mobile=${mobile ? 'true' : 'false'}
+        data-dive=${dive ? 'true' : undefined}
         data-authenticated=${isAuthenticated.value ? 'true' : 'false'}
         data-window-focused=${windowFocused ? 'true' : 'false'}
       >
@@ -781,7 +786,7 @@ export function App(): ReactElement {
           <${QuickPeekHost} />
         </div>
 
-        ${mobile && html`<${MobileNav} />`}
+        ${mobile && !dive && html`<${MobileNav} />`}
         <${ShellToastHost} />
         <${DocumentPageViewerHost} />
 

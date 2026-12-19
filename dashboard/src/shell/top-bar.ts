@@ -49,6 +49,7 @@ import {
   WORKSPACE_NAV_BY_ID,
   currentRoute,
   evaluateRouteAccess,
+  isKeeperDetail,
   isRouteLockedForSession,
   navigate,
   routeAddress,
@@ -544,7 +545,7 @@ export function TopBar(): ReactElement {
           locked: isRouteLockedForSession(tab.access, session),
         }))
 
-  const keeperDetail = route.workspace === 'keepers' && !!route.entityId
+  const keeperDetail = isKeeperDetail(route)
   const mobilePicker = keeperDetail ? 'Keeper 상세 탭'
     : route.workspace === 'account' ? '계정 섹션'
       : route.workspace === 'observability' ? '관측 섹션' : null
@@ -774,7 +775,12 @@ export function TopBar(): ReactElement {
           data-testid="mobile-subtabs"
           data-keeper-detail-nav=${keeperDetail ? '' : undefined}
         >
-          ${keeperDetail && html`<a className="ap-subtab" href=${`#${keeperAddress(ROUTE.keepers)}`}>‹ Keeper 목록</a>`}
+          ${keeperDetail && html`
+            <a className="ap-subtab ap-mobile-back" href=${`#${keeperAddress(ROUTE.keepers)}`} aria-label="Keeper 목록">
+              <${ShellIcon} name="back" size=${22} />
+            </a>
+            <strong className="ap-mobile-title">${route.entityId}</strong>
+          `}
           ${mobilePicker
             ? html`
                 <select

@@ -574,6 +574,90 @@ let test_runtime_fields_report_their_value_state () =
       (List.exists (fun (_, state) -> String.equal state "optional_unset") provider_states))
 ;;
 
+(* A provider, model or binding number the file writes carries what it
+   measures and the range the runtime parser holds it to, both from
+   Runtime_number_key, so a screen can say 「100만 토큰」 instead of 1048576. *)
+let test_provider_model_and_binding_numbers_carry_their_unit () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    write_file_raw
+      (Filename.concat base_path ".masc/config/runtime.toml")
+      "[providers.p]\n\
+       protocol = \"ollama-http\"\n\
+       endpoint = \"http://localhost:11434\"\n\
+       connect-timeout-s = 30.0\n\
+       [providers.p.usage-read]\n\
+       refresh-s = 600.0\n\
+       [models.m]\n\
+       api-name = \"m-model\"\n\
+       max-context = 1048576\n\
+       temperature = 0.7\n\
+       [models.m.capabilities]\n\
+       max-output-tokens = 8192\n\
+       [p.m]\n\
+       max-tokens = 4096\n\
+       price-input = 0.5\n\
+       max-concurrent = 2.0\n";
+    let schema =
+      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+      |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+    in
+    let open Yojson.Safe.Util in
+    let field full_key =
+      schema |> member "data" |> member "categories" |> to_list
+      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+      |> List.find_opt (fun field -> String.equal (field |> member "full_key" |> to_string) full_key)
+    in
+    let unit_of full_key =
+      Option.map (fun field -> field |> member "unit" |> to_string_option) (field full_key)
+    in
+    let bound name full_key =
+      Option.map
+        (fun field -> field |> member "range" |> member name |> Yojson.Safe.to_string)
+        (field full_key)
+    in
+    List.iter
+      (fun (full_key, unit) ->
+         Alcotest.(check (option (option string))) full_key (Some (Some unit)) (unit_of full_key))
+      [ "providers.p.connect-timeout-s", "seconds"
+      ; "providers.p.usage-read.refresh-s", "seconds_between"
+      ; "models.m.max-context", "tokens"
+      ; "models.m.temperature", "plain"
+      ; "models.m.capabilities.max-output-tokens", "tokens"
+      ; "p.m.max-tokens", "tokens"
+      ; "p.m.price-input", "plain"
+      ];
+    Alcotest.(check (option string))
+      "a context window holds at least one token"
+      (Some "1")
+      (bound "min_inclusive" "models.m.max-context");
+    Alcotest.(check (option string))
+      "a temperature reaches 2.0 at most"
+      (Some "2.0")
+      (bound "max_inclusive" "models.m.temperature");
+    Alcotest.(check (option string))
+      "a connect timeout is above zero"
+      (Some "0.0")
+      (bound "min_exclusive" "providers.p.connect-timeout-s");
+    (* The word match takes any key with "token" in it for a secret; a
+       declared number is a count of tokens, shown as it is. *)
+    let member_of name full_key =
+      Option.map (fun field -> field |> member name |> Yojson.Safe.to_string) (field full_key)
+    in
+    Alcotest.(check (option string)) "max-tokens is not a secret" (Some "false")
+      (member_of "secret" "p.m.max-tokens");
+    Alcotest.(check (option string)) "max-tokens shows its value" (Some "4096")
+      (member_of "current_value" "p.m.max-tokens");
+    Alcotest.(check (option string)) "max-output-tokens is not a secret" (Some "false")
+      (member_of "secret" "models.m.capabilities.max-output-tokens");
+    (* A value that does not fit its declared kind is shown as written, so
+       the settings screens can load it and fix it. *)
+    Alcotest.(check (option string)) "a fractional max-concurrent keeps the value's type"
+      (Some "\"float\"") (member_of "type" "p.m.max-concurrent");
+    Alcotest.(check (option (option string))) "and carries no unit" (Some None)
+      (unit_of "p.m.max-concurrent"))
+;;
+
 (* A numeric row's default reaches the settings screen as a number, so the
    screen can mark it. A phrase in its place, such as "(failsafe 600)", would
    travel as text and leave the number unmarked; "(none)" reads as no default. *)
@@ -1238,6 +1322,10 @@ let () =
             "every numeric registry default is a number or none"
             `Quick
             test_every_numeric_registry_default_is_a_number
+        ; Alcotest.test_case
+            "provider, model and binding numbers carry their unit"
+            `Quick
+            test_provider_model_and_binding_numbers_carry_their_unit
         ; Alcotest.test_case
             "keeper.instructions keeps its line breaks through save and re-read"
             `Quick

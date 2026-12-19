@@ -14,7 +14,7 @@
 import type { WorkspaceInspectPayload } from '../types'
 import { html, lazy } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { isMobileViewport, isPhoneOnItsSide } from '../../shell/shell-state'
+import { isMobileViewport } from '../../shell/shell-state'
 import { useEagerState } from '../../lib/eager-state'
 import {
   Suspense,
@@ -873,15 +873,16 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const [rawSourcePreKeys, setRawSourcePreKeys] = useState<Record<string, boolean>>({})
   const [copiedPreKey, setCopiedPreKey] = useState<string | null>(null)
   const [waitingInventory, setWaitingInventory] = useState<KeeperWaitingInventoryData | null>(null)
-  // A phone on its side leaves the conversation a few lines. The status chip
-  // above it counts the waiting rows and its menu names the first of each kind,
-  // so there the strip under the conversation is left out, unless it says what
-  // the chip cannot: why a row is blocked (only the strip reads `detail`), or
-  // anything at all when the turns read brought no summary. Upright, it shows.
+  // On a phone the status chip above the conversation counts the waiting rows
+  // and its menu names the first of each kind, so the strip under the
+  // conversation is left out, unless it says what the chip cannot: why a row
+  // is blocked (only the strip reads `detail`), or anything at all when the
+  // turns read brought no summary. Half the Keepers wait on a schedule all
+  // day, and the strip would repeat 예약 1건 over the composer in each.
   const waitingSummary = props.keeper.waiting_summary
   const chipShowsWaiting = waitingSummary != null && !isWaitingUnavailable(waitingSummary)
     && (waitingInventory?.rows.every((row) => row.detail_lines.length === 0) ?? true)
-  const showWaitingStrip = (waitingInventory?.rows.length ?? 0) > 0 && !(isPhoneOnItsSide.value && chipShowsWaiting)
+  const showWaitingStrip = (waitingInventory?.rows.length ?? 0) > 0 && !(isMobileViewport.value && chipShowsWaiting)
   const [turnPreviews, setTurnPreviews] = useState<readonly ReceivedTurnPreview[]>([])
   const [invalidatedTurnData, setInvalidatedTurnData] = useState<
     Extract<TurnSnapshot, { kind: 'value' }>['data'] | undefined

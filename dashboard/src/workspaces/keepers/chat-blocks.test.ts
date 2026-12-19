@@ -1456,8 +1456,9 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       expect(waitStrip!.textContent).toContain('이벤트 큐')
     })
 
-    // A phone on its side leaves the strip out when the status chip shows the
-    // same rows. With no summary from the turns read, the chip cannot.
+    // A phone leaves the strip out when the status chip shows the same rows,
+    // upright or on its side. With no summary from the turns read, the chip
+    // cannot.
     const strip = () => container.querySelector('[data-testid="chat-waiting-strip"]')
     const size = { width: viewportWidth.value, height: viewportHeight.value, short: screenShortSide.value }
     try {
@@ -1467,7 +1468,9 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       rerender(html`<${KeeperChatTab} keeper=${{ ...keeper, waiting_summary: summary }} onInspect=${vi.fn()} onSelectKeeper=${onSelectKeeper} onMutated=${vi.fn()} />`)
       expect(strip()).toBeNull()
       act(() => { viewportWidth.value = 428; viewportHeight.value = 926 })
-      expect(container.querySelector('[data-testid="chat-waiting-strip"]')).not.toBeNull()
+      expect(strip()).toBeNull()
+      act(() => { viewportWidth.value = 1440; viewportHeight.value = 900; screenShortSide.value = 900 })
+      expect(strip()).not.toBeNull()
     } finally {
       act(() => { viewportWidth.value = size.width; viewportHeight.value = size.height; screenShortSide.value = size.short })
     }

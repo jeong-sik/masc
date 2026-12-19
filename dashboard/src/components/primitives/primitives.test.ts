@@ -21,6 +21,7 @@ import {
   createCommandSearcher,
   type DataTableColumn,
 } from './index'
+import { viewportWidth } from '../../shell/shell-state'
 
 describe('components/primitives', () => {
   let container: HTMLDivElement
@@ -251,6 +252,25 @@ describe('components/primitives', () => {
       expect(onClose).toHaveBeenCalledTimes(1)
     } finally {
       triggerBtn.remove()
+    }
+  })
+
+  it('QuickPeekDrawer on a phone keeps the close button and drops the width controls', async () => {
+    const width = viewportWidth.value
+    try {
+      viewportWidth.value = 428
+      render(html`<${QuickPeekDrawer} open=${true} title="Queue" mode="overlay" onClose=${vi.fn()}><p>body</p><//>`, { container })
+      await new Promise((r) => setTimeout(r, 0))
+
+      expect(container.querySelector('button[aria-label="닫기"]')).not.toBeNull()
+      expect(container.querySelector('.qpeek-actions > button[aria-pressed]')).toBeNull()
+      expect(container.querySelector('.qpeek-split-handle')).toBeNull()
+
+      await act(async () => { viewportWidth.value = 1024 })
+      expect(container.querySelector('.qpeek-actions > button[aria-pressed]')).not.toBeNull()
+      expect(container.querySelector('.qpeek-split-handle')).not.toBeNull()
+    } finally {
+      await act(async () => { viewportWidth.value = width })
     }
   })
 

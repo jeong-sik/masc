@@ -1124,6 +1124,7 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
   .up-tab,
   .set-nav-btn,
   .ap-touch-label,
+  .ap-inc-toggle,
   .wc-period > button,
   .wc-pagination > button,
   .qo-now-turn-keeper,

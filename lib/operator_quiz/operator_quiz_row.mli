@@ -13,7 +13,7 @@ type evidence =
   | Retained of string  (** the sha256 of a Lane store blob a quote was checked against *)
   | Artifact of string  (** an artifact id of the same output *)
 
-type t = {
+type t = private {
   id : string;  (** {!stable_id} of the lane and subject *)
   lane : lane;
   kind : kind;
@@ -29,7 +29,8 @@ type t = {
 val make :
   ?kind:kind -> ?evidence:evidence list -> lane -> string -> string -> float -> (string * Yojson.Safe.t) list -> t
 (** [make lane subject title observed_at fields], of kind [Value] and no
-    evidence unless given. *)
+    evidence unless given. The only way to build a row, so its [id] is
+    always {!stable_id} of its lane and subject. *)
 
 val stable_id : lane -> string -> string
 (** The SHA-256 of [json.dumps([lane_id, subject], separators=(",", ":"))]

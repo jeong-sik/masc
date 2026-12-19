@@ -42,7 +42,7 @@ val response_to : Event.Answer_received.t -> string -> Operator_quiz_parts.Respo
 
 type attempt = { session_id : string; question_id : string; answered_at : float; verdict : verdict }
 
-type item = {
+type item = private {
   item_id : string;
   topic : string;  (** of the question that first posed it *)
   first_posed_at : float;  (** the opening time of the session that first posed it *)
@@ -59,5 +59,7 @@ val open_debt : item -> bool
 
 val items : Operator_quiz_session.t list -> (item list, [> Addon_records.Errors.log_error ]) result
 (** Every item the sessions posed, in the order first posed, with the
-    attempts their answered questions made. A question judged void is no
-    attempt. Attempts with the same answer time keep their log order. *)
+    attempts their answered questions made: the only way to build an item.
+    A question judged void is no attempt. Attempts with the same answer
+    time are in the order their sessions opened, then in the order their
+    questions were posed, as Python's stable sort left them. *)

@@ -342,7 +342,7 @@ let login_home ~account_request ~base_path ~namespace ~account_id ~client =
   match
     Runtime_setup_login_client.prepare ~account_request
       ~browser:Runtime_setup_login_client.host_browser
-      ~runtime_root ~account_id ~client ~existing:None
+      ~runtime_root ~account_id ~client ~account:Runtime_setup_login_client.New_home
   with
   | Ok (_ : Runtime_setup_login_client.t) -> ()
   | Error detail -> Alcotest.failf "the login home was not made: %s" detail

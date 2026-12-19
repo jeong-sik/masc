@@ -42,62 +42,49 @@ let account_home ~runtime_root ~account_id ~client =
     let* () = directory ~private_:true home in
     Ok home)
 
-let native_home ~runtime_root ~account_id ~client existing =
-  let* account_home = match existing with
-    | None -> new_home ~runtime_root ~account_id ~client
-    | Some (Runtime_setup_accounts.Native_home {account_home}) ->
-      (* Claude's keychain service hashes this spelling. Never canonicalize the
-         returned identity, even when validating its physical owner. *)
-      filesystem (fun () ->
-        let* account_home = Runtime_account_home.of_string account_home in
-        let* () = directory ~private_:false (Unix.realpath account_home) in
-        Ok account_home)
-  in Ok (Native {client; account_home})
+type account = New_home | Declared_home of string | Host_store
 
-let selected_native ~browser client ~account_home =
+(* Claude's keychain service hashes this spelling. Never canonicalize the
+   returned identity, even when validating its physical owner. *)
+let declared_home account_home =
   filesystem (fun () ->
     let* account_home = Runtime_account_home.of_string account_home in
     let* () = directory ~private_:false (Unix.realpath account_home) in
-    Ok { login = Native {client; account_home}; browser })
+    Ok account_home)
 
-let login_of ~account_request ~runtime_root ~account_id ~client ~existing =
+let native_home ~runtime_root ~account_id ~client account =
+  let* account_home = match account with
+    | New_home -> new_home ~runtime_root ~account_id ~client
+    | Declared_home account_home -> declared_home account_home
+    | Host_store -> Error "Codex and Claude Code keep their sign-in in an account home, not in the host store."
+  in Ok (Native {client; account_home})
+
+let selected_native ~browser client ~account_home =
+  let* account_home = declared_home account_home in
+  Ok { login = Native {client; account_home}; browser }
+
+let host_keyring ~account_request ~driver account =
+  match account with
+  | Host_store ->
+    let* host =
+      Runtime_account_access.authorize_host_for account_request (Runtime_account_access.Acp_client driver)
+      |> Result.map_error Runtime_account_access.refusal_to_string
+    in
+    Ok (Acp_keyring { driver; host })
+  | New_home | Declared_home _ ->
+    Error "An ACP client keeps its one sign-in in the host store, not in an account home."
+
+let login_of ~account_request ~runtime_root ~account_id ~client ~account =
   match client with
-  | Codex -> native_home ~runtime_root ~account_id ~client:Codex_home existing
-  | Claude -> native_home ~runtime_root ~account_id ~client:Claude_home existing
-  | Mistral_vibe ->
-    let driver = Runtime_acp_client.Mistral_vibe in
-    let* host =
-      Runtime_account_access.authorize_host_for account_request (Runtime_account_access.Acp_client driver)
-      |> Result.map_error Runtime_account_access.refusal_to_string
-    in
-    (match existing with
-     | None -> Ok (Acp_keyring { driver; host })
-     | Some (Runtime_setup_accounts.Native_home _) ->
-       Error "The selected account belongs to another client transport.")
-  | Kimi_code ->
-    let driver = Runtime_acp_client.Kimi_code in
-    let* host =
-      Runtime_account_access.authorize_host_for account_request (Runtime_account_access.Acp_client driver)
-      |> Result.map_error Runtime_account_access.refusal_to_string
-    in
-    (match existing with
-     | None -> Ok (Acp_keyring { driver; host })
-     | Some (Runtime_setup_accounts.Native_home _) ->
-       Error "The selected account belongs to another client transport.")
-  | Antigravity_acp ->
-    let driver = Runtime_acp_client.Antigravity in
-    let* host =
-      Runtime_account_access.authorize_host_for account_request (Runtime_account_access.Acp_client driver)
-      |> Result.map_error Runtime_account_access.refusal_to_string
-    in
-    (match existing with
-     | None -> Ok (Acp_keyring { driver; host })
-     | Some (Runtime_setup_accounts.Native_home _) ->
-       Error "The selected account belongs to another client transport.")
+  | Codex -> native_home ~runtime_root ~account_id ~client:Codex_home account
+  | Claude -> native_home ~runtime_root ~account_id ~client:Claude_home account
+  | Mistral_vibe -> host_keyring ~account_request ~driver:Runtime_acp_client.Mistral_vibe account
+  | Kimi_code -> host_keyring ~account_request ~driver:Runtime_acp_client.Kimi_code account
+  | Antigravity_acp -> host_keyring ~account_request ~driver:Runtime_acp_client.Antigravity account
 
-let prepare ~account_request ~browser ~runtime_root ~account_id ~client ~existing =
+let prepare ~account_request ~browser ~runtime_root ~account_id ~client ~account =
   Result.map (fun login -> { login; browser })
-    (login_of ~account_request ~runtime_root ~account_id ~client ~existing)
+    (login_of ~account_request ~runtime_root ~account_id ~client ~account)
 
 let home_dir t = match t.login with
   | Native {account_home; _} -> account_home

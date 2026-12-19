@@ -3800,7 +3800,7 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
           ~runtime_root
           ~account_id:"vibe-op-login-1"
           ~client:Runtime_setup_login_client.Mistral_vibe
-          ~existing:None
+          ~account:Runtime_setup_login_client.Host_store
       with
       | Ok h -> h
       | Error detail -> failf "Mistral_vibe prepare failed: %s" detail
@@ -3810,7 +3810,6 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
        Server_setup_account_login.For_testing.initial_account_for_login
          owner
          Runtime_setup_login_client.Mistral_vibe
-         None
          ~base_path
          ~integration_id:"vibe_acp"
          ~cli_path:"vibe-acp"

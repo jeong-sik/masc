@@ -33,14 +33,28 @@ val browser_command : browser -> string option
 (** The command a child is handed in place of the browser of this machine, and
     [None] for {!host_browser}. *)
 
+(** Which account a login signs in to. *)
+type account =
+  | New_home
+      (** Codex or Claude Code: a home made for the login under the runtime
+          root, as the layout spells it. *)
+  | Declared_home of string
+      (** Codex or Claude Code: the [account-home] a provider of runtime.toml
+          declares, in its exact spelling. *)
+  | Host_store
+      (** An ACP client: the one sign-in the host OS keyring or CLI store
+          keeps. *)
+
 val prepare : account_request:Runtime_account_access.request -> browser:browser ->
   runtime_root:string -> account_id:string -> client:client ->
-  existing:Runtime_setup_accounts.binding option -> (t, string) result
-(** The login of a sign-in whose browser is [browser]. For an account that is
-    not there yet it makes the home the login runs in. A client that signs in
-    on an account of the host (an ACP keyring) asks
-    {!Runtime_account_access.authorize_host_for} [account_request] first: the
-    operator's sign-in is allowed, a person's is refused. *)
+  account:account -> (t, string) result
+(** The login of a sign-in whose browser is [browser]. [New_home] makes the
+    home the login runs in; [Declared_home] must name an owned directory. A
+    Codex or Claude Code login is refused [Host_store], and an ACP login is
+    refused a home. A client that signs in on an account of the host (an ACP
+    keyring) asks {!Runtime_account_access.authorize_host_for}
+    [account_request] first: the operator's sign-in is allowed, a person's is
+    refused. *)
 val selected_native : browser:browser -> native -> account_home:string -> (t, string) result
 (** A login on an account home the operator already declared, as the
     installer's sign-in has it: the exact spelling, which must name an owned

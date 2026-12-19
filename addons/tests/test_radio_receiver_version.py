@@ -129,6 +129,12 @@ class ReportTests(unittest.TestCase):
         # The next report reads the package again.
         watch.observe(self.report(), NOW + 10, page=self.site)
         self.assertEqual(watch.fields(NOW + 10)["receiver_code"], "same")
+        # The same module list failing again after a recovery warns again.
+        fewer = [m for m in self.modules if m.__file__ != str(self.release / "web.py")]
+        watch.observe(self.report(modules=fewer), NOW + 15, page=self.site)
+        with patch("receiver_version.package_code", side_effect=OSError("unreadable")), \
+                self.assertLogs("radio.receiver_version", "WARNING"):
+            watch.observe(self.report(), NOW + 20, page=self.site)
 
 
 class StationCase(unittest.IsolatedAsyncioTestCase):

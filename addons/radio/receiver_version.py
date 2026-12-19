@@ -153,9 +153,10 @@ class ReceiverWatch:
         else:
             try:
                 own = code_digest(package_code(self.root, report.modules))
+                self.unreadable = None
             except OSError as exc:
                 # A reading must never fail the schedule poll that carries it.
-                # Retried with each report; warned once per module list.
+                # Retried with each report; warned once per failing spell.
                 own = None
                 if self.unreadable != report.modules:
                     self.unreadable = report.modules

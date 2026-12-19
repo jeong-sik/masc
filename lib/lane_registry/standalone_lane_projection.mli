@@ -9,40 +9,49 @@
     ties. The anchor is not an inferred finish or execution chronology. A
     selected unmeasured terminal has no finish timestamp or latency sample. *)
 
+type declared_slot =
+  { id : string
+  ; kind : Runtime_schema.exact_slot_kind
+        (** What the id names in the runtime table (RFC
+            exact-lane-walks-one-slot-list §3.2): the kind the registry
+            admitted it as, or for a slot it did not admit the kind
+            {!Runtime.exact_slot_kind_of_id} reads. *)
+  ; admitted : bool  (** The lane walks it. *)
+  }
+
 type lane_configuration =
   | Configured of
-      { admitted_slots : string list
+      { declared_slots : declared_slot list
+            (** [slots] in the order the file writes them, admitted or not:
+                the walk order. An admission reading alone cannot put a
+                dropped slot back among its siblings, and the slot editor
+                moves and drops by position. *)
       ; bindings : (string * Agent_core.Exact_output.binding_observation) list
           (** Current immutable admission only, never a historical join. *)
-      ; cli_slots : string list
-            (** Official-client runtime ids the lane walks as one-shot
-                fallbacks after catalog exhaustion (declaration order). *)
       ; dropped_slots : string list
             (** Slot ids the lane DECLARED that publication could not admit —
-                absent from the frozen catalog (a typo, a removed model, or a
-                credential-unbound target the resolver excluded). The one
-                boot-time WARN was the only signal before this field, so an
-                operator could not tell "configured single" from "configured
-                double, one silently dropped" (lane audit W4). *)
-      ; declared_slots : string list
-            (** [slots] in the order the file writes them, admitted or not.
-                The two lists above are an admission reading: once a sibling
-                was rejected they cannot be put back in file order, and the
-                slot editor moves and drops by position. *)
-      ; declared_cli_slots : string list
-            (** [cli_slots] in declaration order, including rejected clients. *)
+                absent from the frozen catalog (a typo, a removed model, a
+                credential-unbound target the resolver excluded, or a binding
+                the file turns off). The one boot-time WARN was the only
+                signal before this field, so an operator could not tell
+                "configured single" from "configured double, one silently
+                dropped" (lane audit W4). *)
       ; admission_error : string option
       }
-  | Disabled of { declared_slots : string list; declared_cli_slots : string list }
+  | Disabled of { declared_slots : declared_slot list }
   | Unconfigured of string
   | Registry_unavailable of string
+
+val declared_slots_json : declared_slot list -> Yojson.Safe.t
+(** [[{"id", "kind": "http"|"cli", "admitted"}]] in file order: the wire form
+    of [declared_slots] the lane snapshot and the lane inventory share. *)
 
 val snapshot_json : unit -> Yojson.Safe.t
 
 val lane_runtime_ids : unit -> ((string * string list) list, string) result
 (** Every Exact lane runtime.toml declares and does not switch off, built-in
     and Lane Add-on, in declaration order, with the runtime ids it walks: the
-    catalog slots publication admitted, then its CLI slots. A lane every slot
+    slots publication admitted, in the one declared order. A lane every slot
     of which was dropped is listed with none. [Error] says why the registry
     cannot be read. This is the admission {!configuration} reports, read
     without the run registries (RFC quotas D12). *)

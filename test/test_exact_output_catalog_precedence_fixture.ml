@@ -2,6 +2,22 @@ module Exact_output = Agent_core.Exact_output
 module Registry = struct
   include Runtime_exact_output_registry
   include Runtime_exact_output_registry.For_testing
+
+  (* Boot passes every configured official client; these fixtures configure
+     one, [official.verifier] ([with_configured_verifier_cli]). *)
+  let cli_runtime_ids = [ "official.verifier" ]
+  let publish = publish ~cli_runtime_ids
+  let check_publication = check_publication ~cli_runtime_ids
+  let prepare_replacement = prepare_replacement ~cli_runtime_ids
+
+  let slot_ids (resolved : resolved_lane) = List.map lane_slot_id resolved.slots
+
+  let http_slot_ids (resolved : resolved_lane) =
+    List.filter_map
+      (function
+        | Http (slot : selected_slot) -> Some slot.slot_id
+        | Cli { runtime_id = _ } -> None)
+      resolved.slots
 end
 
 let write_file path content =
@@ -287,7 +303,6 @@ let transaction_lanes lane_id : Runtime_schema.exact_output_lane_decl list =
   [ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (lane_id))
     ; enabled = true
     ; slot_ids = [ replacement_target ]
-    ; cli_slot_ids = []
     ; max_output_tokens = Some 4_096; thinking = None
     }
   ]
@@ -300,13 +315,8 @@ let require_transaction_lane label ~lane_id registry =
       "%s: %s"
       label
       (Registry.lane_resolution_error_to_string error)
-  | Ok { selected_slots } ->
-    Alcotest.(check (list string))
-      label
-      [ replacement_target ]
-      (List.map
-         (fun (slot : Registry.selected_slot) -> slot.slot_id)
-         selected_slots)
+  | Ok resolved ->
+    Alcotest.(check (list string)) label [ replacement_target ] (Registry.slot_ids resolved)
 ;;
 
 let transaction_runtime_toml ~runtime_name ~lane_id =
@@ -485,6 +495,9 @@ let test_offline_runtime_save_converges_by_write_stage () =
     ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
     (fun () ->
        with_temp_dir "exact-output-offline-runtime-save" @@ fun root ->
+       (* The saved lanes name [replacement_target], a catalog target and no
+          runtime: only a replacement catalog lets such a slot load (Q4). *)
+       with_replacement_catalog_file root @@ fun () ->
        let path = Filename.concat root "runtime.toml" in
        let config_a =
          transaction_runtime_toml

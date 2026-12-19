@@ -89,10 +89,8 @@ let mandatory_exact_output_lane_violations lanes =
            lanes
        with
        | None -> Some (Mandatory_lane_missing { lane_id })
-       | Some { slot_ids = []; cli_slot_ids = []; _ } ->
-         Some (Mandatory_lane_without_slots { lane_id })
-       | Some { slot_ids = _ :: _; _ }
-       | Some { cli_slot_ids = _ :: _; _ } -> None)
+       | Some { slot_ids = []; _ } -> Some (Mandatory_lane_without_slots { lane_id })
+       | Some { slot_ids = _ :: _; _ } -> None)
     Standalone_lane.required_ids
 ;;
 
@@ -104,16 +102,13 @@ let mandatory_exact_output_lane_violation_to_string = function
   | Mandatory_lane_missing { lane_id } ->
     Printf.sprintf
       "lane %S is missing: add [runtime.exact_output_lanes.%s] with a \
-       non-empty slots array (AGENT_CORE target refs) or cli_slots array \
-       (runtime ids)"
+       non-empty slots array (runtime ids)"
       lane_id
       lane_id
   | Mandatory_lane_without_slots { lane_id } ->
     Printf.sprintf
       "lane %S has no slots: set runtime.exact_output_lanes.%s.slots \
-       (AGENT_CORE target refs) or runtime.exact_output_lanes.%s.cli_slots \
        (runtime ids) to a non-empty array"
-      lane_id
       lane_id
       lane_id
 ;;
@@ -143,7 +138,12 @@ let require_explicit_mandatory_exact_output_lanes ~config_path lanes =
 let exact_output_catalog_for_lanes ~config_path lanes =
   require_explicit_mandatory_exact_output_lanes ~config_path lanes;
   let runtimes = Runtime.get_runtimes () in
-  match Runtime.exact_output_resolver_catalog ~exact_output_lane_decls:lanes runtimes with
+  match
+    Runtime.exact_output_resolver_catalog
+      ~turned_off_ids:(Runtime.turned_off_ids ())
+      ~exact_output_lane_decls:lanes
+      runtimes
+  with
   | Ok catalog -> lanes, catalog, runtimes
   | Error refusal ->
     raise
@@ -167,7 +167,7 @@ let exact_output_resolver_snapshot (catalog : Runtime.exact_output_catalog) =
   | Ok resolver_snapshot -> resolver_snapshot
 ;;
 
-(* A mandatory lane rule 3 emptied -- every slot a gap, no cli_slots -- is
+(* A mandatory lane left empty -- every slot a gap or turned off -- is
    excused at a publication, so it alone is unavailable and every other lane
    still publishes. A config commit excuses the same lanes from the same
    derivation ([Runtime.exact_output_resolver_catalog]). A mandatory lane empty
@@ -191,6 +191,7 @@ let publish_exact_output_catalog (lanes, catalog, runtimes) =
         ~origin:catalog.Runtime.catalog_origin runtimes)
       ~required_lane_ids:Standalone_lane.required_ids
       ~excused_lane_ids:(exact_output_excused_lane_ids catalog)
+      ~cli_runtime_ids:(Runtime.exact_output_cli_runtime_ids runtimes)
       ~lanes
       resolver_snapshot
   with
@@ -198,6 +199,7 @@ let publish_exact_output_catalog (lanes, catalog, runtimes) =
   | Ok registry ->
     Runtime.report_exact_output_registry
       ~runtimes
+      ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
       ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
       registry;
     Log.Misc.info
@@ -225,6 +227,7 @@ let check_exact_output_registry ?config_root () =
     Runtime_exact_output_registry.check_publication
       ~required_lane_ids:Standalone_lane.required_ids
       ~excused_lane_ids:(exact_output_excused_lane_ids catalog)
+      ~cli_runtime_ids:(Runtime.exact_output_cli_runtime_ids runtimes)
       ~lanes
       resolver_snapshot
   with
@@ -232,20 +235,21 @@ let check_exact_output_registry ?config_root () =
     raise
       (exact_output_registry_refused
          (Runtime_exact_output_registry.publication_error_to_string error))
-  | Ok [] -> ()
-  | Ok (_ :: _ as rejected) ->
+  | Ok rejected ->
     (* Boot publishes without these slots and keeps serving, so a running
        server is not stopped by one line of config. An install is refused
-       instead: the lane would be shorter than runtime.toml says. *)
-    raise
-      (exact_output_registry_refused
-         (String.concat
-            "; "
-            (Runtime.rejected_exact_slot_refusals
-               ~runtimes
-               ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
-               resolver_snapshot
-               rejected)))
+       instead: the lane would be shorter than runtime.toml says. A slot the
+       file turns off is shorter on purpose and has no refusal. *)
+    (match
+       Runtime.rejected_exact_slot_refusals
+         ~runtimes
+         ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
+         ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
+         resolver_snapshot
+         rejected
+     with
+     | [] -> ()
+     | refusals -> raise (exact_output_registry_refused (String.concat "; " refusals)))
 ;;
 
 let install_domain_pool_references ?read domain_pool =

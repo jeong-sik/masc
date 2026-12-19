@@ -5,7 +5,7 @@ package installations. It does not change configuration or enable/disable lanes.
 The existing standalone and Lane Add-on endpoints remain available for detail
 and management.
 
-The response has `schema: "masc.lane-inventory/v1"`, a numeric Unix-second
+The response has `schema: "masc.lane-inventory/v2"`, a numeric Unix-second
 `observed_at`, `rows`, `package_read`, and `exact_snapshot`. The latter is the
 complete existing standalone snapshot, including its observed time, source count
 and truncation fields. Admission is captured once for both common rows and that
@@ -35,7 +35,7 @@ Clients use `selection` for navigation, not heuristics over labels or IDs.
 
 | State kind | Fields and meaning |
 | --- | --- |
-| `exact` | `configuration`: `configured` with `admitted_slots`, `cli_slots`, `declared_slots`, `declared_cli_slots`, `dropped_slots`, nullable `admission_error`; `off` with `declared_slots` and `declared_cli_slots`; or `unconfigured`/`unavailable` with `detail` |
+| `exact` | `configuration`: `configured` with `declared_slots`, `dropped_slots`, nullable `admission_error`; `off` with `declared_slots`; or `unconfigured`/`unavailable` with `detail`. `declared_slots` lists the lane's one `slots` list in written order, each entry `{ id, kind, admitted }` with `kind` `http` or `cli` |
 | `browser_clients` | `addon`: `observed` with `connected_clients`, the clients the browser Add-on's last published observation holds; `absent` (no browser Add-on declared), `off` (declared and switched off) or `not_running` (declared on, no installation running); or `unavailable` with `detail`. `absent` and `off` need every declaration read: with one unread, the reading is `unavailable` |
 | `machine` | `publication`: `no_screen`, `stable` or `running`, from the owner's Atomic publication only |
 | `package` | Nullable `declaration` plus `instances`; null is a manual attachment, not a failed declaration read |

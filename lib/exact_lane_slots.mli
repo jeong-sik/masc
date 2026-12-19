@@ -15,9 +15,8 @@ type t =
       }
 
 val of_resolved_lane : Runtime_exact_output_registry.resolved_lane -> t list
-(** The lane's HTTP slots, then its CLI slots, each in declared order, as
-    the registry lists them until the hard cut. A CLI slot's runtime is
-    read here, once. *)
+(** The lane's slots in the one declared order, HTTP and CLI mixed as the
+    registry lists them. A CLI slot's runtime is read here, once. *)
 
 val id : t -> string
 val kind : t -> Exact_lane_walk.kind

@@ -65,8 +65,9 @@ let runtime_failed_attempt_json observed : Yojson.Safe.t =
 ;;
 
 let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
-  let exact_slot_group =
-    Runtime.exact_slot_list_key_of_api_format rt.provider.api_format
+  let exact_slot_kind =
+    Runtime_schema.exact_slot_kind_key
+      (Runtime_schema.exact_slot_kind_of_api_format rt.provider.api_format)
   in
   let view = Runtime_resolved_view.runtime_of ~now rt in
   (* Life state: the quota window says whether the
@@ -165,7 +166,7 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
           (match rt.execution with
            | Runtime_execution.Agent_core _ -> rt.binding.max_concurrent
            | Codex_app_server _ | Claude_code _ | Acp _ -> None) )
-    ; "exact_slot_group", `String exact_slot_group
+    ; "exact_slot_kind", `String exact_slot_kind
       (* An exact HTTP slot on this runtime would be refused on save: its
          provider declares no exact-body-timeout-s (rule 3, #38779). The
          lane pickers read this instead of discovering it from the 400. *)

@@ -3,10 +3,12 @@ module Registry = Runtime_exact_output_registry
 module Standing = Runtime_candidate_standing
 
 let observation_of_slot (resolved : Registry.resolved_lane) slot_id =
-  Option.bind
-    (List.find_opt (fun (slot : Registry.selected_slot) -> slot.slot_id = slot_id)
-       resolved.selected_slots)
-    (fun slot -> slot.Registry.runtime_observation)
+  List.find_map
+    (function
+      | Registry.Http (slot : Registry.selected_slot) when String.equal slot.slot_id slot_id ->
+        slot.runtime_observation
+      | Registry.Http _ | Registry.Cli _ -> None)
+    resolved.slots
 ;;
 
 let observe_slot ~now ~resolved ~slot_id observation =
@@ -15,50 +17,6 @@ let observe_slot ~now ~resolved ~slot_id observation =
       Standing.observe_at ~now ~candidate:(Some runtime.candidate)
         ~quota_scope:(Some runtime.quota_scope) observation)
     (observation_of_slot resolved slot_id)
-;;
-
-type held_slot =
-  { slot_id : string
-  ; until : float
-  }
-
-type ordered =
-  { lane : Registry.resolved_lane
-  ; held_http : held_slot list
-  }
-
-let order_at ~now (resolved : Registry.resolved_lane) =
-  let split = Standing.order_exact ~now
-    ~quota_scope_of:(fun (slot : Registry.selected_slot) ->
-      Option.map (fun (observation : Registry.runtime_observation) -> observation.quota_scope)
-        slot.runtime_observation)
-    ~candidate_backpressure_of:(fun (slot : Registry.selected_slot) ->
-      Option.map (fun (observation : Registry.runtime_observation) -> observation.candidate)
-        slot.runtime_observation)
-    resolved.selected_slots in
-  { lane = { resolved with selected_slots = split.Standing.walk }
-  ; held_http =
-      List.map (fun ((slot : Registry.selected_slot), until) ->
-        { slot_id = slot.Registry.slot_id; until })
-        split.Standing.held
-  }
-;;
-
-let held_until ({ lane; held_http } : ordered)
-      ~(cli : string Standing.exact_order) =
-  match lane.Registry.selected_slots, cli.walk with
-  | _ :: _, _ | [], _ :: _ -> None
-  | [], [] ->
-    (match List.map (fun held -> held.until) held_http @ List.map snd cli.held with
-     | [] -> None
-     | first :: rest -> Some (List.fold_left Float.min first rest))
-;;
-
-let order resolved =
-  (* NDT-OK: the wall clock decides only whether a rest or a provider-stated
-     time has passed. A slot it sets aside comes back in [held_http] with its
-     time, so no slot leaves the lane unseen. *)
-  order_at ~now:(Unix.gettimeofday ()) resolved
 ;;
 
 (* Snapshot the attempt at the handoff. Neither flow finalization nor

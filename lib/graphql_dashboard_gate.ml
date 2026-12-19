@@ -508,14 +508,8 @@ let read_judge_lane () : judge_lane =
      | Error error ->
        Judge_lane_unavailable
          { lane_id; reason = Registry.lane_resolution_error_to_string error }
-     | Ok { Registry.selected_slots; cli_slots } ->
-       let slots =
-         List.map
-           (fun (slot : Registry.selected_slot) -> slot.slot_id)
-           selected_slots
-         @ cli_slots
-       in
-       Judge_lane_available { lane_id; slots })
+     | Ok { Registry.slots } ->
+       Judge_lane_available { lane_id; slots = List.map Registry.lane_slot_id slots })
 ;;
 
 let read_gate_mode_raw ~force ~path ~read_fn ~absent :

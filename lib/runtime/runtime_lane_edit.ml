@@ -1,22 +1,6 @@
 module Text = Runtime_config_text
 open Result.Syntax
 
-type exact_slot_list = Catalog_slots | Cli_slots
-
-let exact_slot_list_key = function
-  | Catalog_slots -> "slots"
-  | Cli_slots -> "cli_slots"
-
-let exact_slot_list_for = function
-  | Runtime_schema.Codex_app_server_runtime
-  | Runtime_schema.Claude_code_runtime
-  | Runtime_schema.Acp_runtime -> Cli_slots
-  | Runtime_schema.Messages_api
-  | Runtime_schema.Chat_completions_api
-  | Runtime_schema.Ollama_api
-  | Runtime_schema.Gemini_api
-  | Runtime_schema.Vertex_gemini_api -> Catalog_slots
-
 type exact_slot_move = Move_slot_up | Move_slot_down | Move_slot_first
 type table_operation = Rename_table | Remove_table
 
@@ -30,13 +14,11 @@ type error =
   | Lane_in_use of { lane_id : string; references : Text.route_reference list }
   | Reference_edit_refused of string
   | Exact_lane_unaddressable of Standalone_lane.t
-  | Slot_already_declared of { lane_id : string; slot : string; list : exact_slot_list }
-  | Slot_requires_cli of { lane_id : string; slot : string }
+  | Slot_already_declared of { lane_id : string; slot : string }
   | Slot_absent of { lane_id : string; slot : string; declared : string list }
   | Last_slot of { lane_id : string; slot : string }
   | Slot_at_boundary of { lane_id : string; slot : string; move : exact_slot_move }
   | Replacement_already_declared of string
-  | Replacement_changes_group
   | Line_edit_refused of Toml_line_editor.refusal
 
 let exact_lane_table_path lane = Runtime_schema.exact_lane_table_name (Runtime_schema.Builtin lane)
@@ -63,12 +45,8 @@ let error_to_string = function
     Printf.sprintf
       "exact-output lane %s is not written as its own [%s] table, so it cannot be edited here"
       (Standalone_lane.to_id lane) (exact_lane_table_path lane)
-  | Slot_already_declared { lane_id; slot; list } ->
-    Printf.sprintf "%s is already a %sslot of %s" slot
-      (match list with Catalog_slots -> "" | Cli_slots -> "CLI ") lane_id
-  | Slot_requires_cli { lane_id; slot } ->
-    Printf.sprintf "%s is an official client, so it can only be a CLI slot of %s"
-      slot lane_id
+  | Slot_already_declared { lane_id; slot } ->
+    Printf.sprintf "%s is already a slot of %s" slot lane_id
   | Slot_absent { lane_id; slot; declared } ->
     Printf.sprintf "%s is not a slot of %s; the lane declares %s" slot lane_id
       (match declared with [] -> "none" | _ :: _ -> String.concat ", " declared)
@@ -80,8 +58,6 @@ let error_to_string = function
       (match move with Move_slot_up | Move_slot_first -> "first" | Move_slot_down -> "last")
       lane_id
   | Replacement_already_declared replacement -> replacement ^ " is already declared in this lane"
-  | Replacement_changes_group ->
-    "Replace a candidate within its HTTP or CLI group; add a candidate to change groups"
 
 type edit =
   | Create_lane of { lane_id : string; runtime_ids : string list }
@@ -213,8 +189,8 @@ let exact_lane_decl (config : Runtime_schema.config) lane =
 
 let declared_exact_slots config lane =
   match exact_lane_decl config lane with
-  | Some decl -> decl.slot_ids, decl.cli_slot_ids
-  | None -> [], []
+  | Some decl -> decl.slot_ids
+  | None -> []
 
 (* An inline/dotted declaration has no table header the line editor can write
    under. An absent declaration can acquire its own table. *)
@@ -232,83 +208,47 @@ let exact_lane_editable ~content config lane =
   | Some _ when has_header -> Ok ()
   | Some _ -> Error (Exact_lane_unaddressable lane)
 
-(* Unknown ids remain catalog candidates. Admission/materialization belongs to
-   the whole-file commit; the planner never substitutes the admitted registry. *)
-let exact_slot_list_of_new_slot (config : Runtime_schema.config) slot =
-  match List.find_opt
-      (fun (binding : Runtime_schema.binding) -> String.equal (Runtime_schema.binding_key binding) slot)
-      config.bindings with
-  | None -> Catalog_slots
-  | Some binding ->
-    (match Runtime_schema.provider_of_id config binding.provider_id with
-     | None -> Catalog_slots
-     | Some provider -> exact_slot_list_for provider.api_format)
-
-let write_exact_slots ~content ~lane ~list ~values =
+(* The slot's kind is not edit input: it comes from the runtime the id names
+   when the whole file loads. An id that names no runtime is refused there,
+   not here. *)
+let write_exact_slots ~content ~lane ~values =
   Toml_line_editor.edit_table_multiline_array content
-    ~path:(exact_lane_table_path lane) ~key:(exact_slot_list_key list) ~values
+    ~path:(exact_lane_table_path lane) ~key:Runtime_schema.exact_lane_slots_key ~values
   |> closed_edit
 
 let plan_set_exact_slots ~content config ~lane ~slots =
   let* () = exact_lane_editable ~content config lane in
-  let _, cli_slots = declared_exact_slots config lane in
-  let lane_id = Standalone_lane.to_id lane in
-  match List.find_opt (fun slot -> List.mem slot cli_slots) slots with
-  | Some slot -> Error (Slot_already_declared { lane_id; slot; list = Cli_slots })
-  | None ->
-    let refusal slot =
-      match exact_slot_list_of_new_slot config slot with
-      | Catalog_slots -> None
-      | Cli_slots -> Some (Slot_requires_cli { lane_id; slot })
-    in
-    (match List.find_map refusal slots with
-     | Some error -> Error error
-     | None -> write_exact_slots ~content ~lane ~list:Catalog_slots ~values:slots)
+  write_exact_slots ~content ~lane ~values:slots
 
 let plan_append_exact_slot ~content config ~lane ~slot =
   let* () = exact_lane_editable ~content config lane in
-  let slots, cli_slots = declared_exact_slots config lane in
-  let lane_id = Standalone_lane.to_id lane in
+  let slots = declared_exact_slots config lane in
   if List.exists (String.equal slot) slots
-  then Error (Slot_already_declared { lane_id; slot; list = Catalog_slots })
-  else if List.exists (String.equal slot) cli_slots
-  then Error (Slot_already_declared { lane_id; slot; list = Cli_slots })
-  else
-    match exact_slot_list_of_new_slot config slot with
-    | Catalog_slots ->
-      write_exact_slots ~content ~lane ~list:Catalog_slots ~values:(slots @ [ slot ])
-    | Cli_slots ->
-      write_exact_slots ~content ~lane ~list:Cli_slots ~values:(cli_slots @ [ slot ])
+  then Error (Slot_already_declared { lane_id = Standalone_lane.to_id lane; slot })
+  else write_exact_slots ~content ~lane ~values:(slots @ [ slot ])
 
-(* Locate and edit only the containing declared list. Keeping the other list
-   explicit preserves unadmitted slots and the one-slot floor across transports. *)
+(* Locate and edit the declared list itself, not an order rebuilt from the
+   admitted view, so declared slots the registry did not admit stay. *)
 let with_declared_exact_slots ~content config ~lane ~slot decide =
   let* () = exact_lane_editable ~content config lane in
-  let slots, cli_slots = declared_exact_slots config lane in
+  let slots = declared_exact_slots config lane in
   let lane_id = Standalone_lane.to_id lane in
-  let located =
-    match List.find_index (String.equal slot) slots with
-    | Some position -> Some (Catalog_slots, slots, cli_slots, position)
-    | None ->
-      Option.map (fun position -> Cli_slots, cli_slots, slots, position)
-        (List.find_index (String.equal slot) cli_slots)
-  in
-  match located with
-  | None -> Error (Slot_absent { lane_id; slot; declared = slots @ cli_slots })
-  | Some (list, declared, other, position) ->
-    let* values = decide ~lane_id ~slots:declared ~other ~position in
-    write_exact_slots ~content ~lane ~list ~values
+  match List.find_index (String.equal slot) slots with
+  | None -> Error (Slot_absent { lane_id; slot; declared = slots })
+  | Some position ->
+    let* values = decide ~lane_id ~slots ~position in
+    write_exact_slots ~content ~lane ~values
 
 let plan_drop_exact_slot ~content config ~lane ~slot =
   with_declared_exact_slots ~content config ~lane ~slot
-    (fun ~lane_id ~slots ~other ~position ->
-       match List.filteri (fun index _ -> index <> position) slots, other with
-       | [], [] -> Error (Last_slot { lane_id; slot })
-       | remaining, (_ :: _ | []) -> Ok remaining)
+    (fun ~lane_id ~slots ~position ->
+       match List.filteri (fun index _ -> index <> position) slots with
+       | [] -> Error (Last_slot { lane_id; slot })
+       | _ :: _ as remaining -> Ok remaining)
 
 let plan_move_exact_slot ~content config ~lane ~slot ~move =
   with_declared_exact_slots ~content config ~lane ~slot
-    (fun ~lane_id ~slots ~other:_ ~position ->
+    (fun ~lane_id ~slots ~position ->
        let count = List.length slots in
        let target = match move with
          | Move_slot_up -> position - 1
@@ -328,26 +268,12 @@ let plan_move_exact_slot ~content config ~lane ~slot ~move =
              else declared) slots))
 
 let plan_replace_exact_slot ~content config ~lane ~slot ~replacement =
-  let current = Option.bind (exact_lane_decl config lane) (fun decl ->
-    if List.mem slot decl.slot_ids then Some Catalog_slots
-    else if List.mem slot decl.cli_slot_ids then Some Cli_slots else None) in
-  match current, exact_slot_list_of_new_slot config replacement with
-  | Some Catalog_slots, Catalog_slots
-  | Some Cli_slots, Cli_slots ->
-    with_declared_exact_slots ~content config ~lane ~slot
-      (fun ~lane_id:_ ~slots ~other ~position ->
-         if List.mem replacement (slots @ other)
-         then Error (Replacement_already_declared replacement)
-         else Ok (List.mapi (fun index declared ->
-           if index = position then replacement else declared) slots))
-  | None, (Catalog_slots | Cli_slots) ->
-    (* Preserve table-addressability / [Slot_absent] errors instead of
-       misreporting an absent original slot as [Replacement_changes_group]. *)
-    with_declared_exact_slots ~content config ~lane ~slot
-      (fun ~lane_id:_ ~slots ~other:_ ~position:_ -> Ok slots)
-  | Some Catalog_slots, Cli_slots
-  | Some Cli_slots, Catalog_slots ->
-    Error Replacement_changes_group
+  with_declared_exact_slots ~content config ~lane ~slot
+    (fun ~lane_id:_ ~slots ~position ->
+       if List.mem replacement slots
+       then Error (Replacement_already_declared replacement)
+       else Ok (List.mapi (fun index declared ->
+         if index = position then replacement else declared) slots))
 
 let plan ~content config = function
   | Create_lane { lane_id; runtime_ids } -> plan_create ~content config ~lane_id ~runtime_ids

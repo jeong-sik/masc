@@ -75,15 +75,28 @@ let with_lane_config ?(runtime_text = runtime_toml) f =
 
 let with_lane f = with_lane_config (fun ~path:_ resolved -> f resolved)
 
-let slot_ids (resolved : Registry.resolved_lane) =
-  List.map (fun (slot : Registry.selected_slot) -> slot.slot_id) resolved.selected_slots
+let http_slots (resolved : Registry.resolved_lane) =
+  List.filter_map
+    (function
+      | Registry.Http slot -> Some slot
+      | Registry.Cli { runtime_id = _ } -> None)
+    resolved.slots
+
+(* The order the walker reads at [now], over the lane's one slot list. *)
+let order_at ~now resolved =
+  Runtime_candidate_standing.order_exact ~now
+    ~quota_scope_of:Exact_lane_slots.quota_scope_of
+    ~candidate_backpressure_of:Exact_lane_slots.candidate_backpressure_of
+    (Exact_lane_slots.of_resolved_lane resolved)
+
+type order = Exact_lane_slots.t Runtime_candidate_standing.exact_order
 
 (* What the lane will call, in walk order. *)
-let walked (ordered : Lane.ordered) = slot_ids ordered.lane
+let walked (order : order) = List.map Exact_lane_slots.id order.walk
 
 (* What the lane holds, with the time each one waits for. *)
-let held (ordered : Lane.ordered) =
-  List.map (fun (slot : Lane.held_slot) -> slot.slot_id, slot.until) ordered.held_http
+let held (order : order) =
+  List.map (fun (slot, until) -> Exact_lane_slots.id slot, until) order.held
 
 let held_ids ordered = List.map fst (held ordered)
 
@@ -111,16 +124,16 @@ let demoted = [ secondary; primary ]
    called it inside the provider's own Retry-After. *)
 let test_retry_after_holds_the_slot_until_its_time () =
   with_lane @@ fun resolved ->
-  let fresh = Lane.order_at ~now:(Unix.gettimeofday ()) resolved in
+  let fresh = order_at ~now:(Unix.gettimeofday ()) resolved in
   check (list string) "no evidence walks the declared order" declared (walked fresh);
   check (list string) "and holds nothing" [] (held_ids fresh);
   let noted_at = note_rate_limit primary ~retry_after:(Some 30.0) in
-  let inside = Lane.order_at ~now:(noted_at +. 1.0) resolved in
+  let inside = order_at ~now:(noted_at +. 1.0) resolved in
   check (list string) "inside the provider's Retry-After the slot is not walked"
     [ secondary ] (walked inside);
   check (list (pair string (float 0.0))) "it is held until the stated time"
     [ primary, noted_at +. 30.0 ] (held inside);
-  let at_time = Lane.order_at ~now:(noted_at +. 30.0) resolved in
+  let at_time = order_at ~now:(noted_at +. 30.0) resolved in
   check (list string) "at the stated time the slot is walked in its place" declared
     (walked at_time);
   check (list string) "and no longer held" [] (held_ids at_time)
@@ -131,12 +144,12 @@ let test_unhinted_rate_limit_rests_the_floor_then_returns () =
   with_lane @@ fun resolved ->
   let floor = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec in
   let noted_at = note_rate_limit primary ~retry_after:None in
-  let inside = Lane.order_at ~now:(noted_at +. floor -. 1.0) resolved in
+  let inside = order_at ~now:(noted_at +. floor -. 1.0) resolved in
   check (list string) "inside the configured floor the slot goes behind" demoted
     (walked inside);
   check (list string) "and is not held" [] (held_ids inside);
   check (list string) "after the configured floor the slot is back in its place" declared
-    (walked (Lane.order_at ~now:(noted_at +. floor +. 1.0) resolved))
+    (walked (order_at ~now:(noted_at +. floor +. 1.0) resolved))
 
 let test_provider_hint_outlives_the_fallback_cap () =
   with_lane @@ fun resolved ->
@@ -144,15 +157,15 @@ let test_provider_hint_outlives_the_fallback_cap () =
   let retry_after = cap +. 3600.0 in
   let noted_at = note_rate_limit primary ~retry_after:(Some retry_after) in
   check (list string) "the fallback cap does not release the refused slot"
-    [ primary ] (held_ids (Lane.order_at ~now:(noted_at +. cap +. 1.0) resolved));
+    [ primary ] (held_ids (order_at ~now:(noted_at +. cap +. 1.0) resolved));
   check (list string) "the provider release restores declared order" declared
-    (walked (Lane.order_at ~now:(noted_at +. retry_after +. 1.0) resolved))
+    (walked (order_at ~now:(noted_at +. retry_after +. 1.0) resolved))
 
 let test_answer_clears_the_rest () =
   with_lane @@ fun resolved ->
   let noted_at = note_rate_limit primary ~retry_after:(Some 30.0) in
   Backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:(candidate primary);
-  let ordered = Lane.order_at ~now:(noted_at +. 1.0) resolved in
+  let ordered = order_at ~now:(noted_at +. 1.0) resolved in
   check (list string) "an answer clears the rest at once" declared (walked ordered);
   check (list string) "and holds nothing" [] (held_ids ordered)
 
@@ -162,7 +175,7 @@ let test_every_slot_held_walks_none () =
   with_lane @@ fun resolved ->
   let noted_at = note_rate_limit primary ~retry_after:(Some 30.0) in
   let secondary_noted_at = note_rate_limit secondary ~retry_after:(Some 60.0) in
-  let ordered = Lane.order_at ~now:(noted_at +. 1.0) resolved in
+  let ordered = order_at ~now:(noted_at +. 1.0) resolved in
   check (list string) "a lane of held slots walks none" [] (walked ordered);
   check (list (pair string (float 0.0))) "and names every slot with its own time"
     [ primary, noted_at +. 30.0; secondary, secondary_noted_at +. 60.0 ]
@@ -192,14 +205,14 @@ let test_stated_account_reset_holds_every_slot_on_it () =
     (Runtime_quota_window.scope_equal scope (runtime_scope secondary));
   let now = Unix.gettimeofday () in
   Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope;
-  let observed = Lane.order_at ~now resolved in
+  let observed = order_at ~now resolved in
   check (list string) "an observation without a reset walks every slot" declared
     (walked observed);
   check (list string) "and holds none" [] (held_ids observed);
   let resets_at = now +. 3600.0 in
   Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope ~resets_at;
   let noted_at = note_rate_limit primary ~retry_after:(Some 7200.0) in
-  let stated = Lane.order_at ~now resolved in
+  let stated = order_at ~now resolved in
   check (list string) "a stated reset walks no slot on that account" [] (walked stated);
   check (list (pair string (float 0.0)))
     "each slot waits for the later of the reset and its own Retry-After"
@@ -208,11 +221,11 @@ let test_stated_account_reset_holds_every_slot_on_it () =
   Backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:(candidate primary);
   Runtime_quota_window.note_succeeded ~scope;
   check (list string) "a success leaves the stated reset holding every slot" declared
-    (held_ids (Lane.order_at ~now resolved));
+    (held_ids (order_at ~now resolved));
   check (list string) "at the stated reset itself every slot is walked" declared
-    (walked (Lane.order_at ~now:resets_at resolved));
+    (walked (order_at ~now:resets_at resolved));
   check (list string) "once the stated times pass every slot is walked again" declared
-    (walked (Lane.order_at ~now:(noted_at +. 7200.0) resolved))
+    (walked (order_at ~now:(noted_at +. 7200.0) resolved))
 
 let test_unchanged_save_shares_pressure_cell () =
   with_lane_config @@ fun ~path _resolved ->
@@ -223,7 +236,7 @@ let test_unchanged_save_shares_pressure_cell () =
   let registry = Registry.current () |> require_ok "replacement registry" in
   let resolved = Registry.resolve_lane registry ~lane_id:"board_attention_exact"
     |> require_ok "replacement lane" in
-  let slot = List.hd resolved.Registry.selected_slots in
+  let slot = List.hd (http_slots resolved) in
   let observation = match slot.runtime_observation with
     | Some observation -> observation
     | None -> fail "runtime binding must carry an observation" in
@@ -261,7 +274,7 @@ let test_rebound_account_observation env ~rate_limited () =
   in
   with_lane_config ~runtime_text @@ fun ~path resolved ->
   let old_candidate = candidate primary in
-  let slot = List.hd resolved.Registry.selected_slots in
+  let slot = List.hd (http_slots resolved) in
   let first = Exact.make_flow_candidate ~id:slot.slot_id ~admitted_target:slot.admitted_target
     |> require_ok "freeze old candidate" in
   let requirement = Exact.make_output_requirement
@@ -300,8 +313,8 @@ let execute_first_slot ?(before_dispatch = fun _ -> Ok ()) ?(advance = false) ?(
   let freeze (slot : Registry.selected_slot) =
     Exact.make_flow_candidate ~id:slot.slot_id ~admitted_target:slot.admitted_target
     |> require_ok "freeze actual HTTP candidate" in
-  let first = freeze (List.hd resolved.selected_slots) in
-  let rest = if advance then List.map freeze (List.tl resolved.selected_slots) else [] in
+  let first = freeze (List.hd (http_slots resolved)) in
+  let rest = if advance then List.map freeze (List.tl (http_slots resolved)) else [] in
   let requirement = Exact.make_output_requirement
     ~schema:(`Assoc ["type",`String "object"]) ~minimum_guarantee:Exact.Json_syntax in
   let snapshot = Exact.snapshot_flow ~first ~rest
@@ -451,7 +464,7 @@ let test_http_payment_records_account_and_provider_reset env () =
          | None,Some _ | Some _,None -> fail "402 reset was invented or discarded");
         check bool "payment refusal creates no candidate rate or fake Fleet owner" true
           (Option.is_none (Backpressure.candidate_backpressure ~now:after ~candidate:(candidate primary)));
-        let ordered = Lane.order_at ~now:after resolved in
+        let ordered = order_at ~now:after resolved in
         (match retry_after with
          | None ->
            check (list string) "an undated refusal walks both siblings in declared order"
@@ -573,7 +586,7 @@ let test_http_credential_refusal_records_operator_observation env () =
            check bool "credential refusal timestamp is recorded on the scope" true
              (at >= before && at <= after)
          | None -> fail "401/403 credential refusal was dropped");
-        let ordered = Lane.order_at ~now:after resolved in
+        let ordered = order_at ~now:after resolved in
         check (list string) "credential observation does not hold or reorder slots" declared
           (walked ordered);
         check int "one actual HTTP generation refusal" 1 (Atomic.get server.posts)))

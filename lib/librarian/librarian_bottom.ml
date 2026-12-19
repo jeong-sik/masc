@@ -35,7 +35,7 @@ let input : Outcome.size_fact -> bool = function
 
 let judge (lane : Lane.t) slots =
   Laws.judge Lane.equal_slot_key input (not (List.is_empty lane.unadmitted))
-    (lane.http @ lane.cli) (votes slots)
+    lane.slots (votes slots)
 ;;
 
 let fold lane slots =
@@ -47,10 +47,10 @@ let fold lane slots =
 
 let silent (lane : Lane.t) slots =
   Laws.silent Lane.equal_slot_key (not (List.is_empty lane.unadmitted))
-    (lane.http @ lane.cli) (votes slots)
+    lane.slots (votes slots)
 ;;
 
 let decide which ~current ~replaced (lane : Lane.t) slots =
   Laws.decision Lane.equal_slot_key input which current replaced
-    (not (List.is_empty lane.unadmitted)) (lane.http @ lane.cli) (votes slots)
+    (not (List.is_empty lane.unadmitted)) lane.slots (votes slots)
 ;;

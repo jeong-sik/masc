@@ -46,10 +46,11 @@ let lane_error error =
   "HITL exact-output lane unavailable: " ^ Registry.lane_resolution_error_to_string error
 ;;
 
-let flow_candidates selected_slots =
+let flow_candidates slots =
   let rec loop candidates = function
     | [] -> Ok (List.rev candidates)
-    | (slot : Registry.selected_slot) :: rest ->
+    | Registry.Cli { runtime_id = _ } :: rest -> loop candidates rest
+    | Registry.Http (slot : Registry.selected_slot) :: rest ->
       (match
          Exact_output.make_flow_candidate
            ~id:slot.slot_id
@@ -59,7 +60,12 @@ let flow_candidates selected_slots =
        | Error Exact_output.Blank_flow_candidate_id ->
          Error "HITL exact-output lane contains a blank slot id")
   in
-  loop [] selected_slots
+  loop [] slots
+;;
+
+let official_client_slot = function
+  | Registry.Cli { runtime_id } -> Fusion_official_client.is_official_client ~runtime_id
+  | Registry.Http (_ : Registry.selected_slot) -> false
 ;;
 
 let prepare_flow
@@ -95,10 +101,10 @@ let snapshot_topology_readiness () =
     Registry.resolve_lane registry ~lane_id
     |> Result.map_error lane_error
   in
-  let* candidates = flow_candidates resolved.selected_slots in
+  let* candidates = flow_candidates resolved.slots in
   match candidates with
   | [] ->
-    if List.exists (fun runtime_id -> Fusion_official_client.is_official_client ~runtime_id) resolved.cli_slots
+    if List.exists official_client_slot resolved.slots
     then Ok ()
     else Error "HITL exact-output lane has no usable HTTP or official-client candidates"
   | first :: rest ->

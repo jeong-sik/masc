@@ -2,16 +2,6 @@
     Runtime owns path resolution, journal admission, locking, reads, whole-file
     validation and commit. The admitted runtime/slot catalog is not edit input. *)
 
-type exact_slot_list = Catalog_slots | Cli_slots
-
-val exact_slot_list_key : exact_slot_list -> string
-val exact_slot_list_for : Runtime_schema.api_format -> exact_slot_list
-(** The declared list an exact-output lane writes a runtime of this format
-    into: official clients go to [cli_slots], HTTP bindings to [slots].
-    A client without an output-schema channel gets the answer's schema in the
-    prompt and the caller parses the text it returns, so every format has a
-    list. First-run setup and lane editing share this classification. *)
-
 type exact_slot_move = Move_slot_up | Move_slot_down | Move_slot_first
 
 type error
@@ -37,5 +27,7 @@ val plan : content:string -> Runtime_schema.config -> edit -> (string, error) re
 (** Return the edited text or the first refusal. [content] and [config] must
     describe the same freshly read observation under the caller's writer lock.
     Rename rewrites the lane and all declared routing references together;
-    exact-slot edits preserve the declared order and the other transport list.
+    exact-slot edits write the one [slots] list and keep the order of the
+    slots they do not move. A slot's kind is not edit input: the whole-file
+    load reads it from the runtime the id names.
     Success is a text plan, not validation or evidence of a committed write. *)

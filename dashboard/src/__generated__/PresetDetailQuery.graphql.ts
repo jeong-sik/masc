@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c7a8596ec4791ca80399f5edd22875ce>>
+ * @generated SignedSource<<2f17d39c47b894290dd795e5b749065e>>
  * @lightSyntaxTransform
  */
 
@@ -40,7 +40,6 @@ export type PresetDetailQuery$data = {
       }>;
       readonly lanes: ReadonlyArray<{
         readonly available: boolean;
-        readonly cliSlots: ReadonlyArray<string>;
         readonly enabled: boolean;
         readonly laneId: string;
         readonly maxOutputTokens: {
@@ -356,13 +355,6 @@ v9 = [
                   {
                     "alias": null,
                     "args": null,
-                    "kind": "ScalarField",
-                    "name": "cliSlots",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
                     "concreteType": "PresetIntSetting",
                     "kind": "LinkedField",
                     "name": "maxOutputTokens",
@@ -480,16 +472,16 @@ return {
     "selections": (v9/*:: as any*/)
   },
   "params": {
-    "cacheID": "b7077279cc18f16ed0047cd72b02b201",
+    "cacheID": "3075200e6c5e3a41cfce64cedbb5367e",
     "id": null,
     "metadata": {},
     "name": "PresetDetailQuery",
     "operationKind": "query",
-    "text": "query PresetDetailQuery(\n  $name: String!\n) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      directory\n      preset {\n        name\n        description\n        createdAt\n        preservedLaneSettings {\n          lane\n          setting\n        }\n        skippedLanes {\n          lane\n          reason\n        }\n        promptOverrides {\n          key\n          value\n          bytes\n          templateVariables\n        }\n        instructions {\n          keeperFile\n          bytes\n          text\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n          available\n          enabled\n          slots\n          cliSlots\n          maxOutputTokens {\n            state\n            value\n          }\n          thinking {\n            state\n            value\n          }\n        }\n      }\n      savedSettings {\n        status\n        reason\n      }\n      defaultPrompts {\n        status\n        changes {\n          key\n          savedSha256\n          currentSha256\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
+    "text": "query PresetDetailQuery(\n  $name: String!\n) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      directory\n      preset {\n        name\n        description\n        createdAt\n        preservedLaneSettings {\n          lane\n          setting\n        }\n        skippedLanes {\n          lane\n          reason\n        }\n        promptOverrides {\n          key\n          value\n          bytes\n          templateVariables\n        }\n        instructions {\n          keeperFile\n          bytes\n          text\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n          available\n          enabled\n          slots\n          maxOutputTokens {\n            state\n            value\n          }\n          thinking {\n            state\n            value\n          }\n        }\n      }\n      savedSettings {\n        status\n        reason\n      }\n      defaultPrompts {\n        status\n        changes {\n          key\n          savedSha256\n          currentSha256\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "547250ea929a801830a5cacc9fbc275b";
+(node as any).hash = "0870d472c016805a50d8cbf4639de0ba";
 
 export default node;

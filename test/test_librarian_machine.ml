@@ -136,7 +136,7 @@ let slot id : Lane.slot_key =
 
 let fast = slot "claude_code.fast"
 let wide = slot "claude_code.wide"
-let not_held : Registry.resolved_lane = { selected_slots = []; cli_slots = [] }
+let not_held : Registry.resolved_lane = { slots = [] }
 
 let declared ?(prompt = "memory prompt") ?(resolved = not_held) ?(unadmitted = []) cli
   : Machine.declared
@@ -152,8 +152,7 @@ let declared ?(prompt = "memory prompt") ?(resolved = not_held) ?(unadmitted = [
           ; max_output_tokens = 4096
           ; thinking = None
           }
-      ; http = []
-      ; cli
+      ; slots = cli
       ; unadmitted
       }
   ; resolved
@@ -187,8 +186,9 @@ let held_lane () : Registry.resolved_lane =
     Backpressure.create_candidate ~binding:(Http_binding_unavailable "the machine test's slot")
   in
   Backpressure.note_rate_limit ~candidate ~retry_after:(Some 30.0);
-  { selected_slots =
-      [ { slot_id = "openrouter.probe"
+  { slots =
+      [ Http
+          { slot_id = "openrouter.probe"
         ; admitted_target = admitted_target ()
         ; runtime_observation =
             Some
@@ -197,16 +197,15 @@ let held_lane () : Registry.resolved_lane =
                   Runtime_quota_window.scope_of_credential ~provider_id:"machine-test" None
               ; window = Some 128_000
               }
-        }
+          }
       ]
-  ; cli_slots = []
   }
 ;;
 
 let held_slots (value : Machine.t) =
   match value.lane with
   | Some declared ->
-    List.map (fun (key : Lane.slot_key) -> key.id) (declared.value.http @ declared.value.cli)
+    List.map (fun (key : Lane.slot_key) -> key.id) declared.value.slots
   | None -> []
 ;;
 
@@ -2504,9 +2503,9 @@ let test_adoption_history () =
       |> List.map (fun (k : Lane.slot_key) -> k.id)
     in
     check (list string) "only a matching row can suppress a call"
-      (if same && refused then [] else [ fast.id ]) (calls next.id asking.lane.value.cli);
+      (if same && refused then [] else [ fast.id ]) (calls next.id asking.lane.value.slots);
     check (list string) "the regenerated question uses the adopted row"
-      (if same && refused then [] else [ fast.id ]) (calls fresh.id asking.lane.value.cli);
+      (if same && refused then [] else [ fast.id ]) (calls fresh.id asking.lane.value.slots);
     check (list string) "a changed window is a different key" [ fast.id ]
       (calls next.id [ { fast with window = fast.window + 1 } ]);
     if same && refused then (
@@ -2520,7 +2519,7 @@ let test_adoption_history () =
       check string "the same memory" fresh.id.front revised.id.front;
       check bool "different message content" false (String.equal fresh.id.back revised.id.back);
       check (list string) "a new message cannot inherit a size fact" [ fast.id ]
-        (calls revised.id asking.lane.value.cli));
+        (calls revised.id asking.lane.value.slots));
     let committed = file_bytes path, file_bytes (snapshot_path place) in
     let another = Machine.Ticket.issue ~after:(Machine.Ticket.number asking.ask - 1) in
     let late ask =

@@ -258,8 +258,7 @@ candidates = [
 ]
 
 [runtime.exact_output_lanes.verifier_exact]
-slots = ["glm-coding.glm-5", "ollama_cloud.deepseek-flash"]
-cli_slots = ["claude_code_a.claude-sonnet", "claude_code_b.claude-sonnet"]
+slots = ["glm-coding.glm-5", "ollama_cloud.deepseek-flash", "claude_code_a.claude-sonnet", "claude_code_b.claude-sonnet"]
 max_output_tokens = +8192 # retain the deployed cap when reordering slots
 `
 
@@ -358,24 +357,10 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
       {
         kind: 'exact_output',
         id: 'verifier_exact',
-        candidates: ['glm-coding.glm-5', 'ollama_cloud.deepseek-flash'],
-        cliSlots: ['claude_code_a.claude-sonnet', 'claude_code_b.claude-sonnet'],
+        candidates: ['glm-coding.glm-5', 'ollama_cloud.deepseek-flash', 'claude_code_a.claude-sonnet', 'claude_code_b.claude-sonnet'],
         maxOutputTokens: 8192,
         enabled: undefined,
       },
-    ])
-    // `cli_slots` written before `slots` is still told apart from it, and an
-    // edit rewrites `slots` only.
-    const cliFirst = `[runtime.exact_output_lanes.judge]
-cli_slots = ["claude_code_a.claude-sonnet"]
-slots = ["glm-coding.glm-5"]
-`
-    expect(parseLanesFromToml(cliFirst)).toEqual([
-      { kind: 'exact_output', id: 'judge', candidates: ['glm-coding.glm-5'], cliSlots: ['claude_code_a.claude-sonnet'], maxOutputTokens: undefined, enabled: undefined },
-    ])
-    const cliFirstEdited = upsertLaneInToml(cliFirst, { kind: 'exact_output', id: 'judge', candidates: ['ollama_cloud.deepseek-flash'] })
-    expect(cliFirstEdited.ok && parseLanesFromToml(cliFirstEdited.value)).toEqual([
-      { kind: 'exact_output', id: 'judge', candidates: ['ollama_cloud.deepseek-flash'], cliSlots: ['claude_code_a.claude-sonnet'], maxOutputTokens: undefined, enabled: undefined },
     ])
     expect(reorderCandidate(['a', 'b', 'c'], 1, 'up')).toEqual(['b', 'a', 'c'])
     expect(reorderCandidate(['a', 'b', 'c'], 1, 'down')).toEqual(['a', 'c', 'b'])
@@ -458,19 +443,11 @@ slots = ["glm-coding.glm-5"]
       expect(container.querySelector('[data-lane-row="failover:coding"]')).not.toBeNull()
       expect(container.querySelector('[data-lane-row="exact_output:verifier_exact"]')).not.toBeNull()
     })
-    // The exact lane row lists its whole walk: HTTP slots, then CLI slots.
-    const slotKinds = (row: string) =>
-      [...container.querySelectorAll(`[data-lane-row="${row}"] [data-lane-slot-kind]`)].map((e) => [
-        e.getAttribute('data-lane-slot-kind'),
-        e.textContent?.includes('claude_code_') ?? false,
-      ])
-    expect(slotKinds('exact_output:verifier_exact')).toEqual([
-      ['http', false],
-      ['http', false],
-      ['cli', true],
-      ['cli', true],
-    ])
-    expect(slotKinds('failover:coding')).toEqual([])
+    // The exact lane row lists its one `slots` list in written order, the
+    // official-client slots included.
+    const laneSlots = (row: string) =>
+      [...container.querySelectorAll(`[data-lane-row="${row}"] [data-lane-slot]`)].map((e) => e.getAttribute('data-lane-slot'))
+    expect(laneSlots('exact_output:verifier_exact')).toEqual(['glm-coding.glm-5', 'ollama_cloud.deepseek-flash', 'claude_code_a.claude-sonnet', 'claude_code_b.claude-sonnet'])
 
     // Edit 'coding' lane -> move second candidate UP -> Preview Diff -> CAS Save
     const editBtn = container.querySelector('[data-lane-row="failover:coding"] button') as HTMLButtonElement
@@ -518,8 +495,6 @@ slots = ["glm-coding.glm-5"]
     exactEdit.click()
     await flushUi()
     expect(container.querySelector<HTMLInputElement>('input[aria-label="max_output_tokens"]')?.value).toBe('8192')
-    expect([...container.querySelectorAll('[data-lane-cli-slot]')].map((e) => e.getAttribute('data-lane-cli-slot')))
-      .toEqual(['claude_code_a.claude-sonnet', 'claude_code_b.claude-sonnet'])
     container.querySelector<HTMLButtonElement>('button[aria-label="ollama_cloud.deepseek-flash 위로 이동"]')!.click()
     await flushUi()
     const exactPreview = [...container.querySelectorAll('button')].find((b) =>
@@ -545,8 +520,6 @@ slots = ["glm-coding.glm-5"]
     expect(savedExact?.candidates).toEqual([
       'ollama_cloud.deepseek-flash',
       'glm-coding.glm-5',
-    ])
-    expect(savedExact?.kind === 'exact_output' && savedExact.cliSlots).toEqual([
       'claude_code_a.claude-sonnet',
       'claude_code_b.claude-sonnet',
     ])

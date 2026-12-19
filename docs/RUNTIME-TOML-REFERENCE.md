@@ -592,7 +592,7 @@ assignments. Unknown keys are load errors.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `max-context` | positive int | per-binding window override |
-| `max-concurrent` | positive int | static client-side cap. **Omitted means no cap and no admission at all**: the binding dispatches straight out and stops only when the provider itself refuses (HTTP 429). Whether HTTP bindings should be required to declare it is open (#25401); the exception is a runtime an enabled exact-output lane lists in `cli_slots`, whose binding **must** declare it (the seats: client processes the lane may run at once) — omitting it refuses the load with `Exact_lane_cli_slot_unservable`, reason `Seats_undeclared` (§7). `0` or negative is a load error |
+| `max-concurrent` | positive int | static client-side cap. **Omitted means no cap and no admission at all**: the binding dispatches straight out and stops only when the provider itself refuses (HTTP 429). Whether HTTP bindings should be required to declare it is open (#25401); the exception is an official-client runtime an enabled exact-output lane lists in `slots` (a CLI slot), whose binding **must** declare it (the seats: client processes the lane may run at once) — omitting it refuses the load with `Exact_lane_cli_slot_seats_undeclared` (§7). `0` or negative is a load error |
 | `max-tokens` | positive int | per-request output budget; omitted lets the provider default decide (ollama.com/v1 defaults to 65536) |
 | `disable-parallel-tool-use` | bool, default `false` | limit responses to one tool call |
 | `price-input`, `price-output` | float | per-million pricing override (catalog otherwise) |
@@ -638,30 +638,58 @@ name a lane instead of a single runtime.
 | Key | Meaning |
 | --- | --- |
 | `enabled` | bool, default `true` (a required lane cannot be disabled) |
-| `slots` | HTTP binding ids, tried in order |
-| `cli_slots` | official-client runtime ids, used when every HTTP slot is blocked. Each entry's binding must declare `max-concurrent` (§4): every call starts a client process on this machine and nothing stops an overflow, so the lane runs a CLI slot only within its declared seats |
+| `slots` | runtime ids, walked in the order written. HTTP and official-client ids share this one list |
 | `max_output_tokens` | positive int output budget |
 | `thinking` | bool thinking control |
 
-`slots = []` means `cli_slots` only; both empty is refused at load on an
-enabled lane (a disabled lane may keep empty lists).
+```toml
+[runtime.exact_output_lanes.librarian_exact]
+slots = [
+  "glm-coding.glm-5.3-flash",        # HTTP slot
+  "claude_code_a.claude-haiku-5-5",  # CLI slot
+  "openai-responses.gpt-5-6-luna",   # HTTP slot
+]
+```
 
-An ACP client (`protocol = "acp"`) has no output-schema channel. It stands in
-`cli_slots` like the other official clients: the runner puts the answer's JSON
+An empty `slots` is refused at load on an enabled lane (a disabled lane may
+keep an empty list). `cli_slots` is not a key of this table: a lane table that
+has it is refused at load, and the error names the table and the key. Move its
+entries to the end of `slots` to keep the order the lane walked before.
+
+**Slot kind.** Load looks each id up in the runtime table, not in the target
+list:
+
+| What the id names | Slot |
+| --- | --- |
+| an official-client runtime (`claude-code`, `codex-app-server`, `acp`) | CLI slot: one client run per call |
+| an Agent Core runtime (Messages, Chat Completions, Ollama, Gemini, Vertex) | HTTP slot. One whose provider declares no `exact-body-timeout-s` stays degraded (Deadline rule below) |
+| a declared binding or provider switched off with `enabled = false` | not admitted, whatever its kind: the projection lists it in `dropped_slots` and boot logs it as turned off. Neither boot nor the install preflight refuses it |
+| nothing, with the default catalog | load error naming the id |
+| nothing, with an `AGENT_CORE_MODEL_CATALOG` replacement catalog | an HTTP target; the registry admits or drops it when it publishes |
+
+An ACP client (`protocol = "acp"`) has no output-schema channel. It is a CLI
+slot like the other official clients: the runner puts the answer's JSON
 Schema in the prompt and parses the reply strictly, and a reply that is not
 the asked JSON fails that slot, so the lane moves to the next one.
 
-**Seats rule** (#53025): an enabled lane whose `cli_slots` entry resolves to an
-official client whose binding declares no
-`max-concurrent` is refused at load, built-in and add-on lanes alike
-(`exact_lane_cli_slot_gaps` and `validate_exact_lane_cli_slots` in
-`lib/runtime/runtime.ml`). The refusal is
-`Exact_lane_cli_slot_unservable` with reason `Seats_undeclared`
+**Walk order.** The walk calls slots in the order written, whatever their
+kind: `["claude_code_a.claude-haiku-5-5", "glm-coding.glm-5.3-flash"]` calls
+the CLI slot first. Before every step it moves the slots MASC rests (a used-up
+quota window, a 429 inside the rest window) behind the others, keeping the
+written order inside each group. A slot whose provider stated a reset time is
+not called before that time. A slot whose seats are full is passed, whatever
+its kind; when every remaining slot is full the walk waits for the first seat
+that frees.
+
+**Seats rule** (#53025): an enabled lane whose `slots` entry resolves to an
+official client whose binding declares no `max-concurrent` is refused at load,
+built-in and add-on lanes alike. The refusal is
+`Exact_lane_cli_slot_seats_undeclared`
 (`lib/runtime/runtime_config_error.ml`); it names the lane table, the slot and
 the provider, and tells you to add `max-concurrent = <seats>` to the binding
-table of that runtime. A raw-config save is refused the same way. The same
-runtime listed in `slots` is not held to the rule (only a `cli_slots` entry is
-counted), and a lane with `enabled = false` is not checked. See
+table of that runtime. A raw-config save is refused the same way. A lane with
+`enabled = false` is not checked, nor is a slot whose binding or provider is
+switched off. See
 [lane add-on TOML](guides/lane-addon-toml.md) and
 [provider admission fairness](guides/provider-admission-fairness.md).
 
@@ -734,10 +762,11 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `reasoning-effort` + `reasoning-uncontrolled` together | two contradictory requests |
 | `max-concurrent` ≤ 0, `max-tokens` ≤ 0, non-positive `max-context` | meaningless values are rejected, not downgraded |
 | `admission-priority-run-limit` on an official-client provider, or with no `max-concurrent` binding | nothing waits in the permit queue it would order |
-| exact-output lane with both slot lists empty, while enabled | nothing to run |
+| exact-output lane with an empty `slots`, while enabled | nothing to run |
+| `cli_slots` key in an exact-output lane table | every slot goes in the one `slots` list; move the entries to the end of `slots` (§7) |
 | `[runtime].spare` naming no declared `[runtime.lanes]` table | `Spare_lane_refused` (`Spare_names_exact_lane`, `Spare_names_runtime`, `Spare_not_declared`): the spare is a conversation lane |
 | `[runtime].spare` that is not a string, a `[runtime.spare]` table included | the key holds one lane id |
-| `cli_slots` entry of an enabled exact-output lane whose official-client binding declares no `max-concurrent` | `Exact_lane_cli_slot_unservable`, reason `Seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane or for the same runtime listed in `slots` |
+| official-client `slots` entry of an enabled exact-output lane whose binding declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
 | `catalog-provider` naming no catalog row, beside the provider's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked only for an enabled provider named by an enabled binding |
 
 Discovery (not load-time): an uncatalogued provider with no credentials

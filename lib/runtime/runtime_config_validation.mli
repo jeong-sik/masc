@@ -15,6 +15,12 @@ val find_declared_lane : Runtime_lane.t list -> string -> Runtime_lane.t option
 val validate_no_dangling_bindings :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
   (unit, Runtime_config_error.load_failure) result
+val turned_off :
+  dropped_bindings:(string * Runtime_config_error.drop_reason) list -> string -> bool
+(** Whether the operator turned this id's binding or provider off
+    ([Binding_disabled], [Provider_disabled]): a choice written down in
+    runtime.toml, so a lane walks on without it. *)
+
 val validate_runtime_references :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
   Runtime_instance.t list -> Runtime_lane.t list -> runtime_reference list ->

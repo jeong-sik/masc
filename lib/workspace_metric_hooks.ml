@@ -349,7 +349,7 @@ let install () =
         match Runtime.verifier_exact_slot_admission ~candidate_kind ~runtime_id:evaluator_runtime with
         | Error detail ->
           Error (Agent_core.Error.Config
-            (Agent_core.Error.InvalidConfig {field="verifier_exact.cli_slots"; detail}))
+            (Agent_core.Error.InvalidConfig {field="verifier_exact.slots"; detail}))
         | Ok () ->
         Option.iter Eio.Switch.check sw;
         Eio.Switch.run (fun review_sw ->

@@ -9,11 +9,6 @@ open Runtime_config_error
 open Runtime_schema
 open Runtime_instance
 
-val exact_slot_list_key_of_api_format : api_format -> string
-(** The declaration key used when an exact-output lane appends a binding with
-    this provider format: [slots] or [cli_slots]. The runtime writer and the
-    resolved picker projection use the same decision. *)
-
 type config_source_revision = private Config_source_revision of string
 type config_commit_order = private Config_commit_order of int64
 
@@ -434,12 +429,17 @@ type exact_output_catalog =
   ; catalog_description : string  (** A phrase naming it for the publication log. *)
   ; catalog_exact_slots : exact_slot_degradation
         (** What rule 3 leaves out of this build: the gap slots, which are not
-            targets, and the lanes they empty, which the registry does not
-            require. The same function [set_loaded] records for the startup
-            report. *)
+            targets, and the lanes left empty, which the registry does not
+            require. A lane is left empty when every slot is a gap or names a
+            binding in [catalog_turned_off_ids]. The same function
+            [set_loaded] records for the startup report. *)
+  ; catalog_turned_off_ids : string list
+        (** The turned-off bindings this build was judged with: a rejected
+            slot naming one is dropped, not refused. *)
   }
 
 val exact_output_resolver_catalog :
+  turned_off_ids:string list ->
   exact_output_lane_decls:Runtime_schema.exact_output_lane_decl list ->
   t list ->
   (exact_output_catalog, Runtime_account_access.refusal) result
@@ -457,14 +457,16 @@ val exact_output_resolver_catalog :
 
 val report_exact_output_registry
   :  runtimes:t list
+  -> turned_off_ids:string list
   -> gaps:exact_slot_body_deadline_gap list
   -> Runtime_exact_output_registry.t
   -> unit
 (** Log what [registry] left out: targets whose binding has no catalog row,
     rejected lane slots (a slot rule 3 left out is counted, not diagnosed
     again), [verifier_exact] slots that cannot judge, and the optional lanes
-    with nothing admitted. A rejected slot's binding is read from [runtimes]
-    and its rule-3 gap from [gaps], both the ones [registry] was built from.
+    with nothing admitted. A rejected slot's binding is read from [runtimes],
+    its rule-3 gap from [gaps] and whether it is turned off from
+    [turned_off_ids], all the ones [registry] was built from.
     Boot runs it after publishing and
     every config commit that replaces the registry runs it when what it
     reports changed (a kept registry's rejected slots are listed, not
@@ -473,22 +475,26 @@ val report_exact_output_registry
 
 val rejected_exact_slot_refusals
   :  runtimes:t list
+  -> turned_off_ids:string list
   -> gaps:exact_slot_body_deadline_gap list
   -> Agent_core.Exact_output.resolver_snapshot
   -> Runtime_exact_output_registry.rejected_slot list
   -> string list
 (** One sentence per slot that a publication against [resolver_snapshot] goes
     without: its lane, position and id, why it is left out, and what to
-    write. They are the words {!report_exact_output_registry} logs. A slot in
-    [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it. A
-    slot's binding is read from [runtimes]; [runtimes] and [gaps] are the
-    ones the snapshot was built from. The deployment preflight refuses a
+    write. They are the words {!report_exact_output_registry} logs. A slot
+    in [turned_off_ids] (a binding the judged text turns off with
+    [enabled = false] on the binding or its provider) has no sentence: it is
+    dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2 Q5). A slot
+    in [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it. A
+    slot's binding is read from [runtimes]; [runtimes], [turned_off_ids] and
+    [gaps] are the ones the snapshot was built from. The deployment preflight refuses a
     runtime.toml with these, after it has refused any rule-3 gap with
     {!exact_slot_degradation}'s own list, so there a rule-3 slot does not
     reach this function. *)
 
 val warn_exact_slot_degradation : exact_slot_degradation -> unit
-(** One WARN per exact slot rule 3 leaves out and one per lane it empties.
+(** One WARN per exact slot rule 3 leaves out and one per lane left empty.
     Boot logs it before publishing, so it is said even when the registry
     cannot be published. A config commit logs it after the write: a save
     refuses only the gaps it adds, so the text it commits can keep gaps the
@@ -508,16 +514,23 @@ val exact_output_runtime_observations :
 (** Observation cells for targets built from these same runtimes. Binding
     equality preserves existing cells; replacement catalog targets get none. *)
 
+val exact_output_cli_runtime_ids : t list -> string list
+(** The runtimes an exact lane calls as CLI slots
+    ({!Runtime_schema.exact_slot_kind_of_api_format}): the ids a registry
+    publication admits as written rather than as catalog targets. *)
+
 val publish_exact_output_registry :
   ?runtime_observations:(string * Runtime_exact_output_registry.runtime_observation) list ->
   ?required_lane_ids:string list ->
   ?excused_lane_ids:string list ->
+  cli_runtime_ids:string list ->
   lanes:Runtime_schema.exact_output_lane_decl list ->
   Agent_core.Exact_output.resolver_snapshot ->
   (Runtime_exact_output_registry.t, string) result
 (** Publish one immutable AGENT_CORE resolver-and-lane snapshot and return that exact
     publication. [required_lane_ids] must each retain an admitted slot, less
-    [excused_lane_ids] (the lanes rule 3 emptied); that validation happens
+    [excused_lane_ids] (the lanes left empty by gaps or turned-off
+    slots); that validation happens
     before the global publication changes. *)
 
 val unpublish_exact_output_registry :
@@ -756,13 +769,12 @@ type verifier_slot_rejection =
   ; detail : string
   }
 (** One declared [verifier_exact] slot the lane cannot judge through.
-    [position] counts from 1 across the whole lane declaration, catalog slots
-    first, so it names the same line of runtime.toml as the registry's own
-    rejected-slot report. *)
+    [position] counts from 1 along the lane's [slots], so it names the same
+    line of runtime.toml as the registry's own rejected-slot report. *)
 
 type verifier_exact_lane_slots =
-  { admitted_catalog_slot_ids : string list
-  ; admitted_cli_slot_ids : string list
+  { admitted_slots : (string * Types_core.verifier_slot_kind) list
+        (** The slots that can judge, with their kind, in declared order. *)
   ; slot_rejections : verifier_slot_rejection list
   }
 
@@ -776,13 +788,13 @@ val verifier_catalog_slot_admission : runtime_id:string -> (unit, string) result
 
 val verifier_exact_lane_admission
   :  declared:Runtime_schema.exact_output_lane_decl
-  -> registry_admitted_catalog_slots:string list
+  -> registry_slots:Runtime_exact_output_registry.lane_slot list
   -> verifier_exact_lane_slots
-(** Split one declared lane into the ids that can judge and the ones that
-    cannot, numbering positions from the declaration so a rejected sibling does
-    not shift them. A catalog slot absent from
-    [registry_admitted_catalog_slots] is skipped rather than rejected again:
-    publication already reports it, with a cause this module cannot see. *)
+(** Split one declared lane into the ids that can judge, in declared order,
+    and the ones that cannot, numbering positions from the declaration so a
+    rejected sibling does not shift them. A slot absent from [registry_slots]
+    is skipped rather than rejected again: publication already reports it,
+    with a cause this module cannot see. *)
 
 val verifier_exact_lane_resolution : unit -> (verifier_exact_lane_slots, string) result
 (** {!verifier_exact_lane_admission} applied to the published lane. The
@@ -790,8 +802,8 @@ val verifier_exact_lane_resolution : unit -> (verifier_exact_lane_slots, string)
     runtime table that answers admission. *)
 
 val verifier_exact_lane_slots : unit -> ((string * Types_core.verifier_slot_kind) list, string) result
-(** Acquire slot ids with their immutable admission kind, catalog first then official
-    clients, in declaration order — the single provider-selection SSOT for
+(** Acquire slot ids with their immutable admission kind, in the lane's one
+    declared order — the single provider-selection SSOT for
     completion-authority judgement calls. [Error] names why the lane cannot
     judge (registry not published, lane unconfigured, or every declared slot
     rejected); there is no fallback to another route. New acquisitions remain
@@ -838,6 +850,20 @@ val media_reader_declarations : unit -> Runtime_schema.media_reader_decl list op
     table from, carried in the same atomic loaded state. [None] before boot
     publishes a runtime configuration or after {!enter_setup_required}. *)
 val source_config : unit -> Runtime_schema.config option
+
+val turned_off_ids : unit -> string list
+(** The bindings the loaded file declares and turns off ([enabled = false]
+    on the binding or its provider), from the same loaded state as
+    {!get_runtimes}. An exact-lane slot naming one is dropped, not refused
+    (RFC exact-lane-walks-one-slot-list §3.2 Q5). Boot and the deployment
+    preflight judge the loaded file with these; a save preview judges its
+    own text's set instead. *)
+
+val exact_slot_kind_of_id : string -> Runtime_schema.exact_slot_kind
+(** What an exact-lane slot id is, read from the loaded runtime table (RFC
+    exact-lane-walks-one-slot-list §3.2): the kind of the runtime it names,
+    enabled or turned off; an id no binding carries is an HTTP target of a
+    replacement catalog. *)
 (** The immutable declaration list from the same atomic loaded state.
     [None] means no configuration is published; [Some []] is a valid published
     configuration with no media reader declarations. A returned list remains
@@ -1174,8 +1200,8 @@ val first_run_runtime_text :
     of the text, with the model catalog this process loaded. The validation
     of the whole file is the writer's, on commit. An official client whose
     binding declares no [max-concurrent] becomes the default but is not
-    written into any exact-output lane's [cli_slots]: the operator declares
-    its seats first, then runs setup again. *)
+    written into any exact-output lane's [slots]: the operator declares its
+    seats first, then runs setup again. *)
 
 val set_first_run_runtime :
   ?runtime_config_path:string ->
@@ -1312,12 +1338,9 @@ val set_exact_output_lane_slots :
     to nothing is not the edit an operator is making. A lane the file does not
     declare yet gets its table; [lane] is one of the lanes the server runs, so
     that table is read. A lane the file declares other than as its own table
-    (inline, or through dotted keys) is refused rather than declared twice, and
-    so is a slot the lane already declares as a CLI slot, and a binding whose
-    provider is an official client, which can only be a CLI slot. An empty
-    [slots] is this writer's own floor: it names the whole catalog order.
-    Taking the last catalog slot off a lane that keeps a CLI slot is
-    {!drop_exact_output_lane_slot}. *)
+    (inline, or through dotted keys) is refused rather than declared twice.
+    HTTP and CLI slots mix in the one list; each slot's kind is read from the
+    runtime its id names when the whole file loads. *)
 
 val append_exact_output_lane_slot :
   ?runtime_config_path:string ->
@@ -1325,19 +1348,13 @@ val append_exact_output_lane_slot :
   slot:string ->
   unit ->
   (config_commit_receipt, string) result
-(** Add [slot] to the end of the list of
-    [\[runtime.exact_output_lanes.<id>\]] it belongs in, as the file declares
-    them, read under the runtime.toml write lock, and commit the result like
-    {!set_exact_output_lane_slots}. A binding whose provider is an official
-    client (Codex app-server, Claude Code, ACP) goes to
-    [cli_slots]; every other id goes to [slots], where the registry admits or
-    reports it when it publishes the lane. A lane table this creates for a CLI
-    slot declares
-    [cli_slots] alone; the parser reads an absent [slots] as empty. Declared
-    slots
-    the exact-output registry did not admit stay in place. Refused, by name,
-    when the lane already declares [slot] as a slot or as a CLI slot. Tables
-    are created and refused as {!set_exact_output_lane_slots} says. *)
+(** Add [slot] to the end of [\[runtime.exact_output_lanes.<id>\]].slots as
+    the file declares it, read under the runtime.toml write lock, and commit
+    the result like {!set_exact_output_lane_slots}. An official client and an
+    HTTP binding go to the same end of the one list. Declared slots the
+    exact-output registry did not admit stay in place. Refused, by name, when
+    the lane already declares [slot]. Tables are created and refused as
+    {!set_exact_output_lane_slots} says. *)
 
 type exact_slot_move =
   | Move_slot_up
@@ -1352,14 +1369,13 @@ val drop_exact_output_lane_slot :
   slot:string ->
   unit ->
   (config_commit_receipt, string) result
-(** Take [slot] out of whichever of [slots] and [cli_slots] of
-    [\[runtime.exact_output_lanes.<id>\]] declares it, read under the write lock
-    for the reason {!append_exact_output_lane_slot} gives: the caller names one
-    slot rather than an order rebuilt from the admitted view, so declared slots
-    the registry rejected stay. Refused when the lane declares no such slot,
-    naming what it does declare, and when [slot] is the lane's last slot across
-    both lists -- a lane that resolves to nothing is not this edit; remove the
-    lane's table. *)
+(** Take [slot] out of [\[runtime.exact_output_lanes.<id>\]].slots, read
+    under the write lock for the reason {!append_exact_output_lane_slot}
+    gives: the caller names one slot rather than an order rebuilt from the
+    admitted view, so declared slots the registry rejected stay. Refused when
+    the lane declares no such slot, naming what it does declare, and when
+    [slot] is the lane's last slot -- a lane that resolves to nothing is not
+    this edit; remove the lane's table. *)
 
 val move_exact_output_lane_slot :
   ?runtime_config_path:string ->
@@ -1369,20 +1385,20 @@ val move_exact_output_lane_slot :
   unit ->
   (config_commit_receipt, string) result
 (** Exchange [slot] with its neighbour, or promote it to the first position
-    while preserving the relative order of the other candidates, in the list that
-    holds it -- [slots] or [cli_slots] -- read under the write lock like
-    {!drop_exact_output_lane_slot}. The two lists do not mix: a slot never moves
-    into the other one. Refused when the lane declares no such slot, and when
-    a neighbour move would pass the end. Promoting an already first candidate
-    is also refused, leaving the order unchanged. *)
+    while preserving the relative order of the other candidates, in
+    [\[runtime.exact_output_lanes.<id>\]].slots read under the write lock like
+    {!drop_exact_output_lane_slot}. A slot passes slots of the other kind
+    freely: the one list is the walk order. Refused when the lane declares no
+    such slot, and when a neighbour move would pass the end. Promoting an
+    already first candidate is also refused, leaving the order unchanged. *)
 
 val replace_exact_output_lane_slot :
   ?runtime_config_path:string ->
   lane:exact_lane -> slot:string -> replacement:string -> unit ->
   (config_commit_receipt, string) result
 (** Replace one declared candidate at its current position under the write
-    lock. The replacement must belong to the same HTTP/CLI group and must
-    not already occur in the lane. Other candidates are preserved. *)
+    lock. The replacement may be of either kind and must not already occur in
+    the lane. Other candidates are preserved. *)
 
 val enter_setup_required : reason:Runtime_startup_state.reason -> unit -> unit
 (** Clear model dispatch state after startup configuration failure. Owner and

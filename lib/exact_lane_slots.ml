@@ -11,10 +11,12 @@ type t =
       }
 
 let of_resolved_lane (resolved : Registry.resolved_lane) =
-  List.map (fun slot -> Http_slot slot) resolved.selected_slots
-  @ List.map
-      (fun runtime_id -> Cli_slot { runtime_id; runtime = Runtime.get_runtime_by_id runtime_id })
-      resolved.cli_slots
+  List.map
+    (function
+      | Registry.Http slot -> Http_slot slot
+      | Registry.Cli { runtime_id } ->
+        Cli_slot { runtime_id; runtime = Runtime.get_runtime_by_id runtime_id })
+    resolved.slots
 ;;
 
 let id = function
@@ -200,7 +202,7 @@ let visit_http
     let result =
       Exact_lane_slot_capture.flow attempt (fun () ->
         Runtime_exact_lane_backpressure.execute_flow_once
-          ~resolved:{ Registry.selected_slots = [ slot ]; cli_slots = [] }
+          ~resolved:{ Registry.slots = [ Registry.Http slot ] }
           ?seat
           ~net
           ~clock
@@ -367,7 +369,6 @@ let walk
   let result =
     Exact_lane_walk.walk
       ~now:(fun () -> Eio.Time.now clock)
-      ~kind
       ~quota_scope_of
       ~candidate_backpressure_of
       ~seats:(seats ~admission_class)

@@ -29,7 +29,7 @@ type caller =
           type. Only a single-user process shares the host with it
           ({!Runtime_account_access.authorize_host_without_request}). *)
   | Operator
-      (** The one-shot answer of a [cli_slots] slot of an exact-output lane,
+      (** The one-shot answer of a CLI slot of an exact-output lane,
           the Librarian's among them. The lane serves every Keeper, a
           person's too, on the operator's account, as its HTTP, Claude Code
           and Codex slots do ({!Runtime_account_access.Operator_call}). *)

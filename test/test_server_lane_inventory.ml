@@ -113,12 +113,13 @@ schema = "out.json"
   let d = match declarations.declarations with
     | [d] -> d
     | _ -> fail (String.concat "; " (List.map (fun (issue : Config.issue) -> issue.message) declarations.issues)) in
-  let configured = Standalone_lane_projection.Configured {bindings=[];admitted_slots=["a.m"];cli_slots=[];
-    declared_slots=["a.m"];declared_cli_slots=[];dropped_slots=[];admission_error=None} in
+  let configured = Standalone_lane_projection.Configured {bindings=[];
+    declared_slots=[{id="a.m"; kind=Runtime_schema.Exact_http; admitted=true}];
+    dropped_slots=[];admission_error=None} in
   let configuration (addon : Runtime_schema.addon_lane) = match addon.output with
     | "author" when addon.declaration_id = "quiz" -> configured
     | "grade" -> Standalone_lane_projection.Unconfigured "no table"
-    | _ -> Standalone_lane_projection.Disabled {declared_slots=[];declared_cli_slots=[]} in
+    | _ -> Standalone_lane_projection.Disabled {declared_slots=[]} in
   let tables ~declaration_id = if declaration_id = "quiz" then ["author"; "old"] else ["other"] in
   let outputs = Inventory.For_testing.exact_outputs ~configuration ~tables d in
   check (list string) "declared outputs, then a table the package does not declare"
@@ -347,7 +348,7 @@ let h2_operator_route () = with_fixture (fun env sw config root _directory ->
   let status,body = get admin in
   check int "H2 admin inventory is registered" 200 status;
   let json = Yojson.Safe.from_string body in
-  check string "same common projection schema" "masc.lane-inventory/v1" (text "schema" json);
+  check string "same common projection schema" "masc.lane-inventory/v2" (text "schema" json);
   check (list string) "H2 projects all builtin rows"
     (List.map (fun id -> Lane_id.to_wire (Lane_id.Builtin id)) Lane_id.all_of_builtin)
     (List.map (text "id") (values "rows" json));

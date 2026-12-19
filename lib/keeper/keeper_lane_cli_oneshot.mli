@@ -1,4 +1,4 @@
-(** Run one declared [cli_slots] lane slot as an official-client one-shot.
+(** Run one CLI slot of an exact-output lane as an official-client one-shot.
 
     An exact-output lane may declare official-client runtime ids among the
     slots it walks ({!Exact_lane_slots}). This module runs one such slot. It
@@ -19,20 +19,18 @@
 type failure =
   | Unknown_runtime of { runtime_id : string }
       (** No configured runtime holds this id
-          ([Runtime.get_runtime_by_id] answered [None]). Every enabled
-          exact-output lane's [cli_slots] is reference-checked against
-          [runtime.toml]'s runtime list at load
-          ([exact_lane_cli_slot_references] in [runtime.ml]), so this should be
-          unreachable through a lane a config file declared; it stays a
-          distinct case from {!Not_an_official_client} for a caller that
-          dispatches a [runtime_id] the loader never validated. *)
+          ([Runtime.get_runtime_by_id] answered [None]). A lane slot is a
+          CLI slot only because its id named an official client when the
+          registry was published, so through a lane this is a runtime the
+          table lost since; it stays a distinct case from
+          {!Not_an_official_client} for a caller that dispatches a
+          [runtime_id] the loader never validated. *)
   | Not_an_official_client of { runtime_id : string }
       (** The id resolves to a configured runtime this module may not run: a
           provider-dispatched (HTTP / [Agent_core]) runtime rather than an
-          official client. Every enabled lane's [cli_slots] is checked for
-          this at load too
-          ([validate_exact_lane_cli_slots] in [runtime.ml]), so this
-          should likewise be unreachable through a loaded config. *)
+          official client. The registry makes a slot a CLI slot only when
+          its runtime is an official client, so through a lane this is a
+          runtime the table rebound since. *)
   | Execution_failed of
       { runtime_id : string
       ; cause : Fusion_official_client.failure
@@ -144,14 +142,6 @@ val run_selected
 (** Use the runtime the exact walk admitted against its account seat.
     The runner still checks official-client ownership and authorization.
     A catalog reload during the walk cannot substitute another client. *)
-
-val order_slots_at :
-  now:float -> string list -> string Runtime_candidate_standing.exact_order
-(** {!Runtime_candidate_standing.order_exact} over declared CLI runtime ids,
-    read at [now], so a caller can read a lane's HTTP and CLI standings at
-    one moment. Each id is read through one resolved runtime. An unknown id
-    is never held and keeps its place in [walk]. A runtime whose provider
-    stated a time is in [held] with that time. *)
 
 val prompt_with_schema :
   requirement:Agent_core.Exact_output.output_requirement -> prompt:string -> string

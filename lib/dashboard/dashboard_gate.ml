@@ -26,17 +26,15 @@ let judge_lane_json () =
     (match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
      | Error error ->
        unavailable (Runtime_exact_output_registry.lane_resolution_error_to_string error)
-     | Ok { selected_slots; cli_slots } ->
+     | Ok { slots } ->
        `Assoc
          [ "status", `String "available"
          ; "lane_id", `String lane_id
          ; ( "slots"
            , `List
                (List.map
-                  (fun (slot : Runtime_exact_output_registry.selected_slot) ->
-                    `String slot.slot_id)
-                  selected_slots
-                @ List.map (fun slot_id -> `String slot_id) cli_slots) )
+                  (fun slot -> `String (Runtime_exact_output_registry.lane_slot_id slot))
+                  slots) )
          ])
 ;;
 

@@ -40,11 +40,11 @@ let boot_at = 100.0
 let write_at = 101.0
 
 let runtime_toml ~endpoint ~binding ~cli =
-  let cli_slots, client =
+  let memory_slots, client =
     match cli with
-    | None -> "", ""
+    | None -> "\"openrouter.fast\"", ""
     | Some command ->
-      ( "cli_slots = [\"claude_code.claude-sonnet-5\"]"
+      ( "\"openrouter.fast\", \"claude_code.claude-sonnet-5\""
       , Printf.sprintf
           {|[providers.claude_code]
 protocol = "claude-code"
@@ -63,8 +63,7 @@ max-concurrent = 1
     {|[runtime]
 default = "openrouter.fast"
 [runtime.exact_output_lanes.librarian_memory]
-slots = ["openrouter.fast"]
-%s
+slots = [%s]
 max_output_tokens = 1024
 [runtime.exact_output_lanes.board_attention_exact]
 slots = ["openrouter.fast"]
@@ -86,7 +85,7 @@ max-context = 128000
 %s
 %s
 |}
-    cli_slots
+    memory_slots
     endpoint
     body_deadline_s
     body_deadline_s

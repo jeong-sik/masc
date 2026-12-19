@@ -530,8 +530,7 @@ let after_skip place t ~at ~narrowing ~how : (Store.skipped, Store.stop) result 
 ;;
 
 let issued_slots (asking : asking) =
-  let lane = asking.lane.value in
-  lane.http @ lane.cli
+  asking.lane.value.slots
 ;;
 
 let issued_outcomes asking slots =
@@ -557,7 +556,7 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
   let declared_now =
     match t.lane with
     | None -> []
-    | Some declared -> declared.value.http @ declared.value.cli
+    | Some declared -> declared.value.slots
   in
   let still_declared = Bottom_laws.select Lane.equal_slot_key declared_now slots in
   let module Change = Librarian_progress_laws.LaneChange in

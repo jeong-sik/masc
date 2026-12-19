@@ -228,7 +228,14 @@ let project_slot ~requirement ~(slot : Runtime_exact_output_registry.selected_sl
   | Ok (_ : Exact_output.request_body_projection) -> Slot_admitted
 ;;
 
-let preflight_slots ~requirement ~messages selected_slots =
+let preflight_slots ~requirement ~messages slots =
+  let selected_slots =
+    List.filter_map
+      (function
+        | Runtime_exact_output_registry.Http slot -> Some slot
+        | Runtime_exact_output_registry.Cli { runtime_id = _ } -> None)
+      slots
+  in
   let refused =
     List.filter_map
       (fun (slot : Runtime_exact_output_registry.selected_slot) ->
@@ -302,7 +309,7 @@ let execute
       ?usage_observer
       ()
   =
-  let projection = preflight_slots ~requirement ~messages resolved.selected_slots in
+  let projection = preflight_slots ~requirement ~messages resolved.slots in
   let refusals = projection_refusals projection in
   let excluded = List.map (fun (refusal : slot_refusal) -> refusal.slot_id) refusals in
   let declared = Exact_lane_slots.of_resolved_lane resolved in

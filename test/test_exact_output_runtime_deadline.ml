@@ -13,7 +13,7 @@ let requirement =
     ~minimum_guarantee:EO.Json_syntax
 
 let runtime_toml ?(bindings = [ "probe" ]) ?(default = "probe")
-    ?(librarian_slots = [ "openai-responses.probe" ]) ~connect ~body () =
+    ?(librarian_slots = [ "openai-responses.probe" ]) ?(extra = "") ~connect ~body () =
   let deadline key = function
     | None -> ""
     | Some value -> Printf.sprintf "%s = %.1f\n" key value
@@ -28,7 +28,7 @@ endpoint = "https://api.openai.com"
 [providers.openai-responses.credentials]
 type = "env"
 key = "OPENAI_API_KEY"
-%s|}
+%s%s|}
     default
     (String.concat "\n"
        (List.map
@@ -50,6 +50,7 @@ key = "OPENAI_API_KEY"
                binding
                binding)
           bindings))
+    extra
 
 let ready target =
   (match EO.project_request_body ~target ~messages requirement with
@@ -97,7 +98,7 @@ let expected_plan ~connect ~body =
 let published_target () =
   let registry = Registry.current () |> require_ok "published registry" in
   match Registry.resolve_lane registry ~lane_id with
-  | Ok { selected_slots = [ slot ]; _ } -> slot.admitted_target
+  | Ok { slots = [ Registry.Http slot ] } -> slot.admitted_target
   | _ -> fail "expected one admitted Librarian slot"
 
 let with_runtime_fixture f =
@@ -211,7 +212,7 @@ let lane_unavailable registry lane =
    declares only [connect-timeout-s] would read the Exact body with no
    deadline (#36979). Boot loads the file anyway and records the slot as left
    out of every lane, naming it and its provider (#38779). Every lane here
-   names only that slot and no cli_slots, so each is emptied: each is
+   names only that slot and no CLI slot, so each is emptied: each is
    unavailable on its own, and the registry still publishes because an
    emptied mandatory lane is not required at publication. *)
 (* RFC operator-quiz §4.3 K1: an add-on lane takes the built-in lanes' body
@@ -271,16 +272,22 @@ let test_connect_only_declaration_is_left_out_at_boot () =
        check bool (lane ^ " is unavailable on its own") true (lane_unavailable registry lane))
     expected_lane_ids
 
-(* One mandatory lane is all gaps with no cli_slots, the other mandatory lane
+(* One mandatory lane is all gaps with no CLI slot, the other mandatory lane
    has a keyed slot, and the Librarian lane has one of each. The registry
    publishes; the keyed lane works; the emptied lane alone is unavailable and
    reported; the mixed lane admits the keyed slot and drops the gap slot. *)
-let mixed_runtime_toml ~emptied ~keyed =
+let turned_off_slot = "openai-responses.off"
+
+let mixed_runtime_toml
+    ?(emptied_slots = [ "nodeadline.other" ])
+    ?(mixed_slots = [ "nodeadline.other"; "openai-responses.probe" ])
+    ~emptied ~keyed () =
+  let slot_list ids = String.concat ", " (List.map (Printf.sprintf "%S") ids) in
   Printf.sprintf {|[runtime]
 default = "openai-responses.probe"
 
 [runtime.exact_output_lanes.%s]
-slots = ["nodeadline.other"]
+slots = [%s]
 max_output_tokens = 4096
 
 [runtime.exact_output_lanes.%s]
@@ -288,7 +295,7 @@ slots = ["openai-responses.probe"]
 max_output_tokens = 4096
 
 [runtime.exact_output_lanes.%s]
-slots = ["nodeadline.other", "openai-responses.probe"]
+slots = [%s]
 max_output_tokens = 4096
 
 [providers.openai-responses]
@@ -301,6 +308,10 @@ key = "OPENAI_API_KEY"
 [models.probe]
 api-name = "gpt-5.6-luna"
 [openai-responses.probe]
+[models.off]
+api-name = "gpt-5.6-luna"
+[openai-responses.off]
+enabled = false
 
 [providers.nodeadline]
 protocol = "openai-compatible-http"
@@ -311,8 +322,10 @@ max-context = 8192
 [nodeadline.other]
 |}
     emptied
+    (slot_list emptied_slots)
     keyed
     lane_id
+    (slot_list mixed_slots)
     Runtime_schema.exact_body_timeout_s_key
 
 let test_a_lane_emptied_by_gaps_is_unavailable_alone () =
@@ -322,7 +335,7 @@ let test_a_lane_emptied_by_gaps_is_unavailable_alone () =
     | [ emptied; keyed ] -> emptied, keyed
     | _ -> fail "this case is written for two mandatory lanes"
   in
-  Fs_compat.save_file path (mixed_runtime_toml ~emptied ~keyed);
+  Fs_compat.save_file path (mixed_runtime_toml ~emptied ~keyed ());
   (match Runtime.init_default ~config_path:path with
    | Ok () -> ()
    | Error detail -> failf "boot must not refuse the file: %s" detail);
@@ -342,8 +355,7 @@ let test_a_lane_emptied_by_gaps_is_unavailable_alone () =
     (lane_unavailable registry emptied);
   let selected lane =
     match Registry.resolve_lane registry ~lane_id:lane with
-    | Ok { selected_slots; _ } ->
-      List.map (fun (slot : Registry.selected_slot) -> slot.slot_id) selected_slots
+    | Ok resolved -> List.map Registry.lane_slot_id resolved.slots
     | Error _ -> failf "lane %s must resolve" lane
   in
   check (list string) "the keyed mandatory lane works" [ "openai-responses.probe" ]
@@ -355,6 +367,61 @@ let test_a_lane_emptied_by_gaps_is_unavailable_alone () =
        (fun (slot : Registry.rejected_slot) ->
           if String.equal slot.lane_id lane_id then Some slot.slot_id else None)
        (Registry.rejected_slots registry))
+
+(* Q5: turning a binding off must not stop the file from loading, so a
+   mandatory lane whose every slot is a gap or turned off is left empty and
+   excused as a lane the gaps empty is: boot publishes, the lane alone is
+   unavailable and reported, the other mandatory lane works. *)
+let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
+  let emptied, keyed =
+    match Standalone_lane.required_ids with
+    | [ emptied; keyed ] -> emptied, keyed
+    | _ -> fail "this case is written for two mandatory lanes"
+  in
+  Fs_compat.save_file path (mixed_runtime_toml ~emptied_slots ?mixed_slots ~emptied ~keyed ());
+  (match Runtime.init_default ~config_path:path with
+   | Ok () -> ()
+   | Error detail -> failf "boot must not refuse the file: %s" detail);
+  check (list string) "the lane left empty is reported"
+    [ emptied ] (Runtime.exact_slot_degradation ()).emptied_lane_ids;
+  Server_runtime_bootstrap.For_testing.configure_exact_output_registry
+    ~config_root:(Filename.dirname path)
+    ();
+  let registry = Registry.current () |> require_ok "the other lanes publish" in
+  check bool "the mandatory lane left empty is unavailable" true
+    (lane_unavailable registry emptied);
+  (match Registry.resolve_lane registry ~lane_id:keyed with
+   | Ok resolved ->
+     check (list string) "the other mandatory lane works" [ "openai-responses.probe" ]
+       (List.map Registry.lane_slot_id resolved.slots)
+   | Error _ -> failf "lane %s must resolve" keyed);
+  emptied
+
+let test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused () =
+  with_runtime_fixture @@ fun ~path ~boot:_ ~save:_ ->
+  let emptied =
+    boots_with_a_lane_left_empty ~path ~emptied_slots:[ "nodeadline.other"; turned_off_slot ] ()
+  in
+  (* The install check still refuses the gap, as it refuses any gap. *)
+  match
+    Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ()
+  with
+  | () -> fail "the install check passed a gap"
+  | exception Env_config_core.Config_error detail ->
+    check bool "the refusal names the gap slot" true (contains ~needle:"nodeadline.other" detail);
+    check bool "and not the turned-off slot" false (contains ~needle:turned_off_slot detail);
+    check bool "the refusal names the lane" true (contains ~needle:emptied detail)
+
+let test_a_mandatory_lane_of_turned_off_slots_alone_is_excused () =
+  with_runtime_fixture @@ fun ~path ~boot:_ ~save:_ ->
+  (* No other lane holds a gap here, so the install check judges the lane of
+     turned-off slots alone. *)
+  let (_ : string) =
+    boots_with_a_lane_left_empty ~path ~emptied_slots:[ turned_off_slot ]
+      ~mixed_slots:[ "openai-responses.probe" ] ()
+  in
+  (* A slot turned off is shorter on purpose: the install check passes. *)
+  Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ()
 
 (* Plan admission still refuses a target that reaches it without a body
    deadline -- through a replacement catalog row, or a binding built outside
@@ -420,6 +487,15 @@ let test_saved_body_deadline_reaches_published_target () =
   save_replacing "second save of the same text";
   check string "the same text keeps the catalog generation" first (fingerprint ())
 
+(* A binding the file declares, so the slot naming it loads (RFC
+   exact-lane-walks-one-slot-list Q4), on a model the AGENT_CORE catalog has
+   no row for, so the registry leaves the slot out. *)
+let uncatalogued binding =
+  Printf.sprintf
+    "[models.%s]\napi-name = \"no-catalog-row\"\nmax-context = 8192\n[openai-responses.%s]\n"
+    binding
+    binding
+
 let test_preview_reports_omissions_without_publishing () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
   let original = runtime_toml ~connect:None ~body:(Some 91.5) () in
@@ -427,7 +503,8 @@ let test_preview_reports_omissions_without_publishing () =
   let published = Registry.current () |> require_ok "published registry" in
   let draft =
     runtime_toml ~connect:None ~body:(Some 91.5)
-      ~librarian_slots:[ "openai-responses.probe"; "openai-responses.missing" ] ()
+      ~librarian_slots:[ "openai-responses.probe"; "openai-responses.missing" ]
+      ~extra:(uncatalogued "missing") ()
   in
   let warnings =
     match Runtime.preview_config_text ~runtime_config_path:path draft with
@@ -448,11 +525,50 @@ let test_preview_reports_omissions_without_publishing () =
   | [ { lane_id = "librarian_exact"; slot_id = "openai-responses.missing"; _ } ] -> ()
   | _ -> fail "committed registry should omit the exact binding preview named"
 
+(* The preview judges the edited text's turned-off bindings, not the loaded
+   file's. Turning off a binding a lane names drops the slot without a
+   sentence, though the loaded file has it on. *)
+let test_preview_reads_a_binding_the_edit_turns_off () =
+  with_runtime_fixture @@ fun ~path ~boot ~save:_ ->
+  let slots = [ "openai-responses.probe"; "openai-responses.other" ] in
+  boot
+    (runtime_toml ~bindings:[ "probe"; "other" ] ~connect:None ~body:(Some 91.5)
+       ~librarian_slots:slots ());
+  let draft =
+    runtime_toml ~connect:None ~body:(Some 91.5) ~librarian_slots:slots
+      ~extra:"[models.other]\napi-name = \"gpt-5.6-luna\"\n[openai-responses.other]\nenabled = false\n"
+      ()
+  in
+  match Runtime.preview_config_text ~runtime_config_path:path draft with
+  | Error detail -> failf "the draft is saveable: %s" detail
+  | Ok warnings ->
+    check (list string) "a slot the edit turns off has no sentence" [] warnings
+
+(* Re-enabling a binding the loaded file turns off, on a model the catalog
+   has no row for, is a defect of the edited text: the preview names it,
+   though the loaded file has the binding off. *)
+let test_preview_names_a_binding_the_edit_turns_back_on () =
+  with_runtime_fixture @@ fun ~path ~boot ~save:_ ->
+  let slots = [ "openai-responses.probe"; "openai-responses.other" ] in
+  boot
+    (runtime_toml ~connect:None ~body:(Some 91.5) ~librarian_slots:slots
+       ~extra:(uncatalogued "other" ^ "enabled = false\n") ());
+  let draft =
+    runtime_toml ~connect:None ~body:(Some 91.5) ~librarian_slots:slots
+      ~extra:(uncatalogued "other") ()
+  in
+  match Runtime.preview_config_text ~runtime_config_path:path draft with
+  | Error detail -> failf "the draft is saveable: %s" detail
+  | Ok [ warning ] ->
+    check bool "the sentence names the slot" true
+      (contains ~needle:"openai-responses.other" warning)
+  | Ok warnings -> failf "expected one sentence, got %d" (List.length warnings)
+
 (* A save whose text the registry cannot be rebuilt from is refused before the
    write. Keeping the published registry after the write would run requests on
    a binding the file no longer has; withdrawing it would turn the save into
    an outage of every exact lane. Here the text removes the binding every
-   mandatory lane names while the lane still names it. *)
+   mandatory lane names to a model the catalog has no row for. *)
 let test_save_that_breaks_the_registry_is_refused () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
   let booted =
@@ -464,6 +580,7 @@ let test_save_that_breaks_the_registry_is_refused () =
      save
        (runtime_toml
           ~bindings:[ "other" ]
+          ~extra:(uncatalogued "probe")
           ~default:"other"
           ~connect:None
           ~body:(Some 91.5)
@@ -478,7 +595,8 @@ let test_save_that_breaks_the_registry_is_refused () =
   match
     Runtime.validate_config_text
       ~runtime_config_path:path
-      (runtime_toml ~bindings:[ "other" ] ~default:"other" ~connect:None ~body:(Some 91.5) ())
+      (runtime_toml ~bindings:[ "other" ] ~extra:(uncatalogued "probe") ~default:"other"
+         ~connect:None ~body:(Some 91.5) ())
   with
   | Ok () -> fail "the preview promised a save the commit refuses"
   | Error _ -> ()
@@ -492,7 +610,8 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
   boot (runtime_toml ~bindings:[ "probe"; "other" ] ~connect:None ~body:(Some 91.5) ());
   let before = Registry.current () |> require_ok "published registry" in
   let broken body =
-    runtime_toml ~bindings:[ "other" ] ~default:"other" ~connect:None ~body:(Some body) ()
+    runtime_toml ~bindings:[ "other" ] ~extra:(uncatalogued "probe") ~default:"other"
+      ~connect:None ~body:(Some body) ()
   in
   (* Written behind the server's back, as a hand edit would be. *)
   Fs_compat.save_file path (broken 91.5);
@@ -559,8 +678,7 @@ let degradation_status () =
 
 let selected_slot_ids registry lane =
   match Registry.resolve_lane registry ~lane_id:lane with
-  | Ok { selected_slots; _ } ->
-    List.map (fun (slot : Registry.selected_slot) -> slot.slot_id) selected_slots
+  | Ok resolved -> List.map Registry.lane_slot_id resolved.slots
   | Error _ -> []
 
 let first_mandatory_lane () =
@@ -746,6 +864,10 @@ let () =
           test_an_addon_lane_slot_without_a_body_deadline_is_named;
         test_case "a lane emptied by gaps is unavailable alone" `Quick
           test_a_lane_emptied_by_gaps_is_unavailable_alone;
+        test_case "a mandatory lane of a gap and a turned-off slot is excused" `Quick
+          test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused;
+        test_case "a mandatory lane of turned-off slots alone is excused" `Quick
+          test_a_mandatory_lane_of_turned_off_slots_alone_is_excused;
         test_case "missing body deadline refusal names provider and key" `Quick
           test_missing_body_deadline_refusal_names_provider_and_key ];
       "config commit", [
@@ -753,6 +875,10 @@ let () =
           test_saved_body_deadline_reaches_published_target;
         test_case "a saveable preview names the omitted slot without publishing" `Quick
           test_preview_reports_omissions_without_publishing;
+        test_case "the preview reads a binding the edit turns off" `Quick
+          test_preview_reads_a_binding_the_edit_turns_off;
+        test_case "the preview names a binding the edit turns back on" `Quick
+          test_preview_names_a_binding_the_edit_turns_back_on;
         test_case "a save that breaks the registry is refused before the write" `Quick
           test_save_that_breaks_the_registry_is_refused;
         test_case "a save over a file that already breaks the registry keeps it" `Quick

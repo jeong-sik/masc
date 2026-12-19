@@ -316,7 +316,7 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
        | Error why -> failf "the Librarian lane has no value: %s" (Lane.show_unavailable why))
   in
   check (list string) "the lane walks the slot the table declares" [ slot ]
-    (List.map (fun (key : Lane.slot_key) -> key.id) lane.http);
+    (List.map (fun (key : Lane.slot_key) -> key.id) lane.slots);
   check (list string) "and the registry admitted it" [] lane.unadmitted;
   check int "the question reserves the declared output" reserve lane.question.max_output_tokens;
   (* A Keeper in the registry, with its metadata on disk as for a Keeper the

@@ -88,10 +88,8 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
     walk chooses among the resting slots only when no slot nothing rests
     remains, because each was called and failed or was passed as full, or
     there was none. Its provider gave no time, so that call tells whether
-    the rest is over. Until the hard cut (RFC section 4) the registry lists
-    HTTP slots before CLI slots, so the walk splits each kind apart: the
-    HTTP slots nothing rests, then the CLI ones, then the resting HTTP
-    slots, then the resting CLI ones.
+    the rest is over. The split reads one list: kind plays no part, so a CLI
+    slot declared ahead of an HTTP slot is walked ahead of it.
 
     {b Seats.} Among the slots it chooses from, up to the first
     [Refused_before_seat] one, the walk calls the first whose source gives
@@ -125,7 +123,6 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
     Cancellation propagates, and a seat the walk holds is returned. *)
 val walk
   :  now:(unit -> float)
-  -> kind:('slot -> kind)
   -> quota_scope_of:('slot -> Runtime_quota_window.scope option)
   -> candidate_backpressure_of:('slot -> Runtime_candidate_backpressure.candidate option)
   -> seats:('slot -> seats)

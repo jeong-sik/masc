@@ -86,8 +86,7 @@ max-concurrent = 2
 [runtime]
 default = "official.verifier"
 [runtime.exact_output_lanes.verifier_exact]
-slots = []
-cli_slots = ["official.verifier"]
+slots = ["official.verifier"]
 |} command
 
 let records path = In_channel.with_open_bin path In_channel.input_lines
@@ -160,7 +159,10 @@ candidates = ["forbidden.verifier", "official.verifier"]
 
   let snapshot = match Agent_core.Exact_output.load_resolver_snapshot () with
     | Ok snapshot -> snapshot | Error _ -> fail "embedded resolver snapshot unavailable" in
-  (match Runtime.publish_exact_output_registry ~lanes:declarations snapshot with
+  (match
+     Runtime.publish_exact_output_registry ~cli_runtime_ids:[ "official.verifier" ]
+       ~lanes:declarations snapshot
+   with
    | Ok _ -> () | Error detail -> fail detail);
   let previous_slots = Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
   Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn Runtime.verifier_exact_lane_slots;

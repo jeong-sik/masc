@@ -948,7 +948,7 @@ status: reference
     설정된 `board_attention_exact` HTTP LLM 레인으로 이관하여 재판정한다.
   - Jev 부재 및 CLI 전용 처리: Jev가 꺼져 있거나 제외된 키퍼(`Jev_off`)는 HTTP LLM 레인을 직접
     실행한다. 반면 전송 레인이 CLI 전용(`Jev_cli_only`, `Cli_only`)인 경우 Jev는 HTTP 레인 앞에서만
-    호출되므로 Jev 판정을 건너뛰고 CLI 슬롯을 직접 실행(`walk_cli_slots`)한다(이관이나 재판정이 아님).
+    호출되므로 Jev 판정을 건너뛰고 CLI 슬롯을 바로 걷는다(이관이나 재판정이 아님).
   - 신호 단독 요청 형태(#40505): Jev 요청 상태에는 신호만(`{ "signal": ... }`) 싣고 질문에 키퍼
     이름과 정규화된 관심사(`board_interests`)를 명시하여, 역할 본문을 state에서 제거하고 신호와 명시적 관심사로 판정한다.
   - 푸시 이벤트 다중 키퍼 배치(#40521): 새 Board 이벤트 발생 시 `Keeper_board_attention_fanout`을 통해
@@ -2432,14 +2432,14 @@ status: reference
     만들지 않는다. startup report에 `exact_output_registry_stale`로 남는다). 저장한 글이
     registry를 만들지 못하면 쓰기 전에 거절하되, 디스크의 파일도 못 만드는 경우는 통과시킨다
     — 이미 있던 결함이 keeper 배정 같은 저장을 막지 않게 하려는 것이다.
-  - **슬롯 본문 기한 빈칸 (`exact_slot_body_deadline_gap`)**: `slots`가 가리키는 HTTP
+  - **슬롯 본문 기한 빈칸 (`exact_slot_body_deadline_gap`)**: `slots`의 HTTP 슬롯이 가리키는
     runtime의 provider가 `exact-body-timeout-s`를 선언하지 않은 슬롯. 부팅은 막지 않고
     degrade한다 — 그 슬롯을 lane에서 빼고, 슬롯마다 WARN 한 줄을 남기고, startup report
     (`/health`의 `runtime_startup_degradation`)에 `exact_slot_body_deadline_gaps`로 올린다.
-    HTTP 슬롯이 모두 빠진 lane은 `cli_slots`로 걷고, 아무것도 남지 않은 lane만 unavailable
+    HTTP 슬롯이 모두 빠진 lane은 남은 CLI 슬롯으로 걷고, 아무것도 남지 않은 lane만 unavailable
     (`exact_lanes_emptied_by_body_deadline_gaps`)이며 다른 lane은 그대로 뜬다. 저장이 새
     빈칸을 더하면 쓰기 전에 거절하고(`Exact_slot_body_deadlines_absent`), 파일에 이미 있던
-    빈칸은 막지 않는다. `cli_slots`와 `Replacement_catalog_targets`에는 해당하지 않는다
+    빈칸은 막지 않는다. CLI 슬롯과 `Replacement_catalog_targets`에는 해당하지 않는다
     (#38849).
   → [Exact_output](../../packages/agent_core/lib/llm_provider/exact_output.mli),
   [Exact_lane_run_registry](../../lib/exact_lane_run_registry.mli),

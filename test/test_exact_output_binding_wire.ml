@@ -192,7 +192,7 @@ let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
          let registry = Registry.current () |> require_ok "published registry" in
          let admitted =
            match Registry.resolve_lane registry ~lane_id with
-           | Ok { selected_slots = [ slot ]; _ } -> slot.admitted_target
+           | Ok { slots = [ Registry.Http slot ] } -> slot.admitted_target
            | Ok _ | Error _ -> fail "expected one admitted Librarian slot"
          in
          keeper_config, admitted

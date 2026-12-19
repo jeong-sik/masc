@@ -7,16 +7,18 @@ type admitted_slot =
   ; admitted_target : Exact_output.admitted_target
   }
 
+(* One admitted slot of a lane, in declared order. A CLI slot is an
+   official-client runtime id the caller named in [cli_runtime_ids]; whether
+   it is still live is an execution-time question the lane runner answers
+   with a typed error. *)
+type admitted_lane_slot =
+  | Admitted_http of admitted_slot
+  | Admitted_cli of string
+
 type admitted_lane =
   { owner : Runtime_schema.exact_lane_owner
   ; enabled : bool
-  ; slots : admitted_slot list
-  ; cli_slots : string list
-    (* Official-client runtime ids walked as one-shot fallbacks after every
-       catalog slot is exhausted. Carried verbatim from the declaration:
-       whether an id resolves to a live official-client runtime is an
-       execution-time question the lane runner answers with a typed error,
-       and the projection shows the declaration either way. *)
+  ; slots : admitted_lane_slot list
   ; max_output_tokens : int option
     (* The lane's declared output budget, carried verbatim. [None] means the
        declaration named none, and the lane's requests carry no [max_tokens]
@@ -120,10 +122,16 @@ type selected_slot =
   ; runtime_observation : runtime_observation option
   }
 
-type resolved_lane =
-  { selected_slots : selected_slot list
-  ; cli_slots : string list
-  }
+type lane_slot =
+  | Http of selected_slot
+  | Cli of { runtime_id : string }
+
+type resolved_lane = { slots : lane_slot list }
+
+let lane_slot_id = function
+  | Http (slot : selected_slot) -> slot.slot_id
+  | Cli { runtime_id } -> runtime_id
+;;
 
 type lane_resolution_error =
   | Exact_lane_unconfigured of { lane_id : string }
@@ -183,15 +191,17 @@ let lane_publication registry lane_id =
            String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
         registry.exact_output_lanes with
       | None -> []
-      | Some lane -> List.map (fun (slot : admitted_slot) ->
+      | Some lane -> List.filter_map (function
+          | Admitted_cli (_ : string) -> None
+          | Admitted_http (slot : admitted_slot) ->
           let binding = List.assoc_opt slot.slot_id registry.runtime_observations
             |> Option.map (fun (observation : runtime_observation) -> observation.candidate) in
-          slot.slot_id,
+          Some (slot.slot_id,
           (Exact_output.make_flow_candidate ~id:slot.slot_id ~admitted_target:slot.admitted_target
            |> Result.map (fun (candidate : Exact_output.flow_candidate) ->
              Exact_output.target_identity_fingerprint
                (Exact_output.flow_candidate_identity candidate).target_identity)),
-          binding) lane.slots in
+          binding)) lane.slots in
     declaration, targets
 ;;
 
@@ -230,20 +240,9 @@ let notify_lane_changes subscriptions =
 
 open Result.Syntax
 
-let admit_lane_slots resolver_snapshot admitted_by_id
+let admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids
     (lane : Runtime_schema.exact_output_lane_decl) =
   let lane_id = Runtime_schema.exact_lane_key lane.owner in
-  let rec validate_cli position seen = function
-    | [] -> Ok ()
-    | slot_id :: rest ->
-      if String.trim slot_id = "" then
-        Error (Blank_lane_slot {lane_id;position})
-      else if String_set.mem slot_id seen then
-        Error (Duplicate_lane_slot {lane_id;position;slot_id})
-      else validate_cli (position + 1) (String_set.add slot_id seen) rest
-  in
-  let* () = validate_cli (List.length lane.slot_ids + 1)
-    (String_set.of_list lane.slot_ids) lane.cli_slot_ids in
   let rec loop position seen admitted_by_id admitted_slots rejected_slots = function
     | [] ->
       Ok (List.rev admitted_slots, admitted_by_id, List.rev rejected_slots)
@@ -252,6 +251,14 @@ let admit_lane_slots resolver_snapshot admitted_by_id
       then Error (Blank_lane_slot { lane_id; position })
       else if String_set.mem slot_id seen
       then Error (Duplicate_lane_slot { lane_id; position; slot_id })
+      else if String_set.mem slot_id cli_runtime_ids then
+        loop
+          (position + 1)
+          (String_set.add slot_id seen)
+          admitted_by_id
+          (Admitted_cli slot_id :: admitted_slots)
+          rejected_slots
+          rest
       else if not lane.enabled then
         (match Exact_output.admit_target_ref resolver_snapshot slot_id with
          | Error (Exact_output.Target_ref_rejected cause) ->
@@ -267,7 +274,7 @@ let admit_lane_slots resolver_snapshot admitted_by_id
              (position + 1)
              (String_set.add slot_id seen)
              admitted_by_id
-             (({ slot_id; admitted_target } : admitted_slot) :: admitted_slots)
+             (Admitted_http ({ slot_id; admitted_target } : admitted_slot) :: admitted_slots)
              rejected_slots
              rest
          | None ->
@@ -289,13 +296,13 @@ let admit_lane_slots resolver_snapshot admitted_by_id
                 (position + 1)
                 (String_set.add slot_id seen)
                 (String_map.add slot_id admitted_target admitted_by_id)
-                (({ slot_id; admitted_target } : admitted_slot) :: admitted_slots)
+                (Admitted_http ({ slot_id; admitted_target } : admitted_slot) :: admitted_slots)
                 rejected_slots
                 rest))
   in
-  match lane.slot_ids, lane.cli_slot_ids with
-  | [], [] when lane.enabled -> Error (Empty_lane { lane_id })
-  | slot_ids, _ -> loop 1 String_set.empty admitted_by_id [] [] slot_ids
+  match lane.slot_ids with
+  | [] when lane.enabled -> Error (Empty_lane { lane_id })
+  | slot_ids -> loop 1 String_set.empty admitted_by_id [] [] slot_ids
 ;;
 
 (* A lane's [thinking] is refused here, where the lane is published, when a
@@ -308,7 +315,8 @@ let validate_lane_thinking (lane : Runtime_schema.exact_output_lane_decl) slots 
   | Some thinking ->
     let rec loop = function
       | [] -> Ok ()
-      | (slot : admitted_slot) :: rest ->
+      | Admitted_cli (_ : string) :: rest -> loop rest
+      | Admitted_http (slot : admitted_slot) :: rest ->
         let projected =
           Exact_output.projection_target
             (Exact_output.admitted_target_with_enable_thinking
@@ -330,7 +338,7 @@ let validate_lane_thinking (lane : Runtime_schema.exact_output_lane_decl) slots 
     loop slots
 ;;
 
-let admit_lanes ~admitted_by_id resolver_snapshot lanes =
+let admit_lanes ~admitted_by_id ~cli_runtime_ids resolver_snapshot lanes =
   let rec loop position seen admitted_by_id admitted_lanes rejected_slots = function
     | [] -> Ok (List.rev admitted_lanes, List.rev rejected_slots)
     | (lane : Runtime_schema.exact_output_lane_decl) :: rest ->
@@ -339,7 +347,7 @@ let admit_lanes ~admitted_by_id resolver_snapshot lanes =
       then Error (Duplicate_lane_id { position; lane_id })
       else
         let* slots, admitted_by_id, lane_rejected_slots =
-          admit_lane_slots resolver_snapshot admitted_by_id lane
+          admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids lane
         in
         let* () = if lane.enabled then validate_lane_thinking lane slots else Ok () in
         loop
@@ -349,7 +357,6 @@ let admit_lanes ~admitted_by_id resolver_snapshot lanes =
           ({ owner = lane.owner
            ; enabled = lane.enabled
            ; slots
-           ; cli_slots = lane.cli_slot_ids
            ; max_output_tokens = lane.max_output_tokens
            ; thinking = lane.thinking
            }
@@ -370,9 +377,9 @@ let admit_lanes ~admitted_by_id resolver_snapshot lanes =
    failure. *)
 let serves_required_lane ~addon_served_lane_ids lane_id (lane : admitted_lane) =
   let has_slot =
-    match lane with
-    | { slots = _ :: _; _ } | { cli_slots = _ :: _; _ } -> true
-    | { slots = []; cli_slots = []; _ } -> false
+    match lane.slots with
+    | _ :: _ -> true
+    | [] -> false
   in
   lane.enabled
   && has_slot
@@ -399,7 +406,8 @@ let with_publication_lock f =
   Fun.protect ~finally:(fun () -> Mutex.unlock publication_mutex) f
 ;;
 
-(* A required lane rule 3 emptied is excused at this one publication: it is
+(* A required lane left empty -- every slot a rule-3 gap or turned off -- is
+   excused at this one publication: it is
    unavailable alone and every other lane still publishes. The registry keeps
    the full required list, so the next publication requires the lane again
    unless that text empties it too. *)
@@ -411,7 +419,7 @@ let required_less_excused required_lane_ids ~excused_lane_ids =
 
 (* [publish]'s admission, which changes nothing: the lanes a publication would
    admit and the slots it would reject, or the error that refuses it. *)
-let admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids ~lanes resolver_snapshot =
+let admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot =
   let* () =
     match List.find_opt (fun (lane : Runtime_schema.exact_output_lane_decl) ->
       not lane.enabled && List.mem (Runtime_schema.exact_lane_key lane.owner) required_lane_ids) lanes with
@@ -419,7 +427,8 @@ let admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_id
     | None -> Ok ()
   in
   let* exact_output_lanes, rejected_slots =
-    admit_lanes ~admitted_by_id:String_map.empty resolver_snapshot lanes
+    admit_lanes ~admitted_by_id:String_map.empty
+      ~cli_runtime_ids:(String_set.of_list cli_runtime_ids) resolver_snapshot lanes
   in
   let* () =
     validate_required_lanes
@@ -430,18 +439,18 @@ let admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_id
   Ok (exact_output_lanes, rejected_slots)
 ;;
 
-let check_publication ?(required_lane_ids = []) ?(addon_served_lane_ids = []) ?(excused_lane_ids = []) ~lanes resolver_snapshot =
-  admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids ~lanes resolver_snapshot
+let check_publication ?(required_lane_ids = []) ?(addon_served_lane_ids = []) ?(excused_lane_ids = []) ~cli_runtime_ids ~lanes resolver_snapshot =
+  admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot
   |> Result.map (fun (_admitted_lanes, rejected_slots) -> rejected_slots)
 ;;
 
-let publish ?(runtime_observations = []) ?(required_lane_ids = []) ?(addon_served_lane_ids = []) ?(excused_lane_ids = []) ~lanes resolver_snapshot =
+let publish ?(runtime_observations = []) ?(required_lane_ids = []) ?(addon_served_lane_ids = []) ?(excused_lane_ids = []) ~cli_runtime_ids ~lanes resolver_snapshot =
   let* registry, subscriptions = with_publication_lock (fun () ->
   match !active_reservation with
   | Some _ -> Error Publication_busy
   | None ->
     let* exact_output_lanes, rejected_slots =
-      admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids ~lanes resolver_snapshot
+      admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot
     in
     let registry =
       { runtime_observations
@@ -493,7 +502,7 @@ let reserve candidate =
    targets the process started on, while the save reported the change applied
    (#38779). Handles admitted against the previous snapshot are never reused,
    because they carry that snapshot's binding. *)
-let prepare_replacement ~runtime_observations ~lanes ~excused_lane_ids ~load_resolver_snapshot =
+let prepare_replacement ~runtime_observations ~cli_runtime_ids ~lanes ~excused_lane_ids ~load_resolver_snapshot =
   let base = Atomic.get published in
   match base, lanes with
   | None, [] -> Ok { base; candidate = None }
@@ -506,7 +515,7 @@ let prepare_replacement ~runtime_observations ~lanes ~excused_lane_ids ~load_res
     let* exact_output_lanes, rejected_slots =
       admit_publication ~required_lane_ids:previous.required_lane_ids
         ~addon_served_lane_ids:previous.addon_served_lane_ids
-        ~excused_lane_ids ~lanes resolver_snapshot
+        ~excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot
     in
     Ok
       { base
@@ -678,15 +687,14 @@ let resolve_lane registry ~lane_id =
   | None -> Error (Exact_lane_unconfigured { lane_id })
   | Some { enabled = false; owner; _ } -> Error (Exact_lane_off { lane_id; owner })
   | Some lane ->
-    (* A lane is empty only when it has NOTHING to run: cli fallbacks keep a
-       lane alive even when every catalog slot was dropped (and a cli-only
-       judge lane is a supported shape). *)
-    if lane.slots = [] && lane.cli_slots = []
-    then Error (No_admitted_lane_slots { lane_id })
-    else
-      let selected_slots =
-        List.map
-          (fun (slot : admitted_slot) ->
+    (* A lane is empty only when it has nothing to run: a CLI slot keeps a
+       lane alive even when every HTTP slot was dropped. *)
+    match lane.slots with
+    | [] -> Error (No_admitted_lane_slots { lane_id })
+    | _ :: _ ->
+      let slot_of = function
+        | Admitted_cli runtime_id -> Cli { runtime_id }
+        | Admitted_http (slot : admitted_slot) ->
              let admitted_target =
                match lane.max_output_tokens with
                | Some max_tokens ->
@@ -703,11 +711,12 @@ let resolve_lane registry ~lane_id =
                    enable_thinking
                | None -> admitted_target
              in
-             ({ slot_id = slot.slot_id; admitted_target;
-                runtime_observation = List.assoc_opt slot.slot_id registry.runtime_observations } : selected_slot))
-          lane.slots
+             Http
+               ({ slot_id = slot.slot_id; admitted_target;
+                  runtime_observation = List.assoc_opt slot.slot_id registry.runtime_observations }
+                : selected_slot)
       in
-      Ok { selected_slots; cli_slots = lane.cli_slots }
+      Ok { slots = List.map slot_of lane.slots }
 ;;
 
 let catalog_source_to_string = function

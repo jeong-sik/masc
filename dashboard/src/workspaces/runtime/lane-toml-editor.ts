@@ -4,8 +4,6 @@
  * Parses and surgically edits `[runtime.lanes.<id>]` (`candidates = [...]`) and
  * `[runtime.exact_output_lanes.<id>]` (`slots = [...]`, optional `max_output_tokens`,
  * `enabled`) inside `runtime.toml` (`source_text`) without requiring `$EDITOR`.
- * An exact lane's `cli_slots` is read for display only: an edit rewrites `slots`
- * and leaves `cli_slots` as written.
  * Preserves comments, ordering, and every unrelated table untouched.
  */
 
@@ -23,10 +21,9 @@ export type ParsedTomlLane =
   | {
       readonly kind: 'exact_output'
       readonly id: string
-      /** `slots`: the HTTP slots, walked first. */
+      /** `slots`: walked in this order, HTTP and CLI slots alike; the runtime
+       *  table decides each slot's kind. */
       readonly candidates: readonly string[]
-      /** `cli_slots`: the official-client slots, walked after every HTTP slot. */
-      readonly cliSlots: readonly string[]
       readonly maxOutputTokens?: number
       readonly enabled?: boolean
     }
@@ -324,7 +321,6 @@ export function parseLanesFromToml(sourceText: string): readonly ParsedTomlLane[
         kind: 'exact_output',
         id: span.id,
         candidates,
-        cliSlots: extractStringArray(bodyLines, 'cli_slots'),
         maxOutputTokens: extractIntKey(body, 'max_output_tokens'),
         enabled: extractBoolKey(body, 'enabled'),
       }

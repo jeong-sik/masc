@@ -5793,7 +5793,6 @@ type PresetLane {
   available: Boolean!
   enabled: Boolean!
   slots: [String!]!
-  cliSlots: [String!]!
   maxOutputTokens: PresetIntSetting!
   thinking: PresetBoolSetting!
 }

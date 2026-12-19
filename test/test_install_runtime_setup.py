@@ -1879,20 +1879,20 @@ class CompiledRuntimeSetup(unittest.TestCase):
                 SETUP.configure(BINARY, base, http)
                 # Setup rewrites the slots and keeps the seed's output budget.
                 budget = dict(max_output_tokens=8192)
-                self.assertEqual(librarian(runtime), dict(slots=[http_id], cli_slots=[], **budget))
-                # A cli slot runs within the seats its binding declares, and
+                self.assertEqual(librarian(runtime), dict(slots=[http_id], **budget))
+                # A CLI slot runs within the seats its binding declares, and
                 # this client declares none, so setup makes it the default
                 # and leaves the lane on the connection it already had.
                 client = spec('claude_code')
                 SETUP.configure(BINARY, base, client)
-                self.assertEqual(librarian(runtime), dict(slots=[http_id], cli_slots=[], **budget))
+                self.assertEqual(librarian(runtime), dict(slots=[http_id], **budget))
             with tempfile.TemporaryDirectory(prefix='runtime-seed-two-') as tmp:
                 base, runtime = seeded(tmp)
                 models = [spec(), dict(spec(), model='second-owned-model')]
                 ids = [SETUP.render(model, BINARY)[0] for model in models]
                 SETUP.configure_many(BINARY, base, models, ids, default_id=ids[1])
                 self.assertEqual(
-                    librarian(runtime), dict(slots=[ids[1]], cli_slots=[], max_output_tokens=8192))
+                    librarian(runtime), dict(slots=[ids[1]], max_output_tokens=8192))
 
     def test_real_validator_accepts_each_transport_and_reuses_identical_connection(self):
         fixture = ROOT / 'scripts/fixtures/release-evidence'

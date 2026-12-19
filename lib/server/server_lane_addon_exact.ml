@@ -280,7 +280,7 @@ let resolve ~lane_key =
     | Error (Registry.Exact_lane_unconfigured _) -> Error Addon.Lane_unconfigured
     | Error (Registry.Exact_lane_off _) -> Error Addon.Lane_off
     | Error (Registry.No_admitted_lane_slots _) -> Error Addon.No_admitted_slots
-    | Ok { Registry.selected_slots = []; cli_slots = []; _ } -> Error Addon.No_admitted_slots
+    | Ok { Registry.slots = [] } -> Error Addon.No_admitted_slots
     | Ok resolved -> Ok resolved
 
 (* The earliest stated time when no slot the request can use may be called

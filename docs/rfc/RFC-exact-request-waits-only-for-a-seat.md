@@ -3,7 +3,7 @@ rfc: "exact-request-waits-only-for-a-seat"
 title: "Exact 요청은 자리만 기다린다"
 status: Draft
 created: 2026-11-18
-updated: 2026-11-21
+updated: 2026-12-19
 author: claude
 supersedes: []
 superseded_by: null
@@ -210,7 +210,7 @@ HTTP slot 의 자리:
 
 CLI slot 의 자리(CLI 층에서 요구한다. 없으면 로드 오류다):
 
-- Exact lane(`addon_exact_lanes`, `exact_output_lanes`)의 `cli_slots` 가 가리키는 binding 은 `max-concurrent` 를 선언한다. official client 하나는 이 기계에서 뜨는 프로세스다. 넘쳐도 멈춰 주는 provider 가 없다.
+- Exact lane(`addon_exact_lanes`, `exact_output_lanes`)의 `slots` 에 든 official client binding 은 `max-concurrent` 를 선언한다. official client 하나는 이 기계에서 뜨는 프로세스다. 넘쳐도 멈춰 주는 provider 가 없다.
 
 Keeper 턴과 같이 쓰는 provider:
 

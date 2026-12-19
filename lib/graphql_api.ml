@@ -8398,10 +8398,6 @@ let preset_lane_typ =
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
           ~resolve:(fun _ (l : Prompt_preset.lane) -> l.slots)
-      ; Schema.field "cliSlots"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Prompt_preset.lane) -> l.cli_slots)
       ; Schema.field "maxOutputTokens"
           ~typ:(Schema.non_null preset_int_setting_typ)
           ~args:Arg.[]

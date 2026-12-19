@@ -135,7 +135,6 @@ let test_preset_detail_live_roundtrip () =
                 (Runtime_schema.Builtin Standalone_lane.Librarian)
           ; enabled = true
           ; slots = [ "slot-a" ]
-          ; cli_slots = []
           ; max_output_tokens = Prompt_preset.Recorded (Some 2048)
           ; thinking = Prompt_preset.Recorded None
           }

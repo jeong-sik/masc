@@ -99,13 +99,13 @@ background synthesis whenever possible (see
   [Several accounts of one catalog provider](#several-accounts-of-one-catalog-provider)
   below) to `[runtime.exact_output_lanes.librarian_exact]` and
   `[runtime.exact_output_lanes.librarian_memory]`, removing shared Keeper seats
-  from their `slots` and `cli_slots`. With dedicated seats and
+  from their `slots`. With dedicated seats and
   `admission-priority-run-limit` unset, Librarian uses the full slot capacity
   when idle and never delays Keepers.
 - On single-key or single-subscription hosts without a separate runtime, set
   `enabled = false` on optional `[runtime.exact_output_lanes.librarian_memory]`.
 - At config load, MASC checks enabled `librarian_exact` and `librarian_memory`
-  HTTP `slots` and CLI `cli_slots` against Keeper-reachable runtimes and logs
+  `slots`, HTTP and CLI alike, against Keeper-reachable runtimes and logs
   overlap warnings if both share the same account or credential identity.
 
 ## Bound Background starvation on an intentionally shared account
@@ -263,10 +263,12 @@ max-concurrent = 4
   with the slots that remain. The deployment preflight refuses the same
   runtime.toml and names the lane, the slot's position and id, and what to
   write, so an install does not quietly shorten a lane. That covers an
-  account without `catalog-provider`, a mistyped or removed id, a binding
-  switched off with `enabled = false` that a lane still names, and a
-  subscription CLI binding in `slots` instead of `cli_slots`. A lane switched
-  off with `enabled = false` is not checked.
+  account without `catalog-provider` and a binding that resolves to no
+  catalog row. With the default catalog, an id that names no runtime is
+  refused earlier, at load. A slot whose binding or provider is switched off
+  with `enabled = false` is left out on purpose: boot logs it as turned off
+  and the preflight passes it. A lane switched off with `enabled = false` is
+  not checked.
 - The admission wait record carries the catalog row in its provider field, so
   `masc:provider_admission:waited` no longer separates these accounts by
   provider.

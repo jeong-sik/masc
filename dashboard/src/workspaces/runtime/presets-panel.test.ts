@@ -104,7 +104,6 @@ function gqlPresetDetail(raw: ReturnType<typeof show>) {
         available: l.available,
         enabled: l.enabled,
         slots: l.slots,
-        cliSlots: l.cli_slots,
         maxOutputTokens: mapOptInt(l.max_output_tokens),
         thinking: mapOptBool(l.thinking),
       })),

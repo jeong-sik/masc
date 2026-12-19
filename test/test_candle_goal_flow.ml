@@ -291,7 +291,7 @@ let test_a_model_route_cannot_replace_the_appraiser_addon () =
   let snapshot = Exact_fixture.resolver_snapshot ~source:config.base_path [] in
   ignore
     (Exact_fixture.publish_registry ~lane_id:"candle_appraiser" ~slot_ids:[]
-       ~cli_slot_ids:[ Exact_fixture.cli_primary_runtime ] snapshot : Registry.t);
+       ~official_clients:[ Exact_fixture.cli_primary_runtime ] snapshot : Registry.t);
   (match Registry.current () with
    | Ok _ -> ()
    | Error error -> fail (Registry.publication_error_to_string error));

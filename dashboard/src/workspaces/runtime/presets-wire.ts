@@ -91,7 +91,6 @@ const SnapshotSchema = Schema.Struct({
     available: Schema.Boolean,
     enabled: Schema.Boolean,
     slots: Schema.Array(Schema.String),
-    cli_slots: Schema.Array(Schema.String),
     // Absent: the preset did not record it and a restore keeps the current
     // declaration. Null: the preset removes it.
     max_output_tokens: Schema.optional(Schema.NullOr(Schema.Int)),

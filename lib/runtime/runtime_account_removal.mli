@@ -35,7 +35,7 @@ type change =
   | Exact_lane_slot of
       { lane : string
       ; runtime : string
-      }  (** From [slots] or [cli_slots]. *)
+      }  (** From [slots]. *)
   | Media_override of
       { key : string
       ; runtime : string

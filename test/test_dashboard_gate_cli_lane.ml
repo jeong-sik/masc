@@ -33,7 +33,10 @@ let snapshot () =
   | Error _ -> fail "fixture exact catalog did not load"
 
 let project lanes =
-  (match Registry.publish ~required_lane_ids:[] ~lanes (snapshot ()) with
+  (match
+     Registry.publish ~cli_runtime_ids:[ "codex.primary"; "claude.backup" ]
+       ~required_lane_ids:[] ~lanes (snapshot ())
+   with
    | Ok _ -> ()
    | Error error -> fail (Registry.publication_error_to_string error));
   Eio_main.run @@ fun env ->
@@ -45,11 +48,10 @@ let project lanes =
   let json = Dashboard_gate.dashboard_json ~base_path:root ~limit:10 ~window_minutes:60 in
   Yojson.Safe.Util.(json |> member "hitl" |> member "judge_lane")
 
-let lane slot_ids cli_slot_ids : Runtime_schema.exact_output_lane_decl =
+let lane slot_ids : Runtime_schema.exact_output_lane_decl =
   { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (Masc.Hitl_summary_worker.lane_id))
   ; enabled = true
   ; slot_ids
-  ; cli_slot_ids
   ; max_output_tokens = Some 4_096; thinking = None
   }
 
@@ -63,10 +65,10 @@ let () =
   run "Dashboard Gate CLI lane"
     [ "projection",
       [ test_case "CLI-only lane keeps its route identities" `Quick (fun () ->
-          project [lane [] ["codex.primary"; "claude.backup"]]
+          project [lane ["codex.primary"; "claude.backup"]]
           |> assert_slots ["codex.primary"; "claude.backup"])
       ; test_case "HTTP precedes CLI fallbacks" `Quick (fun () ->
-          project [lane ["fixture-http"] ["codex.primary"]]
+          project [lane ["fixture-http"; "codex.primary"]]
           |> assert_slots ["fixture-http"; "codex.primary"])
       ; test_case "unconfigured lane remains unavailable" `Quick (fun () ->
           let json = project [] in

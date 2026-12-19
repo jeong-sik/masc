@@ -563,8 +563,7 @@ let startup_degradation_to_yojson
     let lanes =
       List.map
         (Printf.sprintf
-           "exact-output lane %S is unavailable: every slot is left out and it \
-            declares no cli_slots")
+           "exact-output lane %S is unavailable: every slot is left out")
         exact_slots.emptied_lane_ids
     in
     String.concat "; " (slots @ lanes)
@@ -572,8 +571,8 @@ let startup_degradation_to_yojson
   let gaps_next_action =
     Printf.sprintf
       "Add %s to each named provider. Until then those exact-output slots are \
-       left out of their lanes; a lane with nothing left walks its cli_slots, \
-       and a lane with no cli_slots is unavailable."
+       left out of their lanes, which walk their other slots; a lane with \
+       nothing left is unavailable."
       Runtime_schema.exact_body_timeout_s_key
   in
   let reasons_json reasons =

@@ -261,7 +261,7 @@ let with_runtime ?(toml = runtime_toml) ?(credential_env = "OPENROUTER_API_KEY")
     Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ();
     let registry = Registry.current () |> require_ok "published registry" in
     match Registry.resolve_lane registry ~lane_id with
-    | Ok { selected_slots = [ slot ]; _ } -> slot.admitted_target
+    | Ok { slots = [ Registry.Http slot ] } -> slot.admitted_target
     | _ -> failf "expected one admitted %s slot" lane_id in
   f load
 
@@ -489,12 +489,11 @@ let publish_thinking_lane ~binding ~thinking =
   let snapshot = EO.load_resolver_snapshot
       ~catalog:(EO.Embedded_with_targets [ target ]) ()
     |> require_ok "resolver snapshot" in
-  Registry.publish
+  Registry.publish ~cli_runtime_ids:[]
     ~lanes:
       [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Board_attention
         ; enabled = true
         ; slot_ids = [ target.target_ref ]
-        ; cli_slot_ids = []
         ; max_output_tokens = None
         ; thinking } ]
     snapshot
@@ -515,7 +514,7 @@ let test_declared_lane_thinking_reaches_request_config () =
     let registry = publish_thinking_lane ~binding:(binding ()) ~thinking
       |> require_ok "published registry" in
     match Registry.resolve_lane registry ~lane_id:"board_attention_exact" with
-    | Ok { selected_slots = [ slot ]; _ } ->
+    | Ok { slots = [ Registry.Http slot ] } ->
       (EO.projection_target slot.admitted_target).config.enable_thinking
     | _ -> fail "expected one admitted slot" in
   check (option bool) "a lane that declares thinking = true sends it" (Some true)

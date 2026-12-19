@@ -261,8 +261,8 @@ export interface RuntimeLaneSnapshot {
   readonly order: RuntimeLaneOrder
 }
 
-/** An Exact lane and the runtime ids it walks, HTTP slots then CLI slots
- *  (RFC quotas D12). */
+/** An Exact lane and the admitted runtime ids it walks, in the order its
+ *  one `slots` list gives (RFC quotas D12). */
 export interface RuntimeExactLane {
   readonly id: string
   readonly runtime_ids: readonly string[]

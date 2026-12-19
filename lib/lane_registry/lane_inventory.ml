@@ -198,10 +198,9 @@ let selection_json = function
       `Assoc ["kind",str "manual_instance";"instance_id",str instance_id;"incarnation",str incarnation]
 let configuration_json = function
   | Exact_projection.Disabled c -> `Assoc ["kind",str "off";
-      "declared_slots",strings c.declared_slots;"declared_cli_slots",strings c.declared_cli_slots]
+      "declared_slots",Exact_projection.declared_slots_json c.declared_slots]
   | Exact_projection.Configured c -> `Assoc ["kind",str "configured";
-      "admitted_slots",strings c.admitted_slots;"cli_slots",strings c.cli_slots;
-      "declared_slots",strings c.declared_slots;"declared_cli_slots",strings c.declared_cli_slots;
+      "declared_slots",Exact_projection.declared_slots_json c.declared_slots;
       "dropped_slots",strings c.dropped_slots;"admission_error",optional str c.admission_error]
   | Exact_projection.Unconfigured detail -> `Assoc ["kind",str "unconfigured";"detail",str detail]
   | Exact_projection.Registry_unavailable detail -> `Assoc ["kind",str "unavailable";"detail",str detail]
@@ -271,7 +270,7 @@ let rows_json (t : t) = `List (List.map (row_to_json_with ~observation:t.exact) 
 let package_read_json (t : t) = `Assoc ["directory",str t.directory;"complete",`Bool t.complete;
     "owner_present",`Bool t.owner_present;"issues",`List (List.map (fun (path,detail) ->
       `Assoc ["source_path",str path;"message",str detail]) t.issues)]
-let inventory_fields t = ["schema",str "masc.lane-inventory/v1";"observed_at",`Float t.observed_at;
+let inventory_fields t = ["schema",str "masc.lane-inventory/v2";"observed_at",`Float t.observed_at;
   "rows",rows_json t;"exact_snapshot",Exact_projection.observation_to_json t.exact;
   "package_read",package_read_json t]
 let to_json t = `Assoc (inventory_fields t)

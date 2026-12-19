@@ -131,7 +131,7 @@ model_id = "fixture-model"
 |}
 ;;
 
-let fixture_lane slot_ids cli_slot_ids : Runtime_schema.exact_output_lane_decl =
+let fixture_lane slot_ids : Runtime_schema.exact_output_lane_decl =
   let owner =
     match Runtime_schema.exact_lane_owner_of_key Hitl_summary_worker.lane_id with
     | Some owner -> owner
@@ -140,7 +140,6 @@ let fixture_lane slot_ids cli_slot_ids : Runtime_schema.exact_output_lane_decl =
   { Runtime_schema.owner
   ; enabled = true
   ; slot_ids
-  ; cli_slot_ids
   ; max_output_tokens = Some 4_096
   ; thinking = None
   }
@@ -158,7 +157,7 @@ let publish_fixture_lanes lanes =
     | Ok s -> s
     | Error _ -> Alcotest.fail "fixture exact catalog failed to load"
   in
-  match Registry.publish ~required_lane_ids:[] ~lanes snapshot with
+  match Registry.publish ~cli_runtime_ids:[ "codex.primary" ] ~required_lane_ids:[] ~lanes snapshot with
   | Ok _ -> ()
   | Error err -> Alcotest.fail (Registry.publication_error_to_string err)
 ;;
@@ -195,7 +194,7 @@ let test_modes_and_judge_lane () =
     ~finally:(fun () ->
       ignore (Registry.unpublish () : (unit, Registry.publication_error) result))
   @@ fun () ->
-  publish_fixture_lanes [ fixture_lane [ "fixture-http" ] [ "codex.primary" ] ];
+  publish_fixture_lanes [ fixture_lane [ "fixture-http"; "codex.primary" ] ];
   let query =
     {|{
       dashboardGate {

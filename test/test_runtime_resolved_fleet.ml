@@ -15,6 +15,15 @@ let runtime_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
+   [providers.fleet_http]\n\
+   protocol = \"openai-compatible-http\"\n\
+   endpoint = \"http://127.0.0.1:1/v1\"\n\
+   exact-body-timeout-s = 120.0\n\
+   \n\
+   [models.small]\n\
+   api-name = \"small\"\n\
+   max-context = 32000\n\
+   \n\
    [models.sonnet]\n\
    api-name = \"sonnet\"\n\
    max-context = 200000\n\
@@ -28,6 +37,8 @@ let runtime_toml =
    [fleet_claude.sonnet]\n\
    \n\
    [fleet_codex.sol]\n\
+   \n\
+   [fleet_http.small]\n\
    \n\
    [runtime]\n\
    default = \"fleet_claude.sonnet\"\n\
@@ -110,6 +121,26 @@ let test_every_keeper_has_a_row_and_its_lane () =
     (lanes json)
 ;;
 
+(* RFC exact-lane-walks-one-slot-list: every runtime's row says which kind
+   of exact slot it is when a lane names it, from its protocol alone. ACP and
+   the other official clients are CLI slots; the rest are HTTP slots. *)
+let test_every_runtime_row_names_its_exact_slot_kind () =
+  with_fleet ~directory_keepers:[] @@ fun config ->
+  let rows = Yojson.Safe.Util.(resolved config |> member "runtimes" |> to_list) in
+  let kind id =
+    Yojson.Safe.Util.(
+      List.find (fun row -> row |> member "id" |> to_string = id) rows
+      |> member "exact_slot_kind"
+      |> to_string)
+  in
+  check (list (pair string string)) "each row's kind"
+    [ "fleet_claude.sonnet", "cli"; "fleet_codex.sol", "cli"; "fleet_http.small", "http" ]
+    (List.map (fun id -> id, kind id)
+       [ "fleet_claude.sonnet"; "fleet_codex.sol"; "fleet_http.small" ]);
+  check bool "no exact_slot_group field is written" true
+    (List.for_all (fun row -> Yojson.Safe.Util.member "exact_slot_group" row = `Null) rows)
+;;
+
 let () =
   run
     "runtime resolved fleet"
@@ -118,6 +149,10 @@ let () =
             "every keeper has a row and its lane"
             `Quick
             test_every_keeper_has_a_row_and_its_lane
+        ; test_case
+            "every runtime row names its exact slot kind"
+            `Quick
+            test_every_runtime_row_names_its_exact_slot_kind
         ; test_case
             "resolved image admission distinguishes unreported declarations"
             `Quick

@@ -25,7 +25,6 @@ type lane =
   { owner : lane_owner
   ; enabled : bool
   ; slots : string list
-  ; cli_slots : string list
   ; max_output_tokens : int saved_setting
   ; thinking : bool saved_setting
   }
@@ -206,7 +205,7 @@ val runtime_text_with :
   (string, string) result
 (** The runtime.toml text with [\[runtime.assignments\]] set to
     [assignments] (rows for keepers in [current_assignments] but not in
-    [assignments] are removed) and the [enabled] / [slots] / [cli_slots] /
+    [assignments] are removed) and the [enabled] / [slots] /
     [max_output_tokens] / [thinking] of every lane whose values differ from
     [current_lanes] rewritten. A request setting the preset declares none of is
     removed from the lane table; an [Unrecorded] setting is kept unchanged.

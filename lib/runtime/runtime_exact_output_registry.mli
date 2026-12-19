@@ -103,15 +103,19 @@ type selected_slot =
   ; runtime_observation : runtime_observation option
   }
 
-type resolved_lane =
-  { selected_slots : selected_slot list
-  ; cli_slots : string list
-        (** Official-client runtime ids the lane walks as one-shot fallbacks
-            after every catalog slot is exhausted, in declaration order.
-            Carried verbatim from [cli_slots]; whether an id resolves to a
-            live official-client runtime is answered at execution with a
-            typed error, and a lane with only cli slots is still resolvable. *)
-  }
+type lane_slot =
+  | Http of selected_slot  (** An admitted catalog target. *)
+  | Cli of { runtime_id : string }
+      (** An official-client runtime id the publication named in
+          [cli_runtime_ids]. Whether it is still a live official client is
+          answered at execution with a typed error. *)
+
+type resolved_lane = { slots : lane_slot list }
+(** The admitted slots of both kinds, in declared order: the order the lane
+    walks them. A lane with only CLI slots is resolvable. *)
+
+val lane_slot_id : lane_slot -> string
+(** The declared id: an HTTP slot's [slot_id], a CLI slot's [runtime_id]. *)
 
 type lane_resolution_error =
   | Exact_lane_unconfigured of { lane_id : string }
@@ -144,19 +148,24 @@ val publish
   -> ?required_lane_ids:string list
   -> ?addon_served_lane_ids:string list
   -> ?excused_lane_ids:string list
+  -> cli_runtime_ids:string list
   -> lanes:Runtime_schema.exact_output_lane_decl list
   -> Agent_core.Exact_output.resolver_snapshot
   -> (t, publication_error) result
 (** Validate and atomically publish one complete resolver-and-lane registry.
     Invalid declarations are rejected before the Atomic is changed.
 
+    A declared slot id in [cli_runtime_ids] (the configured official-client
+    runtimes, which this module cannot see because it sits below [Runtime])
+    is a CLI slot and is admitted as written. Every other id is a catalog
+    target.
+
     Every declaration string present in the frozen catalog is converted to an
     immutable AGENT_CORE admitted-target handle before publication. Credential
     presence is deliberately excluded from publication admission. Unknown
     catalog targets are retained as typed [rejected_slot] observations and do
-    not suppress admitted siblings. Blank or duplicate ids (including across
-    [slots] and [cli_slots]) and malformed target
-    refs remain fatal. A required lane must retain at least one admitted slot,
+    not suppress admitted siblings. Blank or duplicate ids and malformed
+    target refs remain fatal. A required lane must retain at least one admitted slot,
     or be served by an Addon lane that holds one: an Addon lane whose exact
     output is named by the required lane's id (for example
     [hitl_auto_judge_exact]) counts only when that id is also in
@@ -179,6 +188,7 @@ val check_publication
   :  ?required_lane_ids:string list
   -> ?addon_served_lane_ids:string list
   -> ?excused_lane_ids:string list
+  -> cli_runtime_ids:string list
   -> lanes:Runtime_schema.exact_output_lane_decl list
   -> Agent_core.Exact_output.resolver_snapshot
   -> (rejected_slot list, publication_error) result
@@ -195,6 +205,7 @@ val unpublish : unit -> (unit, publication_error) result
 
 val prepare_replacement
   :  runtime_observations:(string * runtime_observation) list
+  -> cli_runtime_ids:string list
   -> lanes:Runtime_schema.exact_output_lane_decl list
   -> excused_lane_ids:string list
   -> load_resolver_snapshot:

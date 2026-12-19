@@ -38,9 +38,12 @@ let test_callback ?(cli_errors = []) ?expected_limit ~base_path ~registry ~keepe
     | Some (base_url, _) -> [{Fixture.id = "capacity-first"; base_url}; terminal] in
   let resolver = Fixture.resolver_snapshot ~source:"capacity-callback-fixture" targets in
   (match Runtime_exact_output_registry.publish
+      ~cli_runtime_ids:(List.map fst cli_errors)
       ~lanes:[{Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian;
-        enabled = true; slot_ids = List.map (fun (target : Fixture.target_fixture) -> target.id) targets;
-        cli_slot_ids = List.map fst cli_errors;
+        enabled = true;
+        slot_ids =
+          List.map (fun (target : Fixture.target_fixture) -> target.id) targets
+          @ List.map fst cli_errors;
         max_output_tokens = Some 4_096; thinking = None}] resolver with
    | Ok _ -> ()
    | Error error -> Alcotest.fail (Runtime_exact_output_registry.publication_error_to_string error));
@@ -201,7 +204,7 @@ let test_a_failed_run_names_the_last_visited_slot ~base_path ~registry () =
     (Fixture.Reply_with (fun _ _ -> `Internal_server_error, "{}")) in
   ignore (Fixture.publish_registry ~lane_id:"librarian_exact"
     ~slot_ids:[ "selected-slot-http" ]
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
+    ~official_clients:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
     (Fixture.resolver_snapshot ~source:"failed run selected slot"
        [ { Fixture.id = "selected-slot-http"; base_url = server.base_url } ])
     : Runtime_exact_output_registry.t);

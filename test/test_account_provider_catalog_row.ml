@@ -54,10 +54,10 @@ let lane_table lane slots =
    replaces a declared lane's slots or adds a lane. *)
 let runtime_toml ?(a = account "claude_a" key_a ~extra:"catalog-provider = \"claude\"")
     ?(b = account "claude_b" key_b ~extra:"catalog-provider = \"claude\"") ?(extra = "")
-    ?(lanes = []) () =
+    ?(default = slot_b) ?(lanes = []) () =
   let declared = List.sort_uniq String.compare (lane_id :: Standalone_lane.required_ids) in
   String.concat "\n"
-    ([ Printf.sprintf "[runtime]\ndefault = %S\n" slot_b
+    ([ Printf.sprintf "[runtime]\ndefault = %S\n" default
      ; "[models.haiku]\napi-name = \"claude-haiku-5-5\"\n"
      ; a
      ; b
@@ -112,8 +112,7 @@ let load ~path text =
 
 let selected_slots registry lane =
   match Registry.resolve_lane registry ~lane_id:lane with
-  | Ok { selected_slots; _ } ->
-    List.map (fun (slot : Registry.selected_slot) -> slot.slot_id) selected_slots
+  | Ok resolved -> List.map Registry.lane_slot_id resolved.slots
   | Error _ -> failf "lane %s must resolve" lane
 ;;
 
@@ -335,6 +334,23 @@ let test_install_check_passes_when_every_slot_is_admitted () =
   Server_runtime_bootstrap.check_exact_output_registry ~config_root:root ()
 ;;
 
+(* RFC exact-lane-walks-one-slot-list Q5: a slot whose binding the operator
+   turned off is dropped, not refused. The install check passes the file and
+   boot publishes the lane without that slot. *)
+let test_install_check_passes_a_turned_off_slot () =
+  with_fixture @@ fun ~root ~path ->
+  let text =
+    runtime_toml ~default:slot_a
+      ~b:(account "claude_b" key_b ~extra:"catalog-provider = \"claude\"" ~binding:"enabled = false")
+      ()
+  in
+  init ~path text;
+  Server_runtime_bootstrap.check_exact_output_registry ~config_root:root ();
+  boot ~root ~path text;
+  let registry = Registry.current () |> require_ok "boot publishes without the turned-off slot" in
+  check (list string) "boot keeps the slot that is on" [ slot_a ] (selected_slots registry lane_id)
+;;
+
 (* #53032 review: the install check names each cause in the words boot logs,
    one sentence per slot joined by "; ". *)
 let install_refusal ~root ~path text =
@@ -350,27 +366,18 @@ let slot_in ?(lane = lane_id) position slot_id =
   Printf.sprintf "lane %S slot %d (%S)" lane position slot_id
 ;;
 
-let unknown_to_both =
-  " ignored because no enabled binding carries that id; the binding is disabled, it was \
-   removed, or the id is mistyped"
-;;
-
-let test_install_check_joins_two_slots_no_binding_carries () =
-  with_fixture @@ fun ~root ~path ->
+(* RFC exact-lane-walks-one-slot-list Q4: under the runtime bindings a slot
+   that names no runtime would be admitted nowhere, so the file is refused at
+   load, naming the lane key and the id, before boot or the install check
+   reads it. *)
+let test_a_slot_no_binding_carries_is_refused_at_load () =
+  with_fixture @@ fun ~root:_ ~path ->
   let typo = "claude_a.haiku-typo" and removed = "claude_c.haiku" in
-  let message =
-    install_refusal ~root ~path (runtime_toml ~lanes:[ lane_id, [ slot_a; typo; removed ] ] ())
-  in
-  names message (slot_in 2 typo ^ unknown_to_both ^ "; " ^ slot_in 3 removed ^ unknown_to_both)
-;;
-
-(* A binding switched off with [enabled = false] while a lane still names it
-   refuses the install as a removed one does. *)
-let test_install_check_names_a_disabled_binding () =
-  with_fixture @@ fun ~root ~path ->
-  let a = account "claude_a" key_a ~extra:"catalog-provider = \"claude\"" ~binding:"enabled = false" in
-  let message = install_refusal ~root ~path (runtime_toml ~a ()) in
-  names message (slot_in 1 slot_a ^ unknown_to_both)
+  Fs_compat.save_file path (runtime_toml ~lanes:[ lane_id, [ slot_a; typo; removed ] ] ());
+  match Runtime.init_default ~config_path:path with
+  | Ok () -> fail "a file naming a slot no binding carries loaded"
+  | Error detail ->
+    names detail (Printf.sprintf "[runtime.exact_output_lanes.%s].slots entry %S" lane_id typo)
 ;;
 
 let official = {|[providers.official]
@@ -379,23 +386,45 @@ command = "fixture-not-executed"
 
 [official.haiku]
 max-context = 200000
+max-concurrent = 1
 |}
 
-let test_install_check_names_a_subscription_cli_in_slots () =
+(* An official client named in [slots] is a CLI slot by what its id names in
+   the runtime table: the install check passes it and boot publishes it in
+   its declared place, ahead of the HTTP slot written after it. *)
+let test_install_check_passes_an_official_client_in_slots () =
   with_fixture @@ fun ~root ~path ->
-  let cli = "official.haiku" and verifier = Standalone_lane.to_id Standalone_lane.Verifier in
-  let message =
-    install_refusal ~root ~path
-      (runtime_toml ~extra:official ~lanes:[ lane_id, [ slot_a; cli ]; verifier, [ slot_a; cli ] ] ())
+  let cli = "official.haiku" in
+  let text = runtime_toml ~extra:official ~lanes:[ lane_id, [ cli; slot_a ] ] () in
+  init ~path text;
+  Server_runtime_bootstrap.check_exact_output_registry ~config_root:root ();
+  boot ~root ~path text;
+  let registry = Registry.current () |> require_ok "boot publishes the CLI slot" in
+  check (list string) "the CLI slot keeps its declared place" [ cli; slot_a ]
+    (selected_slots registry lane_id)
+;;
+
+(* Q5 for a CLI slot: an official client whose binding says enabled = false
+   loads, is dropped by boot, and passes the install check; the lane walks the
+   slot that is on. *)
+let test_install_check_passes_a_turned_off_official_client () =
+  with_fixture @@ fun ~root ~path ->
+  let cli = "official.haiku" in
+  let text =
+    runtime_toml ~extra:(official ^ "enabled = false\n") ~lanes:[ lane_id, [ cli; slot_a ] ] ()
   in
-  let binding =
-    Printf.sprintf
-      " names a binding (provider %S, api-name %S) that is not an exact-output target; "
-      "official"
-      "claude-haiku-5-5"
-  in
-  names message (slot_in 2 cli ^ binding ^ "this lane dispatches by admitted target");
-  names message (slot_in ~lane:verifier 2 cli ^ binding ^ "this lane dispatches by runtime id")
+  init ~path text;
+  check (list string) "a turned-off official client is no CLI slot" []
+    (Runtime.exact_output_cli_runtime_ids (Runtime.get_runtimes ()));
+  Server_runtime_bootstrap.check_exact_output_registry ~config_root:root ();
+  boot ~root ~path text;
+  let registry = Registry.current () |> require_ok "boot publishes without the turned-off client" in
+  check (list string) "boot keeps the slot that is on" [ slot_a ] (selected_slots registry lane_id);
+  check (list string) "and drops the turned-off client" [ cli ]
+    (List.filter_map
+       (fun (slot : Registry.rejected_slot) ->
+          if String.equal slot.lane_id lane_id then Some slot.slot_id else None)
+       (Registry.rejected_slots registry))
 ;;
 
 let test_install_check_names_a_model_the_catalog_has_no_row_for () =
@@ -462,11 +491,13 @@ let () =
       , [ test_case "refuses a slot boot drops" `Quick test_install_check_refuses_a_slot_boot_drops
         ; test_case "passes when every slot is admitted" `Quick
             test_install_check_passes_when_every_slot_is_admitted
-        ; test_case "joins two slots no binding carries" `Quick
-            test_install_check_joins_two_slots_no_binding_carries
-        ; test_case "names a disabled binding" `Quick test_install_check_names_a_disabled_binding
-        ; test_case "names a subscription cli in slots" `Quick
-            test_install_check_names_a_subscription_cli_in_slots
+        ; test_case "a slot no binding carries is refused at load" `Quick
+            test_a_slot_no_binding_carries_is_refused_at_load
+        ; test_case "passes a turned-off slot" `Quick test_install_check_passes_a_turned_off_slot
+        ; test_case "passes an official client in slots" `Quick
+            test_install_check_passes_an_official_client_in_slots
+        ; test_case "passes a turned-off official client" `Quick
+            test_install_check_passes_a_turned_off_official_client
         ; test_case "names a model the catalog has no row for" `Quick
             test_install_check_names_a_model_the_catalog_has_no_row_for
         ; test_case "names a deadline gap as boot does" `Quick

@@ -80,8 +80,8 @@ type room_input =
       slot runs with an empty system prompt. A slot whose answer
       {!Librarian_answer.of_json} refuses passes the question to the next.
     + The first answer accepted is [Answered]. Otherwise [No_answer] holds
-      an outcome for every slot of [lane]: the HTTP slots, then the CLI
-      slots, in declared order. A slot the walk did not reach is
+      an outcome for every slot of [lane], in the order of [lane.slots],
+      HTTP and CLI alike. A slot the walk did not reach is
       [Silent Not_called]; one left out for its fact is [Refused (Sized _)].
 
     A walk that stops on masc's side, or a writer that is no longer open, is

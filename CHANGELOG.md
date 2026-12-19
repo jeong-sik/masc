@@ -13,6 +13,26 @@
   build reads it again after a rollback (#60619).
 - A dashboard tab opened before the upgrade cannot read the Fork card.
   Reload it (#60619).
+- A declaration with `package = "hitl-auto-judge"` is now refused when the
+  declarations load, with the list of packages this server carries. Remove
+  that declaration or point it at a manifest with `manifest_path` before
+  upgrading (#60682).
+- The webhook Add-on now runs on `masc-addon-worker`. A declaration that
+  points `manifest_path` at a copied Python webhook package keeps running
+  that copy. To move to the OCaml worker, replace that line with
+  `package = "webhook"` and run `masc carried-addon-setup --declared`; to go
+  back, restore the old line (#60695).
+- The camera Add-on now runs on `masc-addon-worker`. A declaration that
+  points `manifest_path` at a copied Python camera package keeps running that
+  copy. On the default port without signed reports, replace that line with
+  `package = "camera"` and run `masc carried-addon-setup --declared`. With
+  another port or signed reports, copy `addons/camera/lane.toml` and set the
+  first word of its `command` to the absolute path of `masc-addon-worker`
+  (see `addons/camera/README.md`). To go back, restore the old line (#60705).
+- Reload dashboard tabs and update the TUI. A client built before this
+  release does not know the new `shell` notice. On each one it reads every
+  read it follows again, and the TUI also lists the name once among its
+  incidents (#60748).
 
 ### Known issues
 
@@ -64,6 +84,15 @@
   `trpg_open` takes a goal and a `then` that says what follows the campaign,
   and the operator's `end` action ends the campaign being played (#60686).
 - A reply from an attached MCP service that is too large to show whole now gives the model its first 4,096 bytes as a text block of its own, ahead of the marker. The marker and what a person reads stay as they were. Before, the model saw only the marker and read the reply page by page (#60732).
+- Releases ship `masc-addon-worker` for Linux and macOS, and both installers
+  put it beside masc. It is the worker of the Lane Add-on packages the server
+  carries in OCaml; uninstall removes it with the other companions (#60694).
+- A runtime names the `[models.<key>]` table its model comes from, also after `efforts` expands it: `Runtime_schema.model_spec.table_id`, REST `model_table_id`, GraphQL `RuntimeResolvedRuntime.modelTableId: String!`. A binding field's `entity` names the table of the models its bindings serve as `model_table`, so `[zai.glm-5-low]` stands with `glm-5`; `Runtime_schema.binding.table_key` keeps the table each binding was read from (#60708).
+- Every numeric setting names what it measures (`Shared_types.Number_unit`: count, tokens, pixels, bytes, KiB, seconds, seconds between runs, days, per second, multiple, percent, plain). All 99 numeric registry rows declare one. REST sends `unit`, GraphQL `numberUnit: ConfigNumberUnit`. A key only the file holds has none (#60709).
+- Numeric settings read in their unit beside the box (300 → 「5분」, 52428800 → 「50 MiB」). A value that rounds to a whole larger unit reads in it (59.999 seconds → 「1분」, 1048575 bytes → 「1 MiB」). An interval draws how often it runs now and after the edit, in the widest of one minute, one hour or one day that keeps at most 60 ticks, from what the server will use after the save. When removing a key hands the field to an environment variable whose value the dashboard cannot see, only the current rate is drawn and the variable is named, on the field and on the save preview card. A number gets a slider with the default marked when it holds a value, both bounds are closed, its unit is not bytes, KiB or a plain number such as a port, and the range is at most 1000 times its default (or its value when it has no default). A drag snaps to a power-of-ten grid, a move that lands on the value already there stages nothing, and the thumb stands at the value the field holds. The dashboard rejects a number unit or range it cannot read instead of treating the range as open; such a schema fails to load, and the settings screen shows the load error instead of its fields (#60710).
+- Operators add a Codex or Claude Code account they just signed in to through a client row: `GET /api/v1/setup/host-accounts/models/<integration>` lists the client's catalog models, and `POST /api/v1/setup/host-accounts/add` with `{login_id, models}` appends one provider and one runtime per chosen model to runtime.toml, the first model as that provider's wizard default. Only a finished, authenticated login of the caller with a registered account folder is accepted. Lanes, the default runtime and Keeper assignments stay as they were. An account folder runtime.toml already declares, or model tables a removed account left behind, answer 409 (#60727).
+- Settings → Providers & Models has "+ Claude Code 계정" and "+ Codex 계정" buttons. One press signs a new account in, then lists the client's catalog models as checkboxes; "추가" adds the account to runtime.toml with the chosen models and reloads the list. A client row's login button now reads "계정 추가". A failed model read keeps the picker open with "다시 읽기", no other login starts while the picker is open, and a receipt refresh that finds the login complete after the stream dropped opens the picker too (#60729).
+- DOS and MSX machines: `masc_dos_restore` and `masc_msx_restore` without a slot take `prefix` and list only the checkpoints whose name starts with it, so a Keeper with thousands of checkpoints can find one campaign's names (#60741)
 
 ### Changed
 
@@ -116,6 +145,33 @@
 - Dashboard on a phone: every control in a connector timeline row is a 44px target, including decision answers and result buttons (#60715)
 - Dashboard on a phone: the three smallest text sizes stay at 11px or more, following a larger UI scale and keeping their order under a smaller one (#60720)
 - Dashboard: small text written as a literal size takes the `--fs` token, so the UI scale and the phone 11px floor reach it; `pnpm check:text-sizes` runs in PR type-check and fails on a literal text size under 11px (#60722)
+- A Slack message `ts` is read by one rule, `Slack_ts`: digits without a leading zero, a dot and six digits. The thread read tool, Slack session stop, the Slack poll lane and the Slack guest inbox each had their own rule before, and some took values such as `+1.000001` or `1.2` that Slack never sends. A Keeper that asks for a thread with another shape gets an error naming `thread_ts`, the value and an example. (#60641)
+- The server carries the `webhook` package. `masc carried-addon-setup` writes
+  it without `--host-packages`, because every install puts its worker beside
+  masc; `scripts/install-local-build.sh` now installs `masc-addon-worker` with
+  `--no-browser-addon` too. The Patchbay webhook form writes
+  `package = "webhook"` instead of asking for a package path (#60695).
+- The server carries the `camera` package, written without
+  `--host-packages`. The local controls page answers one request per
+  connection, as the Python worker did (#60705).
+- A settings field names what it belongs to with a closed `entity` (`provider`, `model`, `binding` with its provider and model, `lane`, `exact_lane`, `addon_lane`, `ssh_pool`, `section`) instead of a string prefix such as `provider:zai`. The TUI and the dashboard reject an unknown kind and a title without an entity. GraphQL drops the unused `entityGroup`. An id that `efforts` expands no longer gets optional slots, since saving one would write a table the file never had (#60707).
+- Settings → Providers & models lists one row per model and per provider and edits a row in a side drawer. A model row shows its providers, largest context, image input and output, default runtime, the lanes that use it, and how many of its values differ or are unsaved. A filter shows used or changed models, counting routing and Exact lanes, the default runtime and the media readers; without the runtime document or its Exact lanes every model shows, with the reason (#60708).
+- A registry setting's `default_value` is typed like its current value (a number, a boolean, or `null` for an unset display) instead of display text. The three turn budgets that declared "(failsafe N)" declare N. A provider or model `explicit-context-cache-ttl-s` the file writes keeps the seconds unit and minimum of its unset slot (#60709).
+- Unsaved Settings edits wait for the session per target (the workspace's runtime.toml, or one Keeper's file), so leaving the screen and coming back finds them in the save bar. A reload or a closed tab asks first while one is held. A save forgets only the edits it sent, and a person without admin sees no save bar. A waiting edit whose setting the file has lost is listed in the save bar with a button that drops it (#60717).
+- Dashboard charts (line, bar, area) draw at the width they take, so their labels stay at the 11px text token on a phone and on a desktop, and x labels never touch (#60747)
+- The dashboard Shell worker sends the new `shell` notice only when the Shell
+  says something new. Two builds that differ only in `generated_at` and the
+  projection diagnostics send nothing. A notice that fails to go out is sent
+  with the next build (#60748).
+- The Shell worker no longer sends `runtime_resolved` after each build. The
+  Quotas tab, the failover view of the Lanes tab, the Keeper runtime picker,
+  runtime selects and Pulse no longer read the runtime document again each
+  time a Keeper turn rebuilds the Shell. They read it when a runtime input or
+  the Keeper roster changes (#60748).
+- The provider account list reads again on `provider_accounts` and
+  `runtime_resolved`, and no longer on each Shell build. Pulse reads the
+  Shell again on `shell`, and no longer on each Keeper, task or goal event.
+  The TUI reads the Shell again on `shell` (#60748).
 
 ### Fixed
 
@@ -172,6 +228,13 @@
   cannot be read fails the read and leaves the ledger open. The Lane also
   keeps an instance's receipts for a pass in which it could not remove that
   instance's binding. (#60734)
+- The fork effects suite now pins every cell a one-change sweep could alter: an old lifetime never becomes current again, `Settle` records the receipt it got, a stop waits for the tool's receipt, or for recovery after the process is gone, before the row lets go of its claim, a row runs only after `Start` from the room-order wait, each arbiter answer names when it is given, a row that has not started begins no effect, an outcome names the event that ended it, and only off-channel branches go to the parent queue. The README lists five more caller duties (#60703).
+- A provider row in Settings → Providers & models no longer counts a binding table the file turns off with `enabled = false`. A number outside its range gets no slider. The three turn budgets show their fail-safe floor with the digits that keep its value (#60713).
+- Signing in from a provider row ("CLI OAuth" in Settings → Providers & Models, or the TUI quota re-login) signs in to the account home that row declares in runtime.toml, instead of making a new account folder nothing uses on every login. A provider row that declares no `account-home` is refused with 400, since it runs on the server user's own login; a declared home missing on disk answers 503. A client row (`claude-code`, `codex`) still makes a new account. The login start request takes only `integration_id` and `terminal_size` (#60725).
+- An open patchbay now reads its add-ons again when the Add-on declaration
+  reconcile finds a changed declaration, or a declaration file that newly
+  fails or stops failing to load; before, it kept showing the old add-ons
+  until another patchbay notice (#60726).
 
 ### Documentation
 
@@ -218,6 +281,86 @@
   `proofs/trpg_campaigns` step by `scripts/ci/tests/test_rocq_trpg_campaigns.py`
   (#60686).
 - TRPG 규칙 증명에 「설계」가 생겼어요. 시나리오 설계자가 룰셋 안에서 칸 길이와 범위를 좁히면 가정 9개가 그대로 맞고(D1), 캠페인이 바탕 룰셋보다 늦게 끝나지 않아요(D2). 룰셋 밖의 설계는 `goalless` 처럼 가정을 깰 수 있다는 것도 정리로 둬요. `rulesets.py` 의 `difficulty_of`·`design_problem`·`apply_design` 은 대조 시험으로 추출과 견줘요. 아직 아무도 부르지 않아요. (#60716)
+- An RFC proposes moving the Python add-on workers that are in use to
+  OCaml, one layer per pull request, and deleting the eleven that no
+  operator declares. The TRPG and radio workers call the functions
+  extracted from the Rocq proofs instead of restating their rules, and
+  act workers share the host's answer codec. Radio follows its own RFC's
+  layers; only its speech synthesis stays a Python child (#60623).
+- Add-on workers written in OCaml share one library, `masc.addon_worker`. It
+  reads the host's sources by the same rules as `addons/protocol.py`, builds
+  rows with byte-identical ids, reads each host line whole and leaves model
+  call cancellation to the host. The release Docker probe now runs a
+  test-only OCaml worker on it instead of the Fusion packages, and checks
+  that the worker bytes in the container match the build (#60681).
+- `Runtime_codex_asks_first.admit` judges, from one recorded observation,
+  whether a Codex candidate (executable and model) asks its pre-tool hook
+  before every tool. The recorded globals of `exec` are an argument. Nothing in
+  the server calls it yet (#60688).
+- A test harness starts a real Codex CLI through `Runtime_codex_app_server`
+  against a stand-in provider on loopback and judges whether it asks its
+  pre-tool hook before every tool. A `test.yml` run that selects
+  `test/codex_asks_first/test_codex_asks_first` installs codex-cli 0.179.0;
+  every other run skips the two tests. The client reports how each hook run
+  ended as a `Pre_tool_hook_run_finished` stream event (#60690).
+- `masc.addon_worker` serves the act port: a package's action tool with the
+  context, request id and action the host sends, answered in the three act
+  statuses. The webhook worker is the first on it, run as
+  `masc-addon-worker webhook`, a new executable that picks the add-on by its
+  first argument. Nothing ships or runs it yet (#60693).
+- `masc.addon_worker` serves `lane_host_requests` and `lane_host_result` for
+  a package that waits on the host. The end-to-end shared storage test runs a
+  test-only OCaml worker on it (#60696).
+- `masc.iana_zone` reads IANA time zones from the system's TZif files and
+  answers the UTC offset and the local day at an instant, for the add-on
+  workers that leave Python's `zoneinfo` (#60712).
+- `masc.addon_records` is `addons/records.py` in OCaml: grants, record pins,
+  host read results put back together, the next read, and the append-only
+  log and kept bodies, written byte for byte as the Python worker wrote them.
+  JSON text is read as strictly as `json.loads`. Nothing calls it yet
+  (#60718).
+- `masc.operator_quiz` holds the operator quiz's log, grading and
+  observation rows in OCaml, the parts of `quiz_log.py`, `quiz_grading.py`
+  and `quiz_projection.py` that do not follow a lesson. Log lines are the
+  Python worker's bytes and rows equal its rows. Nothing calls it yet
+  (#60721).
+- `masc-addon-worker operator-quiz --state-dir DIR` serves the operator
+  quiz in OCaml (`masc.operator_quiz_worker` over the flow modules of
+  `masc.operator_quiz`), the counterpart of `quiz_flow.py` and `server.py`
+  without lessons. Its answers and state files match the Python worker's.
+  No manifest runs it yet (#60745).
+- `Runtime_execution.supports_native_none` is now `own_tools`, a closed sum
+  (`Closed_by_kind`, `Closed_by_measurement`, `Not_closed`) that takes the
+  judgement which admitted a Codex client, and `own_tools_closed`, which asks
+  the Rocq-extracted `admits_walk`. `walk_hook` is extracted with it. Every
+  caller passes no judgement yet, so no runtime answers differently (#60750).
+
+### Removed
+
+- The server no longer carries the `hitl-auto-judge` Add-on package.
+  `masc carried-addon-setup` stops writing its folder and the dashboard's
+  new-declaration form stops offering it. The host lane `hitl_auto_judge` is
+  a different thing and is unchanged (#60682).
+- The `fusion-compute`, `fusion-report` and `fusion-results` Add-on
+  packages, their example declarations and the `export_snapshot.py` CLI are
+  gone. A declaration whose `manifest_path` points at one of their manifests
+  in this repository no longer loads. Host Fusion is the Patchbay template
+  and the `fusion_run` source kind, which stay as they are (#60683).
+- The `frame-progress`, `web-project`, `value-difference`,
+  `output-statistics` and `msx-observer` Add-on packages and their example
+  declarations are gone. A declaration whose `manifest_path` points at one
+  of their manifests in this repository no longer loads. The first Add-on
+  guide now builds its consumer, `count-rows`, from the first worker
+  (#60684).
+- The Python webhook worker (`addons/webhook/server.py`) and its test are
+  gone (#60695).
+- The `shared-folders` example Add-on package, its example declaration and
+  its Python test are gone. A declaration that points `manifest_path` at a
+  copy keeps running that copy; the host's shared storage requests are
+  unchanged (#60696).
+- The Python camera worker (`addons/camera/{server,preview,local,changes}.py`)
+  and `addons/tests/test_camera.py` are gone; `test_camera_worker` covers
+  their cases (#60705).
 
 ## [0.86.0] - 2026-12-18
 

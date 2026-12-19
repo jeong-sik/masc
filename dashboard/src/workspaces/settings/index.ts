@@ -78,6 +78,7 @@ import { AppearancePanel } from './appearance-panel'
 import { ConnectorsPanel } from './connectors-panel'
 import { HostProvidersPanel } from './host-providers-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
+import { type FieldDraft, forgetSettingsDrafts, settingsDrafts, updateSettingsDrafts } from './settings-drafts'
 import { useConfigActionFocus } from './use-config-action-focus'
 import {
   FIELD_GROUP_ORDER,
@@ -117,7 +118,6 @@ export {
 export type { WorkspaceInspectPayload } from '../types'
 export type { ConfigSchemaData } from '../../api/config-schema'
 
-type FieldDraft = ConfigPatchChange | { readonly op: 'invalid_number'; readonly value: string }
 type SettingsViewMode = 'cards' | 'table'
 
 const connectorsTab = {
@@ -241,7 +241,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setActiveCategoryId(mapSectionToCategoryId(section) ?? resolveInitialCategoryId(routeQuery.section))
   }, [routeQuery.key, routeQuery.section, props.subroute, storageSelected, connectorsSelected])
 
-  const [staged, setStaged] = useState<Readonly<Record<string, FieldDraft>>>({})
+  // Kept per target outside this component, so another screen and back, or
+  // the workspace and a Keeper, each find their own edits.
+  const staged = settingsDrafts(target)
   const [preview, setPreview] = useState<ConfigPreview | null>(null)
   const [applyResult, setApplyResult] = useState<ConfigPatchResult | null>(null)
   const [casConflict, setCasConflict] = useState<string | null>(null)
@@ -269,14 +271,19 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     )
   }
 
-  useEffect(() => {
-    setStaged({})
+  // Another target, session or admin state starts with no preview, receipt
+  // or banner. Reset while rendering, as react.dev ("Adjusting some state
+  // when a prop changes") shows: an effect would draw the old target's banner
+  // once next to the new target's edits.
+  const [shownScope, setShownScope] = useState({ target, epoch, adminLocked })
+  if (shownScope.target !== target || shownScope.epoch !== epoch || shownScope.adminLocked !== adminLocked) {
+    setShownScope({ target, epoch, adminLocked })
     setPreview(null)
     setApplyResult(null)
     setCasConflict(null)
     setFailure(null)
     setBusy(null)
-  }, [target, epoch, adminLocked])
+  }
 
   useEffect(() => {
     if (!adminLocked && !storageSelected && !connectorsSelected) void loadSchema('mount')
@@ -290,6 +297,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   )
 
   const drafts = useMemo(() => Object.values(staged), [staged])
+  // Edits wait across visits, and the file can lose a key meanwhile, such as a
+  // binding table removed elsewhere. Every draft is made on a schema field, so
+  // such a draft has no field left to undo it on: the save bar lists it.
+  const missingDrafts = useMemo(() => {
+    if (!schemaData) return []
+    const known = new Set(categories.flatMap((category) => category.fields.map((field) => field.full_key)))
+    return Object.keys(staged).filter((fullKey) => !known.has(fullKey))
+  }, [schemaData, categories, staged])
   const hasInvalidNumber = drafts.some((draft) => draft.op === 'invalid_number')
   const stagedList = useMemo(() => drafts.filter((draft) => draft.op !== 'invalid_number'), [drafts])
   const previewChanges = useMemo(() => {
@@ -402,13 +417,26 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const stageFieldChange = (field: ConfigField, nextValue: unknown, remove = false) => {
     const draft: FieldDraft = patchOpForField(field, nextValue, remove)
       ?? { op: 'invalid_number', value: String(nextValue ?? '') }
-    setStaged((prev) => ({ ...prev, [field.full_key]: draft }))
+    updateSettingsDrafts(target, (prev) => ({ ...prev, [field.full_key]: draft }))
+    setPreview(null)
+  }
+
+  // A draft whose setting is gone has no control to take focus back. The
+  // save bar moves focus inside itself first; when this was the last edit the
+  // bar leaves, and focus goes where 「모두 취소」 sends it.
+  const dropMissingDraft = (fullKey: string) => {
+    if (drafts.length === 1) (fieldsRef.current ?? searchRef.current)?.focus()
+    updateSettingsDrafts(target, (prev) => {
+      const next = { ...prev }
+      delete next[fullKey]
+      return next
+    })
     setPreview(null)
   }
 
   const unstageField = (fullKey: string) => {
     pendingField.current = fieldId(fullKey)
-    setStaged((prev) => {
+    updateSettingsDrafts(target, (prev) => {
       const next = { ...prev }
       delete next[fullKey]
       return next
@@ -460,6 +488,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (!preview || !dryRunResult?.changed || busy) return
     const startEpoch = currentSessionEpoch()
     const requestTarget = preview.target
+    // The drafts this save writes, by identity: an edit made while it runs
+    // (after leaving and coming back) is a new draft and keeps waiting.
+    const sent = new Set<FieldDraft>(preview.changes)
     setBusy('apply')
     setFailure(null)
     setCasConflict(null)
@@ -470,6 +501,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       dryRun: false,
       changes: preview.changes,
     })
+    // The written edits stop waiting even when this screen has gone: they
+    // are in the file now, and coming back must not offer them again.
+    if (res.ok && isEpochCurrent(startEpoch)) {
+      updateSettingsDrafts(requestTarget, (prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([, draft]) => !sent.has(draft))))
+    }
     if (!mountedRef.current || activeTargetRef.current !== requestTarget || !isEpochCurrent(startEpoch)) return
     setBusy(null)
 
@@ -487,7 +524,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (requestTarget === 'runtime') announceRuntimeTomlWritten()
     setApplyResult(res.value)
     setPreview(null)
-    setStaged({})
     void loadSchema('manual')
   }
 
@@ -1325,7 +1361,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         `}
 
         <${SettingsSaveBar}
-          count=${drafts.length}
+          count=${adminLocked ? 0 : drafts.length}
+          missing=${missingDrafts}
+          onDropMissing=${dropMissingDraft}
           busy=${busy}
           blocked=${stagedCount === 0 || hasInvalidNumber || !schemaData}
           previewButtonRef=${previewButton}
@@ -1334,7 +1372,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             // to search when the page draws no field.
             const focusTarget = fieldsRef.current ?? searchRef.current
             focusTarget?.focus()
-            setStaged({})
+            forgetSettingsDrafts(target)
             setPreview(null)
           }}
           onPreview=${(event: MouseEvent<HTMLButtonElement>) => {

@@ -279,6 +279,14 @@ let config_provenance_name = function
   | Csp.Prov_env_override -> "ENV_OVERRIDE"
 ;;
 
+let config_value_state_name = function
+  | Csp.Optional_unset -> "OPTIONAL_UNSET"
+  | Csp.Inherited -> "INHERITED"
+  | Csp.Written_as_shipped -> "WRITTEN_AS_SHIPPED"
+  | Csp.Written_unlike_shipped -> "WRITTEN_UNLIKE_SHIPPED"
+  | Csp.Written_unshipped -> "WRITTEN_UNSHIPPED"
+;;
+
 let all_config_reload_scopes = [ Csp.Hot_reload; Csp.Next_turn; Csp.Restart_required ]
 
 let config_reload_scope_name = function
@@ -1547,6 +1555,13 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (config_provenance_name v) ~value:v)
            all_config_provenances)
   in
+  let config_value_state_typ =
+    Schema.enum "ConfigValueState"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (config_value_state_name v) ~value:v)
+           Csp.all_of_value_state)
+  in
   let config_reload_scope_typ =
     Schema.enum "ConfigReloadScope"
       ~values:
@@ -1700,6 +1715,9 @@ let make_fields (type ctx)
             ~resolve:(fun _ (f : Csp.field_spec) -> wrap_config_value f.default_value)
         ; Schema.field "provenance" ~typ:(Schema.non_null config_provenance_typ) ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) -> f.provenance)
+        ; Schema.field "valueState" ~typ:(Schema.non_null config_value_state_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (f : Csp.field_spec) -> f.value_state)
         ; Schema.field "reloadScope" ~typ:(Schema.non_null config_reload_scope_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) -> f.reload_scope)

@@ -289,35 +289,36 @@ let read_optional_runtime_toml_doc ~path =
         | Ok toml -> Ok (Some toml)))
 ;;
 
-let resolve_enabled_flag ~path ~namespace toml =
-  let table = Runtime_toml_namespace.key namespace in
-  match Field_resolution.resolve_bool toml [ table; "enabled" ] with
-  | Field_resolution.Missing | Field_resolution.Present true -> Ok true
-  | Field_resolution.Present false -> Ok false
-  | Field_resolution.Type_mismatch _ ->
-    Error
-      (Invalid_field
-         { path; field = table ^ ".enabled"; detail = "must be a boolean" })
+(* A connector's [enabled] that the workspace file leaves out, or a workspace
+   without the file, reads the value this build's config/runtime.toml holds.
+   The default lives in that file alone. *)
+let resolve_enabled_flag ~path ~namespace doc_opt =
+  let enabled_path = [ Runtime_toml_namespace.key namespace; "enabled" ] in
+  let shipped () = Ok (Shipped_runtime_toml.bool (String.concat "." enabled_path)) in
+  match doc_opt with
+  | None -> shipped ()
+  | Some toml ->
+    (match Field_resolution.resolve_bool toml enabled_path with
+     | Field_resolution.Missing -> shipped ()
+     | Field_resolution.Present enabled -> Ok enabled
+     | Field_resolution.Type_mismatch _ ->
+       Error
+         (Invalid_field
+            { path; field = String.concat "." enabled_path; detail = "must be a boolean" }))
 ;;
 
 let load_discord_enabled ~path =
   let open Result.Syntax in
   let* doc_opt = read_optional_runtime_toml_doc ~path in
-  match doc_opt with
-  | None -> Ok Env_config_discord.Enabled
-  | Some toml ->
-    let* enabled = resolve_enabled_flag ~path ~namespace:Runtime_toml_namespace.Discord toml in
-    Ok (if enabled then Env_config_discord.Enabled else Env_config_discord.Disabled)
+  let* enabled = resolve_enabled_flag ~path ~namespace:Runtime_toml_namespace.Discord doc_opt in
+  Ok (if enabled then Env_config_discord.Enabled else Env_config_discord.Disabled)
 ;;
 
 let load_telegram_enabled ~path =
   let open Result.Syntax in
   let* doc_opt = read_optional_runtime_toml_doc ~path in
-  match doc_opt with
-  | None -> Ok Env_config_telegram.Enabled
-  | Some toml ->
-    let* enabled = resolve_enabled_flag ~path ~namespace:Runtime_toml_namespace.Telegram toml in
-    Ok (if enabled then Env_config_telegram.Enabled else Env_config_telegram.Disabled)
+  let* enabled = resolve_enabled_flag ~path ~namespace:Runtime_toml_namespace.Telegram doc_opt in
+  Ok (if enabled then Env_config_telegram.Enabled else Env_config_telegram.Disabled)
 ;;
 
 let contains_control_chars s =
@@ -403,19 +404,19 @@ let parse_imessage_runtime_config toml =
 let load_imessage_config ~path =
   let open Result.Syntax in
   let* doc_opt = read_optional_runtime_toml_doc ~path in
-  match doc_opt with
-  | None -> Ok (Env_config_imessage.Enabled, Env_config_imessage.empty_runtime_config)
-  | Some toml ->
-    let* enabled = resolve_enabled_flag ~path ~namespace:Runtime_toml_namespace.Imessage toml in
-    let* runtime_cfg =
+  let* enabled = resolve_enabled_flag ~path ~namespace:Runtime_toml_namespace.Imessage doc_opt in
+  let* runtime_cfg =
+    match doc_opt with
+    | None -> Ok Env_config_imessage.empty_runtime_config
+    | Some toml ->
       parse_imessage_runtime_config toml
       |> Result.map_error (fun detail ->
         Invalid_field { path; field = "imessage"; detail })
-    in
-    let state =
-      if enabled then Env_config_imessage.Enabled else Env_config_imessage.Disabled
-    in
-    Ok (state, runtime_cfg)
+  in
+  let state =
+    if enabled then Env_config_imessage.Enabled else Env_config_imessage.Disabled
+  in
+  Ok (state, runtime_cfg)
 ;;
 
 let configure_all ~base_path ~config_root =

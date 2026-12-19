@@ -379,6 +379,50 @@ let test_runtime_fields_report_their_value_state () =
       (List.exists (fun (_, state) -> String.equal state "optional_unset") provider_states))
 ;;
 
+(* A connector the workspace turns off differs from this build's default, so
+   the settings screen counts it as changed. The default is the value this
+   build's config/runtime.toml holds, and a connector whose key the workspace
+   leaves out reads that same value. *)
+let test_a_connector_turned_off_differs_from_the_shipped_default () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    write_file_raw
+      (Filename.concat base_path ".masc/config/runtime.toml")
+      "[slack]\nenabled = false\n[telegram]\nenabled = true\n";
+    let schema =
+      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+      |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+    in
+    let open Yojson.Safe.Util in
+    let field_of full_key =
+      schema |> member "data" |> member "categories" |> to_list
+      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+      |> List.find (fun field -> String.equal (field |> member "full_key" |> to_string) full_key)
+    in
+    let state_of full_key = field_of full_key |> member "value_state" |> to_string in
+    Alcotest.(check string)
+      "Slack turned off" "written_unlike_shipped" (state_of "slack.enabled");
+    Alcotest.(check bool)
+      "the default is the shipped value"
+      (Shipped_runtime_toml.bool "slack.enabled")
+      (field_of "slack.enabled" |> member "default_value" |> to_bool);
+    Alcotest.(check string)
+      "Telegram left on as shipped" "written_as_shipped" (state_of "telegram.enabled");
+    Alcotest.(check string)
+      "Discord the file leaves out" "inherited" (state_of "discord.enabled");
+    let runtime_path = Filename.concat base_path ".masc/config/runtime.toml" in
+    match Server_connector_credentials.load_discord_enabled ~path:runtime_path with
+    | Error error ->
+      Alcotest.fail (Server_connector_credentials.connector_config_error_to_string error)
+    | Ok state ->
+      Alcotest.(check bool)
+        "the connector reads the default the schema shows"
+        (field_of "discord.enabled" |> member "default_value" |> to_bool)
+        (match state with
+         | Env_config_discord.Enabled -> true
+         | Env_config_discord.Disabled | Env_config_discord.Invalid_configuration _ -> false))
+;;
+
 (* A Keeper's instructions run to many lines. The server reports the field as
    text, so an editor that keeps line breaks opens it (#55490), and a value
    with line breaks written through the patch endpoint reads back unchanged. *)
@@ -979,6 +1023,10 @@ let () =
             "runtime fields report whether the file writes them as shipped"
             `Quick
             test_runtime_fields_report_their_value_state
+        ; Alcotest.test_case
+            "a connector turned off differs from the shipped default"
+            `Quick
+            test_a_connector_turned_off_differs_from_the_shipped_default
         ; Alcotest.test_case
             "keeper.instructions keeps its line breaks through save and re-read"
             `Quick

@@ -79,6 +79,16 @@ type connector_config_error =
 
 val connector_config_error_to_string : connector_config_error -> string
 
+val resolve_enabled_flag :
+  path:string ->
+  namespace:Runtime_toml_namespace.t ->
+  Otoml.t option ->
+  (bool, connector_config_error) result
+(** A connector's [enabled]: the workspace file's value, or the value this
+    build's config/runtime.toml holds when the file leaves the key out or
+    there is no file ([None]). Boot and the dashboard's live reload both read
+    it here. A value that is not a boolean is [Invalid_field]. *)
+
 val load_discord_enabled :
   path:string -> (Env_config_discord.connector_state, connector_config_error) result
 

@@ -784,6 +784,13 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
   label, entity_group, entity_title, sub_group
 ;;
 
+(* Where a connector field's default comes from. [Code_default] is a value
+   the connector derives in code when the key is blank or left out; the field
+   then has no shipped value to compare a written one with. *)
+type connector_default =
+  | Shipped_default
+  | Code_default of field_value
+
 (* This build's config/runtime.toml, parsed by the same parser as the
    workspace file (which normalizes line ends and string escapes first), so a
    value written as shipped compares equal. Parsed on first use and kept: the
@@ -921,14 +928,29 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
             ~description:
               "Optional image-generator runtime override when the active runtime does not generate images natively"
             ());
-       (* 1b. Explicit connector runtime fields in Cat_economy_connectors *)
+       (* 1b. Explicit connector runtime fields in Cat_economy_connectors.
+          [Shipped_default] reads the default from this build's
+          config/runtime.toml, the file [value_state] compares a written value
+          with. A connector reads a key the workspace leaves out from that
+          same file, so the default lives in one place. *)
        let push_explicit_runtime_field
              ?env_knob
              ?parse_env
              ?redact_value
-             ~cat ~table ~key ~kind ~default_value ~reload ~description ()
+             ~cat ~table ~key ~kind ~default ~reload ~description ()
          =
          let full_key = table ^ "." ^ key in
+         let default_value =
+           match default with
+           | Code_default value -> value
+           | Shipped_default ->
+             (match Hashtbl.find_opt shipped_values full_key with
+              | Some v -> toml_value_to_field_value ~secret:false v
+              | None ->
+                raise
+                  (Env_config_core.Config_error
+                     ("this build's config/runtime.toml has no " ^ full_key)))
+         in
          let current_opt = List.assoc_opt full_key doc in
          let apply_redact v =
            match redact_value with
@@ -969,54 +991,60 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               ~description ())
        in
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack" ~key:"enabled"
-         ~kind:Config_field_kind.Boolean ~default_value:(Val_bool true) ~reload:Hot_reload
+         ~kind:Config_field_kind.Boolean ~default:Shipped_default ~reload:Hot_reload
          ~description:
            "Enable or disable the Slack connector (Socket Mode & per-Keeper dedicated apps). Applies immediately without restarting the server."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack"
          ~key:"trigger_policy" ~kind:Config_field_kind.Line
-         ~default_value:(Val_string "mention_or_thread") ~reload:Hot_reload
+         ~default:Shipped_default ~reload:Hot_reload
          ~description:
            "When Slack bots reply: mention_or_thread, mention_only, all, or user_only:<USER_ID>."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack"
-         ~key:"poll_enabled" ~kind:Config_field_kind.Boolean ~default_value:(Val_bool false)
+         ~key:"poll_enabled" ~kind:Config_field_kind.Boolean ~default:Shipped_default
          ~reload:Restart_required
          ~description:
            "Enable the legacy Slack polling lane fallback (requires server restart)." ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack"
          ~key:"poll_interval_sec"
-         ~kind:(Config_field_kind.Integer { min_inclusive = Some 60; max_inclusive = None })
-         ~default_value:(Val_int 900) ~reload:Restart_required
+         ~kind:
+           (Config_field_kind.Integer
+              { min_inclusive = Some Env_config_slack.poll_interval_min_sec
+              ; max_inclusive = None
+              })
+         ~default:Shipped_default ~reload:Restart_required
          ~description:
-           "Polling interval in seconds when slack.poll_enabled is true (minimum 60, default 900)."
+           (Printf.sprintf
+              "Polling interval in seconds when slack.poll_enabled is true (minimum %d)."
+              Env_config_slack.poll_interval_min_sec)
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"discord" ~key:"enabled"
-         ~kind:Config_field_kind.Boolean ~default_value:(Val_bool true) ~reload:Hot_reload
+         ~kind:Config_field_kind.Boolean ~default:Shipped_default ~reload:Hot_reload
          ~description:
            "Enable or disable the Discord connector. Applies immediately without restarting the server."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"discord"
          ~key:"trigger_policy" ~kind:Config_field_kind.Line
-         ~default_value:(Val_string "mention_or_thread") ~reload:Hot_reload
+         ~default:Shipped_default ~reload:Hot_reload
          ~description:
            "When Discord bot replies: mention_or_thread, mention_only, all, or user_only:<USER_ID>."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"telegram"
-         ~key:"enabled" ~kind:Config_field_kind.Boolean ~default_value:(Val_bool true)
+         ~key:"enabled" ~kind:Config_field_kind.Boolean ~default:Shipped_default
          ~reload:Hot_reload
          ~description:
            "Enable or disable the Telegram connector. Applies immediately without restarting the server."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"imessage"
-         ~key:"enabled" ~kind:Config_field_kind.Boolean ~default_value:(Val_bool true)
+         ~key:"enabled" ~kind:Config_field_kind.Boolean ~default:Shipped_default
          ~reload:Hot_reload
          ~description:
            "Enable or disable the iMessage connector. Applies immediately without restarting the server."
          ();
        push_explicit_runtime_field ~env_knob:Env_setting.String_opt_knob.Imessage_reply_mode
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"reply_mode"
-         ~kind:Config_field_kind.Line ~default_value:(Val_string "") ~reload:Hot_reload
+         ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload
          ~description:
            "iMessage reply routing mode: self-chat (default when blank) or source-chat." ();
        push_explicit_runtime_field
@@ -1029,12 +1057,12 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ~kind:
            (Config_field_kind.Float
               { min_inclusive = Some 0.5; min_exclusive = None; max_inclusive = Some 300.0 })
-         ~default_value:(Val_float 2.0) ~reload:Hot_reload
+         ~default:(Code_default (Val_float 2.0)) ~reload:Hot_reload
          ~description:
            "iMessage chat.db poll interval in seconds (0.5 to 300.0, default 2.0)." ();
        push_explicit_runtime_field ~env_knob:Env_setting.String_opt_knob.Imessage_chat_db_path
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"chat_db_path"
-         ~kind:Config_field_kind.Line ~default_value:(Val_string "") ~reload:Hot_reload
+         ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload
          ~description:
            "Optional override path to Messages.app chat.db (blank uses $HOME/Library/Messages/chat.db)."
          ();
@@ -1047,13 +1075,13 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
              | Val_string_list _ | Val_structured _ | Val_secret _ ) as other ->
              other)
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"self_chat_guid"
-         ~kind:Config_field_kind.Line ~default_value:(Val_string "") ~reload:Hot_reload
+         ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload
          ~description:
            "Optional explicit note-to-self chat GUID for self-chat mode (blank auto-resolves from chat.db). Displayed masked."
          ();
        push_explicit_runtime_field ~env_knob:Env_setting.String_opt_knob.Imessage_cursor_path
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"cursor_path"
-         ~kind:Config_field_kind.Line ~default_value:(Val_string "") ~reload:Hot_reload
+         ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload
          ~description:"Optional override path for the durable iMessage ROWID cursor JSON file."
          ();
        (* 2. Project every Keeper_runtime_setting_registry row *)

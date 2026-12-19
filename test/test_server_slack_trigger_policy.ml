@@ -18,7 +18,7 @@ module State = Channel_gate_slack_state
 external unsetenv : string -> unit = "masc_test_unsetenv"
 
 let ps p = Slack_gateway_state.trigger_policy_to_string p
-let default_str = ps G.default_trigger_policy
+let default_str = ps (G.default_trigger_policy ())
 
 let with_env key value f =
   let previous = Sys.getenv_opt key in

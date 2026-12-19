@@ -9,8 +9,6 @@ module Lane = Slack_lane
 let error_to_string (e : Rest.error) : string =
   Format.asprintf "%a" Rest.pp_error e
 
-let default_poll_interval_sec = 900
-
 (* One cycle on a busy channel rarely exceeds a page; the bound exists so a
    burst after downtime cannot pin the fiber to one channel forever. *)
 let max_pages_per_cycle = 4
@@ -40,46 +38,62 @@ let poll_config_error_to_string = function
     Printf.sprintf "invalid slack.poll_interval_sec in %s: %s" path detail
 ;;
 
+let poll_interval_path = [ Runtime_toml_namespace.(key Slack); "poll_interval_sec" ]
+let poll_enabled_path = [ Runtime_toml_namespace.(key Slack); "poll_enabled" ]
+
+(* Where a key the workspace file leaves out is read: this build's
+   config/runtime.toml, so the default lives in that file alone. *)
+let shipped_source = "config/runtime.toml in this masc build"
+
 (* A present-but-invalid value is a typed error, never a silent default —
    the same fail-closed stance [load_trigger_policy_from_toml] applies to
    the sibling gateway knob. The TOML plane is resolved one step per
    function so the nesting stays flat. *)
-let poll_interval_of_toml ~path ~toml : (poll_config, poll_config_error) result =
-  match
-    Field_resolution.resolve_int toml [ Runtime_toml_namespace.(key Slack); "poll_interval_sec" ]
-  with
-  | Field_resolution.Missing ->
-    Ok { interval_sec = float default_poll_interval_sec }
-  | Field_resolution.Type_mismatch { expected; message } ->
-    Error
-      (Poll_interval_invalid
-         { path; detail = Printf.sprintf "expected %s: %s" expected message })
-  | Field_resolution.Present n when n >= 60 -> Ok { interval_sec = float n }
-  | Field_resolution.Present n ->
+let checked_interval ~path seconds : (poll_config, poll_config_error) result =
+  if seconds >= Env_config_slack.poll_interval_min_sec
+  then Ok { interval_sec = float seconds }
+  else
     Error
       (Poll_interval_invalid
          { path
-         ; detail = Printf.sprintf "must be an int >= 60 seconds, got %d" n
+         ; detail =
+             Printf.sprintf "must be an int >= %d seconds, got %d"
+               Env_config_slack.poll_interval_min_sec seconds
          })
 ;;
 
-let poll_config_of_toml ~path ~toml : (poll_config_load, poll_config_error) result =
-  match
-    Field_resolution.resolve_bool toml [ Runtime_toml_namespace.(key Slack); "poll_enabled" ]
-  with
-  | Field_resolution.Missing -> Ok Poll_disabled
-  | Field_resolution.Type_mismatch { expected; message } ->
-    Error (Poll_enabled_not_bool { path; expected; message })
-  | Field_resolution.Present false -> Ok Poll_disabled
-  | Field_resolution.Present true ->
-    (match poll_interval_of_toml ~path ~toml with
-     | Ok config -> Ok (Poll_enabled config)
-     | Error error -> Error error)
+let poll_interval_of_toml ~path ~toml : (poll_config, poll_config_error) result =
+  match Field_resolution.resolve_int toml poll_interval_path with
+  | Field_resolution.Missing ->
+    checked_interval ~path:shipped_source
+      (Shipped_runtime_toml.int (String.concat "." poll_interval_path))
+  | Field_resolution.Type_mismatch { expected; message; _ } ->
+    Error
+      (Poll_interval_invalid
+         { path; detail = Printf.sprintf "expected %s: %s" expected message })
+  | Field_resolution.Present seconds -> checked_interval ~path seconds
 ;;
 
+let poll_config_of_toml ~path ~toml : (poll_config_load, poll_config_error) result =
+  let enabled =
+    match Field_resolution.resolve_bool toml poll_enabled_path with
+    | Field_resolution.Missing ->
+      Ok (Shipped_runtime_toml.bool (String.concat "." poll_enabled_path))
+    | Field_resolution.Present enabled -> Ok enabled
+    | Field_resolution.Type_mismatch { expected; message; _ } ->
+      Error (Poll_enabled_not_bool { path; expected; message })
+  in
+  match enabled with
+  | Error error -> Error error
+  | Ok false -> Ok Poll_disabled
+  | Ok true -> poll_interval_of_toml ~path ~toml |> Result.map (fun config -> Poll_enabled config)
+;;
+
+(* A workspace without the file reads every key from this build's file. *)
 let load_poll_config ~path =
   match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Poll_disabled
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+    poll_config_of_toml ~path ~toml:(Otoml.TomlTable [])
   | exception Unix.Unix_error (code, _, _) ->
     Error (Runtime_toml_unreadable { path; detail = Unix.error_message code })
   | _ ->
@@ -394,7 +408,7 @@ let start ~sw ~env ~state =
         (poll_config_error_to_string error)
     | Ok Poll_disabled ->
       Log.Server.info
-        "slack-lane: poll disabled (slack.poll_enabled absent or false)"
+        "slack-lane: poll disabled (slack.poll_enabled is false)"
     | Ok (Poll_enabled config) ->
       let clock = Eio.Stdenv.clock env in
       Eio.Fiber.fork ~sw (fun () ->

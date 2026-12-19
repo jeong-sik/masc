@@ -46,7 +46,7 @@ let with_temp_dir f =
 ;;
 
 let ps p = Discord_gateway_state.trigger_policy_to_string p
-let default_str = ps G.default_trigger_policy
+let default_str = ps (G.default_trigger_policy ())
 
 let write_file path content =
   Out_channel.with_open_bin path (fun oc -> output_string oc content)

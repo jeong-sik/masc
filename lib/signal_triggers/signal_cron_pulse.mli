@@ -5,7 +5,9 @@ type interval
 (** Seconds between interval pulses. *)
 
 val min_interval : float
-(** 0.01, [MIN_CRON_INTERVAL_SEC]. *)
+(** 0.01, [MIN_CRON_INTERVAL_SEC]. The bridge command line refused
+    [--interval-sec] below 1.0 before it got here; that floor belongs to
+    the command line, not to this loop. *)
 
 val interval : float -> interval option
 (** [None] unless finite and at least {!min_interval}. *)
@@ -24,10 +26,12 @@ type 'e effects = {
   emit : (string * Yojson.Safe.t) list -> (unit, 'e) result;
       (** Delivers one [cron_pulse] signal's fields, without [trigger_kind]
           and [observed_at]. *)
+  delivery_failed : 'e -> unit;
+      (** Called with each [Error] from [emit]; the pulses go on. *)
   wait : float -> unit;  (** Sleeps that many seconds or until stopped. *)
 }
 
-val run : schedule -> 'e effects -> (unit, 'e) result
+val run : schedule -> 'e effects -> unit
 (** Pulses until [stopped ()], reading the effects in the order Python
     called them. Each round:
     - when the interval's next pulse is due on {!effects.monotonic}, emits
@@ -40,5 +44,7 @@ val run : schedule -> 'e effects -> (unit, 'e) result
     - waits until the next interval pulse, at least 0.01 and at most 0.25
       seconds; 0.25 without an interval.
 
-    [tick] counts the pulses of both kinds from 1. The first [Error] from
-    [emit] ends the run with it, as the exception did in Python. *)
+    [tick] counts the pulses of both kinds from 1, delivered or not. A
+    failed delivery goes to {!effects.delivery_failed} and the round goes
+    on: Python's [emit] logged a failure and returned, so one refused
+    delivery never stopped the pulses. *)

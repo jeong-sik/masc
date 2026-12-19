@@ -129,18 +129,18 @@ let test_udp () =
     let listen =
       match text (field "listen" v) with
       | "any" -> S.Udp_payload.Any
-      | _ -> S.Udp_payload.Osc_only (Option.value (text_opt (field "prefix" v)) ~default:"") in
+      | _ -> S.Udp_payload.Osc_only (Option.get (S.Udp_payload.osc_prefix (Option.value (text_opt (field "prefix" v)) ~default:""))) in
     check_signal (text (field "hex" v)) (field "signal" v) (S.Udp_payload.signal listen ~peer (bytes_of "hex" v)))
     (items (field "signal" cases));
   (* Python read a prefix that is not UTF-8 from argv with surrogate
      escapes, so no address started with it. As bytes, "/\xc3" starts
-     "/\xc3\xa9", the address "/é". *)
+     "/\xc3\xa9", the address "/é": such a prefix is refused up front. *)
   let address = "/\xc3\xa9" in
   let packet = address ^ "\000,\000\000\000" in
   Alcotest.(check bool) "UTF-8 prefix keeps it" true
-    (Option.is_some (S.Udp_payload.signal (S.Udp_payload.Osc_only "/\xc3\xa9") ~peer packet));
-  Alcotest.(check bool) "a prefix that is not UTF-8 keeps nothing" true
-    (Option.is_none (S.Udp_payload.signal (S.Udp_payload.Osc_only "/\xc3") ~peer packet))
+    (Option.is_some (S.Udp_payload.signal (S.Udp_payload.Osc_only (Option.get (S.Udp_payload.osc_prefix address))) ~peer packet));
+  Alcotest.(check bool) "a prefix that is not UTF-8 is refused" true
+    (Option.is_none (S.Udp_payload.osc_prefix "/\xc3"))
 
 let test_call () =
   let cases = fixture "call.json" in
@@ -321,6 +321,7 @@ let pulse v =
            t := !t +. cost.(!emits mod Array.length cost);
            incr emits;
            Ok ());
+      delivery_failed = (fun () -> Alcotest.fail "no failed delivery");
       wait =
         (fun step ->
            events := Wait (step, 1) :: !events;
@@ -332,7 +333,7 @@ let pulse v =
     | Some cron, `Null -> S.Cron_pulse.Cron (Result.get_ok (S.Cron.parse cron))
     | None, _ -> S.Cron_pulse.Every (every ())
     | Some cron, _ -> S.Cron_pulse.Cron_and_every (Result.get_ok (S.Cron.parse cron), every ()) in
-  Alcotest.(check (result unit string)) "run ends" (Ok ()) (S.Cron_pulse.run schedule effects);
+  S.Cron_pulse.run schedule effects;
   List.rev
     (List.fold_left (fun packed event ->
        match (event, packed) with
@@ -355,18 +356,24 @@ let test_cron_pulse () =
     (items (field "runs" cases));
   Alcotest.(check (list bool)) "interval bounds" [ false; true; false; false ]
     (List.map (fun s -> Option.is_some (S.Cron_pulse.interval s)) [ 0.0099999; 0.01; Float.nan; Float.infinity ]);
-  (* An error from emit ends the run with it, with no wait after. *)
-  let waits = ref 0 in
+  (* A failed delivery is reported and the pulses go on, each with its tick:
+     Python's emit logged the failure and returned. *)
+  let waits = ref 0 and failed = ref [] in
   let effects =
-    { S.Cron_pulse.stopped = (fun () -> false);
+    { S.Cron_pulse.stopped = (fun () -> !waits >= 3);
       monotonic = (fun () -> Float.of_int !waits);
       local_time = (fun () -> Alcotest.fail "no cron");
-      emit = (fun _ -> Error "delivery failed");
+      emit =
+        (fun fields ->
+           match List.assoc_opt "tick" fields with
+           | Some (`Int tick) -> Error (Printf.sprintf "delivery %d failed" tick)
+           | Some _ | None -> Alcotest.fail "tick");
+      delivery_failed = (fun e -> failed := e :: !failed);
       wait = (fun _ -> incr waits) } in
   let every = Option.get (S.Cron_pulse.interval 1.) in
-  Alcotest.(check (result unit string)) "emit error" (Error "delivery failed")
-    (S.Cron_pulse.run (S.Cron_pulse.Every every) effects);
-  Alcotest.(check int) "waits before the failing pulse" 1 !waits
+  S.Cron_pulse.run (S.Cron_pulse.Every every) effects;
+  Alcotest.(check (list string)) "every failed delivery is reported and the next pulse still comes"
+    [ "delivery 1 failed"; "delivery 2 failed" ] (List.rev !failed)
 
 let () =
   Alcotest.run "signal_triggers_codecs"

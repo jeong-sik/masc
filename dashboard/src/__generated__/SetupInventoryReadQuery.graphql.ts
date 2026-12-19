@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<405c3c9466f1b671dd67fd6ea36ef5bf>>
+ * @generated SignedSource<<8280455071e2ed35b5585601f2276bf7>>
  * @lightSyntaxTransform
  */
 
@@ -31,6 +31,7 @@ export type SetupInventoryReadQuery$data = {
     }>;
     readonly defaultRuntimeId: string | null | undefined;
     readonly integrations: ReadonlyArray<{
+      readonly apiKeyWritable: boolean;
       readonly configuredRuntimeIds: ReadonlyArray<string>;
       readonly credentialKind: SetupCredentialKind | null | undefined;
       readonly displayName: string;
@@ -126,6 +127,13 @@ var v0 = [
             "args": null,
             "kind": "ScalarField",
             "name": "configuredRuntimeIds",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "apiKeyWritable",
             "storageKey": null
           }
         ],
@@ -224,16 +232,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "b426c4ecfe99f46b63afe93ad96363d5",
+    "cacheID": "e5ec26d32ada0512226ac33e8c811ab9",
     "id": null,
     "metadata": {},
     "name": "SetupInventoryReadQuery",
     "operationKind": "query",
-    "text": "query SetupInventoryReadQuery {\n  setupInventory {\n    defaultRuntimeId\n    integrations {\n      integrationId: id\n      displayName\n      protocol\n      origin\n      setupSupport\n      enabled\n      credentialKind\n      configuredRuntimeIds\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n          plan\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query SetupInventoryReadQuery {\n  setupInventory {\n    defaultRuntimeId\n    integrations {\n      integrationId: id\n      displayName\n      protocol\n      origin\n      setupSupport\n      enabled\n      credentialKind\n      configuredRuntimeIds\n      apiKeyWritable\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n          plan\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "be222032fa6accb0f4c41d80f197cf6a";
+(node as any).hash = "2184889e3219a3020ab0a3a43a29e1ae";
 
 export default node;

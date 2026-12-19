@@ -34,8 +34,11 @@ type credential_kind = Credential_env | Credential_file | Credential_inline | Cr
 
 (** One row of [integrations] in {!to_json}. [enabled] and [credential_kind] are
     declared only for a provider in [Runtime_config]; the catalog prototypes and
-    named integrations carry neither. [detail] is the transport, credential
-    location and prototype fields that only the JSON projection sends. *)
+    named integrations carry neither. [api_key_writable] is
+    {!Runtime_setup_credentials.accepts_api_key} for a declared provider and
+    false for the rest, which are not in [runtime.toml] to write a key into.
+    [detail] is the transport, credential location and prototype fields that
+    only the JSON projection sends. *)
 type integration =
   { id : string
   ; display_name : string
@@ -46,6 +49,7 @@ type integration =
   ; verification_supported : bool
   ; enabled : bool option
   ; credential_kind : credential_kind option
+  ; api_key_writable : bool
   ; detail : (string * Yojson.Safe.t) list
   }
 

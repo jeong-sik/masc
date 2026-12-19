@@ -370,6 +370,9 @@ export interface SetupIntegration {
   readonly enabled?: boolean
   readonly credential_kind?: string | null
   readonly configured_runtime_ids?: readonly string[]
+  /** The server writes an API key saved for this row into runtime.toml: a
+   *  declared HTTP provider. A CLI provider signs in through its client. */
+  readonly api_key_writable: boolean
 }
 
 /** One row of the setup inventory's `account_emails`: the email and plan

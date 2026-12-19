@@ -134,6 +134,7 @@ function setupInventoryCodexGql(displayName: string) {
           enabled: true,
           credentialKind: 'FILE',
           configuredRuntimeIds: [],
+          apiKeyWritable: false,
         }],
         accountEmails: [],
       },

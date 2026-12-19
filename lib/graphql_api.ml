@@ -13715,6 +13715,16 @@ let setup_integration_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
             r.configured_runtime_ids)
+      ; Schema.field "apiKeyWritable"
+          ~doc:
+            "Whether an API key saved for this row is written into its \
+             runtime.toml credentials: a declared HTTP provider. A CLI \
+             provider signs in through its client, and an undeclared row has \
+             no runtime.toml entry to write into."
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
+            r.api_key_writable)
       ]
 
 let setup_account_read_typ =

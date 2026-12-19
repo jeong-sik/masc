@@ -301,7 +301,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
             className="btn-primary"
             ref=${register}
             disabled=${saving}
-            onClick=${(e: SyntheticEvent<HTMLButtonElement>) => openKeyForm(e.currentTarget, integrations[0]?.id ?? 'openai')}
+            onClick=${(e: SyntheticEvent<HTMLButtonElement>) => openKeyForm(e.currentTarget, integrations.find((row) => row.api_key_writable)?.id ?? 'openai')}
           >
             + API 키 등록
           </button>

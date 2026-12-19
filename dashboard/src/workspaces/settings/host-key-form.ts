@@ -1,6 +1,8 @@
 /**
  * The form an Admin saves a host provider key with. The provider id is free
- * text: a host key may name a provider runtime.toml does not list yet.
+ * text, and the server writes the key only into a provider runtime.toml
+ * declares as HTTP (the inventory's `api_key_writable`); it refuses any other
+ * id.
  */
 
 import { html } from '../../lib/html'

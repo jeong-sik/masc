@@ -31,6 +31,7 @@ const integration = (id: string, runtimeIds: readonly string[]): SetupIntegratio
   origin: 'runtime_config',
   setup_support: 'existing_binding',
   configured_runtime_ids: runtimeIds,
+  api_key_writable: false,
 })
 
 // The inventory as `Query.setupInventory` sends it.
@@ -44,6 +45,7 @@ const GQL_INTEGRATIONS = [
     enabled: true,
     credentialKind: 'FILE',
     configuredRuntimeIds: [READ_RUNTIME, 'claude_code_ac22e641.claude-sonnet'],
+    apiKeyWritable: false,
   },
   {
     integrationId: 'claude_code_5b7f0c19',
@@ -54,6 +56,7 @@ const GQL_INTEGRATIONS = [
     enabled: true,
     credentialKind: 'FILE',
     configuredRuntimeIds: [NO_ROW_RUNTIME],
+    apiKeyWritable: false,
   },
   {
     integrationId: 'claude_code_9d3a2e70',
@@ -64,6 +67,7 @@ const GQL_INTEGRATIONS = [
     enabled: true,
     credentialKind: 'FILE',
     configuredRuntimeIds: [UNREAD_RUNTIME],
+    apiKeyWritable: false,
   },
 ]
 

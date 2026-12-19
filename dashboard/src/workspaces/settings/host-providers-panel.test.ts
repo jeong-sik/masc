@@ -29,7 +29,7 @@ function graphqlOp(url: string): string | null {
 function gqlIntegration(
   id: string,
   displayName: string,
-  opts: { readonly enabled?: boolean; readonly setupSupport?: string } = {},
+  opts: { readonly enabled?: boolean; readonly setupSupport?: string; readonly apiKeyWritable?: boolean } = {},
 ) {
   return {
     integrationId: id,
@@ -40,6 +40,7 @@ function gqlIntegration(
     enabled: opts.enabled ?? true,
     credentialKind: null,
     configuredRuntimeIds: [],
+    apiKeyWritable: opts.apiKeyWritable ?? true,
   }
 }
 

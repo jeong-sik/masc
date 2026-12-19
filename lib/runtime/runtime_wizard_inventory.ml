@@ -52,6 +52,7 @@ type integration =
   ; verification_supported : bool
   ; enabled : bool option
   ; credential_kind : credential_kind option
+  ; api_key_writable : bool
   ; detail : (string * Yojson.Safe.t) list
   }
 
@@ -70,7 +71,7 @@ let configured_runtime_ids (config : Runtime_schema.config) provider_id =
 ;;
 
 let make_integration config ~id ~display_name ~protocol ~origin ~supported ~verification_supported
-    ?enabled ?credential_kind detail =
+    ~api_key_writable ?enabled ?credential_kind detail =
   let configured = configured_runtime_ids config id in
   let setup_support =
     if not supported then Unsupported
@@ -85,6 +86,7 @@ let make_integration config ~id ~display_name ~protocol ~origin ~supported ~veri
   ; verification_supported
   ; enabled
   ; credential_kind
+  ; api_key_writable
   ; detail
   }
 ;;
@@ -99,6 +101,7 @@ let integration_to_json (row : integration) =
      ; "setup_support", setup_support_json row.setup_support
      ; "verification_support", `String (if row.verification_supported then "response_tool" else "unsupported")
      ; "account_availability_verified", `Bool false
+     ; "api_key_writable", `Bool row.api_key_writable
      ]
      @ (match row.credential_kind with
         | Some kind -> [ "credential_kind", `String (credential_kind_name kind) ]
@@ -146,7 +149,9 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
       let credential = credential_detail_fields ~include_credential_references provider.credentials in
       make_integration config ~id:provider.id ~display_name:provider.display_name
         ~protocol:(Some provider.protocol) ~origin:Runtime_config ~supported
-        ~verification_supported:true ~enabled:provider.enabled
+        ~verification_supported:true
+        ~api_key_writable:(Runtime_setup_credentials.accepts_api_key provider)
+        ~enabled:provider.enabled
         ~credential_kind:(credential_kind_of provider.credentials)
         (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
   in
@@ -171,6 +176,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
       let supported = protocol <> None && task = None in
       Some (make_integration config ~id:entry.id ~display_name:entry.id ~protocol
         ~origin:Agent_core_catalog ~supported ~verification_supported:supported
+        ~api_key_writable:false
         (endpoint_fields entry.base_url
          @ [ "request_path", `String entry.request_path
            ; "requires_api_key", `Bool entry.requires_api_key
@@ -196,6 +202,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
       then None else
       Some (make_integration config ~id ~display_name ~protocol:(Some protocol)
         ~origin:Masc_integration ~supported ~verification_supported:supported
+        ~api_key_writable:false
         (match command with None -> [] | Some command -> [ "command", `String command ])))
   in
   configured @ prototypes @ clients

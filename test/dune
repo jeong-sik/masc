@@ -5954,3 +5954,8 @@
  (name test_patchbay_lamp_watch)
  (modules test_patchbay_lamp_watch)
  (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
+
+(test
+ (name test_keeper_wake_flag)
+ (modules test_keeper_wake_flag)
+ (libraries masc_test_deps))

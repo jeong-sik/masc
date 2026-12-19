@@ -86,6 +86,7 @@ import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import {
   asFiniteNumber,
   asNonEmptyString,
@@ -1932,22 +1933,27 @@ export function BoardTab(props: WorkspaceViewProps) {
         aria-label="게시판 검색"
       />
     `
+    // A phone names the list by its tab above and puts these buttons beside the search.
+    const createFace = createButtonFace(mobile, showCreate, '새 글')
+    const headButtons = html`
+      ${canWriteBoard && html`
+        <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${handleToggleCreatePost}>
+          ${createFace.content}
+        </button>
+      `}
+      <${RefreshButton} onRefresh=${refreshByHand} icon=${refreshIcon(mobile)} />
+    `
     return html`
     <div className="kn-pane-col">
-      <div className="kn-pane-head">
-        <h2 className="kn-pane-title">Board <span className="kn-chip-count">(${foldedFeed.length})</span></h2>
-        <div className="kn-actions">
-          ${canWriteBoard && html`
-            <button type="button" className="btn-primary" onClick=${handleToggleCreatePost}>
-              ${showCreate ? '닫기' : '+ 새 글'}
-            </button>
-          `}
-          <${RefreshButton} onRefresh=${refreshByHand} />
+      ${mobile ? html`<h2 className="sr-only">Board (${foldedFeed.length})</h2>` : html`
+        <div className="kn-pane-head">
+          <h2 className="kn-pane-title">Board <span className="kn-chip-count">(${foldedFeed.length})</span></h2>
+          <div className="kn-actions">${headButtons}</div>
         </div>
-      </div>
+      `}
 
       <div className="kn-filter-bar kn-board-filter-bar">
-        ${mobile && searchField}
+        ${mobile && html`<div className="list-head-row">${searchField}${headButtons}</div>`}
         <div className="kn-toolbar">
           <div className="kn-chips" role="group" aria-label="피드 신호 필터">
             <button

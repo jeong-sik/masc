@@ -666,7 +666,9 @@ describe('workspaces/knowledge', () => {
       const bar = container.querySelector('.kn-board-filter-bar')!
       const select = () => bar.querySelector<HTMLSelectElement>('select.kn-hearth-select')!
       const options = () => [...select().options].map((option) => `${option.value}:${option.textContent!.trim()}`)
-      expect(bar.firstElementChild!.matches('input[type="search"]')).toBe(true)
+      // The search row leads: the search, then the list's buttons.
+      expect(bar.firstElementChild!.matches('.list-head-row')).toBe(true)
+      expect(bar.firstElementChild!.firstElementChild!.matches('input[type="search"]')).toBe(true)
       expect(bar.querySelector('.kn-hearth-strip')).toBeNull()
       expect(options()).toEqual([':전체 Hearth', ...hearths.map(label)])
 

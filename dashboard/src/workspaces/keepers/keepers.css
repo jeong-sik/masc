@@ -2525,15 +2525,6 @@ details[open] > .kp-sub-summary::before {
   order: 1;
 }
 
-.kp-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--mobile-touch-target-min);
-  padding: 0;
-  border-radius: 50%;
-}
-
 .kp-ctx-ring {
   display: inline-flex;
   align-items: center;

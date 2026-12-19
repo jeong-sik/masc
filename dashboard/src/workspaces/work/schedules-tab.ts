@@ -18,7 +18,8 @@ import { html } from '../../lib/html'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
 import type { WorkspaceViewProps } from '../types'
 import { ShellIcon } from '../../shell/icons'
-import { pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import { ScheduleActionDialog, scheduleDialogTrigger, useScheduleReturnFocus, type ScheduleDialog } from './schedule-editor'
 import {
   loadSchedulePage, schedulePageKey, scheduleReadTopics, SCHEDULE_READ_TTL_MS, SCHEDULE_READS,
@@ -262,35 +263,46 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     }
   }
 
+  // A phone names the list by its tab above and puts create and refresh in the
+  // filter row. Pruning finished schedules stays with a wide screen.
+  const mobile = isMobileViewport.value
+  const createFace = createButtonFace(mobile, false, '새 예약')
+  const headButtons = html`
+    ${canWriteSchedules && html`
+      <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} disabled=${busyAction !== null}
+        ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'create' }))}>${createFace.content}</button>
+    `}
+    ${!mobile && canPruneSchedules && html`
+      <button
+        type="button"
+        className="btn-ghost"
+        data-testid="prune-schedules-btn"
+        disabled=${busyAction !== null}
+        ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'prune' }))}
+      >
+        완료된 예약 정리
+      </button>
+    `}
+    <${RefreshButton} onRefresh=${refresh} icon=${refreshIcon(mobile)} />
+  `
+  const syncSlot = html`
+    <div className="wk-pane-status-slot">
+      ${renderWorkSyncPill([{ label: '예약 목록', observation: scheduleObs, late: scheduleLate }])}
+    </div>
+  `
+
   const masterPane = html`
     <div className="wk-pane-col">
-      <div className="wk-pane-head">
-        <h2 className="wk-pane-title"><${ShellIcon} name="layers" size=${17} />예약</h2>
-        <div className="wk-pane-status-slot">
-          ${renderWorkSyncPill([{ label: '예약 목록', observation: scheduleObs, late: scheduleLate }])}
+      ${mobile ? html`<h2 className="sr-only">예약</h2>` : html`
+        <div className="wk-pane-head">
+          <h2 className="wk-pane-title"><${ShellIcon} name="layers" size=${17} />예약</h2>
+          ${syncSlot}
+          <div className="wk-actions">${headButtons}</div>
         </div>
-        <div className="wk-actions">
-          ${canWriteSchedules && html`
-            <button type="button" className="btn-primary" disabled=${busyAction !== null}
-              ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'create' }))}>+ 새 예약</button>
-          `}
-          ${canPruneSchedules && html`
-            <button
-              type="button"
-              className="btn-ghost"
-              data-testid="prune-schedules-btn"
-              disabled=${busyAction !== null}
-              ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'prune' }))}
-            >
-              완료된 예약 정리
-            </button>
-          `}
-          <${RefreshButton} onRefresh=${refresh} />
-        </div>
-      </div>
+      `}
 
       <div className="wk-filter-bar">
-        <div className="wk-filter-row">
+        <div className=${mobile ? 'list-head-row' : 'wk-filter-row'}>
           <div className="wk-chips wk-schedule-switch" role="group" aria-label="예약 범위 필터">
             <button
               type="button"
@@ -318,7 +330,9 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             <option value="">모든 대상</option>
             ${[...keeperTargets].sort().map(name => html`<option key=${name} value=${name}>${name}</option>`)}
           </select>
+          ${mobile && headButtons}
         </div>
+        ${mobile && syncSlot}
       </div>
 
       ${sourceAlert('예약 목록', scheduleObs)}

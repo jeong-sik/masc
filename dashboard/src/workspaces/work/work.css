@@ -446,6 +446,31 @@
   overflow: hidden;
 }
 
+/* A phone shows a list's sync state on a line of its own above the list,
+   and only while there is one. The section heads of a detail keep theirs. */
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  :is(.wk-filter-bar, .wk-pane-col) > .wk-pane-status-slot {
+    justify-content: flex-start;
+
+    &:empty {
+      display: none;
+    }
+  }
+
+  /* In the pane column the slot would grow down as it grows sideways in a
+     head, and push the list away. */
+  .wk-pane-col > .wk-pane-status-slot {
+    flex: none;
+    padding: var(--sp-2) var(--sp-3) 0;
+  }
+
+  /* Schedules has no search: its Keeper picker takes the room a search would. */
+  .list-head-row > .wk-schedule-keeper {
+    flex: 1 1 0;
+    min-width: 4.5rem;
+  }
+}
+
 .wk-status-pill {
   display: inline-flex;
   align-items: center;

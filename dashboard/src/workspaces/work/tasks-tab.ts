@@ -41,7 +41,8 @@ import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
+import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import { renderWorkSyncPill, sourceAlert, useWorkRefresh } from './work-read'
 import {
   callMcpToolViaCore,
@@ -825,21 +826,31 @@ export function TasksTab(props: TasksTabProps) {
     { label: '실행 Task', observation: executionObs, late: executionLate, retained: execution?.retained },
   ])
 
+  // A phone names the list by its tab above and puts these buttons in the search row.
+  const mobile = isMobileViewport.value
+  const createFace = createButtonFace(mobile, showCreateTask, '새 Task')
+  const headButtons = html`
+    ${canWriteTasks && html`<button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreateTask((v) => !v)}>${createFace.content}</button>`}
+    <${RefreshButton} onRefresh=${() => loadTaskSources('manual')} icon=${refreshIcon(mobile)} />
+  `
+  const syncSlot = html`
+    <div className="wk-pane-status-slot" data-testid="tasks-sync-slot">
+      ${tasksSyncPill}
+    </div>
+  `
+
   const masterPane = html`
     <div className="wk-pane-col">
-      <div className="wk-pane-head">
-        <h2 className="wk-pane-title">Tasks</h2>
-        <div className="wk-pane-status-slot" data-testid="tasks-sync-slot">
-          ${tasksSyncPill}
+      ${mobile ? html`<h2 className="sr-only">Tasks</h2>` : html`
+        <div className="wk-pane-head">
+          <h2 className="wk-pane-title">Tasks</h2>
+          ${syncSlot}
+          <div className="wk-actions">${headButtons}</div>
         </div>
-        <div className="wk-actions">
-          ${canWriteTasks && html`<button type="button" className="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 Task'}</button>`}
-          <${RefreshButton} onRefresh=${() => loadTaskSources('manual')} />
-        </div>
-      </div>
+      `}
 
       <div className="wk-filter-bar">
-        <div className="wk-filter-row">
+        <div className=${mobile ? 'list-head-row' : 'wk-filter-row'}>
           <select
             className="ap-select"
             data-testid="tasks-status-filter"
@@ -854,12 +865,14 @@ export function TasksTab(props: TasksTabProps) {
           <input
             type="search"
             className="wk-input wk-filter-search"
-            placeholder="Task 제목, ID, 담당 Keeper, Goal ID 검색…"
+            placeholder=${mobile ? 'Task 검색' : 'Task 제목, ID, 담당 Keeper, Goal ID 검색…'}
             value=${query}
             onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
             aria-label="Task 검색"
           />
+          ${mobile && headButtons}
         </div>
+        ${mobile && syncSlot}
       </div>
 
       ${canWriteTasks && showCreateTask && html`

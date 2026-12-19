@@ -15,11 +15,13 @@
  *
  * The button is always as wide as the wider of its two labels (see
  * `.refresh-btn` in primitives.css): the toolbar holds still when the label
- * changes.
+ * changes. Given an icon it is a square icon button instead: the label is its
+ * name, and a spinner takes the icon's place while a read is out.
  */
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { preventRepeatedEnter } from '../../lib/keyboard'
+import { InlineSpinner } from '../common/inline-spinner'
 
 export interface RefreshButtonProps {
   /** Starts the read. Its promise ends when the read does, whatever the
@@ -36,6 +38,9 @@ export interface RefreshButtonProps {
   /** A read that would discard edits asks first. Opening the dialog does
    *  not start the busy timer. The caller owns the confirmed read. */
   readonly openConfirmation?: () => void
+  /** Drawn in place of the label, for a row with no room for words (a
+   *  phone's list head). The label stays the button's accessible name. */
+  readonly icon?: ReactNode
 }
 
 const DEFAULT_LABEL = '새로고침'
@@ -65,7 +70,8 @@ export function RefreshButton(props: RefreshButtonProps) {
   }, [])
 
   const label = props.label ?? DEFAULT_LABEL
-  const name = props.targetLabel ? `${props.targetLabel} ${label}` : props.label
+  const iconOnly = props.icon !== undefined
+  const name = props.targetLabel ? `${props.targetLabel} ${label}` : iconOnly ? label : props.label
   const shownBusy = busy || props.reading === true
 
   const press = async () => {
@@ -87,13 +93,13 @@ export function RefreshButton(props: RefreshButtonProps) {
   return html`
     <button
       type="button"
-      className="btn-ghost refresh-btn"
+      className=${iconOnly ? 'btn-ghost refresh-btn refresh-btn--icon' : 'btn-ghost refresh-btn'}
       aria-busy=${shownBusy}
       aria-label=${shownBusy && name ? `${name} · ${REFRESH_BUSY_LABEL}` : name}
       aria-haspopup=${props.openConfirmation ? 'dialog' : undefined}
       title=${shownBusy ? REFRESH_AGAIN_HINT : undefined}
-      data-label=${label}
-      data-busy-label=${REFRESH_BUSY_LABEL}
+      data-label=${iconOnly ? undefined : label}
+      data-busy-label=${iconOnly ? undefined : REFRESH_BUSY_LABEL}
       onKeyDown=${props.openConfirmation ? preventRepeatedEnter : undefined}
       onClick=${(event: MouseEvent<HTMLButtonElement>) => {
         if (!props.openConfirmation) return void press()
@@ -101,7 +107,9 @@ export function RefreshButton(props: RefreshButtonProps) {
         props.openConfirmation()
       }}
     >
-      ${shownBusy ? REFRESH_BUSY_LABEL : label}
+      ${iconOnly
+        ? (shownBusy ? html`<${InlineSpinner} size="sm" tone="muted" />` : props.icon)
+        : (shownBusy ? REFRESH_BUSY_LABEL : label)}
     </button>
   `
 }

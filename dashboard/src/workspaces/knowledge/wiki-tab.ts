@@ -53,7 +53,8 @@ import { VirtualList } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
 import { formatRelativeTime } from '../../lib/format-time'
 import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
-import { pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
 import { WikiPageDetail, wikiPageDetailData, wikiPageDetailInlineFragment, wikiPageDetailQuery } from './wiki-page-detail'
 import { WikiSearchResults } from './wiki-search-results'
@@ -724,6 +725,9 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   const activeFilters = Number(Boolean(tagFilter)) + Number(Boolean(sourceFilter)) + Number(sort !== 'updated')
   const pageCount = wikiIndex?.pagesTotal ?? '—'
 
+  // A phone's head row has room for the view picker and two icons.
+  const mobile = isMobileViewport.value
+  const createFace = createButtonFace(mobile, false, '새 페이지')
   const masterPane = html`
     <div className="kn-pane-col">
       <div className="kn-pane-head kn-wiki-head">
@@ -734,8 +738,8 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           ${canReadDiagnostics && html`<option value="log">Log</option>`}
         </select>
         <div className="kn-actions">
-          ${!editLocked && html`<button type="button" className="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}
-          <${RefreshButton} targetLabel="Wiki 목록" onRefresh=${refreshByHand} />
+          ${!editLocked && html`<button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} data-opens-detail onClick=${startNewPage}>${createFace.content}</button>`}
+          <${RefreshButton} targetLabel="Wiki 목록" onRefresh=${refreshByHand} icon=${refreshIcon(mobile)} />
         </div>
       </div>
 

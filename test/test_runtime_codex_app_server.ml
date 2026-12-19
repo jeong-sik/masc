@@ -3183,7 +3183,8 @@ let test_usage_frames_report_the_thread_count_before_a_usage_limit_ends_the_turn
       fail "a counted frame was read as a fill"
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
-    | Usage_windows_reported _ | Compaction_observed | Turn_finished _ -> ()
+    | Usage_windows_reported _ | Compaction_observed | Pre_tool_hook_run_finished _
+    | Turn_finished _ -> ()
   in
   with_fixture
     [ init_result; account_chatgpt; thread_result; turn_result
@@ -3910,7 +3911,8 @@ let test_rate_limit_updates_are_reported_without_changing_the_turn () =
     | Runtime_codex_app_server.Usage_windows_reported report -> reports := report :: !reports
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
-    | Usage_reported _ | Compaction_observed | Turn_finished _ -> ()
+    | Usage_reported _ | Compaction_observed | Pre_tool_hook_run_finished _
+    | Turn_finished _ -> ()
   in
   with_fixture
     [ init_result; account_chatgpt; thread_result; turn_result; readable; unreadable

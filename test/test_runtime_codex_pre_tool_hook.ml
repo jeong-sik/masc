@@ -414,10 +414,12 @@ let read_hook ?(hook = hook) config =
       hook)
 ;;
 
-let run_turn ?on_context_submission config =
+let run_turn ?on_context_submission ?on_stream_event ?probe_mcp_server config =
   Eio_main.run (fun env ->
     Client.run_turn
       ?on_context_submission
+      ?on_stream_event
+      ?probe_mcp_server
       ~thread:Client.Ephemeral
       ~mgr:(Eio.Stdenv.process_mgr env)
       ~clock:(Eio.Stdenv.clock env)
@@ -591,6 +593,75 @@ let test_hook_needs_a_home_prepared_to_ask_first () =
     check (list string) "the client was not started" [] (fixture.argv ()))
 ;;
 
+let hook_completed ?(thread = "thread-1") ?(event = "preToolUse") status =
+  Yojson.Safe.to_string
+    (`Assoc
+       [ "method", `String "hook/completed"
+       ; ( "params"
+         , `Assoc
+             [ "threadId", `String thread
+             ; "turnId", `String "turn-1"
+             ; "run", `Assoc [ "eventName", `String event; "status", `String status ]
+             ] )
+       ])
+;;
+
+(* A turn reports how each run of this thread's pre-tool hook ended, and
+   nothing for a run of another thread or event or for a frame it cannot
+   read. The probe server goes in as an override of its own. *)
+let test_hook_runs_and_the_probe_server () =
+  with_directory (fun directory ->
+    let home = home_of ~directory Home.Asks_first in
+    let fixture =
+      fixture
+        ~directory
+        (turn_steps (reply 4 trusted_listing)
+         @ [ Read
+           ; Reply thread_reply
+           ; Read
+           ; Reply (reply 5 (`Assoc [ "turn", `Assoc [ "id", `String "turn-1" ] ]))
+           ; Reply (hook_completed "blocked")
+           ; Reply (hook_completed "completed")
+           ; Reply (hook_completed "odd")
+           ; Reply (hook_completed ~thread:"thread-2" "blocked")
+           ; Reply (hook_completed ~event:"sessionStart" "completed")
+           ; Reply {|{"method":"hook/completed","params":{"threadId":"thread-1"}}|}
+           ; Reply item_completed
+           ; Reply turn_completed
+           ])
+    in
+    let config =
+      { (config ~cli_path:fixture.cli_path ~home) with pre_tool_hook = Some trusted_hook }
+    in
+    let probe : Client.probe_mcp_server =
+      { probe_command = {|/opt/probe "x"|}; probe_args = [ "--log"; "/tmp/a b" ] }
+    in
+    let runs = ref [] in
+    (match
+       run_turn
+         ~on_stream_event:(function
+           | Client.Pre_tool_hook_run_finished run_end -> runs := run_end :: !runs
+           | _ -> ())
+         ~probe_mcp_server:probe
+         config
+     with
+     | Ok _ -> ()
+     | Error error -> fail (Client.error_to_string error));
+    check bool "each run of this thread's pre-tool hook, in order" true
+      (List.rev !runs
+       = [ Client.Hook_run_blocked
+         ; Client.Hook_run_completed
+         ; Client.Hook_run_end_unrecognized "odd"
+         ]);
+    check bool "the probe server is given under the client's name for it" true
+      (List.mem
+         {|mcp_servers.masc_probe={command="/opt/probe \"x\"",args=["--log","/tmp/a b"]}|}
+         (fixture.argv ()));
+    refused_as "a probe server without a hook"
+      "a probe MCP server is attached only under a pre-tool hook"
+      (run_turn ~probe_mcp_server:probe { config with pre_tool_hook = None }))
+;;
+
 let admission ?(thread = Client.Ephemeral) config =
   Eio_main.run (fun env ->
     Client.validate_turn
@@ -660,6 +731,8 @@ let () =
             test_turn_stops_when_the_listing_cannot_be_had
         ; test_case "reading stops when the hook is not listed as given" `Quick
             test_reading_stops_when_the_hook_is_not_listed_as_given
+        ; test_case "hook runs are reported and the probe server is given" `Quick
+            test_hook_runs_and_the_probe_server
         ; test_case "a hook needs a home prepared to ask first" `Quick
             test_hook_needs_a_home_prepared_to_ask_first
         ; test_case "where a hook is admitted" `Quick test_hook_admission

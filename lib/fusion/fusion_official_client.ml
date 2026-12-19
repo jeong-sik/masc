@@ -601,6 +601,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
            on_usage !observed_usage
          | Usage_reported {frame=Context_window_filled _; _} -> counter_replaced := true
          | Runtime_codex_app_server.Compaction_observed | Runtime_codex_app_server.Turn_started _
+         | Runtime_codex_app_server.Pre_tool_hook_run_finished _
          | Runtime_codex_app_server.Text_delta _ | Runtime_codex_app_server.Thinking_delta _
          | Runtime_codex_app_server.Text_completed _ | Runtime_codex_app_server.Thinking_completed _
          | Runtime_codex_app_server.Media_output _

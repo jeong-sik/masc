@@ -313,12 +313,27 @@
   font-weight: 600;
 }
 
+/* A row is one line of the five columns, cut at its height. */
 .v2-logs-row {
+  height: 34px;
+  min-width: 520px;
+  overflow: hidden;
   border-bottom: 1px solid var(--line-1);
+  cursor: pointer;
 }
 
 .v2-logs-row:hover {
   background: var(--bg-3);
+}
+
+/* A phone lays a row out on three lines (time, kind and level; module; message), each
+   cut to one line, and the row fits the screen's width. */
+@media (max-width: 767px) {
+  .v2-logs-row {
+    height: auto;
+    min-width: 0;
+    min-height: var(--mobile-touch-target-min);
+  }
 }
 
 .v2-logs-head-actions {
@@ -1238,8 +1253,9 @@ body[data-resizing="row"] {
 
 /* Logs inline wrap & expanded rows */
 .v2-logs-row--wrap {
-  height: auto !important;
+  height: auto;
   min-height: 34px;
+  overflow: visible;
   align-items: start;
 }
 

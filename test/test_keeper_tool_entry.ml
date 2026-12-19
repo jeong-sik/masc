@@ -366,7 +366,7 @@ let test_a_history_read_adds_the_writers_of_its_lines () =
   let person =
     match Authz_types.User_id.of_string "alice" with
     | Ok person -> person
-    | Error (_ : Authz_types.User_id.error) -> fail "the fixture user id"
+    | Error error -> fail (Authz_id.error_to_string error)
   in
   let delivery_key =
     match Keeper_chat_delivery_identity.Request_id.of_string "history-line" with

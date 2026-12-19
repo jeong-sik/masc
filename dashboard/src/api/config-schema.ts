@@ -64,9 +64,10 @@ export type ConfigEntity =
       readonly kind: 'binding'
       readonly provider: string
       readonly model: string
-      /** The `[models.X]` table the runtime builds `model` from: `model`
-       *  itself, or the table whose `efforts` expand into it. Null when the
-       *  server could not parse the runtime config or no table makes it. */
+      /** The `[models.X]` table of the models the runtime built from this
+       *  binding table; with `efforts`, those of its expanded ids. Null when
+       *  the server could not parse the runtime config or the table names
+       *  no declared model. */
       readonly model_table: string | null
     }
 

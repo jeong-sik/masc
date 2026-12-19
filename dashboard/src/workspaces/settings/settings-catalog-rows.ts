@@ -13,9 +13,10 @@ export type CatalogKey = `model:${string}` | `provider:${string}`
 
 type BindingEntity = Extract<ConfigEntity, { kind: 'binding' }>
 
-/** The model row a binding stands in: the `[models.X]` table the runtime
- *  builds its model from, so `[zai.glm-5-low]` stands with `glm-5`. One the
- *  server could not place stands in a row of its own key. */
+/** The model row a binding stands in: the `[models.X]` table of the models
+ *  the runtime built from it, so `[zai.glm-5-low]` stands with `glm-5` and
+ *  `[zai.solo] efforts = ["low"]` with `solo-low`. One the server could not
+ *  place stands in a row of its own key. */
 function bindingRowId(entity: BindingEntity): string {
   return entity.model_table ?? entity.model
 }

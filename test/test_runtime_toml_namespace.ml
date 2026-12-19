@@ -266,6 +266,22 @@ max-concurrent = 2
   Alcotest.(check (option int)) "binding-only policy is preserved" (Some 2)
     second.max_concurrent
 
+let test_a_binding_remembers_the_table_it_was_read_from () =
+  let config = parse_config
+    (shared_model ^ shared_providers ^ {|[model_sets.codex]
+models = ["sol"]
+[second.sol]
+max-concurrent = 2
+|}) in
+  let table_of provider =
+    (List.find (fun (b : Runtime_schema.binding) -> b.provider_id = provider)
+       config.bindings).table_key
+  in
+  Alcotest.(check (option string)) "an explicit table names its key" (Some "sol")
+    (table_of "second");
+  Alcotest.(check (option string)) "a model set binding has no table" None
+    (table_of "first")
+
 let test_invalid_model_sets_are_refused () =
   List.iter
     (fun (path, text) ->
@@ -770,6 +786,8 @@ let () =
             test_generated_bindings_materialize_and_route
         ; Alcotest.test_case "explicit binding overrides a set default" `Quick
             test_explicit_binding_overrides_a_set_default
+        ; Alcotest.test_case "a binding remembers the table it was read from" `Quick
+            test_a_binding_remembers_the_table_it_was_read_from
         ; Alcotest.test_case "invalid model sets are refused" `Quick
             test_invalid_model_sets_are_refused
         ; Alcotest.test_case "parameterized effort on models and bindings" `Quick

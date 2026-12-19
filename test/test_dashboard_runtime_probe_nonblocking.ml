@@ -267,6 +267,7 @@ let fanout_model =
 let fanout_binding ~provider_id ~is_default =
   { Runtime_schema.provider_id
   ; model_id = "qwen"
+  ; table_key = Some "qwen"
   ; enabled = true
   ; is_default
   ; wizard_default = false

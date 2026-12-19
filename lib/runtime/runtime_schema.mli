@@ -427,6 +427,10 @@ val cache_retention_of_string : string -> cache_retention option
 type binding =
   { provider_id : string
   ; model_id : string
+  ; table_key : string option
+    (** The [[<provider>.<table_key>]] table this binding was read from.
+        [efforts] there expand [model_id] ([wide] into [wide-low]); the key
+        stays. [None] for a binding a model set made, which has no table. *)
   ; enabled : bool
     (** Whether this provider x model binding may be materialized. Omitted
         [enabled] in TOML defaults to [true]. *)

@@ -124,10 +124,13 @@ type entity =
       { provider : string
       ; model : string
       ; model_table : string option
-        (** The [[models.<table>]] the runtime builds [model] from: itself,
-            or the table whose [efforts] expand into it ([base] for
-            [base-low]). [None] when the file's runtime config does not
-            parse or names no such model. *)
+        (** The [[models.<table>]] of the models this binding table serves:
+            the runtime's own bindings decide it, so a key the file names by
+            an expanded id ([base-low]) and a key whose [efforts] reach
+            models of another table both stand with the right table. A
+            table whose bindings reach several model tables names the table
+            of its first binding. [None] when its bindings name no declared
+            model or the file's runtime config does not parse. *)
       }
   | Lane of string
   | Exact_lane of string

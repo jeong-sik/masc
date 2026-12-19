@@ -754,19 +754,35 @@ let collect_provider_ids_union (texts : string list) : (string, unit) Hashtbl.t 
   union
 ;;
 
-(* Each model id the runtime builds from the file, mapped to the
-   [[models.X]] table it comes from, the table ids themselves included. A
-   file whose runtime config does not parse maps nothing. *)
-let model_tables_of_text (raw_text : string) : (string, string) Hashtbl.t =
+(* Each binding table ([[<provider>.<key>]]) the runtime reads from the
+   file, mapped to the [[models.X]] table of the models its bindings serve.
+   [efforts] in a binding table expand its key ([foo] into [foo-low]), and
+   those models may come from another table than the key names, so the map
+   follows the bindings the runtime built. A table whose bindings reach
+   several model tables maps to the table of its first binding. A table
+   whose bindings name no declared model maps nothing, and neither does a
+   file whose runtime config does not parse. *)
+let model_tables_of_text (raw_text : string) : (string * string, string) Hashtbl.t =
   let tables = Hashtbl.create 64 in
   (match Runtime_toml.parse_string raw_text with
    | Error (_ : Runtime_toml.parse_error list) -> ()
    | Ok (cfg : Runtime_schema.config) ->
+     let model_table = Hashtbl.create 64 in
      List.iter
-       (fun (spec : Runtime_schema.model_spec) ->
-          Hashtbl.replace tables spec.table_id spec.table_id;
-          Hashtbl.replace tables spec.id spec.table_id)
-       cfg.models);
+       (fun (spec : Runtime_schema.model_spec) -> Hashtbl.replace model_table spec.id spec.table_id)
+       cfg.models;
+     List.iter
+       (fun (binding : Runtime_schema.binding) ->
+          match binding.table_key, Hashtbl.find_opt model_table binding.model_id with
+          | Some key, Some table ->
+            let source = binding.provider_id, key in
+            if not (Hashtbl.mem tables source) then Hashtbl.add tables source table
+          (* A model set made this binding; no table of the file names it. *)
+          | None, (Some _ | None)
+          (* A binding to an undeclared model serves no model table; loading
+             refuses that file (validate_no_dangling_bindings). *)
+          | Some _, None -> ())
+       cfg.bindings);
   tables
 ;;
 
@@ -789,7 +805,7 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~model_
     | pid :: mid :: _
       when known_provider_mem known_provider_ids (String.lowercase_ascii pid)
            && not (String.equal mid "") ->
-      ( Binding { provider = pid; model = mid; model_table = Hashtbl.find_opt model_tables mid }
+      ( Binding { provider = pid; model = mid; model_table = Hashtbl.find_opt model_tables (pid, mid) }
       , provider_title pid
       , None )
     | pid :: _ when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->

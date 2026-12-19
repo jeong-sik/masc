@@ -106,7 +106,7 @@ the product.
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 18 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
 | `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 79 |
-| `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result | 93 |
+| `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result; `lib/runtime/runtime_execution.ml` asks which runtime client may take a run whose tools are all MASC's | 93 |
 | `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) | 42 |
 | `radio_clock` | `proofs/radio_clock/RadioClockLaws.v` | `lib/radio_clock_laws/radio_clock_laws.{ml,mli}` | `lib/radio_clock_wire/radio_clock_wire.ml`, run as `masc-radio-decide` (`bin/masc_radio_decide.ml`). The radio worker does not ask it yet; it starts to in a later part of stage 1 of the [radio core RFC](../docs/rfc/RFC-the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state.md#6-이주-순서) | 22 |
 | `group_membership` | `proofs/group_membership/GroupMembershipLaws.v` | `lib/group_membership_laws/group_membership_laws.{ml,mli}` | `lib/keeper/keeper_turn_up_config_persistence.ml` picks the group keeper_up and the Keeper declaration commit check under the group config lock | 14 |
@@ -1207,11 +1207,14 @@ and saves the patch after the host has read it and before the result goes out.
 
 ### Which runtime client runs a walk
 
-The Runtime part of `PatchWalkLaws.v` is a proof-only model for
-`docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md`. No OCaml code
-calls it yet. A tool that a runtime client brings itself is in one of four
-states for a run: off, asked, session or unasked. A call is of a tool MASC
-supplies or of a tool of the client's own. `walk_hook` allows a supplied
+The Runtime part of `PatchWalkLaws.v` is for
+`docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md`. `walk_hook` and
+`admits_walk` are extracted, and what a client does with a call is a
+proof-only model. `Runtime_execution.own_tools_closed` calls `admits_walk`.
+No OCaml code calls `walk_hook` yet. A tool that a runtime client brings
+itself is in one of four states for a run: off, asked, session or unasked.
+A call is of a tool MASC supplies or of a tool of the client's own.
+`walk_hook` allows a supplied
 tool the stage holds and refuses every other call, a tool of the client's
 own without reading its name
 (`the_walk_hook_allows_exactly_what_the_stage_holds`). `admits_walk` admits
@@ -1236,7 +1239,11 @@ The model takes each tool's state as given and speaks of calls only. These
 are outside the proof: reading the states from the client that runs, that
 the hook can tell a supplied tool's call from a call of the client's own,
 that a session tool stays inside its session, and what a client keeps or
-starts outside the calls of a run. Which lane candidate runs a walk is
+starts outside the calls of a run. `Runtime_execution` does not list a
+client's tools: it hands `admits_walk` one entry that stands for every
+tool of the client's own but its session tools, asked when it reads each
+of them as off or asked and unasked otherwise. The answer is the client's
+only when that reading is right. Which lane candidate runs a walk is
 decided in OCaml and is not modelled here.
 
 ### Failure progress

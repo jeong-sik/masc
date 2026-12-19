@@ -181,6 +181,26 @@ val create :
     without a ControlMaster socket. Relative identity
     and known-hosts paths resolve against [base_path]. *)
 
+val secret_env_for_keeper :
+  base_path:string ->
+  keeper_name:string ->
+  endpoint:Exec_ssh_endpoint.t ->
+  ((string * string) list, string) result
+(** The Keeper's secret env
+    ({!Keeper_secret_projection.env_entries_for_keeper}) whose names
+    [endpoint] lists in [env_allowlist], less the names the wire refuses and
+    the GitHub token names. A secret store that cannot be read is
+    [Error "remote_ssh_secret_env_unreadable: ..."]. *)
+
+val with_secret_env :
+  (string * string) list ->
+  Masc_exec.Sandbox_target.runner ->
+  Masc_exec.Sandbox_target.runner
+(** [with_secret_env secret_env runner] runs each command with [secret_env]
+    under the env the command sets itself: a name the command sets keeps the
+    command's value. The runner's own per-frame names
+    ({!Keeper_sandbox_remote.injected_env}) still replace both. *)
+
 val sandbox_endpoint :
   base_path:string ->
   workspace_root:string ->

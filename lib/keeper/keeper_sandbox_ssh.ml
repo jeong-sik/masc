@@ -465,6 +465,52 @@ let create ?ssh_bin ~base_path ~keeper_name
        openssh)
 ;;
 
+(* A Keeper's secret env reaches an endpoint only under a name that endpoint
+   declares in [env_allowlist]: the endpoint's shim admits request env by the
+   same list and drops the rest, so a value it would drop is not sent at all.
+   A name the wire refuses ({!Exec_ssh_protocol.denylisted_env_name}) is
+   dropped as it is for a command's own env. A GitHub token name is dropped
+   too: each Keeper acts as its own GitHub login ([GH_CONFIG_DIR]), the rule
+   the shim applies to an endpoint's [env_file]. *)
+let admitted_secret_name ~(endpoint : Exec_ssh_endpoint.t) name =
+  List.mem name endpoint.env_allowlist
+  && (not (Exec_ssh_protocol.denylisted_env_name name))
+  && not (List.mem name Exec_ssh_protocol.github_token_env_names)
+;;
+
+let secret_env_for_keeper ~base_path ~keeper_name
+    ~(endpoint : Exec_ssh_endpoint.t) =
+  match Keeper_secret_projection.env_entries_for_keeper ~base_path ~keeper_name with
+  | Error detail ->
+    Error (Printf.sprintf "remote_ssh_secret_env_unreadable: %s" detail)
+  | Ok entries ->
+    Ok (List.filter (fun (name, _) -> admitted_secret_name ~endpoint name) entries)
+;;
+
+let env_entry_name entry =
+  match String.index_opt entry '=' with
+  | Some separator -> String.sub entry 0 separator
+  | None -> entry
+;;
+
+(* The secrets are the command's defaults, not the runner's: a name the
+   command sets itself ([NAME=value cmd]) keeps that value, as it does on the
+   host lane, and the names the runner injects for every frame still replace
+   both there. *)
+let with_secret_env secret_env (runner : Masc_exec.Sandbox_target.runner)
+    : Masc_exec.Sandbox_target.runner =
+  fun ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~argv ~env ~cwd ->
+  let named = Array.to_list (Array.map env_entry_name env) in
+  let defaults =
+    List.filter_map
+      (fun (name, value) ->
+        if List.mem name named then None else Some (name ^ "=" ^ value))
+      secret_env
+  in
+  runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~argv
+    ~env:(Array.append (Array.of_list defaults) env) ~cwd
+;;
+
 let sandbox_endpoint ~base_path ~workspace_root (endpoint : Exec_ssh_endpoint.t)
     : Masc_exec.Sandbox_target.ssh_endpoint =
   { name = endpoint.name

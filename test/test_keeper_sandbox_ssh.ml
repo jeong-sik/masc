@@ -198,6 +198,102 @@ let make_runner ~base_path ~ssh_bin =
   | Error error -> fail error
 ;;
 
+(* A Keeper's secret env is the only value an SSH command carries that the
+   server reads from the secret store, so which names cross is the boundary:
+   those the endpoint lists, the Keeper's value over the shared one, never a
+   name the wire refuses and never a GitHub token name. *)
+let test_secret_env_admits_only_names_the_endpoint_lists () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = temp_dir () in
+  let set scope name value =
+    match
+      Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:"keeper-a"
+        ~scope ~name ~value
+    with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  set Keeper_secret_projection.Shared_secret "SHARED_VALUE" "from-base";
+  set Keeper_secret_projection.Shared_secret "BOTH_SCOPES" "from-base";
+  set Keeper_secret_projection.Keeper_secret "BOTH_SCOPES" "from-keeper";
+  set Keeper_secret_projection.Keeper_secret "UNLISTED" "stays-home";
+  set Keeper_secret_projection.Keeper_secret "LD_PRELOAD" "/never/crosses.so";
+  set Keeper_secret_projection.Keeper_secret "GH_TOKEN" "one-identity-for-all";
+  let listing =
+    { endpoint with
+      env_allowlist = [ "SHARED_VALUE"; "BOTH_SCOPES"; "LD_PRELOAD"; "GH_TOKEN" ]
+    }
+  in
+  match
+    Keeper_sandbox_ssh.secret_env_for_keeper ~base_path ~keeper_name:"keeper-a"
+      ~endpoint:listing
+  with
+  | Error detail -> fail detail
+  | Ok secret_env ->
+    let value name = List.assoc_opt name secret_env in
+    check (option string) "a listed shared value crosses" (Some "from-base")
+      (value "SHARED_VALUE");
+    check (option string) "the Keeper's value replaces the shared one"
+      (Some "from-keeper") (value "BOTH_SCOPES");
+    check (option string) "an unlisted name stays on this host" None
+      (value "UNLISTED");
+    check (option string) "a name the wire refuses never crosses" None
+      (value "LD_PRELOAD");
+    check (option string) "a GitHub token name never crosses" None
+      (value "GH_TOKEN")
+;;
+
+(* The secret is the command's default: [NAME=value cmd] keeps its own value
+   for that name, as on the host lane. *)
+let test_a_commands_own_value_wins_over_a_secret () =
+  let seen = ref [||] in
+  let runner : Masc_exec.Sandbox_target.runner =
+    fun ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env ~cwd:_ ->
+    seen := env;
+    Masc_exec.Sandbox_target.Ran
+      { status = Unix.WEXITED 0; stdout = ""; stderr = ""; output_files = None }
+  in
+  let wrapped =
+    Keeper_sandbox_ssh.with_secret_env
+      [ "OWN_AND_SECRET", "from-secret"; "SECRET_ONLY", "from-secret" ]
+      runner
+  in
+  ignore
+    (wrapped ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
+       ~argv:[ "true" ] ~env:[| "OWN_AND_SECRET=from-command" |] ~cwd:None
+      : Masc_exec.Sandbox_target.run_outcome);
+  let entries = Array.to_list !seen in
+  check bool "the command's own value is sent" true
+    (List.mem "OWN_AND_SECRET=from-command" entries);
+  check bool "the secret does not replace it" false
+    (List.mem "OWN_AND_SECRET=from-secret" entries);
+  check bool "a secret the command does not set is sent" true
+    (List.mem "SECRET_ONLY=from-secret" entries)
+;;
+
+let test_an_unreadable_secret_store_is_refused () =
+  let base_path = temp_dir () in
+  let keeper_root =
+    Keeper_secret_projection.secret_root ~base_path ~keeper_name:"keeper-a"
+  in
+  let rec make_dir path =
+    if not (Sys.file_exists path) then (
+      make_dir (Filename.dirname path);
+      Unix.mkdir path 0o700)
+  in
+  make_dir keeper_root;
+  (* [env] must be a directory of one file per name. *)
+  save (Filename.concat keeper_root "env") "NOT_A_DIRECTORY=1\n";
+  match
+    Keeper_sandbox_ssh.secret_env_for_keeper ~base_path ~keeper_name:"keeper-a"
+      ~endpoint
+  with
+  | Ok _ -> fail "an unreadable secret store gave a secret env"
+  | Error detail ->
+    check bool "the refusal names the secret store" true
+      (String.starts_with ~prefix:"remote_ssh_secret_env_unreadable:" detail)
+;;
+
 let run_request runner ?on_stdout_chunk ?on_stderr_chunk ?(stdin_content = Some "stdin\x00bytes")
     ?(env = [| "LANG=C"; "PATH=/host/bin" |])
     ?(cwd = Some "/srv/masc/playground/keeper-a") () =
@@ -1203,6 +1299,12 @@ let () =
               test_lane_status_lists_endpoints_with_their_notes
           ; test_case "unsafe typed destination rejected before side effects"
               `Quick test_destination_validation_before_side_effects
+          ; test_case "secret env admits only names the endpoint lists" `Quick
+              test_secret_env_admits_only_names_the_endpoint_lists
+          ; test_case "a command's own value wins over a secret" `Quick
+              test_a_commands_own_value_wins_over_a_secret
+          ; test_case "an unreadable secret store is refused" `Quick
+              test_an_unreadable_secret_store_is_refused
           ; test_case "registry reading is not execution readiness" `Quick
               test_registry_read_does_not_create_execution_state
           ; test_case "registry parse is reused for unchanged bytes" `Quick

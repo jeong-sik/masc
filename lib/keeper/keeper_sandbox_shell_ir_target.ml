@@ -343,10 +343,21 @@ let ssh_target ~endpoint ~base_path ~meta ~timeout_sec ?ssh_bin ?on_receipt
               ]
             message)
      | Ok ssh ->
+       (* A Keeper's secrets are read here, for its own commands, and not in
+          [Keeper_sandbox_ssh.create]: cleanup, the GitHub login lane and
+          bootstrap build the same endpoint and need none of them. *)
        let readiness =
-         if Env_config_sandbox.Preflight.enabled ()
-         then Keeper_sandbox_remote.check_preflight ~access ssh
-         else Ok ()
+         match
+           Keeper_sandbox_ssh.secret_env_for_keeper ~base_path
+             ~keeper_name:meta.name ~endpoint
+         with
+         | Error message -> Error message
+         | Ok secret_env ->
+           if Env_config_sandbox.Preflight.enabled ()
+           then
+             Result.map (fun () -> secret_env)
+               (Keeper_sandbox_remote.check_preflight ~access ssh)
+           else Ok secret_env
        in
        (match readiness with
         | Error message ->
@@ -357,8 +368,11 @@ let ssh_target ~endpoint ~base_path ~meta ~timeout_sec ?ssh_bin ?on_receipt
                  ; "remote_endpoint", `String endpoint.name
                  ]
                message)
-        | Ok () ->
-          let runner = Keeper_sandbox_remote.runner ?on_receipt ~timeout_sec ssh in
+        | Ok secret_env ->
+          let runner =
+            Keeper_sandbox_ssh.with_secret_env secret_env
+              (Keeper_sandbox_remote.runner ?on_receipt ~timeout_sec ssh)
+          in
           let sandbox_endpoint =
             Keeper_sandbox_ssh.sandbox_endpoint ~base_path
               ~workspace_root:(Keeper_sandbox_remote.workspace_root ssh) endpoint
@@ -376,7 +390,9 @@ let ssh_target ~endpoint ~base_path ~meta ~timeout_sec ?ssh_bin ?on_receipt
                       ~run
                       ~timeout_sec
                       ~target_of_runner:(fun runner ->
-                        Masc_exec.Sandbox_target.ssh ~endpoint:sandbox_endpoint ~runner ())
+                        Masc_exec.Sandbox_target.ssh ~endpoint:sandbox_endpoint
+                          ~runner:(Keeper_sandbox_ssh.with_secret_env secret_env runner)
+                          ())
                       ssh)
             }))
 ;;

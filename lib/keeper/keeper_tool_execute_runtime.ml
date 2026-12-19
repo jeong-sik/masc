@@ -568,7 +568,9 @@ let handle_tool_execute_typed
           | Error _ as error -> error
           | Ok `Remote_ssh ->
             (* Host identity projection is deliberately absent: the remote
-               shim synthesizes its own minimal environment. *)
+               shim synthesizes its own minimal environment. The Keeper's
+               secret env the endpoint lists rides with each command
+               ([Keeper_sandbox_shell_ir_target.ssh_target]). *)
             (let target = match endpoint with
               | None -> Error (Keeper_sandbox_shell_ir_target.target_error
                   ~class_:Tool_result.Dependency_unavailable "remote_ssh_endpoint_unavailable")

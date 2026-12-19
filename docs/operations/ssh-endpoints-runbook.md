@@ -216,6 +216,25 @@ env_file=/etc/masc-exec-shim.env
   as its own GitHub login and commits under its own name. Request values admitted by
   `env_allowlist` replace the file's values.
 
+A Keeper's own secrets reach its Execute commands as request values. The
+server reads the Keeper's secret env (`<base>/.masc/secrets/base/env/<NAME>`,
+overlaid by `<base>/.masc/secrets/<keeper>/env/<NAME>`, the same store a
+Docker Keeper's container gets) and sends only the names the endpoint lists in
+`env_allowlist`, never a GitHub token name. A name that is not listed stays on
+the server, so an endpoint shared by several Keepers carries no secret it did
+not ask for. A secret is the command's default: `NAME=value cmd` keeps its own
+value. To give a Keeper a secret on an endpoint:
+
+- store it for that Keeper;
+- add its name to the endpoint's `env_allowlist` in `runtime.toml`;
+- add the same name to the shim's `/etc/masc-exec-shim.conf` (rerunning
+  bootstrap copies the list there). A name missing from the shim's list is
+  dropped there without a message.
+
+Unlike `env_file=`, the value is per Keeper. Execute output masks it when the
+value is at least 8 bytes long. Tool backends that run on the endpoint without
+an Execute command (file reads, media reading, code queries) do not carry it.
+
 A host whose tools live outside the system read roots (`/usr`, `/bin`, `/sbin`,
 `/lib`, `/lib64`, `/etc`, `/opt`, `/proc` and `/sys`) also declares
 `read_roots=`:

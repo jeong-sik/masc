@@ -890,6 +890,31 @@ let local_env_for_keeper ?host_env ~base_path ~keeper_name () =
     Ok (Some (overlay_env_entries base env_entries))
 ;;
 
+(* The env half of [load_secret_root]: the same root checks, without walking
+   [files/], which a carrier that sends env alone never reads. *)
+let load_env_root info =
+  let root = info.root in
+  if not (path_exists root)
+  then Ok []
+  else if not (is_directory root)
+  then Error (Printf.sprintf "keeper secret root is not a directory: %s" root)
+  else
+    match reject_symlink ~kind:File_source root with
+    | Error detail -> Error detail
+    | Ok _ -> load_env_entries (Filename.concat root "env")
+;;
+
+let env_entries_for_keeper ~base_path ~keeper_name =
+  let rec overlay acc = function
+    | [] -> Ok acc
+    | info :: rest ->
+      (match load_env_root info with
+       | Error detail -> Error detail
+       | Ok entries -> overlay (overlay_by_key fst acc entries) rest)
+  in
+  overlay [] (secret_roots ~base_path ~keeper_name)
+;;
+
 let docker_args_for_keeper ~base_path ~keeper_name ~container_name () =
   match load_secret_roots ~base_path ~keeper_name with
   | Error _ as err -> err

@@ -48,6 +48,15 @@ val local_env_for_keeper :
     Secret names and values are projected without interpreting a provider,
     product, CLI, or credential format. *)
 
+val env_entries_for_keeper :
+  base_path:string ->
+  keeper_name:string ->
+  ((string * string) list, string) result
+(** [secrets/base/env] overlaid by [secrets/<keeper>/env] as name and value
+    pairs, for a carrier that sends the values itself instead of handing a
+    child process an environment or Docker an env file. Only the [env]
+    directories are read; [files/] is not walked. *)
+
 val docker_args_for_keeper :
   base_path:string ->
   keeper_name:string ->

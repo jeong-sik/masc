@@ -1,6 +1,6 @@
 (** Host-owned webhook connections in a Lane installation declaration. No key
     bytes belong in this configuration or the worker's binding. *)
-type protocol =
+type protocol = Webhook_protocol.t =
   | Masc_v1
   | Standard_v1
   | Github_v1

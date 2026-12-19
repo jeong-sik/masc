@@ -5949,6 +5949,7 @@
 (include stanzas/test_operator_quiz_flow.inc)
 (include stanzas/test_signal_triggers_wire.inc)
 (include stanzas/test_signal_triggers_contract.inc)
+(include stanzas/test_webhook_protocol.inc)
 (include stanzas/test_keeper_fork_account_seat.inc)
 (include stanzas/test_keeper_tool_effect.inc)
 

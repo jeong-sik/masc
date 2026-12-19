@@ -274,6 +274,28 @@ a fresh revision on each accepted transition, writer exit, authorization,
 and the destination's actual acknowledgement. The laws cannot establish
 the truth of a model response or that an external service ran.
 
+### Keeper fork effects
+
+`proofs/keeper_fork_effects` rests on facts the extracted functions cannot
+check. The callers in layers L2 to L5 of the
+[branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층)
+keep them:
+
+- `scope_conflicts` is symmetric, and a scope conflicts with itself. If a
+  scope did not, two branches could hold it at once and `claims_compatible`
+  would still hold.
+- The equality deciders for row ids, lifetimes and turn ids decide real
+  equality. Fork row ids and turn ids are not reused.
+- `claim_of` gives a reply post its conversation key as `Scoped`.
+  `isolation_per_resource` says nothing about an `Ordered` effect, which
+  conflicts with no claim.
+- The room scheduler starts a turn only after the earlier messages of its
+  room. `no_wait_cycle` covers room-order waits and claim waits only.
+
+The suite proves safety, not progress. A claim of an old lifetime stays
+until its branch is done, so a current main turn can wait for it. Taking
+each row to `J` is the runner's job.
+
 ### Verification reports
 
 The reader uses `Publication.prepare` and `Publication.finish` from

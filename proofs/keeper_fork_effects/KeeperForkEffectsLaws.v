@@ -473,6 +473,10 @@ Inductive claim := Whole | Scoped (x : S) (xs : list S) | Ordered.
 Definition scopes_meet (xs ys : list S) : bool :=
   existsb (fun x => existsb (scope_conflicts x) ys) xs.
 
+(** [Ordered] conflicts with no claim, [Whole] included: its receiver
+    applies writes one at a time and judges conflicts itself (RFC §2.2).
+    Two holders of one scope conflict only if [scope_conflicts] is
+    reflexive, which the callers keep (README, Keeper fork effects). *)
 Definition conflict (c d : claim) : bool :=
   match c, d with
   | Whole, Whole => true
@@ -1298,7 +1302,9 @@ Proof.
 Qed.
 
 (** From the grant of an effect's claim until its row stops being live,
-    no other holder holds a claim that conflicts with it. *)
+    no other holder holds a claim that conflicts with it. For an
+    [Ordered] effect this says nothing; a reply is safe only if [claim_of]
+    gives it its conversation key as [Scoped], which L2 tests. *)
 Theorem isolation_per_resource : forall evs b l s e h d,
   rows (run_with sys_step init_system evs) b = Some (l, s) -> intends s e ->
   In (h, d) (held (arb (run_with sys_step init_system evs))) -> h <> Branch_holder b l ->
@@ -1389,7 +1395,8 @@ Proof.
   split; [reflexivity | right; left; reflexivity].
 Qed.
 
-(** Who waits for whom. A party is a branch row or a main turn. *)
+(** Who waits for whom. A party is a branch row or a main turn. A row
+    party drops the lifetime: fork row ids are not reused (RFC §4). *)
 Inductive party := Row_party (b : B) | Turn_party (l : L) (t : T).
 
 Definition party_of (h : holder) : party :=
@@ -1460,7 +1467,10 @@ Qed.
 
 (** Room order and claims together never make a cycle: room waits point
     at earlier messages, and a claim wait points at a party that waits for
-    nothing. *)
+    nothing. Only these two kinds of wait are in [waits]; waiting for a
+    tool receipt or for a delivery is not a wait for another party. That
+    a started turn never waits in room order is the room scheduler's
+    duty, written into [Room_wait]. *)
 Theorem no_wait_cycle : forall evs k (path : nat -> party),
   (forall i, i <= k -> waits (run_with sys_step init_system evs) (path i) (path (Datatypes.S i))) ->
   path (Datatypes.S k) = path 0 -> False.
@@ -1482,7 +1492,8 @@ Qed.
 
 End Waits.
 
-(** Bug model: a branch whose claim conflicts with a held claim waits for
+(** Bug model, on its own relation [queued_waits]: a branch whose claim
+    conflicts with a held claim waits for
     it in a queue instead of being refused. *)
 Record queued_arbiter := { base : arbiter; branch_queue : list (holder * claim) }.
 

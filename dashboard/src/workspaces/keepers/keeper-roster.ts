@@ -19,6 +19,8 @@ import {
 import { isWaitingUnavailable, waitingCounts } from './turn-context'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
 import { authSession, canAccessAdmin } from '../../core/auth'
+import { ShellIcon } from '../../shell/icons'
+import { isMobileViewport } from '../../shell/shell-state'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, RETAINED_VALUE_NOTE, type Observed } from '../../core/resource-cache'
 import { formatTimeHmMs } from '../../lib/format-time'
@@ -195,6 +197,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
   )
   const getRosterKey = useCallback((k: KeeperRosterItem) => k.name, [])
 
+  const mobile = isMobileViewport.value
   const late = useLateRead(props.roster)
   const lateHint = late && props.roster.kind === 'value' && !props.roster.refreshError
     ? `목록을 다시 읽는 중입니다 · ${formatTimeHmMs(props.roster.updatedAt)} 조회 결과`
@@ -220,10 +223,11 @@ export function KeeperRoster(props: KeeperRosterProps) {
             <button
               ref=${createButtonRef}
               type="button"
-              className="btn-primary"
+              className=${mobile ? 'btn-ghost kp-icon-btn' : 'btn-primary'}
+              aria-label=${mobile ? 'Keeper 만들기' : undefined}
               onClick=${() => setCreateOpen(true)}
             >
-              + Keeper 만들기
+              ${mobile ? html`<${ShellIcon} name="plus" size=${22} />` : '+ Keeper 만들기'}
             </button>
           `}
         </div>

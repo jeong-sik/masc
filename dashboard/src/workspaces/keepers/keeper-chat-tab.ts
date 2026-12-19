@@ -4444,7 +4444,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ${canAttach && html`
                 <button
                   type="button"
-                  className=${mobile ? 'btn-ghost kp-composer-icon' : 'btn-ghost'}
+                  className=${mobile ? 'btn-ghost kp-icon-btn' : 'btn-ghost'}
                   aria-label=${mobile ? '첨부' : undefined}
                   onClick=${() => openAttachmentPickerRef.current?.()}
                 >
@@ -4463,7 +4463,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             <div className="kp-composer-actions">
               <button
                 type="button"
-                className=${mobile ? 'btn-primary kp-composer-icon kp-composer-send' : 'btn-ghost'}
+                className=${mobile ? 'btn-primary kp-icon-btn kp-composer-send' : 'btn-ghost'}
                 disabled=${composerSubmitDisabled}
                 title="턴이 돌고 있으면 끝난 뒤 보냅니다."
                 aria-label=${mobile ? '보내기' : undefined}

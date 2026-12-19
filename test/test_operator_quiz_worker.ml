@@ -8,16 +8,59 @@ open Operator_quiz_worker_harness
 
 (* -- The tools. -- *)
 
-let the_worker_advertises_its_four_tools_in_server_py_order () =
-  check_strings "names" [ "lane_observe"; "lane_act"; "lane_host_requests"; "lane_host_result" ]
-    (List.map (fun (tool : Mcp_protocol.Mcp_types.tool) -> tool.name) Worker.Tools.all);
-  let json tool = Yojson.Safe.to_string (Mcp_protocol.Mcp_types.tool_to_yojson tool) in
-  let contains tool sub = Alcotest.(check bool) sub true (Addon_records.Json.contains (json tool) ~sub) in
-  contains Worker.Tools.host_requests {|"inputSchema":{"type":"object","additionalProperties":false,"properties":{}}|};
-  contains Worker.Tools.host_requests {|"readOnlyHint":true|};
-  contains Worker.Tools.act {|"oneOf":[{"type":"object","title":"Compose"|};
-  contains Worker.Tools.act {|"required":["kind","ask_id","question_id","note"]|};
-  contains Worker.Tools.observe {|"outputSchema"|}
+(* tools/list as the server sends it, run over an in-memory transport. *)
+let tools_list state =
+  let module Memory = Mcp_protocol_eio.Memory_transport in
+  let module Jsonrpc = Mcp_protocol.Jsonrpc in
+  let module Server = Worker.Server (Memory) in
+  Eio_main.run @@ fun _env ->
+  let client, server = Memory.create_pair () in
+  let listed = ref `Null in
+  Eio.Fiber.both
+    (fun () -> Server.run (start state) (manifest ()) ~transport:server)
+    (fun () ->
+      (match Memory.write client (Jsonrpc.Request { jsonrpc = "2.0"; id = Jsonrpc.Int 1; method_ = "tools/list"; params = None }) with
+       | Ok () -> ()
+       | Error problem -> Alcotest.fail problem);
+      (match Memory.read client with
+       | Some (Ok (Jsonrpc.Response { result; _ })) -> listed := result
+       | Some (Ok _ | Error _) | None -> Alcotest.fail "tools/list was not answered");
+      Memory.close client);
+  items (get "tools" !listed)
+
+(* The digests are server.py's, records.digest of each TOOLS entry's field.
+   lane_observe's description drops server.py's sentence about lessons,
+   which this package does not follow. *)
+let tools_list_sends_the_four_tools_with_server_py_schemas_and_annotations state =
+  let digest value = match Addon_records.Json.digest value with Ok digest -> digest | Error _ -> Alcotest.fail "digest" in
+  let field tool key = match get key tool with `Null -> "-" | value -> digest value in
+  let tools = tools_list state in
+  let seen = List.map (fun tool ->
+      String.concat " " (str (get "name" tool)
+                         :: List.sort String.compare (match tool with `Assoc fields -> List.map fst fields | _ -> [])
+                         @ List.map (field tool) [ "inputSchema"; "outputSchema"; "annotations" ]))
+      tools in
+  let other_writes = "73a3e8d549eea999d3de31ff52b0e27d51638d6060a922263264427c67a8cbb4" in
+  check_strings "tools"
+    [ "lane_act annotations description inputSchema name "
+      ^ "8b66ccf03723aba67c3c2bc233fac6071abc34897c25e90149fb0e52efe126c2 - " ^ other_writes;
+      "lane_host_requests annotations description inputSchema name "
+      ^ "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa - "
+      ^ "ae78503371695cf7d7b89784165a967b2135219ecf6527f06a2c1c73d05c6ae6";
+      "lane_host_result annotations description inputSchema name "
+      ^ "6df6575fad8c55ac3c5ad778e78fd34cded0f3b9570f6be455145e7217679dd3 - " ^ other_writes;
+      "lane_observe annotations description inputSchema name outputSchema "
+      ^ "2e629d3937e213c80179c9aef44dc1d449deaf36513940e71a8e23437b27b403 "
+      ^ "2b2fc952222b38cf50ff898e0d9a980b0037bcf585388558cd7e584ae1ca9cdd " ^ other_writes ]
+    (List.sort String.compare seen);
+  check_strings "descriptions"
+    [ "compose: start a quiz session; dispute: grade one answered question again with a note; export: return the whole log.";
+      "The host requests this package waits for.";
+      "Consume one delivered host request result.";
+      "Publish the quiz sessions, reveals, topics, items and measures." ]
+    (List.map (fun name ->
+         str (get "description" (List.find (fun tool -> String.equal (str (get "name" tool)) name) tools)))
+        [ "lane_act"; "lane_host_requests"; "lane_host_result"; "lane_observe" ])
 
 let the_manifest_must_carry_revision_frame_and_prompts () =
   let refusal files = match Worker.Manifest.of_files (fun path -> List.assoc_opt path files) with
@@ -207,7 +250,8 @@ let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_worker" [
     "tools", [
-      Alcotest.test_case "four tools in server.py order" `Quick the_worker_advertises_its_four_tools_in_server_py_order;
+      case "tools/list sends server.py's schemas and annotations"
+        tools_list_sends_the_four_tools_with_server_py_schemas_and_annotations;
       Alcotest.test_case "the manifest is carried whole" `Quick the_manifest_must_carry_revision_frame_and_prompts;
     ];
     "refusals", [

@@ -23,8 +23,11 @@
   alcotest
   base64
   digestif
+  eio
+  eio_main
   masc.addon_records
   masc.operator_quiz
   masc.operator_quiz_worker
   mcp_protocol
+  mcp_protocol.eio
   yojson))

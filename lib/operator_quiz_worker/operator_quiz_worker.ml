@@ -3,7 +3,6 @@ module Tools = Operator_quiz_worker_tools
 module State = Operator_quiz_worker_state
 module Reply = Operator_quiz_worker_reply
 module S = Mcp_protocol.Mcp_types
-module Stdio_server = Mcp_protocol_eio.Generic_server.Make (Mcp_protocol_eio.Stdio_transport)
 
 let text_result = Reply.text_result
 
@@ -54,14 +53,21 @@ let options_of_args = function
      | Error problem -> Error ("the operator quiz worker cannot start: " ^ problem))
   | _ -> Error usage
 
-let server worker (manifest : Manifest.t) =
-  List.fold_left (fun server (tool : S.tool) ->
-    Stdio_server.add_tool tool (fun _context name arguments ->
-      match call worker name arguments with
-      | result -> Ok result
-      | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-      | exception exn -> Ok (text_result ~is_error:true (name ^ " raised " ^ Printexc.to_string exn))) server)
-    (Stdio_server.create ~name:"masc-operator-quiz" ~version:manifest.revision ()) Tools.all
+module Server (T : Mcp_protocol.Transport.S) = struct
+  module Generic = Mcp_protocol_eio.Generic_server.Make (T)
+
+  let run worker (manifest : Manifest.t) ~transport =
+    let server = List.fold_left (fun server (tool : S.tool) ->
+        Generic.add_tool tool (fun _context name arguments ->
+          match call worker name arguments with
+          | result -> Ok result
+          | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+          | exception exn -> Ok (text_result ~is_error:true (name ^ " raised " ^ Printexc.to_string exn))) server)
+        (Generic.create ~name:"masc-operator-quiz" ~version:manifest.revision ()) Tools.all in
+    Generic.run server ~transport ()
+end
+
+module Stdio_server = Server (Mcp_protocol_eio.Stdio_transport)
 
 (* The host bounds what it sends, so each line is read whole, as every
    add-on worker does (Addon_worker.run). No clock: the host owns
@@ -69,6 +75,6 @@ let server worker (manifest : Manifest.t) =
 let run options env =
   let clock = Eio.Stdenv.clock env in
   let worker = State.create ~state:options.state_dir options.manifest ~now:(fun () -> Eio.Time.now clock) in
-  Stdio_server.run (server worker options.manifest)
+  Stdio_server.run worker options.manifest
     ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin:(Eio.Stdenv.stdin env) ~stdout:(Eio.Stdenv.stdout env)
-                  ~max_size:max_int ()) ()
+                  ~max_size:max_int ())

@@ -17,6 +17,14 @@ val call : State.t -> string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.t
     within [max_reply_bytes] is replaced by an error result that says
     nothing was sent. *)
 
+module Server (T : Mcp_protocol.Transport.S) : sig
+  val run : State.t -> Manifest.t -> transport:T.t -> unit
+  (** Serve the four tools over [transport] until it closes, as the MCP
+      server [masc-addon-worker operator-quiz] runs over stdio: [tools/list]
+      sends {!Tools.all}, and each [tools/call] is {!call}, with an
+      exception of a handler answered as an error result. *)
+end
+
 type options
 
 val usage : string

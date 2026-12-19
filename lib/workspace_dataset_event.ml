@@ -333,14 +333,16 @@ let announce_to_observer_sessions dataset =
 let announce_dashboard_observation ~scope topic =
   announce (Dashboard_observation { topic; scope })
 
-let try_announce_dashboard_observation ~scope topic =
-  let dataset = Dashboard_observation { topic; scope } in
+let try_announce dataset =
   match broadcast_dataset ~broadcast:to_observers [] dataset with
   | () -> Ok ()
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn ->
     report_failure dataset exn;
     Error exn
+
+let try_announce_dashboard_observation ~scope topic =
+  try_announce (Dashboard_observation { topic; scope })
 
 let announce_lane_addon ~instance_id ~visibility =
   announce_with_fields [ "visibility", visibility ] (Lane_addons { instance_id })

@@ -77,6 +77,7 @@
   --ctrl-h-sm: 26px;
   --ctrl-h-md: 32px;
   --ctrl-h-lg: 40px;
+  --chip-h: 22px;
   --scroll-shadow: oklch(0 0 0 / 0.36);
   --r-0: 2px;
   --r-1: 4px;
@@ -209,6 +210,14 @@
   --color-accent-brass: var(--brass-1);
   --color-accent-soft: var(--brass-soft);
   --color-focus-ring: var(--focus);
+  --chip-radius: var(--radius-md);
+  --chip-pad-x: var(--sp-2);
+  --chip-gap: var(--sp-1);
+  --chip-font-family: var(--font-sans);
+  --chip-font-size: var(--fs-12);
+  --chip-font-weight: 500;
+  --chip-bg: color-mix(in oklch, var(--fg-1) 10%, transparent);
+  --chip-fg: var(--fg-2);
   --enter-duration: var(--t-fast);
   --enter-easing: var(--ease-out);
   --color-status-ok: var(--ok);
@@ -573,6 +582,8 @@
   --color-accent-brass: var(--color-accent-brass);
   --color-accent-soft: var(--color-accent-soft);
   --color-focus-ring: var(--color-focus-ring);
+  --color-chip-bg: var(--chip-bg);
+  --color-chip-fg: var(--chip-fg);
   --color-status-ok: var(--color-status-ok);
   --color-status-warn: var(--color-status-warn);
   --color-status-err: var(--color-status-err);

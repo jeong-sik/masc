@@ -658,6 +658,8 @@
   min-width: 0;
 }
 
+/* A chip (design-system chip-* tokens). A block, so a long turn sentence still ends in an
+   ellipsis; its line sets the height. Digits keep fixed widths through tabular-nums. */
 .kp-pill {
   display: inline-block;
   vertical-align: middle;
@@ -665,24 +667,26 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-2);
-  font-family: var(--font-mono);
-  font-size: var(--fs-11);
-  line-height: 1.35;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border: 0;
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
   font-variant-numeric: tabular-nums slashed-zero;
   white-space: nowrap;
 }
 
-.kp-pill[data-tone="ok"] { background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok-fg); }
-.kp-pill[data-tone="warn"] { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn-fg); }
-.kp-pill[data-tone="bad"] { background: var(--err-soft); border-color: var(--err-border); color: var(--err-fg); }
-.kp-pill[data-tone="brass"] { background: var(--brass-soft); border-color: var(--brass-border); color: var(--brass-1); }
-.kp-pill[data-tone="info"] { background: var(--info-soft); border-color: var(--info-border); color: var(--info-fg); }
-.kp-pill[data-tone="stalled"] { background: var(--stalled-soft); border-color: var(--stalled-border); color: var(--stalled-fg); }
+.kp-pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok-fg); }
+.kp-pill[data-tone="warn"] { background: var(--warn-soft); color: var(--warn-fg); }
+.kp-pill[data-tone="bad"] { background: var(--err-soft); color: var(--err-fg); }
+.kp-pill[data-tone="brass"] { background: var(--brass-soft); color: var(--brass-1); }
+.kp-pill[data-tone="info"] { background: var(--info-soft); color: var(--info-fg); }
+.kp-pill[data-tone="stalled"] { background: var(--stalled-soft); color: var(--stalled-fg); }
 
 .kp-pill[data-ctx="true"] {
   min-width: 80px;
@@ -693,23 +697,6 @@
   overflow: hidden;
 }
 
-/* The header's state pills, the state menu and the marks share one height. Their words are Korean
-   sentences, which the monospace face spreads apart; digits keep fixed widths through
-   tabular-nums. The pills beside the lifecycle buttons take the same face. */
-.kp-hero {
-  --kp-hero-pill-h: 26px;
-}
-
-/* A pill stays a block so a long turn sentence still ends in an ellipsis; its line sets the height. */
-.kp-hero .kp-pill-row > .kp-pill,
-.kp-hero .kp-pill-row > .pm-wrap > .kp-meta-trigger,
-.kp-hero .kp-lifecycle-bar > .kp-pill {
-  padding-block: 0;
-  font-family: var(--font-sans);
-  font-size: var(--fs-12);
-  line-height: calc(var(--kp-hero-pill-h) - 2px);
-  font-variant-numeric: tabular-nums slashed-zero;
-}
 
 /* One container for the channels, the attached services and the Add-ons, drawn like the pills
    beside it. The groups inside are parted by the hairlines their own sheets draw. */
@@ -718,12 +705,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1) var(--sp-2);
-  min-height: var(--kp-hero-pill-h);
+  min-height: var(--chip-h);
   max-width: 100%;
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-pill);
-  background: var(--bg-2);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
 }
 
 .kp-hero-links:empty {
@@ -832,25 +818,34 @@
   line-height: 1.25;
 }
 
+/* The state menu's trigger is a control around a chip: the label is the chip, and the button
+   around it keeps the hit area a phone needs (44px) without drawing it. */
 .kp-meta-trigger {
-  min-height: 24px;
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-2);
-  font-family: var(--font-mono);
-  font-size: var(--fs-11);
-  line-height: 1.35;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--chip-fg);
   cursor: pointer;
 }
 
 .kp-status-label {
-  text-wrap: balance;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  font-variant-numeric: tabular-nums slashed-zero;
+  white-space: nowrap;
 }
 
 .kp-status-label > span {
-  display: inline-block;
   margin-inline-start: var(--sp-1);
 }
 
@@ -867,21 +862,28 @@
 }
 
 .kp-meta-trigger:hover {
-  background: var(--bg-3);
-  border-color: var(--line-2);
   color: var(--fg-1);
 }
 
+/* Hover tints the chip's own fill, so a toned label keeps its tone. */
+.kp-meta-trigger:hover .kp-status-label {
+  background-image: linear-gradient(var(--white-8), var(--white-8));
+}
+
 .kp-meta-trigger--bad {
-  background: var(--err-soft);
-  border-color: var(--err-border);
   color: var(--err-fg);
 }
 
+.kp-meta-trigger--bad .kp-status-label {
+  background: var(--err-soft);
+}
+
 .kp-meta-trigger--warn {
-  background: var(--warn-soft);
-  border-color: var(--warn-border);
   color: var(--warn-fg);
+}
+
+.kp-meta-trigger--warn .kp-status-label {
+  background: var(--warn-soft);
 }
 
 /* The stage clips its children. Keep the actions on the name's row at the right, and size both menus
@@ -1100,6 +1102,27 @@
   scrollbar-width: none;
 }
 
+/* Each item keeps its own width, so a long row scrolls instead of folding the state menu into
+   lines. Only the running-turn sentence gives way and ends in an ellipsis, so the state menu
+   stays in view. */
+.kp-hero[data-compact="true"] .kp-pill-row > * {
+  flex: none;
+}
+
+.kp-hero[data-compact="true"] .kp-pill-row > [data-turn-pill] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.kp-hero[data-compact="true"] .kp-hero-top {
+  padding-block: var(--sp-0);
+}
+
+/* While the composer shows the running turn, the header does not say it again. */
+.kp-stage:has(.kp-turn-progress) .kp-hero[data-compact="true"] [data-turn-pill] {
+  display: none;
+}
+
 .kp-tab {
   padding: var(--sp-2) var(--sp-3);
   border: none;
@@ -1204,7 +1227,6 @@
   min-width: 0;
 }
 
-.kp-chat-toolbar .kp-pill,
 .kp-chat-toolbar .btn-ghost,
 .kp-chat-toolbar .btn-ghost.kp-toggle-btn {
   height: 28px;
@@ -1282,7 +1304,7 @@
 }
 
 .kp-turn-cache-pill:hover {
-  border-color: var(--brass-1);
+  background-image: linear-gradient(var(--white-8), var(--white-8));
 }
 
 .kp-turn-cache-pill:focus-visible {
@@ -2387,6 +2409,16 @@ details[open] > .kp-sub-summary::before {
    edge and a section bar that sticks there hides everything scrolled under it. */
 .ap-shell[data-mobile="true"] .kp-chat-list {
   padding-top: 0;
+}
+
+/* On a phone the closed waiting strip is its summary row, and that row is already a full touch
+   target. Opened, its list keeps a gap above the strip's bottom edge. */
+.ap-shell[data-mobile="true"] .kp-waiting-strip {
+  padding-block: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-waiting-strip[open] {
+  padding-bottom: var(--sp-2);
 }
 
 /* The first row of the history on a phone: quiet, and each control a full touch target. */

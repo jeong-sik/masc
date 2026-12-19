@@ -160,6 +160,7 @@ export const raw: ReadonlyArray<TokenBase> = (() => {
   out.push(t('ctrl-h-sm', '26px', 'raw', 'dimension', 'compact control height'))
   out.push(t('ctrl-h-md', '32px', 'raw', 'dimension', 'default control height'))
   out.push(t('ctrl-h-lg', '40px', 'raw', 'dimension', 'prominent control height'))
+  out.push(t('chip-h', '22px', 'raw', 'dimension', 'chip height: a short label, a state, a count'))
 
   // Scroll overflow edge shadow tint
   out.push(t('scroll-shadow', 'oklch(0 0 0 / 0.36)', 'raw', 'color', 'scroll-shadows edge gradient tint'))
@@ -248,6 +249,18 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('color-accent-brass', 'var(--brass-1)', 'role', 'color'))
   out.push(t('color-accent-soft', 'var(--brass-soft)', 'role', 'color'))
   out.push(t('color-focus-ring', 'var(--focus)', 'role', 'color'))
+
+  // Chip: one shape for every chip, tag and badge. No border; a tone is a soft fill
+  // (--<tone>-soft) with its foreground (--<tone>-fg). A chip a phone taps keeps
+  // its 44px hit area on the control around it, not on the chip.
+  out.push(t('chip-radius', 'var(--radius-md)', 'role', 'dimension', 'chip corners'))
+  out.push(t('chip-pad-x', 'var(--sp-2)', 'role', 'dimension', 'chip inline padding'))
+  out.push(t('chip-gap', 'var(--sp-1)', 'role', 'dimension', 'gap between a chip icon and its words'))
+  out.push(t('chip-font-family', 'var(--font-sans)', 'role', 'typography', 'chip face: Korean words read in the sans face'))
+  out.push(t('chip-font-size', 'var(--fs-12)', 'role', 'dimension', 'chip text size'))
+  out.push(t('chip-font-weight', '500', 'role', 'number', 'chip text weight'))
+  out.push(t('chip-bg', mix('fg-1', 10), 'role', 'color', 'a chip without a tone: a tint of the ink over the surface beneath, so a hovered or raised row keeps it visible'))
+  out.push(t('chip-fg', 'var(--fg-2)', 'role', 'color', 'a chip without a tone'))
   out.push(t('enter-duration', 'var(--t-fast)', 'semantic', 'duration', 'overlay & dialog enter transition duration'))
   out.push(t('enter-easing', 'var(--ease-out)', 'semantic', 'easing', 'overlay & dialog enter transition curve'))
 

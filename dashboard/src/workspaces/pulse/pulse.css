@@ -273,50 +273,29 @@
   min-width: 0;
 }
 
+/* A chip (design-system chip-* tokens); digits keep fixed widths through tabular-nums. */
 .pulse-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-2);
-  font-family: var(--font-mono);
-  font-size: var(--fs-11);
+  gap: var(--chip-gap);
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border: 0;
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
   font-variant-numeric: tabular-nums slashed-zero;
   white-space: nowrap;
 }
 
-.pulse-pill[data-tone="ok"] {
-  background: var(--ok-soft);
-  border-color: var(--ok-border);
-  color: var(--ok-fg);
-}
-
-.pulse-pill[data-tone="warn"] {
-  background: var(--warn-soft);
-  border-color: var(--warn-border);
-  color: var(--warn-fg);
-}
-
-.pulse-pill[data-tone="bad"] {
-  background: var(--err-soft);
-  border-color: var(--err-border);
-  color: var(--err-fg);
-}
-
-.pulse-pill[data-tone="brass"] {
-  background: var(--brass-soft);
-  border-color: var(--brass-border);
-  color: var(--brass-1);
-}
-
-.pulse-pill[data-tone="info"] {
-  background: var(--info-soft);
-  border-color: var(--info-border);
-  color: var(--info-fg);
-}
+.pulse-pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok-fg); }
+.pulse-pill[data-tone="warn"] { background: var(--warn-soft); color: var(--warn-fg); }
+.pulse-pill[data-tone="bad"] { background: var(--err-soft); color: var(--err-fg); }
+.pulse-pill[data-tone="brass"] { background: var(--brass-soft); color: var(--brass-1); }
+.pulse-pill[data-tone="info"] { background: var(--info-soft); color: var(--info-fg); }
 
 /* Reserve room for the wider status so a failure cannot wrap the card actions. */
 .pulse-read-warning {

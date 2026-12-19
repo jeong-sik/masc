@@ -890,7 +890,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                         <div className="kp-pill-row">
                           ${rowCacheHit && html`
                             <span
-                              className="kp-pill mono"
+                              className="kp-pill"
                               data-testid="companion-turn-cache-hit"
                               data-tone=${turnCacheHitPillTone(rowCacheHit.hitPct)}
                               title=${formatTurnCacheHitTooltip(rowCacheHit)}
@@ -1022,7 +1022,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   id=${`kp-cache-hit-${keeperName}`}
                   title="60-Turn Cache Hit %"
                   subtitle=${html`
-                    <span className="kp-pill mono" data-tone=${cacheHitChart.avgHitPct !== null ? turnCacheHitPillTone(cacheHitChart.avgHitPct) : 'muted'}>
+                    <span className="kp-pill" data-tone=${cacheHitChart.avgHitPct !== null ? turnCacheHitPillTone(cacheHitChart.avgHitPct) : 'muted'}>
                       ${cacheHitChart.avgHitPct !== null
                         ? cacheHitChart.scopeKind === 'mixed'
                           ? `토큰 가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 혼합 범위)`

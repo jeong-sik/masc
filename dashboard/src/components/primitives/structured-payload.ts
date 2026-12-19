@@ -828,7 +828,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
       <div className="spv-bar">
         <div className="spv-bar-left">
           ${label && html`<span className="kp-block-sublabel">${label}</span>`}
-          <span className="kp-pill mono tnum" data-testid="spv-meta-badge">${badgeText}</span>
+          <span className="kp-pill tnum" data-testid="spv-meta-badge">${badgeText}</span>
         </div>
         <div className="spv-bar-actions">
           ${!collapsed && parsedPayload.isJson && html`

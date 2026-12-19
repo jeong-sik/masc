@@ -269,6 +269,28 @@
 
 .ap-shell[data-mobile="true"] .ln-icon-btn { min-width: var(--mobile-touch-target-min); }
 
+/* A phone opens a Keeper's chat from anywhere on its card, as a list row
+   dives into its detail: the chat button covers the card instead of taking
+   a 44px row of its own under what the card says. */
+.ap-shell[data-mobile="true"] .ln-spot-card { position: relative; }
+.ap-shell[data-mobile="true"] .ln-spot-foot { display: contents; }
+
+.ap-shell[data-mobile="true"] .ln-spot-foot > .ln-wake-btn {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] .ln-spot-foot > .ln-wake-btn > svg { visibility: hidden; }
+
+.ap-shell[data-mobile="true"] .ln-spot-foot > .ln-wake-btn:active {
+  background: color-mix(in oklch, var(--fg-1) 6%, transparent);
+}
+
 .ln-fault-mark {
   --ln-fault-ring: 22px;
   display: inline-grid;
@@ -297,6 +319,8 @@
   margin-left: calc((var(--ln-fault-ring) - var(--mobile-touch-target-min)) / 2);
   border-width: 0;
   touch-action: manipulation;
+  /* Above the chat button that covers the card. */
+  z-index: 1;
 }
 
 .ap-shell[data-mobile="true"] button.ln-fault-mark::before {

@@ -106,4 +106,10 @@ val ssh_target
 
     [access] picks the preflight the target must pass; it defaults to
     [Read_write], the whole preflight. [Read_only] leaves out the free-disk
-    floor. *)
+    floor.
+
+    Before the preflight it reads the Keeper's secret env the endpoint lists
+    ({!Keeper_sandbox_ssh.secret_env_for_keeper}) and gives it to every
+    command the target and its observe route run
+    ({!Keeper_sandbox_ssh.with_secret_env}). A store that cannot be read
+    refuses the target with [remote_ssh_secret_env_unreadable]. *)

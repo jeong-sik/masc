@@ -139,17 +139,14 @@ let dispute worker request_id action =
 let export worker request_id action =
   match List.map fst action with
   | [ "kind" ] ->
-    let read =
-      let* data = read_log (Flow.log_path worker.flow) in
-      (* An unreadable log is not exported as if it were the record. *)
-      let* _ = Flow.sessions worker.flow in
-      Ok data in
-    (match read with
+    (match read_log (Flow.log_path worker.flow) with
      | Error error -> refuse worker (Some request_id) (reason error)
      | Ok data ->
        let export = { Projection.id = "log"; mime_type = "application/x-ndjson"; data_base64 = Base64.encode_string data } in
        (* An export writes nothing and its artifact rides on the
-          observation, so one that cannot be read refuses the export. *)
+          observation, which folds the whole log. A log that cannot be
+          read or shown refuses the export, so it is never exported as if
+          it were the record. *)
        match observation ~export worker with
        | Error refusal -> refuse worker (Some request_id) refusal
        | Ok output ->

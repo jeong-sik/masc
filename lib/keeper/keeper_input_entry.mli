@@ -70,10 +70,11 @@ val speaker_writer :
     - An agent session is [Unknown_writer]. A Keeper is [Keeper_row]. *)
 
 val writers : t list -> Outside_text_writer.identity list
-(** Everyone whose words {!render} puts in front of the model: each input's
-    writer, then the writers of its quoted lines, through
-    {!Outside_text_laws.entry_writers} ([Spoken], [Carried_row None],
-    [Embedded]). In order, each once. *)
+(** Everyone whose words the inputs carry: each input's writer, then the
+    writers of its quoted lines, through {!Outside_text_laws.entry_writers}
+    ([Spoken], [Carried_row None], [Embedded]). In order, each once. The
+    [host_preface] of {!render} is not an input: the names of the place it
+    carries (server, channel, thread) are not counted. *)
 
 val render :
   ?host_preface:string -> t list -> Keeper_multimodal_input.user_input_block list

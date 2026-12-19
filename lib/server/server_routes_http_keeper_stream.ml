@@ -4350,7 +4350,8 @@ module For_testing = struct
       ()
     |> Result.map (fun built ->
       ( Keeper_invocation_contract.direct_message_prompt built.payload.direct_message
-      , built.passive_quote ))
+      , built.passive_quote
+      , built.input_writers ))
     |> Result.map_error operation_payload_error_to_string
   ;;
 

@@ -1035,8 +1035,17 @@ let test_the_operation_prompt_carries_the_quote () =
              ~attachments:[])
     with
     | Error detail -> fail detail
-    | Ok (prompt, quote) ->
+    | Ok (prompt, quote, writers) ->
       let lines = String.split_on_char '\n' prompt in
+      (* The speaker also wrote the quoted row: one writer, once. *)
+      check (list string) "the turn records the speaker and the quoted row's writer"
+        [ "500000000000000005" ]
+        (List.map
+           (function
+             | L.Discord_account id -> id
+             | L.Slack_account _ | L.Masc_person _ | L.Operator_console | L.Bot_app _
+             | L.Web_domain _ | L.Addon_output _ | L.Workspace | L.Unknown_writer -> "other")
+           writers);
       check bool "the prompt quotes the passive row" true
         (List.mem
            "> [user_id 500000000000000005] [message_id 101] 민수: step 3 broke"

@@ -366,6 +366,10 @@ type turn_submission =
       ; passive_quote : Keeper_chat_store.passive_quote option
           (** What the turn quoted from its conversation's passive rows; its
               user row records it. *)
+      ; input_writers : Outside_text_writer.identity list
+          (** Whose words the turn's rendered input carries
+              ({!Keeper_input_entry.writers}). The turn adds them to its
+              session record before it runs. *)
       ; dashboard_sender : Authz_types.User_id.t option
           (** The person the route admitted as the message's writer
               ({!Keeper_chat_operation_payload.dashboard_writer}); its user
@@ -448,8 +452,9 @@ type translated_keeper_stream_event =
 (** Result of translating one typed AGENT_CORE stream event into keeper chat events. *)
 
 module For_testing : sig
-  (** The prompt a connector operation runs with and the passive quote its user
-      row records, built as the executor builds them. *)
+  (** The prompt a connector operation runs with, the passive quote its user
+      row records and the writers its turn records, built as the executor
+      builds them. *)
   val connector_turn_input :
     base_path:string ->
     clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -458,7 +463,9 @@ module For_testing : sig
     received_at:float ->
     source:Yojson.Safe.t ->
     input:Yojson.Safe.t ->
-    (string * Keeper_chat_store.passive_quote option, string) result
+    ( string * Keeper_chat_store.passive_quote option * Outside_text_writer.identity list
+    , string )
+    result
   val operation_execution_of_outcome :
     operation_state:(unit -> (Keeper_chat_operation.state, string) result) ->
     pending_continuation:(unit -> (Keeper_direct_gate_continuation.pending option, string) result) ->

@@ -94,20 +94,26 @@ let a_compose_without_a_count_or_a_binding_without_a_time_zone_is_refused state 
     (refused worker "lane_observe" (`Assoc [ "context", context; "sources", `List [];
                                              "binding", merge (`Assoc binding_json) [ "timezone", `String "Mars/Base" ] ]));
   ignore (observe worker);
-  let answer = act worker "act-1" [ "kind", `String "compose" ] in
-  check_strings "refused" [ "failed_before_effect"; "compose names how many questions to write" ]
-    [ str (get "status" answer); str (get "reason" (get "result" answer)) ];
+  List.iter (fun (request_id, action) ->
+    let answer = act worker request_id action in
+    check_strings request_id [ "failed_before_effect"; "compose names how many questions to write" ]
+      [ str (get "status" answer); str (get "reason" (get "result" answer)) ])
+    [ "act-1", [ "kind", `String "compose" ];
+      "act-2", [ "kind", `String "compose"; "questions", `Int 0 ];
+      "act-3", [ "kind", `String "compose"; "questions", `Bool true ] ];
   check_int "nothing listed" 0 (List.length (requests worker))
 
 let arguments_are_refused_in_server_py_words state =
   let worker = start state in
   check_strings "refusals"
     [ "observe arguments fields must be exactly ['binding', 'context', 'sources']";
+      "sources must be an array";
       "binding.sources must be empty: this package reads binding.records and follows no lesson";
       "lane_host_requests arguments fields must be exactly []";
       "request_id must be a string";
       "unknown tool" ]
     [ refused worker "lane_observe" (`Assoc [ "context", context; "binding", `Assoc binding_json ]);
+      refused worker "lane_observe" (`Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `Assoc [] ]);
       refused worker "lane_observe" (`Assoc [ "context", context; "sources", `List [];
                                               "binding", merge (`Assoc binding_json) [ "sources", `List [ board_grant ] ] ]);
       refused worker "lane_host_requests" (`Assoc [ "x", `Int 1 ]);
@@ -181,6 +187,19 @@ let a_result_for_no_listed_request_is_not_accepted_and_a_malformed_one_is_an_err
                                                      "result", `Assoc [ "status", `String "answered" ] ]));
   check_strings "listed again" [ Yojson.Safe.to_string request ] (List.map Yojson.Safe.to_string (requests worker))
 
+(* json.loads keeps the last value of a key named twice, at the place the
+   key first came; server.py read the arguments so. *)
+let a_key_named_twice_in_a_result_takes_its_last_value state =
+  let worker = start state in
+  let host = host_with_posts () in
+  ignore (observe worker);
+  ignore (compose worker "act-1");
+  let request = one "read" (requests worker) in
+  check_string "accepted" {|{"accepted":true}|}
+    (Yojson.Safe.to_string (ok worker "lane_host_result" (`Assoc [
+         "request_id", `String "elsewhere"; "result", `Assoc [ "status", `String "x" ];
+         "request_id", get "request_id" request; "result", Option.get (host.produce request) ])))
+
 let no_key_is_published_before_the_answer state =
   let worker = start state in
   ignore (asked worker (host_with_posts ()));
@@ -203,15 +222,18 @@ let export_returns_the_whole_log_as_a_retained_artifact state =
   check_string "evidence" (Printf.sprintf {|[{"artifact_id":"%s"}]|} (str (get "id" artifact)))
     (Yojson.Safe.to_string (get "evidence" (one "measures" (rows (get "output" exported) "quiz/measures"))))
 
-let an_unreadable_log_refuses_a_compose state =
+let an_unreadable_log_refuses_a_compose_and_an_export state =
   let worker = start state in
   ignore (observe worker);
   ignore (compose worker "act-1");
   let log = Filename.concat (Filename.concat state "operator-quiz") "log.jsonl" in
   write_file log (read_file log ^ "not json\n");
   check_string "refused" "failed_before_effect" (str (get "status" (compose worker "act-2")));
-  let refusal = refused worker "lane_host_requests" (`Assoc []) in
-  Alcotest.(check bool) refusal true (Addon_records.Json.contains refusal ~sub:"the quiz log cannot be read: ")
+  let unreadable text = Alcotest.(check bool) text true (Addon_records.Json.contains text ~sub:"the quiz log cannot be read: ") in
+  unreadable (refused worker "lane_host_requests" (`Assoc []));
+  let exported = act worker "export-1" [ "kind", `String "export" ] in
+  check_string "export" "failed_before_effect" (str (get "status" exported));
+  unreadable (str (get "reason" (get "result" exported)))
 
 (* An answer given at a time no Python datetime holds is kept, but no
    observation can show it. A dispute is written all the same, so it is
@@ -268,8 +290,9 @@ let () =
         a_result_for_no_listed_request_is_not_accepted_and_a_malformed_one_is_an_error;
       case "no key before the answer" no_key_is_published_before_the_answer;
       case "export returns the whole log" export_returns_the_whole_log_as_a_retained_artifact;
-      case "an unreadable log refuses a compose" an_unreadable_log_refuses_a_compose;
+      case "an unreadable log refuses a compose and an export" an_unreadable_log_refuses_a_compose_and_an_export;
       case "an observation that cannot be read after an action"
         an_observation_that_cannot_be_read_confirms_a_dispute_and_refuses_an_export;
+      case "a key named twice takes its last value" a_key_named_twice_in_a_result_takes_its_last_value;
     ];
   ]

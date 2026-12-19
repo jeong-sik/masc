@@ -1120,7 +1120,8 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
   touch-action: manipulation;
 }
 
-.ap-shell[data-mobile="true"] :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn) {
+/* The top bar's pills lose their words on a phone, so each icon keeps a full-width target. */
+.ap-shell[data-mobile="true"] :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-pill) {
   min-width: var(--mobile-touch-target-min);
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;

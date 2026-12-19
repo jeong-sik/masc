@@ -442,13 +442,16 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const rosterItems: readonly KeeperRosterItem[] = roster.kind === 'value' ? roster.data : []
 
+  // A phone has no group bar, so it applies no group filter: one left from a
+  // wider window would hide Keepers with no way to clear it.
+  const groupFilter = mobile ? null : selectedGroup
   const filteredRoster = useMemo(() => {
-    if (!selectedGroup || roster.kind !== 'value') return roster
+    if (!groupFilter || roster.kind !== 'value') return roster
     return {
       ...roster,
-      data: roster.data.filter((k) => k.group === selectedGroup.group),
+      data: roster.data.filter((k) => k.group === groupFilter.group),
     }
-  }, [roster, selectedGroup])
+  }, [roster, groupFilter])
 
   const activeKeeper = useMemo<KeeperRosterItem | null>(() => {
     if (rosterItems.length === 0) return null
@@ -669,23 +672,27 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     unavailable=${visibleUnavailable} retryRoster=${retryListing} retryTurns=${() => refreshSource('turns', 'manual')} />`
   return html`
     <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
-      <${KeeperGroupBar}
-        keepers=${rosterItems}
-        groupsRevision=${groupsRevision}
-        selectedGroup=${selectedGroup}
-        onSelectGroup=${setSelectedGroup}
-        activeKeeper=${activeKeeper}
-        onSelectKeeper=${handleSelectKeeper}
-        onGroupAssigned=${refreshGroupMembership}
-        connectorAction=${isMember && html`
-          <button type="button" className="btn-ghost btn-compact" disabled=${openingTimeline}
-            onPointerEnter=${() => void connectorTimeline.preload().catch(() => {})}
-            onFocus=${() => void connectorTimeline.preload().catch(() => {})}
-            onClick=${openTimeline}>
-            ${openingTimeline ? '타임라인 여는 중…' : KEEPER_TIMELINE.label}
-          </button>
-        `}
-      />
+      <!-- A phone keeps the list: groups, group assignment and the connector timeline
+           (in the More sheet) stay on wider screens. -->
+      ${!mobile && html`
+        <${KeeperGroupBar}
+          keepers=${rosterItems}
+          groupsRevision=${groupsRevision}
+          selectedGroup=${selectedGroup}
+          onSelectGroup=${setSelectedGroup}
+          activeKeeper=${activeKeeper}
+          onSelectKeeper=${handleSelectKeeper}
+          onGroupAssigned=${refreshGroupMembership}
+          connectorAction=${isMember && html`
+            <button type="button" className="btn-ghost btn-compact" disabled=${openingTimeline}
+              onPointerEnter=${() => void connectorTimeline.preload().catch(() => {})}
+              onFocus=${() => void connectorTimeline.preload().catch(() => {})}
+              onClick=${openTimeline}>
+              ${openingTimeline ? '타임라인 여는 중…' : KEEPER_TIMELINE.label}
+            </button>
+          `}
+        />
+      `}
       <div
         ref=${kpRootRef}
         className="kp-root"
@@ -695,7 +702,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         <${ObservedKeeperRoster}
           scopeSlot=${scopeSwitcher}
           readNotice=${!noticeInDetail && readNotice}
-          footerSlot=${canAccessAdmin(session) && html`
+          footerSlot=${canAccessAdmin(session) && !mobile && html`
             <${KeeperDeletionRecords} key=${`deletions:${epoch}`} revision=${deletionsRevision} />
           `}
           turnPreviews=${fleetTurnPreviews}

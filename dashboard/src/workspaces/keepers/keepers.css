@@ -2466,7 +2466,7 @@ details[open] > .kp-sub-summary::before {
   order: 1;
 }
 
-.kp-composer-icon {
+.kp-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;

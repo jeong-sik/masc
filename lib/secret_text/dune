@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; How a secret read from a file or an environment entry is cut to its
+;; value. The masc server and lib/signal_triggers both read keys through it,
+;; so a key the bridge signs with is the key the server checks with.
+
+(library
+ (name secret_text)
+ (public_name masc.secret_text))

@@ -186,6 +186,8 @@
   masc.keeper_sandbox_image
   masc.build_commit
   masc.web_push
+  ; Webhook keys and Keeper secrets are cut to their value by one rule.
+  masc.secret_text
   mirage-crypto-pk
   digestif
   eqaf

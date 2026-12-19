@@ -125,14 +125,14 @@ let test_replace_is_atomic () =
 let test_list () =
   with_dir (fun dir ->
     check int "a missing directory lists nothing" 0
-      (match C.list ~dir:(Filename.concat dir "missing") with
+      (match C.list ~prefix:None ~dir:(Filename.concat dir "missing") with
        | Ok l -> List.length l
        | Error message -> fail message);
     write_ok dir "b" (header ());
     write_ok dir "a" (header ~machine:C.Msx ~format:3 ());
     write_file (file dir "broken") "garbage";
     write_file (Filename.concat dir "notes.txt") "not a checkpoint name";
-    match C.list ~dir with
+    (match C.list ~prefix:None ~dir with
     | Error message -> fail message
     | Ok listed ->
       check (list string) "every slot, by name" [ "a"; "b"; "broken" ]
@@ -144,7 +144,20 @@ let test_list () =
          check bool "b's too" true (Result.is_ok b.header);
          check bool "a broken one is listed with why" true (Result.is_error broken.header);
          check bool "sizes are the files'" true (b.size > 0)
-       | _ -> fail "three rows"))
+       | _ -> fail "three rows"));
+    (* A prefix names the start of a slot, not any part of it. *)
+    let starting_with p =
+      match C.slot_prefix_of_string p with
+      | Error message -> fail message
+      | Ok prefix ->
+        (match C.list ~prefix:(Some prefix) ~dir with
+         | Ok listed -> List.map (fun (l : C.listed) -> C.slot_to_string l.slot) listed
+         | Error message -> fail message)
+    in
+    check (list string) "a prefix lists the slots that start with it" [ "b"; "broken" ]
+      (starting_with "b");
+    check (list string) "the middle of a name is not its start" [] (starting_with "roken");
+    check bool "an empty prefix is refused" true (Result.is_error (C.slot_prefix_of_string "")))
 ;;
 
 (* Bytes the listing allocates are the proof it read the front of the file and
@@ -161,7 +174,7 @@ let test_list_reads_only_the_header () =
     let fd = Unix.openfile big [ Unix.O_WRONLY ] 0 in
     Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.ftruncate fd body_bytes);
     let allocated_before = Gc.allocated_bytes () in
-    let listed = match C.list ~dir with Ok l -> l | Error message -> fail message in
+    let listed = match C.list ~prefix:None ~dir with Ok l -> l | Error message -> fail message in
     let allocated = Gc.allocated_bytes () -. allocated_before in
     check bool "the listing allocated far less than the body" true
       (allocated < float_of_int (1024 * 1024));
@@ -186,7 +199,7 @@ let test_list_refuses_a_header_that_outgrows_its_file () =
     write_file (file dir "liar")
       ("MASC-MACHINE-CHECKPOINT\000" ^ int64_bytes (1 lsl 40) ^ "dos");
     let allocated_before = Gc.allocated_bytes () in
-    let listed = match C.list ~dir with Ok l -> l | Error message -> fail message in
+    let listed = match C.list ~prefix:None ~dir with Ok l -> l | Error message -> fail message in
     check bool "nothing near the claimed length was allocated" true
       (Gc.allocated_bytes () -. allocated_before < float_of_int (1024 * 1024));
     match listed with

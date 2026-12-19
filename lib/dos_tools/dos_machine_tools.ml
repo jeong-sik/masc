@@ -1332,15 +1332,34 @@ let listed_json (l : Machine_checkpoint.listed) =
      | Error e -> [ ("unreadable", `String (Machine_checkpoint.error_to_string e)) ])
 ;;
 
+(* Read from the raw field, not through [get_string_opt]: an empty or
+   non-string prefix is a mistake to name, not a request for every slot. *)
+let prefix_arg (args : Yojson.Safe.t) =
+  match args with
+  | `Assoc fields ->
+    (match List.assoc_opt "prefix" fields with
+     | None -> Ok None
+     | Some (`String s) -> Machine_checkpoint.slot_prefix_of_string s |> Result.map Option.some
+     | Some _ -> Error "prefix must be one string")
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "arguments must be an object"
+;;
+
 (* No slot lists them, the way masc_dos_load with no program lists the
    inventory: restoring a default name could replace a game in progress
-   with one nobody meant. *)
+   with one nobody meant. A prefix narrows that list; next to a slot it
+   would mean nothing, so the pair is refused rather than one of them
+   dropped. *)
 let handle_restore ~tool_name ~start_time ~base_path ~agent_name args =
   let dir = checkpoints_dir ~base_path in
-  match slot_arg args with
-  | Error message -> reject ~tool_name ~start_time message
-  | Ok None ->
-    (match off_domain (fun () -> Dos_lane.checkpoints ~dir) with
+  match slot_arg args, prefix_arg args with
+  | Error message, _ | _, Error message -> reject ~tool_name ~start_time message
+  | Ok (Some _), Ok (Some _) ->
+    reject ~tool_name ~start_time
+      "prefix narrows the list a restore without a slot gives: pass slot to restore, or \
+       prefix alone to list"
+  | Ok None, Ok prefix ->
+    (match off_domain (fun () -> Dos_lane.checkpoints ~prefix ~dir) with
      | Ok listed ->
        Tool_result.make_ok ~tool_name ~start_time
          ~data:
@@ -1350,7 +1369,7 @@ let handle_restore ~tool_name ~start_time ~base_path ~agent_name args =
              ])
          ()
      | Error e -> of_lane ~base_path ~tool_name ~start_time (Error e))
-  | Ok (Some slot) ->
+  | Ok (Some slot), Ok None ->
     let restored =
       off_domain (fun () ->
         Dos_lane.restore ~who:agent_name ~dir ~slot

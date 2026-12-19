@@ -26,6 +26,16 @@ let slot_of_string s =
 
 let slot_to_string s = s
 
+type slot_prefix = string
+
+let slot_prefix_of_string s =
+  match slot_of_string s with
+  | Ok prefix -> Ok prefix
+  | Error _ -> Error "prefix must be 1..64 letters, digits, underscores or hyphens"
+;;
+
+let slot_starts_with prefix slot = String.starts_with ~prefix slot
+
 let slot_of_arguments ~default = function
   | `Assoc fields when List.for_all (fun (name, _) -> String.equal name "slot") fields -> (
     match fields with
@@ -308,7 +318,12 @@ let read_header_of_file file ~size =
   | exception Sys_error message -> Error (Unreadable message)
 ;;
 
-let list ~dir =
+let list ~prefix ~dir =
+  let wanted slot =
+    match prefix with
+    | None -> true
+    | Some prefix -> slot_starts_with prefix slot
+  in
   if not (Sys.file_exists dir) then Ok []
   else
     match Sys.readdir dir with
@@ -320,6 +335,7 @@ let list ~dir =
         else
           match slot_of_string (Filename.chop_suffix name extension) with
           | Error _ -> None
+          | Ok slot when not (wanted slot) -> None
           | Ok slot ->
             let file = Filename.concat dir name in
             (match Unix.stat file with

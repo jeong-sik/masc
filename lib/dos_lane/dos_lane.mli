@@ -646,7 +646,12 @@ val restore :
     its ledger and its controller are untouched. [announce] runs under the
     machine's lock, as {!load}'s does. *)
 
-val checkpoints : dir:string -> (Machine_checkpoint.listed list, error) result
+val checkpoints :
+  prefix:Machine_checkpoint.slot_prefix option ->
+  dir:string ->
+  (Machine_checkpoint.listed list, error) result
+(** {!Machine_checkpoint.list}: every checkpoint, or only the slots that start
+    with [prefix]. *)
 
 (** {2 Autosave}
 

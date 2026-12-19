@@ -44,7 +44,7 @@ let test_off_retains () = with_machine @@ fun directory saves checkpoints load -
   ignore (require (Dos_lane.peek ~address:(match Dos_lane.address_of_int 0 with Ok a -> a | Error e -> fail (Dos_lane.error_to_string e)) ~length:1));
   ignore (require (Dos_lane.save ~who ~dir:checkpoints ~slot:named));
   check bool "checkpoint retained" true (Sys.file_exists (Machine_checkpoint.path ~dir:checkpoints slot));
-  ignore (require (Dos_lane.checkpoints ~dir:checkpoints));
+  ignore (require (Dos_lane.checkpoints ~prefix:None ~dir:checkpoints));
   ignore (require (Dos_lane.pass ~who ~to_:None ~announce:ignore));
   current := Machine_configuration.Enabled;
   ignore (require (Dos_lane.restore ~who ~dir:checkpoints ~slot ~previous_autosave:Dos_lane.Keep_previous_autosave ~ledger_dir:directory ~saves_dir_of:(fun _ -> saves) ~announce:ignore));

@@ -1572,7 +1572,7 @@ let default_reaction_reads ~(app : gateway_app) ~clock : Server_slack_reaction_t
    neither the reactor's workspace nor the thread, so Slack is asked. Nothing
    of the reaction is kept yet. A read that fails refuses the event, so
    Slack sends it again. *)
-let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~bot_user_id ~clock ~base_dir ~conversation
+let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~clock ~base_dir ~conversation
     ~event_team_id ~(reads : Server_slack_reaction_turn.reads)
     (reaction : Server_slack_reaction_turn.t) =
   let { Server_slack_reaction_turn.channel_id; message_ts; user_id; emoji = _; event_ts } =
@@ -1632,21 +1632,18 @@ let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~bot_user_id ~c
           let* page =
             from_slack "conversations.replies" (reads.message ~channel_id ~ts:message_ts)
           in
-          (match Server_slack_reaction_turn.place ~message_ts page with
+          (match Server_slack_reaction_turn.thread_root ~message_ts page with
            | None ->
              (* Slack has no such message now: nothing to answer under. *)
              ignored Gw.Observational_event
-           | Some { Server_slack_reaction_turn.root_ts; text } ->
-             let message_text =
-               Option.map (render_text ~app ?user_directory ?bot_user_id) text
-             in
+           | Some root_ts ->
              Ok
                (Admitted_reaction
                   { conversation
                   ; info
                   ; reactor_team_id
                   ; root_ts
-                  ; content = Server_slack_reaction_turn.content reaction ~message_text
+                  ; content = Server_slack_reaction_turn.content reaction
                   ; channel_name =
                       (match conversation with
                        | Some Gw.Direct_message -> None (* Slack names none. *)
@@ -1735,7 +1732,7 @@ let accept_reaction ~(app : gateway_app) ~team_id ~dispatch_for_delivery ~base_d
 (* A person's emoji on a message this app's bot wrote (RFC
    a-keeper-uses-slack-to-the-full §3.3): a turn of the Keeper, answered in
    the message's thread. *)
-let submit_reaction ~(app : gateway_app) ~team_id ~user_directory ~bot_user_id ~reads ~dispatch_for_delivery
+let submit_reaction ~(app : gateway_app) ~team_id ~user_directory ~reads ~dispatch_for_delivery
     ~clock ~base_dir ~conversation ~event_team_id (reaction : Server_slack_reaction_turn.t) =
   Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
     Slack_observability.Reaction_added;
@@ -1747,7 +1744,7 @@ let submit_reaction ~(app : gateway_app) ~team_id ~user_directory ~bot_user_id ~
       match
         Eio.Time.with_timeout clock (Env_config_slack.read_before_ack_sec ()) (fun () ->
           Ok
-            (judge_reaction ~app ~team_id ~user_directory ~bot_user_id ~clock ~base_dir ~conversation
+            (judge_reaction ~app ~team_id ~user_directory ~clock ~base_dir ~conversation
                ~event_team_id ~reads reaction))
       with
       | Ok judged -> judged
@@ -2033,7 +2030,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
       | Some reads -> reads
       | None -> default_reaction_reads ~app ~clock
     in
-    submit_reaction ~app ~team_id ~user_directory ~bot_user_id ~reads
+    submit_reaction ~app ~team_id ~user_directory ~reads
       ~dispatch_for_delivery ~clock ~base_dir ~conversation ~event_team_id
       { Server_slack_reaction_turn.channel_id; message_ts; user_id; emoji; event_ts }
   | Gw.Ignored_event _ ->

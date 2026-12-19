@@ -52,7 +52,7 @@ let the_keeper_is_asked_in_the_message_s_thread () =
   match !(rig.asked) with
   | [ { Rig.delivery; content; _ } ] ->
     check string "which emoji, on which message"
-      "Reacted :+1: to your message (ts 1710000000.000901):\n> 배포할까요?\n> 지금은 조용해요."
+      "Reacted :+1: to your message (ts 1710000000.000901)."
       content;
     check (option string) "answered in the message's thread" (Some root_ts)
       (match delivery.continuation_channel with

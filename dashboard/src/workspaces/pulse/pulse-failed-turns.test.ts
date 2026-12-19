@@ -10,6 +10,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   causeCounts,
   causeLabel,
+  failedTurnClock,
   failedTurnsNotes,
   mapFailedTurns,
   PulseFailedTurnsPanel,
@@ -27,6 +28,7 @@ const answer = {
   ],
   unreadableRows: 1,
   failedRowsWithoutCause: 2,
+  pulseFailedTurns: 8,
   knownSince: [
     { keeper: 'alpha', knownSince: WINDOW_START },
     { keeper: 'beta', knownSince: WINDOW_START + 1800 },
@@ -60,6 +62,7 @@ describe('pulse/pulse-failed-turns', () => {
     expect(() => mapFailedTurns({ ...answer, unreadableRows: -1 })).toThrow()
     expect(() => mapFailedTurns({ ...answer, turns: [{ ...answer.turns[0], turnId: 1.5 }] })).toThrow()
     expect(() => mapFailedTurns({ ...answer, knownSince: undefined })).toThrow()
+    expect(() => mapFailedTurns({ ...answer, pulseFailedTurns: undefined })).toThrow(/pulseFailedTurns/)
   })
 
   it('counts causes most first and names a cause this build does not know by its name', () => {
@@ -71,24 +74,38 @@ describe('pulse/pulse-failed-turns', () => {
     expect(causeLabel('NEW_CAUSE')).toBe('NEW_CAUSE')
   })
 
-  it('says each thing the list leaves out of the chip count once', () => {
+  it('says each thing the list leaves out of the Pulse count of the same answer once', () => {
     const reading: FailedTurnsReading = mapFailedTurns(answer)
-    // chip 8 = 3 listed + 2 written without a cause + 3 with no row at all
-    const notes = failedTurnsNotes(reading, 8)
-    expect(notes[0]).toBe('기록 없는 실패 3')
-    expect(notes[1]).toBe('원인 없이 기록된 실패 2')
-    expect(notes[2]).toBe('읽지 못한 줄 1')
-    expect(notes[3]).toMatch(/^beta: \d{2}:\d{2}부터$/)
-    expect(notes[4]).toBe('볼 권한이 없는 Keeper 1')
-    expect(notes).toHaveLength(5)
-    expect(failedTurnsNotes({ ...reading, unreadableRows: 0, failedRowsWithoutCause: 0, hiddenKeepers: 0, knownSince: [] }, 3))
-      .toEqual([])
+    const now = new Date((WINDOW_START + 7200) * 1000)
+    // Pulse 8 = 3 listed + 2 written without a cause + 3 left. beta was read
+    // only from a later time, so the 3 may have rows: not called unrecorded.
+    const notes = failedTurnsNotes(reading, now)
+    expect(notes).toEqual([
+      '목록에 없는 실패 3',
+      '원인 없이 기록된 실패 2',
+      '읽지 못한 줄 1',
+      `beta 기록은 ${failedTurnClock(WINDOW_START + 1800, now)}부터`,
+      '볼 권한이 없는 Keeper 1',
+    ])
+    const whole = { ...reading, unreadableRows: 0, hiddenKeepers: 0, knownSince: [] }
+    expect(failedTurnsNotes(whole, now)).toEqual(['기록 없는 실패 3', '원인 없이 기록된 실패 2'])
+    expect(failedTurnsNotes({ ...whole, pulseFailedTurns: 5 }, now)).toEqual(['원인 없이 기록된 실패 2'])
+    // Rows the live Pulse did not count (its seed failed, or a row landed before its count).
+    expect(failedTurnsNotes({ ...whole, pulseFailedTurns: 4 }, now))
+      .toEqual(['Pulse 에 안 잡힌 실패 줄 1', '원인 없이 기록된 실패 2'])
+  })
+
+  it('dates a time that is not of today', () => {
+    const now = new Date(2026, 11, 19, 22, 30)
+    const sec = (d: Date) => d.getTime() / 1000
+    expect(failedTurnClock(sec(new Date(2026, 11, 19, 0, 5)), now)).toMatch(/^00:05$/)
+    expect(failedTurnClock(sec(new Date(2026, 11, 18, 23, 50)), now)).toMatch(/^12\. 18\. 23:50$/)
   })
 
   it('reads the group Keepers once when opened and draws one row per failed turn', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ data: { keeperFailedTurns: answer } }))
     vi.stubGlobal('fetch', fetchMock)
-    const view = render(html`<${PulseFailedTurnsPanel} keepers=${['beta', 'alpha', 'beta']} chipCount=${8} />`)
+    const view = render(html`<${PulseFailedTurnsPanel} keepers=${['beta', 'alpha', 'beta']} id="panel" />`)
     await waitFor(() => {
       expect(view.container.querySelectorAll('[data-testid="pulse-failed-turn"]')).toHaveLength(3)
     })
@@ -100,5 +117,17 @@ describe('pulse/pulse-failed-turns', () => {
     expect(JSON.parse(url.searchParams.get('variables') ?? '{}')).toEqual({ keepers: ['alpha', 'beta'] })
     // A row without a trace id or turn number has nothing to open.
     expect(view.container.querySelectorAll('.pulse-failed-turn-head')).toHaveLength(2)
+  })
+
+  it('fails the read with the field named instead of drawing a wrong-shaped answer', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => jsonResponse({
+      data: { keeperFailedTurns: { ...answer, turns: [{ ...answer.turns[0], at: 'yesterday' }] } },
+    })))
+    const view = render(html`<${PulseFailedTurnsPanel} keepers=${['alpha']} id="panel" />`)
+    await waitFor(() => {
+      expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('실패 턴을 읽지 못했습니다')
+    })
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('at')
+    expect(view.container.querySelectorAll('[data-testid="pulse-failed-turn"]')).toHaveLength(0)
   })
 })

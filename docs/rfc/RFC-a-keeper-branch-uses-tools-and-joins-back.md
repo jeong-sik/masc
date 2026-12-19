@@ -3,7 +3,7 @@ rfc: "a-keeper-branch-uses-tools-and-joins-back"
 title: "A Keeper branch uses tools and joins back"
 status: Draft
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-19
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -177,26 +177,27 @@ stateDiagram-v2
 
 중재 기계의 상태는 점유 표, 지금 lifetime `cur`, 본래 턴 칸이에요. `cur` 는 처음에 비어 있어요.
 점유를 쥔 쪽은 갈래이거나 본래 턴이고, 쥔 쪽마다 lifetime 이 있어요.
+갈래는 fork 행과 lifetime 으로, 본래 턴은 lifetime 과 턴으로 알아봐요. 그래서 늦게 온 앞 턴의 끝이나 철회는 다음 턴의 점유와 기다림을 건드리지 않아요.
 lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 점유를 쥘 수 있어요.
-본래 턴 칸은 `Free` 이거나 `Waiting cw` 예요. 기다리는 쪽은 늘 `cur` 의 본래 턴이에요.
+본래 턴 칸은 `Free` 이거나 `Waiting mw cw` 예요. 기다리는 쪽은 늘 `cur` 의 본래 턴이에요.
 점유는 쥔 쪽이 끝날 때까지 쥐어요. 갈래는 `Y` 로 갈 때, 본래 턴은 턴이 끝날 때 놓아요.
 아래 표의 「다른 쪽」은 요청한 쪽이 아닌 모든 쥔 쪽이에요. 옛 lifetime 의 본래 턴도 다른 쪽이에요.
 
-| 사건 \ 본래 턴 칸 | `Free` | `Waiting cw` |
+| 사건 \ 본래 턴 칸 | `Free` | `Waiting mw cw` |
 |---|---|---|
 | `cur` 갈래 `b` 요청 `Ordered` | `b` 에 줘요 | `b` 에 줘요 |
 | `cur` 갈래 `b` 요청 `Scoped` | 다른 쪽 점유와 충돌하면 거절, 아니면 `b` 에 줘요 | 다른 쪽 점유나 `cw` 와 충돌하면 거절, 아니면 `b` 에 줘요 |
-| `cur` 갈래 `b` 요청 `Whole` | 거절 | 거절 |
+| `cur` 갈래 `b` 요청 `Whole` | 거절(`Unknown_scope`) | 거절(`Unknown_scope`) |
 | `cur` 가 아닌 lifetime 의 요청(갈래, 본래 턴) | 거절 | 거절 |
-| `cur` 본래 턴 요청 `c` | 다른 쪽 점유와 충돌하면 `Waiting c`, 아니면 본래 턴에 줘요 | 거절(본래 턴의 요청은 한 번에 하나예요) |
+| `cur` 본래 턴 `m` 요청 `c` | 다른 쪽 점유와 충돌하면 `Waiting m c`, 아니면 `m` 에 줘요 | 거절(`Already_waiting`. 본래 턴의 요청은 한 번에 하나예요) |
 | 갈래 `b` 가 `Y` 로 감 | `b` 점유를 비워요 | `b` 점유를 비우고, `cw` 가 남은 다른 쪽 점유와 충돌하지 않으면 본래 턴에 주고 `Free` |
 | 본래 턴 `m` 끝남(쥔 점유가 없어도) | `m` 점유를 비워요 | `m` 이 기다리는 본래 턴이면 `m` 점유를 비우고 `Free`. 기다리던 호출은 거절로 끝나요. 아니면 `m` 점유를 비우고, `cw` 가 남은 다른 쪽 점유와 충돌하지 않으면 본래 턴에 주고 `Free` |
-| 본래 턴 철회 | `=` | `Free`. 기다리던 호출은 거절로 끝나요 |
-| lifetime 바뀜(새 lifetime `l`) | `cur` 를 `l` 로 | `cur` 를 `l` 로 하고 `Free`. 기다리던 호출은 거절로 끝나요 |
+| 본래 턴 `m` 철회 | `=` | `m` 이 기다리는 턴이면 `Free`. 기다리던 호출은 거절로 끝나요. 아니면 `=` |
+| lifetime 바뀜(새 lifetime `l`) | `l` 이 `cur` 면 `=`. 아니면 `cur` 를 `l` 로 | `l` 이 `cur` 면 `=`. 아니면 `cur` 를 `l` 로 하고 `Free`. 기다리던 호출은 거절로 끝나요 |
 | 초기화(서버 시작) | 표와 `cur` 를 비워요 | 표와 `cur` 를 비우고 `Free` |
 
 - 갈래는 거절받을 뿐 기다리지 않아요. 거절 이유는 타입이 있는 값이에요: `Held_elsewhere`, `Unknown_scope`, `Not_authorized`.
-  `cur` 가 아닌 lifetime 의 요청은 `Not_authorized` 예요.
+  `cur` 가 아닌 lifetime 의 요청은 `Not_authorized` 예요. 본래 턴이 기다리는 중에 또 요청하면 `Already_waiting` 이에요.
 - 본래 턴의 끝은 쥔 점유가 없어도 적어요. 기다리던 턴이 끝나면 기다림도 끝나야 해서예요.
   L4 는 턴을 정리하는 곳(`Switch.on_release`)에서 끝을 써요. 그래서 취소된 턴도 끝을 남겨요. 프로세스가 죽으면 다음 시작의 초기화가 표를 비워요.
 - 본래 턴은 도구 묶음(`execution_batch`) 하나를 돌리기 전에 그 묶음 호출들의 점유를 합쳐 한 번에 요청해요. 그래서 본래 턴의 요청은 한 번에 하나예요.
@@ -205,14 +206,19 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
   지금 증명도 Recover 를 끝난 쓰는 쪽에만 써요(`KeeperForkLaws.v` 214행).
 - 서버는 그대로이고 Keeper lifetime 만 바뀌면 초기화하지 않아요. 「lifetime 바뀜」을 써요.
   그 순간부터 옛 lifetime 은 새 점유를 받지 않아요. 이미 쥔 점유는 쥔 쪽이 끝날 때 놓아요.
-- 「lifetime 바뀜」은 새 lifetime 이 메시지를 받기 전에 직접 써요.
+- 「lifetime 바뀜」은 새 lifetime 이 어떤 턴도 열기 전에 직접 써요. 서버 시작 뒤 미완 턴을 다시 여는 것도 턴을 여는 일이에요.
+  lifetime 은 Keeper meta 의 runtime trace id 예요(`keeper_fork_service.ml` 206~211행). owner 가 runtime 을 바꿀 때 바뀌어요.
   쓰는 트랜잭션 안에서 registry 가 아직 그 lifetime 을 주인으로 가리키는지 다시 봐요. 아니면 쓰지 않아요.
   `deliver_parent` 가 잠금 안에서 주인을 다시 보는 것과 같은 방식이에요(`keeper_fork_service.ml` 50~61행).
+  턴을 열 때마다 그 lifetime 의 바뀜이 적혔는지 먼저 봐요. 없으면 쓰고, 쓰지 못하면 그 턴을 열지 않아요. 다음 턴이 다시 써요.
+  같은 lifetime 을 다시 써도 아무것도 바뀌지 않아요(`wait_kept_by_others`). 쓰지 못한 동안에도 안전은 그대로예요. `cur` 가 아닌 lifetime 의 요청은 모두 거절되기 때문이에요(`old_lifetime_gets_nothing`).
   그래서 어떤 lifetime 이 요청할 때는 그 lifetime 의 바뀜이 이미 적혀 있어요. `cur` 가 아닌 lifetime 은 늘 옛 lifetime 이에요.
 - `cur` 는 주인을 정하지 않아요. 주인은 registry 가 정해요. `cur` 는 옛 lifetime 이 새 점유를 받지 못하게 막는 표시예요.
   registry 가 바뀐 뒤 「lifetime 바뀜」을 쓰기 전에는 옛 갈래가 점유를 받을 수 있어요.
   그 점유로는 효과가 나가지 않아요. runner 가 효과 직전에 주인을 다시 보기 때문이에요(`keeper_fork_runner.ml` 368행, 375행). 이 확인은 그대로 둬요.
   그 점유는 갈래가 `Y` 로 갈 때 놓아요. 그동안 새 본래 턴은 기다릴 수 있어요.
+  같은 창에서 옛 본래 턴의 요청도 받아요. 본래 턴에는 효과 직전 확인을 더하지 않아요.
+  그 점유는 바뀜 직전에 받은 점유와 같아서, 새 본래 턴은 그것이 끝날 때까지 기다려요(`claims_kept`, `claims_compatible`).
 - 옛 lifetime 의 갈래에는 Stop 을 보내요. 도구가 아직 돌 수 있어서, 갈래는 `Draining` 에서 영수증을 받은 뒤 `Y` 로 가며 점유를 놓아요.
   옛 본래 턴은 끝날 때 놓아요. 새 본래 턴은 그 점유를 기다릴 수 있어요.
 - 옛 lifetime 의 `Y` 는 runner 가 보내지 않아요(지금 규칙). 보내던 중에 바뀌면 턴 기록과 부모 큐는 거절하고, 원래 메시지 넘김만 새 주인에게 갈 수 있어요. 한계는 §4 에 적어요.
@@ -236,6 +242,7 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
   두 쓰기는 저장소가 달라서 한 트랜잭션이 아니에요.
 - 두 쓰기 사이에 끊기면 그 행은 `Y` 에 남아요. 다시 시도한 쓰기는 같은 키라서 도착지가 이미 있다고 보고 같은 영수증을 돌려줘요.
   그래서 `cur` 의 행은 메시지마다 셋 중 하나가 한 번만 일어나요. 옛 lifetime 의 행은 0번 또는 1번이에요(§4).
+  정리는 `J` 에 닿은 행을 세요. `cur` 의 행을 `J` 까지 데려가는 일은 runner 가 맡고, 증명하지 않아요.
 - 순서를 뒤집으면 안 돼요. `Y → J` 를 먼저 쓰고 끊기면 그 메시지는 답도 넘김도 없이 남아요.
   런타임은 `Y` 행만 다시 보내기 때문이에요.
 
@@ -279,12 +286,21 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 | 정리 | 뜻 |
 |---|---|
 | `claims_compatible` | 서로 다른 쪽이 쥔 점유는 충돌하지 않아요 |
+| `claims_kept` | 점유는 쥔 쪽이 끝날 때까지 남아요. lifetime 바뀜은 끝이 아니에요 |
+| `done_releases` | 끝난 쪽은 점유가 없어요 |
 | `branch_never_waits` | 갈래의 요청은 주거나 거절해요. 줄을 세우지 않아요 |
+| `branch_granted_when_free` | `cur` 의 갈래는 다른 쪽 점유나 `cw` 와 충돌하지 않으면 `Whole` 아닌 점유를 받아요 |
 | `whole_never_to_branch` | `Whole` 은 갈래에 주지 않아요 |
 | `main_not_overtaken` | 본래 턴이 `cw` 를 기다리는 동안 `cw` 와 충돌하는 점유는 갈래에 가지 않아요 |
-| `main_granted_when_free` | 충돌하는 다른 쪽(갈래, 옛 본래 턴)이 모두 놓으면 그 사건에서 본래 턴이 받아요 |
+| `main_queues_only_when_blocked` | 본래 턴 칸이 `Free` 일 때 `cur` 본래 턴의 요청은 충돌이 있으면 기다리고, 없으면 받아요. 거절하지 않아요 |
+| `wait_is_justified` | 본래 턴은 다른 쪽 점유가 `cw` 와 충돌하는 동안만 기다려요 |
+| `main_granted_when_free` | 다른 쪽(갈래, 다른 본래 턴)이 놓으면, 충돌이 남지 않을 때 그 사건에서 본래 턴이 받고, 남으면 계속 기다려요 |
+| `waiter_is_current` | 기다리는 쪽은 늘 `cur` 의 본래 턴이에요. lifetime 바뀜이 옛 본래 턴의 기다림을 끝내요 |
+| `wait_ends_with_its_turn` | 끝나거나 철회한 본래 턴은 더 기다리지 않아요. 쥔 점유가 없어도 그래요 |
+| `wait_kept_by_others` | 다른 본래 턴의 요청·철회와, 이미 `cur` 인 lifetime 의 다시 시작은 기다림을 바꾸지 않아요 |
+| `lifetime_sets_cur` | lifetime 바뀜 뒤 `cur` 는 그 lifetime 이에요 |
 | `old_lifetime_gets_nothing` | `cur` 가 아닌 lifetime 의 요청은 주지도 기다리게 하지도 않아요 |
-| `reset_clears` | 초기화 뒤에는 쥔 점유도 기다림도 없어요 |
+| `reset_clears` | 초기화 뒤에는 쥔 점유도 기다림도 `cur` 도 없어요 |
 
 **묶음**
 
@@ -295,7 +311,7 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 | `isolation_per_resource` | 한 자원에서 충돌하는 두 쪽의 「받음부터 놓음까지」 구간은 겹치지 않아요 |
 | `no_wait_cycle` | 방 순서 기다림과 점유 기다림을 합쳐도 고리가 없어요. 방 순서 기다림은 늘 먼저 온 메시지를 향하고, 점유 기다림은 기다리지 않는 쪽(갈래, 옛 lifetime 의 본래 턴)을 향하기 때문이에요. lifetime 바뀜이 옛 본래 턴의 기다림을 끝내요 |
 | `log_only_by_join` | 갈래가 턴 기록에 남기는 것은 합류의 두 줄뿐이에요. 영수증마다 많아야 한 번, 끝에만 붙어요. 기존 `preserves_prefix` 를 다시 써요 |
-| `message_settled_once` | 합류한 채널 메시지마다 답 확인됨, 답 모름, 본래 턴에 넘김 중 정확히 하나가 일어나요. `after_join` 은 출처와 `o` 의 전체 함수이고, 바깥 쓰기가 `Y → J` 보다 먼저예요. 「한 번」은 도착지의 중복 거르기를 가정해요(§4) |
+| `message_settled_once` | `J` 에 닿은 채널 갈래 행마다 답 확인됨, 답 모름, 본래 턴에 넘김 중 정확히 하나가 일어나요. `after_join` 은 출처와 `o` 의 전체 함수이고, 바깥 쓰기가 `Y → J` 보다 먼저예요. 「한 번」은 도착지의 중복 거르기를 가정해요(§4) |
 
 **버그 모델.** 칸 하나를 바꾸거나 규칙 하나를 더한 모델에서 반례를 정리로 보여요. 증명이 헛돌지 않는다는 근거예요.
 
@@ -306,8 +322,8 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 | `buggy_lost_stop` | `X` 에서 Stop 을 거절하면 `stop_latched` 가 깨지고, 멈춤 요청 뒤에 새 효과가 나가요 |
 | `buggy_per_call_claims_interleave` | 호출마다 잡고 놓으면 두 쪽의 브라우저 조작이 섞여요 |
 | `buggy_unclaimed_reply_interleaves` | 답 게시에 대화 키를 잡지 않으면 본래 턴의 같은 스레드 글과 섞여요 |
-| `buggy_no_priority_overtakes` | 본래 턴 우선이 없으면, 본래 턴이 `cw` 를 기다리는 동안 뒤에 온 갈래가 `cw` 와 충돌하는 점유를 받아요 |
-| `buggy_old_lifetime_granted` | 옛 lifetime 의 요청을 받아 주면, lifetime 바뀜 뒤에 옛 갈래가 새 점유를 받아요 |
+| `buggy_no_priority_overtakes` | 본래 턴 우선이 없으면, 본래 턴이 `cw` 를 기다리는 동안 뒤에 온 갈래가 `cw` 와 충돌하는 점유를 받아요. 먼저 쥔 갈래가 놓아도 본래 턴은 계속 기다려요 |
+| `buggy_old_lifetime_granted` | 옛 lifetime 의 요청을 받아 주면, 두 lifetime 이 차례로 시작한 뒤 옛 갈래가 새 점유를 받아요 |
 | `buggy_join_before_destination` | `Y → J` 를 바깥 쓰기보다 먼저 쓰면, 그 사이에 끊긴 메시지는 답도 넘김도 없이 남아요 |
 
 ### 2.7 층
@@ -351,6 +367,9 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 - **지금 fork 보다 답을 못 하는 때가 있어요.** 본래 턴이 `Whole` 을 쥐면 갈래는 답 게시 점유도 받지 못해요.
   지금 fork 는 이때도 답하지만, 본래 턴이 같은 스레드에 글을 올리는 것을 막지 못해요.
   그래서 L2 가 본래 턴이 자주 쓰는 도구(브라우저, exec, 게시)에 점유를 준 뒤에 L5 를 켜요.
+- **이름의 전제.** 증명은 한 lifetime 이 다른 lifetime 뒤에 다시 시작하지 않는다고 가정해요. 같은 lifetime 을 거듭 쓰는 것은 괜찮아요.
+  갈래의 fork 행 id 와 본래 턴 번호도 다시 쓰이지 않는다고 가정해요.
+  「lifetime 바뀜」은 registry 가 그 lifetime 을 가리킬 때만 적혀서, 옛 lifetime 은 다시 적히지 않아요. 다시 적히면 그 lifetime 이 다시 열려요. L4 시험이 이 전제를 맡아요.
 - **죽은 프로세스가 보낸 요청.** 서버가 죽기 전에 바깥으로 나간 요청은 초기화 뒤에 늦게 반영될 수 있어요.
   그 효과는 일지에 모름으로 남고 점유는 풀려 있어요. 그래서 늦게 도착한 글이 다음 글보다 뒤에 보일 수 있어요.
   지금 fork 의 `unknown_reply_frees_room` 과 같은 결정이에요. 파일처럼 로컬에서만 바뀌는 자원은 프로세스와 함께 끝나요.
@@ -404,3 +423,6 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 - 2026-12-18: 두 번째 병합 뒤 리뷰 반영. `cur` 는 새 lifetime 이 메시지를 받기 전에 직접 쓰고, 초기화는 `cur` 를 비워요.
   갈래 놓음과 본래 턴 끝을 두 줄로 나눴어요. 채널이 아닌 갈래의 부모 큐 전달과, 넘김이 새 주인에게 갈 수 있는 경우를 적었어요.
   `stop_latched` 를 「Stop 을 늘 받는다」로 세우고, 정리 둘(`acting_moves_out`, `recover_marks_unknown`)과 버그 모델 하나를 더했어요.
+- 2026-12-19: 세 번째 병합 뒤 리뷰 반영. 점유 중재 기계는 본래 턴을 턴 번호로 알아보고, 표의 칸마다 그 규칙을 말하는 정리를 뒀어요.
+  칸 하나씩 바꾼 변이 27개가 모두 정리 하나 이상을 깨요. 「lifetime 바뀜」은 턴을 열기 전마다 확인하고, 쓰지 못하면 그 턴을 열지 않는다고 적었어요.
+  옛 본래 턴이 바뀜 직전 창에서 받는 점유와 `message_settled_once` 가 세는 행을 적었어요.

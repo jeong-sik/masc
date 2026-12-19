@@ -362,6 +362,17 @@ let test_gate_mode_names_the_queue_read () =
     (List.mem `Gate_queue (names Server_observation_input.Rules))
 ;;
 
+(* The runtime document lists lanes for the Keeper names, and nothing else
+   tells its readers that the roster moved. *)
+let test_roster_change_names_the_runtime_document () =
+  let notices = Broadcast.observations Server_observation_input.Every_keeper_row in
+  check bool "a roster change names the runtime document" true
+    (List.exists
+       (fun (payload : Sse_event.Types.dashboard_observation_changed_payload) ->
+          payload.topic = `Runtime_resolved && payload.scope = `Workspace)
+       notices)
+;;
+
 let () = run "dashboard commit observation"
   ["production paths", [
     test_case "leaf commit retires the dependent REST cache" `Quick
@@ -378,5 +389,7 @@ let () = run "dashboard commit observation"
       test_only_scheduled_writes_publish_schedule_notice];
    "notice names", [
     test_case "a Gate mode change names the queue read" `Quick
-      test_gate_mode_names_the_queue_read]]
+      test_gate_mode_names_the_queue_read;
+    test_case "a roster change names the runtime document" `Quick
+      test_roster_change_names_the_runtime_document]]
 ;;

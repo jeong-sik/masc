@@ -125,7 +125,7 @@ Fixpoint sort (l : list Z) : list Z :=
 Definition kept (rs : ruleset) (ds : list Z) : Z :=
   total (skipn (Z.to_nat (dropped rs)) (sort ds)).
 
-(** rules.Character.affected: hit points after one change of [delta], kept
+(** rounds.hp_after, one step: hit points after one change of [delta], kept
     between 0 and the most the seat has. *)
 Definition affected (hp delta most : Z) : Z := Z.max 0 (Z.min most (hp + delta)).
 

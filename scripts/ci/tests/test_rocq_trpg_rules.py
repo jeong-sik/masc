@@ -146,8 +146,8 @@ def questions(ruleset):
     for most in range(1, most_of_all + 1):
         for hp in range(0, most + 1):
             for delta in range(ruleset.scene_hp.low - 1, ruleset.scene_hp.high + 2):
-                seat = rules.Character("s", "S", False, rules.Abilities.of({}), hp, ())
-                after = seat.affected(rules.Effect("s", delta, None), most).hp
+                # One step of the hit points a round's wounds take a seat through.
+                after = rounds.hp_after(hp, most, (delta,))
                 yield line("A", hp, delta, most), line("A", hp, delta, most, after)
     # rulesets.py read the ruleset, so it keeps every assumption.
     yield "L", line("L", *[flag(True)] * ASSUMPTIONS)

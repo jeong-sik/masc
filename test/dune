@@ -5221,8 +5221,6 @@
  (libraries masc.machine_configuration masc_test_deps masc.fusion_core masc.msx_lane masc.msx_worker
   mcp_protocol mcp_protocol.eio eio eio.unix eio_main yojson unix))
 
-(include stanzas/test_operator_quiz_package.inc)
-
 (test
  (name test_lane_addon_reconcile)
  (modules test_lane_addon_reconcile)

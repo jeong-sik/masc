@@ -243,7 +243,7 @@ let handle_calls_get state req reqd name =
             in
             let dashboard_surface = "/api/v1/keepers/:name/tool-calls" in
             `OK,
-            `Assoc [
+            `Assoc ([
               ("keeper", `String name);
               ("count", `Int (List.length entries));
               ("source", `String "tool_call_io");
@@ -264,7 +264,7 @@ let handle_calls_get state req reqd name =
                 if stale_reason = "" then `Null else `String stale_reason );
               ("coverage_gaps", `List coverage_gaps);
               ("entries", `List entries);
-            ] @ window)
+            ] @ window))
     in
     Http.Response.json_value ~status ~compress:true ~request:req json reqd
 ;;

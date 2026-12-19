@@ -1,0 +1,69 @@
+/* The failed turns behind a group's fail chip (pulse-failed-turns.ts). */
+
+.pulse-pill-button {
+  cursor: pointer;
+}
+
+.pulse-pill-button:focus-visible {
+  outline: 2px solid var(--err-border);
+  outline-offset: 1px;
+}
+
+.pulse-failed-turns {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--line-1);
+}
+
+.pulse-failed-turns-causes {
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+}
+
+.pulse-failed-turns-list {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pulse-failed-turn-head,
+.pulse-failed-turn:not(:has(> .pulse-failed-turn-head)) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-11);
+}
+
+.pulse-failed-turn-head {
+  width: 100%;
+  padding: var(--sp-1) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pulse-failed-turn-time,
+.pulse-failed-turn-runtime {
+  font-family: var(--font-mono);
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+
+.pulse-failed-turn-keeper {
+  white-space: nowrap;
+}
+
+.pulse-failed-turn-error {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

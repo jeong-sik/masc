@@ -78,6 +78,7 @@ import { AppearancePanel } from './appearance-panel'
 import { ConnectorsPanel } from './connectors-panel'
 import { HostProvidersPanel } from './host-providers-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
+import { type FieldDraft, forgetSettingsDrafts, settingsDrafts, updateSettingsDrafts } from './settings-drafts'
 import { useConfigActionFocus } from './use-config-action-focus'
 import {
   FIELD_GROUP_ORDER,
@@ -117,7 +118,6 @@ export {
 export type { WorkspaceInspectPayload } from '../types'
 export type { ConfigSchemaData } from '../../api/config-schema'
 
-type FieldDraft = ConfigPatchChange | { readonly op: 'invalid_number'; readonly value: string }
 type SettingsViewMode = 'cards' | 'table'
 
 const connectorsTab = {
@@ -241,7 +241,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setActiveCategoryId(mapSectionToCategoryId(section) ?? resolveInitialCategoryId(routeQuery.section))
   }, [routeQuery.key, routeQuery.section, props.subroute, storageSelected, connectorsSelected])
 
-  const [staged, setStaged] = useState<Readonly<Record<string, FieldDraft>>>({})
+  // Kept per target outside this component, so another screen and back, or
+  // the workspace and a Keeper, each find their own edits.
+  const staged = settingsDrafts(target)
   const [preview, setPreview] = useState<ConfigPreview | null>(null)
   const [applyResult, setApplyResult] = useState<ConfigPatchResult | null>(null)
   const [casConflict, setCasConflict] = useState<string | null>(null)
@@ -270,7 +272,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   useEffect(() => {
-    setStaged({})
     setPreview(null)
     setApplyResult(null)
     setCasConflict(null)
@@ -402,13 +403,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const stageFieldChange = (field: ConfigField, nextValue: unknown, remove = false) => {
     const draft: FieldDraft = patchOpForField(field, nextValue, remove)
       ?? { op: 'invalid_number', value: String(nextValue ?? '') }
-    setStaged((prev) => ({ ...prev, [field.full_key]: draft }))
+    updateSettingsDrafts(target, (prev) => ({ ...prev, [field.full_key]: draft }))
     setPreview(null)
   }
 
   const unstageField = (fullKey: string) => {
     pendingField.current = fieldId(fullKey)
-    setStaged((prev) => {
+    updateSettingsDrafts(target, (prev) => {
       const next = { ...prev }
       delete next[fullKey]
       return next
@@ -470,6 +471,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       dryRun: false,
       changes: preview.changes,
     })
+    // The written edits stop waiting even when this screen has gone: they
+    // are in the file now, and coming back must not offer them again.
+    if (res.ok && isEpochCurrent(startEpoch)) forgetSettingsDrafts(requestTarget)
     if (!mountedRef.current || activeTargetRef.current !== requestTarget || !isEpochCurrent(startEpoch)) return
     setBusy(null)
 
@@ -487,7 +491,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (requestTarget === 'runtime') announceRuntimeTomlWritten()
     setApplyResult(res.value)
     setPreview(null)
-    setStaged({})
     void loadSchema('manual')
   }
 
@@ -1334,7 +1337,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             // to search when the page draws no field.
             const focusTarget = fieldsRef.current ?? searchRef.current
             focusTarget?.focus()
-            setStaged({})
+            forgetSettingsDrafts(target)
             setPreview(null)
           }}
           onPreview=${(event: MouseEvent<HTMLButtonElement>) => {

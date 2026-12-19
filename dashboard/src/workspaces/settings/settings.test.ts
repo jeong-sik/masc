@@ -4,6 +4,7 @@ import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
+  bumpSessionEpoch,
   resetAuthStateForTests,
   resourceCache,
 } from '../../core'
@@ -88,6 +89,8 @@ describe('workspaces/settings', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
+    // Unsaved edits wait for the session; a new one starts each test clean.
+    bumpSessionEpoch()
     authSession.value = makeSignedInSession({ role: 'admin' })
     // Category pages are tested from General; the summary test opens /settings itself.
     resetRouterForTests('/settings?section=general')
@@ -276,6 +279,37 @@ describe('workspaces/settings', () => {
     await flushUi(30)
     expect(inspected).toHaveLength(1)
     expect(inspected[0]!.kind).toBe('world_config_export')
+  })
+
+  // The screen is unmounted when another takes its place. Its edits wait for
+  // the session, and coming back finds them in the save bar.
+  it('keeps unsaved edits when the screen goes and comes back', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const screen = html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    render(screen, { container })
+    const select = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    select.value = 'debug'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushUi(20)
+    expect(container.querySelector('[data-testid="settings-save-bar"]')?.textContent).toContain('저장하지 않은 변경 1개')
+
+    render(null, { container })
+    render(screen, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="settings-save-bar"]')?.textContent).toContain('저장하지 않은 변경 1개')
+    }, { timeout: 3000 })
+    const leave = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leave)
+    expect(leave.defaultPrevented).toBe(true)
   })
 
   it('rejects incomplete receipts and keeps cleared numeric fields out of the patch', async () => {

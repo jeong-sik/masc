@@ -189,7 +189,7 @@ let exact_slot_body_deadline_gap_to_yojson (gap : exact_slot_body_deadline_gap) 
     ]
 ;;
 
-let max_concurrent_key = "max-concurrent"
+let max_concurrent_key = Runtime_number_key.(name Max_concurrent)
 
 let to_diagnostic_text ~(config_path : string) : load_failure -> string = function
   | Toml_unparsable errors ->

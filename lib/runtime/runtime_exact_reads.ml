@@ -11,11 +11,11 @@ type t =
   | Output_ceiling
 
 let key = function
-  | Context_window -> "max-context"
+  | Context_window -> Runtime_number_key.(name Max_context)
   | Reasoning_effort_ladder -> "capabilities.accepted-reasoning-efforts"
   | Json_mode -> "capabilities.supports-response-format-json"
   | Native_schema -> "capabilities.supports-structured-output"
-  | Output_ceiling -> "capabilities.max-output-tokens"
+  | Output_ceiling -> "capabilities." ^ Runtime_number_key.(name Max_output_tokens)
 ;;
 
 type stated =

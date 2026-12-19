@@ -75,11 +75,38 @@ and settle_all values =
 let of_string text =
   Result.bind (check_depth text) (fun () -> Result.bind (Addon_records.Json.of_string text) settle)
 
-type unwritable = Addon_records.Json.unwritable =
+type unwritable =
   | Not_finite of float
   | Not_utf8
   | Repeated_key of string
+  | Not_an_int
+
+(* What repr writes for a Python int: an optional minus, then 0 or digits
+   that do not start with 0 (never -0), at most max_integer_digits of them,
+   as str() refuses more. The reader's lexer only makes such text. *)
+let python_int text =
+  let length = String.length text in
+  let start = if length > 0 && Char.equal text.[0] '-' then 1 else 0 in
+  let is_digit = function '0' .. '9' -> true | _ -> false in
+  let rec digits_from index = index >= length || (is_digit text.[index] && digits_from (index + 1)) in
+  length > start && digits_from start
+  && not (Char.equal text.[start] '0' && (length - start > 1 || start = 1))
+  && digit_count text <= max_integer_digits
+
+(* Addon_records writes an `Intlit's text as it is, so every one is
+   checked first. *)
+let rec ints_written value =
+  match value with
+  | `Intlit text -> python_int text
+  | `Null | `Bool _ | `Int _ | `Float _ | `String _ -> true
+  | `List values -> List.for_all ints_written values
+  | `Assoc fields -> List.for_all (fun (_, value) -> ints_written value) fields
 
 let to_string value =
-  Addon_records.Json.dumps ~ensure_ascii:true ~sort_keys:false ~separators:Addon_records.Json.Compact
-    ~allow_nan:false value
+  Result.bind (if ints_written value then Ok () else Error Not_an_int) (fun () ->
+    Addon_records.Json.dumps ~ensure_ascii:true ~sort_keys:false ~separators:Addon_records.Json.Compact
+      ~allow_nan:false value
+    |> Result.map_error (function
+      | Addon_records.Json.Not_finite x -> Not_finite x
+      | Addon_records.Json.Not_utf8 -> Not_utf8
+      | Addon_records.Json.Repeated_key key -> Repeated_key key))

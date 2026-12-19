@@ -33,14 +33,20 @@ val of_string : string -> (Yojson.Safe.t, string) result
     - A [\uXXXX] escape that leaves a surrogate unpaired. Python kept it in
       the string; an OCaml string holds UTF-8, which has no form for it. *)
 
-type unwritable = Addon_records.Json.unwritable =
-  | Not_finite of float
-  | Not_utf8
-  | Repeated_key of string
+type unwritable =
+  | Not_finite of float  (** NaN or an infinity. *)
+  | Not_utf8  (** A string or key that is not valid UTF-8. *)
+  | Repeated_key of string  (** An object that names a key twice. *)
+  | Not_an_int
+      (** An [`Intlit] whose text is not what Python writes for an int:
+          an optional minus, then [0] or digits that do not start with
+          [0], at most {!max_integer_digits} of them. The text would be
+          written as it is, so ["1,\"k\":2"] would add a key. *)
 
 val to_string : Yojson.Safe.t -> (string, unwritable) result
 (** [json.dumps(value, separators=(",", ":"), allow_nan=False)]: keys in
     the order given, every character outside U+0020 to U+007E escaped
     ({!Addon_records.Json.dumps} with [~ensure_ascii:true]), floats as
-    Python's [repr]. A NaN or infinite float, a string that is not UTF-8
-    and a key named twice are refused. *)
+    Python's [repr]. Every [`Intlit] is checked first; then a NaN or
+    infinite float, a string that is not UTF-8 and a key named twice are
+    refused. *)

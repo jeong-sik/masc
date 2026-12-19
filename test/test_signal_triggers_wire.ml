@@ -19,6 +19,7 @@ let unwritable = function
   | S.Json.Not_finite x -> Printf.sprintf "not finite %h" x
   | S.Json.Not_utf8 -> "not UTF-8"
   | S.Json.Repeated_key key -> "repeated " ^ key
+  | S.Json.Not_an_int -> "not an int"
 
 let time seconds =
   match S.Time.of_seconds seconds with Some time -> time | None -> Alcotest.failf "no time for %h" seconds
@@ -107,7 +108,19 @@ let test_refusals () =
   Alcotest.(check string) "a field may not replace observed_at" "repeated observed_at"
     (refused [ ("observed_at", `Float 2.) ]);
   Alcotest.(check string) "NaN" (unwritable (S.Json.Not_finite Float.nan)) (refused [ ("x", `List [ `Float Float.nan ]) ]);
-  Alcotest.(check string) "not UTF-8" "not UTF-8" (refused [ ("x", `String "\xff") ])
+  Alcotest.(check string) "not UTF-8" "not UTF-8" (refused [ ("x", `String "\xff") ]);
+  (* An `Intlit is written as its text: only what Python writes for an int. *)
+  let digits count = String.make count '7' in
+  List.iter (fun text ->
+    Alcotest.(check string) (Printf.sprintf "Intlit %S" text) "not an int" (refused [ ("x", `List [ `Intlit text ]) ]))
+    [ "1,\"extra\":2"; "abc"; ""; "-"; "+1"; "1.5"; "1e5"; "007"; "-0"; "-01"; " 1"; digits 4301; "-" ^ digits 4301 ];
+  List.iter (fun text ->
+    match S.Payload.make S.Kind.Udp [ ("x", `Intlit text) ] ~observed_at with
+    | Ok payload ->
+      Alcotest.(check string) (Printf.sprintf "Intlit of %d characters" (String.length text))
+        ("{\"trigger_kind\":\"udp\",\"x\":" ^ text ^ ",\"observed_at\":1.5}") (S.Payload.text payload)
+    | Error problem -> Alcotest.failf "Intlit %S: %s" text (unwritable problem))
+    [ "0"; "-1"; "123456789012345678901234567890"; digits 4300; "-" ^ digits 4300 ]
 
 let () =
   Alcotest.run "signal_triggers_wire"

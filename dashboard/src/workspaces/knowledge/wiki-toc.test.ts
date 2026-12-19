@@ -6,20 +6,25 @@ import { html } from '../../lib/html'
 import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { viewportWidth } from '../../shell/shell-state'
 import { WikiBodyWithToc, readTocEntries } from './wiki-toc'
 
 describe('WikiBodyWithToc', () => {
   let container: HTMLDivElement
   let scrolled: HTMLElement[]
+  // Whether a phone's folded contents were open at each scroll.
+  let foldOpenAtScroll: (boolean | undefined)[]
 
   beforeEach(() => {
     container = document.createElement('div')
     document.body.append(container)
     scrolled = []
+    foldOpenAtScroll = []
     // jsdom has no scrollIntoView; each call records the element it was called on.
     Element.prototype.scrollIntoView = function (this: HTMLElement, arg?: boolean | ScrollIntoViewOptions) {
       if (JSON.stringify(arg) !== JSON.stringify({ block: 'start' })) throw new Error(`scrollIntoView(${JSON.stringify(arg)})`)
       scrolled.push(this)
+      foldOpenAtScroll.push(container.querySelector<HTMLDetailsElement>('details.kn-wiki-toc-fold')?.open)
     }
   })
 
@@ -159,5 +164,31 @@ describe('WikiBodyWithToc', () => {
     act(() => entryButtons()[1]!.click())
     expect(details.open).toBe(true)
     expect(scrolled).toEqual([details.querySelector('h2')])
+  })
+
+  it('folds the contents into one line on a phone and folds it again on a jump', () => {
+    const width = viewportWidth.value
+    viewportWidth.value = 428
+    try {
+      showPage('## One\n\ntext\n\n## Two\n\ntext\n\n### Three')
+      const fold = container.querySelector<HTMLDetailsElement>('details.kn-wiki-toc-fold')!
+      expect(fold.open).toBe(false)
+      expect(fold.querySelector('summary')!.textContent?.trim()).toBe('목차 (3)')
+      expect(container.querySelector('.kn-wiki-toc')).toBeNull()
+
+      // A wide pane keeps it above the body, not in a rail beside it.
+      expect(container.querySelector('.kn-wiki-body-grid')!.getAttribute('data-toc')).toBe('folded')
+
+      fold.open = true
+      const entry = entryButtons()[1]!
+      entry.focus()
+      act(() => entry.click())
+      expect(fold.open).toBe(false)
+      expect(scrolled).toEqual([drawnHeadings()[1]])
+      expect(foldOpenAtScroll).toEqual([false])
+      expect(document.activeElement).toBe(fold.querySelector('summary'))
+    } finally {
+      act(() => { viewportWidth.value = width })
+    }
   })
 })

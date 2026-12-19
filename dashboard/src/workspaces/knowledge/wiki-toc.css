@@ -36,6 +36,27 @@
   background: var(--bg-2);
 }
 
+/* A phone's contents: one line above the body that opens to the whole list. */
+/* data-toc="folded": it stays above the body however wide the pane is. */
+.kn-wiki-toc-fold {
+  min-width: 0;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+}
+
+.kn-wiki-toc-fold > summary {
+  padding-inline: var(--sp-3);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kn-wiki-toc-fold > nav {
+  padding: 0 var(--sp-2) var(--sp-2);
+}
+
 .kn-wiki-toc-list {
   display: flex;
   flex-direction: column;

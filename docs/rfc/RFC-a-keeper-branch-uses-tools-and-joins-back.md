@@ -282,9 +282,9 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 | `recover_marks_unknown` | `X`, `D` 에서 Recover 하면 그 효과를 모름(`?`)으로 적어요. `after_join` 이 확인됨을 「답이 나갔다」로 읽기 때문에 확인됨으로 적지 않아요 |
 | `settled_fixed` | `Y o` 의 `o` 는 바뀌지 않고, 갈 곳은 `J o` 뿐이에요 |
 | `settle_records_its_receipt` | `X`, `D` 의 Settle 은 받은 영수증을 그대로 적어요. 받지 않은 확인됨을 적으면 합류가 답이 나갔다고 읽어요 |
-| `in_flight_ends_by_settle_or_recover` | `X`, `D` 는 Settle 이나 Recover 로만 떠나요. Stop 은 `D` 에서 영수증을 기다려서, 도구가 도는 동안 행이 살아 있고 점유도 남아요 |
+| `in_flight_ends_by_settle_or_recover` | `X`, `D` 를 벗어나게 하는 사건은 Settle 과 Recover 뿐이에요. Stop 을 받으면 `D` 에 머물러 영수증을 기다려서, 도구가 도는 동안 행이 살아 있고 점유도 남아요 |
 | `running_only_after_start` | `R` 에는 `W` 에서 Start 로만 처음 들어가요. 방 순서를 건너뛰지 않아요. 그 밖에는 `R` 에 머물거나 `X` 에서 Settle 로 돌아와요 |
-| `stopping_ends_cancelled` | `S` 는 그대로 있거나 가진 `j` 로 `Y (Cancelled j)` 에 가요. Stopped 가 그 끝이에요 |
+| `stopping_ends_cancelled` | `S` 는 그대로 있거나 가진 `j` 로 `Y (Cancelled j)` 에 가요. Stopped 와 Recover 가 그렇게 끝내고, Stopped 는 늘 끝내요 |
 | `ready_joins_on_accept` | `Y o` 는 합류 승인으로 `J o` 에 가요 |
 
 **점유 중재 기계**

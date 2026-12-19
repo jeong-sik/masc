@@ -2044,17 +2044,18 @@ function decodeAttachmentArray(raw: unknown): readonly AttachmentRef[] {
   return out
 }
 
+// Thinking the provider withheld (a redacted block, a trace step without its
+// text) has nothing to show, so it adds no thinking: a fold that opens on
+// nothing would only say that the model thought.
 function decodeHistoryBlocks(rawBlocks: unknown): {
   readonly thinking: readonly string[]
-  readonly redactedThinking: boolean
   readonly toolCalls: readonly ChatToolBlock[]
   readonly attachments: readonly AttachmentRef[]
 } {
   if (!Array.isArray(rawBlocks)) {
-    return { thinking: [], redactedThinking: false, toolCalls: [], attachments: [] }
+    return { thinking: [], toolCalls: [], attachments: [] }
   }
   const thinking: string[] = []
-  let redactedThinking = false
   const toolCalls: ChatToolBlock[] = []
   const attachments: AttachmentRef[] = []
 
@@ -2062,9 +2063,7 @@ function decodeHistoryBlocks(rawBlocks: unknown): {
     if (!isRecord(block)) continue
     const t = asStr(block.t)
     if (t === 'thinking') {
-      if (block.redacted === true) {
-        redactedThinking = true
-      } else if (typeof block.content === 'string' && block.content.trim()) {
+      if (block.redacted !== true && typeof block.content === 'string' && block.content.trim()) {
         thinking.push(block.content.trim())
       }
     } else if (t === 'attachment' || t === 'image') {
@@ -2075,9 +2074,7 @@ function decodeHistoryBlocks(rawBlocks: unknown): {
         if (!isRecord(step)) continue
         const kind = asStr(step.kind)
         if (kind === 'think') {
-          if (step.content_withheld === true) {
-            redactedThinking = true
-          } else if (typeof step.text === 'string' && step.text.trim()) {
+          if (step.content_withheld !== true && typeof step.text === 'string' && step.text.trim()) {
             thinking.push(step.text.trim())
           }
         } else if (kind === 'reason') {
@@ -2104,7 +2101,7 @@ function decodeHistoryBlocks(rawBlocks: unknown): {
       }
     }
   }
-  return { thinking, redactedThinking, toolCalls, attachments }
+  return { thinking, toolCalls, attachments }
 }
 
 function decodeToolBlocks(raw: Record<string, unknown>): readonly ChatToolBlock[] | undefined {
@@ -2364,11 +2361,7 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
   for (const part of decodedBlocks.thinking) {
     if (!thinkingParts.includes(part)) thinkingParts.push(part)
   }
-  const thinking = thinkingParts.length > 0
-    ? thinkingParts.join('\n\n')
-    : decodedBlocks.redactedThinking
-      ? '[추론 내용 비공개 (redacted)]'
-      : undefined
+  const thinking = thinkingParts.length > 0 ? thinkingParts.join('\n\n') : undefined
   const directToolCalls = decodeToolBlocks(raw) ?? []
   const mergedToolCalls: ChatToolBlock[] = [...directToolCalls]
   if (decodedBlocks.toolCalls.length > 0) {

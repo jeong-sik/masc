@@ -1,0 +1,204 @@
+(** See keeper_rest_answer.mli. *)
+
+module Http = Masc_http_client
+module Pool = Http.Pool
+
+(* The statuses the design's table names one by one (RFC 9110 section 15).
+   Every other status is read by its class. *)
+let unauthorized = 401
+let forbidden = 403
+let too_many_requests = 429
+
+(* The statuses of an answer: every 2xx. *)
+let first_answer_status = 200
+let last_answer_status = 299
+
+(* The most a failure's body gives the model, and the most of a Retry-After
+   it carries (design section 2.5). *)
+let failure_body_limit_bytes = 512
+let retry_after_limit_bytes = 64
+
+type refusal =
+  | Redirect
+      (** 3xx: the declared address is wrong, and no redirect is followed. *)
+  | Unauthorized
+      (** 401: the Keeper's key was refused. *)
+  | Forbidden
+      (** 403: the key's scope is short for this read, or the key was refused. *)
+  | Client_error
+      (** any other 4xx *)
+  | Rate_limited
+      (** 429 *)
+  | Server_error
+      (** 5xx *)
+  | Other_status
+      (** outside 2xx to 5xx *)
+
+type verdict = Answer | Refused of refusal
+
+type body =
+  | Text of string
+      (** text/* with HTML, JSON, XML, a body with no content type, and an
+          empty body, which is empty text. *)
+  | Bytes of { content_type : string; bytes : string }
+      (** Any other body, as the service wrote its content type. *)
+
+type way_failure =
+  | Body_over_limit of { limit : int }
+      (** The answer was over the limit and its body was not kept. *)
+  | Timed_out of { after_seconds : float }
+  | Unreachable of string
+      (** The service could not be connected to, or the exchange failed. *)
+  | Not_sent of string
+      (** The client refused the request before sending it. *)
+  | No_pool
+      (** This process has no HTTP client pool. *)
+
+type failure =
+  | Status of { status : int; refusal : refusal; retry_after : string option; body : string }
+      (** The service answered with a status that is not an answer. The body
+          is as it came: the caller redacts what it shows of it. *)
+  | Way of way_failure
+      (** No answer came back. *)
+
+type outcome = Answered of body | Failed of failure
+
+let refusal_of_status status =
+  if status = unauthorized then Unauthorized
+  else if status = forbidden then Forbidden
+  else if status = too_many_requests then Rate_limited
+  else
+    match status / 100 with
+    | 3 -> Redirect
+    | 4 -> Client_error
+    | 5 -> Server_error
+    | _ -> Other_status
+
+let verdict_of_status status =
+  if status >= first_answer_status && status <= last_answer_status then Answer
+  else Refused (refusal_of_status status)
+
+let refusal_may_answer_later = function
+  | Redirect | Unauthorized | Forbidden | Client_error | Other_status -> false
+  | Rate_limited | Server_error -> true
+
+let way_failure_may_answer_later = function
+  | Body_over_limit _ | Not_sent _ | No_pool -> false
+  | Timed_out _ | Unreachable _ -> true
+
+let may_answer_later = function
+  | Status { refusal; _ } -> refusal_may_answer_later refusal
+  | Way way_failure -> way_failure_may_answer_later way_failure
+
+let way_failure_of (failure : Http.failure) : way_failure =
+  match failure with
+  | Http.Pool_unavailable -> No_pool
+  | Http.Request_failed (Pool.Body_limit_exceeded { limit; _ }) -> Body_over_limit { limit }
+  | Http.Request_failed ((Pool.Timed_out { after_seconds } | Pool.Idle_timed_out { after_seconds })) ->
+    Timed_out { after_seconds }
+  | Http.Request_failed ((Pool.Connect_failed _ | Pool.Connect_held_back _) as error) ->
+    Unreachable (Pool.request_error_to_string error)
+  | Http.Request_failed (Pool.Exchange_failed _ as error) -> Unreachable (Pool.request_error_to_string error)
+  | Http.Request_failed (Pool.Invalid_request _ as error) -> Not_sent (Pool.request_error_to_string error)
+
+(* The value of one response header, whatever its case: a field name does not
+   differ by case (RFC 9110 section 5.1). *)
+let header headers name =
+  let wanted = String.lowercase_ascii name in
+  List.find_map
+    (fun (field, value) -> if String.equal (String.lowercase_ascii field) wanted then Some value else None)
+    headers
+
+(* The type of a body without its parameters, lowercased. *)
+let content_type_base declared =
+  match String.split_on_char ';' declared with
+  | base :: _ -> String.lowercase_ascii (String.trim base)
+  | [] -> ""
+
+(* Whether a type is one the model reads as text, as the repository's fetch
+   classifier reads it (tool_misc_web_fetch.ml): every [text/*] with HTML,
+   JSON and XML. Anything else is bytes. *)
+let is_text_type base =
+  String.starts_with ~prefix:"text/" base
+  || String.equal base "application/json"
+  || String.ends_with ~suffix:"+json" base
+  || String.equal base "application/xml"
+  || String.ends_with ~suffix:"+xml" base
+
+let body_of ~content_type bytes =
+  if String.equal bytes "" then Text ""
+  else
+    (match content_type with
+     | None -> Text bytes
+     | Some declared ->
+       let base = content_type_base declared in
+       if String.equal base "" || is_text_type base then Text bytes else Bytes { content_type = declared; bytes })
+
+let retry_after headers =
+  match header headers "retry-after" with
+  | None | Some "" -> None
+  | Some value -> Some (String_util.utf8_prefix ~max_bytes:retry_after_limit_bytes value)
+
+(* The Retry-After a refusal carries: a rate limit is the one case that reads
+   a response header, and no other status does. *)
+let retry_after_of refusal headers =
+  match refusal with
+  | Rate_limited -> retry_after headers
+  | Redirect | Unauthorized | Forbidden | Client_error | Server_error | Other_status -> None
+
+let outcome_of (answer : (Http.response, Http.failure) result) : outcome =
+  match answer with
+  | Ok { Http.status; headers; body } ->
+    (match verdict_of_status status with
+     | Answer -> Answered (body_of ~content_type:(header headers "content-type") body)
+     | Refused refusal -> Failed (Status { status; refusal; retry_after = retry_after_of refusal headers; body }))
+  | Error failure -> Failed (Way (way_failure_of failure))
+
+let failure_body body = String_util.utf8_prefix ~max_bytes:failure_body_limit_bytes body
+
+(* What the model is told of a failure, and whether the same read may answer
+   later. [shown] is the start of the service's own body as the caller
+   redacted and cut it; [None] when there is nothing to show. *)
+let failure_text (failure : failure) ~shown =
+  let said = match shown with None -> "" | Some text -> " The service said: " ^ text in
+  let wait =
+    match failure with
+    | Status { retry_after = Some value; _ } -> " It asks to wait: Retry-After " ^ value ^ "."
+    | Status { retry_after = None; _ } | Way _ -> ""
+  in
+  let later = may_answer_later failure in
+  let text =
+    match failure with
+    | Status { status; refusal = Redirect; _ } ->
+      Printf.sprintf
+        "The service answered %d, a redirect. The declared address is wrong. A redirect is not followed, \
+         so the key stays with the declared host."
+        status
+      ^ said
+    | Status { status; refusal = Unauthorized; _ } ->
+      Printf.sprintf
+        "The service answered %d: this Keeper's key was refused. The operator puts the key in this \
+         Keeper's secrets."
+        status
+      ^ said
+    | Status { status; refusal = Forbidden; _ } ->
+      Printf.sprintf
+        "The service answered %d: the key's scope may be short for this read, or the key was refused."
+        status
+      ^ said
+    | Status { status; refusal = Rate_limited; _ } ->
+      Printf.sprintf "The service answered %d and asks to wait." status ^ wait ^ said
+    | Status { status; refusal = (Client_error | Server_error | Other_status); _ } ->
+      Printf.sprintf "The service answered %d." status ^ said
+    | Way (Body_over_limit { limit }) ->
+      Printf.sprintf
+        "The service answered with more than %d bytes, the limit of one answer. Nothing of the body was \
+         kept."
+        limit
+    | Way (Timed_out { after_seconds }) ->
+      Printf.sprintf "The service did not answer within %.0f seconds." after_seconds
+    | Way (Unreachable detail) -> "The service could not be reached: " ^ detail
+    | Way (Not_sent detail) -> "The request was not sent: " ^ detail
+    | Way No_pool -> "This process has no HTTP client pool, so the request was not sent."
+  in
+  text, later

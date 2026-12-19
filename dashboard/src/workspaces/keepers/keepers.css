@@ -159,9 +159,9 @@
   width: 100%;
   min-width: 0;
   padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
+  border: 0;
+  border-radius: var(--field-radius);
+  background: var(--field-bg);
   color: var(--input-fg);
   font-size: var(--fs-13);
   line-height: var(--lh-body);
@@ -170,7 +170,6 @@
 
 .kp-textarea:focus {
   outline: none;
-  border-color: var(--input-border-focus);
   background: var(--input-bg-focus);
   box-shadow: var(--focus-ring);
 }
@@ -1301,8 +1300,8 @@
   gap: var(--sp-1);
   max-width: min(var(--chat-measure, 78ch), 100%);
   padding: var(--sp-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 0;
+  border-radius: var(--card-radius);
   background: var(--bg-2);
   min-width: 0;
 }
@@ -1310,11 +1309,10 @@
 .kp-msg[data-role="user"] {
   align-self: flex-end;
   background: var(--bg-3);
-  border-color: var(--line-2);
 }
 
 .kp-msg[data-role="request_failure"] {
-  border-color: var(--err-border);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--err-border);
   background: var(--err-soft);
 }
 
@@ -1358,7 +1356,6 @@
 
 :root[data-chat-layout="compact"] .kp-msg {
   padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-sm);
 }
 
 .kp-discord-reply {
@@ -1407,9 +1404,9 @@
 
 .kp-block-card {
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
+  border: 0;
+  border-radius: var(--card-inset-radius);
+  background: var(--card-inset-bg);
   font-size: var(--fs-12);
   min-width: 0;
   max-width: 100%;
@@ -1417,23 +1414,19 @@
 }
 
 .kp-block-card--tool {
-  border-color: var(--info-border);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--info-border);
 }
 
 .kp-block-card--memory {
-  border-color: var(--brass-border);
   background: var(--brass-soft);
 }
 
 .kp-block-card--auto {
-  border-color: var(--warn-border);
   background: var(--warn-soft);
 }
 
 .kp-block-card--delegate {
-  border-color: var(--brass-border);
-  border-left-width: 3px;
-  background: var(--bg-1);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--brass-border);
 }
 
 .kp-delegate-prompt {
@@ -1539,10 +1532,19 @@
 .kp-activity-group,
 .kp-tool-subgroup {
   padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
+  border: 0;
   min-width: 0;
+}
+
+.kp-activity-group {
+  border-radius: var(--card-radius);
+  background: var(--bg-1);
+}
+
+/* A subgroup sits inside an activity group, so it is a box inside a card. */
+.kp-tool-subgroup {
+  border-radius: var(--card-inset-radius);
+  background: var(--card-inset-bg);
 }
 
 .kp-activity-group-summary {
@@ -1559,9 +1561,9 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--brass-border);
-  border-left-width: 3px;
+  border: 0;
+  border-radius: var(--card-radius);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--brass-border);
   background: var(--bg-2);
   min-width: 0;
 }
@@ -1740,8 +1742,8 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
+  border: 0;
+  border-radius: var(--card-radius);
   background: var(--bg-2);
   min-width: 0;
 }
@@ -1877,9 +1879,9 @@ details[open] > .kp-sub-summary::before {
 .kp-block-pre {
   margin: 0;
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-0);
+  border: 0;
+  border-radius: var(--card-inset-radius);
+  background: var(--card-inset-bg);
   color: var(--fg-2);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
@@ -2518,7 +2520,6 @@ details[open] > .kp-sub-summary::before {
   min-height: var(--mobile-touch-target-min);
   max-height: 40dvh;
   padding: var(--sp-2) var(--sp-3);
-  border-radius: calc(var(--mobile-touch-target-min) / 2);
   resize: none;
   field-sizing: content;
 }

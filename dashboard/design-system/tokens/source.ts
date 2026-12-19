@@ -261,6 +261,17 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('chip-font-weight', '500', 'role', 'number', 'chip text weight'))
   out.push(t('chip-bg', mix('fg-1', 10), 'role', 'color', 'a chip without a tone: a tint of the ink over the surface beneath, so a hovered or raised row keeps it visible'))
   out.push(t('chip-fg', 'var(--fg-2)', 'role', 'color', 'a chip without a tone'))
+
+  // Card and field: no border. A card is set off by its own fill; a box inside a card and an
+  // input field lay a tint of the ink over whatever lies beneath, so they differ from their
+  // parent by the same step in every theme. A tone is a soft fill, or a line on the card's
+  // leading edge where the card already has a fill of its own.
+  out.push(t('card-radius', 'var(--radius-lg)', 'role', 'dimension', 'card corners'))
+  out.push(t('card-inset-radius', 'var(--radius-md)', 'role', 'dimension', 'corners of a box inside a card'))
+  out.push(t('card-inset-bg', mix('fg-1', 4), 'role', 'color', 'a box inside a card: a tint of the ink over the card'))
+  out.push(t('card-accent-w', '3px', 'role', 'dimension', 'the tone line on a card leading edge'))
+  out.push(t('field-radius', 'var(--radius-lg)', 'role', 'dimension', 'input field corners'))
+  out.push(t('field-bg', mix('fg-1', 6), 'role', 'color', 'an input field: a tint of the ink over the surface beneath'))
   out.push(t('enter-duration', 'var(--t-fast)', 'semantic', 'duration', 'overlay & dialog enter transition duration'))
   out.push(t('enter-easing', 'var(--ease-out)', 'semantic', 'easing', 'overlay & dialog enter transition curve'))
 

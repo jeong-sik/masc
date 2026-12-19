@@ -218,6 +218,12 @@
   --chip-font-weight: 500;
   --chip-bg: color-mix(in oklch, var(--fg-1) 10%, transparent);
   --chip-fg: var(--fg-2);
+  --card-radius: var(--radius-lg);
+  --card-inset-radius: var(--radius-md);
+  --card-inset-bg: color-mix(in oklch, var(--fg-1) 4%, transparent);
+  --card-accent-w: 3px;
+  --field-radius: var(--radius-lg);
+  --field-bg: color-mix(in oklch, var(--fg-1) 6%, transparent);
   --enter-duration: var(--t-fast);
   --enter-easing: var(--ease-out);
   --color-status-ok: var(--ok);
@@ -584,6 +590,8 @@
   --color-focus-ring: var(--color-focus-ring);
   --color-chip-bg: var(--chip-bg);
   --color-chip-fg: var(--chip-fg);
+  --color-card-inset-bg: var(--card-inset-bg);
+  --color-field-bg: var(--field-bg);
   --color-status-ok: var(--color-status-ok);
   --color-status-warn: var(--color-status-warn);
   --color-status-err: var(--color-status-err);

@@ -5949,5 +5949,6 @@
 (include stanzas/test_webhook_worker.inc)
 (include stanzas/test_camera_worker.inc)
 (include stanzas/test_iana_zone.inc)
+(include stanzas/test_addon_records.inc)
 (include stanzas/test_keeper_fork_account_seat.inc)
 (include stanzas/test_keeper_tool_effect.inc)

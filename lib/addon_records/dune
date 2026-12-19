@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+;; What add-on workers that read the workspace's records share: the grants a
+;; session reads, the pin of each record it can cite, the reads put back
+;; together, where reading goes next, and the append-only log and kept bodies
+;; on the package's persistent volume (add-on OCaml RFC). It replaces
+;; addons/records.py.
+
+(library
+ (name addon_records)
+ (public_name masc.addon_records)
+ (libraries digestif unix yojson))

@@ -14,6 +14,9 @@
      K n die*n                   -> the score dealt dice give
      A hp delta most             -> the hit points after one change of delta
      L                           -> which assumptions the ruleset keeps
+     D goal danger idle gain_low gain_high danger_low danger_high hp_low hp_high
+                                 -> whether the design is within the ruleset,
+                                    and the ruleset it narrows to
 
    The single line "B" prints instead the rulesets the proof uses to show
    that each assumption is needed, one per line, by name. *)
@@ -131,6 +134,18 @@ let answer rs kind numbers =
   | "K", _ -> [ string_of_int (kept rs (dice numbers)) ]
   | "A", [ hp; delta; most ] -> [ string_of_int (affected hp delta most) ]
   | "L", [] -> List.map flag (kept_assumptions rs)
+  | "D", [ goal; danger; idle; gain_low; gain_high; danger_low; danger_high; hp_low; hp_high ] ->
+      let d =
+        {
+          design_goal_track = goal;
+          design_danger_track = danger;
+          design_idle_track = idle;
+          design_option_gain = { low = gain_low; high = gain_high };
+          design_option_danger = { low = danger_low; high = danger_high };
+          design_scene_hp = { low = hp_low; high = hp_high };
+        }
+      in
+      flag (design_within d rs) :: List.map string_of_int (words_of (apply_design d rs))
   | _ -> failwith ("not a question: " ^ kind)
 
 let fixtures =

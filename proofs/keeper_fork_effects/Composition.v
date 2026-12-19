@@ -87,7 +87,9 @@ Qed.
 (** Every step either leaves the turn log alone or is the join's outside
     write of a [Ready] row, which is the fork suite's [append_once]. So
     the log only grows at its end ([preserves_prefix]), and holds each
-    row at most once. *)
+    row at most once. The turn log is read from the join's destinations,
+    so "only through the join" holds by construction; the content is the
+    append at the end and the one entry per row. *)
 Theorem log_only_by_join : forall (evs : list (@J.join_event D P E B)) ev,
   let w := J.run_join (J.join_step B_eq_dec is_reply) evs in
   let w' := J.join_step B_eq_dec is_reply w ev in

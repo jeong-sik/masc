@@ -741,6 +741,41 @@
 .btn-warn:hover:not(:disabled) { background: var(--button-warn-bg-hover); }
 .btn-warn[aria-pressed="true"] { background: var(--button-warn-bg-pressed); }
 
+/* A round button that holds only an icon; its name is its aria-label. */
+.btn-icon {
+  min-width: var(--btn-h, 32px);
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* A phone's list head: the filters, the search and the list's buttons in one
+   row (list-head-buttons.ts). The search takes the width the others leave,
+   and keeps at least 5rem: a button that then has no room (refresh, on a
+   320px phone) wraps to a line below, at its end. */
+.list-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.list-head-row > * {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.list-head-row > input[type="search"] {
+  flex: 1 1 0;
+  min-width: 5rem;
+}
+
+.list-head-row > :is(.btn-icon, .refresh-btn) {
+  flex: none;
+  min-width: var(--btn-h, 32px);
+}
+
 :where(.btn-primary, .btn-ghost, .btn-danger, .btn-subtle, .btn-ok, .btn-warn):disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -801,6 +836,14 @@
 }
 .refresh-btn[aria-busy="true"] {
   cursor: progress;
+}
+
+/* An icon in place of the words: a square that holds still while it reads. */
+.refresh-btn--icon {
+  flex-direction: row;
+  justify-content: center;
+  min-width: var(--btn-h);
+  padding: 0;
 }
 
 .img-out {

@@ -547,7 +547,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const createButton = html`
     <button
       type="button"
-      className=${mobile ? 'btn-ghost kp-icon-btn' : 'btn-primary'}
+      className=${mobile ? 'btn-ghost btn-icon' : 'btn-primary'}
       aria-label=${mobile ? 'Keeper 만들기' : undefined}
       data-testid="ma-create-keeper-btn"
       onClick=${() => setCreateOpen(true)}

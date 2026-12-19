@@ -406,7 +406,7 @@
   align-items: center;
 }
 
-.ap-shell[data-mobile="true"] .kn-board-filter-bar > .kn-input {
+.ap-shell[data-mobile="true"] .kn-board-filter-bar > .list-head-row {
   flex: 1 0 100%;
 }
 

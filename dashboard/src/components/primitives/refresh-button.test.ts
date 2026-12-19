@@ -97,6 +97,28 @@ describe('components/primitives RefreshButton', () => {
     expect(view.getByRole('button', { name: '개인 기억 새로고침' })).toBe(personal)
   })
 
+  it('draws an icon in place of the words and keeps them as its name, with a spinner while it reads', async () => {
+    const read = pendingRead()
+    const view = render(html`
+      <${RefreshButton} onRefresh=${() => read.promise} icon=${html`<svg data-testid="refresh-icon"></svg>`} />
+    `, { container })
+    const target = view.getByRole('button', { name: '새로고침' })
+    expect(target.classList.contains('refresh-btn--icon')).toBe(true)
+    expect(target.hasAttribute('data-label')).toBe(false)
+    expect(target.textContent?.trim()).toBe('')
+    expect(view.getByTestId('refresh-icon')).not.toBeNull()
+
+    await act(() => target.click())
+    expect(view.getByRole('button', { name: `새로고침 · ${REFRESH_BUSY_LABEL}`, busy: true })).toBe(target)
+    expect(view.queryByTestId('refresh-icon')).toBeNull()
+    expect(target.querySelector('[data-inline-spinner]')).not.toBeNull()
+
+    read.end()
+    await pass(REFRESH_MIN_BUSY_MS)
+    expect(view.getByRole('button', { name: '새로고침', busy: false })).toBe(target)
+    expect(view.getByTestId('refresh-icon')).not.toBeNull()
+  })
+
   it('says a read is in flight from the press until the read ends', async () => {
     const read = pendingRead()
     let started = 0

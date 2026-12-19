@@ -52,7 +52,7 @@ import { resourceCache, type FetchReason, type Observed } from '../../core/resou
 import { apiGet, apiMutate } from '../../core/transport'
 import { ok } from '../../lib/result'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
-import { refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
+import { isMobileViewport, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { askReturnNote } from '../../lib/ask-return-note'
@@ -1482,16 +1482,27 @@ export function InboxTab(props: WorkspaceViewProps) {
       problem: source === 'channel_gate' ? gate?.queueError : null,
     })),
   )
+  // A phone names the list by its tab above; the sync state keeps a line only when it has one.
+  const mobile = isMobileViewport.value
+  const queueCount = filterCurrent ? filteredEntries.length : '—'
+  const syncSlot = html`
+    <div className="wk-pane-status-slot" data-testid="inbox-queue-sync-slot">
+      ${queueSyncPill}
+    </div>
+  `
   const masterPane = html`
     <div className="wk-pane-col">
-      <div className="wk-pane-head">
-        <h2 className="wk-pane-title">Unified HITL Queue
-          <span className="wk-chip-count">(${filterCurrent ? filteredEntries.length : '—'})</span>
-        </h2>
-        <div className="wk-pane-status-slot" data-testid="inbox-queue-sync-slot">
-          ${queueSyncPill}
+      ${mobile ? html`
+        <h2 className="sr-only">Unified HITL Queue (${queueCount})</h2>
+        ${syncSlot}
+      ` : html`
+        <div className="wk-pane-head">
+          <h2 className="wk-pane-title">Unified HITL Queue
+            <span className="wk-chip-count">(${queueCount})</span>
+          </h2>
+          ${syncSlot}
         </div>
-      </div>
+      `}
       ${shownSources.map((source) => html`<${Fragment} key=${source}>${renderSourceAlert(inboxReads[source].label,
         observations[source], source === 'channel_gate' ? gate?.queueError : null)}<//>`)}
       <${VirtualList}

@@ -56,7 +56,8 @@ import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
+import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import {
   GOAL_PHASES,
   asNonEmptyString,
@@ -878,25 +879,36 @@ export function GoalsTab(props: GoalsTabProps) {
         : null
     : null
 
+  // A phone names the list by its tab above and puts these buttons in the search row.
+  const mobile = isMobileViewport.value
+  const goalCount = goalCountsKnown ? filteredGoals.length : '—'
+  const createFace = createButtonFace(mobile, showCreate, '새 목표')
+  const headButtons = html`
+    ${canWriteGoals && html`
+      <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreate((v) => !v)}>
+        ${createFace.content}
+      </button>
+    `}
+    <${RefreshButton} onRefresh=${() => loadData('manual')} icon=${refreshIcon(mobile)} />
+  `
+  const syncSlot = html`
+    <div className="wk-pane-status-slot">
+      ${renderSyncPill(goalSyncPill)}
+    </div>
+  `
+
   const masterPane = html`
     <div className="wk-pane-col">
-      <div className="wk-pane-head">
-        <h2 className="wk-pane-title">Goals <span className="wk-chip-count">(${goalCountsKnown ? filteredGoals.length : '—'})</span></h2>
-        <div className="wk-pane-status-slot">
-          ${renderSyncPill(goalSyncPill)}
+      ${mobile ? html`<h2 className="sr-only">Goals (${goalCount})</h2>` : html`
+        <div className="wk-pane-head">
+          <h2 className="wk-pane-title">Goals <span className="wk-chip-count">(${goalCount})</span></h2>
+          ${syncSlot}
+          <div className="wk-actions">${headButtons}</div>
         </div>
-        <div className="wk-actions">
-          ${canWriteGoals && html`
-            <button type="button" className="btn-primary" onClick=${() => setShowCreate((v) => !v)}>
-              ${showCreate ? '닫기' : '+ 새 목표'}
-            </button>
-          `}
-          <${RefreshButton} onRefresh=${() => loadData('manual')} />
-        </div>
-      </div>
+      `}
 
       <div className="wk-filter-bar">
-        <div className="wk-filter-row">
+        <div className=${mobile ? 'list-head-row' : 'wk-filter-row'}>
           <${PopoverMenu}
             triggerLabel=${`단계: ${phaseFilterLabel(phaseFilter)} (${goalCountsKnown ? phaseCounts[phaseFilter] : '—'}) ▾`}
             triggerClassName="btn-ghost"
@@ -930,12 +942,14 @@ export function GoalsTab(props: GoalsTabProps) {
           <input
             type="search"
             className="wk-input wk-filter-search"
-            placeholder="목표 제목, ID, 측정 조건 검색…"
+            placeholder=${mobile ? '목표 검색' : '목표 제목, ID, 측정 조건 검색…'}
             value=${query}
             onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
             aria-label="목표 검색"
           />
+          ${mobile && headButtons}
         </div>
+        ${mobile && syncSlot}
         ${goalRead && goalRead.rejectedCount > 0 && html`
           <div className="wk-notice wk-notice--warn" role="status">
             형식이 올바르지 않은 목표 ${goalRead.rejectedCount}건을 읽지 못했습니다.

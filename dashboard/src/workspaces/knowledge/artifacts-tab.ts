@@ -71,7 +71,8 @@ import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/mast
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { refreshIcon } from '../../components/common/list-head-buttons'
 import { ArtifactShareControl } from './artifact-share'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
@@ -725,8 +726,23 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     [importTitle, runImportByAttachmentId],
   )
 
+  // A phone names the list by its tab above and puts refresh beside the search.
+  // Importing a document as a draft stays with a wide screen.
+  const mobile = isMobileViewport.value
+  const refreshButton = html`<${RefreshButton} onRefresh=${refreshByHand} icon=${refreshIcon(mobile)} />`
+  const searchInput = html`
+    <input
+      type="search"
+      className="kn-input"
+      placeholder=${mobile ? '아티팩트 검색' : '아티팩트 제목, 요약, ID 검색…'}
+      value=${query}
+      onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+      aria-label="아티팩트 검색"
+    />
+  `
   const masterPane = html`
     <div className="kn-pane-col">
+      ${mobile ? html`<h2 className="sr-only">Artifacts (${filtered.length})</h2>` : html`
       <div className="kn-pane-head">
         <h2 className="kn-pane-title">Artifacts <span className="kn-chip-count">(${filtered.length})</span></h2>
         <div className="kn-actions">
@@ -744,11 +760,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               초안으로 가져오기
             </button>
           `}
-          <${RefreshButton} onRefresh=${refreshByHand} />
+          ${refreshButton}
         </div>
       </div>
+      `}
 
-      ${canImportDraft && showImportPanel && html`
+      ${!mobile && canImportDraft && showImportPanel && html`
         <section
           className="kn-import-panel"
           role="region"
@@ -853,14 +870,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             Markdown
           </button>
         </div>
-        <input
-          type="search"
-          className="kn-input"
-          placeholder="아티팩트 제목, 요약, ID 검색…"
-          value=${query}
-          onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-          aria-label="아티팩트 검색"
-        />
+        ${mobile ? html`<div className="list-head-row">${searchInput}${refreshButton}</div>` : searchInput}
       </div>
 
       ${!canListArtifacts && html`

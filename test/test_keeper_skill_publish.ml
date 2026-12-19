@@ -703,6 +703,80 @@ let test_update_replaces_and_republishes () =
           fail (Printf.sprintf "expected two skill_write rows, got %d" (List.length entries))))
 ;;
 
+(* (a') [keeper.skills] names selects context; it does not limit writing
+   (askb42e678847909109, task-5370). A Keeper whose selection leaves the Skill
+   out still updates it when the revision matches, and the overwritten text is
+   kept in skill-history. *)
+let test_update_edits_a_skill_outside_the_selection () =
+  with_workspace @@ fun ~base_path ~workspace ~config ~refresh ->
+  Atomic.set Workspace_hooks.keeper_skill_publish_fn
+    (Server_keeper_skill_publish.publish ~refresh);
+  Atomic.set Workspace_hooks.keeper_skill_update_fn
+    (Server_keeper_skill_update.update ~refresh);
+  Fun.protect
+    ~finally:(fun () -> Atomic.set Workspace_hooks.keeper_skill_update_fn default_update_hook)
+    (fun () ->
+       Masc_test_deps.init_unified_tool_registry ();
+       let original = instruction "proposed" in
+       let first = call config (args original) in
+       check string "seed published" "created_and_published" (string_field "status" (snd first));
+       let descriptors = Keeper_tool_descriptor.all_descriptors () in
+       let snapshot =
+         match Service.current ~workspace with
+         | Some snapshot -> snapshot
+         | None -> fail "no snapshot after publish"
+       in
+       let catalog, _ = Keeper_skill_catalog.of_snapshot ~descriptors snapshot in
+       let surface =
+         Keeper_capability_surface.create_with_descriptors
+           ~tool_descriptors:descriptors
+           ~tool_deny:[]
+           ~sandbox_profile:Keeper_types_profile.Docker
+           ~skill_names:(Some [ "guide" ])
+           ~global_skill_catalog:catalog
+           ~skill_inventory:(Keeper_skill_inventory.of_snapshot ~descriptors snapshot)
+       in
+       let names catalog =
+         List.map
+           (fun (skill : Keeper_instruction_skill.instruction_skill) ->
+              skill.reference.identity.name)
+           (Keeper_instruction_skill.instruction_skills_of_catalog catalog)
+       in
+       check (list string) "the selection leaves the Skill out" []
+         (names (Keeper_capability_surface.skill_catalog surface));
+       check (list string) "the Skill sits outside the selection" [ "proposed" ]
+         (names (Keeper_capability_surface.skill_outside_selection surface));
+       let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+       let corrected = instruction ~description:"Inspect the lane status, then the receipt." "proposed" in
+       let result =
+         Keeper_skill_update.handle
+           ~capability_surface:(Some surface)
+           ~descriptors:(Keeper_capability_surface.descriptors surface)
+           ~config
+           ~keeper_name
+           ~args:(update_args corrected (revision_of original))
+       in
+       let data =
+         match result.Keeper_tool_execution.data with
+         | Some data -> data
+         | None -> fail "missing typed result"
+       in
+       check bool "update completed" true
+         (result.Keeper_tool_execution.disposition = Tool_result.Completed ());
+       check string "update status" "updated_and_published" (string_field "status" data);
+       check string "file holds the corrected text" corrected (read_file path);
+       let previous_body_path = string_field "previous_body_path" data in
+       check string "the overwritten text is kept in skill-history" "skill-history"
+         (Filename.basename (Filename.dirname previous_body_path));
+       check string "the kept text is the overwritten body" original
+         (read_file (Filename.concat base_path previous_body_path));
+       match skill_audit_entries config with
+       | [ _publish; update ] ->
+         check string "audit agent" keeper_name update.Audit_log.agent_id
+       | entries ->
+         fail (Printf.sprintf "expected two skill_write rows, got %d" (List.length entries)))
+;;
+
 (* (b) The same bytes again: nothing is written and the answer says so. *)
 let test_update_unchanged_writes_nothing () =
   with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
@@ -1109,6 +1183,8 @@ let () =
     ; ( "keeper_skill_update"
       , [ test_case "replaces the body and republishes" `Quick
             test_update_replaces_and_republishes
+        ; test_case "a Skill outside the names selection is still updated" `Quick
+            test_update_edits_a_skill_outside_the_selection
         ; test_case "identical body writes nothing" `Quick
             test_update_unchanged_writes_nothing
         ; test_case "stale revision is refused before the write" `Quick

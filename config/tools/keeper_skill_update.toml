@@ -2,7 +2,10 @@ defer_loading = true
 name = "keeper_skill_update"
 description = """
 Replace the body of an existing Skill in the workspace's project-agents \
-source; no other source can be edited. Say which package, the name in its frontmatter, and the exact \
+source; no other source can be edited. [keeper.skills] names selects context and \
+limits neither reading nor writing: a Skill outside your selection is updated \
+too when its revision matches, with the same kept body, audit row and receipt. \
+Say which package, the name in its frontmatter, and the exact \
 content_revision you read; the editor re-reads the file under \
 its write lock and refuses when that revision is no longer current, so an edit \
 built on an older copy never overwrites a newer one. Pass the complete \

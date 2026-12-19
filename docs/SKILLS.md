@@ -124,6 +124,9 @@ names = ["release-checklist", "memory-probe"]
 - 설정에만 있고 발행된 turn catalog에는 없는 이름은 effective surface의
   `unavailable_skill_names`에 typed reason과 함께 남는다. 함께 지정한 알려진 이름은 계속
   동작한다.
+- `names`는 턴에 실을 문맥을 고를 뿐 읽기·쓰기를 막지 않는다. 목록 밖 Skill도 정확한 이름으로
+  `keeper_skill`로 읽히고, revision이 맞으면 `keeper_skill_update`로 고쳐진다. 고치면 이전 본문이
+  `.masc/skill-history/`에 남고 감사 행과 Board receipt가 남는다(askb42e678847909109).
 
 `masc_keeper_up`의 `skills.names`도 같은 Keeper TOML 필드를 편집한다. `skills={}`는
 선언을 지워서 all로 되돌리고 빈 배열은 none을 유지한다.

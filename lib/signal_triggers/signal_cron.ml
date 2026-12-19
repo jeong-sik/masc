@@ -47,8 +47,8 @@ let cut separator text =
   | None -> None
 
 (* One item of a field, added to [set]: _parse_cron_field's loop body. *)
-let item bounds set part =
-  if String.length part = 0 then Error (Empty_element part)
+let item bounds ~spec set part =
+  if String.length part = 0 then Error (Empty_element spec)
   else begin
     let* base, step =
       match cut '/' part with
@@ -84,7 +84,7 @@ let item bounds set part =
   end
 
 let field bounds spec =
-  List.fold_left (fun set part -> Result.bind set (fun set -> item bounds set part)) (Ok 0) (String.split_on_char ',' spec)
+  List.fold_left (fun set part -> Result.bind set (fun set -> item bounds ~spec set part)) (Ok 0) (String.split_on_char ',' spec)
 
 let wildcard spec = String.equal spec "*" || String.equal spec "*/1"
 

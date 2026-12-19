@@ -32,13 +32,19 @@ val fields : t -> (string * Yojson.Safe.t) list
     [json], [text] or [binary]), then [target_mac], [messages], [data],
     [text] or [hex], then [bytes]. *)
 
+type osc_prefix
+(** An OSC address prefix that is UTF-8. *)
+
+val osc_prefix : string -> osc_prefix option
+(** [None] for a prefix that is not UTF-8: no decoded address could start
+    with it, so Python's listener with it never sent anything. The empty
+    prefix keeps every message. *)
+
 type listen =
   | Any  (** Every datagram is a [udp] signal. *)
-  | Osc_only of string
+  | Osc_only of osc_prefix
       (** [--osc-only]: only OSC packets, and of those only the messages
-          whose address starts with this prefix. The empty prefix keeps
-          every message; a prefix that is not UTF-8 keeps none, as no
-          decoded address could start with it. *)
+          whose address starts with this prefix. *)
 
 val signal : listen -> peer:string -> string -> (Signal_kind.t * (string * Yojson.Safe.t) list) option
 (** The signal one datagram from [peer] makes, without [trigger_kind] and

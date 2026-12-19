@@ -8,7 +8,7 @@ type t
     [detectors.py]. Each carries the text it names. *)
 type error =
   | Field_count of string  (** Not five fields once split at whitespace. *)
-  | Empty_element of string  (** A field with an empty item, as [1,,2]. *)
+  | Empty_element of string  (** A field with an empty item, as [1,,2]; carries the whole field. *)
   | Bad_step of string  (** The text after [/] is not a positive number. *)
   | Bad_range of string  (** A side of [-] is not a number. *)
   | Out_of_bounds of string  (** A single number outside the field's bounds. *)

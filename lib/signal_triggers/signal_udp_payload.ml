@@ -40,7 +40,11 @@ let fields { format; bytes } =
     | Binary raw -> [ ("format", `String "binary"); ("hex", `String (Signal_text.hex raw)) ] in
   shown @ [ ("bytes", `Int bytes) ]
 
-type listen = Any | Osc_only of string
+type osc_prefix = string
+
+let osc_prefix prefix = if String.is_valid_utf_8 prefix then Some prefix else None
+
+type listen = Any | Osc_only of osc_prefix
 
 let signal listen ~peer raw =
   match listen with
@@ -52,7 +56,7 @@ let signal listen ~peer raw =
       let kept =
         List.filter
           (fun { Signal_osc.address; args = _ } ->
-             String.is_valid_utf_8 prefix && String.starts_with ~prefix address)
+             String.starts_with ~prefix address)
           messages in
       match kept with
       | [] -> None

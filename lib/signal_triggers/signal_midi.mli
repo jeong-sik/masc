@@ -4,7 +4,8 @@
     [bridge.py] put before a [midi] signal. Channels are 1 to 16; notes,
     velocities and other data bytes 0 to 127. *)
 
-type message =
+(* Only {!decode} makes a message, so every field is in its range. *)
+type message = private
   | Note_off of { channel : int; note : int; velocity : int }
       (** Status [0x8n], or [0x9n] with velocity 0. *)
   | Note_on of { channel : int; note : int; velocity : int }
@@ -70,4 +71,6 @@ val filter : ?channel:int -> ?note:int -> unit -> (filter, filter_error) result
 val signal : filter -> peer:string -> string -> (Signal_kind.t * (string * Yojson.Safe.t) list) option
 (** The [midi] signal one datagram from [peer] makes, without
     [trigger_kind] and [observed_at]: [peer] and the [messages] the filter
-    keeps; [None] when it keeps none. *)
+    keeps; [None] when it keeps none. Python's listener read at most 4096
+    bytes of a datagram ([recvfrom(4096)]); the caller cuts it the same
+    way before it comes here. *)

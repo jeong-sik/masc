@@ -5399,27 +5399,38 @@ let test_native_posture_selects_tools_flag () =
     (flag_value (argv Runtime_native_tools.Native_full) "--tools")
 ;;
 
-let test_native_read_preapproves_read_tools () =
+let test_no_built_in_is_preapproved_and_reads_stay_in_the_cwd () =
   check (option string)
-    "read with no MCP tools still pre-approves its read set"
-    (Some "Read,Glob,Grep")
+    "read with no MCP tools passes no allowlist"
+    None
     (flag_value
        (native_argv ~native:Runtime_native_tools.Native_read ~dynamic_tools:[])
        "--allowedTools");
   check (option string)
-    "read merges native names ahead of MCP names"
-    (Some "Read,Glob,Grep,mcp__masc__masc_status")
+    "read allows only the MCP names"
+    (Some "mcp__masc__masc_status")
     (flag_value
        (native_argv
           ~native:Runtime_native_tools.Native_read
           ~dynamic_tools:[ stub_dynamic_tool ])
        "--allowedTools");
-  check (option string)
-    "none with no MCP tools passes no allowlist"
-    None
-    (flag_value
-       (native_argv ~native:Runtime_native_tools.Native_none ~dynamic_tools:[])
-       "--allowedTools")
+  let blocks native =
+    match flag_value (native_argv ~native ~dynamic_tools:[]) "--settings" with
+    | None -> false
+    | Some settings ->
+      Yojson.Safe.Util.(
+        Yojson.Safe.from_string settings
+        |> member "permissions"
+        |> member "blockReadsOutsideWorkingDirectories")
+      = `Bool true
+  in
+  List.iter
+    (fun (label, native) ->
+       check bool (label ^ " refuses reads outside the cwd") true (blocks native))
+    [ "none", Runtime_native_tools.Native_none
+    ; "read", Runtime_native_tools.Native_read
+    ; "full", Runtime_native_tools.Native_full
+    ]
 ;;
 
 let test_provider_retry_observes_exact_session_without_changing_reply () =
@@ -5510,9 +5521,9 @@ let () =
             `Quick
             test_system_prompt_flag_is_omitted_when_unset
         ; test_case
-            "read pre-approves its read set"
+            "no built-in is pre-approved and reads stay in the cwd"
             `Quick
-            test_native_read_preapproves_read_tools
+            test_no_built_in_is_preapproved_and_reads_stay_in_the_cwd
         ] )
     ; ( "admission"
       , [ test_case "partial delta after stop rejected" `Quick test_partial_delta_after_stop_is_rejected

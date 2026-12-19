@@ -251,38 +251,59 @@ let claude_argv ~cwd native =
   | Error error -> fail (Runtime_claude_code.error_to_string error)
 ;;
 
-(* The Keeper starts Claude Code with base_path as both its config cwd and
-   its process cwd (keeper_claude_code_runtime.ml, [cwd = base_path] and
-   [process_cwd]), so .masc/auth lies inside the cwd. The default posture
-   closes the path by granting no built-in that reads; it names no deny. *)
+(* The Keeper layer's cwd for a Claude Code Keeper with no sandbox profile
+   (keeper_claude_code_runtime.ml, Keeper_native_cwd.resolve): its own
+   folder outside the base path, as for Codex and ACP. *)
+let claude_code_keeper_cwd canary =
+  match
+    Keeper_native_cwd.resolve ~config_dir:(Some canary.config_dir) ~base_path:canary.base
+      ~keeper_name ~sandbox_profile:None Keeper_native_cwd.Claude_code
+  with
+  | Ok dir -> dir
+  | Error detail -> fail detail
+;;
+
+let blocks_reads_outside_the_cwd argv =
+  match flag_value argv "--settings" with
+  | None -> false
+  | Some settings ->
+    Yojson.Safe.from_string settings
+    = `Assoc [ "permissions", `Assoc [ "blockReadsOutsideWorkingDirectories", `Bool true ] ]
+;;
+
 let test_claude_code_default_grants_no_read_tool () =
   with_canary
   @@ fun canary ->
-  let default_native = (Runtime_claude_code.default_config ~cwd:canary.base).native in
+  let keeper_cwd = claude_code_keeper_cwd canary in
+  check_outside_the_base_path ~label:"the Claude Code cwd" canary keeper_cwd;
+  let default_native = (Runtime_claude_code.default_config ~cwd:keeper_cwd).native in
   check bool "the default config runs none" true
     (default_native = Runtime_native_tools.Native_none);
-  let argv = claude_argv ~cwd:canary.base default_native in
+  let argv = claude_argv ~cwd:keeper_cwd default_native in
   check (option string) "--tools lists only the schema lookup" (Some "ToolSearch")
     (flag_value argv "--tools");
   check (option string) "no built-in is pre-approved" None (flag_value argv "--allowedTools");
   check bool "no settings layer can add a grant" true (List.mem "--setting-sources=" argv);
-  check bool "no --disallowedTools rule is sent" false (List.mem "--disallowedTools" argv)
+  check bool "reads outside the cwd are refused" true (blocks_reads_outside_the_cwd argv)
 ;;
 
-let test_claude_code_declared_read_leaves_the_auth_folder_open () =
+(* A Keeper that declares native = "read" gets Read, Glob and Grep, none of
+   them pre-approved, in a cwd outside the base path, with reads outside the
+   cwd refused. Measured on Claude Code 2.1.353: a bare [Read] allow read any
+   path, and without it [dontAsk] refused a read outside the cwd; the setting
+   refused it too, symbolic links resolved
+   (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.1). *)
+let test_claude_code_declared_read_reads_only_its_cwd () =
   with_canary
   @@ fun canary ->
-  let argv = claude_argv ~cwd:canary.base Runtime_native_tools.Native_read in
-  (* Claude Code does not deny .masc/auth. A Keeper that
-     declares native = "read" gets Read, Glob and Grep pre-approved in a cwd
-     (base_path) that holds the auth folder, and no deny rule. *)
+  let keeper_cwd = claude_code_keeper_cwd canary in
+  let argv = claude_argv ~cwd:keeper_cwd Runtime_native_tools.Native_read in
   check (option string) "--tools adds the read built-ins" (Some "Read,Glob,Grep,ToolSearch")
     (flag_value argv "--tools");
-  check (option string) "the read built-ins are pre-approved" (Some "Read,Glob,Grep")
-    (flag_value argv "--allowedTools");
-  check bool "no --disallowedTools rule is sent" false (List.mem "--disallowedTools" argv);
-  check bool "the auth folder lies inside the base path the Keeper runs in" true
-    (within ~root:canary.base canary.auth_dir)
+  check (option string) "no built-in is pre-approved" None (flag_value argv "--allowedTools");
+  check bool "reads outside the cwd are refused" true (blocks_reads_outside_the_cwd argv);
+  check bool "the auth folder lies outside the cwd" false
+    (within ~root:keeper_cwd canary.auth_dir)
 ;;
 
 (* ---------- ACP hosts ---------- *)
@@ -422,8 +443,8 @@ let () =
     ; ( "claude code"
       , [ test_case "default none grants no read built-in" `Quick
             test_claude_code_default_grants_no_read_tool
-        ; test_case "declared read leaves the auth folder open" `Quick
-            test_claude_code_declared_read_leaves_the_auth_folder_open
+        ; test_case "declared read reads only its cwd" `Quick
+            test_claude_code_declared_read_reads_only_its_cwd
         ] )
     ; ( "acp"
       , [ test_case "cwd by posture" `Quick test_acp_cwd_by_posture

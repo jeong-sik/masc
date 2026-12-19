@@ -262,7 +262,7 @@ let retained_path ~state_dir ~client_kind ~runtime_id =
     (retained_filename ~client_kind ~runtime_id)
 ;;
 
-let tool_surface_sha256 ?account_home ?account_revision ~native_posture tools =
+let tool_surface_sha256 ?account_home ?account_revision ?native_cwd ~native_posture tools =
   let tool_json (tool : Agent_core.Tool.t) =
     let input_schema =
       match tool.schema.input_schema with
@@ -297,7 +297,10 @@ let tool_surface_sha256 ?account_home ?account_revision ~native_posture tools =
          | Some home -> ["account_home", `String home])
       @ (match account_revision with
          | None -> []
-         | Some revision -> ["account_revision", `String revision]))
+         | Some revision -> ["account_revision", `String revision])
+      @ (match native_cwd with
+         | None -> []
+         | Some cwd -> ["native_cwd", `String cwd]))
   |> Yojson.Safe.sort
   |> Yojson.Safe.to_string
   |> Agent_core_sha256.digest_string

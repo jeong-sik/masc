@@ -493,17 +493,7 @@ let test_replies_page_continuation () =
       | Ok _ | Error _ -> failf "unusable continuation: %s" tail)
     [ {|"has_more":true|}; {|"has_more":true,|} ^ last;
       {|"has_more":true,"response_metadata":{"next_cursor":" "}|};
-      {|"has_more":false,"response_metadata":{"next_cursor":27}|} ];
-  (* The history poller handles time and cursor markers independently. *)
-  List.iter (fun (body, more, next) ->
-      match R.parse_conversations_history_response ~status:200 ~body with
-      | Error e -> failf "history: %a" R.pp_error e
-      | Ok page ->
-          check bool "history time marker" more page.R.has_more;
-          check (option string) "history cursor" next page.R.next_cursor)
-    [ {|{"ok":true,"messages":[],"has_more":true}|}, true, None;
-      {|{"ok":true,"messages":[],"has_more":false,"response_metadata":{"next_cursor":"ab+/="}}|},
-      false, Some "ab+/=" ]
+      {|"has_more":false,"response_metadata":{"next_cursor":27}|} ]
 
 let test_replies_require_status_and_message_ts () =
   List.iter (fun body ->

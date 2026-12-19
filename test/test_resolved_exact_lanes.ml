@@ -40,10 +40,10 @@ let unpublish () =
   | Error error -> fail (Runtime_exact_output_registry.publication_error_to_string error)
 ;;
 
-let lane ?(enabled = true) ?(cli_slot_ids = []) owner slot_ids
+let lane ?(enabled = true) ?(official_clients = []) owner slot_ids
   : Runtime_schema.exact_output_lane_decl
   =
-  { owner; enabled; slot_ids; cli_slot_ids; max_output_tokens = None; thinking = None }
+  { owner; enabled; slot_ids; official_clients; max_output_tokens = None; thinking = None }
 ;;
 
 let librarian = Runtime_schema.Builtin Standalone_lane.Librarian
@@ -85,7 +85,7 @@ let test_an_unreadable_registry_is_said () =
 let test_lanes_in_walk_order () =
   Fun.protect ~finally:unpublish @@ fun () ->
   publish
-    [ lane ~cli_slot_ids:[ Fixture.cli_primary_runtime ] librarian [ "slot-a"; "slot-b" ]
+    [ lane ~official_clients:[ Fixture.cli_primary_runtime ] librarian [ "slot-a"; "slot-b" ]
     ; lane ~enabled:false judge [ "slot-a" ]
     ; lane addon [ "slot-b" ]
     ; lane attention [ "slot-missing" ]

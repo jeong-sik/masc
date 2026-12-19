@@ -451,9 +451,11 @@ let fixture_max_output_tokens = 4_096
 
 (* [runtime_observations] binds an HTTP slot id to the backpressure cell and
    quota scope a materialized runtime would freeze beside it, so a test can
-   put that slot at rest; without it no fixture slot carries rest evidence. *)
+   put that slot at rest; without it no fixture slot carries rest evidence.
+   [official_clients] are runtime ids the publication admits as CLI slots,
+   written after [slot_ids] in the lane's one list. *)
 let publish_registry
-      ?(cli_slot_ids = [])
+      ?(official_clients = [])
       ?(max_output_tokens = Some fixture_max_output_tokens)
       ?(runtime_observations = [])
       ~lane_id
@@ -466,9 +468,20 @@ let publish_registry
     | None -> Alcotest.failf "exact-output registry fixture: %S is not an exact-output lane" lane_id
   in
   let lane : Runtime_schema.exact_output_lane_decl =
-    { owner; enabled = true; slot_ids; cli_slot_ids; max_output_tokens; thinking = None }
+    { owner
+    ; enabled = true
+    ; slot_ids = slot_ids @ official_clients
+    ; max_output_tokens
+    ; thinking = None
+    }
   in
-  match Runtime_exact_output_registry.publish ~runtime_observations ~lanes:[ lane ] resolver_snapshot with
+  match
+    Runtime_exact_output_registry.publish
+      ~runtime_observations
+      ~cli_runtime_ids:official_clients
+      ~lanes:[ lane ]
+      resolver_snapshot
+  with
   | Ok registry -> registry
   | Error error ->
     Alcotest.failf

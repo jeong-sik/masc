@@ -56,7 +56,8 @@ type slot_key =
             runtime table active when {!resolve} runs (binding, then
             provider, then model, then the capability catalog). The walk
             checks both the binding and the window again. Config load refuses a [slots] id on
-            this lane that names no runtime ([Runtime.runtime_slot_references]). *)
+            this lane that names no runtime ([exact_lane_slot_references] in
+            [runtime.ml]). *)
   }
 [@@deriving eq, show]
 
@@ -83,10 +84,11 @@ type question_side =
 
 type t =
   { question : question_side
-  ; http : slot_key list  (** Admitted HTTP slots, in declared order. *)
-  ; cli : slot_key list  (** Declared CLI slots, in declared order. *)
+  ; slots : slot_key list
+        (** The admitted slots, HTTP and CLI mixed, in the one declared
+            order. *)
   ; unadmitted : string list
-        (** Ids of the declared HTTP slots the registry did not admit
+        (** Ids of the declared slots the registry did not admit
             ({!Runtime_exact_output_registry.rejected_slots}), in declared
             order. Nothing walks them and nothing learns their size, so a
             lane that declares one never has a size fact from every slot it
@@ -97,7 +99,7 @@ type t =
 type unavailable =
   | Lane_unconfigured  (** The registry has no [librarian_memory] table. *)
   | Lane_off  (** The table says [enabled = false]. *)
-  | No_admitted_slots  (** No HTTP slot was admitted and no CLI slot is declared. *)
+  | No_admitted_slots  (** The registry admitted no slot of the lane. *)
   | Reserve_undeclared
       (** The table declares no [max_output_tokens]. Config load refuses such
           an enabled table, so only a registry published from hand-built
@@ -133,10 +135,10 @@ val matching_slots : t -> Runtime_exact_output_registry.resolved_lane -> Exact_l
     since {!resolve} cannot speak for the old key. *)
 
 val lane_held : now:float -> Runtime_exact_output_registry.resolved_lane -> bool
-(** Every slot of [lane] (the admitted HTTP slots and the declared CLI slots)
-    is one its provider holds until a stated time at [now] (RFC §7.5). A
-    declared HTTP slot the registry did not admit is not in [lane] and is not
-    read. Both orders of [lane] are read at [now] and
-    {!Runtime_exact_lane_backpressure.held_until} answers. A lane with nothing
-    to walk and nothing held is not resting; asking it ends in the ask's own
+(** Every slot of [lane], HTTP and CLI alike, is one its provider holds
+    until a stated time at [now] (RFC §7.5): one
+    {!Runtime_candidate_standing.order_exact} over the lane's one list leaves
+    nothing to walk and holds at least one slot. A declared slot the registry
+    did not admit is not in [lane] and is not read. A lane with nothing to
+    walk and nothing held is not resting; asking it ends in the ask's own
     result. *)

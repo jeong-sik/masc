@@ -227,7 +227,7 @@
  (wrapped false)
  (modules masc_lane_cli_probe_args))
 
-;; Lane CLI slot probe.  A declared [cli_slots] runtime is the one transport an
+;; Lane CLI slot probe.  A CLI slot of an exact lane is the one transport an
 ;; operator cannot reach with curl: masc admits the subscription, spawns the
 ;; client, carries the lane schema as prompt text and parses the reply with no
 ;; fence stripping.  This runs Keeper_lane_cli_oneshot itself so a measurement

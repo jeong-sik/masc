@@ -53,36 +53,6 @@ type 'slot placed =
 
 let same_place a b = Int.equal a.place b.place
 
-let is_kind ~kind wanted placed =
-  match wanted, kind placed.slot with
-  | Http, Http | Cli, Cli -> true
-  | Http, Cli | Cli, Http -> false
-;;
-
-(* WORKAROUND: the registry lists HTTP slots before CLI slots until the hard
-   cut, and lanes order each kind apart today. Root fix: RFC
-   exact-lane-walks-one-slot-list section 4 splits the one slot list in one
-   [split_exact]. *)
-let split_by_kind ~now ~kind ~quota_scope_of ~candidate_backpressure_of remaining =
-  let split_of wanted =
-    Runtime_candidate_standing.split_exact
-      ~now
-      ~quota_scope_of:(fun placed -> quota_scope_of placed.slot)
-      ~candidate_backpressure_of:(fun placed -> candidate_backpressure_of placed.slot)
-      (List.filter (is_kind ~kind wanted) remaining)
-  in
-  let { Runtime_candidate_standing.ready = http_ready; resting = http_resting; held = http_held } =
-    split_of Http
-  in
-  let { Runtime_candidate_standing.ready = cli_ready; resting = cli_resting; held = cli_held } =
-    split_of Cli
-  in
-  { Runtime_candidate_standing.ready = http_ready @ cli_ready
-  ; resting = http_resting @ cli_resting
-  ; held = http_held @ cli_held
-  }
-;;
-
 (* The slots with seats ahead of the first slot refused before its seat,
    in order. *)
 type 'slot front =
@@ -166,7 +136,6 @@ let visit_called ~visit ~on_advance ~last_failure ~before choice =
 
 let walk
       ~now
-      ~kind
       ~quota_scope_of
       ~candidate_backpressure_of
       ~seats
@@ -185,7 +154,11 @@ let walk
   in
   let rec step ~remaining ~last_failure ~passed =
     let { Runtime_candidate_standing.ready; resting; held } =
-      split_by_kind ~now:(now ()) ~kind ~quota_scope_of ~candidate_backpressure_of remaining
+      Runtime_candidate_standing.split_exact
+        ~now:(now ())
+        ~quota_scope_of:(fun placed -> quota_scope_of placed.slot)
+        ~candidate_backpressure_of:(fun placed -> candidate_backpressure_of placed.slot)
+        remaining
     in
     let passed =
       List.fold_left

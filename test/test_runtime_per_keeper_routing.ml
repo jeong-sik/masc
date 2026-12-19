@@ -1471,7 +1471,7 @@ let test_runtime_route_writer_updates_default () =
    lane alone when the selection cannot: writing it would provision a judge
    that refuses every review, and a lane with neither transport is a
    publication error (#37179). Every other lane still takes the selection. *)
-let check_first_run_lanes path runtime_id ~cli ~judges =
+let check_first_run_lanes path runtime_id ~judges =
   match Runtime_toml.parse_string (read_file path) with
   | Error _ -> Alcotest.fail "first-run configuration must parse"
   | Ok config ->
@@ -1485,16 +1485,7 @@ let check_first_run_lanes path runtime_id ~cli ~judges =
         | Runtime.Candle_appraiser | Runtime.Librarian_memory
         | Runtime.Workspace_memory_curator -> false
       in
-      let expected =
-        if is_verifier && not judges
-        then None
-        else if cli
-        then
-          Some
-            ( []
-            , [ runtime_id ] )
-        else Some ([ runtime_id ], [])
-      in
+      let expected = if is_verifier && not judges then None else Some [ runtime_id ] in
       match
         List.find_opt (fun (lane : Runtime_schema.exact_output_lane_decl) -> String.equal (Runtime_schema.exact_lane_key lane.owner) id)
           config.exact_output_lane_decls,
@@ -1503,13 +1494,11 @@ let check_first_run_lanes path runtime_id ~cli ~judges =
       | None, None -> ()
       | Some lane, None ->
         Alcotest.failf
-          "%s must not be provisioned for a selection that cannot judge (slots=[%s] cli_slots=[%s])"
-          id (String.concat ", " lane.slot_ids) (String.concat ", " lane.cli_slot_ids)
-      | None, Some ([], []) -> ()
+          "%s must not be provisioned for a selection that cannot judge (slots=[%s])"
+          id (String.concat ", " lane.slot_ids)
       | None, Some _ -> Alcotest.failf "missing first-run lane %s" id
-      | Some lane, Some (expected_http, expected_cli) ->
-        Alcotest.(check (list string)) (id ^ " HTTP slots") expected_http lane.slot_ids;
-        Alcotest.(check (list string)) (id ^ " CLI slots") expected_cli lane.cli_slot_ids)
+      | Some lane, Some expected ->
+        Alcotest.(check (list string)) (id ^ " slots") expected lane.slot_ids)
       (List.filter
          (function
            | Runtime.Candle_appraiser | Runtime.Librarian_memory
@@ -1534,7 +1523,7 @@ let test_first_run_runtime_binds_supporting_lanes () =
     (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"openai.gpt" () with
      | Ok _ -> ()
      | Error detail -> Alcotest.fail detail);
-    check_first_run_lanes path "openai.gpt" ~cli:false ~judges:true;
+    check_first_run_lanes path "openai.gpt" ~judges:true;
     let before = read_file path in
     (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"missing.runtime" () with
      | Error _ -> ()
@@ -1646,7 +1635,7 @@ let test_first_run_cli_runtime_binds_supporting_lanes () =
       (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"codex.codex" () with
        | Ok _ -> ()
        | Error detail -> Alcotest.fail detail);
-      check_first_run_lanes path "codex.codex" ~cli:true ~judges:false;
+      check_first_run_lanes path "codex.codex" ~judges:false;
       (* This is the offline first-run writer. The runtime registry is a
          server-bootstrap publication, not a side effect of saving a file.
          test_verifier_official_client exercises that publication through the
@@ -1687,7 +1676,7 @@ let test_first_run_writes_an_official_client_without_declared_seats_into_no_slot
              Alcotest.(check bool)
                (Runtime_schema.exact_lane_key lane.owner ^ " does not list the undeclared client")
                false
-               (List.mem "codex.codex" (lane.slot_ids @ lane.cli_slot_ids)))
+               (List.mem "codex.codex" lane.slot_ids))
           config.exact_output_lane_decls))
 ;;
 
@@ -1717,7 +1706,7 @@ enabled = false
     let candidates = [ "openai.gpt"; "codex.codex"; "runpod_mtp.qwen" ] in
     (match select [ "codex.codex"; "runpod_mtp.qwen" ] with
      | Ok _ -> () | Error detail -> Alcotest.fail detail);
-    check_first_run_lanes path "openai.gpt" ~cli:false ~judges:true;
+    check_first_run_lanes path "openai.gpt" ~judges:true;
     (match Runtime.resolve_assignment "openai.gpt" with
      | `Lane lane -> Alcotest.(check (list string)) "mixed transport order" candidates
          (Runtime_lane.ordered_candidates lane)
@@ -2184,13 +2173,13 @@ let exact_lane_slots path lane =
 let test_an_exact_slot_append_keeps_the_declared_order () =
   with_runtime_file (fun path ->
     Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slots:[ "catalog.only"; "openai.gpt" ] ()
+      ~lane:Runtime.Board_attention ~slots:[ "openai.small"; "openai.gpt" ] ()
     |> lane_write_ok "declare the lane";
     Runtime.append_exact_output_lane_slot ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ()
     |> lane_write_ok "append a slot";
     Alcotest.(check (list string)) "the declared slots stay in front, in order"
-      [ "catalog.only"; "openai.gpt"; "runpod_mtp.qwen" ]
+      [ "openai.small"; "openai.gpt"; "runpod_mtp.qwen" ]
       (exact_lane_slots path "board_attention_exact");
     lane_write_refused "append a declared slot" ~path
       ~names:[ "runpod_mtp.qwen is already a slot of board_attention_exact" ]
@@ -2206,10 +2195,10 @@ let test_an_exact_slot_append_keeps_the_declared_order () =
 
 let test_an_exact_slot_append_reads_after_lock_admission () =
   Eio_main.run @@ fun _env ->
-  with_runtime_file (fun path ->
+  with_official_client_runtime_file (fun path ->
     let original = read_file path in
     Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slots:["catalog.original"; "openai.gpt"] ()
+      ~lane:Runtime.Board_attention ~slots:["openai.small"; "openai.gpt"] ()
     |> lane_write_ok "declare the original order";
     Eio.Switch.run @@ fun sw ->
     let completed, publish_completed = Eio.Promise.create () in
@@ -2230,13 +2219,13 @@ let test_an_exact_slot_append_reads_after_lock_admission () =
          published runtime view still holds the old order at this point. *)
       let intervening = original
           ^ "\n[runtime.exact_output_lanes.board_attention_exact]\n\
-             slots = [\"catalog.original\", \"catalog.intervening\", \"openai.gpt\"]\n" in
+             slots = [\"openai.small\", \"codex.codex\", \"openai.gpt\"]\n" in
       write_file path intervening;
       Ok ())
     |> lane_write_ok "the preceding writer releases its committed declaration";
     Eio.Promise.await completed |> lane_write_ok "the waiting append commits";
-    Alcotest.(check (list string)) "the append preserves both unadmitted declarations and latest order"
-      ["catalog.original"; "catalog.intervening"; "openai.gpt"; "runpod_mtp.qwen"]
+    Alcotest.(check (list string)) "the append keeps the latest declaration and its order"
+      ["openai.small"; "codex.codex"; "openai.gpt"; "runpod_mtp.qwen"]
       (exact_lane_slots path "board_attention_exact"))
 ;;
 
@@ -2358,22 +2347,22 @@ let test_the_default_may_name_a_lane () =
    them would delete the rest. Each names one slot and the file's order
    decides where it goes. *)
 let test_exact_candidate_replacement_and_first_preserve_other_slots () =
-  with_runtime_file (fun path ->
+  with_official_client_runtime_file (fun path ->
     Runtime.set_exact_output_lane_slots ~runtime_config_path:path
       ~lane:Runtime.Board_attention
-      ~slots:["catalog.only"; "openai.gpt"; "runpod_mtp.qwen"] ()
-    |> lane_write_ok "declare candidates including an unadmitted slot";
+      ~slots:["codex.codex"; "openai.gpt"; "runpod_mtp.qwen"] ()
+    |> lane_write_ok "declare candidates of both kinds";
     Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slot:" openai.gpt " ~replacement:"openai.small" ()
     |> lane_write_ok "replace at the existing position";
-    Alcotest.(check (list string)) "unadmitted and other candidates remain"
-      ["catalog.only"; "openai.small"; "runpod_mtp.qwen"]
+    Alcotest.(check (list string)) "the other candidates remain"
+      ["codex.codex"; "openai.small"; "runpod_mtp.qwen"]
       (exact_lane_slots path "board_attention_exact");
     Runtime.move_exact_output_lane_slot ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ~move:Runtime.Move_slot_first ()
     |> lane_write_ok "make the selected candidate first";
     Alcotest.(check (list string)) "remaining candidates retain their relative order"
-      ["runpod_mtp.qwen"; "catalog.only"; "openai.small"]
+      ["runpod_mtp.qwen"; "codex.codex"; "openai.small"]
       (exact_lane_slots path "board_attention_exact");
     lane_write_refused "refuse promoting an already first candidate" ~path
       ~names:["already first"]
@@ -2388,17 +2377,17 @@ let test_an_exact_slot_drop_and_move_read_the_declaration () =
   with_runtime_file (fun path ->
     Runtime.set_exact_output_lane_slots ~runtime_config_path:path
       ~lane:Runtime.Board_attention
-      ~slots:[ "catalog.only"; "openai.gpt"; "runpod_mtp.qwen" ] ()
+      ~slots:[ "openai.small"; "openai.gpt"; "runpod_mtp.qwen" ] ()
     |> lane_write_ok "declare the lane";
     Runtime.move_exact_output_lane_slot ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen"
       ~move:Runtime.Move_slot_up ()
     |> lane_write_ok "move a slot up";
     Alcotest.(check (list string)) "the slot swapped with the one above it"
-      [ "catalog.only"; "runpod_mtp.qwen"; "openai.gpt" ]
+      [ "openai.small"; "runpod_mtp.qwen"; "openai.gpt" ]
       (exact_lane_slots path "board_attention_exact");
     Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slot:"catalog.only" ()
+      ~lane:Runtime.Board_attention ~slot:"openai.small" ()
     |> lane_write_ok "drop the head";
     Alcotest.(check (list string)) "the rest keep their order"
       [ "runpod_mtp.qwen"; "openai.gpt" ]
@@ -2413,7 +2402,7 @@ let test_an_exact_slot_drop_and_move_read_the_declaration () =
       ~names:[ "is not a slot of board_attention_exact"; "runpod_mtp.qwen, openai.gpt" ]
       (fun () ->
          Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slot:"catalog.only" ());
+           ~lane:Runtime.Board_attention ~slot:"openai.small" ());
     Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slot:"openai.gpt" ()
     |> lane_write_ok "drop down to one";
@@ -2424,43 +2413,6 @@ let test_an_exact_slot_drop_and_move_read_the_declaration () =
       (fun () ->
          Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
            ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ()))
-;;
-
-(* A CLI slot is declared on the lane too. The registry refuses the same id as
-   a slot and a CLI slot only as a lane it cannot publish -- and before it is
-   published the file is written anyway -- so append and set name the
-   duplicate themselves. *)
-let test_an_exact_append_refuses_a_declared_cli_slot () =
-  with_runtime_file (fun path ->
-    write_file path
-      (String.trim runtime_config
-       ^ "\n\n[runtime.exact_output_lanes.board_attention_exact]\n\
-          slots = [\"catalog.only\"]\ncli_slots = [\"openai.gpt\"]\n");
-    lane_write_refused "append a declared CLI slot" ~path
-      ~names:[ "openai.gpt is already a CLI slot of board_attention_exact" ]
-      (fun () ->
-         Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slot:"openai.gpt" ());
-    lane_write_refused "set a declared CLI slot" ~path
-      ~names:[ "openai.gpt is already a CLI slot of board_attention_exact" ]
-      (fun () ->
-         Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slots:[ "catalog.only"; "openai.gpt" ] ()))
-;;
-
-(* The CLI slots the file declares for an exact lane, read by the same
-   parser as [exact_lane_slots]. *)
-let exact_lane_cli_slots path lane =
-  match Runtime_toml.parse_string (Fs_compat.load_file path) with
-  | Error _ -> Alcotest.failf "the written %s does not parse" path
-  | Ok config ->
-    (match
-       List.find_opt
-         (fun (decl : Runtime_schema.exact_output_lane_decl) -> String.equal (Runtime_schema.exact_lane_key decl.owner) lane)
-         config.Runtime_schema.exact_output_lane_decls
-     with
-     | Some decl -> decl.cli_slot_ids
-     | None -> Alcotest.failf "the file declares no exact lane %s" lane)
 ;;
 
 (* An official client whose binding declares no [max-concurrent]. *)
@@ -2632,13 +2584,12 @@ let with_official_client_runtime_file ?lane f =
     f path)
 ;;
 
-(* An official client answers through its own CLI, so an append that names one
-   lands in cli_slots; an HTTP runtime or a catalog id lands in slots. The
-   operator names the runtime, not the list. A slot order that names one is
-   refused rather than written where the registry cannot walk it. *)
-let test_an_exact_append_places_an_official_client_in_cli_slots () =
+(* An exact lane writes every slot in one list, and the runtime table says
+   which kind each is, so an append puts an official client at the end like
+   any other slot and a set may name both kinds in any order. *)
+let test_an_exact_append_puts_either_kind_at_the_end () =
   with_official_client_runtime_file
-    ~lane:"[runtime.exact_output_lanes.board_attention_exact]\nslots = [\"catalog.only\"]"
+    ~lane:"[runtime.exact_output_lanes.board_attention_exact]\nslots = [\"openai.small\"]"
     (fun path ->
        Runtime.append_exact_output_lane_slot ~runtime_config_path:path
          ~lane:Runtime.Board_attention ~slot:"codex.codex" ()
@@ -2646,24 +2597,23 @@ let test_an_exact_append_places_an_official_client_in_cli_slots () =
        Runtime.append_exact_output_lane_slot ~runtime_config_path:path
          ~lane:Runtime.Board_attention ~slot:"openai.gpt" ()
        |> lane_write_ok "append an HTTP runtime";
-       Alcotest.(check (list string)) "the HTTP runtime joins the slots"
-         [ "catalog.only"; "openai.gpt" ]
+       Alcotest.(check (list string)) "both kinds join the one list at its end"
+         [ "openai.small"; "codex.codex"; "openai.gpt" ]
          (exact_lane_slots path "board_attention_exact");
-       Alcotest.(check (list string)) "the official client is a CLI slot"
-         [ "codex.codex" ]
-         (exact_lane_cli_slots path "board_attention_exact");
-       lane_write_refused "set an official client as a slot" ~path
-         ~names:[ "codex.mini is an official client" ]
-         (fun () ->
-            Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-              ~lane:Runtime.Board_attention ~slots:[ "openai.gpt"; "codex.mini" ] ()))
+       Runtime.set_exact_output_lane_slots ~runtime_config_path:path
+         ~lane:Runtime.Board_attention ~slots:[ "codex.mini"; "openai.gpt" ] ()
+       |> lane_write_ok "set a CLI slot ahead of an HTTP slot";
+       Alcotest.(check (list string)) "the set order is the file order"
+         [ "codex.mini"; "openai.gpt" ]
+         (exact_lane_slots path "board_attention_exact");
+       Alcotest.(check bool) "no cli_slots key is written" false
+         (string_contains (read_file path) "cli_slots"))
 ;;
 
-let test_exact_cli_replacement_preserves_declared_groups () =
+let test_an_exact_replacement_may_cross_kinds () =
   with_official_client_runtime_file
     ~lane:"[runtime.exact_output_lanes.board_attention_exact]\n\
-         slots = [\"catalog.only\", \"openai.gpt\"]\n\
-         cli_slots = [\"codex.codex\"]\n\
+         slots = [\"openai.small\", \"openai.gpt\", \"codex.codex\"]\n\
          enabled = true\nthinking = false\nmax_output_tokens = 512\n"
     (fun path ->
       let declaration () =
@@ -2678,17 +2628,20 @@ let test_exact_cli_replacement_preserves_declared_groups () =
       let before = declaration () in
       Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
         ~lane:Runtime.Board_attention ~slot:" codex.codex " ~replacement:" codex.mini " ()
-      |> lane_write_ok "replace a CLI candidate in its original group";
-      Alcotest.(check bool) "replacement keeps HTTP declarations and every other lane field" true
-        (declaration () = {before with cli_slot_ids = ["codex.mini"]});
-      lane_write_refused "a replacement cannot cross transport groups" ~path
-        ~names:["within its HTTP or CLI group"] (fun () ->
-          Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
-            ~lane:Runtime.Board_attention ~slot:"codex.mini" ~replacement:"openai.small" ());
+      |> lane_write_ok "replace a CLI slot at its position";
+      Alcotest.(check bool) "replacement keeps every other slot and lane field" true
+        (declaration ()
+         = { before with slot_ids = [ "openai.small"; "openai.gpt"; "codex.mini" ] });
+      Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
+        ~lane:Runtime.Board_attention ~slot:"codex.mini" ~replacement:"runpod_mtp.qwen" ()
+      |> lane_write_ok "a replacement may cross kinds";
+      Alcotest.(check (list string)) "the HTTP slot took the CLI slot's place"
+        [ "openai.small"; "openai.gpt"; "runpod_mtp.qwen" ]
+        (exact_lane_slots path "board_attention_exact");
       lane_write_refused "a replacement cannot duplicate its own declaration" ~path
-        ~names:["codex.mini is already declared"] (fun () ->
+        ~names:["openai.gpt is already declared"] (fun () ->
           Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
-            ~lane:Runtime.Board_attention ~slot:"codex.mini" ~replacement:"codex.mini" ());
+            ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ~replacement:"openai.gpt" ());
       lane_write_refused "an original the lane does not declare is named as absent" ~path
         ~names:["absent is not a slot of board_attention_exact"] (fun () ->
           Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
@@ -2707,28 +2660,19 @@ let test_candle_appraiser_is_explicitly_configured_with_both_transports () =
     Runtime.append_exact_output_lane_slot ~runtime_config_path:path
       ~lane ~slot:"codex.codex" ()
     |> lane_write_ok "append Candle CLI fallback";
-    Alcotest.(check (list string)) "appraisal HTTP order survives the save"
-      [ "openai.gpt" ] (exact_lane_slots path lane_id);
-    Alcotest.(check (list string)) "appraisal CLI fallback survives the save"
-      [ "codex.codex" ] (exact_lane_cli_slots path lane_id))
+    Alcotest.(check (list string)) "appraisal order survives the save"
+      [ "openai.gpt"; "codex.codex" ] (exact_lane_slots path lane_id))
 ;;
 
-(* A lane an official client's append creates declares [cli_slots] alone. The
-   parser reads an absent [slots] as empty, so there is no empty key to write,
-   and an operator reading the file cannot mistake one for an emptied list. *)
-let test_a_cli_append_to_an_undeclared_lane_writes_only_cli_slots () =
+(* An official client's append to an undeclared lane creates the lane with
+   that one slot, written under [slots] like any other. *)
+let test_a_cli_append_to_an_undeclared_lane_writes_slots () =
   with_official_client_runtime_file (fun path ->
     Runtime.append_exact_output_lane_slot ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slot:"codex.codex" ()
     |> lane_write_ok "append to an undeclared lane";
-    Alcotest.(check (list string)) "the new lane declares no slot"
-      [] (exact_lane_slots path "board_attention_exact");
-    Alcotest.(check (list string)) "and one CLI slot"
-      [ "codex.codex" ] (exact_lane_cli_slots path "board_attention_exact");
-    (* The base file declares no exact lane and no [slots] key of its own, and
-       ["cli_slots = ["] does not match a needle that starts at a line. *)
-    Alcotest.(check bool) "no slots key was written" false
-      (string_contains (read_file path) "\nslots = ["))
+    Alcotest.(check (list string)) "the new lane declares the one slot"
+      [ "codex.codex" ] (exact_lane_slots path "board_attention_exact"))
 ;;
 
 (* The lane editor writes the slot and the whole file is validated before it
@@ -2746,34 +2690,35 @@ let test_a_cli_append_whose_binding_declares_no_seats_is_refused () =
            ~lane:Runtime.Board_attention ~slot:"claude_cli.sonnet" ()))
 ;;
 
-(* [drop] and [move] find a slot in the list that declares it and edit only
-   that list; the floor is one slot across both lists, the parser's own. *)
-let test_an_exact_drop_and_move_edit_the_cli_slots () =
+(* The file order is the walk order, whatever the kinds, so moving a CLI slot
+   above an HTTP slot is a write the next load reads back in that order
+   (RFC exact-lane-walks-one-slot-list section 8). The floor is one slot. *)
+let test_moving_a_cli_slot_above_an_http_slot_persists () =
   with_official_client_runtime_file
     ~lane:
       "[runtime.exact_output_lanes.board_attention_exact]\n\
-       slots = [\"openai.gpt\"]\n\
-       cli_slots = [\"codex.codex\", \"codex.mini\"]"
+       slots = [\"openai.gpt\", \"codex.codex\", \"codex.mini\"]"
     (fun path ->
        Runtime.move_exact_output_lane_slot ~runtime_config_path:path
-         ~lane:Runtime.Board_attention ~slot:"codex.mini"
+         ~lane:Runtime.Board_attention ~slot:"codex.codex"
          ~move:Runtime.Move_slot_up ()
-       |> lane_write_ok "move a CLI slot up";
-       Alcotest.(check (list string)) "the CLI slots swapped"
-         [ "codex.mini"; "codex.codex" ]
-         (exact_lane_cli_slots path "board_attention_exact");
-       Alcotest.(check (list string)) "the slots did not move"
-         [ "openai.gpt" ] (exact_lane_slots path "board_attention_exact");
+       |> lane_write_ok "move a CLI slot above the HTTP slot";
+       Alcotest.(check (list string)) "the CLI slot now walks first"
+         [ "codex.codex"; "openai.gpt"; "codex.mini" ]
+         (exact_lane_slots path "board_attention_exact");
+       (match Runtime.load_list ~config_path:path with
+        | Ok _ -> ()
+        | Error failure ->
+          Alcotest.failf "the moved file must load: %s"
+            (Runtime_config_error.to_diagnostic_text ~config_path:path failure));
        Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
          ~lane:Runtime.Board_attention ~slot:"openai.gpt" ()
-       |> lane_write_ok "drop the only HTTP slot while CLI slots remain";
-       Alcotest.(check (list string)) "the lane keeps no HTTP slot"
-         [] (exact_lane_slots path "board_attention_exact");
+       |> lane_write_ok "drop the only HTTP slot";
        Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
          ~lane:Runtime.Board_attention ~slot:"codex.mini" ()
        |> lane_write_ok "drop a CLI slot";
        Alcotest.(check (list string)) "one CLI slot remains"
-         [ "codex.codex" ] (exact_lane_cli_slots path "board_attention_exact");
+         [ "codex.codex" ] (exact_lane_slots path "board_attention_exact");
        lane_write_refused "drop the lane's last slot" ~path
          ~names:[ "codex.codex is the last slot of board_attention_exact" ]
          (fun () ->
@@ -2789,7 +2734,7 @@ let test_an_inline_exact_lane_is_refused () =
     write_file path
       (String.trim runtime_config
        ^ "\n\n[runtime.exact_output_lanes]\n\
-          board_attention_exact = { slots = [\"catalog.only\"] }");
+          board_attention_exact = { slots = [\"openai.small\"] }");
     lane_write_refused "append to an inline lane" ~path
       ~names:[ "board_attention_exact is not written as its own" ]
       (fun () ->
@@ -5411,16 +5356,12 @@ let () =
         ; Alcotest.test_case "replace and promote preserve other declared candidates"
             `Quick test_exact_candidate_replacement_and_first_preserve_other_slots
         ; Alcotest.test_case
-            "an exact append or set refuses a declared CLI slot"
+            "an exact append puts either kind at the end"
             `Quick
-            test_an_exact_append_refuses_a_declared_cli_slot
+            test_an_exact_append_puts_either_kind_at_the_end
         ; Alcotest.test_case
-            "an exact append places an official client in cli_slots"
-            `Quick
-            test_an_exact_append_places_an_official_client_in_cli_slots
-        ; Alcotest.test_case
-            "CLI replacement preserves declared groups and refusal order" `Quick
-            test_exact_cli_replacement_preserves_declared_groups
+            "an exact replacement may cross kinds" `Quick
+            test_an_exact_replacement_may_cross_kinds
         ; Alcotest.test_case
             "multiple official client accounts stay distinct"
             `Quick
@@ -5430,16 +5371,16 @@ let () =
             `Quick
             test_candle_appraiser_is_explicitly_configured_with_both_transports
         ; Alcotest.test_case
-            "a CLI append to an undeclared lane writes only cli_slots"
+            "a CLI append to an undeclared lane writes slots"
             `Quick
-            test_a_cli_append_to_an_undeclared_lane_writes_only_cli_slots
+            test_a_cli_append_to_an_undeclared_lane_writes_slots
         ; Alcotest.test_case
             "a CLI append whose binding declares no seats is refused" `Quick
             test_a_cli_append_whose_binding_declares_no_seats_is_refused
         ; Alcotest.test_case
-            "an exact drop and move edit the CLI slots"
+            "moving a CLI slot above an HTTP slot persists"
             `Quick
-            test_an_exact_drop_and_move_edit_the_cli_slots
+            test_moving_a_cli_slot_above_an_http_slot_persists
         ; Alcotest.test_case
             "an inline exact lane is refused"
             `Quick

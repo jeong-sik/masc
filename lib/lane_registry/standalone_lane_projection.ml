@@ -18,22 +18,20 @@ type status_filter = Retained_lane_runs.status_filter = Running_only
 
 let status_filter_of_string = Retained_lane_runs.status_filter_of_string
 
+type declared_slot =
+  { id : string
+  ; kind : Runtime_schema.exact_slot_kind
+  ; admitted : bool
+  }
+
 type lane_configuration =
   | Configured of
-      { admitted_slots : string list
+      { declared_slots : declared_slot list
       ; bindings : (string * Agent_core.Exact_output.binding_observation) list
-      ; cli_slots : string list
       ; dropped_slots : string list
-      ; declared_slots : string list
-          (** [slots] in the order the file writes them, admitted or not. The
-              three lists above are an admission reading and cannot be put back
-              in file order once a sibling was rejected, so an editor that
-              moves or drops one slot needs this to say where the slot sits. *)
-      ; declared_cli_slots : string list
-          (** [cli_slots] in source order, including any client admission rejected. *)
       ; admission_error : string option
       }
-  | Disabled of { declared_slots : string list; declared_cli_slots : string list }
+  | Disabled of { declared_slots : declared_slot list }
   | Unconfigured of string
   | Registry_unavailable of string
 
@@ -374,6 +372,20 @@ let json_string_opt = function
   | Some value -> `String value
 ;;
 
+(* Whether the lane walks at least one slot: an admitted one of either
+   kind. *)
+let walks_a_slot declared_slots = List.exists (fun slot -> slot.admitted) declared_slots
+
+let declared_slot_json slot =
+  `Assoc
+    [ "id", `String slot.id
+    ; "kind", `String (Runtime_schema.exact_slot_kind_key slot.kind)
+    ; "admitted", `Bool slot.admitted
+    ]
+;;
+
+let declared_slots_json slots = `List (List.map declared_slot_json slots)
+
 type jev_lane_readiness =
   | Jev_off
   | Jev_configured of { destinations : Typesafeai_client.destination_id list }
@@ -383,11 +395,17 @@ type jev_lane_readiness =
 let jev_lane_readiness configuration = function
   | Typesafeai_config.Off -> Jev_off
   | Typesafeai_config.Configured { destinations } ->
+    let admitted wanted =
+      List.exists (fun slot ->
+        slot.admitted && Runtime_schema.equal_exact_slot_kind slot.kind wanted)
+    in
     (match configuration with
-     | Configured { admitted_slots = _ :: _; _ } -> Jev_configured { destinations }
-     | Configured { admitted_slots = []; cli_slots = _ :: _; _ } -> Jev_cli_only
-     | Configured { admitted_slots = []; cli_slots = []; _ }
-     | Disabled _ | Unconfigured _ | Registry_unavailable _ -> Jev_lane_unavailable)
+     | Configured { declared_slots; _ } when admitted Runtime_schema.Exact_http declared_slots ->
+       Jev_configured { destinations }
+     | Configured { declared_slots; _ } when admitted Runtime_schema.Exact_cli declared_slots ->
+       Jev_cli_only
+     | Configured _ | Disabled _ | Unconfigured _ | Registry_unavailable _ ->
+       Jev_lane_unavailable)
 ;;
 
 let jev_readiness_json = function
@@ -623,25 +641,23 @@ let lane_json
   in
   let lane_id = Standalone_lane.to_id spec.lane in
   let configuration = resolve_lane lane_id in
-  let configured, config_state, admitted_slots, admission_error =
+  let configured, config_state, (dropped_slots, declared_slots), admission_error =
     match configuration with
-    | Configured { admitted_slots; bindings=_; cli_slots; dropped_slots; declared_slots; declared_cli_slots; admission_error } ->
+    | Configured { declared_slots; bindings = _; dropped_slots; admission_error } ->
       Some true,
-      (if Option.is_some admission_error || admitted_slots = [] && cli_slots = []
+      (if Option.is_some admission_error || not (walks_a_slot declared_slots)
        then "degraded" else "ready"),
-      (admitted_slots, cli_slots, dropped_slots, declared_slots, declared_cli_slots),
+      (dropped_slots, declared_slots),
       admission_error
-    | Disabled { declared_slots; declared_cli_slots } ->
-      Some true, "off", ([], [], [], declared_slots, declared_cli_slots), None
-    | Unconfigured error -> Some false, "unconfigured", ([], [], [], [], []), Some error
-    | Registry_unavailable error -> None, "unavailable", ([], [], [], [], []), Some error
+    | Disabled { declared_slots } -> Some true, "off", ([], declared_slots), None
+    | Unconfigured error -> Some false, "unconfigured", ([], []), Some error
+    | Registry_unavailable error -> None, "unavailable", ([], []), Some error
   in
-  let admitted_slots, cli_slots, dropped_slots, declared_slots, declared_cli_slots = admitted_slots in
   let status =
     match configuration with
     | Disabled _ -> "off"
     | Registry_unavailable _ | Unconfigured _ -> "unavailable"
-    | Configured { admitted_slots = []; cli_slots = []; _ } -> "degraded"
+    | Configured { declared_slots; _ } when not (walks_a_slot declared_slots) -> "degraded"
     (* A lane that could not admit is not healthy while it runs, and this word
        is where a reader learns that: the table beside it draws slot names,
        not the sentence saying why. *)
@@ -677,18 +693,13 @@ let lane_json
     ; "observation_only", `Bool true
     ; "configured", (match configured with None -> `Null | Some value -> `Bool value)
     ; "configuration_state", `String config_state
-    ; "admitted_slots", `List (List.map (fun slot -> `String slot) admitted_slots)
-    ; "cli_slots", `List (List.map (fun slot -> `String slot) cli_slots)
     ; "dropped_slots", `List (List.map (fun slot -> `String slot) dropped_slots)
-    ; ( "declared_slots"
-      , `List (List.map (fun slot -> `String slot) declared_slots) )
-    ; ( "declared_cli_slots"
-      , `List (List.map (fun slot -> `String slot) declared_cli_slots) )
+    ; "declared_slots", declared_slots_json declared_slots
     ; "admission_error", json_string_opt admission_error
     ; "slot_states", Exact_slot_projection.slots_json ~owner:(Runtime_schema.Builtin spec.lane)
         ~current_http:(match configuration with Configured configured -> configured.bindings
           | Disabled _ | Unconfigured _ | Registry_unavailable _ -> [])
-        ~declared_http:declared_slots ~declared_cli:declared_cli_slots
+        ~declared:(List.map (fun slot -> slot.kind, slot.id) declared_slots)
         ~runs:lane_exact_runs
     ; "slot_observation_unavailable_runs", `Int unavailable_runs_count
     ; "status", `String status
@@ -779,7 +790,7 @@ let snapshot_json_with
   List.iter (fun r -> add_observed (observed_goal_verification_run r)) goal_verification_runs;
   Hashtbl.filter_map_inplace (fun _ l -> Some (List.rev l)) observed_by_lane;
   `Assoc
-    [ "schema", `String "masc.standalone_llm_lanes.v2"
+    [ "schema", `String "masc.standalone_llm_lanes.v3"
     ; "generated_at", `String (Masc_domain.now_iso ())
     ; "observed_at_unix", `Float now
     ; "observation_only", `Bool true
@@ -802,14 +813,33 @@ let snapshot_json_with
 ;;
 
 let live_lane_configuration registry lane_id =
-  (* The file's own order for [slots], which no admission reading reproduces:
-     [admitted_slots] and [dropped_slots] are two lists by then, and a slot's
-     position among its siblings is gone. The slot editor moves and drops by
-     position, so it reads this. *)
-  let declared_slots, declared_cli_slots =
+  (* The file's own order for [slots], which is the walk order. An admission
+     reading alone cannot put a dropped slot back among its siblings, and the
+     slot editor moves and drops by position, so each declared slot carries
+     its kind and whether the lane walks it. *)
+  let declared_ids =
     match Runtime_exact_output_registry.declared_lane registry ~lane_id with
-    | Some declared -> declared.Runtime_schema.slot_ids, declared.cli_slot_ids
-    | None -> [], []
+    | Some declared -> declared.Runtime_schema.slot_ids
+    | None -> []
+  in
+  (* A slot the registry admitted has the kind it was admitted as; any other
+     has the kind of what its id names in the loaded runtime table (§3.2). *)
+  let declared_with ~registry_slots ~admitted =
+    List.map
+      (fun id ->
+         let kind =
+           match
+             List.find_opt
+               (fun slot -> String.equal (Runtime_exact_output_registry.lane_slot_id slot) id)
+               registry_slots
+           with
+           | Some (Runtime_exact_output_registry.Http (_ : Runtime_exact_output_registry.selected_slot)) ->
+             Runtime_schema.Exact_http
+           | Some (Runtime_exact_output_registry.Cli { runtime_id = _ }) -> Runtime_schema.Exact_cli
+           | None -> Runtime.exact_slot_kind_of_id id
+         in
+         { id; kind; admitted = List.mem id admitted })
+      declared_ids
   in
   (* Publication keeps declared-but-inadmissible slots as typed observations;
      surfacing them per lane is what lets an operator distinguish "configured
@@ -824,33 +854,23 @@ let live_lane_configuration registry lane_id =
             else None)
   in
   match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
-  | Ok { selected_slots; cli_slots } ->
+  | Ok { slots = registry_slots } ->
     (* [verifier_exact] dispatches each of its slots as a judge, so the ids it
        can actually judge through are a shorter list than the declaration
        whenever one names a binding that takes no inline tools or no system
        prompt, a client with no native-tool suppression, or a Claude Code
        binding without tools-support. Showing the declaration here would read
        as a configured judge that then refuses every review (#37179, #37382).
-       Sibling lanes answer an unresolved cli id with a typed error at
-       execution and walk on, so their declaration is what to show. *)
-    let registry_admitted_catalog_slots =
-      List.map
-        (fun (slot : Runtime_exact_output_registry.selected_slot) -> slot.slot_id)
-        selected_slots
-    in
-    let typed_lane = Standalone_lane.of_id lane_id in
-    let admitted_catalog_slots, admitted_cli_slots, slot_rejections =
+       Sibling lanes answer an unresolved CLI id with a typed error at
+       execution and walk on, so their admission is what to show. *)
+    let admitted, slot_rejections =
       match
-        typed_lane,
+        Standalone_lane.of_id lane_id,
         Runtime_exact_output_registry.declared_lane registry ~lane_id
       with
       | Some Runtime.Verifier, Some declared ->
-        let lane =
-          Runtime.verifier_exact_lane_admission ~declared ~registry_admitted_catalog_slots
-        in
-        ( lane.Runtime.admitted_catalog_slot_ids
-        , lane.Runtime.admitted_cli_slot_ids
-        , lane.Runtime.slot_rejections )
+        let lane = Runtime.verifier_exact_lane_admission ~declared ~registry_slots in
+        List.map fst lane.Runtime.admitted_slots, lane.Runtime.slot_rejections
       | Some Runtime.Verifier, None
       | Some
           ( Runtime.Librarian
@@ -860,7 +880,7 @@ let live_lane_configuration registry lane_id =
           | Runtime.Librarian_memory
           | Runtime.Workspace_memory_curator )
         , _
-      | None, _ -> registry_admitted_catalog_slots, cli_slots, []
+      | None, _ -> List.map Runtime_exact_output_registry.lane_slot_id registry_slots, []
     in
     let dropped_slots =
       dropped_slots
@@ -870,41 +890,39 @@ let live_lane_configuration registry lane_id =
           slot_rejections
     in
     Configured
-      { admitted_slots = admitted_catalog_slots
-      ; bindings = List.filter_map (fun (slot:Runtime_exact_output_registry.selected_slot) ->
-          if List.mem slot.slot_id admitted_catalog_slots then
-            Some (slot.slot_id,Agent_core.Exact_output.admitted_target_binding slot.admitted_target)
-          else None) selected_slots
-      ; cli_slots = admitted_cli_slots
-      ; dropped_slots
-      ; declared_slots
-      ; declared_cli_slots
-      ; admission_error =
-          (match admitted_catalog_slots, admitted_cli_slots with
-           | [], [] ->
-             (match slot_rejections with
-              | [] -> None
-              | _ :: _ as rejections ->
+      { declared_slots = declared_with ~registry_slots ~admitted
+      ; bindings =
+          List.filter_map
+            (function
+              | Runtime_exact_output_registry.Http (slot : Runtime_exact_output_registry.selected_slot)
+                when List.mem slot.slot_id admitted ->
                 Some
-                  (String.concat
-                     "; "
-                     (List.map Runtime.verifier_slot_rejection_to_string rejections)))
-           | [], _ :: _ | _ :: _, [] | _ :: _, _ :: _ -> None)
+                  ( slot.slot_id
+                  , Agent_core.Exact_output.admitted_target_binding slot.admitted_target )
+              | Runtime_exact_output_registry.Http (_ : Runtime_exact_output_registry.selected_slot)
+              | Runtime_exact_output_registry.Cli { runtime_id = _ } -> None)
+            registry_slots
+      ; dropped_slots
+      ; admission_error =
+          (match admitted, slot_rejections with
+           | [], (_ :: _ as rejections) ->
+             Some
+               (String.concat
+                  "; "
+                  (List.map Runtime.verifier_slot_rejection_to_string rejections))
+           | [], [] | _ :: _, ([] | _ :: _) -> None)
       }
   | Error (Runtime_exact_output_registry.Exact_lane_off _) ->
-    Disabled { declared_slots; declared_cli_slots }
+    Disabled { declared_slots = declared_with ~registry_slots:[] ~admitted:[] }
   | Error (Runtime_exact_output_registry.Exact_lane_unconfigured _) ->
     Unconfigured
       (Runtime_exact_output_registry.lane_resolution_error_to_string
          (Runtime_exact_output_registry.Exact_lane_unconfigured { lane_id }))
   | Error (Runtime_exact_output_registry.No_admitted_lane_slots _) ->
     Configured
-      { admitted_slots = []
+      { declared_slots = declared_with ~registry_slots:[] ~admitted:[]
       ; bindings = []
-      ; cli_slots = []
       ; dropped_slots
-      ; declared_slots
-      ; declared_cli_slots
       ; admission_error =
           Some
             (Runtime_exact_output_registry.lane_resolution_error_to_string
@@ -922,8 +940,12 @@ let lane_runtime_ids () =
        |> List.filter_map (fun (lane : Runtime_schema.exact_output_lane_decl) ->
          let lane_id = Runtime_schema.exact_lane_key lane.owner in
          match live_lane_configuration registry lane_id with
-         | Configured { admitted_slots; cli_slots; _ } ->
-           Some (lane_id, admitted_slots @ cli_slots)
+         | Configured { declared_slots; _ } ->
+           Some
+             ( lane_id
+             , List.filter_map
+                 (fun slot -> if slot.admitted then Some slot.id else None)
+                 declared_slots )
          | Disabled _ | Unconfigured _ | Registry_unavailable _ -> None))
 ;;
 
@@ -983,16 +1005,17 @@ let slot_states observation owner =
   let configuration = match owner with
     | Runtime_schema.Builtin lane -> configuration observation lane
     | Addon addon -> addon_configuration observation addon in
-  let current_http,declared_http,declared_cli = match configuration with
-    | Configured c -> c.bindings,c.declared_slots,c.declared_cli_slots
-    | Disabled c -> [],c.declared_slots,c.declared_cli_slots
-    | Unconfigured _ | Registry_unavailable _ -> [],[],[] in
+  let current_http,declared_slots = match configuration with
+    | Configured c -> c.bindings,c.declared_slots
+    | Disabled c -> [],c.declared_slots
+    | Unconfigured _ | Registry_unavailable _ -> [],[] in
   let lane_key = Runtime_schema.exact_lane_key owner in
   let runs =
     Option.value ~default:[]
       (Hashtbl.find_opt observation.exact_runs_by_obs_lane_key lane_key)
   in
-  Exact_slot_projection.slots_json ~owner ~current_http ~declared_http ~declared_cli
+  Exact_slot_projection.slots_json ~owner ~current_http
+    ~declared:(List.map (fun slot -> slot.kind, slot.id) declared_slots)
     ~runs
 let slot_observation_unavailable_run_count observation =
   List.fold_left (fun count (run:Exact_lane_run_registry.run) ->

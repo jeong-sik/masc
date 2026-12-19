@@ -1261,7 +1261,7 @@ let test_exact_output_lane_cli_slots_parse_in_order () =
           [ "antigravity_acp.acp-agy-gemini-3-8-flash-high"
           ; "claude_subscription.claude-opus-5-5"
           ]
-          lane.cli_slot_ids
+          lane.official_clients
       | _ -> fail "exactly one exact-output lane must parse"));
   let cli_only = "[runtime.exact_output_lanes.hitl_auto_judge]\nslots = []\ncli_slots = [\"codex.codex\"]\n" in
   (match Runtime_toml.parse_string cli_only with
@@ -1269,7 +1269,7 @@ let test_exact_output_lane_cli_slots_parse_in_order () =
      (match config.Runtime_schema.exact_output_lane_decls with
       | [ lane ] ->
         check (list string) "CLI-only has no HTTP slots" [] lane.slot_ids;
-        check (list string) "CLI-only runtime" [ "codex.codex" ] lane.cli_slot_ids
+        check (list string) "CLI-only runtime" [ "codex.codex" ] lane.official_clients
       | _ -> fail "exactly one CLI-only lane must parse")
    | Error _ -> fail "CLI-only lane must parse without an HTTP target");
   (match Runtime_toml.parse_string
@@ -1285,7 +1285,7 @@ let test_exact_output_lane_cli_slots_parse_in_order () =
       | [ lane ] ->
         check (list string) "absent slots means no HTTP slot" [] lane.slot_ids;
         check (list string) "the CLI slot stands alone" [ "codex.codex" ]
-          lane.cli_slot_ids
+          lane.official_clients
       | _ -> fail "exactly one CLI-only lane must parse")
    | Error _ -> fail "a lane that declares only cli_slots must parse");
   (match Runtime_toml.parse_string "[runtime.exact_output_lanes.hitl_auto_judge]\n" with
@@ -1297,7 +1297,7 @@ let test_exact_output_lane_cli_slots_parse_in_order () =
    | Ok config ->
      (match config.Runtime_schema.exact_output_lane_decls with
       | [ lane ] ->
-        check (list string) "absent cli_slots means HTTP-only" [] lane.cli_slot_ids
+        check (list string) "absent cli_slots means HTTP-only" [] lane.official_clients
       | _ -> fail "exactly one exact-output lane must parse"));
   let duplicate =
     "[runtime.exact_output_lanes.hitl_auto_judge]\n\
@@ -1388,7 +1388,7 @@ let test_addon_exact_output_lanes_load_with_builtin_rules () =
           (Runtime_schema.exact_lane_owner_of_key (key lane) = Some lane.owner))
       lanes;
     let find wanted = List.find (fun lane -> key lane = wanted) lanes in
-    check (list string) "an add-on lane keeps its cli_slots" [ "rt.x" ] (find "operator-quiz/author").cli_slot_ids;
+    check (list string) "an add-on lane keeps its cli_slots" [ "rt.x" ] (find "operator-quiz/author").official_clients;
     check (option int) "and its output budget" (Some 8192) (find "operator-quiz/author").max_output_tokens;
     check bool "an add-on lane may be off: none is required" false (find "operator-quiz/grade").enabled;
     check string "a declaration id that is not a bare key is quoted in the table name"
@@ -1421,7 +1421,7 @@ let test_curator_models_belong_to_the_actual_installation () =
       let lane = List.find (fun (lane : Runtime_schema.exact_output_lane_decl) ->
         String.equal (Runtime_schema.exact_lane_key lane.owner) ("custom.curator/" ^ output)) lanes in
       check (list string) "output HTTP candidates" [http] lane.slot_ids;
-      check (list string) "output CLI candidates" [cli] lane.cli_slot_ids;
+      check (list string) "output CLI candidates" [cli] lane.official_clients;
       match lane.owner with
       | Runtime_schema.Addon owner ->
         check string "actual installation identity" "custom.curator" owner.declaration_id;
@@ -2418,9 +2418,9 @@ let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
     Server_runtime_bootstrap.For_testing.mandatory_exact_output_lane_violations lanes
     |> List.map mandatory_lane_violation_pair
   in
-  let lane_decl ?(slot_ids = []) ?(cli_slot_ids = []) id =
+  let lane_decl ?(slot_ids = []) ?(official_clients = []) id =
     { Runtime_schema.owner = Option.get (Runtime_schema.exact_lane_owner_of_key id)
-    ; enabled = true; slot_ids; cli_slot_ids; max_output_tokens = None; thinking = None }
+    ; enabled = true; slot_ids; official_clients; max_output_tokens = None; thinking = None }
   in
   match lane_ids with
   | [] | [ _ ] -> fail "this case needs at least two mandatory lanes"
@@ -2441,7 +2441,7 @@ let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
       "every lane with slots or cli_slots: nothing reported"
       []
       (violations
-         (lane_decl ~cli_slot_ids:[ "cli.runtime" ] first
+         (lane_decl ~official_clients:[ "cli.runtime" ] first
           :: List.map (fun lane_id -> lane_decl ~slot_ids:[ "provider.model" ] lane_id) rest));
     (match
        Server_runtime_bootstrap.For_testing.require_explicit_mandatory_exact_output_lanes

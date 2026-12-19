@@ -129,7 +129,7 @@ let pending_entry
   | None -> fail "pending approval disappeared"
 ;;
 
-let publish_lane ?(cli_slot_ids = []) ?(max_output_tokens = Some 4_096) ?runtime_observations
+let publish_lane ?(official_clients = []) ?(max_output_tokens = Some 4_096) ?runtime_observations
       slot_ids snapshot =
   match
     Runtime.publish_exact_output_registry
@@ -138,7 +138,7 @@ let publish_lane ?(cli_slot_ids = []) ?(max_output_tokens = Some 4_096) ?runtime
         [ { Runtime_schema.owner = Option.get (Runtime_schema.exact_lane_owner_of_key (Worker.For_testing.lane_id))
           ; enabled = true
           ; slot_ids
-          ; cli_slot_ids
+          ; official_clients
           ; max_output_tokens; thinking = None
           }
         ]
@@ -2883,12 +2883,12 @@ let with_cli_runtimes f =
        | Ok () -> f ())
 ;;
 
-let publish_unreachable_lane_with_cli ?(cli_only = false) ~cli_slot_ids ~source () =
+let publish_unreachable_lane_with_cli ?(cli_only = false) ~official_clients ~source () =
   let fixtures : F.target_fixture list =
     [ { id = "hitl-cli-unreachable"; base_url = "http://127.0.0.1:1" } ]
   in
   publish_lane
-    ~cli_slot_ids
+    ~official_clients
     (if cli_only then [] else [ "hitl-cli-unreachable" ])
     (F.resolver_snapshot ~source fixtures)
 ;;
@@ -2909,7 +2909,7 @@ let test_a_cli_bind_rejection_stops_the_walk () =
          (Masc_test_deps.source_path "config/prompts");
        with_cli_runtimes @@ fun () ->
        publish_unreachable_lane_with_cli
-         ~cli_slot_ids:[ cli_primary; cli_secondary ]
+         ~official_clients:[ cli_primary; cli_secondary ]
          ~source:"hitl-cli-bind-rejected" ();
        let entry = pending_entry ~base_path () in
        let cli_bind_rejections = ref 0 in
@@ -2988,7 +2988,7 @@ let test_a_source_resolved_before_the_cli_bind_is_conclusive () =
          (Masc_test_deps.source_path "config/prompts");
        with_cli_runtimes @@ fun () ->
        publish_unreachable_lane_with_cli
-         ~cli_slot_ids:[ cli_primary ]
+         ~official_clients:[ cli_primary ]
          ~source:"hitl-cli-bind-source-resolved" ();
        let entry = pending_entry ~base_path () in
        let cli_binds = ref 0 in
@@ -3075,7 +3075,7 @@ let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
          (Masc_test_deps.source_path "config/prompts");
        with_cli_runtimes @@ fun () ->
        publish_unreachable_lane_with_cli ~cli_only
-         ~cli_slot_ids:[ cli_primary ]
+         ~official_clients:[ cli_primary ]
          ~source:"hitl-cli-summary" ();
        if cli_only then
          (match Worker.snapshot_topology_readiness () with
@@ -3141,7 +3141,7 @@ let test_invalid_provider_response_runs_cli () =
        let server =
          F.start_server ~sw ~net ~clock (F.Reply "not-provider-json")
        in
-       publish_lane ~cli_slot_ids:[ cli_primary ]
+       publish_lane ~official_clients:[ cli_primary ]
          [ "hitl-invalid-provider-response" ]
          (F.resolver_snapshot ~source:"hitl invalid provider response"
             [ { id = "hitl-invalid-provider-response"; base_url = server.base_url } ]);
@@ -3196,7 +3196,7 @@ let test_cli_walk_advances_past_domain_invalid_output () =
          (Masc_test_deps.source_path "config/prompts");
        with_cli_runtimes @@ fun () ->
        publish_unreachable_lane_with_cli
-         ~cli_slot_ids:[ cli_primary; cli_secondary ]
+         ~official_clients:[ cli_primary; cli_secondary ]
          ~source:"hitl-cli-advance" ();
        let entry = pending_entry ~base_path () in
        let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
@@ -3242,7 +3242,7 @@ let test_cli_quota_order_keeps_durable_dispatch_identity () =
        with_cli_runtimes @@ fun () ->
        let separate = "agy.gemini" in
        publish_unreachable_lane_with_cli
-         ~cli_slot_ids:[cli_primary; cli_secondary; separate]
+         ~official_clients:[cli_primary; cli_secondary; separate]
          ~source:"hitl-cli-quota-order" ();
        let calls = ref [] in
        let dispatched_call_ids = ref [] in
@@ -3296,7 +3296,7 @@ let test_cli_walk_exhaustion_quarantines_the_last_cli_identity () =
          (Masc_test_deps.source_path "config/prompts");
        with_cli_runtimes @@ fun () ->
        publish_unreachable_lane_with_cli
-         ~cli_slot_ids:[ cli_primary; cli_secondary ]
+         ~official_clients:[ cli_primary; cli_secondary ]
          ~source:"hitl-cli-exhausted" ();
        let entry = pending_entry ~base_path () in
        let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
@@ -3385,7 +3385,7 @@ let test_a_held_cli_slot_settles_without_a_call () =
          (Masc_test_deps.source_path "config/prompts");
        with_cli_runtimes @@ fun () ->
        publish_unreachable_lane_with_cli ~cli_only:true
-         ~cli_slot_ids:[ cli_primary ]
+         ~official_clients:[ cli_primary ]
          ~source:"hitl-cli-held" ();
        with_stated_reset (runtime_exn cli_primary) @@ fun () ->
        let entry = pending_entry ~base_path () in
@@ -3416,7 +3416,7 @@ let test_held_cli_slots_settle_the_catalog_binding () =
          (Masc_test_deps.source_path "config/prompts");
        with_cli_runtimes @@ fun () ->
        publish_unreachable_lane_with_cli
-         ~cli_slot_ids:[ cli_primary ]
+         ~official_clients:[ cli_primary ]
          ~source:"hitl-cli-held-after-http" ();
        with_stated_reset (runtime_exn cli_primary) @@ fun () ->
        let entry = pending_entry ~base_path () in

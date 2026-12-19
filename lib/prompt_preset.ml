@@ -41,7 +41,6 @@ type lane =
   { owner : lane_owner
   ; enabled : bool
   ; slots : string list
-  ; cli_slots : string list
   ; max_output_tokens : int saved_setting
   ; thinking : bool saved_setting
   }
@@ -316,7 +315,6 @@ let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
                  ; "available", `Bool (match l.owner with Current_lane _ -> true | Unavailable_lane _ -> false)
                  ; "enabled", `Bool l.enabled
                  ; "slots", strings l.slots
-                 ; "cli_slots", strings l.cli_slots
                  ]
                  @ setting_field "max_output_tokens" (fun n -> `Int n) l.max_output_tokens
                  @ setting_field "thinking" (fun flag -> `Bool flag) l.thinking))
@@ -393,7 +391,6 @@ let runtime_to_json ~assignments ~lanes : Yojson.Safe.t =
                , `Assoc
                    ([ "enabled", `Bool lane.enabled
                    ; "slots", strings lane.slots
-                   ; "cli_slots", strings lane.cli_slots
                    ]
                    @ setting_field "max_output_tokens" (fun n -> `Int n) lane.max_output_tokens
                    @ setting_field "thinking" (fun flag -> `Bool flag) lane.thinking) ))
@@ -427,6 +424,24 @@ let runtime_of_json (json : Yojson.Safe.t) =
             let* acc = acc in
             match value with
             | `Assoc lane_fields ->
+              (* A lane names its slots in one list, and the runtime table
+                 says what each one is, so a key outside these is refused
+                 rather than read as something else. *)
+              let* () =
+                match
+                  List.find_opt
+                    (fun (key, _) ->
+                       not (List.mem key [ "enabled"; "slots"; "max_output_tokens"; "thinking" ]))
+                    lane_fields
+                with
+                | None -> Ok ()
+                | Some (key, _) ->
+                  Error
+                    (Printf.sprintf
+                       "lane %s has unknown key %S; expected enabled, slots, max_output_tokens or thinking"
+                       id
+                       key)
+              in
               (* Presets saved before lanes carried activity (v0.49.0 and
                  earlier, same schema_version) have no [enabled]: every lane
                  in them was live, and the runtime TOML reads an omitted
@@ -439,7 +454,6 @@ let runtime_of_json (json : Yojson.Safe.t) =
                 | Some _ -> Error ("lane " ^ id ^ " enabled must be a boolean")
               in
               let* slots = string_list_field lane_fields "slots" in
-              let* cli_slots = string_list_field lane_fields "cli_slots" in
               let owner =
                 match Runtime_schema.exact_lane_owner_of_key id with
                 | Some owner -> Current_lane owner
@@ -462,7 +476,7 @@ let runtime_of_json (json : Yojson.Safe.t) =
                 | Some (`Bool flag) -> Ok (Recorded (Some flag))
                 | Some _ -> Error ("lane " ^ id ^ " thinking must be a boolean or null")
               in
-              Ok ({ owner; enabled; slots; cli_slots; max_output_tokens; thinking } :: acc)
+              Ok ({ owner; enabled; slots; max_output_tokens; thinking } :: acc)
             | _ -> Error ("lane " ^ id ^ " must be an object"))
           (Ok [])
           pairs
@@ -558,11 +572,10 @@ let runtime_of_text text =
           { Runtime_schema.owner
           ; enabled
           ; slot_ids
-          ; cli_slot_ids
           ; max_output_tokens
           ; thinking
           }
-        -> { owner = Current_lane owner; enabled; slots = slot_ids; cli_slots = cli_slot_ids
+        -> { owner = Current_lane owner; enabled; slots = slot_ids
            ; max_output_tokens = Recorded max_output_tokens; thinking = Recorded thinking })
         config.Runtime_schema.exact_output_lane_decls
     in
@@ -1091,7 +1104,6 @@ let lane_holds ~current_lanes lane =
   match List.find_opt (fun current -> current.owner = lane.owner) current_lanes with
   | Some current ->
       current.enabled = lane.enabled && current.slots = lane.slots
-      && current.cli_slots = lane.cli_slots
       && setting_holds ~current:current.max_output_tokens lane.max_output_tokens
       && setting_holds ~current:current.thinking lane.thinking
   | None -> false
@@ -1167,16 +1179,9 @@ let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes co
             | Recorded None -> Toml_line_editor.edit_table_scalar content ~path ~key:"thinking" ~value:None)
         in
         match current with
-        | Some current when current.slots = lane.slots && current.cli_slots = lane.cli_slots -> Ok content
+        | Some current when current.slots = lane.slots -> Ok content
         | Some _ | None ->
-          let* content =
-            Toml_line_editor.edit_table_multiline_array content ~path ~key:"slots" ~values:lane.slots
-          in
-          Toml_line_editor.edit_table_multiline_array
-            content
-            ~path
-            ~key:"cli_slots"
-            ~values:lane.cli_slots))
+          Toml_line_editor.edit_table_multiline_array content ~path ~key:"slots" ~values:lane.slots))
     (Ok content)
     lanes
   |> Result.map_error Toml_line_editor.refusal_message

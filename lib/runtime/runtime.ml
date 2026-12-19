@@ -56,136 +56,90 @@ let exact_lane_reference ~owner ~key id =
   }
 ;;
 
-(* [verifier_exact] is the one exact-output lane whose [slots] ids are read
-   twice. The exact registry admits them against the AGENT_CORE catalog, and
-   completion-authority judgement admits each one through
-   [verifier_exact_slot_admission], which takes a configured direct runtime
-   (or a CLI slot) and never a lane, then dispatches that id alone. An id
-   that satisfies the catalog but names no configured runtime is admitted at
-   boot and then fails at every judgement: on 2026-09-02 a degraded first slot
-   sent judgements to such an id 113 times, one failure each, and the trace
-   was a Board post per attempt rather than a config that refused to load.
+(* An exact-output lane writes every slot in one [slots] list, and each
+   slot's kind comes from the runtime its id names
+   ({!Runtime_schema.exact_slot_kind_of_api_format}): an Agent Core runtime is
+   an HTTP slot, an official client a CLI slot. Under the runtime bindings the
+   registry's targets are those bindings, so an id that names no runtime
+   would be admitted nowhere: it is refused here by name instead of vanishing
+   as a dropped slot (RFC exact-lane-walks-one-slot-list Q4).
 
-   The sibling lanes' [slots] are deliberately not checked here, and this is
-   the one part of the old validation that stays verifier-only: their [slots]
-   are consumed exclusively through [Runtime_exact_output_registry] (e.g.
-   [Keeper_librarian_walk.resolve] never resolves a slot id as a runtime
-   directly), which admits each id against the AGENT_CORE
-   catalog and keeps a rejected id as a soft, reported drop rather than a load
-   failure -- [hitl_auto_judge] holds a catalog-only [slots] id today, and the
-   registry's own top-of-file comment is explicit that "a runtime.toml
-   runtime id is invisible to it even when both name the same model". Forcing
-   [slots] to resolve in [runtimes] here would refuse a configuration that
-   dispatch already handles correctly.
+   Under a replacement catalog an id that names no runtime is a catalog
+   target the registry admits or drops at publish. Two lanes read their ids
+   as runtimes even then. [verifier_exact] admits each one through
+   [verifier_exact_slot_admission], which takes a configured runtime and
+   dispatches that id alone: on 2026-09-02 a slot that satisfied only the
+   catalog sent judgements to such an id 113 times, one failure each.
+   [librarian_memory] takes every slot's window from its runtime binding
+   (RFC librarian-call-only-proposes §9, §18.1).
 
-   [cli_slots] used to be read the same way -- verifier-only, through
-   [verifier_cli_slot_admission] -- because an id that cannot judge was
-   dropped from the lane and reported rather than failing the lane load
-   (first-run setup in v0.35.15-20 wrote exactly such an id, #37179). But
-   [cli_slots] dispatch is [Keeper_lane_cli_oneshot.run] on every lane alike
-   ([Librarian], [Hitl_auto_judge], [Board_attention] and [Verifier] all reach
-   it, via [Runtime.get_runtime_by_id] + [Fusion_official_client]), so an
-   unresolved sibling-lane cli_slots id is not "checked at execution and
-   walked on" the way the old comment here described: [Keeper_lane_cli_oneshot]
-   has no lane concept, so a stray id fails identically on every attempt
-   instead of failing over. On 2026-09-24 a single mistyped
-   [librarian_exact].cli_slots entry answered every CLI fallback attempt
-   "cli lane slot ... is not an official-client runtime" 192 times in one
-   server log before this file refused to load it (RFC:
-   [exact_lane_cli_slot_references] below covers every lane; only the
-   catalog-namespaced [slots] rule above stays verifier-specific).
-
-   [librarian_memory] reads its [slots] ids as runtimes too:
-   [Librarian_memory_lane.resolve] takes every slot's window from its runtime
-   binding (RFC librarian-call-only-proposes §9, §18.1). A catalog-only id
-   would be admitted by the registry and then leave the lane without a value
-   on every pass, with nothing at load saying why. *)
-let slots_name_runtimes : exact_lane -> bool = function
-  | Verifier | Librarian_memory -> true
-  | Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Workspace_memory_curator -> false
+   A slot whose binding or provider the operator turned off is left out and
+   shown as dropped, whatever its kind (Q5): turning one provider off must
+   not refuse the whole file. *)
+let slots_name_runtimes ~target_source (owner : Runtime_schema.exact_lane_owner) =
+  match target_source, owner with
+  | Runtime_binding_targets, (Runtime_schema.Builtin _ | Runtime_schema.Addon _) -> true
+  | Replacement_catalog_targets { path = _ }, Runtime_schema.Builtin (Verifier | Librarian_memory)
+    -> true
+  | ( Replacement_catalog_targets { path = _ }
+    , ( Runtime_schema.Builtin
+          ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser
+          | Workspace_memory_curator )
+      | Runtime_schema.Addon _ ) ) -> false
 ;;
 
-let runtime_slot_references (decls : Runtime_schema.exact_output_lane_decl list) =
-  List.concat_map
-    (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-       match lane.owner with
-       | Runtime_schema.Builtin builtin when slots_name_runtimes builtin ->
-         List.map (exact_lane_reference ~owner:lane.owner ~key:"slots") lane.slot_ids
-       | Runtime_schema.Builtin _ | Runtime_schema.Addon _ -> [])
-    decls
-;;
-
-(* Every declared exact-output lane's [cli_slots], over every lane
-   (including [verifier_exact]) rather than a per-lane copy: dispatch is the
-   same [Keeper_lane_cli_oneshot.run] regardless of which lane declared the
-   id, so the reference check has to be too. See the comment above for the
-   2026-09-24 defect this closes. *)
-let exact_lane_cli_slot_references
-      (decls : Runtime_schema.exact_output_lane_decl list)
+let exact_lane_slot_references
+    ~target_source
+    ~dropped_bindings
+    (decls : Runtime_schema.exact_output_lane_decl list)
   =
   List.concat_map
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-       List.map (exact_lane_reference ~owner:lane.owner ~key:"cli_slots") lane.cli_slot_ids)
+       if slots_name_runtimes ~target_source lane.owner
+       then
+         lane.slot_ids
+         |> List.filter (fun id -> not (turned_off ~dropped_bindings id))
+         |> List.map (exact_lane_reference ~owner:lane.owner ~key:"slots")
+       else [])
     decls
 ;;
 
-(* One declared [cli_slots] entry that resolves to a configured runtime the
-   CLI tail cannot call ([exact_lane_cli_slot_unservable], declared with
-   [Runtime_config_error.load_failure] since the failure type needs it).
-   [exact_lane_cli_slot_references] above already refuses an id that resolves
-   to nothing; this is the other half of what [Keeper_lane_cli_oneshot.run]
-   requires before it will dispatch a cli_slots id: an official client
-   ([Fusion_official_client.is_official_client] /
-   [Runtime_execution.checkpoint_owner]). A client without an output-schema
-   channel ([Runtime_schema.api_format_output_schema_channel]) is not refused:
-   the runner puts the schema in the prompt and parses the returned text
-   strictly, so a reply that is not the asked JSON fails that slot like any
-   other. It is reported as its
-   own case rather than folded into [Reference_unresolved]: the id is not
-   missing, so "not found among N runtimes" would misdescribe it the same way
-   the run-time message this closes ("is not an official-client runtime",
-   conflating unknown and wrong-kind) misdescribed an unknown id.
-   Other [slots] targets remain owned by the catalog path.
-   A [cli_slots] official client must also declare [max-concurrent] on its
-   binding: every call starts a client process here and no provider stops an
-   overflow, so the lane counts its seats (RFC exact-request-waits-only-for-a-seat
-   §3.2). *)
-let exact_lane_cli_slot_gaps
+let exact_slot_kind_of_runtime (r : t) =
+  Runtime_schema.exact_slot_kind_of_api_format r.provider.Runtime_schema.api_format
+;;
+
+(* A CLI slot must declare [max-concurrent] on its binding: every call starts
+   a client process here and no provider stops an overflow, so the lane counts
+   its seats (RFC exact-request-waits-only-for-a-seat §3.2). An HTTP slot
+   without one is always free, as before. An id that names no runtime is
+   [Reference_unresolved] above, or a catalog target, never this. *)
+let exact_lane_cli_slot_seat_gaps
       ~(runtimes : t list)
       (decls : Runtime_schema.exact_output_lane_decl list)
-  : exact_lane_cli_slot_unservable list
+  : exact_lane_cli_slot_seats_undeclared list
   =
   List.concat_map
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-       let check_slot ~cli_slot slot_id =
-         match List.find_opt (fun (r : t) -> String.equal r.id slot_id) runtimes with
-         | None -> None (* cli references are checked separately; slots may be catalog-only. *)
-         | Some r ->
-           let gap reason =
-             Some
-               { owner = lane.owner
-               ; slot_id
-               ; provider_id = r.provider.Runtime_schema.id
-               ; reason
-               }
-           in
-           (match Runtime_execution.checkpoint_owner r.execution with
-            | Runtime_execution.Official_client ->
-              (match cli_slot, r.binding.Runtime_schema.max_concurrent with
-               | true, None -> gap Seats_undeclared
-               | true, Some (_ : int) | false, (Some _ | None) -> None)
-            | Runtime_execution.Masc_agent_core ->
-              if cli_slot then gap Not_an_official_client else None)
-       in
-       List.filter_map (check_slot ~cli_slot:true) lane.cli_slot_ids
-       @ List.filter_map (check_slot ~cli_slot:false) lane.slot_ids)
+       List.filter_map
+         (fun slot_id ->
+            match List.find_opt (fun (r : t) -> String.equal r.id slot_id) runtimes with
+            | None -> None
+            | Some r ->
+              (match exact_slot_kind_of_runtime r, r.binding.Runtime_schema.max_concurrent with
+               | Runtime_schema.Exact_cli, None ->
+                 Some
+                   ({ owner = lane.owner; slot_id; provider_id = r.provider.Runtime_schema.id }
+                    : exact_lane_cli_slot_seats_undeclared)
+               | Runtime_schema.Exact_cli, Some (_ : int)
+               | Runtime_schema.Exact_http, (Some _ | None) -> None))
+         lane.slot_ids)
     decls
 ;;
 
-let validate_exact_lane_cli_slots ~runtimes decls : (unit, load_failure) result =
-  match exact_lane_cli_slot_gaps ~runtimes decls with
+let validate_exact_lane_cli_slot_seats ~runtimes decls : (unit, load_failure) result =
+  match exact_lane_cli_slot_seat_gaps ~runtimes decls with
   | [] -> Ok ()
-  | gap :: _ -> Error (Exact_lane_cli_slot_unservable gap)
+  | gap :: _ -> Error (Exact_lane_cli_slot_seats_undeclared gap)
 ;;
 
 let agent_core_model_catalog_env_var_name = "AGENT_CORE_MODEL_CATALOG"
@@ -215,7 +169,7 @@ let exact_slot_lacks_body_deadline ~(target_source : exact_output_target_source)
 (* An HTTP slot of an exact-output lane is
    built from its binding, and its whole-request deadline is the provider's
    [exact-body-timeout-s]. Without it plan admission refuses every request on
-   that slot ([Missing_deadline]) and the lane falls to its cli_slots with one
+   that slot ([Missing_deadline]) and the lane falls to its next slot with one
    WARN line per request, while this file loaded as valid: 1,002 such
    refusals in one restart log on 2026-09-24 (#38779). The provider's
    [connect-timeout-s] does not stand in for it, because that deadline ends
@@ -223,10 +177,10 @@ let exact_slot_lacks_body_deadline ~(target_source : exact_output_target_source)
 
    Only a slot that names a configured HTTP runtime carries the rule. A slot
    naming no runtime is a catalog id: the registry resolves or drops it, and
-   [runtime_slot_references] already refuses one on the verifier and
-   librarian_memory lanes.
-   An official-client runtime is not an HTTP target (cli_slots are not read
-   here at all). Under a replacement catalog the bindings are not the
+   [exact_lane_slot_references] refuses one unless a replacement catalog
+   supplies it.
+   An official-client runtime is a CLI slot, not an HTTP target, so it never
+   carries the rule. Under a replacement catalog the bindings are not the
    targets, so this file's providers say nothing about the deadline.
 
    Every offending slot is returned, not the first: an operator fixing one
@@ -267,10 +221,11 @@ let same_exact_slot_body_deadline_gap
   && String.equal left.provider_id right.provider_id
 ;;
 
-(* A lane the gaps empty: it declares slots, every one of them is a gap, and
-   it declares no cli_slots to walk instead. The registry would have nothing
-   to admit for it, so boot publishes without requiring it and the startup
-   report names it, while every other lane keeps working. *)
+(* A lane the gaps empty: it declares slots and every one of them is a gap.
+   A CLI slot is never a gap, so a lane holding one keeps it to walk. The
+   registry would have nothing to admit for it, so boot publishes without
+   requiring it and the startup report names it, while every other lane
+   keeps working. *)
 let exact_lanes_emptied_by_gaps
     (decls : Runtime_schema.exact_output_lane_decl list)
     (gaps : exact_slot_body_deadline_gap list)
@@ -283,10 +238,10 @@ let exact_lanes_emptied_by_gaps
   in
   List.filter_map
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-       match lane.slot_ids, lane.cli_slot_ids with
-       | _ :: _, [] when List.for_all (is_gap lane) lane.slot_ids ->
+       match lane.slot_ids with
+       | _ :: _ when List.for_all (is_gap lane) lane.slot_ids ->
          Some (Runtime_schema.exact_lane_key lane.owner)
-       | _ :: _, [] | [], _ | _ :: _, _ :: _ -> None)
+       | _ :: _ | [] -> None)
     decls
 ;;
 
@@ -434,6 +389,10 @@ type materialized_config =
       (** One agreed number per official client account, published by
           [set_loaded]. *)
   ; source_config : Runtime_schema.config
+  ; turned_off_ids : string list
+      (** The bindings the file declares and turns off ([enabled = false] on
+          the binding or its provider). An exact-lane slot naming one is
+          dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2 Q5). *)
   }
 
 let degrade_loaded_for_missing_catalog
@@ -681,15 +640,12 @@ let materialize_config
   in
   let* () =
     validate_runtime_references ~dropped_bindings runtimes lanes
-      (runtime_slot_references active_exact_output_lanes)
+      (exact_lane_slot_references
+         ~target_source:(exact_output_target_source ())
+         ~dropped_bindings
+         active_exact_output_lanes)
   in
-  let* () =
-    validate_runtime_references ~dropped_bindings runtimes lanes
-      (exact_lane_cli_slot_references active_exact_output_lanes)
-  in
-  let* () =
-    validate_exact_lane_cli_slots ~runtimes active_exact_output_lanes
-  in
+  let* () = validate_exact_lane_cli_slot_seats ~runtimes active_exact_output_lanes in
   let* () =
     if validate_runtime_declarations
     then (
@@ -754,6 +710,11 @@ let materialize_config
     ; admission_allowances
     ; official_client_seats
     ; source_config = cfg
+    ; turned_off_ids =
+        List.filter_map
+          (fun (id, (_ : drop_reason)) ->
+             if turned_off ~dropped_bindings id then Some id else None)
+          dropped_bindings
     }
   in
   Ok (loaded, cfg.exact_output_lane_decls)
@@ -851,6 +812,8 @@ type loaded_state =
            [exact-body-timeout-s], and the lanes they empty. Boot keeps them
            here instead of refusing the file; the exact-output registry
            leaves them out and the startup report names them. *)
+  ; turned_off_ids : string list
+        (* [materialized_config.turned_off_ids] of the loaded text. *)
   }
 
 let empty_loaded_state : loaded_state =
@@ -871,6 +834,7 @@ let empty_loaded_state : loaded_state =
   ; source_config_version = 0
   ; startup_degradation = None
   ; exact_slots = { gaps = []; emptied_lane_ids = [] }
+  ; turned_off_ids = []
   }
 
 let loaded_state_ref : loaded_state Atomic.t = Atomic.make empty_loaded_state
@@ -1177,6 +1141,7 @@ let set_loaded
           ~target_source:(exact_output_target_source ())
           runtimes
           exact_output_lane_decls
+    ; turned_off_ids = loaded.turned_off_ids
     };
   Runtime_typesafeai_policy.publish loaded.typesafeai;
   Runtime_startup_state.note_runtime_loaded ()
@@ -1292,7 +1257,7 @@ type exact_output_catalog =
    with the runtimes and lanes they are about to publish. Under the runtime
    bindings, a gap slot (its provider declares no [exact-body-timeout-s]) is
    not handed to the resolver, so the registry leaves it out and the lane
-   keeps its other slots and its cli_slots; a lane the gaps empty is excused
+   keeps its other slots, CLI ones included; a lane the gaps empty is excused
    from the required lanes ([catalog_exact_slots.emptied_lane_ids]), so it
    alone is unavailable. *)
 let exact_output_resolver_catalog ~exact_output_lane_decls runtimes =
@@ -1338,6 +1303,17 @@ let exact_output_resolver_catalog ~exact_output_lane_decls runtimes =
       (exact_output_targets runtimes)
 ;;
 
+(* The configured runtimes an exact lane calls as CLI slots: the registry
+   admits these ids as written and every other id as a catalog target. *)
+let exact_output_cli_runtime_ids runtimes =
+  List.filter_map
+    (fun (runtime : t) ->
+       match exact_slot_kind_of_runtime runtime with
+       | Runtime_schema.Exact_cli -> Some runtime.id
+       | Runtime_schema.Exact_http -> None)
+    runtimes
+;;
+
 let load_exact_output_resolver_snapshot catalog =
   Agent_core.Exact_output.load_resolver_snapshot
     ~target_binding_policy:Agent_core.Exact_output.Exclude_unbound_targets
@@ -1371,12 +1347,13 @@ let exact_output_runtime_observations ~origin runtimes =
       | Runtime_execution.Acp _ -> None) runtimes
 ;;
 
-let publish_exact_output_registry ?runtime_observations ?required_lane_ids ?excused_lane_ids ~lanes resolver_snapshot =
+let publish_exact_output_registry ?runtime_observations ?required_lane_ids ?excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot =
   match
     Runtime_exact_output_registry.publish
       ?runtime_observations
       ?required_lane_ids
       ?excused_lane_ids
+      ~cli_runtime_ids
       ~lanes
       resolver_snapshot
   with
@@ -1475,6 +1452,30 @@ let browser_configuration () = (runtime_state ()).browser
 let machine_configuration () = (runtime_state ()).machines
 let media_reader_declarations () = (runtime_state ()).media_readers
 let source_config () = (runtime_state ()).source_config
+let exact_slot_turned_off id = List.mem id (runtime_state ()).turned_off_ids
+
+let exact_slot_kind_of_id id =
+  let state = runtime_state () in
+  match List.find_opt (fun (runtime : t) -> String.equal runtime.id id) state.runtimes with
+  | Some runtime -> exact_slot_kind_of_runtime runtime
+  | None ->
+    let declared_kind (config : Runtime_schema.config) =
+      Option.bind
+        (List.find_opt
+           (fun binding -> String.equal (Runtime_schema.binding_key binding) id)
+           config.bindings)
+        (fun (binding : Runtime_schema.binding) ->
+           Option.map
+             (fun (provider : Runtime_schema.provider) ->
+                Runtime_schema.exact_slot_kind_of_api_format provider.api_format)
+             (Runtime_schema.provider_of_id config binding.provider_id))
+    in
+    (match Option.bind state.source_config declared_kind with
+     | Some kind -> kind
+     (* An id no binding carries is a replacement catalog's target: load
+        refuses one under the runtime table's own targets. *)
+     | None -> Runtime_schema.Exact_http)
+;;
 
 let operator_keeper_readers () =
   Option.map
@@ -1652,9 +1653,8 @@ let verifier_cli_slot_admission ~runtime_id =
 ;;
 
 (* One declared [verifier_exact] slot the lane cannot judge through.
-   [position] counts from 1 across the whole lane declaration, catalog slots
-   first, so it names the same line of runtime.toml as the registry's own
-   rejected-slot report. *)
+   [position] counts from 1 along the lane's [slots], so it names the same
+   line of runtime.toml as the registry's own rejected-slot report. *)
 type verifier_slot_rejection =
   { position : int
   ; slot_id : string
@@ -1662,8 +1662,7 @@ type verifier_slot_rejection =
   }
 
 type verifier_exact_lane_slots =
-  { admitted_catalog_slot_ids : string list
-  ; admitted_cli_slot_ids : string list
+  { admitted_slots : (string * Types_core.verifier_slot_kind) list
   ; slot_rejections : verifier_slot_rejection list
   }
 
@@ -1690,72 +1689,51 @@ let verifier_catalog_slot_admission ~runtime_id =
   | Some runtime -> verifier_runtime_admission runtime
 ;;
 
-(* Walk the lane exactly as runtime.toml declared it and split it into the ids
-   that can judge and the ones that cannot. Positions come from the declaration
-   rather than from the admitted lists, so a rejected sibling does not shift
-   the numbers a report prints.
+(* Walk the lane exactly as runtime.toml declared it and keep, in that order,
+   the ids that can judge. Positions come from the declaration rather than
+   from the admitted list, so a rejected sibling does not shift the numbers a
+   report prints.
 
-   [registry_admitted_catalog_slots] are the catalog slots publication kept.
-   A catalog slot the registry itself dropped is skipped here rather than
-   rejected again: the boot report already names it, with the cause this
-   module cannot see (#37179 reports the runtime-table cause only).
+   [registry_slots] are the slots publication kept, with their kind. A slot
+   the registry itself dropped is skipped here rather than rejected again:
+   the boot report already names it, with the cause this module cannot see
+   (#37179 reports the runtime-table cause only).
 
    Before #37382 the catalog slots were handed out with no admission check at
    all, so a binding that takes no inline tools or no system prompt was
    dispatched and refused one attempt later, per review, forever. *)
-type verifier_slot_verdict =
-  | Slot_admitted
-  | Slot_reported_by_publication
-  | Slot_rejected of string
-
 let verifier_exact_lane_admission
       ~(declared : Runtime_schema.exact_output_lane_decl)
-      ~registry_admitted_catalog_slots
+      ~(registry_slots : Runtime_exact_output_registry.lane_slot list)
   =
-  let rec walk position admitted rejected classify = function
-    | [] -> List.rev admitted, List.rev rejected, position
+  let published_kind slot_id =
+    List.find_map
+      (function
+        | Runtime_exact_output_registry.Http slot when String.equal slot.slot_id slot_id ->
+          Some Types_core.Catalog_slot
+        | Runtime_exact_output_registry.Cli { runtime_id } when String.equal runtime_id slot_id ->
+          Some Types_core.Cli_slot
+        | Runtime_exact_output_registry.Http _ | Runtime_exact_output_registry.Cli _ -> None)
+      registry_slots
+  in
+  let admission kind slot_id =
+    match kind with
+    | Types_core.Cli_slot -> verifier_cli_slot_admission ~runtime_id:slot_id
+    | Types_core.Catalog_slot | Types_core.Explicit_runtime ->
+      verifier_catalog_slot_admission ~runtime_id:slot_id
+  in
+  let rec walk position admitted rejected = function
+    | [] -> { admitted_slots = List.rev admitted; slot_rejections = List.rev rejected }
     | slot_id :: rest ->
-      (match classify slot_id with
-       | Slot_admitted -> walk (position + 1) (slot_id :: admitted) rejected classify rest
-       | Slot_reported_by_publication ->
-         walk (position + 1) admitted rejected classify rest
-       | Slot_rejected detail ->
-         walk
-           (position + 1)
-           admitted
-           ({ position; slot_id; detail } :: rejected)
-           classify
-           rest)
+      (match published_kind slot_id with
+       | None -> walk (position + 1) admitted rejected rest
+       | Some kind ->
+         (match admission kind slot_id with
+          | Ok () -> walk (position + 1) ((slot_id, kind) :: admitted) rejected rest
+          | Error detail ->
+            walk (position + 1) admitted ({ position; slot_id; detail } :: rejected) rest))
   in
-  let admitted_catalog_slot_ids, catalog_rejections, next_position =
-    walk
-      1
-      []
-      []
-      (fun slot_id ->
-         if not (List.exists (String.equal slot_id) registry_admitted_catalog_slots)
-         then Slot_reported_by_publication
-         else (
-           match verifier_catalog_slot_admission ~runtime_id:slot_id with
-           | Ok () -> Slot_admitted
-           | Error detail -> Slot_rejected detail))
-      declared.slot_ids
-  in
-  let admitted_cli_slot_ids, cli_rejections, _ =
-    walk
-      next_position
-      []
-      []
-      (fun slot_id ->
-         match verifier_cli_slot_admission ~runtime_id:slot_id with
-         | Ok () -> Slot_admitted
-         | Error detail -> Slot_rejected detail)
-      declared.cli_slot_ids
-  in
-  { admitted_catalog_slot_ids
-  ; admitted_cli_slot_ids
-  ; slot_rejections = catalog_rejections @ cli_rejections
-  }
+  walk 1 [] [] declared.slot_ids
 ;;
 
 (* The published lane split into what can judge and what cannot. The registry
@@ -1775,7 +1753,7 @@ let verifier_exact_lane_resolution () =
      with
      | Error error ->
        Error (Runtime_exact_output_registry.lane_resolution_error_to_string error)
-     | Ok { selected_slots; cli_slots = _ } ->
+     | Ok { slots = registry_slots } ->
        (match
           Runtime_exact_output_registry.declared_lane
             registry
@@ -1788,33 +1766,21 @@ let verifier_exact_lane_resolution () =
             (Runtime_exact_output_registry.lane_resolution_error_to_string
                (Runtime_exact_output_registry.Exact_lane_unconfigured
                   { lane_id = Standalone_lane.to_id Verifier }))
-        | Some declared ->
-          Ok
-            (verifier_exact_lane_admission
-               ~declared
-               ~registry_admitted_catalog_slots:
-                 (List.map
-                    (fun (slot : Runtime_exact_output_registry.selected_slot) ->
-                       slot.slot_id)
-                    selected_slots))))
+        | Some declared -> Ok (verifier_exact_lane_admission ~declared ~registry_slots)))
 ;;
 
 let verifier_exact_lane_slots () =
   Result.bind (verifier_exact_lane_resolution ()) (fun lane ->
-    match
-      lane.admitted_catalog_slot_ids @ lane.admitted_cli_slot_ids, lane.slot_rejections
-    with
+    match lane.admitted_slots with
     (* [resolve_lane] answers [Ok] only when the lane declares at least one
        slot, so nothing admitted means every declared slot was rejected —
        either by publication or by the runtime table. *)
-    | [], rejections ->
+    | [] ->
       Error
         (Printf.sprintf
            "verifier_exact has no slot that can judge: %s"
-           (String.concat "; " (List.map verifier_slot_rejection_to_string rejections)))
-    | _ :: _, _ ->
-      Ok (List.map (fun id -> id, Types_core.Catalog_slot) lane.admitted_catalog_slot_ids
-          @ List.map (fun id -> id, Types_core.Cli_slot) lane.admitted_cli_slot_ids))
+           (String.concat "; " (List.map verifier_slot_rejection_to_string lane.slot_rejections)))
+    | _ :: _ -> Ok lane.admitted_slots)
 ;;
 
 (* [Ok] carries the declared slots this lane cannot judge through, so a caller
@@ -1827,15 +1793,15 @@ let verifier_exact_lane_slots () =
    completion authority start on a lane that refused every review. *)
 let verifier_exact_lane_readiness () =
   Result.bind (verifier_exact_lane_resolution ()) (fun lane ->
-    match lane.admitted_catalog_slot_ids, lane.admitted_cli_slot_ids with
-    | [], [] ->
+    match lane.admitted_slots with
+    | [] ->
       Error
         (Printf.sprintf
            "verifier_exact has no dispatchable slot: %s"
            (String.concat
               "; "
               (List.map verifier_slot_rejection_to_string lane.slot_rejections)))
-    | _ :: _, _ | _, _ :: _ -> Ok lane.slot_rejections)
+    | _ :: _ -> Ok lane.slot_rejections)
 ;;
 
 let media_overrides () = (runtime_state ()).media
@@ -2810,7 +2776,7 @@ let warn_exact_slot_degradation (degradation : exact_slot_degradation) =
   List.iter
     (fun lane_id ->
        Log.Server.warn
-         "exact_output: lane %S is unavailable: every slot is left out because its provider declares no %s, and the lane declares no cli_slots"
+         "exact_output: lane %S is unavailable: every slot is left out because its provider declares no %s"
          lane_id
          Runtime_schema.exact_body_timeout_s_key)
     degradation.emptied_lane_ids
@@ -2820,6 +2786,9 @@ let warn_exact_slot_degradation (degradation : exact_slot_degradation) =
    deployment preflight name a slot in the same words, from this one
    classification. *)
 type rejected_exact_slot_cause =
+  | Turned_off
+      (** The id names a binding the loaded file turns off (§3.2 Q5): the
+          operator's own choice, named but not counted as config debt. *)
   | Left_out_for_deadline of exact_slot_body_deadline_gap
   | Model_reads_unstated of
       { runtime : t
@@ -2876,10 +2845,11 @@ let rejected_exact_slot_causes ~runtimes ~gaps resolver_snapshot rejected_slots 
       (runtime_of_slot slot_id)
   in
   List.map
-    (fun slot ->
-       match deadline_gap_of slot with
-       | Some gap -> slot, Left_out_for_deadline gap
-       | None ->
+    (fun (slot : Runtime_exact_output_registry.rejected_slot) ->
+       match exact_slot_turned_off slot.slot_id, deadline_gap_of slot with
+       | true, (Some _ | None) -> slot, Turned_off
+       | false, Some gap -> slot, Left_out_for_deadline gap
+       | false, None ->
          (match unstated_reads_of slot with
           | Some cause -> slot, cause
           | None ->
@@ -2893,6 +2863,12 @@ let rejected_exact_slot_causes ~runtimes ~gaps resolver_snapshot rejected_slots 
 ;;
 
 let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot) = function
+  | Turned_off ->
+    Printf.sprintf
+      "lane %S slot %d (%S) is turned off: its binding or provider says enabled = false, so the lane walks its other slots"
+      slot.lane_id
+      slot.position
+      slot.slot_id
   | Left_out_for_deadline gap -> exact_slot_deadline_gap_text gap
   | Model_reads_unstated { runtime = rt; unstated = first, rest } ->
     Printf.sprintf
@@ -2919,7 +2895,7 @@ let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot
        alone, so its ids must exist in both registries; #32653 measured
        the catalog-id form failing at dispatch 27 times on 2026-08-29. *)
     Printf.sprintf
-      "lane %S slot %d (%S) names a binding (provider %S, api-name %S) that is not an exact-output target; this lane dispatches by runtime id, so a slot must resolve as both a runtime and a target, and a subscription CLI resolves only as a runtime; give the lane an HTTP binding for model %S"
+      "lane %S slot %d (%S) names a binding (provider %S, api-name %S) that is not an exact-output target; this lane dispatches by runtime id, so an HTTP slot must resolve as both a runtime and a target; give the catalog a target for model %S"
       slot.lane_id
       slot.position
       slot.slot_id
@@ -2928,7 +2904,7 @@ let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot
       api_name
   | Diagnosed (Runtime_exact_output_registry.Configured_runtime_only { provider_id; api_name }) ->
     Printf.sprintf
-      "lane %S slot %d (%S) names a binding (provider %S, api-name %S) that is not an exact-output target; this lane dispatches by admitted target, and a subscription CLI has no endpoint to resolve against the catalog, so name an HTTP binding for model %S"
+      "lane %S slot %d (%S) names a binding (provider %S, api-name %S) that is not an exact-output target; this lane dispatches by admitted target, so name a catalog target for model %S"
       slot.lane_id
       slot.position
       slot.slot_id
@@ -2944,19 +2920,22 @@ let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot
 ;;
 
 let rejected_exact_slot_refusals ~runtimes ~gaps resolver_snapshot rejected_slots =
-  List.map
-    (fun (slot, cause) -> rejected_exact_slot_text slot cause)
+  List.filter_map
+    (fun (slot, cause) ->
+       match cause with
+       | Turned_off -> None
+       | Left_out_for_deadline _ | Model_reads_unstated _ | Diagnosed _ ->
+         Some (rejected_exact_slot_text slot cause))
     (rejected_exact_slot_causes ~runtimes ~gaps resolver_snapshot rejected_slots)
 ;;
 
 let warn_rejected_exact_output_slots ~runtimes ~gaps registry =
-  let all_rejected = Runtime_exact_output_registry.rejected_slots registry in
   let causes =
     rejected_exact_slot_causes
       ~runtimes
       ~gaps
       (Runtime_exact_output_registry.resolver_snapshot registry)
-      all_rejected
+      (Runtime_exact_output_registry.rejected_slots registry)
   in
   List.iter
     (fun (slot, cause) ->
@@ -2965,29 +2944,38 @@ let warn_rejected_exact_output_slots ~runtimes ~gaps registry =
          (* Already named, one WARN per slot, by [warn_exact_slot_degradation];
             counted in the summary. *)
          ()
-       | Model_reads_unstated _ | Diagnosed _ ->
+       | Turned_off | Model_reads_unstated _ | Diagnosed _ ->
          Log.Server.warn "exact_output: %s" (rejected_exact_slot_text slot cause))
     causes;
   (* One consolidated line at ERROR, because per-slot WARNs read as
      tolerable degradation and get discounted: four lanes carried retired
      targets for days on 2026-08-28 while the warnings repeated unread. The
      count per cause and the lane list make the standing config debt visible
-     once per publish. *)
-  (match all_rejected with
+     once per publish. A turned-off slot is the operator's own choice, not
+     debt, so it is named above and not counted here. *)
+  let debt =
+    List.filter
+      (fun (_, cause) ->
+         match cause with
+         | Turned_off -> false
+         | Left_out_for_deadline _ | Model_reads_unstated _ | Diagnosed _ -> true)
+      causes
+  in
+  (match debt with
    | [] -> ()
-   | all_rejected ->
+   | debt ->
      let lanes =
-       all_rejected
-       |> List.map (fun (slot : Runtime_exact_output_registry.rejected_slot) ->
+       debt
+       |> List.map (fun ((slot : Runtime_exact_output_registry.rejected_slot), _) ->
               slot.lane_id)
        |> List.sort_uniq String.compare
      in
      let count predicate =
-       List.length (List.filter (fun (_, cause) -> predicate cause) causes)
+       List.length (List.filter (fun (_, cause) -> predicate cause) debt)
      in
      Log.Server.error
        "exact_output: %d slot(s) ignored across %d lane(s) (%s): %d naming no enabled binding, %d naming a binding that does no exact output, %d whose binding resolved to no catalog row, %d whose model has no catalog row and leaves an exact read unstated, %d whose provider declares no %s — fix runtime.toml"
-       (List.length all_rejected)
+       (List.length debt)
        (List.length lanes)
        (String.concat ", " lanes)
        (count (function
@@ -2995,25 +2983,25 @@ let warn_rejected_exact_output_slots ~runtimes ~gaps registry =
           | Diagnosed
               ( Runtime_exact_output_registry.Configured_runtime_only _
               | Runtime_exact_output_registry.Declared_target_binding_rejected )
-          | Left_out_for_deadline _ | Model_reads_unstated _ -> false))
+          | Turned_off | Left_out_for_deadline _ | Model_reads_unstated _ -> false))
        (count (function
           | Diagnosed (Runtime_exact_output_registry.Configured_runtime_only _) -> true
           | Diagnosed
               ( Runtime_exact_output_registry.Unknown_to_both_registries
               | Runtime_exact_output_registry.Declared_target_binding_rejected )
-          | Left_out_for_deadline _ | Model_reads_unstated _ -> false))
+          | Turned_off | Left_out_for_deadline _ | Model_reads_unstated _ -> false))
        (count (function
           | Diagnosed Runtime_exact_output_registry.Declared_target_binding_rejected -> true
           | Diagnosed
               ( Runtime_exact_output_registry.Unknown_to_both_registries
               | Runtime_exact_output_registry.Configured_runtime_only _ )
-          | Left_out_for_deadline _ | Model_reads_unstated _ -> false))
+          | Turned_off | Left_out_for_deadline _ | Model_reads_unstated _ -> false))
        (count (function
           | Model_reads_unstated _ -> true
-          | Left_out_for_deadline _ | Diagnosed _ -> false))
+          | Turned_off | Left_out_for_deadline _ | Diagnosed _ -> false))
        (count (function
           | Left_out_for_deadline _ -> true
-          | Model_reads_unstated _ | Diagnosed _ -> false))
+          | Turned_off | Model_reads_unstated _ | Diagnosed _ -> false))
        Runtime_schema.exact_body_timeout_s_key)
 ;;
 
@@ -3040,13 +3028,13 @@ let report_verifier_exact_lane_admission () =
            (Standalone_lane.to_id Standalone_lane.Verifier)
            (verifier_slot_rejection_to_string rejection))
       lane.slot_rejections;
-    (match lane.admitted_catalog_slot_ids, lane.admitted_cli_slot_ids with
-     | [], [] ->
+    (match lane.admitted_slots with
+     | [] ->
        Log.Server.error
          "exact_output: lane %S can judge through none of its %d declared slot(s); completion review refuses admission until runtime.toml names a slot it can judge"
          (Standalone_lane.to_id Standalone_lane.Verifier)
          (List.length lane.slot_rejections)
-     | [], _ :: _ | _ :: _, _ -> ())
+     | _ :: _ -> ())
 ;;
 
 let warn_rejected_exact_output_bindings registry =
@@ -3062,9 +3050,8 @@ let warn_rejected_exact_output_bindings registry =
 let warn_optional_exact_output_lane registry ~(lane : exact_lane) ~feature =
   let lane_id = Standalone_lane.to_id lane in
   match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
-  | Ok { selected_slots = _ :: _; _ } -> ()
-  | Ok { cli_slots = _ :: _; _ } -> ()
-  | Ok { selected_slots = []; _ }
+  | Ok { slots = _ :: _ } -> ()
+  | Ok { slots = [] }
   | Error (Runtime_exact_output_registry.No_admitted_lane_slots _) ->
     Log.Server.warn
       "exact_output: %s is degraded because lane %S has no admitted target in the frozen catalog"
@@ -3116,6 +3103,7 @@ let prepare_exact_output_replacement ~runtimes ~lanes =
   in
   Runtime_exact_output_registry.prepare_replacement
     ~runtime_observations:(exact_output_runtime_observations ~origin:catalog.catalog_origin runtimes)
+    ~cli_runtime_ids:(exact_output_cli_runtime_ids runtimes)
     ~lanes
     ~excused_lane_ids:catalog.catalog_exact_slots.emptied_lane_ids
     ~load_resolver_snapshot:(fun () ->
@@ -4094,10 +4082,6 @@ let set_runtime_spare ?runtime_config_path ~lane_id () =
   set_runtime_scalar ?runtime_config_path ~key:"spare" ~runtime_id:lane_id ()
 ;;
 
-let exact_slot_list_key_of_api_format api_format =
-  Lane_edit.exact_slot_list_key (Lane_edit.exact_slot_list_for api_format)
-;;
-
 (* The text with the first-run runtime selected: [[runtime]].default, the
    lane named after it, and the exact-output lanes, as {!set_first_run_runtime}
    documents. Kept apart from the write so a caller that saves through the
@@ -4131,17 +4115,17 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
           else Error (Printf.sprintf "runtime %S is not an enabled, materialized runtime" id))
         (Ok ()) candidate_ids
     in
-    let slots, cli_slots =
-      match Lane_edit.exact_slot_list_for runtime.provider.api_format with
-      | Lane_edit.Catalog_slots -> [ runtime_id ], []
-      (* A cli slot runs within the seats its binding declares, and only the
+    let slots =
+      match exact_slot_kind_of_runtime runtime with
+      | Runtime_schema.Exact_http -> [ runtime_id ]
+      (* A CLI slot runs within the seats its binding declares, and only the
          operator knows how many client processes the account takes, so an
          official client whose binding declares no [max-concurrent] becomes
          the default without being written into any slot, as below. *)
-      | Lane_edit.Cli_slots ->
+      | Runtime_schema.Exact_cli ->
         (match runtime.binding.Runtime_schema.max_concurrent with
-         | Some (_ : int) -> [], [ runtime_id ]
-         | None -> [], [])
+         | Some (_ : int) -> [ runtime_id ]
+         | None -> [])
     in
     let* next =
       update_runtime_scalar_text content ~key:"default" ~runtime_id:(Some runtime_id)
@@ -4187,15 +4171,14 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
        actually run: the chosen runtime when that runtime can judge —
        pointing the lanes at the selected runtime is what [--setup-lanes]
        means — otherwise whatever the file already declares that still
-       can, because there is nothing to point it at. The
-       declared cli slots are kept for the same reason the declared HTTP
-       slots are — [--setup-lanes] also runs against an operator's existing
-       config through [Runtime_setup_batch], where erasing them would
-       delete the only working judge.
+       can, because there is nothing to point it at, in their declared order.
+       The declared slots are kept because [--setup-lanes] also runs against
+       an operator's existing config through [Runtime_setup_batch], where
+       erasing them would delete the only working judge.
 
        With nothing left the lane is not written at all: it is not a
-       mandatory lane, and a declared lane with neither transport is a
-       publication error that would stop the whole registry from loading. *)
+       mandatory lane, and a declared lane with no slot is a publication
+       error that would stop the whole registry from loading. *)
     let declared_verifier_lane =
       List.find_opt
         (fun (lane : Runtime_schema.exact_output_lane_decl) ->
@@ -4217,45 +4200,35 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
                  runtimes
              with
              | None -> false
-             | Some candidate -> Result.is_ok (verifier_runtime_admission candidate))
+             | Some candidate ->
+               (match exact_slot_kind_of_runtime candidate with
+                | Runtime_schema.Exact_http ->
+                  Result.is_ok (verifier_runtime_admission candidate)
+                | Runtime_schema.Exact_cli ->
+                  Result.is_ok
+                    (verifier_cli_slot_admission_in
+                       ~runtimes
+                       ~lane_ids:declared_lane_ids
+                       ~runtime_id:slot_id)))
           lane.slot_ids
-    in
-    let judgeable_declared_verifier_cli_slots =
-      match declared_verifier_lane with
-      | None -> []
-      | Some lane ->
-        List.filter
-          (fun slot_id ->
-             Result.is_ok
-               (verifier_cli_slot_admission_in
-                  ~runtimes
-                  ~lane_ids:declared_lane_ids
-                  ~runtime_id:slot_id))
-          lane.cli_slot_ids
     in
     let lane_slot_values lane =
       match lane, verifier_runtime_admission runtime with
-      | Verifier, Ok () -> slots, cli_slots
-      | Verifier, Error _ ->
-        judgeable_declared_verifier_slots, judgeable_declared_verifier_cli_slots
+      | Verifier, Ok () -> slots
+      | Verifier, Error _ -> judgeable_declared_verifier_slots
       | ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Librarian_memory
         | Workspace_memory_curator ), _ ->
-        slots, cli_slots
+        slots
     in
     let* next =
       List.fold_left
         (fun content lane ->
           let* content = content in
           let path = Runtime_schema.exact_lane_table_name (Runtime_schema.Builtin lane) in
-          let lane_slots, lane_cli_slots = lane_slot_values lane in
-          if lane_slots = [] && lane_cli_slots = []
-          then Ok content
-          else
-            let* content =
-              Toml_line_editor.edit_table_multiline_array content ~path ~key:"slots" ~values:lane_slots
-              |> closed_edit
-            in
-            Toml_line_editor.edit_table_multiline_array content ~path ~key:"cli_slots" ~values:lane_cli_slots
+          match lane_slot_values lane with
+          | [] -> Ok content
+          | lane_slots ->
+            Toml_line_editor.edit_table_multiline_array content ~path ~key:"slots" ~values:lane_slots
             |> closed_edit)
         (Ok next)
         (* Candle appraisal, the Librarian's Memory lane and the World Memory

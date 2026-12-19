@@ -121,7 +121,7 @@ let reserved_non_listening_loopback_base_url ~sw =
   | Unix.ADDR_UNIX _ -> assert false
 ;;
 
-let publish_lane ?(requires_api_keys = []) ?(cli_slot_ids = []) ?runtime_observations fixtures =
+let publish_lane ?(requires_api_keys = []) ?(official_clients = []) ?runtime_observations fixtures =
   let snapshot =
     Fixture.resolver_snapshot
       ~requires_api_keys
@@ -133,7 +133,7 @@ let publish_lane ?(requires_api_keys = []) ?(cli_slot_ids = []) ?runtime_observa
   ignore
     (Fixture.publish_registry
        ?runtime_observations
-       ~cli_slot_ids
+       ~official_clients
        ~lane_id:Exact_flow.lane_id
        ~slot_ids:(List.map (fun (fixture : Fixture.target_fixture) -> fixture.id) fixtures)
        snapshot
@@ -456,9 +456,9 @@ let recording_runner reply =
   runner, seen
 ;;
 
-let prepared_with_cli_tail ~net ~cli_slot_ids candidate =
+let prepared_with_cli_tail ~net ~official_clients candidate =
   let server_url = "http://127.0.0.1:1" in
-  publish_lane ~cli_slot_ids [ target "board-attention-primary" server_url ];
+  publish_lane ~official_clients [ target "board-attention-primary" server_url ];
   ignore net;
   match prepare_exact ~net candidate with
   | Ok prepared -> prepared
@@ -639,7 +639,7 @@ let test_mixed_semantic_exhaustion_walks_cli_tail () =
                 (judgment_output ~candidate_id:"another-candidate")))
       in
       let http = target "board-attention-semantic-http" rejected.base_url in
-      publish_lane ~cli_slot_ids:[ Fixture.cli_primary_runtime ] [ http ];
+      publish_lane ~official_clients:[ Fixture.cli_primary_runtime ] [ http ];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
         | Ok prepared -> prepared
@@ -697,7 +697,7 @@ let test_mixed_semantic_rejection_and_cli_failure_keep_both_causes () =
                 (judgment_output ~candidate_id:"another-candidate")))
       in
       publish_lane
-        ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+        ~official_clients:[ Fixture.cli_primary_runtime ]
         [ target "board-attention-semantic-cli-failure-http" rejected.base_url ];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
@@ -760,7 +760,7 @@ let test_mixed_advanceable_final_failure_walks_cli_tail () =
           (Fixture.Reply (openai_text_response "not json"))
       in
       let http = target "board-attention-invalid-json-http" invalid.base_url in
-      publish_lane ~cli_slot_ids:[ Fixture.cli_primary_runtime ] [ http ];
+      publish_lane ~official_clients:[ Fixture.cli_primary_runtime ] [ http ];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
         | Ok prepared -> prepared
@@ -807,7 +807,7 @@ let test_mixed_unknown_result_walks_cli_tail () =
       let candidate = candidate "board-attention-mixed-unknown-result" in
       let aborted = Fixture.start_server ~sw ~net ~clock Fixture.Abort_after_request in
       publish_lane
-        ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+        ~official_clients:[ Fixture.cli_primary_runtime ]
         [ target "board-attention-unknown-result-http" aborted.base_url ];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
@@ -859,7 +859,7 @@ let test_mixed_before_advance_failure_stops_before_cli () =
                 (judgment_output ~candidate_id:candidate.candidate_id)))
       in
       publish_lane
-        ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+        ~official_clients:[ Fixture.cli_primary_runtime ]
         [ target "board-attention-persistence-first" invalid.base_url
         ; target "board-attention-persistence-second" successor.base_url
         ];
@@ -901,7 +901,7 @@ let test_mixed_before_dispatch_failure_stops_before_cli () =
                 (judgment_output ~candidate_id:candidate.candidate_id)))
       in
       publish_lane
-        ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+        ~official_clients:[ Fixture.cli_primary_runtime ]
         [ target "board-attention-bind-persistence-http" server.base_url ];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
@@ -940,7 +940,7 @@ let test_mixed_cli_failure_keeps_http_evidence () =
           (Fixture.Reply (openai_text_response "not json"))
       in
       let http = target "board-attention-cli-failure-http" invalid.base_url in
-      publish_lane ~cli_slot_ids:[ Fixture.cli_primary_runtime ] [ http ];
+      publish_lane ~official_clients:[ Fixture.cli_primary_runtime ] [ http ];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
         | Ok prepared -> prepared
@@ -997,7 +997,7 @@ let test_mixed_cli_cancellation_propagates_once () =
                 (judgment_output ~candidate_id:"another-candidate")))
       in
       publish_lane
-        ~cli_slot_ids:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
+        ~official_clients:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
         [ target "board-attention-cancel-http" rejected.base_url ];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
@@ -1115,7 +1115,7 @@ let test_a_held_http_slot_keeps_the_http_order_of_a_mixed_lane () =
       let scope = Runtime_instance.quota_scope_of_runtime runtime in
       let held_slot = "board-attention-held-mixed" in
       publish_lane
-        ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+        ~official_clients:[ Fixture.cli_primary_runtime ]
         ~runtime_observations:
           [ ( held_slot
             , { Runtime_exact_output_registry.candidate =
@@ -1169,7 +1169,7 @@ let test_cli_only_executes_without_http_provenance () =
      | Ok () -> () | Error detail -> Alcotest.fail detail);
     run_eio (fun ~sw:_ ~net ~clock ->
       let candidate = candidate "board-attention-cli-only" in
-      publish_lane ~cli_slot_ids:[ Fixture.cli_primary_runtime ] [];
+      publish_lane ~official_clients:[ Fixture.cli_primary_runtime ] [];
       let prepared = match prepare_exact ~net:(Some net) candidate with
         | Ok prepared -> prepared
         | Error _ -> Alcotest.fail "CLI-only Board lane must prepare" in
@@ -1204,7 +1204,7 @@ let test_cli_only_failure_keeps_the_walked_slots () =
   with_prompt_registry (fun () ->
     run_eio (fun ~sw:_ ~net ~clock ->
       let candidate = candidate "board-attention-cli-only-failed" in
-      publish_lane ~cli_slot_ids:[ Fixture.cli_primary_runtime ] [];
+      publish_lane ~official_clients:[ Fixture.cli_primary_runtime ] [];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
         | Ok prepared -> prepared
@@ -1275,7 +1275,7 @@ let test_cli_tail_judges_with_its_own_provenance () =
       let prepared =
         prepared_with_cli_tail
           ~net:(Some net)
-          ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+          ~official_clients:[ Fixture.cli_primary_runtime ]
           candidate
       in
       let runner, seen =
@@ -1330,7 +1330,7 @@ let test_cli_tail_advances_after_wrong_candidate () =
     run_eio (fun ~sw:_ ~net ~clock ->
       let candidate = candidate "board-attention-cli-domain-failover" in
       let prepared = prepared_with_cli_tail ~net:(Some net)
-          ~cli_slot_ids:[Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime]
+          ~official_clients:[Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime]
           candidate in
       let attempted = ref [] in
       let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
@@ -1360,7 +1360,7 @@ let test_a_lane_without_cli_slots_runs_no_client () =
     run_eio (fun ~sw:_ ~net ~clock ->
       let candidate = candidate "board-attention-cli-tail-empty" in
       let prepared =
-        prepared_with_cli_tail ~net:(Some net) ~cli_slot_ids:[] candidate
+        prepared_with_cli_tail ~net:(Some net) ~official_clients:[] candidate
       in
       let runner, seen = recording_runner (fun _ -> Ok "{}") in
       match execute_with_tail ~clock ~runner prepared with
@@ -1382,7 +1382,7 @@ let test_cli_tail_rejects_a_verdict_for_another_candidate () =
       let prepared =
         prepared_with_cli_tail
           ~net:(Some net)
-          ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+          ~official_clients:[ Fixture.cli_primary_runtime ]
           candidate
       in
       let runner, _ =
@@ -1420,7 +1420,7 @@ let test_persistence_failure_does_not_walk_the_cli_tail () =
       let prepared =
         prepared_with_cli_tail
           ~net:(Some net)
-          ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+          ~official_clients:[ Fixture.cli_primary_runtime ]
           candidate
       in
       let runner, seen =
@@ -1965,7 +1965,7 @@ let test_jev_low_confidence_cli_fallback_is_in_the_terminal_entry () =
              (jev_response ~confidence:below_the_settle_floor ~choice:"not_relevant" ()))
       in
       publish_lane
-        ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+        ~official_clients:[ Fixture.cli_primary_runtime ]
         [ target "board-attention-jev-closed-http" "http://127.0.0.1:1" ];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with

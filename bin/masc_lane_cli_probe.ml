@@ -1,4 +1,5 @@
-(** Measure a declared [cli_slots] runtime against a lane's real requirement.
+(** Measure an official-client runtime declared as a CLI slot against a lane's
+    real requirement.
 
     The CLI transport is the one an operator cannot probe with curl: masc
     admits a subscription, spawns the client, carries the lane schema as

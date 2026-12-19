@@ -347,7 +347,7 @@ let h2_operator_route () = with_fixture (fun env sw config root _directory ->
   let status,body = get admin in
   check int "H2 admin inventory is registered" 200 status;
   let json = Yojson.Safe.from_string body in
-  check string "same common projection schema" "masc.lane-inventory/v1" (text "schema" json);
+  check string "same common projection schema" "masc.lane-inventory/v2" (text "schema" json);
   check (list string) "H2 projects all builtin rows"
     (List.map (fun id -> Lane_id.to_wire (Lane_id.Builtin id)) Lane_id.all_of_builtin)
     (List.map (text "id") (values "rows" json));

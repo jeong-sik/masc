@@ -235,12 +235,12 @@ let test_an_http_window_is_the_one_frozen_with_its_target () =
     check (list (pair string int)) "the windows of the publication" [ fast, 128000; wide, 400000 ]
       (windows resolved.http))
 
-let lane_decl ?(max_output_tokens = Some 8192) ?(cli_slot_ids = []) slot_ids
+let lane_decl ?(max_output_tokens = Some 8192) ?(official_clients = []) slot_ids
   : Runtime_schema.exact_output_lane_decl =
   { owner = Runtime_schema.Builtin Standalone_lane.Librarian_memory
   ; enabled = true
   ; slot_ids
-  ; cli_slot_ids
+  ; official_clients
   ; max_output_tokens
   ; thinking = None
   }

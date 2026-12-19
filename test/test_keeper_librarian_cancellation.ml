@@ -62,7 +62,6 @@ let test_cancel ?(observer_checks = true) ?(closed_pool = false) ~base_path ~reg
       ~lanes:[ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
                ; enabled = true
                ; slot_ids = [ "cancel-librarian-fixture" ]
-               ; cli_slot_ids = []
                ; max_output_tokens = Some 4_096; thinking = None
                } ] resolver with
    | Ok _ -> ()

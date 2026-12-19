@@ -212,14 +212,14 @@ let remove text ~id =
   let exact_lanes =
     List.filter_map
       (fun (lane : S.exact_output_lane_decl) ->
-         match List.filter is_runtime (lane.slot_ids @ lane.cli_slot_ids) with
+         match List.filter is_runtime lane.slot_ids with
          | [] -> None
-         | gone -> Some (lane, others lane.slot_ids, others lane.cli_slot_ids, gone))
+         | gone -> Some (lane, others lane.slot_ids, gone))
       config.exact_output_lane_decls
   in
   let* () =
-    match List.find_opt (fun ((lane : S.exact_output_lane_decl), slots, cli, _) -> lane.enabled && slots = [] && cli = []) exact_lanes with
-    | Some ((lane : S.exact_output_lane_decl), _, _, _) ->
+    match List.find_opt (fun ((lane : S.exact_output_lane_decl), slots, _) -> lane.enabled && slots = []) exact_lanes with
+    | Some ((lane : S.exact_output_lane_decl), _, _) ->
       Error (Exact_lane_emptied (S.exact_lane_key lane.owner))
     | None -> Ok ()
   in
@@ -321,15 +321,11 @@ let remove text ~id =
   in
   let* edited =
     fold_result
-      (fun text ((lane : S.exact_output_lane_decl), slots, cli, _) ->
+      (fun text ((lane : S.exact_output_lane_decl), slots, _) ->
          let table = S.exact_lane_table_path lane.owner in
          let what = "exact-output lane " ^ S.exact_lane_key lane.owner in
-         let* text =
-           if slots = lane.slot_ids then Ok text
-           else edit_list text ~table ~key:"slots" ~values:slots ~what
-         in
-         if cli = lane.cli_slot_ids then Ok text
-         else edit_list text ~table ~key:"cli_slots" ~values:cli ~what)
+         if slots = lane.slot_ids then Ok text
+         else edit_list text ~table ~key:"slots" ~values:slots ~what)
       edited
       exact_lanes
   in
@@ -366,7 +362,7 @@ let remove text ~id =
            List.map (fun runtime -> Lane_candidate { lane = lane.id; runtime }) gone)
         lanes
     @ List.concat_map
-        (fun ((lane : S.exact_output_lane_decl), _, _, gone) ->
+        (fun ((lane : S.exact_output_lane_decl), _, gone) ->
            List.map (fun runtime -> Exact_lane_slot { lane = S.exact_lane_key lane.owner; runtime }) gone)
         exact_lanes
     @ List.map (fun (key, runtime) -> Media_override { key; runtime }) media_gone
@@ -379,7 +375,7 @@ let remove text ~id =
     { lane with candidate_ids = others lane.candidate_ids }
   in
   let expected_exact (lane : S.exact_output_lane_decl) =
-    { lane with slot_ids = others lane.slot_ids; cli_slot_ids = others lane.cli_slot_ids }
+    { lane with slot_ids = others lane.slot_ids }
   in
   let expected_media : S.media_overrides =
     { vision_reader =

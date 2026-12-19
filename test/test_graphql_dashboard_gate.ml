@@ -131,7 +131,7 @@ model_id = "fixture-model"
 |}
 ;;
 
-let fixture_lane slot_ids cli_slot_ids : Runtime_schema.exact_output_lane_decl =
+let fixture_lane slot_ids official_clients : Runtime_schema.exact_output_lane_decl =
   let owner =
     match Runtime_schema.exact_lane_owner_of_key Hitl_summary_worker.lane_id with
     | Some owner -> owner
@@ -140,7 +140,7 @@ let fixture_lane slot_ids cli_slot_ids : Runtime_schema.exact_output_lane_decl =
   { Runtime_schema.owner
   ; enabled = true
   ; slot_ids
-  ; cli_slot_ids
+  ; official_clients
   ; max_output_tokens = Some 4_096
   ; thinking = None
   }

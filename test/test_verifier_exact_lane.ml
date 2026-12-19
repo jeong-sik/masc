@@ -788,13 +788,12 @@ let test_lane_resolution_preserves_frozen_order_and_drops_rejected_slots () =
          [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
            ; enabled = true
            ; slot_ids = [ "http.verifier-b"; "verifier-missing"; "http.verifier-a" ]
-           ; cli_slot_ids = [ "official.verifier" ]
+           ; official_clients = [ "official.verifier" ]
            ; max_output_tokens = Some 4_096; thinking = None
            }
          ; { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
            ; enabled = true
            ; slot_ids = [ "http.verifier-a" ]
-           ; cli_slot_ids = []
            ; max_output_tokens = Some 4_096; thinking = None
            }
          ]
@@ -859,7 +858,6 @@ let test_rejected_slot_diagnosis_names_a_runtime_id () =
          [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
            ; enabled = true
            ; slot_ids = [ "http.verifier-a"; "verifier-missing" ]
-           ; cli_slot_ids = []
            ; max_output_tokens = Some 4_096; thinking = None
            }
          ]
@@ -963,14 +961,14 @@ let with_mixed_verifier_clients ?(config = mixed_client_config) f =
        f path)
 ;;
 
-let publish_verifier_lane ~slot_ids ~cli_slot_ids =
+let publish_verifier_lane ~slot_ids ~official_clients =
   match
     Runtime.publish_exact_output_registry
       ~lanes:
         [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
           ; enabled = true
           ; slot_ids
-          ; cli_slot_ids
+          ; official_clients
           ; max_output_tokens = Some 4_096; thinking = None
           }
         ]
@@ -1004,7 +1002,7 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
   @@ fun _path ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot ]
-    ~cli_slot_ids:[ native_only_client; judging_client ];
+    ~official_clients:[ native_only_client; judging_client ];
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
     (Result.is_error (Runtime.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
@@ -1036,7 +1034,7 @@ let test_readiness_names_the_cli_slot_that_cannot_judge () =
   @@ fun _path ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot ]
-    ~cli_slot_ids:[ native_only_client; judging_client ];
+    ~official_clients:[ native_only_client; judging_client ];
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
     (Result.is_error (Runtime.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
@@ -1066,7 +1064,7 @@ let test_readiness_names_the_cli_slot_that_cannot_judge () =
 let test_lane_with_no_judge_refuses_before_dispatch () =
   with_mixed_verifier_clients
   @@ fun _path ->
-  publish_verifier_lane ~slot_ids:[] ~cli_slot_ids:[ native_only_client ];
+  publish_verifier_lane ~slot_ids:[] ~official_clients:[ native_only_client ];
   (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
    | Ok slots ->
      Alcotest.failf
@@ -1140,7 +1138,7 @@ let test_setup_never_writes_a_verifier_slot_that_cannot_judge () =
        Alcotest.(check (list string))
          "the client that cannot judge is not written as a cli slot"
          []
-         lane.cli_slot_ids;
+         lane.official_clients;
        Alcotest.(check (list string))
          "the declared slots keep only what can judge"
          [ judging_client ]
@@ -1180,7 +1178,7 @@ let test_setup_keeps_a_declared_cli_slot_that_can_judge () =
        Alcotest.(check (list string))
          "the declared cli slot that can judge survives; the other does not"
          [ judging_client ]
-         lane.cli_slot_ids;
+         lane.official_clients;
        Alcotest.(check (list string)) "no HTTP slot is invented" [] lane.slot_ids)
 ;;
 
@@ -1193,7 +1191,7 @@ let test_positions_count_catalog_slots_the_registry_rejected () =
   @@ fun _path ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot; "verifier-missing" ]
-    ~cli_slot_ids:[ native_only_client; judging_client ];
+    ~official_clients:[ native_only_client; judging_client ];
   (match Runtime.verifier_exact_lane_readiness () with
    | Error detail -> Alcotest.failf "readiness refused a lane that still has a judge: %s" detail
    | Ok [ rejection ] ->
@@ -1224,7 +1222,7 @@ let test_catalog_slot_without_a_runtime_is_dropped () =
   @@ fun _path ->
   publish_verifier_lane
     ~slot_ids:[ target_only_catalog_slot; judging_catalog_slot ]
-    ~cli_slot_ids:[];
+    ~official_clients:[];
   (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
    | Error detail -> Alcotest.failf "the lane still has a judge: %s" detail
    | Ok slots ->
@@ -1250,7 +1248,7 @@ let test_catalog_slot_without_a_runtime_is_dropped () =
 let test_lane_walker_and_readiness_refuse_the_same_lane () =
   with_mixed_verifier_clients
   @@ fun _path ->
-  publish_verifier_lane ~slot_ids:[ target_only_catalog_slot ] ~cli_slot_ids:[];
+  publish_verifier_lane ~slot_ids:[ target_only_catalog_slot ] ~official_clients:[];
   (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
    | Ok slots ->
      Alcotest.failf

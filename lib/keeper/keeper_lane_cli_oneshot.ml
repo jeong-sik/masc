@@ -308,11 +308,11 @@ let prompt_for_execution ~(execution : Runtime_execution.t) ~requirement ~prompt
    ([Fusion_official_client.is_official_client] answers [false] for both: no
    such runtime, and a runtime that is not an official client), so every
    cli-slot refusal read "is not an official-client runtime" even when the id
-   was a plain typo. Load-time validation (RFC: [runtime.ml]
-   [exact_lane_cli_slot_references] / [validate_exact_lane_cli_slots])
-   now refuses an unresolved or non-official cli_slots id before a lane
-   publishes, so [Unknown_runtime] should be unreachable through a loaded
-   config; it stays a distinct, correctly-labeled case rather than folding
+   was a plain typo. Load-time validation ([runtime.ml]
+   [exact_lane_slot_references]) refuses a slot id that names no runtime,
+   and the registry makes a slot a CLI slot only when its runtime is an
+   official client, so through a loaded config both arms mean the table
+   changed since; it stays a distinct, correctly-labeled case rather than folding
    back into [Not_an_official_client] for a caller that dispatches a
    [runtime_id] the loader never validated (e.g. a test-injected value). *)
 let run_once ?runner ?observe ~base_dir ~runtime_id ~selected ~system_prompt ~requirement ~prompt () =
@@ -364,23 +364,6 @@ let run_selected ?runner ?observe ~base_dir ~(runtime : Runtime_instance.t) ~sys
       ~requirement ~prompt () =
   run_once ?runner ?observe ~base_dir ~runtime_id:runtime.id ~selected:(Some runtime)
     ~system_prompt ~requirement ~prompt ()
-;;
-
-let order_slots_at ~now slots =
-  let rows = List.map (fun id -> id, Runtime.get_runtime_by_id id) slots in
-  let split =
-    Runtime_candidate_standing.order_exact ~now
-      ~quota_scope_of:(fun (_, runtime) ->
-        Option.map Runtime_instance.quota_scope_of_runtime runtime)
-      ~candidate_backpressure_of:(fun (_, runtime) ->
-        Option.map (fun runtime -> runtime.Runtime_instance.candidate_backpressure) runtime)
-      rows
-  in
-  { Runtime_candidate_standing.walk = List.map fst split.Runtime_candidate_standing.walk
-  ; held =
-      List.map (fun ((runtime_id, _), until) -> runtime_id, until)
-        split.Runtime_candidate_standing.held
-  }
 ;;
 
 type input_capacity =

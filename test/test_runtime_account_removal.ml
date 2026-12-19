@@ -155,7 +155,7 @@ let test_the_account_and_what_routes_to_it_go () =
    | [ verifier ] ->
      Alcotest.(check (list string)) "the exact lane keeps its slot"
        [ "codex_subscription.gpt-5.6" ] verifier.slot_ids;
-     Alcotest.(check (list string)) "and loses the cli slot" [] verifier.cli_slot_ids
+     Alcotest.(check (list string)) "and loses the cli slot" [] verifier.official_clients
    | lanes -> Alcotest.failf "%d exact lanes" (List.length lanes));
   Alcotest.(check (option string)) "the vision_reader override was cleared"
     None config.media.vision_reader;
@@ -282,7 +282,7 @@ let test_disabled_exact_lane_can_lose_last_account () =
     let lane = List.find (fun (lane : S.exact_output_lane_decl) -> (Runtime_schema.exact_lane_key lane.owner)="librarian_exact") config.exact_output_lane_decls in
     Alcotest.(check bool) "optional lane remains explicitly off" false lane.enabled;
     Alcotest.(check (list string)) "HTTP candidates removed" [] lane.slot_ids;
-    Alcotest.(check (list string)) "CLI candidates removed" [] lane.cli_slot_ids)
+    Alcotest.(check (list string)) "CLI candidates removed" [] lane.official_clients)
     ["slots";"cli_slots"]
 
 (* RFC operator-quiz §4.3 K1: an add-on lane is an exact-output lane like any

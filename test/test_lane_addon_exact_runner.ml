@@ -74,7 +74,7 @@ let publish ?(lane_id = lane_id) ?(cli_slots = []) ?runtime_observations ~base_p
   ignore
     (F.publish_registry ~lane_id ?runtime_observations
        ~slot_ids:(List.map (fun (target : F.target_fixture) -> target.id) targets)
-       ~cli_slot_ids:cli_slots
+       ~official_clients:cli_slots
        (F.resolver_snapshot ~source:base_path targets)
      : Runtime_exact_output_registry.t)
 
@@ -89,7 +89,7 @@ let publish_responses ?body_timeouts ~base_path targets =
   let snapshot=match EO.load_resolver_snapshot ~catalog:(EO.Full_replacement document) () with
     | Ok snapshot -> snapshot | Error _ -> fail "Responses catalog fixture did not load" in
   ignore (F.publish_registry ~lane_id ~slot_ids:(List.map (fun (target : F.target_fixture) -> target.id) targets)
-    ~cli_slot_ids:[] snapshot : Runtime_exact_output_registry.t)
+    ~official_clients:[] snapshot : Runtime_exact_output_registry.t)
 
 let run_request ?(package=package) ?runner ?schema ?messages ~base_path ~store id =
   let runner = Option.value runner ~default:(Server_lane_addon_exact.runner ~base_path) in
@@ -940,7 +940,7 @@ let test_an_off_lane_sends_nothing () =
     let server = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
     let owner = Option.get (Runtime_schema.exact_lane_owner_of_key lane_id) in
     let lane : Runtime_schema.exact_output_lane_decl =
-      { owner; enabled = false; slot_ids = [ "only" ]; cli_slot_ids = []; max_output_tokens = None; thinking = None }
+      { owner; enabled = false; slot_ids = [ "only" ]; max_output_tokens = None; thinking = None }
     in
     (match
        Runtime_exact_output_registry.publish ~lanes:[ lane ]
@@ -1257,7 +1257,7 @@ let test_a_conversation_waits_for_its_http_seat_beside_a_free_cli_seat () =
         ~catalog:(Agent_core.Exact_output.Embedded_with_targets [target]) () with
       | Ok snapshot -> snapshot | Error _ -> fail "busy-seat fixture target did not load" in
     ignore (F.publish_registry ~lane_id ~slot_ids:[target.target_ref]
-      ~cli_slot_ids:[F.cli_primary_runtime] snapshot);
+      ~official_clients:[F.cli_primary_runtime] snapshot);
     let cli_calls=ref 0 in
     let cli_runner : Keeper_lane_cli_oneshot.runner =
       fun ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ ->

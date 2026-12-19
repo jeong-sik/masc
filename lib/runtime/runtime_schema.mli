@@ -28,6 +28,19 @@ val api_format_output_schema_channel : api_format -> output_schema_channel
     the format has one; a format without it gets the schema in the prompt and
     its reply is parsed strictly, so both stand in exact-output lists. *)
 
+type exact_slot_kind =
+  | Exact_http  (** An AGENT_CORE flow of one candidate sends the request. *)
+  | Exact_cli  (** An official client runs the request as one one-shot. *)
+[@@deriving show, eq]
+
+val exact_slot_kind_of_api_format : api_format -> exact_slot_kind
+(** How an exact-output lane calls a slot that names a runtime of this format.
+    One [slots] list holds both kinds in walk order; the kind is read from the
+    runtime the id names, never from where the id is written. *)
+
+val exact_slot_kind_key : exact_slot_kind -> string
+(** ["http"] or ["cli"]: the wire name of the kind. *)
+
 type transport =
   | Http of string
   | Cli of string
@@ -566,11 +579,9 @@ type exact_output_lane_decl =
             means true. False preserves its candidates and request settings;
             already acquired immutable run snapshots are unaffected. *)
   ; slot_ids : string list
-  ; cli_slot_ids : string list
-        (** [cli_slots] — official-client runtime ids walked as one-shot
-            fallbacks AFTER every catalog slot is exhausted.
-            Empty keeps the lane
-            HTTP-only. *)
+        (** [slots] — the ids the lane walks, in walk order. An id names a
+            runtime of either kind ({!exact_slot_kind_of_api_format}) or,
+            under a replacement catalog, a catalog target. *)
   ; max_output_tokens : int option
         (** [max_output_tokens] — the output budget the lane's requests
             declare as [max_tokens]. [None] means the declaration named no

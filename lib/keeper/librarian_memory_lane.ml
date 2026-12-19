@@ -112,8 +112,7 @@ type question_side =
 
 type t =
   { question : question_side
-  ; http : slot_key list
-  ; cli : slot_key list
+  ; slots : slot_key list
   ; unadmitted : string list
   }
 [@@deriving eq, show]
@@ -178,9 +177,9 @@ let matching_slots (lane : t) resolved =
   Exact_lane_slots.of_resolved_lane resolved
   |> List.filter (function
     | Exact_lane_slots.Http_slot slot ->
-      matches lane.http (http_key ~reserve:lane.question.max_output_tokens slot)
+      matches lane.slots (http_key ~reserve:lane.question.max_output_tokens slot)
     | Cli_slot { runtime = Some runtime; runtime_id } ->
-      String.equal runtime_id runtime.id && matches lane.cli (cli_key_of_runtime runtime)
+      String.equal runtime_id runtime.id && matches lane.slots (cli_key_of_runtime runtime)
     | Cli_slot { runtime = None; _ } -> false)
 ;;
 
@@ -210,25 +209,33 @@ let resolve ~prompt ~answer_schemas registry =
     (match Registry.resolve_lane registry ~lane_id, decl.Runtime_schema.max_output_tokens with
      | Error (Registry.Exact_lane_unconfigured _), _ -> Error Lane_unconfigured
      | Error (Registry.Exact_lane_off _), _ -> Error Lane_off
-     | (Error (Registry.No_admitted_lane_slots _) | Ok { Registry.selected_slots = []; cli_slots = [] }), _ ->
+     | (Error (Registry.No_admitted_lane_slots _) | Ok { Registry.slots = [] }), _ ->
        Error No_admitted_slots
      | Ok _, None -> Error Reserve_undeclared
-     | Ok ({ Registry.selected_slots; cli_slots } as resolved), Some reserve ->
-       Result.bind (keys (http_key ~reserve) selected_slots) (fun http ->
-         Result.map
-           (fun cli ->
-              ( { question = { prompt; answer_schemas; max_output_tokens = reserve; thinking = decl.thinking }
-                ; http
-                ; cli
-                ; unadmitted = unadmitted registry
-                }
-              , resolved ))
-           (keys cli_key cli_slots)))
+     | Ok ({ Registry.slots = _ :: _ as slots } as resolved), Some reserve ->
+       let key = function
+         | Registry.Http slot -> http_key ~reserve slot
+         | Registry.Cli { runtime_id } -> cli_key runtime_id
+       in
+       Result.map
+         (fun slots ->
+            ( { question = { prompt; answer_schemas; max_output_tokens = reserve; thinking = decl.thinking }
+              ; slots
+              ; unadmitted = unadmitted registry
+              }
+            , resolved ))
+         (keys key slots))
 ;;
 
 let lane_held ~now (lane : Registry.resolved_lane) =
-  Option.is_some
-    (Runtime_exact_lane_backpressure.held_until
-       (Runtime_exact_lane_backpressure.order_at ~now lane)
-       ~cli:(Keeper_lane_cli_oneshot.order_slots_at ~now lane.cli_slots))
+  let order =
+    Runtime_candidate_standing.order_exact
+      ~now
+      ~quota_scope_of:Exact_lane_slots.quota_scope_of
+      ~candidate_backpressure_of:Exact_lane_slots.candidate_backpressure_of
+      (Exact_lane_slots.of_resolved_lane lane)
+  in
+  match order.Runtime_candidate_standing.walk, order.held with
+  | [], _ :: _ -> true
+  | [], [] | _ :: _, ([] | _ :: _) -> false
 ;;

@@ -21,7 +21,7 @@ type api_format =
 
 (* Whether a runtime of this format can be handed a JSON Schema to hold its
    answer to. Every exact-output call hands one over: an HTTP slot sends it in
-   the request, and a cli_slots id gets it through
+   the request, and an official client slot gets it through
    [Keeper_lane_cli_oneshot.run]. Every arm is listed so a new format has to be
    decided here. *)
 type output_schema_channel =
@@ -37,6 +37,30 @@ let api_format_output_schema_channel = function
   | Codex_app_server_runtime
   | Claude_code_runtime -> Holds_output_schema
   | Acp_runtime -> No_output_schema_channel
+;;
+
+type exact_slot_kind =
+  | Exact_http
+  | Exact_cli
+[@@deriving show, eq]
+
+(* Every arm is listed so a new format has to be decided here. A client
+   without an output-schema channel is still a CLI slot: the one-shot puts the
+   schema in the prompt and parses the reply strictly. *)
+let exact_slot_kind_of_api_format = function
+  | Messages_api
+  | Chat_completions_api
+  | Ollama_api
+  | Gemini_api
+  | Vertex_gemini_api -> Exact_http
+  | Codex_app_server_runtime
+  | Claude_code_runtime
+  | Acp_runtime -> Exact_cli
+;;
+
+let exact_slot_kind_key = function
+  | Exact_http -> "http"
+  | Exact_cli -> "cli"
 ;;
 
 (** Which vendor dialect an endpoint speaks. [protocol] names the request
@@ -645,7 +669,6 @@ type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool
   ; slot_ids : string list
-  ; cli_slot_ids : string list
   ; max_output_tokens : int option
   ; thinking : bool option
     (* [Some flag] sends [enable_thinking = flag] on every HTTP slot of this

@@ -29,16 +29,20 @@ type slot_history =
   ; mutable reversed_observations : (Exact_lane_run_registry.run * int * Observation.t) list
   }
 
-let slots_json ~owner ~current_http ~declared_http ~declared_cli ~runs =
-  match declared_http, declared_cli, runs with
-  | [], [], [] -> `List []
-  | (_ :: _, _, _) | ([], _ :: _, _) | ([], [], _ :: _) ->
+let transport_of_kind = function
+  | Runtime_schema.Exact_http -> Http
+  | Runtime_schema.Exact_cli -> Official_client
+
+let slots_json ~owner ~current_http ~declared ~runs =
+  match declared, runs with
+  | [], [] -> `List []
+  | (_ :: _, _) | ([], _ :: _) ->
   let lane_key = Runtime_schema.exact_lane_key owner in
-  let declared=List.map (fun id -> Http,id) declared_http
-    @ List.map (fun id -> Official_client,id) declared_cli in
+  let declared = List.map (fun (kind, id) -> transport_of_kind kind, id) declared in
   (* These records and tables belong to this call. The list alone determines
-     output order: declared HTTP, declared CLI, then first-seen historical
-     keys. Table iteration cannot reorder slots or same-key observations. *)
+     output order: the declared slots in file order, then first-seen
+     historical keys. Table iteration cannot reorder slots or same-key
+     observations. *)
   let histories = Slot_table.create (List.length declared) in
   let reversed_slots = ref [] in
   let history ~declared ((kind, slot_id) as key) =

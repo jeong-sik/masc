@@ -44,7 +44,7 @@ type judgment_source =
           AGENT_CORE receipt of that attempt, and completion matches them
           against the durable pre-dispatch binding. *)
   | Cli_lane_slot
-      (** A [cli_slots] official client the walk called answered as a
+      (** A CLI slot (an official client) the walk called answered as a
           one-shot. No AGENT_CORE attempt was allocated, so no receipt exists
           to name and none is invented: the slot id is the whole
           provenance. *)

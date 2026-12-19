@@ -494,7 +494,6 @@ let publish_thinking_lane ~binding ~thinking =
       [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Board_attention
         ; enabled = true
         ; slot_ids = [ target.target_ref ]
-        ; cli_slot_ids = []
         ; max_output_tokens = None
         ; thinking } ]
     snapshot

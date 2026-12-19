@@ -317,7 +317,6 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
            if
              String.equal key "enabled"
              || String.equal key "slots"
-             || String.equal key "cli_slots"
              || String.equal key "max_output_tokens"
              || String.equal key "thinking"
            then []
@@ -325,7 +324,7 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
              error
                (path ^ "." ^ key)
                (Printf.sprintf
-                  "unknown exact-output lane key %S; expected enabled, slots, cli_slots, \
+                  "unknown exact-output lane key %S; expected enabled, slots, \
                    max_output_tokens or thinking"
                   key))
         entries
@@ -336,9 +335,8 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
   let enabled_result = typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean ~default:true in
   let slots_result =
     match Otoml.find_opt tbl Fun.id [ "slots" ] with
-    (* Absent reads as empty, the same as [cli_slots] below. The lane's rule is
-       one slot across the two lists, refused further down; requiring the key
-       on top of that only made a CLI-only lane carry an empty one. *)
+    (* Absent reads as empty: an enabled lane is refused further down for
+       having no slot, and a disabled one may keep none. *)
     | None -> Ok []
     | Some value ->
       (try Ok (Otoml.get_array Otoml.get_string value) with
@@ -348,19 +346,6 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
               (path ^ ".slots")
               (Printf.sprintf
                  "exact-output lane slots must be an array of opaque strings; got %s"
-                 msg)))
-  in
-  let cli_slots_result =
-    match Otoml.find_opt tbl Fun.id [ "cli_slots" ] with
-    | None -> Ok []
-    | Some value ->
-      (try Ok (Otoml.get_array Otoml.get_string value) with
-       | Otoml.Type_error msg ->
-         Error
-           (error
-              (path ^ ".cli_slots")
-              (Printf.sprintf
-                 "exact-output lane cli_slots must be an array of runtime ids; got %s"
                  msg)))
   in
   let max_output_tokens_result =
@@ -401,15 +386,11 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
                  msg)))
   in
   let slots_result =
-    match slots_result, cli_slots_result, max_output_tokens_result, thinking_result with
-    | Error slot_errors, Error cli_errors, _, _ ->
-      Error (slot_errors @ cli_errors)
-    | Error slot_errors, Ok _, _, _ -> Error slot_errors
-    | Ok _, Error cli_errors, _, _ -> Error cli_errors
-    | Ok _, Ok _, Error budget_errors, _ -> Error budget_errors
-    | Ok _, Ok _, Ok _, Error thinking_errors -> Error thinking_errors
-    | Ok slots, Ok cli_slots, Ok max_output_tokens, Ok thinking ->
-      Ok (slots, cli_slots, max_output_tokens, thinking)
+    match slots_result, max_output_tokens_result, thinking_result with
+    | Error slot_errors, _, _ -> Error slot_errors
+    | Ok _, Error budget_errors, _ -> Error budget_errors
+    | Ok _, Ok _, Error thinking_errors -> Error thinking_errors
+    | Ok slots, Ok max_output_tokens, Ok thinking -> Ok (slots, max_output_tokens, thinking)
   in
   let* enabled = enabled_result in
   let* () =
@@ -446,32 +427,11 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
   | _ :: _, Error slot_errors -> Error (slot_errors @ unknown_key_errors)
   | _ :: _, Ok _ -> Error unknown_key_errors
   | [], (Error _ as error) -> error
-  | [], Ok ([], [], _, _) when enabled ->
+  | [], Ok ([], _, _) when enabled ->
     Error (error path "exact-output lane must have at least one slot")
-  | [], Ok (slot_ids, cli_slot_ids, max_output_tokens, thinking) ->
-    let rec validate_cli position seen = function
-      | [] -> Ok ()
-      | cli_id :: rest ->
-        if String.equal (String.trim cli_id) ""
-        then
-          Error
-            (error
-               (path ^ ".cli_slots")
-               (Printf.sprintf "cli slot %d must not be blank" position))
-        else if List.exists (String.equal cli_id) seen
-        then
-          Error
-            (error
-               (path ^ ".cli_slots")
-               (Printf.sprintf "cli slot %d duplicates %S" position cli_id))
-        else validate_cli (position + 1) (cli_id :: seen) rest
-    in
+  | [], Ok (slot_ids, max_output_tokens, thinking) ->
     let rec validate position seen = function
-      | [] ->
-        (match validate_cli 1 [] cli_slot_ids with
-         | Error _ as error -> error
-         | Ok () ->
-           Ok { Runtime_schema.owner; enabled; slot_ids; cli_slot_ids; max_output_tokens; thinking })
+      | [] -> Ok { Runtime_schema.owner; enabled; slot_ids; max_output_tokens; thinking }
       | slot_id :: rest ->
         if String.equal (String.trim slot_id) ""
         then

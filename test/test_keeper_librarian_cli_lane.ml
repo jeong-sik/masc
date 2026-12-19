@@ -38,10 +38,10 @@ let valid_working_context_json =
 ;;
 
 let publish_unreachable_lane ?(cli_only = false) ?(projection_refused = false)
-      ~cli_slot_ids ~source () =
+      ~official_clients ~source () =
   ignore
     (Fixture.publish_registry
-       ~cli_slot_ids
+       ~official_clients
        ~lane_id:"librarian_exact"
        ~slot_ids:(if cli_only then [] else [ "librarian-cli-unreachable" ])
        (Fixture.resolver_snapshot
@@ -141,7 +141,7 @@ let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
   Fixture.with_official_client_runtimes
   @@ fun () ->
   publish_unreachable_lane ~cli_only
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+    ~official_clients:[ Fixture.cli_primary_runtime ]
     ~source:"librarian cli fallback" ();
   let seen = ref None in
   let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt =
@@ -178,7 +178,7 @@ let test_domain_invalid_cli_answer_keeps_the_terminal () =
   Fixture.with_official_client_runtimes
   @@ fun () ->
   publish_unreachable_lane
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
+    ~official_clients:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
     ~source:"librarian cli invalid" ();
   let attempts = ref [] in
   let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
@@ -212,7 +212,7 @@ let test_domain_invalid_cli_answer_advances_to_valid_selection () =
   with_eio @@ fun ~sw:_ ~net ~clock ~base_path ->
   Fixture.with_official_client_runtimes @@ fun () ->
   publish_unreachable_lane
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
+    ~official_clients:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
     ~source:"librarian cli domain failover" ();
   let attempts = ref [] in
   let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
@@ -235,7 +235,7 @@ let test_projection_refusal_tries_cli_slots () =
   with_eio @@ fun ~sw:_ ~net ~clock ~base_path ->
   Fixture.with_official_client_runtimes @@ fun () ->
   publish_unreachable_lane ~projection_refused:true
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
+    ~official_clients:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
     ~source:"librarian projection refusal" ();
   let attempts = ref [] in
   let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
@@ -259,7 +259,7 @@ let test_projection_refusal_survives_failed_cli_slots () =
   with_eio @@ fun ~sw:_ ~net ~clock ~base_path ->
   Fixture.with_official_client_runtimes @@ fun () ->
   publish_unreachable_lane ~projection_refused:true
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+    ~official_clients:[ Fixture.cli_primary_runtime ]
     ~source:"librarian projection refusal without a valid CLI answer" ();
   let attempts = ref [] in
   let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
@@ -293,7 +293,7 @@ let test_domain_failure_kind_survives_failed_cli_slot () =
   in
   ignore
     (Fixture.publish_registry
-       ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+       ~official_clients:[ Fixture.cli_primary_runtime ]
        ~lane_id:"librarian_exact"
        ~slot_ids:[ "librarian-domain-invalid" ]
        (Fixture.resolver_snapshot
@@ -331,7 +331,7 @@ let test_invalid_provider_response_runs_cli ?(requires_token_measurement = false
   in
   ignore
     (Fixture.publish_registry
-       ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+       ~official_clients:[ Fixture.cli_primary_runtime ]
        ~lane_id:"librarian_exact"
        ~slot_ids:[ "librarian-invalid-provider-response" ]
        (Fixture.resolver_snapshot
@@ -406,7 +406,7 @@ let test_a_failed_pass_names_the_last_slot_it_asked () =
   let missing = "librarian.missing-runtime" in
   publish_unreachable_lane
     ~cli_only:true
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime; missing ]
+    ~official_clients:[ Fixture.cli_primary_runtime; missing ]
     ~source:"librarian names the slot it asked"
     ();
   let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ = Ok "{}" in
@@ -439,7 +439,7 @@ let test_a_pass_that_asked_no_slot_names_none () =
   Fixture.with_official_client_runtimes @@ fun () ->
   publish_unreachable_lane
     ~cli_only:true
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+    ~official_clients:[ Fixture.cli_primary_runtime ]
     ~source:"librarian asks no slot"
     ();
   let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
@@ -463,7 +463,7 @@ let test_cli_prompt_drift_is_not_reported_as_no_cli_declaration () =
   @@ fun () ->
   publish_unreachable_lane
     ~cli_only:true
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+    ~official_clients:[ Fixture.cli_primary_runtime ]
     ~source:"librarian cli prompt drift"
     ();
   let calls = ref 0 in
@@ -503,7 +503,7 @@ let test_complete_domain_rejection_reaches_http_successor () =
   let second = Fixture.start_server ~sw ~net ~clock
     (Fixture.Reply (Fixture.openai_response valid_working_context_json)) in
   ignore (Fixture.publish_registry
-    ~cli_slot_ids:[ Fixture.cli_primary_runtime ] ~lane_id:"librarian_exact"
+    ~official_clients:[ Fixture.cli_primary_runtime ] ~lane_id:"librarian_exact"
     ~slot_ids:[ "librarian-domain-rejection"; "librarian-http-successor" ]
     (Fixture.resolver_snapshot ~source:"librarian HTTP successor control"
        ~body_timeouts:[ "librarian-domain-rejection", 1.0 ]

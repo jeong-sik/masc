@@ -181,13 +181,16 @@ let slot_visit
              stopped ))
 ;;
 
-let rec slot_visits ~http ~cli = function
-  | [] -> Ok (List.rev http, List.rev cli)
+let rec slot_visits visits = function
+  | [] -> Ok (List.rev visits)
   | passed :: rest ->
     let* visit = slot_visit passed in
-    (match visit with
-     | Exact_lane_slot_visit.Http_visit seen -> slot_visits ~http:(seen :: http) ~cli rest
-     | Exact_lane_slot_visit.Cli_visit seen -> slot_visits ~http ~cli:(seen :: cli) rest)
+    let entry : string * Visit.unanswered =
+      match visit with
+      | Exact_lane_slot_visit.Http_visit (id, seen) -> id, Visit.Http seen
+      | Exact_lane_slot_visit.Cli_visit (id, seen) -> id, Visit.Cli seen
+    in
+    slot_visits (entry :: visits) rest
 ;;
 
 let stop_detail : (Librarian_answer.rejection, no_callback_error) Exact_lane_slots.stop -> string =
@@ -211,36 +214,31 @@ let stop_detail : (Librarian_answer.rejection, no_callback_error) Exact_lane_slo
    size fact under this question was not called, and its fact is its
    outcome. Any other is found among the visits by its id; one the walk did
    not reach has none. *)
-let outcomes (lane : Lane.t) ~known ~http ~cli =
+let outcomes (lane : Lane.t) ~known ~visits =
   let replay fact : Librarian_slot_outcome.unanswered = Refused (Sized fact) in
   let not_called : Librarian_slot_outcome.unanswered = Silent Not_called in
-  let outcome visits visit =
-    Librarian_bottom_laws.fill Lane.equal_slot_key replay not_called known
-      (fun (key : Lane.slot_key) ->
-        List.find_map
-          (fun (id, seen) ->
-             if String.equal id key.id then Some (Visit.classify_unanswered (visit seen)) else None)
-          visits)
-  in
-  List.map (outcome http (fun seen -> Visit.Http seen)) lane.http
-  @ List.map (outcome cli (fun seen -> Visit.Cli seen)) lane.cli
+  List.map
+    (Librarian_bottom_laws.fill Lane.equal_slot_key replay not_called known
+       (fun (key : Lane.slot_key) ->
+         List.find_map
+           (fun (id, visit) ->
+              if String.equal id key.id then Some (Visit.classify_unanswered visit) else None)
+           visits))
+    lane.slots
 ;;
 
 (* §7.4 「묻기는 bottom 을 받는다」: the slots with a size fact under the
    question's id are left out of the walk, HTTP and CLI alike. With none
    left, nothing is called and the facts are the result. *)
 let to_call (lane : Lane.t) ~known (resolved : Registry.resolved_lane) : Registry.resolved_lane =
-  let unknown keys =
-    Librarian_bottom_laws.call_list Lane.equal_slot_key known keys
+  let unknown =
+    Librarian_bottom_laws.call_list Lane.equal_slot_key known lane.slots
     |> List.map (fun (key : Lane.slot_key) -> key.id)
   in
-  let http = unknown lane.http in
-  let cli = unknown lane.cli in
-  { selected_slots =
+  { slots =
       List.filter
-        (fun (slot : Registry.selected_slot) -> List.exists (String.equal slot.slot_id) http)
-        resolved.selected_slots
-  ; cli_slots = List.filter (fun id -> List.exists (String.equal id) cli) resolved.cli_slots
+        (fun slot -> List.exists (String.equal (Registry.lane_slot_id slot)) unknown)
+        resolved.slots
   }
 ;;
 
@@ -282,8 +280,8 @@ let walk_lane env ~(lane : Lane.t) ~resolved ~known ~schema ~asked text =
       { slot = _; value = Exact_lane_slots.Cli_answered { runtime_id; accepted }; passed = _ } ->
     Ok (Lane_answered { slot = runtime_id; answer = accepted })
   | Exact_lane_walk.Exhausted { passed; standing = _ } ->
-    let* http, cli = slot_visits ~http:[] ~cli:[] passed in
-    Ok (Lane_unanswered (outcomes lane ~known ~http ~cli))
+    let* visits = slot_visits [] passed in
+    Ok (Lane_unanswered (outcomes lane ~known ~visits))
   | Exact_lane_walk.Stopped { slot = _; stop; passed = _ } ->
     Error (Failed (Flow_stopped, stop_detail stop))
 ;;

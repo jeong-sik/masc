@@ -45,11 +45,11 @@ let project lanes =
   let json = Dashboard_gate.dashboard_json ~base_path:root ~limit:10 ~window_minutes:60 in
   Yojson.Safe.Util.(json |> member "hitl" |> member "judge_lane")
 
-let lane slot_ids cli_slot_ids : Runtime_schema.exact_output_lane_decl =
+let lane slot_ids official_clients : Runtime_schema.exact_output_lane_decl =
   { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (Masc.Hitl_summary_worker.lane_id))
   ; enabled = true
   ; slot_ids
-  ; cli_slot_ids
+  ; official_clients
   ; max_output_tokens = Some 4_096; thinking = None
   }
 

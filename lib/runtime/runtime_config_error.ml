@@ -45,9 +45,9 @@ type exact_slot_body_deadline_gap =
   }
 
 (* What rule 3 left out of a loaded file: every gap, and the exact lanes
-   those gaps emptied -- a lane whose every slot is a gap and that declares
-   no cli_slots. Such a lane is unavailable on its own; the other lanes
-   still publish. *)
+   those gaps emptied -- a lane whose every slot is a gap. A CLI slot is
+   never a gap, so a lane holding one is never emptied. Such a lane is
+   unavailable on its own; the other lanes still publish. *)
 type exact_slot_degradation =
   { gaps : exact_slot_body_deadline_gap list
   ; emptied_lane_ids : string list
@@ -60,24 +60,17 @@ type thinking_request_refusal =
   ; reason : string
   }
 
-(* One declared [cli_slots] entry that resolves to a configured runtime the
-   CLI tail cannot call: a provider-dispatched (HTTP / [Agent_core]) one, or
-   an official client whose binding declares no seats.
-   [Keeper_lane_cli_oneshot.run] (the sole consumer of every lane's
-   [cli_slots]) requires an official client and starts one client process
-   per call, so this is a load-time gap of the same shape as
-   [exact_slot_body_deadline_gap] but a different rule: that one is about a
-   missing timeout key, this one is about the runtime kind. See
-   [exact_lane_cli_slot_gaps]. *)
-type exact_lane_cli_slot_unservable_reason =
-  | Not_an_official_client
-  | Seats_undeclared
-
-type exact_lane_cli_slot_unservable =
+(* One declared [slots] entry that names an official client whose binding
+   declares no seats. [Keeper_lane_cli_oneshot.run] starts one client process
+   per call and no provider stops an overflow, so the lane walks a CLI slot
+   only by its declared seats. A load-time gap of the same shape as
+   [exact_slot_body_deadline_gap] under a different rule: that one is about
+   an HTTP slot's missing timeout key, this one about a CLI slot's seats. See
+   [exact_lane_cli_slot_seat_gaps]. *)
+type exact_lane_cli_slot_seats_undeclared =
   { owner : Runtime_schema.exact_lane_owner
   ; slot_id : string
   ; provider_id : string
-  ; reason : exact_lane_cli_slot_unservable_reason
   }
 
 type spare_lane_refusal =
@@ -123,7 +116,7 @@ type load_failure =
   | Official_client_seats_disagree of Runtime_official_client_seats.disagreement list
   | Thinking_requests_inadmissible of thinking_request_refusal list
   | Exact_slot_body_deadlines_absent of exact_slot_body_deadline_gap list
-  | Exact_lane_cli_slot_unservable of exact_lane_cli_slot_unservable
+  | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
 (* A dangling reference is an operator typo, and unlike every other drop reason
    it is not survivable by ignoring the binding: the runtime the operator
    declared simply does not exist, and nothing downstream will say so unless the
@@ -366,23 +359,9 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (gaps
        |> List.map (fun gap -> "  " ^ exact_slot_body_deadline_gap_to_string gap)
        |> String.concat "\n")
-  | Exact_lane_cli_slot_unservable
-      { owner; slot_id; provider_id; reason = Not_an_official_client } ->
+  | Exact_lane_cli_slot_seats_undeclared { owner; slot_id; provider_id } ->
     Printf.sprintf
-      "%s: [%s].cli_slots entry %S is provider %S, \
-       dispatched over HTTP rather than an official-client CLI; cli_slots \
-       dispatches through the official-client CLI alone \
-       (Keeper_lane_cli_oneshot), so move this id to slots or replace it with \
-       an official-client runtime (protocol = \"claude-code\" / \
-       \"codex-app-server\" / \"acp\")"
-      config_path
-      (Runtime_schema.exact_lane_table_name owner)
-      slot_id
-      provider_id
-  | Exact_lane_cli_slot_unservable
-      { owner; slot_id; provider_id; reason = Seats_undeclared } ->
-    Printf.sprintf
-      "%s: [%s].cli_slots entry %S is an official client of provider %S \
+      "%s: [%s].slots entry %S is an official client of provider %S \
        whose binding declares no %s. Each call starts a client process on \
        this machine and nothing stops an overflow, so an Exact lane runs a \
        CLI slot only within its declared seats: add %s = <seats> to the \
@@ -422,5 +401,5 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Official_client_seats_disagree _
   | Thinking_requests_inadmissible _
   | Exact_slot_body_deadlines_absent _
-  | Exact_lane_cli_slot_unservable _ -> to_diagnostic_text ~config_path failure
+  | Exact_lane_cli_slot_seats_undeclared _ -> to_diagnostic_text ~config_path failure
 ;;

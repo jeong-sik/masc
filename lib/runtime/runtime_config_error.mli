@@ -56,7 +56,7 @@ type exact_slot_body_deadline_gap =
 type exact_slot_degradation =
   { gaps : exact_slot_body_deadline_gap list
   ; emptied_lane_ids : string list
-        (** Lanes whose every slot is a gap and that declare no cli_slots.
+        (** Lanes whose every slot is a gap. A CLI slot is never a gap.
             Each is unavailable on its own; the other lanes still publish. *)
   }
 
@@ -74,29 +74,16 @@ type thinking_request_refusal =
     {!Llm_provider.Complete_common.request_admission} refuses. [reason] is
     admission's own account. *)
 
-type exact_lane_cli_slot_unservable_reason =
-  | Not_an_official_client
-      (** The runtime is dispatched over HTTP ([Agent_core]). *)
-  | Seats_undeclared
-      (** An official client whose binding declares no [max-concurrent]. Each
-          call starts a client process on this machine and no provider stops
-          an overflow, so an Exact lane walks a CLI slot only by its declared
-          seats. Only [cli_slots] entries are held to this. *)
-
-type exact_lane_cli_slot_unservable =
+type exact_lane_cli_slot_seats_undeclared =
   { owner : Runtime_schema.exact_lane_owner
   ; slot_id : string
   ; provider_id : string
-  ; reason : exact_lane_cli_slot_unservable_reason
   }
-(** One [\[runtime.exact_output_lanes.<lane>\]] [cli_slots] entry that names a
-    configured runtime the CLI tail cannot call. Every lane's [cli_slots]
-    dispatches through {!Keeper_lane_cli_oneshot.run} alone, which requires
-    {!Runtime_execution.Official_client} and hands the client an output
-    schema on every call; an id that resolves to nothing instead is
-    {!Reference_unresolved}, not this. An official client with no schema
-    channel is also refused when its runtime id appears in [slots];
-    catalog-only [slots] ids remain catalog-owned. *)
+(** One [\[runtime.exact_output_lanes.<lane>\]] [slots] entry that names an
+    official client whose binding declares no [max-concurrent]. Each call
+    starts a client process on this machine and no provider stops an
+    overflow, so an Exact lane walks a CLI slot only by its declared seats.
+    An id that resolves to nothing is {!Reference_unresolved}, not this. *)
 
 (** Why [\[runtime\].spare] names nothing an operator Keeper turn can walk.
     The spare is looked up among the declared [\[runtime.lanes\]] first, so
@@ -161,7 +148,7 @@ type load_failure =
           A gap the file already has does not refuse the save; a load keeps
           every gap as degraded state ({!exact_slot_degradation}) and the
           exact-output registry leaves those slots out. *)
-  | Exact_lane_cli_slot_unservable of exact_lane_cli_slot_unservable
+  | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
       (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract
           {!drop_reason} keeps one level down. [Toml_unparsable] is the one case

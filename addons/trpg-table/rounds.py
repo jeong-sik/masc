@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import assert_never
+from typing import TypeAlias, assert_never
 
 from rules import Range, Ruleset, Tracks
 
@@ -44,7 +44,9 @@ class HeldBack:
     seat: str
 
 
-type Taken = Rolled | HeldBack
+# TypeAlias, not a type statement: the Rocq comparison tests import this module under the verifier
+# image's Python 3.11 (proofs/verify.sh), which reads no type statement.
+Taken: TypeAlias = Rolled | HeldBack
 
 
 class Decision(Enum):

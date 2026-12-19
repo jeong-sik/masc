@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import assert_never
+from typing import TypeAlias, assert_never
 
 from endings import Ending, Then, ending_of_json, ending_to_json, then_of
 from records import LogError
@@ -136,7 +136,9 @@ class HeldBack:
     """The operator's seat did nothing this round."""
 
 
-type Taken = Chose | HeldBack
+# TypeAlias, not a type statement: the Rocq comparison tests import this module under the verifier
+# image's Python 3.11 (proofs/verify.sh), which reads no type statement.
+Taken: TypeAlias = Chose | HeldBack
 
 
 @dataclass(frozen=True, slots=True)

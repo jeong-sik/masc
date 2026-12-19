@@ -1,0 +1,125 @@
+module L = Outside_text_laws
+module D = Keeper_tool_descriptor
+module V = Keeper_tool_effect_vocabulary
+module Channel = Keeper_continuation_channel
+
+type 'a known = 'a V.known =
+  | Before_call of 'a
+  | At_handler
+
+type t = V.t =
+  | Known of
+      { effect_kind : L.effect_kind known
+      ; writers : Outside_text_writer.identity list known
+      }
+  | Unresolved
+
+let known effect_kind writers = Known { effect_kind = Before_call effect_kind; writers }
+let nothing = Before_call []
+let unknown = Before_call [ L.Unknown_writer ]
+let workspace = Before_call [ L.Workspace ]
+
+let sandbox_network = function
+  | Keeper_types_profile_sandbox.Network_none -> L.Network_none
+  | Keeper_types_profile_sandbox.Network_inherit -> L.Network_inherit
+  | Keeper_types_profile_sandbox.Network_policy -> L.Network_policy
+;;
+
+let of_call ~network_mode (descriptor : D.t) input =
+  let name = descriptor.D.internal_name in
+  match descriptor.D.runtime_handler with
+  | D.Tool_lane_addon (_ : Lane_addon_tool_export.t) -> known L.Writes_outside unknown
+  | D.Tool_execute ->
+    known L.Runs_code
+      (Before_call (L.command_writers (Option.map sandbox_network network_mode)))
+  | D.Tool_search_files | D.Tool_read_file -> known L.Within workspace
+  | D.Tool_edit_file | D.Tool_write_file | D.Tool_ide_annotate -> known L.Persists nothing
+  | D.Tool_lane_status | D.Tool_tools_list | D.Tool_capability_search
+  | D.Tool_context_status | D.Tool_skill_validate | D.Tool_identity_link ->
+    known L.Within nothing
+  | D.Tool_peer_artifact -> V.peer_artifact input
+  (* The blob store keeps no producer of a file. *)
+  | D.Tool_artifact_read -> known L.Within unknown
+  | D.Tool_artifact_draft -> V.artifact_draft input
+  | D.Tool_artifact_publish -> known L.Posts_elsewhere nothing
+  | D.Tool_skill_publish | D.Tool_skill_update | D.Tool_memory_retract
+  | D.Tool_memory_write | D.Tool_constitution_write | D.Tool_constitution_remove
+  | D.Tool_masc_fusion_decision ->
+    known L.Persists nothing
+  | D.Tool_workspace_memory_read | D.Tool_memory_search | D.Tool_memory_select
+  | D.Tool_constitution_read | D.Tool_wiki_search | D.Tool_wiki_read
+  | D.Tool_masc_fusion_status ->
+    known L.Within unknown
+  (* Each message of a thread read carries its writer. *)
+  | D.Tool_surface_read -> known L.Within At_handler
+  | D.Tool_surface_post | D.Tool_surface_react | D.Tool_surface_slack_session ->
+    Known { effect_kind = At_handler; writers = nothing }
+  (* A new thread is a new conversation. *)
+  | D.Tool_surface_start_thread -> known L.Posts_elsewhere nothing
+  | D.Tool_voice_dispatch -> V.voice name
+  | D.Tool_task_dispatch -> V.task name
+  | D.Tool_board_dispatch -> V.board name
+  | D.Tool_masc_task_dispatch -> V.masc_task name
+  | D.Tool_masc_plan_dispatch -> V.plan name
+  | D.Tool_masc_run_dispatch -> V.run name
+  | D.Tool_masc_agent_dispatch -> V.agent name
+  | D.Tool_masc_workspace_dispatch -> V.workspace name
+  | D.Tool_masc_misc_dispatch -> V.misc descriptor input
+  | D.Tool_web_search -> V.web_search
+  | D.Tool_web_fetch -> V.web_fetch
+  | D.Tool_browser_tabs | D.Tool_browser_read -> V.browser_read
+  | D.Tool_browser_session -> V.browser_session
+  | D.Tool_browser_goto -> V.browser_goto
+  | D.Tool_browser_act -> V.browser_act input
+  | D.Tool_browser_interact -> V.browser_interact
+  | D.Tool_masc_agent_timeline_dispatch -> V.agent_timeline name
+  | D.Tool_masc_schedule_dispatch -> V.schedule name
+  | D.Tool_keeper_fork_dispatch -> V.fork name
+  | D.Tool_keeper_check_dispatch -> V.check name
+  | D.Tool_keeper_job_dispatch -> V.job name
+  (* A language server bounded to the sandbox root. *)
+  | D.Tool_keeper_code_query_dispatch -> known L.Runs_code workspace
+  (* The awaited call's writers. *)
+  | D.Tool_receipt_wait -> known L.Within At_handler
+  | D.Tool_masc_keeper_dispatch -> V.keeper name
+  (* The panel's answer comes back later as a Board post. *)
+  | D.Tool_masc_fusion_dispatch -> known L.Sends_to_network nothing
+  | D.Tool_masc_file_dispatch -> V.file name
+  | D.Tool_masc_wiki_dispatch -> V.wiki name
+  | D.Tool_masc_local_runtime_dispatch -> V.local_runtime name
+  (* A sandbox image, and the operator's vision model reading it. *)
+  | D.Tool_analyze_image | D.Tool_read_image -> known L.Within workspace
+  (* The operator's image model, and a renderer on the host. *)
+  | D.Tool_generate_image | D.Tool_music_render -> known L.Within nothing
+;;
+
+let same_thread a b = Option.equal String.equal a b
+
+let post_effect ~continuation target =
+  let answers_here = function
+    | true -> L.Answers_here
+    | false -> L.Posts_elsewhere
+  in
+  match target, (continuation : Channel.t option) with
+  | Keeper_surface_post.To_native (_ : Keeper_native_origin_reply.t), (_ : Channel.t option) ->
+    L.Answers_here
+  | Keeper_surface_post.To_dashboard, Some (Channel.Dashboard { thread_id = (_ : string) }) ->
+    L.Answers_here
+  | ( Keeper_surface_post.To_slack
+        { channel_id; thread_ts; blocks = (_ : Keeper_surface_post.rich_block list option) }
+    , Some (Channel.Slack here) ) ->
+    answers_here (String.equal channel_id here.channel_id && same_thread thread_ts here.thread_ts)
+  | Keeper_surface_post.To_discord { channel_id }, Some (Channel.Discord here) ->
+    answers_here (String.equal channel_id here.channel_id)
+  | ( ( Keeper_surface_post.To_dashboard
+      | Keeper_surface_post.To_slack _
+      | Keeper_surface_post.To_discord _ )
+    , ( Some
+          ( Channel.Dashboard _ | Channel.Discord _ | Channel.Slack _ | Channel.Telegram _
+          | Channel.Imessage _ | Channel.Gate _ | Channel.Keeper _ | Channel.Unrouted _ )
+      | None ) ) ->
+    L.Posts_elsewhere
+;;
+
+let attached_service = known L.Writes_outside unknown
+let control = known L.Within nothing

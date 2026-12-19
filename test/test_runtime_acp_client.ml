@@ -7598,7 +7598,7 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
            Runtime_acp_client.Native_tool
              { name = Some "read_file"
              ; kind = Some Runtime_acp_client.Tool_read
-             ; locations = [ "/tmp/a" ]
+             ; read_paths = Some [ "/tmp/a" ]
              }
        });
   on_acp_event
@@ -8334,7 +8334,7 @@ for line in sys.stdin:
              (Runtime_acp_client.Native_tool
                 { name = Some "read_file"
                 ; kind = Some Runtime_acp_client.Tool_read
-                ; locations = [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
+                ; read_paths = Some [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
                 })
        });
   check int "schema read downgraded to Native_tool on Tool_call_updated trips fence" 1 !none_fenced;
@@ -8361,7 +8361,7 @@ for line in sys.stdin:
              (Runtime_acp_client.Native_tool
                 { name = Some "read_file"
                 ; kind = Some Runtime_acp_client.Tool_read
-                ; locations = [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
+                ; read_paths = Some [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
                 })
        });
   check int "late duplicate update does not record duplicate native action" 1 !escalated_native_actions;

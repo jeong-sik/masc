@@ -538,7 +538,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
             ? html`
                 <header className="kp-files-file-head kp-shared-file-head mono" data-testid="files-open-path">
                   <span>${sharedDisplayPath(openShared.storage, openShared.directory, openShared.name)}</span>
-                  <span className="kp-shared-badge">공유 스토리지</span>
+                  <span className="kp-pill">공유 스토리지</span>
                 </header>
                 <div className="kp-files-note" role="alert" data-testid="files-shared-revoked">
                   이 공유 스토리지의 접근 권한이 회수되었거나 확인되지 않아요.
@@ -548,7 +548,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
             ? html`
                 <header className="kp-files-file-head kp-shared-file-head mono" data-testid="files-open-path">
                   <span>${sharedDisplayPath(openShared.storage, openShared.directory, openShared.name)}</span>
-                  <span className="kp-shared-badge">공유 스토리지</span>
+                  <span className="kp-pill">공유 스토리지</span>
                 </header>
                 ${sharedFile.kind === 'loading' && html`<p className="kp-files-note" role="status">읽는 중…</p>`}
                 ${sharedFile.kind === 'failed' && html`

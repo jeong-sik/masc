@@ -63,7 +63,7 @@ export function KeeperAddonChips({ addons, slots, size = 'sm' }: KeeperAddonChip
       ${shown.map((addon) => html`
         <span
           key=${addon.installationId}
-          className="kp-addon-chip"
+          className="kp-addon-mark"
           data-addon=${addon.installationId}
           data-declaration=${addon.declaration}
           title=${keeperAddonSays(addon)}

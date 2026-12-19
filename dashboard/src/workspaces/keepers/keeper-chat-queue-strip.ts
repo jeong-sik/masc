@@ -205,12 +205,12 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                 </span>
                 ${!isExpanded && firstPreview && html`
                   <span className="kp-queue-summary-preview" title=${firstPreview}>
-                    <span className="kp-queue-next-tag mono">#1</span>
+                    <span className="kp-pill kp-queue-next" data-tone="brass">#1</span>
                     ${firstPreview}
                   </span>
                 `}
                 ${!isExpanded && queuedOps.length > 1 && html`
-                  <span className="kp-queue-more-badge mono">+${queuedOps.length - 1}</span>
+                  <span className="kp-pill kp-queue-more">+${queuedOps.length - 1}</span>
                 `}
               </button>
             `
@@ -223,7 +223,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
         <div className="kp-queue-header-right">
           ${oldestAge && html`
             <span
-              className="kp-queue-meta-pill mono"
+              className="kp-pill"
               title="채팅 대기열에서 가장 오래 기다린 항목의 경과 시간"
             >
               최장 ${oldestAge}

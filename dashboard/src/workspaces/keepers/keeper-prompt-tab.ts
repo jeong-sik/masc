@@ -335,7 +335,7 @@ function TurnTimeline({
           ${(loadingMore || nextLimit !== null) && html`
             <button
               type="button"
-              className="kpt-filter-pill"
+              className="btn-ghost btn-sm"
               data-testid="keeper-prompt-load-more"
               disabled=${loadingMore}
               onClick=${onLoadMore}
@@ -390,10 +390,10 @@ function TurnTimeline({
               aria-selected=${isSelected ? 'true' : 'false'}
               data-testid="keeper-prompt-turn-chip"
               data-turn-ref=${t.turnRef}
-              className=${`kpt-turn-chip ${isSelected ? 'is-selected' : ''} ${isBase ? 'is-base' : ''} ${t.indexEntry === null ? 'is-uncaptured' : ''}`}
+              className=${`kpt-turn-option ${isSelected ? 'is-selected' : ''} ${isBase ? 'is-base' : ''} ${t.indexEntry === null ? 'is-uncaptured' : ''}`}
               onClick=${() => onSelectTurn(t.turnRef)}
             >
-              <div className="kpt-turn-chip-top">
+              <div className="kpt-turn-option-top">
                 <span className="kpt-turn-num">#${t.absoluteTurn}</span>
                 <span className="kpt-turn-time">${formatShortTime(t.ts)}</span>
               </div>
@@ -625,35 +625,35 @@ function Blocks({
   return html`
     <div className="kpt-stack-col">
       <div className="kpt-filter-row" role="group" aria-label="블록 필터">
-        <button type="button" className=${`kpt-filter-pill ${activeFilter === 'all' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('all')}>
+        <button type="button" className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'all' ? 'true' : 'false'} onClick=${() => onChangeFilter('all')}>
           전체 (${capture.blocks.length})
         </button>
         <button
           type="button"
           data-testid="keeper-prompt-filter-memory"
-          className=${`kpt-filter-pill ${activeFilter === 'memory' ? 'is-active' : ''}`}
+          className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'memory' ? 'true' : 'false'}
           onClick=${() => onChangeFilter('memory')}
         >
           기억·회상 (${memCount})
         </button>
-        <button type="button" className=${`kpt-filter-pill ${activeFilter === 'system' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('system')}>
+        <button type="button" className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'system' ? 'true' : 'false'} onClick=${() => onChangeFilter('system')}>
           System prompt
         </button>
-        <button type="button" className=${`kpt-filter-pill ${activeFilter === 'extra' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('extra')}>
+        <button type="button" className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'extra' ? 'true' : 'false'} onClick=${() => onChangeFilter('extra')}>
           추가 맥락
         </button>
         ${indexDelta !== null && html`
           <button
             type="button"
             data-testid="keeper-prompt-filter-changed"
-            className=${`kpt-filter-pill ${activeFilter === 'changed' ? 'is-active' : ''}`}
+            className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'changed' ? 'true' : 'false'}
             onClick=${() => onChangeFilter('changed')}
           >
             변경됨만 (${changedCount})
           </button>
         `}
         ${indexDelta !== null && indexDelta.removed > 0 && html`
-          <button type="button" className="kpt-filter-pill" onClick=${onOpenDiff}>
+          <button type="button" className="btn-ghost btn-sm" onClick=${onOpenDiff}>
             제거된 블록 ${indexDelta.removed}개 보기 →
           </button>
         `}
@@ -755,21 +755,21 @@ function TurnRecordBlocks({
         <span className="kpt-note">
           프롬프트 캡처 이전 턴이라 블록 본문은 저장되지 않았고, Turn Record 에 남은 블록 크기·다이제스트 목록을 표시해요.
         </span>
-        <button type="button" className="kpt-filter-pill" onClick=${onOpenSystem}>
+        <button type="button" className="btn-ghost btn-sm" onClick=${onOpenSystem}>
           System prompt 보기 →
         </button>
-        <button type="button" className="kpt-filter-pill" onClick=${onOpenProvider}>
+        <button type="button" className="btn-ghost btn-sm" onClick=${onOpenProvider}>
           Provider 요청 보기 →
         </button>
       </div>
       <div className="kpt-filter-row" role="group" aria-label="블록 필터">
-        <button type="button" className=${`kpt-filter-pill ${activeFilter === 'all' ? 'is-active' : ''}`} onClick=${() => onChangeFilter('all')}>
+        <button type="button" className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'all' ? 'true' : 'false'} onClick=${() => onChangeFilter('all')}>
           전체 (${blocks.length})
         </button>
         <button
           type="button"
           data-testid="keeper-prompt-filter-memory"
-          className=${`kpt-filter-pill ${activeFilter === 'memory' ? 'is-active' : ''}`}
+          className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'memory' ? 'true' : 'false'}
           onClick=${() => onChangeFilter('memory')}
         >
           기억·회상 (${memCount})
@@ -778,14 +778,14 @@ function TurnRecordBlocks({
           <button
             type="button"
             data-testid="keeper-prompt-filter-changed"
-            className=${`kpt-filter-pill ${activeFilter === 'changed' ? 'is-active' : ''}`}
+            className="btn-ghost btn-sm" aria-pressed=${activeFilter === 'changed' ? 'true' : 'false'}
             onClick=${() => onChangeFilter('changed')}
           >
             변경됨만 (${changedCount})
           </button>
         `}
         ${diffVsPrev !== null && diffVsPrev.removed.length > 0 && html`
-          <button type="button" className="kpt-filter-pill" onClick=${onOpenDiff}>
+          <button type="button" className="btn-ghost btn-sm" onClick=${onOpenDiff}>
             제거된 블록 ${diffVsPrev.removed.length}개 보기 →
           </button>
         `}
@@ -1031,7 +1031,7 @@ function PromptDiffView({
         ${diff.summary.blocks_unchanged > 0 && html`
           <button
             type="button"
-            className="kpt-filter-pill"
+            className="btn-ghost btn-sm"
             onClick=${() => setShowUnchanged((v) => !v)}
           >
             ${showUnchanged ? '동일 블록 숨기기' : `동일 블록 ${diff.summary.blocks_unchanged}개 표시`}
@@ -1171,7 +1171,7 @@ function ProviderSystemPromptFallback({
             <div>
               <button
                 type="button"
-                className="kpt-filter-pill"
+                className="btn-ghost btn-sm"
                 data-testid="keeper-prompt-system-fallback-retry"
                 onClick=${handleRetry}
               >
@@ -1546,7 +1546,7 @@ export function KeeperPromptView({
               ${providerObs.kind === 'value' && html`
                 <button
                   type="button"
-                  className="kpt-filter-pill"
+                  className="btn-ghost btn-sm"
                   data-testid="keeper-prompt-open-provider"
                   onClick=${() => setView('provider')}
                 >

@@ -20,18 +20,18 @@
   border-inline-start: 1px solid var(--line-1);
 }
 
-.kp-channel-chip {
+.kp-channel-mark {
   display: inline-flex;
   flex: none;
 }
 
 /* Not set up to run: the binding stays, so the mark stays and fades. */
-.kp-channel-chip[data-connection="offline"] {
+.kp-channel-mark[data-connection="offline"] {
   opacity: 0.4;
 }
 
-.kp-channel-chip[data-connection="unavailable"],
-.kp-channel-chip[data-connection="disconnected"],
-.kp-channel-chip[data-connection="stale"] {
+.kp-channel-mark[data-connection="unavailable"],
+.kp-channel-mark[data-connection="disconnected"],
+.kp-channel-mark[data-connection="stale"] {
   color: var(--warn);
 }

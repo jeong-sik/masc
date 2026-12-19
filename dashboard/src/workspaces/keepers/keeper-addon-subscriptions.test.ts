@@ -201,7 +201,7 @@ function renderRoster(items: readonly KeeperRosterItem[]) {
 
 /** Each mark as [installation id, what the list states of its declaration, the category its glyph draws]. */
 function chipsOf(root: Element | null): readonly (readonly (string | null)[])[] {
-  return [...(root?.querySelectorAll('.kp-addon-chip') ?? [])].map((chip) => [
+  return [...(root?.querySelectorAll('.kp-addon-mark') ?? [])].map((chip) => [
     chip.getAttribute('data-addon'),
     chip.getAttribute('data-declaration'),
     chip.querySelector('.lane-addon-category-glyph')?.getAttribute('data-category-glyph') ?? null,
@@ -209,7 +209,7 @@ function chipsOf(root: Element | null): readonly (readonly (string | null)[])[] 
 }
 
 const titlesOf = (root: Element | null): readonly string[] =>
-  [...(root?.querySelectorAll('.kp-addon-chip') ?? [])].map((chip) => chip.getAttribute('title') ?? '')
+  [...(root?.querySelectorAll('.kp-addon-mark') ?? [])].map((chip) => chip.getAttribute('title') ?? '')
 
 function renderHeader(name: string) {
   return render(
@@ -361,7 +361,7 @@ describe('Keeper Add-on subscriptions', () => {
     // The count names the marks it folds.
     expect(more?.getAttribute('title')?.split('\n').map((line) => line.split(' · ')[0])).toEqual(['Browser', 'gone'])
     // The Add-on mark takes none of the slots: one channel still leaves the services three.
-    expect([...(alpha?.querySelectorAll('.kp-identity-chip') ?? [])].map((chip) => chip.getAttribute('data-provider')))
+    expect([...(alpha?.querySelectorAll('.kp-identity-mark') ?? [])].map((chip) => chip.getAttribute('data-provider')))
       .toEqual(['atlassian', 'datadog'])
     expect(alpha?.querySelector('.kp-identity-more')?.textContent?.trim()).toBe('+2')
 

@@ -17,7 +17,7 @@ import { source } from './source'
 import.meta.glob('../../src/**/*.css', { eager: true })
 
 /** Chip classes drawn from the chip tokens. */
-const CHIPS: readonly string[] = ['kp-pill', 'pulse-pill', 'kp-status-label']
+const CHIPS: readonly string[] = ['kp-pill', 'pulse-pill', 'kp-status-label', 'kpt-badge']
 
 /** Chip classes that still draw their own shape. */
 const PENDING: ReadonlySet<string> = new Set([
@@ -25,20 +25,17 @@ const PENDING: ReadonlySet<string> = new Set([
   'ap-rail-badge', 'ap-subtab-badge', 'att-audio-badge', 'att-card-badge', 'att-chip',
   'chat-preview-tag', 'conn-oauth-keeper-chip', 'dpv-format-badge', 'hem-format-badge',
   'hst-badge', 'kb-chip', 'kgb-chip', 'kgb-member-pill', 'kn-badge', 'kn-chip', 'kn-doc-tab-badge',
-  'kn-draft-export-chip', 'kn-react-pill', 'kn-status-pill', 'kp-addon-chip', 'kp-channel-chip',
-  'kp-identity-chip', 'kp-queue-meta-pill', 'kp-queue-more-badge', 'kp-queue-next-tag',
-  'kp-shared-badge', 'kp-turn-cache-pill', 'kpt-badge', 'kpt-filter-pill', 'kpt-turn-chip',
-  'kst-badge', 'kst-exit-pill', 'kst-status-pill', 'ln-pill', 'masc-badge', 'masc-embed-badge',
-  'mg-cat-chip', 'mg-node-badge', 'mg-node-tag', 'pb-cable-tag', 'pb-custom-badge', 'pb-flow-chip',
-  'pb-goal-tag', 'pb-lock-tag', 'pb-more-chip', 'pb-pop-badge', 'pb-unsaved-tag', 'pb-wh-badge',
-  'pb-wh-proto-chip', 'pb-wh-proto-tag', 'pb-wiz-tunnel-badge', 'pb-wt-pill', 'pb-wt-tag',
-  'qo-meta-chip', 'qo-pill', 'qo-wchip', 'rack-wh-chip', 'rack-wh-pill', 'rich-code-badge',
-  'rich-synth-badge', 'rp-chip', 'rt-cap-chip', 'sbx-pill', 'set-pill', 'storage-account-pill',
-  'storage-keeper-chip', 'udiff-stat-badge', 'up-accent-chip', 'up-preview-chip',
-  'uplot-brush-pill', 'uplot-zoom-pill', 'v2-sandbox-keeper-chip', 'v2-sync-pill', 'wk-badge',
-  'wk-chip', 'wk-status-pill',
+  'kn-draft-export-chip', 'kn-react-pill', 'kn-status-pill', 'kst-badge', 'kst-exit-pill',
+  'kst-status-pill', 'ln-pill', 'masc-badge', 'masc-embed-badge', 'mg-cat-chip', 'mg-node-badge',
+  'mg-node-tag', 'pb-cable-tag', 'pb-custom-badge', 'pb-flow-chip', 'pb-goal-tag', 'pb-lock-tag',
+  'pb-more-chip', 'pb-pop-badge', 'pb-unsaved-tag', 'pb-wh-badge', 'pb-wh-proto-chip',
+  'pb-wh-proto-tag', 'pb-wiz-tunnel-badge', 'pb-wt-pill', 'pb-wt-tag', 'qo-meta-chip', 'qo-pill',
+  'qo-wchip', 'rack-wh-chip', 'rack-wh-pill', 'rich-code-badge', 'rich-synth-badge', 'rp-chip',
+  'rt-cap-chip', 'sbx-pill', 'set-pill', 'storage-account-pill', 'storage-keeper-chip',
+  'udiff-stat-badge', 'up-accent-chip', 'up-preview-chip', 'uplot-brush-pill', 'uplot-zoom-pill',
+  'v2-sandbox-keeper-chip', 'v2-sync-pill', 'wk-badge', 'wk-chip', 'wk-status-pill',
 ])
-const PENDING_COUNT = 82
+const PENDING_COUNT = 71
 
 /**
  * The only values a chip may give its shape. A chip has no border to color, and the `font`

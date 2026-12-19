@@ -1,0 +1,95 @@
+type filter = { target : string; needle : string }
+
+let filter text =
+  match Signal_text.strip text with "" -> None | target -> Some { target; needle = Signal_text.lower target }
+
+let target filter = filter.target
+
+module Pids = Map.Make (Int)
+
+type processes = string Pids.t
+
+let login_dash = '-'
+let path_separator = '/'
+let current_directory = "."
+
+(* The Python bridge's own command lines, which name the watched text in
+   their arguments. *)
+let bridge_scripts = [ "addons/signal-triggers/hub.py"; "addons/signal-triggers/bridge.py" ]
+
+let drop_leading_dashes word =
+  let rec go index = if index < String.length word && Char.equal word.[index] login_dash then go (index + 1) else index in
+  let start = go 0 in
+  String.sub word start (String.length word - start)
+
+(* Path(word).name: the last part that is neither empty nor [.]. *)
+let path_name word =
+  List.fold_left
+    (fun name part -> if String.length part = 0 || String.equal part current_directory then name else part)
+    "" (String.split_on_char path_separator word)
+
+let or_word word name = if String.length name = 0 then word else name
+
+let command_name args =
+  let word = match Signal_text.split_first args with Some (word, _) -> word | None -> args in
+  if String.length word > 0 && Char.equal word.[0] login_dash then or_word word (drop_leading_dashes word)
+  else or_word word (path_name word)
+
+let read_line filter ~exclude processes raw =
+  match Signal_text.split_first (Signal_text.strip raw) with
+  | None -> processes
+  | Some (pid, rest) -> (
+    match Signal_text.int_of_text pid with
+    | None -> processes
+    | Some pid when List.mem pid exclude -> processes
+    | Some pid ->
+      let args = Signal_text.strip rest in
+      if String.length args = 0 then processes
+      else
+        let name = command_name args and lowered = Signal_text.lower args in
+        if List.exists (fun script -> Signal_text.occurs ~sub:script lowered) bridge_scripts then processes
+        else if Signal_text.occurs ~sub:filter.needle (Signal_text.lower name) || Signal_text.occurs ~sub:filter.needle lowered
+        then Pids.add pid name processes
+        else processes)
+
+let of_ps filter ~exclude output =
+  List.fold_left (read_line filter ~exclude) Pids.empty (Signal_text.splitlines (Signal_text.decode_text_mode output))
+let count = Pids.cardinal
+
+type event =
+  | Started of { pids : int list; commands : string list; active : int }
+  | Exited of { pids : int list; commands : string list; active : int }
+
+module Names = Set.Make (String)
+
+let missing from other = Pids.bindings (Pids.filter (fun pid _ -> not (Pids.mem pid other)) from)
+
+let diff ~previous current =
+  let active = count current in
+  let event make from other =
+    match missing from other with
+    | [] -> []
+    | found -> [ make (List.map fst found) (Names.elements (Names.of_list (List.map snd found))) ] in
+  event (fun pids commands -> Started { pids; commands; active }) current previous
+  @ event (fun pids commands -> Exited { pids; commands; active }) previous current
+
+let max_pids = 50
+let max_commands = 20
+let transport = "process_watch"
+let first count items = List.filteri (fun index _ -> index < count) items
+
+let signal filter event =
+  let name, pids, commands, active, rest =
+    match event with
+    | Started { pids; commands; active } -> ("process_started", pids, commands, active, [])
+    | Exited { pids; commands; active } -> ("process_exited", pids, commands, active, [ ("all_exited", `Bool (active = 0)) ]) in
+  ( Signal_kind.Process_watch,
+    [
+      ("transport", `String transport);
+      ("event", `String name);
+      ("target", `String filter.target);
+      ("pids", `List (List.map (fun pid -> `Int pid) (first max_pids pids)));
+      ("commands", `List (List.map (fun command -> `String command) (first max_commands commands)));
+      ("active_count", `Int active);
+    ]
+    @ rest )

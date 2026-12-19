@@ -1729,20 +1729,13 @@ let make_fields (type ctx)
         ; Schema.field "floatRange" ~typ:config_float_range_typ ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) ->
               match f.kind with
-              | Cfk.Float
-                  { min_inclusive = None
-                  ; min_exclusive = None
-                  ; max_inclusive = None
-                  ; max_exclusive = None
-                  ; _
-                  } ->
-                None
-              | Cfk.Float { min_inclusive; min_exclusive; max_inclusive; max_exclusive; _ } ->
+              | Cfk.Float { lower = None; upper = None; _ } -> None
+              | Cfk.Float { lower; upper; _ } ->
                 Some
-                  { cfr_min_inclusive = min_inclusive
-                  ; cfr_min_exclusive = min_exclusive
-                  ; cfr_max_inclusive = max_inclusive
-                  ; cfr_max_exclusive = max_exclusive
+                  { cfr_min_inclusive = Cfk.inclusive lower
+                  ; cfr_min_exclusive = Cfk.exclusive lower
+                  ; cfr_max_inclusive = Cfk.inclusive upper
+                  ; cfr_max_exclusive = Cfk.exclusive upper
                   }
               | Cfk.Boolean | Cfk.Integer _ | Cfk.Line | Cfk.Text | Cfk.Enum _
               | Cfk.Runtime_target _ | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)

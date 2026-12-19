@@ -114,24 +114,18 @@ let whole ?min unit =
   }
 ;;
 
-let fractional_kind ?min ?above ?max ?below unit : Kind.t =
-  Kind.Float
-    { min_inclusive = min
-    ; min_exclusive = above
-    ; max_inclusive = max
-    ; max_exclusive = below
-    ; unit = Some unit
-    }
+let fractional_kind ?lower ?upper unit : Kind.t =
+  Kind.Float { lower; upper; unit = Some unit }
 ;;
 
 (* Read with [Runtime_toml_base.strict_float_find]: 30 is refused. *)
-let float_only ?min ?above ?max unit =
-  { kind = fractional_kind ?min ?above ?max unit; literal = Fractional_literal }
+let float_only ?lower unit =
+  { kind = fractional_kind ?lower unit; literal = Fractional_literal }
 ;;
 
 (* Read as any number: 1 and 1.0 are the same value. *)
-let fractional ?min ?above ?max ?below unit =
-  { kind = fractional_kind ?min ?above ?max ?below unit; literal = Either_literal }
+let fractional ?lower ?upper unit =
+  { kind = fractional_kind ?lower ?upper unit; literal = Either_literal }
 ;;
 
 let declaration = function
@@ -143,25 +137,28 @@ let declaration = function
   | Repeat_last_n -> whole ~min:(-1) Number_unit.Count
   | Explicit_context_cache_ttl_s -> whole ~min:1 Number_unit.Seconds
   | Connect_timeout_s | Exact_body_timeout_s | Shared_dispatch_timeout_s ->
-    float_only ~above:0.0 Number_unit.Seconds
-  | Usage_read_refresh_s -> float_only ~above:0.0 Number_unit.Seconds_between
+    float_only ~lower:(Kind.Exclusive 0.0) Number_unit.Seconds
+  | Usage_read_refresh_s -> float_only ~lower:(Kind.Exclusive 0.0) Number_unit.Seconds_between
   | Temperature ->
     fractional
-      ~min:temperature_range.lowest
-      ~max:temperature_range.highest
+      ~lower:(Kind.Inclusive temperature_range.lowest)
+      ~upper:(Kind.Inclusive temperature_range.highest)
       Number_unit.Plain
   | Top_p | Min_p ->
     fractional
-      ~min:probability_range.lowest
-      ~max:probability_range.highest
+      ~lower:(Kind.Inclusive probability_range.lowest)
+      ~upper:(Kind.Inclusive probability_range.highest)
       Number_unit.Plain
   (* Each of these is a share of another value its description names: the
      context window, the history kept, the lane's limit. *)
-  | Context_rollover_threshold -> fractional ~above:0.0 ~max:1.0 Number_unit.Multiple
-  | Compaction_keep_ratio -> fractional ~min:0.0 ~below:1.0 Number_unit.Multiple
-  | Agent_compaction_threshold -> fractional ~above:0.0 ~below:1.0 Number_unit.Multiple
+  | Context_rollover_threshold ->
+    fractional ~lower:(Kind.Exclusive 0.0) ~upper:(Kind.Inclusive 1.0) Number_unit.Multiple
+  | Compaction_keep_ratio ->
+    fractional ~lower:(Kind.Inclusive 0.0) ~upper:(Kind.Exclusive 1.0) Number_unit.Multiple
+  | Agent_compaction_threshold ->
+    fractional ~lower:(Kind.Exclusive 0.0) ~upper:(Kind.Exclusive 1.0) Number_unit.Multiple
   (* A factor on repeated tokens; 1.0 leaves them alone. *)
-  | Repeat_penalty -> fractional ~above:0.0 Number_unit.Multiple
+  | Repeat_penalty -> fractional ~lower:(Kind.Exclusive 0.0) Number_unit.Multiple
   | Price_input | Price_output -> fractional Number_unit.Plain
 ;;
 

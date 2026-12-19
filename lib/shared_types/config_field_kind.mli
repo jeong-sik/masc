@@ -1,3 +1,9 @@
+(** One end of a fractional range: the value may sit on it, or must stay
+    strictly inside it. *)
+type bound =
+  | Inclusive of float
+  | Exclusive of float
+
 (** What a settings field holds, as the configuration schema endpoint reports
     it. A client picks the editor for a field from this kind alone, never from
     the key name or the stored value. *)
@@ -11,12 +17,8 @@ type t =
               holds under a key no schema row declares. *)
     }
   | Float of {
-      min_inclusive : float option;
-      min_exclusive : float option;
-      max_inclusive : float option;
-      max_exclusive : float option;
-          (** An upper bound the value stays below, as a share that must not
-              reach the whole. At most one of the two upper bounds is set. *)
+      lower : bound option;
+      upper : bound option;
       unit : Number_unit.t option;
     }
   | Line  (** One line of text. A line break is not part of the value. *)
@@ -46,8 +48,16 @@ val runtime_target_of_choices : string list -> t option
 (** [Some (Runtime_target ...)] over the given runtime and lane ids; [None]
     when there are none to pick from. *)
 
+val inclusive : bound option -> float option
+(** The end's value when the value may sit on it. *)
+
+val exclusive : bound option -> float option
+(** The end's value when the value must stay strictly inside it. *)
+
 val wire_members : t -> (string * Yojson.Safe.t) list
 (** The ["type"] member, with ["range"] and a known ["unit"] for a number and ["enum_values"] for
     an enum or a runtime target. ["type"] is one of ["boolean"], ["integer"], ["float"],
     ["string"] ([Line]), ["text"], ["enum"], ["runtime_target"],
-    ["string_list"], ["structured"], ["secret"]. *)
+    ["string_list"], ["structured"], ["secret"]. A float range names each end
+    twice, as ["min_inclusive"] and ["min_exclusive"], ["max_inclusive"] and
+    ["max_exclusive"]; at most one of each pair is not null. *)

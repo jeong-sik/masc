@@ -1637,6 +1637,24 @@ let sent_file_blocks content = function
     in
     Some (text @ files)
 
+(* Whether a question's approved post is still wanted. The question record is
+   the authority: only an open question is posted, and a record that cannot be
+   read, or that does not hold the question, posts nothing. *)
+let question_still_open ~base_path ~keeper_name ~ask_id =
+  match Keeper_ask_store.rows_result ~base_path ~keeper_name with
+  | Error err ->
+    Error ("the question record could not be read: " ^ Keeper_ask_store.read_error_to_string err)
+  | Ok Keeper_ask_store.Missing_log ->
+    Error (Printf.sprintf "question %s is not recorded; nothing was posted" ask_id)
+  | Ok (Keeper_ask_store.Stored_rows rows) ->
+    (match List.assoc_opt ask_id rows with
+     | None -> Error (Printf.sprintf "question %s is not recorded; nothing was posted" ask_id)
+     | Some (_, Keeper_ask.Open) -> Ok ()
+     | Some (_, Keeper_ask.Answered_by _) ->
+       Error (Printf.sprintf "question %s was answered before its post was approved; nothing was posted" ask_id)
+     | Some (_, Keeper_ask.Withdrawn_because _) ->
+       Error (Printf.sprintf "question %s was withdrawn before its post was approved; nothing was posted" ask_id))
+
 let replay_connector_post_with_senders
       ~config
       ~(meta : keeper_meta)
@@ -1723,7 +1741,8 @@ let replay_connector_post_with_senders
          (Printf.sprintf "%s send partly applied: %s" connector detail))
   in
   fun replay ->
-  let discord_post ~input ~channel_id ~content ~mention_user_ids ~files ~reply_to_message_id =
+  let discord_post ?(still_wanted = fun () -> Ok ()) ~input ~channel_id ~content
+      ~mention_user_ids ~files ~reply_to_message_id =
     with_connector_post_gate_execution
       ~config
       ~meta
@@ -1735,6 +1754,14 @@ let replay_connector_post_with_senders
     @@ fun () ->
     let observe =
       post (External_activity_capture.post_channel `Discord ~channel_id continuation_channel) in
+    match still_wanted () with
+    | Error detail ->
+      observe Not_sent;
+      Keeper_tool_execution.failure
+        ~class_:Tool_result.Workflow_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        (Keeper_surface_post.error_json detail)
+    | Ok () ->
     (* Read after approval: the bytes sent are the bytes stored now. A
        missing or unreadable file, or audio that does not transcode, stops
        the post before anything is sent. *)
@@ -1901,10 +1928,16 @@ let replay_connector_post_with_senders
       { input; channel_id; content; mention_user_ids; files; reply_to_message_id } ->
     discord_post ~input ~channel_id ~content ~mention_user_ids ~files ~reply_to_message_id
   (* A question post goes out as a Keeper's Discord post does, with no one
-     named and no file. *)
+     named and no file, and only while the question is still open: the
+     approval can come after the question was answered or withdrawn on the
+     dashboard, and the question record is the authority. *)
   | Replay_discord_ask_post
-      { input; ask_id = (_ : string); channel_id; content; reply_to_message_id } ->
-    discord_post ~input ~channel_id ~content ~mention_user_ids:[]
+      { input; ask_id; channel_id; content; reply_to_message_id } ->
+    discord_post
+      ~still_wanted:(fun () ->
+        question_still_open ~base_path:config.Workspace.base_path
+          ~keeper_name:meta.name ~ask_id)
+      ~input ~channel_id ~content ~mention_user_ids:[]
       ~files:Keeper_surface_post.Text_only ~reply_to_message_id
   | Replay_slack_post
       { input; channel_id; thread_ts; content; blocks; mention_user_ids; files } ->

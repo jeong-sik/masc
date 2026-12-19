@@ -2286,8 +2286,31 @@ let test_a_question_post_is_masc_s_own () =
            ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:reply ~user_id:"100001" ()
          |> Result.get_ok
        in
+       (* The approved post goes out only while its question is open. *)
+       let question =
+         match Masc.Keeper_ask.choice ~choice_id:"go" ~label:"진행" () with
+         | Error _ -> fail "the choice fixture was refused"
+         | Ok choice ->
+           (match
+              Masc.Keeper_ask.question ~question_id:"q1" ~header:"진행" ~prompt:"진행할까요?"
+                ~choices:[ choice ] ~mode:Masc.Keeper_ask.Single
+                ~free_text:Masc.Keeper_ask.Choices_only
+            with
+            | Ok question -> question
+            | Error _ -> fail "the question fixture was refused")
+       in
+       (match
+          Masc.Keeper_ask.ask ~ask_id ~keeper_name:meta.name ~questions:[ question ]
+            ~continuation:continuation_channel
+            ~discord_origin:(Masc.Discord_ask_origin.Triggered_by "100001") ~asked_at:1000.0 ()
+        with
+        | Error err -> fail (Masc.Keeper_ask.invalid_ask_to_string err)
+        | Ok ask ->
+          (match Masc.Keeper_ask_store.record_ask ~base_path ask with
+           | Ok () -> ()
+           | Error detail -> fail detail));
        let sent = ref [] in
-       let result =
+       let replay_post () =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel
            ~discord_send:
@@ -2299,6 +2322,7 @@ let test_a_question_post_is_masc_s_own () =
                 Ok "discord-question-1")
            replay
        in
+       let result = replay_post () in
        (match result.disposition with
         | Tool_result.Completed () -> ()
         | Tool_result.Deferred () | Tool_result.Failed _ ->
@@ -2310,6 +2334,18 @@ let test_a_question_post_is_masc_s_own () =
          (List.map
             (fun (channel, text, reply, mentions, files) -> (channel, text), (reply, (mentions, files)))
             !sent);
+       (match
+          Masc.Keeper_ask_store.withdraw ~base_path ~keeper_name:meta.name ~ask_id
+            ~reason:"answered elsewhere" ~now:1001.0
+        with
+        | Ok () -> ()
+        | Error failure -> fail (Masc.Keeper_ask_store.withdraw_failure_to_string failure));
+       let late = replay_post () in
+       (match late.disposition, late.failure_effect_disposition with
+        | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+        | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+          failf "an approval after the question closed still posted: %s" late.raw_output);
+       check int "a question no longer open is not posted again" 1 (List.length !sent);
        let refused =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
            ~continuation_channel

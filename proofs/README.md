@@ -281,6 +281,10 @@ check. The callers in layers L2 to L5 of the
 [branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층)
 keep them:
 
+- Events reach the model one at a time, and each takes effect whole. A
+  row's phase change and its arbiter step are one transaction (RFC §2.5,
+  L3), and no two arbiter steps interleave. The theorems hold for the
+  states this serial run reaches, not for half-written ones.
 - `scope_conflicts` is symmetric, and a scope conflicts with itself. If a
   scope did not, two branches could hold it at once and `claims_compatible`
   would still hold.

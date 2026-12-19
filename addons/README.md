@@ -8,7 +8,6 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 
 | Package | Contribution | Resource and state ownership |
 | --- | --- | --- |
-| [shared-folders](shared-folders/README.md) | Reads a file digest or copies a file between granted folders on request. | Operator-only. The worker holds one pending transfer in memory. The host checks each grant and creates files exclusively. |
 | [browser](browser/README.md) | Observes connections in a native browser worker. | Private concurrent host transport foundation; public browser routing and owned browsers remain pending. |
 | [music-studio](music-studio/README.md) | Lists and inspects Studio projects, creates songs and adds MIDI notes at a save revision. | Native worker and editors share the selected workspace music library. |
 | [radio](radio/README.md) · [듣는 법](radio/README.ko.md) | Runs a station-agnostic, multi-channel live broadcast engine with dynamic track search, multi-turn Keeper panel conversations, voice synthesis, and an optional embedded web receiver. | Persistent SQLite broadcast clock, shared verified track catalog, Patchbay wake outputs, and external station configuration. |

@@ -461,13 +461,6 @@ let machine_host_manifests_differ_only_in_execution_and_state_argument () =
 (* The shipped operator quiz: the example declaration loads with the package's
    own manifest, its record grants parse as operator-owned grants, and the
    binding contract refuses a binding without the time zone R is counted in. *)
-let shipped_storage_declaration_loads () =
-  let loaded = unwrap (load_in_repository ~path:(repo_file "docs/examples/lane-addons/shared-folders.toml")) in
-  check bool "shared folders alone require both host ports" true
-    (loaded.package.shared_storage && Lane_addon_types.uses_host_requests loaded.package);
-  check bool "the operator owns the installation" true (loaded.authority = Config.Operator_marked);
-  check (option string) "explicit actions" (Some "lane_act") loaded.package.action_tool
-
 let shipped_operator_quiz_declaration_loads () =
   let loaded = unwrap (load_in_repository ~path:(repo_file "docs/examples/lane-addons/operator-quiz.toml")) in
   let package = loaded.package in
@@ -1801,7 +1794,6 @@ let () = run "Lane Add-on declarative composition"
      test_case "a persistent host process receives its state directory as one argument" `Quick native_persistent_state_is_a_declared_argument;
      test_case "a worker receives its reply limit as an argument" `Quick a_worker_receives_its_reply_limit_as_an_argument;
      test_case "the DOS and MSX host manifests differ only in execution and state argument" `Quick machine_host_manifests_differ_only_in_execution_and_state_argument;
-     test_case "the shared folders worker uses the storage port on its own" `Quick shipped_storage_declaration_loads;
      test_case "the shipped operator quiz declaration loads with its manifest" `Quick shipped_operator_quiz_declaration_loads;
      test_case "the operator quiz worker speaks the host contract" `Quick operator_quiz_worker_speaks_the_host_contract;
      test_case "the shipped operator lesson declaration loads with its manifest" `Quick shipped_operator_lesson_declaration_loads;

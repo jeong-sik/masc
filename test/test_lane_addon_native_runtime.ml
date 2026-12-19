@@ -531,15 +531,12 @@ sources=[]
       (dispatch config R.Inspect ["instance_id",`String instance_id] |> member "instances"
        |> Yojson.Safe.Util.to_list |> List.hd |> member "phase" |> text "kind")))
 
-let storage_connection ~worker ~protocol ~manifest_file () = with_fixture (fun clock root config ->
+let storage_connection ~worker () = with_fixture (fun clock root config ->
   let module Storage = Keeper_storage in
   let storage result = require (Result.map_error Storage.error_message result) in
   let read path = In_channel.with_open_bin path In_channel.input_all in
-  let pkg = Filename.concat root "shared-folders" in
+  let pkg = Filename.concat root "storage-probe" in
   Unix.mkdir pkg 0o700;
-  write (Filename.concat pkg "server.py") (read worker);
-  write (Filename.concat pkg "lane.toml") (read manifest_file);
-  write (Filename.concat root "protocol.py") (read protocol);
   let directory = Filename.concat root "declarations" in
   Unix.mkdir directory 0o700;
   let source = Filename.concat directory "connection.toml" in
@@ -547,17 +544,17 @@ let storage_connection ~worker ~protocol ~manifest_file () = with_fixture (fun c
 enabled = %b
 operator_authority = true
 run_id = "file-exchange"
-manifest_path = "../shared-folders/native.toml"
+manifest_path = "../storage-probe/native.toml"
 [binding]
 sources = []
 |} enabled) in
-  (* Exercise the shipped worker over the real stdio transport, without a
-     Docker daemon or host bind mounts. Only the launch specification differs. *)
-  let native storage_flag = write (Filename.concat pkg "native.toml") (Printf.sprintf {|id = "shared-folders"
+  (* A test-only OCaml worker (test/addon_storage_probe) over the real stdio
+     transport, without a Docker daemon or host bind mounts. *)
+  let native storage_flag = write (Filename.concat pkg "native.toml") (Printf.sprintf {|id = "storage-probe"
 revision = "0.1.0"
-title = "Shared folders"
+title = "Storage probe"
 runtime = "host_process"
-command = ["python3", "-B", "server.py", "{state_dir}"]
+command = [%s, "{state_dir}"]
 contributions = ["observe", "act"]
 [world]
 shared_storage = %b
@@ -567,7 +564,7 @@ mode = "persistent"
 tool = "lane_act"
 [resources]
 max_reply_bytes = 4194304
-|} storage_flag) in
+|} (Yojson.Safe.to_string (`String worker)) storage_flag) in
   let reconcile () = require (R.reconcile_configuration ~config ~directory) in
   let folder name =
     let path = Filename.concat root name in
@@ -640,11 +637,11 @@ max_reply_bytes = 4194304
   check bool "no shared successor" true ((R.inventory_live ~config).instances = []))
 
 let () =
-  if Array.length Sys.argv<>5 then fail "expected native launcher and shared folder package files";
+  if Array.length Sys.argv<>3 then fail "expected the native launcher and the storage probe worker";
   launcher := Unix.realpath Sys.argv.(1);
   run ~argv:[|Sys.argv.(0)|] "lane_addon_native_runtime" ["installation",[
-    test_case "shipped shared folders worker copies bytes only after an operator grant" `Quick
-      (storage_connection ~worker:Sys.argv.(3) ~protocol:Sys.argv.(2) ~manifest_file:Sys.argv.(4));
+    test_case "a storage worker copies bytes only after an operator grant" `Quick
+      (storage_connection ~worker:(Unix.realpath Sys.argv.(2)));
     test_case "shipped Webhook native installation retains signed HTTP input" `Quick shipped_webhook_connection;
     test_case "actual installation action detach retained recovery reattach" `Quick native_installation;
     test_case "a persistent native worker is handed one directory across attaches" `Quick persistent_state_directory;

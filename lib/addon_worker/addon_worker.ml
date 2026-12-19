@@ -223,8 +223,9 @@ let text_result ?structured ~is_error text : S.tool_result =
 
 let non_finite = "JSON data must contain only finite numbers"
 
-(* Every refusal goes back as an error result whose text is the reason. *)
-let answer arguments read =
+(* Every refusal goes back as an error result whose text is the reason. An
+   answer's text is the output itself unless [summary] stands in for it. *)
+let answer ?summary arguments read =
   match arguments with
   | None | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
     text_result ~is_error:true "arguments must be an object"
@@ -235,13 +236,15 @@ let answer arguments read =
         let* output = read fields in
         if finite output then Ok output else Error non_finite in
     match answer with
-    | Ok output -> text_result ~structured:output ~is_error:false (Yojson.Safe.to_string output)
+    | Ok output ->
+      text_result ~structured:output ~is_error:false
+        (match summary with Some summary -> summary | None -> Yojson.Safe.to_string output)
     | Error reason -> text_result ~is_error:true reason
 
 (* An exception becomes an error result that names it, so the worker keeps
    serving; cancellation still unwinds. *)
-let contained ~tool read arguments =
-  match answer arguments read with
+let contained ?summary ~tool read arguments =
+  match answer ?summary arguments read with
   | result -> Ok result
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
   | exception exn -> Ok (text_result ~is_error:true (tool ^ " raised " ^ Printexc.to_string exn))
@@ -296,7 +299,40 @@ type action = {
 type acting_observe =
   context -> binding:(string * Yojson.Safe.t) list -> source list -> (Yojson.Safe.t, string) result
 
-let acting_server ~name ~version ~description (observe : acting_observe) action =
+type host_requests = {
+  listing : unit -> Yojson.Safe.t list;
+  deliver : request_id:string -> (string * Yojson.Safe.t) list -> (bool, string) result;
+}
+
+let no_arguments = closed [] []
+let result_arguments = closed [ "request_id", nonempty_text; "result", typed "object" ] [ "request_id"; "result" ]
+
+let plain_tool name description input_schema : S.tool =
+  { name; description = Some description; input_schema; output_schema = None; title = None;
+    icon = None; execution = None; annotations = None }
+
+(* The host lists what the worker waits for and delivers one result at a time
+   (Lane_addon_host_request). A listing answers once, the host's default
+   One_answer mode. *)
+let with_host_requests requests server =
+  server
+  |> Stdio_server.add_tool
+    (plain_tool "lane_host_requests" "List the requests this worker waits for." no_arguments)
+    (* The host reads only the structured answer, and a listing can carry
+       file bytes: the text does not repeat it. *)
+    (fun _context _name -> contained ~summary:"Host requests" ~tool:"lane_host_requests" (fun fields ->
+       let* () = exact "lane_host_requests" [] fields in
+       Ok (`Assoc [ "requests", `List (requests.listing ()) ])))
+  |> Stdio_server.add_tool
+    (plain_tool "lane_host_result" "Take one result the host delivers." result_arguments)
+    (fun _context _name -> contained ~summary:"Host result" ~tool:"lane_host_result" (fun fields ->
+       let* () = exact "lane_host_result" [ "request_id"; "result" ] fields in
+       let* request_id = nonempty "request_id" (field fields "request_id") in
+       let* result = object_value "result" (field fields "result") in
+       let* accepted = requests.deliver ~request_id result in
+       Ok (`Assoc [ "accepted", `Bool accepted ])))
+
+let acting_server ?host_requests ~name ~version ~description (observe : acting_observe) action =
   let act_tool : S.tool =
     { name = action.tool; description = Some action.description;
       input_schema = action_input_schema action.input_schema; output_schema = None; title = None;
@@ -317,6 +353,9 @@ let acting_server ~name ~version ~description (observe : acting_observe) action 
        let* input = object_value "action" (field fields "action") in
        let* answer = action.act context ~request_id input in
        Ok (answer_json answer)))
+  |> fun server -> match host_requests with
+  | None -> server
+  | Some requests -> with_host_requests requests server
 
 type server = Stdio_server.t
 

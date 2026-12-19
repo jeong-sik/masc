@@ -705,8 +705,8 @@ capacity.
 
 **Connect a Lane Add-on**
 
-1. Use a package such as the [Shared folders example](../addons/shared-folders/README.md)
-   that declares `shared_storage = true` under `[world]`. Set
+1. Use a package that declares `shared_storage = true` under `[world]`
+   ([the storage requests](guides/lane-addon-toml.md)). Set
    `operator_authority = true` at the top of the installation declaration.
    Only the operator can see this installation.
 2. In **Settings → Storage**, select **Add-on 할당** and choose a running

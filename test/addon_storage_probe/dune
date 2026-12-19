@@ -1,0 +1,9 @@
+; A test-only add-on worker on masc.addon_worker that reads and copies files
+; between granted shared folders through host requests.
+; test_lane_addon_native_runtime runs it as a host process to cover the
+; host's shared storage end to end.
+
+(executable
+ (name addon_storage_probe_worker)
+ (modules addon_storage_probe_worker)
+ (libraries base64 digestif eio eio_main masc.addon_worker masc.lane_action_wire unix yojson))

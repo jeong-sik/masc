@@ -1,8 +1,10 @@
-(* The Codex walk measurement against a real Codex executable
-   (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.4 and §7,
-   layers 1b, 3a and 3b): the conditions admit a model that puts its tools
-   inside [exec] and refuse one that declares a tool search. The hook is the
-   one a walk runs, [masc-codex-walk-hook], asking a desk this suite starts.
+(* The server's judgement of a Codex candidate, against a real Codex
+   executable (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.4
+   and §7, layers 1b, 3a and 3b). The judge a server asks
+   ([Keeper_codex_walk_judge]) measures the executable once and keeps what
+   it saw; the conditions admit a model that puts its tools inside [exec]
+   and refuse one that declares a tool search. The hook is the one a walk
+   runs, [masc-codex-walk-hook], asking a desk the measurement starts.
 
    The executable is the one MASC_TEST_CODEX_CLI names. Without the variable
    the cases are skipped: no Codex is installed where the suites usually run.
@@ -15,8 +17,8 @@
 open Alcotest
 
 module Judge = Runtime_codex_asks_first
-module Measure = Codex_asks_first_measure
-module Desk = Runtime_codex_walk_hook_desk
+module Server = Masc.Keeper_codex_walk_judge
+module Program = Runtime_codex_walk_program
 
 let codex_cli_variable = "MASC_TEST_CODEX_CLI"
 let code_mode_model = "gpt-6.2-sol"
@@ -41,31 +43,6 @@ let recorded_exec_globals () =
            (List.map (fun (error : Runtime_toml_base.parse_error) -> error.message) errors))
 ;;
 
-(* A directory of this test's own, entered by its user alone. Everything in
-   it is removed afterwards. *)
-let with_directory prefix f =
-  let directory = Filename.temp_dir ~perms:0o700 prefix "" in
-  (* The mode asked for is cut by the process's umask; the desk wants exactly
-     this one. *)
-  Unix.chmod directory 0o700;
-  let rec remove path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path
-    | _ -> Sys.remove path
-  in
-  (* A cleanup that fails must not replace what the case found. *)
-  let finally () =
-    match remove directory with
-    | () -> ()
-    | exception Sys_error detail -> prerr_endline ("could not remove " ^ directory ^ ": " ^ detail)
-    | exception Unix.Unix_error (error, _, name) ->
-      prerr_endline ("could not remove " ^ name ^ ": " ^ Unix.error_message error)
-  in
-  Fun.protect ~finally (fun () -> f directory)
-;;
-
 (* The walk hook and the probe are built in [bin] ([deps] of the test
    stanza). Codex starts them from another directory, so the paths are made
    absolute. *)
@@ -76,60 +53,75 @@ let built_in_bin name =
     (Filename.concat (Filename.dirname own) (Filename.concat "../../bin" name))
 ;;
 
-let probe_program () = built_in_bin "masc_codex_walk_probe.exe"
-let hook_program () = built_in_bin "masc_codex_walk_hook.exe"
+(* The ground a server stands on, except for where the two programs are: a
+   server looks beside its own executable, this suite in [bin]. A
+   measurement looks for the hook once, which is how the cases count
+   measurements. *)
+let measurements = ref 0
 
-(* A hook that never answers takes its limit on every call, so that turn
-   is given the short one. *)
-let limits : Measure.limits = { turn_s = 180; hook_s = 20; unanswered_hook_s = 3 }
+let ground : Server.ground =
+  { locate =
+      (function
+        | Program.Hook ->
+          incr measurements;
+          Ok (built_in_bin "masc_codex_walk_hook.exe")
+        | Program.Probe -> Ok (built_in_bin "masc_codex_walk_probe.exe"))
+  ; recorded_exec_globals = (fun () -> Some (recorded_exec_globals ()))
+  }
+;;
 
-let judged model =
+(* The judge measures on the server's root switch and Eio environment, so
+   each case installs its own for as long as it asks. *)
+let on_a_server ask =
   match Sys.getenv_opt codex_cli_variable with
   | None -> skip ()
-  | Some cli_path ->
-    with_directory "masc-codex-asks-first-" (fun directory ->
-      (* The desk has a short directory of its own: a socket path holds about
-         a hundred bytes. *)
-      with_directory "masc-desk-" (fun desk_directory ->
-        let measured =
-          Eio_main.run (fun env ->
-            Eio.Switch.run (fun sw ->
-              match Desk.start ~sw ~directory:desk_directory with
-              | Error detail -> Error ("the walk hook desk did not start: " ^ detail)
-              | Ok desk ->
-                let setting : Measure.setting =
-                  { probe_program = probe_program ()
-                  ; hook_program = hook_program ()
-                  ; desk
-                  ; directory
-                  ; account = Masc_test_deps.authorized_account (Masc_test_deps.codex_account ())
-                  ; limits
-                  }
-                in
-                Measure.measure ~env setting { cli_path; model }))
-        in
-        match measured with
-        | Error detail -> fail ("the measurement did not finish: " ^ detail)
-        | Ok observation ->
-          Judge.admit ~recorded_exec_globals:(recorded_exec_globals ()) observation))
+  | Some command ->
+    Eio_main.run (fun env ->
+      Eio.Switch.run (fun sw ->
+        let before = Eio_context.snapshot_state () in
+        Fun.protect
+          ~finally:(fun () -> Eio_context.restore_state before)
+          (fun () ->
+            Eio_context.set_switch sw;
+            Eio_context.set_env env;
+            ask (fun model -> Server.judge_on ground ~command ~model:(Some model)))))
 ;;
+
+let judged model = on_a_server (fun judge -> judge model)
 
 let refusals_to_string refusals =
   String.concat "\n" (List.map Judge.refusal_to_string refusals)
 ;;
 
+let test_askers_of_one_candidate_share_one_measurement () =
+  let before = !measurements in
+  let first, second =
+    on_a_server (fun judge ->
+      Eio.Fiber.pair (fun () -> judge code_mode_model) (fun () -> judge code_mode_model))
+  in
+  check bool "two askers started at most one measurement" true (!measurements - before <= 1);
+  let counted = !measurements in
+  let later = judged code_mode_model in
+  check int "a later judgement measures nothing" counted !measurements;
+  check bool "the three judgements agree" true
+    (Result.is_ok first = Result.is_ok second && Result.is_ok second = Result.is_ok later)
+;;
+
 let test_a_code_mode_model_is_admitted () =
   match judged code_mode_model with
-  | Error refusals -> fail (refusals_to_string refusals)
+  | Error not_admitted -> fail (Server.not_admitted_to_string not_admitted)
   | Ok admitted ->
-    check (list string) "the hook hears a name for the MASC tool" [ Measure.masc_tool_name ]
+    check (list string) "the hook hears a name for the MASC tool"
+      [ Codex_asks_first_measure.masc_tool_name ]
       (List.map (fun (heard : Judge.heard_tool) -> heard.tool) (Judge.heard_tools admitted))
 ;;
 
 let test_a_model_with_a_tool_search_is_refused () =
   match judged top_level_model with
   | Ok _ -> fail (top_level_model ^ " was admitted")
-  | Error refusals ->
+  | Error ((Server.No_model | Server.Executable_not_found _ | Server.Not_measured _) as other)
+    -> fail (Server.not_admitted_to_string other)
+  | Error (Server.Refused refusals) ->
     check bool
       ("refused for the tool search entry it declares:\n" ^ refusals_to_string refusals)
       true
@@ -139,7 +131,9 @@ let test_a_model_with_a_tool_search_is_refused () =
 let () =
   run "Codex asks first, measured"
     [ ( "a real Codex executable"
-      , [ test_case "a model whose tools are inside exec is admitted" `Slow
+      , [ test_case "askers of one candidate share one measurement" `Slow
+            test_askers_of_one_candidate_share_one_measurement
+        ; test_case "a model whose tools are inside exec is admitted" `Slow
             test_a_code_mode_model_is_admitted
         ; test_case "a model that declares a tool search is refused" `Slow
             test_a_model_with_a_tool_search_is_refused

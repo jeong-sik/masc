@@ -276,7 +276,10 @@
   slot list the saved checkpoints newest first, at most `limit` rows a page
   (default 50, up to 200). When more remain the answer carries
   `next_cursor`; pass it back as `cursor` for the next page. A bare call no
-  longer answers with every checkpoint at once (#60765)
+  longer answers with every checkpoint at once (#60765).
+- The `prefix` argument added to `masc_dos_restore` and `masc_msx_restore`
+  earlier in this release cycle does not ship: the paged listing above
+  replaces it (#60741).
 - Settings number fields counted in bytes, kibibytes or seconds get a unit
   picker (B–TiB, 초–일). The box starts in the largest unit the value reads
   in exactly, so 268435456 bytes show as 256 MiB, and a number typed there is

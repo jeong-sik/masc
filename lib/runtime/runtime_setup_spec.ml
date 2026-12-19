@@ -541,7 +541,9 @@ let render ?include_provider ?wizard_default spec =
         "reasoning-effort",`String (Llm_provider.Reasoning_effort.to_string effort)]
     | None | Some {reasoning_effort=None;_} -> [] in
   let model_fields = ["api-name",`String spec.model;"tools-support",`Bool spec.tools;"streaming",`Bool spec.streaming]
-    @ (match spec.named_provider with None -> ["max-context",`Int spec.context] | Some _ -> []) @ reasoning in
+    @ (match spec.named_provider with
+       | None -> [Runtime_number_key.(name Max_context),`Int spec.context]
+       | Some _ -> []) @ reasoning in
   let image_fields = match spec.supports_image_input with None -> [] | Some value -> ["supports-image-input", `Bool value] in
   let capabilities = (match spec.named_provider with None -> ["reasoning-streaming-format",`String "none"] | Some _ -> []) @ image_fields in
   let runtime = (if include_provider then runtime else "")
@@ -550,9 +552,9 @@ let render ?include_provider ?wizard_default spec =
        with generated provider IDs that no catalog entry can name. Discovery
        has not verified a reasoning stream, so it is declared off. *)
     ^ (match capabilities with [] -> "" | _ :: _ -> table [Runtime_toml_namespace.(key Models);model_key;"capabilities"] capabilities)
-    ^ table [provider;model_key] (["max-context", `Int spec.context]
+    ^ table [provider;model_key] ([Runtime_number_key.(name Max_context), `Int spec.context]
         @ (if wizard_default then ["wizard-default",`Bool true] else [])
-        @ if spec.choice=Ollama then ["num-ctx",`Int spec.context] else []) in
+        @ if spec.choice=Ollama then [Runtime_number_key.(name Num_ctx),`Int spec.context] else []) in
   {runtime_id;model_key;runtime_toml=runtime}
 let matches_existing_selection spec (config:Runtime_schema.config) =
   match spec.named_provider with

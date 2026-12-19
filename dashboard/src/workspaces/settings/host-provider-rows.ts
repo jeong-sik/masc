@@ -11,10 +11,10 @@
  * - The search narrows both lists by name or id. While it holds a word the
  *   matching undeclared providers show as a plain list, so the fold's own
  *   open state stays the user's.
- * - Only a declared provider offers 「API 키」: the server writes a key into
- *   a runtime.toml provider table and refuses an id the file does not
- *   declare. It also refuses a declared CLI provider, which this line cannot
- *   tell apart yet: the inventory sends no typed transport.
+ * - 「API 키」 shows where the server says it writes the key
+ *   (`api_key_writable`): only a provider runtime.toml declares as HTTP. The
+ *   server refuses a CLI provider, and an undeclared one has no provider
+ *   table to write into.
  */
 
 import { useId, useState, type ReactElement, type SyntheticEvent } from 'react'
@@ -93,7 +93,7 @@ export function HostProviderRows(props: HostProviderRowsProps): ReactElement {
             <div className="mono set-provider-identity">${identity}</div>
             ${account !== null && html`<div data-testid="provider-account-line" className="mono set-provider-account-full">${account}</div>`}
             <div className="set-provider-actions">
-              ${groupOf(integ) === 'declared' && html`
+              ${integ.api_key_writable && html`
                 <button type="button" className="btn-ghost" aria-label=${`API 키 · ${integ.display_name} (${integ.id})`}
                   disabled=${props.saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => props.onKey(e.currentTarget, integ.id)}>
                   API 키

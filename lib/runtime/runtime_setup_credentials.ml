@@ -7,6 +7,11 @@ let error_message = function
   | Configuration_rejected -> "The connection configuration could not be saved; its existing settings were preserved."
   | Configuration_changed -> "Connection settings changed. Refresh before applying an API key."
   | Account_scope_changed -> "This connection no longer belongs to the selected account. Refresh Accounts before applying an API key."
+let accepts_api_key (provider : Runtime_schema.provider) =
+  match provider.transport with
+  | Runtime_schema.Http _ -> true
+  | Cli _ -> false
+
 let reference_path pending = pending.path
 let retain pending = pending.retained <- true
 let remove_uncommitted pending =
@@ -53,7 +58,7 @@ let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revisio
       | Ok config -> config | Error _ -> raise Provider_rejected in
     let provider = List.find_opt (fun (p : Runtime_schema.provider) -> p.id = provider_id) config.providers in
     (match provider with
-     | Some { transport = Runtime_schema.Http _; credentials; _ } ->
+     | Some ({ credentials; _ } as provider) when accepts_api_key provider ->
        (match expected_scope_id with
         | None -> ()
         | Some expected ->
@@ -62,7 +67,7 @@ let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revisio
           in
           if not (String.equal expected (Runtime_quota_window.scope_id scope))
           then raise Scope_changed)
-     | Some { transport = Runtime_schema.Cli _; _ } | None -> raise Provider_rejected);
+     | Some _ | None -> raise Provider_rejected);
     let table = Runtime_toml_namespace.(path Providers) ("\"" ^ Toml_line_editor.escape_string provider_id ^ "\".credentials") in
     List.fold_left (fun text (key, value) ->
       match Toml_line_editor.edit_table_scalar text ~path:table ~key ~value with

@@ -5096,6 +5096,7 @@ describe('workspaces/runtime', () => {
                 enabled: true,
                 credentialKind: 'FILE',
                 configuredRuntimeIds: [],
+                apiKeyWritable: false,
               }],
               accountEmails: [],
             },

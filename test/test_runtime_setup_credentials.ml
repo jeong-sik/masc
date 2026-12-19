@@ -59,6 +59,29 @@ let test_stale_connection_never_receives_key () =
     Runtime_setup_credentials.remove_uncommitted pending;
     check bool "uncommitted key removed" false (Sys.file_exists (Runtime_setup_credentials.reference_path pending)))
 
+let test_cli_provider_never_receives_key () =
+  with_home (fun home ->
+    let path = Filename.concat home "runtime.toml" in
+    let original = {|[providers.operator_account]
+protocol = "codex-app-server"
+command = "codex"
+|} in
+    Out_channel.with_open_bin path (fun out -> output_string out original);
+    (match Runtime_toml.parse_string original with
+     | Ok config ->
+       check bool "the inventory hears the same answer the writer acts on" false
+         (Runtime_setup_credentials.accepts_api_key (List.hd config.Runtime_schema.providers))
+     | Error errors -> fail (String.concat "; " (List.map Runtime_toml.show_parse_error errors)));
+    let expected = Runtime.config_source_revision_of_text original in
+    let pending = match Runtime_setup_credentials.save ~secret:"fixture-secret" () with
+      | Ok pending -> pending | Error error -> fail (Runtime_setup_credentials.error_message error) in
+    (match Runtime_setup_credentials.apply_to_provider ~runtime_config_path:path
+      ~provider_id:"operator_account" ~expected_source_revision:(Runtime.config_source_revision_to_string expected) pending with
+     | Error Provider_not_http -> () | _ -> fail "the key writer must refuse a declared CLI provider");
+    check string "CLI provider config preserved" original (In_channel.with_open_text path In_channel.input_all);
+    Runtime_setup_credentials.remove_uncommitted pending;
+    check bool "uncommitted key removed" false (Sys.file_exists (Runtime_setup_credentials.reference_path pending)))
+
 let test_applied_key_is_retained () =
   with_home (fun home ->
     let path = Filename.concat home "runtime.toml" in
@@ -164,4 +187,5 @@ let () = run "private setup credentials" ["storage", [
   test_case "private pending and retained files" `Quick test_private_key_lifecycle;
   test_case "credential document rejected" `Quick test_document_rejected_without_storage;
   test_case "stale provider configuration rejected" `Quick test_stale_connection_never_receives_key;
+  test_case "CLI provider rejected" `Quick test_cli_provider_never_receives_key;
   test_case "account selection survives revision refresh" `Quick test_provider_reassigned_since_account_selection]]

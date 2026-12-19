@@ -720,6 +720,18 @@ wizard-default = true
       (declared |> member "configured_runtime_ids" |> to_list |> List.map to_string);
     check string "configured connection remains distinct" "runtime_config"
       (declared |> member "origin" |> to_string);
+    check bool "a declared HTTP provider takes an API key" true
+      (declared |> member "api_key_writable" |> to_bool);
+    let through_client =
+      { config with
+        providers =
+          List.map
+            (fun (p : Runtime_schema.provider) -> { p with transport = Runtime_schema.Cli "cloud-client" })
+            config.providers }
+    in
+    check bool "the key writer refuses a declared CLI provider" false
+      (integration (Runtime_wizard_inventory.to_json through_client |> member "integrations" |> to_list) "cloud"
+       |> member "api_key_writable" |> to_bool);
     let empty_config = { config with providers = []; bindings = []; default_runtime_id = None } in
     let empty_inventory = Runtime_wizard_inventory.to_json empty_config in
     check int "no runtime bindings invented" 0
@@ -730,7 +742,9 @@ wizard-default = true
       check (list string) "unconfigured catalog entry has no runtime" []
         (row |> member "configured_runtime_ids" |> to_list |> List.map to_string);
       check bool "catalog is not account verification" false
-        (row |> member "account_availability_verified" |> to_bool))
+        (row |> member "account_availability_verified" |> to_bool);
+      check bool "an undeclared row has no runtime.toml entry to write a key into" false
+        (row |> member "api_key_writable" |> to_bool))
       [ "openrouter"; "glm-coding"; "codex"; "claude-code"; "ollama"
       ; "vllm"; "rapid-mlx"; "llama-cpp"; "unsloth" ];
     let antigravity = integration prototypes "antigravity_acp" in

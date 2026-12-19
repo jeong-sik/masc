@@ -39,13 +39,14 @@ const provider = (
   setup_support: origin === 'runtime_config' ? 'existing_binding' : 'new_connection',
   credential_kind: origin === 'runtime_config' ? 'env' : null,
   configured_runtime_ids: origin === 'runtime_config' ? ['a.one', 'a.two'] : [],
+  api_key_writable: origin === 'runtime_config',
   ...extra,
 })
 
 const ROWS: readonly SetupIntegration[] = [
   provider('zai', 'runtime_config'),
   provider('ollama', 'runtime_config', { enabled: false }),
-  provider('idle', 'runtime_config', { configured_runtime_ids: [] }),
+  provider('idle', 'runtime_config', { configured_runtime_ids: [], protocol: 'claude-code', api_key_writable: false }),
   provider('mistral', 'agent_core_catalog'),
   provider('codex', 'masc_integration'),
 ]
@@ -95,7 +96,7 @@ describe('HostProviderRows', () => {
     expect(view.getAllByTestId('provider-account-line')).toHaveLength(1)
   })
 
-  it('keeps the actions and the id in the opened part, and offers 「API 키」 only for a declared provider', () => {
+  it('keeps the actions and the id in the opened part, and offers 「API 키」 only where the server writes the key', () => {
     const view = draw()
     const rows = view.getAllByTestId('host-provider-row')
     for (const row of rows) {
@@ -105,7 +106,7 @@ describe('HostProviderRows', () => {
       expect(body.querySelectorAll('button').length).toBeGreaterThanOrEqual(2)
     }
     const keyButtons = view.getAllByRole('button', { name: /^API 키 · / }).map((b) => b.getAttribute('aria-label'))
-    expect(keyButtons).toEqual(['API 키 · ZAI (zai)', 'API 키 · OLLAMA (ollama)', 'API 키 · IDLE (idle)'])
+    expect(keyButtons).toEqual(['API 키 · ZAI (zai)', 'API 키 · OLLAMA (ollama)'])
   })
 
   it('narrows both lists by name or id and shows the undeclared matches outside the fold', () => {

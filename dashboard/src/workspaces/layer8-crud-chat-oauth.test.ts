@@ -134,6 +134,7 @@ function setupInventoryCodexGql(displayName: string) {
           enabled: true,
           credentialKind: 'FILE',
           configuredRuntimeIds: [],
+          apiKeyWritable: true,
         }],
         accountEmails: [],
       },
@@ -781,7 +782,18 @@ candidates = ["safe.model"]
         return jsonResponse(configRawGql(path, revision, source_text))
       }
       if (op === 'SetupInventoryReadQuery') {
-        return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: [], accountEmails: [] } } })
+        // A declared HTTP provider, the one the header key form writes into.
+        return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: [{
+          integrationId: 'openai',
+          displayName: 'OpenAI',
+          protocol: 'openai-compatible-http',
+          origin: 'RUNTIME_CONFIG',
+          setupSupport: 'EXISTING_BINDING',
+          enabled: true,
+          credentialKind: 'FILE',
+          configuredRuntimeIds: [],
+          apiKeyWritable: true,
+        }], accountEmails: [] } } })
       }
       if (url === '/api/v1/runtime/config/raw/preview') {
         previews.push(JSON.parse(String(init?.body)))
@@ -835,7 +847,7 @@ candidates = ["safe.model"]
 
       const openCredentials = await vi.waitFor(() => {
         const button = [...quota.querySelectorAll('button')].find(item => item.textContent?.includes('+ API 키 등록'))
-        expect(button).toBeDefined()
+        expect(button?.disabled).toBe(false)
         return button!
       })
       openCredentials.click()

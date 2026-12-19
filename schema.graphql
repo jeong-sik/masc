@@ -7809,6 +7809,7 @@ type SetupIntegration {
   enabled: Boolean
   credentialKind: SetupCredentialKind
   configuredRuntimeIds: [String!]!
+  apiKeyWritable: Boolean!
 }
 
 enum SetupIntegrationOrigin {

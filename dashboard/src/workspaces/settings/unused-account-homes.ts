@@ -1,0 +1,260 @@
+/**
+ * The operator's Codex and Claude Code account folders that runtime.toml does
+ * not declare: a login whose account was never added, or an account whose
+ * provider was removed. Each folder can be checked for a signed-in account,
+ * added with the models chosen, or removed from disk.
+ */
+
+import { useEffect, useRef, useState } from 'react'
+import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core'
+import { html } from '../../lib/html'
+import { loadHostAccountModels } from '../../api/host-account-add'
+import {
+  addUnusedAccountHome, checkUnusedAccountHome, loadUnusedAccountHomes, removeUnusedAccountHome,
+  type UnusedAccountHome, type UnusedHomeClient,
+} from '../../api/host-account-unused'
+import { pushShellToast } from '../../shell/shell-state'
+import {
+  ADDITION_OUTCOME_UNCERTAIN, HostAccountModels, toggled, type AccountModels, type ModelChoice,
+} from './host-account-models'
+
+type Listing =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'read'; readonly homes: readonly UnusedAccountHome[] }
+
+type Check =
+  | { readonly kind: 'checking' }
+  | { readonly kind: 'checked'; readonly authenticated: boolean }
+  | { readonly kind: 'failed'; readonly message: string }
+
+interface HomeAddition extends ModelChoice {
+  readonly home: UnusedAccountHome
+}
+
+export function clientLabel(client: UnusedHomeClient): string {
+  switch (client) {
+    case 'codex': return 'Codex'
+    case 'claude': return 'Claude Code'
+  }
+}
+
+function keyOf(home: UnusedAccountHome): string {
+  return `${home.client}/${home.accountId}`
+}
+
+const stamp = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
+
+function checkLabel(check: Check | undefined) {
+  if (check === undefined) return null
+  switch (check.kind) {
+    case 'checking': return html`<span style=${{ color: 'var(--fg-3)' }}>확인하는 중…</span>`
+    case 'checked':
+      return check.authenticated
+        ? html`<span style=${{ color: 'var(--ok-fg)' }}>로그인됨</span>`
+        : html`<span style=${{ color: 'var(--fg-3)' }}>로그인 확인 안 됨</span>`
+    case 'failed': return html`<span className="ap-error">확인 실패: ${check.message}</span>`
+  }
+}
+
+function useUnusedHomes(epoch: number, revision: number): Listing {
+  const [listing, setListing] = useState<Listing>({ kind: 'loading' })
+  useEffect(() => {
+    const controller = new AbortController()
+    const current = () => !controller.signal.aborted && isEpochCurrent(epoch)
+    void loadUnusedAccountHomes(controller.signal).then((res) => {
+      if (!current()) return
+      setListing(res.ok ? { kind: 'read', homes: res.value } : { kind: 'failed', message: res.error.message })
+    })
+    return () => controller.abort()
+  }, [epoch, revision])
+  return listing
+}
+
+export interface UnusedAccountHomesProps {
+  /** Bumped by the panel when a login made a folder or an addition took one. */
+  readonly revision: number
+  /** The account folder of a login whose models are being chosen above. */
+  readonly pendingLoginId: string | null
+  readonly onFailure: (text: string) => void
+  readonly onClearFailure: () => void
+  /** runtime.toml changed, or may have. */
+  readonly onChanged: () => void
+}
+
+export function UnusedAccountHomes({ revision, pendingLoginId, onFailure, onClearFailure, onChanged }: UnusedAccountHomesProps) {
+  const epoch = sessionEpoch.value
+  const [ownRevision, setOwnRevision] = useState(0)
+  const listing = useUnusedHomes(epoch, revision + ownRevision)
+  const [checks, setChecks] = useState<ReadonlyMap<string, Check>>(new Map())
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set())
+  const [addition, setAddition] = useState<HomeAddition | null>(null)
+  const sessionKind = authSession.value.kind
+  const mountedRef = useRef(true)
+  const modelsAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      modelsAbortRef.current?.abort()
+    }
+  }, [])
+
+  // A sign-out or account switch drops what the last session was doing.
+  useEffect(() => {
+    modelsAbortRef.current?.abort()
+    setChecks(new Map())
+    setConfirming(null)
+    setRemoving(new Set())
+    setAddition(null)
+  }, [epoch, sessionKind])
+
+  const reload = () => setOwnRevision((n) => n + 1)
+  const setCheck = (key: string, check: Check) => setChecks((cur) => new Map(cur).set(key, check))
+
+  const check = async (home: UnusedAccountHome) => {
+    if (!canAccessAdmin(authSession.peek())) return
+    const startEpoch = currentSessionEpoch()
+    setCheck(keyOf(home), { kind: 'checking' })
+    const res = await checkUnusedAccountHome(home)
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    setCheck(keyOf(home), res.ok ? { kind: 'checked', authenticated: res.value } : { kind: 'failed', message: res.error.message })
+  }
+
+  const readModels = async (home: UnusedAccountHome, integrationId: string) => {
+    modelsAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    modelsAbortRef.current = ctrl
+    const readEpoch = currentSessionEpoch()
+    const res = await loadHostAccountModels(integrationId, ctrl.signal)
+    if (!mountedRef.current || !isEpochCurrent(readEpoch) || ctrl.signal.aborted) return
+    const models: AccountModels = res.ok ? { kind: 'read', models: res.value } : { kind: 'failed', message: res.error.message }
+    setAddition((cur) => (cur !== null && keyOf(cur.home) === keyOf(home) ? { ...cur, models } : cur))
+  }
+
+  const startAddition = (home: UnusedAccountHome) => {
+    if (home.integrationId === null || addition?.saving) return
+    setAddition({ home, displayName: clientLabel(home.client), models: { kind: 'reading' }, chosen: new Set(), saving: false })
+    void readModels(home, home.integrationId)
+  }
+
+  const retry = () => {
+    if (addition === null || addition.models.kind !== 'failed' || addition.home.integrationId === null) return
+    setAddition({ ...addition, models: { kind: 'reading' } })
+    void readModels(addition.home, addition.home.integrationId)
+  }
+
+  const close = () => {
+    modelsAbortRef.current?.abort()
+    setAddition((cur) => (cur?.saving ? cur : null))
+  }
+
+  const add = async () => {
+    const current = addition
+    if (current === null || current.saving || current.models.kind !== 'read' || current.chosen.size === 0) return
+    if (!canAccessAdmin(authSession.peek())) return
+    const startEpoch = currentSessionEpoch()
+    // Catalog order: the first is the provider's wizard default.
+    const models = current.models.models.map((model) => model.id).filter((id) => current.chosen.has(id))
+    setAddition({ ...current, saving: true })
+    onClearFailure()
+    const res = await addUnusedAccountHome(current.home, models)
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    if (!res.ok) {
+      setAddition((cur) => (cur !== null && keyOf(cur.home) === keyOf(current.home) ? { ...cur, saving: false } : cur))
+      onFailure(res.outcomeUncertain ? ADDITION_OUTCOME_UNCERTAIN : `계정 추가 실패: ${res.error.message}`)
+      if (res.outcomeUncertain) {
+        onChanged()
+        reload()
+      }
+      return
+    }
+    setAddition((cur) => (cur !== null && keyOf(cur.home) === keyOf(current.home) ? null : cur))
+    pushShellToast(`${res.value.providerId} 계정을 추가했습니다. 모델 ${res.value.runtimeIds.length}개`, 'success')
+    onChanged()
+    reload()
+  }
+
+  const remove = async (home: UnusedAccountHome) => {
+    const key = keyOf(home)
+    if (!canAccessAdmin(authSession.peek()) || removing.has(key)) return
+    const startEpoch = currentSessionEpoch()
+    setRemoving((cur) => new Set(cur).add(key))
+    onClearFailure()
+    const res = await removeUnusedAccountHome(home)
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    setRemoving((cur) => {
+      const next = new Set(cur)
+      next.delete(key)
+      return next
+    })
+    setConfirming((cur) => (cur === key ? null : cur))
+    if (res.ok) {
+      // A picker open for the removed folder has nothing left to add.
+      setAddition((cur) => (cur !== null && !cur.saving && keyOf(cur.home) === key ? null : cur))
+      pushShellToast(`${clientLabel(home.client)} 계정 폴더를 지웠습니다.`, 'success')
+    } else {
+      onFailure(`계정 폴더 삭제 실패: ${res.error.message}`)
+    }
+    reload()
+  }
+
+  if (listing.kind === 'loading') return null
+  if (listing.kind === 'failed') {
+    return html`<div role="alert" className="ap-error" data-testid="unused-account-homes-failed">쓰이지 않는 계정 폴더를 읽지 못했습니다: ${listing.message}</div>`
+  }
+  const homes = listing.homes.filter((home) => home.accountId !== pendingLoginId)
+  if (homes.length === 0) return null
+
+  return html`
+    <div data-testid="unused-account-homes" role="group" aria-label="쓰이지 않는 계정 폴더"
+      style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+      <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>쓰이지 않는 계정 폴더 (${homes.length}개)</div>
+      <p style=${{ margin: 0, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
+        로그인했지만 runtime.toml 에 없는 Codex·Claude Code 계정입니다. 로그인된 계정은 추가하고, 쓰지 않는 폴더는 지우세요.
+      </p>
+      <div role="list" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+        ${homes.map((home) => {
+          const key = keyOf(home)
+          const busy = removing.has(key) || addition?.saving === true
+          return html`
+            <div role="listitem" key=${key} data-testid=${`unused-account-home-${key}`}
+              style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap', padding: 'var(--sp-1) var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}>
+              <span style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${clientLabel(home.client)}</span>
+              <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${home.accountId}</span>
+              <time dateTime=${home.modifiedAt} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${stamp.format(new Date(home.modifiedAt))}</time>
+              <span style=${{ fontSize: 'var(--fs-11)' }}>${checkLabel(checks.get(key))}</span>
+              <span style=${{ display: 'flex', gap: 'var(--sp-1)', marginLeft: 'auto' }}>
+                ${confirming === key
+                  ? html`
+                    <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                      ${home.client === 'claude' ? '폴더만 지웁니다. Claude Code 키체인 항목은 남습니다.' : '폴더를 지웁니다.'}
+                    </span>
+                    <button type="button" className="btn-primary btn-compact ap-danger-solid" data-testid="unused-account-home-remove-go"
+                      disabled=${busy} onClick=${() => void remove(home)}>정말 삭제</button>
+                    <button type="button" className="btn-ghost btn-compact" disabled=${busy} onClick=${() => setConfirming(null)}>취소</button>
+                  `
+                  : html`
+                    <button type="button" className="btn-ghost btn-compact" data-testid="unused-account-home-check"
+                      disabled=${busy || checks.get(key)?.kind === 'checking'} onClick=${() => void check(home)}>상태 확인</button>
+                    <button type="button" className="btn-ghost btn-compact" data-testid="unused-account-home-add"
+                      disabled=${busy || home.integrationId === null} title=${home.integrationId === null ? '이 클라이언트의 설정 행이 없습니다.' : undefined}
+                      onClick=${() => startAddition(home)}>추가</button>
+                    <button type="button" className="btn-ghost btn-compact" data-testid="unused-account-home-remove"
+                      disabled=${busy} onClick=${() => setConfirming(key)}>삭제</button>
+                  `}
+              </span>
+            </div>
+          `
+        })}
+      </div>
+      ${addition !== null && html`
+        <${HostAccountModels} value=${addition}
+          onToggle=${(modelId: string) => setAddition((cur) => (cur !== null && !cur.saving ? { ...cur, chosen: toggled(cur.chosen, modelId) } : cur))}
+          onAdd=${() => void add()} onRetry=${retry} onClose=${close} />
+      `}
+    </div>
+  `
+}

@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+import { html } from '../../lib/html'
+import { fireEvent, render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { UnusedAccountHomes } from './unused-account-homes'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+const UNUSED = '/api/v1/setup/host-accounts/unused'
+
+const codexHome = { client: 'codex', account_id: 'codex-login-1', modified_at: '2026-12-19T09:00:00Z', integration_id: 'codex' }
+const claudeHome = { client: 'claude', account_id: 'claude-login-1', modified_at: '2026-12-18T09:00:00Z', integration_id: 'claude-code' }
+const pendingHome = { client: 'claude', account_id: 'pending-login', modified_at: '2026-12-19T10:00:00Z', integration_id: 'claude-code' }
+
+interface Server {
+  readonly posts: { readonly url: string; readonly body: unknown }[]
+  listReads: number
+}
+
+function serve(homes: () => readonly unknown[], answers: Readonly<Record<string, () => Response>> = {}): Server {
+  const server: Server = { posts: [], listReads: 0 }
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (init?.method === 'POST') {
+      server.posts.push({ url, body: JSON.parse(String(init.body)) })
+      const answer = answers[url]
+      return answer === undefined ? jsonResponse({ error: 'unexpected' }, 500) : answer()
+    }
+    if (url === UNUSED) {
+      server.listReads += 1
+      return jsonResponse({ accounts: homes() })
+    }
+    if (url === '/api/v1/setup/host-accounts/models/codex') {
+      return jsonResponse({
+        integration_id: 'codex',
+        account_availability_verified: false,
+        models: [
+          { id: 'gpt-6', max_context: 400_000, supports_image_input: true },
+          { id: 'gpt-5.6', max_context: 272_000, supports_image_input: null },
+        ],
+      })
+    }
+    return jsonResponse({})
+  }) as typeof fetch
+  return server
+}
+
+const row = (root: ParentNode, key: string) =>
+  root.querySelector<HTMLElement>(`[data-testid="unused-account-home-${key}"]`)
+
+const button = (root: ParentNode, testId: string) => root.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)
+
+describe('Settings → Providers & Models: account folders runtime.toml does not declare', () => {
+  let container: HTMLDivElement
+  let originalFetch: typeof globalThis.fetch
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-unused' })
+    container = document.createElement('div')
+    document.body.appendChild(container)
+  })
+
+  afterEach(() => {
+    render(null, { container })
+    container.remove()
+    globalThis.fetch = originalFetch
+    vi.restoreAllMocks()
+  })
+
+  const mount = (props: { readonly pendingLoginId?: string | null; readonly onChanged?: () => void } = {}) =>
+    render(html`
+      <${UnusedAccountHomes} revision=${0} pendingLoginId=${props.pendingLoginId ?? null}
+        onFailure=${vi.fn()} onClearFailure=${vi.fn()} onChanged=${props.onChanged ?? vi.fn()} />
+    `, { container })
+
+  it('lists the folders, leaves out the login whose models are being chosen, and checks one', async () => {
+    const server = serve(() => [pendingHome, codexHome, claudeHome], {
+      [`${UNUSED}/check`]: () => jsonResponse({ authenticated: true }),
+    })
+    mount({ pendingLoginId: 'pending-login' })
+    const codex = await vi.waitFor(() => {
+      const found = row(container, 'codex/codex-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    expect(row(container, 'claude/claude-login-1')).not.toBeNull()
+    expect(row(container, 'claude/pending-login')).toBeNull()
+    expect(container.textContent).toContain('쓰이지 않는 계정 폴더 (2개)')
+
+    button(codex, 'unused-account-home-check')!.click()
+    await vi.waitFor(() => expect(codex.textContent).toContain('로그인됨'))
+    expect(server.posts).toEqual([{ url: `${UNUSED}/check`, body: { client: 'codex', account_id: 'codex-login-1' } }])
+  })
+
+  it('adds a folder with the models chosen, then reads the list again', async () => {
+    let homes: readonly unknown[] = [codexHome]
+    const server = serve(() => homes, {
+      [`${UNUSED}/add`]: () => {
+        homes = []
+        return jsonResponse({ ok: true, provider_id: 'codex_9f8e7d6c', runtime_ids: ['codex_9f8e7d6c.gpt-5.6_aa'], commit: {} })
+      },
+    })
+    const onChanged = vi.fn()
+    mount({ onChanged })
+    const codex = await vi.waitFor(() => {
+      const found = row(container, 'codex/codex-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    button(codex, 'unused-account-home-add')!.click()
+    const picker = await vi.waitFor(() => {
+      const group = container.querySelector<HTMLElement>('[data-testid="host-account-models"]')
+      expect(group?.querySelectorAll('input[type="checkbox"]').length).toBe(2)
+      return group!
+    })
+    fireEvent.click(picker.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!)
+    const add = button(picker, 'host-account-add')!
+    await vi.waitFor(() => expect(add.disabled).toBe(false))
+    add.click()
+
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="unused-account-homes"]')).toBeNull())
+    expect(server.posts).toEqual([
+      { url: `${UNUSED}/add`, body: { client: 'codex', account_id: 'codex-login-1', models: ['gpt-5.6'] } },
+    ])
+    expect(onChanged).toHaveBeenCalledTimes(1)
+    expect(server.listReads).toBe(2)
+  })
+
+  it('removes a folder only after the second click, saying the keychain entry stays', async () => {
+    let homes: readonly unknown[] = [claudeHome]
+    const server = serve(() => homes, {
+      [`${UNUSED}/remove`]: () => {
+        homes = []
+        return jsonResponse({ ok: true })
+      },
+    })
+    mount()
+    const claude = await vi.waitFor(() => {
+      const found = row(container, 'claude/claude-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    button(claude, 'unused-account-home-remove')!.click()
+    const confirm = await vi.waitFor(() => {
+      const go = button(claude, 'unused-account-home-remove-go')
+      expect(go).not.toBeNull()
+      return go!
+    })
+    expect(claude.textContent).toContain('Claude Code 키체인 항목은 남습니다.')
+    expect(server.posts).toEqual([])
+    confirm.click()
+
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="unused-account-homes"]')).toBeNull())
+    expect(server.posts).toEqual([{ url: `${UNUSED}/remove`, body: { client: 'claude', account_id: 'claude-login-1' } }])
+  })
+
+  it('closes the model picker of a folder once that folder is removed', async () => {
+    let homes: readonly unknown[] = [codexHome]
+    serve(() => homes, {
+      [`${UNUSED}/remove`]: () => {
+        homes = []
+        return jsonResponse({ ok: true })
+      },
+    })
+    mount()
+    const codex = await vi.waitFor(() => {
+      const found = row(container, 'codex/codex-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    button(codex, 'unused-account-home-add')!.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-account-models"]')).not.toBeNull())
+    button(codex, 'unused-account-home-remove')!.click()
+    const confirm = await vi.waitFor(() => {
+      const go = button(codex, 'unused-account-home-remove-go')
+      expect(go).not.toBeNull()
+      return go!
+    })
+    confirm.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-account-models"]')).toBeNull())
+  })
+
+  it('offers no addition for a folder whose client has no setup row', async () => {
+    serve(() => [{ ...codexHome, integration_id: null }])
+    mount()
+    const codex = await vi.waitFor(() => {
+      const found = row(container, 'codex/codex-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    expect(button(codex, 'unused-account-home-add')!.disabled).toBe(true)
+    expect(button(codex, 'unused-account-home-remove')!.disabled).toBe(false)
+  })
+})

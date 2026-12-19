@@ -51,14 +51,11 @@ export function loadHostAccountModels(integrationId: string, signal?: AbortSigna
   )
 }
 
-export async function addHostAccount(loginId: string, models: readonly string[]) {
+/** Posts an addition to [path] and tells the surfaces runtime.toml changed,
+ *  or may have when the answer did not come back. */
+export async function postAccountAddition(path: string, body: Readonly<Record<string, unknown>>) {
   const epoch = currentSessionEpoch()
-  const result = await apiMutate<HostAccountAdded>(
-    'POST',
-    '/api/v1/setup/host-accounts/add',
-    { login_id: loginId, models },
-    { decode: decodeAdded },
-  )
+  const result = await apiMutate<HostAccountAdded>('POST', path, body, { decode: decodeAdded })
   if (result.ok) {
     if (isEpochCurrent(epoch)) announceRuntimeTomlCommit(result.value)
     return { ...result, outcomeUncertain: false }
@@ -68,4 +65,8 @@ export async function addHostAccount(loginId: string, models: readonly string[])
     || (status !== null && status >= 500)
   if (outcomeUncertain && isEpochCurrent(epoch)) announceRuntimeTomlWriteUncertain()
   return { ...result, outcomeUncertain }
+}
+
+export function addHostAccount(loginId: string, models: readonly string[]) {
+  return postAccountAddition('/api/v1/setup/host-accounts/add', { login_id: loginId, models })
 }

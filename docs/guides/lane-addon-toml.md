@@ -181,8 +181,8 @@ Space ID는 이 workspace가 사용하는 단일 Ego native runtime 안의 식�
 ## 도구 Hook 선택
 
 Browser 패키지는 `bash scripts/install-local-build.sh` 한 번으로 설치된다. 이 스크립트는
-Add-on 실행 파일 2개(`masc-native-addon-launcher`, `masc-browser-addon-worker`)를
-masc와 같은 prefix에 설치한다. 그리고 새로 설치한 masc로
+Add-on 실행 파일 3개(`masc-native-addon-launcher`, `masc-browser-addon-worker`,
+`masc-addon-worker`)를 masc와 같은 prefix에 설치한다. 그리고 새로 설치한 masc로
 `masc browser-lane-setup --mode addon`을 실행한다. 이 명령은 masc 바이너리에 들어 있는
 패키지를 workspace 가 쓰는 browser 출처마다 `.masc/packages/browser-<출처>`에 쓰고, 그 출처의
 선언이 없으면 `browser-<출처>.toml`을 만든다. workspace 가 쓰는 출처는 runtime.toml 에 자기 표가

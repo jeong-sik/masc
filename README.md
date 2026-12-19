@@ -236,8 +236,8 @@ run the candidate's explicit audit before starting it on existing state; see
 `masc restart` performs boot checks, not the full history audit.
 
 The browser route runs in the browser Lane Add-on, so the script also builds
-and installs `masc-native-addon-launcher` and `masc-browser-addon-worker` into
-the same prefix. The masc it installed then runs
+and installs `masc-native-addon-launcher`, `masc-browser-addon-worker` and
+`masc-addon-worker` into the same prefix. The masc it installed then runs
 `masc browser-lane-setup --mode addon` for the workspace: when the workspace
 runs ego lite, it writes the package that build carries to
 `.masc/packages/browser-ego` and declares it in `browser-ego.toml` when the

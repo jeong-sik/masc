@@ -287,7 +287,7 @@ Agent Core 런타임이면 「4 chat request(s) are queued」 한 줄을 받는�
 #### 제안
 
 - **표시는 글쓴이가 알 수 없는 값이다.** 호스트마다 32바이트 난수 키 파일 하나를 `.masc` 아래에 0600 으로 둔다. 표시는 `§` 와 HMAC-SHA256(키, 머리 operation id)의 16진 앞 열두 글자다(운영자 결정 2026-12-20). 키가 없는 글쓴이는 계산할 수 없다. 꼬리표의 받은 시각은 여전히 저장한 값이다.
-- **같은 operation 은 언제나 같은 표시다.** 렌더러와 Admitted Request Source 는 둘 다 operation id 를 이미 쥐고 있어서 같은 값을 따로 계산한다. Admitted Request Source 는 dispatch 마다 operation id 와 말한 사람으로 다시 만들어진다(`keeper_turn.ml`). 그래서 새 실행, 체크포인트·Gate 에서 이어 가는 턴, 공식 클라이언트 재개가 모두 같은 표시를 알린다. 체크포인트에 남은 원래 user 메시지의 호스트 줄과도 맞는다. 새 칸, 메타데이터, 스키마 변경이 없다.
+- **같은 operation 은 언제나 같은 표시다.** 실행할 때마다 operation 기록에서 user 메시지를 다시 렌더한다(`server_routes_http_keeper_stream.ml` 의 `operation_payload_of_json`). 그때 머리 operation id 로 표시를 계산하고, 턴은 그 값을 말한 사람과 함께 받아 Admitted Request Source 에 싣는다. 두 곳이 한 값을 쓰므로 어긋날 수 없다. Admitted Request Source 는 dispatch 마다 다시 만들어진다(`keeper_turn.ml`). 그래서 새 실행, 체크포인트·Gate 에서 이어 가는 턴, 공식 클라이언트 재개가 모두 같은 표시를 알린다. 체크포인트에 남은 원래 user 메시지의 호스트 줄과도 맞는다. 새 칸, 메타데이터, 스키마 변경이 없다.
   - 버린 길: user 메시지 메타데이터와 공식 클라이언트 원래 턴 기록에 적기(Admitted Request Source 가 체크포인트를 읽어야 하고 길이 여럿), operation 기록에 난수 두기(채팅 작업 스키마 변경).
   - 묶음은 머리 operation 의 표시를 쓴다. 묶음 턴의 Admitted Request Source 도 머리 operation 을 가리킨다.
   - 키 파일이 없으면 처음 쓸 때 만든다. 읽지 못하면 턴을 시작하지 않고 그 까닭을 남긴다. 표시 없는 메시지로 내보내지 않는다.

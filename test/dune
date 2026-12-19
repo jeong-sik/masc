@@ -747,6 +747,7 @@
   test_keeper_fsm_guard_actions
   test_keeper_callback_hardening
   test_keeper_secret_projection
+  test_keeper_secret_ref
   test_keeper_secret_redaction
   test_keeper_toml
   test_runtime_missing_catalog_report
@@ -1099,6 +1100,7 @@
   test_keeper_fsm_guard_actions
   test_keeper_callback_hardening
   test_keeper_secret_projection
+  test_keeper_secret_ref
   test_keeper_secret_redaction
   test_keeper_toml
   test_runtime_missing_catalog_report

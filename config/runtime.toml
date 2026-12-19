@@ -1883,6 +1883,18 @@ enabled = true
 [imessage]
 enabled = true
 
+[one_password]
+# A Keeper secret scope may name 1Password references in its refs.toml
+# ([env] NAME = "op://vault/item/field"). The server reads each one with
+# `op read` when it starts, keeps the value in memory and never writes it
+# under .masc. Set these two to turn it on:
+#   op = "/opt/homebrew/bin/op"
+#   service_account_token_file = "/path/outside/the/config/root/op-token"
+# The token file must not sit under the config root or .masc/secrets, which
+# Keeper sandboxes can read. Give the service account one vault for masc.
+# Seconds one `op read` may run, more than 0.
+read_timeout_sec = 30.0
+
 [slack_socket]
 # Seconds between WebSocket Pings on each Slack Socket Mode connection, more
 # than 0. Slack answers a Ping with a Pong. When this long passes after a Ping

@@ -214,6 +214,83 @@ let load_env_entries env_root =
       loop [] names))
 ;;
 
+(* A scope's [refs.toml] names values by 1Password reference. The values
+   come from what the server read last ([Keeper_secret_ref.lookup]), never
+   from a read here: this runs for every command a Keeper prepares. *)
+let reread_hint = "the server reads references when it starts"
+
+let load_scope_refs root =
+  let path = Filename.concat root Keeper_secret_ref.refs_file_name in
+  match Fs_compat.load_owned_regular_file ~ownership_root:root path with
+  | Ok None -> Ok []
+  | Error err ->
+    Error
+      (Printf.sprintf
+         "keeper secret refs unreadable: %s: %s"
+         path
+         (Fs_compat.owned_regular_file_read_error_to_string err))
+  | Ok (Some content) ->
+    (match Keeper_secret_ref.parse_refs_file content with
+     | Error reason -> Error (Printf.sprintf "%s: %s" path reason)
+     | Ok refs ->
+       (match List.find_opt (fun (name, _) -> not (valid_env_name name)) refs with
+        | Some (name, _) ->
+          Error (Printf.sprintf "invalid keeper secret env name in %s: %s" path name)
+        | None -> Ok refs))
+;;
+
+let ref_value ~root (name, reference) =
+  let shown =
+    Printf.sprintf "%s (%s)" name (Keeper_secret_ref.One_password_ref.to_string reference)
+  in
+  match Keeper_secret_ref.lookup ~root ~name reference with
+  | Keeper_secret_ref.Value value ->
+    Result.map (fun value -> name, value) (validate_env_value ~path:shown value)
+  | Keeper_secret_ref.Not_read ->
+    Error (Printf.sprintf "keeper secret ref %s has not been read; %s" shown reread_hint)
+  | Keeper_secret_ref.Read_failed reason ->
+    Error
+      (Printf.sprintf "keeper secret ref %s could not be read: %s; %s" shown reason reread_hint)
+;;
+
+(* [only] keeps the names a reader needs. A reader outside the server
+   process (a CLI) has no values read, so it asks only for the names it uses
+   and is not refused for a reference it never needed. *)
+let load_scope_env_entries ?only root =
+  let wanted (name, _) =
+    match only with
+    | None -> true
+    | Some names -> List.mem name names
+  in
+  match load_env_entries (Filename.concat root "env") with
+  | Error _ as err -> err
+  | Ok files ->
+    let files = List.filter wanted files in
+    (match Result.map (List.filter wanted) (load_scope_refs root) with
+     | Error _ as err -> err
+     | Ok [] -> Ok files
+     | Ok refs ->
+       (match List.find_opt (fun (name, _) -> List.mem_assoc name files) refs with
+        | Some (name, _) ->
+          Error
+            (Printf.sprintf
+               "keeper secret %s is both a file in %s and a reference in %s; keep one"
+               name
+               (Filename.concat root "env")
+               Keeper_secret_ref.refs_file_name)
+        | None ->
+          let rec values acc = function
+            | [] -> Ok (List.rev acc)
+            | item :: rest ->
+              (match ref_value ~root item with
+               | Error _ as err -> err
+               | Ok entry -> values (entry :: acc) rest)
+          in
+          Result.map
+            (fun read -> List.sort (fun (a, _) (b, _) -> String.compare a b) (files @ read))
+            (values [] refs)))
+;;
+
 let env_key entry =
   match String.index_opt entry '=' with
   | None -> entry
@@ -311,9 +388,8 @@ let load_secret_root info =
     match reject_symlink ~kind:File_source root with
     | Error _ as err -> err
     | Ok _ ->
-      let env_root = Filename.concat root "env" in
       let files_root = Filename.concat root "files" in
-      (match load_env_entries env_root with
+      (match load_scope_env_entries root with
        | Error _ as err -> err
        | Ok env_entries ->
          (match collect_file_entries files_root with
@@ -892,7 +968,7 @@ let local_env_for_keeper ?host_env ~base_path ~keeper_name () =
 
 (* The env half of [load_secret_root]: the same root checks, without walking
    [files/], which a carrier that sends env alone never reads. *)
-let load_env_root info =
+let load_env_root ?only info =
   let root = info.root in
   if not (path_exists root)
   then Ok []
@@ -901,18 +977,24 @@ let load_env_root info =
   else
     match reject_symlink ~kind:File_source root with
     | Error detail -> Error detail
-    | Ok _ -> load_env_entries (Filename.concat root "env")
+    | Ok _ -> load_scope_env_entries ?only root
 ;;
 
-let env_entries_for_keeper ~base_path ~keeper_name =
+let env_entries ?only ~base_path ~keeper_name () =
   let rec overlay acc = function
     | [] -> Ok acc
     | info :: rest ->
-      (match load_env_root info with
+      (match load_env_root ?only info with
        | Error detail -> Error detail
        | Ok entries -> overlay (overlay_by_key fst acc entries) rest)
   in
   overlay [] (secret_roots ~base_path ~keeper_name)
+;;
+
+let env_entries_for_keeper ~base_path ~keeper_name = env_entries ~base_path ~keeper_name ()
+
+let env_entries_named ~base_path ~keeper_name ~names =
+  env_entries ~only:names ~base_path ~keeper_name ()
 ;;
 
 let docker_args_for_keeper ~base_path ~keeper_name ~container_name () =
@@ -941,4 +1023,41 @@ let docker_args_for_keeper ~base_path ~keeper_name ~container_name () =
        in
        let cleanup () = cleanup_files cleanup_paths in
        Ok { docker_args = env_args @ file_args; cleanup })
+;;
+
+type ref_scope_error =
+  { scope_root : string
+  ; reason : string
+  }
+
+(* Every scope under [.masc/secrets]: base and each Keeper's. A scope whose
+   [refs.toml] does not load is reported and read no further; the Keepers
+   above it are refused by [load_scope_env_entries] with the same reason. *)
+let read_refs_at_start ~base_path =
+  let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) secrets_dirname in
+  let roots =
+    if not (path_exists dir)
+    then Ok []
+    else
+      Result.map
+        (List.filter_map (fun name ->
+           let root = Filename.concat dir name in
+           match reject_symlink ~kind:File_source root with
+           | Ok { Unix.st_kind = Unix.S_DIR; _ } -> Some root
+           | Ok _ | Error _ -> None))
+        (list_dir_sorted dir)
+  in
+  match roots with
+  | Error reason ->
+    Keeper_secret_ref.empty_summary, [ { scope_root = dir; reason } ]
+  | Ok roots ->
+    let scopes, errors =
+      List.partition_map
+        (fun root ->
+           match load_scope_refs root with
+           | Ok refs -> Either.Left (root, refs)
+           | Error reason -> Either.Right { scope_root = root; reason })
+        roots
+    in
+    Keeper_secret_ref.read_scopes ~base_path ~secrets_dir:dir scopes, errors
 ;;

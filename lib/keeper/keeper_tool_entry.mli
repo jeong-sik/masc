@@ -66,19 +66,22 @@ val recorded_tool :
     {!Keeper_tool_runtime.handle}: the Skill reader and the attached-tool
     listing. *)
 
-val native_writers : Runtime_native_tools.posture -> Outside_text_writer.identity list
-(** Who wrote what an official client's built-in tools read under this
-    posture (§3.5). Those reads do not pass masc, so their writers are not
-    known: [{Unknown}] under [Native_read] and [Native_full], none under
-    [Native_none]. *)
+val native_writers :
+  declared_servers:bool -> Runtime_native_tools.posture -> Outside_text_writer.identity list
+(** Who wrote what an official client reads without passing masc (§3.5): its
+    built-in tools under [Native_read] and [Native_full], and the MCP servers
+    the Keeper declared, which Claude Code launches itself
+    ([declared_servers]). Those writers are not known, so [{Unknown}]. None
+    under [Native_none] with no declared server. *)
 
 val record_native_reads :
   base_path:string ->
   input_source:Keeper_request_source.t ->
+  declared_servers:bool ->
   Runtime_native_tools.posture ->
   (unit, Agent_core.Error.t) result
 (** The step before an official-client turn runs under the posture it
     resolved: {!native_writers} go on the record of the input's session. A
-    sessionless input has no record, and [Native_none] adds nothing. [Error]
-    when they could not be recorded: the turn must not run, as a guidance
-    preparation that could not be made. *)
+    sessionless input has no record. [Error] when they could not be
+    recorded: the turn must not run, as a guidance preparation that could
+    not be made. *)

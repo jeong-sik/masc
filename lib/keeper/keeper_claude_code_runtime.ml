@@ -1199,17 +1199,14 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           (Runtime_execution.own_tools_closed
              (Runtime_execution.own_tools ~measured:None (Claude_code config)))
     in
-    (* Built-in reads do not pass masc: their writers go on the session
-       record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
-    let* () = Keeper_tool_entry.record_native_reads ~base_path ~input_source native_posture in
     (* Claude Code reads without asking inside its cwd and, under
        [--permission-mode dontAsk], refuses a read outside it. The base path
        holds the server's own files under [.masc], so the cwd is the Keeper's
        own folder, as for Codex and ACP (#39314, #39444).
        RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.1, §3.1. *)
-    let* sandbox_profile =
+    let* sandbox_profile, declared_servers =
       match required_native_posture with
-      | Some _ -> Ok None
+      | Some _ -> Ok (None, false)
       | None ->
         let* defaults =
           Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
@@ -1218,7 +1215,20 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             config_error ~field:"keeper.sandbox_profile"
               (Keeper_types_profile.keeper_toml_load_error_to_string error))
         in
-        Ok defaults.sandbox_profile
+        Ok
+          ( defaults.sandbox_profile
+          , match defaults.mcp_servers with
+            | [] -> false
+            | _ :: _ -> true )
+    in
+    (* Built-in reads and the declared MCP servers Claude Code launches do
+       not pass masc: their writers go on the session record before the turn
+       runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
+       A turn with no masc tool launches no declared server; it still records
+       them, which only asks more. *)
+    let* () =
+      Keeper_tool_entry.record_native_reads ~base_path ~input_source ~declared_servers
+        native_posture
     in
     let* native_cwd =
       Keeper_native_cwd.resolve ~config_dir:(Env_config_core.masc_config_dir_opt ())

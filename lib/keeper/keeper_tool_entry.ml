@@ -94,14 +94,20 @@ let recorded_tool ~config ~meta call_effect tool =
     tool
 ;;
 
-let native_writers = function
-  | Runtime_native_tools.Native_none -> []
-  | Runtime_native_tools.Native_read | Runtime_native_tools.Native_full -> [ L.Unknown_writer ]
+let native_writers ~declared_servers posture =
+  match posture, declared_servers with
+  | Runtime_native_tools.Native_none, false -> []
+  | Runtime_native_tools.Native_none, true
+  | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), (true | false) ->
+    [ L.Unknown_writer ]
 ;;
 
-let record_native_reads ~base_path ~input_source posture =
-  match native_writers posture, Keeper_request_source.trace_id input_source with
-  | [], (Some (_ : string) | None) | _ :: _, None -> Ok ()
+let record_native_reads ~base_path ~input_source ~declared_servers posture =
+  match native_writers ~declared_servers posture, Keeper_request_source.trace_id input_source with
+  | [], (Some (_ : string) | None) -> Ok ()
+  (* A sessionless input keeps no history, so it has no record to add to.
+     Every sessionless turn runs at [Native_none] with no declared server. *)
+  | _ :: _, None -> Ok ()
   | (_ :: _ as writers), Some trace_id ->
     Keeper_session_record.enter
       ~session_dir:(trace_session_dir ~config:(Workspace.default_config base_path) trace_id)

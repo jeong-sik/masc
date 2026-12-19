@@ -424,24 +424,37 @@ let analyze ctx fields =
   | None -> fail "the analysis reached no handler"
 ;;
 
-(* The record and the handler read one source: a path alone is a sandbox
-   image, and a path beside a stored image is refused, recorded as anyone's. *)
-(* An official client's built-in tools read without passing masc. A turn
-   under a posture that lets them read records anyone before it runs, in the
-   record its tool calls use (§3.5). *)
+(* An official client's built-in tools, and the MCP servers Claude Code
+   launches for a Keeper, read without passing masc. A turn that has either
+   records anyone before it runs, in the record its tool calls use (§3.5). *)
 let test_built_in_reads_record_anyone_before_the_turn () =
   with_runtime
   @@ fun ctx session_dir ->
   start session_dir;
-  let record posture =
+  let record ~declared_servers posture =
     Entry.record_native_reads
       ~base_path:ctx.config.Masc.Workspace.base_path
       ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = trace })
+      ~declared_servers
       posture
   in
-  check bool "no built-in reads" true (Result.is_ok (record Runtime_native_tools.Native_none));
+  check
+    bool
+    "no built-in reads and no declared server"
+    true
+    (Result.is_ok (record ~declared_servers:false Runtime_native_tools.Native_none));
   check int "add no line" 1 (lines session_dir);
-  check bool "built-in reads" true (Result.is_ok (record Runtime_native_tools.Native_read));
+  check
+    bool
+    "declared servers"
+    true
+    (Result.is_ok (record ~declared_servers:true Runtime_native_tools.Native_none));
+  check int "add anyone" 2 (lines session_dir);
+  check
+    bool
+    "built-in reads"
+    true
+    (Result.is_ok (record ~declared_servers:false Runtime_native_tools.Native_read));
   check
     bool
     "anyone is on the record"
@@ -452,9 +465,11 @@ let test_built_in_reads_record_anyone_before_the_turn () =
     bool
     "a record that cannot be written stops the turn"
     true
-    (Result.is_error (record Runtime_native_tools.Native_full))
+    (Result.is_error (record ~declared_servers:false Runtime_native_tools.Native_full))
 ;;
 
+(* The record and the handler read one source: a path alone is a sandbox
+   image, and a path beside a stored image is refused, recorded as anyone's. *)
 let test_an_image_call_records_the_image_it_reads () =
   with_runtime
   @@ fun ctx session_dir ->

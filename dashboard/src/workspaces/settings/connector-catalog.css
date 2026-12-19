@@ -197,7 +197,7 @@
   .catalog-panel label { flex-basis: 9rem; }
   .catalog-account { padding: var(--sp-3) var(--sp-2); }
   .catalog-account time { white-space: nowrap; }
-  .catalog-test { min-height: 40px; padding-inline: var(--sp-2); }
+  .catalog-test { padding-inline: var(--sp-2); }
   .catalog-account .catalog-row > div { flex: 1; min-width: 0; }
   .catalog-history > div { padding: var(--sp-2); }
   .catalog-history small { font-size: var(--fs-11); }

@@ -21,6 +21,7 @@ import {
   mergeLatestHistoryPage,
   parseChatMessageBlocks,
   shouldRenderChatEntry,
+  summarizePayloadLine,
   summarizeToolHistogram,
   upsertStreamToolCall,
 } from './chat-blocks'
@@ -110,6 +111,22 @@ function makeRosterKeeper(overrides: Partial<KeeperRosterItem> = {}): KeeperRost
     ...overrides,
   }
 }
+
+describe('summarizePayloadLine', () => {
+  it('reads a JSON payload as name-value fields and anything else as text', () => {
+    expect(summarizePayloadLine('{"command":"ls -l /tmp"}')).toBe('command ls -l /tmp')
+    expect(summarizePayloadLine('{\n  "argv": [\n    "cat",\n    "/a b"\n  ]\n}')).toBe('argv cat /a b')
+    expect(summarizePayloadLine('{"ok":true,"status":{"kind":"exit","code":0},"stdout":"done\\n"}'))
+      .toBe('ok true · status kind exit, code 0 · stdout done')
+    expect(summarizePayloadLine('{"id":12345678901234567890}')).toBe('id 12345678901234567890')
+    expect(summarizePayloadLine('[{"id":1},{"id":2}]')).toBe('id 1 id 2')
+    // Not JSON, broken JSON and an empty object stay as their text.
+    expect(summarizePayloadLine('plain   text')).toBe('plain text')
+    expect(summarizePayloadLine('{"pad":"xx","nested":')).toBe('{"pad":"xx","nested":')
+    expect(summarizePayloadLine('{}')).toBe('{}')
+    expect(summarizePayloadLine(`{"query":"${'q'.repeat(40)}"}`, 20)).toBe(`query ${'q'.repeat(13)}…`)
+  })
+})
 
 describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Parity', () => {
   it('preserves raw argument JSON from persisted role=tool rows instead of rendering an empty toggle body', () => {

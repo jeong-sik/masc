@@ -346,6 +346,9 @@ describe('Multi-Page /tool-result Continuation, Pretty-Printing & 409 Recovery',
 
     const cards = Array.from(container.querySelectorAll('[data-testid="chat-tool-card"]')) as HTMLDetailsElement[]
     expect(cards).toHaveLength(3)
+    // A card's one-line preview reads the payload's fields, not its JSON.
+    expect(cards.map((card) => card.querySelector('summary .kp-block-preview')?.textContent))
+      .toEqual(['path big.json', 'path huge.log', 'path changing.txt'])
 
     // 1. Two-page JSON continuation + height toggle
     const jsonCard = cards[0]!

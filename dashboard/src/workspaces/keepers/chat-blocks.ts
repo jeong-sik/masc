@@ -151,6 +151,33 @@ export function summarizeCompact(value: unknown, maxLen = 110): string {
   return `${raw.slice(0, maxLen - 1)}…`
 }
 
+// A payload longer than this is read as text: its start is enough for one line.
+const PAYLOAD_LINE_PARSE_MAX_CHARS = 8_192
+const PAYLOAD_LINE_SCAN_CHARS = 512
+
+function payloadFields(value: unknown, separator: string): string {
+  if (Array.isArray(value)) return value.map((item) => payloadFields(item, ', ')).join(' ')
+  if (typeof value === 'object' && value !== null) {
+    return Object.entries(value).map(([key, item]) => `${key} ${payloadFields(item, ', ')}`).join(separator)
+  }
+  return String(value)
+}
+
+// One line of a tool payload reads its fields as "name value", not its JSON:
+// the quotes, braces and colons took a third of the characters a phone row shows.
+export function summarizePayloadLine(value: string, maxLen = 110): string {
+  const trimmed = value.trim()
+  if (trimmed.length <= PAYLOAD_LINE_PARSE_MAX_CHARS && /^[[{]/.test(trimmed)) {
+    try {
+      const fields = payloadFields(parseDisplayJson(trimmed), ' · ')
+      if (fields.trim()) return summarizeCompact(fields, maxLen)
+    } catch {
+      // Not JSON after all: read it as text below.
+    }
+  }
+  return summarizeCompact(value.slice(0, PAYLOAD_LINE_SCAN_CHARS), maxLen)
+}
+
 export function prettyFormatPayload(value: unknown): string {
   if (value === null || value === undefined) return ''
   if (typeof value === 'string') {

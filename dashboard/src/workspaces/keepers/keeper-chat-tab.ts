@@ -140,6 +140,7 @@ import {
   saveChatBlockPrefs,
   shouldRenderChatEntry,
   summarizeCompact,
+  summarizePayloadLine,
   summarizeToolHistogram,
   thinkingModeLabel,
   toolsModeLabel,
@@ -3480,7 +3481,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               onClick=${() => setFoldedPreKeys((prev) => ({ ...prev, [preKey]: false }))}
               title="클릭하여 전체 내용 펼치기"
             >
-              <span className="spv-preview-text">${summarizeCompact(text, 120)}</span>
+              <span className="spv-preview-text">${summarizePayloadLine(text, 120)}</span>
               <span className="spv-preview-hint" aria-hidden="true">▾</span>
             </button>
           `
@@ -3841,13 +3842,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         executionId: tb.executionId,
       })}
     `
-    const rawPreviewSource = displayArgs ?? displayResult ?? tb.progressLabel ?? statusMeta.label
-    const previewText = summarizeCompact(
-      typeof rawPreviewSource === 'string' && rawPreviewSource.length > 512
-        ? rawPreviewSource.slice(0, 512)
-        : rawPreviewSource,
-      90,
-    )
+    const previewText = summarizePayloadLine(displayArgs ?? displayResult ?? tb.progressLabel ?? statusMeta.label, 90)
     return html`
       <details
         key=${cardKey}

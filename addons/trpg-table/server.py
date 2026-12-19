@@ -338,22 +338,24 @@ class Worker:
         table's rows, which observe then answers too."""
         return confirmed(lines, self.served(lines, self.flow.designs_now(), self.screen())[1])
 
-    def overflow(self, lines: tuple[e.Event, ...], times: int, designs: Designs | str) -> str | None:
+    def overflow(self, lines: tuple[e.Event, ...], times: int, designs: Designs | str,
+                 receipt: tuple[e.Event, ...]) -> str | None:
         """Which reply outgrows max_reply_bytes once [lines] are written and
-        the design log holds [designs], or None: the action's reply with the
-        table's rows and the screen's row at its widest, trpg_table as a
-        Keeper then reads it, every seat at the table and one not seated under
-        the longest name, or a request the host then lists. [times] is how
-        much longer than written each time of the end may be: one in each row,
-        and two in each campaign's result."""
+        the design log holds [designs], or None: the reply to the write of
+        [receipt] with the table's rows and the screen's row at its widest,
+        trpg_table as a Keeper then reads it, every seat at the table and one
+        not seated under the longest name, or a request the host then lists.
+        [times] is how much longer than written each time of the end may be:
+        one in each row and two in the last campaign's result, which
+        trpg_table carries twice, as text and as structured content."""
         after, rows, added = self.served(lines, designs, dict(WIDEST_ROW))
-        size = len((reply(WIDEST_ID, tool_result(confirmed(lines, rows), CONFIRMED)) + "\n").encode("utf-8"))
+        size = len((reply(WIDEST_ID, tool_result(confirmed(receipt, rows), CONFIRMED)) + "\n").encode("utf-8"))
         if size + times * (len(rows) + 2) > self.max_reply_bytes:
             return "the table's rows"
         seats = () if after is None else tuple(member.seat for member in after.characters)
         for caller in (WIDEST_UNSEATED, *seats):
             read = {**exports.view(after, caller), **added}
-            if len((reply(WIDEST_ID, keeper_reply(read)) + "\n").encode("utf-8")) + times * 2 > self.max_reply_bytes:
+            if len((reply(WIDEST_ID, keeper_reply(read)) + "\n").encode("utf-8")) + times * 4 > self.max_reply_bytes:
                 return "trpg_table"
         if any(not self.fits(request) for request in self.flow.listing_of(after)):
             return "a host request"
@@ -366,14 +368,16 @@ class Worker:
         follow it on its own (ESCAPES): the operator's, and each broken one,
         or the end once it is decided. So whichever of them comes next fits,
         and leaves a table the next write can be measured against."""
-        written = self.overflow(lines, 0, designs)
+        written = self.overflow(lines, 0, designs, lines)
         if written is not None:
             return f"{written} would exceed max_reply_bytes"
         after = self.flow.table_after(lines) if lines else self.flow.table()
         if after is None or after.ended is not None:
             return None
         for end in dict.fromkeys(ending(after, escape) for escape in ESCAPES):
-            then = self.overflow((*lines, e.Ended(end, after.at)), TIME_TEXT_MOST, designs)
+            # The end is written on its own, so its reply's receipt names it alone.
+            ended = e.Ended(end, after.at)
+            then = self.overflow((*lines, ended), TIME_TEXT_MOST, designs, (ended,))
             if then is not None:
                 return f"{then} would exceed max_reply_bytes once the campaign ends"
         return None

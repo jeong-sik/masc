@@ -9,6 +9,7 @@ reaches the frame in a few writes."""
 from __future__ import annotations
 
 import dataclasses
+import json
 from pathlib import Path
 import random
 import shutil
@@ -19,8 +20,13 @@ import unittest
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
+from campaign_folders import Campaigns  # noqa: E402
 import endings  # noqa: E402
+import events as e  # noqa: E402
+from flow import Flow, Lines, Prompts  # noqa: E402
 from records import LogError  # noqa: E402
+from rules import Abilities, Member  # noqa: E402
+import screen  # noqa: E402
 import server  # noqa: E402
 from trpg_table_scenes import written  # noqa: E402
 import watch  # noqa: E402
@@ -33,6 +39,8 @@ KEEPER, OPERATOR = "brin", "me"
 # The widest reader of trpg_table: a Keeper not at the table, under the longest name a seat takes.
 STRANGER = "k" * server.SEAT_MOST
 LIMIT = 30000
+# The most steps the operator takes to end a campaign: answer the seat's question, then end.
+ROADS_OUT = 3
 
 
 def opening(*members: tuple[str, bool]) -> dict[str, object]:
@@ -130,13 +138,21 @@ class Room(unittest.TestCase):
         shutil.copytree(table.state, copy, dirs_exist_ok=True)
         other = Table(copy, table.limit)
         self.assertIsNone(other.table()["ended"])
-        listed = other.requests()
-        decision = next((asked for asked in listed if asked["request_id"].startswith("decision-")), None)
-        if decision is not None:
-            self.assertEqual(other.deliver(decision["request_id"], chose(decision["request_id"], "end"))["isError"],
-                             False)
-        elif not any(asked["request_id"].startswith("ask-") for asked in listed):
-            self.assertEqual(other.act("end", {"kind": "end"})["status"], "confirmed")
+        # The operator ends through the decision it is asked, or once no question is open. A seat
+        # asked what it does answers first, as the host does when the question is withdrawn.
+        for _ in range(ROADS_OUT):
+            if other.table()["ended"] is not None:
+                break
+            listed = {asked["request_id"].split("-")[0]: asked["request_id"] for asked in other.requests()}
+            if "decision" in listed:
+                answered = other.deliver(listed["decision"], chose(listed["decision"], "end"))
+            elif "ask" in listed:
+                answered = other.deliver(listed["ask"], {"status": "withdrawn", "reason": "the operator left"})
+            else:
+                self.assertEqual(other.act("end", {"kind": "end"})["status"], "confirmed")
+                continue
+            self.assertEqual((answered["isError"], answered["structuredContent"]["accepted"]), (False, True))
+        self.assertIsNotNone(other.table()["ended"])
         self.assertReadable(other)
 
     # -- the ends ---------------------------------------------------------------
@@ -147,6 +163,61 @@ class Room(unittest.TestCase):
                          {endings.StoppedByOperator(), *(endings.Broken(cause) for cause in endings.Cause)})
         with self.assertRaises(LogError):
             endings.ending_of_json({"ending": "broken", "cause": "decision_unanswered", "detail": "why"}, (), "ended")
+
+    def test_every_cause_is_worded_in_every_language(self):
+        for language, words in screen.WORDS.items():
+            self.assertEqual(set(words.causes), set(endings.Cause), language)
+
+    def test_an_answer_no_lines_of_which_fit_ends_the_campaign_on_the_end_alone(self):
+        # Replies that hold nothing but a lone end: the answer and the lines that stand for it are
+        # refused, and the end is written on its own, as the answer ended it or broken for its kind.
+        party = (Member("me", "나", True, Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))),)
+
+        def asked(flow: Flow, kind: str) -> str:
+            return next(str(r["request_id"]) for r in flow.listing() if r["kind"] == kind)
+
+        def narration(flow: Flow) -> tuple[str, dict]:
+            return asked(flow, "exact_output"), scene()
+
+        def seat(flow: Flow) -> tuple[str, dict]:
+            assert flow.deliver(asked(flow, "exact_output"), scene(), 2.0)
+            ask_id = asked(flow, "ask")
+            return ask_id, declared(ask_id, "문을 찬다", "1")
+
+        def stalled(flow: Flow) -> str:
+            assert flow.deliver(asked(flow, "exact_output"), {"status": "invalid_output"}, 2.0)
+            return asked(flow, "ask")
+
+        def withdrawn(flow: Flow) -> tuple[str, dict]:
+            return stalled(flow), {"status": "withdrawn", "reason": "gone"}
+
+        def ended_by_the_operator(flow: Flow) -> tuple[str, dict]:
+            ask_id = stalled(flow)
+            return ask_id, chose(ask_id, "end")
+
+        for reach, end in ((narration, endings.Broken(endings.Cause.NARRATION_ANSWER_UNKEEPABLE)),
+                           (seat, endings.Broken(endings.Cause.OPERATOR_ANSWER_UNKEEPABLE)),
+                           (withdrawn, endings.Broken(endings.Cause.DECISION_UNANSWERED)),
+                           (ended_by_the_operator, endings.StoppedByOperator())):
+            with self.subTest(reach=reach.__name__):
+                room = [True]
+
+                def holds(lines: Lines) -> str | None:
+                    return None if room[0] or [type(line) for line in lines] == [e.Ended] else "no room"
+
+                state = Path(tempfile.mkdtemp(dir=self.root))
+                flow = Flow(Campaigns(state), Prompts("x"), lambda _request: True, holds)
+                outcome = flow.open("r", "두 도적", GOAL, endings.Then.STOP, "ko", party, 1.0)
+                assert isinstance(outcome, tuple), outcome
+                flow.write(outcome)
+                request_id, result = reach(flow)
+                room[0] = False
+                self.assertTrue(flow.deliver(request_id, result, 5.0))
+                last = (state / "trpg-table" / "campaigns" / "1" / "log.jsonl").read_text(encoding="utf-8")
+                self.assertEqual([event["kind"] for event in json.loads(last.splitlines()[-1])["events"]], ["ended"])
+                table = flow.table()
+                assert table is not None
+                self.assertEqual(table.ended, end)
 
     def test_a_decision_the_host_ends_with_long_words_ends_broken_and_the_next_campaign_opens(self):
         # The host's words were the broken end's detail, on every tally of it after: 36000 bytes here.
@@ -230,6 +301,35 @@ class Room(unittest.TestCase):
         table = self.largest_scene(((KEEPER, False), (OPERATOR, True)))
         self.assertReadable(table)
         self.assertEnds(table)
+
+    def test_a_campaign_with_long_words_never_keeps_the_campaigns_after_it_from_opening(self):
+        # Campaign 1 is as long as lets a short campaign 2 open after it. Its words stayed on every
+        # reply while it was among the last campaigns shown, so campaign 3 was refused for ever.
+        def opened(premise: int) -> Table | None:
+            table = self.fresh()
+            first = table.keeper("trpg-gm", "trpg_open", {"premise": "가" * premise, "goal": GOAL, "language": "ko"})
+            if first["isError"]:
+                return None
+            assert table.act("end-1", {"kind": "end"})["status"] == "confirmed"
+            second = table.keeper("trpg-gm", "trpg_open", {"premise": "짧다", "goal": GOAL, "language": "ko"})
+            return None if second["isError"] else table
+
+        low, high = 1, LIMIT
+        largest = opened(low)
+        assert largest is not None
+        while low + 1 < high:
+            middle = (low + high) // 2
+            table = opened(middle)
+            if table is None:
+                high = middle
+            else:
+                largest, low = table, middle
+        self.assertGreater(low, 1000)
+        for campaign in range(2, 2 + 6):
+            self.assertEqual(largest.act(f"end-{campaign}", {"kind": "end"})["status"], "confirmed", campaign)
+            opened_next = largest.keeper("trpg-gm", "trpg_open", {"premise": "짧다", "goal": GOAL, "language": "ko"})
+            self.assertEqual(opened_next["isError"], False, (campaign, opened_next["content"][0]["text"][:200]))
+            self.assertReadable(largest)
 
     # -- a walk -------------------------------------------------------------------
 

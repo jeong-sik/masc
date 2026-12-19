@@ -21,6 +21,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
+import { refreshIcon } from '../../components/common/list-head-buttons'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { graphql } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -1477,7 +1478,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       </div>
       <div className="wk-toolbar-end">
         ${decisionPill}
-        <${RefreshButton} onRefresh=${refreshVisibleSources} />
+        <${RefreshButton} onRefresh=${refreshVisibleSources} icon=${refreshIcon(isMobileViewport.value)} />
       </div>
     </div>
   `

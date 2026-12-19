@@ -59,7 +59,7 @@ describe('ChangeCards', () => {
     key: 'interval_sec',
     full_key: 'heartbeat.interval_sec',
     env: { name: 'MASC_KEEPALIVE_INTERVAL_SEC', precedence },
-    kind: { type: 'integer' },
+    kind: { type: 'integer', unit: null, range: { min: null, min_exclusive: false, max: null } },
     current_value: 300,
     provenance: 'env_override',
   })

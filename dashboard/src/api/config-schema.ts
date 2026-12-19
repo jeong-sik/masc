@@ -106,10 +106,26 @@ function decodeEntityMeta(fullKey: string, entity: unknown, title: unknown): Con
  * so it opens in a `<textarea>` (an `<input>` drops them). `runtime_target`
  * is one of the listed runtime or lane ids, whose standing a screen may show.
  */
+/** What a number measures, as the server's `unit` names it. A number the
+ *  file holds under a key no schema row declares has none. */
+const WIRE_NUMBER_UNITS = [
+  'count', 'tokens', 'pixels', 'bytes', 'kibibytes', 'seconds', 'seconds_between',
+  'days', 'per_second', 'multiple', 'percent', 'plain',
+] as const
+export type ConfigNumberUnit = (typeof WIRE_NUMBER_UNITS)[number]
+
+/** The bounds the server checks a number against. `min` is exclusive when
+ *  `min_exclusive` says so; either side may be open. */
+export interface ConfigNumberRange {
+  readonly min: number | null
+  readonly min_exclusive: boolean
+  readonly max: number | null
+}
+
 export type ConfigFieldKind =
   | { readonly type: 'boolean' }
-  | { readonly type: 'integer' }
-  | { readonly type: 'float' }
+  | { readonly type: 'integer'; readonly unit: ConfigNumberUnit | null; readonly range: ConfigNumberRange }
+  | { readonly type: 'float'; readonly unit: ConfigNumberUnit | null; readonly range: ConfigNumberRange }
   | { readonly type: 'string' }
   | { readonly type: 'text' }
   | { readonly type: 'enum'; readonly values: readonly [string, ...string[]] }
@@ -246,11 +262,33 @@ function isReloadScope(value: unknown): value is ConfigReloadScope {
  * schema, as the TUI does: a field opened in the wrong editor can change the
  * value on save.
  */
-function decodeFieldKind(fullKey: string, type: string, enumValues: unknown): ConfigFieldKind {
+function decodeNumberUnit(fullKey: string, raw: unknown): ConfigNumberUnit | null {
+  if (raw === undefined) return null
+  const known = WIRE_NUMBER_UNITS.find((unit) => unit === raw)
+  if (known === undefined) throw new Error(`Configuration field ${fullKey} has unknown unit ${JSON.stringify(raw)}`)
+  return known
+}
+
+function bound(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+}
+
+function decodeNumberRange(raw: unknown): ConfigNumberRange {
+  if (!isRecord(raw)) return { min: null, min_exclusive: false, max: null }
+  const exclusive = bound(raw.min_exclusive)
+  return {
+    min: exclusive ?? bound(raw.min_inclusive),
+    min_exclusive: exclusive !== null,
+    max: bound(raw.max_inclusive),
+  }
+}
+
+function decodeFieldKind(fullKey: string, type: string, enumValues: unknown, unit: unknown, range: unknown): ConfigFieldKind {
   switch (type) {
-    case 'boolean':
     case 'integer':
     case 'float':
+      return { type, unit: decodeNumberUnit(fullKey, unit), range: decodeNumberRange(range) }
+    case 'boolean':
     case 'string':
     case 'text':
     case 'string_list':
@@ -283,7 +321,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       key: field.key,
       full_key: field.full_key,
       env: decodeEnvBinding(field.full_key, field.env, field.env_precedence),
-      kind: decodeFieldKind(field.full_key, field.type, field.enum_values),
+      kind: decodeFieldKind(field.full_key, field.type, field.enum_values, field.unit, field.range),
       current_value: field.current_value,
       default_value: field.default_value,
       provenance: decodeProvenance(field.provenance),

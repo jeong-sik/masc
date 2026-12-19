@@ -8,6 +8,7 @@ import type {
   ConfigReloadScope,
 } from '../../api/config-schema'
 import { reloadScopeNotice } from './types'
+import { formatNumberInUnit } from './settings-number-units'
 
 export function reloadScopeIcon(scope: ConfigReloadScope) {
   switch (scope) {
@@ -39,6 +40,9 @@ export function changeValueText(field: ConfigField, value: unknown): string {
   if (field.secret) return secretValueText(value)
   if (value === null || value === undefined || value === '') return EMPTY_TEXT
   if (typeof value === 'boolean') return value ? '켜짐' : '꺼짐'
+  if (typeof value === 'number' && (field.kind.type === 'integer' || field.kind.type === 'float')) {
+    return formatNumberInUnit(value, field.kind.unit)
+  }
   if (Array.isArray(value)) return value.length === 0 ? EMPTY_TEXT : value.join(', ')
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)

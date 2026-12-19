@@ -58,7 +58,7 @@ describe('Keeper creation asks for a name and a runtime', () => {
       runtime,
       field('keeper', 'activation_mode', { type: 'enum', values: ['manual', 'on_demand', 'autonomous'] }, 'autonomous'),
       field('keeper', 'instructions', { type: 'text' }, ''),
-      field('keeper', 'max_context_override', { type: 'integer' }, 32768),
+      field('keeper', 'max_context_override', { type: 'integer', unit: 'tokens', range: { min: null, min_exclusive: false, max: null } }, 32768),
     ])
     const { view, create, onCreated } = form()
     const picker = await view.findByRole('combobox', { name: '런타임' })

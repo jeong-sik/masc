@@ -92,6 +92,7 @@ import { ChangeCards, fieldChanges, reloadScopeIcon, secretValueText } from './s
 import { SettingsSaveBar } from './settings-save-bar'
 import { SettingsSummary } from './settings-summary'
 import { catalogKeyOf, type CatalogKey, SettingsCatalog } from './settings-catalog'
+import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
@@ -710,6 +711,18 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
     const kind = field.kind
     const isInt = kind.type === 'integer'
+    const asNumber = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+    const currentNumber = asNumber(field.current_value) ?? asNumber(field.default_value)
+    // What the field holds after the save: the staged number, the default a
+    // removal restores, or nothing while the box holds no number.
+    const nextNumber = stagedOp === undefined
+      ? currentNumber
+      : stagedOp.op === 'remove'
+        ? asNumber(field.default_value)
+        : stagedOp.op === 'set_int' || stagedOp.op === 'set_float'
+          ? stagedOp.value
+          : null
+    const shownNumber = nextNumber
     const disabled = !field.writable || busy === 'apply'
     const renderTextarea = () => html`
       <textarea
@@ -780,9 +793,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         case 'text':
           return renderTextarea()
         case 'integer':
-          return renderInput(1)
         case 'float':
-          return renderInput('any')
+          return html`
+            <span className="set-number">
+              ${renderInput(kind.type === 'integer' ? 1 : 'any')}
+              ${kind.unit !== null && html`<${NumberUnitSuffix} value=${shownNumber} unit=${kind.unit} />`}
+            </span>
+          `
         case 'string':
         case 'structured':
         case 'secret':
@@ -828,6 +845,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           </button>
         `}
       </div>
+      ${!compact && (kind.type === 'integer' || kind.type === 'float') && html`
+        <${NumberPicture}
+          kind=${kind}
+          current=${currentNumber}
+          next=${nextNumber}
+          defaultValue=${asNumber(field.default_value)}
+          labelledBy=${`${id}-label`}
+          disabled=${disabled || isRemoved}
+          onChange=${(value: number) => stageFieldChange(field, value)}
+        />
+      `}
     `
   }
 

@@ -39,7 +39,8 @@ val of_call :
     - [keeper_surface_post], [keeper_surface_react] and
       [keeper_surface_slack_session] are [At_handler] in kind: the handler
       resolves where the call lands, and {!post_effect} compares it with the
-      conversation the turn came from.
+      conversation the turn came from. [masc_ask] is the same, with
+      {!ask_effect}.
     - A Lane Add-on tool is [Writes_outside] and its output [{Unknown}] until
       its package declares them (§3.8). *)
 
@@ -54,10 +55,23 @@ val post_effect :
     or a turn without a continuation, is [Posts_elsewhere]. A reaction or a
     Slack session change gives the target it resolved in the same form. *)
 
+val ask_effect :
+  continuation:Keeper_continuation_channel.t option ->
+  asked:Keeper_continuation_channel.t ->
+  Outside_text_laws.effect_kind
+(** [Answers_here] when the question goes to the conversation the turn came
+    from ({!Keeper_continuation_channel.same_conversation}). A question of a
+    Slack turn goes back to its thread; any other goes to the Keeper's own ask
+    queue, which is not the conversation of a Discord or dashboard turn. *)
+
 val attached_service : t
 (** A tool of a connected service: [Writes_outside], whatever the service says
     of it while it runs, and its result [{Unknown}] (§3.4). *)
 
-val control : t
-(** The Skill reader and the tool search: [Within], and their result is what
-    the operator installed. *)
+val skill_reader : t
+(** [Within]. A skill that came with the repository has no writer, and one a
+    Keeper published has its record: the reader resolves which. *)
+
+val tool_search : t
+(** [Within]. It lists what connected services say of their tools:
+    [{Unknown}]. *)

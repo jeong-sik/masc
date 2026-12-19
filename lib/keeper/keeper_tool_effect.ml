@@ -34,9 +34,11 @@ let of_call ~network_mode (descriptor : D.t) input =
       (Before_call (L.command_writers (Option.map sandbox_network network_mode)))
   | D.Tool_search_files | D.Tool_read_file -> known L.Within workspace
   | D.Tool_edit_file | D.Tool_write_file | D.Tool_ide_annotate -> known L.Persists nothing
-  | D.Tool_lane_status | D.Tool_tools_list | D.Tool_capability_search
-  | D.Tool_context_status | D.Tool_skill_validate | D.Tool_identity_link ->
+  | D.Tool_lane_status | D.Tool_context_status | D.Tool_skill_validate
+  | D.Tool_identity_link ->
     known L.Within nothing
+  (* The listing describes the skills Keepers published, too. *)
+  | D.Tool_tools_list | D.Tool_capability_search -> known L.Within unknown
   | D.Tool_peer_artifact -> V.peer_artifact input
   (* The blob store keeps no producer of a file. *)
   | D.Tool_artifact_read -> known L.Within unknown
@@ -87,10 +89,12 @@ let of_call ~network_mode (descriptor : D.t) input =
   | D.Tool_masc_file_dispatch -> V.file name
   | D.Tool_masc_wiki_dispatch -> V.wiki name
   | D.Tool_masc_local_runtime_dispatch -> V.local_runtime name
-  (* A sandbox image, and the operator's vision model reading it. *)
-  | D.Tool_analyze_image | D.Tool_read_image -> known L.Within workspace
-  (* The operator's image model, and a renderer on the host. *)
-  | D.Tool_generate_image | D.Tool_music_render -> known L.Within nothing
+  (* A sandbox file or a stored attachment, which may be one a connector
+     received: the handler resolves which. *)
+  | D.Tool_analyze_image | D.Tool_read_image -> known L.Within At_handler
+  (* The operator's image model, and a renderer on the host. Both keep what
+     they made as an attachment. *)
+  | D.Tool_generate_image | D.Tool_music_render -> known L.Persists nothing
 ;;
 
 let same_thread a b = Option.equal String.equal a b
@@ -103,6 +107,8 @@ let post_effect ~continuation target =
   match target, (continuation : Channel.t option) with
   | Keeper_surface_post.To_native (_ : Keeper_native_origin_reply.t), (_ : Channel.t option) ->
     L.Answers_here
+  (* A dashboard post names no thread: whoever reads the dashboard thread the
+     turn came from reads it. *)
   | Keeper_surface_post.To_dashboard, Some (Channel.Dashboard { thread_id = (_ : string) }) ->
     L.Answers_here
   | ( Keeper_surface_post.To_slack
@@ -121,5 +127,12 @@ let post_effect ~continuation target =
     L.Posts_elsewhere
 ;;
 
+let ask_effect ~continuation ~asked =
+  match continuation with
+  | Some here when Channel.same_conversation here asked -> L.Answers_here
+  | Some (_ : Channel.t) | None -> L.Posts_elsewhere
+;;
+
 let attached_service = known L.Writes_outside unknown
-let control = known L.Within nothing
+let skill_reader = known L.Within At_handler
+let tool_search = known L.Within unknown

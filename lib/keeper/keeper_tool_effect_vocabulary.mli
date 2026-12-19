@@ -82,13 +82,15 @@ val local_runtime : string -> t
 
 val voice : string -> t
 (** [Tool_voice_dispatch]: {!Keeper_tool_voice_runtime.voice_command}. Speaking
-    reaches whoever hears the host or the dashboard: [Posts_elsewhere]. *)
+    reaches whoever hears the host or the dashboard: [Posts_elsewhere].
+    Listening records the host's microphone: [Writes_outside]. *)
 
 val misc : Keeper_tool_descriptor.t -> Yojson.Safe.t -> t
 (** [Tool_masc_misc_dispatch]: {!Tool_schemas_misc.misc_operation}, and for
     some of its tools the input: Lane updates and the play room by their typed
     request, Lane evidence by the descriptor's read-only judgment of the
-    input. *)
+    input. [masc_ask] is [At_handler] in kind: the handler resolves where the
+    question goes. *)
 
 (** {1 Tools a handler tells apart by input} *)
 

@@ -53,18 +53,21 @@ let keeper =
 let task =
   of_name Kteam.of_string (function
     | Kteam.Tasks_list | Kteam.Tasks_audit -> known L.Within unknown
-    | Kteam.Broadcast | Kteam.Task_claim | Kteam.Task_create | Kteam.Task_done
-    | Kteam.Task_cancel | Kteam.Task_release ->
-      known L.Hands_off nothing)
+    | Kteam.Broadcast | Kteam.Task_create -> known L.Hands_off nothing
+    (* The result is the Task's row, whoever wrote it: a claim of the next
+       Task takes one someone else made. *)
+    | Kteam.Task_claim | Kteam.Task_done | Kteam.Task_cancel | Kteam.Task_release ->
+      known L.Hands_off unknown)
 ;;
 
 let masc_task =
   of_name Tool_name.Task_name.of_string (function
     | Tool_name.Task_name.Tasks | Tool_name.Task_name.Task_history -> known L.Within unknown
-    | Tool_name.Task_name.Add_task | Tool_name.Task_name.Batch_add_tasks
+    | Tool_name.Task_name.Add_task | Tool_name.Task_name.Batch_add_tasks ->
+      known L.Hands_off nothing
     | Tool_name.Task_name.Transition | Tool_name.Task_name.Update_priority
     | Tool_name.Task_name.Task_set_goal ->
-      known L.Hands_off nothing)
+      known L.Hands_off unknown)
 ;;
 
 let board =
@@ -75,14 +78,18 @@ let board =
     | Tool_name.Board_name.Board_hearths | Tool_name.Board_name.Board_curation_read
     | Tool_name.Board_name.Board_sub_board_list | Tool_name.Board_name.Board_sub_board_get ->
       known L.Within unknown
+    (* Writing the Keeper's own post or sub-board. *)
     | Tool_name.Board_name.Board_post | Tool_name.Board_name.Board_post_update
+    | Tool_name.Board_name.Board_sub_board_create
+    | Tool_name.Board_name.Board_sub_board_update ->
+      known L.Hands_off nothing
+    (* Acting on a post or thread that others wrote in. *)
     | Tool_name.Board_name.Board_comment | Tool_name.Board_name.Board_vote
     | Tool_name.Board_name.Board_comment_vote | Tool_name.Board_name.Board_reaction
     | Tool_name.Board_name.Board_curation_submit | Tool_name.Board_name.Board_delete
     | Tool_name.Board_name.Board_cleanup | Tool_name.Board_name.Board_close
-    | Tool_name.Board_name.Board_reopen | Tool_name.Board_name.Board_sub_board_create
-    | Tool_name.Board_name.Board_sub_board_update | Tool_name.Board_name.Board_sub_board_delete ->
-      known L.Hands_off nothing)
+    | Tool_name.Board_name.Board_reopen | Tool_name.Board_name.Board_sub_board_delete ->
+      known L.Hands_off unknown)
 ;;
 
 let goal =
@@ -194,8 +201,9 @@ let local_runtime =
 let voice =
   of_name Keeper_tool_voice_runtime.command_of_string (function
     | Keeper_tool_voice_runtime.Speak -> known L.Posts_elsewhere nothing
-    (* Whoever spoke near the microphone. *)
-    | Keeper_tool_voice_runtime.Listen -> known L.Within unknown
+    (* Records the host's microphone and sends it to a speech-to-text account:
+       whoever spoke near it. *)
+    | Keeper_tool_voice_runtime.Listen -> known L.Writes_outside unknown
     | Keeper_tool_voice_runtime.Agent -> known L.Within nothing)
 ;;
 
@@ -207,13 +215,16 @@ let browser_session = known L.Persists nothing
 let browser_interact = known L.Writes_outside At_handler
 
 let browser_control = function
-  | Browser.Hand_off | Browser.Take_over | Browser.Space_status | Browser.List_spaces
-  | Browser.Wait_for_control (_ : Browser.control_wait)
-  | Browser.Adopt_tab { tab_id = (_ : int); label = (_ : string option) }
-  | Browser.Release_tab (_ : int) ->
+  | Browser.Space_status | Browser.List_spaces
+  | Browser.Wait_for_control (_ : Browser.control_wait) ->
     known L.Within At_handler
-  (* Closes the pages the Space does not keep. *)
-  | Browser.Finish_space (_ : Browser.keep_pages) -> known L.Writes_outside At_handler
+  (* Who drives the operator's browser changes, or the Space closes the pages
+     it does not keep. *)
+  | Browser.Hand_off | Browser.Take_over
+  | Browser.Adopt_tab { tab_id = (_ : int); label = (_ : string option) }
+  | Browser.Release_tab (_ : int)
+  | Browser.Finish_space (_ : Browser.keep_pages) ->
+    known L.Writes_outside At_handler
 ;;
 
 let browser_interaction = function
@@ -245,13 +256,13 @@ let lane_updates =
 ;;
 
 let play_room =
+  (* Every action answers with the room's history, which its players write. *)
   of_input Play_room.parse_action (fun action ->
     match (Play_room.operation action : Play_room.operation) with
-    | Play_room.Join | Play_room.Leave -> known L.Persists nothing
-    (* The room's players write its history. *)
+    | Play_room.Join | Play_room.Leave -> known L.Persists unknown
     | Play_room.Read (_ : int option) -> known L.Within unknown
     | Play_room.Say { message_id = (_ : string); text = (_ : string) } ->
-      known L.Posts_elsewhere nothing)
+      known L.Posts_elsewhere unknown)
 ;;
 
 (* An Add-on that declares no effect for an action is [Writes_outside], and
@@ -268,14 +279,16 @@ let msx = function
 
 let misc (descriptor : Keeper_tool_descriptor.t) input =
   of_name Misc.misc_operation_of_tool_name (function
-    | Misc.Misc_lane_declaration_read | Misc.Misc_config | Misc.Misc_tool_help
-    | Misc.Misc_candle_balance | Misc.Misc_candle_catalog ->
+    | Misc.Misc_config | Misc.Misc_tool_help | Misc.Misc_candle_balance
+    | Misc.Misc_candle_catalog ->
       known L.Within nothing
+    (* A declaration is a row a Keeper saved, with no record of its session. *)
+    | Misc.Misc_lane_declaration_read
     | Misc.Misc_lane_inspect | Misc.Misc_lane_slice | Misc.Misc_lane_action_status
     | Misc.Misc_ask_status | Misc.Misc_dashboard | Misc.Misc_keeper_waiting_inventory
     | Misc.Misc_pull_requests ->
       known L.Within unknown
-    | Misc.Misc_lane_declaration_save | Misc.Misc_lane_attach | Misc.Misc_lane_detach
+    | Misc.Misc_lane_declaration_save
     | Misc.Misc_ask_withdraw | Misc.Misc_gc | Misc.Misc_candle_purchase
     | Misc.Misc_candle_equip | Misc.Misc_dos_save ->
       known L.Persists nothing
@@ -283,11 +296,16 @@ let misc (descriptor : Keeper_tool_descriptor.t) input =
     | Misc.Misc_lane_evidence ->
       (match Keeper_tool_descriptor.readonly_for_input descriptor ~input with
        | Some true -> known L.Within unknown
-       | Some false | None -> known L.Persists nothing)
+       (* Evidence can be delivered to other Keepers. *)
+       | Some false | None -> known L.Hands_off nothing)
     (* Observing asks the Add-on's worker to act. *)
     | Misc.Misc_lane_observe | Misc.Misc_lane_act -> known L.Writes_outside unknown
-    (* The question goes to the conversation the turn came from. *)
-    | Misc.Misc_ask -> known L.Answers_here nothing
+    (* Attaching starts an Add-on worker, detaching stops it. *)
+    | Misc.Misc_lane_attach | Misc.Misc_lane_detach -> known L.Writes_outside nothing
+    (* The question goes back to a Slack conversation, or to the Keeper's own
+       ask queue otherwise ({!Mcp_tool_runtime_ask}): the handler resolves
+       where. *)
+    | Misc.Misc_ask -> Known { effect_kind = At_handler; writers = nothing }
     | Misc.Misc_sandbox_volume_gc -> known L.Runs_code nothing
     | Misc.Misc_candle_gift -> known L.Hands_off nothing
     | Misc.Misc_web_fetch -> web_fetch
@@ -343,7 +361,8 @@ let artifact_draft =
       known L.Within unknown
     (* Opening a published document makes a draft of it. *)
     | Keeper_artifact_draft.Action.Open -> known L.Persists unknown
-    | Keeper_artifact_draft.Action.Edit -> known L.Persists nothing
-    | Keeper_artifact_draft.Action.Discuss -> known L.Hands_off nothing
+    (* Both answer with the draft's blocks and threads, which others write too. *)
+    | Keeper_artifact_draft.Action.Edit -> known L.Persists unknown
+    | Keeper_artifact_draft.Action.Discuss -> known L.Hands_off unknown
     | Keeper_artifact_draft.Action.Publish -> known L.Posts_elsewhere nothing)
 ;;

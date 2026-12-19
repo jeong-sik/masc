@@ -89,7 +89,15 @@ let test_a_post_answers_only_its_own_conversation () =
     | Ok channel -> Some channel
     | Error message -> Alcotest.fail message
   in
-  same "answers_here" (lands ~continuation:dashboard Keeper_surface_post.To_dashboard)
+  same "answers_here" (lands ~continuation:dashboard Keeper_surface_post.To_dashboard);
+  let own_queue =
+    match Keeper_continuation_channel.keeper ~keeper_name:"k1" with
+    | Ok channel -> channel
+    | Error message -> Alcotest.fail message
+  in
+  let asks ~continuation asked = kind (E.ask_effect ~continuation ~asked) in
+  same "answers_here" (asks ~continuation:here (slack ~thread:(Some "1.0")));
+  same "posts_elsewhere" (asks ~continuation:dashboard own_queue)
 
 let test_an_input_decides_the_kind () =
   let json fields = `Assoc fields in

@@ -2913,7 +2913,7 @@ let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot
       api_name
   | Diagnosed Runtime_exact_output_registry.Unknown_to_both_registries ->
     Printf.sprintf
-      "lane %S slot %d (%S) ignored because no enabled binding carries that id; the binding is disabled, it was removed, or the id is mistyped"
+      "lane %S slot %d (%S) ignored because neither a binding nor a catalog target carries that id; it was removed or the id is mistyped"
       slot.lane_id
       slot.position
       slot.slot_id

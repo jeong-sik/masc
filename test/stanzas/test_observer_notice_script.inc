@@ -11,5 +11,6 @@
   (glob_files ../dashboard/src/core/observer-notice-scripts/*.json)
   ../dashboard/src/__generated__/KeeperToolApprovalsQuery.graphql.ts
   ../dashboard/src/__generated__/DashboardGateQueueQuery.graphql.ts
-  ../dashboard/src/__generated__/PulseDataKeepersQuery.graphql.ts)
- (libraries alcotest masc.keeper_approval masc_test_deps))
+  ../dashboard/src/__generated__/PulseDataKeepersQuery.graphql.ts
+  ../dashboard/src/__generated__/PatchbayRelayQuery.graphql.ts)
+ (libraries alcotest masc.keeper_approval masc.patchbay masc_test_deps))

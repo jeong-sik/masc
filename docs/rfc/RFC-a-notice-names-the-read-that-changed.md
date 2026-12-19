@@ -1031,6 +1031,7 @@ turn 은 반만 있다.
   - `direct_commit` 은 그 생산자가 부르는 이름을 2번 칸과 그대로 견준다.
   - 날 사건의 프레임은 그 사건이 다리를 지나는지로 정한다. Workspace 사건은 다리의 판정 함수에 묻는다(`observer_event_visible_to`, `server_account_dashboard_bridge.ml:137-164`).
   - 조건이 붙은 단계는 L5·L6 의 비교 함수로 본다.
+  - 감시가 내는 프레임은 손으로 적고 `via` 를 붙인다. Shell·도구·telemetry 일꾼의 알림(`via: shell`·`tools`·`telemetry`)과, 램프·케이블 줄 감시의 dataset `patchbay`(`via: patchbay_lamp`·`patchbay_cable_line`)다. 감시는 비교 값이 바뀐 때만 알리고, 이 시험은 감시를 띄우지 않는다. 그래서 `via` 프레임은 1번 칸에서 끌어내지 않는다. 시험은 그 감시가 내는 이름과 범위인지만 본다. 그 알림이 대신하는 답이 바뀌는지는 아래 계산이 본다.
 - 대시보드 하네스가 2번·3번 칸을 쓴다(§5.3).
 - 같은 꼴의 선례가 있다. `test/fixtures/connector-input-formats.json` 을 OCaml(`test/keeper_mcp_form_cases.ml:93`)과 대시보드(`dashboard/src/workspaces/keepers/connector-input.test.ts:71-78`)가 함께 읽는다. OCaml 시험이 `dashboard/` 아래 파일을 읽는 선례도 있다(`test/test_graphql_query_limits.ml:360-380`).
 
@@ -1056,7 +1057,7 @@ turn 은 반만 있다.
 | ③ 도구 승인 | `computed` | L1 의 둘째 PR | 시험이 승인 대기를 만들고 끝낸다(`test/test_graphql_keeper_tool_approvals.ml:33-58`) |
 | ④ Gate 대기열 | `computed` | L1 의 둘째 PR | 시험이 대기열에 올리고(`test/test_graphql_dashboard_gate.ml:318`) 결정을 감사에 적는다(`:565`). `waitingSec` 는 시각 칸이다 |
 | ⑤ Pulse Keepers | `computed` | L1 의 둘째 PR | 시험 registry 에 Keeper 를 올리고(`Keeper_registry.For_testing.register`, `test/test_patchbay_runtime.ml:171-182`) turn 을 열고 닫는다(`keeper_registry.mli:260`, `:350`). 질의 선례는 `test/test_graphql_keepers.ml:107-112` 의 `exec_ok` 다 |
-| ① 패치베이 | `computed` | L6 의 서버 PR | 라우팅과 대기열 정리를 시험 작업 공간에서 한다(`test/test_patchbay_runtime.ml:194-221`). 램프 단계는 서버 1, 케이블 줄 단계는 서버 2, 날 파일 단계는 서버 3 의 PR 이 넣는다. 그 PR 의 감시 시험과 준비가 같다. 그 전까지 ① 은 `declared` 다 |
+| ① 패치베이 | `computed` | L6 대시보드 앞의 서버 PR | 시험 작업 공간이 k1 만 든 그룹과 k2 로 가는 케이블을 선언한다(`test/observer_notice_computed.ml` 의 `declare_patchbay`). 램프 단계는 Phase 를 옮기고, 케이블 줄 단계는 라우팅(`Patchbay_runtime.emit_trigger`), turn 의 줄 정산(`terminalize_pending_turn_completed_result`), 운영자 취소를 실제로 한다. 서버 1·2 의 PR 은 감시 시험만 넣고 이 계산은 넣지 않았다. 날 파일 단계는 각본에 없다 |
 | ② 디스크 | `declared` | 없음 | 답이 파일 시스템 probe 에서 온다(`keeper_disk_pressure.ml:224-236`). 시험이 디스크 단계를 골라 바꿀 길이 resolver 쪽에 없다. 디스크 관찰자는 `read` 를 인자로 받지만(`host_disk_observer.mli:22-30`) resolver 는 그것을 거치지 않는다. 그래서 디스크 단계는 0번 칸이 비고, 1번·2번 칸은 위의 이름 시험만 본다. 계산 시험은 ② 의 질의를 돌리지 않는다. L4 전의 답에는 바이트가 있어 시험 기계의 디스크 쓰기로도 바뀐다(§3.6) |
 
 계산을 넣는 때: 읽기의 계산은 그 읽기의 알림을 처음 끊는 PR 보다 먼저 main 에 들어간다(처음 끊는 층은 §5.5 의 층별 표).

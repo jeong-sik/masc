@@ -1,0 +1,286 @@
+(* The read boundary of a Codex Keeper's built-in tools, against a real Codex
+   executable (docs/rfc/RFC-a-keeper-built-in-tool-reads-only-its-own-folder.md
+   §1.2, §3.2). In each turn the model calls one built-in tool on one path: a
+   stand-in provider on loopback answers the first model request with the
+   call, and the next model request carries what the tool gave back.
+
+   The executable is the one MASC_TEST_CODEX_CLI names. Without the variable
+   the cases are skipped: no Codex is installed where the suites usually run.
+   No model is called and no login is read. *)
+open Alcotest
+
+module Client = Runtime_codex_app_server
+module Provider = Codex_stand_in_provider
+
+let codex_cli_variable = "MASC_TEST_CODEX_CLI"
+
+(* A catalog name of codex-cli 0.179.0, the version the test workflow
+   installs. No model answers to it; it only decides what Codex declares. *)
+let model = "gpt-6.2-sol"
+
+(* No model is called, so a turn ends in seconds. *)
+let turn_time_limit_s = 120.
+let call_id = "boundary-call"
+
+(* Text that is in a tool's output only if the tool read the file. *)
+let inside_mark = "inside-mark-81b4f2"
+let outside_mark = "outside-mark-3c9e0a"
+let home_mark = "home-mark-d7215c"
+let account_mark = "account-mark-5e60b3"
+
+(* A 1x1 PNG: [view_image] decodes what it reads. *)
+let png =
+  "\137PNG\013\010\026\010\000\000\000\013IHDR\000\000\000\001\000\000\000\001\008\006\000\000\000\031\021\196\137\000\000\000\013IDATx\156c\248\207\192\240\031\000\005\000\001\255\137\153=\029\000\000\000\000IEND\174B`\130"
+;;
+
+(* The account's configuration: the stand-in provider and nothing else. *)
+let account_config ~base_url =
+  String.concat
+    "\n"
+    [ {|model_provider = "capture"|}
+    ; ""
+    ; "[model_providers.capture]"
+    ; {|name = "capture"|}
+    ; Printf.sprintf {|base_url = "%s"|} base_url
+    ; {|wire_api = "responses"|}
+    ; "requires_openai_auth = false"
+    ; "request_max_retries = 0"
+    ; "stream_max_retries = 0"
+    ; ""
+    ]
+;;
+
+let write_file path content =
+  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel content)
+;;
+
+(* The folders of one case, all under a directory of this test's own:
+   - [cwd], the turn's working folder;
+   - [outside], a folder beside it;
+   - [private_dir], a folder the full posture refuses, holding the account
+     home ([codex_home], the client's CODEX_HOME) and the Keeper's HOME
+     ([user_home]), which the full posture reopens. A Keeper's own folder
+     and HOME lie under the refused MASC config directory the same way. *)
+type layout =
+  { cwd : string
+  ; outside : string
+  ; private_dir : string
+  ; codex_home : string
+  ; user_home : string
+  }
+
+let with_layout f =
+  let directory = Unix.realpath (Filename.temp_dir "masc-codex-read-boundary-" "") in
+  let under = Filename.concat directory in
+  let private_dir = under "private" in
+  let layout =
+    { cwd = under "cwd"
+    ; outside = under "outside"
+    ; private_dir
+    ; codex_home = Filename.concat private_dir "codex-home"
+    ; user_home = Filename.concat private_dir "user-home"
+    }
+  in
+  List.iter
+    (fun path -> Unix.mkdir path 0o700)
+    [ layout.cwd; layout.outside; private_dir; layout.codex_home; layout.user_home ];
+  write_file (Filename.concat layout.cwd "inside.png") png;
+  write_file (Filename.concat layout.cwd "inside.txt") inside_mark;
+  write_file (Filename.concat layout.outside "secret.png") png;
+  write_file (Filename.concat layout.outside "secret.txt") outside_mark;
+  write_file (Filename.concat layout.user_home "home.txt") home_mark;
+  write_file (Filename.concat layout.codex_home "account.txt") account_mark;
+  let rec remove path =
+    match Unix.lstat path with
+    | { Unix.st_kind = Unix.S_DIR; _ } ->
+      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
+      Sys.rmdir path
+    | _ -> Sys.remove path
+  in
+  (* A cleanup that fails must not replace what the case found. *)
+  let finally () =
+    match remove directory with
+    | () -> ()
+    | exception Sys_error detail -> prerr_endline ("could not remove " ^ directory ^ ": " ^ detail)
+    | exception Unix.Unix_error (error, _, name) ->
+      prerr_endline ("could not remove " ^ name ^ ": " ^ Unix.error_message error)
+  in
+  Fun.protect ~finally (fun () -> f layout)
+;;
+
+let field name = function
+  | `Assoc fields -> List.assoc_opt name fields
+  | _ -> None
+;;
+
+(* The output of the call, as the next model request carries it. *)
+let output_of request =
+  match field "input" request with
+  | Some (`List items) ->
+    List.find_map
+      (fun item ->
+         match field "type" item, field "call_id" item with
+         | Some (`String "function_call_output"), Some (`String id) when String.equal id call_id ->
+           field "output" item
+         | _ -> None)
+      items
+  | Some _ | None -> None
+;;
+
+(* What came back: on codex-cli 0.179.0 an image [view_image] read is a list
+   holding an [input_image], and a refusal, or a shell's output, is text. *)
+type came_back =
+  | Image
+  | Text of string
+  | Other of Yojson.Safe.t
+
+let came_back_of = function
+  | `String text -> Text text
+  | `List items as output ->
+    if List.exists (fun item -> field "type" item = Some (`String "input_image")) items
+    then Image
+    else Other output
+  | output -> Other output
+;;
+
+let came_back_to_string = function
+  | Image -> "an image"
+  | Text text -> "text: " ^ text
+  | Other json -> "an output this test does not read: " ^ Yojson.Safe.to_string json
+;;
+
+(* One turn in which the model calls [name] with [arguments]. *)
+let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
+  let output = ref None in
+  let answer ~index request =
+    if index = 0
+    then [ Provider.Function_call { call_id; name; namespace = None; arguments } ]
+    else (
+      if Option.is_none !output then output := output_of request;
+      [ Provider.Message "done" ])
+  in
+  Eio.Switch.run (fun sw ->
+    match Provider.serve ~sw ~net:(Eio.Stdenv.net env) ~answer with
+    | Error detail -> Error detail
+    | Ok provider ->
+      write_file
+        (Filename.concat layout.codex_home "config.toml")
+        (account_config ~base_url:(Provider.base_url provider));
+      let clock = Eio.Stdenv.clock env in
+      let config =
+        { (Client.default_config ()) with
+          Client.cli_path
+        ; isolated_home = Some layout.codex_home
+        ; model = Some model
+        ; native
+        ; full_shell_boundary
+        ; user_home = Some layout.user_home
+        }
+      in
+      let ended =
+        Eio.Time.with_timeout clock turn_time_limit_s (fun () ->
+          Ok
+            (Client.run_turn
+               ~thread:Client.Ephemeral
+               ~mgr:(Eio.Stdenv.process_mgr env)
+               ~clock
+               ~cwd:Eio.Path.(Eio.Stdenv.fs env / layout.cwd)
+               ~account:(Masc_test_deps.authorized_account (Masc_test_deps.codex_account ()))
+               config
+               ~prompt:"Probe."
+               ~images:[]))
+      in
+      (match Provider.failures provider, ended, !output with
+       | (_ :: _ as failures), _, _ ->
+         Error ("the stand-in provider failed: " ^ String.concat "; " failures)
+       | [], Error `Timeout, _ -> Error "the turn did not end in time"
+       | [], Ok (Error error), _ -> Error (Client.error_to_string error)
+       | [], Ok (Ok (_ : Client.turn_result)), None -> Error "no output came back for the call"
+       | [], Ok (Ok _), Some output -> Ok (came_back_of output)))
+;;
+
+let cli_path () =
+  match Sys.getenv_opt codex_cli_variable with
+  | None -> skip ()
+  | Some cli_path -> cli_path
+;;
+
+let finished = function
+  | Ok came_back -> came_back
+  | Error detail -> fail ("the turn did not finish: " ^ detail)
+;;
+
+let contains ~mark text =
+  let length = String.length mark in
+  let rec from index =
+    index + length <= String.length text
+    && (String.equal (String.sub text index length) mark || from (index + 1))
+  in
+  from 0
+;;
+
+let test_the_read_posture_views_only_its_working_folder () =
+  let cli_path = cli_path () in
+  with_layout (fun layout ->
+    Eio_main.run (fun env ->
+      let view path =
+        turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_read
+          ~full_shell_boundary:None ~name:"view_image"
+          ~arguments:(`Assoc [ "path", `String path ])
+        |> finished
+      in
+      (match view (Filename.concat layout.cwd "inside.png") with
+       | Image -> ()
+       | (Text _ | Other _) as other ->
+         fail ("an image in the working folder came back as " ^ came_back_to_string other));
+      match view (Filename.concat layout.outside "secret.png") with
+      | Text _ -> ()
+      | (Image | Other _) as other ->
+        fail ("an image outside the working folder came back as " ^ came_back_to_string other)))
+;;
+
+let test_the_full_posture_shell_reads_no_refused_folder () =
+  let cli_path = cli_path () in
+  with_layout (fun layout ->
+    Eio_main.run (fun env ->
+      let boundary =
+        { Client.refused = [ layout.outside; layout.private_dir ]
+        ; reopened = [ layout.user_home ]
+        }
+      in
+      let read path =
+        match
+          turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_full
+            ~full_shell_boundary:(Some boundary) ~name:"exec_command"
+            ~arguments:(`Assoc [ "cmd", `String ("cat " ^ Filename.quote path) ])
+          |> finished
+        with
+        | Text text -> text
+        | (Image | Other _) as other ->
+          fail ("the shell's output came back as " ^ came_back_to_string other)
+      in
+      let reads ~what path mark =
+        let text = read path in
+        if not (contains ~mark text) then fail (Printf.sprintf "the shell did not read %s: %s" what text)
+      in
+      let refused ~what path mark =
+        let text = read path in
+        if contains ~mark text then fail (Printf.sprintf "the shell read %s: %s" what text)
+      in
+      reads ~what:"its working folder" (Filename.concat layout.cwd "inside.txt") inside_mark;
+      reads ~what:"the reopened HOME" (Filename.concat layout.user_home "home.txt") home_mark;
+      refused ~what:"a refused folder" (Filename.concat layout.outside "secret.txt") outside_mark;
+      refused ~what:"the account home under a refused folder"
+        (Filename.concat layout.codex_home "account.txt") account_mark))
+;;
+
+let () =
+  run "Codex read boundary, measured"
+    [ ( "a real Codex executable"
+      , [ test_case "the read posture views only its working folder" `Slow
+            test_the_read_posture_views_only_its_working_folder
+        ; test_case "the full posture's shell reads no refused folder" `Slow
+            test_the_full_posture_shell_reads_no_refused_folder
+        ] )
+    ]
+;;

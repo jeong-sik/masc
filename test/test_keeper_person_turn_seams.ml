@@ -678,7 +678,7 @@ let test_a2_2_person_turn_seams () =
              person is refused at submit, before anything is queued. A Keeper
              the zone does not name only gets the message's writer, and its
              turn is refused when it opens. *)
-          let module Stream = Masc.Server_routes_http_keeper_stream in
+          let module Stream = Server_routes_http_keeper_stream in
           let route_person ~user_id ~keeper_name =
             Stream.dashboard_person ~keeper_name ~principal:(Principal.Human user_id)
               ~pat_binding:Pat_binding.Not_pat Stream.Route_speaker

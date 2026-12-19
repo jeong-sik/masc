@@ -186,7 +186,7 @@ class Screen(unittest.TestCase):
         self.assertEqual([line["text"] for line in lines(flow.table())[-3:]],
                          ["◆ 끝: 더 갈 수 없어 멈춤: the decision ended as postponed",
                           "  점수 20  ·  닫은 라운드 2  ·  성공한 판정 0/0  ·  버틴 캐릭터 1/1",
-                          "  다음 캠페인은 열지 않습니다"])
+                          "  다음 캠페인은 열지 않음"])
 
     def test_a_campaign_ended_mid_round_waits_for_no_seat(self):
         flow = self.play()

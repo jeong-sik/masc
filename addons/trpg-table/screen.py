@@ -74,7 +74,7 @@ KO = Words(
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",
     success="성공", failure="실패", waiting_for="선언을 기다리는 자리",
     score="점수", rounds="닫은 라운드", checks="성공한 판정", standing="버틴 캐릭터",
-    opens="다음 캠페인을 엽니다", stops="다음 캠페인은 열지 않습니다", playing="진행 중",
+    opens="다음 캠페인을 열 차례", stops="다음 캠페인은 열지 않음", playing="진행 중",
     endings={Name.GOAL_MET: "목표를 이룸", Name.GOAL_MISSED: "목표를 놓침", Name.PARTY_DOWN: "모두 쓰러짐",
              Name.STOPPED_BY_OPERATOR: "운영자가 끝냄", Name.BROKEN: "더 갈 수 없어 멈춤"})
 EN = Words(
@@ -85,7 +85,7 @@ EN = Words(
     opening="The first scene is being narrated", ended="ended", success="success",
     failure="failure", waiting_for="Still to declare",
     score="Score", rounds="rounds closed", checks="checks succeeded", standing="characters standing",
-    opens="The next campaign opens", stops="No campaign opens next", playing="being played",
+    opens="The next campaign is to be opened", stops="No campaign is to be opened next", playing="being played",
     endings={Name.GOAL_MET: "goal met", Name.GOAL_MISSED: "goal missed", Name.PARTY_DOWN: "party down",
              Name.STOPPED_BY_OPERATOR: "stopped by the operator", Name.BROKEN: "could not go on"})
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}

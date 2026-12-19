@@ -195,6 +195,9 @@ def _count(text: str) -> int | None:
     length is checked first, so a long run of digits is never made a number."""
     if not (0 < len(text) <= DIGITS and text.isascii() and text.isdigit()):
         return None
+    # One count has one text: a page named 01 is not the page of campaign 1.
+    if len(text) > 1 and text.startswith("0"):
+        return None
     value = int(text)
     return value if value <= LARGEST else None
 
@@ -293,8 +296,8 @@ class _Handler(BaseHTTPRequestHandler):
             if query is None or not 1 <= query["limit"] <= PAGE_LIMIT:
                 return self.answer(400, {"problem": f"after is a count, and limit is 1 to {PAGE_LIMIT}"})
             match self.watch.frames.listed(query["after"], query["limit"]):
-                case Listed(total, tallies):
-                    return self.answer(200, {"total": total, "current": self.watch.frames.number(),
+                case Listed(total, current, tallies):
+                    return self.answer(200, {"total": total, "current": current,
                                              "campaigns": [{**tally_to_json(tally), "label": picked(tally)}
                                                            for tally in tallies]})
                 case Unreadable(reason):
@@ -307,11 +310,10 @@ class _Handler(BaseHTTPRequestHandler):
             if query is None or not 1 <= query["limit"] <= PAGE_LIMIT or not _campaign(query):
                 return self.answer(400, {"problem": f"after is a count, limit is 1 to {PAGE_LIMIT}, and a campaign "
                                                     "is a number from 1"})
-            # A campaign named is one that ended before the last one opened; the last one is the default.
+            # The last campaign opened is the default.
             campaign = query.get(CAMPAIGN)
-            served = (self.watch.frames.page(query["after"], query["limit"])
-                      if campaign is None or campaign == self.watch.frames.number()
-                      else self.watch.frames.ended(campaign, query["after"], query["limit"]))
+            served = (self.watch.frames.page(query["after"], query["limit"]) if campaign is None
+                      else self.watch.frames.of(campaign, query["after"], query["limit"]))
             match served:
                 case Page(edition, total, frames):
                     return self.answer(200, {"edition": edition, "total": total, "frames": list(frames),

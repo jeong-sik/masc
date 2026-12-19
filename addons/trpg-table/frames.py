@@ -22,8 +22,10 @@ reader keeps the table after every MARK_EVERY lines, and a page folds the log
 again from the kept table before it.
 
 A campaign that ended before the last one opened never changes: its frames
-are read once, when a page first asks for them, and kept as an edition of
-their own. The worker also keeps the tallies of the campaigns as of its last
+are read when a page asks for them, and the campaign read last is kept as
+an edition of its own, so a replay reads it once. The worker writes these
+folders and nothing else does: a folder changed under a running worker is
+not noticed until it starts again. The worker also keeps the tallies of the campaigns as of its last
 refresh, for the list a page picks a campaign from."""
 from __future__ import annotations
 
@@ -93,9 +95,10 @@ class Archive:
 
 @dataclass(frozen=True, slots=True)
 class Listed:
-    """Tallies [after + 1] onwards, the last campaign first, and how many
-    campaigns there are."""
+    """Tallies [after + 1] onwards, the last campaign first, how many
+    campaigns there are, and the number of the last, None before the first."""
     total: int
+    current: int | None
     tallies: tuple[Tally, ...]
 
 
@@ -206,14 +209,20 @@ class Frames:
             edition, read, marks = self._edition(), self._lines, tuple(self._marks)
         return Page(edition, len(read), _folded(read, marks, after, limit))
 
-    def ended(self, campaign: int, after: int, limit: int) -> Page | Unreadable | Missing:
-        """Frames [after + 1] to [after + limit] of campaign [campaign], which
-        ended before the last campaign opened. Its log is read by the screen's
-        thread with a reader of its own. It never changes, so the campaign
-        read last is kept: a replay reads one campaign page by page."""
+    def of(self, campaign: int, after: int, limit: int) -> Page | Unreadable | Missing:
+        """Frames [after + 1] to [after + limit] of campaign [campaign]: the
+        edition served when it is the campaign held, and otherwise one that
+        ended before it opened. Which one is chosen under the lock the lines
+        are taken under, so a campaign that opens in between changes neither.
+        An ended campaign's log is read by the screen's thread with a reader
+        of its own. It never changes, so the campaign read last is kept: a
+        replay reads one campaign page by page."""
         with self._changed:
             if self._problem is not None:
                 return Unreadable(self._problem)
+            if campaign == self._number:
+                edition, read, marks = self._edition(), self._lines, tuple(self._marks)
+                return Page(edition, len(read), _folded(read, marks, after, limit))
             if self._number is None or not 1 <= campaign < self._number:
                 return Missing(campaign)
             archive = self._archive[1] if self._archive is not None and self._archive[0] == campaign else None
@@ -223,6 +232,8 @@ class Frames:
                 marks = _marked(read, 0, None)[1]
             except (LogError, OSError) as error:
                 return Unreadable(str(error))
+            if not read:
+                return Unreadable(f"campaign {campaign} under {self._campaigns.root} holds no line")
             archive = Archive(read, tuple(marks))
             with self._changed:
                 self._archive = (campaign, archive)
@@ -235,12 +246,7 @@ class Frames:
         with self._changed:
             if self._problem is not None:
                 return Unreadable(self._problem)
-            return Listed(len(self._tallies), self._tallies[after:after + limit])
-
-    def number(self) -> int | None:
-        """The number of the campaign whose lines are held, None before the first."""
-        with self._changed:
-            return self._number
+            return Listed(len(self._tallies), self._number, self._tallies[after:after + limit])
 
     def watch(self, version: int, timeout: float) -> tuple[int, Served]:
         """Waits up to [timeout] seconds for a change after [version]. Returns

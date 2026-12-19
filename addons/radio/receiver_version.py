@@ -18,6 +18,9 @@ from types import ModuleType
 from typing import Literal
 
 LOG = logging.getLogger("radio.receiver_version")
+# The worker names the page it serves on each schedule answer, so a
+# receiver holding its own copy can follow a publish.
+PAGE_HEADER = "X-Radio-Site"
 SITE_HEADER = "X-Radio-Receiver-Site"
 CODE_HEADER = "X-Radio-Receiver-Code"
 MODULES_HEADER = "X-Radio-Receiver-Modules"
@@ -44,6 +47,12 @@ def _digest(parts: Mapping[str, bytes]) -> str:
 def site_digest(files: Mapping[str, bytes]) -> str:
     """Name a listener page by its file names and bytes."""
     return _digest(files)
+
+
+def offered_page(headers: Mapping[str, str]) -> str | None:
+    """The page a worker's schedule answer names, if it names one."""
+    page = headers.get(PAGE_HEADER)
+    return page if page is not None and DIGEST.fullmatch(page) else None
 
 
 def code_digest(code: Mapping[str, bytes]) -> str:

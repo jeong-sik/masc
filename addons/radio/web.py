@@ -52,7 +52,7 @@ from models import (
     spotify_track_uri,
     video_id,
 )
-from receiver_version import ReceiverWatch, site_digest
+from receiver_version import PAGE_HEADER, ReceiverWatch, site_digest
 from search import TrackSearcher
 from song_rotation import expand
 from spotify_bridge import SpotifySync
@@ -315,8 +315,9 @@ def build_app(
     receiver: ReceiverWatch | None = None,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
-    # A public receiver's page copy is compared with the one this package serves.
-    page = site_digest(site_files()) if receiver is not None else None
+    # The page this package serves. A public receiver holding its own copy
+    # follows it and reports which copy it holds.
+    page = site_digest(site_files())
     apple_csp_cache: dict[str, object] = {"stamp": None, "csp": CSP}
 
     def current_csp() -> str:
@@ -536,7 +537,7 @@ def build_app(
 
     async def handle_station(request: web.Request) -> web.Response:
         now = float(air.clock())
-        if receiver is not None and page is not None:
+        if receiver is not None:
             receiver.observe(request.headers, now, page=page)
         st = config.station
         tz = st.tz()
@@ -610,7 +611,7 @@ def build_app(
             **({"weather": weather} if is_live and (weather := air.weather.catalog(selected.id, now)) else {}),
             "channels": channels_out,
             "schedule": air.public_channel_schedule(selected, now),
-        })
+        }, headers={PAGE_HEADER: page})
 
     def stage_track(cue: dict | None) -> dict | None:
         # Match the receiver's existing stage priority. A stage audio asset

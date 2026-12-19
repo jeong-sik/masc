@@ -25,7 +25,8 @@ if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
 from receiver_breaks import Continuity, Reserve
-from receiver_version import FORWARDS, loaded_code, report_headers, site_digest
+from receiver_version import (FORWARDS, SITE_HEADER, loaded_code, offered_page, report_headers,
+                              site_digest)
 from web import (MAX_AGENT_BODY, STATIC_FILES, _apply_security_headers, _parse_range,
                  _read_static_safe)
 
@@ -92,6 +93,40 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     versions = report_headers(site_digest(site) if serve_site else FORWARDS,
                               loaded_code(HERE, list(sys.modules.values())))
 
+    # Each page file, at one route the station serves it from.
+    routes = {name: path for path, (name, _) in STATIC_FILES.items()}
+    refused: str | None = None
+
+    def refuse(offered: str, reason: str) -> None:
+        # Retried at the next schedule poll; warned once per offered page.
+        nonlocal refused
+        if refused != offered:
+            refused = offered
+            LOG.warning("Keeping the receiver page; the station's page %s did not arrive whole: %s",
+                        offered[:12], reason)
+
+    async def follow(offered: str) -> None:
+        """Hold the station's page once every file arrives and matches its name."""
+        files = {}
+        for name, path in routes.items():
+            async with snapshots.get(
+                upstream + path, headers={"Host": authority}, allow_redirects=False,
+                timeout=ClientTimeout(total=2),
+            ) as res:
+                if res.status != 200:
+                    return refuse(offered, f"{path} answered {res.status}")
+                files[name] = await res.read()
+        # Every route answered 200; an empty or missing file cannot match the
+        # name, because the station leaves it out of the page it names.
+        if site_digest(files) != offered:
+            return refuse(offered, "the files differ from the page the station named")
+        before = versions[SITE_HEADER]
+        # One step with no await: a request sees the old page or the new one.
+        site.clear()
+        site.update(files)
+        versions[SITE_HEADER] = offered
+        LOG.info("Receiver page follows the station: %s -> %s", before[:12], offered[:12])
+
     def site_response(asset, policies=()):
         name, mime = asset
         response = web.Response(body=site[name], headers={"Content-Type": mime, "X-Radio-Receiver": "site"})
@@ -146,7 +181,10 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     async def refresh():
         # The public schedule also warms channels with no listeners. Disabled
         # channels disappear, and a station in rehearsal must stay off air.
+        offered = None
+
         async def station(ch=None):
+            nonlocal offered
             seq = next(observations)
             requested_at = clock()
             async with snapshots.get(
@@ -161,6 +199,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                     return None
                 state = await res.json()
                 fallback.observe_station(state, seq, requested_at=requested_at, received_at=clock())
+                if ch is None:
+                    offered = offered_page(res.headers)
                 return state["selected_channel"]
 
         try:
@@ -169,6 +209,9 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                 for ch in list(fallback.channels):
                     if ch != first:
                         await station(ch)
+            # A receiver without its own copy already relays the station's page.
+            if site and offered is not None and offered != versions[SITE_HEADER]:
+                await follow(offered)
         except DISCONNECT:
             pass
         except (ValueError, KeyError, TypeError, RecursionError, AttributeError):

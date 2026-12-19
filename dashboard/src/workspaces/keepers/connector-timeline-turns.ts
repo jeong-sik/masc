@@ -1,0 +1,95 @@
+import type { TimelineCall, TimelineRow } from './connector-timeline-model'
+
+// One Keeper turn often calls the same connectors several times within a few
+// seconds; a schedule then repeats the same turn every few minutes. On
+// 2026-12-19 the connector calls of that day came from about a quarter as
+// many turns, and over a third of them repeated the call the same Keeper had
+// made in its previous turn. A turn is the unit the operator reads.
+
+type Calls = readonly [TimelineCall, ...TimelineCall[]]
+
+export interface TurnGroup {
+  readonly kind: 'turn'
+  readonly id: string
+  readonly keeper: string
+  readonly turn: number
+  /** The turn's calls this list shows, in its order: a turn can have more. */
+  readonly rows: Calls
+}
+
+export type StreamItem = { readonly kind: 'row'; readonly row: TimelineRow } | TurnGroup
+
+interface TurnCall {
+  readonly call: TimelineCall
+  readonly turn: number
+  /** A turn number counts within one Keeper's life; its trace tells apart a
+   *  Keeper recreated under the same name, which counts from 1 again. */
+  readonly key: string
+}
+
+function turnOf(row: TimelineRow): TurnCall | undefined {
+  if (row.flow !== 'tool' || row.summary) return undefined
+  const turn = row.entry.keeper_turn_id
+  return turn === undefined ? undefined
+    : { call: row, turn, key: JSON.stringify([row.entry.keeper, row.entry.trace_id ?? null, turn]) }
+}
+
+function byTurn(rows: readonly TimelineRow[]): Map<string, { readonly turn: number; readonly calls: Calls }> {
+  const turns = new Map<string, { readonly turn: number; readonly calls: Calls }>()
+  for (const row of rows) {
+    const found = turnOf(row)
+    if (!found) continue
+    const seen = turns.get(found.key)
+    turns.set(found.key, { turn: found.turn, calls: seen ? [...seen.calls, found.call] : [found.call] })
+  }
+  return turns
+}
+
+/** A turn with two or more shown calls becomes one item where its first shown
+ *  call stands; a turn with one call, and every other row, stays as it is. */
+export function streamItems(rows: readonly TimelineRow[]): StreamItem[] {
+  const turns = byTurn(rows)
+  const placed = new Set<string>()
+  const items: StreamItem[] = []
+  for (const row of rows) {
+    const found = turnOf(row)
+    const group = found && turns.get(found.key)
+    if (!found || !group || group.calls.length < 2) {
+      items.push({ kind: 'row', row })
+      continue
+    }
+    if (placed.has(found.key)) continue
+    placed.add(found.key)
+    items.push({ kind: 'turn', id: 'turn:' + found.key, keeper: found.call.entry.keeper, turn: group.turn, rows: group.calls })
+  }
+  return items
+}
+
+/** Rows that make the same call, the same tool with the same recorded input
+ *  fingerprint, as the same Keeper's turn shown just before, in time order.
+ *  The fingerprint is the server's sha256 of the input, so equal inputs
+ *  compare equal and nothing is guessed from the text. Maps each repeating
+ *  row id to the number of the turn it repeats. */
+export function repeatedCalls(rows: readonly TimelineRow[]): ReadonlyMap<string, number> {
+  const byKeeper = new Map<string, { readonly turn: number; readonly calls: Calls; readonly at: number }[]>()
+  for (const { turn, calls } of byTurn(rows).values()) {
+    const keeper = calls[0].entry.keeper
+    const at = Math.min(...calls.map(call => call.entry.ts))
+    byKeeper.set(keeper, [...byKeeper.get(keeper) ?? [], { turn, calls, at }])
+  }
+  const repeated = new Map<string, number>()
+  const signature = (call: TimelineCall) => call.entry.input_fingerprint === undefined ? undefined
+    : JSON.stringify([call.entry.tool, call.entry.input_fingerprint])
+  for (const turns of byKeeper.values()) {
+    const order = [...turns].sort((a, b) => a.at - b.at)
+    for (let i = 1; i < order.length; i++) {
+      const previous = order[i - 1]!
+      const before = new Set(previous.calls.map(signature))
+      for (const call of order[i]!.calls) {
+        const mine = signature(call)
+        if (mine !== undefined && before.has(mine)) repeated.set(call.id, previous.turn)
+      }
+    }
+  }
+  return repeated
+}

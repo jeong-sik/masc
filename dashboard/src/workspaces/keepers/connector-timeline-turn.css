@@ -1,0 +1,34 @@
+/* A Keeper turn folded into one line of the one-column list. */
+.ct-turn { border-block-start: 1px solid var(--ct-rule); }
+.ct-list > div:first-child > .ct-turn,
+.ct-list > div:has(> .ct-day) > .ct-turn { border-block-start: 0; }
+.ct-turn-head .ct-line { align-items: center; }
+.ct-line .ct-turn-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.ct-turn-toggle svg:first-child { flex: none; color: var(--ct-muted); transition: transform .15s ease; }
+.ct-turn[data-open="true"] .ct-turn-toggle svg:first-child { transform: rotate(90deg); }
+.ct-turn-count { color: var(--ct-muted); font-weight: 500; font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.ct-turn-ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+.ct-turn-ops li { display: inline-flex; align-items: center; gap: 4px; }
+.ct-turn-ops .identity-mark { --identity-mark-size: 16px; }
+.ct-turn-ops span { color: var(--ct-muted); font-variant-numeric: tabular-nums; }
+.ct-line .ct-turn-repeat { display: inline-flex; align-items: center; gap: 4px; color: var(--warn-fg); }
+.ct-line .ct-turn-failed { color: var(--err-fg); }
+.ct-turn-calls {
+  margin-inline-start: 5.8rem;
+  padding-inline-start: var(--sp-3);
+  border-inline-start: 2px solid var(--line-1);
+}
+.ap-shell[data-mobile="true"] .ct-turn-calls { margin-inline-start: 0; }

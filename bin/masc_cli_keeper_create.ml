@@ -531,8 +531,9 @@ let render = function
     ( String.concat
         "\n"
         [ Printf.sprintf "the request did not complete: %s" message
-        ; "A refused connection means nothing was sent; a timeout does not, \
-           and this command cannot tell the two apart from here."
+        ; "A connection that failed to open sent nothing. One that dropped \
+           after the request went out may already have been applied, and \
+           this command cannot tell which from here."
         ; retry_note
         ]
     , 1 )

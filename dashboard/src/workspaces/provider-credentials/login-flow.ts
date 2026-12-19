@@ -59,8 +59,9 @@ export interface ProviderLoginOptions {
   readonly allowed: (session: AuthSession) => boolean
   readonly onFailure: (text: string) => void
   readonly onClearFailure: () => void
-  /** A completed login: the surface reads its accounts again. */
-  readonly onComplete: (integrationId: string, accountRef: string | null) => void
+  /** A completed login: the surface reads its accounts again. [loginId]
+   *  names the login's receipt. */
+  readonly onComplete: (integrationId: string, accountRef: string | null, loginId: string) => void
 }
 
 export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
@@ -139,7 +140,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
 
     setReceipt(startingReceipt(integrationId))
 
-    let hasLoginId = false
+    let startedLoginId = ''
     await streamSetupAccountLogin({
       integrationId,
       scope,
@@ -147,7 +148,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
       callbacks: {
         onStarted: (started) => {
           if (!isActive()) return
-          hasLoginId = !!started.loginId
+          startedLoginId = started.loginId
           stream.controlsOpen = started.status === 'running'
           setReceipt((cur) => receiptStarted(cur, started, integrationId))
         },
@@ -190,7 +191,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           setReceipt((cur) => receiptCompleted(cur, done, integrationId))
           optionsRef.current.onClearFailure()
           pushShellToast(`${integrationId} CLI OAuth 로그인이 완료되었습니다.`, 'success')
-          optionsRef.current.onComplete(integrationId, done.accountRef ?? null)
+          optionsRef.current.onComplete(integrationId, done.accountRef ?? null, done.loginId || startedLoginId)
         },
         onError: (message, failed) => {
           if (!isActive()) return
@@ -199,7 +200,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           setReceipt((cur) => (cur ? receiptFailed(cur, message, failed) : null))
           // An interrupted connection with a receipt is explained by the
           // panel's live status. A separate banner could outlive recovery.
-          if (!failed && hasLoginId) return
+          if (!failed && startedLoginId !== '') return
           if (failed?.status === 'cancelled') optionsRef.current.onClearFailure()
           else optionsRef.current.onFailure(`${failed ? 'CLI OAuth 로그인 실패' : 'CLI OAuth 스트림 오류'}: ${message}`)
         },

@@ -129,7 +129,6 @@ export function setupLoginBasePath(scope: SetupLoginScope = 'personal'): string 
 export async function streamSetupAccountLogin(params: {
   readonly integrationId: string
   readonly scope?: SetupLoginScope
-  readonly accountRef?: string
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
   readonly callbacks: SetupLoginStreamCallbacks
@@ -150,9 +149,6 @@ export async function streamSetupAccountLogin(params: {
   })
 
   const body: Record<string, string> = { integration_id: params.integrationId }
-  if (params.accountRef?.trim()) {
-    body.account_ref = params.accountRef.trim()
-  }
 
   let currentLoginId: string | null = null
   let terminal = false

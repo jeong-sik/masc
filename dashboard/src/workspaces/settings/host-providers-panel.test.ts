@@ -179,6 +179,78 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     expect(loginUrls).toEqual(['/api/v1/setup/host-accounts/login?auth_hints=1'])
   })
 
+  it('adds a new Claude Code account: one button signs in, then the chosen models are declared', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-add-account' })
+    const loginBodies: unknown[] = []
+    const addBodies: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/setup/host-accounts/login') && init?.method === 'POST') {
+        loginBodies.push(JSON.parse(String(init.body)))
+        const events = [
+          `event: started\ndata: ${JSON.stringify({ login_id: 'add-login-1', integration_id: 'claude-code', status: 'running' })}\n\n`,
+          `event: complete\ndata: ${JSON.stringify({ login_id: 'add-login-1', integration_id: 'claude-code', status: 'complete', authentication: 'authenticated', account_ref: 'ref-1' })}\n\n`,
+        ]
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const event of events) controller.enqueue(new TextEncoder().encode(event))
+            controller.close()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url === '/api/v1/setup/host-accounts/models/claude-code') {
+        return jsonResponse({
+          integration_id: 'claude-code',
+          account_availability_verified: false,
+          models: [
+            { id: 'claude-opus-5-5', max_context: 1_000_000, supports_image_input: true },
+            { id: 'claude-sonnet-5-5', max_context: 1_000_000, supports_image_input: null },
+          ],
+        })
+      }
+      if (url === '/api/v1/setup/host-accounts/add' && init?.method === 'POST') {
+        addBodies.push(JSON.parse(String(init.body)))
+        return jsonResponse({ ok: true, provider_id: 'claude_code_1a2b3c4d', runtime_ids: ['claude_code_1a2b3c4d.claude-sonnet-5-5_aa'], commit: {} })
+      }
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory([
+          gqlIntegration('openai', 'OpenAI'),
+          { ...gqlIntegration('claude-code', 'Claude Code', { setupSupport: 'NEW_CONNECTION' }), protocol: 'claude-code', origin: 'MASC_INTEGRATION', enabled: null },
+        ]))
+      }
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const onSaved = vi.fn()
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
+    const addButton = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-account-new-claude-code"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    expect(container.querySelector('[data-testid="host-account-new-openai"]')).toBeNull()
+    addButton.click()
+
+    const picker = await vi.waitFor(() => {
+      const group = container.querySelector<HTMLElement>('[data-testid="host-account-models"]')
+      expect(group?.querySelectorAll('input[type="checkbox"]').length).toBe(2)
+      return group!
+    })
+    expect(loginBodies).toEqual([{ integration_id: 'claude-code' }])
+    const add = picker.querySelector<HTMLButtonElement>('[data-testid="host-account-add"]')!
+    expect(add.disabled).toBe(true)
+    fireEvent.click(picker.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!)
+    await vi.waitFor(() => expect(add.disabled).toBe(false))
+    add.click()
+
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-account-models"]')).toBeNull())
+    expect(addBodies).toEqual([{ login_id: 'add-login-1', models: ['claude-sonnet-5-5'] }])
+    expect(onSaved).toHaveBeenCalled()
+  })
+
   it('surfaces a malformed Query.setupInventory payload as an alert instead of an empty inventory', async () => {
     let integrations: unknown = 'oops'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

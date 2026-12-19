@@ -1248,20 +1248,13 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       | Keeper_official_client_session_store.Not_superseding_input_rejection ->
         !minimal_anchor_only_latched
     in
-    (* Before the plan is read. A moved surface has to change thread_mode and
-       the ordinal too, not just what the store writes, or the adapter asks the
-       provider to resume a thread the store has already replaced.
-       [Host.prepare_turn] returns the same list it was given -- it only
-       validates forced tool choice -- so hashing the input here is the digest
-       that reaches [claim]. *)
     let posture_source =
       Runtime_native_tools.posture_source_of_required required_native_posture
     in
     (* A [none] the program asks for is to be kept on a Codex client that was
-       measured to ask first: a guest's turn, a fork, a patch walk, a task
-       completion review. A [none] the Keeper's TOML declares runs at [read]
-       on Codex, as before. No caller passes a judgement yet, so this is
-       [false] for every turn today. *)
+       measured to ask first. A [none] the Keeper's TOML declares runs at
+       [read] on Codex, as before. No caller passes a judgement yet, so this
+       is [false] for every turn today. *)
     let none_supported =
       Runtime_execution.own_tools_closed
         (Runtime_execution.own_tools ~measured:None (Codex_app_server config))
@@ -1269,6 +1262,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           | Runtime_native_tools.Program_defined _ -> true
           | Runtime_native_tools.Declared_on_disk -> false)
     in
+    (* Before the plan is read. A moved surface has to change thread_mode and
+       the ordinal too, not just what the store writes, or the adapter asks the
+       provider to resume a thread the store has already replaced.
+       [Host.prepare_turn] returns the same list it was given -- it only
+       validates forced tool choice -- so hashing the input here is the digest
+       that reaches [claim]. *)
     let* native_posture =
       Host.resolve_native_posture
         ~posture_source

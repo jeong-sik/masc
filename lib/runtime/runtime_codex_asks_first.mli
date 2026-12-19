@@ -5,7 +5,8 @@
     connection. The answer is read from what a measuring run saw
     ({!type:observation}), never from a version string or a document.
     [docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md] §4.4 names the
-    nine conditions; {!val:admit} returns every one the observation breaks.
+    conditions. {!val:admit} judges the first nine and returns every one the
+    observation breaks.
 
     This module only judges. It starts no process and reads no file: the
     measuring run fills the observation in, and the caller brings the
@@ -30,7 +31,8 @@ type heard_tool =
   ; heard_as : string
   }
 
-(** A candidate that met all nine conditions. Only {!val:admit} makes one. *)
+(** A candidate that met every condition {!val:admit} judges. Only
+    {!val:admit} makes one. *)
 type admitted
 
 val heard_tools : admitted -> heard_tool list

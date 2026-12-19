@@ -936,6 +936,7 @@ candidates = ["safe.model"]
       thinking: 'hidden',
       tools: 'hidden',
       internal: 'hidden',
+      broadcast: 'hidden',
     })).toBe(true)
   })
 

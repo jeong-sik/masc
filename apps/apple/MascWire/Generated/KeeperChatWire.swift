@@ -1541,6 +1541,7 @@ public struct KeeperChatHistoryRow: Equatable, Sendable, WireValue, WireWritable
     public let speakerId: String?
     public let speakerName: String?
     public let speakerAuthority: String?
+    public let mentions: [String]?
     public let attachments: [JSONValue]?
     public let audio: JSONValue?
     public let blocks: [JSONValue]?
@@ -1565,6 +1566,7 @@ public struct KeeperChatHistoryRow: Equatable, Sendable, WireValue, WireWritable
         speakerId: String? = nil,
         speakerName: String? = nil,
         speakerAuthority: String? = nil,
+        mentions: [String]? = nil,
         attachments: [JSONValue]? = nil,
         audio: JSONValue? = nil,
         blocks: [JSONValue]? = nil,
@@ -1588,6 +1590,7 @@ public struct KeeperChatHistoryRow: Equatable, Sendable, WireValue, WireWritable
         self.speakerId = speakerId
         self.speakerName = speakerName
         self.speakerAuthority = speakerAuthority
+        self.mentions = mentions
         self.attachments = attachments
         self.audio = audio
         self.blocks = blocks
@@ -1614,6 +1617,7 @@ public struct KeeperChatHistoryRow: Equatable, Sendable, WireValue, WireWritable
         self.speakerId = try wire.optional("speaker_id")
         self.speakerName = try wire.optional("speaker_name")
         self.speakerAuthority = try wire.optional("speaker_authority")
+        self.mentions = try wire.optional("mentions")
         self.attachments = try wire.optional("attachments")
         self.audio = try wire.optional("audio")
         self.blocks = try wire.optional("blocks")
@@ -1644,6 +1648,7 @@ public struct KeeperChatHistoryRow: Equatable, Sendable, WireValue, WireWritable
             ("speaker_id", self.speakerId),
             ("speaker_name", self.speakerName),
             ("speaker_authority", self.speakerAuthority),
+            ("mentions", self.mentions),
             ("attachments", self.attachments),
             ("audio", self.audio),
             ("blocks", self.blocks),

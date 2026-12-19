@@ -447,6 +447,18 @@ let message_to_json ?base_dir ?(tool_made_attachments = fun _ -> [])
        @ Json_util.string_field_if_present "external_message_id" m.external_message_id
        @ Json_util.string_field_if_present "workspace_id" m.workspace_id
        @ speaker_fields m.speaker
+       (* The Keepers the row names. A fleet broadcast reaches every Keeper
+          with none, and the Keepers it addresses with their own id, so a
+          reader can tell the two apart. Absent means none, as in the store. *)
+       @ (match m.mentions with
+          | [] -> []
+          | ids ->
+            [ ( "mentions"
+              , `List
+                  (List.map
+                     (fun id -> `String (Keeper_identity.Keeper_id.to_string id))
+                     ids) )
+            ])
        @ (match all_att_json with
           | [] -> []
           | att_json -> [ ("attachments", `List att_json) ])

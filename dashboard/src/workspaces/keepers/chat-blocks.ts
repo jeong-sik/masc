@@ -27,6 +27,9 @@ export interface ChatBlockPrefs {
   readonly tools: ToolsViewMode
   readonly internal: InternalViewMode
   readonly cacheHit: InternalViewMode
+  /** Fleet broadcasts that name no Keeper, which the server copies into
+   *  every Keeper's history. A broadcast that names this Keeper stays shown. */
+  readonly broadcast: InternalViewMode
 }
 
 export const DEFAULT_CHAT_BLOCK_PREFS: ChatBlockPrefs = Object.freeze({
@@ -34,6 +37,7 @@ export const DEFAULT_CHAT_BLOCK_PREFS: ChatBlockPrefs = Object.freeze({
   tools: 'summary',
   internal: 'hidden',
   cacheHit: 'hidden',
+  broadcast: 'hidden',
 })
 
 const STORAGE_KEY = 'masc:keeper-chat-block-prefs:v1'
@@ -94,7 +98,11 @@ export function loadChatBlockPrefs(): ChatBlockPrefs {
       rec.cacheHit === 'hidden' || rec.cacheHit === 'shown'
         ? rec.cacheHit
         : DEFAULT_CHAT_BLOCK_PREFS.cacheHit
-    return { thinking, tools, internal, cacheHit }
+    const broadcast: InternalViewMode =
+      rec.broadcast === 'hidden' || rec.broadcast === 'shown'
+        ? rec.broadcast
+        : DEFAULT_CHAT_BLOCK_PREFS.broadcast
+    return { thinking, tools, internal, cacheHit, broadcast }
   } catch {
     return DEFAULT_CHAT_BLOCK_PREFS
   }
@@ -446,11 +454,20 @@ function parseChatMessageBlocksUncached(msg: ChatTranscriptEntry): ParsedChatBlo
   }
 }
 
+/** A fleet broadcast that names no Keeper. The server copies it into every
+ *  Keeper as passive context. A broadcast that names this Keeper (stored
+ *  with its id in mentions) is the prompt its next turn answers, so it is
+ *  not one. Unknown mentions (undefined) are not read as none. */
+export function isUnaddressedBroadcast(msg: ChatTranscriptEntry): boolean {
+  return msg.surface?.kind === 'broadcast' && msg.mentions !== undefined && msg.mentions.length === 0
+}
+
 export function shouldRenderChatEntry(
   msg: ChatTranscriptEntry,
   blocks: ParsedChatBlocks,
-  prefs: Pick<ChatBlockPrefs, 'thinking' | 'tools' | 'internal'>,
+  prefs: Pick<ChatBlockPrefs, 'thinking' | 'tools' | 'internal' | 'broadcast'>,
 ): boolean {
+  if (isUnaddressedBroadcast(msg) && prefs.broadcast === 'hidden') return false
   if (msg.errorDetail || msg.attachments?.length || msg.retainedImages?.length || msg.deliveryState === 'Streaming') return true
   if (blocks.isInternalOnly && prefs.internal === 'hidden') return false
   if (blocks.isToolOnly && prefs.tools === 'hidden') return false

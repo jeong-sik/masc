@@ -124,6 +124,7 @@ import {
   groupTranscriptEntries,
   hasSettledOperation,
   internalModeLabel,
+  isUnaddressedBroadcast,
   loadChatBlockPrefs,
   mergeLatestHistoryPage,
   nextInternalMode,
@@ -3078,12 +3079,15 @@ function KeeperChatView(props: KeeperChatTabProps) {
     () => transcript.map((msg) => ({ msg, blocks: parseChatMessageBlocks(msg) })),
     [transcript],
   )
-  const { hiddenInternalCount, visibleEntries, displayItems } = useMemo(() => {
+  const { hiddenInternalCount, hiddenBroadcastCount, visibleEntries, displayItems } = useMemo(() => {
     let hidden = 0
+    let hiddenBroadcasts = 0
     const visible = []
     for (let i = 0; i < parsedEntries.length; i++) {
       const entry = parsedEntries[i]!
-      if (entry.blocks.isInternalOnly && blockPrefs.internal === 'hidden') {
+      if (isUnaddressedBroadcast(entry.msg) && blockPrefs.broadcast === 'hidden') {
+        hiddenBroadcasts += 1
+      } else if (entry.blocks.isInternalOnly && blockPrefs.internal === 'hidden') {
         hidden += 1
       }
       if (shouldRenderChatEntry(entry.msg, entry.blocks, blockPrefs)) {
@@ -3092,6 +3096,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
     return {
       hiddenInternalCount: hidden,
+      hiddenBroadcastCount: hiddenBroadcasts,
       visibleEntries: visible,
       displayItems: groupTranscriptEntries(visible),
     }
@@ -3836,7 +3841,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               triggerTestId="chat-display-menu"
               popoverTestId="chat-display-popover"
               ariaLabel="채팅 블록 표시 설정"
-              triggerTitle=${`추론: ${thinkingModeLabel(blockPrefs.thinking)} · 도구: ${toolsModeLabel(blockPrefs.tools)} · 메모리·내부: ${internalModeLabel(blockPrefs.internal)} · 캐시 적중률: ${internalModeLabel(blockPrefs.cacheHit)}`}
+              triggerTitle=${`추론: ${thinkingModeLabel(blockPrefs.thinking)} · 도구: ${toolsModeLabel(blockPrefs.tools)} · 메모리·내부: ${internalModeLabel(blockPrefs.internal)} · 캐시 적중률: ${internalModeLabel(blockPrefs.cacheHit)} · 방송: ${internalModeLabel(blockPrefs.broadcast)}`}
               closeOnSelect=${false}
               items=${[
                 {
@@ -3863,6 +3868,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
                   testId: 'chat-toggle-cache-hit',
                   label: `캐시 적중률: ${internalModeLabel(blockPrefs.cacheHit)}`,
                   onSelect: () => updateBlockPrefs((cur) => ({ ...cur, cacheHit: nextInternalMode(cur.cacheHit) })),
+                },
+                {
+                  id: 'broadcast',
+                  testId: 'chat-toggle-broadcast',
+                  label: `방송: ${internalModeLabel(blockPrefs.broadcast)}${hiddenBroadcastCount > 0 ? ` (${hiddenBroadcastCount})` : ''}`,
+                  onSelect: () => updateBlockPrefs((cur) => ({ ...cur, broadcast: nextInternalMode(cur.broadcast) })),
                 },
               ]}
             />

@@ -230,7 +230,17 @@ let test_configured_mention_alias_resolves_and_stamps_feed_target () =
     (* The row carries the Keeper's addresses. Its own name is not one of them,
        because the list leaves it out. *)
     check (list string) "persisted row carries exactly the configured feed target"
-      [ delivery_target ] mentions
+      [ delivery_target ] mentions;
+    (* The chat history row names the same Keepers, so the dashboard can keep
+       an addressed broadcast in view while it hides the unaddressed ones. *)
+    let projected_mentions =
+      Keeper_chat_projection.message_to_json
+        ~trace_lookup_available:false ~trace_block:None message
+      |> Yojson.Safe.Util.member "mentions"
+      |> Yojson.Safe.Util.convert_each Yojson.Safe.Util.to_string
+    in
+    check (list string) "history row carries the persisted mentions"
+      mentions projected_mentions
 ;;
 
 let test_canonical_delivery_stamps_configured_feed_target () =

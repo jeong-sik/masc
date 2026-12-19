@@ -2323,6 +2323,20 @@ export function formatChatSurfaceLabel(surface: ChatSurface): string | null {
   }
 }
 
+/** The server omits `mentions` when the row names no Keeper, so an absent
+ *  key reads as []. Any other value that is not a list of strings is left
+ *  unknown (undefined) like a malformed surface, never read as []. */
+function decodeHistoryMentions(raw: unknown): readonly string[] | undefined {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) return undefined
+  const ids: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') return undefined
+    ids.push(item)
+  }
+  return ids
+}
+
 export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
   if (!isRecord(raw)) return null
   const id = asStr(raw.id)
@@ -2441,6 +2455,7 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
     speakerName,
     speakerId,
     surface,
+    mentions: decodeHistoryMentions(raw.mentions),
     discordReplyOrigin: role === 'user' && speakerAuthority === 'external' && surface?.kind === 'discord'
       ? decodeDiscordReplyOrigin(raw.surface, raw.external_message_id)
       : null,

@@ -1044,22 +1044,22 @@ let a_declaration_names_a_carried_host_package () = with_directory (fun _root pa
         (contains message "skills/dos-play/SKILL.md has other bytes"))
 
 let a_declaration_names_a_carried_package () = with_directory (fun _root packages directory ->
-  let path = Filename.concat directory "judge.toml" in
-  let declare keys = write path (Printf.sprintf "id = \"judge\"\nrun_id = \"memory\"\n%s[binding]\nsources = []\n" keys) in
+  let path = Filename.concat directory "appraiser.toml" in
+  let declare keys = write path (Printf.sprintf "id = \"appraiser\"\nrun_id = \"memory\"\n%s[binding]\nsources = []\n" keys) in
   let refused label words =
     match load_declaration ~path with
     | Ok _ -> failf "%s was accepted" label
     | Error message ->
         List.iter (fun word -> check bool (label ^ " is refused naming " ^ word) true (contains message word)) words in
-  let carried = Lane_addon_carried.Hitl_auto_judge in
+  let carried = Lane_addon_carried.Candle_appraiser in
   let folder = unwrap (Lane_addon_carried.folder ~packages carried) in
-  declare "package = \"hitl-auto-judge\"\n";
+  declare "package = \"candle-appraiser\"\n";
   refused "a carried package that is not installed" ["is not installed"; folder; "masc carried-addon-setup"];
   ignore (place_carried packages carried);
   let declaration = unwrap (load_declaration ~path) in
   check string "the declaration resolves to the installed folder"
     (Unix.realpath (Filename.concat folder "lane.toml")) declaration.manifest_path;
-  check string "and attaches the carried package" "hitl-auto-judge" declaration.package.id;
+  check string "and attaches the carried package" "candle-appraiser" declaration.package.id;
   check bool "the declaration records that it names the carried package" true
     (declaration.package_source = Config.Carried carried);
   declare (Printf.sprintf "manifest_path = %S\n" (Filename.concat folder "lane.toml"));
@@ -1072,7 +1072,7 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
     | Lane_addon_types.Host_process _ -> failf "%s does not run in a container" d.id in
   let image_digest = match Lane_addon_carried.image carried with
     | Some image -> image.Lane_addon_carried.image_digest
-    | None -> fail "hitl-auto-judge carries no image inputs" in
+    | None -> fail "candle-appraiser carries no image inputs" in
   check bool "the carried declaration requires this server's image digest" true
     (image_label declaration = Some { Lane_addon_types.label_key = Lane_addon_carried.image_label;
                                       label_value = image_digest });
@@ -1085,7 +1085,7 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
   check bool "a package without it keeps the revision it had" false (names_image_label by_path);
   check bool "so the two declarations have different revisions" false
     (String.equal declaration.revision by_path.revision);
-  declare "package = \"hitl-auto-judge\"\n";
+  declare "package = \"candle-appraiser\"\n";
   let server = Filename.concat folder "server.py" in
   write server "# another worker\n";
   refused "a folder whose worker has other bytes" ["server.py has other bytes"; folder];
@@ -1093,21 +1093,21 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
   write (Filename.concat folder "notes.txt") "operator notes";
   refused "a folder with a file the package does not carry" ["unexpected notes.txt"];
   Sys.remove (Filename.concat folder "notes.txt");
-  Sys.remove (Filename.concat folder "schemas/judgment.json");
-  refused "a folder missing a carried file" ["missing schemas/judgment.json"];
+  Sys.remove (Filename.concat folder "schemas/grade.json");
+  refused "a folder missing a carried file" ["missing schemas/grade.json"];
   ignore (place_carried packages carried);
   Sys.remove server;
-  Unix.symlink (Filename.concat directory "judge.toml") server;
+  Unix.symlink (Filename.concat directory "appraiser.toml") server;
   refused "a folder holding a symbolic link" ["server.py is not a regular file or directory"];
   Sys.remove server;
   ignore (place_carried packages carried);
   check bool "the restored folder is accepted again" true (Result.is_ok (load_declaration ~path));
   List.iter (fun (label, keys, words) -> declare keys; refused label words)
     [ "both package and manifest_path",
-      "package = \"hitl-auto-judge\"\nmanifest_path = \"../packages/lane.toml\"\n", ["both package and manifest_path"]
+      "package = \"candle-appraiser\"\nmanifest_path = \"../packages/lane.toml\"\n", ["both package and manifest_path"]
     ; "neither package nor manifest_path", "", ["requires package or manifest_path"]
     ; "a package this server does not carry", "package = \"browser-ego\"\n",
-      ["\"browser-ego\" is not one this server carries"; "hitl-auto-judge"]
+      ["\"browser-ego\" is not one this server carries"; "candle-appraiser"]
     ; "a package that is not a name", "package = 1\n", ["package requires"] ])
 
 let exact_outputs_are_package_schemas () = with_directory (fun root packages directory ->

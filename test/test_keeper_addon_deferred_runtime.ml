@@ -184,7 +184,7 @@ sources = []
     (* A second, admitted addon export keeps the deferred listing non-empty,
        so the denied bundle below still carries the discovery loader. Its
        repository manifest is outside the test workspace too. *)
-    let second_package = Lane_addon_manifest.load ~path:"../addons/hitl-auto-judge/lane.toml"
+    let second_package = Lane_addon_manifest.load ~path:"fixtures/lane-addons/exact-companion/lane.toml"
       |> Result.map_error Lane_addon_manifest.error_to_string |> get in
     let second_source = Filename.concat directory "actual-deferred-companion.toml" in
     let second_declaration enabled = Printf.sprintf {|id = "actual-deferred-companion"

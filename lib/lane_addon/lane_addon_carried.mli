@@ -9,12 +9,12 @@
     carries come from one commit, so they speak the same protocol as its
     workers. *)
 
-type id = Candle_appraiser | Hitl_auto_judge | Dos_machine_host | Msx_machine_host
+type id = Candle_appraiser | Dos_machine_host | Msx_machine_host
 
 val all : id list
 
 val name : id -> string
-(** The name a declaration uses, such as [hitl-auto-judge]. An Exact
+(** The name a declaration uses, such as [candle-appraiser]. An Exact
     package's manifest declares the same id. The DOS and MSX packages are
     [dos-machine-host] and [msx-machine-host]; their manifests declare
     [dos-machine] and [msx-machine], the ids their workers' state is kept

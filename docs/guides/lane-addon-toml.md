@@ -45,11 +45,11 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 ### 서버가 가진 패키지
 
 `package = "candle-appraiser"`처럼 이름을 적으면 서버 빌드가 함께 가진 패키지를 쓴다.
-이름은 넷이다.
+이름은 셋이다.
 
 | 이름 | 실행 방식 | 싣는 파일 |
 |---|---|---|
-| `candle-appraiser`, `hitl-auto-judge` | Docker 컨테이너 | `addons/<이름>/` 아래 `.toml`·`.json`·`.py` 파일과 `Dockerfile` |
+| `candle-appraiser` | Docker 컨테이너 | `addons/<이름>/` 아래 `.toml`·`.json`·`.py` 파일과 `Dockerfile` |
 | `dos-machine-host`, `msx-machine-host` | `host_process` | `addons/dos-machine/`·`addons/msx-machine/`의 `lane.host.toml`과 `skills/` 아래 `.md` 파일 |
 
 서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.

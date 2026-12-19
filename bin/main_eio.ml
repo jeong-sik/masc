@@ -1959,7 +1959,7 @@ let carried_addon_setup_cmd =
          ; `P
              "For each package this masc carries, it writes the package to \
               .masc/packages/<name>-<revision>-<digest> when that folder does not exist, \
-              where <digest> names its contents. For candle-appraiser and hitl-auto-judge \
+              where <digest> names its contents. For candle-appraiser \
               it builds the Docker image the package names. An existing folder is never \
               rewritten; one that holds other files is reported. An image that already \
               has the label of these files is not built again."

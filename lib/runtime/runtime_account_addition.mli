@@ -16,8 +16,9 @@ type error =
   | Already_declared of string
       (** The provider of runtime.toml that declares the account home already. *)
   | Model_declared of string
-      (** A model table the addition writes is in runtime.toml already: a
-          removed account leaves its model tables. *)
+      (** A model table the addition writes is in runtime.toml already, as
+          one the operator wrote by hand or left after a removal that could
+          not reach it. *)
 
 val error_message : error -> string
 

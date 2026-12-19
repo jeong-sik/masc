@@ -3,8 +3,10 @@
 
     An account is one provider {!Runtime_account_declaration.bases} lists: a
     Claude Code, Codex or Antigravity sign-in. Removing it deletes the
-    provider's table and its binding tables, and takes its runtimes out of
-    everything that routes to them:
+    provider's table and its binding tables, and the model tables whose ids
+    only its bindings name: a model table another provider's binding or a
+    model set names stays, and so does one not written under its own header.
+    It takes its runtimes out of everything that routes to them:
 
     - [runtime.lanes.<id>] candidates and [runtime.exact_output_lanes.<id>]
       slots and cli slots;

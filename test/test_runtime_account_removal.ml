@@ -201,6 +201,76 @@ let test_accounts_using_a_shared_model_set_are_removed () =
       , [ "providers.codex_acct1"; "codex_acct1.\"gpt-5.6\"" ] )
     ]
 
+(* The wizard writes each account a model table keyed by its provider, so
+   such a table goes with the account. A table another provider binds or a
+   model set lists stays; one table with efforts declares an id per effort. *)
+let own_models_fixture =
+  fixture
+  ^ {|
+[providers.codex_acct2]
+display-name = "Codex · account2"
+protocol = "codex-app-server"
+command = "codex"
+account-home = "/home/op/.codex-account2"
+
+[models."gpt-6_acct2"]
+api-name = "gpt-6"
+max-context = 272000
+tools-support = true
+
+[models."gpt-6_acct2".capabilities]
+reasoning-streaming-format = "none"
+
+[models.tiered]
+api-name = "gpt-6"
+max-context = 272000
+tools-support = true
+efforts = ["low", "high"]
+
+[models.listed]
+api-name = "gpt-6"
+max-context = 272000
+tools-support = true
+
+[model_sets.spare]
+models = ["listed"]
+
+[codex_acct2."gpt-6_acct2"]
+wizard-default = true
+
+[codex_acct2.tiered-high]
+
+[codex_acct2."gpt-5.6"]
+
+[codex_acct2.listed]
+|}
+
+let test_the_models_only_the_account_names_go_with_it () =
+  let before = loaded own_models_fixture in
+  let { R.text; changes; _ } = removed ~text:own_models_fixture "codex_acct2" in
+  Alcotest.(check (list string)) "the tables removed, in order"
+    [ "table providers.codex_acct2"
+    ; "table codex_acct2.gpt-6_acct2"
+    ; "table codex_acct2.tiered-high"
+    ; "table codex_acct2.\"gpt-5.6\""
+    ; "table codex_acct2.listed"
+    ; "table models.gpt-6_acct2"
+    ; "table models.tiered"
+    ]
+    (List.map show_change changes);
+  let model_ids (config : S.config) =
+    List.sort compare (List.map (fun (spec : S.model_spec) -> spec.id) config.models)
+  in
+  Alcotest.(check (list string)) "the models others name stay"
+    (List.filter
+       (fun id -> not (List.mem id [ "gpt-6_acct2"; "tiered-low"; "tiered-high" ]))
+       (model_ids before))
+    (model_ids (loaded text));
+  Alcotest.(check bool) "the capabilities went with their model" false
+    (contains ~sub:"gpt-6_acct2\".capabilities" text);
+  Alcotest.(check bool) "the model set still lists its model" true
+    (contains ~sub:"[model_sets.spare]\nmodels = [\"listed\"]" text)
+
 let test_disabled_exact_lane_can_lose_last_account () =
   List.iter (fun key ->
     let source = fixture ^ Printf.sprintf
@@ -348,6 +418,8 @@ let () =
             test_the_account_and_what_routes_to_it_go
         ; Alcotest.test_case "accounts using a shared model set are removed" `Quick
             test_accounts_using_a_shared_model_set_are_removed
+        ; Alcotest.test_case "the models only the account names go with it" `Quick
+            test_the_models_only_the_account_names_go_with_it
         ; Alcotest.test_case "an add-on exact lane loses the account" `Quick
             test_an_addon_exact_lane_loses_the_account
         ; Alcotest.test_case "what has no replacement is refused" `Quick

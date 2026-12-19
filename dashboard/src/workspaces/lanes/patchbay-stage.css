@@ -652,7 +652,7 @@
   padding: 0 var(--sp-2);
   border: 1px dashed var(--pb-orange);
   border-radius: 4px;
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--pb-orange);
 }
 

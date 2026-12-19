@@ -78,7 +78,7 @@
 .wt-stamp {
   flex: 0 0 auto;
   color: var(--fg-2);
-  font: .68rem / 1.4 var(--font-mono, monospace);
+  font: var(--fs-11) / 1.4 var(--font-mono, monospace);
 }
 
 .wt-lane-scroll {
@@ -122,7 +122,7 @@
 .wt-keeper-axis,
 .wt-keeper span {
   color: var(--fg-2);
-  font: .67rem / 1.4 var(--font-mono, monospace);
+  font: var(--fs-11) / 1.4 var(--font-mono, monospace);
   white-space: nowrap;
 }
 
@@ -147,7 +147,7 @@
   gap: .14rem;
   transform: translateX(-50%);
   color: var(--fg-2);
-  font: .63rem / 1.2 var(--font-mono, monospace);
+  font: var(--fs-10) / 1.2 var(--font-mono, monospace);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -241,7 +241,7 @@
 .wt-evidence h6 span,
 .wt-slice-periods small {
   color: var(--fg-2);
-  font: .68rem / 1.45 var(--font-mono, monospace);
+  font: var(--fs-11) / 1.45 var(--font-mono, monospace);
   font-weight: 450;
   font-variant-numeric: tabular-nums;
 }

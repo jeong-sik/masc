@@ -2077,7 +2077,7 @@
 }
 
 .pb-port-owner {
-  font-size: 10.5px;
+  font-size: var(--fs-10);
   opacity: 0.8;
 }
 

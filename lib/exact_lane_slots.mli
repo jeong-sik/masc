@@ -144,8 +144,10 @@ type ('accepted, 'rejection, 'record_error) walk_result =
     on masc's own failure stops the walk. A slot that could not become a
     flow candidate at all is [Http_unfit] and the walk moves on.
 
-    {b CLI visit.} Without [cli_request] the slot is [Cli_unfit]. Otherwise
-    [before_cli_visit] records the visit. The runtime selected for the seat
+    {b CLI visit.} Without [cli_request] no CLI slot is visited: the CLI
+    slots take no seat and the HTTP slots wait for theirs in line. A walk no
+    HTTP slot answered then passes each CLI slot as [Cli_unfit], after the
+    HTTP slots. Otherwise [before_cli_visit] records the visit. The runtime selected for the seat
     stays the dispatch target even across a reload. It runs once and
     [validate_cli] reads its JSON value. The official client publishes the
     original typed result before returning. The walk records a refusal

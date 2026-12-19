@@ -346,41 +346,68 @@ let walk
       ~on_advance
       slots
   =
-  Exact_lane_walk.walk
-    ~now:(fun () -> Eio.Time.now clock)
-    ~kind
-    ~quota_scope_of
-    ~candidate_backpressure_of
-    ~seats:(seats ~admission_class)
-    ~visit:(fun slot seat ->
-      match slot with
-      | Http_slot http ->
-        visit_http
-          ~net
-          ~clock
-          ~admission_class
-          ~messages
-          ~requirement
-          ~before_measurement_dispatch
-          ~on_measurement_terminal
-          ~before_dispatch
-          ~validate:validate_http
-          http
-          seat
-      | Cli_slot { runtime_id; runtime } ->
-        visit_cli
-          ?runner
-          ~base_dir
-          ~requirement
-          ~cli_request
-          ~validate:validate_cli
-          ~before_cli_visit
-          ~runtime_id
-          ~runtime
-          seat)
-    ~on_advance:(fun ~failed ~next ->
-      Result.map_error (fun record_error -> Record_failed record_error) (on_advance ~failed ~next))
-    ~on_pass:record_pass
-    ~rests
-    slots
+  (* Without [cli_request] no CLI slot can be asked (RFC section 3.4), so the
+     CLI slots do not take part in the walk and compete for no seat. Were they
+     walked, a free CLI seat would be taken ahead of a busy HTTP slot, which
+     the walk would pass as full only to find the CLI slot unfit. The HTTP
+     slots wait for their seats in line, and the CLI slots are passed as
+     [Cli_unfit] where the walk would have reached them: after every HTTP
+     slot, when none answered. *)
+  let walked, unfit =
+    match cli_request with
+    | Some (_ : cli_request) -> slots, []
+    | None ->
+      List.partition_map
+        (function
+          | Http_slot (_ : Registry.selected_slot) as slot -> Either.Left slot
+          | Cli_slot { runtime_id; runtime = _ } as slot ->
+            Either.Right (Exact_lane_walk.Failed { slot; failure = Cli_unfit { runtime_id } }))
+        slots
+  in
+  let result =
+    Exact_lane_walk.walk
+      ~now:(fun () -> Eio.Time.now clock)
+      ~kind
+      ~quota_scope_of
+      ~candidate_backpressure_of
+      ~seats:(seats ~admission_class)
+      ~visit:(fun slot seat ->
+        match slot with
+        | Http_slot http ->
+          visit_http
+            ~net
+            ~clock
+            ~admission_class
+            ~messages
+            ~requirement
+            ~before_measurement_dispatch
+            ~on_measurement_terminal
+            ~before_dispatch
+            ~validate:validate_http
+            http
+            seat
+        | Cli_slot { runtime_id; runtime } ->
+          visit_cli
+            ?runner
+            ~base_dir
+            ~requirement
+            ~cli_request
+            ~validate:validate_cli
+            ~before_cli_visit
+            ~runtime_id
+            ~runtime
+            seat)
+      ~on_advance:(fun ~failed ~next ->
+        Result.map_error (fun record_error -> Record_failed record_error) (on_advance ~failed ~next))
+      ~on_pass:record_pass
+      ~rests
+      walked
+  in
+  match unfit, result with
+  | [], (Exact_lane_walk.Answered _ | Exhausted _ | Stopped _)
+  | _ :: _, (Answered _ | Stopped _) -> result
+  | _ :: _, Exhausted { passed; standing = _ } ->
+    (* An unfit slot was asked nothing, so it does not rest ([rests]), and a
+       walk that passed one does not end with every slot resting. *)
+    Exhausted { passed = passed @ unfit; standing = Not_every_slot_resting }
 ;;

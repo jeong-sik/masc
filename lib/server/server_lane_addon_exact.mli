@@ -1,12 +1,14 @@
 (** The host's runner for a Lane Add-on package's exact-output requests (RFC
-    operator-quiz §4.3, Execution). It runs a request the way the Candle
-    appraiser runs its own: the package schema with [Json_syntax] is the
-    requirement, the HTTP slots run in order and an answer that does not match
-    the schema advances to the next one, then [cli_slots] run as one-shot
-    official clients. HTTP preserves each user/assistant role. The one-shot
-    CLI tail accepts user-only requests; an assistant turn is reported as a
-    configuration refusal without starting a CLI process. A future event can
-    retry through a newly configured HTTP slot, with the original history.
+    operator-quiz §4.3, Execution). The package schema with [Json_syntax] is
+    the requirement. The lane's slots are walked one slot per step
+    ({!Exact_lane_slots.walk}, RFC exact-lane-walks-one-slot-list): an HTTP
+    slot as a flow of its one candidate, a CLI slot as a one-shot official
+    client, and an answer that does not match the schema advances to the next
+    slot. A full slot gives its turn to the next slot with a free seat. HTTP
+    preserves each user/assistant role. A one-shot CLI accepts user-only
+    requests; an assistant turn is reported as a configuration refusal
+    without starting a CLI process. A future event can retry through a newly
+    configured HTTP slot, with the original history.
 
     How the call ends:
     - a slot's answer matches the schema: [answered];
@@ -17,8 +19,9 @@
     - otherwise every slot answered and none could be used: [invalid_output].
 
     Every call returns a mandatory host-only original walk receipt alongside
-    its unchanged worker outcome. It captures complete actual HTTP generation,
-    measurement, semantic and CLI visits; diagnostic summaries are not used to
+    its unchanged worker outcome. It lists every slot the walk passed or
+    ended on, in walk order, with each HTTP slot's complete generation,
+    measurement and semantic evidence; diagnostic summaries are not used to
     reconstruct that proof. The common owner confirms the receipt durably
     before publishing the outcome. Resolution sends nothing. A lane that is unconfigured, off, without
     slots, or a registry that is not published, is reported before any call.
@@ -26,7 +29,7 @@
     slot waiting for a time its provider stated ([every_slot_held],
     RFC-exact-lane-waits-for-a-stated-reset).
 
-    While an HTTP slot waits, an HTTP slot whose provider refused this request
+    While a slot waits, an HTTP slot whose provider refused this request
     for its size is left out of the walk, as long as its id and target are
     the ones that refused. A change outside those two -- the lane's output
     limit or thinking, a credential, a limit the provider raised -- reaches

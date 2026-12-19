@@ -37,10 +37,9 @@ let cli_not_run failure =
   record [Observation.cli ~slot_id:(slot_of_failure failure) ~started_at:None ~finished_at:None
     ~generation_dispatched:false
     ~outcome:(Observation.Cli_failed (Keeper_exact_walk_failure.cli_observation failure))]
-let cli_capture ?observe () =
+let cli_capture () =
   let started=ref [] in
   let observe event =
-    Option.iter (fun observe -> observe event) observe;
     match event with
     | Cli.Dispatching {runtime_id} -> started := (runtime_id,Time_compat.now ())::!started
     | Raw_response _ -> () in
@@ -56,17 +55,6 @@ let cli_capture ?observe () =
     record [Observation.cli ~slot_id ~started_at:(Some at) ~finished_at:None
       ~generation_dispatched:true ~outcome:Unresolved]) !started in
   observe,finish,failed,interrupted
-let walk_cli ?runner ?observe ~base_dir ~cli_slots ~system_prompt ~requirement ~prompt ~validate ~on_failure () =
-  let observe,finish,failed,interrupted=cli_capture ?observe () in
-  match
-    Cli.walk ?runner ~observe ~base_dir ~cli_slots ~system_prompt ~requirement ~prompt ~validate
-      ~on_failure:(fun failure -> failed failure; on_failure failure) ()
-  with
-  | Ok (slot,value) -> finish ~slot_id:slot ~outcome:Accepted; Ok (slot,value)
-  | Error _ as ended -> ended
-  | exception exn ->
-    let backtrace=Printexc.get_raw_backtrace () in
-    interrupted (); Printexc.raise_with_backtrace exn backtrace
 let captured_cli ~runtime_id run =
   let observe,finish,failed,interrupted=cli_capture () in
   match run ~observe with

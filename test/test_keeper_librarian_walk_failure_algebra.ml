@@ -15,8 +15,7 @@
    - [combine] folds slot evidence into one verdict where
      [provider_input_refusals] is order-independent while
      [measured_cli_capacity] keeps the larger limit and [invalid_output]
-     poisons the size verdict; [after_cli_fallback] must drop a prior
-     measured limit before folding the fallback walk's CLI observations. *)
+     poisons the size verdict. *)
 
 open Masc
 
@@ -35,8 +34,10 @@ let provider_refusal (refusal : EO.provider_refusal) =
 
 let named refusal = S.of_cause (provider_refusal refusal)
 
+let cli_failure failure = S.of_cli_observation (S.cli_observation failure)
+
 let measured runtime_id actual max_chars =
-  S.of_cli_failure
+  cli_failure
     (Keeper_lane_cli_oneshot.Execution_failed
        { runtime_id
        ; cause = Fusion_official_client.Codex_failure
@@ -139,8 +140,9 @@ let test_capacity_only_keeps_all_non_capacity_visits () =
   Alcotest.(check bool) "measured CLI refusal is capacity-only" true
     (S.input_capacity_only (measured "cli-only" 23 17));
   Alcotest.(check bool) "an executed opaque CLI failure vetoes capacity-only" false
-    (S.input_capacity_only (S.after_cli_fallback ~prior:capacity
-      [Keeper_lane_cli_oneshot.Execution_failed {runtime_id="opaque-cli";cause=Fusion_official_client.Missing_reply}]))
+    (S.input_capacity_only (S.combine capacity
+      (cli_failure (Keeper_lane_cli_oneshot.Execution_failed
+         {runtime_id="opaque-cli";cause=Fusion_official_client.Missing_reply}))))
 
 (* An answer stopped at the window keeps one stored observation per output
    shape. Without text it is stored as a completion sent and stopped at the
@@ -233,19 +235,6 @@ let test_provider_context_overflow_keeps_the_stored_shape () =
     []
     unsent_without_status
 
-let test_after_cli_fallback_drops_prior_limit () =
-  let prior = S.combine (named EO.Input_capacity) (measured "cli-primary" 23 17) in
-  let fallback =
-    Keeper_lane_cli_oneshot.Execution_failed
-      { runtime_id = "cli-secondary"
-      ; cause = Fusion_official_client.Missing_reply }
-  in
-  let evidence = S.after_cli_fallback ~prior [ fallback ] in
-  Alcotest.(check bool) "the prior measured limit is dropped" true
-    (match evidence.S.measured_cli_capacity with None -> true | Some _ -> false);
-  Alcotest.(check bool) "named refusals survive the fallback" true
-    (S.refuses_input_capacity evidence)
-
 let () =
   Alcotest.run "Librarian walk-failure algebra"
     [ "refusal tokens"
@@ -269,7 +258,4 @@ let () =
       ; Alcotest.test_case "an unclassified status keeps the stored tag" `Quick
           test_unclassified_status_keeps_the_stored_tag
       ; Alcotest.test_case "a typed context overflow keeps its stored shape" `Quick
-          test_provider_context_overflow_keeps_the_stored_shape ]
-    ; "fallback"
-    , [ Alcotest.test_case "after_cli_fallback drops the prior limit" `Quick
-          test_after_cli_fallback_drops_prior_limit ] ]
+          test_provider_context_overflow_keeps_the_stored_shape ] ]

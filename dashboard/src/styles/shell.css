@@ -264,6 +264,27 @@
   max-width: 45%;
 }
 
+/* A phone on its side puts the tabs in its top bar (top-bar.ts), between the
+   account and the actions: one row, which scrolls sideways when it runs out. */
+.ap-topbar > .ap-mobile-subtabs {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  width: auto;
+  padding: 0;
+  background: none;
+  border-bottom: 0;
+  overflow-x: auto;
+}
+
+.ap-topbar > .ap-mobile-subtabs .ap-subtab {
+  flex: none;
+}
+
+.ap-topbar > .ap-mobile-subtabs .ap-select {
+  flex: none;
+  width: auto;
+}
+
 .ap-subtab {
   display: inline-flex;
   align-items: center;

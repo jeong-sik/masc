@@ -15,6 +15,7 @@ import {
   Fragment,
   type ReactElement,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -70,6 +71,7 @@ import {
   inboxPendingCount,
   inboxUncheckedSources,
   isMobileViewport,
+  isPhoneOnItsSide,
   openCommandPalette,
   probeBuildConnectionInfo,
   pushShellToast,
@@ -504,6 +506,7 @@ function DiskPressurePill({ session }: { readonly session: AuthSession }) {
 
 export function TopBar(): ReactElement {
   const route = currentRoute.value
+  const barTabsRef = useRef<HTMLElement>(null)
   const session = authSession.value
   const navDef = WORKSPACE_NAV_BY_ID[route.workspace]
   const mobile = isMobileViewport.value
@@ -607,12 +610,60 @@ export function TopBar(): ReactElement {
     && evaluateRouteAccess(route.access, session).allowed
   const addonMenu = showAddonMenu ? laneAddonMenu.value : []
 
+  // A phone on its side has a bar too short for a row of tabs under it and room in
+  // its top bar, so the tabs sit there. One Keeper keeps them below: its top bar is hidden.
+  const tabsInBar = isPhoneOnItsSide.value && !keeperDetail
+  // A row too long for the bar scrolls; the open tab is brought into view.
+  useLayoutEffect(() => {
+    const nav = barTabsRef.current
+    const active = nav?.querySelector('[aria-current="page"]')
+    if (!nav || !active) return
+    const past = active.getBoundingClientRect().right - nav.getBoundingClientRect().right
+    if (past > 0) nav.scrollLeft += past
+  }, [tabsInBar, route.path])
+  const mobileSubtabs = mobile && subtabs.length > 0 ? html`
+    <nav
+      ref=${tabsInBar ? barTabsRef : undefined}
+      className="ap-mobile-subtabs"
+      aria-label=${`${navDef.label} 하위 탭`}
+      aria-keyshortcuts=${mobilePicker ? undefined : 'ArrowLeft ArrowRight Home End'}
+      onKeyDown=${mobilePicker ? undefined : onSubtabKeyDown}
+      data-testid="mobile-subtabs"
+      data-keeper-detail-nav=${keeperDetail ? '' : undefined}
+    >
+      ${keeperDetail && html`
+        <a className="ap-subtab ap-mobile-back" href=${`#${keeperAddress(ROUTE.keepers)}`} aria-label="Keeper 목록">
+          <${ShellIcon} name="back" size=${22} />
+        </a>
+        <strong className="ap-mobile-title">${route.entityId}</strong>
+      `}
+      ${mobilePicker
+        ? html`
+            <select
+              className="ap-select"
+              aria-label=${mobilePicker}
+              value=${subtabs.find(tab => tab.active)?.path ?? ''}
+              onChange=${(event: SyntheticEvent) => navigate((event.currentTarget as HTMLSelectElement).value)}
+            >
+              ${!subtabs.some(tab => tab.active) && html`<option value="" disabled>탭 선택</option>`}
+              ${subtabs.map(tab => html`
+                <option key=${tab.id} value=${tab.path} disabled=${tab.locked}>
+                  ${tab.locked ? `${tab.label} (${lockReason(tab)})` : tab.label}
+                </option>
+              `)}
+            </select>
+          `
+        : subtabs.map(renderSubtabLink)}
+    </nav>
+  ` : null
+
   return html`
     <${Fragment}>
       <header className="ap-topbar" role="banner">
       <div className="ap-topbar-left">
         <${AccountWorkspaceSwitcher} />
       </div>
+      ${tabsInBar && mobileSubtabs}
 
       ${!mobile && subtabs.length > 0 && html`
         <nav className="ap-subtabs" aria-label=${`${navDef.label} 하위 탭`}
@@ -766,40 +817,7 @@ export function TopBar(): ReactElement {
           `)}
         </nav>
       `}
-      ${mobile && subtabs.length > 0 && html`
-        <nav
-          className="ap-mobile-subtabs"
-          aria-label=${`${navDef.label} 하위 탭`}
-          aria-keyshortcuts=${mobilePicker ? undefined : 'ArrowLeft ArrowRight Home End'}
-          onKeyDown=${mobilePicker ? undefined : onSubtabKeyDown}
-          data-testid="mobile-subtabs"
-          data-keeper-detail-nav=${keeperDetail ? '' : undefined}
-        >
-          ${keeperDetail && html`
-            <a className="ap-subtab ap-mobile-back" href=${`#${keeperAddress(ROUTE.keepers)}`} aria-label="Keeper 목록">
-              <${ShellIcon} name="back" size=${22} />
-            </a>
-            <strong className="ap-mobile-title">${route.entityId}</strong>
-          `}
-          ${mobilePicker
-            ? html`
-                <select
-                  className="ap-select"
-                  aria-label=${mobilePicker}
-                  value=${subtabs.find(tab => tab.active)?.path ?? ''}
-                  onChange=${(event: SyntheticEvent) => navigate((event.currentTarget as HTMLSelectElement).value)}
-                >
-                  ${!subtabs.some(tab => tab.active) && html`<option value="" disabled>탭 선택</option>`}
-                  ${subtabs.map(tab => html`
-                    <option key=${tab.id} value=${tab.path} disabled=${tab.locked}>
-                      ${tab.locked ? `${tab.label} (${lockReason(tab)})` : tab.label}
-                    </option>
-                  `)}
-                </select>
-              `
-            : subtabs.map(renderSubtabLink)}
-        </nav>
-      `}
+      ${!tabsInBar && mobileSubtabs}
     <//>
   `
 }

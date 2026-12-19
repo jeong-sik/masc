@@ -217,6 +217,14 @@ function readViewportWidth(): number {
   return typeof window === 'undefined' ? 1440 : window.innerWidth
 }
 
+function readViewportHeight(): number {
+  return typeof window === 'undefined' ? 900 : window.innerHeight
+}
+
+// A phone's short side in CSS px is at most this (an iPhone 13 Pro Max is 428); a
+// tablet's is 744 or more.
+const PHONE_SHORT_SIDE_MAX = 500
+
 // The screen's short side does not turn with the phone, and an on-screen keyboard
 // or a short window does not change it. A browser that reports no screen size (0,
 // as jsdom and some embedded views do) gives null: unknown, so the width decides.
@@ -237,6 +245,7 @@ function readInitialRailExpanded(): boolean {
 }
 
 export const viewportWidth = signal<number>(readViewportWidth())
+export const viewportHeight = signal<number>(readViewportHeight())
 export const screenShortSide = signal<number | null>(readScreenShortSide())
 // The phone layout: a window narrower than a tablet, or a phone's screen held either
 // way (an iPhone on its side is 926×428; a tablet's short side is 744 or more). A page
@@ -244,7 +253,17 @@ export const screenShortSide = signal<number | null>(readScreenShortSide())
 // shell marks it as data-mobile, and phone CSS reads that mark, not a width of its own.
 export const isMobileViewport = computed<boolean>(() => {
   const short = screenShortSide.value
-  return viewportWidth.value < 768 || (short !== null && short <= 500)
+  return viewportWidth.value < 768 || (short !== null && short <= PHONE_SHORT_SIDE_MAX)
+})
+// A phone held on its side: wider than its screen's short side, which no
+// on-screen keyboard changes. A browser that reports no screen size gives the
+// window's height for it, which a keyboard can shorten on some phones.
+export const isPhoneOnItsSide = computed<boolean>(() => {
+  if (!isMobileViewport.value) return false
+  const short = screenShortSide.value
+  return short !== null
+    ? short <= PHONE_SHORT_SIDE_MAX && viewportWidth.value > short
+    : viewportHeight.value <= PHONE_SHORT_SIDE_MAX && viewportWidth.value > viewportHeight.value
 })
 export const isCompactDesktop = computed<boolean>(() => viewportWidth.value <= 1440)
 
@@ -347,6 +366,7 @@ export function installViewportListener(): () => void {
   const onResize = () => {
     batch(() => {
       viewportWidth.value = window.innerWidth
+      viewportHeight.value = window.innerHeight
       // A window moved to another display takes that display's screen.
       screenShortSide.value = readScreenShortSide()
     })
@@ -1896,6 +1916,7 @@ export function resetShellStateForTests(): void {
   }
   batch(() => {
     viewportWidth.value = 1440
+    viewportHeight.value = 900
     screenShortSide.value = null
     railPreferredExpanded.value = true
     activeOverlay.value = null

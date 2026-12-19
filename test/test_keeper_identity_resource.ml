@@ -696,7 +696,7 @@ let test_a_failed_read_never_speaks_of_an_effect () =
       [ "contents"
       , `List [ `Assoc [ "uri", `String "skill://x/broken"; "blob", `String "not base64" ] ] ]
   in
-  let transports, _ = recording (publishing_service ~contents:broken ()) in
+  let transports, _ = recording (publishing_service ~contents:broken ()) () in
   let message = failed_on_the_way (handle ~base_path ~transports (read "skill://x/broken")) in
   check (Alcotest.bool) "it says the document could not be kept" true
     (contains ~needle:"could not be kept or read" message);

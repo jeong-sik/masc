@@ -191,6 +191,15 @@ val announce_dashboard_observation :
 (** Announce one typed input change through the observer bus.
     It carries no snapshot rows and follows {!announce}'s non-yielding contract. *)
 
+val try_announce_dashboard_observation :
+  scope:Sse_event.Types.dashboard_observation_scope ->
+  Sse_event.Types.dashboard_observation_topic -> (unit, exn) result
+(** {!announce_dashboard_observation} that says whether the event went out.
+    An exception from [Sse.broadcast_to] is counted and logged as there, then
+    returned as [Error]; a [Cancelled] is raised again. For a caller that keeps
+    the last value it announced and moves it only when the announcement went
+    out ({!Last_announced}). *)
+
 val announce_lane_addon : instance_id:string -> visibility:Yojson.Safe.t -> unit
 (** Announce an open Add-on with its durable reader visibility. Live and replay
     delivery rejects a missing or malformed visibility instead of exposing the

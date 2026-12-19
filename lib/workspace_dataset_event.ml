@@ -297,7 +297,7 @@ let about = function
        Keeper_event_topic.of_keeper_name keeper_name
      | `Workspace | `Artifact _ -> Some Sse_about.Workspace)
 
-let send ~broadcast fields dataset =
+let attempt ~broadcast fields dataset =
   let name = dataset_name dataset in
   match
     Option.iter
@@ -309,17 +309,23 @@ let send ~broadcast fields dataset =
              @ [ "ts_unix", `Float (Time_compat.now ()) ])))
       (about dataset)
   with
-  | () -> ()
+  | () -> Ok ()
   | exception exn ->
     Otel_metric_store.inc_counter
       Keeper_metrics.(to_string SseBroadcastFailures)
       ~labels:[ "site", event_type ^ ":" ^ name ]
       ();
     Log.Keeper.warn "workspace_dataset_event: %s %s failed: %s" event_type name
-      (Printexc.to_string exn)
+      (Printexc.to_string exn);
+    Error exn
 
-let announce_with_fields fields dataset =
-  send ~broadcast:(fun ~about json -> Sse.broadcast_to ~about Sse.Observers json) fields dataset
+let send ~broadcast fields dataset =
+  match attempt ~broadcast fields dataset with
+  | Ok () | Error _ -> ()
+
+let to_observers ~about json = Sse.broadcast_to ~about Sse.Observers json
+
+let announce_with_fields fields dataset = send ~broadcast:to_observers fields dataset
 
 let announce dataset = announce_with_fields [] dataset
 
@@ -328,6 +334,11 @@ let announce_to_observer_sessions dataset =
 
 let announce_dashboard_observation ~scope topic =
   announce (Dashboard_observation { topic; scope })
+
+let try_announce_dashboard_observation ~scope topic =
+  match attempt ~broadcast:to_observers [] (Dashboard_observation { topic; scope }) with
+  | Error (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | (Ok () | Error _) as sent -> sent
 
 let announce_lane_addon ~instance_id ~visibility =
   announce_with_fields [ "visibility", visibility ] (Lane_addons { instance_id })

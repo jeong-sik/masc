@@ -1,0 +1,20 @@
+(** The last value whose notice went out, so a producer that builds a value
+    again announces only when the new value differs from it (RFC
+    a-notice-names-the-read-that-changed §3.7). The value is derived and lives
+    in memory: a new [t] is empty, so its first offer announces. *)
+
+type 'a t
+
+val create : equal:('a -> 'a -> bool) -> unit -> 'a t
+
+type outcome =
+  | Announced
+      (** The value differs and its notice went out; it is the last value now. *)
+  | Unchanged  (** The value equals the last one; nothing is sent. *)
+  | Not_sent of exn
+      (** The value differs and [announce] failed. The last value stays, so
+          the next offer of this value announces again. *)
+
+val offer : 'a t -> 'a -> announce:(unit -> (unit, exn) result) -> outcome
+(** Calls [announce] when the value differs from the last one. One fiber
+    offers to a [t]: two offers that meet inside [announce] may both send. *)

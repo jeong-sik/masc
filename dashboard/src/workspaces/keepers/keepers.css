@@ -101,6 +101,24 @@
   align-items: center;
 }
 
+/* A phone's roster head: search, sort and create in one row. */
+.kp-roster-find {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-roster-find > .kp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kp-roster-find > .kp-roster-sort {
+  flex: none;
+  width: auto;
+}
+
 .kp-roster-note {
   display: flex;
   align-items: center;
@@ -247,6 +265,11 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
+  }
+
+  /* Without the scope row beside it, the phone's one row takes the whole width. */
+  .kp-roster-head:not(:has(> .kp-scope-modes)) > .kp-roster-find {
+    grid-column: 1 / -1;
   }
 }
 

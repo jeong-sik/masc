@@ -54,8 +54,8 @@ type detector_error =
   | Unheard_dtmf of int
       (** A rate of 3,266 Hz or less: 1633 Hz, the column of keys A to D,
           is not below half the rate, so the samples cannot hold it. A to
-          D are lost, or read as 2, 5, 8 or 0. Python ran such a detector;
-          above 2,954 Hz its other twelve keys worked. *)
+          D are lost, or read as another key of their row. Python ran such
+          a detector; above 2,954 Hz its other twelve keys worked. *)
   | Unheard_target of float
       (** Not strictly between 0 and half the sample rate, or NaN: its
           power is always 0, so it never made a hit. *)
@@ -94,15 +94,12 @@ val analyze : detector -> string -> hit option
     The watcher passed frames of {!frame_bytes} bytes; the caller cuts the
     stream the same way. *)
 
-val hit_fields : hit -> (string * Yojson.Safe.t) list
-(** [FrequencyHit.to_payload()] without [trigger_kind]: [mode] ([dtmf],
+val signal : hit -> Signal_kind.t * (string * Yojson.Safe.t) list
+(** The [audio_freq] signal for a hit, without [trigger_kind] and
+    [observed_at]: [FrequencyHit.to_payload()], that is [mode] ([dtmf],
     [frequency] or [peak]), [rms_db] to 2 places, then [frequency_hz] to
     2 places, [energy_ratio] to 4 places and [dtmf_digit], where the hit
     has them. Places are rounded as Python's [round(x, n)]. *)
-
-val signal : hit -> Signal_kind.t * (string * Yojson.Safe.t) list
-(** The [audio_freq] signal for a hit, without [trigger_kind] and
-    [observed_at]. *)
 
 (** {1 The watcher} *)
 
@@ -119,10 +116,7 @@ type cooldown
 val cooldown : cooldown
 (** No hit reported yet: the watcher's [last_emit = 0.0]. *)
 
-val cooldown_seconds : float
-(** 1.5. *)
-
 val admit : cooldown -> now:float -> cooldown * bool
 (** Whether a hit at [now] (wall-clock seconds, as [time.time()]) is
-    reported: {!cooldown_seconds} or more after the last reported hit. A
+    reported: 1.5 seconds or more after the last reported hit. A
     hit that is not reported does not restart the cooldown. *)

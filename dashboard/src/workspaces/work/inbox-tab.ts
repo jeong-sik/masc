@@ -40,13 +40,7 @@ import {
   sessionEpoch,
   type AuthSession,
 } from '../../core/auth'
-import {
-  extractObserverTopics,
-  markViewSynced,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
-} from '../../core/observer'
+import { markViewSynced, subscribeObserverFrames } from '../../core/observer'
 import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
@@ -564,12 +558,13 @@ async function readAwaitingGoalsRelay(signal: AbortSignal): Promise<Result<GoalI
   }
 }
 
+/** `writeTopics` are the names this dashboard's own writes invalidate. */
 const inboxReads = {
   tool_approval: {
     key: 'work:inbox:tool-approvals',
     label: '도구 승인',
     path: '/graphql',
-    topics: ['approval', 'tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_waiting_inventory_changed'],
+    writeTopics: ['tool_approval'],
     decode: (): ToolApprovalWait[] => {
       throw new Error('tool_approval reads via readToolApprovalWaits')
     },
@@ -578,7 +573,7 @@ const inboxReads = {
     key: 'work:inbox:keeper-asks',
     label: 'Keeper 질문',
     path: '/graphql',
-    topics: ['ask', 'keeper_ask', 'keeper_asks_changed', 'keeper_waiting_inventory_changed'],
+    writeTopics: ['ask'],
     decode: (): KeeperAskItem[] => {
       throw new Error('keeper_ask reads via readOpenKeeperAsksRelay')
     },
@@ -587,7 +582,7 @@ const inboxReads = {
     key: 'work:inbox:channel-gate',
     label: 'Channel Gate 대기열',
     path: '/graphql',
-    topics: ['approval:pending', 'approval:resolved', 'approval:summary_updated'],
+    writeTopics: [],
     decode: (): InboxGatePayload => {
       throw new Error('channel_gate reads via readInboxDashboardGate')
     },
@@ -596,7 +591,7 @@ const inboxReads = {
     key: 'work:inbox:goal-confirmations',
     label: 'Goal 완료 확인',
     path: '/graphql',
-    topics: ['goal', 'goals', 'planning', 'goal_projection_changed', 'pending_confirms_changed'],
+    writeTopics: ['goals'],
     decode: (): GoalItem[] => {
       throw new Error('goal_confirmation reads via readAwaitingGoalsRelay')
     },
@@ -605,7 +600,7 @@ const inboxReads = {
     key: 'work:inbox:schedule-failures',
     label: '예약 전달 실패',
     path: scheduleFailuresPath,
-    topics: ['schedules', 'schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation'],
+    writeTopics: ['schedules'],
     decode: decodeScheduleFailures,
   },
 }
@@ -633,15 +628,27 @@ export function toolApprovalTimeoutText(wait: Pick<ToolApprovalWait, 'askedAt' |
 
 /**
  * The server reads each list follows by the notices that name them (RFC a-notice-names-the-read-that-changed
- * §3.4). The Channel Gate list reads the queue, the rules and both Gate modes together. The raw events in
- * `topics` stay as well: their ids mark the rows they changed.
+ * §3.4). The Channel Gate list reads the queue, the rules and both Gate modes together. The schedule failures
+ * are read from the schedule ledger.
  */
 const INBOX_SOURCE_READS: Readonly<Record<InboxSource, readonly ServerRead[]>> = {
   tool_approval: ['tool_approvals'],
   keeper_ask: ['keeper_asks'],
   channel_gate: ['gate_queue', 'gate_policy'],
   goal_confirmation: ['goals'],
-  schedule_failure: [],
+  schedule_failure: ['schedules'],
+}
+
+/**
+ * The raw Keeper events whose payload names one Inbox row: the row shows that it changed, and its action keeps
+ * the revision the event carried, until the list is read again. Only the approval queue's events carry a row's
+ * id. The tool-approval, ask and waiting-inventory events name the Keeper alone, so they mark no row.
+ * The notices above decide every reread; these events do not (RFC §3.9).
+ */
+const INBOX_ROW_EVENTS: Readonly<Record<string, { readonly source: InboxSource; readonly idField: string }>> = {
+  'approval:pending': { source: 'channel_gate', idField: 'id' },
+  'approval:resolved': { source: 'channel_gate', idField: 'id' },
+  'approval:summary_updated': { source: 'channel_gate', idField: 'id' },
 }
 
 const keyPrefixBySource: Readonly<Record<InboxSource, string>> = {
@@ -671,26 +678,11 @@ function inboxEntryId(entry: InboxEntry): string {
   }
 }
 
-function inboxEventTarget(source: InboxSource, payload: Record<string, unknown>): string | null {
-  switch (source) {
-    case 'tool_approval':
-      return asNonEmptyString(payload.approval_id) ?? asNonEmptyString(payload.tool_call_id)
-    case 'keeper_ask':
-      return asNonEmptyString(payload.ask_id)
-    case 'channel_gate':
-      return asNonEmptyString(payload.id)
-    case 'goal_confirmation':
-      return asNonEmptyString(payload.goal_id) ?? asNonEmptyString(payload.id)
-    case 'schedule_failure':
-      return asNonEmptyString(payload.schedule_id)
-  }
-}
-
 function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   const read = inboxReads[source]
   // Filed under the names of its notices too: a notice that comes while the Inbox is closed has the
   // list read again when the Inbox opens.
-  const topics = [...read.topics, ...noticeNamesFor(INBOX_SOURCE_READS[source])]
+  const topics = [...read.writeTopics, ...noticeNamesFor(INBOX_SOURCE_READS[source])]
   return resourceCache.fetch<unknown>(read.key, (signal) => {
     if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
     if (source === 'tool_approval') return readToolApprovalWaits(signal)
@@ -901,50 +893,36 @@ export function InboxTab(props: WorkspaceViewProps) {
         void loadInbox('sse', sources)
       }, 450)
     }
-    const invalidateSources = () => {
-      if (!isEpochCurrent(epoch)) return
-      for (const source of availableSources) resourceCache.invalidateKey(inboxReads[source].key)
-    }
     const unsub = subscribeObserverFrames((frame) => {
       if (!isEpochCurrent(epoch)) return
-      const topics = extractObserverTopics(frame)
-      const sources = availableSources.filter((source) => topics.some((topic) => inboxReads[source].topics.includes(topic)))
       const data = isRecord(frame.data) ? frame.data : null
+      const type = asNonEmptyString(data?.type)
+      const rowEvent = type !== null && Object.hasOwn(INBOX_ROW_EVENTS, type) ? INBOX_ROW_EVENTS[type] : undefined
+      if (rowEvent === undefined || !availableSources.includes(rowEvent.source)) return
       const payload = isRecord(data?.payload) ? data.payload : data
-      if (payload !== null) {
-        const revision = asNonEmptyString(payload.revision)
-          ?? asSafeInt(payload.sequence)
-          ?? asNonEmptyString(payload.criterion_revision)
-          ?? `sse-${Date.now()}`
-        const drift: Record<string, string | number> = {}
-        for (const source of sources) {
-          const targetId = inboxEventTarget(source, payload)
-          if (targetId === null) continue
-          const key = `${keyPrefixBySource[source]}:${targetId}`
-          if (entryKeysRef.current.has(key)) drift[key] = revision
-        }
-        if (Object.keys(drift).length > 0) setLiveRevisionByKey((prev) => ({ ...prev, ...drift }))
-      }
-      queueRefresh(sources)
+      const targetId = asNonEmptyString(payload?.[rowEvent.idField])
+      if (targetId === null) return
+      const key = `${keyPrefixBySource[rowEvent.source]}:${targetId}`
+      if (!entryKeysRef.current.has(key)) return
+      const revision = asNonEmptyString(payload?.revision) ?? asSafeInt(payload?.sequence) ?? `sse-${Date.now()}`
+      setLiveRevisionByKey((prev) => ({ ...prev, [key]: revision }))
     })
     const followed = [...new Set(availableSources.flatMap((source) => INBOX_SOURCE_READS[source]))]
     const stopFollowing = followReads(followed, (due, cause) => {
-      // The reconnect listener below reads every list.
-      if (cause === 'maybe_behind' || !isEpochCurrent(epoch)) return
+      if (!isEpochCurrent(epoch)) return
+      // The handshake of a stream that may be behind has marked every cached answer stale.
+      if (cause === 'maybe_behind') {
+        queueRefresh(availableSources)
+        return
+      }
+      // A name this build does not know marks no cached answer, so each due list is marked here.
       const sources = availableSources.filter((source) => INBOX_SOURCE_READS[source].some((read) => due.includes(read)))
       for (const source of sources) resourceCache.invalidateKey(inboxReads[source].key)
       queueRefresh(sources)
     })
-    const unsubResync = subscribeObserverResync((reason) => {
-      invalidateSources()
-      if (reason === 'observer_resync_required') queueRefresh(availableSources)
-    })
-    const unsubReconnect = subscribeObserverReconnect(() => queueRefresh(availableSources))
     return () => {
       unsub()
       stopFollowing()
-      unsubResync()
-      unsubReconnect()
       if (timer !== null) clearTimeout(timer)
     }
   }, [availableSources, epoch, loadInbox])

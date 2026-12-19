@@ -963,7 +963,7 @@ describe('workspaces/work', () => {
       // A change arrives: its read waits for the reread.
       let answer!: (response: Response) => void
       goalsReply = () => new Promise<Response>((resolve) => { answer = resolve })
-      resourceCache.invalidateTopics(['goal'])
+      resourceCache.invalidateTopics(['goals'])
       void refreshGoalList('sse')
       await flushUi()
       expect(reads.goals).toBe(2)
@@ -1269,11 +1269,16 @@ describe('workspaces/work', () => {
       off()
     }
 
-    async function notify(...names: string[]) {
+    // `Query.planning` follows the goals dataset alone. Every notice that names the verification list
+    // names the Goals too: the requests name their Tasks, which the Goals link.
+    const goalsNotice = { type: 'workspace_dataset_changed', dataset: 'goals' }
+    const verificationNotice = { type: 'workspace_dataset_changed', dataset: 'verification_requests' }
+
+    async function notify(...notices: object[]) {
       const delivered = new Promise<void>(resolve => {
         const off = subscribeObserverFrames(() => { off(); resolve() })
       })
-      events.enqueue(new TextEncoder().encode(names.map(name => `event: ${name}\ndata: {}\n\n`).join('')))
+      events.enqueue(new TextEncoder().encode(notices.map(notice => `data: ${JSON.stringify(notice)}\n\n`).join('')))
       await delivered
     }
 
@@ -1291,15 +1296,15 @@ describe('workspaces/work', () => {
       await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value' }))
     }
 
-    it.each(['fresh connection', 'projection change', 'leave before refresh'] as const)(
+    it.each(['fresh connection', 'verification change', 'leave before refresh'] as const)(
       'observes changes during the first read: %s', async (visit) => {
         if (visit !== 'fresh connection') await connect()
         mount()
         if (visit === 'fresh connection') await connect()
-        else await notify('goal_projection_changed')
+        else await notify(verificationNotice)
         if (visit === 'leave before refresh') {
           render(null, { container })
-          await notify('goal_projection_changed')
+          await notify(verificationNotice)
           releaseMount()
           stopObserverStream()
           await observer
@@ -1316,12 +1321,13 @@ describe('workspaces/work', () => {
 
     it('refreshes each visible list on its first change and coalesces repeated changes', async () => {
       await openGoals()
-      await notify('goals')
+      await notify(goalsNotice)
       expect(reads).toEqual({ goals: 2, verification: 1 })
-      await notify('verification')
+      // The verification list reads at its first change; the Goals' second change waits.
+      await notify(verificationNotice)
       expect(reads).toEqual({ goals: 2, verification: 2 })
-      await notify('goals')
-      await notify('goals')
+      await notify(goalsNotice)
+      await notify(goalsNotice)
       expect(reads).toEqual({ goals: 2, verification: 2 })
       await vi.runOnlyPendingTimersAsync()
       await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 3'))
@@ -1331,18 +1337,18 @@ describe('workspaces/work', () => {
     it('makes one verification read for duplicate frames when the response is absent', async () => {
       await openGoals()
       verificationStatus = 404
-      await notify('verification', 'verification')
+      await notify(verificationNotice, verificationNotice)
       await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'absent' }))
       await vi.runOnlyPendingTimersAsync()
-      expect(reads).toEqual({ goals: 1, verification: 2 })
+      expect(reads).toEqual({ goals: 2, verification: 2 })
     })
 
     it('shows a slow Goal read while the next change is waiting to refresh it', async () => {
       await openGoals()
       nextGoalReply = new Promise<void>(resolve => { releaseUpdate = resolve })
-      await notify('goals')
+      await notify(goalsNotice)
       await vi.advanceTimersByTimeAsync(400)
-      await notify('goals')
+      await notify(goalsNotice)
       await vi.advanceTimersByTimeAsync(200)
       expect(reads.goals).toBe(2)
       releaseUpdate!()
@@ -1828,8 +1834,12 @@ describe('workspaces/work', () => {
       expect(container.textContent).toContain('도구 승인 조회 불가')
 
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      // The notices that name the two lists. A Keeper's waiting inventory names neither.
+      const notices = ['tool_approval_waits', 'keeper_asks'].map((topic) => ({
+        type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['keeper', 'k1'],
+      }))
       const notify = async () => {
-        events.enqueue(new TextEncoder().encode('event: keeper_waiting_inventory_changed\ndata: {}\n\n'))
+        events.enqueue(new TextEncoder().encode(notices.map((notice) => `data: ${JSON.stringify(notice)}\n\n`).join('')))
         await Promise.resolve()
         await Promise.resolve()
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))

@@ -50,14 +50,19 @@ const isSpace = (grapheme: string | undefined) => grapheme !== undefined && /^\s
 
 /** Split a value where its last {@link KEPT_TAIL} characters begin, counting
  *  what a reader sees as one character (an emoji, a decomposed Hangul
- *  syllable). Each part is a box of its own and a box drops a space at its
- *  edge, so the cut moves left until neither side of it is a space; the parts
- *  joined are the value as written. */
-export function splitForTail(text: string): { readonly head: string; readonly tail: string } {
+ *  syllable). The parts joined are the value as written. Each part is a box
+ *  of its own and a box drops the spaces at its edges, so the cut steps back
+ *  over a run of spaces before it: the head never ends in a space, and a tail
+ *  that starts with one says so, for the space to be drawn as a gap. */
+export function splitForTail(text: string): { readonly head: string; readonly tail: string; readonly tailAfterSpace: boolean } {
   const parts = Array.from(graphemes.segment(text), (part) => part.segment)
   let cut = Math.max(0, parts.length - KEPT_TAIL)
-  while (cut > 0 && (isSpace(parts[cut - 1]) || isSpace(parts[cut]))) cut -= 1
-  return { head: parts.slice(0, cut).join(''), tail: parts.slice(cut).join('') }
+  while (cut > 0 && isSpace(parts[cut - 1])) cut -= 1
+  return {
+    head: parts.slice(0, cut).join(''),
+    tail: parts.slice(cut).join(''),
+    tailAfterSpace: cut > 0 && isSpace(parts[cut]),
+  }
 }
 
 /** A value on one line that gives way in its middle, so two paths that differ
@@ -68,12 +73,12 @@ export function ValueOnOneLine({ text, className, spokenPrefix }: {
   readonly className: string
   readonly spokenPrefix: string
 }) {
-  const { head, tail } = splitForTail(text)
+  const { head, tail, tailAfterSpace } = splitForTail(text)
   return html`
     <span className=${`mono set-change-value ${className}`} title=${text}>
       ${spokenPrefix !== '' && html`<span className="sr-only">${spokenPrefix}</span>`}
       <span className="set-change-head">${head}</span>
-      <span className="set-change-tail">${tail}</span>
+      <span className=${tailAfterSpace ? 'set-change-tail set-change-tail--spaced' : 'set-change-tail'}>${tail}</span>
     </span>
   `
 }

@@ -161,8 +161,9 @@
 
 /* A long value (a credential file path) stays on one line in the summary
    and gives way in its middle: the head ends in an ellipsis and the tail,
-   where two paths usually differ, stays whole. The full text is its title
-   and the field's own page. */
+   where two paths usually differ, stays whole. A tail wider than the whole
+   line (on a narrow phone) clips at its end rather than leave the card. The
+   full text is its title and the field's own page. */
 .set-summary .set-change-value {
   display: inline-flex;
   min-width: 0;
@@ -178,4 +179,13 @@
 
 .set-summary .set-change-tail {
   flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The space the tail starts with is dropped at the edge of its box; one
+   monospace cell stands in for it. */
+.set-summary .set-change-tail--spaced {
+  padding-inline-start: 1ch;
 }

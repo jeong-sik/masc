@@ -19,7 +19,7 @@ describe('a changed value on one line', () => {
   })
 
   it('draws a short value whole in its tail', () => {
-    expect(splitForTail('debug')).toEqual({ head: '', tail: 'debug' })
+    expect(splitForTail('debug')).toEqual({ head: '', tail: 'debug', tailAfterSpace: false })
   })
 
   it('counts an emoji as one character and never cuts through it', () => {
@@ -28,12 +28,25 @@ describe('a changed value on one line', () => {
     expect(tail).toBe(`👩‍💻${'b'.repeat(15)}`)
   })
 
-  it('moves the cut off a space, so no space sits at an edge and the parts stay the value as written', () => {
-    const afterComma = `aaaa, ${'b'.repeat(15)}`
-    expect(splitForTail(afterComma)).toEqual({ head: 'aaaa', tail: `, ${'b'.repeat(15)}` })
-    const beforeTail = `aaaa ${'b'.repeat(16)}`
-    expect(splitForTail(beforeTail)).toEqual({ head: 'aaa', tail: `a ${'b'.repeat(16)}` })
-    expect(splitForTail(`   ${'b'.repeat(16)}`)).toEqual({ head: '', tail: `   ${'b'.repeat(16)}` })
+  it('never ends the head in a space and marks a tail that starts with one', () => {
+    expect(splitForTail(`aaaa, ${'b'.repeat(15)}`))
+      .toEqual({ head: 'aaaa,', tail: ` ${'b'.repeat(15)}`, tailAfterSpace: true })
+    expect(splitForTail(`aaaa  ${'b'.repeat(16)}`))
+      .toEqual({ head: 'aaaa', tail: `  ${'b'.repeat(16)}`, tailAfterSpace: true })
+    expect(splitForTail(`   ${'b'.repeat(16)}`))
+      .toEqual({ head: '', tail: `   ${'b'.repeat(16)}`, tailAfterSpace: false })
+  })
+
+  it('keeps the tail short when every other character is a space', () => {
+    for (const text of [
+      '가 나 다 라 마 바 사 아 자 차 카 타 파 하 나 다 라 마 바 사 아',
+      'a b c d e f g h i j k l m n o p q r s t u v w x y z',
+    ]) {
+      const { head, tail } = splitForTail(text)
+      expect(head + tail).toBe(text)
+      expect(head).not.toBe('')
+      expect(Array.from(tail).length).toBeLessThanOrEqual(17)
+    }
   })
 
   it('reads and copies as the whole value once, with its side for a screen reader', () => {

@@ -73,6 +73,27 @@ let chunks_of stuff =
     without_empty_ranges chunks
   end
 
+(* Code point intervals, sorted, overlapping and touching ones joined. *)
+let joined intervals =
+  List.fold_left
+    (fun kept (low, high) ->
+      match kept with
+      | (kept_low, kept_high) :: rest when low <= kept_high + 1 -> (kept_low, max kept_high high) :: rest
+      | _ -> (low, high) :: kept)
+    []
+    (List.sort (fun (a, b) (c, d) -> match Int.compare a c with 0 -> Int.compare b d | order -> order) intervals)
+  |> List.rev |> Array.of_list
+
+(* Whether a code point is in sorted, disjoint intervals. *)
+let within intervals point =
+  let rec search low high =
+    low < high
+    &&
+    let middle = (low + high) / 2 in
+    let first, last = intervals.(middle) in
+    if point < first then search low middle else if point > last then search (middle + 1) high else true in
+  search 0 (Array.length intervals)
+
 (* What the regex class fnmatch._translate writes for a set's text
    matches. Each chunk's characters are literal, but its first is the end
    of a range from the chunk before and its last the start of a range to
@@ -82,26 +103,28 @@ let character_class stuff =
   | [ only ] when Array.length only = 0 -> fun _ -> false
   | [ only ] when Array.length only = 1 && is_char negation only.(0) -> fun _ -> true
   | chunks ->
-    let negated = match chunks with first_chunk :: _ -> Option.fold ~none:false ~some:(is_char negation) (first first_chunk) | [] -> false in
-    let count = List.length chunks in
-    let singles =
-      List.concat
-        (List.mapi
-           (fun k chunk ->
-             let low = if k = 0 && negated then 1 else if k = 0 then 0 else 1 in
-             let high = if k < count - 1 then Array.length chunk - 1 else Array.length chunk in
-             if high > low then Array.to_list (Array.sub chunk low (high - low)) else [])
-           chunks) in
-    let ranges =
-      List.filter_map Fun.id
-        (List.mapi (fun k chunk -> if k = 0 then None else Option.bind (last (List.nth chunks (k - 1))) (fun low -> Option.map (fun high -> (low, high)) (first chunk))) chunks) in
-    fun u ->
-      let inside = List.exists (Uchar.equal u) singles || List.exists (fun (low, high) -> code low <= code u && code u <= code high) ranges in
-      inside <> negated
+    let chunks = Array.of_list chunks in
+    let count = Array.length chunks in
+    let negated = count > 0 && Option.fold ~none:false ~some:(is_char negation) (first chunks.(0)) in
+    let singles k chunk =
+      let low = if k = 0 && not negated then 0 else 1 in
+      let high = if k < count - 1 then Array.length chunk - 1 else Array.length chunk in
+      List.init (max 0 (high - low)) (fun offset -> (code chunk.(low + offset), code chunk.(low + offset))) in
+    let range k chunk =
+      if k = 0 then []
+      else match last chunks.(k - 1), first chunk with Some low, Some high when code low <= code high -> [ (code low, code high) ] | _ -> [] in
+    let intervals = joined (List.concat (List.mapi (fun k chunk -> singles k chunk @ range k chunk) (Array.to_list chunks))) in
+    fun u -> within intervals (code u) <> negated
 
 (* fnmatch._translate of one part. *)
 let tokens pattern =
   let length = Array.length pattern in
+  (* Where the first ] at or after each index is, or the length: one pass,
+     so a pattern of many [ is read in linear time. *)
+  let closes = Array.make (length + 1) length in
+  for k = length - 1 downto 0 do
+    closes.(k) <- (if is_char class_close pattern.(k) then k else closes.(k + 1))
+  done;
   let rec go i acc =
     if i >= length then Array.of_list (List.rev acc)
     else
@@ -114,8 +137,7 @@ let tokens pattern =
         let j = i + 1 in
         let j = if j < length && is_char negation pattern.(j) then j + 1 else j in
         let j = if j < length && is_char class_close pattern.(j) then j + 1 else j in
-        let rec close j = if j < length && not (is_char class_close pattern.(j)) then close (j + 1) else j in
-        let j = close j in
+        let j = closes.(j) in
         if j >= length then go (i + 1) (One (Uchar.equal c) :: acc)
         else go (j + 1) (One (character_class (Array.sub pattern (i + 1) (j - i - 1))) :: acc)
       end

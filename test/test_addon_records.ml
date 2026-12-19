@@ -70,10 +70,11 @@ let a_list_of_reads_still_works () =
   let earlier = [ (true, fun () -> Ok [ page_read None "c0" ]); (true, fun () -> Ok [ page_read (Some "c0") "c1" ]) ] in
   Alcotest.(check (result (option string) string)) "cursor" (Ok (Some "c1")) (Read.last_cursor board earlier)
 
+let refusal after =
+  { Read.request = Request.Read_records { request_id = "r"; source_id = "board"; position = Request.After after };
+    delivery = Read.Whole { answer = Read_result.Refused { reason = "gone" }; digest = "d" } }
+
 let a_refused_cursor_is_skipped () =
-  let refusal after =
-    { Read.request = Request.Read_records { request_id = "r"; source_id = "board"; position = Request.After after };
-      delivery = Read.Whole { answer = Read_result.Refused { reason = "gone" }; digest = "d" } } in
   let earlier = [ (true, fun () -> Ok [ page_read None "c0" ]); (true, fun () -> Ok [ page_read (Some "c0") "c1" ]);
                   (true, fun () -> Ok [ refusal (Some "c1") ]) ] in
   Alcotest.(check (result (option string) string)) "the cursor before it" (Ok (Some "c0"))
@@ -98,6 +99,15 @@ let keep_session blobs =
                 "records", `List []; "next_cursor", `String "c9"; "complete", `Bool false ]) in
   let d = keep (file "f2") (`Assoc [ "status", `String "file" ]) in
   [ a; b; c; d ]
+
+(* #52417, as records.py gives it (python3): a refusal counts against the
+   sessions before it only. *)
+let a_refusal_counts_against_earlier_sessions_only () =
+  Alcotest.(check (result (option string) string)) "its own session's cursor stands" (Ok (Some "c1"))
+    (Read.last_cursor board [ (true, fun () -> Ok [ page_read None "c1"; refusal (Some "c1") ]) ]);
+  Alcotest.(check (result (option string) string)) "a later session read to it again" (Ok (Some "c1"))
+    (Read.last_cursor board [ (true, fun () -> Ok [ page_read None "c1" ]); (true, fun () -> Ok [ refusal (Some "c1") ]);
+                              (true, fun () -> Ok [ page_read None "c1" ]) ])
 
 let only_record_pages_are_parsed dir =
   let pages = R.Pages.create (R.Blobs.create dir) in
@@ -193,6 +203,18 @@ let an_undecodable_line_refuses_reads_and_writes dir =
   Alcotest.(check bool) "an unknown field is named with its line" true
     (contains problem "line 2 of" && contains problem "noted has unknown field extra")
 
+(* The reader keeps what it decoded and reads on from there; a file whose
+   last decoded line changed under it is read again, as records.py does. *)
+let a_log_changed_under_its_cache_is_read_again dir =
+  let log = Log.create dir in
+  ok "append" (Log.append log [ first; second ]);
+  Alcotest.check events "decoded" [ first; second ] (ok "read" (Log.read log));
+  write_file (Log.path log) (first_line ^ String.map (fun c -> if c = 'c' then 'k' else c) second_line);
+  Alcotest.check events "the same length, another last line" [ first; { second with name = "sekond" } ]
+    (ok "read" (Log.read log));
+  write_file (Log.path log) first_line;
+  Alcotest.check events "a shorter file" [ first ] (ok "read" (Log.read log))
+
 (* json.loads refuses each of these lines; Yojson alone took them. *)
 let the_log_reads_only_what_json_loads_reads dir =
   List.iter (fun (what, line) ->
@@ -267,6 +289,25 @@ let malformed_pins_are_refused () =
                                                  "sha256", `String "abc" ])))
 
 (* -- next_read ---------------------------------------------------------------- *)
+
+(* A file read counts for the grant it was read through only, as in
+   records.py: two repositories may change the same path at one commit. *)
+let file_reads_are_matched_by_source () =
+  let repo source_id = grant source_id "repository" [ "docs/" ] in
+  let page source_id =
+    { Read.request = Request.Read_records { request_id = "r"; source_id; position = Request.After None };
+      delivery = Read.Whole { answer = Read_result.Page { sha256 = String.make 64 '0'; next_cursor = Some "c";
+                                                           complete = true; commits = [ (sha, [ "docs/a.md" ]) ] };
+                              digest = "d" } } in
+  let read =
+    { Read.request = Request.Read_file { request_id = "f"; source_id = "repo"; commit = sha; path = "docs/a.md" };
+      delivery = Read.Whole { answer = Read_result.File { sha256 = "f" }; digest = "f" } } in
+  let next = ok "next" (Read.next_read ~request_id:"n" [ repo "repo"; repo "repo2" ] [ page "repo"; page "repo2"; read ]
+                          ~start:(fun _ -> Ok (Request.After None))) in
+  Alcotest.(check (option string)) "the other repository's file" (Some "repo2")
+    (Option.bind next (function
+       | Request.Read_file { source_id; _ } -> Some source_id
+       | Request.Read_records _ | Request.Read_result _ -> None))
 
 let next_read_order () =
   let repo = grant "repo" "repository" [ "docs/" ] in
@@ -422,6 +463,292 @@ let bindings_read_as_python_reads_them () =
       {|{"since":12345678901234567890}|}, {|ok 1.2345678901234567e+19|};
       {|{"since":1,"since":2}|}, "refused binding names since twice" ]
 
+(* -- Results as records.py parses them ---------------------------------------- *)
+
+(* Each case with what records.py gives for it (python3): the answer, the
+   kind and pin of each record it holds, and the first 16 hex digits of the
+   digest of those records. A refusal shows its words up to the first ": ";
+   after it come the decoder's own words, which differ. *)
+let parse_cases = [
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
+      ^ {|:"records","source_id":"board","sha256":"555555555555555555555555555555555555555555555555555555555555555|}
+      ^ {|5","records":[{"kind":"post","id":"p-1f","author":"kim","created_at":1734567890.123,"title":"T","body":"|}
+      ^ {|B"},{"kind":"comment","post_id":"p-1f","id":"c-2e","author":"lee","created_at":1734567891,"body":"C"}],"|}
+      ^ {|next_cursor":"c1","complete":false}}|},
+    {|page c1 false | board_post:p-1f board_comment:p-1f/c-2e | aae8258b59aca995|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
+      ^ {|:"records","source_id":"board","sha256":"555555555555555555555555555555555555555555555555555555555555555|}
+      ^ {|5","records":[{"kind":"post","id":"p-1f","author":"kim","created_at":1734567890.123,"title":"T","body":"|}
+      ^ {|B"}],"next_cursor":null,"complete":true}}|},
+    {|page - true | board_post:p-1f | 163820081e0be830|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"pulls","after":null},"result":{"status"|}
+      ^ {|:"records","source_id":"pulls","sha256":"555555555555555555555555555555555555555555555555555555555555555|}
+      ^ {|5","records":[{"kind":"pull_request","number":44484,"merge_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|}
+      ^ {|aaaa","author":null,"merged_at":"2026-01-01T00:00:00Z","title":"PR","body":"body","reviews":[{"id":12,"a|}
+      ^ {|uthor":"a","submitted_at":null,"body":" \n","comments":[{"id":9,"author":null,"created_at":"t","body":"c|}
+      ^ {|9"}]},{"id":13,"author":"b","submitted_at":"t2","body":"looks good","comments":[{"id":10,"author":"z","c|}
+      ^ {|reated_at":"t3","body":"c10"}]}]}],"next_cursor":"c1","complete":false}}|},
+    {|page c1 false | pr:44484@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa pr_comment:44484/r13 pr_comment:44484/|}
+      ^ {|c9 pr_comment:44484/c10 | 13ba757b846fe838|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"repo","after":null},"result":{"status":|}
+      ^ {|"records","source_id":"repo","sha256":"5555555555555555555555555555555555555555555555555555555555555555"|}
+      ^ {|,"records":[{"kind":"commit","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","author":"x","committed_at|}
+      ^ {|":1700000000,"subject":"s","body":"b","paths":["docs/a.md","src/x.ml","README.md","README.md.bak"]}],"ne|}
+      ^ {|xt_cursor":"c1","complete":false}}|},
+    {|page c1 false aaaaaaa:docs/a.md,README.md | commit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | b74ff363f5|}
+      ^ {|f0191a|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"wiki","after":null},"result":{"status":|}
+      ^ {|"records","source_id":"wiki","sha256":"5555555555555555555555555555555555555555555555555555555555555555"|}
+      ^ {|,"records":[{"kind":"page","name":"wiki-home","revision":6,"author":"w","title":"Home","body":"wb"}],"ne|}
+      ^ {|xt_cursor":"c1","complete":false}}|},
+    {|page c1 false | wiki_page:wiki-home@6 | 959685525eaee5a1|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
+      ^ {|:"records","source_id":"board","sha256":"555555555555555555555555555555555555555555555555555555555555555|}
+      ^ {|5","records":[{"kind":"post","id":"P-1","author":"kim","created_at":1734567890.123,"title":"T","body":"B|}
+      ^ {|"}],"next_cursor":"c1","complete":false}}|},
+    {|error the host named a record this package cannot cite|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
+      ^ {|:"records","source_id":"board","sha256":"555555555555555555555555555555555555555555555555555555555555555|}
+      ^ {|5","records":[{"kind":"tweet","id":"p-1f","author":"kim","created_at":1734567890.123,"title":"T","body":|}
+      ^ {|"B"}],"next_cursor":"c1","complete":false}}|},
+    {|error a board page holds a record of kind 'tweet'|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
+      ^ {|:"records","source_id":"wiki","sha256":"5555555555555555555555555555555555555555555555555555555555555555|}
+      ^ {|","records":[{"kind":"post","id":"p-1f","author":"kim","created_at":1734567890.123,"title":"T","body":"B|}
+      ^ {|"}],"next_cursor":"c1","complete":false}}|},
+    {|page c1 false | board_post:p-1f | 8b23c0e36611518d|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
+      ^ {|:"result_exceeds_frame","source_id":"board","retained_sha256":"h","bytes":10}}|},
+    {|retained board h 10 |  | 4f53cda18c2baa0c|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
+      ^ {|:"result_exceeds_frame","source_id":null,"retained_sha256":"h","bytes":10}}|},
+    {|retained - h 10 |  | 4f53cda18c2baa0c|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
+      ^ {|:"not_allowed","reason":"no"}}|},
+    {|refused no |  | 4f53cda18c2baa0c|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
+      ^ {|:"file"}}|},
+    {|error read_records cannot end as file|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"nope","after":null},"result":{"status":|}
+      ^ {|"records"}}|},
+    {|error a read of nope, which the session does not grant|};
+    {|{"request":{"kind":"read_file","request_id":"f1","source_id":"repo","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaa|}
+      ^ {|aaaaaaaaaaaaaa","path":"docs/a.md"},"result":{"status":"file","source_id":"repo","sha256":"fffffffffffff|}
+      ^ {|fffffffffffffffffffffffffffffffffffffffffffffffffff","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"|}
+      ^ {|,"path":"docs/a.md","content":"hello","encoding":"utf-8"}}|},
+    {|file ffffffff | repo_file:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:docs/a.md | 883c94d2b268475b|};
+    {|{"request":{"kind":"read_file","request_id":"f1","source_id":"repo","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaa|}
+      ^ {|aaaaaaaaaaaaaa","path":"docs/a.md"},"result":{"status":"file","source_id":"repo","sha256":"fffffffffffff|}
+      ^ {|fffffffffffffffffffffffffffffffffffffffffffffffffff","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"|}
+      ^ {|,"path":"docs/a.md","content":"AAAA","encoding":"base64"}}|},
+    {|file ffffffff |  | 4f53cda18c2baa0c|};
+    {|{"request":{"kind":"read_file","request_id":"f1","source_id":"repo","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaa|}
+      ^ {|aaaaaaaaaaaaaa","path":"docs/a.md"},"result":{"status":"file","source_id":"repo","sha256":"fffffffffffff|}
+      ^ {|fffffffffffffffffffffffffffffffffffffffffffffffffff","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"|}
+      ^ {|,"path":"docs/a.md","content":"x","encoding":"latin-1"}}|},
+    {|error a file is encoded as 'latin-1'|};
+    {|{"request":{"kind":"read_file","request_id":"f1","source_id":"repo","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaa|}
+      ^ {|aaaaaaaaaaaaaa","path":"docs/a.md"},"result":{"status":"records","source_id":"repo","sha256":"5555555555|}
+      ^ {|555555555555555555555555555555555555555555555555555555","records":[{"kind":"commit","sha":"aaaaaaaaaaaaa|}
+      ^ {|aaaaaaaaaaaaaaaaaaaaaaaaaaa","author":"x","committed_at":1700000000,"subject":"s","body":"b","paths":["d|}
+      ^ {|ocs/a.md","src/x.ml","README.md","README.md.bak"]}],"next_cursor":"c1","complete":false}}|},
+    {|error read_file cannot end as records|};
+    {|{"request":{"kind":"read_result","request_id":"p1","original_request_id":"f1","source_id":"repo","sha256|}
+      ^ {|":"x","offset":0},"result":{"status":"result_chunk","encoding":"base64","content":"YWJjZA==","offset":4,|}
+      ^ {|"next_offset":8,"eof":true}}|},
+    {|piece 4 8 true |  | 4f53cda18c2baa0c|};
+    {|{"request":{"kind":"read_result","request_id":"p1","original_request_id":"f1","source_id":"repo","sha256|}
+      ^ {|":"x","offset":0},"result":{"status":"result_chunk","encoding":"base64","content":"QQ==","offset":0,"nex|}
+      ^ {|t_offset":2,"eof":true}}|},
+    {|error a result piece does not end at its next_offset|};
+    {|{"request":{"kind":"read_result","request_id":"p1","original_request_id":"f1","source_id":"repo","sha256|}
+      ^ {|":"x","offset":0},"result":{"status":"result_chunk","encoding":"base64","content":"QQ=","offset":0,"next|}
+      ^ {|_offset":1,"eof":true}}|},
+    {|error a result piece is not base64|};
+    {|{"request":{"kind":"read_result","request_id":"p1","original_request_id":"f1","source_id":"repo","sha256|}
+      ^ {|":"x","offset":0},"result":{"status":"result_chunk","encoding":"base64","content":"Q===","offset":0,"nex|}
+      ^ {|t_offset":0,"eof":true}}|},
+    {|error a result piece is not base64|};
+    {|{"request":{"kind":"read_result","request_id":"p1","original_request_id":"f1","source_id":"repo","sha256|}
+      ^ {|":"x","offset":0},"result":{"status":"result_chunk","encoding":"base64","content":"QR==","offset":0,"nex|}
+      ^ {|t_offset":1,"eof":false}}|},
+    {|piece 0 1 false |  | 4f53cda18c2baa0c|};
+    {|{"request":{"kind":"read_result","request_id":"p1","original_request_id":"f1","source_id":"repo","sha256|}
+      ^ {|":"x","offset":0},"result":{"status":"result_chunk","encoding":"hex","content":"QR==","offset":0,"next_o|}
+      ^ {|ffset":1,"eof":false}}|},
+    {|error a result piece is not base64|};
+    {|{"request":{"kind":"read_result","request_id":"p1","original_request_id":"f1","source_id":"repo","sha256|}
+      ^ {|":"x","offset":0},"result":{"status":"records","source_id":"board","sha256":"555555555555555555555555555|}
+      ^ {|5555555555555555555555555555555555555","records":[],"next_cursor":"c1","complete":false}}|},
+    {|error read_result cannot end as records|};
+  ]
+
+let whole_cases = [
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"retained":{"sourc|}
+      ^ {|e_id":"board","sha256":"8e73a364566abb922ef5cc548cc17837026907535b151df0da072f1fae1dec44","size":390},"p|}
+      ^ {|ieces":[{"status":"result_chunk","encoding":"base64","content":"eyJjb21wbGV0ZSI6IGZhbHNlLCAibmV4dF9jdXJz|}
+      ^ {|","offset":0,"next_offset":30,"eof":false},{"status":"result_chunk","encoding":"base64","content":"b3IiO|}
+      ^ {|iAiYzEiLCAicmVjb3JkcyI6IFt7ImF1dGhvciI6ICJraW0iLCAiYm9keSI6ICJCIiwgImNyZWF0ZWRfYXQiOiAxNzM0NTY3ODkwLjEyM|}
+      ^ {|ywgImlkIjogInAtMWYiLCAia2luZCI6ICJwb3N0IiwgInRpdGxlIjogIlQifSwgeyJhdXRob3IiOiAibGVlIiwgImJvZHkiOiAiQyIsI|}
+      ^ {|CJjcmVhdGVkX2F0IjogMTczNDU2Nzg5MSwgImlkIjogImMtMmUiLCAia2luZCI6ICJjb21tZW50IiwgInBvc3RfaWQiOiAicC0xZiJ9X|}
+      ^ {|SwgInNoYTI1NiI6ICI1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1I|}
+      ^ {|iwgInNvdXJjZV9pZCI6ICJib2FyZCIsICJzdGF0dXMiOiAicmVjb3JkcyJ9","offset":30,"next_offset":390,"eof":true}]}|},
+    {|page c1 false | board_post:p-1f board_comment:p-1f/c-2e | aae8258b59aca995|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"retained":{"sourc|}
+      ^ {|e_id":"board","sha256":"8e73a364566abb922ef5cc548cc17837026907535b151df0da072f1fae1dec44","size":389},"p|}
+      ^ {|ieces":[{"status":"result_chunk","encoding":"base64","content":"eyJjb21wbGV0ZSI6IGZhbHNlLCAibmV4dF9jdXJz|}
+      ^ {|","offset":0,"next_offset":30,"eof":false},{"status":"result_chunk","encoding":"base64","content":"b3IiO|}
+      ^ {|iAiYzEiLCAicmVjb3JkcyI6IFt7ImF1dGhvciI6ICJraW0iLCAiYm9keSI6ICJCIiwgImNyZWF0ZWRfYXQiOiAxNzM0NTY3ODkwLjEyM|}
+      ^ {|ywgImlkIjogInAtMWYiLCAia2luZCI6ICJwb3N0IiwgInRpdGxlIjogIlQifSwgeyJhdXRob3IiOiAibGVlIiwgImJvZHkiOiAiQyIsI|}
+      ^ {|CJjcmVhdGVkX2F0IjogMTczNDU2Nzg5MSwgImlkIjogImMtMmUiLCAia2luZCI6ICJjb21tZW50IiwgInBvc3RfaWQiOiAicC0xZiJ9X|}
+      ^ {|SwgInNoYTI1NiI6ICI1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1I|}
+      ^ {|iwgInNvdXJjZV9pZCI6ICJib2FyZCIsICJzdGF0dXMiOiAicmVjb3JkcyJ9","offset":30,"next_offset":390,"eof":true}]}|},
+    {|error the result put together does not match its digest|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"retained":{"sourc|}
+      ^ {|e_id":"board","sha256":"b46c25098540c62124a84c5c4eea0d116c4294f2a082d0686fbde6379cfa5cf2","size":390},"p|}
+      ^ {|ieces":[{"status":"result_chunk","encoding":"base64","content":"eyJjb21wbGV0ZSI6IGZhbHNlLCAibmV4dF9jdXJz|}
+      ^ {|","offset":0,"next_offset":30,"eof":false},{"status":"result_chunk","encoding":"base64","content":"b3IiO|}
+      ^ {|iAiYzEiLCAicmVjb3JkcyI6IFt7ImF1dGhvciI6ICJraW0iLCAiYm9keSI6ICJCIiwgImNyZWF0ZWRfYXQiOiAxNzM0NTY3ODkwLjEyM|}
+      ^ {|ywgImlkIjogInAtMWYiLCAia2luZCI6ICJwb3N0IiwgInRpdGxlIjogIlQifSwgeyJhdXRob3IiOiAibGVlIiwgImJvZHkiOiAiQyIsI|}
+      ^ {|CJjcmVhdGVkX2F0IjogMTczNDU2Nzg5MSwgImlkIjogImMtMmUiLCAia2luZCI6ICJjb21tZW50IiwgInBvc3RfaWQiOiAicC0xZiJ9X|}
+      ^ {|SwgInNoYTI1NiI6ICI1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1I|}
+      ^ {|iwgInNvdXJjZV9pZCI6ICJib2FyZCIsICJzdGF0dXMiOiAicmVjb3JkcyJ9","offset":30,"next_offset":390,"eof":true}]}|},
+    {|error the result put together does not match its digest|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"retained":{"sourc|}
+      ^ {|e_id":"board","sha256":"8e73a364566abb922ef5cc548cc17837026907535b151df0da072f1fae1dec44","size":390},"p|}
+      ^ {|ieces":[{"status":"result_chunk","encoding":"base64","content":"b3IiOiAiYzEiLCAicmVjb3JkcyI6IFt7ImF1dGhv|}
+      ^ {|ciI6ICJraW0iLCAiYm9keSI6ICJCIiwgImNyZWF0ZWRfYXQiOiAxNzM0NTY3ODkwLjEyMywgImlkIjogInAtMWYiLCAia2luZCI6ICJw|}
+      ^ {|b3N0IiwgInRpdGxlIjogIlQifSwgeyJhdXRob3IiOiAibGVlIiwgImJvZHkiOiAiQyIsICJjcmVhdGVkX2F0IjogMTczNDU2Nzg5MSwg|}
+      ^ {|ImlkIjogImMtMmUiLCAia2luZCI6ICJjb21tZW50IiwgInBvc3RfaWQiOiAicC0xZiJ9XSwgInNoYTI1NiI6ICI1NTU1NTU1NTU1NTU1|}
+      ^ {|NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1IiwgInNvdXJjZV9pZCI6ICJib2FyZCIsICJz|}
+      ^ {|dGF0dXMiOiAicmVjb3JkcyJ9","offset":30,"next_offset":390,"eof":true}]}|},
+    {|error result pieces do not follow each other|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"retained":{"sourc|}
+      ^ {|e_id":"board","sha256":"8e73a364566abb922ef5cc548cc17837026907535b151df0da072f1fae1dec44","size":390},"p|}
+      ^ {|ieces":[{"status":"result_chunk","encoding":"base64","content":"eyJjb21wbGV0ZSI6IGZhbHNlLCAibmV4dF9jdXJz|}
+      ^ {|","offset":0,"next_offset":30,"eof":false},{"status":"result_chunk","encoding":"base64","content":"b3IiO|}
+      ^ {|iAiYzEiLCAicmVjb3JkcyI6IFt7ImF1dGhvciI6ICJraW0iLCAiYm9keSI6ICJCIiwgImNyZWF0ZWRfYXQiOiAxNzM0NTY3ODkwLjEyM|}
+      ^ {|ywgImlkIjogInAtMWYiLCAia2luZCI6ICJwb3N0IiwgInRpdGxlIjogIlQifSwgeyJhdXRob3IiOiAibGVlIiwgImJvZHkiOiAiQyIsI|}
+      ^ {|CJjcmVhdGVkX2F0IjogMTczNDU2Nzg5MSwgImlkIjogImMtMmUiLCAia2luZCI6ICJjb21tZW50IiwgInBvc3RfaWQiOiAicC0xZiJ9X|}
+      ^ {|SwgInNoYTI1NiI6ICI1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1I|}
+      ^ {|iwgInNvdXJjZV9pZCI6ICJib2FyZCIsICJzdGF0dXMiOiAicmVjb3JkcyJ9","offset":31,"next_offset":391,"eof":true}]}|},
+    {|error result pieces do not follow each other|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"retained":{"sourc|}
+      ^ {|e_id":"board","sha256":"ae3f7f8999efa6872ec000c99c2dfdd98e85cc6f1ac85f106fa29a6df21171da","size":93},"pi|}
+      ^ {|eces":[{"status":"result_chunk","encoding":"base64","content":"eyJzdGF0dXMiOiAicmVzdWx0X2V4Y2VlZHNfZnJhb|}
+      ^ {|WUiLCAic291cmNlX2lkIjogImJvYXJkIiwgInJldGFpbmVkX3NoYTI1NiI6ICJoIiwgImJ5dGVzIjogMTB9","offset":0,"next_of|}
+      ^ {|fset":93,"eof":true}]}|},
+    {|error the result put together is not an answer to its read|};
+    {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"retained":{"sourc|}
+      ^ {|e_id":"board","sha256":"926fce9f5b9d8dde66f34d6a52db47179d4fcfafe813e43724b51bfb9602e75f","size":6},"pie|}
+      ^ {|ces":[{"status":"result_chunk","encoding":"base64","content":"e25vcGV9","offset":0,"next_offset":6,"eof"|}
+      ^ {|:true}]}|},
+    {|error the result put together is not JSON|};
+  ]
+
+let grants_json =
+  {|[{"source_id":"board","kind":"board","paths":[]},{"source_id":"repo","kind":"repository","paths":["docs/|}
+  ^ {|","README.md"]},{"source_id":"wiki","kind":"wiki","paths":[]},{"source_id":"pulls","kind":"github_pulls"|}
+  ^ {|,"paths":[]}]|}
+
+let grants =
+  match Json.of_string grants_json with
+  | Ok (`List values) -> List.map (fun value -> ok "grant" (Grant.of_json value)) values
+  | Ok _ | Error _ -> Alcotest.fail "grants"
+
+let before_colon text =
+  let rec find at =
+    if at + 1 >= String.length text then text
+    else if text.[at] = ':' && text.[at + 1] = ' ' then String.sub text 0 at
+    else find (at + 1) in
+  find 0
+
+let show_answer = function
+  | Read_result.Page { next_cursor; complete; commits; _ } ->
+    let commits = List.map (fun (commit, paths) -> String.sub commit 0 7 ^ ":" ^ String.concat "," paths) commits in
+    String.concat " " ([ "page"; Option.value next_cursor ~default:"-"; string_of_bool complete ]
+                       @ (match commits with [] -> [] | _ :: _ -> [ String.concat ";" commits ]))
+  | Read_result.File { sha256 } -> "file " ^ String.sub sha256 0 8
+  | Read_result.Refused { reason } -> "refused " ^ reason
+
+let show_result = function
+  | Read_result.Answer answer -> show_answer answer
+  | Read_result.Retained { source_id; sha256; size } ->
+    Printf.sprintf "retained %s %s %d" (Option.value source_id ~default:"-") sha256 size
+  | Read_result.Piece { offset; next_offset; eof } -> Printf.sprintf "piece %d %d %b" offset next_offset eof
+
+let show_material material =
+  let digest = ok "digest" (Result.map_error (fun problem -> `Log_error (Json.describe problem))
+                              (Json.digest (`List (List.map R.Material.to_json material)))) in
+  String.concat " " (List.map (fun (record : R.Material.t) ->
+    Pin.Kind.to_string (R.Material.kind record) ^ ":" ^ Pin.to_text record.pin) material)
+  ^ " | " ^ String.sub digest 0 16
+
+let shown show = function
+  | Ok (value, material) -> show value ^ " | " ^ show_material material
+  | Error error -> "error " ^ before_colon (message error)
+
+let case text =
+  match Json.of_string text with
+  | Ok (`Assoc fields) -> fun key -> Option.value (List.assoc_opt key fields) ~default:`Null
+  | Ok _ | Error _ -> Alcotest.failf "not a case: %s" text
+
+let results_parse_as_in_python () =
+  List.iter (fun (text, want) ->
+    let field = case text in
+    let request = ok "request" (Request.of_json (field "request")) in
+    Alcotest.(check string) text want (shown show_result (Read_result.parse request (field "result") grants)))
+    parse_cases
+
+let pieces_put_together_as_in_python () =
+  List.iter (fun (text, want) ->
+    let field = case text in
+    let request = ok "request" (Request.of_json (field "request")) in
+    let retained = match field "retained" with
+      | `Assoc [ ("source_id", `String source_id); ("sha256", `String sha256); ("size", `Int size) ] ->
+        { Read_result.source_id = Some source_id; sha256; size }
+      | _ -> Alcotest.fail "retained" in
+    let pieces = match field "pieces" with `List pieces -> pieces | _ -> Alcotest.fail "pieces" in
+    Alcotest.(check string) text want (shown show_answer (Read_result.whole request retained pieces grants)))
+    whole_cases
+
+(* The marker of a read too large for the frame, then its pieces, kept as
+   the worker keeps them; summaries puts them together once the last came. *)
+let pieces_are_assembled_by_summaries dir =
+  let blobs = R.Blobs.create dir in
+  let keep request result =
+    let entry = `Assoc [ "request", Request.to_json request; "result", result ] in
+    let digest = ok "digest" (Result.map_error (fun problem -> `Log_error (Json.describe problem)) (Json.digest entry)) in
+    ok "write" (R.Blobs.write blobs digest entry);
+    digest in
+  let field = case (fst (List.hd whole_cases)) in
+  let original = ok "request" (Request.of_json (field "request")) in
+  let retained = match field "retained" with `Assoc fields -> fields | _ -> Alcotest.fail "retained" in
+  let sha256 = match List.assoc "sha256" retained with `String sha256 -> sha256 | _ -> Alcotest.fail "sha256" in
+  let marker = keep original (`Assoc [ "status", `String "result_exceeds_frame"; "source_id", `String "board";
+                                       "retained_sha256", `String sha256; "bytes", List.assoc "size" retained ]) in
+  let piece n result =
+    keep (Request.Read_result { request_id = "p" ^ string_of_int n; original_request_id = "r1"; source_id = Some "board";
+                                sha256; offset = 0 }) result in
+  let pieces = match field "pieces" with `List pieces -> List.mapi piece pieces | _ -> Alcotest.fail "pieces" in
+  let summaries digests = R.Pages.summaries (R.Pages.create blobs) digests [ board ] in
+  let missing = ok "the first piece" (summaries [ marker; List.hd pieces ]) in
+  Alcotest.(check (option string)) "a piece is missing" None
+    (Option.map show_answer (Read.answer (List.hd missing)));
+  Alcotest.(check bool) "the next piece is asked for" true
+    (match ok "next" (Read.next_read ~request_id:"n" [ board ] missing ~start:(fun _ -> Ok (Request.After None))) with
+     | Some (Request.Read_result { offset = 30; original_request_id = "r1"; _ }) -> true
+     | Some _ | None -> false);
+  let pages = R.Pages.create blobs in
+  let every = ok "every piece" (R.Pages.summaries pages (marker :: pieces) [ board ]) in
+  Alcotest.(check (list string)) "one read, whole" [ "page c1 false" ]
+    (List.map (fun read -> Option.fold ~none:"-" ~some:show_answer (Read.answer read)) every);
+  Alcotest.(check string) "its records, as records.py gives them"
+    "board_post:p-1f board_comment:p-1f/c-2e | aae8258b59aca995"
+    (show_material (ok "material" (R.Pages.material pages (List.hd every) [ board ])));
+  Alcotest.(check bool) "a piece of a read never in pieces" true
+    (contains (refused "piece alone" (summaries pieces)) "a piece of r1, which was not read in pieces")
+
 (* -- What a result may hold ------------------------------------------------- *)
 
 let board_page records =
@@ -451,6 +778,8 @@ let () =
         [ Alcotest.test_case "reads are made from the last session back" `Quick reads_made_from_the_last_session_back;
           Alcotest.test_case "a list of reads still works" `Quick a_list_of_reads_still_works;
           Alcotest.test_case "a refused cursor is skipped" `Quick a_refused_cursor_is_skipped;
+          Alcotest.test_case "a refusal counts against earlier sessions only" `Quick
+            a_refusal_counts_against_earlier_sessions_only;
           Alcotest.test_case "only record pages are parsed" `Quick (with_dir only_record_pages_are_parsed);
           Alcotest.test_case "peek reads the request from the head" `Quick (with_dir peek_reads_the_request_from_the_head);
           Alcotest.test_case "kinds filter reads whole only wanted bodies" `Quick
@@ -461,16 +790,23 @@ let () =
             (with_dir an_undecodable_line_refuses_reads_and_writes);
           Alcotest.test_case "an event that would not read back is refused" `Quick
             (with_dir an_event_that_would_not_read_back_is_refused);
+          Alcotest.test_case "a log changed under its cache is read again" `Quick
+            (with_dir a_log_changed_under_its_cache_is_read_again);
           Alcotest.test_case "the log reads only what json.loads reads" `Quick
             (with_dir the_log_reads_only_what_json_loads_reads);
           Alcotest.test_case "nesting is capped" `Quick nesting_is_capped ] );
       ( "pins",
         [ Alcotest.test_case "pin text round-trips" `Quick pins_round_trip;
           Alcotest.test_case "malformed pins are refused" `Quick malformed_pins_are_refused ] );
-      ("next_read", [ Alcotest.test_case "pieces, then pages, then files" `Quick next_read_order ]);
+      ( "next_read",
+        [ Alcotest.test_case "pieces, then pages, then files" `Quick next_read_order;
+          Alcotest.test_case "file reads are matched by source" `Quick file_reads_are_matched_by_source ] );
       ("bindings", [ Alcotest.test_case "bindings read as Python reads them" `Quick bindings_read_as_python_reads_them ]);
       ( "results",
-        [ Alcotest.test_case "a result the log cannot keep is refused" `Quick a_result_the_log_cannot_keep_is_refused ] );
+        [ Alcotest.test_case "a result the log cannot keep is refused" `Quick a_result_the_log_cannot_keep_is_refused;
+          Alcotest.test_case "results parse as in Python" `Quick results_parse_as_in_python;
+          Alcotest.test_case "pieces put together as in Python" `Quick pieces_put_together_as_in_python;
+          Alcotest.test_case "pieces are assembled by summaries" `Quick (with_dir pieces_are_assembled_by_summaries) ] );
       ( "python bytes",
         [ Alcotest.test_case "digest equals Python's" `Quick digest_equals_python;
           Alcotest.test_case "a body file is what Python writes" `Quick (with_dir a_body_file_is_what_python_writes);

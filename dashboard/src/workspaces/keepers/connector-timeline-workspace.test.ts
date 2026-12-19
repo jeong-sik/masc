@@ -1133,6 +1133,49 @@ describe('Keeper workspace connector timeline', () => {
     expect(paths).toContain('/api/v1/external-activity/mine/decisions')
   })
 
+  it('reads a summary period of a person\'s own Keeper from the server', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'me', role: 'worker' })
+    const reads: string[] = []
+    network({ extra: url => {
+      const op = url.searchParams.get('operationName')
+      if (op === 'PersonalKeepersWireListQuery') return Response.json({ data: { personalKeepers: [
+        { engineName: 'engine-01', keeperId: 'mine', runtimeId: null, readers: 'OWNER_ONLY' },
+      ] } })
+      if (op === 'KeeperIdentityConnectionsQuery') return Response.json({ data: { keeperIdentityConnections: [
+        { keeper: 'engine-01', connections: [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] },
+      ] } })
+      if (url.pathname === '/api/v1/external-activity/mine') return activityPage([])
+      if (url.pathname.endsWith('/activity-summary')) return Response.json({
+        keeper: url.pathname.split('/').at(-2), from: Number(url.searchParams.get('from')),
+        until: Number(url.searchParams.get('until')), calls: 1, calls_outside_turns: 1, truncated: false,
+        ledger_from: 0, turns: [], attention: [],
+      })
+      if (url.pathname === '/api/v1/external-activity/mine/calls') {
+        reads.push(url.search)
+        const from = url.searchParams.get('from')
+        // The newest call is from 1970; only a period read answers a call of the period.
+        return Response.json({
+          schema: 'masc.personal_tool_activity.v1', health: 'ok', scanned: 1, keeper: url.searchParams.get('keeper'),
+          entries: [{ tool: 'github_get_pr_info', ts: from ? Number(from) + 1 : 200, duration_ms: 0, task_id: null, outcome: 'succeeded' }],
+          ...(from && { window: { from: Number(from), until: Number(url.searchParams.get('until')), truncated: false } }),
+        })
+      }
+      return undefined
+    } })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('PR 조회')
+    fireEvent.click(view.getByRole('button', { name: '요약' }))
+    const keeper = await view.findByRole('button', { name: 'mine' })
+    expect(keeper.closest('.as-keeper')).not.toBeNull()
+    fireEvent.click(keeper)
+    await waitFor(() => expect(reads.some(search => search.includes('&from='))).toBe(true))
+    const asked = new URLSearchParams(reads.find(search => search.includes('&from='))!)
+    expect(asked.get('keeper')).toBe('engine-01')
+    expect(Number(asked.get('until')) - Number(asked.get('from'))).toBe(3600)
+    expect(await view.findByText('PR 조회')).toBeTruthy()
+  })
+
   it('groups an identity Gate by an exact visible projection without inspecting private input', async () => {
     const gate = {
       id: 'approval', keeper_name: 'studio', tool_name: 'identity_call', input_hash: 'a'.repeat(64), sequence: 3,

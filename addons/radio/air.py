@@ -6182,3 +6182,5 @@ class AirEngine:
         if drained is not None:
             await drained
         return result
+
+raise RuntimeError("deliberately broken to prove #60632 turns the required changes check red; do not merge")

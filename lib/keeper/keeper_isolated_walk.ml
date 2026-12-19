@@ -314,6 +314,19 @@ let clean_up_with ~evict ~config_dir resolved =
     Result.bind (evicted evict) (fun () -> remove_walk_files ~config_dir resolved))
 ;;
 
+(* A completion review's temporary root has no walk base, but its official
+   client makes the same private folders, named for the root, and an ACP host
+   of the review stays pooled under the review's own name after the turn. The
+   host is closed first, so no folder is removed under a live host. *)
+let release_review_folders ~config_dir ~keeper_name ~canonical_base =
+  Eio.Cancel.protect (fun () ->
+    Result.bind
+      (evicted (fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name))
+      (fun () ->
+         remove_private_folders ~config_dir ~canonical_base
+         |> Result.map_error (fun (first, rest) -> Config_folders_left (first, rest))))
+;;
+
 let clean_up ~config_dir ~keeper_name resolved =
   clean_up_with
     ~evict:(fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name)

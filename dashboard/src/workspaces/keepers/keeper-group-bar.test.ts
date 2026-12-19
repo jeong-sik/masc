@@ -370,6 +370,7 @@ describe('KeeperGroupBar', () => {
               current_value: 'Operations',
               default_value: null,
               provenance: 'project',
+              value_state: 'written_unshipped',
               reload_scope: 'next_turn',
               secret: false,
               writable: true,

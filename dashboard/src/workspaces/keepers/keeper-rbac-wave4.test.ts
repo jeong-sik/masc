@@ -767,6 +767,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
                     current_value: 'initial-note',
                     default_value: '',
                     provenance: 'keeper',
+                    value_state: 'written_unshipped',
                     reload_scope: 'next_turn',
                     secret: false,
                     writable: true,

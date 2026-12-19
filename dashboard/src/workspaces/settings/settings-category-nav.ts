@@ -7,7 +7,9 @@ export interface CategoryChoice {
   readonly label: string
   readonly title?: string
   readonly href?: string
-  readonly count?: number
+  /** Fields that differ from this build's defaults. */
+  readonly changed?: number
+  /** Fields with an edit not saved yet. */
   readonly edited?: number
 }
 
@@ -20,9 +22,12 @@ interface CategoryNavProps {
   readonly onDiscard: () => void
 }
 
-function counts(item: CategoryChoice) {
-  if (item.count === undefined) return ''
-  return item.edited ? `변경 ${item.edited} / ${item.count}` : String(item.count)
+/** What a category's badge says: unsaved edits first, then the fields that
+ *  differ from the defaults. A category with neither shows no number. */
+function badge(item: CategoryChoice): { readonly text: string; readonly spoken: string } | null {
+  if (item.edited) return { text: `고침 ${item.edited}`, spoken: `저장하지 않은 변경 ${item.edited}개` }
+  if (item.changed) return { text: String(item.changed), spoken: `기본값과 다른 값 ${item.changed}개` }
+  return null
 }
 
 export function SettingsCategoryNav({ items, current, onSelect, drafts, applying, onDiscard }: CategoryNavProps) {
@@ -45,11 +50,14 @@ export function SettingsCategoryNav({ items, current, onSelect, drafts, applying
         aria-label="설정 카테고리" value=${current}
         onChange=${(event: ChangeEvent<HTMLSelectElement>) => onSelect(event.currentTarget.value)}>
         ${!current && html`<option disabled value="">검색 결과 · 카테고리 선택</option>`}
-        ${items.map((item) => html`
-          <option key=${item.id} value=${item.id}>
-            ${item.label}${item.count === undefined ? '' : ` (${counts(item)})`}
-          </option>
-        `)}
+        ${items.map((item) => {
+          const count = badge(item)
+          return html`
+            <option key=${item.id} value=${item.id}>
+              ${item.label}${count ? ` (${count.spoken})` : ''}
+            </option>
+          `
+        })}
       </select>
       <div className="set-nav-desktop"
         onKeyDown=${(event: KeyboardEvent) => focusNavigationControl(event, '.set-nav-btn', 'vertical')}>
@@ -61,11 +69,15 @@ export function SettingsCategoryNav({ items, current, onSelect, drafts, applying
             title: item.title,
           }
           if (item.href) return html`<a key=${item.id} ...${attrs} href=${item.href}>${item.label}</a>`
+          const count = badge(item)
           return html`
             <button key=${item.id} type="button" ...${attrs} onClick=${() => onSelect(item.id)}>
               <span>${item.label}</span>
-              ${item.count !== undefined && html`
-                <span className=${`mono tnum set-nav-count${item.edited ? ' is-staged' : ''}`}>${counts(item)}</span>
+              ${count && html`
+                <span className=${`mono tnum set-nav-count${item.edited ? ' is-staged' : ''}`}>
+                  <span aria-hidden="true">${count.text}</span>
+                  <span className="sr-only">${count.spoken}</span>
+                </span>
               `}
             </button>
           `

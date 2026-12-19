@@ -788,6 +788,7 @@
   Arabic-Indic, fullwidth and Devanagari digits. OSC encode refuses text
   with a NUL, which Python wrote and then read back as other text, and
   writes `Nil` as the `N` tag, which Python refused (#60853).
+- Tests only: three cases of the Keeper identity document reader suite (`test/test_keeper_identity_resource.ml`) now expect what the reader actually returns; no behavior change (#60858).
 
 ### Removed
 

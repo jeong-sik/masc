@@ -186,7 +186,7 @@ Codex `full` 의 거절 목록은 두 폴더뿐이다. 서버가 쓰는 비밀 �
 - Upgrade notes 에 적는 것:
   - 바꾼 뒤 첫 턴은 Claude Code Keeper 마다 새 클라이언트 대화다.
   - 바꿀 때 승인 Gate 에서 기다리던 Claude Code 턴은 이어 하지 못하고 끝난다(`Gate_continuation_unresumable`).
-  - Claude Code Keeper 는 base path 의 파일을 더 이상 읽지 못한다. checkout 을 읽어야 하는 Keeper 는 호스트 트리를 꽂는 샌드박스 프로필을 쓴다.
+  - Claude Code Keeper 의 내장 도구는 base path 의 파일을 더 이상 읽지 못한다. base path 는 MASC 도구(Docker 샌드박스의 Execute)로 읽는다. 호스트 트리를 꽂는 샌드박스 프로필이면 내장 도구와 샌드박스가 그 트리 한 폴더를 같이 쓴다.
   - MASC 사용자 폴더가 base path 안에 있으면 Claude Code Keeper 턴이 시작되지 않는다. Codex 와 ACP 는 지금도 그렇다.
 
 ### 3.2 Codex (`Os_profile`)

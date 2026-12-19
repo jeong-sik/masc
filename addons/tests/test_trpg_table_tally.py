@@ -98,6 +98,12 @@ class Tallies(unittest.TestCase):
         result = tally_to_json(tally)["result"]
         assert isinstance(result, dict)
         self.assertEqual((result["ending"], result["seconds"]), ("party_down", 8.0))
+        # Where the tracks stood at the end: brin's safe choice rose the goal track on a success and the
+        # danger track on a failure, and the two deadly choices failed (RFC: a TRPG scene offers
+        # choices, §5.2).
+        tracks = RULESETS["basic"].tracks
+        self.assertEqual(result["tracks"], {"goal": {"value": successes, "length": tracks.goal},
+                                            "danger": {"value": 3 - successes, "length": tracks.danger}})
         self.assertEqual(self.flow.opens_next(), True)
 
     def test_a_stop_or_a_break_opens_nothing_next(self):

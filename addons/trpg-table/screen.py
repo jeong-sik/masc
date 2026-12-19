@@ -15,7 +15,7 @@ from endings import Broken, Ending, Name, name_of
 from events import Chose, HeldBack, Option
 from exports import OPEN
 from rules import Check
-from table import Table
+from table import Result, Table
 from tally import Finished, Tally, finished_of
 from themes import Ink
 
@@ -56,6 +56,7 @@ class Words:
     success: str
     failure: str
     waiting_for: str
+    result: str
     # What an ended campaign came to.
     score: str
     rounds: str
@@ -80,7 +81,7 @@ KO = Words(
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", closing="마지막 이야기를 낭독하는 중",
     ended="끝",
-    success="성공", failure="실패", waiting_for="선언을 기다리는 자리",
+    success="성공", failure="실패", waiting_for="선언을 기다리는 자리", result="결과",
     score="점수", rounds="닫은 라운드", checks="성공한 판정", standing="버틴 캐릭터",
     opens="다음 캠페인을 열 차례", stops="다음 캠페인은 열지 않음", playing="진행 중",
     endings={Name.GOAL_MET: "목표를 이룸", Name.GOAL_MISSED: "목표를 놓침", Name.PARTY_DOWN: "모두 쓰러짐",
@@ -93,7 +94,7 @@ EN = Words(
     waiting="Waiting for the operator's answer", narrating="The next scene is being narrated",
     opening="The first scene is being narrated", closing="The ending is being narrated", ended="ended",
     success="success",
-    failure="failure", waiting_for="Still to declare",
+    failure="failure", waiting_for="Still to declare", result="Result",
     score="Score", rounds="rounds closed", checks="checks succeeded", standing="characters standing",
     opens="The next campaign is to be opened", stops="No campaign is to be opened next", playing="being played",
     endings={Name.GOAL_MET: "goal met", Name.GOAL_MISSED: "goal missed", Name.PARTY_DOWN: "party down",
@@ -242,6 +243,14 @@ def chosen(table: Table, round_no: int, option: int) -> str:
     return f"#{option} {scene.options[option - 1].text}"
 
 
+def came_to(words: Words, result: Result) -> str:
+    """What a closed round came to, as the table counted it: how far each
+    track rose, the hit points each seat lost, and who found which item."""
+    return "  ·  ".join((f"{words.goal} +{result.goal}", f"{words.danger} +{result.danger}",
+                         *(f"{seat} HP-{hp}" for seat, hp in result.lost),
+                         *(f"{seat} {item}" for seat, item in result.found)))
+
+
 def rolled(table: Table, roll: Check) -> tuple[str, str]:
     """What a check rolled, as dice are written: the dice (d20, 2d6) and the face of each."""
     dice = table.ruleset.dice
@@ -360,6 +369,10 @@ def lines(table: Table | None) -> list[Line]:
                 case HeldBack():
                     # The operator's seat holds back with the reason in its declaration.
                     out.extend(said(text, Ink.GREY) for text in fitting(seat, declaration.intent))
+        # Under a round once it is counted, what it came to.
+        counted = next((result for result in table.results if result.round_no == round_no), None)
+        if counted is not None:
+            out.extend(said(text, Ink.CYAN) for text in fitting(f"    {words.result}: ", came_to(words, counted)))
     if table.told is not None:
         out.append(blank())
         out.extend(said("  " + text) for text in wrap(table.told.narration, WIDTH - 2))

@@ -11,7 +11,7 @@ from rules import Character, Check
 from rulesets import DEFAULT_NAME, RULESETS
 from themes import DEFAULT_THEME, THEMES
 from table import Declaration, Result, Scene, Table
-from tally import Tally, tally_to_json
+from tally import Tally, tally_to_json, tracks_of, tracks_to_json
 
 OPEN, TABLE, TURN, RESOLVE = "trpg_open", "trpg_table", "trpg_turn", "trpg_resolve"
 
@@ -128,12 +128,6 @@ def result_of(result: Result) -> dict[str, object]:
             "found": [{"seat": seat, "item": item} for seat, item in result.found]}
 
 
-def tracks_of(table: Table) -> dict[str, object]:
-    """The two tracks: how far each has risen, and its length."""
-    return {"goal": {"value": table.goal_track, "length": table.ruleset.tracks.goal},
-            "danger": {"value": table.danger_track, "length": table.ruleset.tracks.danger}}
-
-
 def campaigns_of(tallies: tuple[Tally, ...], opens: bool) -> dict[str, object]:
     """The campaigns trpg_table shows, the last first, and whether the game
     master opens the next one: only once the last campaign ended, asked for
@@ -161,7 +155,7 @@ def view(table: Table | None, caller: str) -> dict[str, object]:
         "at_the_table": mine is not None, "seats_open": not table.closed, "your_turn": owed,
         "you": None if mine is None else _member(table, mine, declared),
         "scene": None if table.scene is None else _scene(table.scene),
-        "tracks": tracks_of(table), "last_result": None if not table.results else result_of(table.results[-1]),
+        "tracks": tracks_to_json(*tracks_of(table)), "last_result": None if not table.results else result_of(table.results[-1]),
         "decided": None if table.decided is None else table.decided.value,
         "party": [_member(table, member, declared) for member in table.characters],
         "declarations": [_declaration(d) for d in table.declarations if d.round_no == table.round_no],

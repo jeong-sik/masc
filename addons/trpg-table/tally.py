@@ -35,14 +35,36 @@ class Seat:
 
 
 @dataclass(frozen=True, slots=True)
+class Track:
+    """How far a track has risen, and its length."""
+
+    value: int
+    length: int
+
+
+def tracks_of(table: Table) -> tuple[Track, Track]:
+    """The goal track and the danger track of [table]."""
+    return (Track(table.goal_track, table.ruleset.tracks.goal), Track(table.danger_track, table.ruleset.tracks.danger))
+
+
+def tracks_to_json(goal: Track, danger: Track) -> dict[str, object]:
+    return {"goal": {"value": goal.value, "length": goal.length},
+            "danger": {"value": danger.value, "length": danger.length}}
+
+
+@dataclass(frozen=True, slots=True)
 class Finished:
-    """How an ended campaign ended, when, what it scored, and whether the
-    game master opens the next one after it."""
+    """How an ended campaign ended, when, what it scored, whether the game
+    master opens the next one after it, and where its tracks stood at the
+    end. A campaign being played has no Finished, so its row does not change
+    as the tracks rise (RFC: a TRPG scene offers choices, §5.2)."""
 
     ending: Ending
     at: float
     score: int
     opens_next: bool
+    goal: Track
+    danger: Track
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +94,7 @@ def finished_of(table: Table) -> Finished | None:
     standing = tuple(not c.down for c in table.characters)
     # Nothing follows an end, so the table's last time is the end's.
     return Finished(table.ended, table.at, score(table.ruleset.points, rolls, standing, table.ended),
-                    opens_next(table.then, table.ended))
+                    opens_next(table.then, table.ended), *tracks_of(table))
 
 
 def tally_of(number: int, table: Table) -> Tally:
@@ -102,4 +124,4 @@ def tally_to_json(tally: Tally) -> dict[str, object]:
         "result": None if finished is None else {
             **ending_to_json(finished.ending), "ended_at": finished.at,
             "seconds": finished.at - tally.opened_at, "score": finished.score,
-            "opens_next": finished.opens_next}}
+            "opens_next": finished.opens_next, "tracks": tracks_to_json(finished.goal, finished.danger)}}

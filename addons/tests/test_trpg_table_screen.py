@@ -146,7 +146,16 @@ class Screen(unittest.TestCase):
         brin = text.index("    trpg-brin  #1 " + scenes.DOOR["text"])
         self.assertEqual(text[brin + 1], "        문을 찬다")
         self.assertEqual(shown[brin + 1]["ink"], "grey")
-        self.assertIn("    trpg-kiri  #2 " + scenes.LOCK["text"], text)
+        kiri = text.index("    trpg-kiri  #2 " + scenes.LOCK["text"])
+        # Under the round once it is counted, what it came to: the tracks, the hit points each failure
+        # cost, and the item a success found.
+        door, lock = (d.roll is not None and d.roll.success for d in table.declarations if d.round_no == 1)
+        came = [f"목표 +{int(door) * int(scenes.DOOR['gain']) + int(lock) * int(scenes.LOCK['gain'])}",
+                f"위험 +{int(not door) * int(scenes.DOOR['danger']) + int(not lock) * int(scenes.LOCK['danger'])}",
+                *([f"trpg-brin HP{scenes.DOOR['hp_delta']}"] if not door else []),
+                *([f"trpg-kiri HP{scenes.LOCK['hp_delta']}"] if not lock else []),
+                *([f"trpg-kiri {scenes.LOCK['item']}"] if lock else [])]
+        self.assertEqual(shown[kiri + 3], {"text": "    결과: " + "  ·  ".join(came), "ink": "cyan"})
         self.assertIn("  라운드 1", text)
         self.assertEqual(sum(str(line["text"]).startswith("        d20 ") for line in shown), 2)
         for declaration in (d for d in table.declarations if d.round_no == 1):

@@ -17,7 +17,7 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | [dos-machine](dos-machine/README.md) | Owns DOS tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
 | [candle-appraiser](candle-appraiser/README.md) | Produces Grade, Relation and Weights judgments through the host's Exact runner. | The worker retains judgment requests and results. The host validates them and settles the Candle ledger. |
 | [dos-world](dos-world/README.md) | Runs a homebrew DOS counter, accepts an optional action and emits guest-state and screen artifacts. | Owns its DOS/WASM machine inside its worker; replacement starts a new machine. |
-| [operator-quiz](operator-quiz/README.md) | Asks the operator multiple-choice questions written from granted Board and repository records, and grades each answer by its key. | Keeps sessions, keys and attempts in a log in its state folder; the host retains the read pages, exact outputs, questions and answers. |
+| [operator-quiz](operator-quiz/README.md) | Asks the operator multiple-choice and written questions from granted Board and repository records. A chosen answer is graded by its key, a written one by the `grade` output. | Keeps sessions, keys and attempts in a log in its state folder; the host retains the read pages, exact outputs, questions and answers. |
 | [camera](camera/README.md) | Offers a local preview for built-in and external cameras. | The browser owns the video. Patchbay carries preview requests and connection state. |
 | [webhook](webhook/README.md) | Exposes signed incoming events and a bound outbound HTTP action to Patchbay. | The host manages keys, signed receipts and HTTP delivery. Direct worker sends fail before effect. |
 

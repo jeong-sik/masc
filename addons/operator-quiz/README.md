@@ -1,11 +1,12 @@
 # Operator quiz
 
-This package asks the operator multiple-choice questions written from the
-workspace's own records: Board posts and comments, and files under a
+This package asks the operator multiple-choice and written questions from
+the workspace's own records: Board posts and comments, and files under a
 `repository` grant's paths. A Schedule sends `compose`; the package then asks
 the host for what it needs, one host request at a time (`read_records`,
 `read_file`, `read_result`, `exact_output author`, `ask`), and the question
-appears in Approvals. The answer is graded by its key on arrival.
+appears in Approvals. A chosen answer is graded by its key on arrival; a
+written answer is graded by the `grade` output.
 
 Every fact lives in one strict log in the installation's state folder,
 `operator-quiz/log.jsonl`, with the request bodies and read results it names

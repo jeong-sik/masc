@@ -53,7 +53,7 @@ def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> di
 # The schema names no pattern: the host reads an action schema only in the keywords it can check
 # (lib/lane_addon/lane_addon_action.ml schema_keys), and refuses the worker otherwise. The table
 # reads the id itself (designs.proposal_id_of) and says what is wrong with one.
-PROPOSAL: dict[str, object] = {"type": "string", "minLength": 3,
+PROPOSAL: dict[str, object] = {"type": "string",
                                "description": f"A proposal's id as {TABLE} lists it under design, such as 4-2"}
 _SPAN = _closed({"low": {"type": "integer"}, "high": {"type": "integer"}}, ("low", "high"))
 _STEPS: dict[str, object] = {"type": "integer", "minimum": 1}

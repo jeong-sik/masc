@@ -26,7 +26,6 @@ FOLDER = "designs"
 DIGITS = 9
 _NUMBER = f"[1-9][0-9]{{0,{DIGITS - 1}}}"
 # How an id is written: the campaign's number, then the proposal's place, each from 1.
-ID_PATTERN = f"{_NUMBER}-{_NUMBER}"
 _ID = re.compile(f"({_NUMBER})-({_NUMBER})")
 
 

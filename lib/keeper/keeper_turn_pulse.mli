@@ -112,9 +112,9 @@ val seed_all_from_decision_logs : ?now:float -> config:Workspace.config -> unit 
 (** One line of a decision log's tail, as {!read_decision_logs} hands it to
     its reader. *)
 type tail_line =
-  | Unparsable_line  (** Not JSON. *)
-  | Row of { json : Yojson.Safe.t; at : float option }
-      (** [at] is the row's [ts_unix], when it has one. *)
+  | Unparsable_line  (** Not a JSON object. *)
+  | Row of { fields : (string * Yojson.Safe.t) list; at : float option }
+      (** A JSON object's fields. [at] is its [ts_unix], when it has one. *)
 
 val read_decision_logs :
   site:string ->
@@ -128,7 +128,8 @@ val read_decision_logs :
     missing or was read whole, the way the seed reads them: from each file's
     end, at most 4 MiB and 10,000 lines, until a row older than
     [window_start]. [item] sees every line in the window newest first; a row
-    stamped after [now] is skipped. The answer is when the reading is known
+    stamped after [now] is skipped, and so is a last line still being
+    appended. The answer is when the reading is known
     from (as for the seed's [known_since]) and the items newest first. A log
     that exists but cannot be read is [Error]; [site] names the reader in the
     read-error record. *)

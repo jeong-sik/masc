@@ -210,11 +210,12 @@ type sample =
 
 (* Every decision row carries [ts_unix]. A row of any event shows the log was
    being written at that time. *)
-let row_time json =
-  match Yojson.Safe.Util.member "ts_unix" json with
-  | `Float f when Float.is_finite f -> Some f
-  | `Int i -> Some (Float.of_int i)
-  | _ -> None
+let row_time_of_fields fields =
+  match List.assoc_opt "ts_unix" fields with
+  | Some (`Float f) when Float.is_finite f -> Some f
+  | Some (`Int i) -> Some (Float.of_int i)
+  | Some (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) | None ->
+    None
 ;;
 
 (* The turn ref the turn log keys an [Opened] line by: the decision row's
@@ -230,7 +231,7 @@ let turn_ref_of_row json =
    pulse, so both seed it. [cause] is [None] for a row that names no lane,
    which is read past, and [Some None] for a turn whose retained records
    cannot name its cause, which counts as unknown. *)
-let sample_of_row ~schedule_of_turn json =
+let sample_of_row ~schedule_of_turn ~at json =
   let autonomous_cause () =
     let open Keeper_world_observation in
     match Option.bind (Json_util.get_string json "channel") channel_of_string with
@@ -274,8 +275,8 @@ let sample_of_row ~schedule_of_turn json =
        | None -> None)
     | None -> None
   in
-  match Json_util.get_string json "event", row_time json, outcome, cause with
-  | Some "turn", Some at, Some outcome, Some cause -> Some { at; outcome; cause }
+  match Json_util.get_string json "event", outcome, cause with
+  | Some "turn", Some outcome, Some cause -> Some { at; outcome; cause }
   | _ -> None
 ;;
 
@@ -288,9 +289,9 @@ let seed_tail_max_lines = 10_000
 
 (* One line of a decision log's tail, as the walk hands it to a reader. *)
 type tail_line =
-  | Unparsable_line  (** Not JSON. *)
-  | Row of { json : Yojson.Safe.t; at : float option }
-      (** [at] is the row's [ts_unix], when it has one. *)
+  | Unparsable_line  (** Not a JSON object. *)
+  | Row of { fields : (string * Yojson.Safe.t) list; at : float option }
+      (** A JSON object's fields. [at] is its [ts_unix], when it has one. *)
 
 (* A missing log reads as an empty file read whole. *)
 type 'a tail_reading =
@@ -324,8 +325,14 @@ let read_tail ~site ~item ~now ~window_start path =
   | Error exn_class ->
     Keeper_memory_recall.record_memory_recall_read_error ~site path exn_class;
     Error exn_class
-  | Ok { lines; completion = _; from_file_start } ->
-    (* [lines] runs oldest to newest; walk it newest first. *)
+  | Ok { lines; completion; from_file_start } ->
+    (* [lines] runs oldest to newest; walk it newest first. A last line still
+       being appended is not a row yet, so it is not read. *)
+    let newest_first =
+      match completion, List.rev lines with
+      | Keeper_memory_recall.Complete, newest_first -> newest_first
+      | Keeper_memory_recall.Partial_last_line, (_ :: older | ([] as older)) -> older
+    in
     let keep items line =
       match item line with
       | Some value -> value :: items
@@ -337,19 +344,21 @@ let read_tail ~site ~item ~now ~window_start path =
             { items = List.rev items; oldest_row; whole_file = from_file_start }
         | line :: rest ->
           (match Yojson.Safe.from_string line with
-           | exception _ -> collect (keep items Unparsable_line) oldest_row rest
-           | json ->
-             (match row_time json with
-              | None -> collect (keep items (Row { json; at = None })) oldest_row rest
+           | exception Yojson.Json_error _ -> collect (keep items Unparsable_line) oldest_row rest
+           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+             collect (keep items Unparsable_line) oldest_row rest
+           | `Assoc fields ->
+             (match row_time_of_fields fields with
+              | None -> collect (keep items (Row { fields; at = None })) oldest_row rest
               | Some at when at > now -> collect items oldest_row rest
               | Some at when at < window_start -> Reaches_window_start (List.rev items)
               | Some at ->
                 collect
-                  (keep items (Row { json; at = Some at }))
+                  (keep items (Row { fields; at = Some at }))
                   (earliest oldest_row (Some at))
                   rest))
     in
-    Ok (collect [] None (List.rev lines))
+    Ok (collect [] None newest_first)
 ;;
 
 let pulse_of_samples ~known_since samples =
@@ -446,7 +455,7 @@ let read_seed ~now ~config ~keeper_name =
   let schedule_of_turn turn_ref = Hashtbl.find_opt (Lazy.force schedules) turn_ref in
   let item = function
     | Unparsable_line | Row { at = None; _ } -> None
-    | Row { json; at = Some _ } -> sample_of_row ~schedule_of_turn json
+    | Row { fields; at = Some at } -> sample_of_row ~schedule_of_turn ~at (`Assoc fields)
   in
   match
     read_decision_logs ~site:"keeper_turn_pulse_seed" ~item ~now ~window_start ~config

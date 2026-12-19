@@ -388,6 +388,7 @@ type materialized_config =
   ; typesafeai : Runtime_schema.typesafeai
   ; browser : Browser_configuration.t
   ; machines : Machine_configuration.t
+  ; codex_walk_exec_globals : string list
   ; media_readers : Runtime_schema.media_reader_decl list
   ; admission_allowances : Llm_provider.Provider_admission.published_allowances
       (** One agreed allowance per provider account, published to provider
@@ -713,6 +714,7 @@ let materialize_config
     ; typesafeai = cfg.typesafeai
     ; browser = cfg.browser
     ; machines = cfg.machines
+    ; codex_walk_exec_globals = cfg.codex_walk_exec_globals
     ; media_readers = cfg.media_readers
     ; admission_allowances
     ; official_client_seats
@@ -808,6 +810,7 @@ type loaded_state =
   ; lanes : Runtime_lane.t list
   ; browser : Browser_configuration.t option
   ; machines : Machine_configuration.t option
+  ; codex_walk_exec_globals : string list option
   ; media_readers : Runtime_schema.media_reader_decl list option
   ; lsp_servers : (string * (string * string list)) list
   ; config_path : string option
@@ -834,6 +837,7 @@ let empty_loaded_state : loaded_state =
   ; lanes = []
   ; browser = None
   ; machines = None
+  ; codex_walk_exec_globals = None
   ; media_readers = None
   ; lsp_servers = []
   ; config_path = None
@@ -1137,6 +1141,7 @@ let set_loaded
     ; lanes = loaded.lanes
     ; browser = Some loaded.browser
     ; machines = Some loaded.machines
+    ; codex_walk_exec_globals = Some loaded.codex_walk_exec_globals
     ; media_readers = Some loaded.media_readers
     ; lsp_servers = loaded.lsp_servers
     ; config_path = Some config_path
@@ -1461,6 +1466,7 @@ let is_multi_account () = Runtime_account_access.is_multi_account ()
 let runtime_state () = Atomic.get loaded_state_ref
 let browser_configuration () = (runtime_state ()).browser
 let machine_configuration () = (runtime_state ()).machines
+let codex_walk_exec_globals () = (runtime_state ()).codex_walk_exec_globals
 let media_reader_declarations () = (runtime_state ()).media_readers
 let source_config () = (runtime_state ()).source_config
 let turned_off_ids () = (runtime_state ()).turned_off_ids

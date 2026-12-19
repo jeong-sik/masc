@@ -4292,6 +4292,7 @@
 
 (include stanzas/test_runtime_media_reader_publication.inc)
 (include stanzas/test_runtime_toml_wrong_typed_keys.inc)
+(include stanzas/test_runtime_toml_codex_walks.inc)
 
 (test
  (name test_keeper_remote_ssh_profile)

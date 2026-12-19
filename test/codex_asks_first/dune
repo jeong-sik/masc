@@ -19,6 +19,8 @@
   eio
   eio_main
   masc.codex_asks_first_measure
+  masc.config
   masc.runtime
   masc_test_deps
+  otoml
   unix))

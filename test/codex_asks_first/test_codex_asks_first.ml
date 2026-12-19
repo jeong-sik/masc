@@ -22,26 +22,23 @@ let codex_cli_variable = "MASC_TEST_CODEX_CLI"
 let code_mode_model = "gpt-6.2-sol"
 let top_level_model = "gpt-5.5"
 
-(* The global names of [exec] in codex-cli 0.179.0: the record the judgement
-   compares a measurement with (RFC §3.4, §4.4 item 7). A server reads its
-   record from operator configuration; this suite carries the one for the
-   executable the test workflow installs. *)
-let exec_globals_of_codex_cli_0_179_0 =
-  [ "ALL_TOOLS"; "AggregateError"; "Array"; "ArrayBuffer"; "AsyncDisposableStack"
-  ; "BigInt"; "BigInt64Array"; "BigUint64Array"; "Boolean"; "DataView"; "Date"
-  ; "DisposableStack"; "Error"; "EvalError"; "FinalizationRegistry"; "Float16Array"
-  ; "Float32Array"; "Float64Array"; "Function"; "Infinity"; "Int16Array"
-  ; "Int32Array"; "Int8Array"; "Intl"; "Iterator"; "JSON"; "Map"; "Math"; "NaN"
-  ; "Number"; "Object"; "Promise"; "Proxy"; "RangeError"; "ReferenceError"
-  ; "Reflect"; "RegExp"; "Set"; "String"; "SuppressedError"; "Symbol"
-  ; "SyntaxError"; "TypeError"; "URIError"; "Uint16Array"; "Uint32Array"
-  ; "Uint8Array"; "Uint8ClampedArray"; "WeakMap"; "WeakRef"; "WeakSet"
-  ; "as_settled"; "audio"; "clearTimeout"; "content"; "decodeURI"
-  ; "decodeURIComponent"; "encodeURI"; "encodeURIComponent"; "escape"; "eval"
-  ; "exit"; "generatedImage"; "globalThis"; "image"; "isFinite"; "isNaN"; "load"
-  ; "notify"; "parseFloat"; "parseInt"; "setTimeout"; "store"; "stream_settled"
-  ; "text"; "tools"; "undefined"; "unescape"; "yield_control"
-  ]
+(* The global names of [exec] the judgement compares a measurement with (RFC
+   §3.4, §4.4 item 7): the list of the runtime.toml this build carries, which
+   a server reads when its workspace's file records none. They were read from
+   the Codex the test workflow installs, so a workflow that installs another
+   Codex fails here until the list is read again. *)
+let recorded_exec_globals () =
+  match
+    Runtime_toml_codex_walks.parse_exec_globals
+      ~shipped:Shipped_runtime_toml.document
+      (Otoml.Parser.from_string "")
+  with
+  | Ok names -> names
+  | Error errors ->
+    fail
+      ("this build's exec_globals did not load: "
+       ^ String.concat "; "
+           (List.map (fun (error : Runtime_toml_base.parse_error) -> error.message) errors))
 ;;
 
 (* A directory of this test's own, entered by its user alone. Everything in
@@ -114,7 +111,7 @@ let judged model =
         match measured with
         | Error detail -> fail ("the measurement did not finish: " ^ detail)
         | Ok observation ->
-          Judge.admit ~recorded_exec_globals:exec_globals_of_codex_cli_0_179_0 observation))
+          Judge.admit ~recorded_exec_globals:(recorded_exec_globals ()) observation))
 ;;
 
 let refusals_to_string refusals =

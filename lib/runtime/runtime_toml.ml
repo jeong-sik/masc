@@ -1002,6 +1002,9 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     |> Result.map_error (fun message -> error (Ns.key Ns.Machines) message) in
   let operator_keeper_readers_result = Runtime_keeper_readers.parse toml
     |> Result.map_error (fun message -> error (Ns.key Ns.Keeper_readers) message) in
+  let codex_walk_exec_globals_result =
+    Runtime_toml_codex_walks.parse_exec_globals ~shipped:Shipped_runtime_toml.document toml
+  in
   let errs = function Ok _ -> [] | Error errs -> errs in
   let all_errors =
     errs obsolete_namespaces_result
@@ -1020,6 +1023,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     @ errs browser_result
     @ errs machines_result
     @ errs operator_keeper_readers_result
+    @ errs codex_walk_exec_globals_result
   in
   if all_errors <> []
   then Error all_errors
@@ -1068,6 +1072,11 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     in
     let browser = extract_after_all_errors_guard ~label:(Ns.key Ns.Browser) browser_result in
     let machines = extract_after_all_errors_guard ~label:(Ns.key Ns.Machines) machines_result in
+    let codex_walk_exec_globals =
+      extract_after_all_errors_guard
+        ~label:(Ns.key Ns.Codex_walks)
+        codex_walk_exec_globals_result
+    in
     let typesafeai = extract_after_all_errors_guard ~label:(Ns.(key Typesafeai)) typesafeai_result in
     let operator_keeper_readers =
       extract_after_all_errors_guard ~label:(Ns.key Ns.Keeper_readers) operator_keeper_readers_result
@@ -1091,6 +1100,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       ; operator_keeper_readers
       ; browser
       ; machines
+      ; codex_walk_exec_globals
       }
     in
     (* Cross-table Gates: whether a declaration can take effect depends on

@@ -724,6 +724,12 @@ type config =
     (** Browser backend paths and per-lane activity from the same TOML snapshot. *)
   ; machines : Machine_configuration.t
     (** MSX and DOS activity from the same TOML snapshot. *)
+  ; codex_walk_exec_globals : string list
+    (** [\[codex_walks\]] [exec_globals] -- the global names of Codex's
+        script runner recorded for the installed Codex. A file that leaves
+        the key out, or the whole table, takes the list of the runtime.toml
+        the binary carries (see
+        {!Runtime_toml_codex_walks.parse_exec_globals}). *)
   ; typesafeai : typesafeai
     (** [\[typesafeai\]] -- see {!typesafeai}. A key the table leaves out, or
         the whole table, is the value of the runtime.toml the binary carries

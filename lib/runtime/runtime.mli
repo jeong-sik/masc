@@ -844,6 +844,11 @@ val machine_configuration : unit -> Machine_configuration.t option
 (** Activity from the same atomic published configuration as Runtime. [None]
     means no valid configuration is currently published. *)
 
+val codex_walk_exec_globals : unit -> string list option
+(** The global names of Codex's script runner recorded in [[codex_walks]],
+    from the same published configuration. [None] means no valid
+    configuration is currently published. *)
+
 val media_reader_declarations : unit -> Runtime_schema.media_reader_decl list option
 
 (** The parsed configuration that {!set_loaded} materialized the active runtime

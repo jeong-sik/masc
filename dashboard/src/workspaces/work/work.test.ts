@@ -1,6 +1,6 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { html } from '../../lib/html'
-import { fireEvent, within } from '@testing-library/react'
+import { act, fireEvent, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -34,7 +34,7 @@ import * as observerModule from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
-import { shellToasts } from '../../shell/shell-state'
+import { shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { mapRelayCandleTabLedger } from '../../api/candle-relay'
 import {
@@ -3551,6 +3551,19 @@ describe('workspaces/work', () => {
     execItem.click()
     await flushUi()
     expect(phaseTrigger.textContent).toContain('단계: Executing (1)')
+    // A phone leaves the search more room: the prefix stays for a screen reader only.
+    const prefix = () => [...phaseTrigger.querySelectorAll('span')].find((span) => span.textContent === '단계: ')!
+    expect(prefix().classList.contains('sr-only')).toBe(false)
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 428 })
+      const trigger = container.querySelector<HTMLButtonElement>('[data-testid="goals-phase-filter"]')!
+      const phonePrefix = [...trigger.querySelectorAll('span')].find((span) => span.textContent === '단계: ')!
+      expect(phonePrefix.classList.contains('sr-only')).toBe(true)
+      expect(trigger.textContent).toContain('단계: Executing (1)')
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
 
     // Secondary Goal detail actions folded into ⋯ PopoverMenu
     const actionsTrigger = container.querySelector<HTMLButtonElement>('[data-testid="goal-detail-actions"]')!

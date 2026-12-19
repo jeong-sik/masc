@@ -910,7 +910,7 @@ export function GoalsTab(props: GoalsTabProps) {
       <div className="wk-filter-bar">
         <div className=${mobile ? 'list-head-row' : 'wk-filter-row'}>
           <${PopoverMenu}
-            triggerLabel=${`단계: ${phaseFilterLabel(phaseFilter)} (${goalCountsKnown ? phaseCounts[phaseFilter] : '—'}) ▾`}
+            triggerLabel=${html`<span className=${mobile ? 'sr-only' : undefined}>단계: </span>${phaseFilterLabel(phaseFilter)} (${goalCountsKnown ? phaseCounts[phaseFilter] : '—'}) ▾`}
             triggerClassName="btn-ghost"
             triggerTestId="goals-phase-filter"
             popoverTestId="goals-phase-filter-menu"

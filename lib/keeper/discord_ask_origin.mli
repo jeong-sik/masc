@@ -37,5 +37,5 @@ val equal : t -> t -> bool
 val to_yojson : t -> Yojson.Safe.t
 
 val of_yojson : Yojson.Safe.t -> (t, string) result
-(** Reads only what {!to_yojson} writes. An unknown kind or a blank user id
-    is an error. *)
+(** Reads only what {!to_yojson} writes. An unknown kind, a missing, extra or
+    repeated field, or a blank user id is an error. *)

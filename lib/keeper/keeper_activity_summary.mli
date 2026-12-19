@@ -62,6 +62,10 @@ type t =
   ; attention : attention list  (** Most calls first. *)
   ; truncated : bool  (** As {!Keeper_tool_call_view.window}. *)
   ; ledger_from : float option  (** As {!Keeper_tool_call_view.window}. *)
+  ; counted_from : float
+        (** Where the counting starts: the oldest row read when the window was
+            cut, else the later of [from_] and [ledger_from], at most [until].
+            [[counted_from, until)] is the period the counts are of. *)
   }
 
 val calls : Keeper_tool_call_view.row list -> Keeper_tool_call_view.row list

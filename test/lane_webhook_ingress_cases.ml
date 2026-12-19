@@ -775,13 +775,37 @@ sources=[]
       let status, body = mine (calls target) worker in
       check int "owner reads call summaries" 200 status;
       let rows = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "entries" |> to_list) in
-      match rows with
+      (match rows with
       | [`Assoc fields] ->
           check (list string) "only summary fields cross the account boundary"
             ["duration_ms"; "outcome"; "task_id"; "tool"; "ts"] (List.sort String.compare (List.map fst fields));
           check bool "owner can follow the task" true (List.assoc "task_id" fields = `String "task-personal");
           check bool "outcome of the call" true (List.assoc "outcome" fields = `String "succeeded")
       | _ -> fail "expected one personal tool summary");
+      (* A period reads that period's calls and says whether it held more. *)
+      Keeper_tool_call_log.log_call ~keeper_name:target ~tool_name:"github_get_pr_info"
+        ~input:(`Assoc []) ~output_text:"second" ~wire_outcome:Tool_result.Ok ~duration_ms:4. ();
+      Keeper_tool_call_log.flush_now ();
+      let until = Printf.sprintf "%.0f" (Unix.gettimeofday () +. 60.) in
+      let period ?(limit = "50") from until =
+        let status, body =
+          mine ("/calls?keeper=" ^ target ^ "&limit=" ^ limit ^ "&from=" ^ from ^ "&until=" ^ until) worker in
+        check int "owner reads a period" 200 status;
+        let json = Yojson.Safe.from_string body in
+        Yojson.Safe.Util.(member "entries" json |> to_list |> List.length,
+                          member "window" json |> member "truncated" |> to_bool) in
+      check (pair int bool) "the period holding both calls" (2, false) (period "0" until);
+      check (pair int bool) "the limit keeps the newest and says the cut" (1, true) (period ~limit:"1" "0" until);
+      check (pair int bool) "a period before the calls" (0, false) (period "0" "1");
+      check int "a period does not open another Keeper" 403
+        (fst (mine ("/calls?keeper=" ^ stranger ^ "&limit=50&from=0&until=" ^ until) worker));
+      List.iter (fun query ->
+        let status, body = mine (calls target ^ query) worker in
+        check int ("period refused: " ^ query) 400 status;
+        check string ("refusal code: " ^ query) "invalid_activity_window"
+          Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "code" |> to_string))
+        [ "&from=1"; "&until=1"; "&from=5&until=1" ];
+      check int "a repeated bound is refused" 400 (fst (mine (calls target ^ "&from=1&from=2&until=3") worker)));
     if protocol = Config.Masc_v1 then check_gate_scope ~base_path ~fx ~send ~target ~stranger;
     check int "a different signed body with the same delivery ID conflicts" 409
       (fst (post ~key:rotated (body_for protocol id "{}")));

@@ -78,6 +78,7 @@ let to_json summary =
     ; "calls_outside_turns", `Int summary.calls_outside_turns
     ; "truncated", `Bool summary.truncated
     ; "ledger_from", float_or_null summary.ledger_from
+    ; "counted_from", `Float summary.counted_from
     ; "turns", `List (List.map turn_json summary.turns)
     ; "attention", `List (List.map attention_json summary.attention)
     ]

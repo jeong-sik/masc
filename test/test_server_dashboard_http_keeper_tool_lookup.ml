@@ -220,6 +220,43 @@ let test_ambiguity_and_invalid_query () =
     Alcotest.(check bool) "absent identity leaves recent route in charge" true
       (Keeper_tool_calls.keeper_tool_call_lookup_response ~config ~keeper_name:"editor" req = None))
 
+let test_a_period_reads_its_calls () =
+  with_workspace (fun _env _sw state config store ->
+    (* The recent list and a period read the process ledger, not a handle. *)
+    Keeper_tool_call_log.init ~base_path:config.Workspace.base_path ();
+    Fun.protect ~finally:Keeper_tool_call_log.reset_for_testing @@ fun () ->
+    List.iter (fun (keeper, id, ts) -> append store (row ~keeper ~execution_id:id ~ts ~output:id))
+      [ "editor", "before", 4.; "editor", "start", 5.; "editor", "inside", 7.
+      ; "peer", "peer", 7.; "editor", "end", 10. ];
+    let read query = get state ("/api/v1/keepers/editor/tool-calls?" ^ query) in
+    let ids body = body |> member "entries" |> to_list |> List.map (fun e -> e |> member "execution_id" |> to_string) in
+    let status, body = read "from=5&until=10" in
+    Alcotest.(check int) "period answered" 200 status;
+    (* The start is in, the end is out, and another Keeper's call is not this Keeper's. *)
+    Alcotest.(check (list string)) "calls of the period, oldest first" [ "start"; "inside" ] (ids body);
+    Alcotest.(check bool) "nothing left out" false (body |> member "window" |> member "truncated" |> to_bool);
+    let status, body = read "from=0&until=11&limit=1" in
+    Alcotest.(check int) "limited period answered" 200 status;
+    Alcotest.(check (list string)) "the newest call is kept" [ "end" ] (ids body);
+    Alcotest.(check bool) "the cut is said" true (body |> member "window" |> member "truncated" |> to_bool);
+    let _, recent = read "limit=50" in
+    Alcotest.(check bool) "the recent list carries no period" true (recent |> member "window" = `Null);
+    (* A gap logged now lost no call of the period [5, 10); a period that
+       holds it still answers the gap. *)
+    Telemetry_coverage_gap.record ~masc_root:(Workspace.masc_dir config)
+      ~source:"tool_call_io" ~producer:"period-test" ~durable_store:"tool-calls"
+      ~dashboard_surface:"/api/v1/keepers/:name/tool-calls" ~stale_reason:"test-gap"
+      ~keeper_name:"editor" ();
+    let health query = read query |> snd |> member "health" |> to_string in
+    Alcotest.(check bool) "a later gap is not the period's" true (health "from=5&until=10" <> "coverage_gap");
+    Alcotest.(check string) "a gap in the period stands" "coverage_gap"
+      (health (Printf.sprintf "from=5&until=%.0f" (Unix.gettimeofday () +. 60.)));
+    List.iter (fun query ->
+      let status, body = read query in
+      Alcotest.(check int) query 400 status;
+      Alcotest.(check string) query "invalid_activity_window" (body |> member "code" |> to_string))
+      [ "from=5"; "until=10"; "from=10&until=5"; "from=-1&until=5"; "from=a&until=5" ])
+
 let test_store_failure_is_unavailable () =
   with_workspace (fun _env _sw state _config store ->
     let ledger = Dated_jsonl.base_dir store in
@@ -378,6 +415,7 @@ let () =
       [ Alcotest.test_case "old edit survives tail and peer traffic" `Quick test_old_edit_and_peer_identity
       ; Alcotest.test_case "batch keeps old exact rows and ambiguity" `Quick test_batch_uses_exact_index_and_keeps_ambiguity
       ; Alcotest.test_case "ambiguity and invalid query are rejected" `Quick test_ambiguity_and_invalid_query
+      ; Alcotest.test_case "a period reads its calls" `Quick test_a_period_reads_its_calls
       ; Alcotest.test_case "storage failure remains unavailable" `Quick test_store_failure_is_unavailable
       ; Alcotest.test_case "raw I/O requires an Admin token" `Quick test_raw_io_routes_require_admin
       ; Alcotest.test_case "the chat history body is encoded on the CPU executor" `Quick

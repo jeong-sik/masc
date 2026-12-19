@@ -103,6 +103,7 @@ function network(options: {
   const calls: string[] = []
   const limits: number[] = []
   const originals: string[] = []
+  const periods: string[] = []
   const instance = { id: 'one' }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
@@ -149,6 +150,16 @@ function network(options: {
       limits.push(Number(url.searchParams.get('limit')))
       if (options.hold) await options.hold
       if (keeper === 'offline') return Response.json({ error: 'unavailable' }, { status: 503 })
+      const from = url.searchParams.get('from')
+      const until = url.searchParams.get('until')
+      if (from !== null && until !== null) {
+        // A period read answers only the period's rows and says whether it cut any.
+        periods.push(`${keeper}:${from}-${until}`)
+        return Response.json({ keeper, health: 'ok', window: { truncated: false }, entries: [
+          { record_kind: 'tool_call', keeper, tool: 'github_get_pr_info', ts: Number(from) + 1,
+            execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
+        ] })
+      }
       return Response.json({
         keeper, health: 'ok', entries: [
           { record_kind: 'tool_call', keeper, tool: 'github_get_pr_info', ts: keeper === 'studio' ? 300 : 100,
@@ -169,7 +180,7 @@ function network(options: {
     }
     return Response.json({ keepers: [], rows: [], messages: [], has_more: false })
   }))
-  return { calls, originals, instance, limits }
+  return { calls, originals, instance, limits, periods }
 }
 
 describe('Keeper workspace connector timeline', () => {
@@ -194,6 +205,64 @@ describe('Keeper workspace connector timeline', () => {
     resetObserverStateForTests()
     resetAuthStateForTests()
     resetRouterForTests()
+  })
+
+  const summaryAnswer = (url: URL) => {
+    if (!url.pathname.endsWith('/activity-summary')) return undefined
+    const keeper = url.pathname.split('/').at(-2)!
+    const calls = keeper === 'studio' ? 1 : 0
+    return Response.json({ keeper, from: Number(url.searchParams.get('from')), until: Number(url.searchParams.get('until')),
+      calls, calls_outside_turns: calls, truncated: false, ledger_from: 0,
+      counted_from: Number(url.searchParams.get('from')), turns: [], attention: [] })
+  }
+
+  it('narrows the timeline to the Keeper and period a summary names', async () => {
+    const { periods } = network({ extra: summaryAnswer })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    fireEvent.click(view.getByRole('button', { name: '요약' }))
+    const studio = await view.findByRole('button', { name: 'studio' })
+    expect(studio.closest('.as-keeper')).not.toBeNull()
+    fireEvent.click(studio)
+    const period = await view.findByRole('button', { name: /~ .+ 필터 해제$/ })
+    expect(view.getByRole('button', { name: 'studio 필터 해제' })).toBeTruthy()
+    // The newest rows are stamped in 1970; the summary counted the last hour.
+    // The period's own row comes from a period read, not from those rows.
+    await waitFor(() => expect(periods.some(read => read.startsWith('studio:'))).toBe(true))
+    const [from, until] = periods.find(read => read.startsWith('studio:'))!.slice('studio:'.length).split('-').map(Number)
+    expect(until! - from!).toBe(3600)
+    expect(await view.findByText('#1 · studio revision')).toBeTruthy()
+    fireEvent.click(period)
+    expect(await view.findByText('#1 · studio revision')).toBeTruthy()
+  })
+
+  it('lets a summary period replace the day and hour picks, and a later pick replace the period', async () => {
+    window.localStorage.setItem(timelinePreferenceKey(authSession.value)!, JSON.stringify({
+      compact: false, webhooks: 'hidden', filters: { from: '2026-01-01', to: '2026-01-02', hour: 3 },
+    }))
+    network({ extra: summaryAnswer })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByRole('button', { name: /^03:00.* 필터 해제$/ })
+    fireEvent.click(view.getByRole('button', { name: '요약' }))
+    fireEvent.click(await view.findByRole('button', { name: 'studio' }))
+    const period = { name: /~ .+ 필터 해제$/ }
+    await view.findByRole('button', period)
+    expect(view.queryByRole('button', { name: /^2026-01-01 – 2026-01-02 필터 해제$/ })).toBeNull()
+    expect(view.queryByRole('button', { name: /^03:00.* 필터 해제$/ })).toBeNull()
+    const dates = view.getByRole('button', { name: /^기간/ })
+    // The picker counts the period with the day and hour picks.
+    expect(dates.textContent).toMatch(/기간\s*1/)
+    fireEvent.click(dates)
+    fireEvent.click(view.getByRole('button', { name: '최근 30일' }))
+    expect(view.queryByRole('button', period)).toBeNull()
+    // The summary stays open after a hand-off.
+    fireEvent.click(view.getByRole('button', { name: 'studio' }))
+    await view.findByRole('button', period)
+    fireEvent.click(view.getByRole('button', { name: /^기간/ }))
+    fireEvent.click(view.getByRole('button', { name: '전체' }))
+    expect(view.queryByRole('button', period)).toBeNull()
   })
 
   it('joins resolved and open Asks by the event time and submits the displayed identities exactly once', async () => {
@@ -1063,6 +1132,49 @@ describe('Keeper workspace connector timeline', () => {
     expect(paths).toContain('/api/v1/external-activity/mine/gate')
     expect(paths).not.toContain('/api/v1/external-activity/decisions')
     expect(paths).toContain('/api/v1/external-activity/mine/decisions')
+  })
+
+  it('reads a summary period of a person\'s own Keeper from the server', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'me', role: 'worker' })
+    const reads: string[] = []
+    network({ extra: url => {
+      const op = url.searchParams.get('operationName')
+      if (op === 'PersonalKeepersWireListQuery') return Response.json({ data: { personalKeepers: [
+        { engineName: 'engine-01', keeperId: 'mine', runtimeId: null, readers: 'OWNER_ONLY' },
+      ] } })
+      if (op === 'KeeperIdentityConnectionsQuery') return Response.json({ data: { keeperIdentityConnections: [
+        { keeper: 'engine-01', connections: [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] },
+      ] } })
+      if (url.pathname === '/api/v1/external-activity/mine') return activityPage([])
+      if (url.pathname.endsWith('/activity-summary')) return Response.json({
+        keeper: url.pathname.split('/').at(-2), from: Number(url.searchParams.get('from')),
+        until: Number(url.searchParams.get('until')), calls: 1, calls_outside_turns: 1, truncated: false,
+        ledger_from: 0, counted_from: Number(url.searchParams.get('from')), turns: [], attention: [],
+      })
+      if (url.pathname === '/api/v1/external-activity/mine/calls') {
+        reads.push(url.search)
+        const from = url.searchParams.get('from')
+        // The newest call is from 1970; only a period read answers a call of the period.
+        return Response.json({
+          schema: 'masc.personal_tool_activity.v1', health: 'ok', scanned: 1, keeper: url.searchParams.get('keeper'),
+          entries: [{ tool: 'github_get_pr_info', ts: from ? Number(from) + 1 : 200, duration_ms: 0, task_id: null, outcome: 'succeeded' }],
+          ...(from && { window: { from: Number(from), until: Number(url.searchParams.get('until')), truncated: false } }),
+        })
+      }
+      return undefined
+    } })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('PR 조회')
+    fireEvent.click(view.getByRole('button', { name: '요약' }))
+    const keeper = await view.findByRole('button', { name: 'mine' })
+    expect(keeper.closest('.as-keeper')).not.toBeNull()
+    fireEvent.click(keeper)
+    await waitFor(() => expect(reads.some(search => search.includes('&from='))).toBe(true))
+    const asked = new URLSearchParams(reads.find(search => search.includes('&from='))!)
+    expect(asked.get('keeper')).toBe('engine-01')
+    expect(Number(asked.get('until')) - Number(asked.get('from'))).toBe(3600)
+    expect(await view.findByText('PR 조회')).toBeTruthy()
   })
 
   it('groups an identity Gate by an exact visible projection without inspecting private input', async () => {

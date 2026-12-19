@@ -11,6 +11,22 @@ let tool_call_entries ~keeper_name ~limit =
     (Keeper_tool_call_log.read_recent ~keeper_name ~n:limit ())
 ;;
 
+let tool_call_window ~keeper_name ~from ~until ~limit =
+  Result.map
+    (fun (window : Keeper_tool_call_index.window) ->
+      { window with entries = List.map Keeper_tool_definition_source.annotate_row window.entries })
+    (Keeper_tool_call_log.read_between ~keeper_name ~from ~until ~limit ())
+;;
+
+let window_json ~from ~until (window : Keeper_tool_call_index.window) =
+  `Assoc
+    [ "from", `Float from
+    ; "until", `Float until
+    ; "truncated", `Bool window.truncated
+    ; "ledger_from", Json_util.float_opt_to_json window.ledger_from
+    ]
+;;
+
 let keeper_tool_call_lookup_response ~config ~keeper_name req =
   let query = Uri.query (Uri.of_string req.Httpun.Request.target) in
   let execution_parameters =
@@ -177,6 +193,20 @@ let handle_calls_get state req reqd name =
         ~default:Keeper_tool_call_view.default_limit
       |> max 1 |> min Keeper_tool_call_view.max_limit
     in
+    (* A period names both bounds; with neither, the route answers the most
+       recent calls as before. *)
+    let period =
+      match Server_utils.query_param req "from", Server_utils.query_param req "until" with
+      | None, None -> Ok None
+      | Some _, _ | _, Some _ -> Result.map Option.some (Server_utils.unix_window req)
+    in
+    match period with
+    | Error detail ->
+      let code = Server_refusal.Code.(Keeper_read Invalid_activity_window) in
+      Http.Response.json_value ~status:(Server_refusal.Code.default_status code) ~compress:true ~request:req
+        (Server_refusal.json ~code detail)
+        reqd
+    | Ok period ->
     let config = (Mcp_server.workspace_config state) in
     let masc_root = Workspace.masc_dir config in
     (* The durable index selects this Keeper before limiting rows. A fleet
@@ -185,11 +215,20 @@ let handle_calls_get state req reqd name =
        order and row annotation from the existing response contract. *)
     let status, json =
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            match tool_call_entries ~keeper_name:name ~limit with
+            let read =
+              match period with
+              | None -> Result.map (fun entries -> entries, []) (tool_call_entries ~keeper_name:name ~limit)
+              | Some (from, until) ->
+                Result.map
+                  (fun (window : Keeper_tool_call_index.window) ->
+                    window.entries, [ "window", window_json ~from ~until window ])
+                  (tool_call_window ~keeper_name:name ~from ~until ~limit)
+            in
+            match read with
             | Error (Keeper_tool_call_log.Index_unavailable detail) ->
               `Service_unavailable,
               tool_call_store_unavailable_json ~keeper_name:name detail
-            | Ok entries ->
+            | Ok (entries, window) ->
             let { Keeper_tool_call_view.latest_ts
                 ; latest_age_s
                 ; coverage_gaps
@@ -198,6 +237,7 @@ let handle_calls_get state req reqd name =
                 }
               =
               Keeper_tool_call_view.source_status
+                ?period
                 ~masc_root
                 ~keeper_name:name
                 ~now:(Time_compat.now ())
@@ -205,7 +245,7 @@ let handle_calls_get state req reqd name =
             in
             let dashboard_surface = "/api/v1/keepers/:name/tool-calls" in
             `OK,
-            `Assoc [
+            `Assoc ([
               ("keeper", `String name);
               ("count", `Int (List.length entries));
               ("source", `String "tool_call_io");
@@ -226,7 +266,7 @@ let handle_calls_get state req reqd name =
                 if stale_reason = "" then `Null else `String stale_reason );
               ("coverage_gaps", `List coverage_gaps);
               ("entries", `List entries);
-            ])
+            ] @ window))
     in
     Http.Response.json_value ~status ~compress:true ~request:req json reqd
 ;;

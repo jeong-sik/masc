@@ -15,7 +15,7 @@ import { ServiceMark, TimelineEvent } from './connector-timeline-event'
 import { repeatedCalls, streamItems, type TurnGroup } from './connector-timeline-turns'
 import { TurnRow } from './connector-timeline-turn'
 import { WorkTimeline, useConnectorWork } from './connector-work-view'
-import { ActivitySummaryPanel } from './activity-summary'
+import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
@@ -76,7 +76,7 @@ const empty: TimelineFilters = {}
 function hasFilters(filters: TimelineFilters) {
   return !!(filters.query || filters.oldest || filters.tool || filters.flow || filters.keepers?.length
     || filters.services?.length || filters.scopes?.length || filters.from || filters.to
-    || filters.hour !== undefined || filters.outcome)
+    || filters.hour !== undefined || filters.outcome || filters.period)
 }
 
 // Keep a link's exact selection visible while its first matching page is
@@ -229,6 +229,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ? { outcome: undefined } : {}),
       ...(values.services || 'flow' in values ? { tool: undefined } : {}),
       ...('from' in values || 'to' in values ? { recentDays: undefined } : {}),
+      // A day or hour pick replaces a summary period: together they could hide every row.
+      ...('from' in values || 'to' in values || 'hour' in values ? { period: undefined } : {}),
       ...values,
     }
     // Removing the last chip returns to the saved view. Revealing hidden
@@ -467,8 +469,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const channelSelection: ChannelSelection = !canMatchChannels ? 'none' : !canMatchWebhooks ? 'only'
     : filters.services?.some(isChannel) || pickedScopes.some(s => s.channel) ? 'mixed' : 'none'
   useLayoutEffect(() => {
-    onSelection?.({ keepers: filters.keepers, services: filters.services }, channelSelection)
-  }, [filters.keepers, filters.services, channelSelection, onSelection])
+    onSelection?.({ keepers: filters.keepers, services: filters.services, period: filters.period }, channelSelection)
+  }, [filters.keepers, filters.services, filters.period, channelSelection, onSelection])
   // Successful inbound receipts have their own operation. A rejection is a
   // separate operation and must remain selectable under the problems view.
   const successfulOnly = filters.outcome === 'succeeded' || filters.tool === 'receipt:webhook_in'
@@ -644,7 +646,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${picker('keepers', 'Keeper', filters.keepers?.length ?? 0, Users)}
             ${!linked && picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
             ${picker('scopes', '범위', filters.scopes?.length ?? 0, Layers3)}
-            ${picker('date', '기간', Number(hasDates) + Number(hasHour), Clock3)}
+            ${picker('date', '기간', Number(hasDates) + Number(hasHour) + Number(!!filters.period), Clock3)}
             <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
               patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
               <option value="">모든 상태</option>
@@ -712,6 +714,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${filters.hour !== undefined && chip('hour', hourLabel(filters.hour), () => patch({ hour: undefined }))}
             ${filters.tool && chip('tool', tools.get(filters.tool) ?? filters.tool, () => patch({ tool: undefined }))}
             ${hasDates && chip('date', (filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
+            ${filters.period && chip('period', periodLabel(filters.period), () => patch({ period: undefined }))}
             ${filters.outcome && chip('outcome', outcomes[filters.outcome], () => patch({ outcome: undefined }))}
             ${target && !workLink && onResetTarget && html`<button type="button" onClick=${onResetTarget}>내 보기로</button>`}
             <button type="button" className="ct-reset" onClick=${reset}>필터 초기화</button>
@@ -726,7 +729,11 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           close()
         }}
         label=${(name: string) => accounts?.personal.get(name) ?? name}
-        onKeeper=${(name: string) => { patch({ keepers: [name] }); returnToStart() }} />`}
+        onKeeper=${(name: string, period: SummaryRange) => {
+          // The period replaces the day and hour picks, as they replace it in patch.
+          patch({ keepers: [name], period, from: '', to: '', hour: undefined })
+          returnToStart()
+        }} />`}
       ${counts.size > 1 && html`
         <nav className="ct-services" ref=${rail} aria-label="서비스별 활동">
           <button type="button" aria-pressed=${!filters.services?.length} onClick=${() => patch({ services: [] })}>

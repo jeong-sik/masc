@@ -231,6 +231,11 @@ describe('Workspace connector activity', () => {
     expect(filterCalls(rows, { hour: 0, to: '2026-12-10' })).toEqual([rows[1]])
   })
 
+  it('keeps the rows of a summary period, its start in and its end out', () => {
+    const rows = connectorCalls(source, [call(99), call(100), call(150), call(200)])
+    expect(filterCalls(rows, { period: { from: 100, until: 200 } })).toEqual([rows[2], rows[1]])
+  })
+
   it('treats completion as a call outcome and uses the call timestamp in the viewer’s local calendar', () => {
     const day = new Date(2026, 11, 12, 0, 0, 0).getTime() / 1000
     const rows = connectorCalls(source, [

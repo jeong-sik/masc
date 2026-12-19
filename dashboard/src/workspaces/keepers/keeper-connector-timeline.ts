@@ -13,14 +13,14 @@ import { useConnectorPatchActivity } from './connector-patch-activity'
 import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
 import { useConnectorChanges, type ConnectorChanges } from './connector-change-feed'
 import { ConnectorTimeline } from './connector-timeline'
-import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelinePeriod, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
 import { useReceiptHistory, useTimelineActivity, type ChannelSelection } from './connector-activity-read'
 import { isActivityId } from './external-activity'
 import { canAccessKeeperPrivateContent, isOperatorKeeper, isSignedInAccountMember, keeperOwnershipKey, type SignedInAccountSession } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
-import type { KeeperListing } from './keepers-api'
+import { fetchKeeperToolCallsApi, type KeeperListing } from './keepers-api'
 import type { KeeperRosterItem } from './types'
 
 const setup = createPreloadableLazy(() => import('./connector-setup').then(m => m.ConnectorSetup))
@@ -158,10 +158,15 @@ function PersonalTimeline({ route, session, back }: { route: ResolvedRoute; sess
     }} />`
 }
 
+// The server's most rows for one Keeper's read (Keeper_tool_call_view.max_limit).
+const HISTORY_MAX = 200
+
 interface Request {
   readonly scope: string
   readonly sources: readonly TimelineSource[]
   readonly limit: number
+  // A summary period is read from the server, not filtered from the newest rows.
+  readonly period?: TimelinePeriod
 }
 
 interface HistoryRead {
@@ -269,7 +274,7 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   // Discard detached results before rendering. An attachment change replaces
   // just the tool reader. A switch or turn update keeps the current window.
   if (read.scope !== props.toolScope) {
-    setRead({ scope: props.toolScope, sources: props.sources, limit: read.limit })
+    setRead({ scope: props.toolScope, sources: props.sources, limit: read.limit, period: read.period })
     setHistory(null)
   }
   const sources = read.sources
@@ -280,6 +285,7 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   const onSelection = useCallback((filters: TimelineFilters, channels: ChannelSelection) => {
     selection.current = filters
     setChannelSelection(channels)
+    setRead(current => current.period === filters.period ? current : { ...current, period: filters.period })
   }, [])
   const render = useCallback((row: TimelineCall) => pageReader && html`
     <${KeeperToolCallInspector} entry=${row.entry} keeperName=${row.source.name}
@@ -288,13 +294,20 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   useEffect(() => {
     const ctrl = new AbortController()
     const reader = timelinePageReader(ctrl.signal)
+    const period = read.period
+    const readCalls = period
+      ? (name: string, limit?: number, signal?: AbortSignal, scope?: 'single' | 'workspace') =>
+        fetchKeeperToolCallsApi(name, limit, signal, scope, period)
+      : undefined
     void readConnectorCalls(sources, read.limit, ctrl.signal, page => {
       if (ctrl.signal.aborted) return
       setHistory(previous => ({
         request: read, reader,
         pages: new Map(previous?.reader === reader ? previous.pages : undefined).set(page.name, page),
       }))
-    }, undefined, () => selection.current, summaries ? readPersonalCalls : undefined)
+    }, readCalls, () => selection.current, summaries
+      ? (source: TimelineSource, limit: number, signal: AbortSignal) => readPersonalCalls(source, limit, signal, period)
+      : undefined)
     return () => ctrl.abort()
   }, [sources, read, summaries])
   const all = useMemo(() => sources.flatMap(source => {
@@ -361,7 +374,7 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
       ${decisions.reads.map(read => read.page?.coverage && html`<span key=${read.label}>${read.page.coverage}</span>`)}
       ${sources.length > 0 && html`
         <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
-        <span>Keeper당 최근 ${read.limit}건 기준</span>
+        <span>${read.period ? '기간 안에서 ' : ''}Keeper당 최근 ${read.limit}건 기준</span>
       `}
       ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
       ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
@@ -383,8 +396,11 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
       <button type="button" disabled=${decisions.history.pending}
         onClick=${() => decisions.history.older.current()}>이전 도구 결정 더 보기</button>
     `}
-    ${!busy && all.some(page => page.full) && read.limit < 200 && html`
-      <button type="button" onClick=${() => refresh(Math.min(read.limit + 50, 200))}>이전 호출 50건 더 확인</button>
+    ${!busy && all.some(page => page.full) && read.limit < HISTORY_MAX && html`
+      <button type="button" onClick=${() => refresh(Math.min(read.limit + 50, HISTORY_MAX))}>이전 호출 50건 더 확인</button>
+    `}
+    ${!busy && read.period && read.limit >= HISTORY_MAX && all.some(page => page.full) && html`
+      <span role="status">이 기간은 Keeper당 ${HISTORY_MAX}건이 넘어 최근 ${HISTORY_MAX}건만 보입니다.</span>
     `}
     ${issues.length > 0 && html`<details>
       <summary>조회 실패 또는 일부 기록 · Keeper ${issues.length}명</summary>

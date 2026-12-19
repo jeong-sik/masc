@@ -300,7 +300,12 @@ export interface TimelineFilters {
   readonly tool?: string
   readonly outcome?: TimelineOutcome
   readonly oldest?: boolean
+  // Instants in seconds, from inclusive and until exclusive: the period a
+  // summary counted. The saved view does not keep it.
+  readonly period?: TimelinePeriod
 }
+
+export interface TimelinePeriod { readonly from: number; readonly until: number }
 
 export function newestFirst(a: TimelineRow, b: TimelineRow) {
   if (!a.instant || !b.instant) return Number(!!b.instant) - Number(!!a.instant)
@@ -340,6 +345,10 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     if (filters.outcome && filters.outcome !== row.outcome) continue
     if (filters.from && row.day < filters.from) continue
     if (filters.to && (!row.day || row.day > filters.to)) continue
+    if (filters.period) {
+      const at = timestamp(row)
+      if (!(at >= filters.period.from && at < filters.period.until)) continue
+    }
     if (query && !row.search.includes(query) && !(keeper && normalizeActivity(aliases?.get(keeper) ?? '').includes(query))) continue
     const matchesService = !services.size || services.has(provider)
     const hour = row.instant?.getHours()

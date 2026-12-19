@@ -48,5 +48,8 @@ val handle_calls_get :
     [keeper_tool_call_lookup_response] when the query names [execution_id] or
     [execution_ids],
     otherwise the most recent calls ([limit], default 50, from 1 to 200) with the
-    freshness of their source. A missing or invalid keeper name answers 400 and an
+    freshness of their source. With [from] and [until] (Unix seconds) it answers
+    the calls in [[from, until)] instead, newest [limit] kept, and a [window]
+    object saying whether rows were left out. A missing or invalid keeper name, or
+    a period that is not {!Server_utils.unix_window}, answers 400 and an
     unreadable index 503. *)

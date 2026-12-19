@@ -5,7 +5,7 @@ import { apiGet } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
 import { workScopes } from './connector-timeline-scope'
 import { connectorTemplate } from './connector-results'
-import { matchedService, calendarDay, normalizeActivity, type TimelineSource, type TimelineCallSummary } from './connector-timeline-model'
+import { matchedService, calendarDay, normalizeActivity, type TimelinePeriod, type TimelineSource, type TimelineCallSummary } from './connector-timeline-model'
 import type { KeeperCalls } from './connector-timeline-read'
 import { readPersonalConnections } from './keeper-identity-connections'
 import { decodePersonalKeeperObserverFrame, fetchPersonalKeepersApi } from './personal-keepers-wire'
@@ -53,9 +53,12 @@ export function usePersonalRoster(accountId: string) {
 
 function invalid(): never { throw new Error('개인 도구 기록의 형식이 올바르지 않습니다.') }
 
-export async function readPersonalCalls(source: TimelineSource, limit: number, signal: AbortSignal): Promise<KeeperCalls> {
+export async function readPersonalCalls(
+  source: TimelineSource, limit: number, signal: AbortSignal, period?: TimelinePeriod,
+): Promise<KeeperCalls> {
   const { name } = source
-  const params = new URLSearchParams({ keeper: name, limit: String(limit) })
+  const params = new URLSearchParams({ keeper: name, limit: String(limit),
+    ...(period && { from: String(period.from), until: String(period.until) }) })
   const response = await apiGet<unknown>('/api/v1/external-activity/mine/calls?' + params, { signal })
   if (!response.ok) return { name, rows: [], failed: true }
   const body = response.value
@@ -90,5 +93,9 @@ export async function readPersonalCalls(source: TimelineSource, limit: number, s
       search: normalizeActivity([name, tool, operation, connection.providerLabel, ...scopes.map(scope => scope.label)].join(' ')),
     })
   }
-  return { name, rows, warning, full: body.scanned === limit }
+  // A server that does not read periods answers its newest calls without a
+  // window. Those rows are not the period's.
+  const window = isRecord(body.window) && typeof body.window.truncated === 'boolean' ? body.window : null
+  if (period && !window) return invalid()
+  return { name, rows, warning, full: window ? window.truncated === true : body.scanned === limit }
 }

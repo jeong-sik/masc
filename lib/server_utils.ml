@@ -70,6 +70,22 @@ let int_query_param request key ~default =
   | None -> default
   | Some s -> (Option.value ~default:default (int_of_string_opt s))
 
+let unix_window request =
+  let bound key =
+    match query_param request key with
+    | None -> Error (key ^ " is missing")
+    | Some raw ->
+      (match float_of_string_opt (String.trim raw) with
+       | Some value when Float.is_finite value && value >= 0.0 -> Ok value
+       | Some _ | None -> Error (key ^ " must be Unix seconds"))
+  in
+  match bound "from" with
+  | Error _ as error -> error
+  | Ok from_ ->
+    (match bound "until" with
+     | Error _ as error -> error
+     | Ok until -> if until < from_ then Error "until is before from" else Ok (from_, until))
+
 let bool_query_param request key ~default =
   match query_param request key with
   | None -> default

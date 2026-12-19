@@ -24,38 +24,47 @@ let record ~config ~meta call_effect =
     enter ~config ~meta writers
 ;;
 
-let before_call ~config ~meta = function
+(* Whether the call waits for its handler to name the writers of the rows it
+   read. Only a read waits: if its writers then cannot be recorded, its result
+   is withheld, and a read the model repeats changes nothing. A call with any
+   other effect records [{Unknown}] before it runs (RFC §3.3). *)
+let names_writers_after = function
   | Keeper_tool_effect.Known
-      { writers = Keeper_tool_effect.Before_call []; effect_kind = (_ : L.effect_kind Keeper_tool_effect.known) } ->
-    Ok ()
-  (* The rows are not read yet. Reading the record now refuses a call whose
-     writers could not go on it afterwards. *)
+      { writers = Keeper_tool_effect.At_handler
+      ; effect_kind = Keeper_tool_effect.Before_call L.Within
+      } ->
+    true
   | Keeper_tool_effect.Known
-      { writers = Keeper_tool_effect.At_handler; effect_kind = (_ : L.effect_kind Keeper_tool_effect.known) } ->
-    enter ~config ~meta []
-  | (Keeper_tool_effect.Known
-       { writers = Keeper_tool_effect.Before_call ((_ : Outside_text_writer.identity) :: (_ : Outside_text_writer.identity list))
-       ; effect_kind = (_ : L.effect_kind Keeper_tool_effect.known) }
-    | Keeper_tool_effect.Unresolved) as call_effect ->
-    enter ~config ~meta (Keeper_tool_effect.writers_before_call call_effect)
+      { writers = Keeper_tool_effect.At_handler
+      ; effect_kind =
+          ( Keeper_tool_effect.Before_call
+              ( L.Answers_here | L.Posts_elsewhere | L.Hands_off | L.Persists
+              | L.Writes_outside | L.Sends_to_network | L.Runs_code )
+          | Keeper_tool_effect.At_handler )
+      }
+  | Keeper_tool_effect.Known
+      { writers = Keeper_tool_effect.Before_call (_ : Outside_text_writer.identity list)
+      ; effect_kind = (_ : L.effect_kind Keeper_tool_effect.known)
+      }
+  | Keeper_tool_effect.Unresolved ->
+    false
+;;
+
+(* A read that waits reads the record now, so a call whose writers could not
+   go on it afterwards does not run. *)
+let before_call ~config ~meta call_effect =
+  if names_writers_after call_effect
+  then enter ~config ~meta []
+  else record ~config ~meta call_effect
 ;;
 
 let after_call ~config ~meta call_effect ~read_writers =
-  match call_effect, read_writers with
-  | Keeper_tool_effect.Known
-      { writers = Keeper_tool_effect.At_handler; effect_kind = (_ : L.effect_kind Keeper_tool_effect.known) }
-  , Some writers ->
-    enter ~config ~meta writers
-  | Keeper_tool_effect.Known
-      { writers = Keeper_tool_effect.At_handler; effect_kind = (_ : L.effect_kind Keeper_tool_effect.known) }
-  , None ->
-    enter ~config ~meta [ L.Unknown_writer ]
-  | ( ( Keeper_tool_effect.Known
-          { writers = Keeper_tool_effect.Before_call (_ : Outside_text_writer.identity list)
-          ; effect_kind = (_ : L.effect_kind Keeper_tool_effect.known) }
-      | Keeper_tool_effect.Unresolved )
-    , (_ : Outside_text_writer.identity list option) ) ->
-    Ok ()
+  if names_writers_after call_effect
+  then (
+    match read_writers with
+    | Some writers -> enter ~config ~meta writers
+    | None -> enter ~config ~meta [ L.Unknown_writer ])
+  else Ok ()
 ;;
 
 let withheld detail =

@@ -593,6 +593,54 @@ let test_thread_result_fills_writer_workspaces () =
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
+module L = Outside_text_laws
+
+(* The writers of a page are its messages' writers and the people who
+   reacted. A reacting person who also wrote a message takes that message's
+   workspace, and team_of is asked only for the others; a reaction Slack
+   listed fewer people for than it counted brings in someone unknown. *)
+let test_page_writers_take_in_the_people_who_reacted () =
+  let body =
+    {|{"ok":true,"has_more":false,"messages":[
+       {"ts":"1700000000.000100","user":"U1","user_team":"T1","text":"root",
+        "reactions":[{"name":"eyes","count":3,"users":["U1","U2"]},
+                     {"name":"tada","count":1,"users":["U2"]}]},
+       {"ts":"1700000001.000100","bot_id":"B5","text":"app"}]}|}
+  in
+  match Rest.parse_conversations_replies_response ~status:200 ~body with
+  | Error error -> failf "page: %a" Rest.pp_error error
+  | Ok page ->
+    let asked = ref [] in
+    let team_of ~user_id =
+      asked := user_id :: !asked;
+      match user_id with
+      | "U2" -> Some "T2"
+      | _ -> None
+    in
+    let writers = TR.page_writers ~team_of page in
+    check (list string) "only a reacting person with no message is asked, once" [ "U2" ]
+      (List.rev !asked);
+    check bool "the writers in page order" true
+      (writers
+       = [ L.Slack_account (Some "T1", "U1")
+         ; L.Slack_account (Some "T1", "U1")
+         ; L.Slack_account (Some "T2", "U2")
+         ; L.Unknown_writer
+         ; L.Slack_account (Some "T2", "U2")
+         ; L.Bot_app "B5"
+         ])
+
+(* A lane's writers, one per row it shows: a user row is its speaker, and the
+   Keeper's own line keeps no writer. *)
+let test_lane_writers_follow_the_rows_shown () =
+  check bool "discord lane" true
+    (SR.lane_writers ~surface:" discord " { Store.history_messages = discord_fixture; next_cursor = None }
+     = [ L.Discord_account "98791450001"
+       ; L.Unknown_writer
+       ; L.Discord_account "98791450001"
+       ; L.Discord_account "55500001111"
+       ])
+
 (* mode = "messages" on Slack: a channel's page has the fields of a
    thread's but names no thread, and keeps Slack's newest-first order. *)
 let test_channel_result_names_no_thread () =
@@ -726,5 +774,9 @@ let () =
             test_thread_result_fills_writer_workspaces;
           test_case "a channel's page names no thread" `Quick
             test_channel_result_names_no_thread;
+          test_case "a page's writers take in the people who reacted" `Quick
+            test_page_writers_take_in_the_people_who_reacted;
+          test_case "a lane's writers follow the rows it shows" `Quick
+            test_lane_writers_follow_the_rows_shown;
         ] );
     ]

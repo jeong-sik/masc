@@ -807,9 +807,17 @@ let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
          with
          | Ok () -> execution
          | Error detail ->
+           (* A failed read keeps what it said of its effect. *)
+           let effect_disposition =
+             match execution.disposition with
+             | Tool_result.Failed (_ : Tool_result.tool_failure_class) ->
+               execution.failure_effect_disposition
+             | Tool_result.Completed () | Tool_result.Deferred () ->
+               Tool_result.Proven_post_effect
+           in
            session_record_unwritten
              ~descriptor
-             ~effect_disposition:Tool_result.Proven_post_effect
+             ~effect_disposition
              (Keeper_tool_entry.withheld detail))
       answered
 ;;

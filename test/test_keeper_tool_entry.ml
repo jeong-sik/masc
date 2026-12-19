@@ -286,6 +286,28 @@ let test_the_writers_a_handler_names_go_on_the_record () =
     (same_writers [ slack_writer; L.Workspace; L.Unknown_writer ] (recorded_writers session_dir))
 ;;
 
+(* A web fetch: its handler would know the writers, but its effect is not a
+   read, so it does not wait for them. *)
+let test_a_call_beyond_reading_records_anyone_before_it_runs () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  let fetch = E.Known { effect_kind = E.Before_call L.Sends_to_network; writers = E.At_handler } in
+  entered (Entry.before_call ~config:ctx.config ~meta:ctx.meta fetch);
+  check
+    bool
+    "anyone's, before it runs"
+    true
+    (same_writers [ L.Unknown_writer ] (recorded_writers session_dir));
+  entered
+    (Entry.after_call ~config:ctx.config ~meta:ctx.meta fetch ~read_writers:(Some [ slack_writer ]));
+  check
+    bool
+    "nothing after"
+    true
+    (same_writers [ L.Unknown_writer ] (recorded_writers session_dir))
+;;
+
 let test_a_read_needs_a_record_that_reads () =
   with_runtime
   @@ fun ctx session_dir ->
@@ -367,6 +389,8 @@ let () =
     ; ( "handler writers"
       , [ test_case "the writers a handler names go on the record" `Quick
             test_the_writers_a_handler_names_go_on_the_record
+        ; test_case "a call beyond reading records anyone before it runs" `Quick
+            test_a_call_beyond_reading_records_anyone_before_it_runs
         ; test_case "a read needs a record that reads" `Quick
             test_a_read_needs_a_record_that_reads
         ; test_case "a read through handle adds the rows it shows" `Quick

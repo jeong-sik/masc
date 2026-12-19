@@ -2224,6 +2224,7 @@ let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_cha
         | Ok page ->
           let team_of, unfilled = slack_writer_team_lookup ~token in
           let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
+          let read_writers = Keeper_slack_thread_read.page_writers ~team_of page in
           (match unfilled () with
            | [] -> ()
            | (user_id, reason) :: _ as missed ->
@@ -2255,23 +2256,12 @@ let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_cha
                    ; channel_id
                    })
           in
-          let identity (message : Slack_rest_client.history_message) =
-            Outside_text_writer.slack_writer
-              ~team_id:message.team_id
-              ~user_id:message.user_id
-              ~bot_id:message.bot_id
-          in
           let writer message =
             Outside_text_writer.writer_label
-              (Outside_text_writer.writer facts principal (identity message))
-          in
-          (* Each message shows its text, its files and its reactions, all
-             under its writer. *)
-          let read_writers =
-            List.map
-              (fun ({ Slack_rest_client.message; _ } : Slack_rest_client.thread_message) ->
-                 identity message)
-              page.Slack_rest_client.messages
+              (Outside_text_writer.writer
+                 facts
+                 principal
+                 (Keeper_slack_thread_read.message_writer message))
           in
           Keeper_tool_execution.success
             (Yojson.Safe.to_string
@@ -2508,9 +2498,16 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~principal ~a
                 ~surface ~cursor page
             with
             | Ok body ->
+              (* A failed replay's text may quote the inbox row it could not
+                 read. *)
+              let replay_writers =
+                match replay with
+                | Ok () -> []
+                | Error (_ : string) -> [ Outside_text_laws.Unknown_writer ]
+              in
               Keeper_tool_execution.success body
               |> Keeper_tool_execution.with_read_writers
-                   (Keeper_surface_read.lane_writers ~surface page)
+                   (Keeper_surface_read.lane_writers ~surface page @ replay_writers)
             | Error refusal ->
               Keeper_tool_execution.failure
                 ~class_:Tool_result.Policy_rejection

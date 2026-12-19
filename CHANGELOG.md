@@ -90,6 +90,7 @@
 - A `secrets/base/env` or `secrets/<keeper>/env` directory that cannot be
   read now refuses remote_ssh Execute, as it already refuses a Docker
   Keeper's container (#60845).
+- Deploy the server together with the dashboard: the summary reads `/activity-summary`, which an older server does not serve, and shows each Keeper as unreadable (#60840).
 
 ### Known issues
 
@@ -270,6 +271,13 @@
 - remote_ssh Execute commands carry the Keeper's secret env for the names
   the endpoint lists in `env_allowlist`; a command's own `NAME=value` keeps
   its value, and GitHub token names are never sent (#60845).
+- GraphQL `Query.keeperFailedTurns(keepers)` returns the failed turns behind a Pulse fail chip over the chip's 48 half-hour slots: each turn's Keeper, time, trace and turn ids, closed cause, executed runtime and error text, with counts of failed rows without a readable cause, unreadable rows, the live Pulse's failed count for the same Keepers and moment, each Keeper's known-since time and the requested Keepers the caller may not read (#60783).
+- The Pulse `✕ N fail` chip of a fleet group opens the group's failed turns: cause counts, one row per failed turn with its time, Keeper, cause, executed runtime and error, a runtime trace opened in place, and one line for each part of the live Pulse count the list leaves out (#60803).
+- The tool-call ledger index reads one Keeper's rows of a time window, newest rows kept when a limit cuts it, with where the ledger starts; a tool-call row carries its record kind, turn and input digest, and refuses an unknown record kind (#60837).
+- `GET /api/v1/keepers/<name>/activity-summary?from=&until=` counts one Keeper's tool calls in a window by turn: how each turn ended in the turn log, per-tool calls, repeats of the previous turn and failures, and what to look at; it reads `dashboard.activity_summary_rows` rows and walks the turn log back in bounded locked reads (#60838).
+- The connector timeline has a 「요약」 button that shows, for the last 1, 6 or 24 hours or a chosen range, what each readable Keeper did, the decisions waiting for an answer, and what to look at across Keepers (#60840).
+- `keeper_identity_resource`: a Keeper that is attached to a work service reads the documents that service publishes beside its tools, such as the skill documents Figma's tools say to load first. The tool takes `provider`, `action` (`read` with a `uri`, or `list`), and `account` when the Keeper holds several accounts there. A read changes nothing on the service, so it asks for no approval. The service is admitted when the call is made: the Keeper has to be attached to it and its profile has to keep at least one of the service's tools. Before, no Keeper tool could read such a document (#60852).
+- The connector timeline shows Figma layer structure answers that end with a note for the model, Jira searches that asked for issue keys only, and Railway log queries as cards: Railway rows say when older rows remain and carry the query's warnings (#60866).
 
 ### Changed
 
@@ -481,6 +489,12 @@
 - 설정 → 프로바이더·모델의 호스트 제공자가 카드 대신 한 줄짜리 목록이에요. runtime.toml 에 선언된 제공자가 먼저 나오고, 더 붙일 수 있는 제공자는 접혀 있어요. 이름이나 id 로 찾을 수 있고, 「API 키」는 선언된 제공자에만 있어요 (#60841)
 - Dashboard: on a phone the last controls under 44px (Lanes stations, folds and fault marks, Quotas rows, Storage chips and links, sort buttons, memory claims and more) reach the 44px touch floor (#60842)
 - Dashboard: a phone held on its side shows the sub-tabs in its top bar instead of a row under it, giving the screen 53px more height (#60849)
+- Dashboard: on a phone, the Work and Knowledge lists (Tasks, Goals, Schedules, Inbox, Board, Artifacts) drop their title row and put their create and refresh buttons as icons at the end of the search row, so the first item sits 40-77px higher (#60855)
+- A Keeper turn's chat input is one user message: each input opens with a tag line `[i/n · speaker · surface · received_at · reply: destination]` and its text follows, for a single message, a batch, the dashboard and connectors alike. A text-only turn goes as the turn's prompt, so every runtime receives the same text; a turn with media goes as blocks, with each input's tag before its media. A connector message no longer carries the `[External channel context]` header: its sender and channel are on the tag, the reply guidance is written once per turn, and the message it answers sits before its text. A request with no named speaker is tagged `local_request`. (#60856)
+- Dashboard: on a phone held on its side, a Work or Knowledge list pane scrolls once, with its head and list together, instead of the list scrolling inside a scrolling pane (#60861)
+- Dashboard: on a phone, the controls in Task, Goal, Schedule, Board, Wiki and Artifact detail panes press at 44px, and a Wiki page folds its contents into one line above the body instead of a box that scrolled inside the pane (#60867)
+- The unused account folder list names each folder's account: the setup route returns an `account` line read from the folder's own login file (email and plan, or why it was not read), and Settings → Providers & Models shows the folders in a card of their own, one line each like the host provider rows, with a failed check marked on the closed line and a warning that stays after its folder leaves the list (#60868).
+- Dashboard: on a phone, Pulse's failed-turn counts, its goal, handoff and failed-turn rows, and short Repos text buttons take a 44px touch target (#60877)
 
 ### Fixed
 
@@ -627,6 +641,12 @@
 - The TRPG Add-on screen clears a campaign list error as soon as a list read
   works, reads the list on a first edition only when the stream's count is not
   the one it read, and stops paging the list at campaign 1 (#60833).
+- A decision log line that parses as JSON but is not an object no longer makes the Pulse seed raise at startup; it is read past like any unparsable line (#60783).
+- 설정 요약의 긴 값은 가운데를 줄이고 마지막 16글자를 남겨서, 끝만 다른 두 경로가 달라 보여요. 숫자 칸 옆의 단위 고르기도 저장 중에는 숫자와 같이 잠기고, 환경변수가 정하는 칸을 지울 때는 서버가 그 환경변수 값을 계속 쓴다고 알려요 (#60851)
+- Radio: a listener who chose Apple Music, Spotify, SoundCloud or Station audio and keeps the receiver hidden (screen off or tab in the background) now hears the station music authorized for a song that has no recording on that service. Before, the receiver waited for the out-of-view YouTube stand-in for the whole song and stayed silent after the introduction. Only a listener who chose YouTube still waits for the player to come into view (#60857).
+- A Keeper turn cut by an exception (operator interrupt, restart, cancellation) now names the raw-trace run its sink closed, as a failed turn does, so retention keeps the trace and the dashboard can read the original results of the tools that turn ran (#60859).
+- 설정의 호스트 제공자 목록은 서버가 키를 쓸 수 있는 제공자(runtime.toml 에 선언된 HTTP 제공자)에만 「API 키」를 보여요. CLI 로 붙는 제공자에 키를 저장하면 늘 거절됐어요. 「+ API 키 등록」도 그런 제공자의 id 를 미리 채우고, 하나도 없으면 꺼져요. GraphQL `SetupIntegration` 에 `apiKeyWritable` 이 더해졌어요 (#60860)
+- `keeper_identity_resource`: a document read the service answers with a permanent status, such as 404, is no longer reported to the model as retryable. Only a rate limit (429) and a server error (5xx) are (#60870).
 
 ### Documentation
 
@@ -753,6 +773,22 @@
 - `Addon_records.Json.dumps` takes `?ensure_ascii`; left out, it writes
   what it wrote before (#60817).
 - An official-client turn (Claude Code, Codex, ACP) now puts `{Unknown}` on the session record before it runs when the client can read without passing masc: built-in tools under `Native_read` or `Native_full`, or, for Claude Code, MCP servers the Keeper declares, which it launches itself (prompt-injection RFC layer 2). A record that cannot be written stops the turn before it is dispatched, as a guidance preparation that could not be made (#60846).
+- `masc.signal_triggers` now decodes and builds what the signal-triggers
+  bridge's listeners read, in OCaml, with no caller yet: Wake-on-LAN
+  packets, OSC messages and bundles, UDP datagrams, call webhook bodies,
+  port knocks, MIDI with RTP-MIDI and AppleMIDI, and 5-field cron
+  expressions. The cron pulse loop takes its clock and its emit as
+  arguments; a failed delivery is reported and the pulses go on, as in
+  Python. Each refusal is a typed error that names the Python check.
+  Golden vectors from the Python bridge test it (#60853).
+- Where the OCaml differs from the Python on purpose: a JSON datagram or
+  call body that holds a number past a float or a lone surrogate is
+  text, since Python's `json.dumps` then refused it and the datagram
+  was dropped. Cron reads ASCII digits only; Python's `int()` also took
+  Arabic-Indic, fullwidth and Devanagari digits. OSC encode refuses text
+  with a NUL, which Python wrote and then read back as other text, and
+  writes `Nil` as the `N` tag, which Python refused (#60853).
+- Tests only: three cases of the Keeper identity document reader suite (`test/test_keeper_identity_resource.ml`) now expect what the reader actually returns; no behavior change (#60858).
 
 ### Removed
 
@@ -807,6 +843,7 @@
 - The Python signal-triggers worker (`addons/signal-triggers/server.py`) and
   its stdio test are gone; `test_signal_triggers_worker` covers its answers.
   The operator's bridges (`bridge.py`, `hub.py`) are unchanged (#60774).
+- The unused keeper decisions feed (`keeper_decisions_json`) and its test (#60783).
 
 ## [0.86.0] - 2026-12-18
 

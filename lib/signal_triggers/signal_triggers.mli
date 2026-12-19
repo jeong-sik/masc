@@ -21,3 +21,4 @@ module Cron_pulse = Signal_cron_pulse
 module Read = Signal_read
 module Websocket = Signal_websocket
 module Mqtt = Signal_mqtt
+module Sse = Signal_sse

@@ -2,7 +2,8 @@
  * `3 Knowledge > Artifacts` Tab (`artifacts-tab.ts`)
  *
  * - `MasterDetail` + `VirtualList`: Published HTML / Markdown artifact list (`Query.publishedArtifacts`).
- * - Multi-document `DocumentTabs` bar with dirty indicator dot & tab reorder/close guard.
+ * - Multi-document `DocumentTabs` bar with dirty indicator dot & tab reorder/close guard. A phone
+ *   has no bar: it opens one artifact from the list, and the list marks one with unsaved edits.
  * - Artifact Check (`✓ 확인됨` / `확인`) badge & toggle wired to `published-artifact-checks.ts`.
  * - Collaborative block-based Markdown editing (`ArtifactDraftEditor`) for Markdown artifacts.
  * - Safe sandboxed HTML iframe preview (`sandbox=""`) with authenticated `/api/v1/media/<sha256>`
@@ -908,7 +909,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                     onClick=${() => openArtifactTab(a.id)}
                   >
                     <div className="kn-row-top">
-                      <span className="kn-row-title">${a.title}</span>
+                      <span className="kn-row-title">${mobile && Object.keys(dirtyBlocksByArtifactId[a.id] ?? {}).length > 0 && html`<span className="kn-row-dirty" data-testid=${`row-dirty-${a.id}`}><span className="sr-only">저장되지 않은 변경</span></span>`}${a.title}</span>
                       <div className="kn-row-badges">
                         ${isChecked && html`
                           <span className="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>
@@ -1170,7 +1171,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const detailPane = detailContent
     ? html`
         <div className="kn-detail-with-tabs">
-          <${DocumentTabs}
+          ${!mobile && html`<${DocumentTabs}
             tabs=${tabItems}
             activeId=${selectedId}
             ariaLabel="열린 아티팩트 문서 탭"
@@ -1182,7 +1183,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             onReorder=${(fromIdx: number, toIdx: number) => {
               setOpenTabIds((prev) => reorderDocumentTabs(prev, fromIdx, toIdx))
             }}
-          />
+          />`}
           ${detailContent}
         </div>
       `

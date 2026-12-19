@@ -3,7 +3,8 @@
 // escapes the whole body, so no link would reach the DOM.
 
 import { html } from '../../lib/html'
-import { render, act } from '@testing-library/react'
+import { viewportWidth } from '../../shell/shell-state'
+import { render, act, fireEvent } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -248,6 +249,56 @@ describe('WikiTab body links', () => {
 
     const warning = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
     expect(warning).toBe('이 페이지에 Lint 경고 3건이 있습니다: 출처 없음 2건, 깨진 링크')
+  })
+
+  it('A phone opens one page at a time: no strip of open pages, and no content hash', async () => {
+    await openWikiWithPageA([])
+    const strip = () => container.querySelector('[role="tablist"][aria-label="열린 Wiki 문서 탭"]')
+    // The line of facts above the page's title.
+    const meta = () => container.querySelector('h2.kn-heading')?.previousElementSibling?.textContent ?? ''
+    expect(strip()).not.toBeNull()
+    expect(meta()).toContain('sha256:')
+
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 428 })
+      expect(container.querySelector('h2.kn-heading')?.textContent).toBe('page-a')
+      expect(strip()).toBeNull()
+      expect(meta()).toContain('rev 1')
+      expect(meta()).not.toContain('sha256:')
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
+  })
+
+  it('A phone keeps an unsaved edit with its page, and marks its row in the list', async () => {
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 428 })
+      await openWikiWithPageA([])
+      const pane = () => container.querySelector('.md-split')?.getAttribute('data-pane')
+      const row = (title: string) => [...container.querySelectorAll<HTMLButtonElement>('.kn-row-btn')]
+        .find((b) => b.querySelector('.kn-row-title')?.textContent?.endsWith(title))!
+      const back = () => container.querySelector<HTMLButtonElement>('.md-switch-btn')!
+      const edit = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'CAS 편집')!
+
+      act(() => row('page-a').click()); await settle()
+      act(() => edit().click()); await settle()
+      fireEvent.input(container.querySelector<HTMLInputElement>('#wiki-title')!, { target: { value: 'Edited A' } }); await settle()
+      act(() => back().click()); await settle()
+      expect(pane()).toBe('master')
+      expect(row('page-a').querySelector('[data-testid="row-dirty-page-a"]')?.textContent).toBe('저장되지 않은 변경')
+      expect(row('Page B').querySelector('.kn-row-dirty')).toBeNull()
+
+      act(() => row('Page B').click()); await settle()
+      expect(container.textContent).toContain('Body of page B')
+      act(() => back().click()); await settle()
+      act(() => row('page-a').click()); await settle()
+      expect(pane()).toBe('detail')
+      expect(container.querySelector<HTMLInputElement>('#wiki-title')!.value).toBe('Edited A')
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
   })
 
   it('A page lists its body headings in a table of contents that scrolls the body to each', async () => {

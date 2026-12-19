@@ -259,13 +259,20 @@
   min-width: 0;
 }
 
-.kn-doc-tab-dirty {
+.kn-doc-tab-dirty,
+.kn-row-dirty {
   display: inline-block;
   width: 7px;
   height: 7px;
   border-radius: var(--radius-pill);
   background: var(--warn-fg);
   flex: none;
+}
+
+/* Before a list row's title: the document has edits not saved yet. */
+.kn-row-dirty {
+  margin-inline-end: var(--sp-2);
+  vertical-align: middle;
 }
 
 .kn-doc-tab-badge {
@@ -764,18 +771,12 @@
   min-width: 0;
 }
 
-.ap-shell[data-mobile="true"] .kn-doc-tab-btn,
-.ap-shell[data-mobile="true"] .kn-doc-tab-close,
 .ap-shell[data-mobile="true"] .kn-check-btn,
 .ap-shell[data-mobile="true"] .kn-slash-item,
 .ap-shell[data-mobile="true"] .kn-format-bar button,
 .ap-shell[data-mobile="true"] .kn-draft-shell button {
   min-height: var(--mobile-touch-target-min, 44px);
   touch-action: manipulation;
-}
-
-.ap-shell[data-mobile="true"] .kn-doc-tab-close {
-  min-width: var(--mobile-touch-target-min, 44px);
 }
 
 @media (max-width: 1080px) {
@@ -785,18 +786,12 @@
 }
 
 :where(:root:has(.ap-shell[data-mobile="true"])) {
-  .kn-doc-tab-btn,
-  .kn-doc-tab-close,
   .kn-check-btn,
   .kn-slash-item,
   .kn-format-bar button,
   .kn-draft-shell button {
     min-height: var(--mobile-touch-target-min, 44px);
     touch-action: manipulation;
-  }
-
-  .kn-doc-tab-close {
-    min-width: var(--mobile-touch-target-min, 44px);
   }
 
   .kn-diff-3way-grid {

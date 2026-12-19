@@ -10,6 +10,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent } from '../../components/primitives/master-detail'
 import { MarkdownContent, type LinkRewrite } from '../../components/common/markdown-renderer'
 import { ErrorBoundary } from '../../components/common/error-boundary'
+import { isMobileViewport } from '../../shell/shell-state'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { formatRelativeTime } from '../../lib/format-time'
@@ -274,7 +275,7 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
             <span className="mono">${pageDetail.slug}</span>
             <span className="kn-badge">${pageDetail.frontmatter.source}</span>
             <span className="mono tnum">rev ${pageDetail.frontmatter.revision}</span>
-            <span className="mono">sha256:${pageDetail.sha256.slice(0, 12)}</span>
+            ${!isMobileViewport.value && html`<span className="mono">sha256:${pageDetail.sha256.slice(0, 12)}</span>`}
           </div>
           <h2 className="kn-heading">${pageDetail.frontmatter.title}</h2>
           ${pageDetail.frontmatter.summary && html`

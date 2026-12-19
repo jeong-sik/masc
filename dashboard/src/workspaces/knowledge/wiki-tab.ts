@@ -820,7 +820,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                       onClick=${() => selectWikiTab(p.slug)}
                     >
                       <div className="kn-row-top">
-                        <span className="kn-row-title">${p.title}</span>
+                        <span className="kn-row-title">${mobile && draftsBySlug.has(p.slug) && html`<span className="kn-row-dirty" data-testid=${`row-dirty-${p.slug}`}><span className="sr-only">저장되지 않은 변경</span></span>`}${p.title}</span>
                         ${p.source !== null && html`<span className="kn-badge">${mapWikiSource(p.source)}</span>`}
                       </div>
                       <div className="kn-row-meta">
@@ -1249,7 +1249,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   const detailWithTabs = detailPane
     ? html`
         <div className="kn-detail-with-tabs">
-          <${DocumentTabs}
+          ${!mobile && html`<${DocumentTabs}
             tabs=${wikiTabItems}
             activeId=${creatingNew ? NEW_WIKI_TAB_ID : selectedSlug}
             ariaLabel="열린 Wiki 문서 탭"
@@ -1260,7 +1260,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                 setOpenSlugs((prev) => reorderDocumentTabs(prev, fromIdx, toIdx))
               }
             }}
-          />
+          />`}
           ${detailPane}
         </div>
       `

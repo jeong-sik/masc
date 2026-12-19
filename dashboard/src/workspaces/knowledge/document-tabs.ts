@@ -5,7 +5,8 @@
  * - Drag-and-drop + Alt+ArrowLeft/ArrowRight tab reordering
  * - Dirty indicator dot + accessible inline close confirmation guard (no window.confirm)
  * - Overflow popover menu when open tabs exceed visible budget
- * - 100% semantic OKLCH CSS tokens, 0 inline styles, >=44px mobile touch targets
+ * - 100% semantic OKLCH CSS tokens, 0 inline styles
+ * - Not drawn on a phone: there a document is opened from its list, one at a time
  */
 
 import { html } from '../../lib/html'

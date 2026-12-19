@@ -1,0 +1,123 @@
+/* The failed turns behind a group's fail chip (pulse-failed-turns.ts). */
+
+.pulse-pill-button {
+  cursor: pointer;
+}
+
+.pulse-pill-button:focus-visible {
+  outline: 2px solid var(--err-border);
+  outline-offset: 1px;
+}
+
+.pulse-failed-turns {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--line-1);
+}
+
+.pulse-failed-turns-causes {
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+}
+
+.pulse-failed-turns-list {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pulse-failed-turn-head,
+.pulse-failed-turn:not(:has(> .pulse-failed-turn-head)) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-11);
+}
+
+.pulse-failed-turn-head {
+  width: 100%;
+  padding: var(--sp-1) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pulse-failed-turn-time,
+.pulse-failed-turn-runtime {
+  font-family: var(--font-mono);
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+
+.pulse-failed-turn-keeper {
+  white-space: nowrap;
+}
+
+.pulse-failed-turn-error {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The runtime trace card is drawn with the Keepers workspace classes, whose
+   sheet (keepers.css) loads only with that lazily loaded workspace. Inside
+   this panel the card is drawn from here, with the same values, so it looks
+   the same whichever workspace was opened first. */
+.pulse-failed-turn-trace .kp-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--card-pad);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.pulse-failed-turn-trace .kp-card-head,
+.pulse-failed-turn-trace .kp-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.pulse-failed-turn-trace .kp-card-head {
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.pulse-failed-turn-trace .kp-card-head h3 {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.pulse-failed-turn-trace .kp-empty {
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--line-1);
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  text-align: center;
+}
+
+.pulse-failed-turn-trace .kp-roster-sub {
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -480,6 +480,7 @@ type error =
    its shell may not read. *)
 let read_profile_id = "masc-keeper-read"
 let full_profile_id = "masc-keeper-full"
+let full_shell_boundary_missing = "Codex native full needs the folders its shell may not read"
 
 let permissions_profile_of_posture ~pre_tool_hook ~full_shell_boundary posture =
   match posture, pre_tool_hook, full_shell_boundary with
@@ -487,9 +488,7 @@ let permissions_profile_of_posture ~pre_tool_hook ~full_shell_boundary posture =
   | Runtime_native_tools.Native_full, (Some _ | None), Some (_ : full_shell_boundary) ->
     Ok full_profile_id
   | Runtime_native_tools.Native_full, (Some _ | None), None ->
-    Error
-      (Invalid_config
-         "Codex native full needs the folders its shell may not read")
+    Error (Invalid_config full_shell_boundary_missing)
   | Runtime_native_tools.Native_none, Some _, (Some _ | None) -> Ok read_profile_id
   | Runtime_native_tools.Native_none, None, (Some _ | None) ->
     Error
@@ -3524,7 +3523,9 @@ let probe_mcp_server_override probe =
    folders writable again; the more specific entry wins. A config that
    defines profiles must name a default, or the app-server does not start.
    Each [-c] key is a dotted path whose names hold no dot; a path with dots
-   is a quoted key inside the inline table. *)
+   is a quoted key inside the inline table. A key given twice is not TOML and
+   the app-server does not start, so each path is given once, and a path both
+   refused and reopened is reopened. *)
 let permission_profile_overrides full_shell_boundary =
   let entry access path = toml_basic_string path ^ "=" ^ toml_basic_string access in
   [ "-c"
@@ -3537,6 +3538,11 @@ let permission_profile_overrides full_shell_boundary =
   match full_shell_boundary with
   | None -> []
   | Some { refused; reopened } ->
+    let reopened = List.sort_uniq String.compare reopened in
+    let refused =
+      List.sort_uniq String.compare refused
+      |> List.filter (fun path -> not (List.mem path reopened))
+    in
     [ "-c"
     ; Printf.sprintf "permissions.%s.extends=%s" full_profile_id (toml_basic_string ":workspace")
     ; "-c"
@@ -3646,6 +3652,10 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?started_hook ?pr
     match Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Codex ~command:config.cli_path with
     | Error (Runtime_official_cli_install.Working_directory_unavailable error) ->
       Error (Spawn_refused (Process_eio.Spawn_failed { executable = config.cli_path; error }))
+    | Ok path when Filename.is_relative path ->
+      (* [spawn_path] anchors every path it finds and returns a bare name it
+         did not find unchanged. *)
+      Error (Spawn_refused (Process_eio.Executable_not_found config.cli_path))
     | Ok path ->
       (match Unix.realpath path with
        | real_path -> Ok real_path
@@ -3836,6 +3846,13 @@ let validate_asks_first (config : config) hook =
 let validate_process_config config =
   if String.trim config.cli_path = ""
   then Error (Invalid_config "cli_path must not be empty")
+  else if
+    match config.native, config.full_shell_boundary with
+    | Runtime_native_tools.Native_full, None -> true
+    | Runtime_native_tools.Native_full, Some (_ : full_shell_boundary)
+    | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_none), (Some _ | None) ->
+      false
+  then Error (Invalid_config full_shell_boundary_missing)
   else if Option.fold ~none:false ~some:(fun tokens -> tokens <= 0) config.context_window
   then Error (Invalid_config "context_window must be positive")
   else

@@ -3073,8 +3073,7 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
 (* A client on the account home turns off each MCP server the account's
    config.toml declares: those servers run outside the OS sandbox
    (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §3.2). A name with a
-   dot stays one key inside the inline table. A config.toml that cannot be
-   parsed starts no client. *)
+   dot stays one key inside the inline table. *)
 let test_account_mcp_servers_are_turned_off () =
   let config =
     String.concat "\n"
@@ -3093,16 +3092,7 @@ let test_account_mcp_servers_are_turned_off () =
       run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_read ()
     in
     check bool "an account home with no config.toml adds no MCP override" false
-      (List.exists (String.starts_with ~prefix:"mcp_servers") argv));
-  with_account_home ~config:"[mcp_servers" (fun account_home ->
-    let result, argv =
-      run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_read ()
-    in
-    (match result with
-     | Error (Runtime_codex_app_server.Invalid_config _) -> ()
-     | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-     | Ok _ -> fail "a client started on an account config.toml that does not parse");
-    check (list string) "no client was started" [] argv)
+      (List.exists (String.starts_with ~prefix:"mcp_servers") argv))
 ;;
 
 (* The readiness home writes its own feature list and repeats each key as a

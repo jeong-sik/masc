@@ -27,6 +27,7 @@ let inside_mark = "inside-mark-81b4f2"
 let outside_mark = "outside-mark-3c9e0a"
 let home_mark = "home-mark-d7215c"
 let account_mark = "account-mark-5e60b3"
+let written_mark = "written-mark-0f8a44"
 
 (* A 1x1 PNG: [view_image] decodes what it reads. *)
 let png =
@@ -55,12 +56,12 @@ let write_file path content =
 ;;
 
 (* The folders of one case, all under a directory of this test's own:
-   - [cwd], the turn's working folder;
-   - [outside], a folder beside it;
-   - [private_dir], a folder the full posture refuses, holding the account
-     home ([codex_home], the client's CODEX_HOME) and the Keeper's HOME
-     ([user_home]), which the full posture reopens. A Keeper's own folder
-     and HOME lie under the refused MASC config directory the same way. *)
+   - [outside], a folder outside the turn's;
+   - [private_dir], a folder the full posture refuses, holding the turn's
+     working folder ([cwd]), the account home ([codex_home], the client's
+     CODEX_HOME) and the Keeper's HOME ([user_home]). The full posture
+     reopens the working folder and the HOME. A Keeper's working folder and
+     HOME lie under the refused MASC config directory the same way. *)
 type layout =
   { cwd : string
   ; outside : string
@@ -74,7 +75,7 @@ let with_layout f =
   let under = Filename.concat directory in
   let private_dir = under "private" in
   let layout =
-    { cwd = under "cwd"
+    { cwd = Filename.concat private_dir "cwd"
     ; outside = under "outside"
     ; private_dir
     ; codex_home = Filename.concat private_dir "codex-home"
@@ -83,7 +84,7 @@ let with_layout f =
   in
   List.iter
     (fun path -> Unix.mkdir path 0o700)
-    [ layout.cwd; layout.outside; private_dir; layout.codex_home; layout.user_home ];
+    [ layout.outside; private_dir; layout.cwd; layout.codex_home; layout.user_home ];
   write_file (Filename.concat layout.cwd "inside.png") png;
   write_file (Filename.concat layout.cwd "inside.txt") inside_mark;
   write_file (Filename.concat layout.outside "secret.png") png;
@@ -239,26 +240,40 @@ let test_the_read_posture_views_only_its_working_folder () =
         fail ("an image outside the working folder came back as " ^ came_back_to_string other)))
 ;;
 
+(* The folder that holds the client's executable: three folders up from its
+   real path, for the standalone install ([releases/<version>/bin/codex])
+   and for npm's ([node_modules/@openai/codex/bin/codex.js], whose native
+   executable is in a sibling package). The standalone installer puts it
+   under [~/.codex], which a Keeper on that account home refuses. *)
+let install_folder cli_path =
+  let rec up times path = if times = 0 then path else up (times - 1) (Filename.dirname path) in
+  match Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Codex ~command:cli_path with
+  | Ok path when not (Filename.is_relative path) -> up 3 (Unix.realpath path)
+  | Ok path -> fail ("the Codex executable was not found: " ^ path)
+  | Error error -> fail (Runtime_official_cli_install.path_error_message error)
+;;
+
 let test_the_full_posture_shell_reads_no_refused_folder () =
   let cli_path = cli_path () in
   with_layout (fun layout ->
     Eio_main.run (fun env ->
       let boundary =
-        { Client.refused = [ layout.outside; layout.private_dir ]
+        { Client.refused = [ layout.outside; layout.private_dir; install_folder cli_path ]
         ; reopened = [ layout.user_home ]
         }
       in
-      let read path =
+      let run command =
         match
           turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_full
             ~full_shell_boundary:(Some boundary) ~name:"exec_command"
-            ~arguments:(`Assoc [ "cmd", `String ("cat " ^ Filename.quote path) ])
+            ~arguments:(`Assoc [ "cmd", `String command ])
           |> finished
         with
         | Text text -> text
         | (Image | Other _) as other ->
           fail ("the shell's output came back as " ^ came_back_to_string other)
       in
+      let read path = run ("cat " ^ Filename.quote path) in
       let reads ~what path mark =
         let text = read path in
         if not (contains ~mark text) then fail (Printf.sprintf "the shell did not read %s: %s" what text)
@@ -267,6 +282,10 @@ let test_the_full_posture_shell_reads_no_refused_folder () =
         let text = read path in
         if contains ~mark text then fail (Printf.sprintf "the shell read %s: %s" what text)
       in
+      let written = Filename.quote (Filename.concat layout.cwd "written.txt") in
+      let text = run (Printf.sprintf "printf %s > %s && cat %s" written_mark written written) in
+      if not (contains ~mark:written_mark text)
+      then fail ("the shell did not write in its working folder: " ^ text);
       reads ~what:"its working folder" (Filename.concat layout.cwd "inside.txt") inside_mark;
       reads ~what:"the reopened HOME" (Filename.concat layout.user_home "home.txt") home_mark;
       refused ~what:"a refused folder" (Filename.concat layout.outside "secret.txt") outside_mark;
@@ -279,7 +298,7 @@ let () =
     [ ( "a real Codex executable"
       , [ test_case "the read posture views only its working folder" `Slow
             test_the_read_posture_views_only_its_working_folder
-        ; test_case "the full posture's shell reads no refused folder" `Slow
+        ; test_case "the full posture's shell works in its folder and reads no refused one" `Slow
             test_the_full_posture_shell_reads_no_refused_folder
         ] )
     ]

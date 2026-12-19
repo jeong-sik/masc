@@ -114,12 +114,16 @@ masc 가 넘기는 인자는 이렇다.
 | A7 | 실행 파일 폴더 항목 없이 실제 경로로 띄움, 안 PNG | 읽힘 |
 | A8 | 링크 경로(`~/.local/bin/codex`)로 띄움 | 세션이 시작되지 않는다(`fs sandbox helper failed with status 71`) |
 | A9 | 실제 경로를 `exec` 하는 `#!/bin/sh` 스크립트로 띄움 | 돈다 |
+| B1 | full, Codex 실행 파일이 든 폴더(`~/.codex/packages`)를 `deny`, 셸로 안 파일 읽기 | 돈다 |
+| B2 | 같은 조건, 안 PNG 를 `view_image` | 읽힘 |
+| B3 | read 프로필에 같은 `deny`, 안 PNG 를 `view_image` | 읽힘 |
 | M1 | 계정 `config.toml` 에 MCP 서버, top-level 모델(`gpt-5.5`)과 code mode 모델(`gpt-6.2-sol`) | 둘 다 첫 요청에 그 서버가 실린다 |
 | M2 | M1 + `-c mcp_servers={"<이름>"={enabled=false}}` | 실리지 않는다 |
 | M3 | M1 + `-c mcp_servers={}` | 실린다. `-c` 의 표는 홈의 표에 합쳐진다 |
 
 - 프로필을 정의한 설정은 `default_permissions` 가 없으면 app-server 가 끝난다.
 - 실행 파일 폴더 항목은 필요 없다(A7). 링크로 띄울 때만 깨진다(A8).
+- 실행 파일이 거절한 폴더 안에 있어도 돈다(B1~B3). 독립 실행 파일 설치는 실행 파일을 `~/.codex` 아래 둔다. 그 계정 홈을 거절해도 Keeper 는 돈다.
 - Linux 는 층 2 의 CI 측정(`test/codex_read_boundary`)이 잰다.
 
 ### 1.3 ACP 호스트
@@ -244,7 +248,7 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
 | 층 | 바꾸는 것 | 끝났다고 보는 증거 |
 |---|---|---|
 | 1 | Claude Code: 작업 폴더, 맨 이름 허용 제거, 설정, 이어 하기 digest | argv 시험, 작업 폴더가 base path 밖인 시험. PR 본문에 그 층의 인자로 다시 잰 1.1 |
-| 2 | Codex: 두 프로필을 `-c` 로, 실제 경로로 띄움, 계정 MCP 서버 끔 | argv 시험. `test.yml` 에서 고정 버전 codex-cli 로 대역 모델 시험(`test/codex_read_boundary`, `test/codex_asks_first` 의 대역 제공자): `read` 의 밖 `view_image` 거절과 안 읽기, `full` 셸의 거절 폴더·계정 홈 거절과 다시 연 HOME 읽기. ubuntu 러너(Linux 샌드박스)에서 잰다 |
+| 2 | Codex: 두 프로필을 `-c` 로, 실제 경로로 띄움, 계정 MCP 서버 끔 | argv 시험. `test.yml` 에서 고정 버전 codex-cli 로 대역 모델 시험(`test/codex_read_boundary`, `test/codex_asks_first` 의 대역 제공자): `read` 의 밖 `view_image` 거절과 안 읽기, `full` 셸이 거절 폴더 아래 작업 폴더에 쓰고 읽기, 거절 폴더·계정 홈·실행 파일 폴더 거절, 다시 연 HOME 읽기. ubuntu 러너(Linux 샌드박스)에서 잰다 |
 | 3 | ACP 권한 답의 경로 판정, 선언 폴더 거절, Grok 측정 | 권한 답 시험: 밖·링크·`..`·상대·빈 경로 거절, `locations` 와 스키마 키가 다르면 거절 |
 | 4 | `built_in_boundary` 타입, `highest_posture` 로 내림 | 자세 결정 시험: Muse 의 `read` 는 `none`, Vibe 의 `full` 은 `read` 로 한 번 알린다 |
 | 5 | 운영자 상황 RFC §5 의 한계 문장을 지운다 | 문서 |

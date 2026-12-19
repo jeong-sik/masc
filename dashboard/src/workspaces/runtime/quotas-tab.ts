@@ -57,6 +57,7 @@ import {
   type AuthSession,
   type Observed,
 } from '../../core'
+import { followReads } from '../../core/observer-notice'
 import { RefreshButton } from '../../components/primitives'
 import { restClockDelayMs, someRestIsOver } from './quota-rest-groups'
 import { loadSetupInventory, SETUP_INVENTORY_KEY } from './setup-inventory-read'
@@ -87,7 +88,8 @@ import { freshnessText, tabFreshness } from './quotas-freshness'
 import {
   loadRuntimeResolved,
   RUNTIME_RESOLVED_KEY,
-  RUNTIME_RESOLVED_TOPICS,
+  RUNTIME_RESOLVED_NOTICES,
+  RUNTIME_RESOLVED_READS,
   RUNTIME_RESOLVED_TTL_MS,
   type KeeperCostsPayload,
   type KeeperGatewaySpendPayload,
@@ -497,7 +499,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         RUNTIME_RESOLVED_KEY,
         loadRuntimeResolved,
         // A usage report moves the accounts, not the runtime document.
-        { ttlMs: RUNTIME_RESOLVED_TTL_MS, topics: RUNTIME_RESOLVED_TOPICS, reason },
+        { ttlMs: RUNTIME_RESOLVED_TTL_MS, topics: RUNTIME_RESOLVED_NOTICES, reason },
       ),
     ]
 
@@ -572,15 +574,13 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }, [providerDays, session.kind, epoch, canManagePersonal, canManageHost])
 
   useEffect(() => {
+    // The runtime document follows its notice below.
     const watchedTopics = new Set([
-      'runtime',
-      'runtime_resolved',
       'runtime_metrics',
       'keeper_costs',
       'provider_usage',
       'provider_standing',
       'quota',
-      'config',
       'provider_accounts',
       'setup_inventory',
       'dataset_invalidation',
@@ -600,6 +600,13 @@ export function QuotasTab(props: WorkspaceViewProps) {
         scheduleRefresh()
       }
     })
+    // A name this build does not have marks no cached answer, so the entry is marked here.
+    // The stream's return reads everything again below.
+    const stopFollowing = followReads(RUNTIME_RESOLVED_READS, (_due, cause) => {
+      if (cause === 'maybe_behind') return
+      resourceCache.invalidateKey(RUNTIME_RESOLVED_KEY)
+      scheduleRefresh()
+    })
     const recover = () => {
       if (!mountedRef.current || !isEpochCurrent(epoch)) return
       void loadAll('sse')
@@ -609,6 +616,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     return () => {
       if (timer !== null) clearTimeout(timer)
       unsubFrames()
+      stopFollowing()
       unsubReconnect()
       unsubResync()
     }

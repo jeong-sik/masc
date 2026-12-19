@@ -1,3 +1,4 @@
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isWindowCurrentlySpent } from '../../lib/quota-window'
 import { decodeCachedInput, type CachedInputMetric } from '../../lib/cached-input'
@@ -312,17 +313,13 @@ export interface RuntimeAccountsPayload {
 }
 
 /** The shared cache entry of the resolved runtime document, how long a read
- *  stays fresh, and the server events that mark it stale. The Quotas tab, the
+ *  stays fresh, and the notices that mark it stale. The Quotas tab, the
  *  Pulse bundle and every select that lists runtimes read it with these. */
 export const RUNTIME_RESOLVED_KEY = 'runtime:resolved'
 export const RUNTIME_RESOLVED_TTL_MS = 15_000
-export const RUNTIME_RESOLVED_TOPICS: readonly string[] = [
-  'runtime',
-  'runtime_resolved',
-  'provider_standing',
-  'quota',
-  'config',
-]
+/** The runtime document follows its own notices (RFC a-notice-names-the-read-that-changed §3.7). */
+export const RUNTIME_RESOLVED_READS: readonly ServerRead[] = ['runtime_resolved']
+export const RUNTIME_RESOLVED_NOTICES: readonly string[] = noticeNamesFor(RUNTIME_RESOLVED_READS)
 
 /** `Query.runtimeResolved` decoded at the boundary. A payload the mapper
  *  rejects arrives as a decode error, not as a partly read value. The Quotas,

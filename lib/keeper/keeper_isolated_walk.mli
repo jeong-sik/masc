@@ -52,15 +52,17 @@ val remove_config_folders :
   config_dir:string option -> resolved_walk_base ->
   (unit, removal_error * removal_error list) result
 
-val remove_private_folders :
-  config_dir:string option -> canonical_base:string ->
-  (unit, removal_error * removal_error list) result
-(** Removes the folder {!Keeper_native_cwd.base_folder} names for
-    [canonical_base] under [config_dir]: every official-client workspace and
-    HOME made for that base, whatever the Keeper. [canonical_base] is the
-    [Unix.realpath] of the base, taken while it existed. {!remove_config_folders}
-    is this for a walk base; a completion review's temporary root uses it
-    directly. *)
+val release_review_folders :
+  config_dir:string option -> keeper_name:string -> canonical_base:string ->
+  (unit, cleanup_failure) result
+(** For a completion review's temporary root. Closes every ACP host started
+    under [keeper_name], then removes the folder
+    {!Keeper_native_cwd.base_folder} names for [canonical_base] under
+    [config_dir]: every official-client workspace and HOME made for that
+    root, whatever the Keeper. [canonical_base] is the [Unix.realpath] of the
+    root. A host that did not close is [Eviction_failed], and nothing is
+    removed after it; a folder that stayed is [Config_folders_left]. The root
+    itself is the caller's. *)
 
 val remove_walk_files :
   config_dir:string option -> resolved_walk_base -> (unit, cleanup_failure) result

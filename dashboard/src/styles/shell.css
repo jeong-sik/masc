@@ -814,6 +814,22 @@
   padding: var(--sp-1) var(--sp-2);
 }
 
+/* A phone on its side has width to spare and little height: the question
+   sits beside who asks it, still on two lines, instead of under them. A
+   window too narrow for 16em of question beside the name (split screen)
+   still puts it under them. */
+.ap-fast-strip--ask.is-sideways .ap-fast-row {
+  flex-wrap: nowrap;
+}
+
+.ap-fast-strip--ask.is-sideways .ap-fast-keeper {
+  flex: none;
+}
+
+.ap-fast-strip--ask.is-sideways .ap-fast-question {
+  flex: 1 1 16em;
+}
+
 .ap-fast-strip.is-mobile .ap-fast-btn,
 .ap-fast-strip.is-mobile .btn-primary.ap-fast-btn,
 .ap-fast-strip.is-mobile .btn-ghost.ap-fast-btn {

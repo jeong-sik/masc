@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { runFinished, runStarted, turnStarted } from '../../test-support/keeper-run-frames'
 import { html } from '../../lib/html'
-import { render, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { act, render, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -33,6 +33,7 @@ import {
   parseKeeperLiveObserverEvent,
   streamKeeperChat,
 } from './keepers-api'
+import { screenShortSide, viewportHeight, viewportWidth } from '../../shell/shell-state'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { previewForObservedTurn, retainTurnPreview, type ReceivedTurnPreview } from './chat-turn-progress'
 import type { KeeperActiveTurn, KeeperRosterItem } from './types'
@@ -1422,7 +1423,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       },
     })
 
-    const { container } = render(
+    const { container, rerender } = render(
       html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onSelectKeeper=${onSelectKeeper} onMutated=${vi.fn()} />`,
     )
 
@@ -1454,6 +1455,22 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       expect(waitStrip!.textContent).toContain('대기 1건')
       expect(waitStrip!.textContent).toContain('이벤트 큐')
     })
+
+    // A phone on its side leaves the strip out when the status chip shows the
+    // same rows. With no summary from the turns read, the chip cannot.
+    const strip = () => container.querySelector('[data-testid="chat-waiting-strip"]')
+    const size = { width: viewportWidth.value, height: viewportHeight.value, short: screenShortSide.value }
+    try {
+      act(() => { viewportWidth.value = 926; viewportHeight.value = 428; screenShortSide.value = 428 })
+      expect(strip()).not.toBeNull()
+      const summary = { state: 'waiting', count: 1, primary_reason: '이벤트 큐', due_at: null, heads: [] } as const
+      rerender(html`<${KeeperChatTab} keeper=${{ ...keeper, waiting_summary: summary }} onInspect=${vi.fn()} onSelectKeeper=${onSelectKeeper} onMutated=${vi.fn()} />`)
+      expect(strip()).toBeNull()
+      act(() => { viewportWidth.value = 428; viewportHeight.value = 926 })
+      expect(container.querySelector('[data-testid="chat-waiting-strip"]')).not.toBeNull()
+    } finally {
+      act(() => { viewportWidth.value = size.width; viewportHeight.value = size.height; screenShortSide.value = size.short })
+    }
 
     // Accessibility: zero <button> elements nested inside <summary>
     expect(container.querySelectorAll('summary button')).toHaveLength(0)

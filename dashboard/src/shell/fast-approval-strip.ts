@@ -32,6 +32,7 @@ import {
   hitlLoading,
   inboxUncheckedSources,
   isMobileViewport,
+  isPhoneOnItsSide,
   mobileMoreOpen,
   pendingApprovals,
   pendingAsks,
@@ -292,7 +293,7 @@ export function FastApprovalStrip(): ReactElement | null {
   if (headAsk) {
     return html`
       <section
-        className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
+        className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}${isPhoneOnItsSide.value ? ' is-sideways' : ''}`}
         role="region"
         aria-label="Keeper 질문 대기"
         data-testid="fast-approval-strip"

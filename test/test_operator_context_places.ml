@@ -113,7 +113,20 @@ let test_position_refusals () =
   Alcotest.(check string) "negative accuracy" "accuracy"
     (refused ~latitude:0.0 ~longitude:0.0 ~accuracy_m:(-1.0));
   Alcotest.(check string) "accuracy that is not a number" "accuracy"
-    (refused ~latitude:0.0 ~longitude:0.0 ~accuracy_m:Float.nan)
+    (refused ~latitude:0.0 ~longitude:0.0 ~accuracy_m:Float.nan);
+  let some_digest = Fit.digest (place ~name:"office" ~latitude:10.0 ~longitude:20.0 ~radius_m:150.0) in
+  let stored ~name ~accuracy_m =
+    match Fit.stored_judgement ~fits:[ name, some_digest, Fit.Inside ] ~accuracy_m with
+    | Some (_ : Fit.judgement) -> "accepted"
+    | None -> "refused"
+  in
+  Alcotest.(check string) "a stored judgement" "accepted" (stored ~name:"office" ~accuracy_m:0.0);
+  Alcotest.(check string) "stored with a blank name" "refused" (stored ~name:"" ~accuracy_m:1.0);
+  Alcotest.(check string) "stored with an untrimmed name" "refused" (stored ~name:"office " ~accuracy_m:1.0);
+  Alcotest.(check string) "stored with a name that is not UTF-8" "refused" (stored ~name:"\xff" ~accuracy_m:1.0);
+  Alcotest.(check string) "stored with a negative accuracy" "refused" (stored ~name:"office" ~accuracy_m:(-0.5));
+  Alcotest.(check string) "stored with an infinite accuracy" "refused"
+    (stored ~name:"office" ~accuracy_m:Float.infinity)
 ;;
 
 let rejection =

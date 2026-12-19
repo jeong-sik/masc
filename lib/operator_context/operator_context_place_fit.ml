@@ -11,12 +11,14 @@ type position_error =
   | Longitude_out_of_range
   | Accuracy_out_of_range
 
+let accuracy_in_range accuracy_m = Float.is_finite accuracy_m && accuracy_m >= 0.0
+
 let position ~latitude ~longitude ~accuracy_m =
   if not (Operator_context_places.latitude_in_range latitude)
   then Error Latitude_out_of_range
   else if not (Operator_context_places.longitude_in_range longitude)
   then Error Longitude_out_of_range
-  else if not (Float.is_finite accuracy_m && accuracy_m >= 0.0)
+  else if not (accuracy_in_range accuracy_m)
   then Error Accuracy_out_of_range
   else Ok { latitude; longitude; accuracy_m }
 ;;
@@ -94,6 +96,20 @@ let judge places position =
         places
   ; accuracy_m = position.accuracy_m
   }
+;;
+
+let place_name_shaped name =
+  (not (String.equal name "")) && String.equal (String.trim name) name && String.is_valid_utf_8 name
+;;
+
+let stored_judgement ~fits ~accuracy_m =
+  if accuracy_in_range accuracy_m && List.for_all (fun (name, (_ : digest), (_ : fit)) -> place_name_shaped name) fits
+  then
+    Some
+      { fits = List.map (fun (name, place_digest, fit) -> { name; place_digest }, fit) fits
+      ; accuracy_m
+      }
+  else None
 ;;
 
 let same_fit left right =

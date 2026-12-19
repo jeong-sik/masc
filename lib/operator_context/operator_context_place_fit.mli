@@ -35,17 +35,24 @@ val digest_to_hex : digest -> string
 val digest_of_hex : string -> digest option
 (** [None] unless 64 lowercase hex characters. *)
 
-type judged_place =
+type judged_place = private
   { name : string
   ; place_digest : digest
   }
 
-type judgement =
+type judgement = private
   { fits : (judged_place * fit) list  (** Every place there was, in file order. *)
   ; accuracy_m : float
   }
+(** Made only by {!judge} or {!stored_judgement}, so a name is a place's
+    name and the accuracy is finite and not negative. *)
 
 val judge : Operator_context_places.place list -> position -> judgement
+
+val stored_judgement : fits:(string * digest * fit) list -> accuracy_m:float -> judgement option
+(** A judgement read back from where it was kept. [None] when a name could
+    not be a place's name (blank, not trimmed, not UTF-8) or the accuracy is
+    negative or not finite. *)
 
 val distance_m : position -> Operator_context_places.place -> float
 (** The great-circle distance from the position to the place's centre, by

@@ -79,6 +79,7 @@ type t = {
   callback : callback;
   client_setup : client_setup option;
   authorize_params : (string * string) list;
+  rest : Keeper_rest_surface.t option;
 }
 
 open Result.Syntax
@@ -475,6 +476,21 @@ let client_setup_field ~read_client_setup ~client_group pairs =
       | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ) ->
     Error (Wrong_type { field = key; expected = "a table or \"group\"" })
 
+(* The optional [rest] table. Its errors name a field the way the operator
+   sees it, [rest.reads[0].path], and each is one of the declaration's own. *)
+let rest_error = function
+  | Keeper_rest_surface.Missing_field field -> Missing_field field
+  | Keeper_rest_surface.Empty_field field -> Empty_field field
+  | Keeper_rest_surface.Wrong_type { field; expected } -> Wrong_type { field; expected }
+  | Keeper_rest_surface.Unknown_field field -> Unknown_field field
+
+let rest_field pairs =
+  match List.assoc_opt "rest" pairs with
+  | None -> Ok None
+  | Some table ->
+    Result.map Option.some
+      (Result.map_error rest_error (Keeper_rest_surface.parse table))
+
 let load_with_setup_reader ~read_client_setup ~file_name ~contents =
   match Otoml.Parser.from_string_result contents with
   | Error message -> Error (Malformed_toml message)
@@ -484,7 +500,7 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
         ~known:[ "id"; "client_group"; "label"; "client_name"; "oauth"; "keywords"
                ; "mcp_url"; "access_token_env"; "expires_at_env"; "refresh_token_file"
                ; "renew_before_sec"; "credential_source"; "credential_source_host"
-               ; "callback"; "client_setup"; "authorize_params" ]
+               ; "callback"; "client_setup"; "authorize_params"; "rest" ]
         pairs
     in
     let* id = string_field pairs "id" in
@@ -572,9 +588,12 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
     let* expires_at_env = string_field pairs "expires_at_env" in
     let* refresh_token_file = string_field pairs "refresh_token_file" in
     let* renew_before_sec = int_field pairs "renew_before_sec" in
+    (* [rest] is read last. A declaration that was refused for a reason of its
+       own is refused for that reason still when its [rest] table is wrong. *)
     if renew_before_sec < 0
     then Error (Wrong_type { field = "renew_before_sec"; expected = "a non-negative integer" })
     else
+      let* rest = rest_field pairs in
       Ok
         { id
         ; client_group
@@ -590,6 +609,7 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
         ; callback
         ; client_setup
         ; authorize_params
+        ; rest
         }
   | Ok
       ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _

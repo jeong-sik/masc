@@ -4266,6 +4266,7 @@
 ; Query.keeperAddonSubscriptions: the saved Add-on subscriptions, read without cursors.
 (include stanzas/test_keeper_addon_subscriptions.inc)
 (include stanzas/test_keeper_oauth_identity.inc)
+(include stanzas/test_keeper_rest_surface.inc)
 
 (include stanzas/test_keeper_oauth_pending_cross_context.inc)
 

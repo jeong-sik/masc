@@ -29,12 +29,6 @@ type action =
   ; decision : decision
   }
 
-(* Slack's hard limit on a Block Kit button's [value]. *)
-let max_value_length = 2000
-
-(* Slack's hard limit on a [section] block's mrkdwn [text]. *)
-let max_section_text_codepoints = 3000
-
 let max_tool_name_codepoints = 120
 let max_question_codepoints = 400
 let max_because_codepoints = 300
@@ -166,7 +160,7 @@ let section_block mrkdwn_text =
     ; ( "text"
       , `Assoc
           [ "type", `String "mrkdwn"
-          ; "text", `String (truncate_codepoints ~limit:max_section_text_codepoints mrkdwn_text)
+          ; "text", `String (truncate_codepoints ~limit:Slack_limits.section_text_chars mrkdwn_text)
           ] )
     ]
 
@@ -188,8 +182,8 @@ let prompt_blocks ~keeper_name ~approval_id ~tool_call_name ~args ~question ~bec
     let approve_val = encode_value ~keeper_name ~approval_id Approve in
     let deny_val = encode_value ~keeper_name ~approval_id Deny in
     if
-      String.length approve_val > max_value_length
-      || String.length deny_val > max_value_length
+      String.length approve_val > Slack_limits.button_value_chars
+      || String.length deny_val > Slack_limits.button_value_chars
     then None
     else
       let tool_clean =

@@ -45,8 +45,7 @@ let test_build_post_message_request_url_and_headers () =
   check string "Content-Type" "application/json"
     (header_value headers "Content-Type");
   check bool "User-Agent present" true
-    (String.length (header_value headers "User-Agent") > 0);
-  check int "native markdown limit" 12_000 R.message_text_limit
+    (String.length (header_value headers "User-Agent") > 0)
 
 let test_build_post_message_request_body_with_thread () =
   let _, _, body =

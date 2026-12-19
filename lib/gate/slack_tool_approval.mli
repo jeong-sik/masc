@@ -41,9 +41,6 @@ type action =
   ; decision : decision
   }
 
-val max_value_length : int
-(** Slack's 2,000-character limit on a Block Kit button [value]. *)
-
 val of_value : string -> (action, string) result
 (** Strictly decode a button [value] JSON object carrying [keeper],
     [approval_id], and [decision]. Rejects non-objects, missing/empty/duplicate
@@ -62,7 +59,7 @@ val prompt_blocks :
     [question], [because], and [tool_call_name] are redacted before UTF-8
     codepoint truncation and mrkdwn escaping. Returns [None] when [keeper_name]
     or [approval_id] is empty or either button's serialized [value] would exceed
-    {!max_value_length}. *)
+    {!Slack_limits.button_value_chars}. *)
 
 val prompt_fallback_text : tool_call_name:string -> question:string -> string
 (** Redacted plain-text fallback for [chat.postMessage]'s [text] field

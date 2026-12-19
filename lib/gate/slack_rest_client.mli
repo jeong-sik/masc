@@ -55,10 +55,6 @@ val http_too_many_requests : int
 (** 429, the status Slack answers when a method is called over its rate
     limit. *)
 
-val message_text_limit : int
-(** Slack's native [markdown_text] limit (12000 characters). Callers that may
-    overflow must split themselves; this client does not. *)
-
 val auth_headers : token:string -> (string * string) list
 (** [Authorization] with the bot token, and this client's [User-Agent]. *)
 

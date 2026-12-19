@@ -52,8 +52,6 @@ let effect_disposition = function
 
 let slack_message_limit = 4000
 let slack_max_blocks = 50
-let slack_block_text_limit = 3000
-let slack_markdown_limit = 12_000
 
 (* Minimum seconds between live [chat.appendStream] markdown flushes.
    Slack Tier 4 allows ~100 calls/min per channel with ~1 req/s burst
@@ -129,7 +127,7 @@ let escape_mrkdwn_text s =
     s;
   Buffer.contents buf
 
-let truncate_block_text s = truncate_to_limit s slack_block_text_limit
+let truncate_block_text s = truncate_to_limit s Slack_limits.section_text_chars
 
 let redacted_http_url_opt url =
   Keeper_chat_blocks.redacted_http_url_opt
@@ -262,7 +260,7 @@ let markdown_of_text ~mentionable text =
   redact text |> escape_keeping_mentions ~mentionable ~escape:Slack_wire_text.without_mentions
 
 let markdown_wire ~mentionable text =
-  truncate_to_limit (markdown_of_text ~mentionable text) slack_markdown_limit
+  truncate_to_limit (markdown_of_text ~mentionable text) Slack_limits.markdown_text_chars
 
 let markdown_block_json ~mentionable text =
   let text = markdown_wire ~mentionable text in
@@ -822,7 +820,7 @@ let reply_pieces text =
     | Some block ->
       let fits_a_piece () =
         width_of (String.sub text block.first (block.stop - block.first)) + closing_room
-        <= slack_markdown_limit
+        <= Slack_limits.markdown_text_chars
       in
       if block.first > start && fits_a_piece () then (block.first, block.first)
       else
@@ -842,7 +840,7 @@ let reply_pieces text =
         | None -> ""
         | Some fence -> fence.opening_line ^ "\n"
       in
-      let room = slack_markdown_limit - width_of prefix in
+      let room = Slack_limits.markdown_text_chars - width_of prefix in
       if piece_end start ~room >= length then
         List.rev ((prefix ^ String.sub text start (length - start)) :: pieces)
       else
@@ -1777,7 +1775,7 @@ let adapter_loop_with_transport
            past the answer's first piece would not be its prefix. *)
         if String.equal candidate_wire ""
            || utf8_codepoint_count (markdown_of_text ~mentionable:[] flushable)
-              > slack_markdown_limit
+              > Slack_limits.markdown_text_chars
         then ()
         else
           let cadence_ready =

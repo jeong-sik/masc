@@ -275,6 +275,34 @@ let check_action ~group ~name json =
   then Ok ()
   else Error "retained receipt belongs to a different request"
 
+(* A refused receipt is deleted with the binding of its instance.
+   [Lane_addon_runtime.retained_action] reads a receipt that is missing under
+   a binding as a request the instance never took, and a Patchbay ledger
+   that was still preparing that request's dispatch then records that the
+   worker was not reached. A receipt deleted alone would say that of a
+   request the worker may have run. Without the binding the read answers that
+   the instance's record is gone, and the ledger records an unknown outcome.
+   [group] is the receipt folder's name, the
+   {!Lane_addon_store.instance_key} its binding carries too.
+   The binding is named first, as [Lane_addon_runtime.remove_superseded]
+   removes it first: a deletion that stops halfway leaves the receipt, which
+   the next preflight refuses again, and not a binding without it. The
+   instance's other receipts are not named. They answer as they did until the
+   first configuration pass of the new build removes the folders no binding
+   claims.
+   The deleted binding costs what a refused binding's deletion costs
+   ([scan_bindings]). A worker the server left behind, by dying or by a
+   shutdown cleanup that failed, is cleaned up without its record only where
+   something still looks: the container sweep finds a container by its labels
+   and runs for a runtime that a declaration or a retained record uses, and a
+   host process slot is taken over when its installation starts again. And
+   the record no longer says which visibility owned the installation's
+   persistent state ([Lane_addon_runtime]'s [preserve_state_owner]) until
+   that installation attaches again and saves a new one. *)
+let receipt_with_binding root ~group path =
+  List.filter exists [ Filename.concat root (Lane_addon_store.binding_path_of_key group) ]
+  @ [ path ]
+
 (* The binding and observations of the instance a native claim holds are
    deleted with the slot: a binding left behind keeps retrying the cleanup of a
    slot that is gone. *)
@@ -706,7 +734,8 @@ let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_record
     | Store.Bindings -> scan_bindings ~after_read root
     | Native_claims -> scan_native_claims root
     | Actions ->
-      scan_grouped ~after_read ~delete:(fun ~group:_ ~group_dir:_ -> record_alone) root
+      scan_grouped ~after_read
+        ~delete:(fun ~group ~group_dir:_ -> receipt_with_binding root ~group) root
         Lane_addon_store.actions_directory ~entry:json_entry
         (fun ~group ~name ~path:_ json -> check_action ~group ~name json |> decoded Action_receipt)
     | Exact_requests ->

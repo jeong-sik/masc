@@ -566,9 +566,22 @@ let test_lane_addon_actions () = with_lane_store (fun base root ->
   (* The runtime reads a receipt by its key; one stored under another key is
      refused there. *)
   put (path "misfiled") (receipt ~instance_id:"instance" ~request_id:"elsewhere" ~executor:`Null);
-  ignore (unchanged root (fun () ->
-    expect_refusals P.Store.Actions ~base_path:base ~rows:3
-      [path "string-executor", P.Action_receipt; path "misfiled", P.Action_receipt])))
+  let deleted () =
+    unchanged root (fun () ->
+      expect_refusals P.Store.Actions ~base_path:base ~rows:3
+        [path "string-executor", P.Action_receipt; path "misfiled", P.Action_receipt])
+    |> List.map (fun (r : P.refusal) -> r.delete)
+    |> List.sort compare in
+  check (list (list string)) "with no binding, fresh state deletes the receipt alone"
+    (List.sort compare [[path "string-executor"]; [path "misfiled"]]) (deleted ());
+  (* A receipt missing under a binding reads as a request the instance never
+     took, so the binding leaves with the receipt, and is named first. *)
+  let instance_binding = Filename.concat root (Lane_addon_store.binding_path "instance") in
+  put instance_binding (binding ~id:"instance" Current);
+  check (list (list string)) "fresh state deletes a refused receipt with its instance's binding"
+    (List.sort compare
+       [[instance_binding; path "string-executor"]; [instance_binding; path "misfiled"]])
+    (deleted ()))
 
 let exact_record ~declaration_id ~request_id ~messages =
   let request =

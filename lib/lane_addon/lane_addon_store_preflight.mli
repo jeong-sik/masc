@@ -148,7 +148,11 @@ type refusal =
   ; detail : string  (** The decoder's own message. *)
   ; delete : string list
         (** What fresh state deletes with the server stopped. For a record it
-            is that file. For a native claim it is the slot directory, then the
+            is that file. For an action receipt it is the binding of the
+            instance whose folder holds it, when that binding exists, then
+            that file: a receipt missing under a binding reads as a request
+            the instance never took.
+            For a native claim it is the slot directory, then the
             binding and observations of the instance the slot names, when that
             could be read and they exist. For a tool request owner or a
             history resolution record it is the scope's directories that

@@ -400,7 +400,8 @@ let actions_directory = "actions"
 let exact_requests_directory = "exact-requests"
 let tool_request_owners_directory = "tool-request-owners"
 let tool_request_bodies_directory = "tool-request-bodies"
-let binding_path instance_id = Filename.concat bindings_directory (digest instance_id ^ ".json")
+let binding_path_of_key key = Filename.concat bindings_directory (key ^ ".json")
+let binding_path instance_id = binding_path_of_key (digest instance_id)
 let save_binding t ~instance_id json = write t (binding_path instance_id) (Yojson.Safe.to_string json)
 type binding_write_error =
   | Binding_rejected of string

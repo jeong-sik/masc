@@ -357,6 +357,60 @@ let ask_from continuation ?discord_origin () =
     ~questions:[ two_choice_question ~mode:Single ~free_text:Choices_only ]
     ~continuation ?discord_origin ~asked_at:1000.0 ()
 
+(* Only a Discord conversation gives a turn a Discord origin. A question asked
+   from any other conversation carries none, whichever way its turn started:
+   [Keeper_ask.ask] refuses a Discord origin outside Discord, so an origin read
+   off another conversation would make every such question fail. *)
+let only_a_discord_turn_has_a_discord_origin () =
+  let ok label = function Ok c -> c | Error e -> fail_with label e in
+  let others =
+    [ ("dashboard", dashboard_channel "thread-1");
+      ("slack",
+       ok "slack"
+         (Keeper_continuation_channel.slack ~sender_team_id:(Some "T1") ~team_id:(Some "T1")
+            ~channel_id:"C1" ~thread_ts:None ~user_id:"U1"));
+      ("slack dm",
+       ok "slack dm"
+         (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some "T1")
+            ~direct_messages_team_id:"T1" ~team_id:(Some "T1") ~channel_id:"D1"
+            ~thread_ts:None ~user_id:"U1"));
+      ("telegram",
+       ok "telegram"
+         (Keeper_continuation_channel.telegram ~bot_user_id:1L ~chat_id:2L
+            ~message_thread_id:None ~direct_messages_topic_id:None
+            ~reply_to_message_id:None ~user_id:3L));
+      ("imessage",
+       ok "imessage"
+         (Keeper_continuation_channel.imessage ~chat_identifier:"chat-1" ~chat_guid:None
+            ~user_id:"u1"));
+      ("gate",
+       ok "gate"
+         (Keeper_continuation_channel.gate ~channel:"webhook" ~workspace_id:None
+            ~conversation_id:None ~user_id:"u1"));
+      ("keeper", ok "keeper" (Keeper_continuation_channel.keeper ~keeper_name:"other"));
+      ("unrouted", Keeper_continuation_channel.unrouted "no origin") ]
+  in
+  List.iter
+    (fun turn_kind ->
+      Alcotest.(check bool) "a turn with no conversation has none" true
+        (Option.is_none (Discord_ask_origin.of_turn ~turn_kind None));
+      List.iter
+        (fun (label, channel) ->
+          Alcotest.(check bool) (label ^ " has none") true
+            (Option.is_none (Discord_ask_origin.of_turn ~turn_kind (Some channel))))
+        others)
+    [ Turn_record.Direct; Turn_record.Autonomous ];
+  let origin turn_kind = Discord_ask_origin.of_turn ~turn_kind (Some (discord_channel ())) in
+  let named = function
+    | Some (Discord_ask_origin.Triggered_by user_id) -> "triggered_by " ^ user_id
+    | Some Discord_ask_origin.Not_triggered -> "not_triggered"
+    | None -> "none"
+  in
+  Alcotest.(check string) "a chat turn names who called the Keeper" "triggered_by 100001"
+    (named (origin Turn_record.Direct));
+  Alcotest.(check string) "a woken turn names no one" "not_triggered"
+    (named (origin Turn_record.Autonomous))
+
 let a_discord_question_names_who_may_answer () =
   (match ask_from (discord_channel ()) () with
    | Error Discord_origin_missing -> ()
@@ -442,6 +496,8 @@ let () =
             an_unknown_event_kind_is_an_error;
           Alcotest.test_case "unknown response kind is an error" `Quick
             an_unknown_response_kind_is_an_error;
+          Alcotest.test_case "only a Discord turn has a Discord origin" `Quick
+            only_a_discord_turn_has_a_discord_origin;
           Alcotest.test_case "a Discord question names who may answer" `Quick
             a_discord_question_names_who_may_answer;
         ] );

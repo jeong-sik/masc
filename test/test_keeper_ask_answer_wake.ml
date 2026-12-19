@@ -604,8 +604,12 @@ let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
   holding_every_post config @@ fun () ->
   with_slack_app ~keeper_name:"alpha" @@ fun () ->
   let open Yojson.Safe.Util in
+  (* A chat turn, as the Slack connector starts one: its kind is set, so a
+     Discord origin read off this conversation would refuse the question. *)
   let result =
-    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(slack_thread ()) () in
+    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(slack_thread ())
+      ~turn_kind:Turn_record.Direct () in
+  check bool "no Discord post for a Slack question" true (member "discord_post" result = `Null);
   let outcome = member "slack_post" result in
   if member "state" outcome <> `String "waiting_for_approval" then
     fail ("the post does not wait for an operator: " ^ Yojson.Safe.to_string outcome);
@@ -647,13 +651,19 @@ let test_a_question_asked_elsewhere_is_not_posted () =
   ignore (Masc_test_deps.init_unified_tool_registry ());
   holding_every_post config @@ fun () ->
   with_slack_app ~keeper_name:"alpha" @@ fun () ->
-  List.iter (fun (asked_from, continuation_channel) ->
-      let result = ask_result_in_turn ~config ~keeper_name:"alpha" ?continuation_channel () in
-      check bool asked_from true (Yojson.Safe.Util.member "slack_post" result = `Null))
-    [ "a turn with no channel", None
-    ; "a dashboard turn"
-      , Some (Keeper_continuation_channel.dashboard ~thread_id:"dashboard-thread" |> Result.get_ok)
-    ];
+  List.iter (fun turn_kind ->
+      List.iter (fun (asked_from, continuation_channel) ->
+          let result =
+            ask_result_in_turn ~config ~keeper_name:"alpha" ?continuation_channel ~turn_kind () in
+          check bool (asked_from ^ ": no Slack post") true
+            (Yojson.Safe.Util.member "slack_post" result = `Null);
+          check bool (asked_from ^ ": no Discord post") true
+            (Yojson.Safe.Util.member "discord_post" result = `Null))
+        [ "a turn with no channel", None
+        ; "a dashboard turn"
+          , Some (Keeper_continuation_channel.dashboard ~thread_id:"dashboard-thread" |> Result.get_ok)
+        ])
+    [ Turn_record.Direct; Turn_record.Autonomous ];
   check int "no post waits" 0 (List.length (pending_posts ~base_path:config.Workspace.base_path))
 ;;
 

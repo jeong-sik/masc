@@ -2356,6 +2356,87 @@ let catalog_watch_fixture () =
   let restore () = project_token ~base_path in
   { Keeper_catalog_watch_cases.prepare; disable; retire; rotate; restore; expires; now; republish }
 
+(* A reply too large to inline is stored and reaches the model as a marker.
+   Until 2026-12-19 that marker was all the model had: a Keeper asked for
+   screenshots of a Figma page, could not see where a 204 KB metadata reply
+   began, and made 83 metadata calls in one turn. The model now also gets the
+   beginning of the reply, as a text block of its own ahead of the marker.
+   [content] stays the bare marker: it is what a person reads and what every
+   marker reader recognises. *)
+let test_a_stored_reply_gives_the_model_its_beginning_as_a_block () =
+  let ceiling = 120 in
+  let project ?(with_resource = false) text =
+    let resource =
+      `Assoc
+        [ "type", `String "resource"
+        ; "resource",
+          `Assoc
+            [ "uri", `String "file:///design/frame.bin"
+            ; "mimeType", `String "application/octet-stream"
+            ; "blob", `String "YmluYXJ5" ] ]
+    in
+    let reply : Mcp_client.tool_result =
+      { is_error = false
+      ; text = ""
+      ; content =
+          `List
+            ( `Assoc [ "type", `String "text"; "text", `String text ]
+            :: (if with_resource then [ resource ] else []) )
+      ; contract = Mcp_output_contract.empty
+      ; structured_content = None
+      }
+    in
+    Identity_tools.tool_result_of_call ~base_path:(temp_base ())
+      ~retain_artifacts:ignore ~accepts_image_input:false ~inline_ceiling_bytes:ceiling
+      (Ok reply)
+  in
+  (* The first 4,095 bytes are ASCII and the next character is three bytes
+     wide, so the cut at 4,096 falls inside a character and steps back. *)
+  let tag = {|<frame id="1:2" name="표지">|} in
+  let beginning = tag ^ String.make (4095 - String.length tag) 'a' in
+  check Alcotest.int "the beginning ends one byte short of the limit" 4095 (String.length beginning);
+  let text = beginning ^ String.concat "" (List.init 500 (fun _ -> "가")) in
+  let check_stored label (projection : Identity_tools.call_projection) =
+    check Alcotest.bool (label ^ ": the reply is stored") true
+      (Option.is_some projection.Identity_tools.model_artifact);
+    match projection.Identity_tools.tool_result with
+    | Error _ -> Alcotest.fail (label ^ ": a large successful reply became failure")
+    | Ok (result : Agent_core.Types.tool_output) ->
+      check Alcotest.bool (label ^ ": content is one marker and nothing else") true
+        (String.starts_with ~prefix:"[masc:blob sha256=" result.Agent_core.Types.content
+         && not (String.contains result.Agent_core.Types.content '\n'));
+      (match result.Agent_core.Types.content_blocks with
+       | Some [ Agent_core.Llm_provider.Types.Text head; Agent_core.Llm_provider.Types.Text marker ] ->
+         check str (label ^ ": the first block is the beginning of the reply") beginning head;
+         check str (label ^ ": the second block is the marker that is content")
+           result.Agent_core.Types.content marker
+       | Some _ | None ->
+         Alcotest.fail (label ^ ": the model gets two text blocks, the beginning then the marker"));
+      result
+  in
+  let projection = project text in
+  let result = check_stored "text only" projection in
+  (* What a person reads is [content] under the view: still a marker, and
+     not one byte of the reply's beginning. *)
+  let observed =
+    Masc.Keeper_mcp_view.observed_text ~recorded:result.Agent_core.Types.content
+      projection.Identity_tools.shared_view
+  in
+  let holds hay needle =
+    let needle_length = String.length needle and hay_length = String.length hay in
+    let rec loop i =
+      i + needle_length <= hay_length
+      && (String.sub hay i needle_length = needle || loop (i + 1))
+    in
+    loop 0
+  in
+  check Alcotest.bool "a person's text is still a marker" true
+    (String.starts_with ~prefix:"[masc:blob sha256=" observed);
+  check Alcotest.bool "a person's text holds none of the reply's beginning" false
+    (holds observed beginning);
+  ignore (check_stored "with a resource" (project ~with_resource:true text))
+;;
+
 let () =
   Alcotest.run "keeper_identity_tools"
     [ Keeper_catalog_watch_cases.cases catalog_watch_fixture;
@@ -2453,6 +2534,8 @@ let () =
             test_images_survive_only_successful_projection;
           Alcotest.test_case "tool error does not authorize retry" `Quick
             test_tool_error_does_not_authorize_retry;
+          Alcotest.test_case "a stored reply gives the model its beginning as a block" `Quick
+            test_a_stored_reply_gives_the_model_its_beginning_as_a_block;
           Alcotest.test_case "preflight failure proves no tool request" `Quick
             test_preflight_failure_proves_tool_was_not_sent;
           Alcotest.test_case "post-send errors leave the effect unknown" `Quick

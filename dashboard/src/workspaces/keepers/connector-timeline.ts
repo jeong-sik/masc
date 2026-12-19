@@ -229,6 +229,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ? { outcome: undefined } : {}),
       ...(values.services || 'flow' in values ? { tool: undefined } : {}),
       ...('from' in values || 'to' in values ? { recentDays: undefined } : {}),
+      // A day or hour pick replaces a summary period: together they could hide every row.
+      ...('from' in values || 'to' in values || 'hour' in values ? { period: undefined } : {}),
       ...values,
     }
     // Removing the last chip returns to the saved view. Revealing hidden
@@ -644,7 +646,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${picker('keepers', 'Keeper', filters.keepers?.length ?? 0, Users)}
             ${!linked && picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
             ${picker('scopes', '범위', filters.scopes?.length ?? 0, Layers3)}
-            ${picker('date', '기간', Number(hasDates) + Number(hasHour), Clock3)}
+            ${picker('date', '기간', Number(hasDates) + Number(hasHour) + Number(!!filters.period), Clock3)}
             <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
               patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
               <option value="">모든 상태</option>
@@ -728,7 +730,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         }}
         label=${(name: string) => accounts?.personal.get(name) ?? name}
         onKeeper=${(name: string, period: SummaryRange) => {
-          // The period replaces the day and hour picks: together they could exclude it.
+          // The period replaces the day and hour picks, as they replace it in patch.
           patch({ keepers: [name], period, from: '', to: '', hour: undefined })
           returnToStart()
         }} />`}

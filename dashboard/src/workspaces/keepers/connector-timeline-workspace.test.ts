@@ -196,14 +196,16 @@ describe('Keeper workspace connector timeline', () => {
     resetRouterForTests()
   })
 
+  const summaryAnswer = (url: URL) => {
+    if (!url.pathname.endsWith('/activity-summary')) return undefined
+    const keeper = url.pathname.split('/').at(-2)!
+    const calls = keeper === 'studio' ? 1 : 0
+    return Response.json({ keeper, from: Number(url.searchParams.get('from')), until: Number(url.searchParams.get('until')),
+      calls, calls_outside_turns: calls, truncated: false, ledger_from: 0, turns: [], attention: [] })
+  }
+
   it('narrows the timeline to the Keeper and period a summary names', async () => {
-    network({ extra: url => {
-      if (!url.pathname.endsWith('/activity-summary')) return undefined
-      const keeper = url.pathname.split('/').at(-2)!
-      const calls = keeper === 'studio' ? 1 : 0
-      return Response.json({ keeper, from: Number(url.searchParams.get('from')), until: Number(url.searchParams.get('until')),
-        calls, calls_outside_turns: calls, truncated: false, ledger_from: 0, turns: [], attention: [] })
-    } })
+    network({ extra: summaryAnswer })
     resetRouterForTests('/keepers?view=connectors')
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
@@ -217,6 +219,34 @@ describe('Keeper workspace connector timeline', () => {
     await waitFor(() => expect(view.queryByText('#1 · studio revision')).toBeNull())
     fireEvent.click(period)
     expect(await view.findByText('#1 · studio revision')).toBeTruthy()
+  })
+
+  it('lets a summary period replace the day and hour picks, and a later pick replace the period', async () => {
+    window.localStorage.setItem(timelinePreferenceKey(authSession.value)!, JSON.stringify({
+      compact: false, webhooks: 'hidden', filters: { from: '2026-01-01', to: '2026-01-02', hour: 3 },
+    }))
+    network({ extra: summaryAnswer })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByRole('button', { name: /^03:00.* 필터 해제$/ })
+    fireEvent.click(view.getByRole('button', { name: '요약' }))
+    fireEvent.click(await view.findByRole('button', { name: 'studio' }))
+    const period = { name: /~ .+ 필터 해제$/ }
+    await view.findByRole('button', period)
+    expect(view.queryByRole('button', { name: /^2026-01-01 – 2026-01-02 필터 해제$/ })).toBeNull()
+    expect(view.queryByRole('button', { name: /^03:00.* 필터 해제$/ })).toBeNull()
+    const dates = view.getByRole('button', { name: /^기간/ })
+    // The picker counts the period with the day and hour picks.
+    expect(dates.textContent).toMatch(/기간\s*1/)
+    fireEvent.click(dates)
+    fireEvent.click(view.getByRole('button', { name: '최근 30일' }))
+    expect(view.queryByRole('button', period)).toBeNull()
+    // The summary stays open after a hand-off.
+    fireEvent.click(view.getByRole('button', { name: 'studio' }))
+    await view.findByRole('button', period)
+    fireEvent.click(view.getByRole('button', { name: /^기간/ }))
+    fireEvent.click(view.getByRole('button', { name: '전체' }))
+    expect(view.queryByRole('button', period)).toBeNull()
   })
 
   it('joins resolved and open Asks by the event time and submits the displayed identities exactly once', async () => {

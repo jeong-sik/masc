@@ -116,7 +116,8 @@ export function useTimelinePreferences(key: string | null) {
   const [saveFailed, setSaveFailed] = useState(false)
   const update = (changes: Partial<View>) => {
     // Returning from a link reuses this in-memory view without a storage read.
-    const { query: _query, ...filters } = changes.filters ?? view.filters
+    // A summary period belongs to one visit, like the search text.
+    const { query: _query, period: _period, ...filters } = changes.filters ?? view.filters
     const next = { ...view, ...changes, filters }
     setView(next)
     if (!key) return

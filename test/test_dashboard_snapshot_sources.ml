@@ -8,6 +8,23 @@ let both_views shell : Server_dashboard_http_core.shell_payloads =
 let empty_cost_obs : Server_model_metrics_stream.cost_24h_observation =
   { cost_usd = None; read_failed = false; next_change_at = None; cache_was_absent = false }
 
+(* Calls [on_notice] for each [shell] observation the server sends. *)
+let on_shell_notices ~sw on_notice =
+  let id = "snapshot-sources-shell:" ^ Random_id.uuid_v7 () in
+  Sse.subscribe_external ~may_read:(fun _ -> true)
+    ~id ~callback:(fun event -> match event.Sse.ext_payload with
+      | `Assoc fields -> (match Workspace_dataset_event.of_fields fields with
+        | Ok (Dashboard_observation {topic = `Shell; scope = `Workspace}) -> on_notice ()
+        | Ok (Repositories | Backlog | Verification_requests | Harness_verdicts | Goals
+            | Runtime_config | Keeper_metrics _
+            | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
+            | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
+            | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
+            | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay | Candle_ledger | Candle_shop_receipts
+            | Dashboard_observation _) | Error _ -> ())
+      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
+  Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id)
+
 let test_shell_inputs_expire_after_one_publication () =
   Eio_main.run (fun env ->
     Masc_test_deps.ensure_rng_initialized ();
@@ -151,7 +168,7 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
             (Option.is_none (Dashboard_snapshot.current ()))))))
 ;;
 
-(* A shell consumer reads the installed pair when Runtime_resolved arrives.
+(* A shell consumer reads the installed pair when [shell] arrives.
    Trigger each source in isolation, after the initial publication. *)
 let check_shell_republication trigger () =
   Eio_main.run (fun env ->
@@ -189,21 +206,7 @@ let check_shell_republication trigger () =
         let announced = Eio.Stream.create 8 in
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
-            let id = "snapshot-sources-republication:" ^ Random_id.uuid_v7 () in
-            Sse.subscribe_external ~may_read:(fun _ -> true)
-              ~id ~callback:(fun event -> match event.Sse.ext_payload with
-                | `Assoc fields -> (match Workspace_dataset_event.of_fields fields with
-                  | Ok (Dashboard_observation {topic = `Runtime_resolved; scope = `Workspace}) ->
-                    Eio.Stream.add announced (published_read ())
-                  | Ok (Repositories | Backlog | Verification_requests | Harness_verdicts | Goals
-                      | Runtime_config | Keeper_metrics _
-                      | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
-                      | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
-                      | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
-                      | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay | Candle_ledger | Candle_shop_receipts
-                      | Dashboard_observation _) | Error _ -> ())
-                | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
-            Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id);
+            on_shell_notices ~sw (fun () -> Eio.Stream.add announced (published_read ()));
             Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
               ~mono_clock:(Eio.Stdenv.mono_clock env)
               ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ -> ());
@@ -502,6 +505,117 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
             check int "no extra model_metrics notice" 0 (Eio.Stream.length notices))))))
 ;;
 
+(* Two builds from the same inputs differ only in what each build stamps on
+   its views (RFC a-notice-names-the-read-that-changed §3.7). A member that
+   differs anyway would make every build of the Shell announce. *)
+let test_same_inputs_build_the_same_content () =
+  Eio_main.run (fun env ->
+    Masc_test_deps.ensure_rng_initialized ();
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let base_path = Masc_test_deps.setup_test_workspace () in
+    Fun.protect ~finally:(fun () ->
+      Masc_test_deps.cleanup_test_workspace base_path;
+      match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ())
+      (fun () ->
+        let config = Workspace.default_config base_path in
+        ignore (Workspace.init config ~agent_name:None);
+        ignore (Workspace.add_task config ~title:"Shown" ~priority:1 ~description:"");
+        let first = Server_dashboard_http_core.dashboard_shell_payloads config in
+        let second = Server_dashboard_http_core.dashboard_shell_payloads config in
+        let members = function
+          | `Assoc members -> members
+          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+            fail "a Shell view is an object" in
+        let differing a b =
+          List.filter_map (fun (key, value) ->
+            match List.assoc_opt key (members b) with
+            | Some value' when Yojson.Safe.equal value value' -> None
+            | Some _ | None -> Some key)
+            (members a) in
+        let stamps = [ "generated_at"; "projection_diagnostics" ] in
+        List.iter (fun (view, a, b) ->
+          check (list string) (view ^ ": nothing but the stamps differs") []
+            (List.filter (fun key -> not (List.mem key stamps)) (differing a b)))
+          [ "full", first.shell, second.shell
+          ; "light", first.shell_light, second.shell_light ];
+        check bool "the two builds say the same" true
+          Server_dashboard_http_core.(equal_shell_content (shell_content first) (shell_content second))))
+;;
+
+(* The Shell worker announces [shell] only for a Shell whose content differs
+   from the last one it announced. The stamps change on every build. *)
+let test_a_shell_that_says_nothing_new_is_not_announced () =
+  Eio_main.run (fun env ->
+    Masc_test_deps.ensure_rng_initialized ();
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let base_path = Masc_test_deps.setup_test_workspace () in
+    Fun.protect ~finally:(fun () ->
+      Dashboard_snapshot.reset_for_test ();
+      Masc_test_deps.cleanup_test_workspace base_path;
+      match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ())
+      (fun () -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () ->
+        let state = Mcp_server.For_testing.create_state ~base_path in
+        let config = Mcp_server.workspace_config state in
+        ignore (Workspace.init config ~agent_name:None);
+        let builds = Atomic.make 0 and says = Atomic.make 1 in
+        let view () =
+          let build = Atomic.fetch_and_add builds 1 + 1 in
+          `Assoc
+            [ "generated_at", `String (string_of_int build)
+            ; "projection_diagnostics", `Assoc [ "build_ms", `Int build ]
+            ; "says", `Int (Atomic.get says) ] in
+        let readers : Sources.For_testing.readers = {
+          shell = (fun _ -> { shell = view (); shell_light = view () });
+          tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
+          telemetry = (fun ~now:_ _ ->
+            {Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false});
+          cost_24h = (fun ~now:_ _ -> empty_cost_obs);
+        } in
+        let published = Eio.Stream.create 8 and announced = Eio.Stream.create 8 in
+        Sources.For_testing.with_readers readers (fun () ->
+          Eio.Switch.run (fun sw ->
+            on_shell_notices ~sw (fun () -> Eio.Stream.add announced ());
+            Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
+              ~mono_clock:(Eio.Stdenv.mono_clock env)
+              ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ ->
+                Eio.Stream.add published ());
+            Eio.Stream.take published;
+            Eio.Stream.take announced;
+            (* The worker publishes, then announces, without yielding between
+               them: once the publication is seen, its notice is sent or not. *)
+            let build_again () =
+              Workspace_dataset_event.announce Workspace_dataset_event.Backlog;
+              Eio.Stream.take published in
+            build_again ();
+            check int "a Shell that says the same is not announced" 0
+              (Eio.Stream.length announced);
+            Atomic.set says 2;
+            build_again ();
+            check int "a Shell that says something new is announced" 1
+              (Eio.Stream.length announced))))))
+;;
+
+(* A notice that does not go out leaves the last value, so the next offer of
+   the same value announces it (RFC a-notice-names-the-read-that-changed §3.7). *)
+let test_a_notice_that_does_not_go_out_is_sent_again () =
+  let last = Last_announced.create ~equal:Int.equal () in
+  let refuse = ref true and sent = ref [] in
+  let offer value =
+    Last_announced.offer last value ~announce:(fun () ->
+      if !refuse then (refuse := false; Error (Failure "the stream refused"))
+      else (sent := value :: !sent; Ok ())) in
+  let outcome = function
+    | Last_announced.Announced -> "announced"
+    | Unchanged -> "unchanged"
+    | Not_sent _ -> "not sent" in
+  check string "the first notice fails" "not sent" (outcome (offer 1));
+  check string "the same value goes out on the next offer" "announced" (outcome (offer 1));
+  check string "then it is the last value" "unchanged" (outcome (offer 1));
+  check (list int) "one notice went out" [ 1 ] !sent
+;;
+
 let () = run "dashboard snapshot sources" ["production input", [
   test_case "full and light inputs expire after one publication" `Quick
     test_shell_inputs_expire_after_one_publication;
@@ -515,4 +629,10 @@ let () = run "dashboard snapshot sources" ["production input", [
   test_case "cost_24h retries transient failure and recovers after cache eviction" `Quick
     test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction;
   test_case "model_metrics notifies on 24h expiry without writes or cost changes" `Quick
-    test_model_metrics_notify_on_24h_expiry_without_writes]]
+    test_model_metrics_notify_on_24h_expiry_without_writes;
+  test_case "the same inputs build the same Shell content" `Quick
+    test_same_inputs_build_the_same_content;
+  test_case "a Shell that says nothing new is not announced" `Quick
+    test_a_shell_that_says_nothing_new_is_not_announced;
+  test_case "a notice that does not go out is sent again" `Quick
+    test_a_notice_that_does_not_go_out_is_sent_again]]

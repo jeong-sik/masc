@@ -45,6 +45,11 @@ lanes = ["trpg/scene"]
 [world.outputs.table]
 lanes = ["trpg/table", "trpg/characters", "trpg/declarations"]
 
+# Changes only when a campaign opens or ends or its then changes: the output
+# to wake the game master with for the next campaign.
+[world.outputs.campaigns]
+lanes = ["trpg/campaigns"]
+
 [resources]
 max_reply_bytes = 4194304
 
@@ -60,6 +65,9 @@ presentation = '''{
     {"lane_id": "trpg/characters", "path": ["hp"], "label": "Hit points", "unit": null, "format": "number"},
     {"lane_id": "trpg/characters", "path": ["down"], "label": "Down", "unit": null, "format": "json"},
     {"lane_id": "trpg/table", "path": ["round_closed"], "label": "Round closed", "unit": null, "format": "json"},
+    {"lane_id": "trpg/campaigns", "path": ["number"], "label": "Campaign", "unit": null, "format": "number"},
+    {"lane_id": "trpg/campaigns", "path": ["goal"], "label": "Goal", "unit": null, "format": "text"},
+    {"lane_id": "trpg/campaigns", "path": ["result"], "label": "How it ended and its score, null while it is played", "unit": null, "format": "json"},
     {"lane_id": "trpg/screen", "path": ["text"], "label": "Screen, to open in a browser on this machine", "unit": null, "format": "text"}
   ],
   "actions": [

@@ -12,11 +12,13 @@ import json
 
 from endings import ending_to_json
 from table import Declaration, Table
+from tally import Tally, tally_to_json
 
 SCENES = "trpg/scene"
 CHARACTERS = "trpg/characters"
 DECLARATIONS = "trpg/declarations"
 TABLE = "trpg/table"
+CAMPAIGNS = "trpg/campaigns"
 
 
 def row(lane: str, subject: str, title: str, observed_at: float, fields: dict[str, object],
@@ -68,3 +70,23 @@ def rows(table: Table | None) -> list[dict[str, object]]:
                         f"{declaration.seat} · round {declaration.round_no}", declaration.at,
                         {**_declaration(declaration), "campaign": campaign}, kind="event"))
     return out
+
+
+def campaign_rows(tallies: tuple[Tally, ...]) -> list[dict[str, object]]:
+    """One row for each campaign shown. A campaign being played holds only
+    what it opened with and what follows it, so its row changes when a
+    campaign opens or ends or its then changes, not each round: the rounds,
+    the checks and the tracks move on the table's status row. Its result
+    is null, as trpg_table says it."""
+    out: list[dict[str, object]] = []
+    for tally in tallies:
+        if tally.finished is None:
+            fields: dict[str, object] = {"number": tally.number, "campaign": tally.campaign_id,
+                                         "premise": tally.premise, "goal": tally.goal, "ruleset": tally.ruleset,
+                                         "then": tally.then.value, "result": None}
+            at = tally.opened_at
+        else:
+            fields, at = tally_to_json(tally), tally.finished.at
+        out.append(row(CAMPAIGNS, f"campaign/{tally.number}", f"Campaign {tally.number}", at, fields))
+    return out
+

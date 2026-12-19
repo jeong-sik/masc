@@ -37,12 +37,13 @@ from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import Frames  # noqa: E402
 from narrate import template_of  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
-from projection import rows  # noqa: E402
+from projection import campaign_rows, rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
 from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Action, Tool,  # noqa: E402
                      problem_of)
 from strict import integer, named  # noqa: E402
 from table import Table  # noqa: E402
+from tally import Tally  # noqa: E402
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
 import exports  # noqa: E402
@@ -187,9 +188,10 @@ class Worker:
         self.context: dict[str, object] | None = None
         self.screen = screen
 
-    def shown(self, table: Table | None) -> list[dict[str, object]]:
-        """The table's rows, and the row that says where its screen is."""
-        return [*rows(table), self.screen()]
+    def shown(self, table: Table | None, tallies: tuple[Tally, ...]) -> list[dict[str, object]]:
+        """The table's rows, a row for each campaign shown, and the row that
+        says where its screen is."""
+        return [*rows(table), *campaign_rows(tallies), self.screen()]
 
     def fits(self, request: dict[str, object]) -> bool:
         return self.listing_bytes([request]) <= self.max_reply_bytes
@@ -208,7 +210,7 @@ class Worker:
         """The table's rows. A log that cannot be read is an error, so the host
         shows it instead of an empty table."""
         try:
-            return {"rows": self.shown(self.flow.table()), "coverage": []}
+            return {"rows": self.shown(self.flow.table(), self.flow.tallies()), "coverage": []}
         except LogError as error:
             raise InvalidInput(f"the table's log cannot be read: {error}") from error
 
@@ -264,6 +266,8 @@ class Worker:
                                                 if "round" in fields else None)
                 case Action.SIT:
                     outcome = self.flow.sit(*sit_of_json(fields), time.time())
+                case Action.THEN:
+                    outcome = self.flow.set_then(then_of(fields), time.time())
                 case Action.END:
                     outcome = self.flow.end(time.time())
                 case Action.EXPORT:
@@ -287,7 +291,8 @@ class Worker:
         keeps them once the reply fits."""
         after = self.flow.table_after(lines)
         answer: dict[str, object] = {"status": CONFIRMED, "result": result_of(lines),
-                                     "output": {"rows": self.shown(after), "coverage": []}}
+                                     "output": {"rows": self.shown(after, self.flow.tallies_after(lines)),
+                                                "coverage": []}}
         if len((reply(WIDEST_ID, tool_result(answer, CONFIRMED)) + "\n").encode("utf-8")) > self.max_reply_bytes:
             raise TooLarge()
         return answer, lines
@@ -341,7 +346,7 @@ class Worker:
                     premise, goal, then_of(fields), language, (), now, theme_of(fields), ruleset_of(fields))
             case exports.TABLE:
                 arguments_of(exports.TABLE, arguments)
-                return exports.view(self.flow.table(), seat)
+                return {**exports.view(self.flow.table(), seat), **exports.campaigns_of(self.flow.tallies())}
             case exports.TURN:
                 fields = arguments_of(exports.TURN, arguments)
                 outcome = self.flow.declare(seat, string(fields["intent"], "intent"), string(fields["ability"], "ability"),

@@ -53,6 +53,8 @@ summary.qo-now-group-head { cursor: pointer; }
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
+  /* Centres the lines when the phone floor (shell.css) makes the row taller. */
+  align-content: center;
   gap: 2px var(--sp-3);
   cursor: pointer;
   font-size: var(--fs-12);

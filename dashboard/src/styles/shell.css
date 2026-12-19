@@ -1112,6 +1112,18 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .kn-input,
   .wk-chip,
   .kn-chip,
+  button.ln-flow-station,
+  .kst-seg-btn,
+  .storage-keeper-chip:not(.storage-keeper-chip-static),
+  .storage-account-tab,
+  .storage-gws-link,
+  .storage-grant > a,
+  .kp-config-info > a,
+  .qo-keeper-line-note,
+  .qo-now-acct-line,
+  .dtable-sort-btn,
+  .km-claim,
+  .conn-webhook > summary,
   .ap-select,
   .up-select,
   .ap-viewbtn,
@@ -1155,6 +1167,36 @@ body:has(.ap-shell[data-mobile="true"]) :where(
 ) {
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
+}
+
+/* A native disclosure row keeps its marker, so it reaches the floor by padding:
+   1lh is its own line, and the text stays centred. */
+body:has(.ap-shell[data-mobile="true"]) :where(
+  .ln-flow-diagram > summary,
+  .ln-flows-off > summary,
+  .qo-fold > summary,
+  .ap-remote-setup summary,
+  .storage-guide > summary,
+  summary.qo-now-group-head
+) {
+  min-height: var(--mobile-touch-target-min);
+  padding-block: max(0px, calc((var(--mobile-touch-target-min) - 1lh) / 2));
+}
+
+/* A link on a line of its own centres its text in the taller box; a short
+   action label also across its 44px width. A grant name stays on the left edge. */
+body:has(.ap-shell[data-mobile="true"]) :where(.storage-gws-link, .storage-grant > a, .kp-config-info > a) {
+  display: inline-flex;
+  align-items: center;
+}
+
+body:has(.ap-shell[data-mobile="true"]) :where(.storage-gws-link) {
+  justify-content: center;
+}
+
+/* Tall enough already, too narrow for a thumb when the label is short. */
+body:has(.ap-shell[data-mobile="true"]) :where(.wc-pagination > button, .rp-repo-btn, .kst-seg-btn, .storage-grant > a, .storage-gws-link) {
+  min-width: var(--mobile-touch-target-min);
 }
 
 /* A search drawn on its wrapper takes the floor there; the borderless input inside fills

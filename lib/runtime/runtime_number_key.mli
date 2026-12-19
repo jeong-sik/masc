@@ -73,7 +73,8 @@ val probability_range : closed_range
 
 val kind : t -> Shared_types.Config_field_kind.t
 (** Whole or fractional, the unit, and the bounds the parser holds the value
-    to. A fractional end may be open, as [compaction-keep-ratio < 1.0]. *)
+    to. A fractional end may exclude its value, as
+    [compaction-keep-ratio < 1.0]. *)
 
 (** The TOML literal the parser takes. A whole number is always
     {!Whole_literal}; a fractional one is read either strictly or as any

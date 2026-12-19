@@ -189,8 +189,9 @@ let test_the_parser_holds_each_number_to_its_declared_bounds () =
     Key.all
 ;;
 
-(* The smallest whole value the declared range lets in, or [None] when the
-   range holds no whole value, as (0, 1) does. *)
+(* The whole value the literal check writes: the smallest one the lower bound
+   lets in, or 1 when there is none. [None] when the upper bound shuts that
+   value out, as (0, 1) does. *)
 let lowest_whole number =
   match Key.kind number with
   | Kind.Integer { min_inclusive; max_inclusive; unit = _ } ->

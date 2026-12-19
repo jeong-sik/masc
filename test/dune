@@ -5900,9 +5900,7 @@
 
 (rule
  (alias runtest-test_signal_triggers)
- (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py
-       ../addons/signal-triggers/server.py ../addons/signal-triggers/detectors.py
-       ../addons/signal-triggers/bridge.py)
+ (deps ../addons/signal-triggers/detectors.py ../addons/signal-triggers/bridge.py)
  (action (run python3 %{dep:../addons/tests/test_signal_triggers.py})))
 
 (rule

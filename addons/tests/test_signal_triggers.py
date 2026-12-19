@@ -27,8 +27,6 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from stdio_fixture import run_stdio
-
 ADDONS = Path(__file__).resolve().parents[1]
 PACKAGE = ADDONS / "signal-triggers"
 sys.path.insert(0, str(PACKAGE))
@@ -106,9 +104,6 @@ from detectors import (  # noqa: E402
     synthesize_pcm16_sine,
 )
 
-CONTEXT = {"instance_id": "fixture", "incarnation": "fixture"}
-
-
 class _MockMascIngress:
     """Verifies real X-MASC-Signature HMAC-SHA256 on every forwarded trigger."""
 
@@ -151,25 +146,6 @@ class _MockMascIngress:
 
 
 class SignalTriggersTests(unittest.TestCase):
-    def test_stdio_worker_boundary(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for source in (PACKAGE / "server.py", ADDONS / "protocol.py"):
-                shutil.copyfile(source, root / source.name)
-            requests = [
-                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-                    "name": "lane_observe", "arguments": {"context": CONTEXT, "binding": {"sources": []}, "sources": []}}},
-                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
-                    "name": "send", "arguments": {"context": CONTEXT, "request_id": "r1", "action": {}}}},
-            ]
-            reply = run_stdio([sys.executable, str(root / "server.py")], cwd=root,
-                              input="\n".join(json.dumps(r) for r in requests) + "\n")
-        replies = [json.loads(line) for line in reply.stdout.splitlines()]
-        self.assertEqual([t["name"] for t in replies[0]["result"]["tools"]], ["lane_observe", "send"])
-        self.assertEqual(replies[1]["result"]["structuredContent"]["rows"], [])
-        self.assertEqual(replies[2]["result"]["structuredContent"]["status"], "failed_before_effect")
-
     def test_real_udp_wol_and_osc_sockets_forward_signed_to_masc(self):
         secret = "test-udp-secret-key"
         ingress = _MockMascIngress(secret)

@@ -232,6 +232,15 @@ class Screen(unittest.TestCase):
                           "  점수 20  ·  닫은 라운드 2  ·  성공한 판정 0/0  ·  버틴 캐릭터 1/1",
                           "  다음 캠페인은 열지 않음"])
 
+    def test_a_round_nobody_declared_in_still_shows_what_it_came_to(self):
+        flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True, lambda _lines: None)
+        flow.write(flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", (), 1.0))
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
+        flow.write(flow.resolve(3.0))  # type: ignore[arg-type]
+        assert flow.deliver(flow.listing()[0]["request_id"], answered("x", SECOND), 4.0)
+        shown = [str(line["text"]) for line in lines(flow.table())]
+        self.assertTrue(shown[shown.index("  라운드 1") + 1].startswith("    결과: "), shown)
+
     def test_a_campaign_ended_mid_round_waits_for_no_seat(self):
         flow = self.play()
         flow.write(flow.declare("trpg-brin", 1, "문을 찬다", 6.0))  # type: ignore[arg-type]

@@ -247,8 +247,10 @@ def tracks(table: Table, words: Words) -> str:
 def shown_rounds(table: Table) -> list[int]:
     """The round being played and the one before it. That round explains the
     scene on the screen, so its dice stay under the ones of the round being
-    played."""
-    return sorted({d.round_no for d in table.declarations if d.round_no >= table.round_no - 1})
+    played. A round is shown once something was declared in it or it was
+    counted: one nobody declared in still came to something."""
+    played = {d.round_no for d in table.declarations} | {result.round_no for result in table.results}
+    return sorted(round_no for round_no in played if round_no >= table.round_no - 1)
 
 
 def chosen(table: Table, round_no: int, option: int) -> str:

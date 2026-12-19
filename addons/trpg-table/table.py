@@ -21,6 +21,7 @@ from rounds import Offer, Rolled, danger_rise, decided, fair, finder, goal_rise,
 from rounds import HeldBack as Held
 from rounds import Taken as Counted
 from rules import Abilities, Character, Check, Ruleset, abilities_problem, character, dice_problem, max_hp
+from scenes import BOUNDS
 
 FOLDER = "trpg-table"
 
@@ -210,7 +211,7 @@ def step(table: Table, event: Event) -> Table:
         case CampaignOpened():
             raise LogError("a campaign is opened once, as the first line of the log")
         case DesignApplied():
-            raise LogError("a design is applied once, as the event right after the campaign opens")
+            raise LogError("a design is applied once, as the second event of the log's first line")
         case NarrationRequested():
             # The first ask for the scene after a round counts what the round came to. The refusal
             # stands until a scene is narrated: the model is told what was wrong with its last answer.
@@ -231,6 +232,10 @@ def step(table: Table, event: Event) -> Table:
         case Epilogue():
             if table.decided is None:
                 raise LogError("an epilogue tells an end the tracks or the party decided, and none is")
+            if table.told is not None:
+                raise LogError(f"the end of campaign {table.campaign_id} is told once")
+            if event.round_no != table.round_no + 1:
+                raise LogError(f"the epilogue of round {event.round_no} follows round {table.round_no}")
             return replace(table, told=Told(event.round_no, event.narration, event.epilogue), pending=None,
                            stall=None, at=event.at)
         case NarrationRefused():
@@ -305,7 +310,18 @@ def ending_problem(decision: Decided | None, ending: Ending) -> str | None:
 
 
 def scene_problem(ruleset: Ruleset, options: tuple[Option, ...]) -> str | None:
-    """Why [options] are not choices a scene of [ruleset] offers, or None."""
+    """Why [options] are not choices a scene of [ruleset] offers, or None:
+    the one check of a scene, as the model writes it and as the log holds it.
+    A scene offers BOUNDS.options choices that roll two abilities at least,
+    no two of them the same stake, each within the ruleset's ranges."""
+    if not BOUNDS.options.holds(len(options)):
+        return f"options is an array of {BOUNDS.options} choices"
+    if len({option.ability for option in options}) < 2:
+        return "the choices roll two abilities at least"
+    stakes = [(option.ability, option.dc, option.gain, option.hp_delta, option.danger, option.item)
+              for option in options]
+    if len(set(stakes)) < len(stakes):
+        return "no two choices hold the same ability, numbers and item"
     offers = tuple(Offer(option.gain, option.danger, option.hp_delta) for option in options)
     if not fair(ruleset, offers, ()):
         return f"a choice's gain, danger or hit point change lies outside {ruleset.name}'s ranges"
@@ -444,6 +460,9 @@ def advance(table: Table | None, line: Step) -> Table:
     current, rest = opening(line) if table is None else (table, line)
     for event in rest:
         current = step(current, event)
+    # The write that tells the end ends the campaign: no line waits after an epilogue.
+    if current.told is not None and current.ended is None:
+        raise LogError(f"the end of campaign {current.campaign_id} is told and not written")
     return current
 
 

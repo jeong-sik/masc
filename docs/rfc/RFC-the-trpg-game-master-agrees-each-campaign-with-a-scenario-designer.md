@@ -163,7 +163,7 @@ lanes = ["trpg/design-notes"]
 
 | 행 | 담는 것 | 없을 때 |
 |---|---|---|
-| `trpg/design` | 다음 번호, 최신 제안의 id·누가·목표·난이도·이유 | 다음 번호에 제안이 없으면 행이 없다 |
+| `trpg/design` | 다음 번호, 최신 제안의 id·누가·목표·룰셋·난이도·이유 | 다음 번호에 제안이 없으면 행이 없다 |
 | `trpg/design-notes` | 다음 번호, 최신 메모의 제안 id·누가·메모, 그 번호의 메모 수 | 다음 번호에 메모가 없으면 행이 없다 |
 
 - 메모 수는 `trpg/design-notes` 에만 둔다. `trpg/design` 에 두면 겜마의 메모가 그 행을 바꿔 겜마 자신을 깨운다(§1.3).
@@ -235,8 +235,8 @@ lanes = ["trpg/design-notes"]
   - 그사이 패키지 룰셋 파일이 바뀌어, 난이도가 그 룰셋 밖이 되었다.
 - 열면 좁힌 룰셋을 `campaign_opened.ruleset` 에 통째로 담는다(`events.py:245`). 좁힌 룰셋의 이름은 바탕 룰셋 이름 그대로다.
 - 여는 쓰기는 `campaign_opened` 바로 뒤에 `design_applied`(제안 id) 사건을 같이 쓴다. 결산과 다시 보기는 이 사건에서 어떤 제안으로 열렸는지 읽는다. 결산의 「룰셋」 칸(결산 RFC §4.1)은 이름과 함께 제안 id 를 보인다.
-- 접기는 줄이 아니라 사건을 본다. `Log.read` 가 줄을 펴서 사건 목록으로 넘기기 때문이다(`addons/trpg-table/table.py:273-274`). 그래서 규칙은 「같은 줄」이 아니라 「기록의 두 번째 사건」이다.
-  - 접기(`table.step`)는 `design_applied` 를 기록의 두 번째 사건, 곧 `campaign_opened` 바로 다음일 때만 받는다.
+- 접기는 한 줄(한 번의 쓰기)씩 읽는다. 여는 쓰기는 한 줄에 `campaign_opened`, `design_applied`, `narration_requested` 를 차례로 쓴다. 그래서 규칙은 「첫 줄의 두 번째 사건」이다.
+  - 접기(`table.opening`)는 `design_applied` 를 첫 줄의 두 번째 사건, 곧 같은 줄의 `campaign_opened` 바로 다음일 때만 받는다. 두 사건이 다른 줄에 있는 기록은 Add-on 이 쓰지 않으므로 거절한다.
   - 받으면 `Table` 의 칸 하나(연 제안 id)를 한 번 채운다.
   - 다른 자리에 오거나 두 번 오면 `LogError` 다.
 - 이 검사를 접기에 두는 까닭이 있다. 결산 RFC 층 2 의 `request_of` 는 `campaign_opened` 로 시작하지 않는 쓰기를 모두 `Play` 로 읽고, `Playing` 은 `Play` 를 받는다. 그래서 늦게 오거나 거듭 온 `design_applied` 를 막을 수 있는 곳은 접기뿐이다.

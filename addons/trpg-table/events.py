@@ -196,8 +196,8 @@ class SeatJoined:
 @dataclass(frozen=True, slots=True)
 class DesignApplied:
     """The campaign opened from a scenario designer's proposal. It is the
-    second event of the log and nowhere else: the open writes it right after
-    the campaign opens (designer RFC §4.4)."""
+    second event of the log's first line and nowhere else: the open writes it
+    right after the campaign opens (designer RFC §4.4)."""
 
     proposal: ProposalId
 

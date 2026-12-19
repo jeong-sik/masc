@@ -18,7 +18,7 @@ from records import InvalidResult, LogError
 from events import Chose, HeldBack, Option
 from rules import Character, Ruleset
 from scenes import BOUNDS, schema_of
-from table import Declaration, Result, Scene, Table
+from table import Declaration, Result, Scene, Table, scene_problem
 
 OUTPUT = "narrate"
 Fits = Callable[[dict[str, object]], bool]
@@ -220,13 +220,9 @@ def _options_of(value: object, ruleset: Ruleset) -> tuple[Option, ...] | str:
         if isinstance(option, str):
             return option
         options.append(option)
-    if len({option.ability for option in options}) < 2:
-        return "the choices roll two abilities at least"
-    stakes = [(option.ability, option.dc, option.gain, option.hp_delta, option.danger, option.item)
-              for option in options]
-    if len(set(stakes)) < len(stakes):
-        return "no two choices hold the same ability, numbers and item"
-    return tuple(options)
+    # The log is read with the same check, so a scene the table took is one it reads again.
+    problem = scene_problem(ruleset, tuple(options))
+    return tuple(options) if problem is None else problem
 
 
 def draft_of(output: object, table: Table) -> Draft | EpilogueDraft | str:

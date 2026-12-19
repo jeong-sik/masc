@@ -7,9 +7,9 @@ The laws in proofs/trpg_campaigns hold for the extracted `step`,
 (and the designer RFC, section 6.2). This test builds them with the
 verifier's OCaml, asks them and campaigns.py the same questions for every
 state, request, then and ending below and for tallies up to a few checks and
-characters, and fails at the first answer that differs. The names an ending and a cause take in the log are
-the words the driver reads, so a name that drifts from the model fails here
-too. Without ocamlopt the test fails and never skips: a skipped run would
+characters, and fails at the first answer that differs. The names an
+ending and a cause take in the log are the words the driver reads, so a name
+that drifts from the model fails here too. Without ocamlopt the test fails and never skips: a skipped run would
 read as a comparison that passed."""
 
 from pathlib import Path

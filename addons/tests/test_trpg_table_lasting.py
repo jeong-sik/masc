@@ -241,6 +241,14 @@ class Lasting(unittest.TestCase):
              "scene 1: a choice rolls luck, which basic does not score"),
             ([opened[0], scene(1, 2.0, options=({**DOOR, "dc": 31}, LOCK))],
              "scene 1: a choice's difficulty 31 lies outside 5..30"),
+            # The checks the narration makes of a scene, made again of the scene the log holds.
+            ([opened[0], scene(1, 2.0, options=(DOOR,))], r"scene 1: options is an array of 2\.\.4 choices"),
+            ([opened[0], scene(1, 2.0, options=(DOOR, LOCK, DOOR, LOCK, {**DOOR, "dc": 13}))],
+             r"scene 1: options is an array of 2\.\.4 choices"),
+            ([opened[0], scene(1, 2.0, options=(DOOR, {**DOOR, "dc": 13}))],
+             "scene 1: the choices roll two abilities at least"),
+            ([opened[0], scene(1, 2.0, options=(DOOR, LOCK, DOOR))],
+             "scene 1: no two choices hold the same ability, numbers and item"),
             ([*opened, e.Epilogue(1, "n", "e", 3.0)], "an epilogue tells an end the tracks or the party decided, and none is"),
         ):
             with self.subTest(message=message), self.assertRaisesRegex(LogError, message):

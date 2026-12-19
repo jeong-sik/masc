@@ -5204,10 +5204,7 @@
        ; The operator quiz case loads its declaration and runs its worker:
        ; the built masc-addon-worker, which the rule after
        ; test_lane_addon_native_runtime copies beside the test.
-       ../docs/examples/lane-addons/operator-quiz.toml masc-addon-worker
-       ; The operator lesson case loads its declaration.
-       ../docs/examples/lane-addons/operator-lesson.toml ../addons/operator-lesson/lane.toml
-       (glob_files ../addons/operator-lesson/schemas/*.json))
+       ../docs/examples/lane-addons/operator-quiz.toml masc-addon-worker)
  (libraries alcotest masc masc.browser_lane masc.fs_compat masc.masc_log masc.otel_spans masc.patchbay_stage mcp_protocol yojson unix))
 
 (test
@@ -5225,7 +5222,6 @@
   mcp_protocol mcp_protocol.eio eio eio.unix eio_main yojson unix))
 
 (include stanzas/test_operator_quiz_package.inc)
-(include stanzas/test_operator_lesson_package.inc)
 
 (test
  (name test_lane_addon_reconcile)

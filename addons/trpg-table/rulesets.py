@@ -124,15 +124,18 @@ def _hit_points(value: object, abilities: tuple[Ability, ...], label: str) -> Hi
 
 
 def _tracks(value: object, label: str) -> Tracks:
-    """Each track holds one step at least, and a round nobody rolled in moves
-    the danger track: with these, every round moves a track (A9)."""
+    """Each track holds one step at least, so a campaign opens undecided, and
+    a round nobody rolled in moves the danger track, so every round moves a
+    track (A9)."""
     fields = obj(value, label)
     keys(fields, ("goal", "danger", "idle"), label)
     tracks = Tracks(integer(fields["goal"], f"{label}.goal"), integer(fields["danger"], f"{label}.danger"),
                     integer(fields["idle"], f"{label}.idle"))
-    for key, steps in (("goal", tracks.goal), ("danger", tracks.danger), ("idle", tracks.idle)):
+    for key, steps in (("goal", tracks.goal), ("danger", tracks.danger)):
         if steps < 1:
-            raise LogError(f"{label}.{key} must be 1 at least: every round moves a track")
+            raise LogError(f"{label}.{key} must be 1 at least: a campaign opens undecided")
+    if tracks.idle < 1:
+        raise LogError(f"{label}.idle must be 1 at least: every round moves a track")
     return tracks
 
 

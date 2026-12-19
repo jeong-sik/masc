@@ -14,8 +14,11 @@ Print Assumptions order_moves_only_the_item.
 Print Assumptions every_round_moves_a_track.
 Print Assumptions the_end_comes_in_time.
 Print Assumptions a_shared_success_counts_once.
-Print Assumptions a_met_goal_leaves_someone_standing.
+Print Assumptions order_picks_the_finder.
+Print Assumptions the_round_that_meets_the_goal_ends_in_goal_met.
 Print Assumptions no_party_is_never_down.
+Print Assumptions a_campaign_opens_undecided.
+Print Assumptions failed_choices_never_heal.
 Print Assumptions sound_keeps_every_assumption.
 Print Assumptions without_covers_a_score_has_no_modifier.
 Print Assumptions without_steady_a_higher_score_fails.
@@ -26,3 +29,5 @@ Print Assumptions without_deal_reaches_a_dealt_score_is_no_score.
 Print Assumptions without_gains_reach_a_success_moves_no_track.
 Print Assumptions without_dangers_reach_a_failure_moves_no_track.
 Print Assumptions without_tracks_reach_a_round_held_back_moves_no_track.
+Print Assumptions without_tracks_reach_a_campaign_opens_with_its_goal_met.
+Print Assumptions without_tracks_reach_a_campaign_opens_with_its_goal_missed.

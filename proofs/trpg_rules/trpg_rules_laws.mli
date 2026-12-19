@@ -215,3 +215,7 @@ val free_gain : ruleset
 val free_danger : ruleset
 
 val idle_free : ruleset
+
+val goalless : ruleset
+
+val dangerless : ruleset

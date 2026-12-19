@@ -621,8 +621,10 @@ let picks_within n = function
 let fair rs os ds =
   (&&)
     (forallb (fun o ->
-      (&&) (holds rs.option_gain o.offer_gain)
-        (holds rs.option_danger o.offer_danger))
+      (&&)
+        ((&&) (holds rs.option_gain o.offer_gain)
+          (holds rs.option_danger o.offer_danger))
+        (holds rs.scene_hp o.offer_hp))
       os)
     (forallb (picks_within (length os)) ds)
 
@@ -827,4 +829,26 @@ let idle_free =
     sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
     hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
     sound.goal_track; danger_track = sound.danger_track; idle_track = 0;
+    option_gain = sound.option_gain; option_danger = sound.option_danger }
+
+(** val goalless : ruleset **)
+
+let goalless =
+  { abilities = sound.abilities; score = sound.score; deal_count =
+    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
+    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
+    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
+    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track = 0;
+    danger_track = sound.danger_track; idle_track = sound.idle_track;
+    option_gain = sound.option_gain; option_danger = sound.option_danger }
+
+(** val dangerless : ruleset **)
+
+let dangerless =
+  { abilities = sound.abilities; score = sound.score; deal_count =
+    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
+    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
+    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
+    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
+    sound.goal_track; danger_track = 0; idle_track = sound.idle_track;
     option_gain = sound.option_gain; option_danger = sound.option_danger }

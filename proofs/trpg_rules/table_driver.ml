@@ -12,7 +12,7 @@
      C n die*n score dc          -> the total and whether it succeeds, or none
      F n die*n                   -> whether the dice fit a check
      K n die*n                   -> the score dealt dice give
-     A hp delta most             -> the hit points after one scene
+     A hp delta most             -> the hit points after one change of delta
      L                           -> which assumptions the ruleset keeps
 
    The single line "B" prints instead the rulesets the proof uses to show
@@ -145,6 +145,8 @@ let fixtures =
     ("free_gain", free_gain);
     ("free_danger", free_danger);
     ("idle_free", idle_free);
+    ("goalless", goalless);
+    ("dangerless", dangerless);
   ]
 
 let print words = print_endline (String.concat " " words)

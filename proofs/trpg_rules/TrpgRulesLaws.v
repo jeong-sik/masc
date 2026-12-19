@@ -125,7 +125,7 @@ Fixpoint sort (l : list Z) : list Z :=
 Definition kept (rs : ruleset) (ds : list Z) : Z :=
   total (skipn (Z.to_nat (dropped rs)) (sort ds)).
 
-(** rules.Character.affected: hit points after a failed choice, kept
+(** rules.Character.affected: hit points after one change of [delta], kept
     between 0 and the most the seat has. *)
 Definition affected (hp delta most : Z) : Z := Z.max 0 (Z.min most (hp + delta)).
 
@@ -230,8 +230,9 @@ Fixpoint finder (i : nat) (ds : list declaration) : option nat :=
   | d :: rest => if succeeded i d then Some (seat_of d) else finder i rest
   end.
 
-(** Whether a round keeps the ruleset's ranges: each choice's gain and
-    danger lie in the ruleset's, and each roll picks one of the choices. *)
+(** Whether a round keeps the ruleset's ranges: each choice's gain, danger
+    and hit point change lie in the ruleset's, and each roll picks one of
+    the choices. *)
 Definition picks_within (n : nat) (d : declaration) : bool :=
   match d with
   | Rolled _ j _ => Nat.ltb j n
@@ -239,7 +240,8 @@ Definition picks_within (n : nat) (d : declaration) : bool :=
   end.
 
 Definition fair (rs : ruleset) (os : list offer) (ds : list declaration) : bool :=
-  forallb (fun o => holds (option_gain rs) (offer_gain o) && holds (option_danger rs) (offer_danger o)) os
+  forallb (fun o => holds (option_gain rs) (offer_gain o) && holds (option_danger rs) (offer_danger o)
+                    && holds (scene_hp rs) (offer_hp o)) os
   && forallb (picks_within (length os)) ds.
 
 (** The ending the tracks decide. *)
@@ -473,7 +475,7 @@ Proof.
   unfold floor_stands in Hf. apply Z.leb_le in Hf. lia.
 Qed.
 
-(** L4, one failed choice: hit points stay between 0 and the most, never rise,
+(** L4, one change: hit points stay between 0 and the most, never rise,
     and a seat that is down stays down. *)
 Theorem a_scene_never_heals : forall rs hp delta most,
   scene_wounds rs = true -> holds (scene_hp rs) delta = true -> 0 <= hp <= most ->
@@ -484,7 +486,7 @@ Proof.
   unfold affected. lia.
 Qed.
 
-(** L4, any number of failed choices. *)
+(** L4, any number of changes. *)
 Theorem scenes_never_heal : forall rs deltas hp most,
   scene_wounds rs = true -> Forall (fun d => holds (scene_hp rs) d = true) deltas ->
   0 <= hp <= most ->
@@ -594,8 +596,9 @@ Proof.
 Qed.
 
 (** R1: the order of the declarations changes neither track nor the hit
-    points of any seat. It decides only which seat takes an item
-    ([finder]). The hit points rest on A5: a failed choice never heals. *)
+    points of any seat. What it does decide is which seat takes an item
+    ([order_picks_the_finder]). The hit points rest on A5: a failed choice
+    never heals. *)
 Theorem order_moves_only_the_item : forall rs os ds ds' seat hp most,
   scene_wounds rs = true -> Forall (fun o => holds (scene_hp rs) (offer_hp o) = true) os ->
   0 <= hp <= most -> Permutation ds ds' ->
@@ -664,10 +667,12 @@ Proof.
   unfold fair in Hf. apply andb_true_iff in Hf as [Ho Hp]. rewrite forallb_forall in Ho.
   assert (Gs : Forall (fun o => 1 <= offer_gain o) os).
   { apply Forall_forall. intros o I. specialize (Ho o I).
-    apply andb_true_iff in Ho as [G _]. apply holds_bounds in G. lia. }
+    apply andb_true_iff in Ho as [Ho _]. apply andb_true_iff in Ho as [G _].
+    apply holds_bounds in G. lia. }
   assert (Ds : Forall (fun o => 1 <= offer_danger o) os).
   { apply Forall_forall. intros o I. specialize (Ho o I).
-    apply andb_true_iff in Ho as [_ D]. apply holds_bounds in D. lia. }
+    apply andb_true_iff in Ho as [Ho _]. apply andb_true_iff in Ho as [_ D].
+    apply holds_bounds in D. lia. }
   assert (G0 : Forall (fun o => 0 <= offer_gain o) os) by (revert Gs; apply Forall_impl; intros; lia).
   assert (D0 : Forall (fun o => 0 <= offer_danger o) os) by (revert Ds; apply Forall_impl; intros; lia).
   pose proof (rises_nonnegative succeeded offer_gain os 0 ds G0) as NG.
@@ -713,14 +718,25 @@ Proof.
   destruct (forallb negb (b :: rest)); [ discriminate | exact B ].
 Qed.
 
-(** R4: two seats succeeding on the same choice move the goal track as far
-    as one does. *)
-Theorem a_shared_success_counts_once : forall os ds s s' i,
-  goal_rise os (Rolled s i true :: Rolled s' i true :: ds) = goal_rise os (Rolled s i true :: ds).
+(** R4: a success on a choice that already has one moves the goal track
+    no further, wherever the two stand among the declarations. *)
+Theorem a_shared_success_counts_once : forall os ds d i,
+  succeeded i d = true -> existsb (succeeded i) ds = true ->
+  goal_rise os (d :: ds) = goal_rise os ds.
 Proof.
-  intros. unfold goal_rise. apply rises_follow_hits. intros j. simpl.
-  destruct (Nat.eqb i j); reflexivity.
+  intros os ds d i Hd Hs. unfold goal_rise. apply rises_follow_hits. intros j. simpl.
+  destruct d as [s k ok | s]; [ | discriminate Hd ].
+  simpl in Hd |- *. apply andb_true_iff in Hd as [Hk Hok]. apply Nat.eqb_eq in Hk. subst k ok.
+  destruct (Nat.eqb i j) eqn:E; simpl; [ | reflexivity ].
+  apply Nat.eqb_eq in E. subst j. rewrite Hs. reflexivity.
 Qed.
+
+(** R1, the other half: the order of the declarations picks the seat that
+    takes the item. *)
+Theorem order_picks_the_finder :
+  finder 0 [Rolled 0 0 true; Rolled 1 0 true] = Some 0%nat
+  /\ finder 0 [Rolled 1 0 true; Rolled 0 0 true] = Some 1%nat.
+Proof. split; reflexivity. Qed.
 
 Lemma rises_positive_has_a_hit : forall hit amount os i ds,
   0 < rises hit amount os i ds -> exists j, existsb (hit j) ds = true.
@@ -754,16 +770,18 @@ Proof.
     apply (in_map seat_of) in Hin. exact Hin.
 Qed.
 
-(** R5: a round that moves the goal track leaves a seat standing, the one
-    that succeeded, so the same round never decides PartyDown. Each seat
-    declares once in a round, and a seat that rolls stands when it rolls. *)
-Theorem a_met_goal_leaves_someone_standing : forall rs os ds party g d,
+(** R5: the round that fills the goal track ends in GoalMet, never in
+    PartyDown: the goal track rises only by a success, and the seat that
+    succeeded takes no wound. Each seat declares once in a round, and a
+    seat that rolls stands when it rolls. *)
+Theorem the_round_that_meets_the_goal_ends_in_goal_met : forall rs os ds party g d,
   NoDup (map seat_of ds) ->
   (forall s i ok, In (Rolled s i ok) ds -> exists hp most, In (s, hp, most) party /\ 1 <= hp) ->
-  0 < goal_rise os ds ->
-  decided rs (standing_after os ds party) g d <> Some PartyDown.
+  g < goal_track rs -> goal_track rs <= g + goal_rise os ds ->
+  decided rs (standing_after os ds party) (g + goal_rise os ds) d = Some GoalMet.
 Proof.
-  intros rs os ds party g d N Stand G.
+  intros rs os ds party g d N Stand Before After.
+  assert (G : 0 < goal_rise os ds) by lia.
   destruct (rises_positive_has_a_hit _ _ _ _ _ G) as [i Hi].
   apply existsb_exists in Hi as [dd [Hin Hs]].
   destruct dd as [s j ok | s]; [ | discriminate Hs ].
@@ -775,11 +793,11 @@ Proof.
   assert (NotDown : forallb negb (standing_after os ds party) = false).
   { destruct (forallb negb (standing_after os ds party)) eqn:F; [ | reflexivity ].
     rewrite forallb_forall in F. specialize (F true Up). discriminate F. }
+  assert (Met : by_tracks rs (g + goal_rise os ds) d = Some GoalMet).
+  { unfold by_tracks. apply Z.leb_le in After. rewrite After. reflexivity. }
   revert Up NotDown. unfold decided.
   destruct (standing_after os ds party) as [| b rest]; intros Up NotDown; [ destruct Up | ].
-  rewrite NotDown. unfold by_tracks.
-  destruct (goal_track rs <=? g); [ cbn; discriminate | ].
-  destruct (danger_track rs <=? d); cbn; discriminate.
+  rewrite NotDown. exact Met.
 Qed.
 
 (** R5: a campaign without characters is never down. *)
@@ -788,6 +806,42 @@ Proof.
   intros rs g d. unfold decided, by_tracks.
   destruct (goal_track rs <=? g); [ discriminate | ].
   destruct (danger_track rs <=? d); discriminate.
+Qed.
+
+(** R6: with A9 a campaign opens undecided: neither track is full before
+    its first round. *)
+Theorem a_campaign_opens_undecided : forall rs, tracks_reach rs = true -> by_tracks rs 0 0 = None.
+Proof.
+  intros rs H. unfold tracks_reach in H. apply andb_true_iff in H as [H _].
+  apply andb_true_iff in H as [Hg Hd]. apply Z.leb_le in Hg, Hd. unfold by_tracks.
+  destruct (goal_track rs <=? 0) eqn:G; [ apply Z.leb_le in G; lia | ].
+  destruct (danger_track rs <=? 0) eqn:D; [ apply Z.leb_le in D; lia | reflexivity ].
+Qed.
+
+Lemma wounds_come_from_offers : forall os seat ds w,
+  In w (wounds os seat ds) -> exists o, In o os /\ w = offer_hp o.
+Proof.
+  intros os seat ds w. induction ds as [| d rest IH]; simpl; intros Hin; [ destruct Hin | ].
+  apply in_app_or in Hin as [Hin | Hin]; [ | exact (IH Hin) ].
+  destruct d as [s j ok | s]; simpl in Hin; [ | destruct Hin ].
+  destruct (Nat.eqb s seat && negb ok); [ | destruct Hin ].
+  destruct (nth_error os j) as [o |] eqn:E; [ | destruct Hin ].
+  destruct Hin as [<- | []]. exists o. split; [ exact (nth_error_In _ _ E) | reflexivity ].
+Qed.
+
+(** L4 for a round of choices: under A5 the wounds a round gives a seat
+    keep its hit points between 0 and where they were, and a fallen seat
+    stays down. *)
+Theorem failed_choices_never_heal : forall rs os seat ds hp most,
+  scene_wounds rs = true -> Forall (fun o => holds (scene_hp rs) (offer_hp o) = true) os ->
+  0 <= hp <= most ->
+  0 <= after hp most (wounds os seat ds) <= hp
+  /\ (hp = 0 -> after hp most (wounds os seat ds) = 0).
+Proof.
+  intros rs os seat ds hp most Hw Fo Hh. apply (scenes_never_heal rs); [ exact Hw | | exact Hh ].
+  apply Forall_forall. intros w Hin.
+  destruct (wounds_come_from_offers os seat ds w Hin) as [o [Ho ->]].
+  rewrite Forall_forall in Fo. exact (Fo o Ho).
 Qed.
 
 (** * Each assumption is needed
@@ -932,3 +986,29 @@ Theorem without_tracks_reach_a_round_held_back_moves_no_track :
   /\ fair idle_free [Offer 1 1 0] [HeldBack 0] = true
   /\ goal_rise [Offer 1 1 0] [HeldBack 0] + danger_rise idle_free [Offer 1 1 0] [HeldBack 0] = 0.
 Proof. repeat split. Qed.
+
+Definition goalless : ruleset := {| abilities := abilities sound; score := score sound;
+  deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
+  modifiers := modifiers sound;
+  dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound;
+  goal_track := 0; danger_track := danger_track sound; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
+
+Theorem without_tracks_reach_a_campaign_opens_with_its_goal_met :
+  kept_assumptions goalless = [true; true; true; true; true; true; true; true; false]
+  /\ by_tracks goalless 0 0 = Some GoalMet.
+Proof. split; reflexivity. Qed.
+
+Definition dangerless : ruleset := {| abilities := abilities sound; score := score sound;
+  deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;
+  modifiers := modifiers sound;
+  dice_count := dice_count sound; dice_sides := dice_sides sound; hp_base := hp_base sound;
+  hp_ability := hp_ability sound; hp_floor := hp_floor sound; scene_hp := scene_hp sound;
+  goal_track := goal_track sound; danger_track := 0; idle_track := idle_track sound;
+  option_gain := option_gain sound; option_danger := option_danger sound |}.
+
+Theorem without_tracks_reach_a_campaign_opens_with_its_goal_missed :
+  kept_assumptions dangerless = [true; true; true; true; true; true; true; true; false]
+  /\ by_tracks dangerless 0 0 = Some GoalMissed.
+Proof. split; reflexivity. Qed.

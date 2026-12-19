@@ -45,6 +45,8 @@ REFUSED_FOR = {
     "free_gain": "option.gain.low must be 1 at least",
     "free_danger": "option.danger.low must be 1 at least",
     "idle_free": "tracks.idle must be 1 at least",
+    "goalless": "tracks.goal must be 1 at least",
+    "dangerless": "tracks.danger must be 1 at least",
 }
 
 sys.path[:0] = [str(PACKAGE), str(PACKAGE.parent)]

@@ -78,6 +78,9 @@ let test_every_variant_lands_in_its_class () =
   check "reasoning effort admission failed"
     (Codex.Reasoning_effort_admission_failed {model="fixture";detail="no advertised tier"})
     "provider:unavailable";
+  check "pre-tool hook not in force"
+    (Codex.Pre_tool_hook_not_in_force Codex.No_hook_listed)
+    "provider:unavailable";
   (* Split from [Spawn_failed]: a client that died after it
      started is a closed connection, and the pane needs to say so without
      reading the rendered sentence. Rotation is unchanged —

@@ -1177,6 +1177,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                 codex_error_info)
          | Error
              (( Runtime_codex_app_server.Reasoning_effort_admission_failed _
+              | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
               | Runtime_codex_app_server.Account_read_failed _
               | Runtime_codex_app_server.Turn_input_write_failed _
               | Runtime_codex_app_server.Protocol_error _

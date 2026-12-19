@@ -627,6 +627,7 @@
   test_runtime_claude_effort_admission
   test_keeper_codex_write_path_note
   test_keeper_codex_blank_system_prompt
+  test_runtime_codex_pre_tool_hook
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse
@@ -977,6 +978,7 @@
   test_runtime_claude_effort_admission
   test_keeper_codex_write_path_note
   test_keeper_codex_blank_system_prompt
+  test_runtime_codex_pre_tool_hook
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse

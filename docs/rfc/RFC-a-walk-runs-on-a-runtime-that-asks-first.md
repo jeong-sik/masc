@@ -22,7 +22,7 @@ lane 에 Codex 후보만 있는 Keeper 는 손님 답변과 패치 walk 를 한 
 - 사용자 결정(12-18)
   - 「근본적으로 보면 개선하고 정석으로 walk 가능할 것 같다. Patchbay 가 Hook 처럼 동작하는 것 아닌가.」
   - 「문서 기반으로 rocq 확인해서 상태 정의 후 진행한다.」 상태는 `proofs/patch_walk/PatchWalkLaws.v` 의 Runtime 부에 먼저 적었다(§4.1).
-- 근거 기준: 코드는 main `f1842abf3fd` 에서 읽었다. 실측은 2026-12-18 에 codex-cli 0.177.4 로 했다(§3).
+- 근거 기준: 코드는 main `f1842abf3fd` 에서 읽었다. 실측은 2026-12-18 에 codex-cli 0.177.4 로 했다(§3). 같은 날 밤 설치본이 0.179.0 으로 바뀌어, 훅 기능 스위치와 훅 목록은 0.179.0 으로 쟀다(§3.3).
 
 ## 0. 요약
 
@@ -189,7 +189,15 @@ walk 를 맡으려면 조건이 하나 더 있다. 클라이언트가 walk 입�
 - `hooks/list` 는 훅마다 `key`, `currentHash`, `trustStatus` 를 준다.
 - 훅 정의와 신뢰 기록 둘 다 실행 옵션으로 줄 수 있다. 신뢰 기록은 `-c 'hooks.state={"<key>"={trusted_hash="<hash>"}}'` 다. 홈의 파일에는 아무것도 쓰지 않는다.
 - 옵션으로 준 훅의 key 는 `/<session-flags>/config.toml:pre_tool_use:0:0` 이다. 해시는 `hooks/list` 로 한 번 읽어야 안다.
+- `hooks/list` 는 스레드 없이도 답한다. `initialize` 와 `initialized` 바로 뒤에 불러도 같은 목록을 준다.
 - `--dangerously-bypass-hook-trust` 는 app-server 에서 효과가 없었다.
+
+codex-cli 0.179.0 에서 훅 기능 스위치와 목록을 다시 쟀다. 로그인 없이 가짜 제공자로 쟀다.
+
+- 훅 기능이 꺼져 있으면(`features.hooks=false`, 실행 옵션이든 홈의 파일이든) `hooks/list` 가 훅을 하나도 싣지 않는다. 훅도 묻지 않았고 시계 도구가 실행됐다.
+- 실행 옵션 `-c features.hooks=true` 는 홈의 `[features] hooks = false` 보다 앞선다. 훅이 목록에 신뢰된 채로 실렸고 물었다.
+- 목록의 훅은 `handlerType`, `command`, `async` 도 준다. `command` 는 옵션으로 준 명령과 글자 그대로 같았다.
+- 신뢰 기록이 없는 훅의 목록에도 `warnings` 와 `errors` 는 비어 있었다. `trustStatus` 만 `untrusted` 다.
 
 ### 3.4 묻지 않는 도구가 혼자 할 수 있는 일
 
@@ -319,11 +327,11 @@ walk 를 맡으려면 조건이 하나 더 있다. 클라이언트가 walk 입�
 
 walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 
-1. walk 전용 홈에서 돈다. `Runtime_verification_codex_home.prepare` 와 같은 방식으로 계정 홈에서 연결 설정과 로그인 파일만 옮긴다. 검증용 홈과 다른 점은 훅 기능을 켜 둔다는 것 하나다.
+1. walk 전용 홈에서 돈다. `Runtime_verification_codex_home.prepare` 와 같은 방식으로 계정 홈에서 연결 설정과 로그인 파일만 옮긴다. 검증용 홈과 다른 점은 둘이다. 훅 기능을 끄지 않고, 이미지 보기와 sleep 을 홈에서도 끈다.
 2. 스위치가 있는 도구는 끈다. 지금 `Native_read` 옵션에 이미지 보기와 sleep 을 더한다. 웹 검색은 `web_search = "disabled"` 로 끈다.
-3. `PreToolUse` 훅을 매처 없이 하나 건다. `onFailure = "block"` 과 `timeout` 을 붙인다. 훅 정의와 신뢰 기록은 둘 다 실행 옵션으로 준다.
+3. `PreToolUse` 훅을 매처 없이 하나 건다. `onFailure = "block"` 과 `timeout` 을 붙인다. 훅 정의와 신뢰 기록은 둘 다 실행 옵션으로 준다. 훅 기능도 실행 옵션(`features.hooks=true`)으로 켠다.
 4. 권한 프로필은 `:read-only` 를 쓴다. 훅이 놓쳐도 쓰기는 샌드박스가 막는다. 읽기는 막지 못한다(§3.3).
-5. thread/start 뒤, turn/start 전에 `hooks/list` 를 부른다. MASC 훅이 `preToolUse`, `enabled`, `trusted` 로 하나 있고 다른 훅이 없을 때만 턴을 시작한다. 아니면 이 후보는 walk 를 거절한다.
+5. thread/start 전에 `hooks/list` 를 부른다(§3.3). MASC 훅이 `preToolUse`, `enabled`, `trusted` 로 하나 있고 다른 훅이 없을 때만 스레드를 연다. 그 훅의 명령과 시간 제한이 준 것과 같고, 매처가 없고, `async` 가 아니어야 한다. 아니면 이 후보는 walk 를 거절한다.
 6. 스레드는 일회용(`Runtime_codex_app_server.Ephemeral`)으로 연다.
 7. MASC 도구 요청이 올 때마다 훅이 먼저 물었는지 맞춰 본다(§4.3).
 
@@ -332,7 +340,7 @@ walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 - 1번은 홈이 더하는 것을 없앤다(§3.5). 지시문, MCP 서버, 플러그인, 다른 훅이 처음부터 없다. 「하나씩 끄기」가 아니라 「아무것도 없는 홈」이다.
 - 1번의 홈은 walk 마다 새로 만들고 walk 와 같이 지운다. `Runtime_codex_app_server` 의 `isolated_home` 이 이미 이 길을 받는다.
 - 이 홈은 스레드의 `cwd` 밖에 둔다. 로그인 파일이 들어 있고, 읽기는 샌드박스가 막지 못한다.
-- 5번은 「신뢰 기록이 없으면 조용히 안 돈다」를 턴 전에 잡는다. 7번은 턴 도중에 잡는다.
+- 5번은 「신뢰 기록이 없으면 조용히 안 돈다」와 「훅 기능이 꺼져 있다」를 스레드를 열기 전에 잡는다. 7번은 턴 도중에 잡는다.
 - 6번은 walk 입력을 디스크에 적지 않게 한다(§3.5). 홈을 지우기 전에 프로세스가 죽어도 남는 것이 없다. `store` 로 둔 값도 스레드와 같이 사라진다.
 - 1번과 6번이 `sessions_stay_in_server_home` 이 Codex 에 「남지 않는다」고 답하는 근거다. 두 곳이 따로 정하면 어긋난다. 그래서 홈과 스레드 종류는 입력 종류에서 나오는 함수 하나로 정한다. sessionless 손님·fork·패치 walk 는 walk 전용 홈과 일회용 스레드, 그 밖은 지금처럼 계정 홈과 남는 스레드다.
 - 훅의 `timeout` 은 운영 값이라 TOML 에 둔다.
@@ -457,13 +465,15 @@ walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 | 층 | 내용 | 확인 |
 |---|---|---|
 | 0 | 이 RFC 와 Runtime 부의 Rocq 상태 | `proofs/verify.sh` |
-| 1 | 측정 하네스. §4.4 의 아홉 조건을 시험으로 고정한다. 실행 파일이 없으면 건너뛴다고 적는다 | 하네스가 0.177.4 에서 `gpt-6.2-sol` 을 받고 `gpt-5.5` 를 거절한다. 기본 제공자에 웹 검색을 켠 설정에서는 `web__run` 을 훅이 묻는 것을 본다 |
+| 1a | `Runtime_codex_app_server` 가 먼저 묻는 자세로 뜬다. 훅을 끄지 않는 홈 모양, 훅과 신뢰 기록 옵션, `hooks/list` 확인, 일회용 스레드, `Native_none` 받기. 운영 코드는 아직 훅을 넘기지 않는다 | 가짜 app-server 시험. 목록에 그 훅이 혼자, 신뢰된 채로 있지 않으면 스레드를 열지 않는다 |
+| 1b | 측정 하네스. §4.4 의 아홉 조건을 시험으로 고정한다. 실행 파일이 없으면 건너뛴다고 적는다 | 하네스가 설치된 Codex 에서 `gpt-6.2-sol` 을 받고 `gpt-5.5` 를 거절한다(§3 은 0.177.4, 지금 설치본은 0.179.0). 기본 제공자에 웹 검색을 켠 설정에서는 `web__run` 을 훅이 묻는 것을 본다 |
 | 2 | `walk_hook` 과 `admits_walk` 을 뽑고, `supports_native_none` 을 닫힌 합으로 | 추출 일치, 타입 검사 |
-| 3 | 훅 하위 명령, walk 전용 홈, `hooks/list` 확인, 일회용 스레드, 질문과 요청 맞춰 보기, Codex 의 `Native_none` | 층 1 의 하네스가 실제 훅 명령으로 통과 |
+| 3 | 훅 하위 명령, walk 마다 홈을 만들고 지우기, 질문과 요청 맞춰 보기, 스트림 항목 감시(§4.4), Keeper 가 Codex 후보에 `Native_none` 과 훅을 넘기기 | 층 1b 의 하네스가 실제 훅 명령으로 통과 |
 | 4 | 운영 안내서 | Codex 후보만 있는 lane 의 Keeper 가 손님 말에 답한다 |
 
-- 층 1 의 하네스와 서버 안의 측정(§4.4)은 OCaml 로 쓴다. Codex 는 MASC 의 `Runtime_codex_app_server` 로 몬다. 그래야 재는 클라이언트와 walk 를 맡는 클라이언트가 같은 코드다.
-- 층 1 이 통과하지 못하면 층 2 부터는 하지 않는다.
+- 층 1b 의 하네스와 서버 안의 측정(§4.4)은 OCaml 로 쓴다. Codex 는 MASC 의 `Runtime_codex_app_server` 로 몬다. 그래야 재는 클라이언트와 walk 를 맡는 클라이언트가 같은 코드다.
+- 그래서 클라이언트가 훅을 걸고 뜨는 부분(1a)이 하네스보다 먼저다. 1a 는 훅을 받는 길만 연다. 하네스(1b)는 시험 코드에서 훅을 넘긴다. 운영 코드에서 훅을 넘기는 호출은 층 3 에서 생긴다.
+- 층 1b 가 통과하지 못하면 층 2 부터는 하지 않는다.
 - 층 3 은 §8 의 첫 질문(로그인 파일)에 답한 뒤 시작한다.
 
 ## 8. 열린 질문

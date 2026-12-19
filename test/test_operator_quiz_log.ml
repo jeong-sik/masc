@@ -260,6 +260,21 @@ let an_event_that_would_not_read_back_is_not_written dir =
   ignore (refused "no question" (Q.Log.append log [ opened ~questions:0 () ]));
   Alcotest.(check bool) "no file" false (Sys.file_exists (Q.Log.path log))
 
+(* quiz_log.Blobs(state, kind): the bodies of each kind in their own folder
+   beside the log. *)
+let kept_bodies_sit_beside_the_log_by_kind dir =
+  let body = json {|{"request":{"kind":"read"},"result":{"text":"facts"}}|} in
+  let page = digest 'a' and request = digest 'b' in
+  let pages = Q.Log.blobs dir Q.Log.Pages and requests = Q.Log.blobs dir Q.Log.Requests in
+  ok "page" (Addon_records.Blobs.write pages page body);
+  ok "request" (Addon_records.Blobs.write requests request body);
+  let file kind digest = Filename.concat (Filename.concat (Filename.concat dir "operator-quiz") kind) (digest ^ ".json") in
+  Alcotest.(check (list bool)) "files" [ true; true; false; false ]
+    (List.map Sys.file_exists
+       [ file "pages" page; file "requests" request; file "pages" request; file "requests" page ]);
+  Alcotest.(check bool) "page" true (Yojson.Safe.equal body (ok "read page" (Addon_records.Blobs.read pages page)));
+  ignore (refused "a request digest among pages" (Addon_records.Blobs.read pages request))
+
 (* -- Sessions. ------------------------------------------------------------ *)
 
 let fold what events = ok what (Session.fold events)
@@ -414,7 +429,9 @@ let () =
         Alcotest.test_case "a kept object naming a key twice does not read" `Quick
           (with_dir a_kept_object_naming_a_key_twice_does_not_read);
         Alcotest.test_case "an event that would not read back is not written" `Quick
-          (with_dir an_event_that_would_not_read_back_is_not_written) ];
+          (with_dir an_event_that_would_not_read_back_is_not_written);
+        Alcotest.test_case "kept bodies sit beside the log by kind" `Quick
+          (with_dir kept_bodies_sit_beside_the_log_by_kind) ];
       "sessions",
       [ Alcotest.test_case "grading events follow their request" `Quick grading_events_follow_their_request;
         Alcotest.test_case "a rubric key reads back and takes no choice answer" `Quick

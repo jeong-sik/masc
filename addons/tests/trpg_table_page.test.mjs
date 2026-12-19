@@ -42,12 +42,17 @@ class Element {
     this.listeners = new Map()
     /** @type {object[]} */
     this.children = []
+    this.hidden = false
   }
 
   setAttribute() {}
 
   append(/** @type {object[]} */ ...children) {
     this.children.push(...children)
+  }
+
+  replaceChildren(/** @type {object[]} */ ...children) {
+    this.children = children
   }
 
   addEventListener(/** @type {string} */ name, /** @type {(event: object) => void} */ listener) {
@@ -71,8 +76,12 @@ function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme =
 
 /**
  * What the worker of a test serves.
+ * What the server lists of the campaigns, whether that read fails or waits for the test to answer it,
+ * and the query the page was opened with.
  * @typedef {{ edition: string, total: number, theme?: string, diceFrom?: number,
- *   layout?: import('../trpg-table/screen/play.mjs').Layout }} Served
+ *   layout?: import('../trpg-table/screen/play.mjs').Layout, search?: string, listFails?: boolean,
+ *   holdLists?: boolean,
+ *   campaigns?: { total: number, current: number | null, campaigns: { number: number, label: string }[] } }} Served
  */
 /**
  * A browser with one page in it, and the worker the page reads: the worker
@@ -88,6 +97,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
   /** @type {{ url: string, closed: boolean, emit: (name: string, data: object) => void }[]} */
   const streams = []
   let reloads = 0
+  /** Where the page sent the tab. @type {string[]} */
+  const went = []
   /** @type {string[][]} */
   const draws = []
   /** @type {string[]} */
@@ -108,8 +119,12 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
   const logged = []
   /** @type {Map<string, Element>} */
   const elements = new Map()
-  const ids = ['reader', 'status', 'where', 'deck', 'first', 'back', 'play', 'forward', 'live', 'scrub', 'speed']
+  const ids = ['reader', 'status', 'where', 'deck', 'first', 'back', 'play', 'forward', 'live', 'scrub', 'speed',
+    'campaign']
   for (const id of ids) elements.set(id, new Element(id))
+  // The picker starts hidden, as index.html writes it.
+  const listed = /** @type {Element} */ (elements.get('campaign'))
+  listed.hidden = true
   // Drawing does nothing but keep the words; the frame drawn last around the canvas ends a draw.
   const context = new Proxy(/** @type {Record<string | symbol, unknown>} */ ({}), {
     get: (kept, key) => key in kept ? kept[key]
@@ -136,8 +151,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     HTMLSelectElement: class extends Element {},
     HTMLButtonElement: class extends Element {},
     Option: class {
-      constructor(/** @type {string} */ text, /** @type {string} */ value) {
-        Object.assign(this, { text, value })
+      constructor(/** @type {string} */ text, /** @type {string} */ value, defaultSelected = false, selected = false) {
+        Object.assign(this, { text, value }, selected ? { selected } : {})
       }
     },
     document: { getElementById: (/** @type {string} */ id) => elements.get(id) ?? null, documentElement: { lang: '' },
@@ -150,12 +165,20 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
       } },
     // Reduced motion lands a die at once, unless the test wants to see it tumble.
     window: { matchMedia: () => ({ matches: !motion }), devicePixelRatio: 1, setTimeout: later, clearTimeout,
-      location: { reload: () => { reloads += 1 } } },
+      location: { search: worker.search ?? '', reload: () => { reloads += 1 },
+        assign: (/** @type {string} */ to) => { went.push(to) }, replace: (/** @type {string} */ to) => { went.push(to) } } },
     console: { ...console, error: (/** @type {unknown} */ error) => logged.push(error) },
     // The browser draws a frame of an animation when the test says so.
     requestAnimationFrame: (/** @type {(now: number) => void} */ run) => painting.push(run),
     fetch: (/** @type {string} */ url) => new Promise((resolve, reject) => {
       made.push(String(url))
+      // The campaign list is answered at once from what the worker serves, unless the test holds it: a
+      // test of the frames answers only their reads.
+      if (String(url).startsWith('/api/campaigns') && !worker.holdLists) {
+        if (worker.listFails) reject(new TypeError('Failed to fetch'))
+        else resolve({ ok: true, json: async () => served(String(url)) })
+        return
+      }
       reads.push({ url: String(url), resolve, reject })
     }),
     EventSource: class {
@@ -188,6 +211,11 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     if (url === '/api/layout') return worker.layout ?? LAYOUT
     if (url === '/themes.json') return THEMES
     const query = new URL(url, 'http://127.0.0.1').searchParams
+    if (url.startsWith('/api/campaigns')) {
+      const listing = worker.campaigns ?? { total: 0, current: null, campaigns: [] }
+      const from = Number(query.get('after'))
+      return { ...listing, campaigns: listing.campaigns.slice(from, from + Number(query.get('limit'))) }
+    }
     const after = Number(query.get('after'))
     const last = Math.min(worker.total, after + Number(query.get('limit')))
     const frames = []
@@ -223,6 +251,18 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     },
     stream: () => streams[streams.length - 1],
     reloads: () => reloads,
+    went,
+    /** The campaigns the picker offers, and whether it shows. */
+    picker: () => {
+      const picker = /** @type {Element} */ (elements.get('campaign'))
+      return { hidden: picker.hidden, options: picker.children.map((option) => ({ ...option })) }
+    },
+    pick: async (/** @type {string} */ value) => {
+      const picker = /** @type {Element} */ (elements.get('campaign'))
+      picker.value = value
+      picker.fire('change')
+      await settle()
+    },
     /** Every draw of the canvas so far. */
     drawCount: () => draws.length,
     logged,
@@ -662,7 +702,11 @@ test('the page draws nothing before it has the layout and the themes, and reads 
   await page.named('A.0', 3)
   assert.equal(page.canvas(), '')
   await page.answer()
+  // The campaign list is read once the layout is: it pages by the layout's limit.
   assert.deepEqual(page.reads.map((read) => read.url), ['/themes.json'])
+  // The stream naming its first edition lists them again.
+  assert.deepEqual(new Set(page.made.filter((url) => url.startsWith('/api/campaigns'))),
+    new Set(['/api/campaigns?after=0&limit=100']))
   await page.refuse(0, 'not from this screen')
   assert.deepEqual([page.canvas(), page.status(), page.drawn()], ['', 'not from this screen', []])
   await page.named('A.0', 3)
@@ -723,4 +767,101 @@ test('a page opened in a tab no one sees reads its frames, and follows once it i
   assert.deepEqual([page.canvas(), page.stream()], ['A.0#3', undefined])
   await page.look('visible')
   assert.equal(page.stream().url, '/api/live?after=3')
+})
+
+/** Two campaigns, as the server lists them: the second is being played. */
+const TWO = { total: 2, current: 2, campaigns: [{ number: 2, label: '2 · being played' },
+  { number: 1, label: '1 · Stopped by the operator · Score 20' }] }
+
+test('the picker lists the campaigns, the one being played chosen, and opens the page of the one picked', async () => {
+  const page = await open('picker', { edition: 'A.0', total: 3, campaigns: TWO })
+  assert.deepEqual(page.picker(), { hidden: false, options: [
+    { text: '2 · being played', value: '2', selected: true },
+    { text: '1 · Stopped by the operator · Score 20', value: '1' }] })
+  await page.pick('1')
+  await page.pick('2')
+  assert.deepEqual(page.went, ['/?campaign=1', '/'])
+})
+
+test('a table with no campaign shows no picker', async () => {
+  const page = await open('no picker', { edition: 'A.0', total: 0 })
+  assert.deepEqual(page.picker(), { hidden: true, options: [] })
+  assert.equal(page.made.filter((url) => url.startsWith('/api/campaigns')).length, 1)
+})
+
+test('the page of an ended campaign reads its frames, follows no stream, and goes live at the last campaign', async () => {
+  const page = await load('ended', { edition: 'A.0.c1', total: 3, search: '?campaign=1', campaigns: TWO })
+  await page.answerAll()
+  assert.deepEqual(page.made.filter((url) => url.startsWith('/api/frames')),
+    ['/api/frames?after=0&limit=100&campaign=1'])
+  assert.equal(page.stream(), undefined)
+  assert.deepEqual([page.canvas(), page.status()], ['A.0.c1#3', 'Campaign 1'])
+  assert.equal(page.picker().options.find((option) => option.value === '1')?.selected, true)
+  await page.press('live')
+  assert.deepEqual(page.went, ['/'])
+})
+
+test('the page of the campaign opened last moves to the page that follows it', async () => {
+  const page = await load('last', { edition: 'A.0', total: 3, search: '?campaign=2', campaigns: TWO })
+  await page.answerAll()
+  assert.deepEqual(page.went, ['/'])
+})
+
+test('the page of an ended campaign loads anew when its worker serves another edition', async () => {
+  const page = await load('restarted', { edition: 'A.0.c1', total: LONG, search: '?campaign=1', campaigns: TWO })
+  await page.answerAll()
+  assert.equal(page.canvas(), `A.0.c1#${LONG}`)
+  // The worker started again: the frames it serves of campaign 1 are an edition of their own.
+  page.worker.edition = 'B.0.c1'
+  await page.seek(120)
+  await page.answerAll()
+  assert.deepEqual([page.reloads(), page.canvas()], [1, `A.0.c1#${LONG}`])
+})
+
+test('a tab opened before the first campaign shows the picker once the stream names a campaign', async () => {
+  const page = await open('before', { edition: 'A.0', total: 0 })
+  assert.deepEqual(page.picker(), { hidden: true, options: [] })
+  page.worker.campaigns = { total: 1, current: 1, campaigns: [{ number: 1, label: '1 · being played' }] }
+  Object.assign(page.worker, { edition: 'A.1', total: 1 })
+  await page.named('A.1', 1)
+  assert.deepEqual(page.picker(), { hidden: false, options: [{ text: '1 · being played', value: '1', selected: true }] })
+})
+
+test('a list that failed is read again once the stream names another edition', async () => {
+  const page = await open('list fails', { edition: 'A.0', total: 3, campaigns: TWO, listFails: true })
+  assert.equal(page.picker().hidden, true)
+  page.worker.listFails = false
+  // Campaign 3 opened: the picker lists it, chosen, and a pick of 2 goes to its page.
+  page.worker.campaigns = { total: 3, current: 3, campaigns: [{ number: 3, label: '3 · being played' }, ...TWO.campaigns] }
+  Object.assign(page.worker, { edition: 'A.3', total: 1 })
+  await page.named('A.3', 1)
+  assert.deepEqual(page.picker().options.map((option) => [option.value, option.selected ?? false]),
+    [['3', true], ['2', false], ['1', false]])
+  await page.pick('2')
+  assert.deepEqual(page.went, ['/?campaign=2'])
+})
+
+test('a list that comes after a later one was asked for is dropped', async () => {
+  const page = await open('crossed', { edition: 'A.0', total: 3, campaigns: TWO })
+  const three = { total: 3, current: 3, campaigns: [{ number: 3, label: '3 · being played' }, ...TWO.campaigns] }
+  // Two editions are named before either list comes back; the later list is answered first.
+  page.worker.holdLists = true
+  await page.named('A.1', 3)
+  await page.named('A.2', 3)
+  const lists = () => page.reads.flatMap((read, index) => read.url.startsWith('/api/campaigns') ? [index] : [])
+  assert.equal(lists().length, 2)
+  await page.answer(lists()[1], three)
+  await page.answer(lists()[0], TWO)
+  assert.deepEqual(page.picker().options.map((option) => option.value), ['3', '2', '1'])
+})
+
+test('the picker lists every campaign, a page of the list at a time', async () => {
+  const campaigns = Array.from({ length: 150 }, (_, index) => ({ number: 150 - index, label: `${150 - index}` }))
+  const page = await load('many', { edition: 'A.0.c20', total: 3, search: '?campaign=20',
+    campaigns: { total: 150, current: 150, campaigns } })
+  await page.answerAll()
+  assert.deepEqual(page.made.filter((url) => url.startsWith('/api/campaigns')),
+    ['/api/campaigns?after=0&limit=100', '/api/campaigns?after=100&limit=100'])
+  const options = page.picker().options
+  assert.deepEqual([options.length, options.find((option) => option.selected)?.value], [150, '20'])
 })

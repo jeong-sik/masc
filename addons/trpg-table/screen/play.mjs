@@ -282,3 +282,32 @@ export function withSpeed(/** @type {Deck} */ state, /** @type {number} */ speed
 export function rolls(/** @type {number} */ from, /** @type {number} */ to) {
   return to === from + 1
 }
+
+/**
+ * The campaign a page was opened for, by the `campaign` in its address, or
+ * null for the campaign opened last. Anything but one number from 1 is no
+ * campaign: the page follows the last one.
+ * @param {string} search the page address's query, `?` and all
+ * @returns {number | null}
+ */
+export function campaignOf(search) {
+  const named = new URLSearchParams(search).getAll('campaign')
+  if (named.length !== 1 || !/^[1-9][0-9]*$/.test(named[0])) return null
+  const number = Number(named[0])
+  return Number.isSafeInteger(number) ? number : null
+}
+
+/** Where frames [after + 1] onwards are read: of [campaign], or of the campaign opened last. */
+export function framesPath(/** @type {number} */ after, /** @type {number} */ limit, /** @type {number | null} */ campaign) {
+  const named = campaign === null ? '' : `&campaign=${campaign}`
+  return `/api/frames?after=${after}&limit=${limit}${named}`
+}
+
+/**
+ * The page of campaign [campaign]: the page that follows the last campaign
+ * when it is that one, the page of an ended campaign otherwise.
+ * @param {number} campaign @param {number | null} current the campaign opened last
+ */
+export function campaignPage(campaign, current) {
+  return campaign === current ? '/' : `/?campaign=${campaign}`
+}

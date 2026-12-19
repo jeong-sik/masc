@@ -23,7 +23,7 @@ from endings import Broken, Cause, PartyDown, StoppedByOperator, Then, said
 from records import InvalidResult, LogError
 from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS
-from table import Pending, Table, advance, step
+from table import Log, Pending, Table, advance, step
 from tally import SHOWN, Tally, tally_of
 from themes import DEFAULT_THEME, THEMES
 import events as e
@@ -143,9 +143,16 @@ class Flow:
         log = self.campaigns.current().log
         return [] if log is None else log.read()
 
-    def log_path(self) -> Path | None:
-        log = self.campaigns.current().log
-        return None if log is None else log.path
+    def log_path(self, campaign: int | None) -> Path | None | Refused:
+        """The log of campaign [campaign], or of the last campaign opened when
+        it is None; None before the first campaign."""
+        current = self.campaigns.current()
+        if campaign is None:
+            return None if current.log is None else current.log.path
+        if not 1 <= campaign < current.opens:
+            return Refused(f"no campaign {campaign} was opened at this table")
+        # Read once and let go: an ended campaign's lines are not held for an export.
+        return Log(self.campaigns.root / str(campaign)).path
 
     def table_after(self, lines: Lines) -> Table:
         """The table once [lines] are written: the next step of the last

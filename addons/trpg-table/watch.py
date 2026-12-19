@@ -30,9 +30,10 @@ from types import MappingProxyType
 from typing import Callable, Mapping, cast
 from urllib.parse import parse_qsl, urlsplit
 
-from frames import UNOPENED, Frames, Page, Readable, Unreadable
+from frames import UNOPENED, Frames, Listed, Missing, Page, Readable, Unreadable
 from projection import row
-from screen import layout
+from screen import layout, picked
+from tally import tally_to_json
 
 HOST = "127.0.0.1"
 LANE = "trpg/screen"
@@ -48,6 +49,8 @@ POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 
           "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # The most frames one read of a replay brings.
 PAGE_LIMIT = 100
+# The query that names a campaign by its number, on the page and its frames.
+CAMPAIGN = "campaign"
 # Seconds between the comments that keep a quiet stream open.
 KEEPALIVE_SECONDS = 15.0
 # Seconds a worker waits before it tries a port it could not take again.
@@ -192,8 +195,16 @@ def _count(text: str) -> int | None:
     length is checked first, so a long run of digits is never made a number."""
     if not (0 < len(text) <= DIGITS and text.isascii() and text.isdigit()):
         return None
+    # One count has one text: a page named 01 is not the page of campaign 1.
+    if len(text) > 1 and text.startswith("0"):
+        return None
     value = int(text)
     return value if value <= LARGEST else None
+
+
+def _campaign(query: dict[str, int]) -> bool:
+    """A query that names a campaign names one from 1."""
+    return query.get(CAMPAIGN, 1) >= 1
 
 
 def _numbers(query: str, names: frozenset[str]) -> dict[str, int] | None:
@@ -275,18 +286,42 @@ class _Handler(BaseHTTPRequestHandler):
         if split.path in self.site.files and not split.query:
             body, mime = self.site.files[split.path]
             return self.send(200, body, mime)
-        if split.path == "/api/layout" and not split.query:
-            return self.answer(200, dict(self.site.layout))
-        if split.path == "/api/frames":
+        # The page of a campaign that ended is the same page, told which campaign to read.
+        if split.path == "/" and (named := _numbers(split.query, frozenset({CAMPAIGN}))) is not None \
+                and _campaign(named):
+            body, mime = self.site.files[split.path]
+            return self.send(200, body, mime)
+        if split.path == "/api/campaigns":
             query = _numbers(split.query, frozenset({"after", "limit"}))
             if query is None or not 1 <= query["limit"] <= PAGE_LIMIT:
                 return self.answer(400, {"problem": f"after is a count, and limit is 1 to {PAGE_LIMIT}"})
-            match self.watch.frames.page(query["after"], query["limit"]):
+            match self.watch.frames.listed(query["after"], query["limit"]):
+                case Listed(total, current, tallies):
+                    return self.answer(200, {"total": total, "current": current,
+                                             "campaigns": [{**tally_to_json(tally), "label": picked(tally)}
+                                                           for tally in tallies]})
+                case Unreadable(reason):
+                    return self.answer(500, {"problem": reason})
+        if split.path == "/api/layout" and not split.query:
+            return self.answer(200, dict(self.site.layout))
+        if split.path == "/api/frames":
+            query = (_numbers(split.query, frozenset({"after", "limit"}))
+                     or _numbers(split.query, frozenset({"after", "limit", CAMPAIGN})))
+            if query is None or not 1 <= query["limit"] <= PAGE_LIMIT or not _campaign(query):
+                return self.answer(400, {"problem": f"after is a count, limit is 1 to {PAGE_LIMIT}, and a campaign "
+                                                    "is a number from 1"})
+            # The last campaign opened is the default.
+            campaign = query.get(CAMPAIGN)
+            served = (self.watch.frames.page(query["after"], query["limit"]) if campaign is None
+                      else self.watch.frames.of(campaign, query["after"], query["limit"]))
+            match served:
                 case Page(edition, total, frames):
                     return self.answer(200, {"edition": edition, "total": total, "frames": list(frames),
                                              "unopened": list(UNOPENED)})
                 case Unreadable(reason):
                     return self.answer(500, {"problem": reason})
+                case Missing(number):
+                    return self.answer(404, {"problem": f"no campaign {number} ended before the last one opened"})
         if split.path == "/api/live":
             query = _numbers(split.query, frozenset({"after"}))
             # The browser names the last frame it had when it connects again.

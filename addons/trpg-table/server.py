@@ -279,7 +279,11 @@ class Worker:
                 case Action.END:
                     outcome = self.flow.end(time.time())
                 case Action.EXPORT:
-                    return self.exported(request_id)
+                    picked = fields.get("campaign")
+                    path = self.flow.log_path(None if picked is None else integer(picked, "action.campaign"))
+                    if isinstance(path, Refused):
+                        return self.refuse(request_id, path.reason)
+                    return self.exported(request_id, path)
                 case _:
                     assert_never(kind)
             if isinstance(outcome, Refused):
@@ -417,8 +421,7 @@ class Worker:
             raise Unkept(str(error)) from error
         return seen
 
-    def exported(self, request_id: str) -> dict[str, object]:
-        path = self.flow.log_path()
+    def exported(self, request_id: str, path: Path | None) -> dict[str, object]:
         data = path.read_bytes() if path is not None and path.exists() else b""
         # Only newline-terminated writes belong to the recovered table.
         # Leave an interrupted write on disk for the log's next append.

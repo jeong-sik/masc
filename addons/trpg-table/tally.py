@@ -63,7 +63,9 @@ class Tally:
     finished: Finished | None
 
 
-def _finished(table: Table) -> Finished | None:
+def finished_of(table: Table) -> Finished | None:
+    """How [table]'s campaign ended and what it came to, None while it is
+    played. The screen's last lines and the tally both read it here."""
     if table.ended is None:
         return None
     rolls = tuple(d.roll.success for d in table.declarations if d.roll is not None)
@@ -83,7 +85,7 @@ def tally_of(number: int, table: Table) -> Tally:
                           len(rolled), sum(roll.success for roll in rolled)))
     return Tally(number, table.campaign_id, table.premise, table.goal, table.then, table.language, table.theme,
                  table.ruleset.name, table.ruleset.title, tuple(seats),
-                 table.rounds_closed, table.narrations_refused, table.opened_at, _finished(table))
+                 table.rounds_closed, table.narrations_refused, table.opened_at, finished_of(table))
 
 
 def tally_to_json(tally: Tally) -> dict[str, object]:

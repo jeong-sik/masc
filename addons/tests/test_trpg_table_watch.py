@@ -23,7 +23,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 from campaign_folders import Campaigns  # noqa: E402
 from endings import Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
-from frames import Frames, Page, Unreadable  # noqa: E402
+from frames import Frames, Missing, Page, Unreadable  # noqa: E402
 
 from screen import EMPTY, FULL, RULE, WIDTH, lines, wide_letters  # noqa: E402
 from themes import FILE  # noqa: E402
@@ -157,6 +157,71 @@ class Served(unittest.TestCase):
         status, rest = self.json(f"/api/frames?after={written - 1}&limit=100")
         self.assertEqual((status, [frame["seq"] for frame in rest["frames"]]), (200, [written]))
         self.assertEqual([die["seat"] for die in rest["frames"][0]["dice"]], ["trpg-brin"])
+
+    def next_campaign(self) -> None:
+        """Ends campaign 1 and opens campaign 2."""
+        for make in (lambda: self.flow.end(4.0),
+                     lambda: self.flow.open("request-2", "세 도적", GOAL, Then.STOP, "ko", (), 5.0)):
+            outcome = make()
+            assert not isinstance(outcome, Refused), outcome
+            self.flow.write(outcome)
+        self.frames.refresh()
+
+    def test_the_campaigns_are_listed_the_last_first_and_named_in_their_language(self):
+        self.next_campaign()
+        status, body = self.json("/api/campaigns?after=0&limit=10")
+        self.assertEqual(status, 200)
+        self.assertEqual((body["total"], body["current"]), (2, 2))
+        self.assertEqual([(campaign["number"], campaign["label"]) for campaign in body["campaigns"]],
+                         [(2, "2 · 진행 중"), (1, "1 · 운영자가 끝냄 · 점수 25")])
+        self.assertIsNone(body["campaigns"][0]["result"])
+        self.assertEqual(body["campaigns"][1]["result"]["ending"], "stopped_by_operator")
+        status, rest = self.json("/api/campaigns?after=1&limit=10")
+        self.assertEqual((status, rest["total"], [campaign["number"] for campaign in rest["campaigns"]]), (200, 2, [1]))
+        for query in ("after=0&limit=0", "after=0", "after=-1&limit=1", "after=0&limit=1&campaign=1"):
+            with self.subTest(query=query):
+                self.assertEqual(self.json(f"/api/campaigns?{query}")[0], 400)
+
+    def test_an_ended_campaign_is_served_by_its_number_and_the_last_one_by_default(self):
+        written = self.written()
+        self.next_campaign()
+        status, ended = self.json("/api/frames?after=0&limit=100&campaign=1")
+        self.assertEqual((status, ended["edition"], ended["total"]), (200, "w.c1", written + 1))
+        # The last frame of an ended campaign tallies it under its ending.
+        self.assertIn("  다음 캠페인은 열지 않음", [line["text"] for line in ended["frames"][-1]["lines"]])
+        last = self.json("/api/frames?after=0&limit=100")
+        self.assertEqual(self.json("/api/frames?after=0&limit=100&campaign=2"), last)
+        self.assertEqual(last[1]["total"], len(Campaigns(self.state).log(2).lines()))
+        self.assertEqual(self.json("/api/frames?after=0&limit=100&campaign=3"),
+                         (404, {"problem": "no campaign 3 ended before the last one opened"}))
+        for query in ("campaign=0", "campaign=01", "after=00"):
+            with self.subTest(query=query):
+                named = query if query.startswith("campaign") else "campaign=1"
+                after = "00" if query == "after=00" else "0"
+                self.assertEqual(self.json(f"/api/frames?after={after}&limit=100&{named}")[0], 400)
+
+    def test_a_campaign_named_as_the_one_opened_is_read_under_one_lock_with_it(self):
+        written = self.written()
+        self.next_campaign()
+        # Asked for as the campaign the worker holds, it is that campaign's edition, whatever opened before.
+        self.assertEqual(self.frames.of(2, 0, 100), self.frames.page(0, 100))
+        # Campaign 1 is now an ended one: an edition of its own, read from its folder.
+        ended = self.frames.of(1, 0, 100)
+        assert not isinstance(ended, (Unreadable, Missing))
+        self.assertEqual((ended.edition, ended.total), ("w.c1", written + 1))
+
+    def test_an_ended_campaign_whose_log_is_gone_is_an_error_and_not_an_empty_campaign(self):
+        self.next_campaign()
+        (Campaigns(self.state).root / "1" / "log.jsonl").unlink()
+        status, body = self.json("/api/frames?after=0&limit=100&campaign=1")
+        self.assertEqual((status, body["problem"].endswith("holds no line")), (500, True))
+
+    def test_the_page_of_a_campaign_is_the_page(self):
+        page = self.request("/").read()
+        self.assertEqual((self.request("/?campaign=1").status, self.request("/?campaign=1").read()), (200, page))
+        for query in ("campaign=0", "campaign=01", "campaign=x", "campaign=1&campaign=2", "other=1"):
+            with self.subTest(query=query):
+                self.assertEqual(self.request(f"/?{query}").status, 404)
 
     def test_the_page_is_told_how_the_package_lays_its_lines_out(self):
         status, body = self.json("/api/layout")
@@ -297,8 +362,11 @@ class Served(unittest.TestCase):
         assert not isinstance(opened, Refused), opened
         self.flow.write(opened)
         self.frames.refresh()
-        first, = self.events(stream, 1)
-        self.assertEqual((first["event"], first["id"], json.loads(first["data"])["theme"]), ("frame", "1", "space"))
+        # The new campaign is named as another edition; the page reads its frames.
+        self.assertEqual(self.named(self.events(stream, 1)[0]), {"edition": "w.2", "total": 1})
+        status, body = self.json("/api/frames?after=0&limit=10")
+        self.assertEqual((status, body["edition"], [frame["theme"] for frame in body["frames"]]),
+                         (200, "w.2", ["space"]))
 
     def test_a_longer_log_put_in_under_a_stream_sends_only_the_frames_after_it(self):
         written = self.written()

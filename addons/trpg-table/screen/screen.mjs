@@ -14,8 +14,8 @@
 // draws a frame of the new worker.
 import {
   CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, DIE_TOP, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, SPEEDS, TOLD_HEIGHT,
-  TOLD_TOP, arrived, cells, coloured, cssOf, deck, face, live, pause, play, rebased, rolled, rolls, screenSize, seek,
-  step, themeOf, tick, trayColumns, unit, wideBy, withSpeed,
+  TOLD_TOP, arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, face, framesPath, live, pause, play,
+  rebased, rolled, rolls, screenSize, seek, step, themeOf, tick, trayColumns, unit, wideBy, withSpeed,
 } from './play.mjs'
 
 /** @typedef {import('./play.mjs').Frame} Frame */
@@ -38,6 +38,8 @@ import {
 /** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
 /** @typedef {{ edition: string, total: number, page: string }} Named */
 /** @typedef {{ problem: string }} Problem */
+/** The campaigns the server lists, the last first, and the number of the one opened last (watch.py). */
+/** @typedef {{ total: number, current: number | null, campaigns: { number: number, label: string }[] }} Listing */
 
 // A letter one column wide takes a monospace font, whose letters are each as
 // wide as a column. A wide letter takes a Korean font two sizes up, in the
@@ -55,14 +57,20 @@ const STARS = 140
 const STAR_SEED = 20261216
 /** The name of this page, as the worker that served it wrote it in. What the page reads later may come from another. */
 const PAGE = document.body.dataset.page
+/**
+ * The campaign this page shows when it was opened for one that ended, or
+ * null: the page follows the campaign opened last. An ended campaign never
+ * changes, so its page follows no stream.
+ */
+const CAMPAIGN = campaignOf(window.location.search)
 
 const WORDS = {
   ko: { live: '실시간', replay: '다시 보기', first: '처음', back: '한 칸 뒤로', play: '재생', pause: '멈춤',
     forward: '한 칸 앞으로', toLive: '실시간으로', speed: '빠르기', frame: '장면', waiting: '캠페인이 아직 열리지 않았습니다',
-    reconnecting: '다시 잇는 중', deck: '다시 보기 조작' },
+    reconnecting: '다시 잇는 중', deck: '다시 보기 조작', campaign: '캠페인' },
   en: { live: 'Live', replay: 'Replay', first: 'First', back: 'One back', play: 'Play', pause: 'Pause',
     forward: 'One forward', toLive: 'Go live', speed: 'Speed', frame: 'Frame', waiting: 'No campaign is open yet',
-    reconnecting: 'Reconnecting', deck: 'Replay controls' },
+    reconnecting: 'Reconnecting', deck: 'Replay controls', campaign: 'Campaign' },
 }
 
 /**
@@ -82,6 +90,7 @@ const status = element('status')
 const where = element('where')
 const scrub = /** @type {HTMLInputElement} */ (element('scrub'))
 const speed = /** @type {HTMLSelectElement} */ (element('speed'))
+const picker = /** @type {HTMLSelectElement} */ (element('campaign'))
 const buttons = {
   first: /** @type {HTMLButtonElement} */ (element('first')),
   back: /** @type {HTMLButtonElement} */ (element('back')),
@@ -208,10 +217,15 @@ const readThemes = once(async () => {
  * @returns {Promise<number | null>}
  */
 async function readPage(after, limit) {
-  const page = /** @type {FramePage} */ (await answerTo(`/api/frames?after=${after}&limit=${limit}`))
+  const page = /** @type {FramePage} */ (await answerTo(framesPath(after, limit, CAMPAIGN)))
   unopened = page.unopened
   edition ??= page.edition
-  if (page.edition !== edition) return null
+  if (page.edition !== edition) {
+    // An ended campaign's page follows no stream to name the new edition: the worker started again,
+    // maybe with another package, and the page loads anew.
+    if (CAMPAIGN !== null) window.location.reload()
+    return null
+  }
   for (const frame of page.frames) frames.set(frame.seq, frame)
   return page.total
 }
@@ -591,7 +605,8 @@ function render() {
   buttons.first.disabled = empty || state.at <= 1
   buttons.back.disabled = empty || state.at <= 1
   buttons.forward.disabled = empty || state.at >= state.total
-  buttons.live.disabled = empty || state.mode === 'live'
+  // The page of an ended campaign goes live by going to the campaign opened last.
+  buttons.live.disabled = CAMPAIGN === null && (empty || state.mode === 'live')
   buttons.play.textContent = state.playing ? '⏸' : '▶'
   buttons.play.setAttribute('aria-label', state.playing ? said.pause : said.play)
   buttons.play.title = state.playing ? said.pause : said.play
@@ -603,6 +618,7 @@ function render() {
     button.title = label
   }
   speed.setAttribute('aria-label', said.speed)
+  picker.setAttribute('aria-label', said.campaign)
   element('deck').setAttribute('aria-label', said.deck)
   scrub.max = String(Math.max(1, state.total))
   scrub.value = String(Math.max(1, state.at))
@@ -610,12 +626,14 @@ function render() {
   const written = frame === undefined ? '' : ` · ${clock(frame.at)}`
   where.textContent = empty ? '' : `${said.frame} ${state.at} / ${state.total}${written}`
   buttons.live.textContent = `● ${said.live}`
-  document.body.dataset.mode = state.mode
+  // An ended campaign's page has no live frames to follow.
+  document.body.dataset.mode = CAMPAIGN === null ? state.mode : 'replay'
   // Live is said by the button; the line under the deck says anything else.
   status.textContent = problem !== null ? problem
     : !connected ? said.reconnecting
       : misread !== null ? misread
         : undrawn !== null ? undrawn
+          : CAMPAIGN !== null ? `${said.campaign} ${CAMPAIGN}`
           : empty ? said.waiting
             : state.mode === 'live' ? '' : said.replay
 }
@@ -663,6 +681,8 @@ function follow() {
       reading.clear()
     }
     edition = named.edition
+    // A new edition is a campaign opened or a worker started again: the list may have changed.
+    void listCampaigns()
     shown = -1
     move(rebased(state, named.total))
   })
@@ -713,7 +733,7 @@ speed.append(...SPEEDS.map((times) => new Option(`${times}×`, String(times))))
 buttons.first.addEventListener('click', () => move(seek(state, 1)))
 buttons.back.addEventListener('click', () => move(step(state, -1)))
 buttons.forward.addEventListener('click', () => move(step(state, 1)))
-buttons.live.addEventListener('click', () => move(live(state)))
+buttons.live.addEventListener('click', goLive)
 buttons.play.addEventListener('click', () => move(state.playing ? pause(state) : play(state)))
 scrub.addEventListener('input', () => move(seek(state, Number(scrub.value))))
 speed.addEventListener('change', () => move(withSpeed(state, Number(speed.value))))
@@ -727,10 +747,65 @@ document.addEventListener('keydown', (event) => {
   else if (key === 'ArrowLeft') move(step(state, -1))
   else if (key === 'ArrowRight') move(step(state, 1))
   else if (key === 'Home') move(seek(state, 1))
-  else if (key === 'End') move(live(state))
+  else if (key === 'End') goLive()
   else return
   event.preventDefault()
 })
+
+/** The newest frame, or the page that follows the campaign opened last when this one ended before it. */
+function goLive() {
+  if (CAMPAIGN === null) move(live(state))
+  else window.location.assign('/')
+}
+
+/**
+ * The campaign opened last, as the list last said it.
+ * @type {number | null}
+ */
+let current = null
+
+/**
+ * How many times the list was asked for. A list read while a later one is on
+ * its way is older than it, whenever it comes, and is dropped.
+ */
+let listings = 0
+
+/**
+ * Reads the campaigns the picker lists, the last first, as the server names
+ * them in each campaign's language. A page opened for the campaign opened
+ * last moves to the page that follows it.
+ */
+async function listCampaigns() {
+  const asked = ++listings
+  try {
+    const { limit } = await readLayout()
+    let listed = /** @type {Listing} */ (await answerTo(`/api/campaigns?after=0&limit=${limit}`))
+    const campaigns = [...listed.campaigns]
+    // The list comes a page at a time, the last campaign first.
+    while (listed.campaigns.length > 0 && campaigns.length < listed.total) {
+      listed = /** @type {Listing} */ (await answerTo(`/api/campaigns?after=${campaigns.length}&limit=${limit}`))
+      campaigns.push(...listed.campaigns)
+    }
+    if (asked !== listings) return
+    current = listed.current
+    if (CAMPAIGN !== null && CAMPAIGN === current) {
+      window.location.replace('/')
+      return
+    }
+    const showing = CAMPAIGN ?? current
+    picker.replaceChildren(...campaigns.map((campaign) =>
+      new Option(campaign.label, String(campaign.number), false, campaign.number === showing)))
+    picker.hidden = campaigns.length === 0
+  } catch (error) {
+    if (asked !== listings) return
+    misread = error instanceof Error ? error.message : String(error)
+    render()
+  }
+}
+
+// The list is read again as it is opened: a campaign may have ended since.
+picker.addEventListener('focus', () => void listCampaigns())
+picker.addEventListener('change', () => window.location.assign(campaignPage(Number(picker.value), current)))
 
 async function start() {
   try {
@@ -744,6 +819,8 @@ async function start() {
   }
   render()
   void show(state.at)
+  void listCampaigns()
+  if (CAMPAIGN !== null) return
   document.addEventListener('visibilitychange', followWhileSeen)
   followWhileSeen()
 }

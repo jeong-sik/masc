@@ -3669,7 +3669,8 @@ let set_api_concurrency_if_revision ?runtime_config_path ~runtime_id ~max_concur
         let* text =
           List.fold_left (fun result table ->
             let* text = result in
-            Toml_line_editor.edit_table_int text ~path:table ~key:"max-concurrent"
+            Toml_line_editor.edit_table_int text ~path:table
+              ~key:Runtime_number_key.(name Max_concurrent)
               ~value:max_concurrent
             |> Result.map_error (fun issue ->
               Config_edit_failed (Toml_line_editor.refusal_message issue)))

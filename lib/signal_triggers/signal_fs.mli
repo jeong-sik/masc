@@ -81,8 +81,10 @@ val empty : snapshot
 
 type 'error scan = private { found : snapshot; unread : 'error failure list }
 (** What one scan read: the files it found, and each place it could not
-    read, in path order, one failure a path. Keep [unread] as evidence to
-    log or report; {!diff} reads it so nothing there looks changed. *)
+    read, in path order, one failure a path. Two routes can fail at one
+    path at both steps; the [Listing] failure then stands, as it learned
+    a directory is there. Keep [unread] as evidence to log or report;
+    {!diff} reads it so nothing there looks changed. *)
 
 val scan : ('directory, 'error) tree -> 'directory -> glob -> ('error scan, 'error failure) result
 (** The regular files under the open watched directory whose path

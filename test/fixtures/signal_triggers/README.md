@@ -265,7 +265,10 @@ purpose, Python's own result is next to it as `python`:
 - A pid an OCaml `int` cannot hold is not a process (`parse_differ`).
 - A pattern with no part left (`.`, `./`) is refused, where Python
   raised only at the first scan; one that ends in `/` is refused, where
-  Python found no files (`glob_differ`).
+  Python found no files; so is one with a part without `*`, `?` or `[`
+  of more than 255 characters, which no file system holds, where
+  Python found no files (`glob_differ`). Linux allows 255 bytes in a
+  name and macOS 255 UTF-16 units, so the bound counts characters.
 - The changes of a scan come created and modified first, then deleted,
   each in path order; Python sent them in the order `scandir` listed
   the files (`diff_differ`).
@@ -274,10 +277,13 @@ Three more differences have no rows. A name that is not UTF-8 is never
 matched, nor a directory so named entered: the signal could not carry
 it, and macOS refuses such names (`EILSEQ`). Modification times are compared as
 float seconds, which tell apart times about 240 ns apart today; Python
-compared integer nanoseconds. A directory the scan cannot read fails
-the scan, and the watch keeps its last snapshot; Python read it as
-empty and reported every file under it deleted. The tests check that
-last one on a tree in memory (`unreadable`).
+compared integer nanoseconds. A directory below the watched one that
+the scan cannot open or list, or a name it cannot look up, is passed
+over: the files under it keep their last state, and the rest of the
+tree still signals. Python read such a place as empty and reported
+every file under it deleted, then created again once it could be read.
+Only an unlisted watched directory fails the whole scan. The tests
+check that last one on trees in memory (`unreadable`, `unread names`).
 
 Lowercase and decimal digits come from uucp's Unicode data, the
 version `Uucp.unicode_version` names: 17.0.0 in `masc.opam.locked`,

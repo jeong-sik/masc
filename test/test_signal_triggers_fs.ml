@@ -1,0 +1,152 @@
+(* The fs_watch snapshot of lib/signal_triggers against what the Python
+   bridge found in real directory trees (fs.json). A tree is rebuilt in
+   memory from the generator's listing. When the generator's volume ignored
+   case, so does the stand-in, for ASCII letters only: the generator kept
+   every pattern whose exact names differ from the tree's in more than
+   ASCII case out of the fixture. *)
+
+module S = Signal_triggers
+
+let fixture = lazy (Yojson.Safe.from_file "fixtures/signal_triggers/fs.json")
+
+let field name = function
+  | `Assoc fields -> (
+    match List.assoc_opt name fields with Some value -> value | None -> Alcotest.failf "no %s" name)
+  | _ -> Alcotest.failf "%s of a non-object" name
+
+let optional name = function
+  | `Assoc fields -> Option.value (List.assoc_opt name fields) ~default:`Null
+  | _ -> `Null
+
+let text = function `String value -> value | _ -> Alcotest.fail "a string"
+let int = function `Int value -> value | _ -> Alcotest.fail "an int"
+let bool = function `Bool value -> value | _ -> Alcotest.fail "a bool"
+let items = function `List values -> values | _ -> Alcotest.fail "a list"
+let number = function `Float value -> value | `Int value -> Float.of_int value | _ -> Alcotest.fail "a number"
+let dumps value = match S.Json.to_string value with Ok text -> text | Error _ -> Alcotest.fail "unwritable"
+
+let case_insensitive () = match items (field "case_insensitive" (Lazy.force fixture)) with [ value ] -> bool value | _ -> Alcotest.fail "one flag"
+
+(* A tree from entries: each a path of parts and what is there. *)
+let tree ~fold entries =
+  let key parts = String.concat "/" (List.map fold parts) in
+  let parent parts = match List.rev parts with _ :: rest -> Some (List.rev rest) | [] -> None in
+  {
+    S.Fs.lstat = (fun parts -> List.assoc_opt (key parts) (List.map (fun (parts, entry) -> (key parts, entry)) entries));
+    read_dir =
+      (fun parts ->
+        match List.assoc_opt (key parts) (List.map (fun (p, entry) -> (key p, entry)) entries), parts with
+        | Some S.Fs.Directory, _ | None, [] ->
+          Some
+            (List.filter_map
+               (fun (p, entry) ->
+                 match parent p, List.rev p with
+                 | Some above, name :: _ when String.equal (key above) (key parts) -> Some (name, entry)
+                 | _ -> None)
+               entries)
+        | Some (S.Fs.File _ | Other), _ | None, _ :: _ -> None);
+  }
+
+let ascii_fold () = if case_insensitive () then String.lowercase_ascii else Fun.id
+
+let entry value =
+  let entry =
+    match text (field "kind" value) with
+    | "file" ->
+      S.Fs.File { size = int (field "size" value); modified = (match optional "modified" value with `Null -> 0. | m -> number m) }
+    | "dir" -> S.Fs.Directory
+    | "link" | "other" -> S.Fs.Other
+    | kind -> Alcotest.failf "kind %s" kind in
+  (String.split_on_char '/' (text (field "path" value)), entry)
+
+let listing value = tree ~fold:(ascii_fold ()) (List.map entry (items value))
+
+let glob what pattern = match S.Fs.glob pattern with Ok glob -> glob | Error _ -> Alcotest.failf "%s refused %S" what pattern
+
+let glob_error = function
+  | S.Fs.Empty | Holds_nul -> "invalid"
+  | Absolute -> "absolute"
+  | Parent_traversal -> "parent_traversal"
+  | No_part -> "no_part"
+  | Names_directories -> "names_directories"
+  | Not_utf8 -> "not_utf8"
+
+let verdict pattern = match S.Fs.glob pattern with Ok _ -> "accepted" | Error e -> glob_error e
+
+let test_globs () =
+  let file = Lazy.force fixture in
+  List.iter
+    (fun row ->
+      let pattern = text (field "pattern" row) in
+      let want = match field "error" row with `Null -> "accepted" | error -> text error in
+      Alcotest.(check string) (Printf.sprintf "%S" pattern) want (verdict pattern))
+    (items (field "globs" file));
+  List.iter
+    (fun row ->
+      let pattern = text (field "pattern" row) in
+      (* Python accepted these, then failed at the first scan or found no file. *)
+      let python = field "python" row in
+      (match optional "files" python with
+       | `List [] | `Null -> ()
+       | _ -> Alcotest.failf "%S: Python found files" pattern);
+      Alcotest.(check string) (Printf.sprintf "%S" pattern) (text (field "error" row)) (verdict pattern))
+    (items (field "glob_differ" file));
+  Alcotest.(check string) "not UTF-8" "not_utf8" (verdict "a/\xff*")
+
+let test_scans () =
+  let file = Lazy.force fixture in
+  let trees = Array.of_list (List.map listing (items (field "trees" file))) in
+  List.iteri
+    (fun i row ->
+      let pattern = text (field "pattern" row) in
+      let what = Printf.sprintf "scan %d %S" i pattern in
+      let want =
+        List.map (fun pair -> match items pair with [ path; size ] -> (text path, int size) | _ -> Alcotest.fail "a pair") (items (field "files" row)) in
+      Alcotest.(check (list (pair string int))) what want (S.Fs.files (S.Fs.scan trees.(int (field "tree" row)) (glob what pattern))))
+    (items (field "scans" file))
+
+let test_diffs () =
+  let file = Lazy.force fixture in
+  List.iter
+    (fun name ->
+      List.iteri
+        (fun i row ->
+          let what = Printf.sprintf "%s %d" name i in
+          let glob = glob what (text (field "pattern" row)) in
+          let scan key = S.Fs.scan (listing (field key row)) glob in
+          let got = List.map (S.Fs.signal ~directory:(text (field "directory" row))) (S.Fs.diff ~previous:(scan "previous") (scan "current")) in
+          let want = items (field "signals" row) in
+          Alcotest.(check (list (pair string string))) what
+            (List.map (fun s -> (text (field "kind" s), text (field "fields" s))) want)
+            (List.map (fun (kind, fields) -> (S.Kind.to_string kind, dumps (`Assoc fields))) got))
+        (items (field name file)))
+    [ "diffs"; "diff_differ" ]
+
+(* One name, alone in its directory, against one pattern part: the
+   reading fnmatch gives brackets, ranges and stars. *)
+let test_matches () =
+  List.iteri
+    (fun i row ->
+      let pattern = text (field "pattern" row) and name = text (field "name" row) in
+      let what = Printf.sprintf "match %d %S %S" i pattern name in
+      let alone = tree ~fold:Fun.id [ ([ name ], S.Fs.File { size = 0; modified = 0. }) ] in
+      let found = match S.Fs.files (S.Fs.scan alone (glob what pattern)) with [] -> false | _ :: _ -> true in
+      Alcotest.(check bool) what (bool (field "matches" row)) found)
+    (items (field "matches" (Lazy.force fixture)))
+
+(* A name that is not UTF-8 is never matched, nor a directory so named
+   entered: on purpose, as the signal could not carry it. *)
+let test_not_utf8_names () =
+  let file size = S.Fs.File { size; modified = 0. } in
+  let t =
+    tree ~fold:Fun.id
+      [ ([ "ok.txt" ], file 1); ([ "bad\xff.txt" ], file 2); ([ "dir\xfe" ], S.Fs.Directory); ([ "dir\xfe"; "in.txt" ], file 3) ] in
+  List.iter
+    (fun pattern ->
+      Alcotest.(check (list (pair string int))) pattern [ ("ok.txt", 1) ] (S.Fs.files (S.Fs.scan t (glob pattern pattern))))
+    [ "*"; "**"; "*.txt"; "**/*.txt" ]
+
+let tests =
+  [ ( "fs",
+      [ Alcotest.test_case "globs" `Quick test_globs; Alcotest.test_case "scans" `Quick test_scans;
+        Alcotest.test_case "matches" `Quick test_matches; Alcotest.test_case "diffs" `Quick test_diffs; Alcotest.test_case "names not UTF-8" `Quick test_not_utf8_names ] ) ]

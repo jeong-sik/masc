@@ -424,6 +424,66 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       ${statusMessage.text}
     </div>
   `
+  // The delete dialog is drawn outside the bar as well, above every layer of the page.
+  const deleteDialog = deleteOpen && html`
+    <div
+      ref=${deleteModalRef}
+      className="kp-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keeper 영구 삭제 확인"
+      onClick=${(e: ReactMouseEvent) => {
+        if (e.target === e.currentTarget) closeDeleteModal()
+      }}
+    >
+      <div className="kp-modal">
+        <div className="kp-card-head">
+          <h3>Keeper 영구 삭제: ${keeper.name}</h3>
+          <button type="button" className="btn-ghost" onClick=${closeDeleteModal}>취소</button>
+        </div>
+        ${deleteError && html`<div className="ap-error" role="alert">${deleteError}</div>`}
+        <p className="ov-sub">다음 아티팩트가 영구 제거됩니다:</p>
+        <ul>
+          ${PURGE_ARTIFACTS.map((item) => html`<li key=${item}>${item}</li>`)}
+        </ul>
+        <${TargetLockedAction}
+          target=${{
+            workspaceId: activeWorkspaceId.value,
+            keeper: keeper.name,
+            requestId: `purge:${keeper.name}`,
+            revision: capturedDeletePhase ?? keeper.phase,
+          }}
+          currentRevision=${keeper.phase}
+          onRefresh=${() => setCapturedDeletePhase(keeper.phase)}
+        >
+          <input
+            ref=${deleteInputRef}
+            type="text"
+            className="kp-input"
+            placeholder=${`확인하려면 "${keeper.name}" 입력`}
+            aria-label="삭제 확인 Keeper 이름"
+            value=${deleteConfirmName}
+            onInput=${(e: SyntheticEvent) => setDeleteConfirmName((e.currentTarget as HTMLInputElement).value)}
+            onKeyDown=${(e: ReactKeyboardEvent) => {
+              if (isImeComposing(e)) return
+              if (e.key === 'Enter' && deleteConfirmName.trim() === keeper.name && busyAction === null) {
+                e.preventDefault()
+                void handleConfirmDelete()
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="kp-btn-danger"
+            disabled=${deleteConfirmName.trim() !== keeper.name || busyAction !== null}
+            onClick=${() => void handleConfirmDelete()}
+          >
+            영구 삭제 실행
+          </button>
+        <//>
+      </div>
+    </div>
+  `
   const header = html`
     <header className="kp-hero" data-compact=${props.compact ? 'true' : undefined}>
       <div className="kp-hero-top kp-hero-columns">
@@ -767,66 +827,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
 
       ${!barSlot && html`<${KeeperDetailTabs} activeTab=${props.activeTab} panelId=${props.panelId} onSelectTab=${props.onSelectTab} />`}
 
-      ${deleteOpen && html`
-        <div
-          ref=${deleteModalRef}
-          className="kp-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Keeper 영구 삭제 확인"
-          onClick=${(e: ReactMouseEvent) => {
-            if (e.target === e.currentTarget) closeDeleteModal()
-          }}
-        >
-          <div className="kp-modal">
-            <div className="kp-card-head">
-              <h3>Keeper 영구 삭제: ${keeper.name}</h3>
-              <button type="button" className="btn-ghost" onClick=${closeDeleteModal}>취소</button>
-            </div>
-            ${deleteError && html`<div className="ap-error" role="alert">${deleteError}</div>`}
-            <p className="ov-sub">다음 아티팩트가 영구 제거됩니다:</p>
-            <ul>
-              ${PURGE_ARTIFACTS.map((item) => html`<li key=${item}>${item}</li>`)}
-            </ul>
-            <${TargetLockedAction}
-              target=${{
-                workspaceId: activeWorkspaceId.value,
-                keeper: keeper.name,
-                requestId: `purge:${keeper.name}`,
-                revision: capturedDeletePhase ?? keeper.phase,
-              }}
-              currentRevision=${keeper.phase}
-              onRefresh=${() => setCapturedDeletePhase(keeper.phase)}
-            >
-              <input
-                ref=${deleteInputRef}
-                type="text"
-                className="kp-input"
-                placeholder=${`확인하려면 "${keeper.name}" 입력`}
-                aria-label="삭제 확인 Keeper 이름"
-                value=${deleteConfirmName}
-                onInput=${(e: SyntheticEvent) => setDeleteConfirmName((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown=${(e: ReactKeyboardEvent) => {
-                  if (isImeComposing(e)) return
-                  if (e.key === 'Enter' && deleteConfirmName.trim() === keeper.name && busyAction === null) {
-                    e.preventDefault()
-                    void handleConfirmDelete()
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="kp-btn-danger"
-                disabled=${deleteConfirmName.trim() !== keeper.name || busyAction !== null}
-                onClick=${() => void handleConfirmDelete()}
-              >
-                영구 삭제 실행
-              </button>
-            <//>
-          </div>
-        </div>
-      `}
+      ${!barSlot && deleteDialog}
     </header>
   `
-  return barSlot ? html`<${Fragment}>${createPortal(header, barSlot)}${statusRow}<//>` : header
+  return barSlot ? html`<${Fragment}>${createPortal(header, barSlot)}${statusRow}${deleteDialog}<//>` : header
 }

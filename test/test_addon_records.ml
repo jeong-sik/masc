@@ -52,9 +52,9 @@ let board = grant "board" "board" []
 
 let page_read ?(source_id = "board") ?(complete = false) ?(commits = []) after next =
   { Read.request = Request.Read_records { request_id = "r"; source_id; position = Request.After after };
-    retained = None; pieces = [];
-    result = Some (Read_result.Page { sha256 = String.make 64 '0'; next_cursor = Some next; complete; commits });
-    digests = [ "d" ] }
+    delivery = Read.Whole { answer = Read_result.Page { sha256 = String.make 64 '0'; next_cursor = Some next;
+                                                        complete; commits };
+                            digest = "d" } }
 
 (* -- last_cursor (test_records_last_cursor.py) ----------------------------- *)
 
@@ -73,7 +73,7 @@ let a_list_of_reads_still_works () =
 let a_refused_cursor_is_skipped () =
   let refusal after =
     { Read.request = Request.Read_records { request_id = "r"; source_id = "board"; position = Request.After after };
-      retained = None; pieces = []; result = Some (Read_result.Refused { reason = "gone" }); digests = [ "d" ] } in
+      delivery = Read.Whole { answer = Read_result.Refused { reason = "gone" }; digest = "d" } } in
   let earlier = [ (true, fun () -> Ok [ page_read None "c0" ]); (true, fun () -> Ok [ page_read (Some "c0") "c1" ]);
                   (true, fun () -> Ok [ refusal (Some "c1") ]) ] in
   Alcotest.(check (result (option string) string)) "the cursor before it" (Ok (Some "c0"))
@@ -278,8 +278,9 @@ let next_read_order () =
   let expect what want reads = Alcotest.(check (option string)) what (text want) (text (next reads)) in
   let in_pieces =
     { Read.request = Request.Read_file { request_id = "f1"; source_id = "repo"; commit = sha; path = "docs/a.md" };
-      retained = Some { Read_result.source_id = Some "repo"; sha256 = "beef"; size = 10 };
-      pieces = [ { Read_result.offset = 0; next_offset = 4; eof = false } ]; result = None; digests = [ "x"; "y" ] } in
+      delivery = Read.In_pieces { retained = { Read_result.source_id = Some "repo"; sha256 = "beef"; size = 10 };
+                                  marker = "x"; pieces = [ ("y", { Read_result.offset = 0; next_offset = 4; eof = false }) ];
+                                  result = None } } in
   expect "the next piece first"
     (Some (Request.Read_result { request_id = "s-read-1"; original_request_id = "f1"; source_id = Some "repo";
                                  sha256 = "beef"; offset = 4 })) [ in_pieces ];
@@ -296,7 +297,7 @@ let next_read_order () =
   let repo_done = page_read ~source_id:"repo" ~complete:true ~commits:[ (sha, [ "docs/a.md"; "docs/b.md" ]) ] None "c2" in
   let file_read path =
     { Read.request = Request.Read_file { request_id = "f"; source_id = "repo"; commit = sha; path };
-      retained = None; pieces = []; result = Some (Read_result.File { sha256 = "f" }); digests = [ "f" ] } in
+      delivery = Read.Whole { answer = Read_result.File { sha256 = "f" }; digest = "f" } } in
   expect "then each file" (Some (Request.Read_file { request_id = "s-read-1"; source_id = "repo"; commit = sha;
                                                      path = "docs/b.md" }))
     [ board_done; repo_done; file_read "docs/a.md" ];

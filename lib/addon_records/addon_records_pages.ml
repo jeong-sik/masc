@@ -16,9 +16,6 @@ type t = {
 type error =
   [ Addon_records_errors.log_error | Addon_records_errors.invalid_result | Addon_records_errors.io_error ]
 
-(* A read as summaries finds it, before its pieces are counted. *)
-type started = Whole of Read_result.answer | In_pieces of Read_result.retained
-
 let ( let* ) = Result.bind
 
 let create blobs = { blobs; kept = Hashtbl.create 64; wholes = Hashtbl.create 8; sources = Hashtbl.create 64 }
@@ -102,6 +99,10 @@ let wanted_by pages kinds wanted digest =
     if List.mem (Request.kind request) kinds then (Hashtbl.replace wanted (Request.request_id request) (); Ok true)
     else Ok false
 
+(* A read as summaries first finds it: whole, or the marker of a result too
+   large for the frame, whose pieces come later in the session. *)
+type started = Answered of Read_result.answer | Marked of Read_result.retained
+
 let summaries ?kinds pages digests grants =
   let pieces = Hashtbl.create 8 and wanted = Hashtbl.create 8 in
   let rec scan started = function
@@ -120,32 +121,30 @@ let summaries ?kinds pages digests grants =
           Error (`Log_error ("the kept read " ^ digest ^ " is a piece of no read_result request"))
         | Read_result.Retained retained, (Request.Read_records _ | Request.Read_file _ | Request.Read_result _) ->
           Hashtbl.replace pieces (Request.request_id request) [];
-          scan ((digest, request, In_pieces retained) :: started) rest
+          scan ((digest, request, Marked retained) :: started) rest
         | Read_result.Answer answer, (Request.Read_records _ | Request.Read_file _ | Request.Read_result _) ->
-          scan ((digest, request, Whole answer) :: started) rest
+          scan ((digest, request, Answered answer) :: started) rest
       end in
   let* started = scan [] digests in
   all (fun (digest, request, started) ->
     match started with
-    | Whole answer -> Ok { Read.request; retained = None; pieces = []; result = Some answer; digests = [ digest ] }
-    | In_pieces retained ->
+    | Answered answer -> Ok { Read.request; delivery = Read.Whole { answer; digest } }
+    | Marked retained ->
       let taken = List.rev (Option.value (Hashtbl.find_opt pieces (Request.request_id request)) ~default:[]) in
-      let parts = List.map snd taken and later = List.map fst taken in
-      let* result = match List.rev parts with
-        | last :: _ when last.Read_result.eof -> Result.map Option.some (assembled pages request retained later grants)
+      let* result = match List.rev taken with
+        | (_, last) :: _ when last.Read_result.eof ->
+          Result.map Option.some (assembled pages request retained (List.map fst taken) grants)
         | _ :: _ | [] -> Ok None in
-      Ok { Read.request; retained = Some retained; pieces = parts; result; digests = digest :: later }) started
+      Ok { Read.request; delivery = Read.In_pieces { retained; marker = digest; pieces = taken; result } }) started
 
 let material pages (read : Read.t) grants =
-  match read.result with
-  | None | Some (Read_result.Refused _) -> Ok []
-  | Some (Read_result.Page _ | Read_result.File _) ->
-    (match read.retained, read.digests with
-     | None, first :: _ ->
-       let* _, _, material = parsed pages first grants in
-       Ok material
-     | Some retained, _ :: later ->
-       let* results = all (kept_result pages.blobs) later in
-       let* _, material = Read_result.whole read.request retained results grants in
-       Ok material
-     | (None | Some _), [] -> Error (`Log_error "a read names no kept body"))
+  match read.delivery with
+  | Read.Whole { answer = Read_result.Refused _; _ }
+  | Read.In_pieces { result = None | Some (Read_result.Refused _); _ } -> Ok []
+  | Read.Whole { answer = Read_result.Page _ | Read_result.File _; digest } ->
+    let* _, _, material = parsed pages digest grants in
+    Ok material
+  | Read.In_pieces { retained; pieces; result = Some (Read_result.Page _ | Read_result.File _); _ } ->
+    let* results = all (kept_result pages.blobs) (List.map fst pieces) in
+    let* _, material = Read_result.whole read.request retained results grants in
+    Ok material

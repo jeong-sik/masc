@@ -2,13 +2,18 @@ module Grant = Addon_records_grant
 module Request = Addon_records_request
 module Read_result = Addon_records_read_result
 
-type t = {
-  request : Request.t;
-  retained : Read_result.retained option;
-  pieces : Read_result.piece list;
-  result : Read_result.answer option;
-  digests : string list;
-}
+type delivery =
+  | Whole of { answer : Read_result.answer; digest : string }
+  | In_pieces of {
+      retained : Read_result.retained;
+      marker : string;
+      pieces : (string * Read_result.piece) list;
+      result : Read_result.answer option;
+    }
+
+type t = { request : Request.t; delivery : delivery }
+
+let answer read = match read.delivery with Whole { answer; _ } -> Some answer | In_pieces { result; _ } -> result
 
 let ( let* ) = Result.bind
 let cursor_reads = [ Request.Kind.Read_records ]
@@ -18,7 +23,7 @@ let rec last = function [] -> None | [ only ] -> Some only | _ :: rest -> last r
 (* The pages read of a grant, in the order read. *)
 let pages (grant : Grant.t) reads =
   List.filter_map (fun read ->
-    match read.request, read.result with
+    match read.request, answer read with
     | Request.Read_records { source_id; _ }, Some (Read_result.Page page) when String.equal source_id grant.source_id ->
       Some page
     | (Request.Read_records _ | Request.Read_file _ | Request.Read_result _),
@@ -26,7 +31,7 @@ let pages (grant : Grant.t) reads =
 
 let refusals reads =
   List.filter_map (fun read ->
-    match read.request, read.result with
+    match read.request, answer read with
     | Request.Read_records { source_id; position; _ }, Some (Read_result.Refused _) ->
       Some (source_id, Request.after position)
     | (Request.Read_records _ | Request.Read_file _ | Request.Read_result _),
@@ -52,12 +57,12 @@ let last_cursor (grant : Grant.t) earlier =
 (* The next piece of the first read still in pieces. *)
 let pending ~request_id reads =
   List.find_map (fun read ->
-    match read.retained, read.result with
-    | Some (retained : Read_result.retained), None ->
-      let offset = match last read.pieces with Some piece -> piece.Read_result.next_offset | None -> 0 in
+    match read.delivery with
+    | In_pieces { retained; pieces; result = None; _ } ->
+      let offset = match last pieces with Some (_, piece) -> piece.Read_result.next_offset | None -> 0 in
       Some (Request.Read_result { request_id; original_request_id = Request.request_id read.request;
                                   source_id = retained.source_id; sha256 = retained.sha256; offset })
-    | Some _, Some _ | None, (Some _ | None) -> None) reads
+    | In_pieces { result = Some _; _ } | Whole _ -> None) reads
 
 let unread_file ~request_id (grant : Grant.t) reads pages =
   let read_already commit path =

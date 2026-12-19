@@ -1,16 +1,24 @@
 (** One read request of a session with its result, and where reading goes
     next. *)
 
-type t = {
-  request : Addon_records_request.t;
-  retained : Addon_records_read_result.retained option;
-      (** the result came back too large for the frame *)
-  pieces : Addon_records_read_result.piece list;  (** the pieces delivered so far, in order *)
-  result : Addon_records_read_result.answer option;
-      (** the result the host gave, or the one its pieces put together once
-          the last came; [None] while pieces are missing *)
-  digests : string list;  (** the kept bodies it was read from, the marker first *)
-}
+type delivery =
+  | Whole of { answer : Addon_records_read_result.answer; digest : string }
+      (** the host gave the result in one body, kept under [digest] *)
+  | In_pieces of {
+      retained : Addon_records_read_result.retained;
+      marker : string;  (** the kept body that said the result was too large for the frame *)
+      pieces : (string * Addon_records_read_result.piece) list;
+          (** the pieces delivered so far, in order, each with its kept body *)
+      result : Addon_records_read_result.answer option;
+          (** what the pieces put together once the last came; [None] while
+              pieces are missing *)
+    }
+
+type t = { request : Addon_records_request.t; delivery : delivery }
+
+val answer : t -> Addon_records_read_result.answer option
+(** The result the host gave, or the one its pieces put together once the
+    last came; [None] while pieces are missing. *)
 
 val cursor_reads : Addon_records_request.Kind.t list
 (** The request kinds {!last_cursor} looks at: record pages and their

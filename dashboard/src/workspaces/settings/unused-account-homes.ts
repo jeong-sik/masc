@@ -213,7 +213,9 @@ export function UnusedAccountHomes({ revision, pendingLoginId, onChanged }: Unus
 
   if (listing.kind === 'loading') return null
   const homes = listing.kind === 'read' ? listing.homes.filter((home) => home.accountId !== pendingLoginId) : []
-  if (listing.kind === 'read' && homes.length === 0) return null
+  // A warning outlives the folder it was about: an addition whose answer was
+  // lost reloads a list that no longer holds that folder.
+  if (listing.kind === 'read' && homes.length === 0 && banner === null) return null
 
   // The same card and tile as the host provider card above it.
   return html`

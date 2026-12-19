@@ -97,8 +97,8 @@ val of_provider : Runtime_schema.provider -> (t, missing) result option
 val read_home : Runtime_account_home_layout.client -> account_home:string -> (account, missing) result
 (** {!read_account} of the login file a provider declaring [account_home]
     would read, as {!of_provider} finds it: Codex's [auth.json] in the home,
-    Claude Code's account file there. Claude Code is [Environment_credential]
-    while the server's environment carries a CLI credential. *)
+    Claude Code's account file there. A named home is given none of the
+    server's CLI credentials, so it is never [Environment_credential]. *)
 
 val account_json : (account, missing) result -> Yojson.Safe.t
 (** [{"state": "read", "email", "plan"}], or [{"state": "not_read", "cause"}]

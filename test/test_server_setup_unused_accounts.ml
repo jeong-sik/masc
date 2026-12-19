@@ -351,6 +351,34 @@ let test_an_unused_home_is_added_only_when_its_client_confirms () =
   check string "the client could not be started" "503"
     (prepare (Error (`Service_unavailable, "no environment")))
 
+(* A Claude Code home names its account from the account file in it. The
+   server's own API key is never given to a named home, so that file is the
+   account the home runs on whatever key the server holds. *)
+let test_a_claude_home_names_its_account () =
+  with_workspace @@ fun base_path _config _declared _unused ->
+  let runtime_root = Common.masc_dir_from_base_path ~base_path in
+  let home =
+    match Runtime_account_home_folder.make ~runtime_root ~account_id:"claude-unused" ~client:L.Claude_home with
+    | Ok home -> home
+    | Error detail -> failf "the Claude home was not made: %s" detail
+  in
+  let line () =
+    Yojson.Safe.to_string
+      (Runtime_account_email.account_json (Runtime_account_email.read_home L.Claude_home ~account_home:home))
+  in
+  check string "a home with no account file says why"
+    {|{"state":"not_read","cause":"source_unavailable"}|} (line ());
+  Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ] 0o600
+    (Filename.concat home ".claude.json") (fun oc ->
+      output_string oc {|{"oauthAccount":{"emailAddress":"claude@example.com"}}|});
+  let previous = Sys.getenv_opt "ANTHROPIC_API_KEY" in
+  Unix.putenv "ANTHROPIC_API_KEY" "fixture-key";
+  Fun.protect
+    ~finally:(fun () -> Unix.putenv "ANTHROPIC_API_KEY" (Option.value previous ~default:""))
+    (fun () ->
+       check string "the account file names the account, whatever key the server holds"
+         {|{"state":"read","email":"claude@example.com","plan":[]}|} (line ()))
+
 let test_a_new_account_signs_in_through_an_undeclared_row () =
   Eio_main.run @@ fun (_ : Eio_unix.Stdenv.base) ->
   let config =
@@ -406,6 +434,7 @@ let () =
         ] )
     ; ( "routes"
       , [ test_case "the routes answer the operator" `Quick test_the_routes_answer_the_operator
+        ; test_case "a Claude Code home names its account" `Quick test_a_claude_home_names_its_account
         ; test_case "a new account signs in through an undeclared row" `Quick
             test_a_new_account_signs_in_through_an_undeclared_row
         ] )

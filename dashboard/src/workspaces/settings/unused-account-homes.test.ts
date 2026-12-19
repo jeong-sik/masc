@@ -203,6 +203,64 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
     expect(server.posts).toEqual([{ url: `${UNUSED}/remove`, body: { client: 'claude', account_id: 'claude-login-1' } }])
   })
 
+  it('keeps a lost addition\'s warning after its folder leaves the list', async () => {
+    let homes: readonly unknown[] = [codexHome]
+    serve(() => homes, {
+      // The server wrote runtime.toml, but the answer never came back whole.
+      [`${UNUSED}/add`]: () => {
+        homes = []
+        return jsonResponse({ error: 'upstream closed' }, 502)
+      },
+    })
+    mount()
+    const codex = await vi.waitFor(() => {
+      const found = row(container, 'codex/codex-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    button(codex, 'unused-account-home-add')!.click()
+    const picker = await vi.waitFor(() => {
+      const group = container.querySelector<HTMLElement>('[data-testid="host-account-models"]')
+      expect(group?.querySelectorAll('input[type="checkbox"]').length).toBe(2)
+      return group!
+    })
+    fireEvent.click(picker.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[0]!)
+    const add = button(picker, 'host-account-add')!
+    await vi.waitFor(() => expect(add.disabled).toBe(false))
+    add.click()
+
+    await vi.waitFor(() => expect(row(container, 'codex/codex-login-1')).toBeNull())
+    const card = container.querySelector('[data-testid="unused-account-homes"]')
+    expect(card?.querySelector('[role="alert"]')?.textContent).toContain('다시 추가하기 전에 목록을 확인하세요')
+  })
+
+  it('keeps a failed removal\'s reason after its folder leaves the list', async () => {
+    let homes: readonly unknown[] = [claudeHome]
+    serve(() => homes, {
+      [`${UNUSED}/remove`]: () => {
+        homes = []
+        return jsonResponse({ error: 'The account home is no longer on disk.' }, 404)
+      },
+    })
+    mount()
+    const claude = await vi.waitFor(() => {
+      const found = row(container, 'claude/claude-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    button(claude, 'unused-account-home-remove')!.click()
+    const confirm = await vi.waitFor(() => {
+      const go = button(claude, 'unused-account-home-remove-go')
+      expect(go).not.toBeNull()
+      return go!
+    })
+    confirm.click()
+
+    await vi.waitFor(() => expect(row(container, 'claude/claude-login-1')).toBeNull())
+    const card = container.querySelector('[data-testid="unused-account-homes"]')
+    expect(card?.querySelector('[role="alert"]')?.textContent).toContain('계정 폴더 삭제 실패')
+  })
+
   it('closes the model picker of a folder once that folder is removed', async () => {
     let homes: readonly unknown[] = [codexHome]
     serve(() => homes, {

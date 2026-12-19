@@ -282,19 +282,18 @@ let of_provider provider =
   Option.map (fun selected -> Result.bind selected read_source) (resolve_provider provider)
 
 (* A provider declaring [account_home] would read this source: a Codex home
-   holds its auth.json, and Claude Code on that home runs on an environment
-   credential whenever the server's environment carries one. *)
+   holds its auth.json, and Claude Code finds its account file there. A named
+   home is given none of the server's CLI credentials
+   ([Runtime_claude_environment_projection.inherited_names ~explicit_account]),
+   so its login file is the account it runs on. *)
 let home_source client ~account_home =
   match client with
   | Runtime_account_home_layout.Codex_home ->
     Ok (Codex_auth (Runtime_verification_codex_home.auth_path ~codex_home:account_home))
   | Runtime_account_home_layout.Claude_home ->
-    let account = Runtime_official_account.Current (Some account_home) in
-    if Runtime_claude_code.runs_on_environment_credential account then Error Environment_credential
-    else
-      (match Runtime_claude_code.account_file account with
-       | Some path -> Ok (Claude_account path)
-       | None -> Error Source_unavailable)
+    (match Runtime_claude_code.account_file (Runtime_official_account.Current (Some account_home)) with
+     | Some path -> Ok (Claude_account path)
+     | None -> Error Source_unavailable)
 
 let read_account = function
   | Codex_auth path ->

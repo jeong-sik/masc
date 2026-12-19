@@ -3846,7 +3846,7 @@ let run_named
                (Runtime_config_validation.validate_runtime_max_context). *)
             Keeper_official_client_attempt.refused_before_dispatch
               (Keeper_official_client_host.config_error
-                 ~field:"max-context"
+                 ~field:Runtime_number_key.(name Max_context)
                  (Printf.sprintf "ACP runtime %s has no declared max-context" runtime.id))
           | Ok host, Some input_limit ->
             reset_model_input_observation ();

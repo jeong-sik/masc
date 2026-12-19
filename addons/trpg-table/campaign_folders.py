@@ -62,10 +62,11 @@ class Campaigns:
 
     def table(self, campaign: int) -> Table | None:
         """The table campaign [campaign]'s log folds to, None before its first
-        complete line. Only the lines after those folded before are stepped:
-        the log keeps the lines it decoded, and decodes the file again from
-        its start once the bytes under them changed, so lines that are not
-        the ones held mean the whole log is folded again."""
+        complete line. Only the lines after those folded before are stepped.
+        The worker is the log's only writer, so the lines it decoded stay as
+        they are: the log decodes the file again from its start only when the
+        file is shorter or its last line read is no longer where it was, and
+        lines that are not the ones held mean the whole log is folded again."""
         lines = self.log(campaign).lines()
         held, table = self._tables.get(campaign, ([], None))
         if len(lines) < len(held) or (held and lines[len(held) - 1] is not held[-1]):
@@ -87,6 +88,9 @@ class Campaigns:
         found: list[int] = []
         for entry in entries:
             if not entry.is_dir():
+                # A file named by a number stands where that campaign's folder would go.
+                if NUMBER.fullmatch(entry.name) is not None:
+                    raise LogError(f"{entry} is a file where campaign {entry.name}'s folder goes")
                 continue
             if NUMBER.fullmatch(entry.name) is None:
                 raise LogError(f"{entry} is not a campaign folder: each is named by its number from 1")

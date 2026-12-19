@@ -143,11 +143,6 @@ class Flow:
         log = self.campaigns.current().log
         return None if log is None else log.path
 
-    def before(self, lines: Lines) -> list[e.Event]:
-        """The events [lines] follow: none for lines that open a campaign, the
-        last campaign's otherwise."""
-        return [] if lines and isinstance(lines[0], e.CampaignOpened) else self.read_events()
-
     def table_after(self, lines: Lines) -> Table:
         """The table once [lines] are written: the next step of the last
         campaign's table, or the table they open."""
@@ -183,7 +178,7 @@ class Flow:
         if table.decision is not None:
             return Refused("the table asks how to go on: answer that question, or end through it")
         if table.operator_ask is not None:
-            return Refused("the table asks the operator's seat: answer it or step back first")
+            return Refused("the table asks the operator's seat what it does: answer that question first")
         return (e.Ended(StoppedByOperator(), now),)
 
     def playing(self) -> Table | Refused:

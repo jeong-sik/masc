@@ -111,6 +111,7 @@ class Campaigns_(unittest.TestCase):
             (lambda: (self.root / "notes").mkdir(), "is not a campaign folder"),
             (lambda: (self.root / "01").mkdir(), "is not a campaign folder"),
             (lambda: (self.root / "3").mkdir(), "campaign folders skip 2"),
+            (lambda: (self.root / "2").write_text(""), "is a file where campaign 2's folder goes"),
         ):
             with self.subTest(message=message):
                 with tempfile.TemporaryDirectory() as other:
@@ -141,6 +142,16 @@ class Campaigns_(unittest.TestCase):
         self.flow.write(ended)
         self.assertEqual(self.state_now(), Over(1, StoppedByOperator()))
         self.assertEqual(self.flow.end(4.0), Refused("campaign 1 ended as stopped by operator"))
+
+    def test_an_end_while_a_scene_is_asked_for_leaves_its_late_answer_unkept(self):
+        self.open()
+        request, = self.flow.listing()
+        self.flow.write(self.flow.end(2.0))  # type: ignore[arg-type]
+        self.assertEqual(self.flow.listing(), ())
+        late = {"status": "answered", "slot": "local.narrator",
+                "output": {"narration": "n", "situation": "s", "dc": 12, "prompt": "q", "effects": []}}
+        self.assertFalse(self.flow.deliver(str(request["request_id"]), late, 3.0))
+        self.assertEqual(self.state_now(), Over(1, StoppedByOperator()))
 
     def test_a_write_the_fold_refuses_is_not_written(self):
         self.open()

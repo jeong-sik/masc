@@ -495,6 +495,9 @@ let test_offline_runtime_save_converges_by_write_stage () =
     ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
     (fun () ->
        with_temp_dir "exact-output-offline-runtime-save" @@ fun root ->
+       (* The saved lanes name [replacement_target], a catalog target and no
+          runtime: only a replacement catalog lets such a slot load (Q4). *)
+       with_replacement_catalog_file root @@ fun () ->
        let path = Filename.concat root "runtime.toml" in
        let config_a =
          transaction_runtime_toml

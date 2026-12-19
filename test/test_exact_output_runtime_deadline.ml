@@ -13,7 +13,7 @@ let requirement =
     ~minimum_guarantee:EO.Json_syntax
 
 let runtime_toml ?(bindings = [ "probe" ]) ?(default = "probe")
-    ?(librarian_slots = [ "openai-responses.probe" ]) ~connect ~body () =
+    ?(librarian_slots = [ "openai-responses.probe" ]) ?(extra = "") ~connect ~body () =
   let deadline key = function
     | None -> ""
     | Some value -> Printf.sprintf "%s = %.1f\n" key value
@@ -28,7 +28,7 @@ endpoint = "https://api.openai.com"
 [providers.openai-responses.credentials]
 type = "env"
 key = "OPENAI_API_KEY"
-%s|}
+%s%s|}
     default
     (String.concat "\n"
        (List.map
@@ -50,6 +50,7 @@ key = "OPENAI_API_KEY"
                binding
                binding)
           bindings))
+    extra
 
 let ready target =
   (match EO.project_request_body ~target ~messages requirement with
@@ -419,6 +420,15 @@ let test_saved_body_deadline_reaches_published_target () =
   save_replacing "second save of the same text";
   check string "the same text keeps the catalog generation" first (fingerprint ())
 
+(* A binding the file declares, so the slot naming it loads (RFC
+   exact-lane-walks-one-slot-list Q4), on a model the AGENT_CORE catalog has
+   no row for, so the registry leaves the slot out. *)
+let uncatalogued binding =
+  Printf.sprintf
+    "[models.%s]\napi-name = \"no-catalog-row\"\nmax-context = 8192\n[openai-responses.%s]\n"
+    binding
+    binding
+
 let test_preview_reports_omissions_without_publishing () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
   let original = runtime_toml ~connect:None ~body:(Some 91.5) () in
@@ -426,7 +436,8 @@ let test_preview_reports_omissions_without_publishing () =
   let published = Registry.current () |> require_ok "published registry" in
   let draft =
     runtime_toml ~connect:None ~body:(Some 91.5)
-      ~librarian_slots:[ "openai-responses.probe"; "openai-responses.missing" ] ()
+      ~librarian_slots:[ "openai-responses.probe"; "openai-responses.missing" ]
+      ~extra:(uncatalogued "missing") ()
   in
   let warnings =
     match Runtime.preview_config_text ~runtime_config_path:path draft with
@@ -451,7 +462,7 @@ let test_preview_reports_omissions_without_publishing () =
    write. Keeping the published registry after the write would run requests on
    a binding the file no longer has; withdrawing it would turn the save into
    an outage of every exact lane. Here the text removes the binding every
-   mandatory lane names while the lane still names it. *)
+   mandatory lane names to a model the catalog has no row for. *)
 let test_save_that_breaks_the_registry_is_refused () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
   let booted =
@@ -463,6 +474,7 @@ let test_save_that_breaks_the_registry_is_refused () =
      save
        (runtime_toml
           ~bindings:[ "other" ]
+          ~extra:(uncatalogued "probe")
           ~default:"other"
           ~connect:None
           ~body:(Some 91.5)
@@ -477,7 +489,8 @@ let test_save_that_breaks_the_registry_is_refused () =
   match
     Runtime.validate_config_text
       ~runtime_config_path:path
-      (runtime_toml ~bindings:[ "other" ] ~default:"other" ~connect:None ~body:(Some 91.5) ())
+      (runtime_toml ~bindings:[ "other" ] ~extra:(uncatalogued "probe") ~default:"other"
+         ~connect:None ~body:(Some 91.5) ())
   with
   | Ok () -> fail "the preview promised a save the commit refuses"
   | Error _ -> ()
@@ -491,7 +504,8 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
   boot (runtime_toml ~bindings:[ "probe"; "other" ] ~connect:None ~body:(Some 91.5) ());
   let before = Registry.current () |> require_ok "published registry" in
   let broken body =
-    runtime_toml ~bindings:[ "other" ] ~default:"other" ~connect:None ~body:(Some body) ()
+    runtime_toml ~bindings:[ "other" ] ~extra:(uncatalogued "probe") ~default:"other"
+      ~connect:None ~body:(Some body) ()
   in
   (* Written behind the server's back, as a hand edit would be. *)
   Fs_compat.save_file path (broken 91.5);

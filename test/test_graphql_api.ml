@@ -11718,7 +11718,6 @@ let test_preset_detail_query_union_and_cache () =
                 available
                 enabled
                 slots
-                cliSlots
                 maxOutputTokens { state value }
                 thinking { state value }
               }

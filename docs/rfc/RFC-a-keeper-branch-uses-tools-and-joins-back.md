@@ -207,10 +207,11 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 - 서버는 그대로이고 Keeper lifetime 만 바뀌면 초기화하지 않아요. 「lifetime 바뀜」을 써요.
   그 순간부터 옛 lifetime 은 새 점유를 받지 않아요. 이미 쥔 점유는 쥔 쪽이 끝날 때 놓아요.
 - 「lifetime 바뀜」은 새 lifetime 이 어떤 턴도 열기 전에 직접 써요. 서버 시작 뒤 미완 턴을 다시 여는 것도 턴을 여는 일이에요.
-  lifetime 은 Keeper meta 의 runtime trace id 예요(`keeper_fork_service.ml` 206~211행). owner 가 runtime 을 바꿀 때 바뀌어요.
+  lifetime 은 Keeper meta 의 runtime trace id 예요(`keeper_fork_service.ml` 197~202행 `active_owner`). owner 가 runtime 을 바꿀 때 바뀌어요.
   쓰는 트랜잭션 안에서 registry 가 아직 그 lifetime 을 주인으로 가리키는지 다시 봐요. 아니면 쓰지 않아요.
   `deliver_parent` 가 잠금 안에서 주인을 다시 보는 것과 같은 방식이에요(`keeper_fork_service.ml` 50~61행).
   턴을 열 때마다 그 lifetime 의 바뀜이 적혔는지 먼저 봐요. 없으면 쓰고, 쓰지 못하면 그 턴을 열지 않아요. 다음 턴이 다시 써요.
+  그 턴을 깨운 메시지는 큐에 남겨 두고 다음 깨움에서 다시 시도해요. 저장 오류가 이어질 때 메시지가 멈춰 있지 않은지는 L4 시험이 봐요.
   같은 lifetime 을 다시 써도 아무것도 바뀌지 않아요(`wait_kept_by_others`). 쓰지 못한 동안에도 안전은 그대로예요. `cur` 가 아닌 lifetime 의 요청은 모두 거절되기 때문이에요(`old_lifetime_gets_nothing`).
   그래서 어떤 lifetime 이 요청할 때는 그 lifetime 의 바뀜이 이미 적혀 있어요. `cur` 가 아닌 lifetime 은 늘 옛 lifetime 이에요.
 - `cur` 는 주인을 정하지 않아요. 주인은 registry 가 정해요. `cur` 는 옛 lifetime 이 새 점유를 받지 못하게 막는 표시예요.
@@ -264,7 +265,7 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 
 ### 2.6 Rocq 로 증명할 것
 
-새 모음 `proofs/keeper_fork_effects/` 를 만들어요. 결정 함수(`branch_step`, `arbiter_step`, `after_join`, `conflict`)를 `lib/keeper_scheduling_laws/` 로 추출해요.
+새 모음 `proofs/keeper_fork_effects/` 를 만들어요(#60652~#60656). 결정 함수(`branch_step`, `arbiter_step`, `after_join`, `conflict`)를 `lib/keeper_scheduling_laws/` 로 추출해요.
 `branch_step` 과 `arbiter_step` 은 위 표의 칸을 모두 적고 와일드카드 갈래를 쓰지 않아요.
 상태나 사건을 더하면 Rocq 가 빠진 칸을 잡아요.
 
@@ -370,6 +371,8 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 - **이름의 전제.** 증명은 한 lifetime 이 다른 lifetime 뒤에 다시 시작하지 않는다고 가정해요. 같은 lifetime 을 거듭 쓰는 것은 괜찮아요.
   갈래의 fork 행 id 와 본래 턴 번호도 다시 쓰이지 않는다고 가정해요.
   「lifetime 바뀜」은 registry 가 그 lifetime 을 가리킬 때만 적혀서, 옛 lifetime 은 다시 적히지 않아요. 다시 적히면 그 lifetime 이 다시 열려요. L4 시험이 이 전제를 맡아요.
+  runtime trace id 는 체크포인트의 session id 에서 읽어요(`keeper_checkpoint_store_cas_save.ml` 317행).
+  lifetime 마다 새 id 가 만들어지고 옛 id 로 돌아가지 않는다는 사실은 아직 확인하지 않았어요. L4 가 이것부터 확인해요.
 - **죽은 프로세스가 보낸 요청.** 서버가 죽기 전에 바깥으로 나간 요청은 초기화 뒤에 늦게 반영될 수 있어요.
   그 효과는 일지에 모름으로 남고 점유는 풀려 있어요. 그래서 늦게 도착한 글이 다음 글보다 뒤에 보일 수 있어요.
   지금 fork 의 `unknown_reply_frees_room` 과 같은 결정이에요. 파일처럼 로컬에서만 바뀌는 자원은 프로세스와 함께 끝나요.
@@ -424,5 +427,5 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
   갈래 놓음과 본래 턴 끝을 두 줄로 나눴어요. 채널이 아닌 갈래의 부모 큐 전달과, 넘김이 새 주인에게 갈 수 있는 경우를 적었어요.
   `stop_latched` 를 「Stop 을 늘 받는다」로 세우고, 정리 둘(`acting_moves_out`, `recover_marks_unknown`)과 버그 모델 하나를 더했어요.
 - 2026-12-19: 세 번째 병합 뒤 리뷰 반영. 점유 중재 기계는 본래 턴을 턴 번호로 알아보고, 표의 칸마다 그 규칙을 말하는 정리를 뒀어요.
-  칸 하나씩 바꾼 변이 27개가 모두 정리 하나 이상을 깨요. 「lifetime 바뀜」은 턴을 열기 전마다 확인하고, 쓰지 못하면 그 턴을 열지 않는다고 적었어요.
+  칸 하나씩 바꾼 변이 27개가 모두 정리 하나 이상을 깨요(로컬 실험, #60653 본문). 「lifetime 바뀜」은 턴을 열기 전마다 확인하고, 쓰지 못하면 그 턴을 열지 않는다고 적었어요.
   옛 본래 턴이 바뀜 직전 창에서 받는 점유와 `message_settled_once` 가 세는 행을 적었어요.

@@ -646,10 +646,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
       <div className="pulse-grid">
         <div className="pulse-col">
           <!-- Company Fleet 24h Sparklines -->
-          <section className="pulse-card" aria-label="회사별 Keeper 플릿">
+          <section className="pulse-card" aria-label="그룹별 24시간 활동">
             <div className="pulse-card-head">
               <div className="pulse-card-title-group">
-                <h2>Company Fleet · 24h Activity</h2>
+                <h2>그룹별 24시간 활동</h2>
                 <${PulseReadWarning} observation=${bundle.keepers} late=${late.keepers} />
               </div>
               <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.keepers)}>
@@ -806,10 +806,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           </section>
 
           <!-- Multi-Keeper Team Handoff & Succession Strip (Zero Cytoscape) -->
-          <section className="pulse-card" aria-label="팀 핸드오프 및 협업 펄스">
+          <section className="pulse-card" aria-label="Keeper 인계">
             <div className="pulse-card-head">
               <div className="pulse-card-title-group">
-                <h2>Team Handoff & Succession Pulse</h2>
+                <h2>Keeper 인계</h2>
                 <${PulseReadWarning} observation=${bundle.board} late=${late.board} />
               </div>
               <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeBoard)}>
@@ -821,7 +821,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               : bundle.board.kind === 'failed'
                 ? html`<div className="ap-error" role="alert">Board 조회 실패: ${bundle.board.error.message}</div>`
                 : handoffs.length === 0
-                  ? html`<div className="pulse-empty">최근 다중 Keeper 핸드오프/승계 신호 없음</div>`
+                  ? html`<div className="pulse-empty">최근 인계 신호 없음</div>`
                   : html`
                   <div className="pulse-handoff-list">
                     ${handoffs.map((h) => html`
@@ -853,10 +853,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
         <div className="pulse-col">
           <!-- Attention Queue Card -->
-          <section className="pulse-card" aria-label="주의 필요 대기열">
+          <section className="pulse-card" aria-label="주의할 일">
             <div className="pulse-card-head">
               <div className="pulse-card-title-group">
-                <h2>Attention Queue</h2>
+                <h2>주의할 일</h2>
                 <span className="pulse-pill" data-tone="warn" data-stale=${attentionStale ? 'true' : 'false'} aria-hidden=${attentionStale ? undefined : 'true'}>지연됨</span>
               </div>
               <div className="pulse-header-meta">
@@ -947,10 +947,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           </section>
 
           <!-- Active Goals -->
-          <section className="pulse-card" aria-label="진행 중인 Goals">
+          <section className="pulse-card" aria-label="진행 중인 Goal">
             <div className="pulse-card-head">
               <div className="pulse-card-title-group">
-                <h2>Active Goals</h2>
+                <h2>진행 중인 Goal</h2>
                 <${PulseReadWarning} observation=${bundle.goals} late=${late.goals} />
               </div>
               <div className="pulse-header-meta">
@@ -1056,30 +1056,30 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               return html`
                 <div className="pulse-digest-grid" aria-label="World Memory 및 Candle 요약">
                   ${worldMemoryCard}
-                  <section className="pulse-card" data-accent="brass" aria-label="Candle Economy">
+                  <section className="pulse-card" data-accent="brass" aria-label="Candle">
                     <div className="pulse-card-head">
-                      <h2>Candle Economy</h2>
+                      <h2>Candle</h2>
                       <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workCandle)}>
                         Candle →
                       </button>
                     </div>
                     <div className="pulse-kv-grid">
                       <div className="pulse-kv">
-                        <span className="pulse-kv-k">Circulating</span>
+                        <span className="pulse-kv-k">유통량</span>
                         <span className="pulse-kv-v">
                           ${formatObserved(formatMilliCandle(candleDigest.circulating_milli))} C
                         </span>
                       </div>
                       <div className="pulse-kv">
-                        <span className="pulse-kv-k">Holders</span>
+                        <span className="pulse-kv-k">참여 Keeper</span>
                         <span className="pulse-kv-v">${candleDigest.active_keepers}</span>
                       </div>
                       <div className="pulse-kv">
-                        <span className="pulse-kv-k">Events</span>
+                        <span className="pulse-kv-k">원장 이벤트</span>
                         <span className="pulse-kv-v">${candleDigest.total_events}</span>
                       </div>
                       <div className="pulse-kv">
-                        <span className="pulse-kv-k">Half-life</span>
+                        <span className="pulse-kv-k">반감기</span>
                         <span className="pulse-kv-v">
                           ${candleDigest.half_life_hours !== null ? `${candleDigest.half_life_hours}h` : '없음'}
                         </span>
@@ -1099,10 +1099,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               <details
                 className="ap-disclosure pulse-candle-disclosure"
                 data-testid="pulse-candle-disclosure"
-                aria-label="Candle Economy"
+                aria-label="Candle"
               >
                 <summary className="ap-disclosure-trigger">
-                  <span>Candle Economy · 조회 실패</span>
+                  <span>Candle · 조회 실패</span>
                   <span aria-hidden="true">▸</span>
                 </summary>
                 <div className="ap-disclosure-body">

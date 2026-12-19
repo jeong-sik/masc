@@ -926,11 +926,10 @@ type intake_source_scope =
   | Unrouted_scheduled_work
   | Scheduled_delivery of Keeper_continuation_channel.t
 
-let routed_scope ~approval = function
-  | (Keeper_continuation_channel.Slack _ | Keeper_continuation_channel.Discord _) as channel ->
-    if approval then Conversation_approval channel else Conversation_attention channel
-  | Dashboard _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ ->
-    Routed_attention
+let routed_scope ~approval channel =
+  if not (Keeper_continuation_channel.has_own_turn channel) then Routed_attention
+  else if approval then Conversation_approval channel
+  else Conversation_attention channel
 
 let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   match selection.source.payload with

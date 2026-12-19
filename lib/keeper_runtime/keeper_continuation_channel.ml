@@ -167,6 +167,10 @@ let is_routable = function
   | Unrouted _ -> false
   | Dashboard _ | Discord _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Keeper _ -> true
 
+let has_own_turn = function
+  | Slack _ | Discord _ -> true
+  | Dashboard _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ -> false
+
 type kind =
   | Kind_dashboard
   | Kind_discord

@@ -145,6 +145,15 @@ val unrouted : string -> t
     concrete reply destination. *)
 val is_routable : t -> bool
 
+(** [has_own_turn t] is [true] for a conversation whose rows get a turn of that
+    conversation alone: a Slack or Discord one (RFC
+    a-keeper-asks-in-discord-and-edits-its-own-post D1). Such a turn can name
+    the conversation and speak there. A row of any other channel shares a turn
+    with work that has none. Intake partitions by it, a question records only
+    such a conversation as where its answer goes, and a fallback grant lookup
+    stays out of such a turn, so the three agree. *)
+val has_own_turn : t -> bool
+
 (** The connector named by a stored channel word, decoded once. [kind_label]
     above names a full route [t]; this names only the connector word, for
     the places that carried that word as a bare string beside a typed route

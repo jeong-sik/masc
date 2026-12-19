@@ -971,9 +971,7 @@ let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~s
     (* A pending grant from another thread must not enter this turn via
        the fallback lookup. Slack and Discord grants have their own intake
        partition ([Keeper_heartbeat_stimulus_intake.routed_scope]). *)
-    let conversation = function
-      | Keeper_continuation_channel.Slack _ | Keeper_continuation_channel.Discord _ -> true
-      | Dashboard _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ -> false in
+    let conversation = Keeper_continuation_channel.has_own_turn in
     let conversation_batch = List.exists (fun (s : Keeper_event_queue.stimulus) ->
         Option.exists conversation (Keeper_event_queue.continuation_channel_of_payload s.payload)) stimuli in
     if conversation_batch then Ok Keeper_hitl_resolution_batch.empty

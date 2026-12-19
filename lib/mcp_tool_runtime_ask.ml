@@ -126,15 +126,9 @@ let ask_json (a : Keeper_ask.ask) =
    back as the asking Keeper's own work. *)
 let continuation_of_ask ~keeper_name turn_channel =
   match turn_channel with
-  | Some
-      ((Keeper_continuation_channel.Slack _ | Keeper_continuation_channel.Discord _) as
-       conversation) ->
+  | Some conversation when Keeper_continuation_channel.has_own_turn conversation ->
       conversation
-  | Some
-      ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Telegram _
-      | Keeper_continuation_channel.Imessage _ | Keeper_continuation_channel.Gate _
-      | Keeper_continuation_channel.Keeper _ | Keeper_continuation_channel.Unrouted _ )
-  | None -> (
+  | Some _ | None -> (
       match Keeper_continuation_channel.keeper ~keeper_name with
       | Ok channel -> channel
       | Error detail ->

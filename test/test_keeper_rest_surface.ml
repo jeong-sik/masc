@@ -105,7 +105,7 @@ let test_header_and_prefix_default_together () =
 (* A description that is empty says what no description says, on a read and
    on a parameter alike. *)
 let test_an_empty_description_is_as_good_as_none () =
-  let unsaid name = [ Printf.sprintf {|name = "%s"|} name; {|path = "/v2/teams/{team_id}|} ] in
+  let unsaid name = [ Printf.sprintf {|name = "%s"|} name; {|path = "/v2/teams/{team_id}"|} ] in
   let rest =
     rest_of
       (declaration

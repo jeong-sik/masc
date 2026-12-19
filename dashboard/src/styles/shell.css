@@ -647,6 +647,15 @@
   color: var(--brass-1);
 }
 
+/* A question cut to one line cannot be read, so it gets two. */
+.ap-fast-strip--ask .ap-fast-question {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  line-height: 1.4;
+}
+
 .tla.ap-fast-tla {
   padding: 0;
   gap: var(--sp-1);
@@ -1002,8 +1011,9 @@
   transition: opacity 0.2s 0.2s linear;
 }
 
+/* The bar below grows by the home-indicator inset, so the space kept for it grows the same. */
 .ap-shell[data-mobile="true"] .ap-main {
-  padding-bottom: calc(var(--mobile-touch-target-min, 44px) + var(--sp-5));
+  padding-bottom: calc(var(--mobile-touch-target-min, 44px) + var(--sp-5) + env(safe-area-inset-bottom, 0px));
 }
 
 /* ── Mobile Navigation (<768px) ── */

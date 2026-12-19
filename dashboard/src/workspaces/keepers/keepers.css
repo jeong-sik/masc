@@ -26,8 +26,11 @@
     display: none;
   }
 
-  [data-keeper-pane="detail"] .kp-composer {
-    position: static;
+  /* The composer stays at the bottom of the chat pane. Without this the
+     stage keeps its tablet minimum and runs on under the composer, hiding
+     the newest message until the pane is scrolled. */
+  [data-keeper-pane="detail"] .kp-chat-stage {
+    min-height: 0;
   }
 }
 

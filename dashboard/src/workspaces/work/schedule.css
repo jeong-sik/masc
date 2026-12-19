@@ -115,6 +115,28 @@
 
 .wk-schedule-summary p { margin: var(--sp-2) 0 0; }
 
+/* A phone's list keeps the height the four tiles took (105px at 428 wide):
+   the counts read as a line or two of caption over it, each label then its
+   number. */
+.ap-shell[data-mobile="true"] .wk-schedule-summary { padding-block: var(--sp-2); }
+
+.ap-shell[data-mobile="true"] .wk-schedule-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+}
+
+.ap-shell[data-mobile="true"] .wk-schedule-metrics > div {
+  flex-direction: row;
+  align-items: baseline;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.ap-shell[data-mobile="true"] .wk-schedule-metrics dt { font-size: var(--fs-12); }
+.ap-shell[data-mobile="true"] .wk-schedule-metrics dd { font-size: var(--fs-13); }
+
 .wk-schedule-day {
   display: flex;
   align-items: center;

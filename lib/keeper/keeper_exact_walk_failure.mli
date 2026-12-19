@@ -35,7 +35,6 @@ val held : t
     the input must be split; with no native run, nothing is unsettled. *)
 
 val with_invalid_output : t -> t
-val without_measured_cli_capacity : t -> t
 
 val refuses_input_capacity : t -> bool
 (** A named input-capacity observation after the invalid-output veto, not
@@ -54,13 +53,6 @@ val input_capacity_only : t -> bool
 
 val of_cause : Agent_core.Exact_output.execution_error_cause -> t
 val of_disposition : Agent_core.Exact_output.candidate_rejection_disposition -> t
-
-val of_cli_failure : Keeper_lane_cli_oneshot.failure -> t
-val after_cli_fallback : prior:t -> Keeper_lane_cli_oneshot.failure list -> t
-(** Preserve prior policy evidence while classifying the current CLI walk in
-    order. Only this walk supplies [measured_cli_capacity]; an earlier nested
-    fallback's limit is not inherited. Choose the largest measured character
-    limit, preserving the first slot when capacities tie. *)
 
 (** Closed immutable source observations. Projected from real typed host
     causes, never from diagnostic text or worker decisions. *)

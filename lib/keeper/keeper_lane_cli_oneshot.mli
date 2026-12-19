@@ -1,8 +1,7 @@
 (** Run one declared [cli_slots] lane slot as an official-client one-shot.
 
-    An exact-output lane may declare
-    official-client runtime ids that it walks after every catalog (HTTP) slot
-    is exhausted. This module is the per-slot executor for that walk. It
+    An exact-output lane may declare official-client runtime ids among the
+    slots it walks ({!Exact_lane_slots}). This module runs one such slot. It
     mirrors the HTTP contract deliberately:
 
     - the prompt carries the lane schema in the exact Agent Core sentence
@@ -146,51 +145,13 @@ val run_selected
     The runner still checks official-client ownership and authorization.
     A catalog reload during the walk cannot substitute another client. *)
 
-val order_slots : string list -> string Runtime_candidate_standing.exact_order
-
 val order_slots_at :
   now:float -> string list -> string Runtime_candidate_standing.exact_order
-(** {!order_slots} read at [now] instead of the wall clock, so a caller can
-    read the HTTP and CLI orders of one lane at one moment. *)
-(** {!Runtime_candidate_standing.order_exact} over declared CLI candidates.
-    Both observations come from one resolved runtime per declared entry; an
-    unknown entry is never held and is preserved for [run] to report. Reapply
-    before dispatch and after a failed candidate: a candidate resting on a
-    rest MASC chose moves to the tail of [walk], and a candidate whose
-    provider stated a time is in [held] with that time and must not be
-    dispatched. Shared with the HITL walker, whose release/bind transitions
-    must precede each dispatch. *)
-
-val walk
-  :  ?runner:runner
-  -> ?observe:(attempt_observation -> unit)
-  -> base_dir:string
-  -> cli_slots:string list
-  -> system_prompt:string
-  -> requirement:Agent_core.Exact_output.output_requirement
-  -> prompt:string
-  -> validate:(Yojson.Safe.t -> ('a, string) result)
-  -> on_failure:(failure -> unit)
-  -> unit
-  -> (string * 'a, failure list) result
-(** Walk [cli_slots] with stable quota ordering and return the first slot whose
-    answer parses and passes the consumer-owned [validate] function, as
-    [(runtime_id, accepted_value)]. Domain rejection advances to the remaining
-    candidates and is retained as [Invalid_domain_output]. [validate] must be
-    side-effect-free. [on_failure] observes each refusal once before advancing,
-    including refusals before a later success, so accepted fallbacks do not
-    erase their preceding failure evidence. The walk reorders with
-    {!order_slots} before each dispatch; a slot that read holds is reported
-    once as [Held] at that point and never dispatched, so a lane whose every
-    slot is held calls no runner. [Error failures] carries every slot's
-    failure in the order the walk reached it when all of them failed; an empty
-    [cli_slots] is [Error []] — the caller distinguishes "nothing declared"
-    from "declared and exhausted" by the list it passed in.
-
-    An accepted CLI answer carries no token usage: [runner] returns the
-    answer text alone. Usage of an exact call is the [usage] field of
-    {!Agent_core.Exact_output.success}, which only an API slot's exact
-    execution produces. *)
+(** {!Runtime_candidate_standing.order_exact} over declared CLI runtime ids,
+    read at [now], so a caller can read a lane's HTTP and CLI standings at
+    one moment. Each id is read through one resolved runtime. An unknown id
+    is never held and keeps its place in [walk]. A runtime whose provider
+    stated a time is in [held] with that time. *)
 
 val prompt_with_schema :
   requirement:Agent_core.Exact_output.output_requirement -> prompt:string -> string

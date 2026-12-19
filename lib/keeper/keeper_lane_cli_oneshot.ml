@@ -383,40 +383,6 @@ let order_slots_at ~now slots =
   }
 ;;
 
-let order_slots slots = order_slots_at ~now:(Time_compat.now ()) slots
-
-let walk ?runner ?observe ~base_dir ~cli_slots ~system_prompt ~requirement ~prompt ~validate ~on_failure () =
-  let note failures failure =
-    on_failure failure;
-    failure :: failures
-  in
-  let rec loop failures slots =
-    let { Runtime_candidate_standing.walk = callable; held } = order_slots slots in
-    (* A held slot is reported once, where this read sets it aside, and
-       leaves the slots the next read orders: it is never called. *)
-    let failures =
-      List.fold_left
-        (fun failures (runtime_id, until) -> note failures (Held { runtime_id; until }))
-        failures held
-    in
-    match callable with
-    | [] -> Error (List.rev failures)
-    | runtime_id :: rest ->
-      (match
-         run_once ?runner ?observe ~base_dir ~runtime_id
-           ~selected:(Runtime.get_runtime_by_id runtime_id) ~system_prompt
-           ~requirement ~prompt ()
-       with
-       | Ok value ->
-         (match validate value with
-          | Ok accepted -> Ok (runtime_id, accepted)
-          | Error detail ->
-            loop (note failures (Invalid_domain_output { runtime_id; detail })) rest)
-       | Error failure -> loop (note failures failure) rest)
-  in
-  loop [] cli_slots
-;;
-
 type input_capacity =
   { runtime_id : string
   ; capacity : Runtime_codex_app_server.input_capacity

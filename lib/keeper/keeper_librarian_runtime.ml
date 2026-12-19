@@ -3,7 +3,7 @@
 module Exact_output = Agent_core.Exact_output
 module Failure_evidence = Keeper_exact_walk_failure
 
-let exact_lane_id = Standalone_lane.to_id Standalone_lane.Librarian
+let exact_lane_id = Keeper_librarian_walk.lane_id
 
 let input_trace_id (inp : Keeper_librarian.input) = Ids.Turn_ref.trace_id inp.turn_ref
 
@@ -11,63 +11,15 @@ let message role text =
   Llm_provider.Types.make_message ~role [ Llm_provider.Types.Text text ]
 ;;
 
-type slot_refusal =
-  { slot_id : string
-  ; cause : Exact_output.admission_error
-  }
-
-let slot_reason_pairs ?(sep = "; ") (refusals : slot_refusal list) : string =
-  String.concat sep
-    (List.map
-       (fun { slot_id; cause } ->
-          slot_id ^ ": " ^ Exact_output.admission_error_reason cause)
-       refusals)
-;;
-
-type exact_setup_error =
-  | Exact_registry_unavailable of Runtime_exact_output_registry.publication_error
-  | Exact_lane_unavailable of Runtime_exact_output_registry.lane_resolution_error
-  | Exact_candidate_invalid of
-      { position : int
-      ; slot_id : string
-      }
-  | Exact_flow_snapshot_failed of Exact_output.flow_snapshot_error
-  | Exact_flow_start_failed of Exact_output.flow_start_error
-  | Exact_request_projection_failed of slot_refusal list
-
-type outward_effect =
-  | No_outward_effect
-  | Outward_effect_started
-
-type exact_execution_error =
-  { outward_effect : outward_effect
-  ; failure_evidence : Failure_evidence.t
-  ; detail : string
-  }
-
-type served_slot =
+type served_slot = Keeper_librarian_walk.served_slot =
   | Api_slot of string
   | Cli_slot of string
 
-let served_slot_id = function
-  | Api_slot id | Cli_slot id -> id
-;;
+let served_slot_id = Keeper_librarian_walk.served_slot_id
 
 type extraction_error =
   | Prompt_render_failed of string
-  | Exact_setup_failed of exact_setup_error
-  | Exact_execution_failed of exact_execution_error
-  | Cli_slots_exhausted of
-      { prior_error : extraction_error option
-      ; failures : Keeper_lane_cli_oneshot.failure list
-      }
-  | Cli_prompt_unavailable of { prior_error : extraction_error option }
-  | No_transport_declared
-  | Slots_held of
-      { until : float
-      ; after : extraction_error option
-      }
-  | Domain_output_invalid of string
+  | Lane_failed of Keeper_librarian_walk.error
 
 type failure_kind =
   | Prompt_render_failure
@@ -90,84 +42,35 @@ let failure_kind_to_string = function
   | Unhandled_exception -> "unhandled_exception"
 ;;
 
-let rec extraction_error_kind : extraction_error -> failure_kind
-  = function
+(* A walk that ended on masc's own failure reads as an execution failure. An
+   exhausted walk reads as a domain failure when some slot's answer was
+   rejected, whatever else failed beside it. *)
+let extraction_error_kind : extraction_error -> failure_kind = function
   | Prompt_render_failed _ -> Prompt_render_failure
-  | Exact_setup_failed _ -> Exact_setup_failure
-  | Exact_execution_failed _ -> Exact_execution_failure
-  | Cli_slots_exhausted { prior_error = Some error; _ }
-  | Cli_prompt_unavailable { prior_error = Some error } -> extraction_error_kind error
-  | Cli_slots_exhausted { prior_error = None; _ }
-  | Cli_prompt_unavailable { prior_error = None } -> Exact_execution_failure
-  | No_transport_declared -> Exact_setup_failure
-  | Slots_held { after = Some error; _ } -> extraction_error_kind error
-  | Slots_held { after = None; _ } -> Exact_execution_failure
-  | Domain_output_invalid _ -> Domain_output_invalid
+  | Lane_failed (Setup_failed _) -> Exact_setup_failure
+  | Lane_failed (Unanswered unanswered) ->
+    if Keeper_librarian_walk.answer_rejected unanswered
+    then Domain_output_invalid
+    else Exact_execution_failure
 ;;
 
-let exact_setup_error_to_string = function
-  | Exact_registry_unavailable error ->
-    "exact registry unavailable: "
-    ^ Runtime_exact_output_registry.publication_error_to_string error
-  | Exact_lane_unavailable error ->
-    Runtime_exact_output_registry.lane_resolution_error_to_string error
-  | Exact_candidate_invalid { position; slot_id } ->
-    Printf.sprintf "exact lane candidate invalid position=%d slot=%S" position slot_id
-  | Exact_flow_snapshot_failed
-      (Exact_output.Duplicate_flow_candidate_id
-         { candidate_id; first_position; duplicate_position }) ->
-    Printf.sprintf
-      "exact flow duplicate candidate id=%S first_position=%d duplicate_position=%d"
-      candidate_id
-      first_position
-      duplicate_position
-  | Exact_flow_start_failed (Exact_output.Flow_id_generation_failed detail) ->
-    "exact flow identity allocation failed: " ^ detail
-  | Exact_request_projection_failed refusals ->
-    "request projection refused by all API slots: " ^ slot_reason_pairs refusals
-;;
-
-let rec extraction_error_to_string = function
+let extraction_error_to_string = function
   | Prompt_render_failed detail -> detail
-  | Exact_setup_failed error -> exact_setup_error_to_string error
-  | Exact_execution_failed { outward_effect; detail; _ } ->
-    Printf.sprintf
-      "exact execution failed outward_effect=%s cause=%s"
-      (match outward_effect with
-       | No_outward_effect -> "none"
-       | Outward_effect_started -> "started")
-      detail
-  | Cli_slots_exhausted { prior_error; failures } ->
-    let cli_detail =
-      let summary = "official-client fallback exhausted" in
-      match failures with
-      | [] -> summary
-      | _ :: _ ->
-        summary
-        ^ ": "
-        ^ String.concat "; " (List.map Keeper_lane_cli_oneshot.failure_to_string failures)
-    in
-    (match prior_error with
-     | None -> cli_detail
-     | Some error -> extraction_error_to_string error ^ "; " ^ cli_detail)
-  | Cli_prompt_unavailable { prior_error } ->
-    let cli_detail =
-      "official-client fallback skipped: fitted prompt is not one text message"
-    in
-    (match prior_error with
-     | None -> cli_detail
-     | Some error -> extraction_error_to_string error ^ "; " ^ cli_detail)
-  | No_transport_declared -> "lane declares no API or official-client slots"
-  | Slots_held { until; after } ->
-    let held_detail =
-      "API slots waiting for their provider until "
-      ^ Runtime_candidate_standing.provider_hold_until_text until
-      ^ " were not called"
-    in
-    (match after with
-     | None -> held_detail
-     | Some error -> extraction_error_to_string error ^ "; " ^ held_detail)
-  | Domain_output_invalid detail -> "domain output invalid: " ^ detail
+  | Lane_failed error -> Keeper_librarian_walk.error_to_string error
+;;
+
+let extraction_failure_evidence = function
+  | Lane_failed error -> Keeper_librarian_walk.evidence error
+  | Prompt_render_failed _ -> Failure_evidence.empty
+;;
+
+let lane_unresolved error =
+  Lane_failed (Keeper_librarian_walk.Setup_failed (Lane_unresolved error))
+;;
+
+let extraction_error_slot = function
+  | Lane_failed error -> Keeper_librarian_walk.selected_slot error
+  | Prompt_render_failed _ -> None
 ;;
 
 let render_prompt key variables =
@@ -228,385 +131,6 @@ let working_context_requirement =
     ~minimum_guarantee:Exact_output.Json_syntax
 ;;
 
-let flow_candidates selected_slots =
-  let rec loop position acc = function
-    | [] -> Ok (List.rev acc)
-    | (slot : Runtime_exact_output_registry.selected_slot) :: rest ->
-      (match
-         Exact_output.make_flow_candidate ~id:slot.slot_id ~admitted_target:slot.admitted_target
-       with
-       | Ok candidate -> loop (position + 1) (candidate :: acc) rest
-       | Error Exact_output.Blank_flow_candidate_id ->
-         Error (Exact_candidate_invalid { position; slot_id = slot.slot_id }))
-  in
-  loop 0 [] selected_slots
-;;
-
-type slot_projection =
-  | Slot_admitted
-  | Slot_unusable of Exact_output.admission_error
-
-let project_slot ~requirement ~(slot : Runtime_exact_output_registry.selected_slot) ~messages
-  : slot_projection
-  =
-  match Exact_output.project_request_body ~target:slot.admitted_target ~messages requirement with
-  | Error error -> Slot_unusable error
-  | Ok (_ : Exact_output.request_body_projection) -> Slot_admitted
-;;
-
-type preflight_selection =
-  { selected_slots : Runtime_exact_output_registry.selected_slot list
-  ; unusable : slot_refusal list
-  }
-
-let preflight_slots ~requirement ~selected_slots ~messages =
-  match selected_slots with
-  | [] -> Ok { selected_slots = []; unusable = [] }
-  | _ :: _ ->
-    let selected_slots, unusable =
-      List.fold_left
-        (fun (selected_slots, unusable) (slot : Runtime_exact_output_registry.selected_slot) ->
-           match project_slot ~requirement ~slot ~messages with
-           | Slot_admitted -> slot :: selected_slots, unusable
-           | Slot_unusable cause ->
-             selected_slots, { slot_id = slot.slot_id; cause } :: unusable)
-        ([], [])
-        selected_slots
-      |> fun (selected_slots, unusable) -> List.rev selected_slots, List.rev unusable
-    in
-    (match selected_slots with
-     | [] -> Error (Exact_setup_failed (Exact_request_projection_failed unusable))
-     | _ :: _ -> Ok { selected_slots; unusable })
-;;
-
-let resolve_librarian_slots () =
-  let open Result.Syntax in
-  let* registry =
-    Runtime_exact_output_registry.current ()
-    |> Result.map_error (fun error -> Exact_setup_failed (Exact_registry_unavailable error))
-  in
-  let* resolved =
-    Runtime_exact_output_registry.resolve_lane registry ~lane_id:exact_lane_id
-    |> Result.map_error (fun error -> Exact_setup_failed (Exact_lane_unavailable error))
-  in
-  let (ordered : Runtime_exact_lane_backpressure.ordered) =
-    Runtime_exact_lane_backpressure.order resolved
-  in
-  Ok
-    ( ordered.lane.Runtime_exact_output_registry.selected_slots
-    , ordered.lane.Runtime_exact_output_registry.cli_slots
-    , ordered.held_http )
-;;
-
-let prepare_attempt ~requirement ~selected_slots messages =
-  let open Result.Syntax in
-  let* candidates =
-    flow_candidates selected_slots |> Result.map_error (fun error -> Exact_setup_failed error)
-  in
-  match candidates with
-  | [] ->
-    Error
-      (Exact_setup_failed
-         (Exact_lane_unavailable (No_admitted_lane_slots { lane_id = exact_lane_id })))
-  | first :: rest ->
-    let* snapshot =
-      Exact_output.snapshot_flow ~first ~rest ~messages requirement
-      |> Result.map_error (fun error -> Exact_setup_failed (Exact_flow_snapshot_failed error))
-    in
-    Exact_output.start_flow
-      ~admission_class:(Standalone_lane.admission_class Librarian)
-      snapshot
-    |> Result.map_error (fun error -> Exact_setup_failed (Exact_flow_start_failed error))
-;;
-
-let rec extraction_failure_evidence = function
-  | Exact_execution_failed error -> error.failure_evidence
-  | Domain_output_invalid _ -> Failure_evidence.invalid_output
-  | Cli_slots_exhausted { prior_error; failures } ->
-    let prior =
-      Option.fold ~none:Failure_evidence.empty ~some:extraction_failure_evidence prior_error
-    in
-    Failure_evidence.after_cli_fallback ~prior failures
-  | Cli_prompt_unavailable { prior_error } ->
-    Option.fold
-      ~none:Failure_evidence.empty
-      ~some:(fun error ->
-        Failure_evidence.without_measured_cli_capacity (extraction_failure_evidence error))
-      prior_error
-  | Slots_held { after; _ } ->
-    Failure_evidence.combine
-      (Option.fold ~none:Failure_evidence.empty ~some:extraction_failure_evidence after)
-      Failure_evidence.held
-  | Prompt_render_failed _ | Exact_setup_failed _ | No_transport_declared ->
-    Failure_evidence.empty
-;;
-
-type no_callback_error = |
-
-let no_callback_error_to_string : no_callback_error -> string = function
-  | _ -> .
-;;
-
-let exact_execution_error
-      ~semantic_rejections
-      (error : no_callback_error Exact_output.flow_execution_error)
-  =
-  let http =
-    Keeper_exact_walk_receipt.http_failure
-      ~callback_error_to_string:no_callback_error_to_string
-      ~rejection_to_string:Keeper_librarian.parse_error_to_string
-      (Exact_output.Flow_execution_terminal { cause = error; prior_rejections = semantic_rejections })
-  in
-  let outward_effect =
-    match Keeper_exact_walk_receipt.http_generation_dispatch http with
-    | Exact_output.No_generation_dispatch -> No_outward_effect
-    | Generation_dispatch_started -> Outward_effect_started
-  in
-  let detail =
-    Exact_output.flow_execution_error_to_string
-      ~callback_error_to_string:no_callback_error_to_string
-      ~raw_response_to_string:Keeper_exact_flow_detail.raw_response_excerpt
-      error
-  in
-  { outward_effect
-  ; failure_evidence = Keeper_exact_walk_receipt.http_failure_evidence http
-  ; detail
-  }
-;;
-
-let cli_prompt_of_messages ~keeper_id (messages : Llm_provider.Types.message list) =
-  match messages with
-  | [ { Llm_provider.Types.content = [ Llm_provider.Types.Text prompt ]; _ } ] -> Some prompt
-  | ( []
-    | _ :: _ :: _
-    | [ { Llm_provider.Types.content = []; _ } ]
-    | [ { Llm_provider.Types.content = _ :: _ :: _; _ } ]
-    | [ { Llm_provider.Types.content =
-            [ ( Llm_provider.Types.Thinking _
-              | Llm_provider.Types.ReasoningDetails _
-              | Llm_provider.Types.RedactedThinking _
-              | Llm_provider.Types.ToolUse _
-              | Llm_provider.Types.ToolReference _
-              | Llm_provider.Types.ToolResult _
-              | Llm_provider.Types.Image _
-              | Llm_provider.Types.Document _
-              | Llm_provider.Types.Audio _ ) ]
-      ; _
-      } ] ) as messages ->
-    Log.Keeper.warn
-      ~keeper_name:keeper_id
-      "librarian cli fallback skipped: fitted prompt is not one text message (%d messages)"
-      (List.length messages);
-    None
-;;
-
-type cli_fallback_failure =
-  | No_cli_slots
-  | Fitted_prompt_unavailable
-  | Slot_failures of Keeper_lane_cli_oneshot.failure list
-
-let try_cli_slots
-      ~requirement
-      ~validate
-      ~keeper_id
-      ~base_path
-      ~cli_runner
-      ~cli_slots
-      ~messages
-  =
-  match cli_slots with
-  | [] -> Error No_cli_slots
-  | cli_slots ->
-    (match cli_prompt_of_messages ~keeper_id messages with
-     | None -> Error Fitted_prompt_unavailable
-     | Some prompt ->
-       (match
-          Exact_lane_slot_capture.walk_cli
-            ?runner:cli_runner
-            ~base_dir:base_path
-            ~cli_slots
-            ~system_prompt:""
-            ~requirement
-            ~prompt
-            ~validate:(fun output ->
-              validate output
-              |> Result.map (fun answer -> answer, output)
-              |> Result.map_error Keeper_librarian.parse_error_to_string)
-            ~on_failure:(fun failure ->
-              Log.Keeper.warn
-                ~keeper_name:keeper_id
-                "librarian fallback: %s"
-                (Keeper_lane_cli_oneshot.failure_to_string failure))
-            ()
-        with
-        | Error failures -> Error (Slot_failures failures)
-        | Ok (runtime_id, (selection, output)) -> Ok (runtime_id, selection, output)))
-;;
-
-let with_cli_failure prior_error = function
-  | No_cli_slots -> prior_error
-  | Slot_failures failures ->
-    Cli_slots_exhausted { prior_error = Some prior_error; failures }
-  | Fitted_prompt_unavailable -> Cli_prompt_unavailable { prior_error = Some prior_error }
-;;
-
-let execute_callable
-      ~selected_slots
-      ~cli_slots
-      ~requirement
-      ~validate
-      ?cli_runner
-      ~clock
-      ~net
-      ~base_path
-      ~keeper_id
-      ~messages
-      ?usage_observer
-      ()
-  =
-  let open Result.Syntax in
-  match selected_slots with
-  | [] ->
-    (match
-       try_cli_slots ~requirement ~validate ~keeper_id ~base_path ~cli_runner ~cli_slots ~messages
-     with
-     | Ok (runtime_id, selection, output) -> Ok ((selection, output), Cli_slot runtime_id)
-     | Error No_cli_slots -> Error No_transport_declared
-     | Error (Slot_failures failures) ->
-       Error (Cli_slots_exhausted { prior_error = None; failures })
-     | Error Fitted_prompt_unavailable -> Error (Cli_prompt_unavailable { prior_error = None }))
-  | _ :: _ ->
-    (match preflight_slots ~requirement ~selected_slots ~messages with
-     | Error error ->
-       (match
-          try_cli_slots ~requirement ~validate ~keeper_id ~base_path ~cli_runner ~cli_slots
-            ~messages
-        with
-        | Ok (runtime_id, selection, output) ->
-          Log.Keeper.warn
-            ~keeper_name:keeper_id
-            "librarian lane=%s every API slot refused projection; answered by cli slot=%s: %s"
-            exact_lane_id
-            runtime_id
-            (extraction_error_to_string error);
-          Ok ((selection, output), Cli_slot runtime_id)
-        | Error cli_failure -> Error (with_cli_failure error cli_failure))
-     | Ok preflight ->
-       if preflight.unusable <> []
-       then
-         Log.Keeper.warn
-           ~keeper_name:keeper_id
-           "librarian lane=%s pre-flight excluded slot(s) from this run: %s"
-           exact_lane_id
-           (slot_reason_pairs ~sep:", " preflight.unusable);
-       let* attempt = prepare_attempt ~requirement ~selected_slots:preflight.selected_slots messages in
-       let validate_flow flow_success =
-         let output = Exact_output.flow_success_output flow_success in
-         match validate output.output with
-         | Ok answer -> Exact_output.Accept (answer, output.output)
-         | Error error -> Exact_output.Reject_and_advance error
-       in
-       let flow =
-         Exact_lane_slot_capture.flow attempt (fun () ->
-           Runtime_exact_lane_backpressure.execute_flow_once
-             ~resolved:Runtime_exact_output_registry.{ selected_slots; cli_slots }
-             ~net
-             ~clock
-             ~before_measurement_dispatch:(fun _ -> Ok ())
-             ~on_measurement_terminal:(fun _ -> Ok ())
-             ~before_dispatch:(fun _ -> Ok ())
-             ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
-             ~validate:validate_flow
-             attempt)
-       in
-       (match flow with
-        | Ok success ->
-          let selected_slot =
-            success.transport_success
-            |> Exact_output.flow_success_candidate
-            |> fun candidate -> candidate.visit.identity.candidate_id
-          in
-          (match usage_observer with
-           | Some observe ->
-             observe (Exact_output.flow_success_output success.transport_success).usage
-           | None -> ());
-          Ok (success.accepted, Api_slot selected_slot)
-        | Error (Exact_output.Flow_execution_terminal { cause; prior_rejections }) ->
-          let terminal () =
-            Error
-              (Exact_execution_failed
-                 (exact_execution_error
-                    ~semantic_rejections:prior_rejections
-                    cause))
-          in
-          (match Exact_output.flow_execution_terminal_kind cause with
-           | Exact_output.Advanceable_candidates_exhausted ->
-             (match
-                try_cli_slots ~requirement ~validate ~keeper_id ~base_path ~cli_runner ~cli_slots
-                  ~messages
-              with
-              | Ok (runtime_id, selection, output) ->
-                Ok ((selection, output), Cli_slot runtime_id)
-              | Error cli_failure ->
-                Error
-                  (with_cli_failure
-                     (Exact_execution_failed
-                        (exact_execution_error
-                           ~semantic_rejections:prior_rejections
-                           cause))
-                     cli_failure))
-           | Exact_output.Non_advanceable_terminal -> terminal ())
-        | Error (Exact_output.Flow_semantic_candidates_exhausted { rejections; _ }) ->
-          let rejection =
-            List.fold_left (fun _ rejection -> rejection) rejections.first rejections.rest
-          in
-          (match
-             try_cli_slots ~requirement ~validate ~keeper_id ~base_path ~cli_runner ~cli_slots
-               ~messages
-           with
-           | Ok (runtime_id, selection, output) ->
-             Ok ((selection, output), Cli_slot runtime_id)
-           | Error cli_failure ->
-             Error
-               (with_cli_failure
-                  (Domain_output_invalid (Keeper_librarian.parse_error_to_string rejection.rejection))
-                  cli_failure))))
-;;
-
-let execute_answer
-      ~selected_slots
-      ~held_http
-      ~cli_slots
-      ~requirement
-      ~validate
-      ?cli_runner
-      ~clock
-      ~net
-      ~base_path
-      ~keeper_id
-      ~messages
-      ?usage_observer
-      ()
-  =
-  let callable () =
-    execute_callable ~selected_slots ~cli_slots ~requirement ~validate ?cli_runner ~clock
-      ~net ~base_path ~keeper_id ~messages ?usage_observer ()
-  in
-  match held_http with
-  | [] -> callable ()
-  | (first : Runtime_exact_lane_backpressure.held_slot) :: rest ->
-    let until =
-      List.fold_left
-        (fun until (held : Runtime_exact_lane_backpressure.held_slot) -> Float.min until held.until)
-        first.until
-        rest
-    in
-    (match selected_slots, cli_slots with
-     | [], [] -> Error (Slots_held { until; after = None })
-     | _ :: _, _ | [], _ :: _ ->
-       callable () |> Result.map_error (fun error -> Slots_held { until; after = Some error }))
-;;
-
 let execute_working_context_classified
       ?cli_runner
       ~clock
@@ -618,11 +142,11 @@ let execute_working_context_classified
       ()
   =
   let open Result.Syntax in
-  let* selected_slots, cli_slots, held_http = resolve_librarian_slots () in
-  execute_answer
-    ~selected_slots
-    ~held_http
-    ~cli_slots
+  let* resolved =
+    Keeper_librarian_walk.resolve () |> Result.map_error lane_unresolved
+  in
+  Keeper_librarian_walk.execute
+    ~resolved
     ~requirement:working_context_requirement
     ~validate:(Keeper_librarian.working_contexts_of_json_result selected_input)
     ?cli_runner
@@ -632,6 +156,7 @@ let execute_working_context_classified
     ~keeper_id
     ~messages
     ()
+  |> Result.map_error (fun error -> Lane_failed error)
 ;;
 
 let record_failure_io ~keepers_dir ~keeper_id ~trace_id ~kind ~detail =
@@ -723,27 +248,16 @@ let run_best_effort
   try
     match Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
     | Some net, Some clock ->
-      let acquired = resolve_librarian_slots () in
+      let acquired = Keeper_librarian_walk.resolve () in
       (match acquired with
-       | Error (Exact_setup_failed (Exact_lane_unavailable (Exact_lane_off _))) ->
+       | Error (Keeper_librarian_walk.Exact_lane_unavailable (Exact_lane_off _)) ->
          let detail = "Librarian is off; pending input remains unconsumed" in
          Log.Keeper.info ~keeper_name:keeper_id "%s" detail
        | Ok _
-       | Error (Prompt_render_failed _)
        | Error
-           (Exact_setup_failed
-              ( Exact_registry_unavailable _
-              | Exact_lane_unavailable (Exact_lane_unconfigured _ | No_admitted_lane_slots _)
-              | Exact_candidate_invalid _
-              | Exact_flow_snapshot_failed _
-              | Exact_flow_start_failed _
-              | Exact_request_projection_failed _ ))
-       | Error (Exact_execution_failed _)
-       | Error (Cli_slots_exhausted _)
-       | Error (Cli_prompt_unavailable _)
-       | Error No_transport_declared
-       | Error (Slots_held _)
-       | Error (Domain_output_invalid _) ->
+           ( Keeper_librarian_walk.Exact_registry_unavailable _
+           | Keeper_librarian_walk.Exact_lane_unavailable
+               (Exact_lane_unconfigured _ | No_admitted_lane_slots _) ) ->
          let registry = Exact_lane_run_registry.global () in
          let run_id = Random_id.prefixed ~prefix:"librarian-exact-" ~bytes:16 in
          let started_at = Time_compat.now () in
@@ -816,7 +330,7 @@ let run_best_effort
          (try
             let result =
               let open Result.Syntax in
-              let* selected_slots, cli_slots, held_http = acquired in
+              let* resolved = Result.map_error lane_unresolved acquired in
               let* prompt =
                 prompt_material
                 |> Result.map (fun material -> material.rendered)
@@ -824,10 +338,8 @@ let run_best_effort
               in
               let* (proposed, exact_output), served_slot =
                 Exact_lane_slot_capture.with_capture slot_capture (fun () ->
-                  execute_answer
-                    ~selected_slots
-                    ~held_http
-                    ~cli_slots
+                  Keeper_librarian_walk.execute
+                    ~resolved
                     ~requirement:working_context_requirement
                     ~validate:(Keeper_librarian.working_contexts_of_json_result inp)
                     ?cli_runner
@@ -837,7 +349,8 @@ let run_best_effort
                     ~keeper_id
                     ~messages:[ message Agent_core.Types.User prompt ]
                     ~usage_observer:(fun usage -> observed_usage := usage)
-                    ())
+                    ()
+                  |> Result.map_error (fun error -> Lane_failed error))
               in
               let selected_slot = served_slot_id served_slot in
               let context_review =
@@ -938,6 +451,7 @@ let run_best_effort
               Option.iter on_cli_input_limit evidence.measured_cli_capacity;
               let detail = extraction_error_to_string error in
               complete
+                ?selected_slot:(extraction_error_slot error)
                 (Exact_lane_run_registry.Failed { code = "librarian_failed"; detail })
                 (`Assoc []);
               Otel_metric_store.inc_counter
@@ -1019,6 +533,19 @@ module For_testing = struct
 
   let classified_error_detail = extraction_error_to_string
   let classified_error_kind = extraction_error_kind
+  let classified_error_evidence = extraction_failure_evidence
+
+  let classified_error_passed = function
+    | Prompt_render_failed (_ : string) -> []
+    | Lane_failed error -> Keeper_librarian_walk.passed error
+  ;;
+
+  let classified_error_slot = extraction_error_slot
+
+  let classified_error_dispatch = function
+    | Prompt_render_failed (_ : string) -> Agent_core.Exact_output.No_generation_dispatch
+    | Lane_failed error -> Keeper_librarian_walk.generation_dispatch error
+  ;;
   let execute_working_context_classified = execute_working_context_classified
   let record_failure = record_failure
 end

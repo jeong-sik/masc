@@ -12,14 +12,6 @@ val flow : Agent_core.Exact_output.flow_attempt ->
    ('c,'b) Agent_core.Exact_output.validated_flow_error) result
 (** Snapshot real results, including predecessor failures. Exceptions retain
     the last published evidence and propagate unchanged. *)
-val walk_cli :
-  ?runner:Keeper_lane_cli_oneshot.runner ->
-  ?observe:(Keeper_lane_cli_oneshot.attempt_observation -> unit) ->
-  base_dir:string -> cli_slots:string list -> system_prompt:string ->
-  requirement:Agent_core.Exact_output.output_requirement -> prompt:string ->
-  validate:(Yojson.Safe.t -> ('a,string) result) ->
-  on_failure:(Keeper_lane_cli_oneshot.failure -> unit) -> unit ->
-  (string * 'a, Keeper_lane_cli_oneshot.failure list) result
 val run_selected_cli :
   ?runner:Keeper_lane_cli_oneshot.runner ->
   base_dir:string -> runtime:Runtime_instance.t -> system_prompt:string ->

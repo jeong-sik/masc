@@ -32,7 +32,6 @@ let input_capacity_refusal =
 ;;
 let with_invalid_output evidence =
   { evidence with invalid_output = true; non_capacity_execution_failure = true }
-let without_measured_cli_capacity evidence = { evidence with measured_cli_capacity = None }
 let refuses_input_capacity evidence = not evidence.invalid_output && evidence.named_input_capacity
 let input_capacity_only evidence =
   refuses_input_capacity evidence && not evidence.non_capacity_execution_failure
@@ -368,7 +367,6 @@ let of_cli_observation observation = match observation.cause with
     {empty with size_independent_execution_failure=true;unsettled_native_execution=true;
      non_capacity_execution_failure=true}
 
-let of_cli_failure failure = of_cli_observation (cli_observation failure)
 let cli_observation_of_yojson json =
   let open Result.Syntax in
   let* value = cli_observation_of_yojson json in
@@ -383,10 +381,3 @@ let cli_observation_of_yojson json =
       limit.max_chars > 0 && limit.actual_chars > limit.max_chars in
   if original=encoded && String.trim value.runtime_id<>"" && valid then Ok value
   else Error "invalid or noncanonical CLI failure observation"
-
-let after_cli_fallback ~prior failures =
-  let tail = List.fold_left
-      (fun evidence failure -> combine evidence (of_cli_failure failure))
-      empty failures in
-  combine (without_measured_cli_capacity prior) tail
-;;

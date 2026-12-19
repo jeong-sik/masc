@@ -157,15 +157,20 @@ let failure = function
 let terminal_failure = function
   | Execution_exhausted failed | Candidates_exhausted failed | Execution_stopped failed -> Some failed
   | Accepted _ | Semantic_exhausted | Locally_stopped _ -> None
-let http_failure_evidence (http : http) =
-  let h=http.http_walk in
+(* What one flow's failed visits and rejected answers say about the input. *)
+let flow_failure_evidence (h : http_walk) =
   let prior = List.fold_left (fun acc (advance : advance) -> Failure.combine acc (failure advance.failed))
     Failure.empty h.advances in
   let prior = Option.fold ~none:prior ~some:(fun last -> Failure.combine prior (failure last))
     (terminal_failure h.terminal) in
   if h.semantic=[] then prior else Failure.with_invalid_output prior
-let http_generation_dispatch (http : http) =
-  if http.http_walk.generation_sent then Exact.Generation_dispatch_started else Exact.No_generation_dispatch
+let step_failure_evidence = function
+  | Held _ -> Failure.held
+  | Seats_full _ -> Failure.of_local_rejection Failure.Seats_full
+  | Http_flow {flow;_} -> flow_failure_evidence flow
+  | Cli_failed observation -> Failure.of_cli_observation observation
+  | Http_unfit _ | Http_unstartable _ | Cli_unfit _ | Cli_seats_unpublished _ | Cli_answered _
+  | Stopped_before_visit _ -> Failure.empty
 
 let flow_step slot_id (http : http) =
   Http_flow {slot_id;flow=http.http_walk;observations=http.response_observations}
@@ -218,7 +223,9 @@ let response_observations receipt = List.concat_map (function
 let answered_slot receipt = match receipt.ending with
   | Answered slot -> Some slot
   | Exhausted | Stopped _ | Not_walked _ -> None
-
+let failure_evidence receipt =
+  List.fold_left (fun evidence step -> Failure.combine evidence (step_failure_evidence step))
+    Failure.empty receipt.steps
 let valid_digest = String_util.is_lowercase_sha256_hex
 let unique values = List.length values=List.length (List.sort_uniq String.compare values)
 let valid_names values = unique values && List.for_all (fun value -> String.trim value<>"") values
@@ -379,6 +386,21 @@ let step_slot = function
   | Stopped_before_visit slot_id -> slot_id
   | Cli_seats_unpublished {runtime_id;_} -> runtime_id
   | Cli_failed observation -> Failure.cli_observation_slot observation
+(* Whether the walk asked this slot: an HTTP flow that sent a generation
+   request, or an official client it started. A slot passed as held, full or
+   unfit, or failed before its client started, was asked nothing. *)
+let step_dispatched = function
+  | Http_flow {flow;_} -> flow.generation_sent
+  | Cli_failed observation -> Failure.cli_was_dispatched observation
+  | Cli_answered _ -> true
+  | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_unfit _
+  | Cli_seats_unpublished _ | Stopped_before_visit _ -> false
+let generation_dispatch receipt =
+  if List.exists step_dispatched receipt.steps
+  then Exact.Generation_dispatch_started else Exact.No_generation_dispatch
+let last_dispatched_slot receipt =
+  List.fold_left (fun last step -> if step_dispatched step then Some (step_slot step) else last)
+    None receipt.steps
 (* The kind of slot a step can belong to; a slot of either kind can be passed
    or stopped at without a call. *)
 let step_kind = function

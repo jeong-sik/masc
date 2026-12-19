@@ -5,14 +5,18 @@ The worker runs over stdio as the host drives it. A write rings each output
 whose rows it changed, compared field by field but for observed_at as the
 host compares them (lib/lane_addon/lane_addon_types.ml same_row). An output
 wakes every group a cable of the preset leads it to. A Keeper does what its
-group's instructions say, from what trpg_table answers alone: it is not told
-which cable woke it. The play is over once no write rings an output a Keeper
-is wired to (designer RFC §4.2, §4.3)."""
+group's instructions say, from what trpg_table answers and the wake's own
+sentence, which says whether the party went idle or an Add-on output changed
+(lib/patchbay_runtime.ml note_sentence). The host answers a narration before
+any woken Keeper takes its turn, so a Keeper woken by its own open already
+sees the scene. The play is over once no write rings an output a Keeper is
+wired to (designer RFC §4.2, §4.3)."""
 from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
 import tempfile
+import re
 import tomllib
 import unittest
 
@@ -21,6 +25,10 @@ from trpg_table_scenes import DOOR, LOCK, written
 
 PRESET = Path(__file__).resolve().parents[2] / "config" / "patch-templates" / "preset-trpg-table"
 ADDON_OUT = "addon:trpg-table/trpg-table.out."
+# The party's idle output, and the wake the game master is told it by.
+PARTY_IDLE = "group:trpg-party.out.all_idle"
+# The host words that wake from this form, with the group's name (lib/patchbay_runtime.ml).
+IDLE_FORM = re.compile(r'Group_all_idle ->\s*seen \(Printf\.sprintf "([^"%]*)%s([^"%]*)" subject\)')
 # The groups with a Keeper in this play, by the Keeper's name. The party plays no scene here.
 KEEPERS = {"trpg-gm": "trpg-gm", "trpg-designer": "trpg-designer"}
 GOAL = "등대를 다시 켠다"
@@ -32,11 +40,12 @@ TURNS_MOST = 40
 
 
 def wires() -> dict[str, list[str]]:
-    """Each output of the table and the groups the preset's cables lead it to."""
+    """Each output of the table, and the party's idle output, and the groups
+    the preset's cables lead it to."""
     patch = tomllib.loads((PRESET / "patch.toml").read_text(encoding="utf-8"))
     wired: dict[str, list[str]] = {}
     for cable in patch["cables"]:
-        if cable["from"].startswith(ADDON_OUT) and cable["to"].startswith("group:"):
+        if (cable["from"].startswith(ADDON_OUT) or cable["from"] == PARTY_IDLE) and cable["to"].startswith("group:"):
             group = cable["to"].removeprefix("group:").split(".", 1)[0]
             wired.setdefault(cable["from"].removeprefix(ADDON_OUT), []).append(group)
     return wired
@@ -86,10 +95,14 @@ class Agreement(unittest.TestCase):
         assert isinstance(reply, dict) and reply["isError"] is False, reply
         return reply["structuredContent"]
 
-    def game_master(self) -> str | None:
-        """The game master group's instructions, steps 1 to 4."""
+    def game_master(self, output: str) -> str | None:
+        """The game master group's instructions, steps 1 to 4, woken by [output]."""
         table = self.call("trpg-gm", "trpg_table", {})
         if table["campaign"] is not None and table["ended"] is None:
+            if output == PARTY_IDLE and table["scene"] is not None and not any(
+                    table[flag] for flag in ("round_closed", "narration_pending", "stalled")):
+                self.call("trpg-gm", "trpg_resolve", {"round": table["round"]})
+                return f"resolve {table['round']}"
             return None
         if not table["opens_next"]:
             return None
@@ -122,44 +135,73 @@ class Agreement(unittest.TestCase):
         # A note on the last proposal says what to change; with none, the ended campaign's danger stands.
         danger = length - 1 if design["notes"] else length
         made = self.call("trpg-designer", "trpg_design", {
-            "premise": f"{last['number'] + 1}번째 밤의 항구", "goal": GOAL, "difficulty": designed(last, danger),
+            "premise": f"{last['number'] + 1}번째 밤의 항구", "goal": GOAL, "ruleset": last["ruleset"],
+            "difficulty": designed(last, danger),
             "reason": f"끝난 판의 위험 칸 {length}" + (", 메모대로 하나 줄임" if design["notes"] else "")})
         return f"design {made['proposal']}"
 
+    def told(self) -> None:
+        """The host answers every narration asked for. A question waits for the operator."""
+        for request in self.worker.requests():
+            if (request["kind"], request.get("output")) != ("exact_output", "narrate"):
+                continue
+            self.ringing(lambda: self.worker.deliver(request["request_id"], narrated(SCENE)), "host")
+
     def settle(self) -> None:
-        """Every Keeper woken takes its turn, until none is woken."""
+        """Every Keeper woken takes its turn, until none is woken. The host is
+        quicker than any Keeper."""
+        self.told()
         while self.woken:
             group, output, by = self.woken.popleft()
-            did = self.game_master() if group == "trpg-gm" else self.designer()
+            did = self.game_master(output) if group == "trpg-gm" else self.designer()
             self.turns.append((group, output, by, did))
             self.assertLessEqual(len(self.turns), TURNS_MOST, self.turns)
+            self.told()
 
-    def told_and_ended(self) -> None:
-        """The host tells the first scene, and the operator ends the campaign."""
-        narration, = self.worker.requests()
-        self.ringing(lambda: self.worker.deliver(narration["request_id"], narrated(SCENE)), "host")
-        self.settle()
+    def ended(self) -> None:
+        """The operator ends the campaign being played."""
         self.ringing(lambda: self.worker.act(f"end-{len(self.turns)}", {"kind": "end"}), "operator")
         self.settle()
 
+    def test_the_game_master_closes_a_round_on_the_wake_the_host_words_for_the_idle_party(self):
+        # The game master tells the party's idle wake by its sentence; a sentence the host no longer sends
+        # would leave every round open with nothing to say so.
+        found = IDLE_FORM.search((PRESET.parents[2] / "lib" / "patchbay_runtime.ml").read_text(encoding="utf-8"))
+        assert found is not None, "the host no longer words the idle wake from one Printf form"
+        party = PARTY_IDLE.removeprefix("group:").split(".", 1)[0]
+        sentence = f"{found[1]}{party}{found[2]}."
+        instructions = tomllib.loads((PRESET / "groups" / "trpg-gm.toml").read_text(encoding="utf-8"))
+        self.assertIn(f"「{sentence}」", instructions["group"]["instructions"])
+
     def test_campaign_after_campaign_the_designer_narrows_danger_as_the_game_master_notes(self):
         self.assertEqual(self.wired, {"scene": ["trpg-party"], "campaigns": ["trpg-gm", "trpg-designer"],
-                                      "design": ["trpg-gm"], "design_notes": ["trpg-designer"]})
+                                      "design": ["trpg-gm"], "design_notes": ["trpg-designer"],
+                                      PARTY_IDLE: ["trpg-gm"]})
         self.call("trpg-gm", "trpg_open", {"premise": "안개 낀 항구", "goal": GOAL, "language": "ko",
                                            "then": "design", "theme": "sea"})
         self.settle()
-        self.told_and_ended()
-        self.told_and_ended()
-        # The operator stops the chain while the third campaign is played.
+        self.ended()
+        self.ended()
+        # The operator stops the chain while the third campaign's first round is played: that wake shows
+        # the game master a scene nobody declared in, and the round stays open until the party is idle.
         self.ringing(lambda: self.worker.act("then-stop", {"kind": "then", "then": "stop"}), "operator")
         self.settle()
-        self.told_and_ended()
+        self.assertEqual(self.call("trpg-gm", "trpg_table", {})["round_closed"], False)
+        self.woken.append(("trpg-gm", PARTY_IDLE, "trpg-party"))
+        self.settle()
+        self.ended()
 
         wrote = [(group, did) for group, _, _, did in self.turns if did is not None]
         self.assertEqual(wrote, [("trpg-designer", "design 2-1"), ("trpg-gm", "note 2-1"),
                                  ("trpg-designer", "design 2-2"), ("trpg-gm", "open 2-2"),
                                  ("trpg-designer", "design 3-1"), ("trpg-gm", "note 3-1"),
-                                 ("trpg-designer", "design 3-2"), ("trpg-gm", "open 3-2")])
+                                 ("trpg-designer", "design 3-2"), ("trpg-gm", "open 3-2"),
+                                 ("trpg-gm", "resolve 1")])
+        # Every wake that showed the game master a scene but was not the party's idle closed nothing.
+        shown = [(output, by) for group, output, by, did in self.turns if group == "trpg-gm" and did is None
+                 and output != PARTY_IDLE]
+        self.assertIn(("campaigns", "trpg-gm trpg_open"), shown)
+        self.assertIn(("campaigns", "operator"), shown)
         # A proposal wakes the game master and a note the designer: neither row changes on a write of the
         # Keeper it wakes. Only an open rings an output back to the Keeper that wrote it, the campaigns row
         # and the rows of the number that just opened, and that turn writes nothing (RFC §4.2).

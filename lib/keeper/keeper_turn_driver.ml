@@ -3340,7 +3340,8 @@ let run_named
         else if not native_ready then Error (Agent_core.Error.Internal
           "native recovery requires its saved Agent Core runtime")
         else if required_native_posture = Some Runtime_native_tools.Native_none
-           && not (Runtime_execution.supports_native_none runtime.Runtime_instance.execution) then
+           && not (Runtime_execution.own_tools_closed
+                     (Runtime_execution.own_tools ~measured:None runtime.Runtime_instance.execution)) then
           Error (Keeper_required_tools.to_core_error
             {runtime_id=attempt_runtime_id;reason=Native_tools_cannot_be_disabled})
         else if Keeper_isolated_runtime.sessions_stay_in_server_home input_source runtime.Runtime_instance.execution

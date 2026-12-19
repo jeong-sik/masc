@@ -527,7 +527,8 @@ let test_muse_profile_and_native_none () =
        check bool
          (Runtime_acp_client.driver_to_string driver ^ " can enforce native none")
          true
-         (Runtime_execution.supports_native_none (acp_execution_of_driver driver)))
+         (Runtime_execution.own_tools_closed
+            (Runtime_execution.own_tools ~measured:None (acp_execution_of_driver driver))))
     Runtime_acp_client.all_drivers
 ;;
 

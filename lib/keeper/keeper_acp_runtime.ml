@@ -2725,7 +2725,9 @@ let run_without_lifecycle
         ~keeper_name
         ~client_label:runtime_label
         ~default:Runtime_native_tools.Native_none
-        ~none_supported:(Runtime_execution.supports_native_none (Runtime_execution.Acp config))
+        ~none_supported:
+          (Runtime_execution.own_tools_closed
+             (Runtime_execution.own_tools ~measured:None (Runtime_execution.Acp config)))
   in
   (* Before the session claim, so a refusal leaves no claim to settle. *)
   let* native_cwd =

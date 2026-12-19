@@ -1254,15 +1254,33 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        [Host.prepare_turn] returns the same list it was given -- it only
        validates forced tool choice -- so hashing the input here is the digest
        that reaches [claim]. *)
+    let posture_source =
+      Runtime_native_tools.posture_source_of_required required_native_posture
+    in
+    (* A [none] the program asks for is to be kept on a Codex client that was
+       measured to ask first: a guest's turn, a fork, a patch walk, a task
+       completion review. A [none] the Keeper's TOML declares runs at [read]
+       on Codex, as before. No caller passes a judgement yet, so this is
+       [false] for every turn today. *)
+    let none_supported =
+      match
+        Runtime_execution.own_tools ~measured:None (Codex_app_server config), posture_source
+      with
+      | Runtime_execution.Closed_by_kind, Runtime_native_tools.Program_defined _
+      | Runtime_execution.Closed_by_kind, Runtime_native_tools.Declared_on_disk
+      | Runtime_execution.Closed_by_measurement, Runtime_native_tools.Program_defined _ -> true
+      | Runtime_execution.Closed_by_measurement, Runtime_native_tools.Declared_on_disk
+      | Runtime_execution.Not_closed, Runtime_native_tools.Program_defined _
+      | Runtime_execution.Not_closed, Runtime_native_tools.Declared_on_disk -> false
+    in
     let* native_posture =
       Host.resolve_native_posture
-        ~posture_source:
-          (Runtime_native_tools.posture_source_of_required required_native_posture)
+        ~posture_source
         ~base_path
         ~keeper_name
         ~client_label:"Codex"
         ~default:Runtime_native_tools.codex_default
-        ~none_supported:(Runtime_execution.supports_native_none (Codex_app_server config))
+        ~none_supported
     in
     let* posture_notes =
       native_posture_note native_posture

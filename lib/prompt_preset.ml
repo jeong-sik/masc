@@ -99,7 +99,11 @@ type restore_report =
   ; skipped_assignments : (string * string) list
   }
 
-let schema_version = 1
+(* 2: a lane names its slots in one list (RFC
+   exact-lane-walks-one-slot-list). A version 1 [runtime.json] carries a
+   [cli_slots] key on every lane, so its [manifest.json] version is refused
+   before the lane keys are read. *)
+let schema_version = 2
 let manifest_file = "manifest.json"
 let runtime_file = "runtime.json"
 let instructions_dir = "instructions"
@@ -442,15 +446,11 @@ let runtime_of_json (json : Yojson.Safe.t) =
                        id
                        key)
               in
-              (* Presets saved before lanes carried activity (v0.49.0 and
-                 earlier, same schema_version) have no [enabled]: every lane
-                 in them was live, and the runtime TOML reads an omitted
-                 [enabled] as true too. Absent means true; a present value
-                 that is not a boolean is still refused. *)
+              (* Every schema_version 2 lane carries [enabled]. *)
               let* enabled =
                 match List.assoc_opt "enabled" lane_fields with
                 | Some (`Bool enabled) -> Ok enabled
-                | None -> Ok true
+                | None -> Error ("lane " ^ id ^ " has no enabled")
                 | Some _ -> Error ("lane " ^ id ^ " enabled must be a boolean")
               in
               let* slots = string_list_field lane_fields "slots" in
@@ -1181,7 +1181,8 @@ let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes co
         match current with
         | Some current when current.slots = lane.slots -> Ok content
         | Some _ | None ->
-          Toml_line_editor.edit_table_multiline_array content ~path ~key:"slots" ~values:lane.slots))
+          Toml_line_editor.edit_table_multiline_array
+            content ~path ~key:Runtime_schema.exact_lane_slots_key ~values:lane.slots))
     (Ok content)
     lanes
   |> Result.map_error Toml_line_editor.refusal_message

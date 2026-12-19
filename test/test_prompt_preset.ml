@@ -1133,6 +1133,31 @@ let test_unavailable_saved_lane_is_visible_and_skipped () =
       (or_fail (Preset.matches_saved_settings ~base_path loaded)))
 ;;
 
+(* Schema version 2 names a lane's slots in one list. A version 1 preset
+   wrote a [cli_slots] key on every lane, so its manifest version is refused
+   before any lane key is read, naming the version it has and the one this
+   build reads. *)
+let test_a_version_1_preset_is_refused_naming_both_versions () =
+  with_base (fun ~base_path ~keepers:_ ~config:_ ->
+    let snapshot = or_fail (Preset.capture ~base_path ~name:"before-cut" ~description:"") in
+    or_fail (Preset.save ~base_path snapshot);
+    let manifest = Filename.concat (Preset.source_directory ~base_path snapshot) "manifest.json" in
+    (match Yojson.Safe.from_file manifest with
+     | `Assoc fields ->
+       Alcotest.(check bool) "this build writes schema_version 2" true
+         (List.assoc_opt "schema_version" fields = Some (`Int 2));
+       Yojson.Safe.to_file manifest
+         (`Assoc (("schema_version", `Int 1) :: List.remove_assoc "schema_version" fields))
+     | _ -> Alcotest.fail "a saved manifest must be an object");
+    match Preset.load ~base_path "before-cut" with
+    | Ok _ -> Alcotest.fail "a schema_version 1 preset loaded"
+    | Error detail ->
+      Alcotest.(check bool) "names the version it has" true
+        (contains_substring detail "schema_version 1");
+      Alcotest.(check bool) "names the version this build reads" true
+        (contains_substring detail "reads 2"))
+;;
+
 let test_saved_lane_activity_shape () =
   with_base (fun ~base_path ~keepers:_ ~config:_ ->
     let snapshot = or_fail (Preset.capture ~base_path ~name:"activity-shape" ~description:"") in
@@ -1150,16 +1175,14 @@ let test_saved_lane_activity_shape () =
               | _ -> Alcotest.fail "saved lane must be an object")) lanes)
           | _ -> Alcotest.fail "saved lanes must be an object")) fields)
       | _ -> Alcotest.fail "saved runtime must be an object" in
-    (* A preset saved before lanes carried activity has no [enabled]; every
-       lane in it was live, so it loads with each lane enabled. *)
+    (* Every schema_version 2 lane carries [enabled]: one without it is
+       refused naming the key, not read as live. *)
     Yojson.Safe.to_file path (with_activity []);
     (match Preset.load ~base_path "activity-shape" with
-     | Ok legacy ->
-       Alcotest.(check bool) "a legacy preset lists lanes" true (legacy.Preset.lanes <> []);
-       List.iter (fun (lane : Preset.lane) ->
-         Alcotest.(check bool) ("legacy lane " ^ (Preset.lane_key lane.owner) ^ " is enabled") true lane.enabled)
-         legacy.Preset.lanes
-     | Error detail -> Alcotest.failf "a legacy preset without activity must load: %s" detail);
+     | Error detail ->
+       Alcotest.(check bool) "a lane without activity is refused naming the key" true
+         (contains_substring detail "enabled")
+     | Ok _ -> Alcotest.fail "a lane without activity loaded");
     (* A present value that is not a boolean is still refused, not coerced. *)
     Yojson.Safe.to_file path (with_activity ["enabled", `String "false"]);
     match Preset.load ~base_path "activity-shape" with
@@ -1614,7 +1637,9 @@ let () =
         ; Alcotest.test_case "unreadable baseline cannot block preset capture or restore" `Quick
             test_unreadable_default_does_not_block_preset_operations
         ; Alcotest.test_case "missing baseline is unknown; corrupt hashes are refused" `Quick test_default_baseline_missing_or_invalid
-        ; Alcotest.test_case "legacy lane activity loads; mistyped activity is refused" `Quick test_saved_lane_activity_shape
+        ; Alcotest.test_case "missing or mistyped lane activity is refused" `Quick test_saved_lane_activity_shape
+        ; Alcotest.test_case "a schema_version 1 preset is refused naming both versions" `Quick
+            test_a_version_1_preset_is_refused_naming_both_versions
         ; Alcotest.test_case "unavailable saved lane stays visible without mutation" `Quick
             test_unavailable_saved_lane_is_visible_and_skipped
         ; Alcotest.test_case "activity restore and autosave roundtrip" `Quick test_restore_preserves_lane_activity_and_autosave

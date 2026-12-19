@@ -324,7 +324,8 @@ let decode_device index json =
   let* label =
     match Device_label.of_string label with
     | Some trimmed when String.equal trimmed label -> Ok trimmed
-    | Some (_ : Device_label.t) | None -> Error (Printf.sprintf "%s: label is not a device label" where)
+    | Some (_ : Device_label.t) -> Error (Printf.sprintf "%s: label is not trimmed" where)
+    | None -> Error (Printf.sprintf "%s: label is blank, too long, not UTF-8 or holds a control character" where)
   in
   let* place = decode_state ~where:(where ^ " place") decode_judgement (field "place") in
   let* time_zone = decode_state ~where:(where ^ " time_zone") decode_time_zone (field "time_zone") in

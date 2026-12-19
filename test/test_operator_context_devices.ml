@@ -223,7 +223,8 @@ let test_the_file_holds_no_coordinates () =
       (recorded
          (ok_or_fail
             (Devices.record ~admit:admit_all ~path ~account:operator laptop.id
-               (Devices.Position (judged ~accuracy_m:2000.0)) ~now:(at 15.0))));
+               (Devices.Position (judged ~accuracy_m:10.0)) ~now:(at 15.0))));
+    (* 10 m judges the same fits as 5 m: an earlier report of the same place. *)
     Alcotest.(check (float 0.0)) "an earlier report's accuracy is dropped" 5.0 (stored_accuracy ());
     let text = read_file path in
     List.iter

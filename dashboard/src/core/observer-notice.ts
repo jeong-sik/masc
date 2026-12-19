@@ -25,6 +25,12 @@ export type ServerRead =
   | 'verification_requests'
   /** The Keeper rows Pulse lists. */
   | 'pulse_keepers'
+  /** The two Shell views, `Query.dashboardShell`. */
+  | 'shell'
+  /** The runtime document, `Query.runtimeResolved`: runtime.toml, the quota cells in memory and the Keeper names. */
+  | 'runtime_resolved'
+  /** A person's provider accounts and the Runtimes on them, `Query.providerAccounts`. */
+  | 'provider_accounts'
 
 type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 
@@ -39,7 +45,9 @@ export const TOPIC_READS: ReadsByName = {
   keeper_sandbox: [],
   keeper_turns: [],
   keeper_memory_health: [],
-  runtime_resolved: [],
+  // A runtime input or the Keeper roster changed. The account list names the model of each Runtime
+  // from runtime.toml.
+  runtime_resolved: ['runtime_resolved', 'provider_accounts'],
   model_metrics: [],
   runtime_observables: [],
   scheduled_automation: [],
@@ -75,8 +83,9 @@ export const TOPIC_READS: ReadsByName = {
   connector_inputs: [],
   // The disk observer measured a change; `hostDisk` measures the disk again on each read.
   host_disk: ['host_disk'],
-  // The account list hears this name through its own topic set (`workspaces/account/provider-accounts-read.ts`).
-  provider_accounts: [],
+  provider_accounts: ['provider_accounts'],
+  // The Shell worker published a Shell that says something new.
+  shell: ['shell'],
 }
 
 /** `workspace_dataset_named`: a dataset was written. */

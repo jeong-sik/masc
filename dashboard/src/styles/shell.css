@@ -1189,7 +1189,10 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .work-material-tabs > button,
   .work-material-preview > a,
   .kn-wiki-toc-entry,
-  .kn-react-pill
+  .kn-react-pill,
+  .pulse-goal-row,
+  .pulse-handoff-row,
+  .pulse-failed-turn-head
 ) {
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
@@ -1222,7 +1225,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.storage-gws-link) {
 }
 
 /* Too narrow for a thumb when the label is short. */
-body:has(.ap-shell[data-mobile="true"]) :where(.wc-pagination > button, .rp-repo-btn, .kst-seg-btn, .storage-grant > a, .storage-gws-link, .pm-trigger, .wk-chips > .wk-chip, .kn-actions > button, .kn-react-pill, .work-material-actions > button, .work-material-tabs > button) {
+body:has(.ap-shell[data-mobile="true"]) :where(.wc-pagination > button, .rp-repo-btn, .kst-seg-btn, .storage-grant > a, .storage-gws-link, .pm-trigger, .wk-chips > .wk-chip, .kn-actions > button, .kn-react-pill, .work-material-actions > button, .work-material-tabs > button, .rp-textbtn) {
   min-width: var(--mobile-touch-target-min);
 }
 
@@ -1260,16 +1263,17 @@ body:has(.ap-shell[data-mobile="true"]) :where(.ap-topbar .ap-pill, .ln-view-btn
 }
 
 /* A control set in a line of text keeps its look and takes a 44px square of touch
-   around it, as iOS controls do: a link in a row, a pill, the line that opens
-   advanced details. None of them sits right above another control. A copy button
-   does, in lines of ids stacked with no gap, so it gets a real 44px box above. */
-body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, .ap-advanced > summary) {
+   around it, as iOS controls do: a link in a row, a pill, a group's failed-turn
+   count, the line that opens advanced details. None of them sits right above
+   another control. A copy button does, in lines of ids stacked with no gap, so
+   it gets a real 44px box above. */
+body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, .pulse-pill-button, .ap-advanced > summary) {
   position: relative;
   overflow: visible;
   touch-action: manipulation;
 }
 
-body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, .ap-advanced > summary)::after {
+body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, .pulse-pill-button, .ap-advanced > summary)::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -1277,6 +1281,12 @@ body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, 
   width: max(100%, var(--mobile-touch-target-min));
   height: max(100%, var(--mobile-touch-target-min));
   transform: translate(-50%, -50%);
+}
+
+/* The count shares a wrapping line of pills: its margins make that line 44px
+   tall, so its square never reaches the line below. */
+body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
+  margin-block: calc((var(--mobile-touch-target-min) - var(--chip-h)) / 2);
 }
 
 .ap-mobile-tab {

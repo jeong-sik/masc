@@ -196,6 +196,29 @@ describe('Keeper workspace connector timeline', () => {
     resetRouterForTests()
   })
 
+  it('narrows the timeline to the Keeper and period a summary names', async () => {
+    network({ extra: url => {
+      if (!url.pathname.endsWith('/activity-summary')) return undefined
+      const keeper = url.pathname.split('/').at(-2)!
+      const calls = keeper === 'studio' ? 1 : 0
+      return Response.json({ keeper, from: Number(url.searchParams.get('from')), until: Number(url.searchParams.get('until')),
+        calls, calls_outside_turns: calls, truncated: false, ledger_from: 0, turns: [], attention: [] })
+    } })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    fireEvent.click(view.getByRole('button', { name: '요약' }))
+    const studio = await view.findByRole('button', { name: 'studio' })
+    expect(studio.closest('.as-keeper')).not.toBeNull()
+    fireEvent.click(studio)
+    // The rows are stamped in 1970; the summary counted the last hour.
+    const period = await view.findByRole('button', { name: /~ .+ 필터 해제$/ })
+    expect(view.getByRole('button', { name: 'studio 필터 해제' })).toBeTruthy()
+    await waitFor(() => expect(view.queryByText('#1 · studio revision')).toBeNull())
+    fireEvent.click(period)
+    expect(await view.findByText('#1 · studio revision')).toBeTruthy()
+  })
+
   it('joins resolved and open Asks by the event time and submits the displayed identities exactly once', async () => {
     const sent: unknown[] = []
     let answered = false

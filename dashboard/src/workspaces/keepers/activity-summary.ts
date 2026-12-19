@@ -50,6 +50,8 @@ type ReadSummary = typeof fetchActivitySummaryApi
 const clock = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const at = (seconds: number) => clock.format(new Date(seconds * SECOND_MS))
 
+export const periodLabel = (range: SummaryRange) => at(range.from) + ' ~ ' + at(range.until)
+
 // A datetime-local value is the viewer's wall clock.
 function localInput(seconds: number) {
   const d = new Date(seconds * SECOND_MS)
@@ -96,7 +98,7 @@ interface Props {
   readonly keepers: readonly string[]
   readonly waiting: number
   readonly onWaiting?: () => void
-  readonly onKeeper: (name: string) => void
+  readonly onKeeper: (name: string, period: SummaryRange) => void
   readonly label?: (name: string) => string
   readonly read?: ReadSummary
   readonly now?: () => number
@@ -211,7 +213,7 @@ export function ActivitySummaryPanel({
               onChange=${(e: ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, until: e.target.value })} />
             <button type="submit" className="btn-ghost" disabled=${!draftValid}>적용</button>
           </form>`}
-        <span className="as-window">${at(range.from)} ~ ${at(range.until)}</span>
+        <span className="as-window">${periodLabel(range)}</span>
         <button type="button" className="btn-subtle as-recount" onClick=${recount} aria-label="다시 세기" title="다시 세기">
           <${RefreshCw} size=${15} aria-hidden="true" />
         </button>
@@ -229,7 +231,7 @@ export function ActivitySummaryPanel({
           <ul>
             ${busy.map(s => html`
               <li key=${s.keeper} className="as-keeper">
-                <button type="button" className="as-name" onClick=${() => onKeeper(s.keeper)}>${label(s.keeper)}</button>
+                <button type="button" className="as-name" onClick=${() => onKeeper(s.keeper, range)}>${label(s.keeper)}</button>
                 <span className="as-bar" aria-hidden="true"><span style=${{ width: `${(s.calls / most) * 100}%` }} /></span>
                 <span className="as-counts">${countsLine(s)}</span>
                 <small>${topTools(s).map(([tool, calls]) => `${tool} ${calls}`).join(' · ')}</small>
@@ -249,7 +251,7 @@ export function ActivitySummaryPanel({
           <ul>
             ${attention.map(({ keeper, item }, i) => html`
               <li key=${`${keeper}-${i}`} className="as-attention" data-kind=${item.kind}>
-                <button type="button" className="as-name" onClick=${() => onKeeper(keeper)}>${label(keeper)}</button>
+                <button type="button" className="as-name" onClick=${() => onKeeper(keeper, range)}>${label(keeper)}</button>
                 <span>${attentionText(item)}</span>
               </li>`)}
           </ul>

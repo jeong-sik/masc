@@ -106,7 +106,8 @@ describe('ActivitySummaryPanel', () => {
     // What is counted and what could not be read come before the columns.
     expect(view.container.querySelector('.as-coverage + .as-columns')).not.toBeNull()
     fireEvent.click(view.getByText('beta', { selector: '.as-attention button' }))
-    expect(onKeeper).toHaveBeenCalledWith('beta')
+    // The click hands over the period that was counted.
+    expect(onKeeper).toHaveBeenCalledWith('beta', { from: 4600 - 3600, until: 4600 })
   })
 
   it('reads again for a new period and hands waiting decisions to the timeline', async () => {

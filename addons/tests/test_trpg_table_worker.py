@@ -674,7 +674,9 @@ class OverStdio(unittest.TestCase):
     def test_the_operator_ends_a_campaign_left_as_large_as_a_write_may_leave_it(self):
         # An open is measured with the end that may follow it, so the largest premise the table takes
         # still ends, and leaves a table the host and every Keeper read. Each try starts on its own
-        # state: an accepted open would move the bound for the next.
+        # state: an accepted open would move the bound for the next. The table ended is the one the
+        # search last took, not one opened again: an open measures the time it is written at, whose
+        # text may be longer a moment later.
         server = self.narrow(30000)
 
         def opened(premise: int) -> Worker | None:
@@ -685,18 +687,18 @@ class OverStdio(unittest.TestCase):
             worker.close()
             return None
 
-        low, high = 0, 30000
+        low, high, largest = 1, 30000, opened(1)
+        assert largest is not None
         while low + 1 < high:
             middle = (low + high) // 2
             worker = opened(middle)
             if worker is None:
                 high = middle
             else:
-                worker.close()
-                low = middle
-        largest = opened(low)
-        assert largest is not None
+                largest.close()
+                largest, low = worker, middle
         self.addCleanup(largest.close)
+        self.assertGreater(low, 1000)
         self.assertEqual(largest.act("end", {"kind": "end"})["status"], "confirmed")
         # The widest reader: a Keeper not at the table, under the longest name a seat takes.
         self.assertEqual(largest.keeper("k" * 128, "trpg_table", {})["isError"], False)

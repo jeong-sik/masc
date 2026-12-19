@@ -209,16 +209,21 @@ let an_input_refusal_sends_open_debt_then_the_newer_half_then_fails state =
   answer quiz earlier [ R.Chose [ "a" ]; R.Chose [ "b" ] ];
   quiz.host.board <- quiz.host.board @ [ post 4 "four"; post 5 "five"; post 6 "six"; post 7 "seven" ];
   let session_id = compose ~action:"act-1" quiz in
-  let seen = seen_by quiz (fun _ -> Some (`Assoc [ "status", `String "input_refused"; "kind", `String "context_overflow" ])) in
+  let seen = seen_by quiz (fun _ -> Some (`Assoc [ "status", `String "input_refused"; "kind", `String "prompt_too_long" ])) in
   run quiz.host quiz.flow;
   check_strings "scopes" [ "all"; "open_debt_only"; "open_debt_only"; "open_debt_only" ]
     (List.map (fun p -> str (get "history_scope" p)) !seen);
-  Alcotest.(check (list int)) "items" [ 2; 1; 1; 1 ] (List.map (fun p -> List.length (items (get "items" p))) !seen);
+  (* The open debt is the missed q2 alone. *)
+  let item question_id =
+    (List.find (fun (posed : Q.Event.Posed.t) -> String.equal posed.question_id question_id)
+       (session quiz earlier).posed).item_id in
+  check_strings "items" [ item "q1" ^ " " ^ item "q2"; item "q2"; item "q2"; item "q2" ]
+    (List.map (fun p -> String.concat " " (List.map (fun i -> str (get "item_id" i)) (items (get "items" p)))) !seen);
   check_strings "material" [ "p-4 p-5 p-6 p-7"; "p-4 p-5 p-6 p-7"; "p-6 p-7"; "p-7" ]
     (List.map (fun p -> String.concat " " (pins_of p)) !seen);
   check_string "failure"
     (failure_json "author_input_refused" [ "request_id", `String (session_id ^ "-author-3");
-                                           "refusal", `String "context_overflow" ])
+                                           "refusal", `String "prompt_too_long" ])
     (failure quiz session_id)
 
 let an_author_request_too_large_to_list_keeps_the_newer_half state =

@@ -504,12 +504,21 @@ describe('workspaces/settings', () => {
     }
     const asDefault = container.querySelector('[data-testid="settings-group-as_default"] button')!
     expect(asDefault.getAttribute('aria-expanded')).toBe('false')
-    expect(asDefault.textContent).toContain('2')
+    expect(asDefault.querySelector('.set-field-group-count')!.textContent).toBe('2')
 
     fireEvent.click(asDefault)
     expect(container.querySelector('[data-field-key="server.port"]')).not.toBeNull()
     expect(container.querySelector('[data-field-key="server.host"]')).not.toBeNull()
     expect(container.querySelector('[data-field-key="server.extra"]')).toBeNull()
+
+    // A group opened on one category stays folded on another.
+    const providersNav = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button'))
+      .find((b) => b.getAttribute('title') === SETTINGS_CATEGORY_COPY.providers.en)!
+    fireEvent.click(providersNav)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="settings-group-as_default"] button')!.getAttribute('aria-expanded')).toBe('false')
+    })
+    expect(container.querySelector('[data-field-key="providers.mode"]')).toBeNull()
   })
 
   it('renders Export World Config for admin sessions and skips all schema reads for non-admin sessions', async () => {

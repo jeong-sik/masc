@@ -187,7 +187,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [activeCategoryId, setActiveCategoryId] = useState<string>(() => resolveInitialCategoryId(routeQuery.section))
   const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey(routeQuery.key))
   const [viewMode, setViewMode] = useState<SettingsViewMode>('cards')
-  const [openGroups, setOpenGroups] = useState<Partial<Record<FieldGroupId, boolean>>>({})
+  // Keyed by target, category and group, so opening a group on one page
+  // does not open it on every page.
+  const [openGroups, setOpenGroups] = useState<Readonly<Record<string, boolean>>>({})
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
@@ -317,7 +319,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     () => (effectiveSearchQuery ? null : groupFields(visibleFields)),
     [visibleFields, effectiveSearchQuery],
   )
-  const isGroupOpen = (id: FieldGroupId) => openGroups[id] ?? fieldGroupOpensFirst(id, target)
+  const groupStateKey = (id: FieldGroupId) => JSON.stringify([target, activeCategory?.id ?? null, id])
+  const isGroupOpen = (id: FieldGroupId) => openGroups[groupStateKey(id)] ?? fieldGroupOpensFirst(id, target)
 
   const fieldsRef = useRef<HTMLDivElement>(null)
   const fieldPrefix = useId()
@@ -816,9 +819,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     `
   }
 
-  const renderFieldTable = (fields: readonly ConfigField[]) => html`
+  const renderFieldTable = (fields: readonly ConfigField[], label: string) => html`
     <div className="set-field-table-wrap ap-scroll-shadow" data-testid="settings-field-table"
-      role="region" aria-label="설정 표" tabIndex=${0}>
+      role="region" aria-label=${`${label} 표`} tabIndex=${0}>
       <table className="set-field-table">
         <thead>
           <tr>
@@ -847,8 +850,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     </div>
   `
 
-  const renderFields = (fields: readonly ConfigField[]) => viewMode === 'table'
-    ? renderFieldTable(fields)
+  const renderFields = (fields: readonly ConfigField[], label: string) => viewMode === 'table'
+    ? renderFieldTable(fields, label)
     : html`<div className="set-field-list">${fields.map(renderFieldRow)}</div>`
 
   // A folded group draws nothing, so a category of thousands of model fields
@@ -865,13 +868,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             type="button"
             className="set-field-group-head"
             aria-expanded=${open ? 'true' : 'false'}
-            onClick=${() => setOpenGroups((prev) => ({ ...prev, [id]: !open }))}
+            onClick=${() => setOpenGroups((prev) => ({ ...prev, [groupStateKey(id)]: !open }))}
           >
             <${Chevron} size=${14} aria-hidden="true" />
             <span>${fieldGroupTitle(id, target)}</span>
             <span className="mono tnum set-field-group-count">${fields.length}</span>
           </button>
-          ${open && renderFields(fields)}
+          ${open && renderFields(fields, fieldGroupTitle(id, target))}
         </section>
       `
     })
@@ -1190,7 +1193,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
         ${visibleFields.length > 0 && html`
           <div className="set-field-groups" ref=${fieldsRef} role="group" aria-label="설정 항목" tabIndex=${-1}>
-            ${fieldGroups ? renderFieldGroups(fieldGroups) : renderFields(visibleFields)}
+            ${fieldGroups ? renderFieldGroups(fieldGroups) : renderFields(visibleFields, '검색 결과')}
           </div>
         `}
 

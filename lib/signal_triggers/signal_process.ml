@@ -24,9 +24,14 @@ let without_leading_dashes word =
 (* Path(word).name: the last part that is neither empty nor [.]; [None]
    when there is none. *)
 let path_name word =
-  List.fold_left
-    (fun name part -> if String.length part = 0 || String.equal part current_directory then name else Some part)
-    None (String.split_on_char path_separator word)
+  (* The part that ends before [stop], then the ones before it. *)
+  let rec from stop =
+    if stop <= 0 then None
+    else
+      let start = match String.rindex_from_opt word (stop - 1) path_separator with Some k -> k + 1 | None -> 0 in
+      let part = String.sub word start (stop - start) in
+      if String.length part = 0 || String.equal part current_directory then from (start - 1) else Some part in
+  from (String.length word)
 
 (* The first word of the command line, its leading dashes dropped when it
    starts with one (a login shell), else its last path part; the word

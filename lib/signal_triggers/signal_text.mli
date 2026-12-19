@@ -61,7 +61,8 @@ val lower : string -> string
     sigma, the context CPython checks. The mappings are uucp's
     ({!Uucp.unicode_version}); Python 3.14 used Unicode 16.0, so a
     character added since may map differently. An invalid byte stays as
-    it is. *)
+    it is. ASCII text costs one copy; other text four bytes a character
+    more. *)
 
 val occurs : sub:string -> string -> bool
 (** [sub in text]: whether [sub] appears in the text. On valid UTF-8 a

@@ -5,19 +5,21 @@ let is_space_code code =
   || (code >= 0x2000 && code <= 0x200A)
   || code = 0x2028 || code = 0x2029 || code = 0x202F || code = 0x205F || code = 0x3000
 
-(* The character at [index]: its length in bytes and whether it is
-   whitespace. An invalid byte run is one character that is not. *)
-let at text index =
+(* The character at [index]: whether it is whitespace and its length in
+   bytes. An invalid byte run is one character that is not. Two calls,
+   not a pair, so a scan allocates nothing per character. *)
+let space_at text index =
   let decode = String.get_utf_8_uchar text index in
-  (Uchar.utf_decode_length decode, Uchar.utf_decode_is_valid decode && is_space_code (Uchar.to_int (Uchar.utf_decode_uchar decode)))
+  Uchar.utf_decode_is_valid decode && is_space_code (Uchar.to_int (Uchar.utf_decode_uchar decode))
+
+let size_at text index = Uchar.utf_decode_length (String.get_utf_8_uchar text index)
 
 (* The first character at or after [index] that is whitespace when
    [space], else that is not; the length when there is none. *)
 let rec find ~space text index =
   if index >= String.length text then String.length text
   else
-    let size, is_space = at text index in
-    if Bool.equal is_space space then index else find ~space text (index + size)
+    if Bool.equal (space_at text index) space then index else find ~space text (index + size_at text index)
 
 let strip text =
   let length = String.length text in
@@ -25,9 +27,9 @@ let strip text =
   let rec go index first stop =
     if index >= length then (first, stop)
     else
-      let size, space = at text index in
-      if space then go (index + size) first stop
-      else go (index + size) (match first with None -> Some index | Some _ -> first) (index + size) in
+      let next = index + size_at text index in
+      if space_at text index then go next first stop
+      else go next (match first with None -> Some index | Some _ -> first) next in
   match go 0 None 0 with None, _ -> "" | Some first, stop -> String.sub text first (stop - first)
 
 let lstrip text =
@@ -127,54 +129,81 @@ let split_first text =
   let next = find ~space:false text stop in
   if next >= length then None else Some (String.sub text first (stop - first), String.sub text next (length - next))
 
-(* Each character, or an invalid byte as itself. *)
-type piece = Char of Uchar.t | Byte of char
+(* Each character's code point, in order, or for a byte that does not
+   start a valid character, invalid_base plus the byte: four bytes an
+   entry, sized by a first pass. *)
+let code_size = 4
+let invalid_base = 0x110000
 
-let pieces text =
+let codes text =
   let length = String.length text in
-  let rec go index acc =
-    if index >= length then Array.of_list (List.rev acc)
-    else begin
+  let rec count index n =
+    if index >= length then n
+    else
       let decode = String.get_utf_8_uchar text index in
       let size = Uchar.utf_decode_length decode in
-      if Uchar.utf_decode_is_valid decode then go (index + size) (Char (Uchar.utf_decode_uchar decode) :: acc)
-      else go (index + size) (List.rev_append (List.init size (fun offset -> Byte text.[index + offset])) acc)
+      count (index + size) (n + if Uchar.utf_decode_is_valid decode then 1 else size) in
+  let codes = Bytes.create (code_size * count 0 0) in
+  let rec fill index n =
+    if index < length then begin
+      let decode = String.get_utf_8_uchar text index in
+      let size = Uchar.utf_decode_length decode in
+      if Uchar.utf_decode_is_valid decode then begin
+        Bytes.set_int32_le codes (code_size * n) (Int32.of_int (Uchar.to_int (Uchar.utf_decode_uchar decode)));
+        fill (index + size) (n + 1)
+      end
+      else begin
+        for offset = 0 to size - 1 do
+          Bytes.set_int32_le codes (code_size * (n + offset)) (Int32.of_int (invalid_base + Char.code text.[index + offset]))
+        done;
+        fill (index + size) (n + size)
+      end
     end in
-  go 0 []
+  fill 0 0;
+  codes
 
-let capital_sigma = Uchar.of_int 0x03A3
+let code_at codes index = Int32.to_int (Bytes.get_int32_le codes (code_size * index))
+let code_count codes = Bytes.length codes / code_size
+
+let capital_sigma = 0x03A3
 let small_sigma = Uchar.of_int 0x03C3
 let final_sigma = Uchar.of_int 0x03C2
-let is_cased = function Char uchar -> Uucp.Case.is_cased uchar | Byte _ -> false
-let is_case_ignorable = function Char uchar -> Uucp.Case.is_case_ignorable uchar | Byte _ -> false
+let is_cased code = code < invalid_base && Uucp.Case.is_cased (Uchar.of_int code)
+let is_case_ignorable code = code < invalid_base && Uucp.Case.is_case_ignorable (Uchar.of_int code)
 
 (* handle_capital_sigma of CPython: a capital sigma after a cased
    character and not before one, case-ignorable characters between them
    skipped, is a final sigma. *)
-let ends_word pieces index =
-  let length = Array.length pieces in
-  let rec back j = if j >= 0 && is_case_ignorable pieces.(j) then back (j - 1) else j in
-  let rec ahead j = if j < length && is_case_ignorable pieces.(j) then ahead (j + 1) else j in
+let ends_word codes index =
+  let length = code_count codes in
+  let rec back j = if j >= 0 && is_case_ignorable (code_at codes j) then back (j - 1) else j in
+  let rec ahead j = if j < length && is_case_ignorable (code_at codes j) then ahead (j + 1) else j in
   let before = back (index - 1) in
-  before >= 0 && is_cased pieces.(before)
+  before >= 0 && is_cased (code_at codes before)
   &&
   let after = ahead (index + 1) in
-  after = length || not (is_cased pieces.(after))
+  after = length || not (is_cased (code_at codes after))
 
+(* ASCII text lowers byte by byte: no ASCII letter has a lowercase outside
+   ASCII, and there is no sigma. *)
 let lower text =
-  let pieces = pieces text in
-  let buffer = Buffer.create (String.length text) in
-  Array.iteri
-    (fun index -> function
-      | Byte byte -> Buffer.add_char buffer byte
-      | Char uchar when Uchar.equal uchar capital_sigma ->
-        Buffer.add_utf_8_uchar buffer (if ends_word pieces index then final_sigma else small_sigma)
-      | Char uchar -> (
+  if String.for_all (fun c -> Char.code c < 0x80) text then String.lowercase_ascii text
+  else begin
+    let codes = codes text in
+    let buffer = Buffer.create (String.length text) in
+    for index = 0 to code_count codes - 1 do
+      let code = code_at codes index in
+      if code >= invalid_base then Buffer.add_char buffer (Char.chr (code - invalid_base))
+      else if code = capital_sigma then
+        Buffer.add_utf_8_uchar buffer (if ends_word codes index then final_sigma else small_sigma)
+      else
+        let uchar = Uchar.of_int code in
         match Uucp.Case.Map.to_lower uchar with
         | `Self -> Buffer.add_utf_8_uchar buffer uchar
-        | `Uchars uchars -> List.iter (Buffer.add_utf_8_uchar buffer) uchars))
-    pieces;
-  Buffer.contents buffer
+        | `Uchars uchars -> List.iter (Buffer.add_utf_8_uchar buffer) uchars
+    done;
+    Buffer.contents buffer
+  end
 
 (* Knuth-Morris-Pratt: linear in the text whatever the needle. *)
 let occurs ~sub text =

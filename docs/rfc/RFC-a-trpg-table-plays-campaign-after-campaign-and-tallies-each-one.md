@@ -7,7 +7,7 @@ updated: 2026-12-18
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-trpg-campaign-picks-a-ruleset-and-the-game-master-draws-each-scene"]
+related: ["a-trpg-campaign-picks-a-ruleset-and-the-game-master-draws-each-scene", "a-trpg-scene-offers-choices-and-the-add-on-keeps-their-stakes"]
 ---
 
 # RFC: TRPG Add-on 은 캠페인을 이어서 받고, 끝난 캠페인마다 결산을 남긴다
@@ -25,7 +25,7 @@ TRPG Add-on 은 캠페인 하나를 끝까지 돌리고 멈춘다.
 `lib/`·`bin/`·대시보드, 그리고 Add-on 이 같이 쓰는 `addons/records.py` 는 바뀌지 않는다.
 
 - **이어서 받기**: 캠페인마다 기록 폴더를 하나씩 둔다. 진행 중인 캠페인이 없으면 Add-on 은 새 캠페인을 받는다.
-- **목표와 끝**: 캠페인을 열 때 목표를 적는다. 끝은 글이 아니라 닫힌 합타입이다. 이야기를 끝내는 낭독은 목표를 이뤘는지 같이 답한다.
+- **목표와 끝**: 캠페인을 열 때 목표를 적는다. 끝은 글이 아니라 닫힌 합타입이다. 목표를 이뤘는지는 선택지 RFC 의 목표 칸과 위험 칸이 정한다.
 - **결산**: 끝난 캠페인마다 결산을 기록에서 계산한다. 결산에는 참가자, 전제, 목표, 룰셋, 라운드, 걸린 시간, 판정, 결과, 점수가 들어간다. 점수 공식의 값은 그 캠페인이 기록에 담은 룰셋에 있다.
 - **다음 판**: 캠페인마다 「끝나면 다음 판」 또는 「끝나면 멈춤」을 기록에 적는다. 운영자는 진행 중에 바꿀 수 있다. Add-on 은 끝난 캠페인에서 「다음 판을 열지」를 계산해 보인다. 겜마는 그 값 하나를 보고 연다. 「부를 때만」은 「멈춤」으로 두고 필요할 때 여는 것이다(§5).
 
@@ -122,7 +122,7 @@ Add-on 의 상태는 셋이다.
 
 Add-on 은 `log.jsonl` 을 읽지 않는다.
 옮기는 코드도, 옛 꼴을 읽는 리더도 두지 않는다.
-판을 올린 Add-on 은 `Empty` 에서 시작한다.
+운영에 올린 Add-on 은 `Empty` 에서 시작한다.
 옛 파일은 지난 기록으로 그 자리에 남는다.
 changelog 에 `Fresh state required` 로 적는다.
 
@@ -149,18 +149,13 @@ changelog 에 `Fresh state required` 로 적는다.
 - `CampaignOpened` 에 `goal` 과 `then` 을 더한다.
 - 낭독 요청에도 목표를 싣는다. 모델은 장면마다 목표를 읽는다.
 
-### 3.2 이야기를 끝내는 낭독
+### 3.2 끝을 정하는 것
 
-낭독 답의 `ended: bool` 을 `story` 하나로 바꾼다.
-값은 셋 중 하나다.
+목표를 이뤘는지는 선택지 RFC(`a-trpg-scene-offers-choices-and-the-add-on-keeps-their-stakes`) §4 가 정한다.
+캠페인에는 목표 칸과 위험 칸이 있고, Add-on 이 라운드마다 선택지와 주사위로 두 칸을 채운다.
+목표 칸이 차면 `GoalMet`, 위험 칸이 차면 `GoalMissed` 다.
 
-- `goes_on`: 이야기가 이어진다.
-- `goal_met`: 목표를 이뤄 이야기가 끝난다.
-- `goal_missed`: 목표를 놓쳐 이야기가 끝난다.
-
-- 「`ended` 가 참이면 다른 필드가 있어야 한다」 같은 조건 필드는 두지 않고, 열거 값 하나로 둔다. 호스트의 답 검사는 `enum` 을 안다(`lib/lane_addon/lane_addon_exact_shape.ml:27-30`).
-- 틀린 답은 지금처럼 거절된 낭독이 된다.
-- 목표를 이뤘는지는 낭독 모델이 정한다. Add-on 은 낭독 글을 다시 읽어 판정하지 않는다.
+- 낭독 답에는 끝을 정하는 필드를 두지 않는다. 모델은 정해진 끝을 마지막 낭독으로 쓴다.
 - `SceneNarrated` 에서 `ended` 를 뺀다. 끝은 `Ended` 한 곳에만 적힌다.
 
 ### 3.3 끝은 합타입이다
@@ -170,10 +165,10 @@ changelog 에 `Fresh state required` 로 적는다.
 
 ```
 Ending =
-  | GoalMet               낭독이 목표를 이뤘다며 끝냄
-  | GoalMissed            낭독이 목표를 놓쳤다며 끝냄
-  | PartyDown             모든 캐릭터가 쓰러짐
-  | StoppedByOperator     거절된 낭독 뒤 운영자가 끝냄
+  | GoalMet               목표 칸이 찼다
+  | GoalMissed            위험 칸이 찼다
+  | PartyDown             캐릭터가 하나 이상 있고 모두 쓰러짐
+  | StoppedByOperator     운영 동작으로 끝남: 거절된 낭독 뒤 「끝」, 또는 End 동작
   | Broken(cause, detail) Add-on 이 더 갈 수 없어 끝남
 
 cause =
@@ -201,7 +196,8 @@ cause =
 | 전제, 목표, 다음 판, 언어, 주제 | `campaign_opened`, 그 뒤의 `then_set` |
 | 룰셋 | `campaign_opened.ruleset` 의 이름과 제목 |
 | 참가자 | `characters` 와 `seat_joined`. 자리, 이름, 운영자 여부, 마지막 HP, 쓰러졌는지 |
-| 라운드 | 마지막 `round_no` |
+| 라운드 | 닫힌 라운드(`round_closed`) 수 |
+| 목표 칸, 위험 칸 | 마지막 값과 길이(선택지 RFC §4) |
 | 걸린 시간 | `campaign_opened.at` 부터 `ended.at` 까지 |
 | 선언 | 자리마다 `declared` 수 |
 | 판정 | 자리마다 굴린 판정 수와 그중 성공한 수 |
@@ -243,7 +239,7 @@ cause =
 - **도구**: `trpg_table` 답에 `campaigns` 를 더한다. 지금 캠페인과, 끝난 캠페인의 결산을 최근 것부터 싣는다. 몇 개를 실을지는 패키지 상수 하나로 정한다(처음 값 5).
 - **대시보드**: Lane 행 `trpg/campaigns` 를 낸다. readings 로 결과, 점수, 라운드를 보인다. 코어를 고치지 않아도 Add-ons 탭에 나온다.
   - 행 수는 `trpg_table` 과 같은 상수로 자른다. 관측 하나는 4 MiB 안에 들어야 한다(`server.py:273-279`). 판이 쌓여도 관측이 커지지 않는다.
-  - 진행 중인 캠페인의 행에는 열 때 정해지는 칸(번호, 전제, 목표, 룰셋, 다음 판)만 싣는다. 라운드와 판정 수처럼 계속 바뀌는 값은 `trpg/table` 에 둔다. 그래야 §5.1 출력이 판이 열리고 끝날 때만 바뀐다. 호스트는 `observed_at` 말고 행의 모든 칸을 견줘 바뀐 출력을 고른다(`lib/lane_addon/lane_addon_types.ml:283-297`).
+  - 진행 중인 캠페인의 행에는 열 때 정해지는 칸(번호, 전제, 목표, 룰셋, 다음 판)만 싣는다. 라운드, 판정 수, 목표 칸과 위험 칸처럼 계속 바뀌는 값은 `trpg/table` 에 둔다. 그래야 §5.1 출력이 판이 열리고 끝날 때만 바뀐다. 호스트는 `observed_at` 말고 행의 모든 칸을 견줘 바뀐 출력을 고른다(`lib/lane_addon/lane_addon_types.ml:283-297`).
 
 ## 5. 다음 판
 
@@ -341,7 +337,7 @@ wake = "now"
 |---|---|
 | 열기 요청의 받기와 거절 | 기록 한 줄 쓰기가 원자적으로 끝난다 |
 | 끝난 뒤 쓰기의 거절 | 워커는 요청을 하나씩 처리한다. 새 번호를 정하는 동안 다른 쓰기가 끼지 않는다 |
-| 점수 공식과 그 성질 | 낭독 모델이 목표를 옳게 판정한다 |
+| 점수 공식과 그 성질 | 칸이 정하는 끝(선택지 RFC §8 의 `decided`)은 `proofs/trpg_rules/` 가 보인다 |
 | 다음 판 판정 | 겜마가 `opens_next` 를 읽고 지시문대로 연다 |
 | 결과 갈래가 닫혀 있다 | 폴더 번호를 읽는 일(§2.1)이 모델의 번호와 같다 |
 
@@ -356,11 +352,12 @@ wake = "now"
 
 Add-on 을 OCaml 로 옮기면 대조표 대신 워커가 추출한 함수를 바로 부른다.
 
-## 7. 판 올리기
+## 7. 운영에 올리기
 
-- `Fresh state required`: Add-on 은 옛 `log.jsonl` 을 읽지 않는다. 판을 올린 Add-on 은 캠페인 없이(`Empty`) 시작한다.
+- `Fresh state required`: Add-on 은 옛 `log.jsonl` 을 읽지 않는다. 운영에 올린 Add-on 은 캠페인 없이(`Empty`) 시작한다.
 - 운영자가 한 번 할 일: 이미 만든 겜마 그룹의 지시문을 새 지시문으로 바꾼다. 템플릿은 이미 있는 그룹을 그대로 쓰므로(`lib/patchbay_templates.mli:9-12`) 판을 올려도 저장된 지시문은 바뀌지 않는다. 안내서에 이 단계를 적는다.
 - 룰셋 파일에 `points` 가 생긴다. 그래서 룰셋 리더와 룰셋 대조 시험(`scripts/ci/tests/test_rocq_trpg_rules.py`)이 같이 바뀐다. 룰셋 Rocq 모델은 법칙이 읽는 칸만 두므로 바뀌지 않는다.
+- 패키지는 이 RFC 층 2·3 과 선택지 RFC 층 2·3 이 모두 main 에 들어간 뒤 운영에 한 번 올린다. 두 RFC 모두 기록 모양이나 룰셋 파일을 바꾸므로, 기록 모양이 바뀌는 때를 한 번으로 모은다.
 - 안내서의 「새 캠페인으로 다시 하기」 절은 「Open 으로 바로 연다」로 바꾼다. 파일을 옮기라는 단계는 지운다.
 
 ## 8. 측정
@@ -380,11 +377,11 @@ Add-on 을 OCaml 로 옮기면 대조표 대신 워커가 추출한 함수를 �
 | 층 | 내용 | 바뀌는 곳 |
 |---|---|---|
 | 1 | Rocq 모델, 법칙, 추출 | `proofs/trpg_campaigns/`, 증명 목록 |
-| 2 | 캠페인 폴더, 이어서 받기, 끝 합타입, 목표와 `then`, 낭독 `story`, id, 접기의 `ended` 뒤 거절, 대조 시험 | `addons/trpg-table/`, `scripts/ci/` |
+| 2 | 캠페인 폴더, 이어서 받기, 끝 합타입, 목표와 `then`, id, 접기의 `ended` 뒤 거절, 대조 시험 | `addons/trpg-table/`, `scripts/ci/` |
 | 3 | 결산, `points`, `opens_next`, **Then** 동작, 화면의 목록과 카드, `trpg_table` 의 `campaigns`, `trpg/campaigns` 행 | `addons/trpg-table/`, 룰셋 대조 시험 |
 | 4 | `campaigns` 출력, 프리셋 케이블, 겜마 지시문, `trpg_open` 설명, 안내서 | `addons/trpg-table/`, `config/patch-templates/preset-trpg-table/`, `docs/guides/trpg-table.md` |
 
-- 층 2 가 나가면 운영 Add-on 은 캠페인 없이(`Empty`) 다시 시작한다.
+- 패키지를 운영에 올리면(§7) 운영 Add-on 은 캠페인 없이(`Empty`) 다시 시작한다.
 - 층 4 가 나가고 운영자가 겜마 지시문을 바꿔야 겜마가 스스로 연다. 그 사이에는 운영자의 Open 이나 겜마에게 보낸 말로 연다.
 - 룰셋 RFC 의 남은 층(두 번째 룰셋, 그림)은 이 RFC 다음에 간다.
 
@@ -396,7 +393,7 @@ Add-on 을 OCaml 로 옮기면 대조표 대신 워커가 추출한 함수를 �
 
 ## 11. 열린 질문
 
-1. 목표를 꼭 적게 할지. 이 RFC 는 꼭 적게 한다. 목표가 없으면 결과가 `GoalMet`·`GoalMissed` 가 될 수 없다.
+1. 목표를 꼭 적게 할지. 이 RFC 는 꼭 적게 한다. 목표 칸은 Add-on 이 세지만, 무엇을 향해 가는지는 목표 글이 정한다. 낭독 모델은 장면과 선택지를 그 목표에 맞춰 쓴다. 목표 글이 없으면 칸이 차도 무엇을 이뤘는지 말할 수 없다.
 2. `then` 이 없을 때의 값. 이 RFC 는 비용이 덜 드는 `stop` 으로 둔다.
 3. `basic` 룰셋의 `points` 값(100, 5, 20)
 4. `trpg_table` 과 `trpg/campaigns` 에 싣는 결산 수(처음 값 5)

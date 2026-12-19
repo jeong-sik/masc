@@ -10813,6 +10813,20 @@ let runtime_transport_typ =
          (fun v -> Schema.enum_value (runtime_transport_name v) ~value:v)
          Runtime_resolved_view.all_of_transport)
 
+(* How an exact lane calls a runtime its [slots] names. The api format
+   decides it, not [transport]: an endpoint or a command says how the
+   process is reached, not which exact path answers. *)
+let exact_slot_kind_name = function
+  | Runtime_resolved_view.Exact_http -> "HTTP"
+  | Runtime_resolved_view.Exact_cli -> "CLI"
+
+let exact_slot_kind_typ =
+  Schema.enum "ExactSlotKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (exact_slot_kind_name v) ~value:v)
+         Runtime_resolved_view.all_of_exact_slot_kind)
+
 let runtime_credential_state_name = function
   | Runtime_credential_state.Configured -> "CONFIGURED"
   | Runtime_credential_state.Not_required -> "NOT_REQUIRED"
@@ -11096,6 +11110,10 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null runtime_transport_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.transport)
+      ; Schema.field "exactSlotKind"
+          ~typ:(Schema.non_null exact_slot_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.exact_slot_kind)
       ; Schema.field "isLocal"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]

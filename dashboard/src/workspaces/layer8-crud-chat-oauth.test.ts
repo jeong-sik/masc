@@ -398,6 +398,8 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
           runtimes: [
             { id: 'ollama_cloud.deepseek-flash', provider: 'ollama_cloud', model: 'deepseek-flash' },
             { id: 'deepseek.deepseek-pro', provider: 'deepseek', model: 'deepseek-pro' },
+            { id: 'claude_code_a.claude-sonnet', provider: 'claude_code_a', model: 'claude-sonnet', exact_slot_kind: 'cli' },
+            { id: 'claude_code_b.claude-sonnet', provider: 'claude_code_b', model: 'claude-sonnet', exact_slot_kind: 'cli' },
           ],
           assignments: [],
         }))
@@ -448,6 +450,21 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
     const laneSlots = (row: string) =>
       [...container.querySelectorAll(`[data-lane-row="${row}"] [data-lane-slot]`)].map((e) => e.getAttribute('data-lane-slot'))
     expect(laneSlots('exact_output:verifier_exact')).toEqual(['glm-coding.glm-5', 'ollama_cloud.deepseek-flash', 'claude_code_a.claude-sonnet', 'claude_code_b.claude-sonnet'])
+    // Each slot's kind is the one the server states for its runtime, not its
+    // place in the list; an id the resolved runtimes do not carry shows none,
+    // and a Keeper lane's candidates show none.
+    const slotKinds = (row: string) =>
+      [...container.querySelectorAll(`[data-lane-row="${row}"] [data-lane-slot]`)].map((e) => [
+        e.getAttribute('data-lane-slot'),
+        e.querySelector('[data-exact-slot-kind]')?.getAttribute('data-exact-slot-kind') ?? null,
+      ])
+    await vi.waitFor(() => expect(slotKinds('exact_output:verifier_exact')).toEqual([
+      ['glm-coding.glm-5', null],
+      ['ollama_cloud.deepseek-flash', 'http'],
+      ['claude_code_a.claude-sonnet', 'cli'],
+      ['claude_code_b.claude-sonnet', 'cli'],
+    ]))
+    expect(container.querySelectorAll('[data-lane-row="failover:coding"] [data-exact-slot-kind]')).toHaveLength(0)
 
     // Edit 'coding' lane -> move second candidate UP -> Preview Diff -> CAS Save
     const editBtn = container.querySelector('[data-lane-row="failover:coding"] button') as HTMLButtonElement

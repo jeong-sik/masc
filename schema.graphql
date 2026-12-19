@@ -1524,6 +1524,11 @@ type EvidenceUnresolvable {
   text: String!
 }
 
+enum ExactSlotKind {
+  HTTP
+  CLI
+}
+
 type FdObservation {
   processExhaustionTotal: Int!
   systemExhaustionTotal: Int!
@@ -6883,6 +6888,7 @@ type RuntimeResolvedRuntime {
   modelTableId: String!
   declaredReasoningEffort: String
   transport: RuntimeTransport!
+  exactSlotKind: ExactSlotKind!
   isLocal: Boolean!
   credentialState: RuntimeCredentialState!
   supportsImageInput: Boolean!

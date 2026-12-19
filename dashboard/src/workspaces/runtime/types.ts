@@ -182,6 +182,10 @@ export interface RuntimeMediaCapabilities {
   readonly imageOutput: boolean
 }
 
+/** How an exact lane calls a runtime one of its `slots` names: the server
+ *  decides it from the runtime table's api format. */
+export type ExactSlotKind = 'http' | 'cli'
+
 export interface RuntimeResolution {
   readonly id: string
   /** Provider display name: prose for people, not a key. */
@@ -213,6 +217,8 @@ export interface RuntimeResolution {
   readonly failed_attempt?: RuntimeFailedAttempt | null
   readonly standing: RuntimeStanding
   readonly last_success: RuntimeLastSuccess | null
+  /** Absent when the payload did not say; a lane then shows no kind for it. */
+  readonly exact_slot_kind?: ExactSlotKind
 }
 
 export type RuntimeLaneOrder = 'fixed' | 'spread_by_keeper'

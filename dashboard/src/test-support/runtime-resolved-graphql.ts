@@ -124,6 +124,9 @@ function toGqlRuntime(
     // common case: a model no `efforts` list expands is its own table. A test
     // about expanded ids sets it.
     modelTableId: String(r.modelTableId ?? r.model_table_id ?? r.model ?? ''),
+    // The common case again: an Agent Core runtime is an HTTP slot. A test
+    // about official clients sets `exact_slot_kind: 'cli'`.
+    exactSlotKind: upperEnum(r.exactSlotKind ?? r.exact_slot_kind, 'HTTP'),
     effectiveMaxContext: Number(r.effectiveMaxContext ?? r.effective_max_context ?? 128_000),
     maxContextSource: String(r.maxContextSource ?? r.max_context_source ?? 'capability'),
     maxOutputTokens: r.maxOutputTokens ?? r.max_output_tokens ?? null,

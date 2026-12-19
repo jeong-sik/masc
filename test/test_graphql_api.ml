@@ -2697,6 +2697,7 @@ let test_runtime_resolved_query () =
                 model
                 declaredReasoningEffort
                 transport
+                exactSlotKind
                 isLocal
                 credentialState
                 supportsImageInput
@@ -2769,6 +2770,8 @@ let test_runtime_resolved_query () =
           in
           Alcotest.(check string) (r.runtime_id ^ " transport") "CLI"
             (row |> member "transport" |> to_string);
+          Alcotest.(check string) (r.runtime_id ^ " exactSlotKind: an official client is a CLI slot") "CLI"
+            (row |> member "exactSlotKind" |> to_string);
           Alcotest.(check string) (r.runtime_id ^ " credentialState")
             (String.uppercase_ascii (Runtime_credential_state.to_wire r.credential_state))
             (row |> member "credentialState" |> to_string);

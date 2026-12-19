@@ -100,9 +100,10 @@ let record tracker ~peer ~port ~now =
       end
     | Some held ->
       let recent = last length (List.filter (fun (_, at) -> now -. at <= tracker.window) (knocks held) @ [ (port, now) ]) in
-      (* Every knock kept is at most the window before now, so the span
-         from the first to now is too: Python's span test always held. *)
-      if List.length recent = length && List.equal Int.equal (ports_of recent) sequence then (forget peer tracker, true)
+      (* Equal ports mean equal length, Python's first test. Every knock
+         kept is at most the window before now, so the span from the first
+         to now is too: Python's span test always held. *)
+      if List.equal Int.equal (ports_of recent) sequence then (forget peer tracker, true)
       else begin
         let rec keep size =
           if size < 1 then []

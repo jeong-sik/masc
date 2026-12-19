@@ -506,6 +506,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "transport.sse_connect_window_s", "60.1234567"
         ; "maintenance.full_health_refresh_timeout_sec", "20.1234567"
         ; "maintenance.schedule_runner_interval_sec", "15.1234567"
+        ; "one_password.read_timeout_sec", "15.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -572,6 +573,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_sandbox.Runtime.microvm_remove_timeout_sec ());
       exact "startup watchdog limit" 240.1234567
         (Env_config_runtime.Transport.startup_stall_sec ());
+      exact "1Password read timeout" 15.1234567
+        (Env_config_secret_refs.read_timeout_sec ());
       exact "session age" 3600.1234567 (Env_config_runtime.Session.max_age_seconds ());
       exact "SSE grace period" 3600.1234567
         (Env_config_runtime.Session.sse_grace_period_seconds ());

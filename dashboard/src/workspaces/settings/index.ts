@@ -461,6 +461,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (!preview || !dryRunResult?.changed || busy) return
     const startEpoch = currentSessionEpoch()
     const requestTarget = preview.target
+    // The drafts this save writes, by identity: an edit made while it runs
+    // (after leaving and coming back) is a new draft and keeps waiting.
+    const sent = new Set<FieldDraft>(preview.changes)
     setBusy('apply')
     setFailure(null)
     setCasConflict(null)
@@ -473,7 +476,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     })
     // The written edits stop waiting even when this screen has gone: they
     // are in the file now, and coming back must not offer them again.
-    if (res.ok && isEpochCurrent(startEpoch)) forgetSettingsDrafts(requestTarget)
+    if (res.ok && isEpochCurrent(startEpoch)) {
+      updateSettingsDrafts(requestTarget, (prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([, draft]) => !sent.has(draft))))
+    }
     if (!mountedRef.current || activeTargetRef.current !== requestTarget || !isEpochCurrent(startEpoch)) return
     setBusy(null)
 
@@ -1328,7 +1334,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         `}
 
         <${SettingsSaveBar}
-          count=${drafts.length}
+          count=${adminLocked ? 0 : drafts.length}
           busy=${busy}
           blocked=${stagedCount === 0 || hasInvalidNumber || !schemaData}
           previewButtonRef=${previewButton}

@@ -312,6 +312,64 @@ describe('workspaces/settings', () => {
     expect(leave.defaultPrevented).toBe(true)
   })
 
+  // A save that is still running when the screen goes and comes back forgets
+  // only what it wrote: an edit made meanwhile keeps waiting.
+  it('keeps an edit made while a save runs after the screen comes back', async () => {
+    let finishApply!: () => void
+    const applying = new Promise<void>((done) => { finishApply = done })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
+      }
+      if (url === '/api/v1/config/patch' && init?.method === 'POST') {
+        const dryRun = (JSON.parse(String(init.body)) as { dry_run: boolean }).dry_run
+        if (!dryRun) await applying
+        return jsonResponse({
+          schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_005,
+          data: {
+            applied: !dryRun, dry_run: dryRun, target: 'runtime', changed: true,
+            before_sha256: 'sha256-initial-11111111', new_sha256: 'sha256-updated-22222222',
+            snapshot_id: dryRun ? null : 'snap-1', reload_scope: 'hot_reload',
+            unified_diff: '', diff_hunks: [], validation_warnings: [],
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const screen = html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    const logLevel = () => vi.waitFor(() => {
+      const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    render(screen, { container })
+    const first = await logLevel()
+    first.value = 'debug'
+    first.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushUi(20)
+    Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button'))
+      .find((b) => b.textContent?.includes('바뀌는 것 보기'))!.click()
+    const save = await vi.waitFor(() => {
+      const button = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-dry-run-panel"] button'))
+        .find((b) => b.textContent?.trim() === '저장')
+      expect(button).toBeDefined()
+      return button!
+    })
+    save.click()
+    await vi.waitFor(() => expect(first.disabled).toBe(true))
+
+    render(null, { container })
+    render(screen, { container })
+    const again = await logLevel()
+    again.value = 'error'
+    again.dispatchEvent(new Event('change', { bubbles: true }))
+    finishApply()
+    await flushUi(40)
+
+    expect(container.querySelector('[data-testid="settings-save-bar"]')?.textContent).toContain('저장하지 않은 변경 1개')
+  })
+
   it('rejects incomplete receipts and keeps cleared numeric fields out of the patch', async () => {
     const patchBodies: Record<string, unknown>[] = []
     const numberField = {

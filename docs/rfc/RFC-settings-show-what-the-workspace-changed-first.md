@@ -153,6 +153,10 @@ type value_state =
 ### 3.4 단위와 그림 (서버·대시보드, 층 4)
 
 - 레지스트리 행(`Keeper_runtime_setting_registry.setting`)에 숫자 단위를 필수 인자로 더한다. 행을 만드는 함수가 모두 받으므로 빠진 행은 컴파일되지 않는다.
+  단위는 `value_kind` 안에 든다: `Integer of Number_unit.t | Float of Number_unit.t`. `value_kind` 는 이미 필수 인자라 숫자 행 97개가 모두 단위를 적는다.
+  `Number_unit` 은 `shared_types` 에 있고 `Config_field_kind` 의 숫자 칸도 같은 타입을 쓴다. 스키마 행이 없는 키의 숫자만 `None` 이다.
+  초는 둘로 나눈다. `Seconds` 는 한 번 기다리거나 버티는 시간(시간 제한, 수명), `Seconds_between` 은 되풀이되는 일 사이 간격이다. 눈금 그림은 `Seconds_between` 에만 붙는다.
+  REST 는 `"unit": "seconds_between"`, GraphQL 은 `numberUnit: ConfigNumberUnit` 이다.
 - 대시보드는 단위로 그림을 고른다. 초 단위 간격은 「1시간 동안 깨어나는 때」 눈금, 바이트는 MiB·GiB, 범위가 있는 숫자는 기본값 표시가 있는 슬라이더다.
 
 ### 3.5 참고한 제품

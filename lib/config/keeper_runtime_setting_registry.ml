@@ -1,7 +1,9 @@
+module Number_unit = Shared_types.Number_unit
+
 type value_kind =
   | Boolean
-  | Integer
-  | Float
+  | Integer of Shared_types.Number_unit.t
+  | Float of Shared_types.Number_unit.t
   | String
 
 type value_range =
@@ -202,8 +204,8 @@ let default_display row =
   | Shipped key ->
     (match row.value_kind with
      | Boolean -> display_bool (Shipped_runtime_toml.bool key)
-     | Integer -> display_int (Shipped_runtime_toml.int key)
-     | Float -> display_file_float (Shipped_runtime_toml.float key)
+     | Integer _ -> display_int (Shipped_runtime_toml.int key)
+     | Float _ -> display_file_float (Shipped_runtime_toml.float key)
      | String -> Shipped_runtime_toml.string key)
 ;;
 
@@ -261,7 +263,7 @@ let all =
                 (Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec ())))
       ~env_name:Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec_env
       ~toml_key:Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Keeper_msg_async submit lane" ]
       ~category:Turn
       "Seconds a submit waits for its lane before reporting it unavailable"
@@ -274,7 +276,7 @@ let all =
                 (Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec ())))
       ~env_name:Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec_env
       ~toml_key:Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Server_bootstrap_loops lifecycle-listener retry" ]
       ~category:Bootstrap
       "Keeper lifecycle-listener retry interval in seconds"
@@ -318,7 +320,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperKeepalive.interval_sec ())))
       ~env_name:Env_config_keeper.KeeperKeepalive.interval_sec_env
       ~toml_key:Env_config_keeper.KeeperKeepalive.interval_sec_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Seconds_between)
       ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Keeper heartbeat cycle interval in seconds"
@@ -331,7 +333,7 @@ let all =
                 (Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())))
       ~env_name:Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec_env
       ~toml_key:Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Env_config_keeper.KeeperKeepalive"
         ; "Keeper_heartbeat_loop"
@@ -346,7 +348,7 @@ let all =
            (fun () -> display_int (Env_config_keeper.KeeperKeepalive.stall_retry_max ())))
       ~env_name:Env_config_keeper.KeeperKeepalive.stall_retry_max_env
       ~toml_key:Env_config_keeper.KeeperKeepalive.stall_retry_max_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:
         [ "Env_config_keeper.KeeperKeepalive"
         ; "Keeper_heartbeat_loop"
@@ -359,7 +361,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperRuntime.snapshot_sec ())))
       ~env_name:Env_config_keeper.KeeperRuntime.snapshot_sec_env
       ~toml_key:Env_config_keeper.KeeperRuntime.snapshot_sec_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Seconds_between)
       ~consumers:[ "Env_config_keeper.KeeperRuntime"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Keepalive snapshot interval in seconds"
@@ -376,7 +378,7 @@ let all =
       ~effective:(Reader (fun () -> display_file_float (Env_config_keeper.KeeperKeepalive.sleep_chunk_sec ())))
       ~env_name:Env_config_keeper.KeeperKeepalive.sleep_chunk_sec_env
       ~toml_key:Env_config_keeper.KeeperKeepalive.sleep_chunk_sec_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Interruptible heartbeat sleep chunk in seconds"
@@ -392,7 +394,7 @@ let all =
               display_file_float (Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ())))
       ~env_name:Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec_env
       ~toml_key:Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Env_config_keeper.KeeperKeepalive"
         ; "Keeper_runtime_failure_route"
@@ -447,7 +449,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperWireCapture.retention_days ())))
       ~env_name:Env_config_keeper.KeeperWireCapture.retention_days_env
       ~toml_key:Env_config_keeper.KeeperWireCapture.retention_days_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Days)
       ~consumers:[ "Env_config_keeper.KeeperWireCapture"; "Keeper wire capture retention" ]
       ~category:Diagnostics
       "Wire-capture retention in days"
@@ -456,7 +458,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperWireCapture.max_bytes ())))
       ~env_name:Env_config_keeper.KeeperWireCapture.max_bytes_env
       ~toml_key:Env_config_keeper.KeeperWireCapture.max_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Env_config_keeper.KeeperWireCapture"; "Keeper wire capture retention" ]
       ~category:Diagnostics
       "Maximum active and retained wire-capture bytes"
@@ -486,7 +488,7 @@ let all =
               display_file_float (Env_config_runtime.Process_memory_log.interval_sec ())))
       ~env_name:Env_config_runtime.Process_memory_log.interval_env
       ~toml_key:Env_config_runtime.Process_memory_log.interval_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:
         [ "Server_runtime_bootstrap.initialize_owner_state_blocking"; "Server_memory_log.run" ]
       ~category:Diagnostics
@@ -499,7 +501,7 @@ let all =
               display_file_float (Env_config_runtime_services.Operator.cache_ttl_sec ())))
       ~env_name:Env_config_runtime_services.Operator.cache_ttl_env
       ~toml_key:Env_config_runtime_services.Operator.cache_ttl_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Operator_control_snapshot"; "Operator_control_snapshot_cache.max_wait_sec" ]
       ~category:Operator
@@ -513,7 +515,7 @@ let all =
                 (Env_config_runtime_services.Operator.cache_stale_grace_factor ())))
       ~env_name:Env_config_runtime_services.Operator.cache_stale_grace_factor_env
       ~toml_key:Env_config_runtime_services.Operator.cache_stale_grace_factor_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Multiple)
       ~consumers:[ "Operator_control_snapshot_cache" ]
       ~category:Operator
       "Multiple of the TTL a stale operator snapshot is served while it is recomputed"
@@ -538,7 +540,7 @@ let all =
                 (Option.value ~default:0 (Env_config_runtime.Executor.domain_count_override ()))))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Executor_domain_count)
       ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Executor_domain_count)
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Env_config_runtime.Executor"; "Server_runtime_bootstrap" ]
       ~category:Operator
       "Executor domain count override; 0 keeps the host-aware recommendation"
@@ -556,7 +558,7 @@ let all =
               display_int applied))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Gc_space_overhead)
       ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Gc_space_overhead)
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Percent)
       ~consumers:[ "Env_config_runtime.Server_gc"; "Server_runtime_bootstrap" ]
       ~category:Operator
       "OCaml GC space_overhead the server sets at boot when OCAMLRUNPARAM is unset"
@@ -566,7 +568,7 @@ let all =
         (Reader (fun () -> display_int (Env_config_runtime.Workspace_file.max_read_bytes_live ())))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Workspace_file_max_read_bytes)
       ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Workspace_file_max_read_bytes)
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Env_config_runtime.Workspace_file"; "Server_routes_http_routes_workspace" ]
       ~category:Operator
       "Maximum bytes the IDE workspace file endpoint serves in one response"
@@ -579,7 +581,7 @@ let all =
                 (Env_config_runtime_services.Host_pressure.fd_poll_interval_sec ())))
       ~env_name:Env_config_runtime_services.Host_pressure.fd_poll_interval_env
       ~toml_key:Env_config_runtime_services.Host_pressure.fd_poll_interval_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Host_fd_pressure_poller.start" ]
       ~category:Host_pressure
       "Seconds between reads of the host fd pressure state file"
@@ -592,7 +594,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperTurn.batch_limit ())))
       ~env_name:Env_config_keeper.KeeperTurn.batch_limit_env
       ~toml_key:Env_config_keeper.KeeperTurn.batch_limit_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Keeper_config.keeper_batch_limit"; "Keeper unified turn" ]
       ~category:Turn
       "Maximum batch size processed by one keeper cycle"
@@ -605,7 +607,7 @@ let all =
       ~effective:(Reader (fun () -> display_file_float (Env_config_keeper.KeeperTurn.temperature ())))
       ~env_name:Env_config_keeper.KeeperTurn.temperature_env
       ~toml_key:Env_config_keeper.KeeperTurn.temperature_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Plain)
       ~consumers:[ "Keeper_config.keeper_unified_temperature"; "Runtime_inference" ]
       ~category:Turn
       "Fallback sampling temperature for keeper turns"
@@ -616,7 +618,7 @@ let all =
            (fun () -> display_int (Env_config_keeper.KeeperTurn.compaction_anchor_max_bytes ())))
       ~env_name:Env_config_keeper.KeeperTurn.compaction_anchor_max_bytes_env
       ~toml_key:Env_config_keeper.KeeperTurn.compaction_anchor_max_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Keeper_compaction.effective_anchor_budget" ]
       ~category:Turn
       "Largest compaction anchor a Keeper prompt carries, in bytes"
@@ -650,7 +652,7 @@ let all =
                   Env_config_keeper.KeeperKeepalive.stream_idle_failsafe_floor_sec)))
       ~env_name:Env_config_keeper.KeeperKeepalive.stream_idle_timeout_env_key
       ~exposure:(Toml_only "turn.stream_idle_timeout_sec")
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~default:
         (Printf.sprintf
            "(failsafe %g)"
@@ -674,7 +676,7 @@ let all =
                   Env_config_keeper.KeeperKeepalive.first_event_failsafe_floor_sec)))
       ~env_name:Env_config_keeper.KeeperKeepalive.first_event_timeout_env_key
       ~exposure:(Toml_only "turn.first_event_timeout_sec")
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~default:
         (Printf.sprintf
            "(failsafe %g)"
@@ -698,7 +700,7 @@ let all =
                   Env_config_keeper.KeeperKeepalive.provider_call_deadline_failsafe_floor_sec)))
       ~env_name:Env_config_keeper.KeeperKeepalive.provider_call_deadline_env_key
       ~exposure:(Toml_only "turn.provider_call_deadline_sec")
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~default:
         (Printf.sprintf
            "(failsafe %g)"
@@ -720,7 +722,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperAdmissionBounds.max_events ())))
       ~env_name:Env_config_keeper.KeeperAdmissionBounds.max_events_env_key
       ~toml_key:Env_config_keeper.KeeperAdmissionBounds.max_events_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:
         [ "Env_config_keeper.KeeperAdmissionBounds"
         ; "Keeper_heartbeat_stimulus_intake ready_batch"
@@ -734,7 +736,7 @@ let all =
            (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_exchanges ())))
       ~env_name:Env_config_keeper.KeeperSlackGuests.history_exchanges_env_key
       ~toml_key:Env_config_keeper.KeeperSlackGuests.history_exchanges_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
       ~category:Turn
       "Newest exchanges of a Slack guest conversation one guest walk receives"
@@ -745,7 +747,7 @@ let all =
            (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_bytes ())))
       ~env_name:Env_config_keeper.KeeperSlackGuests.history_bytes_env_key
       ~toml_key:Env_config_keeper.KeeperSlackGuests.history_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
       ~category:Turn
       "Bytes of a Slack guest conversation's newest exchanges one guest walk receives"
@@ -757,7 +759,7 @@ let all =
               display_int (Env_config_keeper.KeeperSlackGuests.max_concurrent_walks ())))
       ~env_name:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_env_key
       ~toml_key:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Slack guest walk runner" ]
       ~category:Turn
       "Slack guest walks that run at once in this server"
@@ -767,7 +769,7 @@ let all =
         (Reader (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.max_concurrent ())))
       ~env_name:Env_config_keeper.KeeperPatchWalks.max_concurrent_env_key
       ~toml_key:Env_config_keeper.KeeperPatchWalks.max_concurrent_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Keeper_patch_walk_run.pool" ]
       ~category:Turn
       "Patch walks that run at once in this server"
@@ -778,7 +780,7 @@ let all =
            (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.answer_retention_days ())))
       ~env_name:Env_config_keeper.KeeperPatchWalks.answer_retention_days_env_key
       ~toml_key:Env_config_keeper.KeeperPatchWalks.answer_retention_days_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Days)
       ~consumers:[ "Patch walk answer store" ]
       ~category:Turn
       "Days a patch walk's stored answer is kept"
@@ -795,7 +797,7 @@ let all =
                 (Env_config_keeper.KeeperKeepalive.body_timeout_sec_override ())))
       ~env_name:Env_config_keeper.KeeperKeepalive.body_timeout_env_key
       ~exposure:(Toml_and_env Env_config_keeper.KeeperKeepalive.body_timeout_toml_key)
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~default:"(none)"
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context sync body reader" ]
       ~category:Turn
@@ -808,7 +810,7 @@ let all =
               display_file_float (Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec ())))
       ~env_name:Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec_env
       ~toml_key:Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Keeper_crash_persistence drain fiber" ]
       ~category:Turn
       "Crash persistence drain interval in seconds"
@@ -817,7 +819,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperProactive.stage_timing_ring_size ())))
       ~env_name:Env_config_keeper.KeeperProactive.stage_timing_ring_size_env
       ~toml_key:Env_config_keeper.KeeperProactive.stage_timing_ring_size_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Keeper proactive stage timing" ]
       ~category:Turn
       "Stage timing telemetry ring capacity"
@@ -828,7 +830,7 @@ let all =
       ~effective:(Reader (fun () -> display_file_float (Env_config_keeper.KeeperSupervisor.sweep_interval_sec ())))
       ~env_name:Env_config_keeper.KeeperSupervisor.sweep_interval_env
       ~toml_key:Env_config_keeper.KeeperSupervisor.sweep_interval_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Env_config_keeper_supervisor"; "Keeper_supervisor" ]
       ~category:Supervisor
       "Supervisor sweep interval in seconds"
@@ -837,7 +839,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMetrics.max_file_bytes ())))
       ~env_name:Env_config_keeper.KeeperMetrics.max_file_bytes_env
       ~toml_key:Env_config_keeper.KeeperMetrics.max_file_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Env_config_keeper.KeeperMetrics"; "Keeper_types_support.append_jsonl_line" ]
       ~category:Metrics
       "Auxiliary Keeper JSONL log size before rotation (bytes; 0 disables)"
@@ -846,7 +848,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMetrics.max_rotated_files ())))
       ~env_name:Env_config_keeper.KeeperMetrics.max_rotated_files_env
       ~toml_key:Env_config_keeper.KeeperMetrics.max_rotated_files_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Env_config_keeper.KeeperMetrics"; "Keeper_types_support.append_jsonl_line" ]
       ~category:Metrics
       "Auxiliary Keeper JSONL log backups retained (0 discards old versions)"
@@ -855,7 +857,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMetrics.store_max_bytes ())))
       ~env_name:Env_config_keeper.KeeperMetrics.store_max_bytes_env
       ~toml_key:Env_config_keeper.KeeperMetrics.store_max_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Keeper_types_support.keeper_metrics_storage"; "Keeper_metrics_storage" ]
       ~category:Metrics
       "Date-sharded Keeper metric byte target (0 keeps all; oldest completed files pruned)"
@@ -872,7 +874,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.facts_max_bytes ())))
       ~env_name:Env_config_keeper.KeeperMemoryOs.facts_max_bytes_env_key
       ~toml_key:Env_config_keeper.KeeperMemoryOs.facts_max_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory commits" ]
       ~category:Memory
       "Rendered current facts size in bytes that triggers a Keeper memory molt"
@@ -906,7 +908,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperVision.max_image_bytes ())))
       ~env_name:Env_config_keeper.KeeperVision.max_image_bytes_env
       ~toml_key:Env_config_keeper.KeeperVision.max_image_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Keeper vision tool" ]
       ~category:Media
       "Maximum image bytes accepted by the vision tool"
@@ -915,7 +917,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperVision.max_output_tokens ())))
       ~env_name:Env_config_keeper.KeeperVision.max_output_tokens_env
       ~toml_key:Env_config_keeper.KeeperVision.max_output_tokens_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Tokens)
       ~consumers:[ "Keeper vision tool" ]
       ~category:Media
       "Output-token budget for the vision tool, shared by reasoning and answer"
@@ -927,7 +929,7 @@ let all =
               display_file_float (Env_config_keeper.KeeperVision.candidate_backoff_base_sec ())))
       ~env_name:Env_config_keeper.KeeperVision.candidate_backoff_base_sec_env
       ~toml_key:Env_config_keeper.KeeperVision.candidate_backoff_base_sec_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Keeper vision runtime failover" ]
       ~category:Media
       "Base delay between vision runtime candidates"
@@ -939,7 +941,7 @@ let all =
               display_file_float (Env_config_keeper.KeeperVision.candidate_backoff_max_sec ())))
       ~env_name:Env_config_keeper.KeeperVision.candidate_backoff_max_sec_env
       ~toml_key:Env_config_keeper.KeeperVision.candidate_backoff_max_sec_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Keeper vision runtime failover" ]
       ~category:Media
       "Maximum delay between vision runtime candidates"
@@ -948,7 +950,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperVision.max_dimension ())))
       ~env_name:Env_config_keeper.KeeperVision.max_dimension_env
       ~toml_key:Env_config_keeper.KeeperVision.max_dimension_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Pixels)
       ~consumers:[ "Keeper_vision_downscale" ]
       ~category:Media
       "Maximum image dimension (longest edge) sent to vision models before downscaling"
@@ -957,7 +959,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperGeneratedMedia.max_bytes ())))
       ~env_name:Env_config_keeper.KeeperGeneratedMedia.max_bytes_env
       ~toml_key:Env_config_keeper.KeeperGeneratedMedia.max_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Keeper generated-media store (Attachment_store)" ]
       ~category:Media
       "Maximum bytes accepted for one generated-media artifact"
@@ -966,7 +968,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperPeerArtifact.max_bytes ())))
       ~env_name:Env_config_keeper.KeeperPeerArtifact.max_bytes_env
       ~toml_key:Env_config_keeper.KeeperPeerArtifact.max_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Keeper peer artifact export" ]
       ~category:Media
       "Maximum bytes a Keeper may hand to a peer as one exported artifact"
@@ -1032,7 +1034,7 @@ let all =
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.ping_interval_sec ())))
       ~env_name:Env_config_slack.ping_interval_store_name
       ~toml_key:Env_config_slack.ping_interval_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Slack_socket_client Socket Mode connections" ]
       ~category:Transport
       "Seconds between WebSocket Pings on each Slack Socket Mode connection; a ping interval with no frame from Slack reconnects"
@@ -1041,7 +1043,7 @@ let all =
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.download_deadline_sec ())))
       ~env_name:Env_config_slack.download_deadline_store_name
       ~toml_key:Env_config_slack.download_deadline_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Server_slack_inbound_files files of an inbound Slack message" ]
       ~category:Transport
       "Seconds all the files of one inbound Slack message may take to be described and downloaded"
@@ -1050,7 +1052,7 @@ let all =
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.upload_timeout_sec ())))
       ~env_name:Env_config_slack.upload_timeout_store_name
       ~toml_key:Env_config_slack.upload_timeout_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Keeper_chat_slack files of a Keeper's reply"
         ; "Keeper_tool_in_process_runtime files a Keeper posts to Slack"
@@ -1062,7 +1064,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_concurrent_streams ())))
       ~env_name:"MASC_H2_MAX_CONCURRENT_STREAMS"
       ~toml_key:H2_response_limits.max_concurrent_streams_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:["Server_bootstrap_http H2 and Auto listeners"]
       ~category:Transport
       "Maximum peer request streams per H2 connection"
@@ -1071,7 +1073,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_pending_bytes ())))
       ~env_name:"MASC_H2_MAX_PENDING_RESPONSE_BYTES"
       ~toml_key:H2_response_limits.max_pending_bytes_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:["Http_h2_response_ledger listener payload admission"]
       ~category:Transport
       "Maximum retained application response payload bytes across one listener"
@@ -1080,7 +1082,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (H2_response_limits.initial_window_size ())))
       ~env_name:"MASC_H2_INITIAL_WINDOW_SIZE"
       ~toml_key:H2_response_limits.initial_window_size_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:["Server_bootstrap_http H2, Auto and HTTPS listeners"]
       ~category:Transport
       "Flow-control window each H2 stream starts with, in bytes"
@@ -1093,7 +1095,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.h1_read_buffer_size ())))
       ~env_name:Env_config_runtime.Transport.h1_read_buffer_size_name
       ~toml_key:Env_config_runtime.Transport.h1_read_buffer_size_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:["Server_bootstrap_http HTTP/1.1 connections on the H1, Auto and HTTPS listeners"]
       ~category:Transport
       "Bytes an HTTP/1.1 connection reads a request into; the request line and each header line must fit"
@@ -1107,7 +1109,7 @@ let all =
                | None -> "0")))
       ~env_name:Env_config_runtime.Transport.https_port_name
       ~toml_key:Env_config_runtime.Transport.https_port_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Plain)
       ~consumers:["Server_bootstrap_http TLS listener"]
       ~category:Transport
       "HTTPS listener port (TLS 1.3, ALPN h2 and http/1.1); 0 turns the listener off"
@@ -1205,7 +1207,7 @@ let all =
         (Reader (fun () -> display_file_float (Env_config_runtime.Rate_bucket.rate ())))
       ~env_name:Env_config_runtime.Rate_bucket.rate_env
       ~toml_key:Env_config_runtime.Rate_bucket.rate_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Per_second)
       ~consumers:[ "Rate_limit.create_of_config" ]
       ~category:Transport
       "Requests per second one client address may send"
@@ -1214,7 +1216,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Rate_bucket.burst ())))
       ~env_name:Env_config_runtime.Rate_bucket.burst_env
       ~toml_key:Env_config_runtime.Rate_bucket.burst_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Rate_limit.create_of_config" ]
       ~category:Transport
       "Burst capacity of one client address's bucket"
@@ -1224,7 +1226,7 @@ let all =
         (Reader (fun () -> display_file_float (Env_config_runtime.Rate_bucket.agent_rate ())))
       ~env_name:Env_config_runtime.Rate_bucket.agent_rate_env
       ~toml_key:Env_config_runtime.Rate_bucket.agent_rate_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Per_second)
       ~consumers:[ "Rate_limit.create_agent_of_config" ]
       ~category:Transport
       "Requests per second one resolved agent or token may send"
@@ -1234,7 +1236,7 @@ let all =
         (Reader (fun () -> display_int (Env_config_runtime.Rate_bucket.agent_burst ())))
       ~env_name:Env_config_runtime.Rate_bucket.agent_burst_env
       ~toml_key:Env_config_runtime.Rate_bucket.agent_burst_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Rate_limit.create_agent_of_config" ]
       ~category:Transport
       "Burst capacity of one resolved agent's or token's bucket"
@@ -1247,7 +1249,7 @@ let all =
                 (Env_config_runtime_services.RateLimit.cleanup_interval_seconds ())))
       ~env_name:Env_config_runtime_services.RateLimit.cleanup_interval_env
       ~toml_key:Env_config_runtime_services.RateLimit.cleanup_interval_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Rate_limit.start_global_cleanup_loop" ]
       ~category:Transport
       "Seconds between the passes that drop stale rate limit buckets"
@@ -1260,7 +1262,7 @@ let all =
                 (Env_config_runtime_services.RateLimit.entry_max_age_seconds ())))
       ~env_name:Env_config_runtime_services.RateLimit.entry_max_age_env
       ~toml_key:Env_config_runtime_services.RateLimit.entry_max_age_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Rate_limit.start_global_cleanup_loop" ]
       ~category:Transport
       "Seconds a rate limit bucket may sit unused before a pass drops it"
@@ -1272,7 +1274,7 @@ let all =
               display_int (Env_config_runtime_services.Maintenance.jsonl_retention_days ())))
       ~env_name:Env_config_runtime_services.Maintenance.jsonl_retention_days_env
       ~toml_key:Env_config_runtime_services.Maintenance.jsonl_retention_days_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Days)
       ~consumers:
         [ "Server_runtime_startup_maintenance.prune_jsonl_at_resolved_window"
         ; "Server_runtime_startup_maintenance.startup_sweep_orphan_hygiene"
@@ -1289,7 +1291,7 @@ let all =
                 (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ())))
       ~env_name:Env_config_runtime_services.Timeouts.maintenance_pulse_interval_env
       ~toml_key:Env_config_runtime_services.Timeouts.maintenance_pulse_interval_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:
         [ "Workspace_orphan_observation.start"
         ; "Completion_authority_agent"
@@ -1314,7 +1316,7 @@ let all =
                 (Env_config_runtime_services.Timeouts.repo_sync_interval_sec ())))
       ~env_name:Env_config_runtime_services.Timeouts.repo_sync_interval_env
       ~toml_key:Env_config_runtime_services.Timeouts.repo_sync_interval_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Server_bootstrap_maintenance repo_sync" ]
       ~category:Maintenance
       "Seconds between two passes that sync the auto_sync repositories whose own interval has passed"
@@ -1327,7 +1329,7 @@ let all =
                 (Env_config_runtime.Dashboard.full_health_refresh_timeout_sec_live ())))
       ~env_name:(Env_setting.Float_knob.env_name Env_setting.Float_knob.Full_health_refresh_timeout_sec)
       ~toml_key:(Env_setting.Float_knob.toml_key Env_setting.Float_knob.Full_health_refresh_timeout_sec)
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
       ~category:Maintenance
       "Timeout for a /health?full=1 cache refresh in seconds; floored at 1s"
@@ -1342,7 +1344,7 @@ let all =
         (Env_setting.Int_knob.env_name Env_setting.Int_knob.Full_health_critical_failure_threshold)
       ~toml_key:
         (Env_setting.Int_knob.toml_key Env_setting.Int_knob.Full_health_critical_failure_threshold)
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
       ~category:Maintenance
       "Consecutive /health?full=1 refresh failures before the critical counter fires; floored at 1"
@@ -1355,7 +1357,7 @@ let all =
                 (Env_config_runtime_services.ScheduleRunner.interval_sec_live ())))
       ~env_name:Env_config_runtime_services.ScheduleRunner.interval_env
       ~toml_key:Env_config_runtime_services.ScheduleRunner.interval_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:
         [ "Env_config_runtime_services.ScheduleRunner"
         ; "Server_schedule_runner_policy"
@@ -1370,7 +1372,7 @@ let all =
            (fun () -> display_int (Env_config_runtime_services.RateLimit.max_entries ())))
       ~env_name:Env_config_runtime_services.RateLimit.max_entries_env
       ~toml_key:Env_config_runtime_services.RateLimit.max_entries_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Rate_limit.create" ]
       ~category:Transport
       "Rate limit buckets one limiter holds at most"
@@ -1383,7 +1385,7 @@ let all =
                 (Env_config_runtime_services.RateLimit.full_entry_max_age_seconds ())))
       ~env_name:Env_config_runtime_services.RateLimit.full_entry_max_age_env
       ~toml_key:Env_config_runtime_services.RateLimit.full_entry_max_age_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Rate_limit.create" ]
       ~category:Transport
       "Seconds a rate limit bucket may sit unused before a full table drops it"
@@ -1393,7 +1395,7 @@ let all =
         (Reader (fun () -> display_int (Env_config_runtime.Tools.list_page_size ())))
       ~env_name:Env_config_runtime.Tools.list_page_size_env
       ~toml_key:Env_config_runtime.Tools.list_page_size_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Mcp_server_eio_tool_profile.page_items_with_cursor" ]
       ~category:Transport
       "Items one MCP list page holds: tools, resources, resource templates, prompts"
@@ -1405,7 +1407,7 @@ let all =
                 (Env_config_runtime.Sse_connect_guard.Re_read.connect_max_in_window ())))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Sse_connect_max_in_window)
       ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Sse_connect_max_in_window)
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Env_config_runtime.Sse_connect_guard"; "Server_mcp_transport_http_conn" ]
       ~category:Transport
       "SSE reconnects admitted inside one window; <= 0 disables the window limit"
@@ -1420,7 +1422,7 @@ let all =
         (Env_setting.Float_knob.env_name Env_setting.Float_knob.Sse_reconnect_min_interval_s)
       ~toml_key:
         (Env_setting.Float_knob.toml_key Env_setting.Float_knob.Sse_reconnect_min_interval_s)
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Env_config_runtime.Sse_connect_guard"; "Server_mcp_transport_http_conn" ]
       ~category:Transport
       "Minimum interval between SSE reconnects for one session; <= 0 disables the cooldown"
@@ -1433,7 +1435,7 @@ let all =
                 (Env_config_runtime.Sse_connect_guard.Re_read.connect_window_seconds ())))
       ~env_name:(Env_setting.Float_knob.env_name Env_setting.Float_knob.Sse_connect_window_s)
       ~toml_key:(Env_setting.Float_knob.toml_key Env_setting.Float_knob.Sse_connect_window_s)
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Env_config_runtime.Sse_connect_guard"; "Server_mcp_transport_http_conn" ]
       ~category:Transport
       "Sliding window over which SSE reconnects are counted; <= 0 disables the window limit"
@@ -1442,7 +1444,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.tcp_listen_backlog ())))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Tcp_listen_backlog)
       ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Tcp_listen_backlog)
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Env_config_runtime.Transport"; "Http_server_eio.make_config" ]
       ~category:Transport
       "TCP listen backlog, at least 1"
@@ -1455,7 +1457,7 @@ let all =
                 (max 1 (Env_setting.Int_knob.get Env_setting.Int_knob.Channel_gate_max_content_bytes))))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Channel_gate_max_content_bytes)
       ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Channel_gate_max_content_bytes)
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Channel_gate.max_content_length" ]
       ~category:Transport
       "Largest inbound connector message in bytes; floored at 1"
@@ -1466,7 +1468,7 @@ let all =
            (fun () -> display_file_float (Env_config_runtime.Transport.startup_stall_sec ())))
       ~env_name:Env_config_runtime.Transport.startup_stall_env
       ~toml_key:Env_config_runtime.Transport.startup_stall_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Server_runtime_bootstrap.start_startup_watchdog"; "Server_startup_state" ]
       ~category:Transport
       "Seconds without boot progress before the startup watchdog ends the process"
@@ -1476,7 +1478,7 @@ let all =
         (Reader (fun () -> display_file_float (Env_config_runtime.Session.max_age_seconds ())))
       ~env_name:Env_config_runtime.Session.max_age_env
       ~toml_key:Env_config_runtime.Session.max_age_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Session.McpSessionStore.cleanup_stale"
         ; "Session.start_mcp_session_cleanup_loop"
@@ -1491,7 +1493,7 @@ let all =
            (fun () -> display_file_float (Env_config_runtime.Session.sse_grace_period_seconds ())))
       ~env_name:Env_config_runtime.Session.sse_grace_period_env
       ~toml_key:Env_config_runtime.Session.sse_grace_period_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Server_mcp_transport_http_session.reap_stale_sessions" ]
       ~category:Session
       "Seconds a transport session is kept after its SSE stream closes"
@@ -1502,7 +1504,7 @@ let all =
            (fun () -> display_file_float (Env_config_runtime.Voice.http_request_timeout_sec ())))
       ~env_name:Env_config_runtime.Voice.http_request_timeout_env
       ~toml_key:Env_config_runtime.Voice.http_request_timeout_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Voice_bridge_transport"; "Voice_probe" ]
       ~category:Voice
       "Seconds one Voice MCP HTTP request or voice scan may take"
@@ -1513,7 +1515,7 @@ let all =
            (fun () -> display_file_float (Env_config_runtime.Voice.audio_test_tone_timeout_sec ())))
       ~env_name:Env_config_runtime.Voice.audio_test_tone_timeout_env
       ~toml_key:Env_config_runtime.Voice.audio_test_tone_timeout_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Voice_player.play_tone" ]
       ~category:Voice
       "Seconds the audio test tone may take, sox start-up included"
@@ -1523,7 +1525,7 @@ let all =
         (Reader (fun () -> display_file_float (Env_config_runtime.Board.flush_interval_sec ())))
       ~env_name:Env_config_runtime.Board.flush_interval_env
       ~toml_key:Env_config_runtime.Board.flush_interval_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Board_core_persist.maybe_sweep" ]
       ~category:Board
       "Seconds between board persistence flushes"
@@ -1534,7 +1536,7 @@ let all =
            (fun () -> display_int (Env_config_runtime.Board.flusher_inbox_capacity_live ())))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Board_flusher_inbox_capacity)
       ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Board_flusher_inbox_capacity)
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Env_config_runtime.Board"; "Board_core_persist" ]
       ~category:Board
       "Board flusher inbox capacity"
@@ -1577,7 +1579,7 @@ let all =
               | Error detail -> raise (Env_config_core.Config_error detail))))
       ~env_name:"MASC_KEEPER_MICROVM_CPUS"
       ~toml_key:Env_config_sandbox.Runtime.microvm_cpus_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:
         [ "Keeper_turn_sandbox_runtime microvm boot"
         ; "Keeper_sandbox_control resource_config"
@@ -1615,7 +1617,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Hardening.pids_limit ())))
       ~env_name:Env_config_sandbox.Hardening.pids_limit_env
       ~toml_key:Env_config_sandbox.Hardening.pids_limit_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
         ; "Keeper_owned_job_backend"
@@ -1629,7 +1631,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Hardening.nofile_limit ())))
       ~env_name:Env_config_sandbox.Hardening.nofile_limit_env
       ~toml_key:Env_config_sandbox.Hardening.nofile_limit_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Keeper_sandbox_runtime_setup"; "Keeper_owned_job_backend" ]
       ~category:Sandbox
       "Soft and hard nofile limit inside hardened keeper containers"
@@ -1696,7 +1698,7 @@ let all =
            (fun () -> display_file_float (Env_config_sandbox.Runtime.microvm_remove_timeout_sec ())))
       ~env_name:Env_config_sandbox.Runtime.microvm_remove_timeout_sec_env
       ~toml_key:Env_config_sandbox.Runtime.microvm_remove_timeout_sec_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Server_runtime_startup_maintenance" ]
       ~category:Sandbox
       "Seconds to wait for a microVM guest to be removed"
@@ -1734,7 +1736,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Preflight.ssh_ttl_sec ())))
       ~env_name:Env_config_sandbox.Preflight.ssh_ttl_sec_env
       ~toml_key:Env_config_sandbox.Preflight.ssh_ttl_sec_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Seconds)
       ~consumers:[ "Keeper_sandbox_remote" ]
       ~category:Sandbox
       "Seconds an SSH endpoint readiness observation is reused for a refusal or a write"
@@ -1744,7 +1746,7 @@ let all =
         (Reader (fun () -> display_int (Env_config_sandbox.Preflight.ssh_read_ttl_sec ())))
       ~env_name:Env_config_sandbox.Preflight.ssh_read_ttl_sec_env
       ~toml_key:Env_config_sandbox.Preflight.ssh_read_ttl_sec_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Seconds)
       ~consumers:[ "Keeper_sandbox_remote" ]
       ~category:Sandbox
       "Seconds a read-only call reuses an observation that found the SSH endpoint readable"
@@ -1754,7 +1756,7 @@ let all =
         (Reader (fun () -> display_int (Env_config_sandbox.Preflight.ssh_disk_free_min_kib ())))
       ~env_name:Env_config_sandbox.Preflight.ssh_disk_free_min_kib_env
       ~toml_key:Env_config_sandbox.Preflight.ssh_disk_free_min_kib_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Kibibytes)
       ~consumers:[ "Keeper_sandbox_remote" ]
       ~category:Sandbox
       "Free KiB an SSH endpoint's remote root needs"
@@ -1850,7 +1852,7 @@ let all =
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Tools.web_search_timeout_sec ())))
       ~env_name:Env_config_runtime.Tools.web_search_timeout_env
       ~toml_key:Env_config_runtime.Tools.web_search_timeout_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Seconds)
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
       "Web-search request timeout in seconds"
@@ -1859,7 +1861,7 @@ let all =
       ~effective:(Reader (fun () -> display_file_float (Env_config_runtime.Tools.web_search_cache_ttl_sec ())))
       ~env_name:Env_config_runtime.Tools.web_search_cache_ttl_env
       ~toml_key:Env_config_runtime.Tools.web_search_cache_ttl_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
       "Web-search result cache TTL in seconds"
@@ -1893,7 +1895,7 @@ let all =
                 (Env_config_runtime.Lane_addon_control.command_timeout_sec ())))
       ~env_name:Env_config_runtime.Lane_addon_control.store_name
       ~exposure:(Toml_only Env_config_runtime.Lane_addon_control.toml_key)
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~default:
         (Result.fold
            ~ok:display_file_float
@@ -1913,7 +1915,7 @@ let all =
               display_file_float (Env_config_runtime.Dashboard.keeper_action_stale_sec ())))
       ~env_name:Env_config_runtime.Dashboard.keeper_action_stale_env
       ~toml_key:Env_config_runtime.Dashboard.keeper_action_stale_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Dashboard_execution_builders.build_continuity_briefs"
         ; "Dashboard_execution_builders.next_policy_change_unix"
@@ -1928,7 +1930,7 @@ let all =
               display_int (Env_config_runtime.Dashboard.access_change_ring_entries ())))
       ~env_name:Env_config_runtime.Dashboard.access_change_ring_entries_env
       ~toml_key:Env_config_runtime.Dashboard.access_change_ring_entries_toml_key
-      ~value_kind:Integer
+      ~value_kind:(Integer Number_unit.Count)
       ~consumers:[ "Server_accounts.run access change ring" ]
       ~category:Dashboard
       "How many of the newest access changes the server keeps for the Account activity tab"
@@ -1940,7 +1942,7 @@ let all =
               display_file_float (Env_config_runtime.Dashboard.execution_timeout_sec ())))
       ~env_name:Env_config_runtime.Dashboard.execution_timeout_env
       ~toml_key:Env_config_runtime.Dashboard.execution_timeout_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Server_dashboard_http_execution_surfaces"; "Dashboard_cache.max_wait_sec" ]
       ~category:Dashboard
@@ -1954,7 +1956,7 @@ let all =
                 (Env_config_runtime.Dashboard.execution_trust_timeout_sec ())))
       ~env_name:Env_config_runtime.Dashboard.execution_trust_timeout_env
       ~toml_key:Env_config_runtime.Dashboard.execution_trust_timeout_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Server_dashboard_http_execution_surfaces"; "Dashboard_cache.max_wait_sec" ]
       ~category:Dashboard
@@ -1967,7 +1969,7 @@ let all =
               display_file_float (Env_config_runtime.Dashboard.shell_timeout_sec ())))
       ~env_name:Env_config_runtime.Dashboard.shell_timeout_env
       ~toml_key:Env_config_runtime.Dashboard.shell_timeout_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Server_dashboard_http_core"; "Server_dashboard_http_namespace_truth"
         ; "Server_dashboard_snapshot_sources"; "Dashboard_cache.max_wait_sec" ]
@@ -1982,7 +1984,7 @@ let all =
                 (Env_config_runtime.Dashboard.shell_light_timeout_sec ())))
       ~env_name:Env_config_runtime.Dashboard.shell_light_timeout_env
       ~toml_key:Env_config_runtime.Dashboard.shell_light_timeout_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Server_dashboard_http_core"; "Dashboard_cache.max_wait_sec" ]
       ~category:Dashboard
       "Seconds one light shell render may take"
@@ -1995,7 +1997,7 @@ let all =
                 (Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_sec ())))
       ~env_name:Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_env
       ~toml_key:Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Server_dashboard_http_execution_surfaces.warm_shell_cache"
         ; "Dashboard_cache.max_wait_sec" ]
@@ -2010,7 +2012,7 @@ let all =
                 (Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ())))
       ~env_name:Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_env
       ~toml_key:Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_toml_key
-      ~value_kind:Float
+      ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Server_runtime_bootstrap shell pre-warm" ]
       ~category:Dashboard
       "Seconds the whole shell pre-warm may take"
@@ -2060,8 +2062,8 @@ let effective_value setting =
 
 let value_kind_label = function
   | Boolean -> "boolean"
-  | Integer -> "integer"
-  | Float -> "float"
+  | Integer _ -> "integer"
+  | Float _ -> "float"
   | String -> "string"
 ;;
 

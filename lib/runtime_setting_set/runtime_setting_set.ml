@@ -98,15 +98,15 @@ let parse_float raw =
 let parse_value (kind : Registry.value_kind) raw =
   match kind with
   | Registry.Boolean -> parse_boolean raw
-  | Registry.Integer -> parse_integer raw
-  | Registry.Float -> parse_float raw
+  | Registry.Integer _ -> parse_integer raw
+  | Registry.Float _ -> parse_float raw
   | Registry.String -> Some (Toml_line_editor.String raw)
 ;;
 
 let expected_of_kind : Registry.value_kind -> string = function
   | Registry.Boolean -> "true or false"
-  | Registry.Integer -> "a whole number"
-  | Registry.Float -> "a decimal number"
+  | Registry.Integer _ -> "a whole number"
+  | Registry.Float _ -> "a decimal number"
   | Registry.String -> "text"
 ;;
 

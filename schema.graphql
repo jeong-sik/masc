@@ -620,6 +620,21 @@ type ConfigIntValue {
   value: Int!
 }
 
+enum ConfigNumberUnit {
+  COUNT
+  TOKENS
+  PIXELS
+  BYTES
+  KIBIBYTES
+  SECONDS
+  SECONDS_BETWEEN
+  DAYS
+  PER_SECOND
+  MULTIPLE
+  PERCENT
+  PLAIN
+}
+
 enum ConfigProvenance {
   DEFAULT
   GLOBAL
@@ -670,6 +685,7 @@ type ConfigSchemaField {
   enumValues: [String!]
   intRange: ConfigIntRange
   floatRange: ConfigFloatRange
+  numberUnit: ConfigNumberUnit
   currentValue: ConfigFieldValue
   defaultValue: ConfigFieldValue
   provenance: ConfigProvenance!

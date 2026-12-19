@@ -474,6 +474,23 @@ let test_runtime_fields_report_their_value_state () =
       "an iMessage key the file writes wins over its environment variable"
       (Some (Some "file_over_env"))
       (precedence_of "imessage.reply_mode");
+    (* What a number measures, so a screen can say 「5분마다」 instead of 300. *)
+    let unit_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (fun field -> field |> member "unit" |> to_string_option)
+    in
+    Alcotest.(check (option (option string)))
+      "a heartbeat interval repeats every that many seconds"
+      (Some (Some "seconds_between"))
+      (unit_of "heartbeat.interval_sec");
+    Alcotest.(check (option (option string)))
+      "a lane wait lasts that many seconds"
+      (Some (Some "seconds"))
+      (unit_of "turn.lane_admission_wait_budget_sec");
+    Alcotest.(check (option (option string)))
+      "a field that is not a number has no unit"
+      (Some None)
+      (unit_of "discord.trigger_policy");
     let provider_states =
       List.filter
         (fun field -> String.equal (string_member "table" field) "providers.workspace_only")

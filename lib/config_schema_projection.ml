@@ -175,14 +175,15 @@ let registry_row_kind (row : Registry.setting) : Config_field_kind.t =
   match row.value_kind, row.value_range with
   | Registry.Boolean, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)
     -> Config_field_kind.Boolean
-  | Registry.Integer, Registry.Integer_range { min_inclusive; max_inclusive } ->
-    Config_field_kind.Integer { min_inclusive; max_inclusive }
-  | Registry.Integer, (Registry.Unbounded | Registry.Float_range _) ->
-    Config_field_kind.Integer { min_inclusive = None; max_inclusive = None }
-  | Registry.Float, Registry.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
-    Config_field_kind.Float { min_inclusive; min_exclusive; max_inclusive }
-  | Registry.Float, (Registry.Unbounded | Registry.Integer_range _) ->
-    Config_field_kind.Float { min_inclusive = None; min_exclusive = None; max_inclusive = None }
+  | Registry.Integer unit, Registry.Integer_range { min_inclusive; max_inclusive } ->
+    Config_field_kind.Integer { min_inclusive; max_inclusive; unit = Some unit }
+  | Registry.Integer unit, (Registry.Unbounded | Registry.Float_range _) ->
+    Config_field_kind.Integer { min_inclusive = None; max_inclusive = None; unit = Some unit }
+  | Registry.Float unit, Registry.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
+    Config_field_kind.Float { min_inclusive; min_exclusive; max_inclusive; unit = Some unit }
+  | Registry.Float unit, (Registry.Unbounded | Registry.Integer_range _) ->
+    Config_field_kind.Float
+      { min_inclusive = None; min_exclusive = None; max_inclusive = None; unit = Some unit }
   | Registry.String, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)
     -> Config_field_kind.Line
 ;;
@@ -499,11 +500,11 @@ let effective_value_to_field_value (row : Registry.setting) (raw_eff : string) :
        | "true" -> Val_bool true
        | "false" -> Val_bool false
        | _ -> Val_null)
-    | Registry.Integer ->
+    | Registry.Integer _ ->
       (match int_of_string_opt trimmed with
        | Some i -> Val_int i
        | None -> Val_null)
-    | Registry.Float ->
+    | Registry.Float _ ->
       (match float_of_string_opt trimmed with
        | Some f when Float.is_finite f -> Val_float f
        | Some _ | None -> Val_null)
@@ -1094,6 +1095,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
            (Config_field_kind.Integer
               { min_inclusive = Some Env_config_slack.poll_interval_min_sec
               ; max_inclusive = None
+              ; unit = Some Shared_types.Number_unit.Seconds_between
               })
          ~default:Shipped_default ~reload:Restart_required
          ~description:
@@ -1138,7 +1140,11 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"poll_interval_sec"
          ~kind:
            (Config_field_kind.Float
-              { min_inclusive = Some 0.5; min_exclusive = None; max_inclusive = Some 300.0 })
+              { min_inclusive = Some 0.5
+              ; min_exclusive = None
+              ; max_inclusive = Some 300.0
+              ; unit = Some Shared_types.Number_unit.Seconds_between
+              })
          ~default:(Code_default (Val_float 2.0)) ~reload:Hot_reload
          ~description:
            "iMessage chat.db poll interval in seconds (0.5 to 300.0, default 2.0)." ();
@@ -1316,11 +1322,18 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                 else (
                   match toml_v with
                   | Keeper_toml_loader.Toml_bool _ -> Config_field_kind.Boolean
+                  (* No schema row declares this key, so nothing says what
+                     its number measures. *)
                   | Keeper_toml_loader.Toml_int _ ->
-                    Config_field_kind.Integer { min_inclusive = None; max_inclusive = None }
+                    Config_field_kind.Integer
+                      { min_inclusive = None; max_inclusive = None; unit = None }
                   | Keeper_toml_loader.Toml_float _ ->
                     Config_field_kind.Float
-                      { min_inclusive = None; min_exclusive = None; max_inclusive = None }
+                      { min_inclusive = None
+                      ; min_exclusive = None
+                      ; max_inclusive = None
+                      ; unit = None
+                      }
                   | Keeper_toml_loader.Toml_string _ -> Config_field_kind.Line
                   | Keeper_toml_loader.Toml_string_array _ -> Config_field_kind.String_list
                   | Keeper_toml_loader.Toml_array _
@@ -1399,8 +1412,12 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
            in
            push Cat_runtime_providers { descriptor with value_state = Optional_unset })
        in
-       let positive_int =
-         Config_field_kind.Integer { min_inclusive = Some 1; max_inclusive = None }
+       let positive_seconds =
+         Config_field_kind.Integer
+           { min_inclusive = Some 1
+           ; max_inclusive = None
+           ; unit = Some Shared_types.Number_unit.Seconds
+           }
        in
        List.iter
          (fun pid ->
@@ -1409,14 +1426,14 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               ~kind:Config_field_kind.Boolean
               ~description:"Enable server-side response storage (OpenAI Responses API)" ();
             push_optional_descriptor ~table
-              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_int
+              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_seconds
               ~description:"Provider-level explicit context cache TTL in seconds" ())
          (List.rev !provider_order);
        List.iter
          (fun mid ->
             let table = "models." ^ Toml_line_editor.render_key mid in
             push_optional_descriptor ~table
-              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_int
+              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_seconds
               ~description:"Model-level explicit context cache TTL in seconds" ();
             push_optional_descriptor ~table ~key:"efforts"
               ~kind:Config_field_kind.String_list
@@ -1632,7 +1649,12 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~kind:Config_field_kind.String_list ~default_value:(Val_string_list []) ~reload:Next_turn
       ~secret:false ~description:"Board topics/hearths this Keeper subscribes to" ()
   ; field ~cat:Cat_runtime_providers ~table:"keeper" ~key:"max_context_override"
-      ~kind:(Config_field_kind.Integer { min_inclusive = None; max_inclusive = None })
+      ~kind:
+        (Config_field_kind.Integer
+           { min_inclusive = None
+           ; max_inclusive = None
+           ; unit = Some Shared_types.Number_unit.Tokens
+           })
       ~default_value:Val_null ~reload:Next_turn ~secret:false
       ~description:"Optional context window token override for this Keeper" ()
   ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"sandbox_profile"

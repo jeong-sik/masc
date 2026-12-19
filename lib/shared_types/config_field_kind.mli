@@ -3,11 +3,18 @@
     the key name or the stored value. *)
 type t =
   | Boolean
-  | Integer of { min_inclusive : int option; max_inclusive : int option }
+  | Integer of {
+      min_inclusive : int option;
+      max_inclusive : int option;
+      unit : Number_unit.t option;
+          (** What the number measures. [None] only for a number the file
+              holds under a key no schema row declares. *)
+    }
   | Float of {
       min_inclusive : float option;
       min_exclusive : float option;
       max_inclusive : float option;
+      unit : Number_unit.t option;
     }
   | Line  (** One line of text. A line break is not part of the value. *)
   | Text  (** Text of any number of lines. Line breaks are part of the value. *)
@@ -37,7 +44,7 @@ val runtime_target_of_choices : string list -> t option
     when there are none to pick from. *)
 
 val wire_members : t -> (string * Yojson.Safe.t) list
-(** The ["type"] member, with ["range"] for a number and ["enum_values"] for
+(** The ["type"] member, with ["range"] and a known ["unit"] for a number and ["enum_values"] for
     an enum or a runtime target. ["type"] is one of ["boolean"], ["integer"], ["float"],
     ["string"] ([Line]), ["text"], ["enum"], ["runtime_target"],
     ["string_list"], ["structured"], ["secret"]. *)

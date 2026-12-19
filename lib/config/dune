@@ -47,6 +47,7 @@
   masc_log
   embedded_config
   keeper_sandbox_image
+  shared_types
   yojson
   otoml
   uri

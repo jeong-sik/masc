@@ -604,6 +604,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const scopedMessages = isSwitchingKeeper ? [] : messagesState.entries
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [hasMore, setHasMore] = useState(false)
+  // Broadcasts the server left out: the newest page's count, replaced on each
+  // read of it, plus every older page's count.
+  const [omittedBroadcasts, setOmittedBroadcasts] = useState<{
+    readonly keeperName: string
+    readonly head: number
+    readonly earlier: number
+  }>({ keeperName: keeper.name, head: 0, earlier: 0 })
   const [loadingHistory, setLoadingHistory] = useState(true)
   const [historyError, setHistoryError] = useState<string | null>(null)
 
@@ -1960,12 +1967,23 @@ function KeeperChatView(props: KeeperChatTabProps) {
       switch (read) {
         case 'history': {
           const readStartedAtSeq = ++historyReadSeq
-          const result = await fetchKeeperChatHistoryPageApi(keeper.name, undefined, 40, signal)
+          const broadcasts = blockPrefsRef.current.broadcast
+          const result = await fetchKeeperChatHistoryPageApi(keeper.name, undefined, 40, signal, broadcasts)
           if (!current()) return
+          // A broadcast toggle during this read queued a read in the new mode.
+          if (broadcasts !== blockPrefsRef.current.broadcast) return
           setLoadingHistory(false)
           setHistoryError(result.ok ? null : result.error.message)
           if (result.ok) {
-            const authoritativeEmpty = result.value.messages.length === 0
+            const headOmitted = result.value.omittedBroadcasts
+            setOmittedBroadcasts((previous) => ({
+              keeperName: keeper.name,
+              head: headOmitted,
+              earlier: previous.keeperName === keeper.name ? previous.earlier : 0,
+            }))
+            // With broadcasts hidden, an empty page that has more rows only
+            // means its rows were all broadcasts; the transcript is not empty.
+            const authoritativeEmpty = result.value.messages.length === 0 && !result.value.hasMore
             if (authoritativeEmpty) {
               invalidateEarlierReads()
               hasLoadedEarlierRef.current = false
@@ -1988,15 +2006,19 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 reconciledObserverOpIds.add(candidate.operationId)
               }
             }
-            setMessagesState((previous) => ({
-              keeperName: keeper.name,
-              entries: mergeLatestHistoryPage(
-                previous.keeperName === keeper.name ? previous.entries : [],
-                result.value.messages,
-                sendingOperationRef.current,
-                reconciledObserverOpIds.size > 0 ? reconciledObserverOpIds : undefined,
-              ),
-            }))
+            // An empty page that is not authoritative holds no rows to merge;
+            // merging it would drop the rows already loaded.
+            if (result.value.messages.length > 0 || authoritativeEmpty) {
+              setMessagesState((previous) => ({
+                keeperName: keeper.name,
+                entries: mergeLatestHistoryPage(
+                  previous.keeperName === keeper.name ? previous.entries : [],
+                  result.value.messages,
+                  sendingOperationRef.current,
+                  reconciledObserverOpIds.size > 0 ? reconciledObserverOpIds : undefined,
+                ),
+              }))
+            }
             if (authoritativeEmpty || !hasLoadedEarlierRef.current) {
               setHasMore(authoritativeEmpty ? false : result.value.hasMore)
               setNextCursor(authoritativeEmpty ? null : result.value.nextCursor)
@@ -2503,7 +2525,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
     earlierAbortRef.current = ctrl
     const reqGen = ++earlierGenRef.current
     setLoadingHistory(true)
-    const res = await fetchKeeperChatHistoryPageApi(targetKeeper, nextCursor, 40, ctrl.signal)
+    const broadcasts = blockPrefsRef.current.broadcast
+    const res = await fetchKeeperChatHistoryPageApi(targetKeeper, nextCursor, 40, ctrl.signal, broadcasts)
     if (
       !mountedRef.current
       || activeKeeperRef.current !== targetKeeper
@@ -2532,6 +2555,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
     setRenderWindow((cur) => Math.min(MAX_RENDER_WINDOW, cur + res.value.messages.length))
     hasLoadedEarlierRef.current = true
+    const earlierOmitted = res.value.omittedBroadcasts
+    setOmittedBroadcasts((previous) => previous.keeperName === targetKeeper
+      ? { ...previous, earlier: previous.earlier + earlierOmitted }
+      : { keeperName: targetKeeper, head: 0, earlier: earlierOmitted })
     setMessagesState((prev) => {
       const baseEntries = prev.keeperName === targetKeeper ? prev.entries : []
       const existingIds = new Set(baseEntries.map((m) => m.id))
@@ -3107,6 +3134,30 @@ function KeeperChatView(props: KeeperChatTabProps) {
       displayItems: groupTranscriptEntries(visible),
     }
   }, [parsedEntries, blockPrefs])
+  const omittedBroadcastCount = blockPrefs.broadcast === 'hidden' && omittedBroadcasts.keeperName === keeper.name
+    ? omittedBroadcasts.head + omittedBroadcasts.earlier
+    : 0
+  const broadcastHiddenTotal = hiddenBroadcastCount + omittedBroadcastCount
+
+  // The broadcast setting changes which rows a page carries, so the loaded
+  // pages and their cursor stop matching. Keep only local requests still
+  // waiting for a receipt and read the newest page again in the new mode.
+  const toggleBroadcasts = () => {
+    updateBlockPrefs((cur) => ({ ...cur, broadcast: nextInternalMode(cur.broadcast) }))
+    invalidateEarlierReads()
+    hasLoadedEarlierRef.current = false
+    pendingPrependAnchorRef.current = null
+    setRenderWindow(INITIAL_RENDER_WINDOW)
+    setHasMore(false)
+    setNextCursor(null)
+    setOmittedBroadcasts({ keeperName: keeper.name, head: 0, earlier: 0 })
+    setMessagesState((previous) => ({
+      keeperName: keeper.name,
+      entries: mergeLatestHistoryPage(previous.keeperName === keeper.name ? previous.entries : [], []),
+    }))
+    setLoadingHistory(true)
+    refreshChatRef.current('history')
+  }
 
   const templateFor = (tb: ChatToolBlock) =>
     canReadPrivateContent && !tb.inferredName ? connectorTemplate(tb.name) : undefined
@@ -3877,8 +3928,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 {
                   id: 'broadcast',
                   testId: 'chat-toggle-broadcast',
-                  label: `방송: ${internalModeLabel(blockPrefs.broadcast)}${hiddenBroadcastCount > 0 ? ` (${hiddenBroadcastCount})` : ''}`,
-                  onSelect: () => updateBlockPrefs((cur) => ({ ...cur, broadcast: nextInternalMode(cur.broadcast) })),
+                  label: `방송: ${internalModeLabel(blockPrefs.broadcast)}${broadcastHiddenTotal > 0 ? ` (${broadcastHiddenTotal})` : ''}`,
+                  onSelect: toggleBroadcasts,
                 },
               ]}
             />

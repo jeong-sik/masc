@@ -413,6 +413,8 @@ export interface ChatHistoryPage {
   readonly messages: readonly ChatTranscriptEntry[]
   readonly hasMore: boolean
   readonly nextCursor: string | null
+  /** Fleet broadcasts naming no Keeper that the server left out of this page. */
+  readonly omittedBroadcasts: number
 }
 
 export interface ChatJournalCursor {

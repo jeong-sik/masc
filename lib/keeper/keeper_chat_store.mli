@@ -843,6 +843,12 @@ val load_history_page_result :
     by timestamp. Every returned row is strictly decoded before its next cursor
     can be published; malformed rows fail the whole page. *)
 
+val is_unaddressed_broadcast : chat_message -> bool
+(** A fleet broadcast row that names no Keeper: its [surface] is [Broadcast]
+    and its [mentions] are empty. The server writes one into every Keeper as
+    passive context. A broadcast that names this Keeper stores its id in
+    [mentions] and is not one. *)
+
 (** {1 Serialisation} *)
 
 (** JSON array of messages. Every entry carries [ts];

@@ -110,7 +110,7 @@ let keeper_chat_history_json config name =
 (* Exact pages keep every role in file append order. The role-based transcript
    tail remains separate; a timestamp cannot represent a position after clock
    regression or among rows stamped at the same instant. *)
-let render_keeper_chat_history_page config name
+let render_keeper_chat_history_page ?omitted_broadcasts config name
     ({ history_messages; next_cursor } : Keeper_chat_store.history_page) =
   let base_dir = (config : Workspace.config).base_path in
   let trace_block_by_turn_ref = keeper_chat_trace_blocks config name in
@@ -120,20 +120,114 @@ let render_keeper_chat_history_page config name
       ?trace_block_by_turn_ref history_messages
   in
   `Assoc
-    [ "schema", `String "masc.keeper_chat_history.page.v2"
+    ([ "schema", `String "masc.keeper_chat_history.page.v2"
     ; "messages", messages
     ; "has_more", `Bool (Option.is_some next_cursor)
     ; "next_cursor", (match next_cursor with
         | Some cursor -> `String (Keeper_chat_history_page.cursor_to_string cursor)
         | None -> `Null)
     ]
+    @ (match omitted_broadcasts with
+       | Some n -> [ "omitted_broadcasts", `Int n ]
+       | None -> []))
 ;;
 
-let keeper_chat_history_page_json ?max_total config name ~cursor =
+(* Which rows a page carries. The dashboard hides fleet broadcasts that name
+   no Keeper by default. The server copies each one into every Keeper as
+   passive context, so in a quiet Keeper they fill the newest hundreds of rows
+   (2026-12-19: 12 of 51 Keepers had only such broadcasts in their newest 40
+   rows). [Broadcasts_hidden] leaves them out on the server, so one page holds
+   that many rows of conversation instead of the reader paging through them. *)
+type broadcasts =
+  | Broadcasts_shown
+  | Broadcasts_hidden
+
+let broadcasts_of_query = function
+  | None -> Ok Broadcasts_shown
+  | Some raw ->
+    (match String.trim raw with
+     | "shown" -> Ok Broadcasts_shown
+     | "hidden" -> Ok Broadcasts_hidden
+     | other -> Error (Printf.sprintf "broadcasts must be shown or hidden, got %S" other))
+;;
+
+(* Match [Keeper_chat_store.load_history_page_result]'s clamping (at most 400
+   rows) so equivalent [limit] values share one cache slot and arbitrary query
+   ints cannot flood cache capacity. *)
+let max_page_limit = 400
+
+let normalize_page_limit max_total =
+  match max_total with
+  | None -> max_page_limit
+  | Some n -> max 1 (min n max_page_limit)
+;;
+
+(* A page without unaddressed broadcasts reads older rows until it holds
+   [limit] other rows, the file runs out, or it has read [max_page_limit]
+   rows, the most one full page reads. It answers with the cursor before the
+   oldest row it read, so the next request goes on from there. Each read asks
+   for exactly the rows still missing, so that cursor never passes a row the
+   page did not return or count. Every read is projected, which strictly
+   decodes its rows, before its cursor is used. *)
+let page_without_unaddressed_broadcasts ~base_dir ~keeper_name ~limit
+    (first : Keeper_chat_history_page.page) =
+  let open Result.Syntax in
+  let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name in
+  let rec collect ~kept ~omitted ~rows_read (raw : Keeper_chat_history_page.page) =
+    let* projected =
+      Keeper_chat_store.project_history_page_result ~base_dir ~keeper_name raw
+    in
+    let shown, hidden =
+      List.partition
+        (fun message -> not (Keeper_chat_store.is_unaddressed_broadcast message))
+        projected.history_messages
+    in
+    let kept = shown @ kept in
+    let omitted = omitted + List.length hidden in
+    let rows_read = rows_read + List.length raw.rows in
+    let missing = limit - List.length kept in
+    let budget = max_page_limit - rows_read in
+    match projected.next_cursor with
+    | Some cursor when missing > 0 && budget > 0 && not (List.is_empty raw.rows) ->
+      let* older =
+        Keeper_chat_history_page.read ~path ~owner:keeper_name ~cursor
+          ~max_rows:(min missing budget) ()
+      in
+      collect ~kept ~omitted ~rows_read older
+    | Some _ | None ->
+      Ok ({ Keeper_chat_store.history_messages = kept
+          ; next_cursor = projected.next_cursor }, omitted)
+  in
+  collect ~kept:[] ~omitted:0 ~rows_read:0 first
+;;
+
+let render_page ~broadcasts ?max_total config name (raw : Keeper_chat_history_page.page) =
+  let open Result.Syntax in
   let base_dir = (config : Workspace.config).base_path in
-  Keeper_chat_store.load_history_page_result ~base_dir ~keeper_name:name
-    ?cursor ?max_total ()
-  |> Result.map (render_keeper_chat_history_page config name)
+  match broadcasts with
+  | Broadcasts_shown ->
+    let* page =
+      Keeper_chat_store.project_history_page_result ~base_dir ~keeper_name:name raw
+    in
+    Ok (render_keeper_chat_history_page config name page)
+  | Broadcasts_hidden ->
+    let* page, omitted =
+      page_without_unaddressed_broadcasts ~base_dir ~keeper_name:name
+        ~limit:(normalize_page_limit max_total) raw
+    in
+    Ok (render_keeper_chat_history_page ~omitted_broadcasts:omitted config name page)
+;;
+
+let keeper_chat_history_page_json ~broadcasts ?max_total config name ~cursor =
+  let open Result.Syntax in
+  let path =
+    Keeper_chat_store.chat_path ~base_dir:config.Workspace.base_path ~keeper_name:name
+  in
+  let* raw =
+    Keeper_chat_history_page.read ~path ~owner:name ?cursor
+      ~max_rows:(normalize_page_limit max_total) ()
+  in
+  render_page ~broadcasts ?max_total config name raw
 ;;
 
 let cached_keeper_chat_history_json config name =
@@ -262,17 +356,6 @@ let head_page_cache =
   Head_page_cache.create ~max_entries:32 ~ttl_s:Limits.keeper_hot_path_cache_ttl_s
 ;;
 
-(* Match [Keeper_chat_store.load_history_page_result]'s clamping (at most 400
-   rows) so equivalent [limit] values share one cache slot and arbitrary query
-   ints cannot flood cache capacity. *)
-let max_page_limit = 400
-
-let normalize_page_limit max_total =
-  match max_total with
-  | None -> max_page_limit
-  | Some n -> max 1 (min n max_page_limit)
-;;
-
 let cached_head_page ?max_total config name =
   let effective_limit = normalize_page_limit max_total in
   let key =
@@ -310,14 +393,10 @@ let cached_head_page ?max_total config name =
           Ok page))
 ;;
 
-let cached_head_page_json ?max_total config name =
+let cached_head_page_json ~broadcasts ?max_total config name =
   let open Result.Syntax in
   let* page = cached_head_page ?max_total config name in
-  let* page =
-    Keeper_chat_store.project_history_page_result ~base_dir:config.Workspace.base_path
-      ~keeper_name:name page
-  in
-  Ok (render_keeper_chat_history_page config name page)
+  render_page ~broadcasts ?max_total config name page
 ;;
 
 let keeper_chat_initial_reply_json config name =
@@ -335,12 +414,12 @@ let history_page_error_response (error : Keeper_chat_history_page.error) =
   status, Types.error_json (Keeper_chat_history_page.error_to_string error)
 ;;
 
-let respond_head_page ?max_total config name request reqd =
+let respond_head_page ~broadcasts ?max_total config name request reqd =
   let extra_headers = Server_auth.admitted_cors_headers request in
   (* Project and encode the current page under one read worker admission. *)
   Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~compress:true ~request ~extra_headers
     (fun () ->
-       match cached_head_page_json ?max_total config name with
+       match cached_head_page_json ~broadcasts ?max_total config name with
        | Ok page -> `OK, page
        | Error error -> history_page_error_response error)
     reqd
@@ -358,22 +437,26 @@ let handle_page_get state req request reqd name =
       | Some raw -> Page.cursor_of_string raw |> Result.map Option.some
     in
     let limit_raw = Server_utils.query_param req "limit" in
-    match parsed_cursor, limit_raw with
-    | Error error, _ ->
+    let parsed_broadcasts = broadcasts_of_query (Server_utils.query_param req "broadcasts") in
+    match parsed_cursor, limit_raw, parsed_broadcasts with
+    | Error error, _, _ ->
       Server_auth.respond_json_value_with_cors ~status:`Bad_request request reqd
         (Types.error_json (Page.error_to_string error))
-    | _, Some raw when int_of_string_opt (String.trim raw) = None ->
+    | _, Some raw, _ when int_of_string_opt (String.trim raw) = None ->
       Server_auth.respond_json_value_with_cors ~status:`Bad_request request reqd
         (Types.error_json "limit must be an integer")
-    | Ok cursor, limit_raw ->
+    | _, _, Error message ->
+      Server_auth.respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Types.error_json message)
+    | Ok cursor, limit_raw, Ok broadcasts ->
       let max_total = Option.bind limit_raw (fun raw -> int_of_string_opt (String.trim raw)) in
       let config = Mcp_server.workspace_config state in
       (match cursor with
-       | None -> respond_head_page ?max_total config name request reqd
+       | None -> respond_head_page ~broadcasts ?max_total config name request reqd
        | Some _ ->
          let page =
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            keeper_chat_history_page_json ?max_total config name ~cursor)
+            keeper_chat_history_page_json ~broadcasts ?max_total config name ~cursor)
          in
          (match page with
           | Ok page ->

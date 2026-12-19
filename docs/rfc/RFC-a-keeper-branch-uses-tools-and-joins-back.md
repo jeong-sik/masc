@@ -3,7 +3,7 @@ rfc: "a-keeper-branch-uses-tools-and-joins-back"
 title: "A Keeper branch uses tools and joins back"
 status: Draft
 created: 2026-12-18
-updated: 2026-12-19
+updated: 2026-12-20
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -348,7 +348,7 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 |---|---|---|
 | L1 | Rocq 모음, 추출 OCaml, `proofs/suites.tsv` 한 줄 | 없음 |
 | L1b | 방 키에 Slack DM 과 스레드 없는 글을 더해요. 기존 `conversation_key`, `room`, 방 순서 정리를 넓혀요 | 없음 |
-| L2 | 도구에 점유를 줘요. 답 게시(대화 키), 기억 쓰기(`Ordered`), 브라우저(세션), exec(작업 폴더), GitHub PR(저장소·번호). 도구마다 입력과 점유를 맞춰 보는 시험을 둬요 | 없음 |
+| L2 | 도구에 점유를 줘요. 답 게시는 대화 키 `Scoped`, 기억 쓰기는 `Ordered`, 브라우저는 세션 `Scoped` 예요. `Execute` 는 `Whole` 로 남아요(§4). 점유는 도구 descriptor 가 타입으로 밝히고, 도구 이름 문자열로 고르지 않아요. 도구마다 입력과 점유를 맞춰 보는 시험을 둬요. L4 전까지는 시험만 이 점유를 읽어요 | 없음 |
 | L3 | fork 저장소에 효과 일지와 점유 표를 더해요. §2.5 의 각 줄을 한 트랜잭션으로 써요 | 없음 |
 | L4 | 본래 턴의 효과 호출이 점유를 받아요. 갈래가 없으면 본래 턴은 기다리지 않아요. 새 lifetime 은 메시지를 받기 전에 lifetime 바뀜을 써요 | 본래 턴 요청·철회·끝, lifetime 바뀜, 초기화 |
 | L5a | 갈래에 `Read_only` 와 `Ordered` 효과, 답 게시를 열어요 | Intend(`Ordered`, 대화 키) |
@@ -380,7 +380,13 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
   증명은 「충돌하는 다른 쪽이 모두 놓으면 그 사건에서 받는다」까지예요.
 - **지금 fork 보다 답을 못 하는 때가 있어요.** 본래 턴이 `Whole` 을 쥐면 갈래는 답 게시 점유도 받지 못해요.
   지금 fork 는 이때도 답하지만, 본래 턴이 같은 스레드에 글을 올리는 것을 막지 못해요.
-  그래서 L2 가 본래 턴이 자주 쓰는 도구(브라우저, exec, 게시)에 점유를 준 뒤에 L5 를 켜요.
+  그래서 L2 가 본래 턴이 자주 쓰는 도구(브라우저, 게시)에 점유를 준 뒤에 L5 를 켜요.
+- **`Execute` 는 늘 `Whole` 이에요.** `Execute` 는 명령의 뜻을 해석하지 않아요(`config/tools/Execute.toml` 의 「MASC never interprets program or subcommand meaning」).
+  `intent=request_effect` 는 작업 폴더 밖의 효과도 내요. 네트워크 쓰기와 `gh` 로 PR 을 바꾸는 일이 그래요.
+  `intent=auto` 도 Gate 가 효과로 승인하면 효과를 내요(`keeper_tool_execute_runtime.ml` 386~389행).
+  그래서 입력만 보고는 무엇을 만지는지 밝힐 수 없어요. argv 에서 `gh pr` 같은 낱말을 찾아 점유를 만들면 문자열 분류기가 돼요.
+  본래 턴의 도구 묶음에 `Execute` 가 들어 있는 동안에는 갈래가 답 게시 점유도 받지 못해요.
+  GitHub PR 처럼 바깥 대상을 가진 점유는 그 대상을 입력 필드로 받는 typed 도구가 생길 때 다뤄요. 이 RFC 의 범위 밖이에요.
 - **이름의 전제.** 증명은 한 lifetime 이 다른 lifetime 뒤에 다시 시작하지 않는다고 가정해요. 같은 lifetime 을 거듭 쓰는 것은 괜찮아요.
   갈래의 fork 행 id 와 본래 턴 번호도 다시 쓰이지 않는다고 가정해요.
   「lifetime 바뀜」은 registry 가 그 lifetime 을 가리킬 때만 적혀서, 옛 lifetime 은 다시 적히지 않아요. 다시 적히면 그 lifetime 이 다시 열려요. L4 시험이 이 전제를 맡아요.
@@ -406,7 +412,11 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 - L1: `bash proofs/verify.sh --with-tests --json` 이 새 모음을 검사해요. 미완성 증명 0, 닫힌 가정, 추출 OCaml 일치예요. PR 에서는 `rocq-proofs` 검사가 같은 일을 해요.
 - 버그 모델 여덟 개가 반례를 정리로 갖는지 봐요.
 - L1b: Slack DM 의 두 메시지가 같은 방으로, 서로 다른 DM 은 다른 방으로 나뉘는지 시험해요.
-- L2: 도구마다 입력과 점유를 맞춰 보는 시험을 둬요. 같은 PR 을 가리키는 두 입력은 충돌하고, 다른 PR 은 충돌하지 않아요.
+- L2: 도구마다 입력과 점유를 맞춰 보는 시험을 둬요.
+  - 같은 스레드나 같은 DM 에 올리는 두 답은 충돌하고, 다른 스레드는 충돌하지 않아요.
+  - 같은 브라우저 세션의 두 조작은 충돌하고, 다른 세션은 충돌하지 않아요. 세션을 풀지 못한 호출은 `Whole` 이에요.
+  - 기억 쓰기는 어떤 입력이든 `Ordered`, `Execute` 는 어떤 입력이든 `Whole` 이에요.
+  - 점유를 밝히지 않은 `Effect_possible` 도구는 `Whole`, `Read_only` 도구는 점유가 없어요.
 - L3·L4: 실제 SQLite 와 Eio 로 시험해요.
   - 두 갈래가 같은 파일을 쓰려 하면 하나만 받아요.
   - 효과 의도를 저장한 뒤 프로세스를 끊고 다시 켜도 그 효과를 다시 내지 않아요.
@@ -427,6 +437,8 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 4. 기억 쓰기는 `Ordered` 예요(추천).
 5. 증명 위치는 새 모음 `proofs/keeper_fork_effects/` 예요(추천). 기존 `KeeperForkLaws.v` 는 1,721행이라 더 넣지 않아요. L1b 만 기존 모음을 고쳐요.
 6. 옛 lifetime 의 결과는 지금처럼 새 턴 기록에 붙이지 않아요(추천). 붙이려면 주인이 바뀐 뒤 결과를 넘기는 규칙을 새로 증명해야 해요.
+7. `Execute` 는 intent 와 상관없이 `Whole` 이에요(추천). Gate 가 관찰로 분류한 호출만 점유 없이 두는 안은, 본래 턴이 묶음 전체의 점유를 한 번에 요청하는 규칙(§2.3)과 순서가 맞지 않아 따로 다뤄요.
+8. L2 는 L4 와 합치지 않고 따로 올려요(추천). 점유를 만드는 쪽과 쓰는 쪽을 나눠 리뷰해요.
 
 ## 7. 기록
 
@@ -448,3 +460,4 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
   두 번째 sweep 은 거절 칸의 수락, 결과 종류, 조건 뒤집기, 합류 결정을 바꿨어요. 시작 전 행(`A`, `W`)이 효과를 시작하는 칸이 비어 있었어요.
   두 sweep 의 변이 194개 가운데 191개가 정리를 깨고, 남은 3개는 같은 값을 쓰는 변이예요(#60703 본문).
   호출자 의무 다섯을 `proofs/README.md` 에 더했어요. 채널 메시지 하나에 행 하나, 본래 턴의 점유 묶기, 서버 시작에만 쓰는 Recover, 도구가 자기 Keeper 를 기다리지 않음, lifetime 재사용 금지예요.
+- 2026-12-20: L2 를 코드에 맞췄어요. GitHub PR 을 바꾸는 typed 도구가 없고 `Execute` 는 명령의 뜻을 해석하지 않아서, exec 와 GitHub PR 점유를 L2 에서 뺐어요. `Execute` 는 `Whole` 이에요(§4, §6 의 7). 답 게시 점유는 DM 방 키가 필요해서 L1b 가 먼저예요.

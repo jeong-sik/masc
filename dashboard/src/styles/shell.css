@@ -235,6 +235,34 @@
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
+/* One Keeper on a phone: back, the Keeper's name, then which of its screens. */
+.ap-mobile-subtabs[data-keeper-detail-nav] {
+  flex-wrap: nowrap;
+}
+
+.ap-mobile-subtabs .ap-mobile-back {
+  flex: none;
+  justify-content: center;
+  min-width: var(--mobile-touch-target-min);
+  padding: 0;
+}
+
+.ap-mobile-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-16);
+  font-weight: 600;
+}
+
+.ap-mobile-subtabs[data-keeper-detail-nav] .ap-select {
+  flex: none;
+  width: auto;
+  max-width: 45%;
+}
+
 .ap-subtab {
   display: inline-flex;
   align-items: center;
@@ -1014,6 +1042,23 @@
 /* The bar below grows by the home-indicator inset, so the space kept for it grows the same. */
 .ap-shell[data-mobile="true"] .ap-main {
   padding-bottom: calc(var(--mobile-touch-target-min, 44px) + var(--sp-5) + env(safe-area-inset-bottom, 0px));
+}
+
+/* Inside one Keeper the phone shows neither the top bar nor the tab bar; the
+   Keeper's own bar leads back. Its screen keeps only the home-indicator inset. */
+.ap-shell[data-dive="true"] .ap-topbar {
+  display: none;
+}
+
+.ap-shell[data-dive="true"] .ap-main {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* iOS Safari zooms the page into any field whose text is under 16px when it
+   takes focus, and leaves it zoomed after. 16px is that threshold, so it holds
+   under a smaller UI scale too. Dialogs portaled to body are covered as well. */
+body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+  font-size: max(16px, var(--fs-16), 1em);
 }
 
 /* ── Mobile Navigation (<768px) ── */

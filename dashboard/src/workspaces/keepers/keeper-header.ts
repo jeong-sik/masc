@@ -86,6 +86,10 @@ export interface KeeperHeaderProps {
   readonly onSelectTab: (tab: KeeperEntityTab) => void
   readonly onLifecycleMutated: () => void
   readonly onDeleted: () => void
+  /** One status row above a phone conversation: health, the running turn and
+   *  the status menu. The name is in the bar above it; identity, links and
+   *  lifecycle controls are on the Keeper's other screens. */
+  readonly compact?: boolean
 }
 
 // A previous provider request and the current Keeper verdict are separate.
@@ -405,7 +409,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   }
 
   return html`
-    <header className="kp-hero">
+    <header className="kp-hero" data-compact=${props.compact ? 'true' : undefined}>
       <div className="kp-hero-top kp-hero-columns">
         <div className="kp-hero-id">
           <div className="kp-hero-portrait-ring">
@@ -427,7 +431,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           </div>
 
           <div className="kp-hero-text">
-            <h1 className="kp-hero-name">${keeper.name}</h1>
+            <h1 className=${props.compact ? 'kp-hero-name sr-only' : 'kp-hero-name'}>${keeper.name}</h1>
             <div className="kp-pill-row">
               ${personOwned && html`
                 <span className="kp-pill" data-tone="info" data-testid="keeper-ownership-badge">
@@ -452,7 +456,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   ● ${formatTurnLaneLabel(keeper.active_turn.lane)}${turnIsDoing ? ` · ${turnIsDoing.phrase}` : ''}
                 </span>
               `}
-              ${canAdminLifecycle && props.activeTab !== 'work-sandbox' && html`
+              ${canAdminLifecycle && props.activeTab !== 'work-sandbox' && !props.compact && html`
                 <button type="button" className="kp-pill" data-tone="info"
                   title="분기 대기열과 부모 턴 입력 보기" onClick=${() => props.onSelectTab('work-sandbox')}>
                   Fork 흐름 ↗
@@ -667,6 +671,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     type="button"
                     className="btn-ghost"
                     disabled=${busyAction !== null}
+                    data-interrupt="true"
                     onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
                   >
                     Interrupt Turn
@@ -691,6 +696,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       type="button"
                       className="btn-ghost"
                       disabled=${busyAction !== null}
+                      data-interrupt="true"
                       onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
                     >
                       Interrupt Turn
@@ -717,6 +723,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       type="button"
                       className="btn-ghost"
                       disabled=${busyAction !== null}
+                      data-interrupt="true"
                       onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
                     >
                       Interrupt Turn

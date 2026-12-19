@@ -106,6 +106,11 @@ export function isKeeperTimeline(route: ResolvedRoute): boolean {
   return route.workspace === 'keepers' && route.subroute === KEEPER_TIMELINE.id
 }
 
+/** One Keeper's own screens (`/keepers/:name/*`). On a phone they cover the whole shell. */
+export function isKeeperDetail(route: ResolvedRoute): boolean {
+  return route.workspace === 'keepers' && !!route.entityId
+}
+
 export const KEEPER_ENTITY_TAB_LABELS: Readonly<Record<KeeperEntityTab, string>> = Object.freeze({
   chat: 'Chat',
   memory: 'Memory',

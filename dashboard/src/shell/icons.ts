@@ -26,6 +26,9 @@ export type ShellIconName =
   | 'megaphone'
   | 'sidebar'
   | 'chevron'
+  | 'back'
+  | 'plus'
+  | 'send'
   | 'more'
   | 'chat'
   | 'check'
@@ -56,6 +59,9 @@ const ICON_PATHS: Readonly<Record<ShellIconName, string>> = Object.freeze({
   megaphone: 'M3 11l18-5v12L3 13v-2ZM11.6 16.8a3 3 0 1 1-5.8-1.6',
   sidebar: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Zm6-2v18',
   chevron: 'm6 9 6 6 6-6',
+  back: 'm15 18-6-6 6-6',
+  plus: 'M12 5v14M5 12h14',
+  send: 'M12 19V5m-6 6 6-6 6 6',
   more: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm7 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z',
   chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10Z',
   check: 'M20 6 9 17l-5-5',

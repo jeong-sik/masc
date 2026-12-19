@@ -745,6 +745,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 onSelectTab=${handleSelectTab}
                 onLifecycleMutated=${() => void refreshRoster('manual')}
                 onDeleted=${handleDeletedKeeper}
+                compact=${mobile && activeTab === 'chat'}
               />
 
               <div className="kp-body" id=${panelId} role=${props.entityId ? undefined : 'tabpanel'}

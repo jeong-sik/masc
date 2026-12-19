@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<661b0803c601e8c0ff980dfad24e760e>>
+ * @generated SignedSource<<fb277b751269f01ff7f8e3c0c2efb618>>
  * @lightSyntaxTransform
  */
 
@@ -20,6 +20,7 @@ export type pulseFailedTurnsQuery$data = {
       readonly keeper: string;
       readonly knownSince: number;
     }>;
+    readonly pulseFailedTurns: number;
     readonly turns: ReadonlyArray<{
       readonly at: number;
       readonly cause: KeeperTurnFailureCause;
@@ -146,6 +147,13 @@ v2 = [
       {
         "alias": null,
         "args": null,
+        "kind": "ScalarField",
+        "name": "pulseFailedTurns",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
         "concreteType": "KeeperFailedTurnsKnownSince",
         "kind": "LinkedField",
         "name": "knownSince",
@@ -191,16 +199,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "1822a358b517420d5f13662375d4aaa0",
+    "cacheID": "ceefaa22171bdc5d4ef79bba15d5c259",
     "id": null,
     "metadata": {},
     "name": "pulseFailedTurnsQuery",
     "operationKind": "query",
-    "text": "query pulseFailedTurnsQuery(\n  $keepers: [String!]!\n) {\n  keeperFailedTurns(keepers: $keepers) {\n    windowStart\n    turns {\n      keeper\n      at\n      traceId\n      turnId\n      cause\n      executedRuntimeId\n      error\n    }\n    unreadableRows\n    failedRowsWithoutCause\n    knownSince {\n      keeper\n      knownSince\n    }\n    hiddenKeepers\n  }\n}\n"
+    "text": "query pulseFailedTurnsQuery(\n  $keepers: [String!]!\n) {\n  keeperFailedTurns(keepers: $keepers) {\n    windowStart\n    turns {\n      keeper\n      at\n      traceId\n      turnId\n      cause\n      executedRuntimeId\n      error\n    }\n    unreadableRows\n    failedRowsWithoutCause\n    pulseFailedTurns\n    knownSince {\n      keeper\n      knownSince\n    }\n    hiddenKeepers\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "865df2ff699b113e0e973a054a915c8a";
+(node as any).hash = "c6c785ae4a7b26cbfe681b81f78f3e6e";
 
 export default node;

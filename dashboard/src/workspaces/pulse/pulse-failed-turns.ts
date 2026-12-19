@@ -1,11 +1,13 @@
 // The failed turns behind a group's `✕ N fail` chip (RFC #60658 §3.5).
 //
 // The server reads them from each Keeper's decision logs over the chip's
-// window (GraphQL Query.keeperFailedTurns). The panel reads only when it is
-// opened; the Pulse page's first reads stay as they are. A row opens that
-// turn's runtime trace in place.
+// window (GraphQL Query.keeperFailedTurns), with the live Pulse failure count
+// of the same moment to hold the rows against. The panel reads only when it
+// is opened, and again on the Keeper notices the chip follows; the Pulse
+// page's first reads stay as they are. A row opens that turn's runtime trace
+// in place.
 
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { RelayEnvironmentProvider, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import { graphql } from 'relay-runtime'
 import { html } from '../../lib/html'
@@ -13,6 +15,8 @@ import { sessionEpoch } from '../../core/auth'
 import { createStoreRead, useStoreRead, type StoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
 import { isRecord } from '../../lib/type-guards'
+import { followReads } from '../../core/observer-notice'
+import { PULSE_KEEPER_READS, PULSE_NOTICE_DELAY_MS } from './pulse-data'
 import { KeeperRuntimeTrace } from '../keepers/keeper-runtime-trace'
 import './pulse-failed-turns.css'
 import failedTurnsRequest, {
@@ -35,6 +39,7 @@ const pulseFailedTurnsQueryNode = graphql`
       }
       unreadableRows
       failedRowsWithoutCause
+      pulseFailedTurns
       knownSince {
         keeper
         knownSince
@@ -117,11 +122,13 @@ export interface FailedTurnsReading {
   readonly turns: readonly FailedTurn[]
   readonly unreadableRows: number
   readonly failedRowsWithoutCause: number
+  /** The live Pulse's failures for the Keepers read, at the answer's moment. */
+  readonly pulseFailedTurns: number
   readonly knownSince: readonly { readonly keeper: string; readonly knownSince: number }[]
   readonly hiddenKeepers: number
 }
 
-const BAD = '실패 턴 응답을 읽을 수 없습니다'
+const BAD = '응답 칸을 읽을 수 없습니다'
 
 function count(raw: Record<string, unknown>, key: string): number {
   const value = raw[key]
@@ -176,6 +183,7 @@ export function mapFailedTurns(raw: unknown): FailedTurnsReading {
     }),
     unreadableRows: count(raw, 'unreadableRows'),
     failedRowsWithoutCause: count(raw, 'failedRowsWithoutCause'),
+    pulseFailedTurns: count(raw, 'pulseFailedTurns'),
     knownSince: list(raw, 'knownSince').map((k) => ({ keeper: text(k, 'keeper'), knownSince: time(k, 'knownSince') })),
     hiddenKeepers: count(raw, 'hiddenKeepers'),
   }
@@ -189,35 +197,51 @@ export function causeCounts(turns: readonly FailedTurn[]): readonly { readonly c
 }
 
 const SECONDS = 1000
+const CLOCK = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const DATED_CLOCK = new Intl.DateTimeFormat('ko-KR', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
 
-function clock(unixSeconds: number): string {
-  return new Date(unixSeconds * SECONDS).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })
+/** The list spans a day, so a time not of today's date carries its date. */
+export function failedTurnClock(unixSeconds: number, now: Date): string {
+  const at = new Date(unixSeconds * SECONDS)
+  return at.toDateString() === now.toDateString() ? CLOCK.format(at) : DATED_CLOCK.format(at)
 }
 
 /**
- * What the list leaves out of the chip's count, a line each. A turn the chip
- * counted that wrote no row at all (a swallowed cycle exception, a turn that
- * ended before its row) is the difference left over.
+ * What the list leaves out of the live Pulse's count, a line each. Both come
+ * from one answer, so they are of one moment. A failure the Pulse counted
+ * with no row at all (a swallowed cycle exception, a turn that ended before
+ * its row) is the difference left over; while a Keeper's log was read only
+ * from a later time, the rows before it are in the difference too, so it is
+ * named only as left out of the list.
  */
-export function failedTurnsNotes(reading: FailedTurnsReading, chipCount: number): readonly string[] {
+export function failedTurnsNotes(reading: FailedTurnsReading, now: Date): readonly string[] {
   const notes: string[] = []
-  const unrecorded = chipCount - reading.turns.length - reading.failedRowsWithoutCause
-  if (unrecorded > 0) notes.push(`기록 없는 실패 ${unrecorded}`)
+  const partial = reading.knownSince.filter((k) => k.knownSince > reading.windowStart)
+  const unlisted = reading.pulseFailedTurns - reading.turns.length - reading.failedRowsWithoutCause
+  if (unlisted > 0) notes.push(partial.length === 0 ? `기록 없는 실패 ${unlisted}` : `목록에 없는 실패 ${unlisted}`)
+  if (unlisted < 0) notes.push(`Pulse 에 안 잡힌 실패 줄 ${-unlisted}`)
   if (reading.failedRowsWithoutCause > 0) notes.push(`원인 없이 기록된 실패 ${reading.failedRowsWithoutCause}`)
   if (reading.unreadableRows > 0) notes.push(`읽지 못한 줄 ${reading.unreadableRows}`)
-  for (const k of reading.knownSince) {
-    if (k.knownSince > reading.windowStart) notes.push(`${k.keeper}: ${clock(k.knownSince)}부터`)
-  }
+  for (const k of partial) notes.push(`${k.keeper} 기록은 ${failedTurnClock(k.knownSince, now)}부터`)
   if (reading.hiddenKeepers > 0) notes.push(`볼 권한이 없는 Keeper ${reading.hiddenKeepers}`)
   return notes
 }
 
-function FailedTurnRow(props: { readonly turn: FailedTurn; readonly epoch: number }) {
-  const { turn, epoch } = props
+/** A row with a trace is named by it, so a newer row on top keeps an open trace open. */
+function rowKey(turn: FailedTurn, index: number): string {
+  return turn.traceId !== null && turn.turnId !== null
+    ? `trace:${turn.traceId}:${turn.turnId}`
+    : `row:${turn.keeper}:${turn.at}:${index}`
+}
+
+function FailedTurnRow(props: { readonly turn: FailedTurn; readonly epoch: number; readonly now: Date }) {
+  const { turn, epoch, now } = props
   const [open, setOpen] = useState(false)
   const traceable = turn.traceId !== null && turn.turnId !== null
   const head = html`
-    <span className="pulse-failed-turn-time">${clock(turn.at)}</span>
+    <span className="pulse-failed-turn-time">${failedTurnClock(turn.at, now)}</span>
     <span className="pulse-failed-turn-keeper">${turn.keeper}</span>
     <span className="pulse-pill" data-tone="bad">${causeLabel(turn.cause)}</span>
     ${turn.executedRuntimeId !== null && html`<span className="pulse-failed-turn-runtime">${turn.executedRuntimeId}</span>`}
@@ -233,7 +257,9 @@ function FailedTurnRow(props: { readonly turn: FailedTurn; readonly epoch: numbe
         onClick=${() => setOpen((was) => !was)}
       >${head}</button>
       ${open && turn.traceId !== null && turn.turnId !== null && html`
-        <${KeeperRuntimeTrace} keeper=${turn.keeper} trace=${turn.traceId} turn=${turn.turnId} epoch=${epoch} />
+        <div className="pulse-failed-turn-trace">
+          <${KeeperRuntimeTrace} keeper=${turn.keeper} trace=${turn.traceId} turn=${turn.turnId} epoch=${epoch} />
+        </div>
       `}
     </li>
   `
@@ -241,13 +267,13 @@ function FailedTurnRow(props: { readonly turn: FailedTurn; readonly epoch: numbe
 
 function FailedTurnsBody(props: {
   readonly queryRef: PreloadedQuery<pulseFailedTurnsQuery>
-  readonly chipCount: number
   readonly refreshError: string | null
 }) {
   const data = usePreloadedQuery<pulseFailedTurnsQuery>(pulseFailedTurnsQueryNode, props.queryRef)
   const reading = mapFailedTurns(data.keeperFailedTurns)
   const epoch = sessionEpoch.value
-  const notes = failedTurnsNotes(reading, props.chipCount)
+  const now = new Date()
+  const notes = failedTurnsNotes(reading, now)
   const counts = causeCounts(reading.turns)
   return html`
     ${props.refreshError !== null && html`
@@ -262,14 +288,14 @@ function FailedTurnsBody(props: {
     ${reading.turns.length > 0 && html`
       <ul className="pulse-failed-turns-list">
         ${reading.turns.map((turn, i) => html`
-          <${FailedTurnRow} key=${`${turn.keeper}:${turn.at}:${i}`} turn=${turn} epoch=${epoch} />
+          <${FailedTurnRow} key=${rowKey(turn, i)} turn=${turn} epoch=${epoch} now=${now} />
         `)}
       </ul>
     `}
   `
 }
 
-const UNNAMED_FAILURE = '실패 턴 조회 실패'
+const UNNAMED_FAILURE = '실패 턴을 읽지 못했습니다'
 
 function unansweredDetail(read: UnansweredRead): string {
   switch (read.kind) {
@@ -287,10 +313,26 @@ function failure(reason: string) {
 
 const LOADING = html`<div className="pulse-empty">불러오는 중…</div>`
 
-export function PulseFailedTurnsPanel(props: { readonly keepers: readonly string[]; readonly chipCount: number }) {
+export function PulseFailedTurnsPanel(props: { readonly keepers: readonly string[]; readonly id: string }) {
   const read = failedTurnsReadOf(props.keepers)
   const opening = useStoreRead(read)
   const epoch = sessionEpoch.value
+  // The chip is recounted on these notices; the open list reads again on them.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const stopFollowing = followReads(PULSE_KEEPER_READS, () => {
+      read.invalidate()
+      if (timer) return
+      timer = setTimeout(() => {
+        timer = null
+        void read.refresh('sse')
+      }, PULSE_NOTICE_DELAY_MS)
+    })
+    return () => {
+      stopFollowing()
+      if (timer) clearTimeout(timer)
+    }
+  }, [read])
   const body = () => {
     switch (opening.kind) {
       case 'not_permitted':
@@ -304,16 +346,12 @@ export function PulseFailedTurnsPanel(props: { readonly keepers: readonly string
           <${RelayEnvironmentProvider} environment=${opening.environment}>
             <${StoreReadBoundary} key=${`${epoch}:${read.key}`} read=${read} unnamed=${UNNAMED_FAILURE} fallback=${failure}>
               <${Suspense} fallback=${LOADING}>
-                <${FailedTurnsBody}
-                  queryRef=${opening.queryRef}
-                  chipCount=${props.chipCount}
-                  refreshError=${opening.refreshError}
-                />
+                <${FailedTurnsBody} queryRef=${opening.queryRef} refreshError=${opening.refreshError} />
               <//>
             <//>
           <//>
         `
     }
   }
-  return html`<div className="pulse-failed-turns" data-testid="pulse-failed-turns">${body()}</div>`
+  return html`<div className="pulse-failed-turns" id=${props.id} data-testid="pulse-failed-turns">${body()}</div>`
 }

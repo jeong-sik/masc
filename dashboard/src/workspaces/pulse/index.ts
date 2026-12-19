@@ -44,6 +44,7 @@ import {
   loadPulseSourcesAfterChange,
   PULSE_CACHE_KEYS,
   PULSE_KEEPER_READS,
+  PULSE_NOTICE_DELAY_MS,
   PULSE_OBSERVER_TOPICS,
   PULSE_SOURCE_KEYS,
   PULSE_SOURCE_READS,
@@ -137,9 +138,6 @@ const SPARKLINE_SERIES: readonly UPlotSeriesSpec[] = [
     fillAlpha: 0.16,
   },
 ]
-
-/** Notices that come within this window are read once. */
-const PULSE_NOTICE_DELAY_MS = 450
 
 function isPulseKeeperRow(v: unknown): v is PulseKeeperRow {
   return typeof v === 'object' && v !== null && typeof (v as { name?: unknown }).name === 'string'
@@ -491,6 +489,14 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
       }),
     [keepersList, bundle.shell, win, nowSec],
   )
+  // A group whose chip is gone forgets its open list while rendering, so its
+  // next failure shows the chip closed and reads nothing until it is opened.
+  const groupsWithFailures = new Set(
+    fleetGroups.filter((group) => (group.failedTurnsInWindow ?? 0) > 0).map((group) => group.group),
+  )
+  if ([...openFailedTurns].some((group) => !groupsWithFailures.has(group))) {
+    setOpenFailedTurns((cur) => new Set([...cur].filter((group) => groupsWithFailures.has(group))))
+  }
 
   const handoffs = useMemo(
     () =>
@@ -692,7 +698,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     ? html`<div className="pulse-empty">등록된 Keeper 없음</div>`
                     : html`
                       <div className="pulse-fleet-groups">
-                        ${fleetGroups.map((group) => {
+                        ${fleetGroups.map((group, groupIndex) => {
                           const turnFmt = formatCompactCount(group.turnsInWindow)
                           const okTurns = group.okTurnsInWindow ?? group.turnsInWindow
                           const restedTurns = group.restedTurnsInWindow ?? 0
@@ -726,6 +732,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                       data-tone="bad"
                                       data-testid="pulse-failed-turns-chip"
                                       title=${`성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns}`}
+                                      aria-label=${`${groupLabel} 실패 턴 ${failedTurns}`}
+                                      aria-controls=${`pulse-failed-turns-${groupIndex}`}
                                       aria-expanded=${openFailedTurns.has(group.group) ? 'true' : 'false'}
                                       onClick=${() => {
                                         setOpenFailedTurns((prev) => {
@@ -769,7 +777,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                               ${failedTurns > 0 && openFailedTurns.has(group.group) && html`
                                 <${PulseFailedTurnsPanel}
                                   keepers=${group.keepers.map((k) => k.name)}
-                                  chipCount=${failedTurns}
+                                  id=${`pulse-failed-turns-${groupIndex}`}
                                 />
                               `}
 

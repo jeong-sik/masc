@@ -28,6 +28,7 @@ type missing =
   | Environment_credential
       (** the client is given a credential it uses before its login file's
           account, so that file's email is not the account it runs on *)
+[@@deriving enumerate]
 
 val missing_to_string : missing -> string
 

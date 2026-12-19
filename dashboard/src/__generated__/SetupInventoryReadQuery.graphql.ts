@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<8280455071e2ed35b5585601f2276bf7>>
+ * @generated SignedSource<<c3a45fa09f46c84c817830c26e4eb6a3>>
  * @lightSyntaxTransform
  */
 
@@ -8,6 +8,7 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
+export type SetupAccountUnreadCause = "ENVIRONMENT_CREDENTIAL" | "INVALID_EMAIL" | "NOT_REPORTED" | "SOURCE_UNAVAILABLE" | "SOURCE_UNRECOGNIZED" | "%future added value";
 export type SetupCredentialKind = "ENV" | "FILE" | "INLINE" | "NONE" | "%future added value";
 export type SetupIntegrationOrigin = "AGENT_CORE_CATALOG" | "MASC_INTEGRATION" | "RUNTIME_CONFIG" | "%future added value";
 export type SetupSupport = "EXISTING_BINDING" | "NEW_CONNECTION" | "UNSUPPORTED" | "%future added value";
@@ -17,7 +18,7 @@ export type SetupInventoryReadQuery$data = {
     readonly accountEmails: ReadonlyArray<{
       readonly account: {
         readonly __typename: "SetupAccountNotRead";
-        readonly cause: string;
+        readonly cause: SetupAccountUnreadCause;
       } | {
         readonly __typename: "SetupAccountRead";
         readonly email: string;

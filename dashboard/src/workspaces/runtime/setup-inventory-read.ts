@@ -24,7 +24,13 @@ import {
   type Observed,
 } from '../../core/resource-cache'
 import { err, ok, type Result } from '../../lib/result'
-import type { SetupAccountEmail, SetupIntegration, SetupIntegrationOrigin, SetupInventoryPayload } from './types'
+import type {
+  AccountUnreadCause,
+  SetupAccountEmail,
+  SetupIntegration,
+  SetupIntegrationOrigin,
+  SetupInventoryPayload,
+} from './types'
 
 export const SETUP_INVENTORY_KEY = 'runtime:setup-inventory'
 
@@ -129,6 +135,31 @@ function mapSetupCredentialKind(
   }
 }
 
+function mapAccountUnreadCause(
+  raw: Extract<
+    SetupInventoryReadQuery$data['setupInventory']['accountEmails'][number]['account'],
+    { readonly __typename: 'SetupAccountNotRead' }
+  >['cause'],
+): AccountUnreadCause | null {
+  switch (raw) {
+    case 'SOURCE_UNAVAILABLE':
+      return 'source_unavailable'
+    case 'SOURCE_UNRECOGNIZED':
+      return 'source_unrecognized'
+    case 'NOT_REPORTED':
+      return 'not_reported'
+    case 'INVALID_EMAIL':
+      return 'invalid_email'
+    case 'ENVIRONMENT_CREDENTIAL':
+      return 'environment_credential'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
 function mapSetupInventoryData(
   data: SetupInventoryReadQuery$data['setupInventory'] | null | undefined,
 ): Result<SetupInventoryPayload, ApiError> {
@@ -195,13 +226,14 @@ function mapSetupInventoryData(
         break
       }
       case 'SetupAccountNotRead': {
-        if (typeof account.cause !== 'string' || account.cause === '') {
-          return err(setupInventoryDecodeError(`account_emails "cause" 가 비었습니다 (${row.integrationId}).`))
+        const cause = mapAccountUnreadCause(account.cause)
+        if (cause === null) {
+          return err(setupInventoryDecodeError(`account_emails "cause" 를 모릅니다 (${row.integrationId}: ${String(account.cause)}).`))
         }
         account_emails.push({
           integration_id: row.integrationId,
           state: 'not_read',
-          cause: account.cause,
+          cause,
         })
         break
       }

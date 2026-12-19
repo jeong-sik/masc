@@ -5000,6 +5000,14 @@ let setup_credential_kind_word = function
   | Setup_inventory_graphql_t.INLINE -> "inline"
   | Setup_inventory_graphql_t.NONE -> "none"
 
+(* The word the account line has always shown for each unread cause. *)
+let setup_account_unread_cause_word = function
+  | Setup_inventory_graphql_t.SOURCE_UNAVAILABLE -> "source_unavailable"
+  | Setup_inventory_graphql_t.SOURCE_UNRECOGNIZED -> "source_unrecognized"
+  | Setup_inventory_graphql_t.NOT_REPORTED -> "not_reported"
+  | Setup_inventory_graphql_t.INVALID_EMAIL -> "invalid_email"
+  | Setup_inventory_graphql_t.ENVIRONMENT_CREDENTIAL -> "environment_credential"
+
 let require_nonblank_setup_field field s =
   let trimmed = String.trim s in
   if String.equal trimmed "" then
@@ -5038,8 +5046,7 @@ let decode_setup_account_email
         let* email = require_nonblank_setup_field "email" read.email in
         Ok (Account_read { email; plan = read.plan })
     | Setup_inventory_graphql_t.SetupAccountNotRead not_read ->
-        let* cause = require_nonblank_setup_field "cause" not_read.cause in
-        Ok (Account_not_read { cause })
+        Ok (Account_not_read { cause = setup_account_unread_cause_word not_read.cause })
   in
   Ok { integration_id; account }
 

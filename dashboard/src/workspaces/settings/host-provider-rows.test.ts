@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import type { SetupAccountEmail, SetupIntegration, SetupIntegrationOrigin } from '../runtime/types'
+import { accountUnreadCauseLabel } from '../runtime/quota-rest-groups'
+import { ACCOUNT_UNREAD_CAUSES, type SetupAccountEmail, type SetupIntegration, type SetupIntegrationOrigin } from '../runtime/types'
 import { accountLine, HostProviderRows } from './host-provider-rows'
 
 describe('accountLine', () => {
@@ -18,9 +19,14 @@ describe('accountLine', () => {
     expect(accountLine({ integration_id: 'codex_a', state: 'read', email: 'a@example.com' }))
       .toBe('a@example.com')
   })
-  it('names the cause when the login file was not read', () => {
+  it('names the cause in words when the login file was not read', () => {
     expect(accountLine({ integration_id: 'claude', state: 'not_read', cause: 'environment_credential' }))
-      .toBe('계정 미확인 (environment_credential)')
+      .toBe('계정 미확인 (다른 자격 증명으로 실행)')
+  })
+  it('gives every unread cause its own words, never the wire spelling', () => {
+    const labels = ACCOUNT_UNREAD_CAUSES.map(accountUnreadCauseLabel)
+    expect(new Set(labels).size).toBe(ACCOUNT_UNREAD_CAUSES.length)
+    for (const label of labels) expect(label).not.toMatch(/[a-z_]/)
   })
   it('draws nothing for a provider with no account row', () => {
     expect(accountLine(undefined)).toBeNull()

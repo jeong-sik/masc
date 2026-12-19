@@ -209,7 +209,7 @@ describe('provider pool grouping and human naming', () => {
     ]
     const emails = new Map<string, SetupAccountEmail>([
       ['claude_code_ac22c1f2', { integration_id: 'claude_code_ac22c1f2', state: 'read', email: 'alice@example.com', plan: ['max'] }],
-      ['claude_code_56b2b1e8', { integration_id: 'claude_code_56b2b1e8', state: 'not_read', cause: 'unavailable' }],
+      ['claude_code_56b2b1e8', { integration_id: 'claude_code_56b2b1e8', state: 'not_read', cause: 'source_unavailable' }],
     ])
     const enriched = enrich(scopes, { accountEmails: emails })
     const view = buildProviderPoolView(enriched, emails, NOW)

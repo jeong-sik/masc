@@ -7783,7 +7783,7 @@ type SetupAccountEmail {
 }
 
 type SetupAccountNotRead {
-  cause: String!
+  cause: SetupAccountUnreadCause!
 }
 
 type SetupAccountRead {
@@ -7792,6 +7792,14 @@ type SetupAccountRead {
 }
 
 union SetupAccountState = SetupAccountNotRead | SetupAccountRead
+
+enum SetupAccountUnreadCause {
+  SOURCE_UNAVAILABLE
+  SOURCE_UNRECOGNIZED
+  NOT_REPORTED
+  INVALID_EMAIL
+  ENVIRONMENT_CREDENTIAL
+}
 
 enum SetupCredentialKind {
   ENV

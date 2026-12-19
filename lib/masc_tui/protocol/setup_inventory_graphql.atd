@@ -45,8 +45,16 @@ type setup_account_read = {
   plan : string list;
 }
 
+type setup_account_unread_cause = [
+  | SOURCE_UNAVAILABLE <json name="SOURCE_UNAVAILABLE">
+  | SOURCE_UNRECOGNIZED <json name="SOURCE_UNRECOGNIZED">
+  | NOT_REPORTED <json name="NOT_REPORTED">
+  | INVALID_EMAIL <json name="INVALID_EMAIL">
+  | ENVIRONMENT_CREDENTIAL <json name="ENVIRONMENT_CREDENTIAL">
+] <ocaml repr="classic">
+
 type setup_account_not_read = {
-  cause : string;
+  cause : setup_account_unread_cause;
 }
 
 type setup_account_state = [

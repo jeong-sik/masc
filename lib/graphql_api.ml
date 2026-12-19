@@ -13743,14 +13743,27 @@ let setup_account_read_typ =
           ~resolve:(fun _ (a : Runtime_account_email.account) -> a.plan)
       ]
 
+let setup_account_unread_cause_name = function
+  | Runtime_account_email.Source_unavailable -> "SOURCE_UNAVAILABLE"
+  | Runtime_account_email.Source_unrecognized -> "SOURCE_UNRECOGNIZED"
+  | Runtime_account_email.Not_reported -> "NOT_REPORTED"
+  | Runtime_account_email.Invalid_email -> "INVALID_EMAIL"
+  | Runtime_account_email.Environment_credential -> "ENVIRONMENT_CREDENTIAL"
+
+let setup_account_unread_cause_typ =
+  Schema.enum "SetupAccountUnreadCause"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (setup_account_unread_cause_name v) ~value:v)
+         Runtime_account_email.all_of_missing)
+
 let setup_account_not_read_typ =
   Schema.obj "SetupAccountNotRead"
     ~fields:
       [ Schema.field "cause"
-          ~typ:(Schema.non_null Schema.string)
+          ~typ:(Schema.non_null setup_account_unread_cause_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime_account_email.missing) ->
-            Runtime_account_email.missing_to_wire m)
+          ~resolve:(fun _ (m : Runtime_account_email.missing) -> m)
       ]
 
 let setup_account_state_typ :

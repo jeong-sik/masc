@@ -8,7 +8,7 @@
 import { apiGet, apiMutate } from '../core/transport'
 import { asString, isRecord } from '../components/common/normalize'
 import { postAccountAddition } from './host-account-add'
-import type { AccountLine } from '../workspaces/runtime/types'
+import { parseAccountUnreadCause, type AccountLine } from '../workspaces/runtime/types'
 
 /** The folder under official-clients the client keeps its accounts in. */
 export type UnusedHomeClient = 'codex' | 'claude'
@@ -40,8 +40,9 @@ function decodeAccount(raw: unknown): AccountLine {
     return { state: 'read', email, plan: raw.plan }
   }
   if (isRecord(raw) && raw.state === 'not_read') {
-    const cause = asString(raw.cause)
-    if (cause === undefined || cause === '') throw new Error('Expected why the login file was not read')
+    const spelled = asString(raw.cause)
+    const cause = spelled === undefined ? null : parseAccountUnreadCause(spelled)
+    if (cause === null) throw new Error('Expected why the login file was not read')
     return { state: 'not_read', cause }
   }
   throw new Error('Expected the account line of the folder')

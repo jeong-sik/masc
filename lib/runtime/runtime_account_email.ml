@@ -10,6 +10,7 @@ type missing =
   | Not_reported
   | Invalid_email
   | Environment_credential
+[@@deriving enumerate]
 
 let missing_to_string = function
   | Source_unavailable -> "the client's login file could not be read"

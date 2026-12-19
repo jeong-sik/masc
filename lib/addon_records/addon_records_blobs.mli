@@ -1,0 +1,36 @@
+(** Bodies the log names by digest: the package's exact requests and the
+    reads it kept. Each is written whole before the event that names it, at
+    [<directory>/<digest>.json], as Python's [json.dumps] with sorted keys
+    and its default separators. *)
+
+type t
+
+type error = [ Addon_records_errors.log_error | Addon_records_errors.io_error ]
+
+val create : string -> t
+(** The bodies in this folder. Nothing is created until a write. *)
+
+val directory : t -> string
+
+val path : t -> string -> (string, [> Addon_records_errors.log_error ]) result
+(** The file of a digest. A digest that is empty or holds anything but
+    lowercase hex is refused as ["'<digest>' is not a digest"]. *)
+
+val write : t -> string -> Yojson.Safe.t -> (unit, [> error ]) result
+(** Keeps the body under the digest unless a file of that digest exists
+    already. It is written to [<digest>.tmp], synced, renamed into place,
+    and the folder synced. A value the JSON writer refuses is a
+    [`Log_error]. The digest is the caller's: it is not checked against
+    the body. *)
+
+val read : t -> string -> (Yojson.Safe.t, [> error ]) result
+(** The body of a digest. Refused: a digest the log names that is not
+    kept, and a file that is not UTF-8 JSON. *)
+
+val peek_request : ?limit:int -> t -> string -> (Yojson.Safe.t option, [> error ]) result
+(** The [request] of a kept read, from the first [limit] bytes (default
+    8192) of its file alone, or [None] when they do not hold the whole
+    request or it is not an object. A body is written with sorted keys and
+    its request comes before its result, so looking at a request's kind
+    does not read the whole body. A digest that is not kept is refused as
+    {!read} refuses it. *)

@@ -8,26 +8,17 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 
 | Package | Contribution | Resource and state ownership |
 | --- | --- | --- |
-| [shared-folders](shared-folders/README.md) | Reads a file digest or copies a file between granted folders on request. | Operator-only. The worker holds one pending transfer in memory. The host checks each grant and creates files exclusively. |
 | [browser](browser/README.md) | Observes connections in a native browser worker. | Private concurrent host transport foundation; public browser routing and owned browsers remain pending. |
 | [music-studio](music-studio/README.md) | Lists and inspects Studio projects, creates songs and adds MIDI notes at a save revision. | Native worker and editors share the selected workspace music library. |
 | [radio](radio/README.md) · [듣는 법](radio/README.ko.md) | Runs a station-agnostic, multi-channel live broadcast engine with dynamic track search, multi-turn Keeper panel conversations, voice synthesis, and an optional embedded web receiver. | Persistent SQLite broadcast clock, shared verified track catalog, Patchbay wake outputs, and external station configuration. |
 | [trpg-table](trpg-table/README.md) | Runs a tabletop role-playing table: holds the state, rolls the dice, asks a model for each scene and the operator's seat for its declaration. | One strict log in its persistent state directory as a host process; Patchbay `scene` output for the party's wake. |
 | [vst-phrase](vst-phrase/README.md) | Retains the native score companion's latest instrument, render and player state. | Reads an explicit local snapshot; native VSTs, licenses and audio playback remain on the user's host. |
-| [web-project](web-project/) | Relates build expectations, deployment receipts, captured documents and feature probes. | Reads supplied observations; does not create or navigate a browser. |
 | [msx-machine](msx-machine/README.md) | Owns MSX tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
 | [dos-machine](dos-machine/README.md) | Owns DOS tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
-| [msx-observer](msx-observer/) | Projects captures with the existing MSX frame clock and machine incarnation. | Borrows the attached MSX worker through retained host snapshots; does not send input or own the machine. |
-| [output-statistics](output-statistics/README.md) | Counts rows and row kinds in each supplied completed output. | Owns its worker; no cumulative event count or machine state. |
-| [frame-progress](frame-progress/README.md) | Measures frame differences between supplied MSX captures. | Keeps a baseline in worker memory; restart or missing input requires a fresh baseline. |
-| [value-difference](value-difference/README.md) | Measures signed changes and directions between supplied numeric values, including DOS counters. | Keeps independent source baselines in worker memory; owns no upstream machine. |
 | [candle-appraiser](candle-appraiser/README.md) | Produces Grade, Relation and Weights judgments through the host's Exact runner. | The worker retains judgment requests and results. The host validates them and settles the Candle ledger. |
 | [dos-world](dos-world/README.md) | Runs a homebrew DOS counter, accepts an optional action and emits guest-state and screen artifacts. | Owns its DOS/WASM machine inside its worker; replacement starts a new machine. |
 | [operator-quiz](operator-quiz/README.md) | Asks the operator multiple-choice questions written from granted Board and repository records, and grades each answer by its key. | Keeps sessions, keys and attempts in a log on its persistent volume; the host retains the read pages, exact outputs, questions and answers. |
 | [operator-lesson](operator-lesson/README.md) | Writes short lesson scenes from granted Board, repository, wiki and pull-request records, each paragraph quoting its record. | Keeps sessions, outline entries and scenes in a log on its persistent volume; the host retains the read pages and exact outputs. |
-| [fusion-compute](fusion-compute/README.md) | Executes Fusion compute requests in an isolated worker and returns structured artifacts and receipts. | Owns its compute worker; credentials, publication and durable delivery stay in the existing host. |
-| [fusion-results](fusion-results/README.md) | Projects captured Fusion status and exact-run Board evidence into named outputs for downstream packages. | Owns its projection worker; Fusion compute, credentials and durable delivery stay in the existing host. |
-| [fusion-report](fusion-report/README.md) | Produces readable reports from Fusion outputs, preserving failures, incomplete input and exact evidence lineage. | Owns its report worker; publication and Keeper delivery remain host operations. |
 | [camera](camera/README.md) | Offers a local preview for built-in and external cameras. | The browser owns the video. Patchbay carries preview requests and connection state. |
 | [webhook](webhook/README.md) | Exposes signed incoming events and a bound outbound HTTP action to Patchbay. | The host manages keys, signed receipts and HTTP delivery. Direct worker sends fail before effect. |
 
@@ -40,13 +31,15 @@ retains committed output and host-owned evidence after either kind of removal.
 The package's `lane.toml` declares its image, command, contributions, resource
 envelope and optional `world` connections. A separate workspace declaration
 selects the package with `id`, `run_id`, `manifest_path` and `[binding]`.
-The masc server carries two Exact worker packages (`candle-appraiser`,
-`hitl-auto-judge`) and the host variants of the DOS and MSX machines
-(`dos-machine-host`, `msx-machine-host`). A declaration selects one of them
-with `package = "<name>"` instead of `manifest_path`, and
-`masc carried-addon-setup` writes its folder and builds the image of a
-container package. It writes a host package only with `--host-packages`,
-which an install passes when it put that package's worker beside masc
+The masc server carries one Exact worker package (`candle-appraiser`),
+the host variants of the DOS and MSX machines
+(`dos-machine-host`, `msx-machine-host`), `webhook` and `camera`. A declaration
+selects one of them with `package = "<name>"` instead of `manifest_path`,
+and `masc carried-addon-setup` writes its folder and builds the image of a
+container package. It writes the DOS and MSX packages only with
+`--host-packages`, which an install passes when it put their workers beside
+masc. `webhook` and `camera` run on `masc-addon-worker`, which every install
+puts beside masc, so they are written without the flag
 ([TOML installation](../docs/guides/lane-addon-toml.md)).
 
 For a container package, load the image into the runtime selected by its
@@ -59,7 +52,7 @@ installs, updates and removes its worker; a separate manual Attach request is no
 required. Saving TOML does not build or download the environment, and desired
 configuration is distinct from applied revision and successful observation.
 See [TOML installation](../docs/guides/lane-addon-toml.md), the
-[MSX declaration](../docs/examples/lane-addons/msx-frames.toml) and
+[MSX declaration](../docs/examples/lane-addons/msx-machine.toml) and
 [DOS declaration](dos-world/install.toml).
 
 The [operator guide](../docs/guides/web-lane-addons.md) covers attachment,
@@ -71,9 +64,8 @@ surface for all packages.
 consumer's `binding.sources` to another installation in the same run using
 `kind = "lane_output"` and `selection = "latest_completed"`.
 [Named outputs](../docs/guides/lane-output-ports.md) let that source select an
-`output_id` declared by the producer: MSX publishes `frames`, DOS publishes
-`guest`, value-difference publishes `difference`, and statistics publishes
-`statistics`. Unknown names are unavailable;
+`output_id` declared by the producer: MSX publishes `screen`, DOS publishes
+`guest` and vst-phrase publishes `phrase`. Unknown names are unavailable;
 a known port with no matching rows is an empty supplied output. Original row
 identities and whole-producer coverage remain attached to the selected evidence.
 
@@ -82,8 +74,7 @@ package Dockerfiles. These are example image build commands for CI, using the
 repository root and `addons` build context:
 
 ```sh
-docker build -f addons/web-project/Dockerfile -t masc-lane-web-project:0.1.0 addons
-docker build -f addons/msx-observer/Dockerfile -t masc-lane-msx-observer:0.2.0 addons
+docker build -f addons/vst-phrase/Dockerfile -t masc-lane-vst-phrase:0.1.1 addons
 ```
 
 `max_reply_bytes` is declared once and several host limits read it today:
@@ -97,11 +88,9 @@ if namespacing exceeds that observation envelope; relation counts do not
 grant extra host storage capacity. Raising it raises every one of those
 limits together.
 
-Each manifest specifies its worker's resource envelope. The Web, MSX, statistics,
-frame-progress and value-difference examples use half a CPU, 128 MiB memory,
-16 processes and a
-4 MiB maximum reply; DOS uses one CPU, 512 MiB, 64 processes and the same reply
-bound. These apply to package environments, not Keeper activity. Qualification
+Each manifest specifies its worker's resource envelope. vst-phrase uses half
+a CPU, 128 MiB memory, 16 processes and a 4 MiB maximum reply; DOS uses one
+CPU, 512 MiB, 64 processes and the same reply bound. These apply to package environments, not Keeper activity. Qualification
 records the applied envelope and measured impact; declarations alone do not
 constitute performance acceptance.
 
@@ -118,7 +107,7 @@ and lost-receipt recovery; CI and live qualification establish the actual result
 
 ## Skills and optional actions
 
-MSX, frame-progress and DOS declare `[world.skills] directory = "skills"`.
+MSX and DOS declare `[world.skills] directory = "skills"`.
 Their bundled instructions and script/reference resources join the existing
 workspace Skill catalog as read-only sources. `keeper_skill` reads selected
 bytes and reports their identity; resource reads report a separate SHA-256.
@@ -161,12 +150,10 @@ Each test file runs in its own Python process, because every worker is a
 top-level `server.py` and one interpreter would hand a later file the first
 add-on's `server` module.
 
-These tests execute the Python stdio workers and cover Web counterexamples,
-source coverage, actor provenance, MSX incarnations, supplied-row statistics and
-frame differences. The HTTP test measures served HTML with fixture client and
-document identities. Actual DOS execution has its separate package workflow.
-Package tests alone do not establish browser/Keeper action, Docker isolation,
-live MSX behavior or performance acceptance. The linked guides distinguish
+These tests execute the Python stdio workers of the packages that still have
+one. Actual DOS execution has its separate package workflow. Package tests
+alone do not establish browser/Keeper action, Docker isolation, live MSX
+behavior or performance acceptance. The linked guides distinguish
 qualified host/package revisions from production deployment.
 
 ## Sources

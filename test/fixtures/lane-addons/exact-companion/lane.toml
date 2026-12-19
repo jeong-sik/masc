@@ -1,0 +1,37 @@
+# Test-only Exact worker: a second admitted tool export for
+# test_keeper_addon_deferred_runtime. The test's backend runs server.py here.
+id = "exact-companion"
+revision = "0.1.0"
+title = "Exact companion"
+ui_category = "memory_judgment"
+contributions = ["derive"]
+image = "masc-lane-exact-companion:0.1.0"
+command = ["exact-companion"]
+
+[world]
+host_request_pages = true
+exact_protocol = 1
+
+[world.state]
+mode = "persistent"
+
+[world.tools]
+export = ["judge"]
+invocation = "host_context"
+hooks = ["validate_input", "validate_output"]
+
+[world.exact_outputs.judgment]
+schema = "schemas/judgment.json"
+request_schema = true
+
+[world.outputs.requests]
+lanes = ["companion/requests"]
+
+[resources]
+cpus = 0.5
+memory_bytes = 134217728
+pids = 16
+max_reply_bytes = 4194304
+
+[interface]
+binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}},"required":["sources"],"additionalProperties":false}'''

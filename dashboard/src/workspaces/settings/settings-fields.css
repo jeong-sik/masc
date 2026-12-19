@@ -65,9 +65,11 @@
 
 /* A control under the save bar counts as out of view, so focus scrolls it
    above the bar (WCAG 2.2 SC 2.4.11). The bar sits in the main scroller; the
-   padding is the bar's height and a gap. */
+   room is the bar's height and a gap. A sticky drawer ends above it too. */
 .ap-main:has(.set-save-bar) {
-  scroll-padding-bottom: 4.5rem;
+  --set-save-bar-base-room: 4.5rem;
+  --set-save-bar-room: var(--set-save-bar-base-room);
+  scroll-padding-bottom: var(--set-save-bar-room);
 }
 
 /* The save bar stays at the bottom of the inspector while edits are unsaved. */
@@ -77,6 +79,7 @@
   z-index: 1;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
@@ -95,6 +98,42 @@
 .set-save-bar-actions {
   display: flex;
   gap: var(--sp-2);
+}
+
+/* A draft whose setting is gone waits on its own row under the bar until it
+   is dropped. The list scrolls past its height, so the room grows by that
+   height and one gap whatever the bar's first row does. */
+.ap-main:has(.set-save-bar-missing) {
+  --set-save-bar-missing-height: 3.5rem;
+  --set-save-bar-room: calc(var(--set-save-bar-base-room) + var(--sp-2) + var(--set-save-bar-missing-height));
+}
+
+.set-save-bar-missing {
+  order: 1;
+  display: flex;
+  flex-basis: 100%;
+  flex-direction: column;
+  gap: var(--sp-1);
+  max-height: var(--set-save-bar-missing-height);
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.set-save-bar-missing li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* A full key can be longer than the bar is wide; it breaks instead. */
+.set-save-bar-missing code,
+.set-save-bar-missing span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* One card per changed field: the value now, the value after a save. */
@@ -150,7 +189,7 @@
   overflow-wrap: anywhere;
 }
 
-/* The file changes, but a variable that wins over it keeps the value. */
+/* The file changes, but a variable decides, or may decide, the value. */
 .set-change-after.is-held {
   color: var(--fg-2);
   font-weight: 400;

@@ -7,8 +7,8 @@
 
 type value_kind =
   | Boolean
-  | Integer
-  | Float
+  | Integer of Shared_types.Number_unit.t
+  | Float of Shared_types.Number_unit.t
   | String
 
 type value_range =

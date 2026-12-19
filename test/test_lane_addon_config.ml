@@ -327,30 +327,21 @@ sources = [{source_id = "page", kind = "browser_document",%s lane = "live", clie
   ignore (unwrap (load_declaration ~path)))
 
 
-(* The shipped DOS chain: every package declares the binding contract that
-   `load_file` enforces, and the checked-in declarations satisfy it. Without
-   a contract a wrong binding only failed inside the worker, after the
-   container had started, and the guided installer had nothing to offer. *)
-let shipped_dos_chain_declares_binding_contracts () =
-  let shipped = [
-    "addons/dos-world/install.toml", "dos-world", "dos-demo";
-    "docs/examples/lane-addons/dos-value-difference.toml", "value-difference", "dos-value-difference";
-    "docs/examples/lane-addons/dos-value-statistics.toml", "output-statistics", "dos-value-statistics";
-    "docs/examples/lane-addons/dos-statistics.toml", "output-statistics", "dos-statistics";
-    "docs/examples/lane-addons/output-statistics.toml", "output-statistics", "output-statistics"] in
-  List.iter (fun (relative, addon_id, id) ->
-    let loaded = unwrap (load_in_repository ~path:(repo_file relative)) in
-    check string ("declaration " ^ relative ^ " names its package") addon_id loaded.package.id;
-    check string ("declaration " ^ relative ^ " keeps its id") id loaded.id;
-    check bool (addon_id ^ " declares a binding contract") true (Option.is_some loaded.package.binding_schema))
-    shipped;
+(* The shipped DOS world declares the binding contract that `load_file`
+   enforces, and its checked-in declaration satisfies it. Without a contract a
+   wrong binding only failed inside the worker, after the container had
+   started, and the guided installer had nothing to offer. *)
+let shipped_dos_world_declares_its_binding_contract () =
+  let loaded = unwrap (load_in_repository ~path:(repo_file "addons/dos-world/install.toml")) in
+  check string "the install declaration names its package" "dos-world" loaded.package.id;
+  check string "and keeps its id" "dos-demo" loaded.id;
+  check bool "the package declares a binding contract" true (Option.is_some loaded.package.binding_schema);
   with_directory (fun _root _packages directory ->
-    let manifest name = Unix.realpath (repo_file ("addons/" ^ name ^ "/lane.toml")) in
     let path = Filename.concat directory "candidate.toml" in
-    let candidate ~package body = write path (Printf.sprintf {|id = "candidate"
+    let candidate body = write path (Printf.sprintf {|id = "candidate"
 run_id = "dos-demo"
 manifest_path = %S
-%s|} (manifest package) body) in
+%s|} (Unix.realpath (repo_file "addons/dos-world/lane.toml")) body) in
     let source = {|[[binding.sources]]
 source_id = "guest"
 kind = "lane_output"
@@ -358,40 +349,10 @@ installation_id = "dos-demo"
 output_id = "guest"
 selection = "latest_completed"
 |} in
-    candidate ~package:"value-difference" ("[binding]\nfield = \"counter\"\nunit = \"count\"\n" ^ source);
+    candidate "[binding]\nsources = []\n";
     ignore (unwrap (load_in_repository ~path));
-    candidate ~package:"value-difference" ("[binding]\nunit = \"count\"\n" ^ source);
-    rejected_in_repository "value-difference without the compared field is rejected before install" path;
-    candidate ~package:"value-difference" ("[binding]\nfield = \"counter\"\nunit = \"count\"\nwindow = 3\n" ^ source);
-    rejected_in_repository "value-difference rejects a binding key the package does not read" path;
-    candidate ~package:"output-statistics" ("[binding]\n" ^ source);
-    ignore (unwrap (load_in_repository ~path));
-    candidate ~package:"output-statistics" "[binding]\nsources = [{source_id = \"game\", kind = \"msx_capture\"}]\n";
-    rejected_in_repository "output-statistics accepts lane_output inputs only" path;
-    candidate ~package:"dos-world" "[binding]\nsources = []\n";
-    ignore (unwrap (load_in_repository ~path));
-    candidate ~package:"dos-world" ("[binding]\n" ^ source);
+    candidate ("[binding]\n" ^ source);
     rejected_in_repository "dos-world takes no external source" path)
-
-(* lane.host.toml runs the same output-statistics worker as a host process.
-   Both manifests must declare one package: a revision, port or binding change
-   to one of them fails here until the other follows. The packages are compared
-   through [package_to_json], the value a declaration revision reads, so a
-   failure prints the fields that differ. *)
-let output_statistics_host_manifest_differs_only_in_execution () =
-  let load name =
-    match Lane_addon_manifest.load ~path:(repo_file ("addons/output-statistics/" ^ name)) with
-    | Ok package -> package
-    | Error error -> fail (Lane_addon_manifest.error_to_string error) in
-  let container = load "lane.toml" and host = load "lane.host.toml" in
-  (match host.execution with
-   | Lane_addon_types.Host_process _ -> ()
-   | Lane_addon_types.Container _ -> fail "lane.host.toml declares a container");
-  check int "both manifests bound a reply the same"
-    (Lane_addon_types.max_reply_bytes container) (Lane_addon_types.max_reply_bytes host);
-  let render package = Yojson.Safe.pretty_to_string (Lane_addon_types.package_to_json package) in
-  check string "the host manifest keeps every package field but execution"
-    (render container) (render { host with execution = container.execution })
 
 (* A persistent host_process worker is told its directory by one argument; a
    package that cannot receive it, or one that carries the argument without
@@ -500,13 +461,6 @@ let machine_host_manifests_differ_only_in_execution_and_state_argument () =
 (* The shipped operator quiz: the example declaration loads with the package's
    own manifest, its record grants parse as operator-owned grants, and the
    binding contract refuses a binding without the time zone R is counted in. *)
-let shipped_storage_declaration_loads () =
-  let loaded = unwrap (load_in_repository ~path:(repo_file "docs/examples/lane-addons/shared-folders.toml")) in
-  check bool "shared folders alone require both host ports" true
-    (loaded.package.shared_storage && Lane_addon_types.uses_host_requests loaded.package);
-  check bool "the operator owns the installation" true (loaded.authority = Config.Operator_marked);
-  check (option string) "explicit actions" (Some "lane_act") loaded.package.action_tool
-
 let shipped_operator_quiz_declaration_loads () =
   let loaded = unwrap (load_in_repository ~path:(repo_file "docs/examples/lane-addons/operator-quiz.toml")) in
   let package = loaded.package in
@@ -983,8 +937,18 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
               check bool (name ^ " declares exact outputs") true (package.exact_outputs <> []);
               check bool (name ^ " carries its image inputs") true (Lane_addon_carried.image id <> None)
           | Lane_addon_types.Host_process _, true ->
-              check string (name ^ " is the host variant of the package its manifest declares")
-                (package.id ^ "-host") name;
+              (match id with
+               | Lane_addon_carried.Dos_machine_host | Lane_addon_carried.Msx_machine_host ->
+                   check string (name ^ " is the host variant of the package its manifest declares")
+                     (package.id ^ "-host") name
+               | Lane_addon_carried.Webhook | Lane_addon_carried.Camera ->
+                   check string (name ^ " declares its own id") name package.id
+               | Lane_addon_carried.Candle_appraiser -> failf "%s: expected a container package" name);
+              (* Every install puts masc-addon-worker beside masc, so only the
+                 packages it runs are written without --host-packages. *)
+              check bool (name ^ " waits for --host-packages unless masc-addon-worker runs it")
+                (match package.command with "masc-addon-worker" :: _ -> false | _ -> true)
+                (Lane_addon_carried.needs_host_packages id);
               check bool (name ^ " has no image") true (Lane_addon_carried.image id = None)
           | Lane_addon_types.Container _, true | Lane_addon_types.Host_process _, false ->
               failf "%s: runs_on_host disagrees with the manifest" name)
@@ -1044,22 +1008,22 @@ let a_declaration_names_a_carried_host_package () = with_directory (fun _root pa
         (contains message "skills/dos-play/SKILL.md has other bytes"))
 
 let a_declaration_names_a_carried_package () = with_directory (fun _root packages directory ->
-  let path = Filename.concat directory "judge.toml" in
-  let declare keys = write path (Printf.sprintf "id = \"judge\"\nrun_id = \"memory\"\n%s[binding]\nsources = []\n" keys) in
+  let path = Filename.concat directory "appraiser.toml" in
+  let declare keys = write path (Printf.sprintf "id = \"appraiser\"\nrun_id = \"memory\"\n%s[binding]\nsources = []\n" keys) in
   let refused label words =
     match load_declaration ~path with
     | Ok _ -> failf "%s was accepted" label
     | Error message ->
         List.iter (fun word -> check bool (label ^ " is refused naming " ^ word) true (contains message word)) words in
-  let carried = Lane_addon_carried.Hitl_auto_judge in
+  let carried = Lane_addon_carried.Candle_appraiser in
   let folder = unwrap (Lane_addon_carried.folder ~packages carried) in
-  declare "package = \"hitl-auto-judge\"\n";
+  declare "package = \"candle-appraiser\"\n";
   refused "a carried package that is not installed" ["is not installed"; folder; "masc carried-addon-setup"];
   ignore (place_carried packages carried);
   let declaration = unwrap (load_declaration ~path) in
   check string "the declaration resolves to the installed folder"
     (Unix.realpath (Filename.concat folder "lane.toml")) declaration.manifest_path;
-  check string "and attaches the carried package" "hitl-auto-judge" declaration.package.id;
+  check string "and attaches the carried package" "candle-appraiser" declaration.package.id;
   check bool "the declaration records that it names the carried package" true
     (declaration.package_source = Config.Carried carried);
   declare (Printf.sprintf "manifest_path = %S\n" (Filename.concat folder "lane.toml"));
@@ -1072,7 +1036,7 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
     | Lane_addon_types.Host_process _ -> failf "%s does not run in a container" d.id in
   let image_digest = match Lane_addon_carried.image carried with
     | Some image -> image.Lane_addon_carried.image_digest
-    | None -> fail "hitl-auto-judge carries no image inputs" in
+    | None -> fail "candle-appraiser carries no image inputs" in
   check bool "the carried declaration requires this server's image digest" true
     (image_label declaration = Some { Lane_addon_types.label_key = Lane_addon_carried.image_label;
                                       label_value = image_digest });
@@ -1085,7 +1049,7 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
   check bool "a package without it keeps the revision it had" false (names_image_label by_path);
   check bool "so the two declarations have different revisions" false
     (String.equal declaration.revision by_path.revision);
-  declare "package = \"hitl-auto-judge\"\n";
+  declare "package = \"candle-appraiser\"\n";
   let server = Filename.concat folder "server.py" in
   write server "# another worker\n";
   refused "a folder whose worker has other bytes" ["server.py has other bytes"; folder];
@@ -1093,21 +1057,21 @@ let a_declaration_names_a_carried_package () = with_directory (fun _root package
   write (Filename.concat folder "notes.txt") "operator notes";
   refused "a folder with a file the package does not carry" ["unexpected notes.txt"];
   Sys.remove (Filename.concat folder "notes.txt");
-  Sys.remove (Filename.concat folder "schemas/judgment.json");
-  refused "a folder missing a carried file" ["missing schemas/judgment.json"];
+  Sys.remove (Filename.concat folder "schemas/grade.json");
+  refused "a folder missing a carried file" ["missing schemas/grade.json"];
   ignore (place_carried packages carried);
   Sys.remove server;
-  Unix.symlink (Filename.concat directory "judge.toml") server;
+  Unix.symlink (Filename.concat directory "appraiser.toml") server;
   refused "a folder holding a symbolic link" ["server.py is not a regular file or directory"];
   Sys.remove server;
   ignore (place_carried packages carried);
   check bool "the restored folder is accepted again" true (Result.is_ok (load_declaration ~path));
   List.iter (fun (label, keys, words) -> declare keys; refused label words)
     [ "both package and manifest_path",
-      "package = \"hitl-auto-judge\"\nmanifest_path = \"../packages/lane.toml\"\n", ["both package and manifest_path"]
+      "package = \"candle-appraiser\"\nmanifest_path = \"../packages/lane.toml\"\n", ["both package and manifest_path"]
     ; "neither package nor manifest_path", "", ["requires package or manifest_path"]
     ; "a package this server does not carry", "package = \"browser-ego\"\n",
-      ["\"browser-ego\" is not one this server carries"; "hitl-auto-judge"]
+      ["\"browser-ego\" is not one this server carries"; "candle-appraiser"]
     ; "a package that is not a name", "package = 1\n", ["package requires"] ])
 
 let exact_outputs_are_package_schemas () = with_directory (fun root packages directory ->
@@ -1248,18 +1212,6 @@ request_schema = true
   let empty = unwrap (install {|exact_outputs = []|}) in
   check string "empty override without declarations keeps effective identity" absent.revision empty.revision)
 
-let assembled_fusion_declarations () =
-  List.iter (fun name ->
-    let loaded = unwrap (load_in_repository ~path:(repo_file
-      ("docs/examples/lane-addons/fusion-compute/" ^ name ^ ".toml"))) in
-    check string "assembled workers belong to one host run" "assembled-fusion" loaded.run_id;
-    let expected = if name="report" then Lane_addon_types.Model_disabled
-      else Lane_addon_types.Host_sampling in
-    check bool "computation has explicit model access; reporting has none" true
-      (loaded.package.model_access=expected);
-    check bool "the shipped installation has an enforceable binding schema" true
-      (Option.is_some loaded.package.binding_schema)) ["panel-a";"panel-b";"judge";"report"]
-
 let alternative_probes_do_not_observe_tool_calls () =
   let object_schema fields = `Assoc ["type",`String "object";
     "properties",`Assoc fields;"required",`List (List.map (fun (key,_) -> `String key) fields);
@@ -1329,27 +1281,10 @@ let alternative_probes_do_not_observe_tool_calls () =
           | Some (`String value) -> Some value
           | _ -> None)))
 
-let judge_source_schema_is_enforced () =
-  let loaded = unwrap (load_in_repository ~path:(repo_file
-    "docs/examples/lane-addons/fusion-compute/judge.toml")) in
-  let schema = Option.get loaded.package.binding_schema in
-  let validate value = Lane_addon_action.validate_value ~schema ~name:"binding" value in
-  check bool "shipped judge source contract is accepted" true (Result.is_ok (validate loaded.binding));
-  let snapshot = `Assoc ["source_id",`String "input";"kind",`String "snapshot_file";
-    "path",`String "/fixture/snapshot.json"] in
-  let change role = match loaded.binding with
-    | `Assoc fields -> `Assoc (("role",`String role)::("sources",`List [snapshot])::
-        (List.remove_assoc "role" (List.remove_assoc "sources" fields)))
-    | _ -> fail "binding must be an object" in
-  check bool "judge snapshot is rejected before worker start" true (Result.is_error (validate (change "judge")));
-  check bool "panel snapshot remains accepted" true (Result.is_ok (validate (change "panel")));
-  with_directory (fun _root _packages declarations ->
-    let path = Filename.concat declarations "role.toml" in
-    let declaration role = Printf.sprintf "id = \"role-check\"\nrun_id = \"role-check\"\nmanifest_path = %S\n[binding]\nanalysis_id = \"a\"\nrole = %S\nprompt = \"compare\"\ninstructions = \"judge evidence\"\nmax_tokens = 8\nmodel_route = \"declared\"\n[[binding.sources]]\nsource_id = \"input\"\nkind = \"snapshot_file\"\npath = \"snapshot.json\"\n" loaded.manifest_path role in
-    write path (declaration "judge");
-    check bool "load_declaration rejects unusable judge snapshot declaration" true (Result.is_error (load_in_repository ~path));
-    write path (declaration "panel");
-    check bool "load_declaration accepts panel snapshot declaration" true (Result.is_ok (load_in_repository ~path)));
+(* The binding contract validator answers a refusal with the constraint that
+   failed, never with the submitted value, and refuses a schema it cannot
+   enforce. *)
+let union_schema_messages_name_constraints_not_values () =
   let branch = `Assoc ["type",`String "string"] in
   let union branches = `Assoc ["type",`String "string";"oneOf",`List branches] in
   let check_union_error label branches value expected =
@@ -1749,15 +1684,25 @@ export=["pull.request","send-update"]
   check bool "all is a supported action name" true
     (Lane_webhook_config.outbound_action_ids all_action.webhooks=["all"] && Jack.equal_in_port specific_action.port (In_addon_act "all")))
 
-let shipped_webhook_package_and_catalog () = with_directory (fun root packages _directory ->
-  let declaration = load_in_repository ~path:(repo_file "docs/examples/lane-addons/webhook.toml") |> unwrap in
+(* The shipped example names the package this server carries; its worker is
+   masc-addon-worker, looked up beside MASC. *)
+let shipped_webhook_package_and_catalog () = with_directory (fun root packages directory ->
+  let path = Filename.concat directory "webhook.toml" in
+  write path (In_channel.with_open_bin (repo_file "docs/examples/lane-addons/webhook.toml") In_channel.input_all);
+  (match load_declaration ~path with
+   | Ok _ -> fail "a webhook package that is not installed was accepted"
+   | Error message ->
+       check bool "the refusal names the setup" true (contains message "masc carried-addon-setup writes it"));
+  ignore (place_carried packages Lane_addon_carried.Webhook);
+  let declaration = load_declaration ~path |> unwrap in
   check string "webhook package identity" "webhook" declaration.package.id;
   check (option string) "the actual send port" (Some "send") declaration.package.action_tool;
   check (list string) "the actual received port" ["received"] (List.map fst declaration.package.outputs);
   check (list string) "bound action belongs to the manifest" ["send"] (Lane_webhook_config.outbound_action_ids declaration.webhooks);
-  let folder = Filename.concat packages "webhook-0.1.0" in Unix.mkdir folder 0o700;
-  let path = Filename.concat folder "lane.toml" in
-  write path (In_channel.with_open_bin (repo_file "addons/webhook/lane.toml") In_channel.input_all);
+  check (list string) "the worker is masc-addon-worker" ["masc-addon-worker"; "webhook"] declaration.package.command;
+  check bool "looked up beside MASC" true (match declaration.package.execution with
+    | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
+    | Lane_addon_types.Container _ -> false);
   let catalog = Lane_addon_catalog.discover ~base_path:root ~root:packages ~load_package:(fun ~path ->
     Lane_addon_manifest.load ~path |> Result.map (fun (package:Lane_addon_types.package) ->
       {Lane_addon_catalog.id=package.id;title=package.title;revision=package.revision;
@@ -1767,6 +1712,26 @@ let shipped_webhook_package_and_catalog () = with_directory (fun root packages _
       check string "installed folder is discoverable" "webhook" metadata.id;
       check bool "host process needs no image receipt" true (image=None)
   | _ -> fail "installed webhook manifest must be the one catalog package")
+
+(* The camera example names the carried package too; its worker serves the
+   local page on the manifest's port. *)
+let shipped_camera_package () = with_directory (fun _root packages directory ->
+  let path = Filename.concat directory "camera.toml" in
+  write path (In_channel.with_open_bin (repo_file "docs/examples/lane-addons/camera.toml") In_channel.input_all);
+  (match load_declaration ~path with
+   | Ok _ -> fail "a camera package that is not installed was accepted"
+   | Error message ->
+       check bool "the refusal names the setup" true (contains message "masc carried-addon-setup writes it"));
+  ignore (place_carried packages Lane_addon_carried.Camera);
+  let declaration = load_declaration ~path |> unwrap in
+  check string "camera package identity" "camera" declaration.package.id;
+  check (option string) "the request port" (Some "request_preview") declaration.package.action_tool;
+  check (list string) "the connection output" ["connection"] (List.map fst declaration.package.outputs);
+  check (list string) "the worker is masc-addon-worker" ["masc-addon-worker"; "camera"; "--port"; "19473"]
+    declaration.package.command;
+  check bool "looked up beside MASC" true (match declaration.package.execution with
+    | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
+    | Lane_addon_types.Container _ -> false))
 
 let shipped_signal_triggers_package_and_catalog () = with_directory (fun root packages _directory ->
   let declaration = load_in_repository ~path:(repo_file "docs/examples/lane-addons/signal-triggers.toml") |> unwrap in
@@ -1825,6 +1790,7 @@ let () = run "Lane Add-on declarative composition"
     [test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
+     test_case "camera example names the carried package" `Quick shipped_camera_package;
      test_case "signal-triggers package installs through normal declaration and catalog" `Quick shipped_signal_triggers_package_and_catalog;
      test_case "Ego installation Space is typed before publication and revisioned" `Quick ego_installation_space_is_validated_and_revisioned;
      test_case "UI category is strict metadata outside worker identity" `Quick ui_category_is_strict_display_metadata;
@@ -1835,8 +1801,6 @@ let () = run "Lane Add-on declarative composition"
      test_case "persistent state is explicit and revisioned" `Quick persistent_state_is_explicit_and_revisioned;
      test_case "tool exports are explicit and revisioned" `Quick tool_exports_are_explicit_and_revisioned;
      test_case "alternative probes do not observe tool calls" `Quick alternative_probes_do_not_observe_tool_calls;
-     test_case "judge source schema is enforced before worker start" `Quick judge_source_schema_is_enforced;
-     test_case "assembled Fusion declarations load with explicit model boundaries" `Quick assembled_fusion_declarations;
      test_case "model access is explicit and changes configuration identity" `Quick model_access_is_explicit_and_revisioned;
      test_case "tool hooks are selectable per installation and revisioned" `Quick tool_hooks_are_selected_and_revisioned;
      test_case "exact outputs are package schemas in the configuration identity" `Quick exact_outputs_are_package_schemas;
@@ -1848,12 +1812,10 @@ let () = run "Lane Add-on declarative composition"
      test_case "a declaration names a carried package" `Quick a_declaration_names_a_carried_package;
      test_case "a declaration names a carried host package" `Quick a_declaration_names_a_carried_host_package;
      test_case "exact outputs are selectable independently from tool hooks" `Quick exact_outputs_are_selected_independently;
-     test_case "shipped DOS chain packages declare enforceable binding contracts" `Quick shipped_dos_chain_declares_binding_contracts;
-     test_case "the output-statistics host manifest differs only in execution" `Quick output_statistics_host_manifest_differs_only_in_execution;
+     test_case "the shipped DOS world declares an enforceable binding contract" `Quick shipped_dos_world_declares_its_binding_contract;
      test_case "a persistent host process receives its state directory as one argument" `Quick native_persistent_state_is_a_declared_argument;
      test_case "a worker receives its reply limit as an argument" `Quick a_worker_receives_its_reply_limit_as_an_argument;
      test_case "the DOS and MSX host manifests differ only in execution and state argument" `Quick machine_host_manifests_differ_only_in_execution_and_state_argument;
-     test_case "the shared folders worker uses the storage port on its own" `Quick shipped_storage_declaration_loads;
      test_case "the shipped operator quiz declaration loads with its manifest" `Quick shipped_operator_quiz_declaration_loads;
      test_case "the operator quiz worker speaks the host contract" `Quick operator_quiz_worker_speaks_the_host_contract;
      test_case "the shipped operator lesson declaration loads with its manifest" `Quick shipped_operator_lesson_declaration_loads;
@@ -1865,6 +1827,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "comments, rename and key order preserve identity" `Quick comments_rename_and_key_order;
      test_case "meaningful configuration and package changes alter revision" `Quick meaningful_changes;
      test_case "invalid values remain errors" `Quick reject_invalid_values;
+     test_case "union schema messages name constraints, not values" `Quick union_schema_messages_name_constraints_not_values;
      test_case "resources are checked where they are read" `Quick resources_are_checked_where_they_are_read;
      test_case "malformed files retain membership and identity" `Quick invalid_files_remain_visible;
      test_case "duplicate identities do not elect a winner" `Quick duplicates_have_no_winner;

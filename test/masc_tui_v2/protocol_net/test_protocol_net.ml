@@ -11163,22 +11163,51 @@ let test_r2_pr7_closed_sum_decoders () =
     (Wire_keeper_context.turn_flow_status_to_string
        (Wire_keeper_context.turn_flow_status_of_string "running"));
 
-  (* 3. Wire_config entity_group *)
-  Alcotest.(check bool) "entity_group provider prefix" true
-    (Wire_config.equal_entity_group
-       (Wire_config.entity_group_of_string "provider:claude_code")
-       (Wire_config.Group_provider "claude_code"));
-  Alcotest.(check bool) "entity_group model prefix" true
-    (Wire_config.equal_entity_group
-       (Wire_config.entity_group_of_string "model:gpt-5.6")
-       (Wire_config.Group_model "gpt-5.6"));
-  Alcotest.(check string) "entity_group section roundtrip" "section:providers"
-    (Wire_config.entity_group_to_string
-       (Wire_config.entity_group_of_string "section:providers"));
-  Alcotest.(check bool) "entity_group custom fallback" true
-    (Wire_config.equal_entity_group
-       (Wire_config.entity_group_of_string "custom_bucket")
-       (Wire_config.Group_custom "custom_bucket"));
+  (* 3. Wire_config entity: the server's object, decoded to a closed sum *)
+  Alcotest.(check bool) "a binding decodes with its provider and model" true
+    (Wire_config.decode_entity
+       (`Assoc
+          [ ("kind", `String "binding"); ("provider", `String "claude_code");
+            ("model", `String "gpt-5.6") ])
+     = Ok (Wire_config.Entity_binding { provider = "claude_code"; model = "gpt-5.6" }));
+  Alcotest.(check string) "a binding groups under its provider"
+    "provider:claude_code"
+    (Wire_config.entity_group_key
+       (Wire_config.Entity_binding { provider = "claude_code"; model = "gpt-5.6" }));
+  Alcotest.(check bool) "an unknown entity kind fails" true
+    (Result.is_error
+       (Wire_config.decode_entity
+          (`Assoc [ ("kind", `String "custom_bucket"); ("id", `String "x") ])));
+  Alcotest.(check bool) "an entity without its id fails" true
+    (Result.is_error
+       (Wire_config.decode_entity (`Assoc [ ("kind", `String "model") ])));
+  (* The same field decodes without a title and fails with a lone one. *)
+  let schema_with extra =
+    `Assoc
+      [ ("target", `String "runtime"); ("file_exists", `Bool true);
+        ("file_sha256", `String "sha");
+        ( "categories",
+          `List
+            [ `Assoc
+                [ ("id", `String "runtime_providers"); ("title", `String "Providers");
+                  ( "fields",
+                    `List
+                      [ `Assoc
+                          ([ ("table", `String "models.glm-5"); ("key", `String "max_context");
+                             ("full_key", `String "models.glm-5.max_context");
+                             ("type", `String "integer"); ("current_value", `Int 1);
+                             ("default_value", `Null); ("provenance", `String "project");
+                             ("value_state", `String "written_unshipped");
+                             ("reload_scope", `String "next_turn"); ("secret", `Bool false);
+                             ("writable", `Bool true) ]
+                           @ extra) ] ) ] ] ) ]
+  in
+  Alcotest.(check bool) "a field without entity or title decodes" true
+    (Result.is_ok (Wire_config.decode_config_schema_with_meta (schema_with [])));
+  Alcotest.(check bool) "an entity title without an entity fails" true
+    (Result.is_error
+       (Wire_config.decode_config_schema_with_meta
+          (schema_with [ ("entity_title", `String "glm-5") ])));
 
   (* 4. Wire_knowledge board_sort SSOT & full cycle *)
   let cycled =

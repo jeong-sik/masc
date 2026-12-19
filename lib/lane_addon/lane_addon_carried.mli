@@ -1,7 +1,9 @@
 (** The Lane Add-on packages this server carries: the Exact worker packages
-    (RFC server-carries-its-exact-worker-packages 3.1 and 3.2) and the DOS and
+    (RFC server-carries-its-exact-worker-packages 3.1 and 3.2), the DOS and
     MSX packages that run on the host (RFC
-    server-carries-its-machine-addon-packages 3.1).
+    server-carries-its-machine-addon-packages 3.1) and the webhook and camera
+    packages, whose worker is [masc-addon-worker] (add-on OCaml RFC #60623
+    §3).
 
     A declaration names one with [package = "<name>"]. The server resolves it
     to the folder {!folder}, and attaches it only when that folder holds
@@ -9,12 +11,12 @@
     carries come from one commit, so they speak the same protocol as its
     workers. *)
 
-type id = Candle_appraiser | Hitl_auto_judge | Dos_machine_host | Msx_machine_host
+type id = Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera
 
 val all : id list
 
 val name : id -> string
-(** The name a declaration uses, such as [hitl-auto-judge]. An Exact
+(** The name a declaration uses, such as [candle-appraiser]. An Exact
     package's manifest declares the same id. The DOS and MSX packages are
     [dos-machine-host] and [msx-machine-host]; their manifests declare
     [dos-machine] and [msx-machine], the ids their workers' state is kept
@@ -28,11 +30,13 @@ type file = { path : string; contents : string }
 val package_files : id -> file list
 (** The carried package in path order. An Exact package carries every
     [.toml], [.json] and [.py] file under it and its [Dockerfile]. The DOS and
-    MSX packages carry [lane.host.toml] and the [.md] files under [skills]. *)
+    MSX packages carry [lane.host.toml] and the [.md] files under [skills].
+    The webhook and camera packages carry their [lane.toml] alone. *)
 
 val manifest_name : id -> string
-(** The manifest file in the package: [lane.toml] for an Exact package,
-    [lane.host.toml] for DOS and MSX. *)
+(** The manifest file in the package: [lane.toml] for an Exact package and
+    the packages [masc-addon-worker] runs, [lane.host.toml] for DOS and
+    MSX. *)
 
 val shared_files : file list
 (** [exact_worker.py] and [protocol.py] in path order. Every carried image
@@ -53,6 +57,13 @@ val revision : id -> (string, string) result
 val runs_on_host : id -> (bool, string) result
 (** Whether the carried manifest's [runtime] is [host_process], read by
     {!Lane_addon_manifest.execution_kind}. *)
+
+val needs_host_packages : id -> bool
+(** Whether [masc carried-addon-setup] writes the package only with
+    [--host-packages]: the DOS and MSX host packages, whose workers are
+    installed only on request. The webhook and camera packages run on
+    [masc-addon-worker], which every install puts beside masc from the same
+    build, so they need no request. *)
 
 val folder : packages:string -> id -> (string, string) result
 (** [<packages>/<name>-<revision>-<digest>], where [digest] is the first 12

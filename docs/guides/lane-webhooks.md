@@ -20,27 +20,18 @@ relying on a change. Opening the settings does not send a webhook.
 
 ## Install the Webhook Lane
 
-Install the packaged worker on a host running MASC with the webhook routes,
-Python 3 and `masc-native-addon-launcher`. From the source checkout, copy the
-worker and its shared protocol into the workspace package catalog.
-
-```sh
-WEBHOOK_BASE=/absolute/path/to/workspace
-WEBHOOK_PACKAGE="$WEBHOOK_BASE/.masc/packages/webhook-0.1.0"
-install -d -m 700 "$WEBHOOK_PACKAGE"
-install -m 600 addons/webhook/lane.toml addons/webhook/server.py addons/protocol.py "$WEBHOOK_PACKAGE/"
-```
+MASC carries the webhook package. Its worker is `masc-addon-worker webhook`,
+which the release installer puts beside `masc`, with
+`masc-native-addon-launcher`.
 
 As the workspace operator, save this declaration under
 `<resolved-config-root>/lane-addons/webhook.toml`, or use the Lane declaration
-editor. Replace the destination with your receiver. The example manifest path
-uses the default configuration root. Use the installed manifest's absolute
-path when the configuration root lives elsewhere.
+editor. Replace the destination with your receiver.
 
 ```toml
 id = "webhook"
 run_id = "webhook-demo"
-manifest_path = "../../packages/webhook-0.1.0/lane.toml"
+package = "webhook"
 operator_authority = true
 
 [[webhooks]]
@@ -62,6 +53,13 @@ secret_name = "signing"
 
 [binding]
 sources = []
+```
+
+Then write the package folder. This writes the packages the declarations
+name; the release installer runs it too, unless it is run with `--no-seed`:
+
+```sh
+masc carried-addon-setup --declared
 ```
 
 In Lane Add-ons, check that the installation `webhook` is attached to run

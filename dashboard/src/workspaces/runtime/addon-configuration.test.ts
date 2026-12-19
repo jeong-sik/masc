@@ -21,7 +21,7 @@ function liveShape(): WireConfiguration {
     complete: true,
     issues: [
       { source_path: `${dir}/operator-quiz.toml`, id: 'operator-quiz', message: exactProtocol },
-      { source_path: `${dir}/keeper-librarian.toml`, id: 'keeper-librarian', message: 'package "keeper-librarian" is not one this server carries: candle-appraiser, hitl-auto-judge' },
+      { source_path: `${dir}/keeper-librarian.toml`, id: 'keeper-librarian', message: 'package "keeper-librarian" is not one this server carries: candle-appraiser' },
       { source_path: `${dir}/wkbl-pbp.toml`, id: 'wkbl-pbp', message: hostProcess },
     ],
     declarations: [

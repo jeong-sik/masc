@@ -5,9 +5,10 @@
  (public_name masc.embedded_carried_addons)
  (modules
   embedded_candle_appraiser
-  embedded_hitl_auto_judge
   embedded_dos_machine_host
   embedded_msx_machine_host
+  embedded_webhook
+  embedded_camera
   embedded_exact_worker_shared)
  (wrapped false))
 
@@ -36,17 +37,6 @@
    %{target}
    (run ocaml-crunch -m plain ../../addons/candle-appraiser))))
 
-(rule
- (target embedded_hitl_auto_judge.ml)
- (deps
-  (sandbox always)
-  (glob_files_rec ../../addons/hitl-auto-judge/*.{toml,json,py})
-  ../../addons/hitl-auto-judge/Dockerfile)
- (action
-  (with-stdout-to
-   %{target}
-   (run ocaml-crunch -m plain ../../addons/hitl-auto-judge))))
-
 ; The DOS and MSX packages that run on the host (RFC
 ; server-carries-its-machine-addon-packages 3.1): the host manifest and the
 ; Keeper skill documents. The container manifest, the Dockerfile and the
@@ -74,6 +64,33 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/msx-machine))))
+
+; The webhook package runs on the host as `masc-addon-worker webhook` (add-on
+; OCaml RFC #60623 §3). Its manifest is the whole package; the README stays
+; out.
+
+(rule
+ (target embedded_webhook.ml)
+ (deps
+  (sandbox always)
+  ../../addons/webhook/lane.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/webhook))))
+
+; The camera package runs on the host as `masc-addon-worker camera`. Its
+; manifest is the whole package; the README and the example patch stay out.
+
+(rule
+ (target embedded_camera.ml)
+ (deps
+  (sandbox always)
+  ../../addons/camera/lane.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/camera))))
 
 ; The modules every carried worker image copies beside its package
 ; (addons/<package>/Dockerfile). The sandbox holds only these two files, so

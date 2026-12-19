@@ -4,6 +4,7 @@ import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
+  bumpSessionEpoch,
   resetAuthStateForTests,
   resourceCache,
 } from '../../core'
@@ -18,6 +19,7 @@ import {
   type WorkspaceInspectPayload,
 } from './index'
 import { sectionOfServerCategory } from './types'
+import { updateSettingsDrafts } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 
@@ -88,6 +90,8 @@ describe('workspaces/settings', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
+    // Unsaved edits wait for the session; a new one starts each test clean.
+    bumpSessionEpoch()
     authSession.value = makeSignedInSession({ role: 'admin' })
     // Category pages are tested from General; the summary test opens /settings itself.
     resetRouterForTests('/settings?section=general')
@@ -278,6 +282,171 @@ describe('workspaces/settings', () => {
     expect(inspected[0]!.kind).toBe('world_config_export')
   })
 
+  // The screen is unmounted when another takes its place. Its edits wait for
+  // the session, and coming back finds them in the save bar.
+  it('keeps unsaved edits when the screen goes and comes back', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const screen = html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    render(screen, { container })
+    const select = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    select.value = 'debug'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushUi(20)
+    expect(container.querySelector('[data-testid="settings-save-bar"]')?.textContent).toContain('저장하지 않은 변경 1개')
+
+    render(null, { container })
+    render(screen, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="settings-save-bar"]')?.textContent).toContain('저장하지 않은 변경 1개')
+    }, { timeout: 3000 })
+    const leave = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leave)
+    expect(leave.defaultPrevented).toBe(true)
+  })
+
+  // An edit waits across visits; when the file loses its key meanwhile, the
+  // save bar names it and drops it, since no field is left to undo it on.
+  it('lists a waiting edit whose setting is gone and drops it from the save bar', async () => {
+    // Only sent as JSON, so each read may have a different shape.
+    let schema: unknown = SAMPLE_SCHEMA
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: schema })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const screen = html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    render(screen, { container })
+    const select = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    select.value = 'debug'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushUi(20)
+    expect(container.querySelector('.set-save-bar-missing')).toBeNull()
+
+    render(null, { container })
+    schema = {
+      ...SAMPLE_SCHEMA,
+      categories: SAMPLE_SCHEMA.categories.map((category) => {
+        const fields = category.fields.filter((field) => field.full_key !== 'server.log_level')
+        return { ...category, fields, field_count: fields.length }
+      }),
+    }
+    resourceCache.clearAll()
+    render(screen, { container })
+    const drop = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('.set-save-bar-missing button')
+      expect(button).not.toBeNull()
+      return button!
+    }, { timeout: 3000 })
+    expect(container.querySelector('.set-save-bar-missing code')!.textContent).toBe('server.log_level')
+    expect(drop.getAttribute('aria-label')).toBe('server.log_level 변경 빼기')
+
+    drop.click()
+    await flushUi(20)
+    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+    // The page draws no field now, so focus goes to search as after 「모두 취소」.
+    expect(document.activeElement).toBe(container.querySelector('.set-search'))
+  })
+
+  it('moves focus to the next gone setting, then to the fields once the bar leaves', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    for (const key of ['gone_a', 'gone_b']) {
+      updateSettingsDrafts('runtime', (prev) => ({
+        ...prev,
+        [`server.${key}`]: { op: 'set_int', table: 'server', key, full_key: `server.${key}`, value: 1 },
+      }))
+    }
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const drops = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.set-save-bar-missing button'))
+    await vi.waitFor(() => expect(drops()).toHaveLength(2), { timeout: 3000 })
+
+    drops()[0]!.click()
+    await flushUi(20)
+    expect(drops()).toHaveLength(1)
+    expect(document.activeElement).toBe(drops()[0])
+
+    drops()[0]!.click()
+    await flushUi(20)
+    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+    expect(document.activeElement).toBe(container.querySelector('.set-field-groups'))
+  })
+
+  // A save that is still running when the screen goes and comes back forgets
+  // only what it wrote: an edit made meanwhile keeps waiting.
+  it('keeps an edit made while a save runs after the screen comes back', async () => {
+    let finishApply!: () => void
+    const applying = new Promise<void>((done) => { finishApply = done })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
+      }
+      if (url === '/api/v1/config/patch' && init?.method === 'POST') {
+        const dryRun = (JSON.parse(String(init.body)) as { dry_run: boolean }).dry_run
+        if (!dryRun) await applying
+        return jsonResponse({
+          schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_005,
+          data: {
+            applied: !dryRun, dry_run: dryRun, target: 'runtime', changed: true,
+            before_sha256: 'sha256-initial-11111111', new_sha256: 'sha256-updated-22222222',
+            snapshot_id: dryRun ? null : 'snap-1', reload_scope: 'hot_reload',
+            unified_diff: '', diff_hunks: [], validation_warnings: [],
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const screen = html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    const logLevel = () => vi.waitFor(() => {
+      const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    render(screen, { container })
+    const first = await logLevel()
+    first.value = 'debug'
+    first.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushUi(20)
+    Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button'))
+      .find((b) => b.textContent?.includes('바뀌는 것 보기'))!.click()
+    const save = await vi.waitFor(() => {
+      const button = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-dry-run-panel"] button'))
+        .find((b) => b.textContent?.trim() === '저장')
+      expect(button).toBeDefined()
+      return button!
+    })
+    save.click()
+    await vi.waitFor(() => expect(first.disabled).toBe(true))
+
+    render(null, { container })
+    render(screen, { container })
+    const again = await logLevel()
+    again.value = 'error'
+    again.dispatchEvent(new Event('change', { bubbles: true }))
+    finishApply()
+    await flushUi(40)
+
+    expect(container.querySelector('[data-testid="settings-save-bar"]')?.textContent).toContain('저장하지 않은 변경 1개')
+  })
+
   it('rejects incomplete receipts and keeps cleared numeric fields out of the patch', async () => {
     const patchBodies: Record<string, unknown>[] = []
     const numberField = {
@@ -286,6 +455,7 @@ describe('workspaces/settings', () => {
       full_key: 'server.port',
       label: 'Port',
       type: 'integer',
+      range: { kind: 'integer', min_inclusive: null, max_inclusive: null },
       current_value: 8935,
       default_value: 8935,
       enum_values: undefined,

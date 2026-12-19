@@ -1,20 +1,18 @@
-"""Opt-in local browser checks. Supply Playwright and a Chrome for Testing executable."""
+"""Opt-in local browser checks. Supply Playwright, a Chrome for Testing executable and the
+masc-addon-worker the checked build installed."""
 
 import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
 
 from playwright.sync_api import sync_playwright, expect
 
-CAM = Path(__file__).resolve().parents[1] / "camera"
-
 
 class Camera:
-    def __init__(self):
+    def __init__(self, worker):
         self.process = subprocess.Popen(
-            [sys.executable, "-B", "server.py", "--port", "0"], cwd=CAM,
+            [worker, "camera", "--port", "0"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.index = 0
 
@@ -221,12 +219,13 @@ def verify(camera, browser, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chrome")
+    parser.add_argument("--worker", type=Path, required=True)
     parser.add_argument("--screens")
     args = parser.parse_args()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=args.chrome, headless=True,
             args=["--use-fake-device-for-media-stream=device-count=2", "--mute-audio"])
-        camera = Camera()
+        camera = Camera(str(args.worker.resolve(strict=True)))
         try:
             print("Isolated Chromium", browser.version, flush=True)
             verify(camera, browser, args.screens)

@@ -1,0 +1,36 @@
+# Test-only package for the Docker probe (bin/lane_container_probe.ml). The
+# worker is test/addon_sampling_probe; the image carries its binary.
+id = "sampling-probe"
+revision = "0.1.0"
+title = "Sampling probe"
+ui_category = "analysis"
+contributions = ["derive"]
+image = "masc-lane-sampling-probe:0.1.0"
+command = ["addon-sampling-probe-worker"]
+
+[world.outputs.result]
+lanes = ["probe/computation"]
+
+[resources]
+cpus = 0.5
+memory_bytes = 134217728
+pids = 16
+max_reply_bytes = 4194304
+
+[interface]
+model_access = "host_sampling"
+refresh_policy = "source_changes"
+binding_schema = '''{
+ "type":"object","additionalProperties":false,
+ "required":["prompt","instructions","max_tokens","model_route","sources"],
+ "properties":{
+  "prompt":{"type":"string","minLength":1},
+  "instructions":{"type":"string","minLength":1},
+  "max_tokens":{"type":"integer","minimum":1},
+  "temperature":{"type":"number","minimum":0,"maximum":2},
+  "model_route":{"type":"string","minLength":1},
+  "sources":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"object","additionalProperties":false,
+   "required":["source_id","kind","path"],
+   "properties":{"source_id":{"type":"string","minLength":1},"kind":{"type":"string","const":"snapshot_file"},
+                 "path":{"type":"string","minLength":1}}}}}
+}'''

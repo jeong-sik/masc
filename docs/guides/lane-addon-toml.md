@@ -21,11 +21,11 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 읽고 저장한다. 원문 편집·충돌 확인·저장 영수증은
 [공통 선언 편집 가이드](lane-declaration-editor.md)를 따른다.
 
-[MSX 설치 예제](../examples/lane-addons/msx-frames.toml)는 현재 지원하는 형식이다.
+[MSX 설치 예제](../examples/lane-addons/msx-machine.toml)는 현재 지원하는 형식이다.
 다음 순서로 설치한다.
 
-1. 기존 MSX Lane에서 관측할 머신을 준비한다. 이 선언은 머신을 생성하거나 게임 입력을 보내지 않는다.
-2. [MSX 패키지 manifest](../../addons/msx-observer/lane.toml)가 가리키는 worker 이미지를 준비한다.
+1. 이 선언은 MSX 머신을 하나 띄운다. 같은 `run_id`의 다른 설치가 그 머신의 출력을 읽는다.
+2. [MSX 패키지 manifest](../../addons/msx-machine/lane.toml)가 가리키는 worker 이미지를 준비한다.
    이미지 구성은 [패키지 안내](../../addons/README.md)를 따른다. 설치 선언이 이미지를 빌드하지 않는다.
 3. 패키지를 서버의 workspace(`<base-path>`) 안에 둔다. 예제를 활성 config root의 `lane-addons/`
    바로 아래에 복사하고, `manifest_path`를 패키지 manifest의 절대 경로나 **설치한 선언 파일 기준**
@@ -45,12 +45,14 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 ### 서버가 가진 패키지
 
 `package = "candle-appraiser"`처럼 이름을 적으면 서버 빌드가 함께 가진 패키지를 쓴다.
-이름은 넷이다.
+이름은 다섯이다.
 
 | 이름 | 실행 방식 | 싣는 파일 |
 |---|---|---|
-| `candle-appraiser`, `hitl-auto-judge` | Docker 컨테이너 | `addons/<이름>/` 아래 `.toml`·`.json`·`.py` 파일과 `Dockerfile` |
+| `candle-appraiser` | Docker 컨테이너 | `addons/<이름>/` 아래 `.toml`·`.json`·`.py` 파일과 `Dockerfile` |
 | `dos-machine-host`, `msx-machine-host` | `host_process` | `addons/dos-machine/`·`addons/msx-machine/`의 `lane.host.toml`과 `skills/` 아래 `.md` 파일 |
+| `webhook` | `host_process`, `masc-addon-worker webhook` | `addons/webhook/lane.toml` |
+| `camera` | `host_process`, `masc-addon-worker camera` | `addons/camera/lane.toml` |
 
 서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.
 `<revision>`은 그 서버 빌드가 가진 manifest의 값이다.
@@ -69,9 +71,10 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 - 이미지에 위 세 파일의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
   다시 만들지 않는다.
 - Docker가 없거나 빌드가 실패하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
-- `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
+- DOS·MSX `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
   worker를 masc 옆에 깐 실행에서만 이 옵션을 준다. 옵션이 없으면 이름만 한 줄 적고 건너뛴다.
   worker를 깔지 않은 설치가 새 패키지를 옛 worker와 짝짓지 않게 하려는 것이다.
+- `webhook`과 `camera`는 옵션 없이 쓴다. 이 둘을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
 
 - 폴더가 없으면 패키지가 설치되지 않았다고 거절한다.
 - 파일이 빠졌거나, 더 있거나, 바이트가 다르면 그 파일 이름을 적어 거절한다.
@@ -181,8 +184,8 @@ Space ID는 이 workspace가 사용하는 단일 Ego native runtime 안의 식�
 ## 도구 Hook 선택
 
 Browser 패키지는 `bash scripts/install-local-build.sh` 한 번으로 설치된다. 이 스크립트는
-Add-on 실행 파일 2개(`masc-native-addon-launcher`, `masc-browser-addon-worker`)를
-masc와 같은 prefix에 설치한다. 그리고 새로 설치한 masc로
+Add-on 실행 파일 3개(`masc-native-addon-launcher`, `masc-browser-addon-worker`,
+`masc-addon-worker`)를 masc와 같은 prefix에 설치한다. 그리고 새로 설치한 masc로
 `masc browser-lane-setup --mode addon`을 실행한다. 이 명령은 masc 바이너리에 들어 있는
 패키지를 workspace 가 쓰는 browser 출처마다 `.masc/packages/browser-<출처>`에 쓰고, 그 출처의
 선언이 없으면 `browser-<출처>.toml`을 만든다. workspace 가 쓰는 출처는 runtime.toml 에 자기 표가
@@ -352,8 +355,7 @@ directory = "skills"
 
 `directory`는 패키지 루트 아래의 Skill source 디렉터리다. 각 Skill은 기존 MASC 파서가 읽는
 `skills/<skill-name>/SKILL.md` 구조를 따른다. 본문이 참조하는 스크립트와 문서는 그 Skill 디렉터리
-아래에 둔다. [MSX 관측 Skill](../../addons/msx-observer/skills/msx-observation-rows/SKILL.md)은 실제 예제이며,
-관측 좌표를 정리하는 스크립트와 프레임·게임 턴을 구분하는 참조 문서를 포함한다.
+아래에 둔다. [DOS 놀이 Skill](../../addons/dos-machine/skills/dos-play/SKILL.md)은 실제 예제다.
 
 설치된 패키지의 source는 기존 Skill snapshot service에 read-only로 추가된다. 원래 설정한
 Skill source와 순서를 보존하며 `runtime.toml`이나 Keeper instructions를 수정하지 않는다.
@@ -361,7 +363,7 @@ Skill source와 순서를 보존하며 `runtime.toml`이나 Keeper instructions�
 수동 설치는 해당 instance에 묶인다. 실제 선택에는 카탈로그가 돌려준 정확한 Skill reference를 쓴다.
 
 Keeper는 기존 `keeper_skill`로 본문을 읽고, 같은 reference에 `file`을 지정해
-`references/observations.md` 또는 `scripts/summarize.py`를 읽을 수 있다. 리소스는 Skill 파일
+Skill 디렉터리 안의 스크립트나 참조 문서(예: `references/notes.md`)를 읽을 수 있다. 리소스는 Skill 파일
 상한(1 MiB)까지 읽는다. 인라인 tool-result 경계(16 KiB)를 넘는 파일은 미리보기가 붙은 artifact
 handle로 돌아오고, 상한을 넘는 파일은 크기와 상한을 담은 오류로 거절된다. `[skills]` 설정이 없으면
 패키지 source의 이용 불가를 진단하며 임의의 한도를 만들지 않는다. 기존 Keeper의 Skill 선택과
@@ -572,7 +574,6 @@ manifest 에 `[world.asks] operator = true` 가 있는 패키지는 운영자에
 다시 할당한다. 같은 이름의 Keeper 권한과는 독립적이다. 폴더를 마운트하거나
 동기화 서비스에 로그인하지 않는다. 파일 변경을 감시해 워커를 깨우지도 않는다.
 영구 상태에 비공개 자료가 남을 수 있어 공개 범위를 넓히는 변경에는 새 설치 ID를 쓴다.
-[Shared folders 예제](../../addons/shared-folders/README.md)로 파일을 검사하거나 다른 폴더에 복사할 수 있다.
 
 다음은 각각 별도 요청이다. 워커가 `lane_host_requests`의 `requests` 배열에 넣으면
 host가 같은 `request_id`의 `lane_host_result`로 답한다.

@@ -5113,6 +5113,7 @@ let test_of_binding_reports_an_undeclared_provider () =
   let binding =
     { Runtime_schema.provider_id = "absent"
     ; model_id = "whatever"
+    ; table_key = Some "whatever"
     ; enabled = true
     ; is_default = false
     ; wizard_default = false

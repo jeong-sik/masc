@@ -1,0 +1,77 @@
+(** The quiz's kept state and the requests written from it: the log, the
+    read results under [pages/] and the request bodies under [requests/],
+    a summary of each session's reads, and the author and grade requests
+    whose bodies are kept before the events that name them. The flow
+    ({!Operator_quiz_flow}) decides when each is written. *)
+
+module Event = Operator_quiz_event
+module Session = Operator_quiz_session
+
+type t
+
+type error = Addon_records.Errors.t
+
+val create : state:string -> prompts:Operator_quiz_bodies.prompts -> fits:(Yojson.Safe.t -> bool) -> t
+val log_path : t -> string
+val fits : t -> Yojson.Safe.t -> bool
+
+val events : t -> (Event.t list, [> error ]) result
+(** Every event of the log, oldest first. *)
+
+val sessions : t -> (Session.t list, [> error ]) result
+(** The fold of the log, redone only when the log grew. *)
+
+val append : t -> Event.t list -> (unit, [> error ]) result
+(** One write of the events, as [Operator_quiz_log.append]. *)
+
+val digest : Yojson.Safe.t -> (string, [> Addon_records.Errors.log_error ]) result
+(** [Addon_records.Json.digest]; a value it refuses is a [`Log_error]. *)
+
+val keep_page : t -> Yojson.Safe.t -> (string, [> error ]) result
+(** Keeps a delivered read under [pages/] and names its digest. *)
+
+val request_body : t -> string -> (Yojson.Safe.t, [> error ]) result
+(** A kept request body by its digest. *)
+
+val reads : t -> Session.t -> (Addon_records.Read.t list, [> error ]) result
+(** The session's reads, each with what the listing keeps of its result. *)
+
+val history : Session.t -> Session.t list -> (Operator_quiz_grading.item list, [> error ]) result
+(** The review items every other session posed. *)
+
+val next_read : t -> Session.t -> Session.t list -> (Addon_records.Request.t option, [> error ]) result
+(** The session's next read, or [None] when everything is read. A grant's
+    first page starts after the cursor the last earlier session that posed
+    questions left on it, skipping a cursor the host refused, or else at
+    the opening of the first session. *)
+
+val material :
+  t -> Session.t -> history:Operator_quiz_grading.item list -> (Addon_records.Material.t list, [> error ]) result
+(** The records of a session that has read everything, in the order read,
+    the oldest left out once the rest no longer fits one author request.
+    Reads are taken again from disk from the last one back, and the fit is
+    checked each time the material doubles, so older reads are not loaded
+    once the request is full. *)
+
+val request_author :
+  t -> Session.t -> history:Operator_quiz_grading.item list -> scope:Operator_quiz_parts.History_scope.t ->
+  Addon_records.Material.t list -> (Event.t list, [> error ]) result
+(** Keeps the body of the session's next author request and returns the
+    [exact_requested] and [author_context_recorded] lines that name it.
+    While the request does not fit the frame, the material is cut to its
+    newer half, as after an input refusal (§7); one record that still does
+    not fit fails the session ([author_request_exceeds_frame]). *)
+
+val request_grade :
+  t -> Session.t -> Event.Posed.t -> Operator_quiz_parts.Response.t ->
+  dispute:Operator_quiz_bodies.dispute option -> (Event.t list, [> error ]) result
+(** Keeps the body of a grade request for one answered question and
+    returns the [grade_requested] line; one that would not fit the frame
+    could never be listed, so a [grade_failed] of [request_exceeds_frame]
+    follows it at once. *)
+
+val record_texts :
+  t -> Session.t list -> Addon_records.Source.t list -> (Addon_records.Material.t list, [> error ]) result
+(** The records the sources were checked against, one for each source
+    whose record a read still holds, in the sources' order. Only the pages
+    the sources cite are read back from disk. *)

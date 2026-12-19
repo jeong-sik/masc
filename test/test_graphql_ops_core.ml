@@ -338,6 +338,7 @@ let test_config_schema_authz_redaction_and_targets () =
                 fields {
                   fullKey
                   fieldType
+                  numberUnit
                   secret
                   currentValue {
                     __typename
@@ -359,6 +360,16 @@ let test_config_schema_authz_redaction_and_targets () =
     (doc |> member "__typename" |> to_string);
   Alcotest.(check string) "runtime target" "runtime" (doc |> member "target" |> to_string);
   Alcotest.(check bool) "runtime fileExists" true (doc |> member "fileExists" |> to_bool);
+  let unit_of full_key =
+    doc |> member "categories" |> to_list
+    |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+    |> List.find_opt (fun field -> String.equal (field |> member "fullKey" |> to_string) full_key)
+    |> Option.map (fun field -> field |> member "numberUnit" |> to_string_option)
+  in
+  Alcotest.(check (option (option string))) "a heartbeat interval repeats in seconds"
+    (Some (Some "SECONDS_BETWEEN")) (unit_of "heartbeat.interval_sec");
+  Alcotest.(check (option (option string))) "a lane wait lasts seconds"
+    (Some (Some "SECONDS")) (unit_of "turn.lane_admission_wait_budget_sec");
   (* keeper_create target succeeds *)
   let create_res =
     exec_api ~config

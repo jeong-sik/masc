@@ -32,6 +32,7 @@ const runtimeRow = (id: string, providerId: string): RuntimeResolution => ({
   provider: providerId,
   provider_id: providerId,
   model: 'm',
+  model_table_id: 'm',
   effective_max_context: 200_000,
   max_context_source: 'capability',
   max_output_tokens: null,

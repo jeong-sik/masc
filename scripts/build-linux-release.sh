@@ -78,6 +78,7 @@ release_binaries=(
   bin/masc_exec_ssh_bootstrap.exe
   bin/masc_native_addon_launcher.exe
   bin/masc_browser_addon_worker.exe
+  bin/masc_addon_worker.exe
 )
 
 # Test executables release.yml runs on the host next to the release binaries:

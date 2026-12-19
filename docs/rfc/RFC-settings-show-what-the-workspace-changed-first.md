@@ -139,14 +139,24 @@ type value_state =
 ### 3.3 프로바이더 · 모델 목록 (서버·대시보드, 층 3)
 
 - 서버: `entity_group` 문자열(`"provider:pid"`)을 닫힌 합 `entity` 로 바꾼다.
-  `Provider of id | Model of id | Binding of {provider; model} | Lane of id | Exact_lane of id | Addon_lane of id | Ssh_pool of id | Section of {id; title}`.
-  TUI 의 `Wire_config.entity_group_of_string`(앞머리 잘라 읽기, `Group_custom` 남은 자리)도 같이 바꾼다.
-- 대시보드: 모델 한 줄(프로바이더, 컨텍스트, 능력 칩, 쓰는 곳). 「쓰는 모델 / 전체」로 거른다. 줄을 누르면 서랍에서 고치고, 선택 키는 「옵션 추가」로 꺼낸다.
+  `Provider of id | Model of id | Binding of {provider; model} | Lane of id | Exact_lane of id | Addon_lane of id | Ssh_pool of id | Section of id`.
+  제목은 지금처럼 `entity_title` 로 따로 보낸다. 칸의 이름·entity·제목·묶음은 `entity_meta option` 하나로 묶어, 있거나 다 없다.
+  JSON 은 `"entity": {"kind": "binding", "provider": …, "model": …}` 꼴이다. GraphQL `entityGroup` 은 쓰는 곳이 없어 지운다.
+  TUI 의 `Wire_config.entity_group_of_string`(앞머리 잘라 읽기, `Group_custom` 남은 자리)도 같이 바꾼다. 모르는 `kind` 는 디코드 오류다.
+- 서버: runtime 하나가 어느 `[models.X]` 표에서 왔는지 `model_table_id` 로 보낸다. `efforts` 는 `glm-5` 를 `glm-5-low`·`glm-5-high` 로 펼치므로 runtime id 에서 모델을 거꾸로 읽을 수 없다.
+- 서버: 바인딩 칸의 entity 도 그 모델이 나온 표를 `model_table` 로 보낸다. `[zai.glm-5-low]` 표는 `glm-5` 줄에 선다. runtime 설정을 못 읽으면 `null` 이고, 그 칸은 제 키 이름의 줄에 선다.
+  모델은 펼친 뒤에도 자기 표의 키를 들고 있다. 바인딩이 펼친 id 에 어떻게 닿든(바인딩의 efforts, 모델 세트 항목, 펼친 id 를 적은 항목) 같은 표로 간다.
+- 대시보드: 모델 한 줄(프로바이더, 컨텍스트, 능력 칩, 쓰는 곳). 「쓰거나 바꾼 모델 / 전체」로 거른다. 바꾼 모델은 쓰지 않아도 보인다. 줄을 누르면 서랍에서 고치고, 선택 키는 「옵션 추가」로 꺼낸다.
+  runtime 문서를 못 읽으면 쓰는 곳을 모르는 것이지 안 쓰는 것이 아니다. 거르개를 숨기고 모든 모델을 이유와 함께 보인다.
   능력 칩은 서버가 준 값으로만 그린다. `imageCapability` 의 키 끝 비교를 지운다.
 
 ### 3.4 단위와 그림 (서버·대시보드, 층 4)
 
 - 레지스트리 행(`Keeper_runtime_setting_registry.setting`)에 숫자 단위를 필수 인자로 더한다. 행을 만드는 함수가 모두 받으므로 빠진 행은 컴파일되지 않는다.
+  단위는 `value_kind` 안에 든다: `Integer of Number_unit.t | Float of Number_unit.t`. `value_kind` 는 이미 필수 인자라 숫자 행 99개가 모두 단위를 적는다.
+  `Number_unit` 은 `shared_types` 에 있고 `Config_field_kind` 의 숫자 칸도 같은 타입을 쓴다. 스키마 행이 없는 키의 숫자만 `None` 이다.
+  초는 둘로 나눈다. `Seconds` 는 한 번 기다리거나 버티는 시간(시간 제한, 수명), `Seconds_between` 은 되풀이되는 일 사이 간격이다. 눈금 그림은 `Seconds_between` 에만 붙는다.
+  REST 는 `"unit": "seconds_between"`, GraphQL 은 `numberUnit: ConfigNumberUnit` 이다.
 - 대시보드는 단위로 그림을 고른다. 초 단위 간격은 「1시간 동안 깨어나는 때」 눈금, 바이트는 MiB·GiB, 범위가 있는 숫자는 기본값 표시가 있는 슬라이더다.
 
 ### 3.5 참고한 제품

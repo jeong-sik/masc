@@ -27,6 +27,7 @@ function runtime(id: string, providerId: string, extra: Partial<RuntimeResolutio
     provider: providerId,
     provider_id: providerId,
     model: 'opus',
+    model_table_id: 'opus',
     effective_max_context: 200_000,
     max_context_source: 'capability',
     max_output_tokens: null,

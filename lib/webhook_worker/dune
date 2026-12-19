@@ -1,0 +1,11 @@
+(include_subdirs no)
+
+;; The webhook package's worker (add-on OCaml RFC #60623, layer 2). The host
+;; owns the keys, the signed intake and the HTTP delivery; this worker only
+;; answers the two ports. masc-addon-worker runs it as `masc-addon-worker
+;; webhook`.
+
+(library
+ (name webhook_worker)
+ (public_name masc.webhook_worker)
+ (libraries masc.addon_worker masc.lane_action_wire yojson))

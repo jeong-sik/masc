@@ -28,6 +28,7 @@ function runtime(id: string, extra: Partial<RuntimeResolution> = {}): RuntimeRes
     provider: 'provider',
     provider_id: 'provider',
     model: `model-${id}`,
+    model_table_id: `model-${id}`,
     effective_max_context: 128_000,
     max_context_source: 'capability',
     max_output_tokens: null,
@@ -245,21 +246,25 @@ describe('provider pool grouping and human naming', () => {
         provider: 'claude_code_f2458adc',
         provider_id: 'claude_code_f2458adc',
         model: 'claude-opus',
+        model_table_id: 'claude-opus',
       })],
       ['claude_code_ac22c1f2.claude-opus', runtime('claude_code_ac22c1f2.claude-opus', {
         provider: 'claude_code_ac22c1f2',
         provider_id: 'claude_code_ac22c1f2',
         model: 'claude-opus',
+        model_table_id: 'claude-opus',
       })],
       ['claude_code_56b2b1e8.claude-opus', runtime('claude_code_56b2b1e8.claude-opus', {
         provider: 'claude_code_56b2b1e8',
         provider_id: 'claude_code_56b2b1e8',
         model: 'claude-opus',
+        model_table_id: 'claude-opus',
       })],
       ['claude_code_99990000.claude-opus', runtime('claude_code_99990000.claude-opus', {
         provider: 'claude_code_99990000',
         provider_id: 'claude_code_99990000',
         model: 'claude-opus',
+        model_table_id: 'claude-opus',
       })],
     ])
     const expectedPairs: ReadonlyArray<readonly [string, string, string]> = [

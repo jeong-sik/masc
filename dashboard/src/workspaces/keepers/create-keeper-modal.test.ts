@@ -13,7 +13,7 @@ vi.mock('../../api/config-schema', async (importOriginal) => ({
 
 function field(table: string, key: string, kind: ConfigFieldSpec['kind'], defaultValue: unknown): ConfigFieldSpec {
   return {
-    table, key, full_key: `${table}.${key}`, env: null, kind, default_value: defaultValue,
+    table, key, full_key: `${table}.${key}`, env: null, entity: null, kind, default_value: defaultValue,
     current_value: defaultValue, provenance: 'default', value_state: 'inherited', reload_scope: 'next_turn',
     secret: false, writable: true, description: 'server description',
   }
@@ -58,7 +58,7 @@ describe('Keeper creation asks for a name and a runtime', () => {
       runtime,
       field('keeper', 'activation_mode', { type: 'enum', values: ['manual', 'on_demand', 'autonomous'] }, 'autonomous'),
       field('keeper', 'instructions', { type: 'text' }, ''),
-      field('keeper', 'max_context_override', { type: 'integer' }, 32768),
+      field('keeper', 'max_context_override', { type: 'integer', unit: 'tokens', range: { min: null, min_exclusive: false, max: null } }, 32768),
     ])
     const { view, create, onCreated } = form()
     const picker = await view.findByRole('combobox', { name: '런타임' })

@@ -959,7 +959,7 @@ uninstall_masc() {
     die "unfinished installation transaction at $uninstall_prefix/.masc-install-transaction; recover or roll back that installation before uninstalling"
   fi
   local targets=()
-  for name in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker; do
+  for name in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker; do
     target="$uninstall_prefix/$name"
     [ ! -d "$target" ] || [ -L "$target" ] || die "refusing to remove unexpected executable directory: $target"
     targets+=("$target")
@@ -1157,6 +1157,7 @@ PREFLIGHT_GATE_ASSET="masc-check-runtime-deployment-preflight-$PLATFORM_SUFFIX"
 SSH_BOOTSTRAP_ASSET="masc-exec-ssh-bootstrap-$PLATFORM_SUFFIX"
 ADDON_LAUNCHER_ASSET="masc-native-addon-launcher-$PLATFORM_SUFFIX"
 BROWSER_ADDON_WORKER_ASSET="masc-browser-addon-worker-$PLATFORM_SUFFIX"
+ADDON_WORKER_ASSET="masc-addon-worker-$PLATFORM_SUFFIX"
 DASHBOARD_ASSET="masc-dashboard-$PLATFORM_SUFFIX.tar.gz"
 BUNDLE_HELPER_ASSET="masc-release-dashboard-bundle-$PLATFORM_SUFFIX.py"
 log "platform: $ASSET"
@@ -1292,6 +1293,7 @@ PREFLIGHT_GATE_DEST="$PREFIX/masc-check-runtime-deployment-preflight"
 SSH_BOOTSTRAP_DEST="$PREFIX/masc-exec-ssh-bootstrap"
 ADDON_LAUNCHER_DEST="$PREFIX/masc-native-addon-launcher"
 BROWSER_ADDON_WORKER_DEST="$PREFIX/masc-browser-addon-worker"
+ADDON_WORKER_DEST="$PREFIX/masc-addon-worker"
 
 model_catalog_env_value() {
   if [ -n "${AGENT_CORE_MODEL_CATALOG:-}" ]; then
@@ -1414,6 +1416,10 @@ install_release_companion "$SSH_BOOTSTRAP_ASSET" "$SSH_BOOTSTRAP_DEST"
 # prefix with masc. `masc browser-lane-setup` declares the Add-on.
 install_release_companion "$ADDON_LAUNCHER_ASSET" "$ADDON_LAUNCHER_DEST"
 install_release_companion "$BROWSER_ADDON_WORKER_ASSET" "$BROWSER_ADDON_WORKER_DEST"
+# The worker of the host packages masc carries (webhook first). The server
+# finds it only beside the real masc, never on PATH, so it lands in the
+# release directory with masc.
+install_release_companion "$ADDON_WORKER_ASSET" "$ADDON_WORKER_DEST"
 
 # The guest exec shim. The release ships one static Linux
 # binary per guest architecture; the guest is arm64 on an Apple Silicon host
@@ -1750,8 +1756,9 @@ configure_shell_path
 # A Lane declaration that names a package this masc carries with
 # package = "<name>" reads it from the workspace. The packages the workspace's
 # declarations name are written and built for this version; a workspace that
-# declares none gets nothing. A release carries no DOS or MSX worker, so the
-# packages that run on the host are left out and named. A package that cannot
+# declares none gets nothing. A release carries no DOS or MSX worker, so their
+# packages are left out and named; it carries masc-addon-worker, so the
+# packages that worker runs are written. A package that cannot
 # be installed, for one when Docker is absent, is reported and the install
 # goes on: the server then reports that package as not installed.
 if [ "$DRY_RUN" -eq 0 ] && [ "$SEED_CONFIG" -eq 1 ]; then

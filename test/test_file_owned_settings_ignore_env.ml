@@ -31,8 +31,8 @@ let read (row : R.setting) =
 let candidates (row : R.setting) =
   match row.value_kind with
   | R.Boolean -> [ "true"; "false" ]
-  | R.Integer -> [ "1"; "7"; "100"; "5000"; "86400" ]
-  | R.Float -> [ "0.5"; "7.5"; "100.5"; "5000.5" ]
+  | R.Integer _ -> [ "1"; "7"; "100"; "5000"; "86400" ]
+  | R.Float _ -> [ "0.5"; "7.5"; "100.5"; "5000.5" ]
   | R.String -> [ "probe-value"; "http://probe.invalid:1"; "none"; "brave" ]
 ;;
 
@@ -657,9 +657,9 @@ let test_the_load_refuses_a_file_owned_value_past_its_range () =
        | Some row ->
          (match row.value_kind, past_the_range row with
           | (R.Boolean | R.String), [] -> ()
-          | (R.Integer | R.Float), [] ->
+          | (R.Integer _ | R.Float _), [] ->
             failf "%s is a number with nothing past its declared range" key
-          | (R.Boolean | R.Integer | R.Float | R.String), (_ :: _ as literals) ->
+          | (R.Boolean | R.Integer _ | R.Float _ | R.String), (_ :: _ as literals) ->
             List.iter (refuse_past_the_range row key) literals))
     file_owned_keys;
   Config_boot_overrides.reset_for_tests ()

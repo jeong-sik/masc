@@ -129,6 +129,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `masc_candle_grant` | `masc-candle-grant` | `bin/masc_candle_grant.ml` | Goal 밖에서 Keeper에게 Candle을 선물하는 운영자 CLI. 원장에 한 줄을 더하고 영수증을 출력한다. |
 | `masc_native_addon_launcher` | `masc-native-addon-launcher` | `bin/masc_native_addon_launcher.ml` | native Add-on worker를 인스턴스 ID와 비공개 slot 디렉터리를 잡고 실행하는 런처. |
 | `masc_browser_addon_worker` | `masc-browser-addon-worker` | `bin/masc_browser_addon_worker.ml` | Browser Lane Add-on worker. 한 번에 browser 출처 하나만 맡는다. |
+| `masc_addon_worker` | `masc-addon-worker` | `bin/masc_addon_worker.ml` | 서버가 싣는 OCaml Lane Add-on worker. 첫 인자로 패키지를 고른다(`webhook`, `camera`). |
 
 내부용 실행 파일 (`public_name` 없음, 빌드 산출물로 직접 실행):
 
@@ -137,7 +138,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `public_tool_manifest` | `bin/public_tool_manifest.ml` | Tool manifest 생성 |
 | `keeper_store_layout_manifest` | `bin/keeper_store_layout_manifest.ml` | Keeper 런타임 저장소 레이아웃 manifest 생성 |
 | `gen_board_tool_registry` | `bin/gen_board_tool_registry.ml` | Board 도구 레지스트리 미러 코드 생성 |
-| `lane_fusion_container_probe` | `bin/lane_fusion_container_probe.ml` | Fusion 컨테이너 격리 검증. Docker와 합성 HTTP 모델 응답을 쓴다. |
+| `lane_container_probe` | `bin/lane_container_probe.ml` | Add-on 컨테이너 격리 검증. 시험 전용 워커와 Docker, 합성 HTTP 모델 응답을 쓴다. |
 | `masc_tui_keys_doc_cli` | `bin/masc_tui_keys_doc_cli.ml` | TUI 키 목록 문서를 출력하는 CLI (native TUI proof 의 `key-reference.md`) |
 
 ## 7. Canonical Front Door and Internal Supporting Substrates

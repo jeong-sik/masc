@@ -116,12 +116,13 @@ let install ~docker ~packages id =
 (* RFC server-carries-its-machine-addon-packages 3.4: a package that runs on
    the host is written only by an install that put its worker beside MASC, so
    an install without the worker never pairs a new package with an older
-   worker. A manifest that does not read is installed, and the install
-   reports why. *)
+   worker. masc-addon-worker is always installed with masc, so its packages
+   are written without the request (Lane_addon_carried.needs_host_packages).
+   A manifest that does not read is installed, and the install reports why. *)
 let not_requested ~host_packages id =
-  match host_packages, Lane_addon_carried.runs_on_host id with
-  | Skip_host_packages, Ok true -> true
-  | Skip_host_packages, (Ok false | Error _) | Write_host_packages, (Ok _ | Error _) -> false
+  match host_packages with
+  | Skip_host_packages -> Lane_addon_carried.needs_host_packages id
+  | Write_host_packages -> false
 
 (* The declarations are read where the server reads them. *)
 let selected ~base_path = function

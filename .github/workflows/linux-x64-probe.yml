@@ -17,7 +17,7 @@ on:
           - installable-runtime-macos-arm64
           - preparation-driver-macos-arm64
           - rc-pptx-trace
-          - lane-fusion-container
+          - lane-container
 
       candidate_sha:
         description: Candidate source SHA (required for exec shim, Ego/installable runtime and preparation driver; optional for macOS runtime)
@@ -398,7 +398,8 @@ jobs:
           opam exec -- dune build --release \
             bin/main_eio.exe bin/masc_tui.exe \
             bin/deployment_preflight_helper.exe bin/masc_exec_ssh_bootstrap.exe \
-            bin/masc_native_addon_launcher.exe bin/masc_browser_addon_worker.exe
+            bin/masc_native_addon_launcher.exe bin/masc_browser_addon_worker.exe \
+            bin/masc_addon_worker.exe
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --exit-code HEAD --
       - name: Bundle relocatable runtime with release filenames
@@ -410,6 +411,7 @@ jobs:
           cp _build/default/bin/masc_exec_ssh_bootstrap.exe "$PROBE_OUT/masc-exec-ssh-bootstrap-macos-arm64"
           cp _build/default/bin/masc_native_addon_launcher.exe "$PROBE_OUT/masc-native-addon-launcher-macos-arm64"
           cp _build/default/bin/masc_browser_addon_worker.exe "$PROBE_OUT/masc-browser-addon-worker-macos-arm64"
+          cp _build/default/bin/masc_addon_worker.exe "$PROBE_OUT/masc-addon-worker-macos-arm64"
           cp scripts/check-runtime-deployment-preflight.sh "$PROBE_OUT/masc-check-runtime-deployment-preflight-macos-arm64"
           python3 scripts/package-macos-runtime.py --dist "$PROBE_OUT" \
             --stage "$PROBE_STAGE" --platform macos-arm64 --source-commit "$SOURCE_SHA" \
@@ -567,9 +569,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  lane-fusion-ref:
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'lane-fusion-container'
-    name: Validate Fusion qualification ref
+  lane-container-ref:
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'lane-container'
+    name: Validate container qualification ref
     runs-on: ubuntu-24.04
     steps:
       - name: Require a release branch or tag
@@ -577,13 +579,13 @@ jobs:
         run: |
           case "$GITHUB_REF" in
             refs/heads/release/v*|refs/tags/v*) ;;
-            *) echo "Native Fusion qualification belongs to a Release/Tag candidate" >&2; exit 1 ;;
+            *) echo "Native container qualification belongs to a Release/Tag candidate" >&2; exit 1 ;;
           esac
 
-  lane-fusion-container-probe:
-    needs: lane-fusion-ref
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'lane-fusion-container'
-    name: Qualify isolated Fusion containers
+  lane-container-probe:
+    needs: lane-container-ref
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'lane-container'
+    name: Qualify an isolated add-on container
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
@@ -593,7 +595,7 @@ jobs:
       - name: Initialize attempt evidence
         run: |
           set -euo pipefail
-          PROBE_OUT="$RUNNER_TEMP/lane-fusion-container"
+          PROBE_OUT="$RUNNER_TEMP/lane-container"
           echo "PROBE_OUT=$PROBE_OUT" >> "$GITHUB_ENV"
           mkdir -p "$PROBE_OUT/evidence"
           printf '%s\n' "$GITHUB_SHA" > "$PROBE_OUT/requested-head.txt"
@@ -619,33 +621,36 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git diff --exit-code HEAD --
           scripts/check-version-truth.sh
-          opam exec -- dune build --profile release bin/lane_fusion_container_probe.exe \
+          opam exec -- dune build --profile release bin/lane_container_probe.exe \
+            test/addon_sampling_probe/addon_sampling_probe_worker.exe \
             2>&1 | tee "$PROBE_OUT/native-build.log"
-          cp _build/default/bin/lane_fusion_container_probe.exe "$PROBE_OUT/"
-          (cd "$PROBE_OUT" && sha256sum lane_fusion_container_probe.exe > SHA256SUMS)
-      - name: Build the two manifest-declared worker images
+          cp _build/default/bin/lane_container_probe.exe "$PROBE_OUT/"
+          cp _build/default/test/addon_sampling_probe/addon_sampling_probe_worker.exe "$PROBE_OUT/"
+          (cd "$PROBE_OUT" && sha256sum lane_container_probe.exe addon_sampling_probe_worker.exe > SHA256SUMS)
+      - name: Build the test package image
         id: images
         run: |
           set -euo pipefail
           docker version > "$PROBE_OUT/docker-version.txt" 2>&1
           docker info > "$PROBE_OUT/docker-info.txt" 2>&1
-          for package in fusion-compute fusion-report; do
-            image=$(python3 - "$package" <<'PYIMAGE'
+          package=test/fixtures/lane-addons/sampling-probe
+          image=$(python3 - "$package" <<'PYIMAGE'
           import sys, tomllib
           from pathlib import Path
-          manifest = Path("addons") / sys.argv[1] / "lane.toml"
-          image = tomllib.loads(manifest.read_text())["image"]
+          image = tomllib.loads((Path(sys.argv[1]) / "lane.toml").read_text())["image"]
           if not isinstance(image, str) or not image or image.startswith("-"):
               raise SystemExit("Invalid declared image")
           print(image)
           PYIMAGE
-            )
-            docker build --file "addons/$package/Dockerfile" --tag "$image" \
-              --iidfile "$PROBE_OUT/$package.image-id" addons \
-              2>&1 | tee "$PROBE_OUT/$package.build.log"
-            docker image inspect "$image" > "$PROBE_OUT/$package.image.json"
-            cp "addons/$package/lane.toml" "$PROBE_OUT/$package.lane.toml"
-          done
+          )
+          context="$RUNNER_TEMP/sampling-probe-image"
+          mkdir -p "$context"
+          cp "$PROBE_OUT/addon_sampling_probe_worker.exe" "$context/"
+          docker build --file "$package/Dockerfile" --tag "$image" \
+            --iidfile "$PROBE_OUT/sampling-probe.image-id" "$context" \
+            2>&1 | tee "$PROBE_OUT/sampling-probe.build.log"
+          docker image inspect "$image" > "$PROBE_OUT/sampling-probe.image.json"
+          cp "$package/lane.toml" "$PROBE_OUT/sampling-probe.lane.toml"
       - name: Run actual Docker qualification with synthetic HTTP replies
         id: qualify
         timeout-minutes: 10
@@ -654,8 +659,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git diff --exit-code HEAD --
           (cd "$PROBE_OUT" && sha256sum --check SHA256SUMS)
-          opam exec -- "$PROBE_OUT/lane_fusion_container_probe.exe" \
+          opam exec -- "$PROBE_OUT/lane_container_probe.exe" \
             --repo-root "$GITHUB_WORKSPACE" --head-sha "$GITHUB_SHA" \
+            --worker-binary "$PROBE_OUT/addon_sampling_probe_worker.exe" \
             --output-dir "$PROBE_OUT/evidence" \
             2>&1 | tee "$PROBE_OUT/qualification.log"
       - name: Record attempt outcome even on failure
@@ -680,8 +686,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lane-fusion-container-${{ github.sha }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/lane-fusion-container/
+          name: lane-container-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lane-container/
           if-no-files-found: error
           retention-days: 7
 

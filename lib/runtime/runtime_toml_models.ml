@@ -762,6 +762,7 @@ let parse_model (id : string) (tbl : Otoml.t)
     | [] ->
       let base_spec : Runtime_schema.model_spec =
         { Runtime_schema.id
+        ; table_id = id
         ; api_name
         ; tools_support
         ; max_context

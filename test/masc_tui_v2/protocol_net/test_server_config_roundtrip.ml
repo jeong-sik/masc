@@ -292,7 +292,10 @@ let test_quoted_model_entity_meta_roundtrip () =
        [providers.openrouter.headers]\n\
        \"x-api.version\" = \"2026-01\"\n\
        [models.\"gpt-5.6\"]\n\
-       max_context = 256000\n";
+       max_context = 256000\n\
+       [openrouter.\"gpt-5.6\"]\n\
+       is-default = true\n\
+       efforts = [\"low\", \"high\"]\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -303,11 +306,41 @@ let test_quoted_model_entity_meta_roundtrip () =
       | Error msg -> Alcotest.fail ("decode_config_schema_with_meta failed: " ^ msg)
     in
     let gpt_meta = List.assoc_opt "models.\"gpt-5.6\".max_context" decoded_meta in
-    Alcotest.(check (option string))
-      "client decoded entity_group for quoted model"
-      (Some "model:gpt-5.6")
-      (Option.bind gpt_meta (fun m ->
-           Option.map Wc.entity_group_to_string m.entity_group)))
+    Alcotest.(check bool) "client decoded the quoted model as model gpt-5.6" true
+      (Option.map (fun (m : Wc.field_entity_meta) -> m.entity) gpt_meta
+       = Some (Wc.Entity_model "gpt-5.6"));
+    (* The [<provider>.<model>] table is a binding of both, not a provider
+       field with a model-shaped group name. *)
+    Alcotest.(check (list (pair string string)))
+      "client decoded the binding table as openrouter serving gpt-5.6"
+      [ ("openrouter", "gpt-5.6") ]
+      (List.sort_uniq compare
+      @@ List.filter_map
+         (fun (_, (m : Wc.field_entity_meta)) ->
+           match m.entity with
+           | Wc.Entity_binding { provider; model } -> Some (provider, model)
+           | Wc.Entity_provider _ | Wc.Entity_model _ | Wc.Entity_lane _
+           | Wc.Entity_exact_lane _ | Wc.Entity_addon_lane _ | Wc.Entity_ssh_pool _
+           | Wc.Entity_section _ -> None)
+         decoded_meta);
+    (* [efforts] expands the binding into gpt-5.6-low and gpt-5.6-high
+       runtimes. No table declares those ids, so none takes optional keys:
+       writing one would declare the expanded id a second time. *)
+    let open Yojson.Safe.Util in
+    let tables =
+      schema |> member "data" |> member "categories" |> to_list
+      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+      |> List.map (fun field -> field |> member "table" |> to_string)
+    in
+    Alcotest.(check (list string))
+      "no field sits under an id the efforts expand into"
+      []
+      (List.filter
+         (fun table ->
+           List.exists
+             (fun expanded -> List.mem expanded (Wc.split_dotted_segments table))
+             [ "gpt-5.6-low"; "gpt-5.6-high" ])
+         tables))
 ;;
 
 (* Each runtime field says whether the workspace file writes it, and whether
@@ -315,6 +348,66 @@ let test_quoted_model_entity_meta_roundtrip () =
    table written inline with its keys in another order is the same value as
    the shipped [[...]] blocks. A provider's optional keys come as optional
    slots, not as empty values. *)
+(* A binding table may name an id that [efforts] expands from another table:
+   [[deepseek.base-low]] serves the [[models.base]] model. Its fields carry
+   that table, so a screen puts them under the model the runtime counts. *)
+let test_a_binding_names_the_model_table_it_serves () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    write_file_raw
+      (Filename.concat base_path ".masc/config/runtime.toml")
+      {|[runtime]
+default = "deepseek.base-low"
+[providers.deepseek]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+[models.base]
+api-name = "deepseek-v4-pro"
+max-context = 8192
+tools-support = true
+streaming = true
+efforts = ["low", "high"]
+[deepseek.base-low]
+is-default = true
+max-concurrent = 1
+[models.solo-low]
+api-name = "deepseek-v4-flash"
+max-context = 8192
+tools-support = true
+streaming = true
+[deepseek.solo]
+efforts = ["low"]
+max-concurrent = 1
+|};
+    let schema =
+      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+      |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+    in
+    let open Yojson.Safe.Util in
+    let entity_of full_key =
+      schema |> member "data" |> member "categories" |> to_list
+      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+      |> List.find_opt (fun field -> String.equal (field |> member "full_key" |> to_string) full_key)
+      |> Option.map (member "entity")
+    in
+    match entity_of "deepseek.base-low.max-concurrent" with
+    | None -> Alcotest.fail "the binding field is missing"
+    | Some entity ->
+      Alcotest.(check string) "a binding" "binding" (entity |> member "kind" |> to_string);
+      Alcotest.(check string) "the table names the expanded id" "base-low"
+        (entity |> member "model" |> to_string);
+      Alcotest.(check (option string)) "the model comes from [models.base]" (Some "base")
+        (entity |> member "model_table" |> to_string_option);
+    (* [deepseek.solo] expands into solo-low, which its own table declares;
+       no [models.solo] exists. *)
+    match entity_of "deepseek.solo.max-concurrent" with
+    | None -> Alcotest.fail "the efforts binding field is missing"
+    | Some entity ->
+      Alcotest.(check (option string)) "an efforts key stands with the table its models come from"
+        (Some "solo-low") (entity |> member "model_table" |> to_string_option))
+;;
+
 let test_runtime_fields_report_their_value_state () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
@@ -332,7 +425,8 @@ let test_runtime_fields_report_their_value_state () =
        { path = \".agents/skills\", access = \"read-write\", id = \"user-agents\", anchor = \"user-home\" },\n\
        ]\n\
        [providers.workspace_only]\n\
-       display-name = \"Workspace only\"\n";
+       display-name = \"Workspace only\"\n\
+       explicit-context-cache-ttl-s = 300\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -381,6 +475,40 @@ let test_runtime_fields_report_their_value_state () =
       "an iMessage key the file writes wins over its environment variable"
       (Some (Some "file_over_env"))
       (precedence_of "imessage.reply_mode");
+    (* What a number measures, so a screen can say 「5분마다」 instead of 300. *)
+    let unit_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (fun field -> field |> member "unit" |> to_string_option)
+    in
+    Alcotest.(check (option (option string)))
+      "a heartbeat interval repeats every that many seconds"
+      (Some (Some "seconds_between"))
+      (unit_of "heartbeat.interval_sec");
+    Alcotest.(check (option (option string)))
+      "a lane wait lasts that many seconds"
+      (Some (Some "seconds"))
+      (unit_of "turn.lane_admission_wait_budget_sec");
+    Alcotest.(check (option (option string)))
+      "a field that is not a number has no unit"
+      (Some None)
+      (unit_of "discord.trigger_policy");
+    Alcotest.(check (option (option string)))
+      "a written cache TTL keeps the unit its unset slot has"
+      (Some (Some "seconds"))
+      (unit_of "providers.workspace_only.explicit-context-cache-ttl-s");
+    (* A number's default travels as a number, so a screen can mark it. *)
+    let default_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (fun field -> member "default_value" field)
+    in
+    Alcotest.(check bool) "a whole-number default is a JSON integer" true
+      (match default_of "heartbeat.interval_sec" with
+       | Some (`Int _) -> true
+       | Some _ | None -> false);
+    Alcotest.(check bool) "a decimal default is a JSON number" true
+      (match default_of "turn.lane_admission_wait_budget_sec" with
+       | Some (`Float _ | `Int _) -> true
+       | Some _ | None -> false);
     let provider_states =
       List.filter
         (fun field -> String.equal (string_member "table" field) "providers.workspace_only")
@@ -395,6 +523,30 @@ let test_runtime_fields_report_their_value_state () =
       "the provider's optional keys are optional slots"
       true
       (List.exists (fun (_, state) -> String.equal state "optional_unset") provider_states))
+;;
+
+(* A numeric row's default reaches the settings screen as a number, so the
+   screen can mark it. A phrase in its place, such as "(failsafe 600)", would
+   travel as text and leave the number unmarked; "(none)" reads as no default. *)
+let test_every_numeric_registry_default_is_a_number () =
+  let module Registry = Keeper_runtime_setting_registry in
+  let numeric =
+    List.filter
+      (fun (row : Registry.setting) ->
+         match row.value_kind with
+         | Registry.Integer _ | Registry.Float _ -> true
+         | Registry.Boolean | Registry.String -> false)
+      Registry.all
+  in
+  Alcotest.(check bool) "the registry has numeric rows" true (numeric <> []);
+  List.iter
+    (fun (row : Registry.setting) ->
+       match Config_schema_projection.registry_default_value row with
+       | Ok (Config_schema_projection.Val_int _ | Config_schema_projection.Val_float _
+            | Config_schema_projection.Val_null) -> ()
+       | Ok _ -> Alcotest.fail (row.env_name ^ ": a numeric default read as another kind")
+       | Error text -> Alcotest.fail (row.env_name ^ ": default is not a number: " ^ text))
+    numeric
 ;;
 
 (* A connector the workspace turns off differs from this build's default, so
@@ -1042,9 +1194,17 @@ let () =
             `Quick
             test_runtime_fields_report_their_value_state
         ; Alcotest.test_case
+            "a binding names the model table it serves"
+            `Quick
+            test_a_binding_names_the_model_table_it_serves
+        ; Alcotest.test_case
             "a connector turned off differs from the shipped default"
             `Quick
             test_a_connector_turned_off_differs_from_the_shipped_default
+        ; Alcotest.test_case
+            "every numeric registry default is a number or none"
+            `Quick
+            test_every_numeric_registry_default_is_a_number
         ; Alcotest.test_case
             "keeper.instructions keeps its line breaks through save and re-read"
             `Quick

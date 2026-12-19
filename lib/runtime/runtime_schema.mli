@@ -359,6 +359,10 @@ val model_capabilities_default : model_capabilities
 
 type model_spec =
   { id : string
+  ; table_id : string
+    (** The [[models.<table_id>]] table this model comes from. [efforts]
+        there expands one table into several ids ([base-low], [base-high]);
+        each keeps the table's key. Equal to [id] when nothing expanded it. *)
   ; api_name : string
   ; tools_support : bool
   ; max_context : int option
@@ -423,6 +427,14 @@ val cache_retention_of_string : string -> cache_retention option
 type binding =
   { provider_id : string
   ; model_id : string
+  ; table_key : string option
+       [@equal fun _ _ -> true]
+    (** The [[<provider>.<table_key>]] table this binding was read from.
+        [efforts] there expand [model_id] ([wide] into [wide-low]); the key
+        stays. [None] for a binding a model set made, which has no table.
+        It says where the binding is written, not what it does, so equality
+        leaves it out: a reload that moves a binding into its own table
+        keeps the runtime's backpressure. *)
   ; enabled : bool
     (** Whether this provider x model binding may be materialized. Omitted
         [enabled] in TOML defaults to [true]. *)

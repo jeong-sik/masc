@@ -175,14 +175,15 @@ let registry_row_kind (row : Registry.setting) : Config_field_kind.t =
   match row.value_kind, row.value_range with
   | Registry.Boolean, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)
     -> Config_field_kind.Boolean
-  | Registry.Integer, Registry.Integer_range { min_inclusive; max_inclusive } ->
-    Config_field_kind.Integer { min_inclusive; max_inclusive }
-  | Registry.Integer, (Registry.Unbounded | Registry.Float_range _) ->
-    Config_field_kind.Integer { min_inclusive = None; max_inclusive = None }
-  | Registry.Float, Registry.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
-    Config_field_kind.Float { min_inclusive; min_exclusive; max_inclusive }
-  | Registry.Float, (Registry.Unbounded | Registry.Integer_range _) ->
-    Config_field_kind.Float { min_inclusive = None; min_exclusive = None; max_inclusive = None }
+  | Registry.Integer unit, Registry.Integer_range { min_inclusive; max_inclusive } ->
+    Config_field_kind.Integer { min_inclusive; max_inclusive; unit = Some unit }
+  | Registry.Integer unit, (Registry.Unbounded | Registry.Float_range _) ->
+    Config_field_kind.Integer { min_inclusive = None; max_inclusive = None; unit = Some unit }
+  | Registry.Float unit, Registry.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
+    Config_field_kind.Float { min_inclusive; min_exclusive; max_inclusive; unit = Some unit }
+  | Registry.Float unit, (Registry.Unbounded | Registry.Integer_range _) ->
+    Config_field_kind.Float
+      { min_inclusive = None; min_exclusive = None; max_inclusive = None; unit = Some unit }
   | Registry.String, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)
     -> Config_field_kind.Line
 ;;
@@ -380,6 +381,37 @@ type field_value =
       ; source : string
       }
 
+(* What a runtime field belongs to, read from its TOML table. A binding is
+    the [[<provider>.<model>]] table that makes a provider serve a model. A
+    section is any other table, named by its id. *)
+type entity =
+  | Provider of string
+  | Model of string
+  | Binding of
+      { provider : string
+      ; model : string
+      ; model_table : string option
+        (** The [[models.<table>]] the runtime builds [model] from: itself,
+            or the table whose [efforts] expand into it ([base] for
+            [base-low]). [None] when the file's runtime config does not
+            parse or names no such model. *)
+      }
+  | Lane of string
+  | Exact_lane of string
+  | Addon_lane of string
+  | Ssh_pool of string
+  | Section of string
+
+(* A runtime field's place on screen: its label, the entity it belongs to,
+    the entity's title and the group inside that entity. Fields read from
+    elsewhere (Keeper files, explicit connector fields) have none. *)
+type entity_meta =
+  { label : string
+  ; entity : entity
+  ; entity_title : string
+  ; sub_group : string option
+  }
+
 type field_spec =
   { table : string
   ; key : string
@@ -394,11 +426,7 @@ type field_spec =
   ; secret : bool
   ; writable : bool
   ; description : string
-  ; label : string option
-  ; entity_group : string option
-  ; entity_title : string option
-  ; sub_group : string option
-  ; has_entity_meta : bool
+  ; meta : entity_meta option
   }
 
 type category_spec =
@@ -460,27 +488,39 @@ let is_unset_effective_display (s : string) : bool =
     || String.starts_with ~prefix:"unset(" lower
 ;;
 
-let effective_value_to_field_value (row : Registry.setting) (raw_eff : string) : field_value =
-  let eff = redact_value_secrets raw_eff in
+(* A registry display read as its row's kind. Text that reads as unset is no
+   value; text a boolean or numeric row cannot read is an [Error] carrying it. *)
+let typed_display (row : Registry.setting) (raw : string) : (field_value, string) result =
+  let eff = redact_value_secrets raw in
   let trimmed = String.trim eff in
   if is_unset_effective_display trimmed
-  then Val_null
+  then Ok Val_null
   else (
     match row.value_kind with
     | Registry.Boolean ->
       (match String.lowercase_ascii trimmed with
-       | "true" -> Val_bool true
-       | "false" -> Val_bool false
-       | _ -> Val_null)
-    | Registry.Integer ->
+       | "true" -> Ok (Val_bool true)
+       | "false" -> Ok (Val_bool false)
+       | _ -> Error eff)
+    | Registry.Integer _ ->
       (match int_of_string_opt trimmed with
-       | Some i -> Val_int i
-       | None -> Val_null)
-    | Registry.Float ->
+       | Some i -> Ok (Val_int i)
+       | None -> Error eff)
+    | Registry.Float _ ->
       (match float_of_string_opt trimmed with
-       | Some f when Float.is_finite f -> Val_float f
-       | Some _ | None -> Val_null)
-    | Registry.String -> Val_string eff)
+       | Some f when Float.is_finite f -> Ok (Val_float f)
+       | Some _ | None -> Error eff)
+    | Registry.String -> Ok (Val_string eff))
+;;
+
+let effective_value_to_field_value (row : Registry.setting) (raw_eff : string) : field_value =
+  match typed_display row raw_eff with
+  | Ok value -> value
+  | Error (_ : string) -> Val_null
+;;
+
+let registry_default_value (row : Registry.setting) : (field_value, string) result =
+  typed_display row (Registry.default_display row)
 ;;
 
 let is_routing_failover_key (full_key : string) : bool =
@@ -727,14 +767,46 @@ let collect_provider_ids_union (texts : string list) : (string, unit) Hashtbl.t 
   union
 ;;
 
-let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table ~key =
+(* Each binding table ([[<provider>.<key>]]) the runtime reads from the
+   file, mapped to the [[models.X]] table of the models its bindings serve.
+   [efforts] in a binding table expand its key ([foo] into [foo-low]), and
+   those models may come from another table than the key names, so the map
+   follows the bindings the runtime built. A table whose bindings reach
+   several model tables maps to the table of its first binding. A table
+   whose bindings name no declared model maps nothing, and neither does a
+   file whose runtime config does not parse. *)
+let model_tables_of_text (raw_text : string) : (string * string, string) Hashtbl.t =
+  let tables = Hashtbl.create 64 in
+  (match Runtime_toml.parse_string raw_text with
+   | Error (_ : Runtime_toml.parse_error list) -> ()
+   | Ok (cfg : Runtime_schema.config) ->
+     let model_table = Hashtbl.create 64 in
+     List.iter
+       (fun (spec : Runtime_schema.model_spec) -> Hashtbl.replace model_table spec.id spec.table_id)
+       cfg.models;
+     List.iter
+       (fun (binding : Runtime_schema.binding) ->
+          match binding.table_key, Hashtbl.find_opt model_table binding.model_id with
+          | Some key, Some table ->
+            let source = binding.provider_id, key in
+            if not (Hashtbl.mem tables source) then Hashtbl.add tables source table
+          (* A model set made this binding; no table of the file names it. *)
+          | None, (Some _ | None)
+          (* A binding to an undeclared model serves no model table; loading
+             refuses that file (validate_no_dangling_bindings). *)
+          | Some _, None -> ())
+       cfg.bindings);
+  tables
+;;
+
+let classify_entity_metadata ~known_provider_ids ~provider_display_names ~model_tables ~table ~key =
   let segs = split_dotted_key_segments table |> List.map strip_toml_quotes in
   let provider_title pid =
     match Hashtbl.find_opt provider_display_names (String.lowercase_ascii pid) with
     | Some title -> title
     | None -> title_case_leaf pid
   in
-  let entity_group, entity_title, sub_group =
+  let entity, entity_title, sub_group =
     match segs with
     | "providers" :: pid :: rest when not (String.equal pid "") ->
       let sub =
@@ -742,61 +814,66 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
         | [] -> None
         | sub_name :: _ -> Some (String.lowercase_ascii sub_name)
       in
-      "provider:" ^ pid, provider_title pid, sub
+      Provider pid, provider_title pid, sub
+    | pid :: mid :: _
+      when known_provider_mem known_provider_ids (String.lowercase_ascii pid)
+           && not (String.equal mid "") ->
+      ( Binding { provider = pid; model = mid; model_table = Hashtbl.find_opt model_tables (pid, mid) }
+      , provider_title pid
+      , None )
     | pid :: _ when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
-      "provider:" ^ pid, provider_title pid, Some "model_bindings"
+      Provider pid, provider_title pid, None
     | "models" :: mid :: rest when not (String.equal mid "") ->
       let sub =
         match rest with
         | [] -> None
         | sub_name :: _ -> Some (String.lowercase_ascii sub_name)
       in
-      "model:" ^ mid, mid, sub
+      Model mid, mid, sub
     | "runtime" :: "lanes" :: lid :: _ when not (String.equal lid "") ->
-      "lane:" ^ lid, lid, None
+      Lane lid, lid, None
     | "runtime" :: "exact_output_lanes" :: lid :: _ when not (String.equal lid "") ->
-      "exact_lane:" ^ lid, "Exact: " ^ lid, None
+      Exact_lane lid, "Exact: " ^ lid, None
     | "runtime" :: "addon_exact_lanes" :: lid :: _ when not (String.equal lid "") ->
-      "addon_lane:" ^ lid, "Addon: " ^ lid, None
+      Addon_lane lid, "Addon: " ^ lid, None
     | "runtime" :: "assignments" :: _ ->
-      "runtime:assignments", "Keeper Assignments", None
-    | "runtime" :: _ -> "runtime:default", "Default Routing", None
-    | "fusion" :: _ -> "fusion", "Fusion", None
+      Section "runtime:assignments", "Keeper Assignments", None
+    | "runtime" :: _ -> Section "runtime:default", "Default Routing", None
+    | "fusion" :: _ -> Section "fusion", "Fusion", None
     | "exec" :: "ssh" :: ("pools" | "endpoints") :: pool :: _
       when not (String.equal pool "") ->
-      "ssh_pool:" ^ pool, "SSH: " ^ pool, None
-    | "exec" :: "ssh" :: _ -> "ssh:global", "SSH Global", None
-    | "sandbox" :: _ -> "sandbox", "Sandbox", None
-    | "voice" :: _ -> "voice", "Voice TTS/STT", None
-    | "slack" :: _ -> "slack", "Slack", None
-    | "discord" :: _ -> "discord", "Discord", None
-    | "telegram" :: _ -> "telegram", "Telegram", None
-    | "imessage" :: _ -> "imessage", "iMessage", None
-    | "browser" :: _ -> "browser", "Browser", None
-    | "candle" :: _ -> "candle", "Candle Economy", None
-    | "typesafeai" :: _ -> "typesafeai", "TypeSafeAI", None
-    | "web_search" :: _ -> "web_search", "Web Search", None
-    | "skills" :: _ -> "skills", "Skills", None
-    | "repositories" :: _ -> "repositories", "Repositories", None
-    | "tui" :: _ -> "tui", "TUI & Display", None
-    | "turn" :: _ -> "turn", "Keeper Turns", None
-    | "wire_capture" :: _ -> "wire_capture", "Wire Capture", None
-    | "otel" :: _ -> "otel", "OpenTelemetry", None
-    | "metrics" :: _ -> "metrics", "Metrics", None
+      Ssh_pool pool, "SSH: " ^ pool, None
+    | "exec" :: "ssh" :: _ -> Section "ssh:global", "SSH Global", None
+    | "sandbox" :: _ -> Section "sandbox", "Sandbox", None
+    | "voice" :: _ -> Section "voice", "Voice TTS/STT", None
+    | "slack" :: _ -> Section "slack", "Slack", None
+    | "discord" :: _ -> Section "discord", "Discord", None
+    | "telegram" :: _ -> Section "telegram", "Telegram", None
+    | "imessage" :: _ -> Section "imessage", "iMessage", None
+    | "browser" :: _ -> Section "browser", "Browser", None
+    | "candle" :: _ -> Section "candle", "Candle Economy", None
+    | "typesafeai" :: _ -> Section "typesafeai", "TypeSafeAI", None
+    | "web_search" :: _ -> Section "web_search", "Web Search", None
+    | "skills" :: _ -> Section "skills", "Skills", None
+    | "repositories" :: _ -> Section "repositories", "Repositories", None
+    | "tui" :: _ -> Section "tui", "TUI & Display", None
+    | "turn" :: _ -> Section "turn", "Keeper Turns", None
+    | "wire_capture" :: _ -> Section "wire_capture", "Wire Capture", None
+    | "otel" :: _ -> Section "otel", "OpenTelemetry", None
+    | "metrics" :: _ -> Section "metrics", "Metrics", None
     | top :: _ ->
       if not (String.equal top "")
-      then "section:" ^ top, title_case_leaf top, None
-      else "section:general", "General", None
+      then Section top, title_case_leaf top, None
+      else Section "general", "General", None
     | [] ->
       let prefix =
         match String.index_opt key '_' with
         | Some i when i > 0 -> String.sub key 0 i
         | Some _ | None -> "general"
       in
-      "section:" ^ String.lowercase_ascii prefix, "General", None
+      Section (String.lowercase_ascii prefix), "General", None
   in
-  let label = human_leaf_label_en ~table ~key in
-  label, entity_group, entity_title, sub_group
+  { label = human_leaf_label_en ~table ~key; entity; entity_title; sub_group }
 ;;
 
 (* Where a connector field's default comes from. [Code_default] is a value
@@ -851,6 +928,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
      | Error detail -> Error (Validation_failed ("runtime.toml parse failed: " ^ detail))
      | Ok doc ->
        let known_provider_ids, provider_display_names = collect_provider_catalog doc in
+       let model_tables = model_tables_of_text raw_text in
        let written_values = index_toml_doc doc in
        let file_value_state full_key =
          match Hashtbl.find_opt written_values full_key with
@@ -873,8 +951,9 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        in
        let make_runtime_field ?env ~table ~key ~full_key ~kind ~current_value
            ~default_value ~provenance ~reload_scope ~secret ~writable ~description () =
-         let label, entity_group, entity_title, sub_group =
-           classify_entity_metadata ~known_provider_ids ~provider_display_names ~table ~key
+         let meta =
+           classify_entity_metadata ~known_provider_ids ~provider_display_names ~model_tables
+             ~table ~key
          in
          { table
          ; key
@@ -889,11 +968,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ; secret
          ; writable
          ; description
-         ; label = Some label
-         ; entity_group = Some entity_group
-         ; entity_title = Some entity_title
-         ; sub_group
-         ; has_entity_meta = true
+         ; meta = Some meta
          }
        in
        (* 1. Project runtime routing & failover fields in Cat_routing_failover *)
@@ -1032,6 +1107,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
            (Config_field_kind.Integer
               { min_inclusive = Some Env_config_slack.poll_interval_min_sec
               ; max_inclusive = None
+              ; unit = Some Shared_types.Number_unit.Seconds_between
               })
          ~default:Shipped_default ~reload:Restart_required
          ~description:
@@ -1076,7 +1152,11 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"poll_interval_sec"
          ~kind:
            (Config_field_kind.Float
-              { min_inclusive = Some 0.5; min_exclusive = None; max_inclusive = Some 300.0 })
+              { min_inclusive = Some 0.5
+              ; min_exclusive = None
+              ; max_inclusive = Some 300.0
+              ; unit = Some Shared_types.Number_unit.Seconds_between
+              })
          ~default:(Code_default (Val_float 2.0)) ~reload:Hot_reload
          ~description:
            "iMessage chat.db poll interval in seconds (0.5 to 300.0, default 2.0)." ();
@@ -1171,7 +1251,16 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                     else None)
                  ~table ~key ~full_key ~kind ~current_value
                  ~default_value:
-                   (if is_cred then Val_null else Val_string (Registry.default_display row))
+                   (* Typed like the current value, so a screen can mark a
+                      number's default without parsing display text. A
+                      default its kind cannot read travels as the registry's
+                      text; a test keeps every numeric row out of that. *)
+                   (if is_cred
+                    then Val_null
+                    else (
+                      match registry_default_value row with
+                      | Ok value -> value
+                      | Error text -> Val_string text))
                  ~provenance ~reload_scope:Restart_required ~secret:is_cred ~writable
                  ~description:row.description ()))
          Registry.all;
@@ -1200,6 +1289,25 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          (fun row ->
             Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
          Registry.all;
+       let positive_seconds =
+         Config_field_kind.Integer
+           { min_inclusive = Some 1
+           ; max_inclusive = None
+           ; unit = Some Shared_types.Number_unit.Seconds
+           }
+       in
+       (* A provider or model key this projection also offers unset (step 4
+          below). Written, it keeps the kind its unset descriptor has, so its
+          unit and range do not depend on whether the file names it. *)
+       let descriptor_kind ~table ~key =
+         match
+           List.map strip_toml_quotes (split_dotted_key_segments table), strip_toml_quotes key
+         with
+         | [ ("providers" | "models"); _ ], key
+           when String.equal key Runtime_schema.explicit_context_cache_ttl_s_key ->
+           Some positive_seconds
+         | _ -> None
+       in
        let cache_retention_kind =
          Config_field_kind.enum_of_choices_or_invalid "cache_retention"
            (List.map
@@ -1252,13 +1360,23 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                 else if is_cache_retention
                 then cache_retention_kind
                 else (
+                  match descriptor_kind ~table ~key with
+                  | Some kind -> kind
+                  | None -> (
                   match toml_v with
                   | Keeper_toml_loader.Toml_bool _ -> Config_field_kind.Boolean
+                  (* No schema row declares this key, so nothing says what
+                     its number measures. *)
                   | Keeper_toml_loader.Toml_int _ ->
-                    Config_field_kind.Integer { min_inclusive = None; max_inclusive = None }
+                    Config_field_kind.Integer
+                      { min_inclusive = None; max_inclusive = None; unit = None }
                   | Keeper_toml_loader.Toml_float _ ->
                     Config_field_kind.Float
-                      { min_inclusive = None; min_exclusive = None; max_inclusive = None }
+                      { min_inclusive = None
+                      ; min_exclusive = None
+                      ; max_inclusive = None
+                      ; unit = None
+                      }
                   | Keeper_toml_loader.Toml_string _ -> Config_field_kind.Line
                   | Keeper_toml_loader.Toml_string_array _ -> Config_field_kind.String_list
                   | Keeper_toml_loader.Toml_array _
@@ -1268,7 +1386,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                   | Keeper_toml_loader.Toml_offset_datetime _
                   | Keeper_toml_loader.Toml_local_datetime _
                   | Keeper_toml_loader.Toml_local_date _
-                  | Keeper_toml_loader.Toml_local_time _ -> Config_field_kind.Structured)
+                  | Keeper_toml_loader.Toml_local_time _ -> Config_field_kind.Structured))
               in
               let reload_scope =
                 classify_runtime_key_reload_scope ~known_provider_ids full_key
@@ -1309,14 +1427,10 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
            Hashtbl.replace seen_bindings pair ();
            binding_order := pair :: !binding_order)
        in
-       (match Runtime_toml.parse_string raw_text with
-        | Ok cfg ->
-          List.iter (fun (p : Runtime_schema.provider) -> add_provider p.id) cfg.providers;
-          List.iter (fun (m : Runtime_schema.model_spec) -> add_model m.id) cfg.models;
-          List.iter
-            (fun (b : Runtime_schema.binding) -> add_binding b.provider_id b.model_id)
-            cfg.bindings
-        | Error _ -> ());
+       (* Only tables the file writes take optional keys. A parsed config
+          also holds the ids its [efforts] expand into, which no table
+          declares; writing a key under one declares that id a second time,
+          and the runtime parser refuses the duplicate. *)
        List.iter
          (fun (full_key, _) ->
             let table, _ = split_table_key full_key in
@@ -1341,9 +1455,6 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
            in
            push Cat_runtime_providers { descriptor with value_state = Optional_unset })
        in
-       let positive_int =
-         Config_field_kind.Integer { min_inclusive = Some 1; max_inclusive = None }
-       in
        List.iter
          (fun pid ->
             let table = "providers." ^ Toml_line_editor.render_key pid in
@@ -1351,14 +1462,14 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               ~kind:Config_field_kind.Boolean
               ~description:"Enable server-side response storage (OpenAI Responses API)" ();
             push_optional_descriptor ~table
-              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_int
+              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_seconds
               ~description:"Provider-level explicit context cache TTL in seconds" ())
          (List.rev !provider_order);
        List.iter
          (fun mid ->
             let table = "models." ^ Toml_line_editor.render_key mid in
             push_optional_descriptor ~table
-              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_int
+              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_seconds
               ~description:"Model-level explicit context cache TTL in seconds" ();
             push_optional_descriptor ~table ~key:"efforts"
               ~kind:Config_field_kind.String_list
@@ -1511,11 +1622,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; secret
       ; writable
       ; description
-      ; label = None
-      ; entity_group = None
-      ; entity_title = None
-      ; sub_group = None
-      ; has_entity_meta = false
+      ; meta = None
       } )
   in
   let activation_enums =
@@ -1550,11 +1657,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; writable = true
       ; description =
           "Assigned runtime or failover lane stored in runtime.toml [runtime.assignments]"
-      ; label = None
-      ; entity_group = None
-      ; entity_title = None
-      ; sub_group = None
-      ; has_entity_meta = false
+      ; meta = None
       } )
   in
   [ field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"name" ~kind:Config_field_kind.Line
@@ -1582,7 +1685,12 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~kind:Config_field_kind.String_list ~default_value:(Val_string_list []) ~reload:Next_turn
       ~secret:false ~description:"Board topics/hearths this Keeper subscribes to" ()
   ; field ~cat:Cat_runtime_providers ~table:"keeper" ~key:"max_context_override"
-      ~kind:(Config_field_kind.Integer { min_inclusive = None; max_inclusive = None })
+      ~kind:
+        (Config_field_kind.Integer
+           { min_inclusive = None
+           ; max_inclusive = None
+           ; unit = Some Shared_types.Number_unit.Tokens
+           })
       ~default_value:Val_null ~reload:Next_turn ~secret:false
       ~description:"Optional context window token override for this Keeper" ()
   ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"sandbox_profile"
@@ -1774,11 +1882,7 @@ let group_schema ~base_path ~id =
             ; secret = false
             ; writable
             ; description
-            ; label = None
-            ; entity_group = None
-            ; entity_title = None
-            ; sub_group = None
-            ; has_entity_meta = false
+            ; meta = None
             }
           in
           let fields =
@@ -1845,6 +1949,26 @@ let field_value_to_json = function
       ]
 ;;
 
+let entity_to_json = function
+  | Provider id -> `Assoc [ "kind", `String "provider"; "id", `String id ]
+  | Model id -> `Assoc [ "kind", `String "model"; "id", `String id ]
+  | Binding { provider; model; model_table } ->
+    `Assoc
+      [ "kind", `String "binding"
+      ; "provider", `String provider
+      ; "model", `String model
+      ; ( "model_table"
+        , match model_table with
+          | Some table -> `String table
+          | None -> `Null )
+      ]
+  | Lane id -> `Assoc [ "kind", `String "lane"; "id", `String id ]
+  | Exact_lane id -> `Assoc [ "kind", `String "exact_lane"; "id", `String id ]
+  | Addon_lane id -> `Assoc [ "kind", `String "addon_lane"; "id", `String id ]
+  | Ssh_pool id -> `Assoc [ "kind", `String "ssh_pool"; "id", `String id ]
+  | Section id -> `Assoc [ "kind", `String "section"; "id", `String id ]
+;;
+
 let field_spec_to_json (f : field_spec) =
   let env_members =
     match f.env with
@@ -1853,13 +1977,13 @@ let field_spec_to_json (f : field_spec) =
     | None -> []
   in
   let entity_members =
-    if not f.has_entity_meta
-    then []
-    else
-      [ "label", Json_util.string_opt_to_json f.label
-      ; "entity_group", Json_util.string_opt_to_json f.entity_group
-      ; "entity_title", Json_util.string_opt_to_json f.entity_title
-      ; "sub_group", Json_util.string_opt_to_json f.sub_group
+    match f.meta with
+    | None -> []
+    | Some { label; entity; entity_title; sub_group } ->
+      [ "label", `String label
+      ; "entity", entity_to_json entity
+      ; "entity_title", `String entity_title
+      ; "sub_group", Json_util.string_opt_to_json sub_group
       ]
   in
   `Assoc

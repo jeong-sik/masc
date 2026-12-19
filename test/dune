@@ -4786,7 +4786,9 @@
  (alias runtest-test_deploy_preflight)
  (deps
   test_deploy_preflight.sh
-  ../scripts/check-runtime-deployment-preflight.sh)
+  ../scripts/check-runtime-deployment-preflight.sh
+  ; The fixture copies the installer, so its list of programs is read here.
+  ../scripts/install-local-build.sh)
  (action
   (run bash %{dep:test_deploy_preflight.sh})))
 
@@ -5054,13 +5056,20 @@
  (modules test_lane_addon_native_runtime)
  (libraries masc_test_deps masc.server masc.native_addon_lease masc.patchbay_stage
    digestif httpun bigstringaf str)
- (deps ../bin/masc_native_addon_launcher.exe ../addons/webhook/lane.toml
-       ../addons/webhook/server.py ../addons/protocol.py
-       ../addons/shared-folders/server.py ../addons/shared-folders/lane.toml)
+ ; masc-addon-worker sits beside the test executable, where the carried
+ ; webhook package's worker is looked up (rule below).
+ (deps ../bin/masc_native_addon_launcher.exe masc-addon-worker)
  (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe}
-              %{dep:../addons/webhook/lane.toml} %{dep:../addons/webhook/server.py}
-              %{dep:../addons/protocol.py} %{dep:../addons/shared-folders/server.py}
-              %{dep:../addons/shared-folders/lane.toml})))
+              %{dep:addon_storage_probe/addon_storage_probe_worker.exe})))
+
+; A carried host package's worker is found only beside the running MASC
+; executable (Native_addon_program.find_beside). In a test that executable is
+; the test's own, so the built worker is copied here under its installed
+; name. cp keeps the executable bit.
+(rule
+ (target masc-addon-worker)
+ (deps ../bin/masc_addon_worker.exe)
+ (action (run cp %{deps} %{target})))
 
 (test
  (name test_lane_addon_exact_native)
@@ -5184,24 +5193,14 @@
 (test
  (name test_lane_addon_config)
  (modules test_lane_addon_config)
- ; The shipped DOS chain manifests and their checked-in declarations are read
- ; as files; the relative manifest_path in each example resolves inside _build.
- (deps ../addons/webhook/lane.toml ../docs/examples/lane-addons/webhook.toml
+ ; Shipped manifests and their checked-in declarations are read as files;
+ ; the relative manifest_path in each example resolves inside _build.
+ (deps ../docs/examples/lane-addons/webhook.toml ../docs/examples/lane-addons/camera.toml
        ../addons/signal-triggers/lane.toml ../docs/examples/lane-addons/signal-triggers.toml
-       ../addons/shared-folders/lane.toml ../docs/examples/lane-addons/shared-folders.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
-       ../addons/value-difference/lane.toml ../addons/output-statistics/lane.toml
-       ; The host manifest is compared with lane.toml.
-       ../addons/output-statistics/lane.host.toml
        ; The DOS and MSX host manifests are compared with their lane.toml.
        ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml
        ../addons/msx-machine/lane.toml ../addons/msx-machine/lane.host.toml
-       ../docs/examples/lane-addons/dos-value-difference.toml
-       ../docs/examples/lane-addons/dos-value-statistics.toml
-       ../docs/examples/lane-addons/dos-statistics.toml
-       ../docs/examples/lane-addons/output-statistics.toml
-       ../addons/fusion-compute/lane.toml ../addons/fusion-report/lane.toml
-       (glob_files ../docs/examples/lane-addons/fusion-compute/*.toml)
        ; The operator quiz case loads its declaration and runs its worker.
        ../docs/examples/lane-addons/operator-quiz.toml ../addons/protocol.py ../addons/records.py
        (glob_files ../addons/operator-quiz/*.py) ../addons/operator-quiz/lane.toml
@@ -5220,18 +5219,14 @@
 (test
  (name test_lane_addon_composition)
  (modules test_lane_addon_composition)
- (deps ../addons/fusion_judge.py ../addons/fusion_sampling.py ../addons/protocol.py ../addons/output-statistics/server.py
-       ../addons/msx-observer/server.py ../addons/vst-phrase/server.py
-       ../addons/tests/test_packages.py
-       ../addons/tests/stdio_fixture.py
-       ../addons/fusion-results/server.py ../addons/fusion-results/lane.toml
-       ../addons/fusion-report/server.py ../addons/fusion-report/lane.toml)
+ (deps ../addons/protocol.py ../addons/vst-phrase/server.py
+       ../addons/tests/protocol_case.py
+       ../addons/tests/stdio_fixture.py)
  (libraries masc.machine_configuration masc_test_deps masc.fusion_core masc.msx_lane masc.msx_worker
   mcp_protocol mcp_protocol.eio eio eio.unix eio_main yojson unix))
 
 (include stanzas/test_operator_quiz_package.inc)
 (include stanzas/test_operator_lesson_package.inc)
-(include stanzas/test_lane_fusion_compute_packages.inc)
 
 (test
  (name test_lane_addon_reconcile)
@@ -5278,8 +5273,7 @@
  (name test_lane_addon_skills)
  (modules test_lane_addon_skills)
  (deps
-  ../addons/msx-observer/lane.toml
-  (source_tree ../addons/msx-observer/skills)
+  (source_tree fixtures/lane-addons/skill-package)
   ../addons/msx-machine/lane.toml
   (source_tree ../addons/msx-machine/skills)
   ../addons/dos-machine/lane.toml
@@ -5618,7 +5612,7 @@
 (test
  (name test_keeper_addon_deferred_runtime)
  (modules test_keeper_addon_deferred_runtime)
- (deps (source_tree ../addons/candle-appraiser) (source_tree ../addons/hitl-auto-judge) ../addons/protocol.py ../addons/exact_worker.py)
+ (deps (source_tree ../addons/candle-appraiser) (source_tree fixtures/lane-addons/exact-companion) ../addons/protocol.py ../addons/exact_worker.py)
  (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc_candle masc_candle_runtime mcp_protocol masc.skill_config))
 
 ; Completion review keeps the original lookup through actual provider refusal.
@@ -5912,11 +5906,6 @@
  (libraries masc_test_deps))
 
 (rule
- (alias runtest-test_webhook)
- (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py ../addons/webhook/server.py)
- (action (run python3 %{dep:../addons/tests/test_webhook.py})))
-
-(rule
  (alias runtest-test_signal_triggers)
  (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py
        ../addons/signal-triggers/server.py ../addons/signal-triggers/detectors.py
@@ -5931,7 +5920,7 @@
 
 (alias
  (name runtest)
- (deps (alias runtest-test_webhook) (alias runtest-test_signal_triggers) (alias runtest-test_signal_watchers)))
+ (deps (alias runtest-test_signal_triggers) (alias runtest-test_signal_watchers)))
 
 ; Walk receipt and answer store (RFC-a-patch-cable-runs-a-named-keeper-walk
 ; §3.5). Links only the standalone store and its deps.
@@ -5956,5 +5945,14 @@
 
 (include stanzas/test_radio_clock_wire.inc)
 (include stanzas/test_lane_action_wire.inc)
+(include stanzas/test_addon_worker.inc)
+(include stanzas/test_webhook_worker.inc)
+(include stanzas/test_camera_worker.inc)
+(include stanzas/test_iana_zone.inc)
+(include stanzas/test_addon_records.inc)
+(include stanzas/test_operator_quiz_log.inc)
+(include stanzas/test_operator_quiz_projection.inc)
+(include stanzas/test_operator_quiz_golden.inc)
+(include stanzas/test_operator_quiz_flow.inc)
 (include stanzas/test_keeper_fork_account_seat.inc)
 (include stanzas/test_keeper_tool_effect.inc)

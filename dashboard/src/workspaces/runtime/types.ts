@@ -189,6 +189,9 @@ export interface RuntimeResolution {
   /** The `[providers.<id>]` key; operator accounts name providers by this id. */
   readonly provider_id: string
   readonly model: string
+  /** The `[models.<id>]` table this runtime's model comes from, before
+   *  `efforts` expand it. */
+  readonly model_table_id: string
   readonly effective_max_context: number
   readonly max_context_source: string
   readonly api_max_concurrent?: number | null

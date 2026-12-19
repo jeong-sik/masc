@@ -114,6 +114,46 @@ type field_value =
       ; source : string
       }
 
+val registry_default_value :
+  Keeper_runtime_setting_registry.setting -> (field_value, string) result
+(** A registry row's default as its kind: a number for a numeric row,
+    [Val_null] for one that reads as unset (["(none)"]). [Error] carries text
+    the row's kind cannot read, such as a phrase in place of a number. *)
+
+(** What a runtime field belongs to, read from its TOML table. A binding is
+    the [[<provider>.<model>]] table that makes a provider serve a model. A
+    section is any other table, named by its id. *)
+type entity =
+  | Provider of string
+  | Model of string
+  | Binding of
+      { provider : string
+      ; model : string
+      ; model_table : string option
+        (** The [[models.<table>]] of the models this binding table serves:
+            the runtime's own bindings decide it, so a key the file names by
+            an expanded id ([base-low]) and a key whose [efforts] reach
+            models of another table both stand with the right table. A
+            table whose bindings reach several model tables names the table
+            of its first binding. [None] when its bindings name no declared
+            model or the file's runtime config does not parse. *)
+      }
+  | Lane of string
+  | Exact_lane of string
+  | Addon_lane of string
+  | Ssh_pool of string
+  | Section of string
+
+(** A runtime field's place on screen: its label, the entity it belongs to,
+    the entity's title and the group inside that entity. Fields read from
+    elsewhere (Keeper files, explicit connector fields) have none. *)
+type entity_meta =
+  { label : string
+  ; entity : entity
+  ; entity_title : string
+  ; sub_group : string option
+  }
+
 type field_spec =
   { table : string
   ; key : string
@@ -128,11 +168,7 @@ type field_spec =
   ; secret : bool
   ; writable : bool
   ; description : string
-  ; label : string option
-  ; entity_group : string option
-  ; entity_title : string option
-  ; sub_group : string option
-  ; has_entity_meta : bool
+  ; meta : entity_meta option
   }
 
 type category_spec =

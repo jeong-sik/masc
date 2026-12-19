@@ -599,8 +599,7 @@ ID를 확인할 수 없으면 먼저 Keeper를 확인하세요. 다른 사람이
 
 **Lane Add-on 연결**은 다음 순서로 진행합니다.
 
-1. [Shared folders 예제](../addons/shared-folders/README.md)처럼 패키지의
-   `[world]`에 `shared_storage = true`를 선언하고 설치 파일 최상위에
+1. 패키지의 `[world]`에 `shared_storage = true`를 선언하고([저장소 요청](guides/lane-addon-toml.md)) 설치 파일 최상위에
    `operator_authority = true`를 둡니다. 이 설치는 운영자만 볼 수 있습니다.
 2. **Settings → Storage → Add-on 할당**에서 실행 중인 설치를 선택합니다.
    **Lanes → Add-ons**에서 해당 설치를 열고 **공유 폴더 → 폴더 연결**을

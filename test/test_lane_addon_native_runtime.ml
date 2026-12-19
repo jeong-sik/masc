@@ -4,7 +4,6 @@ open Alcotest
 open Masc
 module R = Lane_addon_runtime
 let launcher = ref ""
-let webhook_files = ref []
 let member = Yojson.Safe.Util.member
 let text key json = member key json |> Yojson.Safe.Util.to_string
 let require = function Ok value -> value | Error message -> fail message
@@ -440,27 +439,25 @@ sources = []
   let second = attached () in
   check bool "the next server attaches a fresh incarnation" true (first<>second);
   configure false; reconcile (); wait clock (fun () -> detached second))
-(* The shipped package is copied byte-for-byte into the documented standalone
-   layout. Only its sender is a fixture; native admission, Python/MCP, the HTTP
-   route, signature check and ingress custody are production. *)
+(* The package is written as carried-addon-setup writes it, and its worker is
+   the built masc-addon-worker beside this executable, where a release puts it
+   beside masc (test/dune copies it there). Only the sender is a fixture;
+   native admission, the OCaml worker over MCP, the HTTP route, signature
+   check and ingress custody are production. *)
 let shipped_webhook_connection () = with_fixture (fun clock root config ->
-  let read path = In_channel.with_open_bin path In_channel.input_all in
   let put path bytes = Fs_compat.mkdir_p (Filename.dirname path); write path bytes in
   ignore (Workspace.init config ~agent_name:None);
   Masc_test_rbac_fixture.with_fixture ~base_path:root (fun _accounts ->
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:root in
     let directory = Lane_addon_config.directory ~config_root in
-    let package = Filename.concat (Config_dir_resolver.packages_dir ~base_path:root) "webhook-0.1.0" in
-    List.iter (fun (name,source) ->
-      let destination = Filename.concat package name in
-      put destination (read source);
-      Unix.chmod destination 0o600;
-      check string ("installed shipped " ^ name) (read source) (read destination)) !webhook_files;
-    let manifest = Filename.concat package "lane.toml" in
+    let packages = Config_dir_resolver.packages_dir ~base_path:root in
+    (match Lane_addon_carried.install ~packages Lane_addon_carried.Webhook with
+     | Ok _ -> ()
+     | Error error -> fail (Lane_addon_carried.install_error_to_string Lane_addon_carried.Webhook error));
     let configure enabled = put (Filename.concat directory "webhook.toml") (Printf.sprintf {|id="webhook"
 enabled=%b
 run_id="webhook-demo"
-manifest_path=%S
+package="webhook"
 operator_authority=true
 [[webhooks]]
 id="incoming"
@@ -471,7 +468,7 @@ output_id="received"
 secret_name="signing"
 [binding]
 sources=[]
-|} enabled manifest) in
+|} enabled) in
     let key = "shipped-package-isolated-signature-key" in
     let secret = List.fold_left Filename.concat (Workspace.masc_dir config)
       [Keeper_secret_projection.secrets_dirname;"lane-webhooks";"webhook";"incoming";"signing"] in
@@ -534,15 +531,12 @@ sources=[]
       (dispatch config R.Inspect ["instance_id",`String instance_id] |> member "instances"
        |> Yojson.Safe.Util.to_list |> List.hd |> member "phase" |> text "kind")))
 
-let storage_connection ~worker ~protocol ~manifest_file () = with_fixture (fun clock root config ->
+let storage_connection ~worker () = with_fixture (fun clock root config ->
   let module Storage = Keeper_storage in
   let storage result = require (Result.map_error Storage.error_message result) in
   let read path = In_channel.with_open_bin path In_channel.input_all in
-  let pkg = Filename.concat root "shared-folders" in
+  let pkg = Filename.concat root "storage-probe" in
   Unix.mkdir pkg 0o700;
-  write (Filename.concat pkg "server.py") (read worker);
-  write (Filename.concat pkg "lane.toml") (read manifest_file);
-  write (Filename.concat root "protocol.py") (read protocol);
   let directory = Filename.concat root "declarations" in
   Unix.mkdir directory 0o700;
   let source = Filename.concat directory "connection.toml" in
@@ -550,17 +544,17 @@ let storage_connection ~worker ~protocol ~manifest_file () = with_fixture (fun c
 enabled = %b
 operator_authority = true
 run_id = "file-exchange"
-manifest_path = "../shared-folders/native.toml"
+manifest_path = "../storage-probe/native.toml"
 [binding]
 sources = []
 |} enabled) in
-  (* Exercise the shipped worker over the real stdio transport, without a
-     Docker daemon or host bind mounts. Only the launch specification differs. *)
-  let native storage_flag = write (Filename.concat pkg "native.toml") (Printf.sprintf {|id = "shared-folders"
+  (* A test-only OCaml worker (test/addon_storage_probe) over the real stdio
+     transport, without a Docker daemon or host bind mounts. *)
+  let native storage_flag = write (Filename.concat pkg "native.toml") (Printf.sprintf {|id = "storage-probe"
 revision = "0.1.0"
-title = "Shared folders"
+title = "Storage probe"
 runtime = "host_process"
-command = ["python3", "-B", "server.py", "{state_dir}"]
+command = [%s, "{state_dir}"]
 contributions = ["observe", "act"]
 [world]
 shared_storage = %b
@@ -570,7 +564,7 @@ mode = "persistent"
 tool = "lane_act"
 [resources]
 max_reply_bytes = 4194304
-|} storage_flag) in
+|} (Yojson.Safe.to_string (`String worker)) storage_flag) in
   let reconcile () = require (R.reconcile_configuration ~config ~directory) in
   let folder name =
     let path = Filename.concat root name in
@@ -643,13 +637,11 @@ max_reply_bytes = 4194304
   check bool "no shared successor" true ((R.inventory_live ~config).instances = []))
 
 let () =
-  if Array.length Sys.argv<>7 then fail "expected native launcher, Webhook and shared folder package files";
+  if Array.length Sys.argv<>3 then fail "expected the native launcher and the storage probe worker";
   launcher := Unix.realpath Sys.argv.(1);
-  webhook_files := List.mapi (fun index name -> name, Unix.realpath Sys.argv.(index+2))
-    ["lane.toml";"server.py";"protocol.py"];
   run ~argv:[|Sys.argv.(0)|] "lane_addon_native_runtime" ["installation",[
-    test_case "shipped shared folders worker copies bytes only after an operator grant" `Quick
-      (storage_connection ~worker:Sys.argv.(5) ~protocol:Sys.argv.(4) ~manifest_file:Sys.argv.(6));
+    test_case "a storage worker copies bytes only after an operator grant" `Quick
+      (storage_connection ~worker:(Unix.realpath Sys.argv.(2)));
     test_case "shipped Webhook native installation retains signed HTTP input" `Quick shipped_webhook_connection;
     test_case "actual installation action detach retained recovery reattach" `Quick native_installation;
     test_case "a persistent native worker is handed one directory across attaches" `Quick persistent_state_directory;

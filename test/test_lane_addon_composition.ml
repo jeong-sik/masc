@@ -421,28 +421,49 @@ let test_refused_cleanup_invalidates_downstream_input_without_stopping_it () =
     await clock (fun () -> List.mem producer !stopped);
     check string "successful upstream cleanup still preserves consumer" consumer (active config "consumer" |> text "instance_id"))
 
-(* Run the shipped generic statistics implementation on host-acquired sources.
-   The process is a test-owned calculator; it does not start an emulator or model. *)
+(* The consumer in these tests stands in for a package. What a test checks
+   is what the host hands it and keeps of its answer, so the calculation
+   stays small: one row per supplied observation, with the evidence the host
+   gave and the fields a test reads. *)
+let observation_row source observation ~lane_id ~title ~subject_id ~clock ~fields ~evidence =
+  { Types.id = Store.digest (Yojson.Safe.to_string
+      (`List [member "source_id" source; member "incarnation" source; member "id" observation]));
+    lane_id; kind = Types.Value; title;
+    observed_at = Yojson.Safe.Util.to_number (member "observed_at" observation);
+    subject_id; clock; actor = None; fields;
+    evidence = List.map (fun item -> unwrap (Types.evidence_of_json item)) (list "evidence" observation)
+               @ evidence;
+    related_ids = [] }
+
+let observed_by kind ~row sources =
+  let answers = List.map (fun source ->
+      let rows = list "observations" source
+        |> List.filter (fun observation -> member "kind" observation = `String kind)
+        |> List.map (row source) in
+      List.map fst rows,
+      { Types.source_id = text "source_id" source; incarnation = text "incarnation" source;
+        cursor = Yojson.Safe.Util.to_string_option (member "cursor" source);
+        complete = rows <> [] && List.for_all snd rows; detail = None })
+      (Yojson.Safe.Util.to_list sources) in
+  { Types.rows = List.concat_map fst answers; coverage = List.map snd answers }
+
+(* Counts the rows of each completed output the host acquired. The input is
+   complete only when the source, the producer and every upstream coverage
+   entry say so. *)
 let statistics sources =
-  let package = match Sys.getenv_opt "DUNE_SOURCEROOT" with
-    | Some root -> Filename.concat root "addons/output-statistics/server.py"
-    | None -> Filename.concat (Filename.dirname Sys.executable_name) "../addons/output-statistics/server.py" in
-  let script = {|import json, runpy, sys
-module = runpy.run_path(sys.argv[1])
-from protocol import sources_from_json
-print(json.dumps(module["observe"]({}, sources_from_json(json.loads(sys.argv[2])))))
-|} in
-  Eio_unix.run_in_systhread (fun () ->
-    let channel = Unix.open_process_args_in "python3"
-      [|"python3"; "-c"; script; package; Yojson.Safe.to_string sources|] in
-    let bytes = match In_channel.input_all channel with
-      | bytes -> bytes
-      | exception exn -> ignore (Unix.close_process_in channel); raise exn in
-    match Unix.close_process_in channel with
-    | Unix.WEXITED 0 -> unwrap (Types.output_of_json (Yojson.Safe.from_string bytes))
-    | status -> failf "statistics fixture process failed: %s"
-        (match status with Unix.WEXITED n -> "exit " ^ string_of_int n
-         | Unix.WSIGNALED n -> "signal " ^ string_of_int n | Unix.WSTOPPED n -> "stopped " ^ string_of_int n))
+  observed_by "lane_output" sources ~row:(fun source observation ->
+    let producer = member "producer" observation and output = member "output" observation in
+    let complete = member "complete" source = `Bool true
+      && member "complete" (member "producer_status" observation) = `Bool true
+      && List.for_all (fun item -> member "complete" item = `Bool true) (list "coverage" output) in
+    let installation = text "installation_id" producer in
+    observation_row source observation ~lane_id:("outputs/" ^ installation ^ "/statistics")
+      ~title:"Supplied output row count" ~subject_id:installation ~clock:None ~evidence:[]
+      ~fields:[ "observed_row_count", `Int (List.length (list "rows" output));
+                "input_complete", `Bool complete; "producer", producer;
+                "upstream_rows", `List (List.map (fun row ->
+                    `Assoc [ "id", member "id" row; "lane_id", member "lane_id" row ]) (list "rows" output)) ],
+    complete)
 
 let test_named_output_flows_to_statistics_and_mapping_revision () =
   let partial = ref false in
@@ -466,7 +487,7 @@ let test_named_output_flows_to_statistics_and_mapping_revision () =
       text "lane_id" row = consumer ^ "/outputs/producer/statistics") in
     await clock (fun () -> Option.is_some (stats ()));
     let fields () = require_some "statistics row missing" (stats ()) |> member "fields" in
-    check int "only selected lane reaches real generic statistics" 1
+    check int "only the selected lane reaches the consumer" 1
       (fields () |> member "observed_row_count" |> Yojson.Safe.Util.to_int);
     check string "the selected producer lane is retained" (producer ^ "/msx/frame")
       (fields () |> list "upstream_rows" |> List.hd |> text "lane_id");
@@ -511,26 +532,24 @@ let test_named_output_flows_to_statistics_and_mapping_revision () =
       (instance config replacement |> member "package" |> member "outputs" |> member "frames"
         |> list "lanes" |> List.hd |> Yojson.Safe.Util.to_string))
 
-(* The native capture enters the actual shipped observer over MCP stdio. Only
-   container ownership is the fixture backend; no Docker isolation is claimed. *)
-let msx_observer ~binding ~sources =
-  let tests = match Sys.getenv_opt "DUNE_SOURCEROOT" with
-    | Some root -> Filename.concat root "addons/tests"
-    | None -> Filename.concat (Filename.dirname Sys.executable_name) "../addons/tests" in
-  let script = {|import json, sys
-sys.path.insert(0, sys.argv[1])
-from test_packages import ProtocolCase
-print(json.dumps(ProtocolCase().call("msx-observer", json.loads(sys.argv[2]), json.loads(sys.argv[3]))))
-|} in
-  Eio_unix.run_in_systhread (fun () ->
-    let channel = Unix.open_process_args_in "python3"
-      [|"python3"; "-c"; script; tests; Yojson.Safe.to_string binding; Yojson.Safe.to_string sources|] in
-    let bytes = match In_channel.input_all channel with
-      | bytes -> bytes
-      | exception exn -> ignore (Unix.close_process_in channel); raise exn in
-    match Unix.close_process_in channel with
-    | Unix.WEXITED 0 -> unwrap (Types.output_of_json (Yojson.Safe.from_string bytes))
-    | _ -> fail "MSX observer stdio process failed")
+(* Projects each MSX capture the host acquired: the frame on the machine's
+   clock, and the screen and input history as row evidence, so selecting the
+   row freezes the whole history. *)
+let msx_observer ~binding:_ ~sources =
+  observed_by "capture" sources ~row:(fun source capture ->
+    let machine = text "machine_id" capture and run = text "incarnation" capture in
+    let frame = member "frame" capture and screen = member "screen" capture in
+    let ledger = member "input_ledger" capture in
+    let ledger_evidence = match ledger with
+      | `Null -> []
+      | ledger -> [ unwrap (Types.evidence_of_json (member "evidence" ledger)) ] in
+    observation_row source capture ~lane_id:"msx/frame" ~title:"MSX frame captured" ~subject_id:machine
+      ~clock:(Some { Types.domain = Printf.sprintf "msx/%s/%s/frame" machine run;
+                     value = string_of_int (Yojson.Safe.Util.to_int frame) })
+      ~fields:[ "machine_id", `String machine; "machine_incarnation", `String run; "frame", frame;
+                "screen", screen; "input_cursor", member "input_cursor" capture; "input_ledger", ledger ]
+      ~evidence:(unwrap (Types.evidence_of_json screen) :: ledger_evidence),
+    member "complete" source = `Bool true)
 
 (* An msx_capture source reads the shared worker that exports masc_msx_screen.
    That worker is the shipped MSX worker server over in-process MCP pipes. *)
@@ -654,203 +673,13 @@ let test_native_msx_history_crosses_worker_freeze_and_detach () =
       check string "full original history remains readable after Detach and Lane-store removal"
         expected (reconstruct before.input_count reference []))))
 
-let fusion_package (package : Types.package) ~binding ~sources =
-  let tests = Filename.concat package.directory "../tests" in
-  let script = {|import json, sys
-sys.path.insert(0, sys.argv[1])
-from test_packages import ProtocolCase
-summaries = {
-    "fusion-results": lambda output: (
-        "Fusion status and retained Board evidence are available in structuredContent with exact run identity."
-        if any(row["lane_id"] == "fusion/result" for row in output["rows"])
-        else "Fusion status is available in structuredContent with exact run identity; no retained Board evidence is available in this capture."
-        if output["rows"] else "No Fusion snapshot rows are available; structuredContent reports the observation coverage."),
-    "fusion-report": lambda output: (
-        "Fusion reports and their retained input contexts are in structuredContent."
-        if any(row["lane_id"] == "fusion/report" for row in output["rows"])
-        else "No Fusion reports are available; inspect structuredContent coverage for missing inputs."),
-}
-output = ProtocolCase().call(sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]),
-                             expected_summary=summaries[sys.argv[2]])
-assert "rows" in output, output
-print(json.dumps(output))
-|} in
-  Eio_unix.run_in_systhread (fun () ->
-    let channel = Unix.open_process_args_in "python3"
-      [|"python3"; "-c"; script; tests; package.id;
-        Yojson.Safe.to_string binding; Yojson.Safe.to_string sources|] in
-    let bytes = match In_channel.input_all channel with
-      | bytes -> bytes
-      | exception exn -> ignore (Unix.close_process_in channel); raise exn in
-    match Unix.close_process_in channel with
-    | Unix.WEXITED 0 -> unwrap (Types.output_of_json (Yojson.Safe.from_string bytes))
-    | _ -> fail "Fusion package MCP stdio observation failed")
-
-let test_native_fusion_report_is_readable_after_detach () =
-  let produce_package ~instance_id:_ (package : Types.package) ~binding ~sources =
-    (* The generic manifest names its file separately from its package id. *)
-    if package.id = "generic-package" then output
-    else fusion_package package ~binding ~sources in
-  with_fixture ~produce_package (fun clock config root directory received _stopped ->
-    Masc_test_deps.with_workspace root (fun () ->
-      let reset_board () = Board_dispatch.reset_for_test (); Board.reset_global_for_test () in
-      reset_board ();
-      Fun.protect ~finally:reset_board (fun () ->
-        ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
-        let registry = Fusion_run_registry.global () in
-        let run_id = "fusion-chain-" ^ Store.digest root in
-        Fusion_run_registry.register_running registry ~run_id ~keeper:"fixture-producer"
-          ~preset:"default" ~roster:Fusion_types.preset_roster
-          ~topology:Fusion_types.Simple ~started_at:1.;
-        let body = "Measured alternative A preserves the original evidence." in
-        let synthesis : Fusion_types.judge_synthesis = {
-          consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];
-          blind_spots=[];resolved_answer=body;decision=Fusion_types.Answer "Alternative A"} in
-        let origin : Board.post_origin = {turn_ref=None; source=Some "fusion";
-          fusion_run_id=Some run_id; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fixture-producer"))} in
-        ignore (unwrap (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:run_id
-          ~author:"fixture-producer" ~content:"Fusion deliberation: Alternative A"
-          ~meta_json:(`Assoc ["judge",Fusion_sink.judge_meta (Ok synthesis)])
-          ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:0 ~origin ()
-          |> Result.map_error Board.Post_publication_failure.to_string));
-        Fusion_run_registry.mark_completed registry ~run_id ~outcome:Fusion_run_registry.Succeeded;
-        let addons = match Sys.getenv_opt "DUNE_SOURCEROOT" with
-          | Some source_root -> Filename.concat source_root "addons"
-          | None -> Filename.concat (Filename.dirname Sys.executable_name) "../addons" in
-        let declaration ?(operator_authority=false) id sources =
-          let path = Filename.concat directory (id ^ ".toml") in
-          write path (Printf.sprintf "id=%S\n%srun_id=\"fusion-chain\"\nmanifest_path=%S\n[binding]\nsources=%s\n"
-            id (if operator_authority then "operator_authority=true\n" else "")
-            (Filename.concat addons (id ^ "/lane.toml")) sources);
-          path in
-        (* The shipped packages live in the source tree, outside this
-           workspace, so the producer carries the operator's line as well
-           (RFC lane-declaration-operator-authority 6.3). *)
-        let producer_path = declaration ~operator_authority:true "fusion-results" (Printf.sprintf
-          {|[{source_id="fusion",kind="fusion_run",run_id=%S}]|} run_id) in
-        (* The report and its reader see the producer's Keeper only through an
-           upstream output, so only the operator's line attaches them (RFC
-           lane-declaration-operator-authority 3.2). *)
-        let report_path = declaration ~operator_authority:true "fusion-report" (edge "fusion-results") in
-        let reader_manifest = manifest ~name:"report-reader" root in
-        let reader_path = declare ~operator_authority:true ~run:"fusion-chain" directory reader_manifest
-          "report-reader" (edge ~output_id:"report" "fusion-report") in
-        reconcile config directory;
-        let producer = active config "fusion-results" |> text "instance_id" in
-        let consumer = active config "fusion-report" |> text "instance_id" in
-        let reader = active config "report-reader" |> text "instance_id" in
-        let selected_rows () = match completed received reader with
-          | Some observation -> member "output" observation |> list "rows"
-          | None -> [] in
-        let report () = selected_rows () |> List.find_opt (fun row ->
-          member "lane_id" row = `String (consumer ^ "/fusion/report")
-          && member "input_complete" (member "fields" row) = `Bool true) in
-        await clock (fun () -> Option.is_some (report ()));
-        let row = require_some "complete Fusion report missing" (report ()) in
-        let context_id = match list "related_ids" row with
-          | [`String id] -> id
-          | _ -> fail "report must name its exact shared input context" in
-        let context = selected_rows () |> List.find_opt (fun item -> text "id" item = context_id)
-          |> require_some "named report port omitted the related context" in
-        check string "named report port retains the context lane"
-          (consumer ^ "/fusion/report-context") (text "lane_id" context);
-        let selected = require_some "named report output is missing" (completed received reader) in
-        check string "reader selected the declared report output" "report"
-          (member "producer" selected |> text "output_id");
-        let fields = member "fields" row in
-        check string "exact native Fusion run crosses both packages" run_id (text "fusion_run_id" fields);
-        check string "upstream installation survives composition" producer
-          (member "fields" context |> member "producer" |> text "instance_id");
-        check string "report does not claim delivery from observation" "not_attempted"
-          (text "delivery_status" fields);
-        check bool "report retains the Board analysis body" true
-          (String.split_on_char '\n' (text "body" fields) |> List.mem body);
-        let delivery = ref None in
-        Runtime.register_delivery_handler (fun ~config:_ ~caller ~keeper_caller:_ ~keeper_name ~prompt ->
-          delivery := Some (caller, Keeper_id.Keeper_name.to_string keeper_name, prompt);
-          Ok (`Assoc ["request_id",`String "fixture-request";"status",`String "deferred"]));
-        let frozen = Runtime.dispatch ~caller:"fixture-operator" ~access:Lane_addon_sources.Operator_configuration
-          ~config ~operation:Runtime.Evidence
-          (`Assoc ["instance_id",`String consumer;"row_ids",`List [`String (text "id" row)];
-            "keeper_name",`String "fixture-keeper"]) |> unwrap in
-        check string "delivery acceptance remains deferred, not read" "deferred"
-          (member "delivery" frozen |> member "receipt" |> text "status");
-        let caller, keeper, prompt = require_some "delivery callback missing" !delivery in
-        check string "delivery preserves authenticated caller" "fixture-operator" caller;
-        check string "delivery targets the selected Keeper" "fixture-keeper" keeper;
-        let artifact = match Tool_output.decode_from_agent_core prompt with
-          | Tool_output.Decoded artifact -> artifact
-          | _ -> fail "delivery has no readable artifact marker" in
-        let broadcast = Runtime.dispatch ~caller:"fixture-operator" ~access:Lane_addon_sources.Operator_configuration
-          ~config ~operation:Runtime.Evidence
-          (`Assoc ["instance_id",`String consumer;"row_ids",`List [`String (text "id" row)];
-            "broadcast",`Bool true;"request_id",`String "composition-broadcast"]) |> unwrap in
-        let broadcast_delivery = member "delivery" broadcast in
-        check string "explicit Broadcast commits independently of Keeper acceptance" "committed"
-          (text "status" broadcast_delivery);
-        let receipt = member "receipt" broadcast_delivery in
-        let path = Filename.concat (Workspace_utils_paths_backend.messages_dir config)
-          (Printf.sprintf "%09d_%s_%s_broadcast.json"
-            (member "seq" receipt |> Yojson.Safe.Util.to_int)
-            (Common.safe_filename (text "from_agent" receipt)) (text "request_id" receipt)) in
-        let committed = In_channel.with_open_bin path In_channel.input_all |> Yojson.Safe.from_string in
-        check string "durable Broadcast request matches the returned receipt"
-          (text "request_id" receipt) (text "request_id" committed);
-        check string "Broadcast content is the frozen artifact marker, not untrusted body"
-          prompt (text "content" committed);
-        check bool "Broadcast and Keeper delivery publish identical immutable evidence" true
-          (member "keeper_artifact" frozen = member "keeper_artifact" broadcast);
-        let read sha =
-          let buffer = Buffer.create 1024 in
-          let rec pages offset =
-            let _, page = Keeper_artifact_read.handle_with_page ~base_path:root
-              ~args:(`Assoc ["sha256",`String sha;"offset",`Int offset]) in
-            match page with
-            | Some page when page.encoding = Keeper_artifact_read.Utf_8 ->
-                Buffer.add_string buffer page.content;
-                if not page.eof then (
-                  check bool "artifact pagination advances" true (page.next_offset > offset);
-                  pages page.next_offset)
-            | _ -> fail "Keeper cannot read the published UTF-8 report evidence" in
-          pages 0; Buffer.contents buffer in
-        let artifacts = match Tool_output.artifact_manifest_of_json
-            (Yojson.Safe.from_string (read artifact.sha256)) with
-          | Tool_output.Decoded_artifact_manifest {structured_content; _} ->
-              list "artifacts" structured_content
-          | _ -> fail "invalid report evidence manifest" in
-        let retained = List.map (fun item ->
-          let reference = match Tool_output.normalized_artifact_ref_of_json (member "artifact" item) with
-            | Tool_output.Decoded_normalized_artifact_ref reference -> reference
-            | _ -> fail "invalid published evidence reference" in
-          reference.sha256, read reference.sha256) artifacts in
-        check bool "publication carries the exact report and its related context" true
-          (List.exists (fun (_, bytes) ->
-            let record = Yojson.Safe.from_string bytes in
-            match member "output" record with
-            | `Assoc output -> (match List.assoc_opt "rows" output with
-                | Some (`List rows) -> List.mem row rows && List.mem context rows
-                | Some _ | None -> false)
-            | _ -> false) retained);
-        Sys.remove producer_path; Sys.remove report_path; Sys.remove reader_path;
-        reconcile config directory;
-        await clock (fun () ->
-          text "kind" (member "phase" (instance config producer)) = "detached"
-          && text "kind" (member "phase" (instance config consumer)) = "detached"
-          && text "kind" (member "phase" (instance config reader)) = "detached");
-        let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
-        remove (Store.root store);
-        List.iter (fun (sha, expected) ->
-          check string "Keeper artifact bytes survive Detach and Lane-store removal" expected (read sha)) retained)))
-
-(* This callback is registered by the test, not by the production Keeper hook
-   registry. It runs only after a tool result exists. *)
 let phrase_observer ~binding ~sources =
   let tests = match Sys.getenv_opt "DUNE_SOURCEROOT" with
     | Some root -> Filename.concat root "addons/tests"
     | None -> Filename.concat (Filename.dirname Sys.executable_name) "../addons/tests" in
   let script = {|import json, sys
 sys.path.insert(0, sys.argv[1])
-from test_packages import ProtocolCase
+from protocol_case import ProtocolCase
 print(json.dumps(ProtocolCase().call("vst-phrase", json.loads(sys.argv[2]), json.loads(sys.argv[3]))))
 |} in
   Eio_unix.run_in_systhread (fun () ->
@@ -1427,8 +1256,6 @@ let () = run "TOML cross-Lane composition" ["world inputs",[
     test_an_unapplied_browser_declaration_says_why;
   test_case "a browser declaration an installation stands for is not named" `Quick
     test_a_declaration_with_an_installation_is_not_named;
-  test_case "native Fusion report crosses packages and remains Keeper-readable" `Quick
-    test_native_fusion_report_is_readable_after_detach;
   test_case "namespaced output and oversized worker replies honor declared capacity" `Quick
     test_namespaced_output_fits_declared_capacity;
   test_case "restart refuses a Fusion run whose owner changed" `Quick test_restart_refuses_a_run_whose_owner_changed;

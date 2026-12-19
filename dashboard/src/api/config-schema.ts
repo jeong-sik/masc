@@ -55,16 +55,77 @@ function decodeEnvBinding(fullKey: string, name: unknown, precedence: unknown): 
   return { name, precedence: known }
 }
 
+/** What a runtime field belongs to, as the server's `entity` object names
+ *  it. A binding is the `[<provider>.<model>]` table. */
+const WIRE_ENTITY_KINDS_WITH_ID = ['provider', 'model', 'lane', 'exact_lane', 'addon_lane', 'ssh_pool', 'section'] as const
+export type ConfigEntity =
+  | { readonly kind: (typeof WIRE_ENTITY_KINDS_WITH_ID)[number]; readonly id: string }
+  | {
+      readonly kind: 'binding'
+      readonly provider: string
+      readonly model: string
+      /** The `[models.X]` table of the models the runtime built from this
+       *  binding table; with `efforts`, those of its expanded ids. Null when
+       *  the server could not parse the runtime config or the table names
+       *  no declared model. */
+      readonly model_table: string | null
+    }
+
+/** A runtime field's entity and the entity's title. Fields from Keeper
+ *  files and explicit connector fields have none. */
+export interface ConfigEntityMeta {
+  readonly entity: ConfigEntity
+  readonly title: string
+}
+
+function decodeEntity(fullKey: string, raw: unknown): ConfigEntity {
+  if (isRecord(raw)) {
+    if (raw.kind === 'binding' && typeof raw.provider === 'string' && raw.provider
+        && typeof raw.model === 'string' && raw.model
+        && (raw.model_table === null || (typeof raw.model_table === 'string' && raw.model_table))) {
+      return { kind: 'binding', provider: raw.provider, model: raw.model, model_table: raw.model_table }
+    }
+    const kind = WIRE_ENTITY_KINDS_WITH_ID.find((value) => value === raw.kind)
+    if (kind !== undefined && typeof raw.id === 'string' && raw.id) return { kind, id: raw.id }
+  }
+  throw new Error(`Configuration field ${fullKey} has unknown entity ${JSON.stringify(raw)}`)
+}
+
+/** A field names its entity together with the entity's title, or neither. */
+function decodeEntityMeta(fullKey: string, entity: unknown, title: unknown): ConfigEntityMeta | null {
+  if (entity === undefined && title === undefined) return null
+  if (typeof title !== 'string' || !title) {
+    throw new Error(`Configuration field ${fullKey} names an entity without a title`)
+  }
+  return { entity: decodeEntity(fullKey, entity), title }
+}
+
 /**
  * What a settings field holds, as the server's `type` names it. A screen picks
  * the editor from this alone. `string` is one line; `text` keeps line breaks,
  * so it opens in a `<textarea>` (an `<input>` drops them). `runtime_target`
  * is one of the listed runtime or lane ids, whose standing a screen may show.
  */
+/** What a number measures, as the server's `unit` names it. A number the
+ *  file holds under a key no schema row declares has none. */
+const WIRE_NUMBER_UNITS = [
+  'count', 'tokens', 'pixels', 'bytes', 'kibibytes', 'seconds', 'seconds_between',
+  'days', 'per_second', 'multiple', 'percent', 'plain',
+] as const
+export type ConfigNumberUnit = (typeof WIRE_NUMBER_UNITS)[number]
+
+/** The bounds the server checks a number against. `min` is exclusive when
+ *  `min_exclusive` says so; either side may be open. */
+export interface ConfigNumberRange {
+  readonly min: number | null
+  readonly min_exclusive: boolean
+  readonly max: number | null
+}
+
 export type ConfigFieldKind =
   | { readonly type: 'boolean' }
-  | { readonly type: 'integer' }
-  | { readonly type: 'float' }
+  | { readonly type: 'integer'; readonly unit: ConfigNumberUnit | null; readonly range: ConfigNumberRange }
+  | { readonly type: 'float'; readonly unit: ConfigNumberUnit | null; readonly range: ConfigNumberRange }
   | { readonly type: 'string' }
   | { readonly type: 'text' }
   | { readonly type: 'enum'; readonly values: readonly [string, ...string[]] }
@@ -88,9 +149,7 @@ export interface ConfigFieldSpec {
   readonly writable: boolean
   readonly description: string
   readonly label?: string
-  readonly entity_group?: string
-  readonly entity_title?: string
-  readonly sub_group?: string | null
+  readonly entity: ConfigEntityMeta | null
 }
 
 export interface ConfigCategorySpec {
@@ -203,11 +262,47 @@ function isReloadScope(value: unknown): value is ConfigReloadScope {
  * schema, as the TUI does: a field opened in the wrong editor can change the
  * value on save.
  */
-function decodeFieldKind(fullKey: string, type: string, enumValues: unknown): ConfigFieldKind {
+function decodeNumberUnit(fullKey: string, raw: unknown): ConfigNumberUnit | null {
+  if (raw === undefined) return null
+  const known = WIRE_NUMBER_UNITS.find((unit) => unit === raw)
+  if (known === undefined) throw new Error(`Configuration field ${fullKey} has unknown unit ${JSON.stringify(raw)}`)
+  return known
+}
+
+function decodeBound(fullKey: string, range: Readonly<Record<string, unknown>>, name: string): number | null {
+  const raw = range[name]
+  if (raw === null) return null
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  throw new Error(`Configuration field ${fullKey} has range ${name} ${JSON.stringify(raw)}`)
+}
+
+/** The server sends every bound, open ones as null, under a range of the
+ *  field's own kind. A missing range or bound fails the schema: read as open,
+ *  it would let the editor offer values the server refuses. */
+function decodeNumberRange(fullKey: string, type: 'integer' | 'float', raw: unknown): ConfigNumberRange {
+  if (!isRecord(raw) || raw.kind !== type) {
+    throw new Error(`Configuration field ${fullKey} is ${type} without a ${type} range`)
+  }
+  const min = decodeBound(fullKey, raw, 'min_inclusive')
+  const max = decodeBound(fullKey, raw, 'max_inclusive')
   switch (type) {
-    case 'boolean':
+    case 'integer':
+      return { min, min_exclusive: false, max }
+    case 'float': {
+      const exclusive = decodeBound(fullKey, raw, 'min_exclusive')
+      if (exclusive === null) return { min, min_exclusive: false, max }
+      if (min !== null) throw new Error(`Configuration field ${fullKey} has both an inclusive and an exclusive minimum`)
+      return { min: exclusive, min_exclusive: true, max }
+    }
+  }
+}
+
+function decodeFieldKind(fullKey: string, type: string, enumValues: unknown, unit: unknown, range: unknown): ConfigFieldKind {
+  switch (type) {
     case 'integer':
     case 'float':
+      return { type, unit: decodeNumberUnit(fullKey, unit), range: decodeNumberRange(fullKey, type, range) }
+    case 'boolean':
     case 'string':
     case 'text':
     case 'string_list':
@@ -240,7 +335,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       key: field.key,
       full_key: field.full_key,
       env: decodeEnvBinding(field.full_key, field.env, field.env_precedence),
-      kind: decodeFieldKind(field.full_key, field.type, field.enum_values),
+      kind: decodeFieldKind(field.full_key, field.type, field.enum_values, field.unit, field.range),
       current_value: field.current_value,
       default_value: field.default_value,
       provenance: decodeProvenance(field.provenance),
@@ -250,9 +345,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       writable: field.writable === true,
       description: typeof field.description === 'string' ? field.description : '',
       label: typeof field.label === 'string' ? field.label : undefined,
-      entity_group: typeof field.entity_group === 'string' ? field.entity_group : undefined,
-      entity_title: typeof field.entity_title === 'string' ? field.entity_title : undefined,
-      sub_group: typeof field.sub_group === 'string' || field.sub_group === null ? field.sub_group : undefined,
+      entity: decodeEntityMeta(field.full_key, field.entity, field.entity_title),
     })
   }
   return fields

@@ -78,6 +78,7 @@ import { AppearancePanel } from './appearance-panel'
 import { ConnectorsPanel } from './connectors-panel'
 import { HostProvidersPanel } from './host-providers-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
+import { type FieldDraft, forgetSettingsDrafts, settingsDrafts, updateSettingsDrafts } from './settings-drafts'
 import { useConfigActionFocus } from './use-config-action-focus'
 import {
   FIELD_GROUP_ORDER,
@@ -88,9 +89,14 @@ import {
   groupFields,
   type FieldGroupId,
 } from './settings-field-groups'
-import { ChangeCards, fieldChanges, reloadScopeIcon, secretValueText } from './settings-change-preview'
+import {
+  ChangeCards, fieldChanges, numberAfterSave, reloadScopeIcon, secretValueText, variableAfterSave,
+} from './settings-change-preview'
 import { SettingsSaveBar } from './settings-save-bar'
 import { SettingsSummary } from './settings-summary'
+import { catalogKeyOf, type CatalogKey, SettingsCatalog } from './settings-catalog'
+import { unitWord } from './settings-number-format'
+import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
@@ -112,7 +118,6 @@ export {
 export type { WorkspaceInspectPayload } from '../types'
 export type { ConfigSchemaData } from '../../api/config-schema'
 
-type FieldDraft = ConfigPatchChange | { readonly op: 'invalid_number'; readonly value: string }
 type SettingsViewMode = 'cards' | 'table'
 
 const connectorsTab = {
@@ -196,6 +201,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // Keyed by target, category and group, so opening a group on one page
   // does not open it on every page.
   const [openGroups, setOpenGroups] = useState<Readonly<Record<string, boolean>>>({})
+  // The open catalog row belongs to one target and category, so another
+  // page never opens with a drawer from this one.
+  const [catalogOpen, setCatalogOpen] = useState<{ readonly scope: string; readonly key: CatalogKey } | null>(null)
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
@@ -233,7 +241,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setActiveCategoryId(mapSectionToCategoryId(section) ?? resolveInitialCategoryId(routeQuery.section))
   }, [routeQuery.key, routeQuery.section, props.subroute, storageSelected, connectorsSelected])
 
-  const [staged, setStaged] = useState<Readonly<Record<string, FieldDraft>>>({})
+  // Kept per target outside this component, so another screen and back, or
+  // the workspace and a Keeper, each find their own edits.
+  const staged = settingsDrafts(target)
   const [preview, setPreview] = useState<ConfigPreview | null>(null)
   const [applyResult, setApplyResult] = useState<ConfigPatchResult | null>(null)
   const [casConflict, setCasConflict] = useState<string | null>(null)
@@ -261,14 +271,19 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     )
   }
 
-  useEffect(() => {
-    setStaged({})
+  // Another target, session or admin state starts with no preview, receipt
+  // or banner. Reset while rendering, as react.dev ("Adjusting some state
+  // when a prop changes") shows: an effect would draw the old target's banner
+  // once next to the new target's edits.
+  const [shownScope, setShownScope] = useState({ target, epoch, adminLocked })
+  if (shownScope.target !== target || shownScope.epoch !== epoch || shownScope.adminLocked !== adminLocked) {
+    setShownScope({ target, epoch, adminLocked })
     setPreview(null)
     setApplyResult(null)
     setCasConflict(null)
     setFailure(null)
     setBusy(null)
-  }, [target, epoch, adminLocked])
+  }
 
   useEffect(() => {
     if (!adminLocked && !storageSelected && !connectorsSelected) void loadSchema('mount')
@@ -282,6 +297,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   )
 
   const drafts = useMemo(() => Object.values(staged), [staged])
+  // Edits wait across visits, and the file can lose a key meanwhile, such as a
+  // binding table removed elsewhere. Every draft is made on a schema field, so
+  // such a draft has no field left to undo it on: the save bar lists it.
+  const missingDrafts = useMemo(() => {
+    if (!schemaData) return []
+    const known = new Set(categories.flatMap((category) => category.fields.map((field) => field.full_key)))
+    return Object.keys(staged).filter((fullKey) => !known.has(fullKey))
+  }, [schemaData, categories, staged])
   const hasInvalidNumber = drafts.some((draft) => draft.op === 'invalid_number')
   const stagedList = useMemo(() => drafts.filter((draft) => draft.op !== 'invalid_number'), [drafts])
   const previewChanges = useMemo(() => {
@@ -331,12 +354,23 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return activeCategory?.fields ?? []
   }, [categories, activeCategory, effectiveSearchQuery])
-  // Search reaches every field flat; a category page shows what differs first.
-  const fieldGroups = useMemo(
-    () => (effectiveSearchQuery ? null : groupFields(visibleFields)),
+  // Search reaches every field flat. A category page shows what differs
+  // first; provider, model and binding fields become catalog rows instead.
+  const catalogFields = useMemo(
+    () => (effectiveSearchQuery ? [] : visibleFields.filter((field) => catalogKeyOf(field) !== null)),
     [visibleFields, effectiveSearchQuery],
   )
+  const fieldGroups = useMemo(
+    () => (effectiveSearchQuery ? null : groupFields(visibleFields.filter((field) => catalogKeyOf(field) === null))),
+    [visibleFields, effectiveSearchQuery],
+  )
+  const stagedKeys = useMemo(() => new Set(Object.keys(staged)), [staged])
   const groupKeyOf = (categoryId: string | null, id: FieldGroupId) => JSON.stringify([target, categoryId, id])
+  const catalogScopeOf = (categoryId: string | null) => JSON.stringify([target, categoryId])
+  const catalogScope = catalogScopeOf(activeCategory?.id ?? null)
+  const openCatalogKey = catalogOpen?.scope === catalogScope ? catalogOpen.key : null
+  const openCatalog = (key: CatalogKey | null) =>
+    setCatalogOpen(key === null ? null : { scope: catalogScope, key })
   const groupStateKey = (id: FieldGroupId) => groupKeyOf(activeCategory?.id ?? null, id)
   const isGroupOpen = (id: FieldGroupId) => openGroups[groupStateKey(id)] ?? fieldGroupOpensFirst(id, target)
 
@@ -354,17 +388,20 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const control = document.getElementById(id)
     if (control && !control.matches(':disabled')) control.focus()
     else fieldsRef.current?.focus()
-  }, [staged, visibleFields])
+  }, [staged, visibleFields, catalogOpen])
 
   const invalidFields = hasInvalidNumber
     ? categories.flatMap((cat) => cat.fields.filter((field) => staged[field.full_key]?.op === 'invalid_number'))
     : []
 
-  // The field sits in its page's "changed" group, opened here in case it
-  // was folded, so it is drawn once the page opens.
+  // The field sits in its page's "changed" group, or in its catalog row's
+  // drawer. Either opens here, so the field is drawn once the page opens.
   const openChangedField = (categoryId: string, fullKey: string) => {
     pendingField.current = fieldId(fullKey)
-    setOpenGroups((prev) => ({ ...prev, [groupKeyOf(categoryId, 'changed')]: true }))
+    const field = categories.find((cat) => cat.id === categoryId)?.fields.find((f) => f.full_key === fullKey)
+    const catalogKey = field ? catalogKeyOf(field) : null
+    if (catalogKey !== null) setCatalogOpen({ scope: catalogScopeOf(categoryId), key: catalogKey })
+    else setOpenGroups((prev) => ({ ...prev, [groupKeyOf(categoryId, 'changed')]: true }))
     selectCategory(categoryId)
   }
 
@@ -380,13 +417,26 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const stageFieldChange = (field: ConfigField, nextValue: unknown, remove = false) => {
     const draft: FieldDraft = patchOpForField(field, nextValue, remove)
       ?? { op: 'invalid_number', value: String(nextValue ?? '') }
-    setStaged((prev) => ({ ...prev, [field.full_key]: draft }))
+    updateSettingsDrafts(target, (prev) => ({ ...prev, [field.full_key]: draft }))
+    setPreview(null)
+  }
+
+  // A draft whose setting is gone has no control to take focus back. The
+  // save bar moves focus inside itself first; when this was the last edit the
+  // bar leaves, and focus goes where 「모두 취소」 sends it.
+  const dropMissingDraft = (fullKey: string) => {
+    if (drafts.length === 1) (fieldsRef.current ?? searchRef.current)?.focus()
+    updateSettingsDrafts(target, (prev) => {
+      const next = { ...prev }
+      delete next[fullKey]
+      return next
+    })
     setPreview(null)
   }
 
   const unstageField = (fullKey: string) => {
     pendingField.current = fieldId(fullKey)
-    setStaged((prev) => {
+    updateSettingsDrafts(target, (prev) => {
       const next = { ...prev }
       delete next[fullKey]
       return next
@@ -438,6 +488,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (!preview || !dryRunResult?.changed || busy) return
     const startEpoch = currentSessionEpoch()
     const requestTarget = preview.target
+    // The drafts this save writes, by identity: an edit made while it runs
+    // (after leaving and coming back) is a new draft and keeps waiting.
+    const sent = new Set<FieldDraft>(preview.changes)
     setBusy('apply')
     setFailure(null)
     setCasConflict(null)
@@ -448,6 +501,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       dryRun: false,
       changes: preview.changes,
     })
+    // The written edits stop waiting even when this screen has gone: they
+    // are in the file now, and coming back must not offer them again.
+    if (res.ok && isEpochCurrent(startEpoch)) {
+      updateSettingsDrafts(requestTarget, (prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([, draft]) => !sent.has(draft))))
+    }
     if (!mountedRef.current || activeTargetRef.current !== requestTarget || !isEpochCurrent(startEpoch)) return
     setBusy(null)
 
@@ -465,7 +524,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (requestTarget === 'runtime') announceRuntimeTomlWritten()
     setApplyResult(res.value)
     setPreview(null)
-    setStaged({})
     void loadSchema('manual')
   }
 
@@ -676,11 +734,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const invalidNumber = stagedOp?.op === 'invalid_number'
     const id = fieldId(field.full_key)
     const errId = invalidNumber ? `${id}-error` : undefined
+    // The word beside a number box (초, 바이트) is read with the number.
+    const unitId = (field.kind.type === 'integer' || field.kind.type === 'float')
+      && field.kind.unit !== null && unitWord(field.kind.unit) !== null
+      ? `${id}-unit`
+      : undefined
     const control = {
       id,
       'aria-labelledby': (field.label || field.key) === field.full_key ? `${id}-label` : `${id}-label ${id}-key`,
       'aria-invalid': invalidNumber || undefined,
-      'aria-describedby': [errId, !compact && field.description && `${id}-help`].filter(Boolean).join(' ') || undefined,
+      'aria-describedby': [unitId, errId, !compact && field.description && `${id}-help`].filter(Boolean).join(' ') || undefined,
     }
     const currentDisplay = isModified
       ? (isRemoved
@@ -692,6 +755,23 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
     const kind = field.kind
     const isInt = kind.type === 'integer'
+    const asNumber = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+    const currentNumber = asNumber(field.current_value)
+    const defaultNumber = asNumber(field.default_value)
+    // What the file holds after the save: the staged number, the default a
+    // removal restores, or nothing while the box holds no number.
+    const writtenNumber = stagedOp === undefined
+      ? currentNumber
+      : stagedOp.op === 'remove'
+        ? defaultNumber
+        : stagedOp.op === 'set_int' || stagedOp.op === 'set_float'
+          ? asNumber(stagedOp.value)
+          : null
+    // What the server uses after the save. A variable that decides the field
+    // keeps the value it has now; one a removal hands it to may be unset, so
+    // what the server uses then is unknown here.
+    const variable = variableAfterSave(field, isRemoved)
+    const usedNumber = numberAfterSave(variable, writtenNumber, currentNumber)
     const disabled = !field.writable || busy === 'apply'
     const renderTextarea = () => html`
       <textarea
@@ -762,9 +842,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         case 'text':
           return renderTextarea()
         case 'integer':
-          return renderInput(1)
         case 'float':
-          return renderInput('any')
+          return html`
+            <span className="set-number">
+              ${renderInput(kind.type === 'integer' ? 1 : 'any')}
+              ${unitId !== undefined && kind.unit !== null && html`<${NumberUnitSuffix} id=${unitId} value=${writtenNumber} unit=${kind.unit} />`}
+            </span>
+          `
         case 'string':
         case 'structured':
         case 'secret':
@@ -779,7 +863,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     return html`
       <div className="set-field-controls">
         ${isRemoved
-          ? html`<span className="mono set-field-removed">기본값 복원 예정 (remove)</span>`
+          ? html`
+              <span className="mono set-field-removed">기본값 복원 예정 (remove)</span>
+              ${variable?.kind === 'if_set' && html`
+                <span className="set-field-removed">
+                  환경변수 <span className="mono">${variable.env.name}</span> 가 설정돼 있으면 서버는 그 값을 씁니다.
+                </span>
+              `}
+            `
           : renderEditor()}
 
         ${invalidNumber && html`
@@ -810,6 +901,18 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           </button>
         `}
       </div>
+      ${!compact && (kind.type === 'integer' || kind.type === 'float') && html`
+        <${NumberPicture}
+          kind=${kind}
+          current=${currentNumber}
+          written=${writtenNumber}
+          after=${usedNumber}
+          defaultValue=${defaultNumber}
+          labelledBy=${`${id}-label`}
+          disabled=${disabled || isRemoved}
+          onChange=${(value: number) => stageFieldChange(field, value)}
+        />
+      `}
     `
   }
 
@@ -1244,11 +1347,23 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${visibleFields.length > 0 && html`
           <div className="set-field-groups" ref=${fieldsRef} role="group" aria-label="설정 항목" tabIndex=${-1}>
             ${fieldGroups ? renderFieldGroups(fieldGroups) : renderFields(visibleFields, '검색 결과')}
+            ${catalogFields.length > 0 && html`
+              <${SettingsCatalog}
+                fields=${catalogFields}
+                openKey=${openCatalogKey}
+                onOpen=${openCatalog}
+                stagedKeys=${stagedKeys}
+                renderFields=${renderFields}
+                controlIdOf=${fieldId}
+              />
+            `}
           </div>
         `}
 
         <${SettingsSaveBar}
-          count=${drafts.length}
+          count=${adminLocked ? 0 : drafts.length}
+          missing=${missingDrafts}
+          onDropMissing=${dropMissingDraft}
           busy=${busy}
           blocked=${stagedCount === 0 || hasInvalidNumber || !schemaData}
           previewButtonRef=${previewButton}
@@ -1257,7 +1372,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             // to search when the page draws no field.
             const focusTarget = fieldsRef.current ?? searchRef.current
             focusTarget?.focus()
-            setStaged({})
+            forgetSettingsDrafts(target)
             setPreview(null)
           }}
           onPreview=${(event: MouseEvent<HTMLButtonElement>) => {

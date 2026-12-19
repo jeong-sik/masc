@@ -2,8 +2,8 @@
 ;; Uses h2-eio for unlimited SSE streams per connection (no browser 6-conn limit)
 
 (executable
- (name lane_fusion_container_probe)
- (modules lane_fusion_container_probe)
+ (name lane_container_probe)
+ (modules lane_container_probe)
  (libraries masc_test_deps masc.server masc.build_commit mcp_protocol eio_main cohttp-eio unix))
 
 (executable
@@ -376,6 +376,13 @@
  (public_name masc-dos-addon-worker)
  (package masc)
  (libraries masc.dos_worker masc.dos_lane masc.machine_configuration mcp_protocol.eio eio eio_main))
+
+(executable
+ (name masc_addon_worker)
+ (modules masc_addon_worker)
+ (public_name masc-addon-worker)
+ (package masc)
+ (libraries masc.addon_worker masc.camera_worker masc.operator_quiz_worker masc.webhook_worker eio eio_main))
 
 (executable
  (name masc_native_addon_launcher)

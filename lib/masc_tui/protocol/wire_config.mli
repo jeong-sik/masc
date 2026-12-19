@@ -127,19 +127,30 @@ type config_schema = {
   sections : schema_section list;
 }
 
-type entity_group =
-  | Group_provider of string
-  | Group_model of string
-  | Group_section of string
-  | Group_custom of string
+(** What a runtime field belongs to, as the server's [entity] object names
+    it. A binding is the [[<provider>.<model>]] table. *)
+type entity =
+  | Entity_provider of string
+  | Entity_model of string
+  | Entity_binding of { provider : string; model : string }
+  | Entity_lane of string
+  | Entity_exact_lane of string
+  | Entity_addon_lane of string
+  | Entity_ssh_pool of string
+  | Entity_section of string
 
-val entity_group_of_string : string -> entity_group
-val entity_group_to_string : entity_group -> string
-val equal_entity_group : entity_group -> entity_group -> bool
+val decode_entity : Yojson.Safe.t -> (entity, string) result
+(** An unknown [kind] or a missing id fails. *)
 
+val entity_group_key : entity -> string
+(** The settings tree's group for an entity. A binding sits under its
+    provider. *)
+
+(** A field's entity, the entity's title and the group inside it. The server
+    sends all of them or none. *)
 type field_entity_meta = {
-  entity_group : entity_group option;
-  entity_title : string option;
+  entity : entity;
+  entity_title : string;
   sub_group : string option;
 }
 
@@ -151,8 +162,9 @@ val decode_config_schema : Yojson.Safe.t -> (config_schema, string) result
 val decode_config_schema_with_meta :
   Yojson.Safe.t ->
   (config_schema * (string * field_entity_meta) list, string) result
-(** Decode {!config_schema} together with server-supplied additive
-    [entity_group] / [entity_title] / [sub_group] metadata keyed by [full_key]. *)
+(** Decode {!config_schema} together with the server's [entity] /
+    [entity_title] / [sub_group] metadata keyed by [full_key]. A field that
+    names an entity without a title fails. *)
 
 val split_dotted_segments : string -> string list
 (** Quote-aware TOML dotted-key splitter: splits on unquoted ['.'] while

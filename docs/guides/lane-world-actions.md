@@ -37,7 +37,7 @@ for connecting one installation to another.
 
 MSX and Browser source adapters continue observing their existing owners. A
 package may instead own its environment, as an emulator package does. A
-statistics package can read another package's output without a new emulator or
+consumer package can read another package's output without a new emulator or
 Keeper. These are package roles, not a progression that every package must follow.
 
 ## Optional actions

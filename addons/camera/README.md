@@ -16,29 +16,39 @@
 장치 이름·장치 ID 전송은 제공하지 않습니다. 상태는 브라우저가 보고한 마지막 연결
 상황입니다. 다른 앱의 장치 사용 여부는 알 수 없습니다.
 
-## 선택 설치
+## 설치
 
-서버의 워크스페이스 경로를 지정하고 저장소 루트에서 실행합니다.
-Python 3.10 이상과 표준 라이브러리만 사용합니다. 패키지와 선언 예시는 분리돼 있습니다.
+서버가 이 패키지를 싣고 있습니다. 워커는 설치할 때 masc 옆에 함께 놓이는 `masc-addon-worker`입니다.
 
-```sh
-BASE=/absolute/path/to/workspace
-PACKAGE="$BASE/.masc/packages/camera-0.1.0"
-install -d -m 700 "$PACKAGE"
-install -m 600 addons/protocol.py addons/camera/{lane.toml,server.py,changes.py,local.py,preview.py,index.html,camera.css,camera.js} "$PACKAGE/"
-```
-
-[설치 선언 예시](../../docs/examples/lane-addons/camera.toml)를 복사해
-`manifest_path`를 위에서 설치한 `lane.toml`의 절대 경로로 고칩니다.
-Lane Add-ons의 선언 편집기에서 `camera.toml`로 새로 등록합니다.
-기본 포트 19473을 이미 사용 중이라면 별도 패키지 사본의 `command`에서
-`--port` 값만 바꿉니다. 결과 행의 `preview_url`에 실제 주소가 표시됩니다.
+[설치 선언 예시](../../docs/examples/lane-addons/camera.toml)를 Lane Add-ons의 선언 편집기에서
+`camera.toml`로 새로 등록합니다. 선언은 `package = "camera"`로 이 패키지를 고릅니다.
+서버 워크스페이스에서 `masc carried-addon-setup --declared`를 실행하면 패키지 폴더를 씁니다.
+릴리스 설치는 설치 끝에 이 명령을 실행합니다.
+결과 행의 `preview_url`에 실제 주소가 표시됩니다.
 서버가 실행되는 컴퓨터에서 그 주소를 엽니다. 공개 프록시로 전달하지 마세요.
 
 설치를 빼려면 해당 케이블을 끄고 먼저 창에서 카메라를 끕니다. 선언의 최상위에
 `enabled = false`를 설정해 저장하면 다음 재조정에서 워커를 정리합니다.
 브라우저에 열려 있던 영상은 워커 연결이 끊겨도 다음 응답 확인 때 해제됩니다.
 다시 설치해도 이전 권한으로 자동 시작하지 않습니다.
+
+### 포트를 바꾸거나 서명 연결을 쓸 때
+
+서버가 싣는 패키지 폴더는 고칠 수 없습니다. 바이트가 다르면 서버가 선언을 거절합니다.
+기본 포트 19473을 이미 쓰고 있거나 아래 서명 연결을 쓰려면 패키지 사본을 만듭니다.
+
+```sh
+BASE=/absolute/path/to/workspace
+COPY="$BASE/.masc/packages/camera-studio"
+install -d -m 700 "$COPY"
+install -m 600 addons/camera/lane.toml "$COPY/"
+command -v masc-addon-worker
+```
+
+사본의 `command` 첫 항목을 마지막 명령이 보여 준 절대 경로로 바꿉니다.
+사본은 masc 옆이 아니라 서버의 `PATH`에서 실행 파일을 찾기 때문입니다.
+포트는 `--port` 값만 바꿉니다. 선언에서는 `package` 줄을 지우고
+`manifest_path = "<사본>/lane.toml"`을 적습니다.
 
 ## Patchbay로 연결
 
@@ -85,7 +95,7 @@ Patchbay 케이블은 호스트의 여섯 필드 액션을 그대로 받습니�
    (umask 077; set -C; python3 -c 'import secrets,sys;sys.stdout.write(secrets.token_hex(32))' > "$KEY_DIR/signing")
    ```
 
-2. 설치한 패키지 사본의 `lane.toml`에서 `command`에
+2. 위에서 만든 패키지 사본의 `lane.toml`에서 `command`에
    `"--masc-port", "8935", "--webhook-key", "/absolute/path/to/workspace/.masc/secrets/lane-webhooks/camera/changes/signing"`
    을 추가하세요. 실제 MASC HTTP 포트와 절대 경로를 사용합니다. 설치 ID와 바인딩 ID는
    키 경로의 마지막 두 디렉터리 이름입니다. 키 자체는 명령이나 선언에 적지 마세요.
@@ -110,10 +120,12 @@ Webhook 수신 기록에서 확인합니다. 대시보드의 Lane 결과 행은 
 
 ## 검증
 
+`test/test_camera_worker.ml`이 요청 상태, 로컬 페이지의 출처 검사, 서명 전달,
+MCP 포트를 확인합니다. 브라우저 확인은 따로 실행합니다.
+
 ```sh
-python3 -B -m unittest discover -s addons/tests -p test_camera.py
-python3 -B addons/tests/camera_browser.py --chrome "/absolute/path/to/Chrome for Testing"
+python3 -B addons/tests/camera_browser.py --worker "$(command -v masc-addon-worker)" --chrome "/absolute/path/to/Chrome for Testing"
 ```
 
-둘째 명령은 Python Playwright가 필요합니다. 새 컨텍스트의 가상 카메라 두 대로만
+Python Playwright가 필요합니다. 새 컨텍스트의 가상 카메라 두 대로만
 확인합니다. 실제 내장 및 USB 장치의 작동은 권한, 운영체제 및 장치 연결 상태에 따릅니다.

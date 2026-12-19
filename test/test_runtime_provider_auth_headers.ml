@@ -71,6 +71,7 @@ let runpod_provider =
 
 let qwen_model =
   { Runtime_schema.id = "qwen"
+  ; table_id = "qwen"
   ; api_name = "qwen"
   ; tools_support = true
   ; max_context = Some 160000
@@ -94,6 +95,7 @@ let qwen_model =
 let runpod_binding =
   { Runtime_schema.provider_id = "runpod_mtp"
   ; model_id = "qwen"
+  ; table_key = Some "qwen"
   ; enabled = true
   ; is_default = true
   ; wizard_default = false

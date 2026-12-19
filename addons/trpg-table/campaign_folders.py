@@ -87,6 +87,8 @@ class Campaigns:
         or a number missing between, is an error the worker shows. A plain
         file is no campaign and is passed over: a file browser leaves one
         where an operator looked."""
+        if self.root.exists() and not self.root.is_dir():
+            raise LogError(f"{self.root} is a file where the campaign folders go")
         try:
             entries = sorted(self.root.iterdir()) if self.root.is_dir() else []
         except OSError as error:

@@ -258,6 +258,8 @@ class Flow:
             return Refused("a campaign opens with a premise")
         if not goal.strip():
             return Refused("a campaign opens with a goal")
+        if len(goal.strip().splitlines()) != 1:
+            return Refused("the goal is one line of text")
         if not language.strip():
             return Refused("a campaign opens in a language")
         if theme not in THEMES:

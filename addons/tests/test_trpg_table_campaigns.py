@@ -143,6 +143,39 @@ class Campaigns_(unittest.TestCase):
         self.assertEqual(self.state_now(), Over(1, StoppedByOperator()))
         self.assertEqual(self.flow.end(4.0), Refused("campaign 1 ended as stopped by operator"))
 
+    def test_an_end_waits_for_the_question_of_the_table_to_be_answered(self):
+        self.open()
+        request, = self.flow.listing()
+        # A refused narration asks the operator how to go on.
+        self.assertTrue(self.flow.deliver(str(request["request_id"]), {"status": "failed", "reason": "x"}, 2.0))
+        self.assertEqual(self.flow.end(3.0),
+                         Refused("the table asks how to go on: answer that question, or end through it"))
+
+    def test_an_end_waits_for_the_operator_seat_to_answer(self):
+        self.flow = Flow(Campaigns(self.state), PROMPTS, always)
+        outcome = self.flow.open("request-1", PREMISE, GOAL, Then.NEXT, "ko",
+                                 (Member("me", "나", True, SCORES),), 1.0)
+        assert not isinstance(outcome, Refused), outcome
+        self.flow.write(outcome)
+        request, = self.flow.listing()
+        scene = {"narration": "n", "situation": "s", "dc": 12, "prompt": "q", "effects": []}
+        self.assertTrue(self.flow.deliver(str(request["request_id"]),
+                                          {"status": "answered", "slot": "local.narrator", "output": scene}, 2.0))
+        self.assertEqual(self.flow.end(3.0),
+                         Refused("the table asks the operator's seat what it does: answer that question first"))
+
+    def test_a_goal_is_one_line(self):
+        for goal in ("나간다\n그리고 돌아온다", "나간다\r\n돌아온다"):
+            with self.subTest(goal=goal):
+                self.assertEqual(self.flow.open("request-1", PREMISE, goal, Then.NEXT, "ko", PARTY, 1.0),
+                                 Refused("the goal is one line of text"))
+
+    def test_a_file_where_the_campaign_folders_go_is_an_error(self):
+        self.root.parent.mkdir(parents=True)
+        self.root.write_text("")
+        with self.assertRaisesRegex(LogError, "is a file where the campaign folders go"):
+            Campaigns(self.state).current()
+
     def test_an_end_while_a_scene_is_asked_for_leaves_its_late_answer_unkept(self):
         self.open()
         request, = self.flow.listing()

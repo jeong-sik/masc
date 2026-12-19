@@ -1975,8 +1975,10 @@ let carried_addon_setup_cmd =
               writes no declaration and starts nothing. A package that fails does not \
               stop the others, and the exit status is 1 when any failed."
          ; `P
-             "--declared installs only the packages the workspace's Lane declarations \
-              name with package. The release installer runs it so on every install."
+             "--declared installs the packages the workspace's Lane declarations name \
+              with package, and always the four masc-addon-worker runs, so a module \
+              made in the Dashboard finds its package. The release installer runs it \
+              so on every install."
          ])
     Term.(
       const (fun base_path declared host_packages ->
@@ -1988,7 +1990,8 @@ let carried_addon_setup_cmd =
           value
           & flag
           & info [ "declared" ]
-              ~doc:"Install only the packages the workspace's Lane declarations name with package.")
+              ~doc:"Install the packages the workspace's Lane declarations name with package, \
+                    and the four masc-addon-worker runs.")
       $ Arg.(
           value
           & flag

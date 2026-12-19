@@ -2,7 +2,7 @@ import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { html } from '../../lib/html'
-import { ChangeCards, changeValueText } from './settings-change-preview'
+import { ChangeCards, changeValueText, numberAfterSave, variableAfterSave } from './settings-change-preview'
 
 afterEach(cleanup)
 
@@ -76,5 +76,54 @@ describe('ChangeCards', () => {
     const { container } = render(html`<${ChangeCards} changes=${[{ field: envSet('file_over_env'), change }]} />`)
     expect(container.querySelector('.set-change-note')).toBeNull()
     expect(container.querySelector('.set-change-after')?.textContent).toContain('600')
+  })
+})
+
+// imessage.poll_interval_sec reads IMESSAGE_POLL_INTERVAL_SEC only while the
+// file lacks the key (file_over_env). The server sends the variable's value
+// only then, so a key in the file hides whether the variable is set.
+describe('numberAfterSave', () => {
+  const env = { name: 'IMESSAGE_POLL_INTERVAL_SEC', precedence: 'file_over_env' as const }
+  const poll = (overrides: Partial<ConfigField>) => field({
+    table: 'imessage',
+    key: 'poll_interval_sec',
+    full_key: 'imessage.poll_interval_sec',
+    kind: { type: 'float', unit: 'seconds_between', range: { min: 0.5, min_exclusive: false, max: 300 } },
+    current_value: 5,
+    default_value: 2,
+    provenance: 'project',
+    ...overrides,
+  })
+  const afterRemoval = (f: ConfigField) => numberAfterSave(variableAfterSave(f, true), 2, 5)
+
+  it('knows no number after removing a key a variable may then decide', () => {
+    expect(variableAfterSave(poll({ env }), true)).toEqual({ kind: 'if_set', env })
+    expect(afterRemoval(poll({ env }))).toBeNull()
+  })
+
+  it('falls back to the default after removing a key no variable reads', () => {
+    expect(afterRemoval(poll({ env: null }))).toBe(2)
+  })
+
+  it('keeps the variable value when the file already lacks the key', () => {
+    expect(afterRemoval(poll({ env, provenance: 'env_override' }))).toBe(5)
+    expect(afterRemoval(poll({ env, provenance: 'default', current_value: 2 }))).toBe(2)
+  })
+
+  it('uses the written number when the file writes a key that wins', () => {
+    expect(numberAfterSave(variableAfterSave(poll({ env }), false), 10, 5)).toBe(10)
+  })
+
+  it('keeps the value a variable that wins over the file holds, whatever the save does', () => {
+    const held = poll({ env: { name: 'X', precedence: 'env_over_file' }, provenance: 'env_override' })
+    expect(numberAfterSave(variableAfterSave(held, false), 10, 5)).toBe(5)
+    expect(numberAfterSave(variableAfterSave(held, true), 2, 5)).toBe(5)
+  })
+
+  it('names the variable on the card when a removal may hand the field to it', () => {
+    const change = { table: 'imessage', key: 'poll_interval_sec', op: 'remove' as const }
+    const { container } = render(html`<${ChangeCards} changes=${[{ field: poll({ env }), change }]} />`)
+    expect(container.querySelector('.set-change-note')?.textContent).toContain(env.name)
+    expect(container.querySelector('.set-change-after')?.classList.contains('is-held')).toBe(true)
   })
 })

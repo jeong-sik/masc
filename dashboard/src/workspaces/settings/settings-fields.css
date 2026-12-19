@@ -151,7 +151,7 @@
   overflow-wrap: anywhere;
 }
 
-/* The file changes, but a variable that wins over it keeps the value. */
+/* The file changes, but a variable decides, or may decide, the value. */
 .set-change-after.is-held {
   color: var(--fg-2);
   font-weight: 400;

@@ -66,18 +66,59 @@ export function fieldChanges(
   })
 }
 
-/** The variable that keeps deciding a field after a save: it is set, and it
- *  wins over the file, so the save changes only the file. */
-export function envHoldingValue(field: ConfigField): ConfigEnvBinding | null {
-  if (field.provenance !== 'env_override' || field.env === null) return null
-  switch (field.env.precedence) {
-    case 'env_over_file': return field.env
-    case 'file_over_env': return null
+/** A variable that decides a field after a save instead of the file. */
+export type VariableAfterSave =
+  /** It is set and decides the field now, so the server keeps the value the
+   *  field has now. */
+  | { readonly kind: 'holds'; readonly env: ConfigEnvBinding }
+  /** A removal hands the field from the file to the variable. The server
+   *  sends a variable's value only while the file lacks the key, so whether
+   *  it is set, and to what, is unknown here. */
+  | { readonly kind: 'if_set'; readonly env: ConfigEnvBinding }
+
+/** The variable that decides a field after a save that writes or removes
+ *  its key, or null when the file does. */
+export function variableAfterSave(field: ConfigField, removes: boolean): VariableAfterSave | null {
+  if (field.env === null) return null
+  const env = field.env
+  switch (env.precedence) {
+    case 'env_over_file':
+      return field.provenance === 'env_override' ? { kind: 'holds', env } : null
+    case 'file_over_env':
+      // A key the file writes wins, so only a removal can hand it over.
+      if (!removes) return null
+      switch (field.provenance) {
+        // The file lacks the key and the variable decides it now.
+        case 'env_override': return { kind: 'holds', env }
+        // The file lacks the key and the variable was not set.
+        case 'default': return null
+        // The file holds the key, which hides the variable.
+        case 'global':
+        case 'project':
+        case 'keeper':
+        case 'unknown':
+          return { kind: 'if_set', env }
+      }
   }
 }
 
-/** What a save does, one card per field: the value now, the value after, and
- *  when the server starts using it. A removed key falls back to the default. */
+/** The number the server uses after a save that leaves `written` in the
+ *  file, or null when a variable the page cannot see may decide it. */
+export function numberAfterSave(
+  variable: VariableAfterSave | null,
+  written: number | null,
+  current: number | null,
+): number | null {
+  if (variable === null) return written
+  switch (variable.kind) {
+    case 'holds': return current
+    case 'if_set': return null
+  }
+}
+
+/** What a save does, one card per field: the value now, the value the file
+ *  holds after it, and when the server starts using it. A removed key falls
+ *  back to the default; a variable that decides instead is named. */
 export function ChangeCards({ changes }: { readonly changes: readonly FieldChange[] }) {
   return html`
     <ul className="set-change-cards" data-testid="settings-change-cards">
@@ -86,7 +127,7 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
         const after = removed ? field.default_value : change.value
         const reload = reloadScopeNotice(field.reload_scope)
         const ReloadIcon = reloadScopeIcon(field.reload_scope)
-        const heldBy = envHoldingValue(field)
+        const variable = variableAfterSave(field, removed)
         return html`
           <li key=${field.full_key} className="set-change-card" data-change-key=${field.full_key}>
             <div className="set-change-name">
@@ -96,14 +137,19 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
             <div className="set-change-values">
               <span className="mono set-change-before">${changeValueText(field, field.current_value)}</span>
               <${ArrowRight} size=${14} role="img" aria-label="바뀐 뒤" />
-              <span className=${`mono set-change-after${heldBy ? ' is-held' : ''}`}>
+              <span className=${`mono set-change-after${variable ? ' is-held' : ''}`}>
                 ${changeValueText(field, after)}${removed ? ' (기본값)' : ''}
               </span>
             </div>
-            ${heldBy && html`
+            ${variable?.kind === 'holds' && html`
               <p className="set-change-note">
-                환경변수 <span className="mono">${heldBy.name}</span> 가 이 칸을 정합니다.
+                환경변수 <span className="mono">${variable.env.name}</span> 가 이 칸을 정합니다.
                 저장하면 파일만 바뀌고, 서버는 그 환경변수를 지울 때까지 지금 값을 씁니다.
+              </p>
+            `}
+            ${variable?.kind === 'if_set' && html`
+              <p className="set-change-note">
+                환경변수 <span className="mono">${variable.env.name}</span> 가 설정돼 있으면 서버는 기본값 대신 그 값을 씁니다.
               </p>
             `}
             <span

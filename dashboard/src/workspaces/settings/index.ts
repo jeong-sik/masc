@@ -88,7 +88,9 @@ import {
   groupFields,
   type FieldGroupId,
 } from './settings-field-groups'
-import { ChangeCards, envHoldingValue, fieldChanges, reloadScopeIcon, secretValueText } from './settings-change-preview'
+import {
+  ChangeCards, fieldChanges, numberAfterSave, reloadScopeIcon, secretValueText, variableAfterSave,
+} from './settings-change-preview'
 import { SettingsSaveBar } from './settings-save-bar'
 import { SettingsSummary } from './settings-summary'
 import { catalogKeyOf, type CatalogKey, SettingsCatalog } from './settings-catalog'
@@ -727,11 +729,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       : stagedOp.op === 'remove'
         ? defaultNumber
         : stagedOp.op === 'set_int' || stagedOp.op === 'set_float'
-          ? stagedOp.value
+          ? asNumber(stagedOp.value)
           : null
-    // What the server uses after the save. A variable that wins over the
-    // file keeps deciding it, whatever the file holds.
-    const usedNumber = envHoldingValue(field) === null ? writtenNumber : currentNumber
+    // What the server uses after the save. A variable that decides the field
+    // keeps the value it has now; one a removal hands it to may be unset, so
+    // what the server uses then is unknown here.
+    const variable = variableAfterSave(field, isRemoved)
+    const usedNumber = numberAfterSave(variable, writtenNumber, currentNumber)
     const disabled = !field.writable || busy === 'apply'
     const renderTextarea = () => html`
       <textarea
@@ -823,7 +827,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     return html`
       <div className="set-field-controls">
         ${isRemoved
-          ? html`<span className="mono set-field-removed">기본값 복원 예정 (remove)</span>`
+          ? html`
+              <span className="mono set-field-removed">기본값 복원 예정 (remove)</span>
+              ${variable?.kind === 'if_set' && html`
+                <span className="set-field-removed">
+                  환경변수 <span className="mono">${variable.env.name}</span> 가 설정돼 있으면 서버는 그 값을 씁니다.
+                </span>
+              `}
+            `
           : renderEditor()}
 
         ${invalidNumber && html`

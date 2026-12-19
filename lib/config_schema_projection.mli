@@ -70,8 +70,9 @@ type env_precedence =
       (** The environment variable wins while it is set: a value saved to the
           file is used only once the variable is gone. *)
   | File_over_env
-      (** A key the file writes wins; the variable answers only when the file
-          leaves the key out. *)
+      (** A value the file writes wins. The variable answers when the file
+          leaves the key out or writes a blank string, which the iMessage
+          loader reads as unwritten. *)
 
 val all_of_env_precedence : env_precedence list
 val env_precedence_to_string : env_precedence -> string

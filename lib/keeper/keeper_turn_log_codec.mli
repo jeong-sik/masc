@@ -10,6 +10,9 @@
 
 val to_json : Keeper_turn_log.line -> Yojson.Safe.t
 
+val outcome_token : Keeper_turn_log.outcome -> string
+(** The [outcome] value a [Closed] line writes. *)
+
 (** A mark as a line carries it. The commit log writes its own marks in the
     same shape. *)
 val mark_to_json : Keeper_turn_log.mark -> Yojson.Safe.t

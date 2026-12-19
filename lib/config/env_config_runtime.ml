@@ -641,6 +641,16 @@ module Dashboard = struct
       access_change_ring_entries_env
   ;;
 
+  let activity_summary_rows_env = "MASC_DASHBOARD_ACTIVITY_SUMMARY_ROWS"
+  let activity_summary_rows_toml_key = "dashboard.activity_summary_rows"
+
+  (** How many tool-call rows one activity summary reads for one Keeper. *)
+  let activity_summary_rows () =
+    get_int
+      ~default:(Shipped_runtime_toml.int activity_summary_rows_toml_key)
+      activity_summary_rows_env
+  ;;
+
   (** Dashboard shell-cache pre-warm timeouts.
 
       The pre-warm fires once on server bootstrap. It is wrapped in two

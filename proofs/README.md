@@ -116,7 +116,7 @@ the product.
 | `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 28 |
 | `reasoning_replay` | `proofs/reasoning_replay/ReasoningReplayLaws.v` | `lib/reasoning_replay_laws/reasoning_replay_laws.{ml,mli}` | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` | 15 |
 | `trpg_campaigns` | `proofs/trpg_campaigns/TrpgCampaignsLaws.v` | `proofs/trpg_campaigns/trpg_campaigns_laws.{ml,mli}` | None yet. [TRPG campaigns](#trpg-campaigns) | 13 |
-| `keeper_fork_effects` | `proofs/keeper_fork_effects/KeeperForkEffectsLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_effects_laws.{ml,mli}` | None yet. Layers L3 to L5 of the [branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) make the fork store call `branch_step` for each change to a branch row and `arbiter_step` for each claim request and release, the row change and its claim change in one transaction as the composed proofs assume | 35 |
+| `keeper_fork_effects` | `proofs/keeper_fork_effects/KeeperForkEffectsLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_effects_laws.{ml,mli}` | None yet. Layers L3 to L5 of the [branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) make the fork store call `branch_step` for each change to a branch row and `arbiter_step` for each claim request and release, the row change and its claim change in one transaction as the composed proofs assume. The join calls `after_join` for its destination and writes it before `Y → J` | 38 |
 
 ### Keeper fork
 
@@ -273,6 +273,28 @@ id equality, a complete ordered queue, atomic writes,
 a fresh revision on each accepted transition, writer exit, authorization,
 and the destination's actual acknowledgement. The laws cannot establish
 the truth of a model response or that an external service ran.
+
+### Keeper fork effects
+
+`proofs/keeper_fork_effects` rests on facts the extracted functions cannot
+check. The callers in layers L2 to L5 of the
+[branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층)
+keep them:
+
+- `scope_conflicts` is symmetric, and a scope conflicts with itself. If a
+  scope did not, two branches could hold it at once and `claims_compatible`
+  would still hold.
+- The equality deciders for row ids, lifetimes and turn ids decide real
+  equality. Fork row ids and turn ids are not reused.
+- `claim_of` gives a reply post its conversation key as `Scoped`.
+  `isolation_per_resource` says nothing about an `Ordered` effect, which
+  conflicts with no claim.
+- The room scheduler starts a turn only after the earlier messages of its
+  room. `no_wait_cycle` covers room-order waits and claim waits only.
+
+The suite proves safety, not progress. A claim of an old lifetime stays
+until its branch is done, so a current main turn can wait for it. Taking
+each row to `J` is the runner's job.
 
 ### Verification reports
 

@@ -200,6 +200,15 @@ let branch_step s a =
      | Join_accepted -> None
      | Join_failed _ -> None)
 
+(** val outcome_journal : ('a1, 'a2, 'a3) outcome -> 'a3 journal **)
+
+let outcome_journal = function
+| Answered (_, j) -> j
+| Handed_back j -> j
+| Failed (_, j) -> j
+| Cancelled j -> j
+| Interrupted (_, j) -> j
+
 type 's claim =
 | Whole
 | Scoped of 's * 's list
@@ -412,3 +421,69 @@ let arbiter_step scope_conflicts l_eq_dec t_eq_dec b_eq_dec s = function
   (match s.main_slot with
    | Main_free -> (empty_arbiter, Recorded)
    | Main_waiting (_, _, _) -> (empty_arbiter, Wait_ended))
+
+type origin =
+| Channel
+| Not_channel
+
+type target =
+| Answer_confirmed
+| Answer_unknown
+| Hand_to_turn
+| Parent_queue
+
+type reply_seen =
+| Seen_none
+| Seen_unknown
+| Seen_confirmed
+
+(** val stronger : reply_seen -> reply_seen -> reply_seen **)
+
+let stronger x y =
+  match x with
+  | Seen_none ->
+    (match y with
+     | Seen_none -> Seen_none
+     | Seen_unknown -> Seen_unknown
+     | Seen_confirmed -> Seen_confirmed)
+  | Seen_unknown ->
+    (match y with
+     | Seen_none -> Seen_unknown
+     | Seen_unknown -> Seen_unknown
+     | Seen_confirmed -> Seen_confirmed)
+  | Seen_confirmed ->
+    (match y with
+     | Seen_none -> Seen_confirmed
+     | Seen_unknown -> Seen_confirmed
+     | Seen_confirmed -> Seen_confirmed)
+
+(** val receipt_seen : receipt -> reply_seen **)
+
+let receipt_seen = function
+| Confirmed -> Seen_confirmed
+| Not_applied -> Seen_none
+| Unknown_receipt -> Seen_unknown
+
+(** val replies_seen : ('a1 -> bool) -> ('a1 * receipt) list -> reply_seen **)
+
+let replies_seen is_reply =
+  let rec replies_seen0 = function
+  | [] -> Seen_none
+  | p :: rest ->
+    let (e, r) = p in
+    if is_reply e
+    then stronger (receipt_seen r) (replies_seen0 rest)
+    else replies_seen0 rest
+  in replies_seen0
+
+(** val after_join :
+    ('a3 -> bool) -> origin -> ('a1, 'a2, 'a3) outcome -> target **)
+
+let after_join is_reply g o =
+  match g with
+  | Channel ->
+    (match replies_seen is_reply (outcome_journal o) with
+     | Seen_none -> Hand_to_turn
+     | Seen_unknown -> Answer_unknown
+     | Seen_confirmed -> Answer_confirmed)
+  | Not_channel -> Parent_queue

@@ -473,6 +473,10 @@ Inductive claim := Whole | Scoped (x : S) (xs : list S) | Ordered.
 Definition scopes_meet (xs ys : list S) : bool :=
   existsb (fun x => existsb (scope_conflicts x) ys) xs.
 
+(** [Ordered] conflicts with no claim, [Whole] included: its receiver
+    applies writes one at a time and judges conflicts itself (RFC §2.2).
+    Two holders of one scope conflict only if [scope_conflicts] is
+    reflexive, which the callers keep (README, Keeper fork effects). *)
 Definition conflict (c d : claim) : bool :=
   match c, d with
   | Whole, Whole => true
@@ -1298,7 +1302,9 @@ Proof.
 Qed.
 
 (** From the grant of an effect's claim until its row stops being live,
-    no other holder holds a claim that conflicts with it. *)
+    no other holder holds a claim that conflicts with it. For an
+    [Ordered] effect this says nothing; a reply is safe only if [claim_of]
+    gives it its conversation key as [Scoped], which L2 tests. *)
 Theorem isolation_per_resource : forall evs b l s e h d,
   rows (run_with sys_step init_system evs) b = Some (l, s) -> intends s e ->
   In (h, d) (held (arb (run_with sys_step init_system evs))) -> h <> Branch_holder b l ->
@@ -1389,7 +1395,8 @@ Proof.
   split; [reflexivity | right; left; reflexivity].
 Qed.
 
-(** Who waits for whom. A party is a branch row or a main turn. *)
+(** Who waits for whom. A party is a branch row or a main turn. A row
+    party drops the lifetime: fork row ids are not reused (RFC §4). *)
 Inductive party := Row_party (b : B) | Turn_party (l : L) (t : T).
 
 Definition party_of (h : holder) : party :=
@@ -1460,7 +1467,10 @@ Qed.
 
 (** Room order and claims together never make a cycle: room waits point
     at earlier messages, and a claim wait points at a party that waits for
-    nothing. *)
+    nothing. Only these two kinds of wait are in [waits]; waiting for a
+    tool receipt or for a delivery is not a wait for another party. That
+    a started turn never waits in room order is the room scheduler's
+    duty, written into [Room_wait]. *)
 Theorem no_wait_cycle : forall evs k (path : nat -> party),
   (forall i, i <= k -> waits (run_with sys_step init_system evs) (path i) (path (Datatypes.S i))) ->
   path (Datatypes.S k) = path 0 -> False.
@@ -1482,7 +1492,8 @@ Qed.
 
 End Waits.
 
-(** Bug model: a branch whose claim conflicts with a held claim waits for
+(** Bug model, on its own relation [queued_waits]: a branch whose claim
+    conflicts with a held claim waits for
     it in a queue instead of being refused. *)
 Record queued_arbiter := { base : arbiter; branch_queue : list (holder * claim) }.
 
@@ -1533,3 +1544,370 @@ Qed.
 End Compose.
 
 End Arbiter.
+
+(** * Where a settled branch's outcome goes
+
+    The join writes a settled outcome to one place, once. A channel
+    branch's place depends only on the receipts of its reply posts. The
+    kind of outcome is a name, not evidence. *)
+Section Join.
+Context {D P E B : Type}.
+Context (B_eq_dec : forall x y : B, {x = y} + {x <> y}).
+(** Which effects post a reply in the branch's channel. *)
+Context (is_reply : E -> bool).
+
+Inductive origin := Channel | Not_channel.
+
+(** [Answer_confirmed] and [Answer_unknown] append the user message and
+    the result to the turn log; the second marks the reply unconfirmed.
+    [Hand_to_turn] hands the original message back to its main turn.
+    [Parent_queue] puts the result in the parent Keeper's queue. *)
+Inductive target := Answer_confirmed | Answer_unknown | Hand_to_turn | Parent_queue.
+
+Inductive reply_seen := Seen_none | Seen_unknown | Seen_confirmed.
+
+Definition stronger (x y : reply_seen) : reply_seen :=
+  match x, y with
+  | Seen_confirmed, (Seen_none | Seen_unknown | Seen_confirmed)
+  | (Seen_none | Seen_unknown), Seen_confirmed => Seen_confirmed
+  | Seen_unknown, (Seen_none | Seen_unknown) | Seen_none, Seen_unknown => Seen_unknown
+  | Seen_none, Seen_none => Seen_none
+  end.
+
+Definition receipt_seen (r : receipt) : reply_seen :=
+  match r with
+  | Confirmed => Seen_confirmed
+  | Unknown_receipt => Seen_unknown
+  | Not_applied => Seen_none
+  end.
+
+(** The strongest receipt among the reply posts. *)
+Fixpoint replies_seen (j : list (E * receipt)) : reply_seen :=
+  match j with
+  | [] => Seen_none
+  | (e, r) :: rest => if is_reply e then stronger (receipt_seen r) (replies_seen rest) else replies_seen rest
+  end.
+
+Definition after_join (g : origin) (o : @outcome D P E) : target :=
+  match g with
+  | Not_channel => Parent_queue
+  | Channel =>
+      match replies_seen (outcome_journal o) with
+      | Seen_confirmed => Answer_confirmed
+      | Seen_unknown => Answer_unknown
+      | Seen_none => Hand_to_turn
+      end
+  end.
+
+Definition has_reply (r : receipt) (j : list (E * receipt)) : Prop :=
+  exists e, In (e, r) j /\ is_reply e = true.
+
+Lemma has_reply_cons : forall r e r' j,
+  has_reply r ((e, r') :: j) <-> (r' = r /\ is_reply e = true) \/ has_reply r j.
+Proof.
+  intros r e r' j. unfold has_reply. split.
+  - intros (e0 & [Heq | Hin] & Hr); [inversion Heq; subst; left; auto | right; eauto].
+  - intros [[-> Hr] | (e0 & Hin & Hr)]; [exists e; split; [left |]; auto | exists e0; split; [right |]; auto].
+Qed.
+
+Lemma replies_seen_cases : forall j,
+  (replies_seen j = Seen_confirmed /\ has_reply Confirmed j) \/
+  (replies_seen j = Seen_unknown /\ ~ has_reply Confirmed j /\ has_reply Unknown_receipt j) \/
+  (replies_seen j = Seen_none /\ ~ has_reply Confirmed j /\ ~ has_reply Unknown_receipt j).
+Proof.
+  induction j as [| [e r] j IH].
+  - right; right. cbn. split; [reflexivity |]. split; intros (e & [] & _).
+  - cbn. rewrite !has_reply_cons.
+    destruct (is_reply e) eqn:He; destruct r;
+      destruct IH as [(-> & Hc) | [(-> & Hc & Hu) | (-> & Hc & Hu)]]; cbn;
+      first [ left; split; [reflexivity | tauto]
+            | right; left; split; [reflexivity |]; split; [intros [[? ?] | ?]; [discriminate | tauto] | tauto]
+            | right; right; split; [reflexivity |]; split;
+                intros [[? ?] | ?]; first [discriminate | congruence | tauto] ].
+Qed.
+
+(** The join reads only the reply receipts: confirmed if any reply was
+    confirmed, unknown if none was confirmed and one is unknown, and the
+    main turn's otherwise. *)
+Lemma after_join_channel : forall o, let j := outcome_journal o in
+  (after_join Channel o = Answer_confirmed <-> has_reply Confirmed j) /\
+  (after_join Channel o = Answer_unknown <-> ~ has_reply Confirmed j /\ has_reply Unknown_receipt j) /\
+  (after_join Channel o = Hand_to_turn <-> ~ has_reply Confirmed j /\ ~ has_reply Unknown_receipt j).
+Proof.
+  intros o j. unfold after_join. subst j.
+  destruct (replies_seen_cases (outcome_journal o)) as [(-> & Hc) | [(-> & Hc & Hu) | (-> & Hc & Hu)]];
+    repeat split; intros; try discriminate; try tauto; reflexivity.
+Qed.
+
+(** A row carries its origin. The destination is append-only; each
+    destination drops a write whose row and target it already has. *)
+Definition join_row : Type := (origin * @phase D P E)%type.
+Record join_world := { jrows : B -> option join_row; dest : list (B * target) }.
+
+Definition init_join : join_world := {| jrows := fun _ => None; dest := [] |}.
+
+Definition set_jrow b r (rs : B -> option join_row) := fun b' => if B_eq_dec b b' then r else rs b'.
+
+Definition target_eq_dec (t u : target) : {t = u} + {t <> u}.
+Proof. decide equality. Defined.
+
+Definition written (b : B) (t : target) (ds : list (B * target)) : bool :=
+  existsb (fun x => if B_eq_dec b (fst x) then if target_eq_dec t (snd x) then true else false else false) ds.
+
+Definition write_once (ds : list (B * target)) (b : B) (t : target) : list (B * target) :=
+  if written b t ds then ds else ds ++ [(b, t)].
+
+(** [J_write] is the outside write; it reads only a [Ready] row, as the
+    runtime resends only those. [J_accept] is [Y -> J]; it needs the
+    destination's acknowledgement. Row events carry no [Join_accepted]. *)
+Inductive join_event :=
+| J_fork (b : B) (g : origin)
+| J_row (b : B) (a : @event D P E)
+| J_write (b : B)
+| J_accept (b : B).
+
+Definition join_step (w : join_world) (ev : join_event) : join_world :=
+  match ev with
+  | J_fork b g =>
+      match jrows w b with
+      | None => {| jrows := set_jrow b (Some (g, Awaiting_snapshot)) (jrows w); dest := dest w |}
+      | Some _ => w
+      end
+  | J_row b a =>
+      match a with
+      | Join_accepted => w
+      | Seal_accepted | Seal_refused _ | Start | Intend_granted _ | Intend_refused _ | Settle _
+      | Return _ | Hand_back | Fail _ | Stop | Stopped | Recover _ | Join_failed _ =>
+          match jrows w b with
+          | Some (g, s) => {| jrows := set_jrow b (Some (g, next s a)) (jrows w); dest := dest w |}
+          | None => w
+          end
+      end
+  | J_write b =>
+      match jrows w b with
+      | Some (g, Ready o) => {| jrows := jrows w; dest := write_once (dest w) b (after_join g o) |}
+      | Some (_, (Awaiting_snapshot | Waiting | Running _ | Acting _ _ | Draining _ _ | Stopping _ | Joined _))
+      | None => w
+      end
+  | J_accept b =>
+      match jrows w b with
+      | Some (g, Ready o) =>
+          if written b (after_join g o) (dest w)
+          then {| jrows := set_jrow b (Some (g, Joined o)) (jrows w); dest := dest w |}
+          else w
+      | Some (_, (Awaiting_snapshot | Waiting | Running _ | Acting _ _ | Draining _ _ | Stopping _ | Joined _))
+      | None => w
+      end
+  end.
+
+Definition run_join (step : join_world -> join_event -> join_world) (evs : list join_event) :=
+  fold_left step evs init_join.
+
+Lemma written_spec : forall b t ds, written b t ds = true <-> In (b, t) ds.
+Proof.
+  intros b t ds. unfold written. rewrite existsb_exists. split.
+  - intros ([b' t'] & Hin & Hx). cbn in Hx.
+    destruct (B_eq_dec b b'); [| discriminate]. destruct (target_eq_dec t t'); [| discriminate].
+    subst. exact Hin.
+  - intros Hin. exists (b, t). split; [exact Hin |]. cbn.
+    destruct (B_eq_dec b b); [| congruence]. destruct (target_eq_dec t t); congruence.
+Qed.
+
+Lemma write_once_keeps : forall ds b t x, In x ds -> In x (write_once ds b t).
+Proof. intros. unfold write_once. destruct (written _ _ _); [| apply in_or_app]; auto. Qed.
+
+Lemma write_once_in : forall ds b t x, In x (write_once ds b t) -> In x ds \/ x = (b, t).
+Proof.
+  intros ds b t x. unfold write_once. destruct (written _ _ _); [auto |].
+  intros Hin. apply in_app_or in Hin. destruct Hin as [| [<- | []]]; auto.
+Qed.
+
+Lemma write_once_nodup : forall ds b t, NoDup ds -> NoDup (write_once ds b t).
+Proof.
+  intros ds b t Hnd. unfold write_once. destruct (written b t ds) eqn:Hw; [exact Hnd |].
+  apply NoDup_app; [exact Hnd | constructor; [intros [] | constructor] |].
+  intros x Hx [<- | []]. apply (proj2 (written_spec b t ds)) in Hx. congruence.
+Qed.
+
+Lemma next_ready : forall (o : @outcome D P E) a,
+  a <> Join_accepted -> next (Ready o) a = Ready o.
+Proof. intros o a Ha. destruct a; cbn; congruence. Qed.
+
+Lemma next_joined : forall (o : @outcome D P E) a, next (Joined o) a = Joined o.
+Proof. intros o a. destruct a; reflexivity. Qed.
+
+(** Only [Join_accepted] on [Ready] reaches [Joined]. *)
+Lemma next_to_joined : forall (s : @phase D P E) a o,
+  next s a = Joined o -> s = Joined o \/ (s = Ready o /\ a = Join_accepted).
+Proof.
+  intros s a o H. unfold next in H.
+  destruct (branch_step s a) as [s' |] eqn:Hs; [| left; exact H]. subst s'.
+  destruct s; destruct a; cbn in Hs;
+    repeat match type of Hs with
+           | context [match ?x with _ => _ end] => destruct x
+           end;
+    try discriminate; inversion Hs; subst; auto.
+Qed.
+
+Record join_sound (w : join_world) : Prop := {
+  dest_from_settled : forall b t, In (b, t) (dest w) ->
+    exists g o, (jrows w b = Some (g, Ready o) \/ jrows w b = Some (g, Joined o)) /\ t = after_join g o;
+  joined_written : forall b g o, jrows w b = Some (g, Joined o) -> In (b, after_join g o) (dest w);
+  dest_nodup : NoDup (dest w)
+}.
+
+Lemma set_jrow_same : forall b r rs, set_jrow b r rs b = r.
+Proof. intros. unfold set_jrow. destruct (B_eq_dec b b); congruence. Qed.
+
+Lemma set_jrow_other : forall b b' r rs, b <> b' -> set_jrow b r rs b' = rs b'.
+Proof. intros. unfold set_jrow. destruct (B_eq_dec b b'); congruence. Qed.
+
+Lemma join_sound_step : forall w ev, join_sound w -> join_sound (join_step w ev).
+Proof.
+  intros w ev [Hd Hj Hn]. destruct ev as [b g | b a | b | b]; cbn.
+  - destruct (jrows w b) as [r |] eqn:Hb; [constructor; assumption |].
+    constructor; cbn; [| | exact Hn].
+    + intros b' t Hin. destruct (Hd b' t Hin) as (g' & o & Hr & Ht).
+      destruct (B_eq_dec b b') as [<- | Hne]; [destruct Hr as [Hr | Hr]; congruence |].
+      rewrite !set_jrow_other by exact Hne. eauto.
+    + intros b' g' o Hr. destruct (B_eq_dec b b') as [<- | Hne].
+      * rewrite set_jrow_same in Hr. discriminate.
+      * rewrite set_jrow_other in Hr by exact Hne. eauto.
+  - destruct a; try (constructor; assumption);
+      (destruct (jrows w b) as [[g s] |] eqn:Hb; [| constructor; assumption]);
+      (constructor; cbn;
+      [ intros b' t Hin; destruct (Hd b' t Hin) as (g' & o & Hr & Ht);
+        destruct (B_eq_dec b b') as [<- | Hne];
+        [ rewrite set_jrow_same; rewrite Hb in Hr;
+          destruct Hr as [Hr | Hr]; inversion Hr; subst; do 2 eexists; (split; [| reflexivity]);
+          [left; f_equal; f_equal; apply next_ready; discriminate
+          | right; f_equal; f_equal; apply next_joined]
+        | rewrite !set_jrow_other by exact Hne; eauto ]
+      | intros b' g' o Hr; destruct (B_eq_dec b b') as [<- | Hne];
+        [ rewrite set_jrow_same in Hr; inversion Hr; subst;
+          match goal with Hx : next _ _ = Joined _ |- _ =>
+            destruct (next_to_joined _ _ _ Hx) as [-> | [_ Habs]]; [| discriminate] end;
+          exact (Hj b g' o Hb)
+        | rewrite set_jrow_other in Hr by exact Hne; eauto ]
+      | exact Hn ]).
+  - destruct (jrows w b) as [[g s] |] eqn:Hb; [| constructor; assumption].
+    destruct s; try (constructor; assumption).
+    constructor; cbn.
+    + intros b' t Hin. apply write_once_in in Hin. destruct Hin as [Hin | Heq]; [eauto |].
+      inversion Heq; subst. exists g, o. auto.
+    + intros b' g' o' Hr. apply write_once_keeps. eauto.
+    + apply write_once_nodup. exact Hn.
+  - destruct (jrows w b) as [[g s] |] eqn:Hb; [| constructor; assumption].
+    destruct s; try (constructor; assumption).
+    destruct (written b (after_join g o) (dest w)) eqn:Hw; [| constructor; assumption].
+    constructor; cbn; [| | exact Hn].
+    + intros b' t Hin. destruct (Hd b' t Hin) as (g' & o' & Hr & Ht).
+      destruct (B_eq_dec b b') as [<- | Hne].
+      * rewrite set_jrow_same. rewrite Hb in Hr. destruct Hr as [Hr | Hr]; inversion Hr; subst; eauto.
+      * rewrite !set_jrow_other by exact Hne. eauto.
+    + intros b' g' o' Hr. destruct (B_eq_dec b b') as [<- | Hne].
+      * rewrite set_jrow_same in Hr. inversion Hr; subst. apply written_spec. exact Hw.
+      * rewrite set_jrow_other in Hr by exact Hne. eauto.
+Qed.
+
+Lemma join_sound_run : forall evs w, join_sound w -> join_sound (fold_left join_step evs w).
+Proof. induction evs as [| ev evs IH]; intros w Hw; [exact Hw |]. apply IH, join_sound_step, Hw. Qed.
+
+Lemma join_sound_reached : forall evs, join_sound (run_join join_step evs).
+Proof.
+  intros evs. apply join_sound_run. constructor; cbn; [intros ? ? [] | intros ? ? ? Hr; discriminate | constructor].
+Qed.
+
+Lemma only_one : forall (A : Type) (l : list A) x,
+  NoDup l -> (forall y, In y l -> y = x) -> In x l -> l = [x].
+Proof.
+  intros A l x Hnd Hall Hin. destruct l as [| y [| z l]]; [destruct Hin | |].
+  - rewrite (Hall y (or_introl eq_refl)). reflexivity.
+  - exfalso. inversion Hnd; subst.
+    rewrite (Hall y (or_introl eq_refl)), (Hall z (or_intror (or_introl eq_refl))) in *.
+    match goal with Hx : ~ In _ _ |- _ => apply Hx; left; reflexivity end.
+Qed.
+
+Definition key_of (b : B) (x : B * target) : bool := if B_eq_dec b (fst x) then true else false.
+
+(** Every channel row that reached [J] wrote exactly one entry: the
+    confirmed answer, the unknown answer, or the hand-back, chosen by its
+    reply receipts alone. [Y -> J] follows the outside write. *)
+Theorem message_settled_once : forall evs b o,
+  let w := run_join join_step evs in
+  jrows w b = Some (Channel, Joined o) ->
+  exists t, filter (key_of b) (dest w) = [(b, t)] /\ t = after_join Channel o /\
+    let j := outcome_journal o in
+    (t = Answer_confirmed <-> has_reply Confirmed j) /\
+    (t = Answer_unknown <-> ~ has_reply Confirmed j /\ has_reply Unknown_receipt j) /\
+    (t = Hand_to_turn <-> ~ has_reply Confirmed j /\ ~ has_reply Unknown_receipt j).
+Proof.
+  intros evs b o w Hr. destruct (join_sound_reached evs) as [Hd Hj Hn]. fold w in Hd, Hj, Hn.
+  exists (after_join Channel o). split; [| split; [reflexivity | apply after_join_channel]].
+  apply only_one.
+  - apply NoDup_filter. exact Hn.
+  - intros [b' t] Hin. apply filter_In in Hin. destruct Hin as [Hin Hk]. unfold key_of in Hk. cbn in Hk.
+    destruct (B_eq_dec b b') as [<- | ]; [| discriminate].
+    destruct (Hd b t Hin) as (g & o' & [Hr' | Hr'] & Ht); rewrite Hr in Hr'; inversion Hr'; subst; reflexivity.
+  - apply filter_In. split; [exact (Hj b Channel o Hr) |]. unfold key_of. cbn.
+    destruct (B_eq_dec b b); congruence.
+Qed.
+
+(** Bug model: [Y -> J] before the outside write. *)
+Definition buggy_join_step (w : join_world) (ev : join_event) : join_world :=
+  match ev with
+  | J_accept b =>
+      match jrows w b with
+      | Some (g, Ready o) => {| jrows := set_jrow b (Some (g, Joined o)) (jrows w); dest := dest w |}
+      | Some (_, (Awaiting_snapshot | Waiting | Running _ | Acting _ _ | Draining _ _ | Stopping _ | Joined _))
+      | None => w
+      end
+  | J_fork _ _ | J_row _ _ | J_write _ => join_step w ev
+  end.
+
+Lemma buggy_lost_stays : forall evs w b o,
+  jrows w b = Some (Channel, Joined o) -> (forall t, ~ In (b, t) (dest w)) ->
+  let w' := fold_left buggy_join_step evs w in
+  jrows w' b = Some (Channel, Joined o) /\ forall t, ~ In (b, t) (dest w').
+Proof.
+  induction evs as [| ev evs IH]; intros w b o Hr Hn; [split; assumption |].
+  apply IH; clear IH.
+  - destruct ev as [b' g | b' a | b' | b']; cbn;
+      [ destruct (jrows w b') eqn:Hb'
+      | destruct a; try exact Hr; destruct (jrows w b') as [[g s] |] eqn:Hb'
+      | destruct (jrows w b') as [[g s] |] eqn:Hb'; [destruct s |]
+      | destruct (jrows w b') as [[g s] |] eqn:Hb'; [destruct s |] ];
+      try exact Hr; cbn;
+      destruct (B_eq_dec b' b) as [<- | Hne];
+      try (rewrite set_jrow_same; rewrite Hb' in Hr; inversion Hr; subst);
+      try (rewrite set_jrow_other by exact Hne; exact Hr);
+      try (rewrite next_joined; reflexivity);
+      try (rewrite Hr in Hb'; discriminate);
+      try exact Hr; try discriminate;
+      destruct (written _ _ _); exact Hr.
+  - intros t. destruct ev as [b' g | b' a | b' | b']; cbn;
+      [ destruct (jrows w b')
+      | destruct a; try exact (Hn t); destruct (jrows w b') as [[g s] |]
+      | destruct (jrows w b') as [[g s] |] eqn:Hb'; [destruct s |]
+      | destruct (jrows w b') as [[g s] |]; [destruct s |] ]; cbn; try exact (Hn t).
+    intros Hin. apply write_once_in in Hin. destruct Hin as [Hin | Heq]; [exact (Hn t Hin) |].
+    inversion Heq; subst. rewrite Hr in Hb'. discriminate.
+Qed.
+
+(** If [Y -> J] comes first and the outside write is lost, the message
+    has neither an answer nor a hand-back, and no later event writes one:
+    the runtime resends only [Ready] rows. *)
+Theorem buggy_join_before_destination : forall b (p : P) evs,
+  let w := run_join buggy_join_step ([J_fork b Channel; J_row b (Seal_refused p); J_accept b] ++ evs) in
+  jrows w b = Some (Channel, Joined (Failed p [])) /\ forall t, ~ In (b, t) (dest w).
+Proof.
+  intros b p evs w. subst w. unfold run_join. rewrite fold_left_app.
+  apply buggy_lost_stays.
+  - repeat (progress (cbn; unfold set_jrow; try (destruct (B_eq_dec b b) as [_ | Hbb]; [| congruence]))).
+    reflexivity.
+  - intros t.
+    repeat (progress (cbn; unfold set_jrow; try (destruct (B_eq_dec b b) as [_ | Hbb]; [| congruence]))).
+    tauto.
+Qed.
+
+End Join.

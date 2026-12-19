@@ -1305,6 +1305,9 @@ export function readPulseBundle(): PulseLoadBundle {
  * names, so a closed Pulse reads them again when it opens.
  */
 export const PULSE_KEEPER_READS: readonly ServerRead[] = ['pulse_keepers']
+
+/** Notices that come within this window are read once. */
+export const PULSE_NOTICE_DELAY_MS = 450
 const PULSE_KEEPER_NOTICES = noticeNamesFor(PULSE_KEEPER_READS)
 
 /**

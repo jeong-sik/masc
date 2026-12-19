@@ -1513,6 +1513,67 @@ describe('PulseWorkspace DOM Integration', () => {
       .toEqual(['/work/inbox', '/work/inbox', '/work/inbox', '/work/tasks'])
   })
 
+  it('opens a group fail chip into its failed turns, reading only when opened, and forgets it when the chip goes', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const slot = Math.floor(nowSec / 1800) * 1800
+    const windowStart = slot - 47 * 1800
+    let failed = 2
+    const failedTurnsReads: string[] = []
+    const json = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const others = queueFetch()
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeepersRosterGqlUrl(url)) {
+        return json(makeKeepersRosterGqlEnvelope({
+          keepers: [{
+            name: 'alpha', phase: 'idle', health: 'healthy', attention: { state: 'clear' },
+            recent_turns: {
+              known_since: windowStart,
+              // Outcomes and causes count the same turns.
+              slots: [{ starts_at: slot, ok: 1, rested: 0, failed, scheduled: 0, reacted: 0, chat: 0, own: 0, unknown: 1 + failed }],
+            },
+          }],
+        }))
+      }
+      if (url.includes('pulseFailedTurnsQuery')) {
+        failedTurnsReads.push(url)
+        return json({ data: { keeperFailedTurns: {
+          windowStart, turns: [], unreadableRows: 0, failedRowsWithoutCause: 0, pulseFailedTurns: failed,
+          knownSince: [{ keeper: 'alpha', knownSince: windowStart }], hiddenKeepers: 0,
+        } } })
+      }
+      return others(input)
+    }))
+    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const chip = (): HTMLButtonElement | null =>
+      view.container.querySelector<HTMLButtonElement>('[data-testid="pulse-failed-turns-chip"]')
+    const panel = (): HTMLElement | null => view.container.querySelector<HTMLElement>('[data-testid="pulse-failed-turns"]')
+
+    await waitFor(() => expect(chip()).not.toBeNull())
+    expect(chip()!.getAttribute('aria-expanded')).toBe('false')
+    expect(chip()!.getAttribute('aria-label')).toMatch(/ 실패 턴 2$/)
+    expect(failedTurnsReads).toHaveLength(0)
+
+    fireEvent.click(chip()!)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-testid="pulse-failed-turns-note"]')?.textContent).toBe('기록 없는 실패 2')
+    })
+    expect(chip()!.getAttribute('aria-controls')).toBe(panel()?.id)
+    expect(failedTurnsReads).toHaveLength(1)
+
+    // The chip goes and comes back: closed, and nothing is read for it.
+    failed = 0
+    fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(chip()).toBeNull())
+    failed = 3
+    fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(chip()).not.toBeNull())
+    expect(chip()!.getAttribute('aria-expanded')).toBe('false')
+    expect(panel()).toBeNull()
+    expect(failedTurnsReads).toHaveLength(1)
+  })
+
   it('lists the rejections nobody has answered as one row that opens their filter in Work', async () => {
     const oldest = new Date(Date.now() - 2 * 3600 * 1000).toISOString()
     vi.stubGlobal('fetch', queueFetch({

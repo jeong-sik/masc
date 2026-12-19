@@ -273,6 +273,7 @@ type effect_kind =
     - `Network_inherit`, `Network_policy`, 모드를 모름(`None`): `Unknown`.
     - 네트워크가 열린 명령(`gh issue view`, `gh api`, `curl`)은 남의 글을 가져온다. 같은 글을 웹 가져오기로 읽으면 `Web` 인데 명령으로 읽으면 빠지는 길을 막는다.
     - `Network_policy` 에서 프록시가 통과시킨 도메인을 호출마다 묶을 수 있으면, 나중에 그 도메인의 `Web_domain` 으로 좁힌다(확인 필요).
+  - 이미지 읽기·분석(`keeper_image_read`, `keeper_analyze_image`): `Within`. 두 도구 모두 샌드박스 `path` 를 저장된 첨부보다 먼저 읽는다. `path` 는 `Workspace` 다. 저장된 첨부(`artifact`, `attachment_id`)는 `Unknown` 이다. 커넥터가 받은 첨부일 수 있는데, 첨부 저장소는 보낸 사람을 남기지 않는다.
   - Board, 예약, fork, 작업 도구: 읽기 동작은 `Within`, 쓰기 동작은 `Hands_off` 나 `Persists`.
   - 예약: 만들기는 `Persists`. Add-on 동작 예약은 `Writes_outside`. 둘 다 줄에 세션 기록과 주인공을 싣는다(§3.5).
   - 기다림(`keeper_receipt_wait`): 결과 신원은 기다린 원래 호출의 결과 신원이다.

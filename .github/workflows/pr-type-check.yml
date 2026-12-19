@@ -308,6 +308,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I addons/tests/test_radio_web.py -v
+          python3 -I addons/tests/test_radio_receiver_version.py -v
 
   type-check:
     needs: [changes]

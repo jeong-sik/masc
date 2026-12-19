@@ -25,6 +25,7 @@ if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
 from receiver_breaks import Continuity, Reserve
+from receiver_version import FORWARDS, loaded_code, report_headers, site_digest
 from web import (MAX_AGENT_BODY, STATIC_FILES, _apply_security_headers, _parse_range,
                  _read_static_safe)
 
@@ -86,6 +87,10 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
         hosts.add(authority + (":443" if public.scheme == "https" else ":80"))
     upstream = f"http://127.0.0.1:{port}"
     site = _load_site() if serve_site else {}
+    # The worker shows whether this receiver runs what the last publish
+    # shipped. Every package module is imported by now.
+    versions = report_headers(site_digest(site) if serve_site else FORWARDS,
+                              loaded_code(HERE, list(sys.modules.values())))
 
     def site_response(asset, policies=()):
         name, mime = asset
@@ -146,7 +151,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
             requested_at = clock()
             async with snapshots.get(
                 upstream + "/station", params={"ch": ch} if ch else None,
-                headers={"Host": authority}, allow_redirects=False, timeout=ClientTimeout(total=2),
+                headers={"Host": authority, **versions}, allow_redirects=False, timeout=ClientTimeout(total=2),
             ) as res:
                 if res.status != 200:
                     # A default lookup with no enabled channels returns 400.

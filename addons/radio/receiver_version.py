@@ -1,0 +1,163 @@
+"""Versions a public receiver reports to the Lane worker it relays.
+
+The receiver names the listener page it holds and the package modules it
+runs. The worker names its own copy of the same files the same way, so an
+operator can see whether listeners get what the last publish shipped.
+Nothing here acts on the answer: it is a reading, not a gate, and the worker
+keeps only the last report in memory.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+import hashlib
+import logging
+from pathlib import Path
+import re
+from types import ModuleType
+from typing import Literal
+
+LOG = logging.getLogger("radio.receiver_version")
+SITE_HEADER = "X-Radio-Receiver-Site"
+CODE_HEADER = "X-Radio-Receiver-Code"
+MODULES_HEADER = "X-Radio-Receiver-Modules"
+# A receiver started without its own page copy relays the worker's page.
+FORWARDS = "forwards"
+DIGEST = re.compile(r"[0-9a-f]{64}")
+# Well under the 255-byte file name limit, so a listed name cannot make a
+# path lookup fail.
+MAX_MODULE_NAME = 100
+MODULE = re.compile(rf"[A-Za-z_][A-Za-z0-9_]{{0,{MAX_MODULE_NAME - 1}}}")
+
+Match = Literal["same", "different", "unseen", "unreadable"]
+
+
+def _digest(parts: Mapping[str, bytes]) -> str:
+    h = hashlib.sha256()
+    for name in sorted(parts):
+        body = parts[name]
+        h.update(b"%s\0%d\0" % (name.encode(), len(body)))
+        h.update(body)
+    return h.hexdigest()
+
+
+def site_digest(files: Mapping[str, bytes]) -> str:
+    """Name a listener page by its file names and bytes."""
+    return _digest(files)
+
+
+def code_digest(code: Mapping[str, bytes]) -> str:
+    """Name a set of package modules by module name and bytes."""
+    return _digest(code)
+
+
+def import_path(root: Path) -> tuple[Path, ...]:
+    # Mirror public_receiver.py: the parent joins the import path only when
+    # the package does not carry protocol.py itself.
+    root = root.resolve()
+    return (root,) if (root / "protocol.py").is_file() else (root, root.parent)
+
+
+def loaded_code(root: Path, modules: Iterable[ModuleType]) -> dict[str, bytes]:
+    """Bytes of the package modules this process imported, by module name.
+
+    A script runs as __main__, so the file name, not the sys.modules key,
+    names each module.
+    """
+    path = import_path(root)
+    found: dict[str, bytes] = {}
+    for module in modules:
+        file = module.__dict__.get("__file__")
+        if not isinstance(file, str):
+            continue
+        source = Path(file).resolve()
+        if source.suffix == ".py" and source.parent in path:
+            found[source.stem] = source.read_bytes()
+    return found
+
+
+def package_code(root: Path, names: Iterable[str]) -> dict[str, bytes]:
+    """Bytes the package at root holds for the named modules.
+
+    A name the package lacks is left out, so a receiver still running a
+    module the publish removed reads as different.
+    """
+    path = import_path(root)
+    found: dict[str, bytes] = {}
+    for name in names:
+        source = next((d / f"{name}.py" for d in path if (d / f"{name}.py").is_file()), None)
+        if source is not None:
+            found[name] = source.read_bytes()
+    return found
+
+
+def report_headers(site: str, code: Mapping[str, bytes]) -> dict[str, str]:
+    return {SITE_HEADER: site, CODE_HEADER: code_digest(code), MODULES_HEADER: ",".join(sorted(code))}
+
+
+@dataclass(frozen=True, slots=True)
+class Report:
+    site: str
+    code: str
+    modules: tuple[str, ...]
+    at: float
+
+    @classmethod
+    def parse(cls, headers: Mapping[str, str], at: float) -> Report | None:
+        site, code = headers.get(SITE_HEADER), headers.get(CODE_HEADER)
+        listed = headers.get(MODULES_HEADER)
+        if code is None or not DIGEST.fullmatch(code):
+            return None
+        if site is None or (site != FORWARDS and not DIGEST.fullmatch(site)):
+            return None
+        if not listed:
+            return None
+        modules = tuple(listed.split(","))
+        if any(not MODULE.fullmatch(name) for name in modules) or list(modules) != sorted(set(modules)):
+            return None
+        return cls(site, code, modules, at)
+
+
+class ReceiverWatch:
+    """Hold the last report a receiver sent, with this worker's versions for it.
+
+    A publish starts a new worker process from a new package directory, so
+    the package digest taken for one module list stays true for the process.
+    """
+
+    def __init__(self, root: Path):
+        self.root = root
+        # The report, the page this worker serves, and this package's digest
+        # for the modules the report names (None when they could not be read).
+        self.last: tuple[Report, str, str | None] | None = None
+        self.unreadable: tuple[str, ...] | None = None
+
+    def observe(self, headers: Mapping[str, str], at: float, *, page: str) -> None:
+        # Listener requests the receiver relays never carry these headers, so
+        # a report comes only from a receiver's own schedule poll.
+        if (report := Report.parse(headers, at)) is None:
+            return
+        last = self.last
+        own: str | None
+        if last is not None and last[0].modules == report.modules and last[2] is not None:
+            own = last[2]
+        else:
+            try:
+                own = code_digest(package_code(self.root, report.modules))
+            except OSError as exc:
+                # A reading must never fail the schedule poll that carries it.
+                # Retried with each report; warned once per module list.
+                own = None
+                if self.unreadable != report.modules:
+                    self.unreadable = report.modules
+                    LOG.warning("Cannot read the radio package to compare a receiver report: %s", exc)
+        self.last = (report, page, own)
+
+    def fields(self, now: float) -> dict[str, Match | int]:
+        if self.last is None:
+            return {"receiver_site": "unseen", "receiver_code": "unseen"}
+        report, page, own = self.last
+        site: Match = "same" if report.site in (FORWARDS, page) else "different"
+        code: Match = "unreadable" if own is None else "same" if report.code == own else "different"
+        return {"receiver_site": site, "receiver_code": code,
+                "receiver_seen_age_s": max(0, int(now - report.at))}

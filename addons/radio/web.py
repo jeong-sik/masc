@@ -52,6 +52,7 @@ from models import (
     spotify_track_uri,
     video_id,
 )
+from receiver_version import ReceiverWatch, site_digest
 from search import TrackSearcher
 from song_rotation import expand
 from spotify_bridge import SpotifySync
@@ -288,6 +289,11 @@ def _read_static_safe(fname: str) -> bytes | None:
     return target.read_bytes()
 
 
+def site_files() -> dict[str, bytes]:
+    """The listener page files this package serves, by file name."""
+    return {name: body for name, _ in STATIC_FILES.values() if (body := _read_static_safe(name))}
+
+
 def _normalize_origin(value: str) -> str:
     return value.strip().lower().rstrip("/")
 
@@ -306,8 +312,11 @@ def build_app(
     spotify: SpotifySync | None = None,
     sse_keepalive_seconds: float = SSE_KEEPALIVE_SECONDS,
     interval_checks: IntervalChecks | None = None,
+    receiver: ReceiverWatch | None = None,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
+    # A public receiver's page copy is compared with the one this package serves.
+    page = site_digest(site_files()) if receiver is not None else None
     apple_csp_cache: dict[str, object] = {"stamp": None, "csp": CSP}
 
     def current_csp() -> str:
@@ -527,6 +536,8 @@ def build_app(
 
     async def handle_station(request: web.Request) -> web.Response:
         now = float(air.clock())
+        if receiver is not None and page is not None:
+            receiver.observe(request.headers, now, page=page)
         st = config.station
         tz = st.tz()
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
@@ -1731,6 +1742,7 @@ async def start_web_servers(
     agent_auth: AgentAuthenticator | None = None,
     apple_token_file: Path | None = None,
     spotify: SpotifySync | None = None,
+    receiver: ReceiverWatch | None = None,
 ):
     runners: list[web.AppRunner] = []
     interval_checks = IntervalChecks()
@@ -1745,6 +1757,7 @@ async def start_web_servers(
             apple_token_file=apple_token_file,
             spotify=spotify,
             interval_checks=interval_checks,
+            receiver=receiver,
         )
         primary_runner = web.AppRunner(primary_app, access_log=None, auto_decompress=False)
         await primary_runner.setup()
@@ -1763,6 +1776,7 @@ async def start_web_servers(
                 apple_token_file=apple_token_file,
                 spotify=spotify,
                 interval_checks=interval_checks,
+                receiver=receiver,
             )
             local_runner = web.AppRunner(local_app, access_log=None, auto_decompress=False)
             await local_runner.setup()

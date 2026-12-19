@@ -60,12 +60,6 @@ let refusal_of_answer json =
   | Some code -> refusal_of_code ~messages:(response_messages json) code
   | None -> Other "ok=false without an error code"
 
-(* Slack's native [markdown_text] field accepts at most 12,000 characters.
-   We don't split here (caller responsibility, matching
-   Discord_rest_client's stance on overflow) but expose the documented wire
-   limit for callers that do. *)
-let message_text_limit = 12_000
-
 (* Default outbound-request timeout. [Masc_http_client.post_response_sync] applies a
    deadline only when a clock {b and} [timeout_sec > 0.0] are both supplied, so
    this default takes effect once a caller threads [~clock] (the in-process

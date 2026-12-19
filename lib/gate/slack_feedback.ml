@@ -19,9 +19,6 @@ type t =
 
 let action_id = "masc_feedback"
 
-(* Slack's limit on a feedback button's [value]. *)
-let max_value_length = 2000
-
 let keeper_key = "keeper"
 let turn_key = "turn"
 let rating_key = "rating"
@@ -44,7 +41,9 @@ let button ~text ~accessibility_label value =
 let buttons_block ~keeper_name ~turn =
   let good = value ~keeper_name ~turn Good in
   let bad = value ~keeper_name ~turn Bad in
-  if String.length good > max_value_length || String.length bad > max_value_length then
+  if String.length good > Slack_limits.button_value_chars
+     || String.length bad > Slack_limits.button_value_chars
+  then
     None
   else
     Some

@@ -168,7 +168,7 @@ type fixture_step =
   | Close_transport
   | Pause of float
 
-let fixture_script ?system_marker ?prompt_marker ?argv_marker ?(remove_after_auth = false)
+let fixture_script ?system_marker ?prompt_marker ?argv_marker ?cwd_marker ?(remove_after_auth = false)
     ?(exit_before_turn_admitted = false) ?(block_user_write = false)
     ?(before_initialize_response = [])
     ?(auth_body = auth_subscription) ?(auth_exit = 0) ?auth_stderr ?auth_first_body
@@ -212,6 +212,9 @@ let fixture_script ?system_marker ?prompt_marker ?argv_marker ?(remove_after_aut
     let stamp = "import json,sys; out=open(sys.argv[1],'a'); out.write(json.dumps(sys.argv[2:])+'\\n'); out.close()" in
     output_string output ("python3 -c " ^ shell_quote stamp ^ " " ^ shell_quote marker ^ " \"$@\"\n"))
     argv_marker;
+  Option.iter (fun marker ->
+    output_string output ("pwd -P > " ^ shell_quote marker ^ "\n"))
+    cwd_marker;
   output_string output
     "emit() { printf '%s\\n' \"$1\" | sed \"s/__SESSION__/$session/g\"; }\n";
   output_string output "IFS= read -r initialize\n";
@@ -265,10 +268,10 @@ let fixture_script ?system_marker ?prompt_marker ?argv_marker ?(remove_after_aut
   path
 ;;
 
-let with_fixture ?system_marker ?prompt_marker ?argv_marker ?remove_after_auth ?exit_before_turn_admitted ?block_user_write ?before_initialize_response ?auth_body ?auth_exit
+let with_fixture ?system_marker ?prompt_marker ?argv_marker ?cwd_marker ?remove_after_auth ?exit_before_turn_admitted ?block_user_write ?before_initialize_response ?auth_body ?auth_exit
     ?auth_stderr ?auth_first_body lines f =
   let path =
-    fixture_script ?system_marker ?prompt_marker ?argv_marker ?remove_after_auth ?exit_before_turn_admitted ?block_user_write ?before_initialize_response ?auth_body ?auth_exit
+    fixture_script ?system_marker ?prompt_marker ?argv_marker ?cwd_marker ?remove_after_auth ?exit_before_turn_admitted ?block_user_write ?before_initialize_response ?auth_body ?auth_exit
       ?auth_stderr ?auth_first_body lines
   in
   Fun.protect
@@ -2050,6 +2053,43 @@ let declared_figma_url = "https://mcp.figma.com/mcp"
 
 let declared_figma_toml =
   Printf.sprintf "\n[keeper.tools.mcp_servers]\nfigma = %S\n" declared_figma_url
+;;
+
+(* RFC-a-keeper-built-in-tool-reads-only-its-own-folder §3.1: the client
+   starts in the Keeper's own folder, never in the base path, so its read
+   boundary ([blockReadsOutsideWorkingDirectories]) leaves the base path out. *)
+let test_turn_runs_in_the_keeper_folder_outside_the_base_path () =
+  let base_path = temp_workspace () in
+  let cwd_marker = Filename.concat base_path "client-cwd" in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       with_fixture
+         ~cwd_marker
+         [ Emit (assistant ~turn_id:"turn-cwd" "MASC_CLAUDE_CWD")
+         ; Emit (result ~turn_id:"turn-cwd" "MASC_CLAUDE_CWD")
+         ]
+         (fun cli_path ->
+           match run_keeper_turn ~base_path ~cli_path ~goal:"CWD" () with
+           | Error error -> fail (Agent_core.Error.to_string error)
+           | Ok _ ->
+             let expected =
+               match
+                 Keeper_native_cwd.resolve
+                   ~config_dir:(Env_config_core.masc_config_dir_opt ())
+                   ~base_path
+                   ~keeper_name:"claude-fixture"
+                   ~sandbox_profile:None
+                   Keeper_native_cwd.Claude_code
+               with
+               | Ok folder -> Unix.realpath folder
+               | Error detail -> fail detail
+             in
+             let cwd = String.trim (In_channel.with_open_bin cwd_marker In_channel.input_all) in
+             check string "the client starts in the Keeper folder" expected cwd;
+             let base = Unix.realpath base_path in
+             check bool "the Keeper folder lies outside the base path" false
+               (String.equal cwd base || String.starts_with ~prefix:(base ^ "/") cwd)))
 ;;
 
 let test_tools_support_false_passes_an_empty_strict_mcp_set () =
@@ -8166,7 +8206,11 @@ let () =
      reads like a lifecycle regression and has already been misattributed as
      one. Sibling keeper suites pin the same directory the same way. *)
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
-  run
+  (* A Keeper turn runs in the Keeper's own folder under the user config
+     directory (Keeper_native_cwd). One throwaway folder serves the whole run,
+     so the second turn of a test finds the folder of its first and resumes. *)
+  Masc_test_deps.with_user_config_dir @@ fun _ ->
+  run ~and_exit:false
     "keeper_claude_code_runtime"
     [ ( "immortal_circulation_f1"
       , [ test_case "P0-5 resume overflow rolls over fresh with 0 atoms and commits anchor on eviction"
@@ -8332,6 +8376,9 @@ let () =
             `Quick
             test_keeper_adds_no_break_across_a_masc_tool_row
         ; test_case
+            "the turn runs in the Keeper folder outside the base path"
+            `Quick
+            test_turn_runs_in_the_keeper_folder_outside_the_base_path        ; test_case
             "tools-support false passes an empty strict MCP set"
             `Quick
             test_tools_support_false_passes_an_empty_strict_mcp_set

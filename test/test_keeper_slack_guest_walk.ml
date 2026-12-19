@@ -44,14 +44,17 @@ type turn =
   | Exit_before_initialize  (** Exits 1 before the turn starts. *)
   | Sleep_before_initialize  (** Waits, as a client that never answers. *)
 
-(* The fake CLI makes the config folder of its cwd, the walk base, where
-   {!Keeper_native_cwd.base_folder} names it:
-   [<config_dir>/official-clients/<sha256 of the canonical base>]. It writes
-   that folder's path to [cwd_marker] once it is made. The walk removes the
-   folder only if its own name for it is the same. The prompt the CLI reads
-   is appended to [cwd_marker ^ ".prompt"]. The names of the Keepers whose
-   official-client session store lies under its cwd, the name the lane ran
-   it under, go to [cwd_marker ^ ".names"], one a line. *)
+(* The client runs in its Keeper folder,
+   [<config_dir>/official-clients/<sha256 of the canonical base>/claude-workspaces/<sha256 of the Keeper name>]
+   ({!Keeper_native_cwd.resolve}). The fake CLI takes the config folder two
+   levels up, the one {!Keeper_native_cwd.base_folder} names for the walk
+   base, and plants a file in it. It writes that folder's path to
+   [cwd_marker] once it is made. The walk removes the folder only if its own
+   name for it is the same. The walk base is the folder under the host base
+   path whose canonical path hashes to that folder's name. The prompt the CLI
+   reads is appended to [cwd_marker ^ ".prompt"]. The names of the Keepers
+   whose official-client session store lies under the walk base, the name
+   the lane ran it under, go to [cwd_marker ^ ".names"], one a line. *)
 let state_dirname =
   match Keeper_official_client_paths.state_dir ~base_path:"/" ~keeper_name:host_name with
   | Ok dir -> Filename.basename dir
@@ -62,9 +65,12 @@ let plant =
   String.concat
     "; "
     [ "import hashlib, os, sys"
-    ; "base = os.path.realpath(os.getcwd())"
-    ; "folder = os.path.join(sys.argv[1], 'official-clients', \
-       hashlib.sha256(base.encode()).hexdigest())"
+    ; "sha = lambda path: hashlib.sha256(path.encode()).hexdigest()"
+    ; "folder = os.path.dirname(os.path.dirname(os.path.realpath(os.getcwd())))"
+    ; "assert os.path.dirname(folder) == \
+       os.path.join(os.path.realpath(sys.argv[1]), 'official-clients'), folder"
+    ; "base = next(root for root, _, _ in os.walk(os.path.realpath(sys.argv[3])) \
+       if sha(root) == os.path.basename(folder))"
     ; "workspace = os.path.join(folder, 'acp-workspaces', 'guest')"
     ; "os.makedirs(workspace, mode=0o700, exist_ok=True)"
     ; "open(os.path.join(workspace, 'state'), 'w').write('x')"
@@ -75,7 +81,7 @@ let plant =
     ]
 ;;
 
-let fixture_script ?(check_fork=false) ~config_dir ~cwd_marker turn =
+let fixture_script ?(check_fork=false) ~config_dir ~base_path ~cwd_marker turn =
   let path = Filename.temp_file "masc-guest-walk-claude-" ".sh" in
   let lines =
     [ "#!/bin/sh"
@@ -113,6 +119,8 @@ let fixture_script ?(check_fork=false) ~config_dir ~cwd_marker turn =
       ^ shell_quote config_dir
       ^ " "
       ^ shell_quote cwd_marker
+      ^ " "
+      ^ shell_quote base_path
     ; "emit() { printf '%s\\n' \"$1\" | sed \"s/__SESSION__/$session/g\"; }"
     ]
     @ (match turn with
@@ -291,13 +299,16 @@ let run_walk
 ;;
 
 (* A host, a config directory, and a fake CLI that makes the walk's config
-   folder and then does [turn]. [f] gets the paths and the marker. *)
+   folder and then does [turn]. [f] gets the paths and the marker. The config
+   directory is the user's MASC config directory for the test, the one the
+   Claude Code adapter makes its Keeper folder under. *)
 let with_walk_fixture ?(check_fork=false) turn f =
   with_temp_dir "masc-guest-walk-host-" (fun base_path ->
-    with_temp_dir "masc-guest-walk-config-" (fun config_dir ->
+    Masc_test_deps.with_user_config_dir (fun config_dir ->
+      Fs_compat.mkdir_p config_dir;
       with_temp_dir "masc-guest-walk-marks-" (fun marks ->
         let cwd_marker = Filename.concat marks "cwd" in
-        let cli_path = fixture_script ~check_fork ~config_dir ~cwd_marker turn in
+        let cli_path = fixture_script ~check_fork ~config_dir ~base_path ~cwd_marker turn in
         Fun.protect
           ~finally:(fun () -> Sys.remove cli_path)
           (fun () -> f ~base_path ~config_dir ~cwd_marker ~cli_path))))
@@ -483,7 +494,7 @@ let test_fork_has_its_own_input_and_no_parent_files () =
           Out_channel.with_open_bin runtime_path (fun ch -> output_string ch (claude_runtime_toml command));
           match Runtime.init_default ~config_path:runtime_path with Ok () -> () | Error why -> fail why in
         let changed = ref false in
-        let other = fixture_script ~config_dir ~cwd_marker:(cwd_marker ^ ".other") Exit_before_initialize in
+        let other = fixture_script ~config_dir ~base_path ~cwd_marker:(cwd_marker ^ ".other") Exit_before_initialize in
         Fun.protect ~finally:(fun () -> Sys.remove other; publish cli_path) (fun () ->
           let replace_binding () =
             if exists cwd_marker && not !changed then (publish other; changed := true);

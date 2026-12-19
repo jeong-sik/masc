@@ -484,7 +484,10 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                 the probe measures the runtime a real turn would get rather
                 than a lenient stand-in. The call is bounded
                 ([within_probe_bound]), which a keeper turn is not after
-                admission. Otherwise only [system_prompt] differs, and since
+                admission. The probe runs in the base path, where a keeper
+                turn runs in its own folder ([Keeper_native_cwd]); the probe
+                grants no built-in tool, so the folder changes nothing it can
+                read. Otherwise only [system_prompt] differs, and since
                 #33072 it differs by more than the keeper's text being absent:
                 [None] omits [--system-prompt], so the probe's own prompt sits
                 behind Claude Code's built-in one rather than being the whole

@@ -1199,12 +1199,37 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           (Runtime_execution.own_tools_closed
              (Runtime_execution.own_tools ~measured:None (Claude_code config)))
     in
+    (* Claude Code reads without asking inside its cwd and, under
+       [--permission-mode dontAsk], refuses a read outside it. The base path
+       holds the server's own files under [.masc], so the cwd is the Keeper's
+       own folder, as for Codex and ACP (#39314, #39444).
+       RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.1, §3.1. *)
+    let* sandbox_profile =
+      match required_native_posture with
+      | Some _ -> Ok None
+      | None ->
+        let* defaults =
+          Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+            ~base_path keeper_name
+          |> Result.map_error (fun error ->
+            config_error ~field:"keeper.sandbox_profile"
+              (Keeper_types_profile.keeper_toml_load_error_to_string error))
+        in
+        Ok defaults.sandbox_profile
+    in
+    let* native_cwd =
+      Keeper_native_cwd.resolve ~config_dir:(Env_config_core.masc_config_dir_opt ())
+        ~base_path ~keeper_name ~sandbox_profile Keeper_native_cwd.Claude_code
+      |> Result.map_error (config_error ~field:"claude_code.native_workspace")
+    in
     let* () = on_guidance_prepared () in
-    (* Before the plan is read; see the same note in keeper_codex_runtime.ml. *)
+    (* Before the plan is read; see the same note in keeper_codex_runtime.ml.
+       Claude Code keeps a session under the folder it ran in, so the folder
+       enters the digest: a session from another folder is not resumed. *)
     let tool_surface_sha256 =
       Session_store.tool_surface_sha256
         ?account_home:(Some (Runtime_official_account.home (Runtime_account_access.account account)))
-        ~native_posture tools
+        ~native_cwd ~native_posture tools
     in
     let* () = match official_client_continuation with
       | None -> Ok ()
@@ -1333,7 +1358,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let process_config : Runtime_claude_code.config =
       { cli_path = config.cli_path
       ; mcp_servers
-      ; cwd = base_path
+      ; cwd = native_cwd
       ; model = config.model
       ; native = native_posture
       ; system_prompt = None
@@ -1347,7 +1372,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     in
     let process_mgr = (Posix_spawn_process_mgr.foreground_mgr ~clock
       ~grace_seconds:Process_eio.child_exit_grace_seconds) in
-    let process_cwd = Eio.Path.(Eio.Stdenv.fs env / base_path) in
+    let process_cwd = Eio.Path.(Eio.Stdenv.fs env / native_cwd) in
     let* admitted_subscription =
       match
         Runtime_claude_code.probe_subscription

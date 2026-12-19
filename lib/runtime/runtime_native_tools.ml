@@ -319,3 +319,19 @@ let claude_code_tools_arg ~mcp_resources posture =
 ;;
 
 let claude_setting_sources_arg = "--setting-sources="
+
+(* [--setting-sources=] loads no settings file, so the one setting a Keeper
+   launch needs comes inline. With it Claude Code refuses a file-tool read
+   outside its working directory in every permission mode, a read through a
+   symbolic link whose target lies outside included, and a [Glob] or [Grep]
+   aimed outside. Measured 2026-12-19 on 2.1.353 against a loopback stand-in
+   model, the inline value applying with no settings source loaded
+   (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.1). It holds even
+   if a later change pre-approves a read tool by its bare name, which reads
+   any path. *)
+let claude_code_read_boundary_settings_args =
+  [ "--settings"
+  ; Yojson.Safe.to_string
+      (`Assoc [ "permissions", `Assoc [ "blockReadsOutsideWorkingDirectories", `Bool true ] ])
+  ]
+;;

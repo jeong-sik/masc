@@ -1,7 +1,8 @@
 (* masc.operator_quiz Flow, the OCaml form of addons/operator-quiz/quiz_flow.py
    (test_operator_quiz_flow.py): recovery after a restart or a bad log, read
    results missing a field, results read in pieces, the other record kinds,
-   input refusals, the frame, and the binding a quiz without lessons takes. *)
+   input refusals, the frame, the binding a quiz without lessons takes, and
+   verdicts by key (the Grading class of the Python test). *)
 
 open Operator_quiz_fake_host
 module R = Q.Parts.Response
@@ -277,6 +278,52 @@ let a_binding_with_lesson_sources_is_refused () =
       refused [];
       refused [ "sources", `List []; "since", `Float 1. ] ]
 
+(* -- Verdicts by key and the attempts of an item. -- *)
+
+module Event = Q.Event
+module Grading = Q.Grading
+
+let question = [ "question_id", `String "q1"; "header", `String "h"; "prompt", `String "p"; "mode", `String "multi";
+                 "free_text", `Assoc [ "kind", `String "choices_only" ]; "choices", `List [] ]
+
+let posed ?(session_id = "s1") key =
+  { Event.Posed.session_id; ask_id = session_id ^ "-ask"; question_id = "q1"; item_id = "i-1"; topic = "t";
+    question; key = Q.Parts.Key.Choices key; sources = [] }
+
+let opened session_id =
+  let grant = ok "grant" (Addon_records.Grant.of_json (`Assoc [ "source_id", `String "board"; "kind", `String "board"; "paths", `List [] ])) in
+  Event.Session_opened { session_id; action_request_id = "act-" ^ session_id; questions = 1; grants = [ grant ];
+                         language = "ko"; opened_at = 0. }
+
+let answered ?(session_id = "s1") response at =
+  Event.Answer_received { ask_id = session_id ^ "-ask"; answers = [ { question_id = "q1"; response } ];
+                          responder = []; answered_at = at }
+
+let by_key posed response = Grading.verdict_name (ok "verdict" (Grading.by_key posed response))
+
+let a_choice_is_right_only_with_the_exact_key_set () =
+  let multi = posed [ "a"; "b" ] in
+  check_strings "verdicts" [ "correct"; "incorrect"; "incorrect" ]
+    (List.map (fun ids -> by_key multi (R.Chose ids)) [ [ "b"; "a" ]; [ "a" ]; [ "a"; "b"; "c" ] ])
+
+let written_text_waits_and_a_skip_is_a_miss () =
+  check_strings "verdicts" [ "awaiting_judgment"; "skipped" ]
+    [ by_key (posed [ "a" ]) (R.Wrote "facts"); by_key (posed [ "a" ]) R.Skipped ];
+  let sessions = ok "fold" (Q.Session.fold [ opened "s1"; Event.Posed (posed [ "a" ]); answered R.Skipped 1. ]) in
+  let item = one "items" (ok "items" (Grading.items sessions)) in
+  Alcotest.(check bool) "open debt" true (Grading.open_debt item)
+
+let an_item_keeps_its_attempts_in_answer_order () =
+  let events = List.concat (List.mapi (fun n (choice, at) ->
+      let session_id = Printf.sprintf "s%d" n in
+      [ opened session_id; Event.Posed (posed ~session_id [ "a" ]); answered ~session_id (R.Chose [ choice ]) at ])
+      [ ("b", 1.); ("a", 2.); ("a", 3.) ]) in
+  let item = one "items" (ok "items" (Grading.items (ok "fold" (Q.Session.fold events)))) in
+  check_strings "attempts" [ "incorrect"; "correct"; "correct" ]
+    (List.map (fun (attempt : Grading.attempt) -> Grading.verdict_name attempt.verdict) item.attempts);
+  check_strings "streak and debt" [ "2"; "false" ]
+    [ string_of_int (Grading.correct_streak item); string_of_bool (Grading.open_debt item) ]
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_flow_results" [
@@ -310,4 +357,9 @@ let () =
         the_author_request_reads_back_only_the_newest_pages_that_fit;
     ];
     "binding", [ Alcotest.test_case "lesson sources are refused" `Quick a_binding_with_lesson_sources_is_refused ];
+    "verdicts", [
+      Alcotest.test_case "a choice is right only with the exact key set" `Quick a_choice_is_right_only_with_the_exact_key_set;
+      Alcotest.test_case "written text waits and a skip is a miss" `Quick written_text_waits_and_a_skip_is_a_miss;
+      Alcotest.test_case "an item keeps its attempts in answer order" `Quick an_item_keeps_its_attempts_in_answer_order;
+    ];
   ]

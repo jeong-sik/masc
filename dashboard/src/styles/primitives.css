@@ -417,6 +417,47 @@
   }
 }
 
+/* A phone dives into the detail the way a message list opens a thread: the list needs no
+   switch, and the detail keeps one way back, named after the list. */
+.ap-shell[data-mobile="true"] .md-split[data-pane="master"][data-rows-open-detail] {
+  row-gap: 0;
+}
+
+.ap-shell[data-mobile="true"] .md-split[data-pane="master"][data-rows-open-detail] > .md-switch,
+.ap-shell[data-mobile="true"] .md-split[data-pane="detail"] > .md-switch > .md-switch-btn + .md-switch-btn {
+  display: none;
+}
+
+.ap-shell[data-mobile="true"] .md-split[data-pane="detail"] > .md-switch {
+  display: flex;
+  border: none;
+  background: transparent;
+}
+
+.ap-shell[data-mobile="true"] .md-split[data-pane="detail"] > .md-switch > .md-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--mobile-touch-target-min);
+  padding-inline: var(--sp-2);
+  background: transparent;
+  box-shadow: none;
+  color: var(--fg-1);
+  font-size: var(--fs-16);
+  font-weight: 500;
+}
+
+/* The back chevron, drawn as two borders so the page loads no image for it. */
+.ap-shell[data-mobile="true"] .md-split[data-pane="detail"] > .md-switch > .md-switch-btn::before {
+  content: '';
+  flex: none;
+  width: 0.55em;
+  height: 0.55em;
+  border-bottom: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
 /* ── QuickPeekDrawer (480px read-only inspector; push >=1440px, overlay <1280px) ── */
 .qpeek-backdrop {
   position: fixed;

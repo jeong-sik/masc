@@ -5,3 +5,6 @@ module Time = Signal_time
 module Secret = Signal_secret
 module Payload = Signal_payload
 module Sender = Signal_sender
+module Wol = Signal_wol
+module Osc = Signal_osc
+module Udp_payload = Signal_udp_payload

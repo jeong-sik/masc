@@ -469,8 +469,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const channelSelection: ChannelSelection = !canMatchChannels ? 'none' : !canMatchWebhooks ? 'only'
     : filters.services?.some(isChannel) || pickedScopes.some(s => s.channel) ? 'mixed' : 'none'
   useLayoutEffect(() => {
-    onSelection?.({ keepers: filters.keepers, services: filters.services }, channelSelection)
-  }, [filters.keepers, filters.services, channelSelection, onSelection])
+    onSelection?.({ keepers: filters.keepers, services: filters.services, period: filters.period }, channelSelection)
+  }, [filters.keepers, filters.services, filters.period, channelSelection, onSelection])
   // Successful inbound receipts have their own operation. A rejection is a
   // separate operation and must remain selectable under the problems view.
   const successfulOnly = filters.outcome === 'succeeded' || filters.tool === 'receipt:webhook_in'

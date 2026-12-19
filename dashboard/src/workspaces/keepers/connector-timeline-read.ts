@@ -70,7 +70,9 @@ export async function readConnectorCalls(
           // 'stale' reports only the age of this Keeper's newest row; rows the log
           // lost arrive as 'coverage_gap'. Age alone does not make a read partial.
           const warning = retained ? '이전 조회 기록' : health === 'coverage_gap' ? '기록 공백' : undefined
-          page = { name, rows: connectorCalls(source, entries), full: entries.length >= limit, warning }
+          // A period read says itself whether the period held more rows.
+          const full = response.value.window ? response.value.window.truncated : entries.length >= limit
+          page = { name, rows: connectorCalls(source, entries), full, warning }
         }
       } catch {
         // One unreadable tail cannot make a healthy Keeper's rows disappear.

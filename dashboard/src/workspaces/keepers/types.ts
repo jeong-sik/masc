@@ -505,6 +505,8 @@ export interface KeeperToolCallsData extends KeeperToolSource {
   readonly keeper: string
   readonly count: number
   readonly entries: readonly KeeperToolCallEntry[]
+  // Present when a period was asked: whether the period held more rows than came back.
+  readonly window?: { readonly truncated: boolean }
 }
 
 export interface KeeperToolStatsData extends KeeperToolSource {

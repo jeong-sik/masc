@@ -103,6 +103,7 @@ function network(options: {
   const calls: string[] = []
   const limits: number[] = []
   const originals: string[] = []
+  const periods: string[] = []
   const instance = { id: 'one' }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
@@ -149,6 +150,16 @@ function network(options: {
       limits.push(Number(url.searchParams.get('limit')))
       if (options.hold) await options.hold
       if (keeper === 'offline') return Response.json({ error: 'unavailable' }, { status: 503 })
+      const from = url.searchParams.get('from')
+      const until = url.searchParams.get('until')
+      if (from !== null && until !== null) {
+        // A period read answers only the period's rows and says whether it cut any.
+        periods.push(`${keeper}:${from}-${until}`)
+        return Response.json({ keeper, health: 'ok', window: { truncated: false }, entries: [
+          { record_kind: 'tool_call', keeper, tool: 'github_get_pr_info', ts: Number(from) + 1,
+            execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
+        ] })
+      }
       return Response.json({
         keeper, health: 'ok', entries: [
           { record_kind: 'tool_call', keeper, tool: 'github_get_pr_info', ts: keeper === 'studio' ? 300 : 100,
@@ -169,7 +180,7 @@ function network(options: {
     }
     return Response.json({ keepers: [], rows: [], messages: [], has_more: false })
   }))
-  return { calls, originals, instance, limits }
+  return { calls, originals, instance, limits, periods }
 }
 
 describe('Keeper workspace connector timeline', () => {
@@ -205,7 +216,7 @@ describe('Keeper workspace connector timeline', () => {
   }
 
   it('narrows the timeline to the Keeper and period a summary names', async () => {
-    network({ extra: summaryAnswer })
+    const { periods } = network({ extra: summaryAnswer })
     resetRouterForTests('/keepers?view=connectors')
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
@@ -213,10 +224,14 @@ describe('Keeper workspace connector timeline', () => {
     const studio = await view.findByRole('button', { name: 'studio' })
     expect(studio.closest('.as-keeper')).not.toBeNull()
     fireEvent.click(studio)
-    // The rows are stamped in 1970; the summary counted the last hour.
     const period = await view.findByRole('button', { name: /~ .+ 필터 해제$/ })
     expect(view.getByRole('button', { name: 'studio 필터 해제' })).toBeTruthy()
-    await waitFor(() => expect(view.queryByText('#1 · studio revision')).toBeNull())
+    // The newest rows are stamped in 1970; the summary counted the last hour.
+    // The period's own row comes from a period read, not from those rows.
+    await waitFor(() => expect(periods.some(read => read.startsWith('studio:'))).toBe(true))
+    const [from, until] = periods.find(read => read.startsWith('studio:'))!.slice('studio:'.length).split('-').map(Number)
+    expect(until! - from!).toBe(3600)
+    expect(await view.findByText('#1 · studio revision')).toBeTruthy()
     fireEvent.click(period)
     expect(await view.findByText('#1 · studio revision')).toBeTruthy()
   })

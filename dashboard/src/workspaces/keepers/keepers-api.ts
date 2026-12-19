@@ -3969,9 +3969,11 @@ function decodeToolSource(raw: Record<string, unknown>): KeeperToolSource {
 
 export function fetchKeeperToolCallsApi(
   keeper: string, limit = 50, signal?: AbortSignal, scope: 'single' | 'workspace' = 'single',
+  period?: { readonly from: number; readonly until: number },
 ): Promise<Result<KeeperToolCallsData, ApiError>> {
+  const bounds = period ? `&from=${period.from}&until=${period.until}` : ''
   return apiGet<KeeperToolCallsData>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?limit=${limit}`,
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?limit=${limit}${bounds}`,
     {
       signal,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
@@ -4020,11 +4022,17 @@ export function fetchKeeperToolCallsApi(
             output: item.output,
           })
         }
+        // A server that does not read periods answers its recent list without
+        // a window. Those rows are not the period's.
+        const window = isRecord(rec.window) && typeof rec.window.truncated === 'boolean'
+          ? { truncated: rec.window.truncated } : undefined
+        if (period && !window) throw new Error('도구 호출 응답이 기간을 읽지 않았습니다.')
         return {
           keeper: asStr(rec.keeper) ?? keeper,
           count: asNum(rec.count) ?? entries.length,
           ...decodeToolSource(rec),
           entries,
+          ...(window && { window }),
         }
       },
     },

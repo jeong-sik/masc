@@ -302,8 +302,10 @@ export interface TimelineFilters {
   readonly oldest?: boolean
   // Instants in seconds, from inclusive and until exclusive: the period a
   // summary counted. The saved view does not keep it.
-  readonly period?: { readonly from: number; readonly until: number }
+  readonly period?: TimelinePeriod
 }
+
+export interface TimelinePeriod { readonly from: number; readonly until: number }
 
 export function newestFirst(a: TimelineRow, b: TimelineRow) {
   if (!a.instant || !b.instant) return Number(!!b.instant) - Number(!!a.instant)

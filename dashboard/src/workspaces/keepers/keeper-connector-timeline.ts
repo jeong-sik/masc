@@ -13,14 +13,14 @@ import { useConnectorPatchActivity } from './connector-patch-activity'
 import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
 import { useConnectorChanges, type ConnectorChanges } from './connector-change-feed'
 import { ConnectorTimeline } from './connector-timeline'
-import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelinePeriod, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
 import { useReceiptHistory, useTimelineActivity, type ChannelSelection } from './connector-activity-read'
 import { isActivityId } from './external-activity'
 import { canAccessKeeperPrivateContent, isOperatorKeeper, isSignedInAccountMember, keeperOwnershipKey, type SignedInAccountSession } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
-import type { KeeperListing } from './keepers-api'
+import { fetchKeeperToolCallsApi, type KeeperListing } from './keepers-api'
 import type { KeeperRosterItem } from './types'
 
 const setup = createPreloadableLazy(() => import('./connector-setup').then(m => m.ConnectorSetup))
@@ -162,6 +162,8 @@ interface Request {
   readonly scope: string
   readonly sources: readonly TimelineSource[]
   readonly limit: number
+  // A summary period is read from the server, not filtered from the newest rows.
+  readonly period?: TimelinePeriod
 }
 
 interface HistoryRead {
@@ -269,7 +271,7 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   // Discard detached results before rendering. An attachment change replaces
   // just the tool reader. A switch or turn update keeps the current window.
   if (read.scope !== props.toolScope) {
-    setRead({ scope: props.toolScope, sources: props.sources, limit: read.limit })
+    setRead({ scope: props.toolScope, sources: props.sources, limit: read.limit, period: read.period })
     setHistory(null)
   }
   const sources = read.sources
@@ -280,6 +282,7 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   const onSelection = useCallback((filters: TimelineFilters, channels: ChannelSelection) => {
     selection.current = filters
     setChannelSelection(channels)
+    setRead(current => current.period === filters.period ? current : { ...current, period: filters.period })
   }, [])
   const render = useCallback((row: TimelineCall) => pageReader && html`
     <${KeeperToolCallInspector} entry=${row.entry} keeperName=${row.source.name}
@@ -288,13 +291,18 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   useEffect(() => {
     const ctrl = new AbortController()
     const reader = timelinePageReader(ctrl.signal)
+    const period = read.period
+    const readCalls = period
+      ? (name: string, limit?: number, signal?: AbortSignal, scope?: 'single' | 'workspace') =>
+        fetchKeeperToolCallsApi(name, limit, signal, scope, period)
+      : undefined
     void readConnectorCalls(sources, read.limit, ctrl.signal, page => {
       if (ctrl.signal.aborted) return
       setHistory(previous => ({
         request: read, reader,
         pages: new Map(previous?.reader === reader ? previous.pages : undefined).set(page.name, page),
       }))
-    }, undefined, () => selection.current, summaries ? readPersonalCalls : undefined)
+    }, readCalls, () => selection.current, summaries ? readPersonalCalls : undefined)
     return () => ctrl.abort()
   }, [sources, read, summaries])
   const all = useMemo(() => sources.flatMap(source => {

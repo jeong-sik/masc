@@ -63,3 +63,16 @@ val writer_label : writer -> string
 (** [principal], or the standing in snake case: [linked_person], [guest],
     [stranger], [bot], [web], [addon_outside], [workspace_file], [unknown].
     The [writer] field of a read result carries it (§3.9). *)
+
+val identity_to_json : identity -> Yojson.Safe.t
+(** The stored form of an identity: an object whose [kind] names the
+    constructor ([slack_account], [discord_account], [masc_person],
+    [operator_console], [bot_app], [web_domain], [addon_output], [workspace],
+    [unknown]) with the constructor's fields. A Slack account whose workspace
+    is not known has [team] [null]. *)
+
+val identity_of_json : Yojson.Safe.t -> (identity, string) result
+(** The inverse of {!identity_to_json}. An unknown [kind], a missing field or
+    a person id {!Authz_types.User_id.of_string} refuses is an error, never
+    [Unknown_writer]: a row that does not decode is not a row that says it
+    does not know. *)

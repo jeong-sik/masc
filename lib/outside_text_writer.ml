@@ -107,3 +107,71 @@ let writer_label = function
   | Standing Laws.Workspace_file -> "workspace_file"
   | Standing Laws.Unknown -> "unknown"
 ;;
+
+let identity_to_json : identity -> Yojson.Safe.t = function
+  | Laws.Slack_account (team, user) ->
+    let team = match team with Some team -> `String team | None -> `Null in
+    `Assoc [ "kind", `String "slack_account"; "team", team; "user", `String user ]
+  | Laws.Discord_account user ->
+    `Assoc [ "kind", `String "discord_account"; "user", `String user ]
+  | Laws.Masc_person person ->
+    `Assoc
+      [ "kind", `String "masc_person"
+      ; "person", `String (Authz_types.User_id.to_string person)
+      ]
+  | Laws.Operator_console -> `Assoc [ "kind", `String "operator_console" ]
+  | Laws.Bot_app app -> `Assoc [ "kind", `String "bot_app"; "app", `String app ]
+  | Laws.Web_domain domain -> `Assoc [ "kind", `String "web_domain"; "domain", `String domain ]
+  | Laws.Addon_output (package, output) ->
+    `Assoc
+      [ "kind", `String "addon_output"; "package", `String package; "output", `String output ]
+  | Laws.Workspace -> `Assoc [ "kind", `String "workspace" ]
+  | Laws.Unknown_writer -> `Assoc [ "kind", `String "unknown" ]
+;;
+
+let identity_of_json (json : Yojson.Safe.t) : (identity, string) result =
+  let ( let* ) = Result.bind in
+  match json with
+  | `Assoc fields ->
+    let text name =
+      match List.assoc_opt name fields with
+      | Some (`String value) -> Ok value
+      | Some
+          ( `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null )
+      | None ->
+        Error (Printf.sprintf "writer identity needs a string %s" name)
+    in
+    let* kind = text "kind" in
+    (match kind with
+     | "slack_account" ->
+       let* user = text "user" in
+       (match List.assoc_opt "team" fields with
+        | Some (`String team) -> Ok (Laws.Slack_account (Some team, user))
+        | Some `Null -> Ok (Laws.Slack_account (None, user))
+        | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _) | None ->
+          Error "writer identity needs a team, a string or null")
+     | "discord_account" ->
+       let* user = text "user" in
+       Ok (Laws.Discord_account user)
+     | "masc_person" ->
+       let* person = text "person" in
+       (match Authz_types.User_id.of_string person with
+        | Ok person -> Ok (Laws.Masc_person person)
+        | Error error -> Error ("writer identity person: " ^ Authz_id.error_to_string error))
+     | "operator_console" -> Ok Laws.Operator_console
+     | "bot_app" ->
+       let* app = text "app" in
+       Ok (Laws.Bot_app app)
+     | "web_domain" ->
+       let* domain = text "domain" in
+       Ok (Laws.Web_domain domain)
+     | "addon_output" ->
+       let* package = text "package" in
+       let* output = text "output" in
+       Ok (Laws.Addon_output (package, output))
+     | "workspace" -> Ok Laws.Workspace
+     | "unknown" -> Ok Laws.Unknown_writer
+     | other -> Error ("unknown writer identity kind: " ^ other))
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+    Error "writer identity must be an object"
+;;

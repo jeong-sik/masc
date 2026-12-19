@@ -16,7 +16,11 @@ type error =
   | Removal_unconfirmed of Keeper_checkpoint_store.undecodable_removal_error
 
 type history =
-  | Emptied of { cleared_message_count : int; checkpoint_found : bool }
+  | Emptied of { cleared_message_count : int; kept_message_count : int; checkpoint_found : bool }
+      (** [kept_message_count] counts the System messages a clear that
+          preserves them keeps. They can hold retained tool results and
+          working-state summaries, so a clear that keeps any does not end what
+          the session has read ({!Keeper_session_record}). *)
   | Removed of { checkpoint_path : string;
                  undecodable : Keeper_checkpoint_store.checkpoint_load_error }
 

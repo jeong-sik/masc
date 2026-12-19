@@ -5952,6 +5952,7 @@
 (include stanzas/test_webhook_protocol.inc)
 (include stanzas/test_keeper_fork_account_seat.inc)
 (include stanzas/test_keeper_tool_effect.inc)
+(include stanzas/test_keeper_session_record.inc)
 
 (test
  (name test_patchbay_lamp_watch)

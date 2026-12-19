@@ -684,6 +684,38 @@ let turn_fragment_store =
   }
 ;;
 
+let session_record_store =
+  { store = "keeper session records"
+  ; on_refusal =
+      "a session record that does not decode reads as not recorded: every \
+       outward call of that session is judged without knowing who wrote what \
+       it read"
+  ; scan =
+      (fun ~base_path ->
+         let root = Keeper_fs.session_store_path_for_base_path base_path in
+         let* directories = store_directories root in
+         Ok
+           (List.fold_left
+              (fun report session_dir ->
+                 let path = Keeper_session_record.path ~session_dir in
+                 match Keeper_session_record.read_lines ~session_dir with
+                 | Error detail -> count_row report (Error (path ^ ": " ^ detail))
+                 | Ok lines ->
+                   List.fold_left
+                     (fun report (line, decoded) ->
+                        match decoded with
+                        | Ok (_ : Keeper_session_record.line) -> count_row report (Ok ())
+                        | Error detail ->
+                          count_row
+                            report
+                            (Error (Printf.sprintf "%s line %d: %s" path line detail)))
+                     report
+                     lines)
+              empty_report
+              directories))
+  }
+;;
+
 let memory_os_events_store =
   { store = "keeper memory OS events"
   ; on_refusal =
@@ -1079,6 +1111,7 @@ module Id = struct
     | Turn_log
     | Memory_log
     | Turn_fragments
+    | Session_records
     | Memory_os_events
     | Keeper_event_queue
     | Keeper_chat_transcripts
@@ -1128,6 +1161,7 @@ let reader : Id.t -> reader = function
   | Id.Turn_log -> Preflight_only turn_log_store
   | Id.Memory_log -> Preflight_only memory_log_store
   | Id.Turn_fragments -> Preflight_only turn_fragment_store
+  | Id.Session_records -> Preflight_only session_record_store
   | Id.Memory_os_events -> Preflight_only memory_os_events_store
   | Id.Keeper_event_queue -> Refuse_boot (Refusing.Event_queue, event_queue_store)
   | Id.Keeper_chat_transcripts -> Preflight_only keeper_chat_transcript_store

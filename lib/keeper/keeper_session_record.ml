@@ -1,0 +1,165 @@
+module Laws = Outside_text_laws
+
+type line =
+  | Started
+  | Entered of Outside_text_writer.identity list
+
+let file_name = "session-record.jsonl"
+let path ~session_dir = Filename.concat session_dir file_name
+
+let line_to_json = function
+  | Entered writers ->
+    `Assoc
+      [ "kind", `String "entered"
+      ; "writers", `List (List.map Outside_text_writer.identity_to_json writers)
+      ]
+  | Started -> `Assoc [ "kind", `String "started" ]
+;;
+
+let writers_of_json items =
+  List.fold_right
+    (fun item acc ->
+       match acc, Outside_text_writer.identity_of_json item with
+       | Ok writers, Ok writer -> Ok (writer :: writers)
+       | (Error _ as error), (Ok _ | Error _) -> error
+       | Ok _, Error error -> Error error)
+    items
+    (Ok [])
+;;
+
+let line_of_json : Yojson.Safe.t -> (line, string) result = function
+  | `Assoc fields ->
+    (match List.assoc_opt "kind" fields, List.assoc_opt "writers" fields with
+     | Some (`String "entered"), Some (`List items) ->
+       Result.map (fun writers -> Entered writers) (writers_of_json items)
+     | Some (`String "started"), None -> Ok Started
+     | Some (`String "entered"), (Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) | None) ->
+       Error "an entered line needs a writers list"
+     | Some (`String "started"), Some (_ : Yojson.Safe.t) ->
+       Error "a started line has no writers"
+     | Some (`String other), (_ : Yojson.Safe.t option) ->
+       Error ("unknown session record line kind: " ^ other)
+     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null), (_ : Yojson.Safe.t option)
+     | None, (_ : Yojson.Safe.t option) ->
+       Error "a session record line needs a string kind")
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+    Error "a session record line must be an object"
+;;
+
+let decode text =
+  match Yojson.Safe.from_string text with
+  | json -> line_of_json json
+  | exception Yojson.Json_error message -> Error ("not JSON: " ^ message)
+;;
+
+(* The durable append takes a row with its newline and refuses any other
+   suffix. *)
+let row line = Yojson.Safe.to_string (line_to_json line) ^ "\n"
+
+let append_settled ~path outcome =
+  let settled cleanup_failure =
+    Log.Keeper.warn
+      "session record line committed; descriptor settlement failed path=%s: %s"
+      path
+      (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
+  in
+  match outcome with
+  | Fs_compat.Private_file_succeeded () -> Ok ()
+  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = (); cleanup_failure } ->
+    settled cleanup_failure;
+    Ok ()
+  | Fs_compat.Private_file_failed error ->
+    Error (Fs_compat.private_jsonl_append_error_to_string error)
+  | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
+    Error
+      (Printf.sprintf
+         "%s; descriptor settlement also failed: %s"
+         (Fs_compat.private_jsonl_append_error_to_string error)
+         (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure))
+;;
+
+let not_written ~path detail =
+  Printf.sprintf "session record not written path=%s: %s" path detail
+;;
+
+(* The file is named by the configured session path, as the readers name it:
+   Fs_compat keys its in-process file mutex by that spelling. *)
+(* Directory creation and the descriptor body can raise; a caller gets the
+   failure as a value, since a line not written is its answer to act on. *)
+let append ~session_dir line =
+  let path = path ~session_dir in
+  match
+    Keeper_checkpoint_store.with_session_lock ~session_dir (fun (_ : string) ->
+      append_settled ~path (Fs_compat.append_private_jsonl_durable_locked_result path (row line)))
+  with
+  | Error detail | Ok (Error detail) -> Error (not_written ~path detail)
+  | Ok (Ok ()) -> Ok ()
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> Error (not_written ~path (Printexc.to_string exn))
+;;
+
+(* Bytes past the last newline are an append that never returned: its text
+   did not enter the session ({!append}), and the next append cuts them. *)
+let numbered rows =
+  match List.rev (String.split_on_char '\n' rows) with
+  | [] -> []
+  | (_after_last_newline : string) :: reversed ->
+    List.mapi (fun index text -> index + 1, decode text) (List.rev reversed)
+;;
+
+let read_lines ~session_dir =
+  let path = path ~session_dir in
+  let of_rows = function
+    | Fs_compat.Private_jsonl_rows.Rows_missing -> Ok []
+    | Fs_compat.Private_jsonl_rows.Rows_present
+        { rows; rows_end = (_ : int); end_offset = (_ : int) } ->
+      Ok (numbered rows)
+  in
+  let settled cleanup_failure =
+    Log.Keeper.warn
+      "session record read; descriptor settlement failed path=%s: %s"
+      path
+      (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
+  in
+  let unreadable error =
+    Error
+      (Printf.sprintf
+         "session record unreadable path=%s: %s"
+         path
+         (Fs_compat.Private_jsonl_rows.error_to_string error))
+  in
+  match Fs_compat.read_private_jsonl_rows_locked_result path with
+  | Fs_compat.Private_file_succeeded rows -> of_rows rows
+  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value; cleanup_failure } ->
+    settled cleanup_failure;
+    of_rows value
+  | Fs_compat.Private_file_failed error -> unreadable error
+  | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
+    settled cleanup_failure;
+    unreadable error
+;;
+
+let event = function
+  | Started -> Laws.New_session
+  | Entered writers -> Laws.Entered writers
+;;
+
+let record ~session_dir =
+  match read_lines ~session_dir with
+  | Error (_ : string) -> Laws.Unrecorded
+  | Ok lines ->
+    let rec events acc = function
+      | [] -> Some (List.rev acc)
+      | ((_ : int), Ok line) :: rest -> events (event line :: acc) rest
+      | ((_ : int), Error (_ : string)) :: (_ : (int * (line, string) result) list) -> None
+    in
+    (match lines with
+     | ((_ : int), Ok Started) :: (_ : (int * (line, string) result) list) ->
+       (match events [] lines with
+        | Some events -> Laws.Recorded (Laws.session_run [] events)
+        | None -> Laws.Unrecorded)
+     | []
+     | ((_ : int), (Ok (Entered (_ : Outside_text_writer.identity list)) | Error (_ : string)))
+       :: (_ : (int * (line, string) result) list) ->
+       Laws.Unrecorded)
+;;

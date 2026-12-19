@@ -2911,6 +2911,7 @@ type KeeperFailedTurns {
   turns: [KeeperFailedTurn!]!
   unreadableRows: Int!
   failedRowsWithoutCause: Int!
+  pulseFailedTurns: Int!
   knownSince: [KeeperFailedTurnsKnownSince!]!
   hiddenKeepers: Int!
 }

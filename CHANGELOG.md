@@ -33,6 +33,44 @@
   release does not know the new `shell` notice. On each one it reads every
   read it follows again, and the TUI also lists the name once among its
   incidents (#60748).
+- A server that used the shared app installs one Slack app per Keeper to reach
+  Slack again. Delete `<base>/.masc/connectors/slack/shared_credentials.toml`:
+  masc no longer reads it, but it still holds live tokens, so Keeper secret
+  redaction keeps masking it (#60624).
+- The operator quiz now runs on the host as `masc-addon-worker
+  operator-quiz`, and the server carries the package. A container
+  installation cannot change runtime under the same installation id: the
+  server refuses it with "Persistent state belongs to a different runtime;
+  use a new installation id". Before installing the new masc, answer the
+  open quiz questions, `export` the log if you want it kept, and delete the
+  old declaration (keep its volume). After installing it (the old server
+  does not know `package = "operator-quiz"`), write a new declaration with
+  a new `id`, `package = "operator-quiz"` and
+  `operator_authority = true`, run `masc carried-addon-setup --declared`,
+  and rename the `runtime.addon_exact_lanes` tables and the Schedule's
+  `installation_id` to the new id. The new installation starts empty; the
+  old volume's state is not moved (#60773).
+- A declaration whose `manifest_path` points at the repository's quiz
+  source stops attaching once the new source is pulled, so delete it
+  before that pull. A declaration that points at a copied
+  Python package keeps running that copy. To go back, restore the old
+  declaration; the old volume is untouched (#60773).
+- The Signal Triggers Add-on now runs on `masc-addon-worker
+  signal-triggers`, and the server carries the package. A declaration whose
+  `manifest_path` points at a copied Python package (for example
+  `packages/signal-triggers-0.1.0/lane.toml` with `server.py` and
+  `protocol.py` beside it) keeps running that copy. A declaration whose
+  `manifest_path` points at the repository's
+  `addons/signal-triggers/lane.toml` now runs `masc-addon-worker` found on
+  `PATH`. To move to the carried package, replace the `manifest_path` line
+  with `package = "signal-triggers"` and run
+  `masc carried-addon-setup --declared`. The installation id, its bindings
+  and its signing keys stay as they are. To go back, restore the old
+  `manifest_path` line (#60774).
+- The first turn of each Claude Code Keeper after the upgrade starts a new client conversation; the Keeper's history stays in MASC (#60798).
+- A Claude Code Keeper's built-in tools no longer read files in the base path; the Keeper reads them through MASC tools such as Execute in its Docker sandbox (#60798).
+- A Claude Code Keeper turn does not start when the user's MASC config directory lies inside the base path, as Codex and ACP Keeper turns already behave (#60798).
+- A Claude Code turn waiting at an approval Gate during the upgrade ends as unresumable (#60798).
 
 ### Known issues
 
@@ -59,6 +97,39 @@
   `<state>/trpg-table/log.jsonl` of earlier packages. An upgraded Add-on starts
   with no campaign; the old log stays where it was. The package revision is
   0.6.0 (#60686).
+- Before upgrading, delete `<base>/.masc/keepers/<keeper>/slack-guests/inbox.jsonl`
+  for a Keeper that took guest messages through the shared app. Left in place,
+  that Keeper refuses every new guest message, and its load error names this
+  file and the row's `app` member (#60624).
+- A fork started through the shared app stops its Keeper's fork records and
+  waiting forks from being read; the error names the fork and the Keeper, and
+  other Keepers read on. With masc stopped, delete only those forks from
+  `<base>/.masc/keeper-forks.sqlite3` with `sqlite3`, leaving every other fork
+  (#60624):
+  ```sql
+  CREATE TEMP TABLE unread AS SELECT ticket FROM forks
+   WHERE json_extract(input,'$[9][0]')='dialogue'
+     AND json_extract(input,'$[9][1][0][0][0]')='slack'
+     AND json_extract(input,'$[9][1][0][0][3]') IS NOT 'dedicated';
+  DELETE FROM fork_events WHERE ticket IN unread;
+  DELETE FROM fork_live WHERE ticket IN unread;
+  DELETE FROM forks WHERE ticket IN unread;
+  ```
+- Add-on exact request records under `lane-addons/exact-requests/` hold a
+  version 2 walk receipt; version 3 refuses to read them, so stored requests
+  fail to load until `validate-stores` removes them. Removing a record that was
+  already answered lets the consumer ask again, which sends to a provider a
+  second time; only an operator triggers this (#60737).
+- A `trpg-table` ruleset file names what a campaign scores (`points`), and a
+  campaign's log keeps the whole ruleset it opened with, so the Add-on no
+  longer reads a campaign folder opened by package 0.6.0. A ruleset an
+  operator added under the package's `rulesets/` needs `points` too. The
+  package revision is 0.7.0 (#60752).
+- A `trpg-table` scene now carries the choices it offers and a declaration
+  the number of the choice it takes, and a scene's question and hit-point
+  `effects` are gone, so the Add-on no longer reads a campaign folder opened by
+  package 0.7.0. Move `<state>/trpg-table/campaigns` aside before upgrading.
+  The package revision is 0.8.0 (#60754).
 
 ### Added
 
@@ -92,6 +163,65 @@
 - Numeric settings read in their unit beside the box (300 → 「5분」, 52428800 → 「50 MiB」). A value that rounds to a whole larger unit reads in it (59.999 seconds → 「1분」, 1048575 bytes → 「1 MiB」). An interval draws how often it runs now and after the edit, in the widest of one minute, one hour or one day that keeps at most 60 ticks, from what the server will use after the save. When removing a key hands the field to an environment variable whose value the dashboard cannot see, only the current rate is drawn and the variable is named, on the field and on the save preview card. A number gets a slider with the default marked when it holds a value, both bounds are closed, its unit is not bytes, KiB or a plain number such as a port, and the range is at most 1000 times its default (or its value when it has no default). A drag snaps to a power-of-ten grid, a move that lands on the value already there stages nothing, and the thumb stands at the value the field holds. The dashboard rejects a number unit or range it cannot read instead of treating the range as open; such a schema fails to load, and the settings screen shows the load error instead of its fields (#60710).
 - Operators add a Codex or Claude Code account they just signed in to through a client row: `GET /api/v1/setup/host-accounts/models/<integration>` lists the client's catalog models, and `POST /api/v1/setup/host-accounts/add` with `{login_id, models}` appends one provider and one runtime per chosen model to runtime.toml, the first model as that provider's wizard default. Only a finished, authenticated login of the caller with a registered account folder is accepted. Lanes, the default runtime and Keeper assignments stay as they were. An account folder runtime.toml already declares, or model tables a removed account left behind, answer 409 (#60727).
 - Settings → Providers & Models has "+ Claude Code 계정" and "+ Codex 계정" buttons. One press signs a new account in, then lists the client's catalog models as checkboxes; "추가" adds the account to runtime.toml with the chosen models and reloads the list. A client row's login button now reads "계정 추가". A failed model read keeps the picker open with "다시 읽기", no other login starts while the picker is open, and a receipt refresh that finds the login complete after the stream dropped opens the picker too (#60729).
+- The general (`base`) Keeper sandbox image installs ImageMagick with `librsvg2-bin`. Inside a rebuilt image a Keeper runs `convert` to move a picture between PNG, JPEG, GIF and WebP, resize it, set quality, and read an SVG into a raster. ImageMagick writes no SVG on this operating system. The packages reach a host after its base image is rebuilt and promoted; they add 108 MB under `/usr` on arm64 (#60751).
+- `keeper_artifact_transfer` says that `materialize` takes the sha256 of any stored blob, including the `sha256=` value of a `[masc:blob ...]` marker, and that an SVG must be saved as a raster image before `attach`. Both were already true (#60751).
+- Operators list and remove the Codex and Claude Code account folders no
+  provider runs on. `GET /api/v1/setup/host-accounts/unused` lists each
+  folder under `official-clients` that no provider's `account-home`,
+  `CODEX_HOME` or `CLAUDE_CONFIG_DIR` names, newest first.
+  `POST /api/v1/setup/host-accounts/unused/remove` with
+  `{client, account_id}` removes one. A folder a provider declares, or one a
+  login is running on, answers 409. The setup registry forgets the folder's
+  references; runtime.toml is not written, and a keychain entry Claude Code
+  made for the folder stays (#60786).
+- `POST /api/v1/setup/host-accounts/unused/check` asks an unused folder's
+  official client whether an account is signed in there.
+  `POST /api/v1/setup/host-accounts/unused/add` with
+  `{client, account_id, models}` adds a signed-in folder the way
+  `host-accounts/add` adds a login; a folder with no account signed in
+  answers 409. Both additions answer 409 for a folder removed after the
+  request was read (#60787).
+- Settings → Providers & Models lists the account folders no provider
+  uses, below the host provider cards. Each has a sign-in check, an add
+  button that opens the model picker, and a remove button that asks once
+  before it removes the folder (#60788).
+- Each ended `trpg-table` campaign has a tally counted from its log alone:
+  its score by the ruleset's `points`, the rounds it closed, the checks that
+  succeeded, the characters still standing and whether the next campaign
+  opens. Whether the next campaign opens is compared with the proved
+  `proofs/trpg_campaigns` model (#60752).
+- The operator's **Then** action changes what follows the campaign being
+  played. `trpg_table` answers the last five campaigns' tallies and
+  `opens_next`, and the `trpg/campaigns` rows and `campaigns` output show one
+  line a campaign on **Lanes → Add-ons** (#60752).
+- The `trpg-table` screen shows an ended campaign's tally under its ending in
+  the last frame, so a replay shows it too. The page lists the campaigns, the
+  last first, and opens an ended one by its number (`/?campaign=<n>`) to
+  replay it; **Export** takes the campaign to export (#60753).
+- A `trpg-table` scene offers two to four choices, each with an ability, a
+  difficulty, the goal steps a success gains and the danger steps and hit
+  points a failure costs. The Add-on works out a round from the choices and
+  the dice, compared with the proved `proofs/trpg_rules` round model; the goal
+  track filling meets the goal, the danger track filling misses it, and the
+  narration then writes one epilogue. Rows and the screen show the choices,
+  both tracks, each round's result and the epilogue (#60754).
+- A `trpg-table` campaign may end with `then = design`: the next campaign
+  opens from a scenario designer's proposal. `trpg_design` proposes the next
+  campaign's premise, goal and a difficulty that narrows a ruleset, with why;
+  `trpg_design_note` notes what the latest proposal is at odds with; and
+  `trpg_open` takes `design` to open from a proposal. Proposals and notes stay
+  in `<state>/trpg-table/designs/log.jsonl`, the `trpg/design` and
+  `trpg/design-notes` rows and `design` and `design_notes` outputs wake each
+  side, and `trpg_table` answers the next campaign's designs. The next
+  number and whether it opens from a design are compared with the proved
+  `proofs/trpg_campaigns` model (#60756).
+- The TRPG preset seats a scenario designer: the `campaigns`, `design` and
+  `design_notes` outputs wake the game master and the designer, who agree the
+  next campaign's difficulty from the ended one's tally, campaign after
+  campaign. The game master closes a round only on the party's idle wake.
+  The `trpg-table` screen names the proposal a campaign opened from, and the
+  live page says whether the next campaign waits for a design and lists its
+  proposals and notes (#60757).
 
 ### Changed
 
@@ -171,6 +301,81 @@
   `runtime_resolved`, and no longer on each Shell build. Pulse reads the
   Shell again on `shell`, and no longer on each Keeper, task or goal event.
   The TUI reads the Shell again on `shell` (#60748).
+- The Slack connection check always names a Keeper app and is not offered when
+  no Keeper app exists. The Slack status and tile read only the Keeper apps
+  (#60625).
+- Under `user_only:<slack_user_id>`, a Keeper's Slack app starts a turn for an `app_mention` only when that person wrote it. Before, anyone's channel mention started a turn: Slack sends a channel mention both as a `message`, which the policy held to that person, and as an `app_mention`, which it did not. Another person's mention is still recorded for the Keeper, as before (#60668).
+- The HITL auto-judge lane walks its HTTP and CLI slots as one list in the
+  declared order, as Board attention does. It binds the approval queue right
+  before calling each slot and unbinds when it moves on; a bind or record
+  failure stops the walk for both kinds. An approval a person settles during
+  the walk ends as resolved instead of rejected. The lane settles as resting
+  only when every walked slot stopped for its own account's reasons (#60736).
+- Lane Add-on exact requests walk the lane's HTTP and CLI slots as one list.
+  The walk receipt (version 3) records the declared slots, the slots excluded
+  by size, one ordered list of steps (including slots passed as resting or
+  full) and the ending (#60737).
+- A conversation request whose HTTP answer falls outside the schema now ends
+  as invalid output instead of staying open for a CLI slot that cannot take a
+  conversation (#60737).
+- The Librarian's working-context pass walks its HTTP and CLI slots as one
+  list. A free CLI slot is now called when the HTTP slots are resting or full,
+  instead of always after them. A failed run records the last slot actually
+  asked, and a walk that reached only a CLI slot counts as an outward effect.
+  The one-shot walk over CLI slots alone is removed (#60739).
+- DOS and MSX machines: `masc_dos_restore` and `masc_msx_restore` without a
+  slot list the saved checkpoints newest first, at most `limit` rows a page
+  (default 50, up to 200). When more remain the answer carries
+  `next_cursor`; pass it back as `cursor` for the next page. A bare call no
+  longer answers with every checkpoint at once (#60765).
+- The `prefix` argument added to `masc_dos_restore` and `masc_msx_restore`
+  earlier in this release cycle does not ship: the paged listing above
+  replaces it (#60741).
+- Settings number fields counted in bytes, kibibytes or seconds get a unit
+  picker (B–TiB, 초–일). The box starts in the largest unit the value reads
+  in exactly, so 268435456 bytes show as 256 MiB, and a number typed there is
+  stored in the field's own unit: 128 MiB stores 134217728 bytes. Text the
+  field does not take keeps the unit it was typed in, and the error says
+  whether it is no number, too large, or not a whole count (#60767).
+- Dashboard: a phone held on its side (a screen whose short side is 500px or less) gets the phone layout, and phone CSS reads the shell's data-mobile mark instead of its own width query, checked by `pnpm check:phone-media`; the phone shell, tab bar, More sheet, side drawer and toasts keep clear of the left and right safe-area insets (#60772)
+- The operator quiz binding has one shape: `sources` is always empty and
+  `since` is refused as an unsupported field before the worker starts
+  (#60773).
+- The server carries the `signal-triggers` package, written without
+  `--host-packages`. The Patchbay drawer and the trigger wizard write
+  `package = "signal-triggers"` or `package = "webhook"` for a new module
+  instead of asking for, or looking up, a package path (#60774).
+- A release install (`masc carried-addon-setup --declared`) now writes the
+  four packages `masc-addon-worker` runs (`webhook`, `camera`,
+  `operator-quiz`, `signal-triggers`) whether or not a declaration names
+  them. A webhook or signal module made in the Dashboard used to be refused
+  with "…is not installed … masc carried-addon-setup writes it" until a
+  declaration named the package and setup ran again; it is now accepted.
+  Candle Appraiser and the DOS and MSX packages are still written only when
+  declared (#60774).
+- A rested turn is written to the decision log as `outcome = "rested"` instead of `error`, and every failed or rested turn writes a closed `failure_cause` chosen from its typed error. The Pulse seed counts a rest as a rest after a restart, and model metrics count a rest as neither a success nor an error, so lane error counts drop by the number of rests (#60777).
+- Dashboard: on a phone the Keeper list puts search, sort (a native select) and create in one row and moves the Keeper count into the search placeholder, so the first Keeper starts 106px higher (#60779)
+- The settings summary shows each lane as one line with its default or spare mark, Keeper count and candidate count; opening a line shows the candidate order, and the default route starts open (#60780).
+- A change card's "server restart required" badge sits right after the field name at its own width, and a long changed value in the summary stays on one line with an ellipsis (#60780).
+- The Work schedule tab, the Keeper schedule card and a Task's verification
+  list read again on the server's `scheduled_automation`, `keeper_queue` and
+  `verification_requests` notices. A dropped stream no longer locks the
+  schedule card's change buttons. The card and the schedule tab read again
+  when the stream comes back and may be behind (#60782).
+- A ```flowchart, ```sankey, ```venn, ```radar, ```treemap or ```quadrant fence is now a diagram in stored Keeper chat and in the TUI, as it already was in the dashboard: the server, the TUI and the dashboard read one list of diagram fence names, `dashboard/src/lib/diagram-fence-tags.json` (#60784).
+- Dashboard: on a phone the command palette runs between the safe-area insets and draws no key hints, and the More sheet drops its Command Palette item, which the top bar search button already opens (#60792)
+- Dashboard: on a phone the settings summary's changed-value names and lane rows reach the 44px touch floor (#60795)
+- `trpg_turn` takes a choice's number (`option`) and what the Keeper does
+  (`intent`) instead of an ability, and the TRPG preset's party instructions
+  say so; the operator's seat picks a choice when it answers (#60754).
+- The `trpg-table` basic ruleset's goal and danger tracks are 10 long instead
+  of 6, so a designer has longer campaigns to narrow from; a campaign already
+  open keeps the ruleset it opened with. `trpg_design` requires the ruleset
+  it narrows (#60757).
+- A `trpg-table` campaign that ends broken logs only its cause, no longer the
+  host's words: an `ended` line with a `detail` is refused, and a new cause,
+  `narration_answer_unkeepable`, says a narration and the line refusing it
+  both outgrew the replies. The screen says each cause in words (#60778).
 
 ### Fixed
 
@@ -234,6 +439,48 @@
   reconcile finds a changed declaration, or a declaration file that newly
   fails or stops failing to load; before, it kept showing the old add-ons
   until another patchbay notice (#60726).
+- The lookup of a channel's name, made before a Slack event is acknowledged, now gives up after the same 2 seconds as a reaction's reads and keeps the channel id. Before, it had no time limit, so a slow answer could pass the 3 seconds Slack waits for the acknowledgement, and Slack sent the event again (#60668).
+- An exact-lane walk no longer passes busy seated slots as full when a later
+  slot fails before it takes a seat (a target whose credentials fail, a CLI
+  slot with no runtime or no published seats). The walk still visits that
+  slot and records its failure, then waits for a busy slot's seat. Before, a
+  Board attention lane of `[busy A, keyless B]` failed on B and ended without
+  asking A (#60735).
+- A conversation request that CLI slots cannot take no longer picks a free
+  CLI seat and then fails as unfit while every HTTP seat is full; it waits in
+  line for an HTTP seat. The resting check and the size skip count only slots
+  that can take the request, so an unfit CLI slot no longer keeps it open
+  (#60737).
+- Keeper chat: with broadcasts hidden, the dashboard asks `GET /chat/history/page?broadcasts=hidden`, and the server fills the page with rows other than fleet broadcasts that name no Keeper (reading at most 400 rows) and reports how many it left out in `omitted_broadcasts`. A quiet Keeper no longer opens on an empty chat when its newest rows are all broadcasts (#60761)
+- The Work tab's planning Task list reads again when a Goal changes. Before,
+  a Goal change alone left it as it was (#60782).
+- Removing a Codex or Claude Code account from runtime.toml also removes
+  the model tables only that account's bindings name. Adding the same
+  account folder again no longer answers 409 for tables it left behind. A
+  model table another provider's binding names stays (#60785).
+- An open patchbay now reads its group lamps again when a member's phase,
+  turn or event queue moves its lamp; before, it kept showing the old lamps
+  until another patchbay notice (#60793).
+- A Pulse attention group that left the queue and later groups rows again starts closed, like any new group, instead of reopening as it was left (#60794).
+- The dashboard's declared-lane list and lane editor now show an exact
+  lane's `cli_slots` after its HTTP `slots`, in walk order, each tagged HTTP
+  or CLI with its runtime standing. Before, the list read only `slots`, so
+  `verifier_exact` looked like a lane of one slot while four CLI slots sat
+  behind it. The editor shows the CLI slots read-only and a save still
+  leaves `cli_slots` as written (#60669).
+- A logged line that `json.loads` raises a plain `ValueError` on (an integer
+  of more than 4300 digits) or a `RecursionError` on (nesting deeper than its
+  stack) is read as a line that is not JSON, where it used to stop the
+  Add-on worker that read it as it started (#60757).
+- Every `trpg-table` write is measured before it is written, with each end
+  that may follow it: the rows, an action's reply, `trpg_table` for every
+  seat and the host's requests stay within `max_reply_bytes`. An answer that
+  does not fit is written as a shorter line, or the campaign ends on its end
+  alone, where an operator's long answer used to make `trpg_table` outgrow
+  the frame and a campaign could not be ended or opened again (#60778).
+- The `trpg-table` screen's row says why the screen is unavailable in one of
+  four sentences; the system's error goes to the worker's stderr (#60778).
+- A Claude Code Keeper turn runs in the Keeper's own folder under the user's MASC config directory instead of the base path, pre-approves no built-in read tool, and launches with Claude Code's `blockReadsOutsideWorkingDirectories` setting, so its built-in tools no longer read files outside that folder (#60798).
 
 ### Documentation
 
@@ -333,6 +580,13 @@
   judgement which admitted a Codex client, and `own_tools_closed`, which asks
   the Rocq-extracted `admits_walk`. `walk_hook` is extracted with it. Every
   caller passes no judgement yet, so no runtime answers differently (#60750).
+- The Lane action receipt takes its next state, and the answer to a repeated request, from the module Rocq extracts from `proofs/lane_action`; the stored receipts, their detail text and the errors a caller sees are unchanged (#60762).
+- The Codex walk RFC now has a walk's home share the account's login through
+  symbolic links to `auth.json` and `auth.lock` instead of a copy, adds a
+  tenth admission condition that measures it with a made-up login, splits
+  layer 3 into 3a and 3b, and leaves the task completion reviewer's turn off
+  Codex until that question is decided. Comments at the Codex call site and in
+  two runtime interfaces follow; no runtime behavior changes (#60776).
 
 ### Removed
 
@@ -360,6 +614,33 @@
 - The Python camera worker (`addons/camera/{server,preview,local,changes}.py`)
   and `addons/tests/test_camera.py` are gone; `test_camera_worker` covers
   their cases (#60705).
+- Slack reaches a Keeper only through the Keeper's own app
+  (`<base>/.masc/connectors/slack/apps/<keeper>.toml`). The shared Slack app is
+  gone: masc no longer reads `shared_credentials.toml`, `SLACK_APP_TOKEN` or
+  `SLACK_BOT_TOKEN`, keeps no Slack binding or direct-message rows, and runs no
+  Slack poll lane (#60624).
+- Binding or unbinding a Slack channel answers HTTP 400. GraphQL drops
+  `GateConnector.directMessages`, `GateConnectorGateway.appTokenPresent`,
+  `GateConnectorSlackApp.kind`, `remainingChannels`, `remainingDirectMessages`
+  and `CHANNEL_AND_DIRECT_MESSAGES`, and returns `bindings`, `bindingShape` and
+  `botTokenPresent` as null for Slack. The Keeper Slack app save takes only
+  `keeper_name`, `app_token` and `bot_token`, and a Slack connection check names
+  a Keeper (#60624).
+- The dashboard shows Slack as Keeper apps only. Settings keeps the Slack
+  status, manifest, on/off switch, trigger policy and a read-only list of
+  Keeper apps; the shared token form, the shared channel and direct-message
+  rows and the audit tab are gone (#60625).
+- The Keeper Slack bot save sends only `keeper_name`, `app_token` and
+  `bot_token`. The Tools tab and the TUI bind form offer binding only for
+  connectors that keep binding rows, so Slack is never offered for binding or
+  unbinding (#60625).
+- The operator lesson Add-on (`addons/operator-lesson/`), its guide and
+  example, and the quiz's lesson-following branch (#60773).
+- The Python operator quiz worker, its Dockerfile and its Python tests
+  (#60773).
+- The Python signal-triggers worker (`addons/signal-triggers/server.py`) and
+  its stdio test are gone; `test_signal_triggers_worker` covers its answers.
+  The operator's bridges (`bridge.py`, `hub.py`) are unchanged (#60774).
 
 ## [0.86.0] - 2026-12-18
 

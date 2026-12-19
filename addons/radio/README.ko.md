@@ -1663,6 +1663,11 @@ ffprobe 가 없거나 시간 안에 끝나지 않아 길이를 재지 못한 책
 `/`와 `/player.js`에서 `site`, `/on-air`에서 `origin`이면 됩니다.
 송출기의 화면으로 돌아가려면 옵션을 빼고 수신기만 다시 시작하세요.
 
+워커를 게시해도 이미 떠 있는 수신기는 바뀌지 않습니다. 수신기는 방송 일정을 읽을 때마다 자기 화면과 불러온 라디오 모듈을 워커에 알립니다.
+워커는 그 값을 자기 패키지와 비교합니다. Add-on readings 의 **Public receiver page**·**Public receiver code** 가
+`same`, `different`, `unseen` 으로 보이고, 마지막 보고에서 지난 초도 같이 보입니다.
+`different` 면 청취자가 마지막 게시본을 받지 못하고 있습니다. 수신기 release 를 바꾸고 수신기만 다시 시작하세요.
+
 ### 라디오를 빼거나 잠시 쉴 때
 
 MASC만 설치하려면 `scripts/install-radio.py`를 실행하지 않아도 됩니다.

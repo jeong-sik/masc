@@ -87,6 +87,7 @@ from news_wire import (FEEDS, active_sources, article_for_sources, news_loop, no
 from patchbay_signal import NotSent, ReceiptMismatch, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import after_send, closed, requests, tool_description, tool_result
+from receiver_version import ReceiverWatch, site_digest
 from script_desk import AUTHORED_GUIDANCE, Verdict
 from studio_editor import MAX_WIRE_INT, ReviewMode, Verdict as StudioVerdict
 from studio_desk import (
@@ -939,8 +940,10 @@ class RadioWorker:
         *,
         hub: BroadcastHub | None = None,
         max_reply_bytes: int = 524288,
+        receiver: ReceiverWatch | None = None,
     ):
         self.store = store
+        self.receiver = receiver
         self.config = config
         self.search = search
         self.air = air
@@ -1107,6 +1110,8 @@ class RadioWorker:
             for r in self.store.listeners.station_hours(first=last, last=last):
                 reading.update(listeners_last_hour_low=r.low, listeners_last_hour_high=r.high,
                                listeners_last_hour_average=round(r.average, 1))
+        if self.receiver is not None:
+            reading.update(self.receiver.fields(now))
         return {
             "rows": [{
                 "id": stable_id(NAME, int(now), reading),
@@ -4048,17 +4053,22 @@ async def run_station(args, sock):
         reading_revision = await reload_readings(air, args.data_dir, None)
         if decide := getattr(args, "decide", None):
             air.shadow = ClockShadow(Decider(decide), args.state_dir)
-        # Bind the installed media capabilities before reconciling any reviewed excerpts.
-        worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes)
-        air.reconcile_on_boot()
-
+        receiver = None
         if args.web_port:
             try:
-                from web import start_web_servers
+                from web import site_files, start_web_servers
             except ModuleNotFoundError as exc:
                 if exc.name in ("web", "aiohttp"):
                     raise RuntimeError("Embedded web receiver requires web.py and aiohttp") from exc
                 raise
+            # A public receiver reports its page and code with each schedule poll.
+            receiver = ReceiverWatch(HERE, site=site_digest(site_files()))
+        # Bind the installed media capabilities before reconciling any reviewed excerpts.
+        worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes,
+                             receiver=receiver)
+        air.reconcile_on_boot()
+
+        if args.web_port:
             agent_auth = AgentAuthenticator(args.agent_clients) if args.agent_clients else None
             web_shutdown = await start_web_servers(
                 store, config, search, air,
@@ -4069,6 +4079,7 @@ async def run_station(args, sock):
                 agent_auth=agent_auth,
                 apple_token_file=args.apple_music_token_file,
                 spotify=spotify,
+                receiver=receiver,
             )
 
         tasks = [

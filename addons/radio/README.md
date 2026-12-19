@@ -3158,6 +3158,14 @@ live service. Verify playback after a reload. To resume forwarding the
 station's page, remove the option and restart only the receiver. Keep the
 previous release available for rollback.
 
+A worker publish does not change a running receiver. The receiver reports its
+page and the radio modules it loaded with each schedule poll, and the
+worker compares them with its own package. The add-on's readings show
+**Public receiver page** and **Public receiver code** as `same`,
+`different` or `unseen`, with the seconds since the last report. `different`
+means listeners are not getting what the last publish shipped. Update the
+receiver release and restart only the receiver.
+
 1. Leave the existing tunnel in place during staging. Check the
    new loopback port using the station's public Host header. Compare
    `/station`, `/on-air`, the current audio range and the channel list.

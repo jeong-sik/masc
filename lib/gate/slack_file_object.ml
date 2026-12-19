@@ -12,6 +12,7 @@ type t =
   ; if_access : access option
   ; if_url_private : string option
   ; if_url_private_download : string option
+  ; if_preview_url : string option
   }
 
 let access_of_string = function
@@ -32,6 +33,10 @@ let non_blank_string_field key item =
   | Some _ | None -> None
 ;;
 
+(* Slack's thumbnail fields, largest first: [thumb_N] is at most N pixels on
+   its longest side. *)
+let preview_fields = [ "thumb_1024"; "thumb_960"; "thumb_720"; "thumb_480"; "thumb_360" ]
+
 let decode item =
   Option.map
     (fun if_id ->
@@ -49,6 +54,8 @@ let decode item =
        ; if_access = Option.map access_of_string (string_field "file_access" item)
        ; if_url_private = non_blank_string_field "url_private" item
        ; if_url_private_download = non_blank_string_field "url_private_download" item
+       ; if_preview_url =
+           List.find_map (fun key -> non_blank_string_field key item) preview_fields
        })
     (string_field "id" item)
 ;;

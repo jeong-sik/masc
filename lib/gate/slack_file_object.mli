@@ -21,6 +21,10 @@ type t =
   ; if_access : access option
   ; if_url_private : string option
   ; if_url_private_download : string option
+  ; if_preview_url : string option
+      (** The largest thumbnail Slack made ([thumb_1024] down to
+          [thumb_360]). Slack does not document its image format; whoever
+          reads it judges the bytes. *)
   }
 
 val decode : Yojson.Safe.t -> t option

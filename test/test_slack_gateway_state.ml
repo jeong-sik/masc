@@ -808,7 +808,7 @@ let test_file_only_message_is_not_blank () =
           ; if_permalink = Some "https://x.slack.com/files/F1"
           ; if_access = Some S.Visible
           ; if_url_private = None
-          ; if_url_private_download = None
+          ; if_url_private_download = None; if_preview_url = None
           }
         ]
   in
@@ -829,7 +829,7 @@ let test_unnamed_file_still_says_something () =
           ; if_permalink = None
           ; if_access = None
           ; if_url_private = None
-          ; if_url_private_download = None
+          ; if_url_private_download = None; if_preview_url = None
           }
         ]
   in
@@ -850,7 +850,7 @@ let test_connect_file_says_only_its_id_came () =
           ; if_permalink = None
           ; if_access = Some S.Check_file_info
           ; if_url_private = None
-          ; if_url_private_download = None
+          ; if_url_private_download = None; if_preview_url = None
           }
         ]
   in
@@ -868,7 +868,7 @@ let test_file_caption_keeps_paragraphs () =
   let files =
     [ { S.if_id = "F1"; if_name = Some "notes.txt"; if_mimetype = None
       ; if_size = None; if_permalink = None; if_access = None
-      ; if_url_private = None; if_url_private_download = None } ]
+      ; if_url_private = None; if_url_private_download = None; if_preview_url = None } ]
   in
   check string "caption and file boundary" (text ^ "\n[file] notes.txt")
     (S.text_with_files ~text ~files);

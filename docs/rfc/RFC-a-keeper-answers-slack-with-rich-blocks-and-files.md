@@ -292,6 +292,12 @@ seed 는 그 seed 가 쓰는 값 종류가 생기는 층에서 넣는다. 값 �
   - **`200 text/html` 로그인 리다이렉트 무조건 거절**: Slack 내려받기(`Slack_rest_client.download_private_file`, `slack_rest_client.ml:825-830`)는 이벤트 메타데이터의 `mimetype` 이나 파일 이름(`.csv`·`.txt` 등)보다 실제 HTTP 응답의 `Content-Type` 헤더를 먼저 본다. `files:read` 누락 등으로 HTTP `200 text/html` 로그인 페이지가 오면 파일 이름과 무관하게 무조건 거절하고 `Text` 로 저장하지 않는다.
   - **`looks_like_forbidden_active_content` 와의 상호작용**: `Text` 수락 전에도 기존 `looks_like_forbidden_active_content`(`attachment_store.ml:203-229`, 선행 UTF-8 BOM 제거 뒤 앞 512바이트 시작이 `<svg`·`<!doctype html`·`<html`·`<script` 이거나 `<?xml` 안에 `<svg` 포함)를 무조건 적용한다(fail-closed). 일반 `.md`·`.csv`·`.json`·소스 파일은 통과하지만, 맨 앞이 활성 HTML/SVG 마크업으로 시작하는 파일은 `.md`·`.txt` 이름이어도 `Forbidden_mime` 으로 거절한다. HTTP 로 서빙할 때도 `Text` 첨부는 비실행 `text/plain; charset=utf-8` 과 기존 `X-Content-Type-Options: nosniff`·`Content-Security-Policy: default-src 'none'; sandbox`(`server_routes_http_routes_attachments.ml:26-34`)를 유지한다.
 - **`Text` reader 출력 상한과 sandbox 경계(층 5a)**: 저장소는 비동영상 파일을 20 MiB 까지 보관하지만, `Keeper_media_reading` 의 `Text` reader 는 최대 20 MiB 원문을 턴 컨텍스트에 그대로 넣지 않는다. 턴 컨텍스트·직렬화 폭발을 막는 자원 경계(헌법 `budget_gate` 예외의 안전·자원 경계)로 인라인 출력 상한 **`max_inline_text_bytes = 256 KiB`** 를 층 5a 에서 확정한다. 256 KiB 이하는 원문을 돌려주고, 256 KiB 를 넘는 `Text` 첨부는 잘라 내지 않고 `Output_too_large`(`Document_renderer.Output_too_large` 와 같은 거절 계열, `keeper_media_reading.ml:248`)로 인라인 읽기를 거절한다. 파일은 저장소에 남기고 턴 입력에는 파일 이름·크기·`attachment_id`·`Output_too_large` 이유를 싣는다. 이 경계를 넘는 대형 CSV·로그와 미지원 파일(`zip` 등)의 sandbox 전달 여부는 §8 에서 따로 정한다.
+- 소리(mp3·wav·ogg·m4a·webm 소리)는 오디오 첨부로 넘긴다. 소리를 받는 모델은 그대로 듣고, 못 받는 모델은 `Keeper_media_reading` 의 STT reader 가 쓴 글을 읽는다. 메시지의 소리는 저장소 상한(20 MiB)을 함께 나눈다.
+- 동영상(mp4·webm·mov)은 동영상 첨부로 저장한다. 모델에는 대시보드 업로드처럼 바이트 대신 파일 이름·형식·첨부 ID·포스터 주소를 적은 글이 간다. 메시지의 동영상은 저장소 동영상 상한(50 MiB)을 함께 나눈다.
+- 한 메시지의 파일은 내려받기 마감 하나를 함께 쓴다. 동영상 하나가 그 시간을 다 쓸 수 있으므로 나머지 파일을 먼저, 소리를 그다음, 동영상을 마지막에 읽는다. 같은 종류끼리는 올린 순서를 지킨다.
+- MIDI 는 모델도 STT 도 읽지 않으므로 내려받지 않는다.
+- HEIC·HEIF 사진(휴대폰 카메라 형식)은 저장소가 읽지 않는다. 그래서 `files.info` 로 Slack 이 만든 미리보기(`thumb_1024` 부터 `thumb_360` 까지 가장 큰 것)를 받아 이미지로 넘긴다. Slack 은 미리보기 형식을 문서로 정하지 않았으므로 바이트가 모델이 받는 이미지일 때만 넘기고, 아니면 「미리보기 없음」을 한 줄 남긴다.
+- Slack 이 선언한 형식과 바이트가 다르면(예: `video/mp4` 로 왔는데 영상 트랙이 없는 소리) 저장소가 `Mime_mismatch` 로 거절하고, 그 이유를 한 줄 남긴다.
 - 그 밖(zip, 실행 파일 등)은 내려받지 않는다. 지금처럼 한 줄 메타데이터에 「읽을 수 없는 형식」을 붙인다.
 - 내려받지 못하면 본 것을 그대로 한 줄에 붙인다. HTTP 상태, Slack 로그인 페이지(`200 text/html`)로 돌아간 리다이렉트 같은 것이다. 원인을 짐작해 scope 이름을 대지 않는다.
 

@@ -37,6 +37,7 @@ let failure_name = function
   | Files.Details_unavailable _ -> "Details_unavailable"
   | Files.No_download_url -> "No_download_url"
   | Files.Unreadable_format -> "Unreadable_format"
+  | Files.No_preview_image -> "No_preview_image"
   | Files.Download_failed _ -> "Download_failed"
   | Files.Deadline_exceeded -> "Deadline_exceeded"
   | Files.Login_page -> "Login_page"
@@ -74,7 +75,7 @@ let details answers =
   in
   requests, describe
 
-let described ?name ?mimetype ?size ?url if_id : Slack_file_object.t =
+let described ?name ?mimetype ?size ?url ?preview if_id : Slack_file_object.t =
   { if_id
   ; if_name = name
   ; if_mimetype = mimetype
@@ -83,6 +84,7 @@ let described ?name ?mimetype ?size ?url if_id : Slack_file_object.t =
   ; if_access = Some Slack_file_object.Visible
   ; if_url_private = url
   ; if_url_private_download = None
+  ; if_preview_url = preview
   }
 
 let resolve ?(token = Ok "xoxb-test") ?(describe = snd (details [])) ~download store files =
@@ -128,7 +130,7 @@ let test_files_the_turn_does_not_read_are_not_downloaded () =
   let loaded =
     resolve ~describe ~download store
       [ file ~name:"bundle.zip" ~mimetype:"application/zip" ~url:(url "F1") "F1"
-      ; file ~name:"talk.mp3" ~mimetype:"audio/mpeg" "F2"
+      ; file ~name:"score.mid" ~mimetype:"audio/midi" "F2"
       ]
   in
   check (list pair) "each gets its reason"
@@ -138,6 +140,117 @@ let test_files_the_turn_does_not_read_are_not_downloaded () =
   check int "and files.info was not asked" 0 (List.length !asked)
 
 (* A Slack Connect event carries the file's ID and nothing else. *)
+(* An ID3-tagged MP3, and an MP4 whose brand names video. *)
+let tiny_mp3 = "ID3\x03\x00\x00\x00\x00\x00\x00spoken words"
+
+let tiny_mp4 =
+  "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom" ^ String.make 16 '\x00'
+
+let test_a_sound_and_a_video_are_handed_on () =
+  with_store @@ fun store ->
+  let requests, download =
+    downloads
+      [ url "F1", (tiny_mp3, Some "audio/mpeg"); url "F2", (tiny_mp4, Some "video/mp4") ]
+  in
+  let loaded =
+    resolve ~download store
+      [ file ~name:"memo.mp3" ~mimetype:"audio/mpeg" ~url:(url "F1") "F1"
+      ; file ~name:"clip.mp4" ~mimetype:"video/mp4" ~url:(url "F2") "F2"
+      ]
+  in
+  check (list pair) "nothing failed" [] (failures loaded);
+  (match loaded.files with
+   | [ sound; video ] ->
+     check bool "the sound is audio" true (sound.att_type = Attachment_store.Audio);
+     check string "and keeps its name" "memo.mp3" sound.name;
+     check bool "the video is a video" true (video.att_type = Attachment_store.Video)
+   | _ -> fail "expected a sound and a video");
+  match List.rev !requests with
+  | [ (_, _, sound_max); (_, _, video_max) ] ->
+    check int "a sound is bounded by the store" (Attachment_store.max_bytes ()) sound_max;
+    check int "a video is bounded by the store's video limit"
+      (Attachment_store.max_video_bytes ()) video_max
+  | _ -> fail "expected two requests"
+
+(* What the turn does with the loaded video: the same blocks a dashboard
+   upload gets, where a video is a text reference and never inlined. *)
+let test_a_video_reaches_the_model_as_a_reference () =
+  with_store @@ fun store ->
+  let _, download = downloads [ url "F1", (tiny_mp4, Some "video/mp4") ] in
+  let loaded =
+    resolve ~download store
+      [ file ~name:"clip.mp4" ~mimetype:"video/mp4" ~url:(url "F1") "F1" ]
+  in
+  let blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:loaded.files [] in
+  match
+    Keeper_multimodal_input.to_agent_core_blocks
+      ~base_path:(Attachment_store.base_path store)
+      ~media_store:(Agent_core.History.Memory_store.create ())
+      ~attachments:loaded.files blocks
+  with
+  | Error error -> fail (Keeper_multimodal_input.input_error_to_string error)
+  | Ok [ Agent_core.Types.Text text ] ->
+    check bool "the model reads a reference to the video" true
+      (String.starts_with ~prefix:"[Video attachment: clip.mp4" text)
+  | Ok _ -> fail "expected one text block"
+
+let test_videos_are_read_after_the_other_files () =
+  with_store @@ fun store ->
+  let requests, download =
+    downloads
+      [ url "F1", (tiny_mp4, Some "video/mp4"); url "F2", (tiny_png, Some "image/png") ]
+  in
+  let loaded =
+    resolve ~download store
+      [ file ~name:"clip.mp4" ~mimetype:"video/mp4" ~url:(url "F1") "F1"
+      ; file ~name:"photo.png" ~mimetype:"image/png" ~url:(url "F2") "F2"
+      ]
+  in
+  check (list pair) "nothing failed" [] (failures loaded);
+  check (list string) "the picture is downloaded before the video"
+    [ url "F2"; url "F1" ]
+    (List.rev_map (fun (_, requested, _) -> requested) !requests)
+
+let test_a_heic_picture_is_read_through_slack's_preview () =
+  with_store @@ fun store ->
+  let preview = "https://files.slack.com/files-tmb/T123-F1-abc/img_1024.jpg" in
+  let requests, download = downloads [ preview, (tiny_png, Some "image/png") ] in
+  let asked, describe =
+    details [ "F1", described ~mimetype:"image/heic" ~url:(url "F1") ~preview "F1" ]
+  in
+  let loaded =
+    resolve ~describe ~download store
+      [ file ~name:"IMG_1.HEIC" ~mimetype:"image/heic" ~size:(50 * 1024 * 1024)
+          ~url:(url "F1") "F1"
+      ]
+  in
+  check (list pair) "nothing failed" [] (failures loaded);
+  (match loaded.files with
+   | [ image ] ->
+     check bool "the preview is an image" true (image.att_type = Attachment_store.Image);
+     check string "named as the person named it" "IMG_1.HEIC" image.name
+   | _ -> fail "expected the preview");
+  check (list pair) "files.info is asked for the preview" [ "xoxb-test", "F1" ] !asked;
+  match !requests with
+  | [ (_, requested, max_bytes) ] ->
+    check string "the preview is downloaded, not the HEIC file" preview requested;
+    check int "within what the model takes" (Keeper_vision_tool.max_image_bytes ()) max_bytes
+  | _ -> fail "expected one request"
+
+let test_a_heic_picture_without_a_preview_is_named () =
+  with_store @@ fun store ->
+  let requests, download = downloads [] in
+  let _, describe =
+    details [ "F1", described ~mimetype:"image/heif" ~url:(url "F1") "F1" ]
+  in
+  let loaded =
+    resolve ~describe ~download store
+      [ file ~name:"IMG_2.HEIF" ~mimetype:"image/heif" ~url:(url "F1") "F1" ]
+  in
+  check (list pair) "the missing preview is named" [ "F1", "No_preview_image" ]
+    (failures loaded);
+  check int "nothing is downloaded" 0 (List.length !requests)
+
 let test_a_withheld_file_is_read_through_files_info () =
   with_store @@ fun store ->
   let requests, download =
@@ -267,6 +380,16 @@ let () =
             test_an_image_and_a_text_file_are_handed_on
         ; test_case "files the turn does not read are not downloaded" `Quick
             test_files_the_turn_does_not_read_are_not_downloaded
+        ; test_case "a sound and a video are handed on" `Quick
+            test_a_sound_and_a_video_are_handed_on
+        ; test_case "a video reaches the model as a reference" `Quick
+            test_a_video_reaches_the_model_as_a_reference
+        ; test_case "videos are read after the other files" `Quick
+            test_videos_are_read_after_the_other_files
+        ; test_case "a HEIC picture is read through Slack's preview" `Quick
+            test_a_heic_picture_is_read_through_slack's_preview
+        ; test_case "a HEIC picture without a preview is named" `Quick
+            test_a_heic_picture_without_a_preview_is_named
         ; test_case "a withheld file is read through files.info" `Quick
             test_a_withheld_file_is_read_through_files_info
         ; test_case "files.info decides what a withheld file is" `Quick

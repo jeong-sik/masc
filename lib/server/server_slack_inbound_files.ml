@@ -6,6 +6,7 @@ type failure =
   | Details_unavailable of string
   | No_download_url
   | Unreadable_format
+  | No_preview_image
   | Download_failed of string
   | Deadline_exceeded
   | Login_page
@@ -18,7 +19,8 @@ let reason = function
   | Token_unavailable detail -> "no Slack token for this channel: " ^ detail
   | Details_unavailable detail -> "Slack did not give the file's details: " ^ detail
   | No_download_url -> "Slack sent no download URL"
-  | Unreadable_format -> "not an image, document or text file"
+  | Unreadable_format -> "not an image, document, text, sound or video file the turn reads"
+  | No_preview_image -> "a HEIC/HEIF picture, and Slack gave no preview image of it the model reads"
   | Download_failed detail -> "download failed: " ^ detail
   | Deadline_exceeded -> "the turn's download time ran out"
   | Over_message_budget { size = Some size; left } ->
@@ -52,18 +54,63 @@ let slack_file_of_object (file : Slack_file_object.t) : Payload.slack_file =
   }
 ;;
 
+(* What a message's files may still take, counted as they are kept. Its
+   images share what the model takes ([vision.max_image_bytes]), as the
+   gateway's download and Discord's loader count; its documents and text, its
+   sounds, and its videos each share one store upload of their kind. *)
+type budget =
+  { images : int
+  ; documents : int
+  ; sounds : int
+  ; videos : int
+  }
+
+let full_budget () =
+  { images = Keeper_vision_tool.max_image_bytes ()
+  ; documents = Attachment_store.max_bytes ()
+  ; sounds = Attachment_store.max_bytes ()
+  ; videos = Attachment_store.max_video_bytes ()
+  }
+;;
+
+(* What the bytes are, once the turn holds them. *)
+type held =
+  | Held_image
+  | Held_document
+  | Held_sound
+  | Held_video
+
+let left_for budget = function
+  | Held_image -> budget.images
+  | Held_document -> budget.documents
+  | Held_sound -> budget.sounds
+  | Held_video -> budget.videos
+;;
+
+let spend budget held bytes =
+  match held with
+  | Held_image -> { budget with images = budget.images - bytes }
+  | Held_document -> { budget with documents = budget.documents - bytes }
+  | Held_sound -> { budget with sounds = budget.sounds - bytes }
+  | Held_video -> { budget with videos = budget.videos - bytes }
+;;
+
 (* What the type the event declared lets the turn read. Slack sends
    [application/octet-stream] for a file it cannot name (a .md, a source
    file), and so does an event with no type at all: the store decides those
-   from the bytes. *)
+   from the bytes, bounded as a document. A HEIC or HEIF picture (a phone
+   camera's format) is not one the store reads, so the turn reads Slack's
+   preview of it. *)
 type reading =
-  | Read_as_image
-  | Read_as_document
-  | Let_store_decide
+  | Original of held
+  | Slack_preview
   | Skip
 
 let octet_stream = "application/octet-stream"
 let html = "text/html"
+
+(* The IANA names of HEIF pictures, HEIC among them. *)
+let heif_types = [ "image/heic"; "image/heic-sequence"; "image/heif"; "image/heif-sequence" ]
 
 (* A MIME type's [type/subtype], without parameters or case. *)
 let media_type value =
@@ -78,58 +125,31 @@ let model_takes_image mime =
   | Error _ -> false
 ;;
 
+(* The turn hands sounds on as audio (the model hears them, or reads what
+   speech-to-text wrote) and videos as a stored reference. Nothing reads a
+   MIDI score. *)
 let reading_of_declared = function
-  | None -> Let_store_decide
+  | None -> Original Held_document
   | Some declared ->
     (match Attachment_store.mime_of_string declared with
      | Some
          ((Attachment_store.Image_png | Attachment_store.Image_jpeg
           | Attachment_store.Image_webp | Attachment_store.Image_gif) as mime) ->
-       if model_takes_image (Attachment_store.mime_to_string mime) then Read_as_image else Skip
-     | Some (Attachment_store.Document _ | Attachment_store.Text _) -> Read_as_document
+       if model_takes_image (Attachment_store.mime_to_string mime) then Original Held_image
+       else Skip
+     | Some (Attachment_store.Document _ | Attachment_store.Text _) -> Original Held_document
      | Some
          ( Attachment_store.Audio_mpeg | Attachment_store.Audio_wav | Attachment_store.Audio_ogg
-         | Attachment_store.Audio_midi | Attachment_store.Audio_mp4 | Attachment_store.Audio_webm
-         | Attachment_store.Video_mp4 | Attachment_store.Video_webm
-         | Attachment_store.Video_quicktime ) -> Skip
-     | None -> if String.equal (media_type declared) octet_stream then Let_store_decide else Skip)
-;;
-
-(* What the message's files may still take, counted as they are kept. Its
-   images share what the model takes ([vision.max_image_bytes]), as the
-   gateway's download and Discord's loader count; its documents and text
-   share one store upload. *)
-type budget =
-  { images : int
-  ; documents : int
-  }
-
-let full_budget () =
-  { images = Keeper_vision_tool.max_image_bytes (); documents = Attachment_store.max_bytes () }
-;;
-
-(* What the bytes are, once the turn holds them. *)
-type held =
-  | Held_image
-  | Held_document
-
-let left_for budget = function
-  | Held_image -> budget.images
-  | Held_document -> budget.documents
-;;
-
-let spend budget held bytes =
-  match held with
-  | Held_image -> { budget with images = budget.images - bytes }
-  | Held_document -> { budget with documents = budget.documents - bytes }
-;;
-
-(* A download is bounded by the kind its declared type names. A type the
-   store decides may still be an image; {!readable_bytes} checks it again. *)
-let expected_kind = function
-  | Read_as_image -> Some Held_image
-  | Read_as_document | Let_store_decide -> Some Held_document
-  | Skip -> None
+         | Attachment_store.Audio_mp4 | Attachment_store.Audio_webm ) -> Original Held_sound
+     | Some Attachment_store.Audio_midi -> Skip
+     | Some
+         ( Attachment_store.Video_mp4 | Attachment_store.Video_webm
+         | Attachment_store.Video_quicktime ) -> Original Held_video
+     | None ->
+       let base = media_type declared in
+       if String.equal base octet_stream then Original Held_document
+       else if List.mem base heif_types then Slack_preview
+       else Skip)
 ;;
 
 (* Slack's own error code, never a response body: a failed request can
@@ -152,22 +172,30 @@ let is_web_page = function
 (* The bytes are judged before the store keeps them, so a file the turn
    will not hand on leaves nothing behind. Bytes no signature names go to
    the store, which keeps them only as text. *)
-let readable_bytes budget bytes =
+let held_of_bytes bytes =
   match Attachment_store.sniff_mime bytes with
   | None | Some (Attachment_store.Document _ | Attachment_store.Text _) -> Ok Held_document
   | Some
       ((Attachment_store.Image_png | Attachment_store.Image_jpeg
        | Attachment_store.Image_webp | Attachment_store.Image_gif) as mime) ->
-    let length = String.length bytes in
-    if not (model_takes_image (Attachment_store.mime_to_string mime)) then Error Unreadable_format
-    else if length > budget.images then
-      Error (Over_message_budget { size = Some length; left = budget.images })
-    else Ok Held_image
+    if model_takes_image (Attachment_store.mime_to_string mime) then Ok Held_image
+    else Error Unreadable_format
   | Some
       ( Attachment_store.Audio_mpeg | Attachment_store.Audio_wav | Attachment_store.Audio_ogg
-      | Attachment_store.Audio_midi | Attachment_store.Audio_mp4 | Attachment_store.Audio_webm
-      | Attachment_store.Video_mp4 | Attachment_store.Video_webm
-      | Attachment_store.Video_quicktime ) -> Error Unreadable_format
+      | Attachment_store.Audio_mp4 | Attachment_store.Audio_webm ) -> Ok Held_sound
+  | Some Attachment_store.Audio_midi -> Error Unreadable_format
+  | Some
+      ( Attachment_store.Video_mp4 | Attachment_store.Video_webm
+      | Attachment_store.Video_quicktime ) -> Ok Held_video
+;;
+
+let readable_bytes budget bytes =
+  match held_of_bytes bytes with
+  | Error _ as refused -> refused
+  | Ok held ->
+    let length = String.length bytes in
+    let left = left_for budget held in
+    if length > left then Error (Over_message_budget { size = Some length; left }) else Ok held
 ;;
 
 (* The name the person gave the file in Slack; the store keeps the name of
@@ -192,13 +220,29 @@ let attachment_of_meta (file : Payload.slack_file) (meta : Attachment_store.meta
 (* An event in a Slack Connect channel names a file by its ID only, and Slack
    says to ask [files.info] for the rest. A file with a URL, or of a type the
    turn does not read, is not asked about. *)
+(* A HEIC picture is read through [files.info] anyway, for its preview, so
+   only an original asks for the details here. *)
 let with_details ~token ~describe (file : Payload.slack_file) =
-  match file.url, expected_kind (reading_of_declared file.mimetype) with
-  | Some _, (Some _ | None) | None, None -> Ok file
-  | None, Some _ ->
+  match file.url, reading_of_declared file.mimetype with
+  | Some _, (Original _ | Slack_preview | Skip) | None, (Slack_preview | Skip) -> Ok file
+  | None, Original _ ->
     describe ~token ~file_id:file.file_id
     |> Result.map (fun described ->
       { (slack_file_of_object described) with file_id = file.file_id })
+;;
+
+(* Every file of a message shares one deadline, and one video may take all
+   of it. So the turn reads the rest first, then the sounds, then the
+   videos; files of one kind keep the order they were posted in. *)
+let reading_rank (file : Payload.slack_file) =
+  match reading_of_declared file.mimetype with
+  | Original (Held_image | Held_document) | Slack_preview | Skip -> 0
+  | Original Held_sound -> 1
+  | Original Held_video -> 2
+;;
+
+let in_reading_order files =
+  List.stable_sort (fun a b -> Int.compare (reading_rank a) (reading_rank b)) files
 ;;
 
 let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack_file list) =
@@ -219,41 +263,64 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
          | Ok file -> collect_file budget kept attached failures file rest)
     and collect_file budget kept attached failures (file : Payload.slack_file) rest =
       let fail failure = collect budget kept attached ((file, failure) :: failures) rest in
-      let reading = reading_of_declared file.mimetype in
-      (match expected_kind reading, file.url with
-       | None, (Some _ | None) -> fail Unreadable_format
-       | Some _, None -> fail No_download_url
-       | Some expected, Some url ->
-         let left = left_for budget expected in
-         (match file.size with
-          | Some size when size > left -> fail (Over_message_budget { size = Some size; left })
-          | Some _ | None when left <= 0 -> fail (Over_message_budget { size = file.size; left })
-          | Some _ | None ->
-            (match download ~token ~url ~max_bytes:left with
-             | Error failure -> fail failure
-             | Ok ({ content_type; _ } : Slack_rest_client.downloaded_file)
-               when is_web_page content_type ->
-               fail Login_page
-             | Ok ({ bytes; _ } : Slack_rest_client.downloaded_file) ->
-               (match readable_bytes budget bytes with
-                | Error failure -> fail failure
-                | Ok held ->
-                  (match
-                     Systhread_host.run ~label:__FUNCTION__ (fun () ->
-                       Attachment_store.put ~max_bytes:(left_for budget held)
-                         ?declared_mime:file.mimetype ?filename:file.name
-                         ~origin:Attachment_store.Connector_inbound ~created_by
-                         ~retention:Attachment_store.Durable store ~bytes)
-                   with
-                   | Error error -> fail (Not_stored (Attachment_store.put_error_to_string error))
-                   | Ok meta ->
-                     (match List.assoc_opt meta.id kept with
-                      | Some (earlier : Payload.slack_file) -> fail (Same_bytes_as earlier.file_id)
-                      | None ->
-                        collect (spend budget held meta.bytes) ((meta.id, file) :: kept)
-                          (attachment_of_meta file meta :: attached) failures rest))))))
+      (* Downloads [url], whose size Slack may have given, within what the
+         expected kind has left, then judges the bytes; [store] keeps what
+         [readable_bytes] let through. *)
+      let fetch ~size ~expected ~url store =
+        let left = left_for budget expected in
+        match size with
+        | Some size when size > left -> fail (Over_message_budget { size = Some size; left })
+        | Some _ | None when left <= 0 -> fail (Over_message_budget { size; left })
+        | Some _ | None ->
+          (match download ~token ~url ~max_bytes:left with
+           | Error failure -> fail failure
+           | Ok ({ content_type; _ } : Slack_rest_client.downloaded_file)
+             when is_web_page content_type ->
+             fail Login_page
+           | Ok ({ bytes; _ } : Slack_rest_client.downloaded_file) ->
+             (match readable_bytes budget bytes with
+              | Error failure -> fail failure
+              | Ok held -> store held bytes))
+      in
+      let keep ?declared_mime ?filename held bytes =
+        match
+          Systhread_host.run ~label:__FUNCTION__ (fun () ->
+            Attachment_store.put ~max_bytes:(left_for budget held) ?declared_mime ?filename
+              ~origin:Attachment_store.Connector_inbound ~created_by
+              ~retention:Attachment_store.Durable store ~bytes)
+        with
+        | Error error -> fail (Not_stored (Attachment_store.put_error_to_string error))
+        | Ok meta ->
+          (match List.assoc_opt meta.id kept with
+           | Some (earlier : Payload.slack_file) -> fail (Same_bytes_as earlier.file_id)
+           | None ->
+             collect (spend budget held meta.bytes) ((meta.id, file) :: kept)
+               (attachment_of_meta file meta :: attached) failures rest)
+      in
+      (match reading_of_declared file.mimetype with
+       | Skip -> fail Unreadable_format
+       | Original expected ->
+         (match file.url with
+          | None -> fail No_download_url
+          | Some url ->
+            fetch ~size:file.size ~expected ~url
+              (keep ?declared_mime:file.mimetype ?filename:file.name))
+       | Slack_preview ->
+         (* The preview is not the HEIC bytes, so neither the declared type,
+            the file's size nor its name describes it; the store names it
+            from its bytes, and the turn shows the person's name for it. *)
+         (match describe ~token ~file_id:file.file_id with
+          | Error failure -> fail failure
+          | Ok (described : Slack_file_object.t) ->
+            (match described.if_preview_url with
+             | None -> fail No_preview_image
+             | Some url ->
+               fetch ~size:None ~expected:Held_image ~url (fun held bytes ->
+                 match held with
+                 | Held_image -> keep held bytes
+                 | Held_document | Held_sound | Held_video -> fail No_preview_image))))
     in
-    collect (full_budget ()) [] [] [] files
+    collect (full_budget ()) [] [] [] (in_reading_order files)
 ;;
 
 let slack_files (source : Payload.decoded_source) =

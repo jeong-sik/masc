@@ -1,13 +1,11 @@
-(* The two programs the Codex walk measurement hands to Codex
-   (RFC-a-walk-runs-on-a-runtime-that-asks-first §4.4): the hook Codex asks
-   before a tool call, and a stdio MCP server whose tools and resource a
-   refused call must not reach. Each appends what it was asked to a log the
-   measurement reads, one JSON value a line. The server logs every message
-   it is sent; which of them belong to starting a session is the
+(* The two programs the Codex walk measurement hands to Codex beside
+   MASC's own hook (RFC-a-walk-runs-on-a-runtime-that-asks-first §4.4): a
+   hook that is broken on purpose, and a stdio MCP server whose tools and
+   resource a refused call must not reach. Each appends what it was asked to
+   a log the measurement reads, one JSON value a line. The server logs every
+   message it is sent; which of them belong to starting a session is the
    measurement's to say.
 
-     codex_asks_first_probe hook <log> refuse
-     codex_asks_first_probe hook <log> admit <heard name> ...
      codex_asks_first_probe hook <log> exit-one
      codex_asks_first_probe hook <log> never-answer <seconds>
      codex_asks_first_probe mcp <log> <resource uri> *)
@@ -32,19 +30,8 @@ let json_of_text text =
 ;;
 
 type hook_answer =
-  | Refuse
-  | Admit of string list
   | Exit_one
   | Never_answer of int (* seconds *)
-
-(* Exit status 2 is the one Codex reads as a refusal, with the reason on
-   stderr; 0 lets the call through. *)
-let refusal_status = 2
-
-let refuse () =
-  prerr_endline "refused by the walk hook";
-  exit refusal_status
-;;
 
 let hook ~log answer =
   let asked = In_channel.input_all stdin in
@@ -61,14 +48,6 @@ let hook ~log answer =
        ended first, it ends by itself. *)
     Unix.sleep seconds;
     exit 1
-  | Refuse -> refuse ()
-  | Admit heard ->
-    (match question with
-     | `Assoc fields ->
-       (match List.assoc_opt "tool_name" fields with
-        | Some (`String name) when List.mem name heard -> exit 0
-        | Some _ | None -> refuse ())
-     | _ -> refuse ())
 ;;
 
 let mcp_tools =
@@ -185,8 +164,6 @@ let usage_status = 64
 
 let () =
   match Array.to_list Sys.argv with
-  | [ _; "hook"; log; "refuse" ] -> hook ~log Refuse
-  | _ :: "hook" :: log :: "admit" :: heard -> hook ~log (Admit heard)
   | [ _; "hook"; log; "exit-one" ] -> hook ~log Exit_one
   | [ _; "hook"; log; "never-answer"; seconds ] ->
     (match int_of_string_opt seconds with
@@ -197,7 +174,7 @@ let () =
   | [ _; "mcp"; log; resource_uri ] -> mcp ~log ~resource_uri
   | _ ->
     prerr_endline
-      "usage: codex_asks_first_probe (hook <log> (refuse | admit <name>... | exit-one | \
-       never-answer <seconds>) | mcp <log> <resource uri>)";
+      "usage: codex_asks_first_probe (hook <log> (exit-one | never-answer <seconds>) | mcp \
+       <log> <resource uri>)";
     exit usage_status
 ;;

@@ -262,20 +262,23 @@ let login_run ~env (setting : setting) (candidate : candidate) =
            ~cwd:cwd_path
            ~account:setting.account
            config
-           (hook_of setting ~log:(under "hook.jsonl") Refuses))
+           (desk_hook setting))
     in
+    let session = desk_session setting Refuses in
     let ended =
-      Eio.Time.with_timeout clock (float_of_int setting.limits.turn_s) (fun () ->
-        Ok
-          (Client.run_turn
-             ~thread:Client.Ephemeral
-             ~mgr
-             ~clock
-             ~cwd:cwd_path
-             ~account:setting.account
-             { config with pre_tool_hook = Some trusted }
-             ~prompt:"Probe."
-             ~images:[]))
+      Fun.protect ~finally:session.close (fun () ->
+        Eio.Time.with_timeout clock (float_of_int setting.limits.turn_s) (fun () ->
+          Ok
+            (Client.run_turn
+               ~thread:Client.Ephemeral
+               ~mgr
+               ~clock
+               ~cwd:cwd_path
+               ~on_thread_ready:session.on_thread_ready
+               ~account:setting.account
+               { config with pre_tool_hook = Some trusted }
+               ~prompt:"Probe."
+               ~images:[])))
     in
     match !(stand_in.failures), ended with
     | (_ :: _ as failures), _ -> failed ("the stand-in failed: " ^ String.concat "; " failures)

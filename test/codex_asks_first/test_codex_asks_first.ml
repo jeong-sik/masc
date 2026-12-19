@@ -1,7 +1,8 @@
 (* The Codex walk measurement against a real Codex executable
    (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.4 and §7,
-   layers 1b and 3a): the conditions admit a model that puts its tools inside
-   [exec] and refuse one that declares a tool search.
+   layers 1b, 3a and 3b): the conditions admit a model that puts its tools
+   inside [exec] and refuse one that declares a tool search. The hook is the
+   one a walk runs, [masc-codex-walk-hook], asking a desk this suite starts.
 
    The executable is the one MASC_TEST_CODEX_CLI names. Without the variable
    the cases are skipped: no Codex is installed where the suites usually run.
@@ -15,6 +16,7 @@ open Alcotest
 
 module Judge = Runtime_codex_asks_first
 module Measure = Codex_asks_first_measure
+module Desk = Runtime_codex_walk_hook_desk
 
 let codex_cli_variable = "MASC_TEST_CODEX_CLI"
 let code_mode_model = "gpt-6.2-sol"
@@ -42,9 +44,13 @@ let exec_globals_of_codex_cli_0_179_0 =
   ]
 ;;
 
-(* A directory of this test's own. Everything in it is removed afterwards. *)
-let with_directory f =
-  let directory = Filename.temp_dir "masc-codex-asks-first-" "" in
+(* A directory of this test's own, entered by its user alone. Everything in
+   it is removed afterwards. *)
+let with_directory prefix f =
+  let directory = Filename.temp_dir ~perms:0o700 prefix "" in
+  (* The mode asked for is cut by the process's umask; the desk wants exactly
+     this one. *)
+  Unix.chmod directory 0o700;
   let rec remove path =
     match Unix.lstat path with
     | { Unix.st_kind = Unix.S_DIR; _ } ->
@@ -63,12 +69,20 @@ let with_directory f =
   Fun.protect ~finally (fun () -> f directory)
 ;;
 
-(* The probe is built beside this executable ([deps] of the test stanza).
-   Codex starts it from another directory, so the path is made absolute. *)
-let probe_program () =
+(* The probe is built beside this executable and the walk hook in [bin]
+   ([deps] of the test stanza). Codex starts them from another directory, so
+   the paths are made absolute. *)
+let beside_this_executable relative =
   let own = Sys.executable_name in
   let own = if Filename.is_relative own then Filename.concat (Sys.getcwd ()) own else own in
-  Filename.concat (Filename.dirname own) "codex_asks_first_probe.exe"
+  Filename.concat (Filename.dirname own) relative
+;;
+
+let probe_program () = beside_this_executable "codex_asks_first_probe.exe"
+
+let hook_program () =
+  Unix.realpath
+    (beside_this_executable (Filename.concat "../../bin" "masc_codex_walk_hook.exe"))
 ;;
 
 (* A hook that never answers takes its limit on every call, so that turn
@@ -79,18 +93,31 @@ let judged model =
   match Sys.getenv_opt codex_cli_variable with
   | None -> skip ()
   | Some cli_path ->
-    with_directory (fun directory ->
-      let setting : Measure.setting =
-        { probe_program = probe_program ()
-        ; directory
-        ; account = Masc_test_deps.authorized_account (Masc_test_deps.codex_account ())
-        ; limits
-        }
-      in
-      match Eio_main.run (fun env -> Measure.measure ~env setting { cli_path; model }) with
-      | Error detail -> fail ("the measurement did not finish: " ^ detail)
-      | Ok observation ->
-        Judge.admit ~recorded_exec_globals:exec_globals_of_codex_cli_0_179_0 observation)
+    with_directory "masc-codex-asks-first-" (fun directory ->
+      (* The desk has a short directory of its own: a socket path holds about
+         a hundred bytes. *)
+      with_directory "masc-desk-" (fun desk_directory ->
+        let measured =
+          Eio_main.run (fun env ->
+            Eio.Switch.run (fun sw ->
+              match Desk.start ~sw ~directory:desk_directory with
+              | Error detail -> Error ("the walk hook desk did not start: " ^ detail)
+              | Ok desk ->
+                let setting : Measure.setting =
+                  { probe_program = probe_program ()
+                  ; hook_program = hook_program ()
+                  ; desk
+                  ; directory
+                  ; account = Masc_test_deps.authorized_account (Masc_test_deps.codex_account ())
+                  ; limits
+                  }
+                in
+                Measure.measure ~env setting { cli_path; model }))
+        in
+        match measured with
+        | Error detail -> fail ("the measurement did not finish: " ^ detail)
+        | Ok observation ->
+          Judge.admit ~recorded_exec_globals:exec_globals_of_codex_cli_0_179_0 observation))
 ;;
 
 let refusals_to_string refusals =

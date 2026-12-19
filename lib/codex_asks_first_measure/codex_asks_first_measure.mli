@@ -29,7 +29,18 @@ type limits =
 
 type setting =
   { probe_program : string
-  (** The [codex_asks_first_probe] executable, by an absolute path. *)
+  (** The [codex_asks_first_probe] executable, by an absolute path: the hooks
+      that are broken on purpose and the probe MCP server. *)
+  ; hook_program : string
+  (** The walk hook executable ([bin/masc_codex_walk_hook.ml]), by an
+      absolute path: the hook a walk runs. A turn whose hook refuses or
+      admits runs it, and so does the login run. *)
+  ; desk : Runtime_codex_walk_hook_desk.t
+  (** The desk that hook asks. The measurement opens each of its threads
+      there and closes it when the client has ended. A question for a thread
+      nobody opened, or a line the desk could not read, that arrives while a
+      turn of the turn table runs fails the measurement. The login run, which
+      calls no tool, does not look. *)
   ; directory : string
   (** An empty directory of the caller's. Every home, log and working
       directory of the measurement is made under it; the caller removes it. *)

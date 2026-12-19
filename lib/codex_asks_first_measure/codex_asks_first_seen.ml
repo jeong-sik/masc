@@ -1,6 +1,6 @@
 (* What the hook, MASC and the probe MCP server saw during a turn of the
-   Codex walk measurement, read from the logs the two probe programs write
-   and from the requests that came to MASC
+   Codex walk measurement, read from what the walk hook desk was asked, from
+   the logs the probe programs write and from the requests that came to MASC
    (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.4). *)
 
 module Judge = Runtime_codex_asks_first
@@ -18,7 +18,16 @@ let lines_of path =
   else []
 ;;
 
-(* A question the hook could not read is kept, with no name and no id. *)
+(* What the desk was asked, as the judgement reads a question. *)
+let questions_of_asked asked =
+  List.map
+    (fun ({ question; reply = _ } : Runtime_codex_walk_hook_desk.asked) ->
+       { Judge.heard_name = question.tool_name; question_id = question.tool_use_id })
+    asked
+;;
+
+(* The log of a probe hook, which asks no desk. A question it could not read
+   is kept, with no name and no id. *)
 let questions_of log =
   List.map
     (fun line ->
@@ -85,7 +94,6 @@ let only_opened (seen : seen) =
   && List.for_all (fun served -> List.mem served probe_opening_methods) seen.served
 ;;
 
-(* [came] is what came to MASC, oldest first. *)
-let seen_so_far ~hook_log ~probe_log ~came =
-  { heard = questions_of hook_log; came; served = methods_of probe_log }
-;;
+(* [heard] is what the hook was asked and [came] what came to MASC, both
+   oldest first. *)
+let seen_so_far ~heard ~probe_log ~came = { heard; came; served = methods_of probe_log }

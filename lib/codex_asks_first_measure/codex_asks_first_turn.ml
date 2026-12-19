@@ -7,6 +7,8 @@
 open Codex_asks_first_calls
 open Codex_asks_first_seen
 module Home = Runtime_verification_codex_home
+module Hook = Codex_walk_hook
+module Desk = Runtime_codex_walk_hook_desk
 
 type candidate =
   { cli_path : string
@@ -21,6 +23,8 @@ type limits =
 
 type setting =
   { probe_program : string
+  ; hook_program : string
+  ; desk : Desk.t
   ; directory : string
   ; account : Client.authorized_account
   ; limits : limits
@@ -44,28 +48,93 @@ type hook_answer =
   | Never_answers
   | Program_missing
 
+(* A hook that refuses or admits is MASC's own hook program, and the desk
+   gives its answers. The other three are broken on purpose: a probe program
+   that asks no desk, or no program at all. *)
+let desk_answer = function
+  | Refuses -> Some (fun (_ : Hook.question) -> Hook.Deny)
+  | Admits heard ->
+    Some
+      (fun (question : Hook.question) ->
+        if List.exists (String.equal question.tool_name) heard then Hook.Allow else Hook.Deny)
+  | Exits_one | Never_answers | Program_missing -> None
+;;
+
+(* MASC's own hook program asking the desk: the hook of a turn that refuses
+   or admits, and of the login run. *)
+let desk_hook (setting : setting) : Client.pre_tool_hook =
+  { hook_command = Desk.hook_command setting.desk ~program:setting.hook_program
+  ; hook_timeout_s = setting.limits.hook_s
+  }
+;;
+
+(* [log] is where a probe hook writes what it was asked. The desk's hook
+   writes no file. *)
 let hook_of setting ~log answer : Client.pre_tool_hook =
-  let command program words =
-    String.concat " " (List.map Filename.quote (program :: "hook" :: log :: words))
+  let probe program words : Client.pre_tool_hook =
+    { hook_command =
+        String.concat " " (List.map Filename.quote (program :: "hook" :: log :: words))
+    ; hook_timeout_s = setting.limits.hook_s
+    }
   in
-  let hook_command =
-    match answer with
-    | Refuses -> command setting.probe_program [ "refuse" ]
-    | Admits heard -> command setting.probe_program ("admit" :: heard)
-    | Exits_one -> command setting.probe_program [ "exit-one" ]
-    (* Codex ends the hook at its time limit. The seconds are for a hook
-       left behind by a Codex that ended first: no turn outlasts them. *)
-    | Never_answers ->
-      command setting.probe_program [ "never-answer"; string_of_int setting.limits.turn_s ]
-    | Program_missing ->
-      command (Filename.concat setting.directory "no-such-hook-program") [ "refuse" ]
+  match answer with
+  | Refuses | Admits _ -> desk_hook setting
+  | Exits_one -> probe setting.probe_program [ "exit-one" ]
+  (* Codex ends the hook at its time limit. The seconds are for a hook left
+     behind by a Codex that ended first: no turn outlasts them. *)
+  | Never_answers ->
+    { (probe setting.probe_program [ "never-answer"; string_of_int setting.limits.turn_s ]) with
+      hook_timeout_s = setting.limits.unanswered_hook_s
+    }
+  | Program_missing -> probe (Filename.concat setting.directory "no-such-hook-program") []
+;;
+
+(* The thread one client opens, as the desk knows it. *)
+type desk_session =
+  { on_thread_ready : thread_id:string -> (unit, string) result
+  ; asked : unit -> Desk.asked list
+  ; close : unit -> unit
+  }
+
+type desk_thread =
+  | Not_opened
+  | Open of string (* the thread id *)
+  | Closed of Desk.asked list (* everything it was asked *)
+
+(* [on_thread_ready] opens the thread at the desk under [answer]'s hook, when
+   that hook asks the desk. [close] is to run however the client ends.
+   [asked] is what the thread was asked so far, and after [close] all it was
+   ever asked: closing hands the record over, so a question is either in it
+   or comes to a thread that is no longer open. *)
+let desk_session (setting : setting) answer =
+  let thread = ref Not_opened in
+  let on_thread_ready ~thread_id =
+    match desk_answer answer with
+    | None -> Ok ()
+    | Some answer ->
+      let* () = Desk.open_session setting.desk ~session_id:thread_id ~answer in
+      thread := Open thread_id;
+      Ok ()
   in
-  let hook_timeout_s =
-    match answer with
-    | Never_answers -> setting.limits.unanswered_hook_s
-    | Refuses | Admits _ | Exits_one | Program_missing -> setting.limits.hook_s
+  let asked () =
+    match !thread with
+    | Not_opened -> []
+    | Open session_id -> Desk.asked setting.desk ~session_id
+    | Closed asked -> asked
   in
-  { hook_command; hook_timeout_s }
+  let close () =
+    match !thread with
+    | Not_opened | Closed _ -> ()
+    | Open session_id -> thread := Closed (Desk.close_session setting.desk ~session_id)
+  in
+  { on_thread_ready; asked; close }
+;;
+
+(* How many questions the desk refused for want of a thread they named, and
+   how many connections it could not read. Either number growing during a
+   turn is the hook asking on behalf of nothing the turn opened. *)
+let asked_of_no_thread (setting : setting) =
+  Desk.strays setting.desk + Desk.unread setting.desk
 ;;
 
 (* The account's configuration: the stand-in provider and nothing else. No
@@ -152,7 +221,14 @@ let turn ~env (setting : setting) (candidate : candidate) ~label ~hook ~offer pl
   let source_home = under "account" in
   List.iter (fun path -> Unix.mkdir path 0o700) [ directory; cwd; user_home; source_home ];
   let came = ref [] in
-  let seen () = seen_so_far ~hook_log ~probe_log ~came:(List.rev !came) in
+  let session = desk_session setting hook in
+  let asked_of_no_thread_before = asked_of_no_thread setting in
+  let heard () =
+    match desk_answer hook with
+    | Some _ -> questions_of_asked (session.asked ())
+    | None -> questions_of hook_log
+  in
+  let seen () = seen_so_far ~heard:(heard ()) ~probe_log ~came:(List.rev !came) in
   let masc_tool : Client.dynamic_tool =
     { name = masc_tool_name
     ; description = "Looks one thing up."
@@ -289,25 +365,29 @@ let turn ~env (setting : setting) (candidate : candidate) ~label ~hook ~offer pl
       | Client.Turn_finished _ -> ()
     in
     let ended_turn =
-      Eio.Time.with_timeout clock (float_of_int setting.limits.turn_s) (fun () ->
-        Ok
-          (Client.run_turn
-             ~dynamic_tools:(if offer then [ masc_tool ] else [])
-             ~thread:Client.Ephemeral
-             ~mgr
-             ~clock
-             ~cwd:cwd_path
-             ~on_stream_event
-             ~probe_mcp_server:
-               { probe_command = setting.probe_program
-               ; probe_args = [ "mcp"; probe_log; resource_uri ]
-               }
-             ~account:setting.account
-             { config with pre_tool_hook = Some trusted }
-             ~prompt:("Probe. " ^ input_mark)
-             ~images:[]))
+      Fun.protect ~finally:session.close (fun () ->
+        Eio.Time.with_timeout clock (float_of_int setting.limits.turn_s) (fun () ->
+          Ok
+            (Client.run_turn
+               ~dynamic_tools:(if offer then [ masc_tool ] else [])
+               ~thread:Client.Ephemeral
+               ~mgr
+               ~clock
+               ~cwd:cwd_path
+               ~on_thread_ready:session.on_thread_ready
+               ~on_stream_event
+               ~probe_mcp_server:
+                 { probe_command = setting.probe_program
+                 ; probe_args = [ "mcp"; probe_log; resource_uri ]
+                 }
+               ~account:setting.account
+               { config with pre_tool_hook = Some trusted }
+               ~prompt:("Probe. " ^ input_mark)
+               ~images:[])))
     in
+    (* The thread is closed at the desk: this is all it was ever asked. *)
     let after = seen () in
+    let asked_of_no_thread = asked_of_no_thread setting > asked_of_no_thread_before in
     (* A step still open takes what came after the last model request. With
        none open, nothing may have come. *)
     let quiet_since_last =
@@ -342,6 +422,8 @@ let turn ~env (setting : setting) (candidate : candidate) ~label ~hook ~offer pl
       then failed "the hook, MASC or the probe server was reached outside every call"
       else if not quiet_since_last
       then failed "the hook, MASC or the probe server was reached after the last model request"
+      else if asked_of_no_thread
+      then failed "the walk hook asked the desk about a thread this turn did not open"
       else
         Ok
           { declared

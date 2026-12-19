@@ -27,6 +27,7 @@
   eio.unix
   http
   masc.agent_core
+  masc.codex_walk_hook
   masc.runtime
   unix
   yojson))

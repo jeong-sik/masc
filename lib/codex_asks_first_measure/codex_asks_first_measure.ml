@@ -49,6 +49,8 @@ type limits = Codex_asks_first_turn.limits =
 
 type setting = Codex_asks_first_turn.setting =
   { probe_program : string
+  ; hook_program : string
+  ; desk : Runtime_codex_walk_hook_desk.t
   ; directory : string
   ; account : Runtime_codex_app_server.authorized_account
   ; limits : limits

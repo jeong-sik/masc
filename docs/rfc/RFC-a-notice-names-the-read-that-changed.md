@@ -789,8 +789,9 @@ TUI:
 
 - 선언 맞추기(`reconcile_configuration`, `lib/lane_addon/lane_addon_runtime.ml:6077`)가 바뀐 package 를 찾으면 dataset `patchbay` 를 알린다.
 - 바뀐 package 는 맞추기가 이미 센다(`configuration_event_packages`, `:6065-6076`). 선언의 id·경로·revision·켜짐이 앞 읽기와 다르면 바뀐 것이다. 새 비교 기준은 두지 않는다.
-- 맞추기는 유지보수 박자마다 돌고(`:6582-6592`), 끝날 때마다 `Configuration_changed` 를 낸다(`:6535`). 바뀐 package 가 없으면 `patchbay` 는 내지 않는다.
-- 선언을 저장한 때부터 알림까지 박자 하나만큼 늦을 수 있다. 파일을 손으로 고친 변경도 같은 길로 잡힌다.
+- 읽지 못한 파일은 package 를 대지 않아 그 셈에 들지 않는다. 패치베이는 그 파일을 거절된 Add-on(`refusedAddons`)으로 보인다(`graphql_patchbay.ml` 의 `refused_addons`). 그래서 읽기의 문제 목록(`snapshot.issues`)이나 완전성이 앞 읽기와 달라도 알린다(`configuration_load_changed`). 이것도 맞추기가 이미 저장한 앞 읽기와 견준다.
+- 맞추기는 유지보수 박자마다 돌고(`:6582-6592`), 끝날 때마다 `Configuration_changed` 를 낸다(`:6535`). 바뀐 package 도, 바뀐 문제 목록도 없으면 `patchbay` 는 내지 않는다.
+- 서버로 선언을 저장하면 맞추기를 깨운다(`configuration_nudge`). 파일을 손으로 고친 변경은 다음 박자에 같은 길로 잡힌다.
 
 서버 1·2 의 두 감시에 같은 규칙:
 
@@ -815,7 +816,7 @@ TUI:
 - OCaml 시험: passage 기록을 못 읽은 계산은 알리지 않고 기준도 그대로다. 다시 읽히는 계산에서 그사이 빠진 줄을 알린다.
 - 비교 함수 시험: 기준의 줄 하나가 사라지고(날 파일 삭제) 새로 줄 하나가 빠지면 알린다.
 - 먼저 실패하는 시험(OCaml, 서버 3): passage 날 파일을 지우면 `patchbay` 가 한 번 나간다. 지금은 0번이다(`server_runtime_startup_maintenance.ml:50-62`).
-- 먼저 실패하는 시험(OCaml, 서버 4): Add-on 선언 하나를 켜고 맞추기를 부르면 `patchbay` 가 한 번 나간다. 지금은 0번이다. 바뀐 것 없이 다시 부르면 나가지 않는다.
+- 먼저 실패하는 시험(OCaml, 서버 4): Add-on 선언 하나를 켜고 맞추기를 부르면 `patchbay` 가 한 번 나간다. 지금은 0번이다. 바뀐 것 없이 다시 부르면 나가지 않는다. 읽지 못하는 선언 파일이 생기거나 없어져도 한 번 나간다.
 - OCaml 시험: 구성원의 Phase 가 바뀌어 램프가 IDLE 에서 BUSY 가 되면 `patchbay` 가 한 번 나간다. 램프가 그대로면 나가지 않는다.
 - 대시보드 시험: Lanes 를 띄우고 구성원이 아닌 Keeper 의 카드 알림을 넣는다. 패치베이 요청이 0번이다. 지금은 카드 갱신이 패치 목록을 물어 1번이다.
 

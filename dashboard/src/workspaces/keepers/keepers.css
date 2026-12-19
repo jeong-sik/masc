@@ -1057,6 +1057,29 @@
   touch-action: manipulation;
 }
 
+/* Above a phone conversation the header is one row: health, the running turn, the status menu and
+   a way to stop the turn. The name is in the bar above; Ctx is beside the composer. */
+.kp-hero[data-compact="true"] {
+  gap: 0;
+  padding-block: 0;
+}
+
+.kp-hero[data-compact="true"] :is(.kp-hero-portrait-ring, .kp-hero-name, .kp-hero-links, .kp-pill[data-ctx]),
+.kp-hero[data-compact="true"] .kp-lifecycle-bar > :not([data-interrupt]) {
+  display: none;
+}
+
+.kp-hero[data-compact="true"] .kp-hero-top.kp-hero-columns {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.kp-hero[data-compact="true"] .kp-pill-row {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
 .kp-tab {
   padding: var(--sp-2) var(--sp-3);
   border: none;

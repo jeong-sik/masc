@@ -665,9 +665,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     && (turnRows?.has(keeper.name) || canAccessKeeperPrivateContent(keeper.ownership, session))
   const visibleUnavailable = (activeKeeper !== null && (!mobile || noticeInDetail) && needsRetry(activeKeeper))
     || (!noticeInDetail && filteredRoster.kind === 'value' && filteredRoster.data.some(needsRetry))
-  // A phone gives the conversation the whole screen. The header's state and
-  // controls stay one tab away: every other Keeper screen still shows it.
-  const showHeader = !(mobile && activeTab === 'chat')
   const readNotice = html`<${KeeperRosterNotice} roster=${roster} turns=${turns}
     unavailable=${visibleUnavailable} retryRoster=${retryListing} retryTurns=${() => refreshSource('turns', 'manual')} />`
   return html`
@@ -738,7 +735,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
               </div>
             `
           : html`
-              ${showHeader && html`<${ObservedKeeperHeader}
+              <${ObservedKeeperHeader}
                 key=${`hdr:${epoch}:${activeKeeper.name}`}
                 turnPreviews=${fleetTurnPreviews}
                 keeper=${activeKeeper}
@@ -748,7 +745,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 onSelectTab=${handleSelectTab}
                 onLifecycleMutated=${() => void refreshRoster('manual')}
                 onDeleted=${handleDeletedKeeper}
-              />`}
+                compact=${mobile && activeTab === 'chat'}
+              />
 
               <div className="kp-body" id=${panelId} role=${props.entityId ? undefined : 'tabpanel'}
                 aria-labelledby=${props.entityId ? undefined : `${panelId}-tab-${activeTab}`}>

@@ -1,10 +1,10 @@
-(* Observations of three logs, byte for byte as quiz_projection.py wrote
-   them. Each fixtures/operator_quiz/<case>/ holds the log quiz_log.py wrote
-   (operator-quiz/log.jsonl), the observation's inputs (input.json: zone,
-   now, scopes and export) and Python's output (observation.json: json.dumps
-   with ensure_ascii=False, compact separators and the keys in written
-   order). Python 3.14.4 wrote them from addons/operator-quiz as of
-   8b99be90f7c.
+(* Observations of three logs, byte for byte as the Python worker at
+   8b99be90f7c wrote them. Each fixtures/operator_quiz/<case>/ holds the
+   log that worker wrote (operator-quiz/log.jsonl), the observation's
+   inputs (input.json: zone, now, scopes and export) and Python's output
+   (observation.json: json.dumps with ensure_ascii=False, compact
+   separators and the keys in written order). Python 3.14.4 wrote them
+   from addons/operator-quiz as of 8b99be90f7c.
 
    - export: the two-week Seoul history of the projection tests, observed
      for an export.

@@ -1,8 +1,8 @@
-(* masc.operator_quiz Flow, the OCaml form of addons/operator-quiz/quiz_flow.py
-   (test_operator_quiz_flow.py): recovery after a restart or a bad log, read
+(* masc.operator_quiz Flow: recovery after a restart or a bad log, read
    results missing a field, results read in pieces, the other record kinds,
    input refusals, the frame, the binding a quiz without lessons takes, and
-   verdicts by key (the Grading class of the Python test). *)
+   verdicts by key. The cases are those of the Python worker's flow tests
+   at 8b99be90f7c, its Grading class included. *)
 
 open Operator_quiz_fake_host
 module R = Q.Parts.Response

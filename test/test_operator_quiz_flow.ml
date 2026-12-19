@@ -1,7 +1,7 @@
-(* masc.operator_quiz Flow, the OCaml form of addons/operator-quiz/quiz_flow.py
-   (test_operator_quiz_flow.py): compose and the author output, grading of
+(* masc.operator_quiz Flow: compose and the author output, grading of
    written answers, rubrics, disputes and asking an item again, against the
-   fake host. Reads, cursors, recovery and frames are in
+   fake host. The cases are those of the Python worker's flow tests at
+   8b99be90f7c. Reads, cursors, recovery and frames are in
    test_operator_quiz_flow_reads.ml. *)
 
 open Operator_quiz_fake_host
@@ -224,8 +224,8 @@ let every_failed_grade_is_asked_again_in_one_compose state =
   let ask_id = ask_id quiz session_id in
   check_strings "again" [ ask_id ^ "-grade-q1-1"; ask_id ^ "-grade-q2-1" ] (request_ids (grade_requests quiz))
 
-(* Python's test sends a lone surrogate; the OCaml form of text a log line
-   cannot hold is a string that is not UTF-8. *)
+(* The Python worker's test at 8b99be90f7c sent a lone surrogate; here,
+   text a log line cannot hold is a string that is not UTF-8. *)
 let text_the_log_cannot_keep_is_refused_at_the_boundary state =
   let quiz = quiz state in
   let session_id = wrote quiz in

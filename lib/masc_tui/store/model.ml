@@ -4035,8 +4035,8 @@ let modal_field_help ~key =
   | "ma_login_integration" ->
       Some
         (Say.make
-           ~ko:"다중 계정 CLI 로그인 대상: claude 또는 codex (account_ref 미사용)"
-           ~en:"Multi-Account CLI login integration: claude or codex (account_ref omitted)")
+           ~ko:"다중 계정 CLI 로그인 대상: claude 또는 codex"
+           ~en:"Multi-Account CLI login integration: claude or codex")
   | "ma_key_integration" ->
       Some
         (Say.make

@@ -595,8 +595,8 @@ assignments. Unknown keys are load errors.
 | `max-concurrent` | positive int | static client-side cap. **Omitted means no cap and no admission at all**: the binding dispatches straight out and stops only when the provider itself refuses (HTTP 429). Whether HTTP bindings should be required to declare it is open (#25401); the exception is an official-client runtime an enabled exact-output lane lists in `slots` (a CLI slot), whose binding **must** declare it (the seats: client processes the lane may run at once) — omitting it refuses the load with `Exact_lane_cli_slot_seats_undeclared` (§7). `0` or negative is a load error |
 | `max-tokens` | positive int | per-request output budget; omitted lets the provider default decide (ollama.com/v1 defaults to 65536) |
 | `disable-parallel-tool-use` | bool, default `false` | limit responses to one tool call |
-| `price-input`, `price-output` | float | per-million pricing override (catalog otherwise) |
-| `keep-alive`, `num-ctx`, `repeat-penalty` (> 0), `repeat-last-n` (≥ −1), `return-progress` | | Ollama-family knobs |
+| `price-input`, `price-output` | finite float ≥ 0 | per-million pricing override (catalog otherwise); `0` is a model that costs nothing |
+| `keep-alive`, `num-ctx` (≥ 1), `repeat-penalty` (> 0), `repeat-last-n` (≥ −1), `return-progress` | | Ollama-family knobs |
 | `enabled`, `is-default`, `wizard-default` | bool | internal flags; not hand-written |
 
 ## 5. `[runtime]` — routing roots

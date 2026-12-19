@@ -92,19 +92,6 @@ def decode_json(value: str) -> Any:
         raise InvalidInput("JSON value exceeds the decoder limits") from error
 
 
-def finite_json(value: Any, field: str) -> None:
-    """Validate retained JSON without copying or normalizing its payload."""
-    pending = [value]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, float) and not math.isfinite(item):
-            raise InvalidInput(f"{field} must contain only finite JSON numbers")
-        if isinstance(item, dict):
-            pending.extend(item.values())
-        elif isinstance(item, list):
-            pending.extend(item)
-
-
 def boolean(value: Any, field: str) -> bool:
     if not isinstance(value, bool):
         raise InvalidInput(f"{field} must be a boolean")

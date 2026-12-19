@@ -211,6 +211,20 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
     expect(row!.toolCalls![0]!.args).toContain('"pattern": "TOOL_CALL_END"')
     expect(row!.toolCalls![0]!.result).toContain('"matches": 3')
 
+    // Withheld thinking has nothing to show: a reply with only that has no
+    // thinking, and one with some text keeps the text alone.
+    const withheld = [
+      { t: 'thinking', redacted: true },
+      { t: 'trace', trace: [{ kind: 'think', content_withheld: true }] },
+    ]
+    const hidden = decodeHistoryRow({ id: 'msg-asst-2', role: 'assistant', content: 'Done.', ts: 1_700_000_020, blocks: withheld })
+    expect(hidden!.thinking).toBeUndefined()
+    const mixed = decodeHistoryRow({
+      id: 'msg-asst-3', role: 'assistant', content: 'Done.', ts: 1_700_000_030,
+      blocks: [...withheld, { t: 'thinking', content: 'Read the diff first.' }],
+    })
+    expect(mixed!.thinking).toBe('Read the diff first.')
+
     const autoRow = decodeHistoryRow({
       id: 'autonomous:turn-7',
       role: 'assistant',

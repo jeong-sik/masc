@@ -116,7 +116,7 @@ the product.
 | `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 28 |
 | `reasoning_replay` | `proofs/reasoning_replay/ReasoningReplayLaws.v` | `lib/reasoning_replay_laws/reasoning_replay_laws.{ml,mli}` | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` | 15 |
 | `trpg_campaigns` | `proofs/trpg_campaigns/TrpgCampaignsLaws.v` | `proofs/trpg_campaigns/trpg_campaigns_laws.{ml,mli}` | None yet. [TRPG campaigns](#trpg-campaigns) | 13 |
-| `keeper_fork_effects` | `proofs/keeper_fork_effects/KeeperForkEffectsLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_effects_laws.{ml,mli}` | None yet. Layers L3 to L5 of the [branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) make the fork store call `branch_step` for each change to a branch row | 10 |
+| `keeper_fork_effects` | `proofs/keeper_fork_effects/KeeperForkEffectsLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_effects_laws.{ml,mli}` | None yet. Layers L3 to L5 of the [branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) make the fork store call `branch_step` for each change to a branch row and `arbiter_step` for each claim request and release | 28 |
 
 ### Keeper fork
 

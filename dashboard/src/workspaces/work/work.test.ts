@@ -3505,8 +3505,8 @@ describe('workspaces/work', () => {
     await openInbox()
     expect(allOpen()).toBe('0')
     render(html`<div />`, { container })
-    // A tool approval notice comes while the Inbox is closed: nothing reads it.
-    resourceCache.invalidateTopic('approval')
+    // The server's tool approval notice comes while the Inbox is closed: nothing reads it.
+    resourceCache.invalidateTopic('tool_approval_waits')
     await openInbox()
     expect(approvalCalls).toBe(2)
     expect(allOpen()).toBe('—')

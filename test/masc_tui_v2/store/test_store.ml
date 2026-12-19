@@ -3955,7 +3955,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check bool) "collapse_or_leave pulls tree_scroll_offset <= selected_section_idx"
     true (cfg_collapsed.tree_scroll_offset <= cfg_collapsed.selected_section_idx);
   (* Round 5.5: human provider titles when display-name is absent/raw/server-titlecased
-     and per-model binding sub_group refinement even over server "model_bindings" meta *)
+     and a server binding grouped under its model *)
   let f_cc1_proto =
     mk_field "providers.claude_code_a1b2c3d4" "protocol"
       (Wire_config.Val_string "claude-code")
@@ -4009,38 +4009,42 @@ let test_v25_data_pipeline_and_settings_2pane () =
     [
       ( f_cc1_proto.full_key,
         {
-          entity_group = Some (Wire_config.Group_provider "claude_code_a1b2c3d4");
-          entity_title = Some "Claude Code A1b2c3d4";
+          entity = Wire_config.Entity_provider "claude_code_a1b2c3d4";
+          entity_title = "Claude Code A1b2c3d4";
           sub_group = None;
         } );
       ( f_cc1_bind1.full_key,
         {
-          entity_group = Some (Wire_config.Group_provider "claude_code_a1b2c3d4");
-          entity_title = Some "Claude Code A1b2c3d4";
-          sub_group = Some "model_bindings";
+          entity =
+            Wire_config.Entity_binding
+              { provider = "claude_code_a1b2c3d4"; model = "claude-sonnet-5-5" };
+          entity_title = "Claude Code A1b2c3d4";
+          sub_group = None;
         } );
       ( f_cc1_bind2.full_key,
         {
-          entity_group = Some (Wire_config.Group_provider "claude_code_a1b2c3d4");
-          entity_title = Some "Claude Code A1b2c3d4";
-          sub_group = Some "model_bindings";
+          entity =
+            Wire_config.Entity_binding
+              { provider = "claude_code_a1b2c3d4"; model = "claude-opus-5-5" };
+          entity_title = "Claude Code A1b2c3d4";
+          sub_group = None;
         } );
       ( f_cc2_raw.full_key,
         {
-          entity_group = Some (Wire_config.Group_provider "claude_code_b2c3d4e5");
-          entity_title = Some "claude_code_b2c3d4e5";
+          entity = Wire_config.Entity_provider "claude_code_b2c3d4e5";
+          entity_title = "claude_code_b2c3d4e5";
           sub_group = None;
         } );
       ( f_agy_proto.full_key,
         {
-          entity_group = Some (Wire_config.Group_provider "antigravity_e5f60718");
-          entity_title = Some "Antigravity E5f60718";
+          entity = Wire_config.Entity_provider "antigravity_e5f60718";
+          entity_title = "Antigravity E5f60718";
           sub_group = None;
         } );
       ( f_custom_dn.full_key,
         {
-          entity_group = Some (Wire_config.Group_provider "claude_code_c3d4e5f6");
-          entity_title = Some "Anthropic Work";
+          entity = Wire_config.Entity_provider "claude_code_c3d4e5f6";
+          entity_title = "Anthropic Work";
           sub_group = None;
         } );
     ]
@@ -4050,10 +4054,10 @@ let test_v25_data_pipeline_and_settings_2pane () =
       hashed_schema
       (Config_store.set_tab Nav.Settings_providers_models Config_store.empty)
   in
-  Alcotest.(check (option string)) "server model_bindings refined to binding:claude-sonnet-5-5"
+  Alcotest.(check (option string)) "a server binding sits in binding:claude-sonnet-5-5"
     (Some "binding:claude-sonnet-5-5")
     (Config_store.field_sub_group cfg_hashed f_cc1_bind1);
-  Alcotest.(check (option string)) "server model_bindings refined to binding:claude-opus-5-5"
+  Alcotest.(check (option string)) "a server binding sits in binding:claude-opus-5-5"
     (Some "binding:claude-opus-5-5")
     (Config_store.field_sub_group cfg_hashed f_cc1_bind2)
 
@@ -28920,8 +28924,8 @@ let test_config_schema_meta_atomic_replace () =
     [
       ( f_msx.full_key,
         {
-          Wire_config.entity_group = Some (Wire_config.Group_section "machines");
-          entity_title = None;
+          Wire_config.entity = Wire_config.Entity_section "machines";
+          entity_title = "Machines";
           sub_group = None;
         } );
     ]
@@ -28936,17 +28940,16 @@ let test_config_schema_meta_atomic_replace () =
     (Config_store.field_sub_group t1 f_msx);
   (* An identifier can have the same spelling as a nested group. *)
   List.iter
-    (fun (table, entity_group) ->
+    (fun (table, entity) ->
       let field = { f_msx with table; full_key = table ^ ".enabled" } in
-      let meta = { Wire_config.entity_group = Some entity_group;
-                   entity_title = None; sub_group = None } in
+      let meta = { Wire_config.entity; entity_title = table; sub_group = None } in
       let config =
         Config_store.apply_schema ~field_meta:[field.full_key, meta] ~observed_at:t0
           (mk_schema ~field Wire_config.Target_runtime) Config_store.empty
       in
       Alcotest.(check (option string)) table None (Config_store.field_sub_group config field))
-    [ "models.headers", Wire_config.Group_model "headers";
-      "providers.credentials", Wire_config.Group_provider "credentials" ];
+    [ "models.headers", Wire_config.Entity_model "headers";
+      "providers.credentials", Wire_config.Entity_provider "credentials" ];
   let t2 =
     Config_store.apply_schema ~field_meta:[] ~observed_at:t0 schema_rt t1
   in

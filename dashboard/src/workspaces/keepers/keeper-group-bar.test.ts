@@ -368,6 +368,7 @@ describe('KeeperGroupBar', () => {
               key: 'name',
               full_key: 'group.name',
               env: null,
+              entity: null,
               current_value: 'Operations',
               default_value: null,
               provenance: 'project',

@@ -27,6 +27,7 @@ function field(
     key,
     full_key: `group.${key}`,
     env: null,
+    entity: null,
     current_value: currentValue,
     default_value: null,
     provenance: 'project',

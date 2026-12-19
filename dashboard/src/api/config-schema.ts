@@ -55,6 +55,46 @@ function decodeEnvBinding(fullKey: string, name: unknown, precedence: unknown): 
   return { name, precedence: known }
 }
 
+/** What a runtime field belongs to, as the server's `entity` object names
+ *  it. A binding is the `[<provider>.<model>]` table. */
+const WIRE_ENTITY_KINDS_WITH_ID = ['provider', 'model', 'lane', 'exact_lane', 'addon_lane', 'ssh_pool', 'section'] as const
+export type ConfigEntity =
+  | { readonly kind: (typeof WIRE_ENTITY_KINDS_WITH_ID)[number]; readonly id: string }
+  | { readonly kind: 'binding'; readonly provider: string; readonly model: string }
+
+/** A runtime field's entity, the entity's title and the group inside it.
+ *  Fields from Keeper files and explicit connector fields have none. */
+export interface ConfigEntityMeta {
+  readonly entity: ConfigEntity
+  readonly title: string
+  readonly sub_group: string | null
+}
+
+function decodeEntity(fullKey: string, raw: unknown): ConfigEntity {
+  if (isRecord(raw)) {
+    if (raw.kind === 'binding' && typeof raw.provider === 'string' && raw.provider
+        && typeof raw.model === 'string' && raw.model) {
+      return { kind: 'binding', provider: raw.provider, model: raw.model }
+    }
+    const kind = WIRE_ENTITY_KINDS_WITH_ID.find((value) => value === raw.kind)
+    if (kind !== undefined && typeof raw.id === 'string' && raw.id) return { kind, id: raw.id }
+  }
+  throw new Error(`Configuration field ${fullKey} has unknown entity ${JSON.stringify(raw)}`)
+}
+
+/** A field names its entity together with the entity's title, or neither. */
+function decodeEntityMeta(fullKey: string, entity: unknown, title: unknown, subGroup: unknown): ConfigEntityMeta | null {
+  if (entity === undefined && title === undefined) return null
+  if (typeof title !== 'string' || !title) {
+    throw new Error(`Configuration field ${fullKey} names an entity without a title`)
+  }
+  return {
+    entity: decodeEntity(fullKey, entity),
+    title,
+    sub_group: typeof subGroup === 'string' && subGroup ? subGroup : null,
+  }
+}
+
 /**
  * What a settings field holds, as the server's `type` names it. A screen picks
  * the editor from this alone. `string` is one line; `text` keeps line breaks,
@@ -88,9 +128,7 @@ export interface ConfigFieldSpec {
   readonly writable: boolean
   readonly description: string
   readonly label?: string
-  readonly entity_group?: string
-  readonly entity_title?: string
-  readonly sub_group?: string | null
+  readonly entity: ConfigEntityMeta | null
 }
 
 export interface ConfigCategorySpec {
@@ -250,9 +288,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       writable: field.writable === true,
       description: typeof field.description === 'string' ? field.description : '',
       label: typeof field.label === 'string' ? field.label : undefined,
-      entity_group: typeof field.entity_group === 'string' ? field.entity_group : undefined,
-      entity_title: typeof field.entity_title === 'string' ? field.entity_title : undefined,
-      sub_group: typeof field.sub_group === 'string' || field.sub_group === null ? field.sub_group : undefined,
+      entity: decodeEntityMeta(field.full_key, field.entity, field.entity_title, field.sub_group),
     })
   }
   return fields

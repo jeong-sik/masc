@@ -1,10 +1,10 @@
 id = "operator-quiz"
-revision = "0.6.6"
+revision = "0.7.0"
 title = "Operator quiz"
 ui_category = "memory_judgment"
+runtime = "host_process"
 contributions = ["derive", "act"]
-image = "masc-lane-operator-quiz:0.2.6"
-command = ["python3", "server.py", "--state", "/state"]
+command = ["masc-addon-worker", "operator-quiz", "--state-dir", "{state_dir}"]
 
 [world]
 exact_protocol = 1
@@ -29,104 +29,44 @@ lanes = ["quiz/sessions", "quiz/questions", "quiz/topics", "quiz/items", "quiz/m
          "quiz/scorecard", "quiz/review"]
 
 [resources]
-cpus = 0.5
-memory_bytes = 134217728
-pids = 16
 max_reply_bytes = 4194304
 
 [interface]
 binding_schema = '''{
   "type": "object",
-  "oneOf": [
-   {"type": "object", "title": "Quiz on its own",
-    "properties": {
-      "sources": {"type": "array", "maxItems": 0,
-        "items": {"type": "object",
-          "properties": {
-            "source_id": {"type": "string", "minLength": 1},
-            "kind": {"type": "string", "const": "lane_output"},
-            "installation_id": {"type": "string", "minLength": 1,
-              "description": "The operator-lesson installation, in the same run as this one"},
-            "output_id": {"type": "string", "const": "scenes"},
-            "selection": {"type": "string", "const": "latest_completed"}},
-          "required": ["source_id", "kind", "installation_id", "output_id", "selection"],
-          "additionalProperties": false},
-        "description": "Empty: new questions come from any record the quiz reads through binding.records."},
-      "language": {"type": "string", "minLength": 1,
-        "description": "The language every question is written in, such as ko"},
-      "timezone": {"type": "string", "minLength": 1,
-        "description": "The operator's IANA time zone, such as Asia/Seoul. A later local day in it is what makes a re-ask count for R."},
-      "records": {
-        "type": "array",
-        "minItems": 1,
-        "items": {
-          "type": "object",
-          "properties": {
-            "source_id": {"type": "string", "minLength": 1},
-            "kind": {"type": "string", "enum": ["board", "repository", "wiki", "github_pulls"]},
-            "visibilities": {
-              "type": "array",
-              "minItems": 1,
-              "items": {"type": "string", "enum": ["public", "unlisted", "internal", "direct"]},
-              "description": "Board only. Every post in these visibilities can reach the provider of each slot bound to this installation's author output in runtime.toml. Before adding internal, or naming direct, confirm that each of those providers may receive such posts."
-            },
-            "repository_id": {"type": "string", "minLength": 1, "description": "Repository and github_pulls only: a registered repository"},
-            "paths": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1},
-              "description": "Repository only: files, or folders ending in /, such as changelog.d/"}
+  "properties": {
+    "sources": {"type": "array", "maxItems": 0,
+      "items": {"type": "object", "properties": {}, "additionalProperties": false},
+      "description": "Always empty: questions come from the records the quiz reads through binding.records."},
+    "language": {"type": "string", "minLength": 1,
+      "description": "The language every question is written in, such as ko"},
+    "timezone": {"type": "string", "minLength": 1,
+      "description": "The operator's IANA time zone, such as Asia/Seoul. A later local day in it is what makes a re-ask count for R."},
+    "records": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "source_id": {"type": "string", "minLength": 1},
+          "kind": {"type": "string", "enum": ["board", "repository", "wiki", "github_pulls"]},
+          "visibilities": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "enum": ["public", "unlisted", "internal", "direct"]},
+            "description": "Board only. Every post in these visibilities can reach the provider of each slot bound to this installation's author output in runtime.toml. Before adding internal, or naming direct, confirm that each of those providers may receive such posts."
           },
-          "required": ["source_id", "kind"],
-          "additionalProperties": false
-        }
+          "repository_id": {"type": "string", "minLength": 1, "description": "Repository and github_pulls only: a registered repository"},
+          "paths": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1},
+            "description": "Repository only: files, or folders ending in /, such as changelog.d/"}
+        },
+        "required": ["source_id", "kind"],
+        "additionalProperties": false
       }
-    },
-    "required": ["sources", "language", "timezone", "records"],
-    "additionalProperties": false},
-   {"type": "object", "title": "Quiz after a lesson",
-    "properties": {
-      "sources": {"type": "array", "minItems": 1, "maxItems": 1,
-        "items": {"type": "object",
-          "properties": {
-            "source_id": {"type": "string", "minLength": 1},
-            "kind": {"type": "string", "const": "lane_output"},
-            "installation_id": {"type": "string", "minLength": 1,
-              "description": "The operator-lesson installation, in the same run as this one"},
-            "output_id": {"type": "string", "const": "scenes"},
-            "selection": {"type": "string", "const": "latest_completed"}},
-          "required": ["source_id", "kind", "installation_id", "output_id", "selection"],
-          "additionalProperties": false},
-        "description": "The scenes output of one operator-lesson installation. New questions come only from records the quiz read that the lesson cited; both declarations must give those records the same source_id. Records are read through binding.records either way."},
-      "since": {"type": "number", "minimum": 0,
-        "description": "Unix time in seconds. For each record source, the quiz resumes from the most recent usable cursor left by an earlier session that posed questions. If that source has no usable cursor, the quiz reads from this time. Use the lesson declaration's since."},
-      "language": {"type": "string", "minLength": 1,
-        "description": "The language every question is written in, such as ko"},
-      "timezone": {"type": "string", "minLength": 1,
-        "description": "The operator's IANA time zone, such as Asia/Seoul. A later local day in it is what makes a re-ask count for R."},
-      "records": {
-        "type": "array",
-        "minItems": 1,
-        "items": {
-          "type": "object",
-          "properties": {
-            "source_id": {"type": "string", "minLength": 1},
-            "kind": {"type": "string", "enum": ["board", "repository", "wiki", "github_pulls"]},
-            "visibilities": {
-              "type": "array",
-              "minItems": 1,
-              "items": {"type": "string", "enum": ["public", "unlisted", "internal", "direct"]},
-              "description": "Board only. Every post in these visibilities can reach the provider of each slot bound to this installation's author output in runtime.toml. Before adding internal, or naming direct, confirm that each of those providers may receive such posts."
-            },
-            "repository_id": {"type": "string", "minLength": 1, "description": "Repository and github_pulls only: a registered repository"},
-            "paths": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1},
-              "description": "Repository only: files, or folders ending in /, such as changelog.d/"}
-          },
-          "required": ["source_id", "kind"],
-          "additionalProperties": false
-        }
-      }
-    },
-    "required": ["sources", "since", "language", "timezone", "records"],
-    "additionalProperties": false}
-  ]
+    }
+  },
+  "required": ["sources", "language", "timezone", "records"],
+  "additionalProperties": false
 }'''
 presentation = '''{
   "description": "Questions from the workspace's own records, answered in Approvals",

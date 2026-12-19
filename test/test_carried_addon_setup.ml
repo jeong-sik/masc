@@ -106,7 +106,7 @@ let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_pat
     (List.map Carried.name on_request);
   let with_masc = List.filter (fun id ->
       Carried.runs_on_host id = Ok true && not (Carried.needs_host_packages id)) Carried.all in
-  check (list string) "masc-addon-worker runs these on the host" ["webhook"; "camera"]
+  check (list string) "masc-addon-worker runs these on the host" ["webhook"; "camera"; "operator-quiz"]
     (List.map Carried.name with_masc);
   (match Setup.run ~base_path ~docker ~scope:Setup.Every_carried ~host_packages:Setup.Skip_host_packages with
    | Error error -> fail (Setup.error_message error)
@@ -156,7 +156,8 @@ let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ~docke
           check string "the difference is named" "server.py has other bytes" detail
       | Carried.Candle_appraiser, (Ok _ | Error _) -> fail (Setup.report_line report)
       (* A changed folder stops only its own package. *)
-      | (Carried.Dos_machine_host | Carried.Msx_machine_host | Carried.Webhook | Carried.Camera), _ ->
+      | ( Carried.Dos_machine_host | Carried.Msx_machine_host | Carried.Webhook | Carried.Camera
+        | Carried.Operator_quiz ), _ ->
           ignore (installed report))
     (reports ~host_packages:Setup.Write_host_packages ~base_path ~docker ());
   check string "the folder is not rewritten" changed (read server))

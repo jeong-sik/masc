@@ -1,8 +1,8 @@
 open Result.Syntax
 
-type id = Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera
+type id = Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
 
-let all = [Candle_appraiser; Dos_machine_host; Msx_machine_host; Webhook; Camera]
+let all = [Candle_appraiser; Dos_machine_host; Msx_machine_host; Webhook; Camera; Operator_quiz]
 
 let name = function
   | Candle_appraiser -> "candle-appraiser"
@@ -10,6 +10,7 @@ let name = function
   | Msx_machine_host -> "msx-machine-host"
   | Webhook -> "webhook"
   | Camera -> "camera"
+  | Operator_quiz -> "operator-quiz"
 
 let of_name value = List.find_opt (fun id -> String.equal (name id) value) all
 
@@ -28,6 +29,7 @@ let package_files = function
   | Msx_machine_host -> files_of Embedded_msx_machine_host.file_list Embedded_msx_machine_host.read
   | Webhook -> files_of Embedded_webhook.file_list Embedded_webhook.read
   | Camera -> files_of Embedded_camera.file_list Embedded_camera.read
+  | Operator_quiz -> files_of Embedded_operator_quiz.file_list Embedded_operator_quiz.read
 
 let shared_files = files_of Embedded_exact_worker_shared.file_list Embedded_exact_worker_shared.read
 
@@ -48,6 +50,7 @@ let dos_machine_host_package_digest = digest (package_files Dos_machine_host)
 let msx_machine_host_package_digest = digest (package_files Msx_machine_host)
 let webhook_package_digest = digest (package_files Webhook)
 let camera_package_digest = digest (package_files Camera)
+let operator_quiz_package_digest = digest (package_files Operator_quiz)
 
 let package_digest = function
   | Candle_appraiser -> candle_appraiser_package_digest
@@ -55,6 +58,7 @@ let package_digest = function
   | Msx_machine_host -> msx_machine_host_package_digest
   | Webhook -> webhook_package_digest
   | Camera -> camera_package_digest
+  | Operator_quiz -> operator_quiz_package_digest
 
 (* How many hex digits of {!package_digest} a folder name keeps. *)
 let folder_digest_length = 12
@@ -62,7 +66,7 @@ let folder_digest_length = 12
 (* The DOS and MSX source folders also hold a container manifest, lane.toml,
    that this server does not carry. *)
 let manifest_name = function
-  | Candle_appraiser | Webhook | Camera -> "lane.toml"
+  | Candle_appraiser | Webhook | Camera | Operator_quiz -> "lane.toml"
   | Dos_machine_host | Msx_machine_host -> "lane.host.toml"
 
 let one_segment value =
@@ -106,7 +110,7 @@ let runs_on_host id =
    Appraiser runs in a container. *)
 let needs_host_packages = function
   | Dos_machine_host | Msx_machine_host -> true
-  | Candle_appraiser | Webhook | Camera -> false
+  | Candle_appraiser | Webhook | Camera | Operator_quiz -> false
 
 let folder ~packages id =
   let+ revision = revision id in
@@ -346,6 +350,7 @@ let dos_machine_host_image = image_of Dos_machine_host
 let msx_machine_host_image = image_of Msx_machine_host
 let webhook_image = image_of Webhook
 let camera_image = image_of Camera
+let operator_quiz_image = image_of Operator_quiz
 
 let image = function
   | Candle_appraiser -> candle_appraiser_image
@@ -353,3 +358,4 @@ let image = function
   | Msx_machine_host -> msx_machine_host_image
   | Webhook -> webhook_image
   | Camera -> camera_image
+  | Operator_quiz -> operator_quiz_image

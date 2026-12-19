@@ -636,7 +636,7 @@ export function CommandPalette(): ReactElement | null {
             className="ap-cmdk-input"
             role="combobox"
             aria-label="명령 검색"
-            aria-describedby="ap-cmdk-keys"
+            aria-describedby=${mobile ? undefined : 'ap-cmdk-keys'}
             aria-expanded=${results.length > 0}
             aria-controls=${results.length > 0 ? 'ap-cmdk-list' : undefined}
             aria-activedescendant=${results[selectedIdx] ? `ap-cmdk-opt-${selectedIdx}` : undefined}
@@ -646,8 +646,9 @@ export function CommandPalette(): ReactElement | null {
             onKeyDown=${onKeyDown}
             onInput=${(event: SyntheticEvent) => setQuery((event.currentTarget as HTMLInputElement).value)}
           />
-          <button type="button" className="ap-cmdk-close" aria-label="명령 팔레트 닫기 (Esc)" onClick=${closeCommandPalette}>
-            <kbd className="ap-kbd">Esc</kbd>
+          <button type="button" className="ap-cmdk-close" aria-label=${mobile ? '명령 팔레트 닫기' : '명령 팔레트 닫기 (Esc)'}
+            onClick=${closeCommandPalette}>
+            ${mobile ? html`<${ShellIcon} name="x" size=${16} />` : html`<kbd className="ap-kbd">Esc</kbd>`}
           </button>
         </div>
 
@@ -658,6 +659,8 @@ export function CommandPalette(): ReactElement | null {
             : results.map((match, idx) => {
                 const { item, labelRanges } = match
                 const selected = idx === selectedIdx
+                // A phone has no keyboard to press a shortcut with.
+                const shortcut = mobile ? undefined : item.shortcut
                 return html`
                   <button
                     key=${item.id}
@@ -683,12 +686,12 @@ export function CommandPalette(): ReactElement | null {
                       </span>
                       ${item.locked && html`<${ShellIcon} name="lock" size=${12} />`}
                     </div>
-                    ${(item.locked || item.shortcut || item.subtitle) && html`
+                    ${(item.locked || shortcut || item.subtitle) && html`
                       <div className="ap-cmdk-item-meta">
                         ${(item.locked || item.subtitle) && html`
                           <span className="ap-cmdk-sub">${item.locked ? '권한 필요' : item.subtitle}</span>
                         `}
-                        ${item.shortcut && html`<kbd className="ap-kbd">${item.shortcut}</kbd>`}
+                        ${shortcut && html`<kbd className="ap-kbd">${shortcut}</kbd>`}
                       </div>
                     `}
                   </button>
@@ -696,9 +699,11 @@ export function CommandPalette(): ReactElement | null {
               })}
         </div>
 
-        <footer className="ap-cmdk-foot">
-          <span id="ap-cmdk-keys">↑↓ 이동 · Enter 실행 · Esc 닫기</span>
-        </footer>
+        ${!mobile && html`
+          <footer className="ap-cmdk-foot">
+            <span id="ap-cmdk-keys">↑↓ 이동 · Enter 실행 · Esc 닫기</span>
+          </footer>
+        `}
       </div>
     </div>
   `

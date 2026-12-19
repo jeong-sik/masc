@@ -72,15 +72,38 @@ let has_kind kind messages =
    The projection has exactly three shapes (a tool row is shown as its call
    name); [to_label] is the single place the display vocabulary lives, so the
    renderer never re-derives semantics from a free string. *)
+type assistant_line =
+  | Own_line
+  | Fusion_conclusion
+
 type direct_line_role =
-  | User
-  | Assistant
+  | User of Outside_text_writer.identity
+  | Assistant of assistant_line
   | Tool_call
 
 let direct_line_role_to_label = function
-  | User -> "user"
-  | Assistant -> "assistant"
+  | User (_ : Outside_text_writer.identity) -> "user"
+  | Assistant (Own_line | Fusion_conclusion) -> "assistant"
   | Tool_call -> "tool_call"
+
+(* A Fusion run's judgement is the one assistant row the host writes into the
+   Keeper's lane (Fusion_sink); the others are the Keeper's own replies and
+   posts. *)
+let assistant_line (m : Keeper_chat_store.chat_message) =
+  match m.delivery_provenance with
+  | Some { Keeper_chat_delivery_identity.delivery_key = Fusion_run (_ : Keeper_chat_delivery_identity.Request_id.t); transcript_slot = _ } ->
+    Fusion_conclusion
+  | Some
+      { Keeper_chat_delivery_identity.delivery_key =
+          ( Operation (_ : Keeper_chat_delivery_identity.Request_id.t)
+          | Operation_checkpoint _ | Operation_native _
+          | Workspace_message (_ : Keeper_chat_delivery_identity.Request_id.t)
+          | Connector_message (_ : Keeper_chat_delivery_identity.Request_id.t)
+          | Approval_lifecycle (_ : Keeper_chat_delivery_identity.Request_id.t)
+          | Autonomous_turn _ )
+      ; transcript_slot = _
+      }
+  | None -> Own_line
 
 type recent_direct_line = {
   role : direct_line_role;
@@ -175,14 +198,14 @@ let recent_direct_conversation_of_messages
       match m.role with
       | Keeper_chat_store.Role.User ->
         Some
-          { role = User
+          { role = User (Keeper_surface_read.user_line_writer m)
           ; speaker_label = Some (speaker_display m)
           ; content
           }
       | Keeper_chat_store.Role.Assistant ->
         (match m.audio with
          | Some _ -> None
-         | None -> Some { role = Assistant; speaker_label = None; content })
+         | None -> Some { role = Assistant (assistant_line m); speaker_label = None; content })
       | Keeper_chat_store.Role.Tool ->
         (match m.tool_call_name with
          | None -> None
@@ -211,6 +234,22 @@ let collect_recent_direct_conversation
      or passive rows must not displace the last exchange. *)
   Keeper_chat_store.load_all ~base_dir:config.base_path ~keeper_name:meta.name
   |> recent_direct_conversation_of_messages ?current_input ?limit
+;;
+
+(* A user line's writer is on its row. A Fusion judgement keeps no record of
+   what the deliberation read. The Keeper's own lines and tool names add
+   none here: text this session wrote after its record started holds only
+   writers the record has, and a line from before a history clear is the road
+   RFC a-turn-that-read-others-text-asks-before-acting-outward §7 item 8
+   holds back. *)
+let writers lines =
+  List.concat_map
+    (fun (line : recent_direct_line) ->
+      match line.role with
+      | User writer -> Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
+      | Assistant Fusion_conclusion -> Outside_text_laws.entry_writers (Outside_text_laws.Carried_row None)
+      | Assistant Own_line | Tool_call -> [])
+    lines
 ;;
 
 let render_recent_direct_conversation_context

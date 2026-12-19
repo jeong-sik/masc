@@ -49,9 +49,16 @@ type fleet_message = {
 val pairs_of_kind : pending_kind -> pending_message list -> (string * string) list
 val has_kind : pending_kind -> pending_message list -> bool
 
+type assistant_line =
+  | Own_line  (** The Keeper's own reply or post. *)
+  | Fusion_conclusion
+      (** A Fusion run's judgement, which the host writes into the Keeper's
+          lane (its delivery key is [Fusion_run]). *)
+
 type direct_line_role =
-  | User
-  | Assistant
+  | User of Outside_text_writer.identity
+      (** Who wrote the line ({!Keeper_surface_read.user_line_writer}). *)
+  | Assistant of assistant_line
   | Tool_call
 (** closed-sum role for a direct-conversation line, replacing the
     former [role_label : string]. The renderer derives the display label from
@@ -104,6 +111,16 @@ val collect_recent_direct_conversation
 val render_recent_direct_conversation_context
   :  recent_direct_line list
   -> string
+
+val writers : recent_direct_line list -> Outside_text_writer.identity list
+(** Whose words the lines put in front of the model, through
+    {!Outside_text_laws.entry_writers}: each user line's writer ([Embedded]),
+    and [Unknown_writer] for a Fusion judgement, whose row keeps no record of
+    what the deliberation read ([Carried_row None]). The Keeper's own lines
+    and tool names add none. What this session wrote after its record started
+    holds only writers the record has. A line from before a history clear is
+    the road RFC a-turn-that-read-others-text-asks-before-acting-outward §7
+    item 8 holds back. *)
 
 (** Pure source-ordered classification after the optional durable ack row.
     Paired turns are acknowledged by an assistant utterance with the same

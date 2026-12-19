@@ -71,17 +71,17 @@ let direct_turn_observation ~(config : Workspace.config) ~active_goals (meta : k
     ~meta
     ~active_goals
 
-let direct_owner_conversation_context
+let direct_owner_conversation
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~direct_message
       ~(operation_start : Keeper_turn_driver.operation_start)
-  : string
+  : Keeper_world_observation_message_scope.recent_direct_line list
   =
   let direct_reply = Keeper_invocation_contract.direct_message_direct_reply direct_message in
   let channel = Keeper_invocation_contract.direct_message_channel direct_message in
   if (not direct_reply) || String.trim channel <> ""
-  then ""
+  then []
   else
     let current_input =
       match operation_start with
@@ -90,7 +90,6 @@ let direct_owner_conversation_context
     in
     Keeper_world_observation_message_scope.collect_recent_direct_conversation
       ?current_input ~config ~meta ()
-    |> Keeper_world_observation_message_scope.render_recent_direct_conversation_context
 
 (* Flatten newlines/tabs to spaces and trim, so a co-view value never breaks
    the line-oriented instruction block. *)
@@ -221,7 +220,7 @@ let gate_ending ~failed_run_end ~gate_resume ~run_result =
 module For_testing = struct
   let gate_ending = gate_ending
   let resolve_direct_turn_runtime_id = resolve_direct_turn_runtime_id
-  let direct_owner_conversation_context = direct_owner_conversation_context
+  let direct_owner_conversation = direct_owner_conversation
   let surface_context_to_instructions = surface_context_to_instructions
 end
 
@@ -676,10 +675,18 @@ let run_keeper_invocation_turn_admitted_inner
           ~turn_ref:(Some turn_ref)
           (Keeper_request_failure.Runtime_selection_failed { detail })
       | Ok turn_runtime_id ->
-      (* The writers of the rendered input go on the session record before
-         any runtime reads it (RFC
+      (* The recent conversation is read once here, so the lines the prompt
+         shows are the lines whose writers go on the record. *)
+      let recent_direct_lines =
+        direct_owner_conversation ~config:ctx.config ~meta ~direct_message ~operation_start
+      in
+      (* The writers of the rendered input and of the recent conversation go
+         on the session record before any runtime reads them (RFC
          a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
-      match Keeper_tool_entry.record_input_writers ~config:ctx.config ~meta input_writers with
+      match
+        Keeper_tool_entry.record_input_writers ~config:ctx.config ~meta
+          (input_writers @ Keeper_world_observation_message_scope.writers recent_direct_lines)
+      with
       | Error error ->
         Progress.stop_tracking turn_task_id;
         let { Keeper_request_failure.cause } = Keeper_request_failure.of_core_error error in
@@ -770,8 +777,8 @@ let run_keeper_invocation_turn_admitted_inner
                  (keeper_run_tools_hooks.render_if_enabled, default-ON); the
                  legacy memory-bank "Long-term memory:" block is gone. *)
               let recent_direct_conversation_text =
-                direct_owner_conversation_context
-                  ~config:ctx.config ~meta ~direct_message ~operation_start
+                Keeper_world_observation_message_scope.render_recent_direct_conversation_context
+                  recent_direct_lines
               in
               (* 2. Worktree changes *)
               let worktree_text =

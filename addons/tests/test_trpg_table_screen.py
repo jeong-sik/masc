@@ -29,7 +29,10 @@ SLOT = "local.narrator"
 SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 OPENING = scenes.written("축축한 지하 감옥. 두 도적은 흘림 건초 위에서 정신을 차린다. 머리가 울리고 입맛이 쓰다.",
                          "녹슨 감방 문의 자물쇠가 자유와의 마지막 걸림돌이다.")
-SECOND = scenes.written("브린의 어깨에 문이 열린다.", "간수의 발소리가 가까워진다.")
+# The second scene's first choice is not the first scene's, so a line that names a choice of round 1
+# by its words shows which scene it read them from.
+GUARD = {"text": "간수를 속인다", "ability": "cha", "dc": 13, "gain": 1, "hp_delta": -1, "danger": 1}
+SECOND = scenes.written("브린의 어깨에 문이 열린다.", "간수의 발소리가 가까워진다.", (GUARD, scenes.LOCK))
 # A choice no roll of the basic ruleset passes, at the most a failure costs, and one that costs nothing.
 DEADLY = {"text": "불길을 뚫는다", "ability": "str", "dc": 30, "gain": 1, "hp_delta": -10, "danger": 1}
 SAFE = {"text": "숨는다", "ability": "dex", "dc": 5, "gain": 1, "hp_delta": 0, "danger": 1}
@@ -50,6 +53,12 @@ class Wrap(unittest.TestCase):
         self.assertTrue(all(screen.width(line) <= WIDTH for line in wrapped), [screen.width(line) for line in wrapped])
         # Only the spaces a line broke at are gone: every letter is still there, in order.
         self.assertEqual("".join(wrapped).replace(" ", ""), text.replace(" ", ""))
+
+    def test_a_bar_is_ten_blocks_and_full_once_its_value_reaches_the_most(self):
+        # The round that decides the end may carry a track past its length.
+        for value, most, filled in ((0, 6, 0), (3, 6, 5), (6, 6, 10), (7, 6, 10), (11, 6, 10), (0, 0, 0)):
+            with self.subTest(value=value, most=most):
+                self.assertEqual(screen.bar(value, most), screen.FULL * filled + screen.EMPTY * (10 - filled))
 
     def test_a_word_without_spaces_breaks_anywhere_and_nothing_is_lost(self):
         # A wide letter takes two columns, so a line holds half as many of them.
@@ -128,13 +137,16 @@ class Screen(unittest.TestCase):
         scene = table.scene
         assert scene is not None
         self.assertEqual(text[chosen + 1:chosen + 5],
-                         ["    1. " + scenes.DOOR["text"], "       " + screen.stakes(table, scene.options[0]),
+                         ["    1. " + GUARD["text"], "       " + screen.stakes(table, scene.options[0]),
                           "    2. " + scenes.LOCK["text"], "       " + screen.stakes(table, scene.options[1])])
         self.assertEqual(text[chosen + 4], "       민첩 · 난이도 14 · 성공 목표+2 열쇠 · 실패 HP-1 위험+2")
-        # Each declaration says the choice it took by number, and its dice with the table's word for how
-        # each went. The round before is on the screen with its dice, under its own number.
-        self.assertIn("    trpg-brin  #1 문을 찬다", text)
-        self.assertIn("    trpg-kiri  #2 문을 찬다", text)
+        # Each declaration says the choice it took by its number and its words in the scene of its round,
+        # how the seat goes about it, and its dice with the table's word for how each went. The round
+        # before is on the screen with its dice, under its own number.
+        brin = text.index("    trpg-brin  #1 " + scenes.DOOR["text"])
+        self.assertEqual(text[brin + 1], "        문을 찬다")
+        self.assertEqual(shown[brin + 1]["ink"], "grey")
+        self.assertIn("    trpg-kiri  #2 " + scenes.LOCK["text"], text)
         self.assertIn("  라운드 1", text)
         self.assertEqual(sum(str(line["text"]).startswith("        d20 ") for line in shown), 2)
         for declaration in (d for d in table.declarations if d.round_no == 1):
@@ -251,13 +263,16 @@ class Screen(unittest.TestCase):
             outcome = flow.declare(seat, 1, "뛰어든다", 3.0)
             assert not isinstance(outcome, Refused), outcome
             flow.write(outcome)
-        # The whole party fell: the end is decided, and the story of it is being told.
+        # The whole party fell: the end is decided, and the story of it is being told. No round is left
+        # to take a choice in, so none is offered.
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 마지막 이야기를 낭독하는 중")
+        self.assertNotIn("  고를 길", [line["text"] for line in lines(flow.table())])
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", scenes.EPILOGUE), 4.0)
         text = [str(line["text"]) for line in lines(flow.table())]
         told = text.index("  " + scenes.EPILOGUE["narration"])
         self.assertEqual(text[told + 1:told + 3], ["", "  " + scenes.EPILOGUE["epilogue"]])
         self.assertEqual(text[-3], "◆ 끝: 모두 쓰러짐")
+        self.assertNotIn("  고를 길", text)
 
 
 class Edges(unittest.TestCase):

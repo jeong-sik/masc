@@ -25,6 +25,8 @@ WIDTH = 78
 # its own way, so layout() names them to it.
 RULE, FULL, EMPTY = "─", "█", "░"
 HISTORY = 6
+# How far a declaration's intent and its dice stand in, under the seat that declared.
+DETAIL = 8
 # The guide for the person who sets the table up and plays at it, as a path in the masc repository.
 GUIDE = "docs/guides/trpg-table.md"
 Line = dict[str, object]
@@ -196,9 +198,11 @@ def blank() -> Line:
 
 
 def bar(value: int, most: int) -> str:
-    """[value] of [most] as ten blocks: hit points, or how far a track rose."""
+    """[value] of [most] as ten blocks: hit points, or how far a track rose.
+    The round that decides the end may carry a track past its length; the
+    bar is full then, and the numbers beside it say by how much."""
     blocks = 10
-    filled = round(blocks * value / most) if most else 0
+    filled = round(blocks * min(value, most) / most) if most else 0
     return FULL * filled + EMPTY * (blocks - filled)
 
 
@@ -226,6 +230,16 @@ def shown_rounds(table: Table) -> list[int]:
     scene on the screen, so its dice stay under the ones of the round being
     played."""
     return sorted({d.round_no for d in table.declarations if d.round_no >= table.round_no - 1})
+
+
+def chosen(table: Table, round_no: int, option: int) -> str:
+    """The choice a declaration took, by its number and its words. The
+    scene of an earlier round is no longer on the screen, so its number
+    alone would name nothing; a scene the log does not hold leaves the number."""
+    scene = table.scene_of(round_no)
+    if scene is None or not 1 <= option <= len(scene.options):
+        return f"#{option}"
+    return f"#{option} {scene.options[option - 1].text}"
 
 
 def rolled(table: Table, roll: Check) -> tuple[str, str]:
@@ -320,32 +334,32 @@ def lines(table: Table | None) -> list[Line]:
         out.append(blank())
         out.extend(said("  " + text, Ink.YELLOW)
                    for text in wrap(f"{words.situation}: {table.scene.situation}", WIDTH - 2))
-        out.append(said(f"  {words.choices}", Ink.YELLOW))
-        for number, option in enumerate(table.scene.options, start=1):
-            numbered = f"    {number}. "
-            out.extend(said(text, Ink.YELLOW) for text in hanging(numbered, option.text))
-            out.extend(said(text, Ink.GREY) for text in fitting(" " * width(numbered), stakes(table, option)))
+        # Once the end is decided or the campaign ended, no round is left to take a choice in.
+        if table.decided is None and table.ended is None:
+            out.append(said(f"  {words.choices}", Ink.YELLOW))
+            for number, option in enumerate(table.scene.options, start=1):
+                numbered = f"    {number}. "
+                out.extend(said(text, Ink.YELLOW) for text in hanging(numbered, option.text))
+                out.extend(said(text, Ink.GREY) for text in fitting(" " * width(numbered), stakes(table, option)))
     # The round before explains the scene being played, so its dice stay on
     # the screen under the ones of the round being played.
     out.append(rule(words.declarations))
     for round_no in shown_rounds(table):
         out.append(said(f"  {words.round} {round_no}", Ink.GREY))
         for declaration in (d for d in table.declarations if d.round_no == round_no):
-            roll = declaration.roll
+            seat = f"    {declaration.seat}  "
             match declaration.taken:
-                case Chose(option, _):
-                    declared = f"#{option} {declaration.intent}"
+                case Chose(option, roll):
+                    # The choice it took, how the seat said it goes about it, and what the dice said.
+                    word, ink = came_of(words, roll)
+                    notation, faces = rolled(table, roll)
+                    out.extend(said(text) for text in fitting(seat, chosen(table, round_no, option)))
+                    out.extend(said(text, Ink.GREY) for text in fitting(" " * DETAIL, declaration.intent))
+                    out.append(said(" " * DETAIL + f"{notation} {faces:>2} {roll.modifier:>+3d} = {roll.total:>3}"
+                                    f"   {words.difficulty} {roll.dc}   {word}", ink))
                 case HeldBack():
-                    declared = declaration.intent
-            out.extend(said(text, Ink.GREY if roll is None else None)
-                       for text in fitting(f"    {declaration.seat}  ", declared))
-            if roll is None:
-                # The operator's seat holds back with the reason in its declaration.
-                continue
-            word, ink = came_of(words, roll)
-            notation, faces = rolled(table, roll)
-            out.append(said(f"        {notation} {faces:>2} {roll.modifier:>+3d} = {roll.total:>3}"
-                            f"   {words.difficulty} {roll.dc}   {word}", ink))
+                    # The operator's seat holds back with the reason in its declaration.
+                    out.extend(said(text, Ink.GREY) for text in fitting(seat, declaration.intent))
     if table.told is not None:
         out.append(blank())
         out.extend(said("  " + text) for text in wrap(table.told.narration, WIDTH - 2))

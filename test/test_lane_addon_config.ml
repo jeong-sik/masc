@@ -275,7 +275,22 @@ lanes = ["msx/state", "msx/frame"]
     write path (declaration (Printf.sprintf {|[binding]
 sources=[{source_id="upstream",kind="lane_output",installation_id="producer",selection="latest_completed",%s}]
 |} extra)); check_error ("invalid output selector: " ^ extra) path)
-    ["output_id=\"\""; "output_id=1"; "output=\"frames\""])
+    ["output_id=\"\""; "output_id=1"; "output=\"frames\""];
+  let lane_output fields = write path (declaration (Printf.sprintf
+    "[binding]\nsources=[{source_id=\"upstream\",kind=\"lane_output\",installation_id=\"producer\",%s}]\n" fields)) in
+  lane_output "output_id=\"frames\",selection=\"latest_completed\",extra=1";
+  check_refusal "a field a lane_output source does not have is refused" path
+    "lane_output contains duplicate or unknown fields";
+  lane_output "output_id=\"frames\"";
+  check_refusal "a lane_output source without its selection is refused" path
+    "lane_output selection must be latest_completed";
+  (* The host turns the binding into JSON before any schema reads it. *)
+  write path (declaration "[binding]\nwhen = 2026-11-12\n");
+  check_refusal "a TOML date in a binding is refused before the schema" path
+    "binding.when: TOML date/time values are unsupported; use an explicit string";
+  write path (declaration "[binding]\nwhen = nan\n");
+  check_refusal "a binding number that is not finite is refused before the schema" path
+    "binding.when: non-finite numbers are not supported")
 
 let package_interface () = with_directory (fun _root packages directory ->
   let manifest = install_package packages in
@@ -976,6 +991,8 @@ let union_schema_messages_name_constraints_not_values () =
     (`String "x") "(2 matched)";
   check_union_error "unnamed alternatives identify their position and expected type" [branch]
     (`Int 1) "Alternative 1: /value requires string";
+  check_union_error "a titled alternative is named by its title" [`Assoc ["title",`String "Plain text";"type",`String "string"]]
+    (`Int 1) "Plain text: /value requires string";
   let minimum = `Assoc ["type", `String "number"; "minimum", `Int 0] in
   let number_union = `Assoc ["type", `String "number"; "oneOf", `List [minimum]] in
   (match Lane_addon_action.validate_value ~schema:number_union ~name:"value" (`Int (-123456)) with
@@ -1495,7 +1512,8 @@ source_id = "board"
 kind = "board"
 visibilities = ["public"]
 |};
-  check_error "an output of another installation is not read" path;
+  check_refusal "an output of another installation is not read: the schema refuses the source" path
+    "\"value/sources";
   write path {|id = "quiz"
 run_id = "quiz"
 package = "operator-quiz"

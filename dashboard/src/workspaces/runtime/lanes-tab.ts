@@ -81,6 +81,7 @@ import {
   resolveRuntimeMediaCapabilities,
   restingProviderIds,
   toObservedNumber,
+  type ExactSlotKind,
   type RuntimeMediaCapabilities,
   type RuntimeProbePayload,
   type RuntimeProbeProviderRow,
@@ -403,6 +404,24 @@ const NO_HELD_TARGET = { current: '', saved: '' } as const
 interface TargetSuggestion {
   readonly value: string
   readonly label: string
+}
+
+const EXACT_SLOT_KIND_LABEL: Readonly<Record<ExactSlotKind, string>> = { http: 'HTTP', cli: 'CLI' }
+
+/** An exact lane slot's kind, as the server states it for the runtime the slot
+ *  names. Nothing when the resolved runtimes do not carry that id: the list
+ *  position says nothing about the kind. */
+function renderExactSlotKindChip(kind: ExactSlotKind | undefined) {
+  if (kind === undefined) return null
+  return html`
+    <span
+      className="mono"
+      data-exact-slot-kind=${kind}
+      style=${{ fontSize: 'var(--fs-10)', padding: 'var(--sp-0) var(--sp-1)', borderRadius: 'var(--radius-pill)', border: '1px solid var(--line-1)', color: 'var(--fg-3)' }}
+    >
+      ${EXACT_SLOT_KIND_LABEL[kind]}
+    </span>
+  `
 }
 
 function laneSuggestionLabel(id: string, reason: string | null = null): string {
@@ -1776,6 +1795,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                                         <span key=${`${cand}-${idx}`} data-lane-slot=${cand} style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
                                           ${idx > 0 && html`<span aria-hidden="true" style=${{ color: 'var(--fg-4)' }}>→</span>`}
                                           <span>${cand}</span>
+                                          ${lane.kind === 'exact_output' && renderExactSlotKindChip(runtimeById.get(cand)?.exact_slot_kind)}
                                           ${renderCapabilityChips(resolveRuntimeMediaCapabilities(runtimeById.get(cand)), `cand-${cand}`)}
                                           ${renderRuntimeBadge(cand)}
                                         </span>
@@ -1908,6 +1928,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                           <div key=${`${cand}-${idx}`} data-lane-candidate=${cand} style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--line-1)', background: 'var(--bg-2)' }}>
                             <span className="mono" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
                               <span>${idx + 1}. ${cand}</span>
+                              ${laneEditor.kind === 'exact_output' && renderExactSlotKindChip(runtimeById.get(cand)?.exact_slot_kind)}
                               ${renderRuntimeBadge(cand)}
                             </span>
                             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>

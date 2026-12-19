@@ -4,6 +4,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type { RuntimeProviderAdmission } from '../../api/schemas/runtime-resolved'
 import type {
+  ExactSlotKind,
   RuntimeAssignment,
   RuntimeAttemptFailure,
   RuntimeCredentialState,
@@ -31,6 +32,7 @@ const runtimeResolvedRuntimeFragment = graphql`
     providerId
     model
     modelTableId
+    exactSlotKind
     effectiveMaxContext
     maxContextSource
     maxOutputTokens
@@ -365,6 +367,19 @@ function mapAdmission(
   }
 }
 
+function mapExactSlotKind(kind: RelayRuntimeResolvedRuntime['exactSlotKind']): ExactSlotKind {
+  switch (kind) {
+    case 'HTTP':
+      return 'http'
+    case 'CLI':
+      return 'cli'
+    default: {
+      const _: '%future added value' = kind
+      throw new Error(`Query.runtimeResolved: unknown ExactSlotKind: ${String(_)}`)
+    }
+  }
+}
+
 function mapRuntimeResolution(
   raw: RelayRuntimeResolvedRuntime,
 ): {
@@ -401,6 +416,7 @@ function mapRuntimeResolution(
     image_output: raw.supportsImageOutput,
     failed_attempt: mapFailedAttempt(raw.failedAttempt),
     standing: mapStanding(raw.standing),
+    exact_slot_kind: mapExactSlotKind(raw.exactSlotKind),
     last_success:
       raw.lastAnsweredAt === null || raw.lastAnsweredAt === undefined
         ? null

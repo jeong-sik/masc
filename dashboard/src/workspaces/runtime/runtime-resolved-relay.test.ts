@@ -19,6 +19,7 @@ function makeRelayRuntime(
     providerId: 'openai',
     model: 'gpt-5',
     modelTableId: 'gpt-5',
+    exactSlotKind: 'HTTP',
     effectiveMaxContext: 200_000,
     maxContextSource: 'binding_override',
     maxOutputTokens: 16_384,
@@ -157,6 +158,7 @@ describe('runtime-resolved-relay', () => {
       provider_id: 'openai',
       model: 'gpt-5',
       model_table_id: 'gpt-5',
+      exact_slot_kind: 'http',
       effective_max_context: 200_000,
       max_context_source: 'binding_override',
       api_max_concurrent: 4,
@@ -237,12 +239,30 @@ describe('runtime-resolved-relay', () => {
     }
   })
 
+  it('maps each runtime\'s exact slot kind as the server states it', () => {
+    const res = mapRelayRuntimeResolved(
+      makeRelayInput({
+        runtimes: [
+          makeRelayRuntime(),
+          makeRelayRuntime({ runtimeId: 'claude_code.sonnet', exactSlotKind: 'CLI' }),
+        ],
+      }),
+    )
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.value.runtimes.map((r) => [r.id, r.exact_slot_kind])).toEqual([
+      ['openai.gpt-5', 'http'],
+      ['claude_code.sonnet', 'cli'],
+    ])
+  })
+
   it('fails closed on unknown enums, unions, maxContextSource, negative admission counts, or null payload', () => {
     expect(mapRelayRuntimeResolved(null).ok).toBe(false)
 
     const cases: readonly RelayRuntimeResolvedInput[] = [
       makeRelayInput({ runtimes: [makeRelayRuntime({ maxContextSource: 'invented_source' })] }),
       makeRelayInput({ runtimes: [makeRelayRuntime({ credentialState: '%future added value' })] }),
+      makeRelayInput({ runtimes: [makeRelayRuntime({ exactSlotKind: '%future added value' })] }),
       makeRelayInput({
         runtimes: [
           makeRelayRuntime({

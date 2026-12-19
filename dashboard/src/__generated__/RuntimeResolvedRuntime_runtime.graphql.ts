@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<76338f0ce2278329e564bca81d2c57cf>>
+ * @generated SignedSource<<8dc7fe9b0c84b5c2b0376d73db7d5a27>>
  * @lightSyntaxTransform
  */
 
@@ -8,6 +8,7 @@
 // @ts-nocheck
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
+export type ExactSlotKind = "CLI" | "HTTP" | "%future added value";
 export type RuntimeAdmissionScope = "ADMISSION_ACCOUNT" | "ENDPOINT_CREDENTIAL" | "%future added value";
 export type RuntimeAttemptFailure = "NETWORK_TRANSIENT" | "PROVIDER_CAPACITY" | "PROVIDER_TIMEOUT" | "SERVER_ERROR" | "%future added value";
 export type RuntimeCredentialState = "CLIENT_MANAGED" | "CONFIGURED" | "MISSING" | "NOT_REQUIRED" | "PERSON_SCOPED" | "UNCONFIGURED" | "%future added value";
@@ -30,6 +31,7 @@ export type RuntimeResolvedRuntime_runtime$data = {
   } | null | undefined;
   readonly credentialState: RuntimeCredentialState;
   readonly effectiveMaxContext: number;
+  readonly exactSlotKind: ExactSlotKind;
   readonly failedAttempt: {
     readonly failure: RuntimeAttemptFailure;
     readonly notedAt: number;
@@ -72,6 +74,6 @@ const node: ReaderInlineDataFragment = {
   "name": "RuntimeResolvedRuntime_runtime"
 };
 
-(node as any).hash = "1ab53ab2bc7d7cac29158fa5809f046d";
+(node as any).hash = "7bda30e8bac5e21300497d19e817df64";
 
 export default node;

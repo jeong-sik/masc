@@ -14,10 +14,10 @@
 
     Of the observers the server installs at boot ([Server_runtime_bootstrap]),
     only the event queue's is here. What the health snapshot, the Patchbay
-    runtime and the activity capture announce on their own is not seen. The
-    patchbay watchers are not here either: the script declares their notices
-    (a dataset frame with [via]). This test shows the patchbay answer they
-    stand for moves. *)
+    runtime's hooks and the activity capture announce on their own is not
+    seen; routing a step calls itself is. The patchbay watchers are not here
+    either: the script declares their notices (a dataset frame with [via]).
+    This test shows the patchbay answer they stand for moves. *)
 
 open Alcotest
 open Masc
@@ -150,8 +150,14 @@ let deliver_cable_line { config; _ } ~event_id keeper =
     ; actor = Some "submitter"
     }
   in
+  let held () =
+    Keeper_registry_event_queue.pending_selections_result ~base_path:config.base_path keeper
+    |> ok (keeper ^ "'s queue") Fun.id |> List.length
+  in
+  let before = held () in
   check int (keeper ^ " is woken by the one cable") 1
-    (List.length (Patchbay_runtime.emit_trigger ~config ~now:(Time_compat.now ()) envelope))
+    (List.length (Patchbay_runtime.emit_trigger ~config ~now:(Time_compat.now ()) envelope));
+  check int (keeper ^ "'s queue holds the cable's row") (before + 1) (held ())
 
 (* A successful turn settles the one row it was given. *)
 let take_the_line { config; _ } keeper =

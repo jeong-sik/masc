@@ -52,7 +52,7 @@
       "id": "s1.gate_resolve",
       "at_ms": 14000,
       "change": {"do": "gate_resolve", "keeper": "k1"},
-      "note": "The answer goes to k1 as a line on its event queue, and to its chat.",
+      "note": "The answer goes to k1 as a line on its event queue, and to its chat. The line wakes k1 at its next tick, so k1's group lamp turns busy and the lamp watcher announces the patchbay.",
       "inputs": [
         {"kind": "raw_event", "keeper": "k1", "event": {"type": "approval:resolved", "payload": {"keeper_name": "k1"}}},
         {"kind": "raw_event", "keeper": "k1", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k1", "queue_kind": "approval_count"}},
@@ -72,9 +72,10 @@
         {"kind": "notice", "topic": "gate_tool_events"},
         {"kind": "notice", "topic": "telemetry"},
         {"kind": "notice", "topic": "tools", "via": "tools"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"},
+        {"kind": "dataset", "dataset": "patchbay", "via": "patchbay_lamp"}
       ],
-      "reads": {"gate_queue": "computed"}
+      "reads": {"gate_queue": "computed", "patchbay": "computed"}
     },
     {
       "id": "s1.disk_step",

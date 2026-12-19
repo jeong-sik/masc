@@ -13,4 +13,5 @@
   ../dashboard/src/__generated__/DashboardGateQueueQuery.graphql.ts
   ../dashboard/src/__generated__/PulseDataKeepersQuery.graphql.ts
   ../dashboard/src/__generated__/PatchbayRelayQuery.graphql.ts)
- (libraries alcotest masc.keeper_approval masc.patchbay masc_test_deps))
+ (libraries alcotest masc.keeper_approval masc.patchbay masc.patchbay_stage
+  masc_test_deps))

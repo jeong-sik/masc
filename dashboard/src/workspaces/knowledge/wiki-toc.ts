@@ -7,6 +7,7 @@
 
 import { html } from '../../lib/html'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { isMobileViewport } from '../../shell/shell-state'
 import './wiki-toc.css'
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
@@ -74,6 +75,7 @@ export function WikiBodyWithToc({ source, children }: {
   readonly children: ReactNode
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
+  const foldRef = useRef<HTMLDetailsElement>(null)
   const [items, setItems] = useState<readonly TocItem[]>([])
   // The headings exist only once the children are in the DOM, and the
   // renderer draws other ones only when `source` changes. Read in a layout
@@ -90,28 +92,51 @@ export function WikiBodyWithToc({ source, children }: {
   const showEntry = (index: number) => {
     const entries = bodyRef.current ? readTocEntries(bodyRef.current) : []
     const entry = entries[index]
-    if (entry && sameHeadings(entries, items)) showHeading(entry.target)
-    else setItems(entries.map(toItem))
+    if (entry && sameHeadings(entries, items)) {
+      const fold = foldRef.current
+      if (fold) {
+        // Folded first: the body moves up by the list's height before the
+        // jump. The entry that had focus is folded away with it, so focus
+        // goes to the line that opens the list again.
+        fold.open = false
+        fold.querySelector('summary')?.focus({ preventScroll: true })
+      }
+      showHeading(entry.target)
+    } else setItems(entries.map(toItem))
   }
 
   const shown = items.length >= TOC_MIN_HEADINGS
+  const list = html`
+    <ul className="kn-wiki-toc-list">
+      ${items.map((item, index) => html`
+        <li key=${index} style=${{ '--kn-toc-depth': item.depth }}>
+          <button type="button" className="kn-wiki-toc-entry" onClick=${() => showEntry(index)}>
+            ${item.text}
+          </button>
+        </li>
+      `)}
+    </ul>
+  `
+  // A phone folds the contents into one line above the body. Opened, the list
+  // takes its whole height, so the pane is the one thing that scrolls.
+  const phone = isMobileViewport.value
+  const toc = phone
+    ? html`
+        <details ref=${foldRef} className="kn-wiki-toc-fold">
+          <summary>목차 (${items.length})</summary>
+          <nav aria-label="목차">${list}</nav>
+        </details>
+      `
+    : html`
+        <nav className="kn-wiki-toc" aria-label="목차">
+          <h3 className="kn-section-title">목차</h3>
+          ${list}
+        </nav>
+      `
   return html`
     <div className="kn-wiki-body">
-      <div className="kn-wiki-body-grid" data-toc=${shown ? 'shown' : 'none'}>
-        ${shown && html`
-          <nav className="kn-wiki-toc" aria-label="목차">
-            <h3 className="kn-section-title">목차</h3>
-            <ul className="kn-wiki-toc-list">
-              ${items.map((item, index) => html`
-                <li key=${index} style=${{ '--kn-toc-depth': item.depth }}>
-                  <button type="button" className="kn-wiki-toc-entry" onClick=${() => showEntry(index)}>
-                    ${item.text}
-                  </button>
-                </li>
-              `)}
-            </ul>
-          </nav>
-        `}
+      <div className="kn-wiki-body-grid" data-toc=${shown ? (phone ? 'folded' : 'shown') : 'none'}>
+        ${shown && toc}
         <div ref=${bodyRef} className="kn-wiki-body-main">${children}</div>
       </div>
     </div>

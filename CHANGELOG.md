@@ -593,7 +593,7 @@
 - The connector timeline shows a Jira search that asked only for status and due date as issue cards instead of a folded raw result (#60807).
 - A tool result whose original cannot be read says why, its turn ended without a raw trace or the store no longer holds it, and no longer offers a retry that gives the same answer; the dashboard and TUI refuse an unknown reason (#60808).
 - Clipped message lines and structured-preview values in the connector timeline open in place when the line clamp hides text (#60810).
-- The settings summary's "before" value for a provider or model field written unlike this build's `config/runtime.toml` is now the shipped value the server compared it with, sent as `shipped_value` and masked like the current value, instead of "empty" (#60814).
+- The settings summary's "before" value for a runtime field written unlike this build's `config/runtime.toml` (a provider, model, lane or binding key, for example) is now the shipped value the server compared it with, sent as `shipped_value` and masked like the current value, instead of "empty" (#60814).
 - Codex runtime: the private home MASC makes for runtime verification and the model list refresh no longer holds a copy of the account home's `auth.json`. It holds symbolic links to the account home's `auth.json` and `auth.lock`, so a login Codex refreshes there is written to the account home instead of going away with the private home (#60816)
 - Radio: while a presenter's follow-up question waits in the queue and a timed minute (`timed_minutes`) opens, the booked ad or campaign now airs first and station reserve songs play whole; before, the station repeated a reserve-song introduction every 15 s and cancelled each song while the booking never aired (#60818).
 - Exporting an ended campaign whose log was removed after the folders were read
@@ -623,7 +623,7 @@
   (#60826).
 - A completion review closes the ACP host it started before it removes the official-client folders named for its temporary root, and removes nothing while a host has not closed. The host no longer idles in the pool for up to 30 minutes after the review. A cleanup that fails is logged and no longer turns a review that already returned its verdict into an error and a retry on the next slot (#60827).
 - Codex Keeper turns run under MASC's own permissions profiles instead of the vendor's `:read-only` and `:workspace`, so built-in tools read only the Keeper's folder and a full-posture shell is refused the server's private folders. The client starts by the real path of its command (#60828).
-- 설정의 프로바이더·모델·바인딩 숫자(`max-context`, `temperature`, `connect-timeout-s`, `max-tokens` 등 23개)에 단위와 범위가 붙어요. runtime 파서와 설정 화면이 같은 선언에서 키 이름과 범위를 읽어요. `max-tokens`·`max-output-tokens` 는 더 이상 가려진 비밀 칸으로 보이지 않아요 (#60829)
+- 설정의 프로바이더·모델·바인딩 숫자(`max-context`, `temperature`, `connect-timeout-s`, `max-tokens` 등 23개)에 단위와 범위가 붙어요. runtime 파서와 설정 화면이 같은 선언에서 키 이름을 읽고, 화면은 그 선언의 단위와 범위를 보여요. 파서의 범위 검사가 선언과 같은지는 시험이 확인해요. `max-tokens`·`max-output-tokens` 는 더 이상 가려진 비밀 칸으로 보이지 않아요 (#60829)
 - The TRPG Add-on screen clears a campaign list error as soon as a list read
   works, reads the list on a first edition only when the stream's count is not
   the one it read, and stops paging the list at campaign 1 (#60833).

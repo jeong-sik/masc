@@ -30,9 +30,10 @@
     [ledger_mutex] keeps the third for a send made in the Lane's owner
     domain; no send from another domain was found, and the search did not
     follow every call. [remove_superseded] keeps the fourth: it leaves the
-    folders of an instance whose record it could not remove. One removal is
-    outside it: the deployment preflight refuses a receipt file it cannot
-    read and names that file alone to delete, so the record stays.
+    folders of an instance whose record it could not remove. With the server
+    stopped, a person removes them: for a receipt file it cannot read, the
+    deployment preflight names the instance's record to delete and then that
+    file.
     [remove_superseded] removes the records of no instance that is live,
     which keeps the sixth for the worker's loop. Two writes are outside it.
     When saving a terminal receipt failed, the Lane keeps that receipt in
@@ -40,9 +41,13 @@
     removed. A read that settles a receipt no worker owns writes it after it
     loaded the file, and the removal can come in between. Such a receipt is
     failed-before-effect or outcome-unknown, never confirmed, and a ledger
-    that is still open then closes as that receipt says. The fifth is
-    unchecked for a call that was in flight on the instance and ends after
-    the removal, cancelled or with an unknown outcome.
+    that is still open then closes as that receipt says. [persist] keeps
+    the fifth for the writes an instance makes of its own record: it writes
+    none for an instance the Lane no longer holds, and [release_detached]
+    lets an instance go only after a write that began earlier has landed.
+    A recovery writes the record of an instance it is cleaning up
+    ([historical_detach], [publish_cleanup]); no such write after a removal
+    was found.
     [Read_during_act], [Receipts_removed_first] and [Record_rewritten] are
     the moves that break the third, fourth and fifth, and the last three
     theorems show what each one costs.

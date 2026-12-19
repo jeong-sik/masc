@@ -368,10 +368,29 @@ let install () =
                   (Printf.sprintf "masc-completion-review-%d-" (Unix.getpid ()))
                   ""
               in
-              (try Eio.Switch.on_release review_sw (fun () -> Fs_compat.remove_tree root)
+              (* The review's official client makes its private folders under
+                 the user config directory, named for this root
+                 ([Keeper_native_cwd.base_folder]). The root is gone by
+                 release, so its canonical path is taken now. *)
+              let canonical_root = Unix.realpath root in
+              let release () =
+                let folders =
+                  Keeper_isolated_walk.remove_private_folders
+                    ~config_dir:(Env_config_core.masc_config_dir_opt ())
+                    ~canonical_base:canonical_root
+                in
+                Fs_compat.remove_tree root;
+                match folders with
+                | Ok () -> ()
+                | Error (first, rest) ->
+                  failwith
+                    (String.concat "; "
+                       (List.map Keeper_isolated_walk.removal_error_to_string (first :: rest)))
+              in
+              (try Eio.Switch.on_release review_sw release
                with exn ->
                  let bt = Printexc.get_raw_backtrace () in
-                 Fs_compat.remove_tree root;
+                 release ();
                  Printexc.raise_with_backtrace exn bt);
               Ok root in
           match review_root with

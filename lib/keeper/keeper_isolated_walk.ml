@@ -168,7 +168,7 @@ let resolve_walk_base walk_base =
 let resolved_walk_base resolved = resolved.walk_base
 let canonical_walk_base resolved = resolved.canonical_base
 
-let remove_config_folders ~config_dir { walk_base = _; canonical_base } =
+let remove_private_folders ~config_dir ~canonical_base =
   match Keeper_native_cwd.base_folder ~config_dir ~canonical_base with
   | Error detail -> Error (Config_dir_refused detail, [])
   | Ok None -> Ok ()
@@ -186,6 +186,10 @@ let remove_config_folders ~config_dir { walk_base = _; canonical_base } =
            (match List.rev (remove_tree folder []) with
             | [] -> Ok ()
             | first :: rest -> Error (first, rest))))
+;;
+
+let remove_config_folders ~config_dir { walk_base = _; canonical_base } =
+  remove_private_folders ~config_dir ~canonical_base
 ;;
 
 type eviction_failure =

@@ -1490,6 +1490,23 @@ let test_unavailable_ask_survives_other_completed_work ~failure () =
     end)
 ;;
 
+(* Settle a batch as a completed turn does: through the loop's own disposition,
+   then one terminal write per admitted source. *)
+let complete_batch ~base_path ~keeper_name ~meta batch =
+  match Keeper_heartbeat_loop.batch_disposition_of_cycle_outcome
+    (Some (completed_outcome meta)) with
+  | Keeper_heartbeat_loop.Batch_ack_completed ->
+    List.iter (fun selection ->
+      match Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+        ~base_path keeper_name ~applied_at:1000. ~selection with
+      | Ok (Keeper_registry_event_queue.Turn_source_acked
+          (Keeper_registry_event_queue.Acked _ | Keeper_registry_event_queue.Already_acked _)) -> ()
+      | Ok _ -> fail "completion did not settle the admitted source"
+      | Error detail -> fail detail)
+      (Keeper_heartbeat_source_batch.selections batch)
+  | _ -> fail "completed turn did not use normal batch settlement"
+;;
+
 let test_missing_prefix_does_not_starve_readable_connector ~cross_conversation () =
   Masc_test_deps.with_file_owned_values
     [ Env_config_keeper.KeeperAdmissionBounds.max_events_env_key, "2" ]
@@ -1517,19 +1534,7 @@ let test_missing_prefix_does_not_starve_readable_connector ~cross_conversation (
       match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
       | Error detail -> fail detail
       | Ok queue -> Q.to_list queue |> List.map (fun (source : Q.stimulus) -> source.post_id) in
-    let complete batch =
-      match Keeper_heartbeat_loop.batch_disposition_of_cycle_outcome
-        (Some (completed_outcome meta)) with
-      | Keeper_heartbeat_loop.Batch_ack_completed ->
-        List.iter (fun selection ->
-          match Keeper_registry_event_queue.terminalize_pending_turn_completed_result
-            ~base_path keeper_name ~applied_at:1000. ~selection with
-          | Ok (Keeper_registry_event_queue.Turn_source_acked
-              (Keeper_registry_event_queue.Acked _ | Keeper_registry_event_queue.Already_acked _)) -> ()
-          | Ok _ -> fail "completion did not settle the admitted source"
-          | Error detail -> fail detail)
-          (Keeper_heartbeat_source_batch.selections batch)
-      | _ -> fail "completed turn did not use normal batch settlement" in
+    let complete = complete_batch ~base_path ~keeper_name ~meta in
     let cursor = match Log.Ring.recent ~limit:1 () with
       | entry :: _ -> entry.Log.Ring.seq | [] -> -1 in
     let mixed = intake () in
@@ -1538,8 +1543,12 @@ let test_missing_prefix_does_not_starve_readable_connector ~cross_conversation (
         entry.level = Log.Warn
         && String.starts_with ~prefix:"turn entry: retaining missing connector attention" entry.message) in
     check int "missing backlog produces one aggregate warning" 1 (List.length warnings);
-    check (list string) "readable connector and independent work pass a missing prefix"
-      [readable.post_id; bootstrap.post_id]
+    (* A Discord conversation takes a turn of its own (RFC
+       a-keeper-asks-in-discord-and-edits-its-own-post D1): the readable row
+       passes the missing prefix alone, and the independent work waits for the
+       next turn instead of joining it. *)
+    check (list string) "the readable connector passes a missing prefix in a turn of its own"
+      [readable.post_id]
       (Keeper_heartbeat_source_batch.stimuli mixed.source_batch
        |> List.map (fun (source : Q.stimulus) -> source.post_id));
     check (list string) "readable connector body reaches the turn"
@@ -1547,8 +1556,8 @@ let test_missing_prefix_does_not_starve_readable_connector ~cross_conversation (
       (List.map (fun (event : Keeper_world_observation.pending_board_event) -> (Option.get event.preview))
          mixed.pending_board_events);
     complete mixed.source_batch;
-    check (list string) "unrelated completion retains all missing pointers"
-      (List.map (fun (source : Q.stimulus) -> source.post_id) (messages @ [later])) (pending_ids ());
+    check (list string) "unrelated completion retains all missing pointers and the independent work"
+      (List.map (fun (source : Q.stimulus) -> source.post_id) (messages @ [bootstrap; later])) (pending_ids ());
     Fs_compat.save_file path (original ^ Fs_compat.load_file path);
     let first = intake () in
     check (list string) "restored prefix delivers within the admission bound"
@@ -1563,7 +1572,13 @@ let test_missing_prefix_does_not_starve_readable_connector ~cross_conversation (
          last.pending_board_events);
     complete last.source_batch;
     check (list string) "another conversation was not mixed with restored messages"
-      [later.post_id] (pending_ids ());
+      [bootstrap.post_id; later.post_id] (pending_ids ());
+    let independent = intake () in
+    check (list string) "the independent work takes the next turn without the other conversation"
+      [bootstrap.post_id]
+      (Keeper_heartbeat_source_batch.stimuli independent.source_batch
+       |> List.map (fun (source : Q.stimulus) -> source.post_id));
+    complete independent.source_batch;
     let separate = intake () in
     check (list string) "later conversation gets its own delivery"
       ["separate conversation"]
@@ -2026,17 +2041,35 @@ let test_batch_retires_permanent_board_poison_between_connector_matches () =
       "batch is exactly the two connector entries, in arrival order"
       [ a1.Q.post_id; a2.Q.post_id ]
       (List.map (fun (s : Q.stimulus) -> s.Q.post_id) (Keeper_heartbeat_source_batch.stimuli intake.source_batch));
-    let queued =
+    let queued () =
       match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
       | Ok queue -> queue
       | Error detail -> failf "queue reload failed: %s" detail
     in
-    check int "permanently missing board source is acked; connectors stay pending" 2
-      (Q.length queued);
-    check bool "the permanently missing board source is no longer pending" false
-      (List.exists
-         (fun (s : Q.stimulus) -> String.equal s.Q.post_id "board-distractor")
-         (Q.to_list queued)))
+    let board_pending () =
+      List.exists
+        (fun (s : Q.stimulus) -> String.equal s.Q.post_id "board-distractor")
+        (Q.to_list (queued ()))
+    in
+    (* A Discord conversation takes a turn of its own (RFC
+       a-keeper-asks-in-discord-and-edits-its-own-post D1), so its turn does
+       not read the board row between its two messages. The next turn does,
+       and retires it as permanently missing. *)
+    check int "the conversation's turn leaves the board row and its connectors pending" 3
+      (Q.length (queued ()));
+    check bool "the board row waits for a turn of its own" true (board_pending ());
+    complete_batch ~base_path ~keeper_name ~meta intake.source_batch;
+    let next =
+      Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+        ~ctx
+        ~meta_after_triage:meta
+        ~pending_board_events:[]
+    in
+    check int "the next turn admits no source" 0
+      (Keeper_heartbeat_source_batch.count next.source_batch);
+    check bool "the next turn retires the permanently missing board source" false
+      (board_pending ());
+    check int "nothing is left pending" 0 (Q.length (queued ())))
 ;;
 
 (* Batch admitted, then the turn fails with a transient

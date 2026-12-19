@@ -169,14 +169,14 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 
 새 masc 를 깐 뒤에 4~7 을 한다. 옛 masc 는 `package = "operator-quiz"` 를 몰라서 4 의 선언을 거절한다.
 
-4. 새 ID 로 선언을 쓴다. 예: `id = "operator-quiz-host"`. `package = "operator-quiz"` 와 `operator_authority = true` 를 적는다. `run_id` 와 `[binding]` 은 옛 선언 그대로 옮긴다.
+4. 새 ID 로 선언을 쓴다. 예: `id = "operator-quiz-host"`. `package = "operator-quiz"` 와 `operator_authority = true` 를 적는다. `run_id` 와 `[binding]` 은 옛 선언 그대로 옮긴다. 수업을 따라가던 binding 이면 `since` 를 지우고 `sources = []` 로 둔다. 0.7.0 스키마는 둘 다 거절한다.
 5. `masc carried-addon-setup --declared` 를 돌린다.
 6. `runtime.toml` 의 표 이름을 새 ID 로 바꾼다: `[runtime.addon_exact_lanes.operator-quiz-host.author]`, `[runtime.addon_exact_lanes.operator-quiz-host.grade]`. 표가 없으면 `author` 요청이 `lane_unconfigured` 로 기다린다.
 7. Schedule 의 `installation_id` 를 새 ID 로 바꾼다(`masc_schedule_lane_act_update`). 옛 ID 를 부르는 Schedule 은 설치를 찾지 못한다.
 
 새 설치는 빈 상태에서 시작한다. 옛 volume 의 상태는 새 설치로 옮기지 않는다. 첫 세션은 그 세션이 열린 시각부터 기록을 읽는다. 옛 설치의 R, P, G 와 복습 항목은 이어지지 않는다.
 
-되돌리기: 새 선언을 지우고 옛 선언(옛 설치 ID, 옛 이미지, 옛 패키지 폴더)을 되살린다. 저장소 소스를 가리키던 선언이면 `0.6.6` 의 `addons/operator-quiz/` 를 저장소 밖에 꺼내 두고 그곳을 가리킨다. 옛 volume 은 그대로 있다. 넘긴 뒤 새 설치에 쌓인 상태는 따라가지 않는다.
+되돌리기: 새 선언을 지우고 옛 선언(옛 설치 ID, 옛 이미지, 옛 패키지 폴더)을 되살린다. 옛 이미지 `masc-lane-operator-quiz:0.2.6` 은 지우지 않고 둔다. 이 판의 `addons/records.py` 에는 옛 worker 가 부르는 함수가 없어서, 이 판에서는 그 이미지를 다시 만들 수 없다. 다시 만들어야 하면 `0.6.6` 판의 `addons/` 에서 만든다. 저장소 소스를 가리키던 선언이면 `0.6.6` 의 `addons/operator-quiz/` 를 저장소 밖에 꺼내 두고 그곳을 가리킨다. 옛 volume 은 그대로 있다. 넘긴 뒤 새 설치에 쌓인 상태는 따라가지 않는다.
 
 ## 매일 쓰기
 

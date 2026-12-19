@@ -1,10 +1,11 @@
 ---
 rfc: "operator-quiz-follows-lesson"
 title: "수업 뒤 퀴즈: 퀴즈가 수업이 인용한 기록에서만 새 문항을 낸다"
-status: Draft
+status: Superseded
 created: 2026-11-14
-updated: 2026-11-16
+updated: 2026-12-19
 author: claude
+superseded_by: "every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs"
 related: ["operator-lesson-lane", "operator-quiz-lane"]
 ---
 

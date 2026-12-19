@@ -91,6 +91,7 @@ import {
 import { ChangeCards, fieldChanges, reloadScopeIcon, secretValueText } from './settings-change-preview'
 import { SettingsSaveBar } from './settings-save-bar'
 import { SettingsSummary } from './settings-summary'
+import { catalogKeyOf, type CatalogKey, SettingsCatalog } from './settings-catalog'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
@@ -196,6 +197,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // Keyed by target, category and group, so opening a group on one page
   // does not open it on every page.
   const [openGroups, setOpenGroups] = useState<Readonly<Record<string, boolean>>>({})
+  const [catalogOpen, setCatalogOpen] = useState<CatalogKey | null>(null)
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
@@ -331,11 +333,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return activeCategory?.fields ?? []
   }, [categories, activeCategory, effectiveSearchQuery])
-  // Search reaches every field flat; a category page shows what differs first.
-  const fieldGroups = useMemo(
-    () => (effectiveSearchQuery ? null : groupFields(visibleFields)),
+  // Search reaches every field flat. A category page shows what differs
+  // first; provider, model and binding fields become catalog rows instead.
+  const catalogFields = useMemo(
+    () => (effectiveSearchQuery ? [] : visibleFields.filter((field) => catalogKeyOf(field) !== null)),
     [visibleFields, effectiveSearchQuery],
   )
+  const fieldGroups = useMemo(
+    () => (effectiveSearchQuery ? null : groupFields(visibleFields.filter((field) => catalogKeyOf(field) === null))),
+    [visibleFields, effectiveSearchQuery],
+  )
+  const stagedKeys = useMemo(() => new Set(Object.keys(staged)), [staged])
   const groupKeyOf = (categoryId: string | null, id: FieldGroupId) => JSON.stringify([target, categoryId, id])
   const groupStateKey = (id: FieldGroupId) => groupKeyOf(activeCategory?.id ?? null, id)
   const isGroupOpen = (id: FieldGroupId) => openGroups[groupStateKey(id)] ?? fieldGroupOpensFirst(id, target)
@@ -354,17 +362,20 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const control = document.getElementById(id)
     if (control && !control.matches(':disabled')) control.focus()
     else fieldsRef.current?.focus()
-  }, [staged, visibleFields])
+  }, [staged, visibleFields, catalogOpen])
 
   const invalidFields = hasInvalidNumber
     ? categories.flatMap((cat) => cat.fields.filter((field) => staged[field.full_key]?.op === 'invalid_number'))
     : []
 
-  // The field sits in its page's "changed" group, opened here in case it
-  // was folded, so it is drawn once the page opens.
+  // The field sits in its page's "changed" group, or in its catalog row's
+  // drawer. Either opens here, so the field is drawn once the page opens.
   const openChangedField = (categoryId: string, fullKey: string) => {
     pendingField.current = fieldId(fullKey)
-    setOpenGroups((prev) => ({ ...prev, [groupKeyOf(categoryId, 'changed')]: true }))
+    const field = categories.find((cat) => cat.id === categoryId)?.fields.find((f) => f.full_key === fullKey)
+    const catalogKey = field ? catalogKeyOf(field) : null
+    if (catalogKey !== null) setCatalogOpen(catalogKey)
+    else setOpenGroups((prev) => ({ ...prev, [groupKeyOf(categoryId, 'changed')]: true }))
     selectCategory(categoryId)
   }
 
@@ -1244,6 +1255,15 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${visibleFields.length > 0 && html`
           <div className="set-field-groups" ref=${fieldsRef} role="group" aria-label="설정 항목" tabIndex=${-1}>
             ${fieldGroups ? renderFieldGroups(fieldGroups) : renderFields(visibleFields, '검색 결과')}
+            ${catalogFields.length > 0 && html`
+              <${SettingsCatalog}
+                fields=${catalogFields}
+                openKey=${catalogOpen}
+                onOpen=${setCatalogOpen}
+                stagedKeys=${stagedKeys}
+                renderFields=${renderFields}
+              />
+            `}
           </div>
         `}
 

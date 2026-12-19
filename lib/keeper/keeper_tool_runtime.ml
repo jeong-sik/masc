@@ -120,6 +120,7 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   | Tool_artifact_read
   | Tool_skill_validate
   | Tool_identity_link
+  | Tool_identity_resource
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
   | Tool_skill_update
   | Tool_workspace_memory_read
@@ -234,6 +235,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) descrip
   | Tool_artifact_read
   | Tool_skill_validate
   | Tool_identity_link
+  | Tool_identity_resource
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
   | Tool_skill_update
   | Tool_workspace_memory_read
@@ -347,6 +349,15 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_identity_link.handle ~config:ctx.config ~keeper_name:ctx.meta.name
          ~dashboard_url:Notify.dashboard_url ~args)
+  (* A read is held to the ceiling of the projection this call's result
+     crosses, as a tool that pages its output is. *)
+  | Tool_identity_resource ->
+    Some
+      (Keeper_identity_resource.handle ~config:ctx.config ~keeper_name:ctx.meta.name
+         ?clock:ctx.clock
+         ~inline_ceiling_bytes:(fun () ->
+            Tool_output.inline_ceiling_bytes (result_projection_for ctx descriptor))
+         ~args ())
   | Tool_artifact_draft ->
     Some (Keeper_artifact_draft.handle ~base_path:ctx.config.base_path
       ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~keeper:ctx.meta.name ~args ())

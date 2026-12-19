@@ -37,6 +37,9 @@ let of_call ~network_mode (descriptor : D.t) input =
   | D.Tool_lane_status | D.Tool_context_status | D.Tool_skill_validate
   | D.Tool_identity_link ->
     known L.Within nothing
+  (* A read leaves the host for the attached service's own server and brings
+     back what whoever wrote the document wrote. *)
+  | D.Tool_identity_resource -> known L.Sends_to_network At_handler
   (* The listing describes the skills Keepers published, too. *)
   | D.Tool_tools_list | D.Tool_capability_search -> known L.Within unknown
   | D.Tool_peer_artifact -> V.peer_artifact input

@@ -15,12 +15,16 @@ type runtime_media_gate =
   | Requires_vision_input
   | Fallback_vision_only
   | Requires_image_generator
+  | Requires_attached_service
 
 let runtime_media_gate_of_descriptor (descriptor : Keeper_tool_descriptor.t) =
   match descriptor.runtime_handler with
   | Keeper_tool_descriptor.Tool_read_image -> Requires_vision_input
   | Keeper_tool_descriptor.Tool_analyze_image -> Fallback_vision_only
   | Keeper_tool_descriptor.Tool_generate_image -> Requires_image_generator
+  (* Only a Keeper whose turn offers a tool of an attached service is offered
+     the tool that reads that service's documents. *)
+  | Keeper_tool_descriptor.Tool_identity_resource -> Requires_attached_service
   | Keeper_tool_descriptor.Tool_lane_addon _
   | Keeper_tool_descriptor.Tool_execute
   | Keeper_tool_descriptor.Tool_search_files
@@ -188,6 +192,7 @@ let receipt_wait_on_completed
   | Keeper_tool_descriptor.Tool_artifact_read
   | Keeper_tool_descriptor.Tool_skill_validate
   | Keeper_tool_descriptor.Tool_identity_link
+  | Keeper_tool_descriptor.Tool_identity_resource
   | Keeper_tool_descriptor.Tool_artifact_draft
   | Keeper_tool_descriptor.Tool_artifact_publish
   | Keeper_tool_descriptor.Tool_skill_publish
@@ -694,6 +699,7 @@ let make_tool_bundle_for_capability_surface
   let vision_read_tools = gated_tools Requires_vision_input in
   let fallback_vision_tools = gated_tools Fallback_vision_only in
   let image_generator_tools = gated_tools Requires_image_generator in
+  let attached_service_tools = gated_tools Requires_attached_service in
   let descriptor_tools = List.map fst descriptor_tools_with_loading in
   let* skill_tools_with_loading =
     if not masc_tools_enabled
@@ -1037,6 +1043,7 @@ let make_tool_bundle_for_capability_surface
       if mem_phys tool vision_read_tools then accepts_image_input
       else if mem_phys tool fallback_vision_tools then not accepts_image_input
       else if mem_phys tool image_generator_tools then image_generation_admitted
+      else if mem_phys tool attached_service_tools then identity_offered <> []
       else true
     in
     let deferred = List.filter admitted deferred_builtin_tools in

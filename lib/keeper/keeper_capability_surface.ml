@@ -173,6 +173,7 @@ let create_with_descriptors_policy
       | Keeper_tool_descriptor.Tool_artifact_read
       | Keeper_tool_descriptor.Tool_skill_validate
       | Keeper_tool_descriptor.Tool_identity_link
+      | Keeper_tool_descriptor.Tool_identity_resource
       | Keeper_tool_descriptor.Tool_artifact_draft | Keeper_tool_descriptor.Tool_artifact_publish | Keeper_tool_descriptor.Tool_skill_publish
       | Keeper_tool_descriptor.Tool_skill_update
       | Keeper_tool_descriptor.Tool_workspace_memory_read

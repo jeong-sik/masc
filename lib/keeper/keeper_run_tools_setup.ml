@@ -769,6 +769,7 @@ let prepare_agent_setup
     let descriptors = List.filter
         (Keeper_tools_agent_core.descriptor_admitted
            ~image_generation_admitted:view.image_generation_admitted
+           ~attached_service:(identity_allow.Keeper_identity_tool_allow.kept <> [])
            view.image_admission)
         turn_model_visible_descriptors in
     let base_names = base_model_tool_names ~skill_catalog

@@ -193,26 +193,6 @@ let gate_unavailable_message reason =
     (Keeper_gate.unavailable_reason_to_string reason)
 ;;
 
-(* Injected transports are a test's. Production builds bounded ones from a
-   clock, the turn's when the caller carries one and the process's otherwise.
-   A process with no clock cannot bound the call and does not make it: that
-   is a precondition failure like a missing credential, and the model is told
-   it is deterministic. *)
-let resolve_transports ?transports ?clock () =
-  match transports with
-  | Some transports -> Ok (transports, None)
-  | None ->
-    (match
-       (match clock with
-        | Some clock -> Some clock
-        | None -> Eio_context.get_clock_opt ())
-     with
-     | Some clock -> Ok (Keeper_identity_tools.http_transports ~clock, Some clock)
-     | None ->
-       Error
-         (Keeper_identity_tools.Precondition
-            "this process has no clock to bound the call with; nothing was sent"))
-;;
 
 (* The one way a call leaves this module, for the live tool and for a replay
    alike: the transports are resolved per call, so a turn that started
@@ -230,7 +210,7 @@ let send_call
       ~read_only
       ()
   =
-  match resolve_transports ?transports ?clock () with
+  match Keeper_identity_tools.resolve_transports ?transports ?clock () with
   | Error error -> Error error
   | Ok (transports, input_clock) ->
     (* What a service answers is anyone's text (RFC
@@ -329,27 +309,23 @@ let observed_of_call_result ~tool_name ~start_time ~answer ~read =
    A tool offered with several accounts takes the one the call names. A tool
    offered with one takes no account argument, but a model that saw several
    in an earlier turn may still send one: naming the one account is
-   accepted, and naming another is refused rather than sent as this one. *)
+   accepted, and naming another is refused rather than sent as this one.
+   Which name a call may give is {!Keeper_identity_tools.account_named_by}. *)
 let account_of_call (offered : Keeper_identity_tools.offered_tool) arguments =
   let parameter = Keeper_identity_tools.account_parameter in
   let choice = offered.Keeper_identity_tools.account_choice in
-  let accounts = Keeper_identity_tools.choice_accounts choice in
-  let names = String.concat ", " (List.map Keeper_oauth_account.to_string accounts) in
+  let names =
+    String.concat ", "
+      (List.map Keeper_oauth_account.to_string (Keeper_identity_tools.choice_accounts choice))
+  in
   let named fields =
     ( List.filter (fun (name, _) -> String.equal name parameter) fields
     , `Assoc (List.filter (fun (name, _) -> not (String.equal name parameter)) fields) )
   in
   let pick name rest =
-    match
-      List.find_opt
-        (fun account -> String.equal (Keeper_oauth_account.to_string account) name)
-        accounts
-    with
-    | Some account -> Ok (account, rest)
-    | None ->
-      Error
-        (Printf.sprintf "%s %S is not one this tool can use; name one of: %s" parameter name
-           names)
+    Result.map
+      (fun account -> account, rest)
+      (Keeper_identity_tools.account_named_by choice (Some name))
   in
   match choice, arguments with
   | Keeper_identity_tools.Only account, _
@@ -368,7 +344,10 @@ let account_of_call (offered : Keeper_identity_tools.offered_tool) arguments =
   | Keeper_identity_tools.Named_by_call _, `Assoc fields ->
     (match named fields with
      | [ (_, `String name) ], rest -> pick name rest
-     | [], _ -> Error (Printf.sprintf "%s is required; name one of: %s" parameter names)
+     | [], _ ->
+        (match Keeper_identity_tools.account_named_by choice None with
+         | Ok account -> Ok (account, arguments)
+         | Error message -> Error message)
      | [ _ ], _ -> Error (Printf.sprintf "%s must be a string naming one of: %s" parameter names)
      | _ :: _ :: _, _ -> Error (Printf.sprintf "%s is given more than once" parameter))
   | Keeper_identity_tools.Named_by_call _, _ ->

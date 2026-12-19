@@ -161,6 +161,7 @@ val http_transports : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> trans
     client's default arm is unbounded, and a server that accepted and never
     answered held the keeper turn for as long as the socket stayed open. *)
 
+
 val anonymous_catalog :
   transports:transports ->
   provider:Keeper_oauth_provider.t ->
@@ -231,6 +232,14 @@ type account_choice =
 
 val choice_accounts : account_choice -> Keeper_oauth_account.t list
 (** The accounts a call may reach, in the order offered. Never empty. *)
+
+val account_named_by : account_choice -> string option -> (Keeper_oauth_account.t, string) result
+(** Which account a call names in its {!account_parameter} argument. A call
+    offered with several accounts takes the one it names, and names it even
+    when one of them is left. A call with one account takes no such argument,
+    but a model that saw several in an earlier turn may still send one:
+    naming the one account is accepted, and naming another is refused rather
+    than sent as this one. The error says what to name. *)
 
 val account_parameter : string
 (** ["account"]: the argument a {!Named_by_call} tool takes, which masc
@@ -370,6 +379,24 @@ val run_call :
     mutable cell two fibers share, and that is the part to get right
     deliberately rather than on the way past. *)
 
+val resolve_transports :
+  ?transports:transports ->
+  ?clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  unit ->
+  (transports * float Eio.Time.clock_ty Eio.Resource.t option, call_error) result
+(** Injected transports are a test's. Production builds bounded ones from
+    {!http_transports}: the clock given, else the process's. The clock is
+    returned for the operator input a call may need. A process with no clock
+    cannot bound a request and makes none: that is a precondition failure
+    like a missing credential, and the model is told it is deterministic. *)
+
+val read_transports :
+  ?transports:transports ->
+  ?clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  unit ->
+  (transports, string) result
+(** The same decision for a read, in the read's own words. *)
+
 val effect_disposition_of_call_error : call_error -> Tool_result.failure_effect_disposition
 (** What a failed call proves about the requested effect, in replay's
     vocabulary. A local precondition failure, failure to open the session,
@@ -426,6 +453,84 @@ val tool_result_of_call :
     is nonrecoverable with unknown effect, never proof that the call had no
     effect. Transport error retry safety keeps its phase-based contract. *)
 
+type read =
+  | List_documents
+      (** every document address the provider publishes *)
+  | Read_document of { uri : string }
+      (** the document at one address, named by the provider or by one of its
+          tools *)
+
+type read_error =
+  | Read_refused of string
+      (** Nothing was sent and the same call will not answer until something
+          outside it changes: this process has no clock to bound the request
+          with, this Keeper holds no credential the service takes, or the
+          service publishes no resources. *)
+  | Read_unavailable of string
+      (** Nothing was sent, for a reason a later attempt may clear: a network
+          blip, or a 5xx or 429 from the token endpoint while renewing. *)
+  | Read_failed of { error : Mcp_client.error; credential : credential_place }
+      (** The session did not open, the service answered and said no, or its
+          answer could not be read. Which request failed is not kept: a read
+          has no outcome to preserve, so one failure means the same before
+          and after the request. *)
+
+val run_read :
+  transports:transports ->
+  config:Workspace.config ->
+  keeper_name:string ->
+  provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
+  read ->
+  unit ->
+  (Mcp_client.tool_result, read_error) result
+(** One read of an attached provider's documents, as this Keeper's account
+    there.
+
+    The session is the one a tool call opens, with the same renewal: the
+    token is renewed first when its expiry is near, and a credential the
+    service refuses is renewed once and the read sent again wherever the
+    refusal came from, because nothing was changed. No approval is asked and
+    no catalog is compared: a read has no effect to authorize and no remote
+    schema to check. Nothing is sent to a server that did not declare
+    [resources]; the answer is the same refusal every time, so it is made
+    before any request.
+
+    The answer has the shape a tool answer has
+    ({!read_answer_of_contents}, {!read_answer_of_listing}), so that
+    {!tool_result_of_read} projects it the same way. *)
+
+val read_answer_of_contents : Mcp_client_offer.contents list -> Mcp_client.tool_result
+(** A [resources/read] answer in the shape a projection reads. Every item
+    becomes the embedded resource block MCP defines for it, with its address
+    and media type: the document is named to the model, and a blob no runtime
+    shows natively is kept as a byte artifact under its own address. The
+    answer is not an error and carries no structured content. [text] is empty
+    and the output contract the empty one: nothing on this path reads
+    either. *)
+
+val read_answer_of_listing : Mcp_client_offer.resource list -> Mcp_client.tool_result
+(** A [resources/list] answer in the same shape: one text block holding every
+    address as JSON, so an address is copied exactly. *)
+
+val tool_result_of_read :
+  base_path:string ->
+  inline_ceiling_bytes:int ->
+  retain_artifacts:(Tool_output.artifact_ref list -> unit) ->
+  (Mcp_client.tool_result, read_error) result ->
+  call_projection
+(** The model's view of one read. The received answer and the document are
+    kept and shown the way a tool answer is ({!tool_result_of_call}): held to
+    [inline_ceiling_bytes], stored with its beginning as a block of its own
+    when it is longer, filtered by audience. A read sends no media natively to
+    the model: a document that is an image is a byte artifact the model reads
+    by its address.
+
+    Only the failure differs. A read changes nothing on the service, so no
+    failure speaks of an effect or of a state to check, and every one is
+    safe to send again. [recoverable] says whether the same call can answer
+    later. *)
+
 val for_turn : base_path:string -> keeper_name:string -> offering
 (** Every attached provider's tools, for one turn.
 
@@ -452,6 +557,59 @@ val for_turn : base_path:string -> keeper_name:string -> offering
     the service's own list before sending. A tool whose remote schema
     already takes {!account_parameter} is [unusable] when there are
     several. *)
+
+type attached_service = {
+  provider : Keeper_oauth_provider.t;
+  choice : account_choice;
+      (** The accounts this Keeper holds at the service, read whether their
+          catalogs read or not. One account or several is this listing's
+          count, not the count of catalogs that read. *)
+  catalogs : (Keeper_oauth_account.t * catalog) list;
+      (** The accounts whose catalog reads, in account order. *)
+  unreadable : (Keeper_oauth_account.t * string) list;
+      (** The accounts whose catalog does not read, each with why. *)
+}
+
+type service_state =
+  | Unreadable_declaration of { id : string; problem : string }
+  | Unusable of { provider : Keeper_oauth_provider.t; problem : string }
+      (** Which services are switched off could not be read, or this
+          Keeper's accounts at the service could not be listed. An unreadable
+          switch store makes every declared service unusable, rather than
+          offering tools an operator may have turned off. *)
+  | Switched_off of Keeper_oauth_provider.t
+      (** By an operator. Nothing is broken. *)
+  | Not_attached of Keeper_oauth_provider.t
+  | Attached of attached_service
+
+val service_states : base_path:string -> keeper_name:string -> service_state list
+(** Every declared service as this Keeper's turn finds it, in declaration
+    order. A disk read of what was written down when each account attached,
+    not a call to a provider. {!for_turn} offers tools from what is read
+    here. *)
+
+val offering_of_service : attached_service -> offering
+(** The tools a turn offers from one attached service, and what it could not
+    offer from it. *)
+
+val read_admission :
+  base_path:string ->
+  keeper_name:string ->
+  kept:(offered_tool list -> (offered_tool list, string) result) ->
+  provider_id:string ->
+  (account_choice * Keeper_oauth_provider.t, string) result
+(** Whether a read can reach the service a call names, right now, and through
+    which of this Keeper's accounts.
+
+    A tool call is admitted by being offered: a switched-off service and a
+    detached account leave no tool to call. A tool that takes the service's
+    name from the model has to be admitted when it is called. A read reaches
+    a service on the same terms as its tools in the turn: attached with a
+    catalog that reads, not switched off, and with at least one tool the
+    Keeper's profile keeps in the offering. [kept] narrows a service's
+    offered tools to that selection, and is asked only when something
+    depends on it. The error says why the service cannot be read and which
+    services can. *)
 
 type renewal_error =
   | Renew_transient of string

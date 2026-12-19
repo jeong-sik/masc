@@ -69,6 +69,7 @@ let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
     | Keeper_tool_descriptor.Tool_artifact_read
     | Keeper_tool_descriptor.Tool_skill_validate
     | Keeper_tool_descriptor.Tool_identity_link
+    | Keeper_tool_descriptor.Tool_identity_resource
     | Keeper_tool_descriptor.Tool_workspace_memory_read
     | Keeper_tool_descriptor.Tool_memory_search
     | Keeper_tool_descriptor.Tool_memory_select

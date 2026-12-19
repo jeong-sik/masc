@@ -1,0 +1,208 @@
+(* Keeper_chat_slack_chart turns a Keeper's ```chart fence into Slack's
+   data_visualization block (RFC a-keeper-uses-slack-to-the-full §3.6 R2).
+   These cases pin the block Slack gets, the limits that keep a chart as
+   code, and that a streamed prefix stays a prefix of the answer. *)
+
+open Alcotest
+
+module Chart = Masc.Keeper_chat_slack_chart
+
+let fence json = "```chart\n" ^ json ^ "\n```"
+
+let bar =
+  {|{"type":"bar","title":"Sales","labels":["Q1","Q2"],"series":[{"label":"A","values":[1,2]},{"label":"B","values":[3,4]}],"xLabel":"quarter"}|}
+
+let split_keep text = Chart.split ~open_fence:Keep text
+let json_list blocks = List.map (fun block -> Yojson.Safe.to_string block) blocks
+
+let contains haystack needle =
+  let rec scan i =
+    i + String.length needle <= String.length haystack
+    && (String.sub haystack i (String.length needle) = needle || scan (i + 1))
+  in
+  scan 0
+
+let test_a_bar_chart_becomes_a_slack_chart () =
+  let split = split_keep ("Sales went up.\n\n" ^ fence bar ^ "\n\nThat is all.") in
+  check string "the fence leaves the text" "Sales went up.\n\nThat is all." split.text;
+  check (list string) "the chart Slack draws"
+    [ {|{"type":"data_visualization","title":"Sales","chart":{"type":"bar","series":[{"name":"A","data":[{"label":"Q1","value":1.0},{"label":"Q2","value":2.0}]},{"name":"B","data":[{"label":"Q1","value":3.0},{"label":"Q2","value":4.0}]}],"axis_config":{"categories":["Q1","Q2"],"x_label":"quarter"}}}|}
+    ]
+    (json_list split.charts)
+
+(* No type is a line, and a missing point label is #n, as the dashboard
+   draws a stored chart. *)
+let test_no_type_is_a_line_with_numbered_points () =
+  let split = split_keep (fence {|{"title":"T","series":[{"label":"a","values":[1,2]}]}|}) in
+  check (list string) "a line over #1 and #2"
+    [ {|{"type":"data_visualization","title":"T","chart":{"type":"line","series":[{"name":"a","data":[{"label":"#1","value":1.0},{"label":"#2","value":2.0}]}],"axis_config":{"categories":["#1","#2"]}}}|}
+    ]
+    (json_list split.charts)
+
+let test_a_pie_reads_both_dashboard_shapes () =
+  let one_series =
+    split_keep
+      (fence {|{"type":"pie","title":"Share","labels":["x","y","z"],"series":[{"label":"s","values":[5,0,3]}]}|})
+  in
+  check (list string) "one series: a slice per value above zero"
+    [ {|{"type":"data_visualization","title":"Share","chart":{"type":"pie","segments":[{"label":"x","value":5.0},{"label":"z","value":3.0}]}}|}
+    ]
+    (json_list one_series.charts);
+  let per_series =
+    split_keep
+      (fence {|{"type":"pie","title":"Share","series":[{"label":"a","values":[1,2]},{"label":"b","values":[-1]}]}|})
+  in
+  check (list string) "several series: a slice per series, summed"
+    [ {|{"type":"data_visualization","title":"Share","chart":{"type":"pie","segments":[{"label":"a","value":3.0}]}}|}
+    ]
+    (json_list per_series.charts)
+
+let test_a_chart_past_a_slack_limit_stays_code_with_a_note () =
+  let long_title = String.make 51 't' in
+  let text = fence (Printf.sprintf {|{"title":"%s","series":[{"label":"a","values":[1]}]}|} long_title) in
+  let split = split_keep text in
+  check int "no chart" 0 (List.length split.charts);
+  check string "the code and the reason"
+    (text ^ "\n\n_Slack did not draw this chart: the title is 51 characters; Slack takes 50._")
+    split.text;
+  let short_values =
+    split_keep
+      (fence {|{"title":"T","labels":["a","b"],"series":[{"label":"s","values":[1]}]}|})
+  in
+  check bool "a series without a value per label stays code" true
+    (short_values.charts = [] && contains short_values.text "one value per label")
+
+let test_a_third_chart_stays_code () =
+  let split = split_keep (String.concat "\n\n" [ fence bar; fence bar; fence bar ]) in
+  check int "two charts" 2 (List.length split.charts);
+  check bool "the third says why" true
+    (contains split.text "a Slack message takes 2 charts")
+
+(* JSON that is no chart is code on the dashboard too, so it gets no note. *)
+let test_a_fence_that_is_no_chart_stays_code () =
+  let text = fence {|{"title":"no series"}|} in
+  let split = split_keep text in
+  check string "unchanged" text split.text;
+  check int "no chart" 0 (List.length split.charts)
+
+let test_an_open_fence_is_held_or_kept () =
+  let text = "Intro\n\n```chart\n{\"title\":" in
+  check string "held out of a stream" "Intro\n\n" (Chart.split ~open_fence:Hold text).text;
+  check string "kept as code at the end" text (split_keep text).text
+
+(* What the stream sends, each prefix cut where a word ends, is a prefix of
+   what the turn sends at the end. Otherwise the stream would be deleted and
+   sent again. *)
+(* Slack refusing one block fails the whole message, so a chart that
+   breaks a documented rule is never sent. *)
+let test_a_chart_slack_would_refuse_stays_code () =
+  let reason_of json =
+    let split = split_keep (fence json) in
+    check (list string) "no block" [] (json_list split.charts);
+    split.text
+  in
+  check bool "a blank series name" true
+    (contains
+       (reason_of {|{"type":"bar","title":"T","labels":["a"],"series":[{"label":" ","values":[1]}]}|})
+       "_Slack did not draw this chart: a series name is empty._");
+  check bool "a blank title" true
+    (contains
+       (reason_of {|{"title":"","series":[{"label":"a","values":[1]}]}|})
+       "the title is empty");
+  check bool "a blank point label" true
+    (contains
+       (reason_of {|{"title":"T","labels":[""],"series":[{"label":"a","values":[1]}]}|})
+       "a point label is empty");
+  (* Eleven emoji are eleven code points and 22 UTF-16 units. *)
+  check bool "emoji count twice" true
+    (contains
+       (reason_of
+          (Printf.sprintf {|{"title":"T","series":[{"label":"%s","values":[1]}]}|}
+             (String.concat "" (List.init 11 (fun _ -> "\u{1F600}")))))
+       "a series name is 22 characters; Slack takes 20");
+  check bool "a pie total past the largest number" true
+    (contains
+       (reason_of
+          {|{"type":"pie","title":"T","series":[{"label":"a","values":[1e308,1e308]},{"label":"b","values":[1]}]}|})
+       "a slice adds up past the largest number")
+
+let test_a_blank_axis_title_is_left_out () =
+  let split =
+    split_keep (fence {|{"title":"T","x_label":" ","series":[{"label":"a","values":[1]}]}|})
+  in
+  check (list string) "no x_label"
+    [ {|{"type":"data_visualization","title":"T","chart":{"type":"line","series":[{"name":"a","data":[{"label":"#1","value":1.0}]}],"axis_config":{"categories":["#1"]}}}|}
+    ]
+    (json_list split.charts)
+
+(* The notification text never carries a chart's JSON. *)
+let test_the_fallback_text_has_no_chart_json () =
+  check string "an answer that is only a chart: its title" "Sales"
+    (Chart.fallback_text (fence bar));
+  check string "an answer with text: the text" "Up.\n\nDone."
+    (Chart.fallback_text ("Up.\n\n" ^ fence bar ^ "\n\nDone."))
+
+(* A stream holds "```" at its very end: the next characters may be " x",
+   which does not close the fence. *)
+let test_a_closing_line_without_a_line_break_is_held () =
+  let text = "Up.\n\n" ^ fence bar in
+  check string "held while the line may go on" "Up.\n\n"
+    (Chart.split ~open_fence:Hold text).text;
+  check int "drawn once a line break follows" 1
+    (List.length (Chart.split ~open_fence:Hold (text ^ "\n")).charts);
+  check int "drawn at the end of the turn" 1 (List.length (split_keep text).charts)
+
+let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
+  let word_end_prefixes text =
+    List.init (String.length text) (fun n -> String.sub text 0 n)
+    |> List.filter_map (fun prefix ->
+      match String.rindex_opt prefix ' ', String.rindex_opt prefix '\n' with
+      | None, None -> None
+      | space, newline ->
+        let cut = Int.max (Option.value space ~default:(-1)) (Option.value newline ~default:(-1)) in
+        Some (String.trim (String.sub prefix 0 cut)))
+  in
+  List.iter
+    (fun answer ->
+       let final = (split_keep answer).text in
+       List.iter
+         (fun prefix ->
+            let streamed = (Chart.split ~open_fence:Hold prefix).text in
+            if not (String.starts_with ~prefix:streamed final)
+            then failf "%S is not a prefix of %S" streamed final)
+         (word_end_prefixes answer))
+    [ "Here is the chart:\n\n" ^ fence bar ^ "\n\nAnd the text after it."
+    ; String.concat "\n\n" [ fence bar; fence bar; fence bar; "end" ]
+    ; "a\n\n" ^ fence (Printf.sprintf {|{"title":"%s","series":[{"label":"a","values":[1]}]}|} (String.make 60 't')) ^ "\n\nb c"
+      (* "``` x" does not close the fence, so a chart Slack cannot draw is
+         only code at the end, and its note must not stream before then. *)
+    ; Printf.sprintf "a\n\n```chart\n{\"title\":\"%s\",\"series\":[{\"label\":\"a\",\"values\":[1]}]}\n``` x\nmore\n```\n\nb"
+        (String.make 60 't')
+    ]
+
+let () =
+  run "Keeper_chat_slack_chart"
+    [ ( "data_visualization"
+      , [ test_case "a bar chart becomes a Slack chart" `Quick test_a_bar_chart_becomes_a_slack_chart
+        ; test_case "no type is a line with numbered points" `Quick
+            test_no_type_is_a_line_with_numbered_points
+        ; test_case "a pie reads both dashboard shapes" `Quick test_a_pie_reads_both_dashboard_shapes
+        ; test_case "a chart past a Slack limit stays code with a note" `Quick
+            test_a_chart_past_a_slack_limit_stays_code_with_a_note
+        ; test_case "a third chart stays code" `Quick test_a_third_chart_stays_code
+        ; test_case "a fence that is no chart stays code" `Quick
+            test_a_fence_that_is_no_chart_stays_code
+        ; test_case "a chart Slack would refuse stays code" `Quick
+            test_a_chart_slack_would_refuse_stays_code
+        ; test_case "a blank axis title is left out" `Quick test_a_blank_axis_title_is_left_out
+        ; test_case "the fallback text has no chart JSON" `Quick
+            test_the_fallback_text_has_no_chart_json
+        ] )
+    ; ( "stream"
+      , [ test_case "an open fence is held or kept" `Quick test_an_open_fence_is_held_or_kept
+        ; test_case "a closing line without a line break is held" `Quick
+            test_a_closing_line_without_a_line_break_is_held
+        ; test_case "every streamed prefix is a prefix of the answer" `Quick
+            test_every_streamed_prefix_is_a_prefix_of_the_answer
+        ] )
+    ]

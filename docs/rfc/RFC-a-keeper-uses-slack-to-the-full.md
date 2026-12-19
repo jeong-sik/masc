@@ -3,7 +3,7 @@ rfc: "a-keeper-uses-slack-to-the-full"
 title: "Keeper 가 Slack 을 끝까지 쓴다 — 첨부·검색·리치 입출력·이모지"
 status: Draft
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-19
 author: claude
 related: ["a-slack-app-is-one-keepers-agent", "a-keeper-answers-slack-with-rich-blocks-and-files", "a-keeper-reads-a-slack-thread-from-slack", "keeper-reaction-and-queue"]
 ---
@@ -32,7 +32,7 @@ Keeper 가 답을 끝내도 받은 메시지에는 👀 만 남는다. 끝났는
 - **[사실]** Keeper 는 Slack 이 쓴 `text` 칸을 사람 멘션만 바꿔서 읽는다(`lib/gate/slack_gateway_state.ml:651`). `&lt;`, `<url|label>`, `<#C…|name>`, `<!here>` 는 Slack 표기 그대로 간다.
 - **[사실]** 👀 는 큐가 받으면 달고 다시 바꾸지 않는다. `reactions.remove` 를 부르는 코드가 없다.
 - **[사실]** 사람의 `reaction_added` 는 지표 하나만 올린다(`server_slack_in_process_gateway.ml:2067-2070`).
-- **[사실]** 답 글은 통째로 Slack `markdown` 블록 하나로 간다(`lib/keeper/keeper_chat_slack.ml:311-313`). 마크다운 표·제목·목록은 그려진다. ` ```chart ` 울타리 차트는 JSON 코드로 보인다(`lib/keeper/keeper_chat_blocks.ml:721-728`).
+- **[사실]** 답 글은 통째로 Slack `markdown` 블록 하나로 간다(`Keeper_chat_slack.content_blocks_of_text`). 마크다운 표·제목·목록은 그려진다. ` ```chart ` 울타리 차트는 JSON 코드로 보였다(`keeper_chat_blocks.ml` 의 `fenced_chat_block`). R2a 부터는 Slack 차트로 그린다(§3.6).
 - **[사실]** Keeper 가 블록에 넣은 버튼을 누르면 ack 하고 버린다(`slack_gateway_state.ml:846`).
 - **[사실]** Slack 은 다른 앱에 웹 검색 API 를 주지 않는다. masc 의 `WebSearch`·`WebFetch` 는 Slack 턴에서도 쓸 수 있지만 도구 검색을 거쳐야 보인다(`defer_loading = true`).
 - **[사실]** Slack 은 앱 메시지의 링크를 기본으로 모두 가져가 펼친다. LLM 이 쓴 메시지는 펼침을 끄라고 권한다(security 문서, prompt injection 절). masc 는 어디서도 끄지 않는다.
@@ -276,10 +276,16 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 
 ### 3.6 R2 — 차트를 차트로 그린다
 
-- ` ```chart ` 울타리는 이미 `Chart` 대화 블록이 된다(`keeper_chat_blocks.ml:721-728`). Slack 에서는 이것을 `data_visualization` 블록으로 바꿔 답 끝에 붙인다.
+- ` ```chart ` 울타리는 이미 `Chart` 대화 블록이 된다(`keeper_chat_blocks.ml` 의 `fenced_chat_block`). Slack 에서는 이것을 `data_visualization` 블록으로 바꿔 답 끝에 붙인다.
 - 붙이는 길은 둘이다. `chat.stopStream` 이 이미 블록을 받는다. `chat.appendStream` 은 최상위 `blocks` 인자가 아니라 `chunks` 배열의 `type: "blocks"` 항목으로 블록을 받는다. 12-14 실측에서 이 항목은 글 조각과 섞여 보낸 순서대로 그려졌다(리치 RFC §6).
 - 한도: 메시지당 2개. 계열 12개, 계열당 점 20개, 이름표 20자, 축 제목 50자다.
-- 한도를 넘으면 masc 가 자르지 않는다. 그 차트는 지금처럼 코드로 두고 「Slack 차트 한도를 넘어 코드로 보냈다」를 한 줄 붙인다.
+- 한도를 넘으면 masc 가 자르지 않는다. 그 차트는 지금처럼 코드로 두고 이유를 한 줄 붙인다. 글은 다른 Slack 안내와 같이 영어다(`_Slack did not draw this chart: <이유>._`).
+- **R2a(답 차트)**: `Keeper_chat_slack_chart.split` 이 답 글에서 그릴 차트 울타리를 빼고 블록을 돌려준다. 끝나지 않은 ` ```chart ` 울타리는 스트림에 싣지 않는다. 닫히면 글에서 빠지고, 블록은 `chat.stopStream` 의 `blocks` 로 답 끝에 붙는다. 스트림은 글 조각마다 같은 함수를 부르므로 이미 보낸 글이 마지막 글의 앞부분으로 남는다. 그래서 스트림을 지우고 다시 보내지 않는다.
+- 울타리는 서버의 차트 parser(`keeper_chat_blocks.ml` 의 `parse_chart_fence_json`, 저장되는 `Chart` 블록을 만드는 것)로 읽는다. `chart_type` 이 없으면 꺾은선이고, 점 이름표가 없으면 `#n` 이다. 원 차트는 한 계열의 값들 또는 계열마다 합한 값이다. `color`·`y_max` 는 Slack 에 칸이 없어 Slack 이 정한다.
+- 서버 parser 처럼 최상위 울타리만 그린다. 목록·인용 안의 울타리는 코드로 둔다.
+- Slack 은 블록 하나를 거절하면 메시지 전체를 거절한다. 그래서 문서에 적힌 규칙을 어기는 차트는 보내지 않는다. 제목과 모든 이름은 한 글자 이상이어야 한다. 글자 수는 UTF-16 단위로 센다. Slack 이 단위를 적지 않았고, UTF-16 단위로 맞으면 코드 포인트로도 맞는다. 빈 축 제목은 빼고 보낸다.
+- 스트림은 맨 끝의 닫는 울타리 줄을 줄바꿈이 올 때까지 닫힌 것으로 보지 않는다. ` ``` x ` 처럼 줄이 이어지면 울타리를 닫지 않기 때문이다.
+- Slack 이 알림에 보여 주는 `text` 에는 차트 JSON 을 넣지 않는다. 차트를 뺀 글이고, 차트만 있는 답은 차트 제목이다.
 - 표는 바꾸지 않는다. 마크다운 표가 이미 그려진다. 정렬·검색이 되는 `data_table` 은 Keeper 가 템플릿으로 고른다(리치 RFC 층 3).
 - 리치 RFC 층 2(블록+파일 한 메시지)가 이 층에 붙는다.
 
@@ -373,7 +379,7 @@ Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서
 - L1·5a·S1·R1a 는 코드와 리뷰가 끝났다. Draft PR 이 열려 있다.
 - E1·F1 은 사용자가 Slack 에서 바로 느끼는 것이다.
 - R1b 는 잴 것이 남아 있어 뒤에 둔다. W2 는 미뤘다.
-- R2 는 L4 가 main 에 들어간 뒤에 한다. 둘 다 답 글을 블록으로 만드는 `content_blocks_of_text` 를 고친다.
+- R2a(답 차트)는 L4 보다 먼저 했다. L4 를 맡은 가지가 없었고, 답에 쓴 차트가 JSON 으로 보이는 것이 더 자주 겪는 일이다. L4 는 `content_blocks_of_text` 를 고칠 때 차트 블록을 그대로 이어받는다. 리치 RFC 층 2(블록+파일)는 R2b 로 뒤에 한다.
 
 각 층은 main 위의 짧은 stack 하나다. 빌드와 시험은 CI `test.yml` 대상 실행으로 한다.
 

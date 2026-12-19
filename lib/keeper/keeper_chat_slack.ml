@@ -76,6 +76,14 @@ let is_ascii_space = function
   | ' ' | '\n' | '\r' | '\t' -> true
   | _ -> false
 
+let without_trailing_space content =
+  let rec trim_end i =
+    if i < 0 then 0
+    else if is_ascii_space content.[i] then trim_end (i - 1)
+    else i + 1
+  in
+  String.sub content 0 (trim_end (String.length content - 1))
+
 (* Flush only up to the last completed word (terminated by ASCII whitespace),
    with trailing whitespace trimmed. This prevents splitting secrets or
    [<@U...>] / [<!...>] mentions across live chunks and prevents trailing
@@ -88,15 +96,7 @@ let flushable_prefix content =
     else last_space (i - 1)
   in
   let space_idx = last_space (len - 1) in
-  if space_idx < 0 then ""
-  else
-    let rec trim_end i =
-      if i < 0 then 0
-      else if is_ascii_space content.[i] then trim_end (i - 1)
-      else i + 1
-    in
-    let end_idx = trim_end space_idx in
-    if end_idx = 0 then "" else String.sub content 0 end_idx
+  if space_idx < 0 then "" else without_trailing_space (String.sub content 0 space_idx)
 
 let split_at_codepoint s ~limit =
   let len = String.length s in
@@ -266,6 +266,10 @@ let markdown_block_json ~mentionable text =
   let text = markdown_wire ~mentionable text in
   `Assoc [ "type", `String "markdown"; "text", `String text ]
 
+(* An answer that is only charts has no text to stream. *)
+let text_chunks wire =
+  if String.equal wire "" then [] else [ Slack_chat_stream.Markdown_text wire ]
+
 let mention_block_json user_ids =
   let text =
     user_ids
@@ -336,9 +340,18 @@ let media_blocks_of_text text =
       | Keeper_chat_blocks.Trace _
       | Keeper_chat_blocks.Thinking _ -> None)
 
+(* The answer's text, then its pictures, then the charts Slack draws
+   (RFC a-keeper-uses-slack-to-the-full §3.6 R2). *)
 let content_blocks_of_text ~mentionable text =
   if String.trim text = "" then []
-  else markdown_block_json ~mentionable text :: media_blocks_of_text text
+  else
+    let { Keeper_chat_slack_chart.text = drawn; charts } =
+      Keeper_chat_slack_chart.split ~open_fence:Keep text
+    in
+    let text_blocks =
+      if String.trim drawn = "" then [] else [ markdown_block_json ~mentionable drawn ]
+    in
+    text_blocks @ media_blocks_of_text text @ charts
 
 let message_blocks_of_text ~mention_user_ids text =
   let mention_blocks =
@@ -1770,7 +1783,13 @@ let adapter_loop_with_transport
       let flushable = flushable_prefix preview in
       if String.equal flushable "" then ()
       else
-        let candidate_wire = markdown_of_text ~mentionable flushable in
+        (* A chart fence streams only once it is whole, and then as a chart
+           at the end, not as code. *)
+        let candidate_wire =
+          markdown_of_text ~mentionable
+            (without_trailing_space
+               (Keeper_chat_slack_chart.split ~open_fence:Hold flushable).text)
+        in
         (* The limit as [reply_pieces] counts it, every mention escaped: text
            past the answer's first piece would not be its prefix. *)
         if String.equal candidate_wire ""
@@ -2044,7 +2063,10 @@ let adapter_loop_with_transport
   let post_piece result piece =
     match result with
     | Error _ -> result
-    | Ok () -> send_blocks ~content:piece ~blocks:(content_blocks_of_text ~mentionable piece)
+    | Ok () ->
+      send_blocks
+        ~content:(Keeper_chat_slack_chart.fallback_text piece)
+        ~blocks:(content_blocks_of_text ~mentionable piece)
   in
   let terminal_plan_chunks ~has_plan ~plan_phase ~target_phase =
     if has_plan && plan_phase <> Some target_phase then
@@ -2096,8 +2118,9 @@ let adapter_loop_with_transport
     match reply_pieces reply with
     | [] -> deliver_blocks ~blocks:event_blocks
     | head :: rest ->
-      let target_wire = markdown_wire ~mentionable head in
-      let blocks = media_blocks_of_text head @ event_blocks in
+      let drawn = Keeper_chat_slack_chart.split ~open_fence:Keep head in
+      let target_wire = markdown_wire ~mentionable drawn.text in
+      let blocks = media_blocks_of_text head @ drawn.charts @ event_blocks in
       let head_feedback =
         match rest with
         | [] -> feedback
@@ -2107,56 +2130,59 @@ let adapter_loop_with_transport
         let recarried = cards_for_fresh_stream ~also:[] in
         let start_chunks, has_plan, plan_phase =
           match recarried with
-          | [] -> [ Slack_chat_stream.Markdown_text target_wire ], false, None
+          | [] -> text_chunks target_wire, false, None
           | _ :: _ ->
             ( Slack_chat_stream.Plan_update { title = plan_title Plan_completed }
               :: task_chunks recarried
-              @ [ Slack_chat_stream.Markdown_text target_wire ]
+              @ text_chunks target_wire
             , true
             , Some Plan_completed )
         in
-        match transport.start_stream ~chunks:start_chunks with
-        | Ok ts ->
-          recarry_card_ids := [];
-          mark_sent recarried;
-          stream :=
-            Open
-              { ts
-              ; card_ids = List.map card_id recarried
-              ; has_plan
-              ; plan_phase
-              ; text_state =
-                  Streaming_text
-                    { response = Keeper_chat_events.Server_text
-                    ; wire = target_wire
-                    }
-              };
-          (match
-             finish_stream transport ~ts ~card_ids:[] ~chunks:[]
-               ~blocks:(blocks @ head_feedback)
-           with
-           | Ended_as_asked -> Head_sent (Ok ())
-           | Refused ->
-             (* The answer is on the message; the blocks Slack did not
-                take go on their own, without the buttons it may have
-                refused. *)
-             (match blocks with
-              | [] -> Head_sent (Ok ())
-              | _ :: _ -> Head_sent (send_blocks ~content:"" ~blocks))
-           | Failed error ->
-             (* The answer is on the message already, and the blocks may
-                be too: they are not sent again. Slack ends the stream
-                within 10 minutes. *)
-             Log.Keeper.warn
-               "keeper_chat_slack: the answer's stream did not stop: %s"
-               (Format.asprintf "%a" pp_error error);
-             Head_sent (Ok ()))
-        | Error error ->
-          (match stream_refusal error with
-           | Ended_by_slack | Applied_nothing ->
-             stream_failed ~call:"chat.startStream" error;
-             Head_not_sent No_stream
-           | Maybe_applied error -> Head_sent (Error error))
+        match start_chunks with
+        | [] -> Head_not_sent No_stream
+        | _ :: _ ->
+          (match transport.start_stream ~chunks:start_chunks with
+          | Ok ts ->
+            recarry_card_ids := [];
+            mark_sent recarried;
+            stream :=
+              Open
+                { ts
+                ; card_ids = List.map card_id recarried
+                ; has_plan
+                ; plan_phase
+                ; text_state =
+                    Streaming_text
+                      { response = Keeper_chat_events.Server_text
+                      ; wire = target_wire
+                      }
+                };
+            (match
+               finish_stream transport ~ts ~card_ids:[] ~chunks:[]
+                 ~blocks:(blocks @ head_feedback)
+             with
+             | Ended_as_asked -> Head_sent (Ok ())
+             | Refused ->
+               (* The answer is on the message; the blocks Slack did not
+                  take go on their own, without the buttons it may have
+                  refused. *)
+               (match blocks with
+                | [] -> Head_sent (Ok ())
+                | _ :: _ -> Head_sent (send_blocks ~content:"" ~blocks))
+             | Failed error ->
+               (* The answer is on the message already, and the blocks may
+                  be too: they are not sent again. Slack ends the stream
+                  within 10 minutes. *)
+               Log.Keeper.warn
+                 "keeper_chat_slack: the answer's stream did not stop: %s"
+                 (Format.asprintf "%a" pp_error error);
+               Head_sent (Ok ()))
+          | Error error ->
+            (match stream_refusal error with
+             | Ended_by_slack | Applied_nothing ->
+               stream_failed ~call:"chat.startStream" error;
+               Head_not_sent No_stream
+             | Maybe_applied error -> Head_sent (Error error)))
       in
       let finish_existing transport ~ts ~card_ids ~has_plan ~plan_phase ~text_state =
         let plan_chunks =
@@ -2166,7 +2192,7 @@ let adapter_loop_with_transport
         | No_text ->
           (match
              finish_stream transport ~ts ~card_ids
-               ~chunks:(plan_chunks @ [ Slack_chat_stream.Markdown_text target_wire ])
+               ~chunks:(plan_chunks @ text_chunks target_wire)
                ~blocks:(blocks @ head_feedback)
            with
            | Ended_as_asked -> Head_sent (Ok ())
@@ -2228,7 +2254,8 @@ let adapter_loop_with_transport
           (match result with
            | Error _ -> result
            | Ok () ->
-             send_blocks ~content:last
+             send_blocks
+               ~content:(Keeper_chat_slack_chart.fallback_text last)
                ~blocks:(content_blocks_of_text ~mentionable last @ kept_feedback))
         | piece :: more -> post_rest (post_piece result piece) more
       in
@@ -2241,7 +2268,7 @@ let adapter_loop_with_transport
            | No_stream, _ :: _ | After_refusal, ([] | _ :: _) -> []
          in
          post_rest
-           (send_blocks ~content:head
+           (send_blocks ~content:(Keeper_chat_slack_chart.fallback_text head)
               ~blocks:
                 (final_message_blocks ~mentionable ~content:head
                    ~event_blocks:(event_blocks @ head_feedback)))

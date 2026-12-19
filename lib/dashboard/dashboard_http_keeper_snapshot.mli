@@ -39,10 +39,3 @@ val keeper_config_json :
 
     Reads only; it avoids [bootstrap_runtime] mutations to keep the HTTP
     request path off the keeper-meta mutex (#3335). *)
-
-val keeper_decisions_json :
-  config:Workspace.config ->
-  keepers:Keeper_meta_contract.keeper_meta list ->
-  ?limit:int ->
-  unit ->
-  Yojson.Safe.t

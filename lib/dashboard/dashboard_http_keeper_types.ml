@@ -77,16 +77,4 @@ let percentile_sorted_float (sorted : float array) (p : float) : float =
     let frac = rank -. Float.of_int lo in
     sorted.(lo) *. (1.0 -. frac) +. sorted.(hi) *. frac
 
-let keeper_decisions_dashboard_surface = "keeper_decisions"
-
-let k2_feed_limit limit = max 1 (min 200 limit)
-
 let decision_tail_max_bytes = 500_000
-
-let keeper_decisions_retention_json ~keeper_count =
-  `Assoc
-    [
-      ("scope", `String "per_keeper_jsonl_tail");
-      ("durable_store", `String ".masc/keepers/:name.decisions.jsonl");
-      ("keeper_count", `Int keeper_count);
-    ]

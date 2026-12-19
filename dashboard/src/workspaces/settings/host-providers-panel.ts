@@ -267,9 +267,14 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   )
   const enabledCount = integrations.filter((i) => i.enabled !== false).length
   const anyBusy = saving || login.busy !== null
-  // One signed-in account waits for its models at a time: a second login
-  // would replace it and leave its account folder unused.
+  // One signed-in account waits for its models at a time: no login starts
+  // until its picker closes, since a login through a client row would replace
+  // it and leave its account folder unused.
   const addingAccount = addition.value !== null
+  const startLogin = (integrationId: string) => {
+    if (addingAccount) return
+    void login.start(integrationId)
+  }
 
   return html`
     <section className="wka-card" data-testid="host-provider-inventory-section" aria-label="호스트 제공자" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
@@ -278,7 +283,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           ${addRows.map((row) => html`
             <button type="button" className="btn-ghost" key=${row.id} data-testid=${`host-account-new-${row.id}`}
-              disabled=${anyBusy || addingAccount} onClick=${() => void login.start(row.id)}>
+              disabled=${anyBusy || addingAccount} onClick=${() => startLogin(row.id)}>
               + ${row.display_name} 계정
             </button>
           `)}
@@ -303,12 +308,12 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
         <${HostKeyForm}
           value=${keyForm}
           saving=${saving}
-          loginDisabled=${anyBusy}
+          loginDisabled=${anyBusy || addingAccount}
           onProvider=${(providerId: string) => setKeyForm((prev) => (prev ? { ...prev, providerId } : prev))}
           onSecret=${(secret: string) => setKeyForm((prev) => (prev ? { ...prev, secret } : prev))}
           onClose=${closeKeyForm}
           onSubmit=${saveKey}
-          onLogin=${(providerId: string) => void login.start(providerId)}
+          onLogin=${startLogin}
         />
       `}
 
@@ -354,7 +359,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
                     </button>
                     <button type="button" className="btn-ghost"
                       aria-label=${`${addsAccount(integ) ? '계정 추가' : 'CLI OAuth'} · ${integ.display_name} (${integ.id})`}
-                      disabled=${saving || (addingAccount && addsAccount(integ))} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void login.start(integ.id)}>
+                      disabled=${saving || addingAccount} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => startLogin(integ.id)}>
                       ${addsAccount(integ) ? '계정 추가' : 'CLI OAuth'}
                     </button>
                     <button type="button" className="btn-ghost" aria-label=${`Open Config Key · ${integ.display_name} (${integ.id})`}

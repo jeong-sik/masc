@@ -245,6 +245,14 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       return btn!
     })
     expect(addButton.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-claude-code"]')?.disabled).toBe(true)
+    buttons(container).find((b) => b.textContent?.trim() === '+ API 키 등록')!.click()
+    const keyFormLogin = await vi.waitFor(() => {
+      const btn = buttons(container).find((b) => b.textContent?.trim() === 'CLI OAuth 로그인 시작')
+      expect(btn).toBeDefined()
+      return btn!
+    })
+    expect(keyFormLogin.disabled).toBe(true)
     retry.click()
 
     const picker = await vi.waitFor(() => {

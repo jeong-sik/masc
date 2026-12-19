@@ -302,7 +302,7 @@ def lines(table: Table | None) -> list[Line]:
             notation, faces = rolled(table, roll)
             out.append(said(f"        {notation} {faces:>2} {roll.modifier:>+3d} = {roll.total:>3}"
                             f"   {words.difficulty} {roll.dc}   {word}", ink))
-    owing = table.undeclared()
+    owing = table.waiting_for()
     if owing:
         out.extend(said(text, Ink.GREY) for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
     finished = finished_of(table)

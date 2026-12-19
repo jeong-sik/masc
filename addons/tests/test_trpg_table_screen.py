@@ -188,6 +188,15 @@ class Screen(unittest.TestCase):
                           "  점수 20  ·  닫은 라운드 2  ·  성공한 판정 0/0  ·  버틴 캐릭터 1/1",
                           "  다음 캠페인은 열지 않습니다"])
 
+    def test_a_campaign_ended_mid_round_waits_for_no_seat(self):
+        flow = self.play()
+        flow.write(flow.declare("trpg-brin", "문을 찬다", "str", 6.0))  # type: ignore[arg-type]
+        self.assertIn("  선언을 기다리는 자리: trpg-kiri", [line["text"] for line in lines(flow.table())])
+        flow.write(flow.end(7.0))  # type: ignore[arg-type]
+        shown = [str(line["text"]) for line in lines(flow.table())]
+        self.assertFalse([text for text in shown if "선언을 기다리는 자리" in text], shown)
+        self.assertEqual(shown[-3], "◆ 끝: 운영자가 끝냄")
+
     def test_a_character_at_zero_hit_points_is_shown_down_in_red(self):
         frail = Abilities.of(dict(str=10, dex=10, con=3, int=10, wis=10, cha=10))
         stout = Abilities.of(dict(str=10, dex=10, con=14, int=10, wis=10, cha=10))

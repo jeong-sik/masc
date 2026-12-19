@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for one add-on action receipt
+;; (proofs/lane_action/LaneActionLaws.v).
+
+(library
+ (name masc_lane_action_laws)
+ (public_name masc.lane_action_laws)
+ (wrapped false))

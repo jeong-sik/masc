@@ -1420,9 +1420,7 @@ let perform_action m e (c : connection) ({receipt = queued; host_action} : queue
             e.current_action <- Some (Action_in_progress received);
             let sources = `Assoc ["kind", `String "lane_action";
               "request", Lane_addon_action.to_json running;
-              "package_status", `String (match package_result.Lane_addon_action.status with
-                | Package_confirmed -> "confirmed" | Package_failed_before_effect -> "failed_before_effect"
-                | Package_outcome_unknown -> "outcome_unknown")] in
+              "package_status", Lane_action_wire.status_json package_result.Lane_addon_action.status] in
             (* A host POST produces an HTTP receipt. Only a package's own
                returned observation may advance its output sequence. *)
             let evidence = match host_action with

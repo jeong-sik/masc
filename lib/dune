@@ -276,6 +276,8 @@
   masc.keeper_execution_scope
   masc.runtime
   masc.runtime_standing_laws
+  masc.lane_action_laws
+  masc.lane_action_wire
   masc.runtime_toml_namespace
   masc.browser_configuration
   masc.config_journal

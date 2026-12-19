@@ -46,10 +46,13 @@ let read_line filter ~exclude processes raw =
       let args = Signal_text.strip rest in
       if String.length args = 0 then processes
       else
-        let name = command_name args and lowered = Signal_text.lower args in
+        let lowered = Signal_text.lower args in
+        (* Python also looked for the filter in the command's name. The name
+           is a piece of the line cut at characters that are neither cased
+           nor case-ignorable, so lowering it gives a piece of the lowered
+           line: the line holds the filter whenever the name does. *)
         if List.exists (fun script -> Signal_text.occurs ~sub:script lowered) bridge_scripts then processes
-        else if Signal_text.occurs ~sub:filter.needle (Signal_text.lower name) || Signal_text.occurs ~sub:filter.needle lowered
-        then Pids.add pid name processes
+        else if Signal_text.occurs ~sub:filter.needle lowered then Pids.add pid (command_name args) processes
         else processes)
 
 let of_ps filter ~exclude output =

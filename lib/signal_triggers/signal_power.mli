@@ -14,8 +14,8 @@ val unknown : t
     when [pmset] was missing, failed or ran out of time. *)
 
 val of_pmset : string -> t
-(** [pmset -g batt] output as it came, read as the bridge read it
-    ({!Signal_text.decode_text_mode}). The source is [Ac] when the text holds
+(** [pmset -g batt] output as it came. The bridge decoded it as text
+    first, which changes nothing read here. The source is [Ac] when the text holds
     ['AC Power'], else [Battery] when it holds ['Battery Power']. The
     percent is the first run of one to three decimal digits (of any
     script) before a [%], held to 0..100. The charging state comes from

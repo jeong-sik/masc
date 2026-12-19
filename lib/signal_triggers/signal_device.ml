@@ -59,7 +59,7 @@ let python_true = "True"
 (* str(value) for a value Python's [or] took: [None] for one it skipped
    (empty, zero, false, null) and, on purpose, for a list or object. *)
 let text_of : Yojson.Safe.t -> string option = function
-  | `String "" | `Int 0 | `Bool false | `Null | `List [] | `Assoc [] -> None
+  | `String "" | `Int 0 | `Bool false | `Null -> None
   | `Float value when Float.equal value 0. -> None
   | `String text -> Some text
   | `Int value -> Some (Int.to_string value)

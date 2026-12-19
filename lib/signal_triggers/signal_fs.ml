@@ -106,13 +106,15 @@ let character_class stuff =
     let chunks = Array.of_list chunks in
     let count = Array.length chunks in
     let negated = count > 0 && Option.fold ~none:false ~some:(is_char negation) (first chunks.(0)) in
+    (* Every character of every chunk is in the set: one that ends or
+       starts a range lies inside it, as no empty range is left. *)
     let singles k chunk =
-      let low = if k = 0 && not negated then 0 else 1 in
-      let high = if k < count - 1 then Array.length chunk - 1 else Array.length chunk in
-      List.init (max 0 (high - low)) (fun offset -> (code chunk.(low + offset), code chunk.(low + offset))) in
+      let low = if k = 0 && negated then 1 else 0 in
+      List.init (Array.length chunk - low) (fun offset -> (code chunk.(low + offset), code chunk.(low + offset))) in
     let range k chunk =
       if k = 0 then []
-      else match last chunks.(k - 1), first chunk with Some low, Some high when code low <= code high -> [ (code low, code high) ] | _ -> [] in
+      else match last chunks.(k - 1), first chunk with Some low, Some high when code low <= code high -> [ (code low, code high) ]
+        | (Some _ | None), (Some _ | None) -> [] in
     let intervals = joined (List.concat (List.mapi (fun k chunk -> singles k chunk @ range k chunk) (Array.to_list chunks))) in
     fun u -> within intervals (code u) <> negated
 

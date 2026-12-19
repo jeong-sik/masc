@@ -53,8 +53,11 @@ let pmset_charging text =
   else if holds "charging" lower then Some Charging
   else None
 
-let of_pmset output =
-  let text = Signal_text.decode_text_mode output in
+(* Python read the output as text: bytes that are not UTF-8 replaced and
+   CR turned into LF. Neither changes what these checks find, which look
+   for ASCII text with no line break and for digits before a percent
+   sign, so the bytes are read as they came. *)
+let of_pmset text =
   let source =
     if Signal_text.occurs ~sub:ac_marker text then Ac else if Signal_text.occurs ~sub:battery_marker text then Battery else Unknown in
   { source; percent = Option.map clamp (pmset_percent text); charging = pmset_charging text }

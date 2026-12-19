@@ -196,6 +196,18 @@ val tracks_reach : ruleset -> bool
 
 val kept_assumptions : ruleset -> bool list
 
+type design = { design_goal_track : int; design_danger_track : int;
+                design_idle_track : int; design_option_gain : range;
+                design_option_danger : range; design_scene_hp : range }
+
+val upright : range -> bool
+
+val track_within : int -> int -> bool
+
+val design_within : design -> ruleset -> bool
+
+val apply_design : design -> ruleset -> ruleset
+
 val sound : ruleset
 
 val short_table : ruleset

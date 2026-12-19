@@ -461,6 +461,31 @@ let notify ~post t ~method_ =
   Result.map (fun _ -> ())
     (request ~post t ~include_protocol_version:true ~method_ ~name:None ~extra_headers:[] ~body)
 
+(* The first published revision, accepted in an initialize answer but never
+   offered, and never served by masc's own server: the shared list in
+   Mcp_transport_protocol is what that server takes, so the revision lives
+   here. z.ai's web search server names it whatever is offered (seen
+   2026-12-19), and answers initialized, tools/list and tools/call sent
+   with [MCP-Protocol-Version: 2024-11-05].
+
+   The answer shows the transport. Under 2024-11-05's HTTP+SSE transport
+   every server message, results included, is an event on the separate SSE
+   stream the client opened, so an initialize result in the POST's own
+   answer comes from a Streamable HTTP server. The requests this client
+   sends next have the same fields in 2024-11-05; what later revisions
+   added to the answers (tool annotations, outputSchema, structuredContent)
+   is optional in every revision read here. *)
+let first_published_protocol_version = "2024-11-05"
+
+(* The one answer to "can the initialize handshake settle on this
+   revision": what connect_legacy keeps from an initialize answer, and what
+   a server's server/discover list or -32022 refusal has to name before the
+   probe falls back to initialize. *)
+let accepts_initialize_answer version =
+  String.equal version first_published_protocol_version
+  || (Mcp_transport_protocol.is_supported_protocol_version version
+      && not (Mcp_transport_protocol.is_stateless_protocol_version version))
+
 let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
   let offered = Mcp_transport_protocol.default_protocol_version in
   let opening =
@@ -491,10 +516,7 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
      a dialect neither side agreed on. *)
   let* protocol_version =
     match member "protocolVersion" result with
-    | Some (`String version)
-      when Mcp_transport_protocol.is_supported_protocol_version version
-           && not (Mcp_transport_protocol.is_stateless_protocol_version version) ->
-      Ok version
+    | Some (`String version) when accepts_initialize_answer version -> Ok version
     | Some (`String version) ->
       Error
         (malformed
@@ -540,7 +562,7 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
                             && List.mem v versions)
                   Mcp_transport_protocol.supported_protocol_versions with
           | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result; offers = Mcp_client_offer.features_of_result result })
-          | None when List.exists Mcp_transport_protocol.is_supported_protocol_version versions -> fallback ()
+          | None when List.exists accepts_initialize_answer versions -> fallback ()
           | None -> Error (malformed "the server offers no supported MCP version"))
        | Some _ | None -> ambiguous (malformed "server/discover returned no supportedVersions"))
     | Error (Rpc { code = -32022; data; _ } as error) ->
@@ -552,9 +574,7 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
                             && List.mem v versions && not (List.mem v tried))
                   Mcp_transport_protocol.supported_protocol_versions with
           | Some next -> probe next (next :: tried)
-          | None when List.exists
-              (fun v -> Mcp_transport_protocol.is_supported_protocol_version v
-                        && not (Mcp_transport_protocol.is_stateless_protocol_version v)) versions -> fallback ()
+          | None when List.exists accepts_initialize_answer versions -> fallback ()
           | None -> Error error)
        | Some _ | None -> Error error)
     | Error (Rpc { code = (-32020 | -32021); _ } as error) -> Error error

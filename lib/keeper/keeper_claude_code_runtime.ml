@@ -1195,7 +1195,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~keeper_name
         ~client_label:"Claude Code"
         ~default:Runtime_native_tools.claude_code_default
-        ~none_supported:(Runtime_execution.supports_native_none (Claude_code config))
+        ~none_supported:
+          (Runtime_execution.own_tools_closed
+             (Runtime_execution.own_tools ~measured:None (Claude_code config)))
     in
     let* () = on_guidance_prepared () in
     (* Before the plan is read; see the same note in keeper_codex_runtime.ml. *)

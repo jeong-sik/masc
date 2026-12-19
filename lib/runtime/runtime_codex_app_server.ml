@@ -33,6 +33,13 @@ type trusted_pre_tool_hook =
   ; trusted_hash : string
   }
 
+type probe_mcp_server =
+  { probe_command : string
+  ; probe_args : string list
+  }
+
+let probe_mcp_server_name = "masc_probe"
+
 type config =
   { cli_path : string
   ; isolated_home : string option
@@ -255,6 +262,13 @@ type undelivered_tool_result =
   ; response : Yojson.Safe.t
   }
 
+type hook_run_end =
+  | Hook_run_completed
+  | Hook_run_blocked
+  | Hook_run_failed
+  | Hook_run_stopped
+  | Hook_run_end_unrecognized of string
+
 type stream_event =
   | Turn_started of
       { turn_id : string
@@ -283,6 +297,7 @@ type stream_event =
   | Native_tool_finished of Runtime_native_tools.finished
   | Native_tool_progress of { item_id : string; progress : Runtime_native_tools.progress }
   | Compaction_observed
+  | Pre_tool_hook_run_finished of hook_run_end
   | Elicitation_cancelled of
       { server_name : string
       ; mode : elicitation_mode
@@ -1140,6 +1155,11 @@ type hook_listing =
 
 let hooks_list_method = "hooks/list"
 
+let hook_event_of_name = function
+  | "preToolUse" -> Pre_tool_use
+  | other -> Other_hook_event other
+;;
+
 (* [hooks/list] as codex-cli 0.179.0 answers it: [data] holds one entry per
    asked cwd, each with [hooks], [errors] ([path], [message]) and [warnings]
    (strings). A hook says how it is handled ([handlerType], and [command]
@@ -1167,10 +1187,7 @@ let parse_listed_hook stage json =
   let* listed_matcher = optional_string stage "matcher" fields in
   Ok
     { listed_key
-    ; listed_event =
-        (match event with
-         | "preToolUse" -> Pre_tool_use
-         | other -> Other_hook_event other)
+    ; listed_event = hook_event_of_name event
     ; listed_source =
         (match source with
          | "sessionFlags" -> Session_flags
@@ -2612,6 +2629,36 @@ let complete_reasoning_item ~stage ~on_stream_event streamed_texts item =
   Ok ()
 ;;
 
+(* [hook/completed] as codex-cli 0.179.0 sends it: [threadId] and a [run] that
+   names its event ([eventName]) and how it ended ([status]: [completed] when
+   the hook let the call through, [blocked] when it refused the call, exited
+   with another status, was missing or ran past its time limit). [None] for a
+   run of another thread or of another event. A status this client does not
+   know is carried by the name Codex gave it. *)
+let pre_tool_hook_run_of_notification ~thread_id params =
+  let stage = "hook/completed" in
+  let* fields = assoc_at stage params in
+  let* notified_thread = required_string stage "threadId" fields in
+  let* run = required_member stage "run" fields in
+  let* run_fields = assoc_at stage run in
+  let* event = required_string stage "eventName" run_fields in
+  let* status = required_string stage "status" run_fields in
+  if not (String.equal notified_thread thread_id)
+  then Ok None
+  else (
+    match hook_event_of_name event with
+    | Other_hook_event _ -> Ok None
+    | Pre_tool_use ->
+      Ok
+        (Some
+           (match status with
+            | "completed" -> Hook_run_completed
+            | "blocked" -> Hook_run_blocked
+            | "failed" -> Hook_run_failed
+            | "stopped" -> Hook_run_stopped
+            | other -> Hook_run_end_unrecognized other)))
+;;
+
 let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~tool_effect_attempted ~model_context_window ~thread_id ~turn_id ~model ~seen_final
     ~seen_fallback ~seen_usage ~streamed_texts ~on_stream_event =
   let continue () = await_turn_terminal io ~terminal_tools_closed ~tools
@@ -2961,6 +3008,20 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
       ~seen_fallback
       ~seen_usage
       ~streamed_texts ~on_stream_event
+  (* How one run of the hook before a tool call ended, for a caller that
+     counts them. A frame this client cannot read is logged and does not fail
+     the turn: a home that holds an operator's own hooks sends these on an
+     ordinary turn too. *)
+  | Notification { method_ = "hook/completed"; params } ->
+    (match pre_tool_hook_run_of_notification ~thread_id params with
+     | Ok (Some run_end) ->
+       emit_stream_event on_stream_event (Pre_tool_hook_run_finished run_end)
+     | Ok None -> ()
+     | Error error ->
+       Log.Runtime_agent.warn
+         "Codex app-server hook run not read: %s"
+         (error_to_string error));
+    continue ()
   (* App-server progress and account notifications are observational. Protocol
      evolution must not turn them into a computation failure. *)
   | Notification _ ->
@@ -3430,6 +3491,18 @@ let hook_trust_override trusted =
     (toml_basic_string trusted.trusted_hash)
 ;;
 
+(* A dotted path, not a table: the overrides of the home already give
+   [mcp_servers] as one inline table that turns its servers off, and a second
+   table would replace that one. The CLI splits the path on dots, and the name
+   is this client's own and holds none. *)
+let probe_mcp_server_override probe =
+  Printf.sprintf
+    "mcp_servers.%s={command=%s,args=[%s]}"
+    probe_mcp_server_name
+    (toml_basic_string probe.probe_command)
+    (String.concat "," (List.map toml_basic_string probe.probe_args))
+;;
+
 (* The hook a client is started with: none, one whose key and hash are still
    to be read from [hooks/list], or the one a turn runs under. *)
 type started_hook =
@@ -3451,7 +3524,7 @@ let started_hook_of_config (config : config) =
    Native_none is started only with a hook, in a home that turns both off
    itself ([with_spawned_client] checks the home), so it adds nothing here.
    Upstream: codex-rs/core/src/tools/spec_plan.rs (register_shell_tools). *)
-let client_argv ~started_hook (config : config) =
+let client_argv ~started_hook ~probe_mcp_server (config : config) =
   [ config.cli_path; "app-server"; "--stdio" ]
   @ (match config.context_window with
      | None -> []
@@ -3472,6 +3545,10 @@ let client_argv ~started_hook (config : config) =
        [ "-c"; hooks_feature_override
        ; "-c"; hook_definition_override trusted.hook
        ; "-c"; hook_trust_override trusted ])
+  (* After the overrides of the home, whose [mcp_servers] table this adds to. *)
+  @ (match probe_mcp_server with
+     | None -> []
+     | Some probe -> [ "-c"; probe_mcp_server_override probe ])
   @ project_root_overrides
   @ sub_agent_overrides
   (* This closes a path to the GitHub and other app
@@ -3481,7 +3558,7 @@ let client_argv ~started_hook (config : config) =
   @ account_apps_overrides
 ;;
 
-let with_spawned_client ?(on_context_submission = fun _ -> ()) ?started_hook ~mgr ~clock ~cwd ~account config run =
+let with_spawned_client ?(on_context_submission = fun _ -> ()) ?started_hook ?probe_mcp_server ~mgr ~clock ~cwd ~account config run =
   let started_hook = Option.value started_hook ~default:(started_hook_of_config config) in
   let* () =
     (* The home decides which features are off, hooks among them. A hook
@@ -3506,7 +3583,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?started_hook ~mg
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in
     match
       Process_eio.spawn_streaming_child ~sw mgr ~cwd ~env:environment
-        (client_argv ~started_hook config)
+        (client_argv ~started_hook ~probe_mcp_server config)
     with
     | Error refusal -> Error (Spawn_refused refusal)
     | Ok { Process_eio.process = proc; to_stdin = stdin_w; from_stdout = stdout_r; from_stderr = stderr_r } ->
@@ -3599,8 +3676,8 @@ let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd conf
     ~reasoning_effort ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready
     ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event
-    ~on_reasoning_effort_resolved =
-  with_spawned_client ~on_context_submission
+    ~on_reasoning_effort_resolved ~probe_mcp_server =
+  with_spawned_client ~on_context_submission ?probe_mcp_server
     ~mgr
     ~clock
     ~cwd
@@ -3821,6 +3898,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
     ?(on_thread_ready = fun ~thread_id:_ -> Ok ())
     ?(on_turn_starting = fun ~thread_id:_ -> Ok ())
     ?(on_turn_started = fun ~thread_id:_ ~turn_id:_ -> Ok ()) ?on_stream_event
+    ?probe_mcp_server
     ~account config ~prompt ~images =
   (* A complete [turn/start] write already makes a later timeout ambiguous:
      the upstream may accept and execute it without returning an acknowledgement.
@@ -3860,6 +3938,12 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
   in
   let on_protocol_result result = on_protocol_result (with_dispatch result) in
   let result =
+    (* Without a hook in force nothing is asked before a tool of the attached
+       server runs. *)
+    match probe_mcp_server, config.pre_tool_hook with
+    | Some _, None ->
+      Error (Invalid_config "a probe MCP server is attached only under a pre-tool hook")
+    | (Some _ | None), Some _ | None, None ->
     (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none
        (plan D3c). Judged before anything starts. *)
@@ -3911,6 +3995,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
               ~on_terminal_http_failure
               ~on_turn_started
               ~on_stream_event
+              ~probe_mcp_server
           with
           | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
           | Eio.Cancel.Cancelled _ as exn -> raise exn

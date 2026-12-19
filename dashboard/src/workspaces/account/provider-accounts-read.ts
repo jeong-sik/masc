@@ -19,10 +19,11 @@ import {
   type ApiError,
   type Observed,
 } from '../../core'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
-import { useStreamRefresh } from '../provider-credentials/stream-refresh'
+import { useFollowReads } from '../provider-credentials/stream-refresh'
 import type {
   MultiAccountIntegration,
   MultiAccountIntegrationsResponse,
@@ -31,12 +32,9 @@ import type {
 } from '../runtime/types'
 
 export const PROVIDER_ACCOUNTS_KEY = 'account:provider-accounts'
-/** The observer names after which a list of provider accounts is read again. */
-export const PROVIDER_ACCOUNTS_TOPICS: ReadonlySet<string> = new Set([
-  'provider_accounts',
-  'config',
-  'dataset_invalidation',
-])
+/** The list of provider accounts, read again when a notice names it (RFC a-notice-names-the-read-that-changed §3.7). */
+export const PROVIDER_ACCOUNTS_READS: readonly ServerRead[] = ['provider_accounts']
+const PROVIDER_ACCOUNTS_NOTICES = noticeNamesFor(PROVIDER_ACCOUNTS_READS)
 
 const providerAccountsReadQuery = graphql`
   query ProviderAccountsReadQuery {
@@ -168,7 +166,7 @@ export function loadProviderAccounts(reason: 'mount' | 'sse' | 'manual'): Promis
         const decoded = decodeRelayProviderAccounts(res.value.providerAccounts)
         return decoded.ok ? decoded : err(decodeFailed(decoded.error))
       },
-      { ttlMs: 20_000, topics: ['provider_accounts'], reason },
+      { ttlMs: 20_000, topics: PROVIDER_ACCOUNTS_NOTICES, reason },
     ),
     loadIntegrations(reason),
   ])
@@ -204,7 +202,11 @@ export function useProviderAccountsRead(): ProviderAccountsRead {
   useEffect(() => {
     void loadProviderAccounts('mount')
   }, [epoch, session.kind])
-  useStreamRefresh(PROVIDER_ACCOUNTS_TOPICS, () => void loadProviderAccounts('sse'))
+  useFollowReads(PROVIDER_ACCOUNTS_READS, () => {
+    // A name this build does not have marks no cached answer, so the entry is marked here.
+    resourceCache.invalidateKey(PROVIDER_ACCOUNTS_KEY)
+    void loadProviderAccounts('sse')
+  })
 
   return {
     accountsObs,

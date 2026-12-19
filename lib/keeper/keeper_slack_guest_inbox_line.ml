@@ -1,7 +1,7 @@
 module Conversation = Keeper_slack_guest_conversation
 
-(* Event ids, run ids and Slack [ts] values become JSON strings and log
-   words, never paths; the portable-name grammar keeps them plain. *)
+(* Event ids and run ids become JSON strings and log words, never paths;
+   the portable-name grammar keeps them plain. *)
 module Portable_name = struct
   type t = string
 
@@ -32,12 +32,7 @@ module Run_id = struct
   let compare = String.compare
 end
 
-module Ts = struct
-  type t = Portable_name.t
-
-  let of_string = Portable_name.of_string ~field:"ts"
-  let to_string ts = ts
-end
+module Ts = Slack_ts
 
 type dm_thread =
   | Direct_reply of Ts.t

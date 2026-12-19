@@ -844,6 +844,105 @@ Proof.
   rewrite Forall_forall in Fo. exact (Fo o Ho).
 Qed.
 
+(** * Designs
+
+    A scenario designer narrows a ruleset for the next campaign (RFC "the
+    TRPG game master agrees each campaign with a scenario designer",
+    sections 3.2 and 6.1): the length of each track, and the ranges of a
+    choice's gain, a choice's danger and a failure's hit point change. The
+    difficulty class is narrowed too, but no law reads it, so its check
+    stays in rulesets.py. A design is taken only within the ruleset it
+    narrows; how hard it makes the campaign is the designer's to judge. *)
+
+Record design := Design {
+  design_goal_track : Z;
+  design_danger_track : Z;
+  design_idle_track : Z;
+  design_option_gain : range;
+  design_option_danger : range;
+  design_scene_hp : range
+}.
+
+(** A range whose low end is not above its high end. *)
+Definition upright (r : range) : bool := low r <=? high r.
+
+(** A track of one step at least and no longer than the ruleset's. *)
+Definition track_within (steps most : Z) : bool := (1 <=? steps) && (steps <=? most).
+
+(** rulesets.design_problem: each track is one step at least and no longer
+    than the ruleset's, and each range stands upright within the ruleset's. *)
+Definition design_within (d : design) (rs : ruleset) : bool :=
+  track_within (design_goal_track d) (goal_track rs)
+  && track_within (design_danger_track d) (danger_track rs)
+  && track_within (design_idle_track d) (idle_track rs)
+  && upright (design_option_gain d) && within (design_option_gain d) (option_gain rs)
+  && upright (design_option_danger d) && within (design_option_danger d) (option_danger rs)
+  && upright (design_scene_hp d) && within (design_scene_hp d) (scene_hp rs).
+
+(** rulesets.apply_design: the ruleset with the design's six values. *)
+Definition apply_design (d : design) (rs : ruleset) : ruleset := {|
+  abilities := abilities rs; score := score rs;
+  deal_count := deal_count rs; deal_sides := deal_sides rs; dropped := dropped rs;
+  modifiers := modifiers rs;
+  dice_count := dice_count rs; dice_sides := dice_sides rs;
+  hp_base := hp_base rs; hp_ability := hp_ability rs; hp_floor := hp_floor rs;
+  scene_hp := design_scene_hp d;
+  goal_track := design_goal_track d; danger_track := design_danger_track d;
+  idle_track := design_idle_track d;
+  option_gain := design_option_gain d; option_danger := design_option_danger d |}.
+
+Lemma design_within_bounds : forall d rs, design_within d rs = true ->
+  1 <= design_goal_track d <= goal_track rs
+  /\ 1 <= design_danger_track d <= danger_track rs
+  /\ 1 <= design_idle_track d <= idle_track rs
+  /\ low (option_gain rs) <= low (design_option_gain d)
+  /\ low (option_danger rs) <= low (design_option_danger d)
+  /\ high (design_scene_hp d) <= high (scene_hp rs).
+Proof.
+  intros d rs W. unfold design_within, track_within, upright, within in W.
+  repeat rewrite andb_true_iff in W. rewrite !Z.leb_le in W. lia.
+Qed.
+
+(** D1: a design within a ruleset that keeps every assumption keeps every
+    assumption too, so the laws R1 to R6 hold for every designed campaign.
+    The rulesets that break one assumption each (below) are what a design
+    outside the ruleset would make: [goalless] has no goal track, a
+    [healing_scene] heals and [free_gain] gains nothing. *)
+Theorem a_design_keeps_every_assumption : forall d rs,
+  kept_assumptions rs = [true; true; true; true; true; true; true; true; true] ->
+  design_within d rs = true ->
+  kept_assumptions (apply_design d rs) = [true; true; true; true; true; true; true; true; true].
+Proof.
+  intros d rs K W.
+  destruct (design_within_bounds d rs W) as (Hg & Hd & Hi & Hgain & Hdanger & Hhp).
+  unfold kept_assumptions in *.
+  injection K as Hc Hs Hn Hf Hw Hr Hga Hda Ht.
+  unfold scene_wounds, gains_reach, dangers_reach, tracks_reach in Hw, Hga, Hda, Ht.
+  rewrite !andb_true_iff, !Z.leb_le in Ht. rewrite Z.leb_le in Hw, Hga, Hda.
+  unfold covers, steady, hp_named, floor_stands, scene_wounds, deal_reaches, gains_reach,
+    dangers_reach, tracks_reach; simpl.
+  unfold covers in Hc; unfold steady in Hs; unfold hp_named in Hn; unfold floor_stands in Hf;
+    unfold deal_reaches in Hr.
+  rewrite Hc, Hs, Hn, Hf, Hr.
+  replace (high (design_scene_hp d) <=? 0) with true by (symmetry; apply Z.leb_le; lia).
+  replace (1 <=? low (design_option_gain d)) with true by (symmetry; apply Z.leb_le; lia).
+  replace (1 <=? low (design_option_danger d)) with true by (symmetry; apply Z.leb_le; lia).
+  replace (1 <=? design_goal_track d) with true by (symmetry; apply Z.leb_le; lia).
+  replace (1 <=? design_danger_track d) with true by (symmetry; apply Z.leb_le; lia).
+  replace (1 <=? design_idle_track d) with true by (symmetry; apply Z.leb_le; lia).
+  reflexivity.
+Qed.
+
+(** D2: a designed campaign is decided no later than its ruleset's: the
+    round R3 names, [goal + danger - 1], comes no later. *)
+Theorem a_design_ends_no_later : forall d rs,
+  design_within d rs = true ->
+  goal_track (apply_design d rs) + danger_track (apply_design d rs) - 1
+  <= goal_track rs + danger_track rs - 1.
+Proof.
+  intros d rs W. destruct (design_within_bounds d rs W) as (Hg & Hd & _). simpl. lia.
+Qed.
+
 (** * Each assumption is needed
 
     Each ruleset below breaks one assumption and keeps the other eight, and
@@ -999,6 +1098,15 @@ Theorem without_tracks_reach_a_campaign_opens_with_its_goal_met :
   kept_assumptions goalless = [true; true; true; true; true; true; true; true; false]
   /\ by_tracks goalless 0 0 = Some GoalMet.
 Proof. split; reflexivity. Qed.
+
+(** D1 needs [design_within]: a design outside [sound] that empties its goal
+    track narrows it to [goalless], which breaks A9 above. *)
+Theorem a_design_outside_may_break_an_assumption :
+  exists d, design_within d sound = false /\ apply_design d sound = goalless.
+Proof.
+  exists (Design 0 (danger_track sound) (idle_track sound) (option_gain sound) (option_danger sound) (scene_hp sound)).
+  split; reflexivity.
+Qed.
 
 Definition dangerless : ruleset := {| abilities := abilities sound; score := score sound;
   deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;

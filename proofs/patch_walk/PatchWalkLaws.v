@@ -14,8 +14,10 @@
       carries what.
     - Receipt: when a walk runs, settles and emits for one event, and which
       recipients an answer is sent to again.
-    - Runtime: a proof-only model of which runtime client a walk may run
-      on, for [docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md].
+    - Runtime: which runtime client a walk may run on, for
+      [docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md].
+      [walk_hook] and [admits_walk] are extracted; what a client does with
+      a call is a proof-only model.
     - Intake: a proof-only model of how a Keeper turn takes events today,
       for the comparison in RFC section 4.
     - Bugs: for each wiring rule, the same check with that rule switched off,
@@ -69,6 +71,11 @@
       of each for a run ([surface_state]). The Runtime part takes both as
       given. A tool the reading leaves out is not covered by its laws, so
       the reading must be of the client that runs, not of its documents.
+      The OCaml caller of [admits_walk] does not list a client's tools. It
+      hands over one entry that stands for every tool of the client's own
+      but its session tools: [Surface_asked] when it reads each of them as
+      off or asked, [Surface_unasked] otherwise. So [admits_walk] answers
+      for the client only when that reading is right.
     - That a client asks its hook before every call of a [Surface_asked]
       tool, wherever the call is made from, a session tool's script
       included, and runs a call only on an allow. A hosted tool, which the
@@ -1635,8 +1642,9 @@ Proof. intros []; simpl; split; intros H; first [reflexivity | discriminate H]. 
     the model for a stage. A walk reads and changes nothing outside its run
     but through those tools, so a client is admitted only when the tools it
     brings itself can do neither. [V] names the client's own tools. This
-    part is a proof-only model for
-    [docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md].
+    part is for [docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md].
+    [walk_hook] and [admits_walk] are extracted. [heard], [call_runs],
+    [reaches_out] and [shown] model a client and are not.
 
     For one run, each tool of the client's own is in one of four states.
     - [Surface_off]: the run does not show it to the model, and a call to it

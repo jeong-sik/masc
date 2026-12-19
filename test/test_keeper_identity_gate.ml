@@ -1255,8 +1255,12 @@ let test_large_mcp_text_keeps_native_media_and_filters_private_text () =
   check Alcotest.bool "private text never enters model-readable text blob" false
     (contains ~needle:"user-only-secret" allowed);
   (match output.content_blocks with
-   | Some (Llm_provider.Types.Text marker :: _) ->
-     check str "authoritative blocks include the text artifact" output.content marker
+   | Some (Llm_provider.Types.Text beginning :: Llm_provider.Types.Text marker :: _) ->
+     let answer = oversized_answer () in
+     check str "authoritative blocks include the text artifact" output.content marker;
+     check Alcotest.bool "the model reads the beginning of the stored text ahead of the marker"
+       true
+       (String.starts_with ~prefix:beginning answer && String.length beginning < String.length answer)
    | Some [] | None | Some _ -> Alcotest.fail "media result lost its text artifact");
   check Alcotest.int "raw, audio, PDF and allowed text have owners" 4
     (List.length (Masc.Keeper_tool_call_log.peek_retained_artifacts ~invocation ()));

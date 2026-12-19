@@ -163,6 +163,18 @@
   --sp-6: calc(32px * var(--density-scale, 1));
 }
 
+/* A phone's three smallest text sizes stay at 11px or more, the minimum Apple's HIG gives
+   for iOS. Each still follows a larger UI scale, and a smaller one never puts a smaller
+   size above a larger one. The width is the shell's own phone test (innerWidth < 768). */
+@media screen and (width < 768px) {
+  :root,
+  :root[data-density] {
+    --fs-10: max(11px, calc(10px * var(--ui-scale, 1)));
+    --fs-11: max(11px, calc(11px * var(--ui-scale, 1)));
+    --fs-12: max(11px, calc(12px * var(--ui-scale, 1)));
+  }
+}
+
 /* ── Explicit Reduce Motion ──────────────────────────────────────────── */
 
 :root[data-reduce-motion="on"] *,

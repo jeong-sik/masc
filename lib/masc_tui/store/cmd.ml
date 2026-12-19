@@ -321,7 +321,6 @@ type post_request =
           (** this start's number from {!Runtime_store.begin_setup_login};
               its stream's messages carry it back *)
       integration_id : string;
-      account_ref : string option;
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
@@ -1272,10 +1271,9 @@ let post_request_body = function
   | Post_setup_account_remove { integration_id; revision; _ } ->
       Wire_runtime.encode_account_remove ~integration_id ~revision
   | Post_setup_login_start
-      { owner = (_ : Wire_runtime.setup_login_owner); attempt = _; integration_id; account_ref;
+      { owner = (_ : Wire_runtime.setup_login_owner); attempt = _; integration_id;
         terminal_size } ->
-      Wire_runtime.encode_setup_account_login_start ~integration_id ?account_ref
-        ?terminal_size ()
+      Wire_runtime.encode_setup_account_login_start ~integration_id ?terminal_size ()
   | Post_setup_login_input
       { owner = (_ : Wire_runtime.setup_login_owner); login_id = _; input } ->
       Wire_runtime.encode_setup_login_input input

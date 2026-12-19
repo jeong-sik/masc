@@ -35,6 +35,7 @@ import {
   subscribeObserverResync,
   type ApiError,
 } from '../../core'
+import { followReads } from '../../core/observer-notice'
 import { ApiRequestError } from '../../api/core'
 import {
   patchRuntimeAssignment,
@@ -72,6 +73,10 @@ import {
   loadLaneRun,
   loadLaneRunsPage,
   loadRuntimeResolved,
+  RUNTIME_RESOLVED_KEY,
+  RUNTIME_RESOLVED_NOTICES,
+  RUNTIME_RESOLVED_READS,
+  RUNTIME_RESOLVED_TTL_MS,
   resolveLaneMediaCapabilities,
   resolveRuntimeMediaCapabilities,
   restingProviderIds,
@@ -586,9 +591,9 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const loadResolved = (reason: 'mount' | 'sse' | 'manual') =>
     resourceCache.fetch<RuntimeResolvedPayload>(
-      'runtime:resolved',
+      RUNTIME_RESOLVED_KEY,
       loadRuntimeResolved,
-      { ttlMs: 15_000, topics: ['runtime', 'runtime_resolved', 'config'], reason },
+      { ttlMs: RUNTIME_RESOLVED_TTL_MS, topics: RUNTIME_RESOLVED_NOTICES, reason },
     )
 
   const loadFailover = (forceProbe = false, reason: 'mount' | 'sse' | 'manual' = 'mount') => {
@@ -737,8 +742,9 @@ export function LanesTab(props: WorkspaceViewProps) {
   useEffect(() => {
     let disposed = false
     let timer: ReturnType<typeof setTimeout> | null = null
+    // The runtime document follows its own notice below.
     const watchedTopics = mode === 'failover'
-      ? new Set(['runtime', 'runtime_resolved', 'runtime_probe', 'config', 'dataset_invalidation'])
+      ? new Set(['runtime_probe', 'dataset_invalidation'])
       : new Set(['exact_lane_runs', 'goal_projection_changed', 'verification_requests', 'dataset_invalidation'])
     const refreshMode = () => {
       if (disposed || !isEpochCurrent(epoch)) return
@@ -757,12 +763,22 @@ export function LanesTab(props: WorkspaceViewProps) {
         schedule()
       }
     })
+    // A name this build does not have marks no cached answer, so the entry is marked here.
+    // The stream's return reads the mode again below.
+    const stopFollowing = mode === 'failover'
+      ? followReads(RUNTIME_RESOLVED_READS, (_due, cause) => {
+          if (cause === 'maybe_behind') return
+          resourceCache.invalidateKey(RUNTIME_RESOLVED_KEY)
+          schedule()
+        })
+      : () => {}
     const unsubscribeReconnect = subscribeObserverReconnect(refreshMode)
     const unsubscribeResync = subscribeObserverResync(refreshMode)
     return () => {
       disposed = true
       if (timer !== null) clearTimeout(timer)
       unsubscribeFrames()
+      stopFollowing()
       unsubscribeReconnect()
       unsubscribeResync()
     }

@@ -171,8 +171,7 @@
       "note": "The Shell is rebuilt and its body is unchanged.",
       "inputs": [{"kind": "input", "input": {"tag": "Workspace_agent_signal", "agent": "a1"}}],
       "frames": [
-        {"kind": "notice", "topic": "ide_presence"},
-        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"}
+        {"kind": "notice", "topic": "ide_presence"}
       ],
       "reads": {}
     }

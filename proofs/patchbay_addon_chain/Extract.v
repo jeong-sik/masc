@@ -1,4 +1,4 @@
-(** The ledger's steps and the rule that reads a Lane receipt into them.
+(** The ledger's steps and the rule that reads the Lane's store into them.
     The joined model of [Composition.v] stays out of the extracted module.
     ExtrOcamlBasic maps bool and option to OCaml's own types with the same
     constructors. Disabling Extraction Optimize keeps every constructor

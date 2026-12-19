@@ -261,6 +261,16 @@
   flex: none;
 }
 
+/* A phone taps the repository link and the clone path as one 44px line; the link still
+   ends in an ellipsis. */
+.ap-shell[data-mobile="true"] .rp-head-sub {
+  height: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .rp-head-sub > .rp-link {
+  line-height: var(--mobile-touch-target-min);
+}
+
 .rp-body {
   container-type: inline-size;
   container-name: rp-body;

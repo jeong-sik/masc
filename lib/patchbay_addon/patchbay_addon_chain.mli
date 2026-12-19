@@ -238,7 +238,7 @@ val build_action_status_request : receipt:chain_receipt -> Yojson.Safe.t
 (** Closes a [Preparing_dispatch] receipt as aborted. Use it only when the
     request had no effect on a worker: for example it could not be built, or
     the Lane turned [Act] down before storing anything. {!read_worker} closes
-    such a receipt the same way when [Action_status] finds no such request.
+    such a receipt the same way when the instance holds no such request.
     Idempotent for the same [reason]. *)
 val abort_before_worker :
   masc_dir:string ->
@@ -268,23 +268,44 @@ val settle_from_worker_state :
   worker_state:lane_worker_state ->
   (settlement_result, string) result
 
-(** Applies what [Action_status] read from the receipt's instance: [None]
-    when that instance holds no such request. [instance_id] is the instance
-    that was read and must be the recorded one.
+(** What the Lane's store shows for one request under one instance. ['held]
+    is the receipt: its JSON as the Lane answers it, or the
+    {!lane_worker_state} decoded from it. *)
+type 'held lane_reading =
+  | Holds of 'held  (** The instance holds a receipt for the request. *)
+  | Holds_none
+      (** No receipt, and the instance's own record is on disk.
+          [Lane_addon_runtime] stores a receipt before it queues an action
+          and removes an instance's receipts only after that record. So the
+          instance never took the request, unless a receipt file was deleted
+          by hand or the record was written again after its removal. *)
+  | Records_gone
+      (** No receipt and no record of the instance. Its records were
+          removed, and a request it never took cannot be told from one whose
+          receipt went with them. *)
 
-    The reading moves a [Preparing_dispatch] or [Dispatched_to_worker]
-    receipt as {!settle_from_worker_state} does. With no reading, a
-    [Preparing_dispatch] receipt closes as aborted with the reason
-    [never_reached]: [Lane_addon_runtime] stores its own receipt before it
-    queues an action, so a request it does not know had no effect. A
-    [Dispatched_to_worker] receipt closes as aborted with the reason
-    [outcome_unknown:<no_longer_held>], and the request is not sent again. A
-    receipt that already holds its outcome stays as it is, whatever was
+(** Applies what the Lane's store showed for the receipt's instance.
+    [instance_id] is the instance that was read and must be the recorded
+    one.
+
+    [Holds] moves a [Preparing_dispatch] or [Dispatched_to_worker] receipt
+    as {!settle_from_worker_state} does. Without a Lane receipt the request
+    is not sent again, and the chain receipt closes as aborted with one of
+    three reasons:
+
+    - [never_reached], for a [Preparing_dispatch] receipt and [Holds_none].
+      This is the only one that says the request had no effect.
+    - [outcome_unknown:<records_removed>], for a [Preparing_dispatch]
+      receipt and [Records_gone].
+    - [outcome_unknown:<no_longer_held>], for a [Dispatched_to_worker]
+      receipt and either absence.
+
+    A receipt that already holds its outcome stays as it is, whatever was
     read.
 
-    The caller keeps the receipt from moving between [Action_status] and
-    this call; the host holds one lock across both. A reading taken before
-    the receipt moved would decide a phase it does not describe.
+    The caller keeps the receipt from moving between the read and this
+    call; the host holds one lock across both. A reading taken before the
+    receipt moved would decide a phase it does not describe.
 
     A blank [never_reached] is an [Error]. *)
 val read_worker :
@@ -294,7 +315,8 @@ val read_worker :
   instance_id:string ->
   never_reached:string ->
   no_longer_held:string ->
-  lane_worker_state option ->
+  records_removed:string ->
+  lane_worker_state lane_reading ->
   (settlement_result, string) result
 
 (** Transitions [Settled_pending_emit] to [Emitted] after publishing the
@@ -307,8 +329,8 @@ val mark_emitted :
 (** What a restart owes one receipt file. *)
 type recovery_action =
   | Reconcile_preparing of chain_receipt
-      (** Ask [Action_status] of the receipt's instance and give the reading
-          to {!read_worker}. *)
+      (** Read the Lane's store for the receipt's instance and give the
+          reading to {!read_worker}. *)
   | Poll_worker_status of chain_receipt
       (** The same, for a request the worker once held. *)
   | Reemit_action_completed of

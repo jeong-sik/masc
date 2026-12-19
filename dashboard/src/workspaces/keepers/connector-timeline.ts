@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
+import { isMobileViewport } from '../../shell/shell-state'
 import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
 import { ChangeManager } from './connector-change-panel'
 import { flows, outcomes } from './connector-timeline-labels'
@@ -25,6 +26,7 @@ import { useDeliverySummaries } from './connector-webhook-receipt'
 import './connector-timeline.css'
 import './connector-timeline-results.css'
 import './connector-timeline-message.css'
+import './connector-timeline-phone.css'
 
 const flowIcons = {
   in: ArrowDownLeft, out: ArrowUpRight, tool: Wrench, patch: Cable, decision: ListChecks, change: BellRing,
@@ -129,7 +131,6 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     return saved === 'runtime' && personal ? 'keeper' : saved ?? 'stream'
   })
   const [managerOpen, setManagerOpen] = useState(false)
-  const [focused, setFocused] = useState(false)
   const linked = target?.kind === 'receipt'
   const workLink = target?.kind === 'task' || target?.kind === 'goal'
   const [byWork, setByWork] = useState(() => workLink || (!target && !!preferences?.view.work))
@@ -168,6 +169,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const saved = preferences?.view.filters ?? empty
     return saved.recentDays ? { ...saved, ...recentRange(saved.recentDays) } : saved
   })
+  // A phone opens the feed with its filters folded, one tap from unfolding them. A link or
+  // a saved filter keeps them open, so what was picked shows.
+  const [focused, setFocused] = useState(() => !target && !hasFilters(filters) && isMobileViewport.peek())
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)

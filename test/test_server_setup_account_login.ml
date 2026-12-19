@@ -105,6 +105,12 @@ let boundaries () = Eio_main.run (fun env ->
             (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
                ~body:(Printf.sprintf {|{"integration_id":%S}|} integration)))
           ["codex"; "antigravity_acp"];
+        (* The declared Claude Code provider names no account-home: it runs on
+           the sign-in of the server's user, which a login here does not
+           change. *)
+        check string "an operator's login of a provider without an account-home" "400"
+          (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
+             ~body:{|{"integration_id":"claude_code"}|});
         check string "valid terminal size reaches the operator login start" "503"
           (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
              ~body:{|{"integration_id":"antigravity_acp","terminal_size":{"columns":120,"rows":40}}|});
@@ -171,6 +177,92 @@ streaming = true
   check_acp "kimi_acp" Runtime_setup_login_client.Kimi_code "Kimi Code" true;
   check_acp "agy_acp" Runtime_setup_login_client.Antigravity_acp "Antigravity" false
 
+(* The account a login signs in to follows the row it starts from. Before
+   this, an operator's login through a declared provider made a new home every
+   time, so the provider's own account was never signed in again and the home
+   was left to no provider (2026-12-19: 15 Claude Code and 16 Codex homes). *)
+let a_login_signs_in_to_the_account_of_its_row () =
+  let cfg_toml = {|[runtime]
+default = "claude_code_a.claude-sonnet-5"
+
+[providers.claude_code_a]
+protocol = "claude-code"
+command = "claude"
+account-home = "/srv/accounts/claude-a"
+
+[providers.claude_code_ambient]
+protocol = "claude-code"
+command = "claude"
+
+[providers.codex_b]
+protocol = "codex-app-server"
+command = "codex"
+account-home = "/srv/accounts/codex-b"
+
+[providers.vibe_acp]
+protocol = "acp"
+driver = "mistral_vibe"
+command = "vibe-acp"
+
+[models."claude-sonnet-5"]
+api-name = "claude-sonnet-5"
+max-context = 1000000
+tools-support = true
+streaming = true
+
+[claude_code_a."claude-sonnet-5"]
+|} in
+  let cfg = match Runtime_toml.parse_string cfg_toml with
+    | Ok c -> c | Error _ -> fail "valid config must parse" in
+  let module Client = Runtime_setup_login_client in
+  let shown = function
+    | Ok Client.New_home -> "new home"
+    | Ok (Client.Declared_home home) -> "declared " ^ home
+    | Ok Client.Host_store -> "host store"
+    | Error (_ : string) -> "refused" in
+  let operator = Server_setup_account_login.Operator { actor = "admin" } in
+  let account owner integration_id client =
+    shown (Server_setup_account_login.For_testing.account_of owner cfg ~integration_id client) in
+  check string "a declared provider signs in to its own home" "declared /srv/accounts/claude-a"
+    (account operator "claude_code_a" Client.Claude);
+  check string "a provider without a home is refused" "refused"
+    (account operator "claude_code_ambient" Client.Claude);
+  check string "a client row makes a new account" "new home"
+    (account operator "claude-code" Client.Claude);
+  check string "a declared Codex provider signs in to its own home" "declared /srv/accounts/codex-b"
+    (account operator "codex_b" Client.Codex);
+  check string "the Codex client row makes a new account" "new home"
+    (account operator "codex" Client.Codex);
+  check string "an ACP provider signs in to the host store" "host store"
+    (account operator "vibe_acp" Client.Mistral_vibe)
+
+(* The add route takes a login as a sign-in only when the client reported the
+   account authenticated and the registry holds its home: a reference alone,
+   or a login that did not finish, adds nothing. *)
+let only_a_signed_in_login_adds_an_account () =
+  let module Receipt = Runtime_setup_login_receipt in
+  let reference = match Runtime_setup_accounts.reference_of_string (Auth.generate_token ()) with
+    | Ok reference -> reference
+    | Error _ -> fail "a generated token is a reference" in
+  let verdict status account =
+    match Server_setup_account_addition.For_testing.signed_in_reference
+            { Receipt.login_id = "login-1"; integration_id = "claude-code"; account; status } with
+    | Ok (_ : Runtime_setup_accounts.reference) -> "adds"
+    | Error (`Bad_request, (_ : string)) -> "400"
+    | Error (`Conflict, (_ : string)) -> "409"
+    | Error (other, (_ : string)) -> Httpun.Status.to_string other in
+  let authenticated = Receipt.Complete Runtime_setup_login_client.Authenticated in
+  check string "signed in, with the home in the registry" "adds"
+    (verdict authenticated (Receipt.Published reference));
+  check (list string) "signed in, with no registry home"
+    [ "400"; "400"; "400" ]
+    (List.map (verdict authenticated) [ Receipt.Unselected; Receipt.Linked; Receipt.Keyring_host ]);
+  check (list string) "not signed in, even with a reference"
+    [ "409"; "409"; "409"; "409"; "409" ]
+    (List.map (fun status -> verdict status (Receipt.Published reference))
+       [ Receipt.Complete Runtime_setup_login_client.Login_completed; Receipt.Running; Receipt.Failed;
+         Receipt.Cancelled; Receipt.Interrupted ])
+
 let auth_hint_sse_frames () =
   let hints : Runtime_setup_login_session.auth_hint list =
     [ Auth_url { url = "https://auth.openai.com/codex/device" }
@@ -203,4 +295,8 @@ let auth_hint_sse_frames () =
 let () = run "setup-account-login-routes" [
   "boundaries", [test_case "admin and request boundaries" `Quick boundaries];
   "acp_refusals", [test_case "client-specific host-keyring refusal messages" `Quick acp_person_refusals];
+  "row_account", [test_case "a login signs in to the account of its row" `Quick
+    a_login_signs_in_to_the_account_of_its_row];
+  "account_addition", [test_case "only a signed-in login adds an account" `Quick
+    only_a_signed_in_login_adds_an_account];
   "auth_hints", [test_case "opt-in typed auth_url and device_code SSE frames" `Quick auth_hint_sse_frames]]

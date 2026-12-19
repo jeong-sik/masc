@@ -712,13 +712,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                       openInspector(item)
                     }
                   }}
-                  style=${{
-                    cursor: 'pointer',
-                    background: isSel ? 'var(--bg-4)' : undefined,
-                    height: isExpanded ? 'auto' : '34px',
-                    minWidth: '520px',
-                    overflow: isExpanded ? 'visible' : 'hidden',
-                  }}
+                  style=${{ background: isSel ? 'var(--bg-4)' : undefined }}
                 >
                   <span className="tnum" title=${formatUnixTs(item.tsUnix)} style=${{ color: 'var(--fg-3)' }}>${formatTimeHms(item.tsUnix)}</span>
                   <span style=${{ color: item.kind === 'EVT' ? 'var(--brass-1)' : 'var(--fg-2)' }}>${item.kind}</span>

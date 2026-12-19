@@ -3,7 +3,7 @@ rfc: "a-keeper-uses-any-mcp-server-through-masc"
 title: "Keeper 가 어떤 MCP 서버든 masc 를 거쳐 Hermes·OpenClaw 만큼 쓴다"
 status: Draft
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-19
 author: claude
 related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accounts-of-one-service"]
 ---
@@ -16,13 +16,15 @@ related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accou
   - 서비스 선언 94개가 `config/identity/` 에 있다. Slack·Figma 도 있다.
   - 로그인은 DCR, CIMD, 손으로 등록한 앱, PKCE(S256), 갱신, 계정 여러 개를 다룬다.
   - 도구는 masc 도구로 올라가 Agent Core·Codex·Claude Code·ACP 턴에 모두 간다(`lib/keeper/keeper_tools_agent_core_bundle.ml:978-1030`).
-  - 모든 호출이 Gate 의 외부 서비스 줄을 지난다(`lib/keeper/keeper_identity_gate.ml:154-185`).
+  - 모든 도구 호출이 Gate 의 외부 서비스 줄을 지난다(`lib/keeper/keeper_identity_gate.ml:154-185`). L5b 의 문서 읽기는 묻지 않는다.
 - **[사실]** 지금 Slack·Figma 를 붙인 Keeper 는 없다. Slack 앱도 등록되지 않았다(`~/.masc/identity/apps/` 에 google 만 있다).
 - **[사실]** 이 작업 공간의 외부 서비스 Gate 는 `always_allow` 다(2026-10-29, `gate/external-mode.json`). 도구를 줄이는 일은 `tools.attached_allow` 만 한다.
 - **[결정]** masc 가 직접 붙는다. 공식 클라이언트에 URL 을 넘기는 길(#59757)은 Figma 처럼 목록에 든 클라이언트만 받는 서버에만 쓴다(사용자, 12-18).
 - **[결정]** Hermes·OpenClaw 가 하는 만큼은 구현한다(사용자, 12-18).
 - **[결정]** Figma 원격 서버는 Hermes 와 같은 이름 `Claude Code` 로 등록한다(사용자, 12-18 오후). 같은 날 오전에 정한 「다른 클라이언트 이름으로 등록하지 않는다」를 바꾼 결정이다. Figma 는 catalog 에 오른 이름만 받고, 새 클라이언트는 대기 명단에 신청하라고 쓴다. 12-18 15:29 실측에서 `MASC` 는 HTTP 403, `Claude Code` 는 HTTP 201 이었다. `MASC` 는 두 번째 이름으로 남긴다. 데스크톱 서버(L1a)는 그대로다.
-- **[제안]** 여섯 층으로 채운다(§3). L1a 는 Figma 데스크톱 서버를 연다. Slack 은 코드 없이 붙는다(§5).
+- **[제안]** 일곱 층으로 채운다(§3). L1a 는 Figma 데스크톱 서버를 연다. Slack 은 코드 없이 붙는다(§5).
+- **[사실]** Figma 원격 서버의 도구 60개 가운데 여섯 개가 호출 전에 스킬 문서를 읽으라고 「MUST」 라고 적었다. `get_design_context` 가 그중 하나다. Keeper 에게는 그 문서를 읽는 도구가 없다(2026-12-19 확인).
+- **[제안]** L5b 로 `keeper_identity_resource` 도구를 올린다. L7 로 base 샌드박스 이미지에 ImageMagick 을 넣는다. 이미지를 Figma 에 올리고 Slack 에 보내는 길은 이미 있다.
 
 ## 1. 무엇과 비교했나
 
@@ -42,7 +44,7 @@ related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accou
 
 ## 2. 간극표
 
-「지금」은 main `0fba91cd458` 기준이다.
+「지금」은 main `0fba91cd458` 기준이다. resources·prompts 줄과 이미지 줄은 main `dd257b978ba` 에서 다시 확인했다(2026-12-19).
 
 | 항목 | 지금 | 층 |
 |---|---|---|
@@ -55,7 +57,8 @@ related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accou
 | 붙이기 전 검사·CLI | 붙인 뒤 검사(`/oauth/check-tools`)만 있다. CLI 가 없다 | L3 |
 | 오류 안내 | 403 `insufficient_scope` 만 빠진 권한을 말한다. Slack 의 「App is not enabled」는 그대로 모델에게 간다. HTTP 본문 길이 제한이 없다(`lib/mcp_client/mcp_client.ml:63-67`) | L3a(길이만. 안내는 L3 을 본다) |
 | 도구 단위 상시 허가 | 저장한 규칙은 입력 전체가 같을 때만 맞는다 | 유지(L4 를 본다) |
-| resources·prompts | 없다. `list_tools`·`call_tool` 만 있다 | L5 |
+| resources·prompts | 요청 넷이 `Mcp_client` 에 있다(L5a). Keeper 가 부르는 도구는 없다 | L5b |
+| 이미지 주소와 바이트 | 네트워크를 가진 샌드박스에서 `curl`·ffmpeg·Pillow·CairoSVG 로 된다. ImageMagick 은 없다. `attach` 는 SVG 를 거절한다 | L7 |
 | 도구 고르기 | `tools.attached_allow` 가 정확한 이름으로 고른다. 정적 선택은 OpenClaw·Hermes 를 보고 정했다(`lib/keeper/keeper_identity_tool_allow.mli`) | 유지 |
 | 토큰 보관 | Keeper 마다 따로 둔다 | 유지(Hermes 와 같다) |
 | 런타임 전달 | 모든 런타임에 간다 | 유지 |
@@ -239,7 +242,8 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 ### L5 — resources 와 prompts
 
 - `Mcp_client` 에 `resources/list`·`resources/read`·`prompts/list`·`prompts/get` 을 더한다.
-- 서버가 그 기능을 알린 때만 Keeper 도구로 올린다. Hermes 도 서버가 알린 때만 올린다.
+- 요청은 서버가 그 기능을 알린 때만 보낸다. Hermes 도 서버가 알린 때만 올린다.
+- masc 는 도구를 붙은 서비스가 있는 Keeper 에 올린다. 쓰여 놓은 catalog 에는 서버가 알린 기능이 없어서, 턴을 꾸릴 때는 그 서비스가 문서를 내놓는지 알 수 없다. 알리지 않은 서버에 대한 호출은 요청을 보내기 전에 거절한다(L5b).
 - Figma 는 사용 안내서를 resource 로 준다.
 
 #### L5a — 클라이언트가 묻고 읽는다
@@ -258,10 +262,132 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 
 - 기능 표시, 페이지 넘기기, 모르는 칸이 있는 행, 틀린 행, text·blob, prompt 인자와 audio 블록, 새 프로토콜의 `resultType` 없는 결과(`test/test_mcp_client_offer.ml`).
 
+#### L5b — Keeper 가 도구로 읽는다
+
+**[사실]** 어느 도구가 문서를 먼저 읽으라고 하는지. 2026-12-18 19:36 KST 에 `kidsnote-vincent-agent-leader` 가 받은 catalog(`figma.json`, 도구 60개) 기준이다.
+
+| 도구 | 설명에 적힌 것 |
+|---|---|
+| `get_design_context` | 「You MUST load figma-design-to-code guidance BEFORE calling this tool」. 스킬이 없으면 `skill://figma/figma-design-to-code/SKILL` |
+| `create_new_file` | 「You MUST load the /figma-create-new-file skill BEFORE every call」 |
+| `create_generative_plugin`·`update_generative_plugin` | 「You MUST load the figma-generative-plugins skill」. `skill://figma/figma-generative-plugins/SKILL.md` 를 `resources/read` 로 |
+| `create_shader`·`update_shader` | 같은 꼴. `skill://figma/figma-shaders/SKILL.md` |
+| `use_figma` | 「Before calling this tool, load figma-use guidance」. `skill://figma/figma-use/SKILL` |
+| `get_metadata` | 움직임이 있는 노드는 `skill://figma/figma-use-motion/SKILL` |
+| `edit_custom_skill` | `skill://index.json` 을 `resources/list` 로 찾고 `resources/read` 로 읽는다 |
+
+- MUST 라고 적은 도구는 여섯이다. `get_design_context` 는 설명 스스로 「the primary tool for design-to-code workflows」 라고 한다.
+- 설명은 `get_figma_skill` 이라는 도구도 언급한다. 받은 catalog 에는 그 이름이 없다.
+- Keeper 는 지금 문서를 읽지 못한 채 도구를 부른다.
+
+**[사실]** 서버 둘을 재었다(2026-12-19 20시대 KST).
+
+| 서버 | 알린 기능 | `resources/list` | `resources/read skill://index.json` | `prompts/list` |
+|---|---|---|---|---|
+| 원격 `https://mcp.figma.com/mcp` | 자격 없이는 401. initialize 가 실패해 알린 기능을 못 봤다 | 못 봤다 | 못 봤다 | 못 봤다 |
+| 데스크톱 `127.0.0.1:3845/mcp` (1.0.0) | `resources`·`prompts`·`tools` | 0개 | `isError`, 「Unknown resource URI」 | 3개 |
+
+- 원격 서버가 `resources` 를 알린다는 것은 도구 설명이 근거다. 직접 본 것은 아니다. 구현할 때 로그인한 세션으로 한 번 확인한다.
+
+**[결정]** 도구는 `keeper_identity_resource` 하나다.
+
+- 인자는 `provider`(필수), `action` = `read` | `list`, `uri`(`read` 에서만, 필수), `account`(그 서비스에 이 Keeper 의 계정이 여럿일 때만)다.
+- `provider` 는 그 서비스 도구 이름의 접두사다. `figma_get_metadata` 의 `figma`.
+- 서비스마다 도구를 만들지 않는다. 서비스가 `resource` 라는 도구를 가질 수 있어 서비스 접두사를 빌리지 않는다.
+- 결과는 도구 호출과 같은 길을 밟는다(`Keeper_identity_tools.tool_result_of_call`). 글은 인라인 한도 안에서 그대로 가고, 넘으면 저장되고 앞부분과 마커가 간다(#60732). `blob` 은 바이트 아티팩트로 저장된다. 사람이 보는 글과 도구 호출 장부는 다른 도구와 같다.
+- 계정·선언·끄임 스위치·토큰 갱신·401 뒤 갱신은 도구 호출과 같은 함수를 쓴다. `tools/call` 에만 있는 일(승인, 운영자 입력 요청, catalog 대조)은 하지 않는다.
+
+**[결정]** 읽기는 Gate 에 묻지 않는다.
+
+- `resources/list`·`resources/read` 는 masc 이 정한 요청 종류이고 서버가 바꾸지 못한다. 도구의 `readOnlyHint` 는 서버가 스스로 단 표시다. 그래서 힌트로 Gate 를 통과시키지 않고, 이 읽기는 묻지 않는다. 둘은 다르다.
+- masc 의 다른 읽기(`masc_web_fetch`·`keeper_surface_read`·`keeper_artifact_read`)도 묻지 않는다(`lib/keeper/keeper_tool_approval_policy.ml:20-58`).
+- 사람에게 승인을 묻는 작업 공간에서는 스킬 하나를 읽는 데 승인을 기다리면 도구 하나를 부르는 데 승인이 두 번 필요하다.
+- 문서는 밖에서 온 글이다. 읽는 것은 아무것도 바꾸지 않고, 문서의 글은 권한을 주지 않는다.
+
+**[결정]** 서버가 `resources` 를 알리지 않으면 요청을 보내지 않고 거절한다.
+
+- 세션을 열면 `Mcp_client.offers` 가 그 답을 갖고 있다.
+- 거절은 다시 불러도 같은 실패다.
+- 도구 설명에 그 서비스가 문서를 내놓지 않으면 그렇게 답한다고 적는다.
+
+**[결정]** prompts 는 이 층에 넣지 않는다.
+
+- 받은 catalog 의 설명 60개 가운데 prompt 를 가리키는 것은 없다.
+- 데스크톱 서버의 prompt 세 개는 각 1.5KB 안내문이다(`get_code_for_selection`·`create_design_system_rules`·`map_selection_to_code_connect`).
+- prompt 를 먼저 읽으라고 적은 도구가 생기면 같은 모양으로 올린다.
+
+확인:
+
+- 시험: 글 문서, `blob` 문서, 큰 문서(#60732 의 앞부분과 마커), `resources` 를 알리지 않은 서버, 계정이 둘인 Keeper 의 `account`, 끄임 스위치, 401 뒤 갱신.
+- 로그인한 세션으로 원격 서버의 `resources/list` 를 읽고 `skill://figma/figma-use/SKILL.md` 의 크기를 적는다.
+- 실제 Keeper 턴이 `use_figma` 앞에서 `keeper_identity_resource` 를 부르는지 본다.
+
 ### L6 — 목록에 든 클라이언트만 받는 서버를 Codex 에도 넘긴다
 
 - `[keeper.tools.mcp_servers]`(#59757)를 Codex 턴에도 넘긴다. Codex 는 `mcp_servers.<name>.url`·`enabled_tools`·`oauth.client_id` 와 `codex mcp login` 을 지원한다.
 - 이 길의 호출은 Gate 를 지나지 않는다. #59757 이 정한 대로다. 그래서 masc 가 직접 붙을 수 없는 서버에만 쓴다.
+
+### L7 — 이미지: 서비스가 주는 주소와 바이트
+
+**[사실]** Figma 의 이미지 도구 셋은 주소와 바이트로 일한다(L5b 의 catalog 기준).
+
+| 도구 | 주는 것 | Keeper 가 할 일 |
+|---|---|---|
+| `get_screenshot` | 짧은 수명의 PNG 주소와 curl 안내. `enableBase64Response` 면 base64 도 | 주소로 받는다 |
+| `download_assets` | 내보내기 이미지(png·jpg·svg·pdf), 원본(JPEG·PNG·GIF·WebP), SVG 자산의 주소. 「URLs are temporary — download promptly」 | 주소로 받는다 |
+| `upload_assets` | 한 번 쓰는 올리기 주소 | 그 주소로 바이트를 POST. PNG·JPG·GIF·WebP·SVG, 10MB |
+
+- `get_screenshot` 의 설명은 주소와 curl 길이 base64 보다 토큰을 훨씬 덜 쓴다고 하고, 주소를 받지 못하는 에이전트만 `enableBase64Response` 를 켜라고 한다.
+
+**[사실]** 되는 것. main `dd257b978ba` 의 코드와 설정 파일을 읽은 결과다. 끝에서 끝까지 돌려 보지는 않았다.
+
+| 해야 할 일 | 지금 | 근거 |
+|---|---|---|
+| 주소에서 바이트 받기 | 네트워크를 가진 샌드박스의 `curl` 로 된다 | base 이미지가 `curl` 을 넣는다(`sandbox-images/base/Dockerfile:44`). 이 설치에서 Figma 를 붙인 `kidsnote-vincent-agent-leader` 는 `network_mode = "inherit"` 에 base 이미지다 |
+| 받은 이미지 보기 | `keeper_image_read path` | `config/tools/keeper_image_read.toml` |
+| 형식 바꾸기 | Pillow(PNG·JPEG·GIF·WebP), `python3 -m cairosvg`(SVG→PNG), ffmpeg 로 된다. ImageMagick 은 없다 | `sandbox-images/base/Dockerfile:47,61,63`. 같은 OS 에서 2026-12-19 에 돌려 봤다 |
+| 저장된 결과를 샌드박스로 | `keeper_artifact_transfer action=materialize`. 저장된 blob 이면 sha256 로 다 쓴다 | `lib/keeper/keeper_peer_artifact.ml:24-33,390-397` |
+| Figma 에 올리기 | 샌드박스에서 `curl -X POST --data-binary @file` | 첫 줄과 같다 |
+| Slack 에 올리기 | `attach` 로 `attachment_id` 를 받고 `keeper_surface_post attachment_ids` 로 보낸다 | `lib/keeper/keeper_peer_artifact.ml:362-389`, `lib/gate/slack_rest_client.ml:1283-1318,1513` |
+
+**[사실]** 안 되는 것.
+
+- ImageMagick 이 없다. 모델이 아는 `convert`·`magick` 는 없다. 있는 도구는 제각각 부르는 법을 알아야 한다. `python3-cairosvg` 는 `cairosvg` 명령을 넣지 않아 `python3 -m cairosvg` 로 불러야 한다. Pillow 의 WebP 는 ffmpeg 가 끌어오는 `libwebpmux3`·`libwebpdemux2` 에 달려 있어서, ffmpeg 없이 설치한 그림에서는 Pillow 9.4.0 이 WebP 를 못 썼다(같은 날 측정).
+- `attach` 는 HTML·SVG 마크업을 거절한다(`config/tools/keeper_artifact_transfer.toml:11`). Slack 이 인라인으로 보여 주는 이미지는 PNG·JPEG·WebP·GIF 다(`lib/attachment_store/attachment_store.ml:124-127`). SVG 는 먼저 비트맵으로 바꿔야 한다.
+- `ocaml` 이미지의 Dockerfile 에는 ffmpeg·Pillow·CairoSVG 가 없다(`sandbox-images/ocaml/Dockerfile:27-74`). 바닥 이미지에 있는지는 보지 않았다.
+- `network_mode = "none"` 인 샌드박스는 주소를 받지 못한다. `enableBase64Response` 로 화면은 모델에게 가지만 바이트는 샌드박스에 남지 않는다.
+
+**[결정]** base 이미지에 ImageMagick 을 넣는다.
+
+- 사용자가 정했다. 이미지 처리에는 이미 알려진 도구를 쓴다(2026-12-18).
+- 측정(2026-12-19, `debian:bookworm-slim`, arm64): `imagemagick librsvg2-bin` 을 `--no-install-recommends` 로 넣으면 `/usr` 가 94MB 에서 202MB 로 늘어난다(+108MB). ImageMagick 6.9.11-60 Q16 이고 명령은 `convert`·`identify` 다(`magick` 는 없다).
+- PNG·JPEG·GIF·WebP·BMP·TIFF·AVIF·HEIC 를 읽고 쓴다. SVG→PNG, SVG→WebP, WebP→PNG, 크기 바꾸기·품질 바꾸기가 된다. 한글 글자가 든 SVG 도 Nanum 글꼴로 그려진다.
+- Debian 의 ImageMagick 정책이 PDF 읽기를 막는다(`not allowed by the security policy 'PDF'`). PDF→PNG 는 이미 있는 `poppler-utils`(`pdftoppm`) 가 한다.
+- `librsvg2-bin` 을 같이 넣어야 SVG 를 읽는다. ImageMagick 만 넣으면 `convert -list format` 에 SVG 가 없고 `convert c.svg c.png` 가 실패한다. `librsvg2-bin` 이 있으면 ImageMagick 이 SVG 를 `rsvg-convert` 에 맡긴다. 그레데이션·투명도·한글 글자가 든 SVG 를 PNG·WebP·JPEG 로 그렸고 한글은 바르게 보였다. 같은 SVG 를 `python3 -m cairosvg` 로 그린 것도 같았다(같은 날 측정).
+- SVG 는 쓰지 못한다. `convert a.png a.svg` 는 SVG 가 아니라 이름만 `.svg` 인 PNG 를 남긴다. 비트맵을 SVG 로 되돌리는 일은 하지 않는다(§4).
+- `ocaml` 이미지에는 넣지 않는다. 이번 층은 base 만 한다. `ocaml` 이미지에서도 필요하다는 근거가 생기면 같은 패키지를 넣는다.
+
+**[결정]** 서버 쪽 변환 도구는 만들지 않는다.
+
+- 바이트는 어차피 샌드박스에 있어야 한다. `attach` 는 샌드박스 경로를 읽고 Figma 에 올리는 POST 도 샌드박스에서 한다. 변환을 서버가 하면 바이트가 서버로 한 번 더 간다.
+- 서버에 있는 sips→magick→convert 사슬은 비전용으로 그림을 줄이는 일만 한다(`lib/keeper/keeper_vision_downscale.ml`). 호스트마다 결과가 다르다. 샌드박스 이미지의 패키지는 이미지마다 같다.
+
+**[결정]** Keeper 에게 길을 적는다. 도구 설명만 바꾼다.
+
+- `keeper_artifact_transfer` 의 `materialize`: export 결과뿐 아니라 `[masc:blob sha256=…]` 마커의 sha256 도 받는다고 적는다.
+- `keeper_artifact_transfer` 의 `attach`: SVG 는 비트맵으로 바꾼 뒤 올린다고 적는다.
+- Keeper 프롬프트에는 적지 않는다.
+
+**[결정]** `none` 샌드박스를 위해 서버가 주소를 대신 받는 도구는 만들지 않는다.
+
+- 모델이 고른 주소를 서버가 대신 받으면 서버에서 나가는 길이 하나 더 생긴다. 지금 그 길이 필요한 Keeper 가 없다.
+- Figma 를 쓰는 Keeper 는 네트워크를 가진다. `none` 인 Keeper 가 Figma 를 쓰게 되면 그때 묻는다.
+
+확인:
+
+- `.github/workflows/sandbox-image.yml`(손으로 돈다)이 base 이미지를 amd64·arm64 로 빌드한다.
+- 빌드한 이미지 안에서 PNG→WebP, WebP→PNG, SVG→PNG(한글 포함), SVG→JPEG 를 돌리고 `identify` 로 확인한다.
+- 실제 Keeper 가 Figma 화면을 주소로 받아 Slack 에 올리는 것을 한 번 본다.
 
 ## 4. 하지 않는 것
 
@@ -275,6 +401,9 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 | 패턴으로 도구 고르기 | 서버가 나중에 더한 도구가 말없이 들어온다. 정확한 이름 목록을 유지한다 |
 | 선언의 `enabled` | Keeper 마다 끄는 스위치(`identity/disabled.json`)가 이미 있다. 작업 공간 전체에서 끄려면 붙이지 않으면 된다. masc 는 새 필드를 없으면 저장된 사실이 깨질 때만 더한다 |
 | 서비스별 시간 제한 | 전역 값(`[keeper_oauth]`, `provider_call_deadline_sec`)이 있다. 서버마다 달라야 한다는 근거가 아직 없다 |
+| 비트맵을 SVG 로 되돌리기 | SVG 는 Figma 가 벡터 층에서 내보낸다. 비트맵을 벡터로 되돌리는 일은 추정이고 Figma 도 내놓지 않는다. 같은 OS 의 ImageMagick 은 SVG 를 쓰지 못하고 `convert a.png a.svg` 는 이름만 `.svg` 인 PNG 를 남긴다 |
+| 서버가 주소를 대신 받아 주는 도구 | L7 을 본다 |
+| prompts 를 Keeper 도구로 올리기 | L5b 를 본다. prompt 를 먼저 읽으라고 적은 도구가 생기면 한다 |
 
 ## 5. Slack 을 붙이는 순서 (코드 없음)
 
@@ -294,10 +423,11 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
    - Vin 앱: 12-15 에 정한 「사용자 권한 0」을 뒤집는다.
    - 새 앱: 키즈노트 관리자 승인을 한 번 더 받는다.
 2. Slack 은 Real-time Search 결과를 저장하지 말라고 한다. Slack MCP 의 검색 도구도 같은 규칙을 받는지 확인해야 한다. 받는다면 masc 가 그 도구 결과를 턴 기록에 남기는 것과 부딪힌다. 「Keeper 가 Slack 을 끝까지 쓴다」 RFC §3.8 이 같은 이유로 W2 를 미뤘다.
+3. Keeper 가 Slack 에 파일을 올릴 때 쓰는 앱에 `files:write` 권한이 있는지. 12-15 에 시험용 앱(`masc-agent-probe`)에는 넣었다. Keeper 가 실제로 쓰는 앱에 있는지는 이 글에서 확인하지 않았다. L7 의 마지막 확인이 이 답을 필요로 한다.
 
 ## 7. 출처
 
-확인 시각은 2026-12-18 이다.
+확인 시각은 2026-12-18 이다. L5b 와 L7 의 측정은 2026-12-19 에 했다.
 
 - Hermes MCP Config Reference — https://hermes-agent.nousresearch.com/docs/reference/mcp-config-reference
 - OpenClaw MCP — https://docs.openclaw.ai/tools/mcp.md
@@ -307,3 +437,6 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 - Figma 데스크톱 서버 — https://developers.figma.com/docs/figma-mcp-server/local-server-installation/
 - Codex MCP — https://developers.openai.com/codex/mcp
 - Claude Code MCP — https://code.claude.com/docs/en/mcp
+- Figma 도구 설명 60개 — `kidsnote-vincent-agent-leader` 가 2026-12-18 19:36 KST 에 받은 identity catalog.
+- Figma 서버 재기 — 2026-12-19 20시대 KST. 원격 서버에 자격 없이 `initialize` 를 보내면 HTTP 401 이다. 데스크톱 서버는 `Figma Dev Mode MCP Server` 1.0.0, 프로토콜 `2025-06-18` 이다.
+- ImageMagick — 2026-12-19. `debian:bookworm-slim`(arm64) 에서 `apt-get install --no-install-recommends imagemagick librsvg2-bin`.

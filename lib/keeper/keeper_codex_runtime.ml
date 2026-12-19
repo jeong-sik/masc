@@ -566,7 +566,7 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
           report_usage ~thread_id ~turn_id ~model frame
         | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
         | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
-        | Compaction_observed | Turn_finished _ -> ())
+        | Compaction_observed | Pre_tool_hook_run_finished _ | Turn_finished _ -> ())
   | _ ->
     let emit event = Option.iter (fun callback -> callback event) on_event in
     let next_tool_index = ref 1 in
@@ -761,6 +761,8 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
           report_usage ~thread_id ~turn_id ~model frame
         | Runtime_codex_app_server.Compaction_observed ->
           Log.Keeper.info ~keeper_name "Codex context compaction completed"
+        (* A Keeper turn starts no client with a hook of its own. *)
+        | Runtime_codex_app_server.Pre_tool_hook_run_finished _ -> ()
         | Runtime_codex_app_server.Turn_finished { text } ->
           Option.iter (fun remainder ->
             let index = match !last_text_index with
@@ -1252,15 +1254,29 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        [Host.prepare_turn] returns the same list it was given -- it only
        validates forced tool choice -- so hashing the input here is the digest
        that reaches [claim]. *)
+    let posture_source =
+      Runtime_native_tools.posture_source_of_required required_native_posture
+    in
+    (* A [none] the program asks for is to be kept on a Codex client that was
+       measured to ask first: a guest's turn, a fork, a patch walk, a task
+       completion review. A [none] the Keeper's TOML declares runs at [read]
+       on Codex, as before. No caller passes a judgement yet, so this is
+       [false] for every turn today. *)
+    let none_supported =
+      Runtime_execution.own_tools_closed
+        (Runtime_execution.own_tools ~measured:None (Codex_app_server config))
+      && (match posture_source with
+          | Runtime_native_tools.Program_defined _ -> true
+          | Runtime_native_tools.Declared_on_disk -> false)
+    in
     let* native_posture =
       Host.resolve_native_posture
-        ~posture_source:
-          (Runtime_native_tools.posture_source_of_required required_native_posture)
+        ~posture_source
         ~base_path
         ~keeper_name
         ~client_label:"Codex"
         ~default:Runtime_native_tools.codex_default
-        ~none_supported:(Runtime_execution.supports_native_none (Codex_app_server config))
+        ~none_supported
     in
     let* posture_notes =
       native_posture_note native_posture
@@ -1894,7 +1910,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
               | Context_window_filled _ -> settled_held_context := [ system_receipt ]
               | Counted { last = Request_usage _; _ } -> ())
            | Native_tool_progress _ | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _
-           | Dynamic_tool_finished _ | Elicitation_cancelled _
+           | Dynamic_tool_finished _ | Elicitation_cancelled _ | Pre_tool_hook_run_finished _
            | Usage_windows_reported _ | Turn_finished _ -> ());
           Option.iter (fun observe -> observe event) observe_stream
         in

@@ -72,6 +72,14 @@ let add_routes router =
              Server_setup_account_login.control
                ~owner:(Server_setup_account_login.Operator { actor })
                ~base_path:(Mcp_server.workspace_config state).base_path ~body req reqd))
+  (* A Codex or Claude Code account signed in through a client row: the
+     catalog models offered for it, and the rows that declare it. *)
+  |> Server_route.prefix_get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/host-accounts/models/" (fun state _actor req reqd ->
+           Server_setup_account_addition.models
+             ~base_path:(Mcp_server.workspace_config state).base_path req reqd)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/host-accounts/add" (fun state actor req reqd ->
+           Http.Request.read_body_async reqd (fun body ->
+             Server_setup_account_addition.add state ~actor ~body req reqd))
   (* What removing an account changes, answered with the revision it was
      read at; [/remove] commits it only while the file is still that
      revision. *)

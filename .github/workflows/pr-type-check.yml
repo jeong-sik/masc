@@ -452,6 +452,10 @@ jobs:
         working-directory: dashboard
         run: pnpm check:unreached
 
+      - name: Check that dashboard text under 11px takes an --fs token
+        working-directory: dashboard
+        run: pnpm check:text-sizes
+
       # 2026-12-16: lint runs here at the operator's request: not eslint, but
       # Biome or a newer tool. oxlint has most of the rules built in; the rules
       # of this repository are JS plugins in dashboard/lint/. The rules are in

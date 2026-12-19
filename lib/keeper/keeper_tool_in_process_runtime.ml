@@ -2416,14 +2416,15 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
   | Error message, _ | _, Error message ->
     discord_tool_error ~code:Tool_args.Validation_error message
   | Ok (requested_channel, limit, cursor), Ok thread_ts ->
-    (match Option.map Keeper_slack_thread_read.thread_ts_of_string thread_ts with
+    (match Option.map Slack_ts.of_string thread_ts with
      | None ->
        discord_tool_error
          ~code:Tool_args.Validation_error
          "thread_ts is required for mode='thread'"
-     | Some (Error message) -> discord_tool_error ~code:Tool_args.Validation_error message
+     | Some (Error message) ->
+       discord_tool_error ~code:Tool_args.Validation_error ("thread_ts: " ^ message)
      | Some (Ok thread_ts) ->
-       let thread_ts_raw = Keeper_slack_thread_read.thread_ts_to_string thread_ts in
+       let thread_ts_raw = Slack_ts.to_string thread_ts in
        slack_page_read
          ~meta
          ~principal

@@ -59,8 +59,9 @@ export interface ProviderLoginOptions {
   readonly allowed: (session: AuthSession) => boolean
   readonly onFailure: (text: string) => void
   readonly onClearFailure: () => void
-  /** A completed login: the surface reads its accounts again. */
-  readonly onComplete: (integrationId: string, accountRef: string | null) => void
+  /** A completed login: the surface reads its accounts again. [loginId]
+   *  names the login's receipt. */
+  readonly onComplete: (integrationId: string, accountRef: string | null, loginId: string) => void
 }
 
 export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
@@ -81,6 +82,14 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
   // callbacks read the latest ones.
   const optionsRef = useRef(options)
   optionsRef.current = options
+  // The login whose completion the surface was told: the stream's frame and
+  // a receipt read can both see it, and the surface hears it once.
+  const completedLoginRef = useRef<string | null>(null)
+  const reportComplete = (integrationId: string, accountRef: string | null, loginId: string) => {
+    if (loginId !== '' && completedLoginRef.current === loginId) return
+    completedLoginRef.current = loginId
+    optionsRef.current.onComplete(integrationId, accountRef, loginId)
+  }
 
   const cancelReceiptRead = useCallback(() => {
     const pending = receiptReadRef.current
@@ -139,7 +148,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
 
     setReceipt(startingReceipt(integrationId))
 
-    let hasLoginId = false
+    let startedLoginId = ''
     await streamSetupAccountLogin({
       integrationId,
       scope,
@@ -147,7 +156,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
       callbacks: {
         onStarted: (started) => {
           if (!isActive()) return
-          hasLoginId = !!started.loginId
+          startedLoginId = started.loginId
           stream.controlsOpen = started.status === 'running'
           setReceipt((cur) => receiptStarted(cur, started, integrationId))
         },
@@ -190,7 +199,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           setReceipt((cur) => receiptCompleted(cur, done, integrationId))
           optionsRef.current.onClearFailure()
           pushShellToast(`${integrationId} CLI OAuth 로그인이 완료되었습니다.`, 'success')
-          optionsRef.current.onComplete(integrationId, done.accountRef ?? null)
+          reportComplete(integrationId, done.accountRef ?? null, done.loginId || startedLoginId)
         },
         onError: (message, failed) => {
           if (!isActive()) return
@@ -199,7 +208,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           setReceipt((cur) => (cur ? receiptFailed(cur, message, failed) : null))
           // An interrupted connection with a receipt is explained by the
           // panel's live status. A separate banner could outlive recovery.
-          if (!failed && hasLoginId) return
+          if (!failed && startedLoginId !== '') return
           if (failed?.status === 'cancelled') optionsRef.current.onClearFailure()
           else optionsRef.current.onFailure(`${failed ? 'CLI OAuth 로그인 실패' : 'CLI OAuth 스트림 오류'}: ${message}`)
         },
@@ -282,6 +291,11 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     const payload = res.value
     if (typeof payload.status === 'string' && payload.status !== 'running') finishControls()
     setReceipt((cur) => receiptRead(cur, loginId, payload))
+    // The stream can drop after the server saved the login complete; the
+    // read then finishes the login for the surface, as the frame would have.
+    if (payload.status === 'complete') {
+      reportComplete(receipt.integrationId, typeof payload.account_ref === 'string' ? payload.account_ref : null, loginId)
+    }
   }
 
   const dismiss = () => {

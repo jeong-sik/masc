@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom'
 import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MasterDetail } from './master-detail'
+import { viewportWidth } from '../../shell/shell-state'
 
 /** What a test does to the screen without a click. */
 interface ScreenHandle {
@@ -24,6 +25,8 @@ interface ScreenProps {
   readonly loads?: boolean
   /** The screen does not say what is selected: its panes are two views. */
   readonly twoViews?: boolean
+  /** The detail has a view of its own while no row is picked. */
+  readonly detailWithoutPick?: boolean
   readonly handle?: { current: ScreenHandle | null }
   /** Puts a control in the detail that this takes off the screen. */
   readonly dismiss?: { current: (() => void) | null }
@@ -87,6 +90,7 @@ function Screen(props: ScreenProps) {
       emptyDetail=${html`<p data-test="waiting">Loading ${selected}</p>`}
       hasSelection=${selected !== null && loaded}
       selectionKey=${props.twoViews === true ? undefined : selected}
+      detailWithoutPick=${props.detailWithoutPick}
       linkedKey=${props.linked}
       showMasterOnUnlink=${props.showMasterOnUnlink}
       masterLabel="Rows"
@@ -126,6 +130,38 @@ describe('MasterDetail pane switch', () => {
     expect(shownPane()).toBe('master')
     expect(switchButton('Rows').getAttribute('aria-pressed')).toBe('true')
     expect(switchButton('Row').disabled).toBe(true)
+  })
+
+  it('marks a split whose rows open the detail', async () => {
+    const split = () => container.querySelector('.md-split')!
+
+    await mount()
+    expect(split().getAttribute('data-rows-open-detail')).toBe('true')
+
+    await mount({ detailWithoutPick: true })
+    expect(split().hasAttribute('data-rows-open-detail')).toBe(false)
+
+    render(null, { container })
+    await mount({ twoViews: true })
+    expect(split().hasAttribute('data-rows-open-detail')).toBe(false)
+  })
+
+  it('makes the list button in the detail a way back on a phone, and keeps it a toggle elsewhere', async () => {
+    const width = viewportWidth.value
+    try {
+      viewportWidth.value = 428
+      await mount()
+      await click('row-a')
+      expect(shownPane()).toBe('detail')
+      expect(switchButton('Rows').hasAttribute('aria-pressed')).toBe(false)
+      expect(switchButton('Row').getAttribute('aria-pressed')).toBe('true')
+
+      await act(() => { viewportWidth.value = 1024 })
+      expect(shownPane()).toBe('detail')
+      expect(switchButton('Rows').getAttribute('aria-pressed')).toBe('false')
+    } finally {
+      viewportWidth.value = width
+    }
   })
 
   it('opens on the list when a row is selected on arrival', async () => {

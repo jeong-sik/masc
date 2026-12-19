@@ -106,17 +106,17 @@ the product.
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 18 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
 | `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 79 |
-| `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result | 93 |
+| `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result; `lib/runtime/runtime_execution.ml` asks which runtime client may take a run whose tools are all MASC's | 93 |
 | `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) | 42 |
 | `radio_clock` | `proofs/radio_clock/RadioClockLaws.v` | `lib/radio_clock_laws/radio_clock_laws.{ml,mli}` | `lib/radio_clock_wire/radio_clock_wire.ml`, run as `masc-radio-decide` (`bin/masc_radio_decide.ml`). The radio worker does not ask it yet; it starts to in a later part of stage 1 of the [radio core RFC](../docs/rfc/RFC-the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state.md#6-이주-순서) | 22 |
 | `group_membership` | `proofs/group_membership/GroupMembershipLaws.v` | `lib/group_membership_laws/group_membership_laws.{ml,mli}` | `lib/keeper/keeper_turn_up_config_persistence.ml` picks the group keeper_up and the Keeper declaration commit check under the group config lock | 14 |
 | `outside_text` | `proofs/outside_text/OutsideTextLaws.v` | `lib/outside_text_laws/outside_text_laws.{ml,mli}` | `lib/outside_text_writer.ml` judges where the writer of a read text stands to the turn's principal. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it | 63 |
 | `lane_action` | `proofs/lane_action/LaneActionLaws.v` | `lib/lane_action_laws/lane_action_laws.{ml,mli}` | Its `package_status` type only: `lib/lane_action_wire` names each outcome, and `lib/lane_addon/lane_addon_action.ml` reads a worker's answer with it. No caller runs `next` or `admission_of` yet. Layer 4 of the [add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#6-순서) makes `lib/lane_addon/lane_addon_runtime.ml` call them for each change to an action receipt | 8 |
-| `patchbay_addon_chain` | `proofs/patchbay_addon_chain/PatchbayAddonChainLaws.v` | `lib/patchbay_addon_chain_laws/patchbay_addon_chain_laws.{ml,mli}` | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to | 21 |
+| `patchbay_addon_chain` | `proofs/patchbay_addon_chain/PatchbayAddonChainLaws.v` | `lib/patchbay_addon_chain_laws/patchbay_addon_chain_laws.{ml,mli}` | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to | 24 |
 | `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 28 |
 | `reasoning_replay` | `proofs/reasoning_replay/ReasoningReplayLaws.v` | `lib/reasoning_replay_laws/reasoning_replay_laws.{ml,mli}` | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` | 15 |
 | `trpg_campaigns` | `proofs/trpg_campaigns/TrpgCampaignsLaws.v` | `proofs/trpg_campaigns/trpg_campaigns_laws.{ml,mli}` | None yet. [TRPG campaigns](#trpg-campaigns) | 13 |
-| `keeper_fork_effects` | `proofs/keeper_fork_effects/KeeperForkEffectsLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_effects_laws.{ml,mli}` | None yet. Layers L3 to L5 of the [branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) make the fork store call `branch_step` for each change to a branch row and `arbiter_step` for each claim request and release, the row change and its claim change in one transaction as the composed proofs assume. The join calls `after_join` for its destination and writes it before `Y → J` | 38 |
+| `keeper_fork_effects` | `proofs/keeper_fork_effects/KeeperForkEffectsLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_effects_laws.{ml,mli}` | None yet. Layers L3 to L5 of the [branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) make the fork store call `branch_step` for each change to a branch row and `arbiter_step` for each claim request and release, the row change and its claim change in one transaction as the composed proofs assume. The join calls `after_join` for its destination and writes it before `Y → J` | 51 |
 
 ### Keeper fork
 
@@ -281,16 +281,31 @@ check. The callers in layers L2 to L5 of the
 [branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층)
 keep them:
 
+- Events reach the model one at a time, and each takes effect whole. A
+  row's phase change and its arbiter step are one transaction (RFC §2.5,
+  L3), and no two arbiter steps interleave. The theorems hold for the
+  states this serial run reaches, not for half-written ones.
 - `scope_conflicts` is symmetric, and a scope conflicts with itself. If a
   scope did not, two branches could hold it at once and `claims_compatible`
   would still hold.
 - The equality deciders for row ids, lifetimes and turn ids decide real
-  equality. Fork row ids and turn ids are not reused.
+  equality. Fork row ids, lifetimes and turn ids are not reused.
+- A channel message forks at most one row. `message_settled_once` counts
+  rows, so "once per message" rests on this.
 - `claim_of` gives a reply post its conversation key as `Scoped`.
   `isolation_per_resource` says nothing about an `Ordered` effect, which
   conflicts with no claim.
 - The room scheduler starts a turn only after the earlier messages of its
-  room. `no_wait_cycle` covers room-order waits and claim waits only.
+  room. `no_wait_cycle` covers room-order waits and claim waits only, so a
+  branch's tool never waits for its own Keeper's main turn or branches,
+  through a lock or a queue.
+- The main turn asks one claim for each batch of tool calls: `Whole` if
+  any call needs `Whole`, and never `Ordered` for a call that needs a
+  `Scoped` key. It acts only after `Granted` or `Main_granted`, and sends
+  `Main_done` at every turn end.
+- `Recover` reaches a row only after the process that ran it is gone:
+  the server sends it at start. `Recover` ends the row, which releases its
+  claim, so sending it while a tool call still runs breaks isolation.
 
 The suite proves safety, not progress. A claim of an old lifetime stays
 until its branch is done, so a current main turn can wait for it. Taking
@@ -1192,11 +1207,14 @@ and saves the patch after the host has read it and before the result goes out.
 
 ### Which runtime client runs a walk
 
-The Runtime part of `PatchWalkLaws.v` is a proof-only model for
-`docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md`. No OCaml code
-calls it yet. A tool that a runtime client brings itself is in one of four
-states for a run: off, asked, session or unasked. A call is of a tool MASC
-supplies or of a tool of the client's own. `walk_hook` allows a supplied
+The Runtime part of `PatchWalkLaws.v` is for
+`docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md`. `walk_hook` and
+`admits_walk` are extracted, and what a client does with a call is a
+proof-only model. `Runtime_execution.own_tools_closed` calls `admits_walk`.
+No OCaml code calls `walk_hook` yet. A tool that a runtime client brings
+itself is in one of four states for a run: off, asked, session or unasked.
+A call is of a tool MASC supplies or of a tool of the client's own.
+`walk_hook` allows a supplied
 tool the stage holds and refuses every other call, a tool of the client's
 own without reading its name
 (`the_walk_hook_allows_exactly_what_the_stage_holds`). `admits_walk` admits
@@ -1221,7 +1239,11 @@ The model takes each tool's state as given and speaks of calls only. These
 are outside the proof: reading the states from the client that runs, that
 the hook can tell a supplied tool's call from a call of the client's own,
 that a session tool stays inside its session, and what a client keeps or
-starts outside the calls of a run. Which lane candidate runs a walk is
+starts outside the calls of a run. `Runtime_execution` does not list a
+client's tools: it hands `admits_walk` one entry that stands for every
+tool of the client's own but its session tools, asked when it reads each
+of them as off or asked and unasked otherwise. The answer is the client's
+only when that reading is right. Which lane candidate runs a walk is
 decided in OCaml and is not modelled here.
 
 ### Failure progress

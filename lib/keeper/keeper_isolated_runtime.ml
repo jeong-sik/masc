@@ -28,7 +28,7 @@ let can_run_fork ~keeper_name ~runtime_id =
       | None -> false
       | Some candidate ->
         let execution = candidate.Runtime_instance.execution in
-        Runtime_execution.supports_native_none execution
+        Runtime_execution.own_tools_closed (Runtime_execution.own_tools ~measured:None execution)
         && not (sessions_stay_in_server_home (Sessionless Fork_snapshot) execution))
 ;;
 

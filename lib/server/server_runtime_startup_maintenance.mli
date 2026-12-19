@@ -20,7 +20,9 @@ val prune_shared_jsonl_stores :
     root/descendant links are refused or skipped. This is per-pass containment,
     not boot-pinned root continuity. Each Keeper whose turn-record day files
     it removed is told to {!Keeper_memory_health_input}: the Keeper's memory
-    health row reads the newest of them. Returns the number of files removed.
+    health row reads the newest of them. A pass that removed patchbay passage
+    day files announces {!Workspace_dataset_event.Patchbay} once: the rack
+    counts the passage lines. Returns the number of files removed.
     Exposed for unit tests. *)
 
 type jsonl_prune_outcome = {

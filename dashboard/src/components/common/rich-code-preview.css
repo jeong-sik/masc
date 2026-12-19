@@ -336,7 +336,7 @@
   border: 1px solid var(--line-2, var(--color-border-default));
   background: var(--bg-3, var(--color-bg-panel-alt));
   color: var(--fg-1, var(--color-fg-primary));
-  font-size: 10.5px;
+  font-size: var(--fs-11);
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -344,7 +344,7 @@
 /* ─── Structured Chart Enhancements ─── */
 
 .chat-block-chart-type {
-  font-size: 10px;
+  font-size: var(--fs-10);
   font-weight: 700;
   padding: 1px 6px;
   border-radius: var(--r-0, 4px);
@@ -377,6 +377,11 @@
   align-items: center;
   gap: 16px;
 }
+
+/* A line, bar or area chart draws in CSS px (structured-chart.ts), so its labels
+   take the text tokens as they are. */
+.chat-block-chart-svg { font-size: var(--fs-11); }
+.chat-block-chart-svg .chat-block-chart-axis-title { font-size: var(--fs-10); }
 
 .chat-block-chart-svg.is-pie {
   max-width: 220px;

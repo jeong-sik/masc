@@ -10,6 +10,8 @@ import {
   resetObserverStateForTests,
   resourceCache,
 } from '../../core'
+import { startObserverStream } from '../../core/observer'
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { AccountWorkspace } from './index'
@@ -389,6 +391,63 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     expect(labels('anthropic')).toEqual(['검증', '제거'])
   })
 
+  it('reads the list again for its own notice and not for a Shell notice', async () => {
+    authSession.value = makeSignedInSession({
+      accountId: 'acc-n1',
+      email: 'ops@example.com',
+      displayName: 'Ops',
+      role: 'worker',
+      csrfToken: 'csrf-n1',
+    })
+    const encoder = new TextEncoder()
+    let sseController!: ReadableStreamDefaultController<Uint8Array>
+    const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
+    let listReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+        listReads += 1
+        return jsonResponse({
+          data: {
+            providerAccounts: {
+              accounts: [{ providerAccountId: 'pa-key', integrationId: 'anthropic', kind: 'KEY_READABLE', blocked: null }],
+              runtimes: [],
+            },
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ProviderAccountsTab} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1)
+    })
+    expect(listReads).toBe(1)
+    // A fresh stream may have missed a notice, so the list is read once when it connects.
+    const streamPromise = startObserverStream({ autoReconnect: false })
+    await vi.waitFor(() => expect(listReads).toBe(2))
+    const notice = (topic: string) => {
+      sseController.enqueue(encoder.encode(
+        `data: ${JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: 'workspace' })}\n\n`,
+      ))
+    }
+
+    notice('shell')
+    // Past the 450 ms delay a read would have started.
+    await flushUi(600)
+    expect(listReads).toBe(2)
+
+    notice('provider_accounts')
+    await vi.waitFor(() => expect(listReads).toBe(3))
+    await flushUi(600)
+    expect(listReads).toBe(3)
+
+    try { sseController.close() } catch { /* stream closed */ }
+    await streamPromise.catch(() => {})
+  })
+
   it('sends no check without a model: a provider that lists none asks for one, and a finished login is not checked', async () => {
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-nomodel' })
     const verifyBodies: unknown[] = []
@@ -443,6 +502,60 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('complete'))
     await flushUi(50)
     expect(verifyBodies).toEqual([])
+  })
+
+  it('checks a finished login once when a receipt read and the stream both see it complete', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-once' })
+    const verifyBodies: unknown[] = []
+    const receipt = { login_id: 'login-once', integration_id: 'openai_codex', account_ref: 'pa-codex-01' }
+    let loginStream!: ReadableStreamDefaultController<Uint8Array>
+    const encoder = new TextEncoder()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
+        verifyBodies.push(JSON.parse(String(init.body)))
+        return jsonResponse(verifiedBody('pa-codex-01.gpt-5-codex'))
+      }
+      if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            loginStream = controller
+            controller.enqueue(encoder.encode(`event: started\ndata: ${JSON.stringify({ ...receipt, status: 'running' })}\n\n`))
+          },
+        })
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url === '/api/v1/setup/accounts/login/login-once') {
+        return jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' })
+      }
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+        return jsonResponse({
+          data: {
+            providerAccounts: {
+              accounts: [{ providerAccountId: 'pa-codex-01', integrationId: 'openai_codex', kind: 'LOGIN', blocked: null }],
+              runtimes: [],
+            },
+          },
+        })
+      }
+      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ProviderAccountsTab} />`, { container })
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1))
+    buttons(container).find((b) => b.textContent?.trim() === 'Re-auth')!.click()
+    const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
+    await vi.waitFor(() => expect(panel()?.textContent).toContain('running'))
+
+    panel()!.querySelector<HTMLButtonElement>('[data-label="영수증 상태 새로고침"]')!.click()
+    await vi.waitFor(() => expect(verifyBodies).toHaveLength(1))
+    loginStream.enqueue(encoder.encode(`event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', authentication: 'verified' })}\n\n`))
+    loginStream.close()
+    await flushUi(50)
+    expect(verifyBodies).toHaveLength(1)
   })
 
   it('surfaces HTTP 200 verification failure/unavailable/malformed payloads as errors instead of green success toast', async () => {

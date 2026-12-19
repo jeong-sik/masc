@@ -19,7 +19,7 @@ let components_of_topic : Sse_event.Types.dashboard_observation_topic -> compone
   | `Ide_events | `Tool_approval_waits | `Tool_approval_mode | `Keeper_asks | `Keeper_queue
   | `Gate_queue | `Gate_policy | `Installation_asks | `Gate_connector
   | `Gate_tool_events | `Chat_operation | `Discord_reply | `Connector_inputs
-  | `Provider_accounts -> []
+  | `Provider_accounts | `Shell -> []
 ;;
 
 let components_of_input input =
@@ -32,7 +32,7 @@ let components_of_input input =
     | Every_keeper_row -> [Shell; Telemetry]
     | Store Runtime_config | Dataset Runtime_config -> [Telemetry]
     (* Both Shell views consume task counts and unanswered rejections.
-       Announce Runtime_resolved only after publishing their replacement. *)
+       Announce [shell] only after publishing their replacement. *)
     | Dataset Backlog -> [Shell]
     | Keeper {change = Turn | Turn_preview | Chat
         | Native_tasks | Child_content | Memory_journal | Async_requests; _}
@@ -230,15 +230,32 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
       let shell_config =
         { (worker_config "dashboard Shell sources" (Env_config_runtime.Dashboard.shell_timeout_sec ())) with
           on_failure = Some (fun _ -> mark_shell_settled ()) } in
+      (* A Shell built again says nothing new more often than not: its JSON
+         carries the build time and the runtime's open file counts, but what
+         [Query.dashboardShell] answers from it stays the same. Only a Shell
+         whose answer differs is announced. From its publication until its
+         notice goes out there is no last answer, so a publication or a
+         notice that fails is announced by the next Shell. A scope installed
+         again starts empty and announces its first Shell. *)
+      let shell_notice =
+        Last_announced.create ~equal:Graphql_dashboard_shell.equal_answers () in
       Proactive_refresh.start_on_change ~sw ~clock ~changes:shell_changes
         ~config:shell_config
         ~compute:(read_shell config)
         ~on_result:(fun { Server_dashboard_http_core.shell; shell_light } ->
           mark_shell_settled ();
           if is_current () then (
-            Dashboard_snapshot.publish_shell publisher ~shell ~shell_light;
-            on_shell_published ~scope ~shell ~shell_light;
-            announce `Runtime_resolved));
+            match
+              Last_announced.offer shell_notice
+                (Graphql_dashboard_shell.answers ~config ~shell ~shell_light)
+                ~publish:(fun () ->
+                  Dashboard_snapshot.publish_shell publisher ~shell ~shell_light;
+                  on_shell_published ~scope ~shell ~shell_light)
+                ~announce:(fun () ->
+                  Workspace_dataset_event.try_announce_dashboard_observation
+                    ~scope:`Workspace `Shell)
+            with
+            | Last_announced.Announced | Unchanged | Not_sent _ -> ()));
       Proactive_refresh.start_on_change ~sw ~clock ~changes:tools_changes
         ~config:(worker_config "dashboard Tools sources" ~spacing_s:tools_change_read_spacing_s
           Server_dashboard_http_core_cache.dashboard_request_timeout_s)

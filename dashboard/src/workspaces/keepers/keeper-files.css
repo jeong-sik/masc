@@ -113,6 +113,18 @@
   cursor: pointer;
 }
 
+/* A phone taps a file, a folder and the Storage link as list rows, 44px tall. */
+.ap-shell[data-mobile="true"] .kp-files-node {
+  min-height: var(--mobile-touch-target-min);
+  align-items: center;
+}
+
+.ap-shell[data-mobile="true"] .kp-shared-head > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mobile-touch-target-min);
+}
+
 .kp-files-node:hover,
 .kp-files-node.is-open {
   background: color-mix(in oklch, var(--accent-brass, var(--accent)) 14%, transparent);

@@ -1485,7 +1485,7 @@ let test_operator_account_login_in_account_overlay () =
   let started =
     List.filter_map
       (function
-        | Cmd.Http_post { req = (Cmd.Post_setup_login_start { owner; integration_id; account_ref = None; _ } as req); _ }
+        | Cmd.Http_post { req = (Cmd.Post_setup_login_start { owner; integration_id; _ } as req); _ }
           when is_operator owner ->
             Some (integration_id, Cmd.post_request_path req)
         | _ -> None)
@@ -1642,7 +1642,6 @@ let test_operator_account_login_in_account_overlay () =
         owner = operator;
         attempt = 1;
         integration_id = "claude";
-        account_ref = None;
         terminal_size = None;
       }
   in

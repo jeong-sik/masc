@@ -47,7 +47,9 @@ val of_json : ?home_dir:string -> Yojson.Safe.t -> (t, error) result
     when extending an existing named account. Ordinary custom connection and
     [existing_provider_id] specifications retain their separate admission rules.
     No files are read. *)
-type rendered = { runtime_id:string; runtime_toml:string }
+type rendered = { runtime_id:string; model_key:string; runtime_toml:string }
+(** [model_key] is the key of the [models] table the text writes; the
+    runtime is [<provider>.<model_key>]. *)
 val setup_exact_body_timeout_s : float
 (** The [exact-body-timeout-s] setup writes on an HTTP provider it points the
     exact-output lanes at: on a connection it renders, and on an existing

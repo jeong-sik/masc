@@ -2062,19 +2062,35 @@ let test_restore_refusals_and_listing () =
       (is_completed (save_as ~base_path "a/b"));
     let listing = dispatch ~base_path "masc_dos_restore" [] in
     check bool "no slot lists" true (is_completed listing);
-    match member "checkpoints" (Tool_result.data listing) with
-    | Some (`List rows) ->
-      let slots = List.map (fun r -> match member "slot" r with Some (`String s) -> s | _ -> "") rows in
-      (* [boot] above ran the guest, so it autosaved too: a third, earlier
-         slot alongside the two this test saved itself. *)
-      check (list string) "every slot" [ "autosave"; "junk"; "kept" ] slots;
-      (match rows with
-       | [ _autosave; junk; kept ] ->
-         check bool "the broken one says why" true (member "unreadable" junk <> None);
-         check bool "the good one names its core" true
-           (member "core" kept = Some (`String Dos_core_identity.source_digest))
-       | _ -> fail "three rows")
-    | _ -> fail "no checkpoints list")
+    let slots_of rows =
+      List.map (fun r -> match member "slot" r with Some (`String s) -> s | _ -> "") rows
+    in
+    (match member "checkpoints" (Tool_result.data listing) with
+     | Some (`List rows) ->
+       (* [boot] above ran the guest, so it autosaved too: a third, earlier
+          slot alongside the two this test saved itself. *)
+       check (list string) "every slot" [ "autosave"; "junk"; "kept" ] (slots_of rows);
+       (match rows with
+        | [ _autosave; junk; kept ] ->
+          check bool "the broken one says why" true (member "unreadable" junk <> None);
+          check bool "the good one names its core" true
+            (member "core" kept = Some (`String Dos_core_identity.source_digest))
+        | _ -> fail "three rows")
+     | _ -> fail "no checkpoints list");
+    (* A Keeper with thousands of checkpoints lists one family of names. *)
+    let narrowed = dispatch ~base_path "masc_dos_restore" [ ("prefix", `String "ke") ] in
+    (match member "checkpoints" (Tool_result.data narrowed) with
+     | Some (`List rows) -> check (list string) "only the prefix" [ "kept" ] (slots_of rows)
+     | _ -> fail "no narrowed list");
+    (match member "checkpoints" (Tool_result.data (dispatch ~base_path "masc_dos_restore" [ ("prefix", `String "ept") ])) with
+     | Some (`List rows) -> check (list string) "the middle of a name is not its start" [] (slots_of rows)
+     | _ -> fail "no list for a prefix that matches nothing");
+    unchanged "a prefix beside a slot"
+      (dispatch ~base_path "masc_dos_restore"
+         [ ("slot", `String "kept"); ("prefix", `String "ke") ]);
+    unchanged "a prefix that is not a slot name"
+      (dispatch ~base_path "masc_dos_restore" [ ("prefix", `String "../") ]);
+    unchanged "an empty prefix" (dispatch ~base_path "masc_dos_restore" [ ("prefix", `String "") ]))
 ;;
 
 (* A manual save cannot take a slot the lane writes itself. Saving under the

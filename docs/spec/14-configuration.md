@@ -267,13 +267,21 @@ Antigravity from a TUI or browser connected to the server. Login runs in the
 selected account's environment. It never changes the server environment or sends
 operator input to a Keeper.
 
-In dashboard runtime setup, the login panel retains the selected account
-through model discovery and save.
+`POST /api/v1/setup/host-accounts/login` (the operator) and
+`POST /api/v1/setup/accounts/login` (a person) accept `integration_id` and an
+optional `terminal_size`. The row the id names decides the account:
 
-`POST /api/v1/setup/accounts/login` accepts `integration_id` and an optional
-`account_ref`. Omitting the reference adds a private new account; supplying one
-explicitly reauthenticates that selection. The server catalog chooses the
-executable. Browser paths and shell commands are not accepted.
+- An operator's login through a Codex or Claude Code provider that runtime.toml
+  declares signs in again to the `account-home` that provider declares. A
+  provider that declares none runs on the sign-in of the user who runs the
+  server, and its login is refused.
+- An operator's login through a client row of the setup inventory (`codex`,
+  `claude-code`), which no provider declares, makes a new account home.
+- A login of an ACP client signs in to the one account its host store keeps.
+- A person's login always makes a new account.
+
+The server catalog chooses the executable. Browser paths and shell commands are
+not accepted.
 
 The response is SSE: `started` identifies the login and its recovery receipt;
 `output` carries what a CLI writes to its pipes, chunk by chunk; `screen`
@@ -291,6 +299,24 @@ transient and are not copied into logs or transcripts.
 - `POST /api/v1/setup/accounts/login/<id>/cancel` cancels that login.
 - `GET /api/v1/setup/accounts/login/<id>` reads the private recovery receipt.
   Controls and receipts require the same authenticated actor and workspace.
+
+An account the operator signed in to through a client row is added to
+runtime.toml with the models the operator chooses:
+
+- `GET /api/v1/setup/host-accounts/models/<integration_id>` lists the catalog
+  models of the row's client, each with `id`, `max_context` and
+  `supports_image_input`. The catalog suggests them. No account was asked, so
+  `account_availability_verified` is `false`.
+- `POST /api/v1/setup/host-accounts/add` takes exactly `login_id` and
+  `models`. The login must be the caller's and complete with an
+  `authenticated` observation; a reference alone is not a sign-in. The server
+  appends one provider with the login's `account-home`, and for each model its
+  model table and binding. The first model is the provider's `wizard-default`.
+  No lane, default runtime or Keeper assignment changes. A home that a
+  provider already declares is refused with 409. So is a model table of the
+  account that is already there: removing an account keeps its model tables
+  and its home on disk. The answer names `provider_id` and the added
+  `runtime_ids`.
 
 Codex and Claude expose an `authenticated` native observation. Antigravity reports
 `credential_captured`; this is not a network

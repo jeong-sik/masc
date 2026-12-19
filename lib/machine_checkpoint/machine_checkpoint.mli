@@ -28,6 +28,18 @@ type slot = private string
 val slot_of_string : string -> (slot, string) result
 val slot_to_string : slot -> string
 
+type slot_prefix = private string
+(** The start of a slot name, spelled like a slot: 1..64 letters, digits,
+    underscores or hyphens. A listing given one names only the slots that
+    begin with it, so a Keeper with thousands of checkpoints can find one
+    family of names without reading them all. *)
+
+val slot_prefix_of_string : string -> (slot_prefix, string) result
+
+val slot_starts_with : slot_prefix -> slot -> bool
+(** Compared as written, case included: the file system keeps the case a
+    slot was saved with. *)
+
 val slot_of_arguments : default:string -> Yojson.Safe.t -> (slot, string) result
 (** The slot a checkpoint call names: an object whose only field, if any, is
     ["slot"] holding one string. No field means [default]. The name is checked
@@ -97,8 +109,10 @@ type listed = {
       (** a file whose header does not read is still listed, with why *)
 }
 
-val list : dir:string -> (listed list, string) result
-(** Every [*.ckpt] under [dir] whose name is a slot, by slot name. A missing
+val list : prefix:slot_prefix option -> dir:string -> (listed list, string) result
+(** Every [*.ckpt] under [dir] whose name is a slot, by slot name; with
+    [Some prefix], only the slots that start with it, and a file it leaves out
+    is neither stat'ed nor opened. A missing
     [dir] is an empty list. Each file is read from its front only, as far as
     the header: the machine bytes behind it are not read, so listing a
     directory of large checkpoints costs a few dozen bytes a file, not their

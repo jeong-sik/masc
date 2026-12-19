@@ -9,6 +9,13 @@ Print Assumptions stop_latched.
 Print Assumptions recover_total.
 Print Assumptions recover_marks_unknown.
 Print Assumptions settled_fixed.
+Print Assumptions settle_records_its_receipt.
+Print Assumptions in_flight_ends_by_settle_or_recover.
+Print Assumptions running_only_after_start.
+Print Assumptions stopping_ends_cancelled.
+Print Assumptions ready_joins_on_accept.
+Print Assumptions unstarted_row_exits.
+Print Assumptions outcome_names_its_end.
 Print Assumptions buggy_rerun_reissues.
 Print Assumptions buggy_lost_stop.
 Print Assumptions claims_compatible.
@@ -27,6 +34,11 @@ Print Assumptions wait_kept_by_others.
 Print Assumptions lifetime_sets_cur.
 Print Assumptions old_lifetime_gets_nothing.
 Print Assumptions reset_clears.
+Print Assumptions cur_moves_only_by_lifetime_or_start.
+Print Assumptions second_main_ask_refused.
+Print Assumptions refusal_names_its_cause.
+Print Assumptions wait_ended_exactly.
+Print Assumptions released_only_on_done.
 Print Assumptions buggy_no_priority_overtakes.
 Print Assumptions buggy_old_lifetime_granted.
 Print Assumptions holds_only_while_live.
@@ -36,6 +48,7 @@ Print Assumptions buggy_per_call_claims_interleave.
 Print Assumptions buggy_unclaimed_reply_interleaves.
 Print Assumptions no_wait_cycle.
 Print Assumptions buggy_waiting_branch_deadlocks.
+Print Assumptions parent_queue_only_off_channel.
 Print Assumptions message_settled_once.
 Print Assumptions buggy_join_before_destination.
 Print Assumptions Composition.log_only_by_join.

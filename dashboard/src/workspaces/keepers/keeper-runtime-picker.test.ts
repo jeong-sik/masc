@@ -338,7 +338,9 @@ describe('KeeperRuntimePicker', () => {
     const search = picker.view.getByRole('searchbox')
     fireEvent.keyDown(search, { key: 'ArrowDown' })
     expect(document.activeElement).not.toBe(search)
-    emitFrame({ id: 'evt-1', event: 'invalidation', data: { topic: 'provider_standing' }, raw: '' }, ['provider_standing'])
+    // A standing change names the runtime document (server_dashboard_observation_broadcast.ml).
+    const notice = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'runtime_resolved', scope: ['workspace'] }
+    emitFrame({ id: 'evt-1', event: 'workspace_dataset_changed', data: notice, raw: '' }, ['runtime_resolved'])
 
     await waitFor(() => expect(reads).toBe(2))
     await waitFor(() => expect(picker.offered()).toEqual([]))

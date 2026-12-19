@@ -1383,7 +1383,7 @@ val clamp_setup_login_terminal_size :
     when either dimension is non-positive so the caller omits [terminal_size]. *)
 
 val encode_setup_account_login_start :
-  integration_id:string -> ?account_ref:string -> ?terminal_size:(int * int) ->
+  integration_id:string -> ?terminal_size:(int * int) ->
   unit -> Yojson.Safe.t
 
 (** {1 Addon Package Catalog & Connector Names} *)

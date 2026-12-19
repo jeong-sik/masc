@@ -21,6 +21,11 @@ type ('d, 'r) step =
 | Moves of ('d, 'r) phase
 | Conflict
 
+type ('d, 'r) reading =
+| Holds of ('d, 'r) worker_state
+| Holds_none
+| Records_gone
+
 type 'd owed =
 | Reconcile_preparing
 | Poll_worker_status
@@ -108,19 +113,24 @@ let owed_step = function
 | Emitted _ -> Nothing_owed
 
 (** val read :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a2 -> 'a2 -> ('a1, 'a2)
-    phase -> ('a1, 'a2) worker_state option -> ('a1, 'a2) step **)
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a2 -> 'a2 -> 'a2 ->
+    ('a1, 'a2) phase -> ('a1, 'a2) reading -> ('a1, 'a2) step **)
 
-let read d_eqb r_eqb never_reached no_longer_held p w =
+let read d_eqb r_eqb never_reached no_longer_held records_removed p l =
   match owed_step p with
   | Reconcile_preparing ->
-    (match w with
-     | Some s -> settle d_eqb r_eqb p s
-     | None -> abort_before_worker d_eqb r_eqb p never_reached)
+    (match l with
+     | Holds s -> settle d_eqb r_eqb p s
+     | Holds_none -> abort_before_worker d_eqb r_eqb p never_reached
+     | Records_gone ->
+       settle d_eqb r_eqb p (Worker_outcome_unknown records_removed))
   | Poll_worker_status ->
-    (match w with
-     | Some s -> settle d_eqb r_eqb p s
-     | None -> settle d_eqb r_eqb p (Worker_outcome_unknown no_longer_held))
+    (match l with
+     | Holds s -> settle d_eqb r_eqb p s
+     | Holds_none ->
+       settle d_eqb r_eqb p (Worker_outcome_unknown no_longer_held)
+     | Records_gone ->
+       settle d_eqb r_eqb p (Worker_outcome_unknown no_longer_held))
   | Publish_completed _ -> Stays
   | Finalize_aborted -> Stays
   | Nothing_owed -> Stays

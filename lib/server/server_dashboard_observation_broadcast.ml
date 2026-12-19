@@ -39,7 +39,10 @@ let observations = function
       Waiting_inventory Keeper_waiting_inventory_broadcast.(Approval_count | Approval_detail) } ->
       workspace [`Gate_queue]
   | Keeper { change = Chat; _ } -> []
-  | Every_keeper_row -> workspace [`Keeper_row; `Ide_presence]
+  (* The runtime document lists each Keeper's lanes and the runtimes on offer
+     (Runtime_resolved_view.load). A Keeper made or removed, or a runtime
+     catalogue change, moves it. *)
+  | Every_keeper_row -> workspace [`Keeper_row; `Ide_presence; `Runtime_resolved]
   | Gate Approvals -> workspace [`Gate_queue; `Gate_tool_events]
   | Gate Rules -> workspace [`Gate_policy; `Gate_tool_events]
   (* A lane's mode decides which queued rows wait for a person

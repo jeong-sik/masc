@@ -491,6 +491,30 @@
   background-attachment: local, local, scroll, scroll;
 }
 
+/* A phone reads an opened block in the tab's one scroll, not in a box of its own, and holds
+   the block's title at the top while the block is read, as a tool result reads in a chat. */
+.ap-shell[data-mobile="true"] .kpt-block-list .kpt-pre {
+  max-height: none;
+  overflow-y: visible;
+}
+
+.ap-shell[data-mobile="true"] summary.kpt-block-summary {
+  min-height: var(--mobile-touch-target-min);
+  align-items: center;
+}
+
+.ap-shell[data-mobile="true"] details[open] > .kpt-block-summary {
+  position: sticky;
+  top: calc(-1 * var(--ws-pad, var(--sp-4)));
+  z-index: 1;
+}
+
+/* An opened block's title keeps its name, size and change: the id and the line on what the
+   block is give way to the block itself. */
+.ap-shell[data-mobile="true"] details[open] > .kpt-block-summary > :is(.kpt-block-id, .kpt-note-muted:last-child) {
+  display: none;
+}
+
 /* ── Unified Diff Viewer ── */
 .kpt-diff-wrap {
   display: flex;

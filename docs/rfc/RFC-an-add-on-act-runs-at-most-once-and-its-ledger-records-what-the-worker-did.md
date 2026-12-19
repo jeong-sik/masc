@@ -3,7 +3,7 @@ rfc: "an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did
 title: "Add-on 동작 한 건은 많아야 한 번 돌고, 장부는 워커가 한 일을 적는다 — 영수증과 장부의 판정을 Rocq 로 증명한다"
 status: Draft
 created: 2026-12-17
-updated: 2026-12-18
+updated: 2026-12-19
 author: claude
 related: ["a-patch-cable-runs-a-named-keeper-walk", "the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state"]
 ---
@@ -22,9 +22,11 @@ related: ["a-patch-cable-runs-a-named-keeper-walk", "the-radio-station-core-runs
 
 이 RFC 는 영수증과 장부의 규칙을 Rocq 표 둘로 쓰고, 두 표를 함께 놓고 약속을 증명한다. 그리고 Rocq 가 표에서 만들어 낸 OCaml 함수를 제품이 부르게 한다.
 
-- 실험은 끝났다. 1층이 두 묶음을 저장소에 넣었다. 정리 29개가 저장소의 검증 이미지에서 공리 없이 닫힌다(§3.4). §3.2 표의 정리가 26개, 전제를 깼을 때의 반례가 3개다(§3.3).
+- 실험은 끝났다. 1층이 두 묶음을 저장소에 넣었고 2층이 장부 묶음을 고쳤다. 정리 32개가 저장소의 검증 이미지에서 공리 없이 닫힌다(§3.4). §3.2 표의 정리가 29개, 전제를 깼을 때의 반례가 3개다(§3.3).
 - 3층부터 패치베이 장부는 뽑은 함수를 부른다(§4.1). Lane 영수증은 아직 손으로 쓴 코드가 판정한다(4층).
-- 증명을 쓰다가 제품이 지키는지 확인하지 못한 전제 둘을 찾았다. 열린 장부가 가리키는 영수증이 지워질 수 있다(§5.2). 다른 도메인에서 Act 를 보내다 취소되면 Lane 이 받기 전에 장부가 읽힐 수 있다(§5.3). 둘 다 코드를 읽어 찾았고 재현하지 않았다.
+- 증명을 쓰다가 제품이 지키는지 확인하지 못한 전제 둘을 찾았다. 둘 다 코드를 읽어 찾았다.
+  - 열린 장부가 가리키는 영수증이 지워질 수 있다(§5.2). 2층이 고쳤다. 고치기 전에는 워커가 돈 요청의 기록이 지워진 뒤에 읽은 장부가 「워커에 닿지 않음」으로 닫혔다. 그 순서를 진짜 Lane 과 설정 패스로 만드는 시험으로 재현했다(§5.2). 고친 뒤에는 그 읽기가 「결과 모름」으로 닫힌다. 그 요청의 완료 신호가 나가지 않는 것은 그대로다.
+  - 다른 도메인에서 Act 를 보내다 취소되면 Lane 이 받기 전에 장부가 읽힐 수 있다(§5.3). 다른 도메인에서 Act 를 보내는 길은 찾지 못했다. 고친 것은 없다.
 - 플러그인 작성자가 쓰는 공통 증명 틀은 이 RFC 에서 만들지 않는다(§8.1). 증명이 없는 Add-on 을 막는 Gate 도 만들지 않는다(§5.1).
 
 계기는 운영자 제안(2026-12-17)이다. 플러그인·Lane·Patchbay 에 꽂는 Rack 형식에 기본 Rocq 증명 틀을 두고 SDK 처럼 쓰자는 제안이다. 이 RFC 는 틀을 먼저 만들지 않는다. 호스트가 이미 하는 약속 하나를 골라 끝까지 증명한다.
@@ -43,7 +45,7 @@ related: ["a-patch-cable-runs-a-named-keeper-walk", "the-radio-station-core-runs
 
 ## 1. 지금 구조
 
-기준은 `origin/main` `dc4bf5f7173` 다. 이 절은 그 커밋의 구조를 적는다. 이 문서의 줄 번호는 모두 그 커밋의 것이다. 3층이 §1.3 의 장부 함수 넷과 driver 의 `advance` 를 §4.1 모양으로 바꾸고 `mark_dispatched_to_worker` 를 지웠다.
+기준은 `origin/main` `dc4bf5f7173` 다. 이 절은 그 커밋의 구조를 적는다. 이 문서의 줄 번호는 모두 그 커밋의 것이다. 3층이 §1.3 의 장부 함수 넷과 driver 의 `advance` 를 §4.1 모양으로 바꾸고 `mark_dispatched_to_worker` 를 지웠다. 2층이 Lane 의 `retained_action` 이 답하는 값과 `remove_superseded` 가 폴더를 지우는 조건을 바꿨다(§5.2).
 
 ### 1.1 동작 한 건이 지나는 길
 
@@ -131,17 +133,18 @@ Lane 영수증.
 | C2 | 한 번 적힌 결과는 바뀌지 않는다. 다른 결과가 오면 거절한다 |
 | C3 | confirmed 결과는 confirmed 로 읽힌 Lane 영수증에서만 온다. 워커에 닿기 전에 그만둔 요청은 confirmed 가 되지 않는다 |
 | C4 | 신호를 빚지는 것은 confirmed 가 적히고 아직 닫히지 않은 장부뿐이다. 닫힌 장부는 빚진 것이 없다 |
-| C5 | Lane 에 영수증이 없으면 장부에 confirmed 가 적히지 않는다. Lane 에서 그 영수증을 본 적 없는 장부에는 「워커에 닿지 않음」이, 본 적 있는 장부에는 「결과 모름」이 적힌다 |
+| C5 | Lane 에 영수증이 없으면 장부에 confirmed 가 적히지 않는다. Lane 에서 그 영수증을 본 적 있는 장부에는 「결과 모름」이 적힌다. 본 적 없는 장부는 인스턴스의 기록이 남아 있으면 「워커에 닿지 않음」이, 기록도 없으면 「결과 모름」이 적힌다 |
 
 영수증과 장부를 이으면.
 
 | | 규칙 |
 |---|---|
 | J1 | 요청 하나에 워커는 많아야 한 번 돈다 |
-| J2 | 장부에 confirmed 가 적혔으면 Lane 영수증도 `Confirmed` 이고 워커는 정확히 한 번 돌았다. 장부의 digest 는 그 영수증에서 읽은 값이다 |
-| J3 | 장부가 「워커에 닿지 않음」으로 적혔으면 Lane 에 영수증이 없고 워커는 한 번도 돌지 않았다 |
+| J2 | 장부에 confirmed 가 적혔으면 워커는 정확히 한 번 돌았다. Lane 영수증은 `Confirmed` 이거나, 그 뒤에 인스턴스의 기록과 함께 지워졌다. 장부의 digest 는 그 영수증에서 읽은 값이다 |
+| J3 | 장부가 「워커에 닿지 않음」으로 적혔으면 Lane 은 그 요청을 받은 적이 없고 워커는 한 번도 돌지 않았다. 인스턴스의 기록이 지워진 뒤에 읽은 장부도 그렇다 |
 | J4 | 장부에 적힌 결과는 어떤 순서에서도 바뀌지 않는다. 전제를 깬 순서에서도 그렇다 |
 | J5 | 재시작 뒤 읽기 한 번과 닫기 한 번이면 그 장부는 닫힌다 |
+| J6 | 워커가 돈 요청의 기록이 지워진 뒤에 읽은 장부는 「결과 모름」으로 닫힌다. confirmed 로 끝난 요청이어도 신호는 나가지 않는다 |
 
 ## 3. 판단 모델
 
@@ -181,36 +184,42 @@ Lane 표 `next` 다. 빈칸은 영수증을 그대로 둔다.
 | 결과 `p` 가 적힘 | 거절 | `p` 와 같으면 그대로, 다르면 거절 | `p` 와 같으면 그대로, 다르면 거절 | 닫는다 | confirmed 면 신호, aborted 면 닫기 |
 | 닫힘 | 거절 | 거절 | 거절 | 그대로 | 없음 |
 
-호스트가 Lane 을 읽은 값으로 장부를 옮기는 규칙 `read` 다. 3층 전에는 driver 의 `advance` 가 손으로 하던 판정이다(`patchbay_addon_driver.ml:57~88`). 3층부터 장부의 `read_worker` 가 이 표를 부른다(§4.1).
+호스트가 Lane 을 읽은 값으로 장부를 옮기는 규칙 `read` 다. 3층 전에는 driver 의 `advance` 가 손으로 하던 판정이다(`patchbay_addon_driver.ml:57~88`). 3층부터 장부의 `read_worker` 가 이 표를 부른다(§4.1). 2층이 영수증이 없는 칸을 둘로 갈랐다(§5.2).
 
-| 단계 | Lane 에 영수증이 있다 | Lane 에 영수증이 없다 |
-|---|---|---|
-| `Preparing_dispatch` | 위 표의 앞 두 칸을 따른다 | aborted 「워커에 닿지 않음」을 적는다 |
-| `Dispatched_to_worker` | 위 표의 앞 두 칸을 따른다 | aborted 「결과 모름」을 적는다 |
-| 결과가 적힘, 닫힘 | Lane 을 읽지 않는다 | Lane 을 읽지 않는다 |
+| 단계 | Lane 에 영수증이 있다 | 영수증이 없고 인스턴스의 기록은 있다 | 영수증도 인스턴스의 기록도 없다 |
+|---|---|---|---|
+| `Preparing_dispatch` | 위 표의 앞 두 칸을 따른다 | aborted 「워커에 닿지 않음」을 적는다 | aborted 「결과 모름」을 적는다. 사유는 기록이 지워졌다는 문장이다 |
+| `Dispatched_to_worker` | 위 표의 앞 두 칸을 따른다 | aborted 「결과 모름」을 적는다 | aborted 「결과 모름」을 적는다. 사유는 왼쪽 칸과 같다 |
+| 결과가 적힘, 닫힘 | Lane 을 읽지 않는다 | Lane 을 읽지 않는다 | Lane 을 읽지 않는다 |
 
-이은 모델은 요청 하나의 상태를 값 네 개로 적는다. 장부 단계, Lane 영수증(없음 또는 상태), Act 호출이 아직 열려 있는가, 워커가 불린 횟수다. 이 상태를 바꾸는 움직임은 일곱 가지다.
+인스턴스의 기록은 Lane 이 인스턴스마다 하나씩 두는 바인딩 파일이다. Lane 은 인스턴스를 살아 있다고 올리기 전에 이 파일을 쓴다. 인스턴스의 기록을 지울 때는 이 파일을 영수증 폴더보다 먼저 지운다.
+
+이은 모델은 요청 하나의 상태를 값 여섯 개로 적는다. 장부 단계, Lane 영수증(없음 또는 상태), 인스턴스의 기록이 디스크에 있는가, Lane 이 그 요청을 받은 적이 있는가, Act 호출이 아직 열려 있는가, 워커가 불린 횟수다. 이 상태를 바꾸는 움직임은 열한 가지다.
 
 | 움직임 | 뜻 | 제품의 자리 |
 |---|---|---|
-| `Lane_takes` | Lane 이 요청을 받아 `Queued` 를 저장한다. Act 가 열려 있고 영수증이 없을 때만 | `admit_action` |
+| `Lane_takes` | Lane 이 요청을 받아 `Queued` 를 저장한다. Act 가 열려 있고 아직 받지 않았을 때만 | `admit_action` |
 | `Act_returns` | Act 호출이 돌아온다 | `Patchbay_addon_driver.send` |
+| `Act_not_taken` | Lane 이 받지 않은 채 Act 가 돌아오고, 호스트가 Lane 을 읽지 않고 「워커에 닿지 않음」을 적는다 | `Patchbay_addon_driver.send` 의 세 갈래(아래) |
 | `Lane_event e` | 영수증에 사건 `e` 가 생긴다 | Lane 표 |
-| `Read_worker` | 호스트가 Lane 영수증을 읽어 `read` 대로 장부를 옮긴다. Act 가 돌아온 뒤에만 | `Patchbay_addon_driver.advance` |
+| `Read_worker` | 호스트가 Lane 을 읽어 `read` 대로 장부를 옮긴다. Act 가 돌아온 뒤에만 | `Patchbay_addon_driver.advance` |
 | `Mark_emitted` | 장부를 닫는다 | `mark_emitted` |
-| `Read_during_act` | Act 가 돌아오기 전에 읽는다 | 제품이 `ledger_mutex` 로 막는다. 막지 못할 수 있는 경우는 §5.3 |
-| `Receipt_removed` | 영수증이 지워진다 | 제품이 막지 않는다(§5.2) |
+| `Record_removed` | 인스턴스의 기록이 지워진다 | `remove_superseded` 와 그 밖의 두 자리(§5.2) |
+| `Receipts_removed` | 인스턴스의 영수증이 지워진다. 기록이 지워진 뒤에만 | `remove_superseded` |
+| `Read_during_act` | Act 가 돌아오기 전에 읽는다 | 제품이 `ledger_mutex` 로 막는다(§5.3) |
+| `Receipts_removed_first` | 기록이 남은 채 영수증이 지워진다 | 서버 안에서는 2층부터 `remove_superseded` 가 막는다. 설치 전 검사가 손으로 지우라고 하는 영수증은 막지 않는다(§5.2) |
+| `Record_rewritten` | 지워진 기록이 다시 쓰인다 | 막는지 확인하지 못한 길이 하나 있다(§5.2) |
 
-앞의 다섯은 전제가 지켜질 때의 움직임이다. 뒤의 둘은 전제를 깨는 움직임이다.
+앞의 여덟은 전제가 지켜질 때의 움직임이다. 뒤의 셋은 전제를 깨는 움직임이다.
 
 모델은 제품보다 순서를 넓게 허락한다. 제품의 두 갈래를 따로 두지 않고 위 움직임으로 본다.
 
 - Act 가 영수증을 돌려주면 제품은 바로 그 답으로 장부를 옮긴다(`patchbay_addon_driver.ml:144`). 모델에서는 `Act_returns` 뒤의 `Read_worker` 다. 돌려받은 답이 그사이 낡았어도 규칙은 그대로다. 끝나지 않은 답은 장부를 `Dispatched_to_worker` 로만 옮기고, 끝난 답은 바뀌지 않는다(L2).
-- Lane 을 읽지 않고 바로 그만두는 경우가 셋이다. 보낼 요청을 만들지 못했을 때(`patchbay_addon_driver.ml:141`), Lane 이 워커가 없다고 답했을 때(`:148`), Lane 이 거절했을 때(`:150`)다. 제품은 사유를 적어 장부를 닫는다. 모델은 셋 모두 「Act 가 돌아온 뒤 읽었더니 영수증이 없다」로 본다. 그러려면 그때 Lane 에 그 요청의 영수증이 없어야 한다(전제 A9).
+- Lane 을 읽지 않고 바로 그만두는 경우가 셋이다. 보낼 요청을 만들지 못했을 때(`patchbay_addon_driver.ml:141`), Lane 이 워커가 없다고 답했을 때(`:148`), Lane 이 거절했을 때(`:150`)다. 제품은 사유를 적어 장부를 닫는다. 모델에서는 셋 모두 `Act_not_taken` 이다. Lane 이 그 요청을 받지 않았을 때만 생기는 움직임이다. 제품에서 그러려면 그때 Lane 에 그 요청의 영수증이 없어야 한다(전제 A9). 이 셋은 인스턴스의 기록을 읽지 않는다. 그래서 `Read_worker` 와 따로 뒀다.
 
 그래서 모델의 「워커에 닿지 않음」은 제품에서 문장 하나가 아니다. 표의 `abort_before_worker` 가 적는 사유 전부다. 워커가 그 요청을 쥐고 있지 않다는 문장(`patchbay_addon_driver.ml:52`), Lane 의 거절 문장, 요청을 만들지 못한 사유가 여기에 든다.
 
-모델은 사유를 서로 다른 값 넷으로 둔다. 제품의 사유는 문자열 하나다. Lane 영수증에서 온 사유와 「결과 모름」 문장은 `failed_before_effect` 나 `outcome_unknown` 으로 시작한다(`patchbay_addon_chain.ml:916~931`). `abort_before_worker` 는 받은 사유를 그대로 적는다(`patchbay_addon_chain.ml:892`). 그 사유가 `failed_before_effect` 나 `outcome_unknown` 으로 시작하지 않는다는 것은 타입이 막아 주지 않는다(§8.4).
+모델은 사유를 서로 다른 값 다섯으로 둔다. 제품의 사유는 문자열 하나다. Lane 영수증에서 온 사유와 「결과 모름」 문장 둘은 `failed_before_effect` 나 `outcome_unknown` 으로 시작한다(`patchbay_addon_chain.ml:916~931`). `abort_before_worker` 는 받은 사유를 그대로 적는다(`patchbay_addon_chain.ml:892`). 그 사유가 `failed_before_effect` 나 `outcome_unknown` 으로 시작하지 않는다는 것은 타입이 막아 주지 않는다(§8.4).
 
 ### 3.2 증명한 규칙
 
@@ -227,28 +236,29 @@ Lane 표 `next` 다. 빈칸은 영수증을 그대로 둔다.
 | C2 | `a_recorded_outcome_is_kept`, `a_different_result_is_refused`, `reading_keeps_a_recorded_outcome` |
 | C3 | `a_confirmed_outcome_comes_from_a_confirmed_worker`, `an_abort_before_the_worker_never_confirms` |
 | C4 | `only_a_confirmed_result_owes_a_signal`, `an_emitted_ledger_owes_nothing` |
-| C5 | `a_missing_receipt_closes_without_a_result` |
+| C5 | `an_instance_that_holds_none_closes_without_a_result`, `gone_records_close_without_saying_never_reached` |
 | J1 | `the_worker_runs_a_request_at_most_once` |
 | J2 | `a_published_completion_ran_once_and_confirmed`, `a_confirmed_run_reaches_a_published_completion` |
 | J3 | `a_never_reached_ledger_means_no_receipt_and_no_run` |
 | J4 | `the_ledger_keeps_its_outcome` |
 | J5 | `a_restart_closes_every_open_ledger` |
+| J6 | `removed_records_close_a_preparing_ledger_as_unknown`, `removed_records_lose_a_confirmed_result` |
 
-J1~J3 은 앞의 다섯 움직임으로 만든 모든 순서에서 성립한다. J4 는 일곱 움직임 모두에서 성립한다. J2 의 가정을 채우는 순서가 있다는 것은 `a_confirmed_run_reaches_a_published_completion` 이 보인다. 다섯 움직임만 쓴 순서 하나가 confirmed 장부를 닫는 데까지 간다. 이은 정리 아홉 개는 모두 장부 표의 `read` 위에서 증명했다. 제품이 `read_worker` 에서 부르는 함수와 같은 함수다(§4.1).
+J1~J3 은 앞의 여덟 움직임으로 만든 모든 순서에서 성립한다. 기록과 영수증이 차례로 지워지는 움직임도 그 여덟에 든다. J4 는 열한 움직임 모두에서 성립한다. J2 의 가정을 채우는 순서가 있다는 것은 `a_confirmed_run_reaches_a_published_completion` 이 보인다. 여덟 움직임만 쓴 순서 하나가 confirmed 장부를 닫는 데까지 간다. J6 의 두 정리도 순서 하나씩이다. 워커가 confirmed 로 끝낸 뒤 기록과 영수증이 지워지고 그다음에 장부가 읽는다. 앞 정리의 장부는 그때까지 Lane 을 읽은 적이 없고, 뒤 정리의 장부는 한 번 읽었다. 이은 정리 열한 개는 모두 장부 표의 `read` 위에서 증명했다. 제품이 `read_worker` 에서 부르는 함수와 같은 함수다(§4.1).
 
 J5 는 표 안에서만 참이다. 제품에서는 두 가지가 더 성공해야 한다. confirmed 장부를 닫으려면 신호 내기가 성공해야 한다. 실패하면 장부는 열린 채 신호를 빚지고, 다음 패스가 다시 낸다. Lane 을 읽는 일도 성공해야 한다. 실패하면 장부는 열린 채 남는다(`patchbay_addon_host.ml:253~254`). 그 장부를 다시 읽는 때는 같은 사건이 다시 오거나 서버가 다시 시작할 때다(`lib/patchbay_runtime.ml:2628~2629` 의 주석).
 
 ### 3.3 전제를 깼을 때
 
-전제를 깨는 움직임 둘을 넣으면 규칙이 깨진다는 것도 정리로 적었다.
+전제를 깨는 움직임 셋을 넣으면 규칙이 깨진다는 것도 정리로 적었다.
 
 | 정리 | 순서 | 결과 |
 |---|---|---|
 | `reading_during_the_act_lets_an_aborted_request_run` | Act 가 돌아오기 전에 읽는다 → Lane 이 받는다 → 워커가 돈다 | 장부는 「워커에 닿지 않음」인데 워커가 한 번 돌았다 |
-| `removing_a_receipt_hides_a_confirmed_run` | 워커가 confirmed 로 끝낸다 → 영수증이 지워진다 → `Preparing_dispatch` 장부가 읽는다 | 장부는 「워커에 닿지 않음」인데 워커가 한 번 돌았다 |
-| `removing_a_receipt_loses_a_confirmed_result` | 장부가 한 번 읽어 `Dispatched_to_worker` 가 된다 → 워커가 confirmed 로 끝낸다 → 영수증이 지워진다 → 장부가 읽는다 | 장부는 「결과 모름」으로 적히고 워커는 한 번 돌았다. 적힌 결과는 바뀌지 않으니(J4) confirmed 신호는 나가지 않는다(C4) |
+| `removing_receipts_before_the_record_hides_a_confirmed_run` | 워커가 confirmed 로 끝낸다 → 기록이 남은 채 영수증이 지워진다 → `Preparing_dispatch` 장부가 읽는다 | 장부는 「워커에 닿지 않음」인데 워커가 한 번 돌았다 |
+| `a_rewritten_record_hides_a_confirmed_run` | 워커가 confirmed 로 끝낸다 → 기록과 영수증이 차례로 지워진다 → 기록이 다시 쓰인다 → `Preparing_dispatch` 장부가 읽는다 | 위와 같다 |
 
-첫 정리의 움직임은 `ledger_mutex` 가 막는다. 막지 못할 수 있는 경우 하나를 §5.3 에 적었다. 뒤 두 정리의 움직임은 §5.2 에서 다룬다.
+첫 정리의 움직임은 `ledger_mutex` 가 막는다(§5.3). 둘째 정리의 움직임은 서버 안에서는 2층부터 지우는 쪽이 막는다. 설치 전 검사가 손으로 지우라고 하는 영수증은 이 움직임이고, 막지 않았다(§5.2). 셋째 정리의 움직임은 막는지 확인하지 못한 길이 하나 남았다(§5.2).
 
 ### 3.4 실험 결과
 
@@ -298,25 +308,37 @@ main `876cc4387ac` 의 47개 묶음에 두 묶음을 더한 가지에서 `bash p
 - 그 실행은 종료 코드 1 로 끝난다. main 의 `group_membership`, `outside_text`, `radio_clock` 이 어느 이은 정리에도 들지 않아서다. 두 묶음 때문이 아니다.
 - 두 묶음만 둔 나무에서는 새 검증기로 12~21초가 걸렸다(세 번).
 
+2층은 장부 묶음을 고쳤다. Lane 묶음은 그대로다.
+
+- 표의 `read` 가 Lane 을 읽은 값을 셋으로 받는다(§3.1). C5 의 정리 하나가 둘이 됐다.
+- 이은 모델에 값 둘을 더했다. 인스턴스의 기록이 디스크에 있는가와 Lane 이 요청을 받은 적이 있는가다.
+- 움직임은 일곱에서 열하나가 됐다. `Act_not_taken`, `Record_removed`, `Record_rewritten` 을 더했다. 영수증이 지워지는 움직임은 둘로 갈랐다. 기록이 지워진 뒤에 지워지면 전제 안의 움직임이고(`Receipts_removed`), 기록이 남은 채 지워지면 전제를 깨는 움직임이다(`Receipts_removed_first`).
+- 2층 전에는 영수증이 지워지는 것 자체가 전제를 깨는 움직임이었고, 반례 둘이 그 결과를 적었다. 2층 뒤에는 차례로 지워지는 순서가 J1~J3 안에 든다. 그 순서의 결과는 J6 의 정리 둘이 적고, 순서를 어긴 결과는 새 반례 둘이 적는다(§3.3).
+- 그래서 장부 묶음은 선언이 53개, 이름을 올린 정리가 24개다(장부 13, 이은 정리 11).
+- 뽑은 장부 모듈은 `read` 와 그 입력 타입이 바뀌었다. 다시 뽑아도 바이트가 같다.
+- 두 묶음만 둔 나무에서 `proofs/verify.sh` 가 통과했다(Rocq 9.3.1, 로컬). 저장소의 묶음을 모두 돌리는 것은 PR 의 `rocq-proofs` 검사다.
+
 ### 3.5 증명이 보지 않는 것
 
-증명은 표의 판정만 본다. 아래 열세 가지는 증명하지 않고 참이라고 둔 것이다. 하나라도 틀리면 증명이 통과해도 제품은 어긋난다.
+증명은 표의 판정만 본다. 아래 열다섯 가지는 증명하지 않고 참이라고 둔 것이다. 하나라도 틀리면 증명이 통과해도 제품은 어긋난다.
 
 | | 전제 | 지금 지키는 코드 |
 |---|---|---|
 | A1 | Lane 은 큐에 넣기 전에 영수증을 저장한다. 큐에서 꺼낸 요청은 한 번만 실행에 들어간다 | `admit_action` 의 `commit`(5252~5262), 워커 루프의 `Queue.take`(1974~1975) |
 | A2 | `patchbay:` id 로는 패치베이만 Act 를 보낸다. 요청 하나에 한 번만 보낸다 | `admit_action`(5215), 다시 읽는 호스트는 보내지 않는다(`patchbay_addon_host.ml:38`), driver 는 장부를 새로 열었을 때만 보낸다(`patchbay_addon_driver.ml:193`). 장부 파일을 지우는 코드는 없다 |
-| A3 | 호스트는 Act 가 돌아오기 전에 Lane 을 읽지 않는다. 이 폴더의 장부를 쓰는 서버 프로세스는 하나다 | 앞 문장은 `ledger_mutex`(`patchbay_addon_host.ml:17`, `:176`, `:221`). 보내는 fiber 가 주인 도메인(서버의 루트 switch 를 가진 도메인)에 있을 때는 지켜진다. 다른 도메인에서 보내다 취소되는 경우는 확인하지 못했다(§5.3). 뒤 문장은 base path 잠금이다(`lib/server/server_startup_takeover.ml:1050`). 서버를 띄우는 실행 파일 둘이 시작할 때 이 잠금을 얻는다(`bin/main_eio.ml:472`, `bin/main_stdio_eio.ml:51`) |
+| A3 | 호스트는 Act 가 돌아오기 전에 Lane 을 읽지 않는다. 이 폴더의 장부를 쓰는 서버 프로세스는 하나다 | 앞 문장은 `ledger_mutex`(`patchbay_addon_host.ml:17`, `:176`, `:221`). 보내는 fiber 가 주인 도메인(서버의 루트 switch 를 가진 도메인)에 있을 때는 지켜진다. 다른 도메인에서 보내는 길은 찾지 못했다. 끝까지 따라가지 않은 호출이 남아 있다(§5.3). 뒤 문장은 base path 잠금이다(`lib/server/server_startup_takeover.ml:1050`). 서버를 띄우는 실행 파일 둘이 시작할 때 이 잠금을 얻는다(`bin/main_eio.ml:472`, `bin/main_stdio_eio.ml:51`) |
 | A4 | 장부를 옮기는 값은 Lane 의 문(`action_mutex` 와 저장 마무리)을 거쳐 나온다 | 읽기는 `retained_action`(5175). Act 가 돌려주는 영수증도 문 안에서 만든다(5227~5264). 문 밖 읽기는 `lib/patchbay_addon_evidence.ml:54` 하나이고 장부를 바꾸지 않는다 |
 | A5 | 요청 하나는 인스턴스 하나에 고정된다 | `require_recorded_instance`(`patchbay_addon_chain.ml:857`) |
 | A6 | 파일은 한 번에 바뀐다 | `write_receipt_atomic`, Lane 의 `save_action`. 임시 파일을 쓰고 rename 한다. rename 뒤의 폴더 sync 가 실패하면 오류를 내지만 새 내용은 보인다(`lib/fs_compat/atomic_replace.ml:196~199`) |
-| A7 | 열린 장부가 가리키는 영수증은 지워지지 않는다 | 지키는 코드를 찾지 못했다(§5.2) |
+| A7 | 인스턴스의 영수증은 그 인스턴스의 기록이 지워진 뒤에만 지워진다. 읽는 쪽은 영수증을 먼저, 기록을 나중에 읽는다 | 서버에서 영수증 폴더를 지우는 곳은 `remove_superseded` 하나다. 기록을 먼저 지우고, 기록을 지우지 못한 인스턴스의 폴더는 남긴다. 읽는 쪽은 `retained_action` 이다. 2층이 둘을 이 모양으로 고쳤다(§5.2). 지켜지지 않는 길이 하나 있다. 설치 전 검사는 읽지 못하는 영수증 파일 하나를 손으로 지우라고 안내하고, 그때 기록은 남는다(§5.2 의 남는 것) |
 | A8 | 워커가 한 답은 참이다. `failed_before_effect` 라고 답했으면 효과가 없었다 | 없다. 패키지의 답은 작성자의 몫이다. webhook 동작의 답은 호스트가 HTTP 결과로 정한다(`lib/patchbay_webhook_outbound.ml:123~130`). 둘 다 증명 밖이다 |
 | A9 | Act 가 요청을 못 만듦, 워커 없음, 거절로 끝났으면 Lane 에 그 요청의 영수증이 없다 | 영수증을 처음 저장하는 곳은 `commit` 하나다(5254). 저장한 뒤에는 받았다고 답하거나 저장 실패로 끝난다(5257~5264). 저장 실패는 거절이 아니고, 그때 호스트는 Lane 을 읽는다(`patchbay_addon_host.ml:248~254`). 워커가 없다는 답은 잠금을 쥐고 앞 영수증이 없음을 본 뒤에만 나온다(`lane_addon_runtime.ml:5270~5291`). 영수증을 쥔 채 하는 거절은 요청자나 입력이 다를 때뿐이고(`:5267~5268`) A2 가 막는다 |
 | A10 | `Owner_gone` 은 그 요청을 쥔 워커가 없을 때만 생긴다 | `finalize_actions` 는 워커 루프가 끝난 뒤에만 돈다(2017~2018. 예외로 끝난 길은 2022~2023). 읽는 쪽은 잠금을 쥐고, 돌고 있는 워커가 그 요청을 하는 중이거나 큐에 쥐고 있으면 영수증을 그대로 둔다(5154~5159). 큐에서 꺼낸 요청은 다른 fiber 가 끼어들기 전에 하는 중으로 적힌다(1974~1975, 1387). 받는 쪽은 영수증을 저장하고 큐에 넣을 때까지 같은 잠금을 쥔다(5227~5262) |
 | A11 | 워커를 한 번 부르면 요청은 한 번만 나간다 | `perform_action` 은 워커를 한 번 부른다(1404, 1406). 그 아래 코드는 요청을 다시 보내지 않는다. 패키지 워커 쪽은 `lib/lane_addon/lane_addon_worker_protocol.ml:305`, `packages/agent_core/lib/protocol/mcp.ml:96`, MCP SDK 1.3.0 의 `send_request` 가 요청을 한 번 쓰고 답을 기다린다. webhook 쪽은 POST 를 한 번 보내고(`lib/patchbay_webhook_outbound.ml:87~88`), HTTP 풀은 스스로 다시 보내지 않고(`lib/masc_http_client/pool.ml:11`) redirect 도 따라가지 않는다(`:258~261`, piaf 0.2.0 의 기본값) |
 | A12 | 장부를 옮기는 값은 Lane 영수증의 상태와 같다 | 모델에서는 `view` 다. 제품에는 손으로 맞춘 표가 셋 있다. Lane 이 상태 이름을 쓰는 표(`lib/lane_addon/lane_addon_action.ml:10~11`), Lane 이 제 영수증 파일을 다시 읽는 표(`lib/lane_addon/lane_addon_action.ml:45~48`), 호스트가 그 이름을 읽는 표(`patchbay_addon_chain.ml:431~449`)다. 호스트가 Lane 을 다시 읽을 때는 셋을 모두 지난다. Lane 이 파일에서 읽어 다시 적어 준 이름을 받는다(`lane_addon_runtime.ml:5151`, `lib/patchbay_addon_host.ml:75`). Act 의 답으로 바로 받는 새 영수증은 파일을 다시 읽지 않고 적은 이름이다(`lane_addon_runtime.ml:5260`, `:5264`, `lib/patchbay_addon_host.ml:59`). 이 길은 쓰는 표와 호스트의 읽는 표만 지난다. 기존 Lane 시험은 Lane 의 읽는 표로 상태 이름 다섯을 모두 읽는다(`test/test_lane_addon_actions.ml:234`, `:303~304`, `:421~422`, `:532`). 호스트의 읽는 표는 시험이 상태 이름 다섯을 넣어 본다(`test/patchbay_addon/test_patchbay_addon.ml:326~392`). 세 표가 서로 맞는지는 실제 Lane runtime 을 쓰는 시험(`test/test_patchbay_addon_act.ml`)이 지나가는 상태만 본다. 다섯을 모두 지나가는지는 세지 않았다. 3층부터는 `law_worker` 도 여기에 든다(§4.1) |
 | A13 | 영수증의 사건은 §3.1 에 적은 자리에서만 생긴다. 그때 표에 넣는 상태는 저장을 확인한 마지막 상태다. 워커는 `Dispatch_recorded` 가 생긴 자리에서만 불린다 | `perform_action` 은 `Running` 저장이 성공한 갈래에서만 워커를 부른다(1397~1406). 실패한 갈래는 부르지 않고 `Failed_before_effect` 를 쓴다(1391~1396). 패키지의 답은 증거를 저장한 뒤에만 상태가 된다(1431~1442). webhook 동작은 저장할 증거가 없어 그 걸음을 건너뛴다(1428~1430). 영수증 파일을 쓰는 호출은 여덟 곳이다(1271, 1320, 1390, 1394, 1455, 5168, 5254, 5260). 모두 §1.2 의 네 함수와 덜 끝난 저장을 마치는 `repair_action_unlocked` 안에 있다. 4층 뒤에도 손으로 쓰는 코드가 남는다. 자리마다 사건과 저장된 상태를 고르는 코드(§4.2), 워커를 부르는 코드, 새 영수증의 첫 `Queued`(5253)다. 표의 `calls_worker` 는 증명에만 쓰고 뽑지 않는다. `Owner_gone` 이 생겨도 되는 때는 A10 이 따로 본다 |
+| A14 | 지워진 기록은 다시 쓰이지 않는다 | 기록 파일을 쓰는 곳은 인스턴스의 상태를 저장하는 `persist` 와, 남은 기록의 자원을 치우는 길이다(`historical_detach`, `publish_cleanup`). 치우는 길은 설정 패스가 남은 기록을 회수할 때와 운영자의 Detach, Retain 에서 불린다. 이 길이 지워진 기록을 다시 쓰는 순서는 찾지 못했다. `historical_detach` 는 이미 떼어진 기록에는 쓰지 않고, Retain 은 실패 상태로 남은 기록만 받는다. `remove_superseded` 는 이 프로세스가 쥔 인스턴스와 회수하는 중인 인스턴스의 기록을 지우지 않는다. 확인하지 못한 길이 하나 있다. 쥔 목록에서 빠진 인스턴스에 걸려 있던 호출이 끊기면서 `persist` 를 부르는 세 자리다(§5.2) |
+| A15 | 영수증이 지워진 요청은 Lane 에서 더 움직이지 않는다 | 영수증을 바꾸는 것은 그 인스턴스의 워커 루프와, 주인 워커가 없는 영수증을 끝 상태로 고쳐 쓰는 읽기다(§1.2). 워커 루프가 도는 인스턴스는 이 프로세스가 쥔 인스턴스라서 `remove_superseded` 가 지우지 않는다. 지켜지지 않는 길이 둘 있다. 첫째, 끝 상태를 저장하다 실패하면 Lane 은 그 영수증을 메모리에 쥐고(`remember_action_repair`), 다음 읽기가 파일이 있는지 보지 않고 다시 쓴다(`repair_action_unlocked`). 영수증 폴더가 지워진 뒤에도 그렇다. 쥐는 값은 `Outcome_unknown` 이거나, 큐에서 꺼냈지만 워커에 보내기 전인 요청의 `Failed_before_effect` 다. confirmed 는 쥐지 않는다. 둘째, 읽기는 주인 워커가 없는 영수증을 파일에서 읽은 뒤에 끝 상태로 고쳐 쓴다(`retained_action_unlocked`). 지우는 쪽은 `action_mutex` 를 쥐지 않는다. 읽은 뒤 쓰기 전에 폴더가 지워지면 그 쓰기가 폴더와 영수증을 다시 만든다. 쓰는 값은 같은 둘이다. 그 순서가 실제로 생기는 것을 보지는 않았다. 두 길 모두 읽기는 「영수증 있음」으로 답하고, 열려 있던 장부는 그 영수증대로 닫힌다. 모델에는 이 쓰기들이 없다 |
 
 ## 4. 제품이 표를 부르는 모양
 
@@ -364,7 +386,7 @@ Lane 을 읽은 값으로 장부를 옮기는 판정도 뽑은 함수가 한다.
 ```ocaml
 (* lib/patchbay_addon/patchbay_addon_chain.ml *)
 let read_worker ~masc_dir ~now ~request_id ~instance_id
-    ~never_reached ~no_longer_held worker_state =
+    ~never_reached ~no_longer_held ~records_removed reading =
   let* () = require_non_blank ~field:"never_reached" never_reached in
   let* existing = require_existing_receipt ~masc_dir ~request_id in
   let* () = require_recorded_instance existing ~instance_id in
@@ -374,15 +396,16 @@ let read_worker ~masc_dir ~now ~request_id ~instance_id
       (Laws.read String.equal String.equal
          never_reached
          (format_abort_reason ~tag:outcome_unknown_tag (Some no_longer_held))
-         (law_phase existing.phase) (Option.map law_worker worker_state))
+         (format_abort_reason ~tag:outcome_unknown_tag (Some records_removed))
+         (law_phase existing.phase) (law_reading reading))
   in
   Ok (settlement_of moved)
 ```
 
-- `worker_state` 는 Lane 에서 읽은 영수증이다. 영수증이 없으면 `None` 이다.
-- driver 의 `advance` 는 Lane 을 읽어 이 함수에 넘긴다. 영수증이 없을 때 무엇을 적을지 고르던 갈래는 driver 에서 없어졌다. driver 는 사유 문장 둘을 함께 넘긴다. `advance` 가 빚진 일을 따라 걷는 것은 그대로다. aborted 가 적히면 이어서 닫는다.
+- `reading` 은 Lane 을 읽은 값이고 셋 가운데 하나다. 영수증이 있으면 `Holds`, 영수증이 없고 인스턴스의 기록이 있으면 `Holds_none`, 영수증도 기록도 없으면 `Records_gone` 이다. `law_reading` 이 표의 값으로 옮긴다. 2층이 이 모양으로 바꿨다. 3층에서는 영수증이 있거나 없는 둘이었다.
+- driver 의 `advance` 는 Lane 을 읽어 이 함수에 넘긴다. 영수증이 없을 때 무엇을 적을지 고르던 갈래는 driver 에서 없어졌다. driver 는 사유 문장 셋을 함께 넘긴다. `advance` 가 빚진 일을 따라 걷는 것은 그대로다. aborted 가 적히면 이어서 닫는다.
 - 판정은 `read_worker` 가 다시 읽은 장부의 단계로 한다. 전에는 driver 가 앞서 읽은 단계로 갈래를 골랐다. 호스트는 `ledger_mutex` 를 쥐고 driver 를 부르니(§1.4) 두 단계는 같다.
-- 장부에 적히는 사유 문자열은 전과 같다. `read_worker` 는 「워커에 닿지 않음」 문장을 그대로 표에 넘기고, 「결과 모름」 문장에는 `outcome_unknown:` 을 앞에 붙여 넘긴다. Lane 이 준 사유에는 `law_worker` 가 `failed_before_effect:` 나 `outcome_unknown:` 을 붙인다. 붙이는 함수는 전과 같은 `format_abort_reason` 이다. 시험 셋이 이 문자열 넷을 본다(`test/patchbay_addon/test_patchbay_addon.ml` 의 `test_driver_refused_and_unanswered_act`, `test_driver_keeps_instance_and_closes_lost_requests`, `test_chain_receipt_lifecycle_and_recovery`).
+- 3층은 장부에 적히는 사유 문자열을 바꾸지 않았다. 2층이 사유 하나를 더했다. 인스턴스의 기록이 지워졌다는 문장이다. `read_worker` 는 「워커에 닿지 않음」 문장을 그대로 표에 넘기고, 「결과 모름」 문장 둘에는 `outcome_unknown:` 을 앞에 붙여 넘긴다. Lane 이 준 사유에는 `law_worker` 가 `failed_before_effect:` 나 `outcome_unknown:` 을 붙인다. 붙이는 함수는 전과 같은 `format_abort_reason` 이다. 시험 넷이 이 문자열 다섯을 본다(`test/patchbay_addon/test_patchbay_addon.ml` 의 `test_driver_refused_and_unanswered_act`, `test_driver_keeps_instance_and_closes_lost_requests`, `test_driver_closes_removed_records_as_unknown`, `test_chain_receipt_lifecycle_and_recovery`). `test_read_worker_closes_by_phase_and_reading` 은 `read_worker` 를 직접 불러 단계와 읽은 값의 조합마다 적히는 사유를 본다.
 - `send` 가 Lane 을 읽지 않고 바로 그만두는 세 경우는 `abort_before_worker` 를 그대로 부른다. 전제 A9 는 남는다.
 
 ### 4.2 Lane 영수증
@@ -444,9 +467,9 @@ Lane 의 상태와 패키지 답은 뽑은 타입과 생성자가 같다(`lib/la
 
 ### 5.2 지워지는 영수증
 
-코드를 읽어 찾은 가능성이다. 재현하지 않았다.
+2층이 고쳤다. 고치기 전에는 워커가 돈 요청의 장부가 「워커에 닿지 않음」으로 닫힐 수 있었다. 이 절의 줄 번호는 고치기 전 코드의 것이다(§1).
 
-확인한 것.
+고치기 전의 코드.
 
 - 지우는 쪽. `remove_superseded` 가 인스턴스의 영수증 폴더를 지운다(`lane_addon_runtime.ml:4134`). 대상은 `Lane_addon_superseded.plan` 이 고른다(`lane_addon_superseded.ml:59`). 아래가 모두 맞아야 지운다.
   1. 저장된 상태가 떼어짐이다. 네이티브 자원을 남긴 떼어짐(`Native_retained`)은 빠진다(`lane_addon_runtime.ml:4073~4078`).
@@ -457,27 +480,57 @@ Lane 의 상태와 패키지 답은 뽑은 타입과 생성자가 같다(`lib/la
   6. 그 가장 새 인스턴스와 보이는 범위가 같다(`lane_addon_superseded.ml:90`).
   7. 상태를 저장하지 않는 패키지다. 저장하는 패키지면 주인과 패키지가 같은 더 새 인스턴스가 있고 그 runtime 이 같아야 한다(`lane_addon_superseded.ml:63~75`).
 - 바인딩이 이미 지워지고 폴더만 남은 인스턴스의 폴더도 지운다(`lane_addon_runtime.ml:4108~4126`).
+- 바인딩을 지우지 못한 인스턴스의 폴더도 지웠다(`lane_addon_runtime.ml:4144~4149`).
 - 그 인스턴스로 보낸 요청의 장부가 열려 있는지는 조건에 없다.
-- 읽는 쪽. 영수증 파일이 없으면 `retained_action_unlocked` 는 `None` 을 준다(5149). 「받은 적 없음」과 「지워짐」을 가르지 않는다. 장부는 `None` 을 단계에 따라 「워커에 닿지 않음」 또는 「결과 모름」으로 적는다(표의 `read`, §3.1). 3층 전에는 driver 가 그렇게 골랐다(`patchbay_addon_driver.ml:68~86`).
+- 읽는 쪽. 영수증 파일이 없으면 `retained_action_unlocked` 는 `None` 을 준다(5149). `retained_action` 은 그 `None` 을 그대로 돌려줬다. 「받은 적 없음」과 「지워짐」을 가르지 않았다. 장부는 `None` 을 단계에 따라 「워커에 닿지 않음」 또는 「결과 모름」으로 적었다(3층 전에는 driver 가 골랐다, `patchbay_addon_driver.ml:68~86`).
 - 장부를 보는 조건은 없지만, 다른 조건 때문에 지워지지 않는 경우가 둘 있다.
   - 워커가 요청을 쥔 동안은 3번이 막는다. 워커가 끝나면 Lane 은 끝 상태를 저장하고 관찰자를 부른 뒤에 인스턴스를 그 목록에서 뺀다(`lane_addon_runtime.ml:2017~2021`).
   - 5번 때문에 같은 선언·같은 revision 의 가장 새 인스턴스는 남는다. 지울 목록은 설정 패스가 새 인스턴스를 붙이기 전에 짠다(`lane_addon_runtime.ml:6103~6112`). 그래서 지워지는 인스턴스에는 앞선 패스가 저장한 더 새 인스턴스가 이미 있다.
 - 남는 경우는 장부가 열린 채 그 인스턴스가 조건을 모두 채울 때다. 열린 장부를 읽는 때는 셋이다. 관찰자가 시켰을 때(`lib/patchbay_runtime.ml:2630`), 서버가 시작할 때(`lib/server/server_bootstrap_maintenance.ml:528`), 같은 사건이 다시 왔을 때(`lib/patchbay_runtime.ml:1248`)다. 앞의 두 읽기가 돌지 않았거나 실패하면 장부는 열린 채 남는다(`lib/patchbay_runtime.ml:2628~2629` 의 주석).
 - 읽기와 지우기 가운데 어느 쪽이 먼저 끝나는지를 정하는 코드는 찾지 못했다. Lane 은 끝난 인스턴스를 목록에서 빼면서 설정 패스를 깨운다(`lane_addon_runtime.ml:1100~1102`). 관찰자가 시킨 읽기는 그보다 먼저 다른 fiber 에 맡겨진다(`lib/patchbay_runtime.ml:2622~2624`). 서버가 시작할 때도 설정 서비스의 첫 패스(`lib/server/server_bootstrap_maintenance.ml:524`, `lib/pulse/pulse.ml:171`)와 회복이 따로 돈다.
 
-확인하지 않은 것.
+닿는 길.
 
-- 더 새 인스턴스가 이미 있는 채로 옛 인스턴스의 장부가 열려 있는 일이 실제로 생기는가. 같은 선언·같은 revision 에 인스턴스가 둘이 되는 경로는 읽지 않았다.
-- 생긴다면 얼마나 자주인가.
+- 같은 선언·같은 revision 에 인스턴스가 둘이 되는 일은 워커가 끝난 뒤 같은 선언이 다시 붙을 때마다 생긴다. 워커가 죽거나 멈췄을 때, 다시 시작을 청했을 때, 선언을 껐다 켰을 때, 서버가 다시 시작했을 때다. revision 은 선언의 id, run, manifest 경로, 패키지, binding 으로 만든다. 켜짐·꺼짐은 들어가지 않는다(`Lane_addon_config`).
+- 옛 인스턴스의 기록은 새 인스턴스를 붙인 다음 패스에서 지워진다. 패스는 서버의 유지 주기마다 돌고, 그 사이에 패스를 깨우는 호출이 다섯 곳에 있다(`configuration_nudge`).
+- 워커가 끝났을 때의 장부 읽기는 새 인스턴스를 붙일 패스보다 먼저 맡겨진다. 그 읽기가 돌지 않았거나 오류로 끝난 장부만 열린 채 남는다. 서버가 도는 동안 열린 장부를 주기적으로 다시 읽는 코드는 없다.
+- 그래서 이 길은 앞선 장부 읽기가 한 번 실패한 뒤에만 닿는다. 그 실패가 운영에서 몇 번 있었는지는 세지 않았다. 운영에서 이 일이 생겼다는 보고는 없다.
 
-장부가 열려 있는 동안 그 영수증이 지워지면, 장부 단계에 따라 둘 중 하나가 생긴다(§3.3 의 뒤 두 정리).
+재현 시험.
 
-- 장부가 `Dispatched_to_worker` 일 때. 워커가 confirmed 로 끝낸 요청이 「결과 모름」으로 적히고 신호가 나가지 않는다.
-- 장부가 `Preparing_dispatch` 일 때. 워커가 돈 요청이 「워커에 닿지 않음」으로 적힌다. 장부가 이 단계에 머무는 때는 Act 를 보내다가 예외·취소·서버 종료로 호스트가 답을 장부에 옮기지 못했을 때다.
+- 시험 `test_a_receipt_whose_instance_records_were_removed_does_not_close_as_never_reached`(`test/test_patchbay_addon_act.ml`)는 진짜 Lane 과 진짜 설정 패스로 그 디스크 상태를 만든다.
+  1. 관찰자를 끈 채 동작을 보낸다. 워커가 confirmed 로 끝낼 때까지 기다린다.
+  2. 장부를 Act 를 보내기 전의 단계로 되돌린다. 장부 파일을 지우고 같은 값으로 다시 연다.
+  3. 선언을 껐다 켠다. 다른 인스턴스가 붙을 때까지 기다린다. 선언이 같으니 revision 도 같다.
+  4. 설정 패스를 돌린다. 옛 인스턴스의 기록이 없어질 때까지 되풀이하고, 그 영수증도 없는지 본다.
+  5. 서버가 시작할 때 도는 회복(`recover_addon_acts`)을 부른다.
+  6. 장부가 닫힌 사유를 본다. 완료 신호가 나가지 않았는지, 워커가 한 번만 불렸는지도 본다.
+- 고치기 전 커밋에서 이 시험은 6번에서 실패했다. 5번에서 장부가 「워커에 닿지 않음」(`the worker holds no such request`)으로 닫혀 있었다. 워커는 그 요청을 한 번 돌렸다. 같은 묶음의 나머지 13개는 통과했다.
+- 고친 커밋에서는 이 시험이 통과한다. 못 읽은 기록을 보는 Lane 시험(`test_an_unreadable_binding_fails_the_reading`)도 통과한다. 둘 다 큰 `masc` 라이브러리를 링크하는 시험이라 CI 의 `test.yml` 로 돌렸다(2026-12-19). 실행 번호와 통과 수는 2층 PR 본문에 적었다.
+- 2번은 시험이 손으로 한다. 답이 장부에 닿지 않는 길을 시험이 밟지는 않는다. Act 가 답하지 못했거나 보내다 예외·취소가 난 길이다. 시험은 그 길이 남기는 파일에서 시작한다.
+
+고친 것.
+
+- 읽는 쪽이 세 갈래로 답한다(`Lane_addon_runtime.retained_action`). 영수증이 있다. 영수증이 없고 인스턴스의 기록은 있다. 영수증도 기록도 없다.
+- 기록 파일을 읽지 못하면 세 갈래 가운데 어느 것도 아니다. 읽기가 오류로 끝나고 장부는 움직이지 않는다. 파일을 여는 호출은 파일이 없는 자리에서도 실패할 수 있어서, 못 읽은 것을 「기록은 있다」로 치면 지워진 기록이 「워커에 닿지 않음」으로 적힌다.
+- 읽는 순서는 영수증이 먼저, 기록이 나중이다. 거꾸로 읽으면 두 읽기 사이에 지워진 인스턴스가 「기록은 있고 영수증은 없다」로 보인다.
+- 지우는 쪽은 기록을 지우지 못한 인스턴스의 폴더를 그 패스에서 남긴다(`remove_superseded`). 기록을 먼저, 폴더를 나중에 지우는 순서는 전과 같다.
+- 장부는 셋째 갈래를 「결과 모름」으로 적는다(표의 `read`, §3.1). 사유는 `outcome_unknown:the instance's records were removed` 다. 위 시험은 6번에서 이 사유를 기대한다.
+- 새 저장 상태도 Gate 도 없다. 저장 형식은 그대로다.
+
+기록이 없는 것을 「지워졌다」로 읽는 까닭은 이렇다. 장부는 살아 있다고 보인 인스턴스만 적는다(`resolve_live_instances`). Lane 은 인스턴스를 살아 있다고 올리기 전에 그 기록을 쓴다(`attach_live_entry`). 그래서 장부에 적힌 인스턴스에는 기록이 있었다.
+
+남는 것.
+
+- 신호를 잃는 경우. 워커가 confirmed 로 끝낸 요청의 기록이 지워진 뒤에 읽은 장부는 「결과 모름」으로 닫히고 신호가 나가지 않는다(J6). 장부가 어느 단계였든 같다. 이것까지 막으려면 §8.2 의 2번이 필요하다.
+- 워커에 닿지 않은 요청이 「결과 모름」으로 닫히는 경우. 기록이 없는 인스턴스의 요청은 워커에 닿았든 아니든 「결과 모름」이다. 기록이 바로 지워지는 인스턴스도 있다. 관찰을 한 번도 저장하지 않고 자원 없이 떼어진 인스턴스는 떼어질 때 기록이 지워진다(`leaves_no_record`). 동작을 다시 보내지 않는 것은 어느 쪽이든 같다.
+- 지워진 기록이 다시 쓰이는 길(전제 A14). 인스턴스의 상태를 저장하는 `persist` 는 기록 파일을 쓴다. 쥔 목록에서 빠져 기록이 지워진 인스턴스에 걸려 있던 호출이 그 뒤에 끊기면 `persist` 를 부른다. 그런 자리가 셋이다(`call_operator`, `call_manager_browser_service`, `call_exported_tool_on_owner`). 셋 다 호출이 취소됐을 때 그렇게 하고, `call_operator` 는 결과를 모르는 채 끝났을 때도 그렇게 한다. 이 순서를 막는 코드는 없다. 떼는 쪽은 걸려 있는 호출을 기다리지 않고(`release_detached`), 세 자리는 인스턴스가 쥔 목록에 남아 있는지 보지 않는다. 걸려 있던 호출은 워커의 출력이 닫히면 오류로 끝난다. 그래서 이 순서는 호출이 워커 정리와 그 뒤의 패스보다 늦게 끝날 때만 생긴다. 그런 호출이 실제로 있는지는 읽지 못했다. 생기면 다시 쓰인 기록이 남아 있는 동안, 그 인스턴스의 `Preparing_dispatch` 장부를 읽으면 「워커에 닿지 않음」이 적힌다(§3.3 의 셋째 정리). 다시 쓰인 기록은 먼저 실패 상태로 쓰인다. 같은 자리가 이어서 정리(`stop_entry`)를 다시 부른다. 이미 멈춘 워커의 정리는 컨테이너도 호스트 프로세스도 성공으로 돌아온다. 그러면 기록은 다시 떼어진 상태로 쓰이고 그 뒤의 패스가 지운다. 정리가 실패하면 기록은 실패 상태로 남고, 그때는 패스가 지우지 않는다(`superseded_binding`).
+- 손으로 지운 영수증(전제 A7). 설치 전 검사는 읽지 못하는 영수증 파일을 거절하고, 서버를 멈춘 뒤 그 파일을 지우라고 안내한다(`Lane_addon_store_preflight` 의 `record_alone`). 지우는 것은 영수증 하나이고 인스턴스의 기록은 남는다. 그 요청의 장부가 `Preparing_dispatch` 로 열려 있었으면 다음 시작의 회복이 「워커에 닿지 않음」을 적는다(§3.3 의 둘째 정리). 워커가 그 요청을 돌렸는지는 모른다. 영수증을 읽을 수 없었다. 영수증 형식을 바꾼 빌드를 설치할 때는 옛 영수증을 모두 이렇게 지우게 된다. 2층은 이 길을 고치지 않았다. 안내가 기록까지 지우게 하면 읽기는 「결과 모름」이 되지만, 기록에는 그 인스턴스의 자원을 치울 때 쓰는 값이 들어 있다.
+- 기록을 지우는 자리는 `remove_superseded` 말고 둘이 더 있다. `persist` 의 `leaves_no_record` 갈래와 재시작 뒤의 회수다. 둘 다 영수증 폴더는 지우지 않는다. 남은 폴더는 뒤의 패스가 지운다.
 
 ### 5.3 취소된 Act
 
-코드를 읽어 찾은 가능성이다. 재현하지 않았다.
+코드를 읽어 찾은 가능성이다. 재현하지 않았다. 2층에서 남은 진입점을 읽었다. 다른 도메인에서 Act 를 보내는 길은 찾지 못했고, 고친 것은 없다.
 
 확인한 것.
 
@@ -486,22 +539,27 @@ Lane 의 상태와 패키지 답은 뽑은 타입과 생성자가 같다(`lib/la
 - 보내는 fiber 가 다른 도메인에 있으면 주인 도메인에 일을 맡기고 답을 기다린다(`lib/eio_context/eio_context.ml:214~215`). 기다리다 취소되면 호스트는 잠금을 놓고 나간다. 맡긴 일은 주인 도메인에서 계속 돈다. 장부는 `Preparing_dispatch` 에 남는다.
 - Task, webhook, 호스트 신호, 도구 호출, Keeper 턴 끝, Add-on 관찰자에서 시작한 라우팅은 서버의 루트 switch 에 딸린 fiber 에서 돈다(`on_server_fiber` `lib/patchbay_runtime.ml:2365`, `dispatch_tool_envelope` `:2518`, `fork_for_addon` `:2615`, `after_turn` `:2885`). 그 fiber 는 주인 도메인에 있고, 서버가 멈출 때 취소된다.
 - 서버가 도메인을 더 만드는 곳은 다섯을 찾았다. HTTP 를 받는 도메인(`lib/server/server_accounts.ml:707~713`. 기본으로 꺼져 있다, `lib/config/env_config_runtime.ml:349`), executor pool 셋(`lib/core/domain_pool.ml:22`, `lib/keeper_runtime/keeper_event_queue_snapshot_codec.ml:14`, `packages/agent_core/lib/execution_runtime.ml:87`. 셋째는 서버가 `lib/server/server_runtime_bootstrap.ml:1116` 에서 켠다), 막히는 호출을 맡는 도메인(`lib/fs_compat/systhread_host.ml:166`)이다.
+- 부른 쪽 fiber 에서 그대로 라우팅하는 진입점은 여섯을 찾았다. 넷은 서버의 switch 에 딸린 fiber 에서 돈다. 일정(`schedule_tick`)은 일정 러너의 fiber, 자기 커서를 가진 생산자(`emit_kept`)는 생산자의 fiber, 검사 끝(`publish_check_end`)은 검사를 돌린 fiber 와 유지 fiber 다. walk 끝(`walk_exits` 가 돌려주는 `send`)은 그런 fiber 넷에서 불린다. walk 를 돌린 fiber(`Patchbay_walk_host.live_ground` 가 주인 도메인의 루트 switch 에 fork 하고, 다른 도메인에서는 주인 도메인에 맡긴다), Slack 손님 runner 의 fiber(서버를 띄우는 코드가 준 switch 에 fork 한다, `Server_slack_guest_runner`), `offer_host_signals` 가 서버의 switch 에 띄우는 fiber(유지 주기와 서버 시작에서 불린다), 서버가 시작할 때의 회수(`recover_walks`)다. 그 밖에, 같은 사건이 결과를 아직 내보내지 않은 walk 영수증을 가리키면 그 사건을 라우팅하던 fiber 가 내보낸다(`Patchbay_walk_host.held`). 그 fiber 는 그 사건이 들어온 진입점이 정한다. walk 의 out jack 은 다른 호스트 신호와 같은 종류로 읽힌다(`Patchbay_jack_rings.source`). walk 끝에서 Add-on 동작으로 가는 cable 을 따로 막는 검사는 찾지 못했다. 둘은 부른 쪽의 fiber 에서 돈다. 게시판 신호(`observe_board_signal`)는 게시판에 쓴 쪽, 승인 순간(`observe_approval_moment`)은 승인을 청하거나 정한 쪽이다.
+- HTTP 를 받는 도메인을 켜도 요청 처리는 주인 도메인으로 넘어간다(`Server_http_ingress` 의 `owner_relay`). 넘기지 않는 라우트는 liveness GET 둘과 IDE LSP 의 WebSocket 하나다. 그래서 HTTP 로 들어온 게시판 쓰기와 승인 결정은 주인 도메인에서 돈다.
+- 풀과 스레드에 일을 맡기는 호출은 701곳이다(2026-12-18 의 main, `lib` 와 `packages`). 맡기는 closure 의 본문에서 게시판 쓰기, 승인 대기열, 패치베이 라우팅을 직접 부르는 곳은 없었다. 모듈 이름 열하나를 스크립트로 찾았다. 나온 아홉 곳은 게시판 읽기 넷과 Lane 함수를 부르는 GraphQL 리졸버 다섯이다. Lane 함수는 스스로 주인 도메인으로 넘어간다.
 
 확인하지 않은 것.
 
-- 부른 쪽 fiber 에서 그대로 라우팅하는 진입점이 어느 도메인에서 불리는가. 일정(`schedule_tick`), 게시판 신호(`observe_board_signal`), 승인 순간(`observe_approval_moment`), 자기 커서를 가진 생산자(`emit_kept`), 검사 끝(`publish_check_end`)이 그렇다. 이 진입점이 위의 다섯 곳이 만든 도메인에서 불리는지는 읽지 않았다.
+- 풀에 맡긴 closure 가 다른 이름의 함수를 거쳐 게시판 쓰기나 승인 대기열에 닿는 경우. 위 검사는 closure 본문에 모듈 이름이 직접 나오는지만 봤다.
+- walk 끝을 내보내는 fiber 는 fork 하는 switch 까지만 읽었다. Slack 손님 runner 가 받는 switch 가 어느 도메인의 것인지는 따라가지 않았다.
+- Keeper 턴과 도구 호출이 도는 fiber 를 하나씩 따라가지는 않았다. 위에 적은 것(도구 호출과 Keeper 턴 끝의 라우팅은 서버의 루트 switch 에 딸린 fiber 에서 돈다)에 기댔다.
 - 다른 도메인의 fiber 가 서버가 사는 동안 취소되는 경우가 있는가.
 
-취소된 뒤 같은 사건이 다시 오면 §3.3 의 첫 정리와 같은 일이 생길 수 있다. 맡긴 일이 영수증을 저장하기 전이면 호스트가 Lane 을 읽고 「워커에 닿지 않음」을 적는다. 그 뒤 Lane 이 요청을 받아 워커가 돈다. 같은 사건이 다시 오지 않으면 어긋나지 않는다. Lane 이 끝났을 때 관찰자가 장부를 읽어 맞게 닫는다.
+다른 도메인에서 보내는 길이 있다면, 취소된 뒤 같은 사건이 다시 올 때 §3.3 의 첫 정리와 같은 일이 생길 수 있다. 맡긴 일이 영수증을 저장하기 전이면 호스트가 Lane 을 읽고 「워커에 닿지 않음」을 적는다. 그 뒤 Lane 이 요청을 받아 워커가 돈다. 같은 사건이 다시 오지 않으면 어긋나지 않는다. Lane 이 끝났을 때 관찰자가 장부를 읽어 맞게 닫는다.
 
-고친다면 후보는 `Eio_context.run_on_owner_domain_joined` 다(`lib/eio_context/eio_context.ml:221`). 부른 쪽이 취소돼도 맡긴 일이 끝난 뒤에 돌아온다.
+그런 길을 찾으면 고칠 후보는 `Eio_context.run_on_owner_domain_joined` 다(`lib/eio_context/eio_context.ml:221`). 부른 쪽이 취소돼도 맡긴 일이 끝난 뒤에 돌아온다.
 
 ### 5.4 이 RFC 가 닫는 것과 닫지 않는 것
 
 닫는 것.
 
 - 표가 정하는 판정을 고칠 때 약속이 깨지는 일. 표가 정하는 것은 영수증의 다음 상태, 장부의 다음 단계, 장부가 빚진 일, 영수증이 없을 때 장부에 적을 결과다. 3층과 4층 뒤에는 제품이 표에서 뽑은 함수를 부른다. 판정을 바꾸려면 표를 바꿔야 하고, 약속이 깨지면 CI 의 Rocq 검증이 실패한다.
-- 2층이 재현하면, 돈 요청이 「워커에 닿지 않음」으로 적히는 경우.
+- 워커가 돈 요청이 그 기록이 지워진 뒤에 「워커에 닿지 않음」으로 적히는 경우(2층, §5.2).
 
 표 밖에 남는 것.
 
@@ -510,7 +568,8 @@ Lane 의 상태와 패키지 답은 뽑은 타입과 생성자가 같다(`lib/la
 - 자리마다 어느 사건과 저장된 상태를 표에 넣는가, 워커를 부르는 자리, 새 영수증의 첫 상태(전제 A13). 4층 뒤에도 `perform_action` 의 갈래가 워커를 부른다(`lane_addon_runtime.ml:1397~1406`).
 - 영수증의 `detail`·`executor`·`result` 를 채우는 코드. 표는 상태만 정한다. `detail` 은 장부의 중단 사유가 되고(§4.2), 지금 시험은 그 일부만 본다(§4.3).
 - #58562 와 #58563 이 고친 규칙이 여기에 든다. 정리가 되지 않고 전제로 적힌다. #58562 는 A9, #58563 은 A10 과 A2 다.
-- 장부 쪽에서 타입을 옮기는 함수 다섯(`law_outcome`, `outcome_of_law`, `law_phase`, `phase_of_law`, `law_worker`), 표의 답을 장부에 쓰거나 driver 가 쓰는 꼴로 바꾸는 함수 셋(`write_step`, `settlement_of`, `owed_step`), Lane 영수증을 읽는 디코더(`decode_lane_action_receipt`, `patchbay_addon_chain.ml:353`), Lane 이 상태 이름을 쓰고 다시 읽는 표 둘(`lib/lane_addon/lane_addon_action.ml:10~11`, `:45~48`). 뽑은 코드가 아니다. 상태를 잘못 옮기면 표를 바꾸지 않고도 판정이 바뀐다(전제 A12). 타입을 보고 고르는 쪽(장부 쪽 함수 여덟과 Lane 이 쓰는 표)은 빠뜨린 갈래를 컴파일러가 잡는다. 이름을 읽는 표 둘은 문자열을 견준다. 이름 하나를 빠뜨려도 컴파일되고, 그 이름을 읽을 때 오류가 난다(`lib/lane_addon/lane_addon_action.ml:48`, `patchbay_addon_chain.ml:449`). 빠뜨린 이름과 잘못 이은 갈래는 시험이 잡아야 한다. 지금 시험이 보는 범위는 A12 에 적었다.
+- 장부 쪽에서 타입을 옮기는 함수 여섯(`law_outcome`, `outcome_of_law`, `law_phase`, `phase_of_law`, `law_worker`, `law_reading`), 표의 답을 장부에 쓰거나 driver 가 쓰는 꼴로 바꾸는 함수 셋(`write_step`, `settlement_of`, `owed_step`), Lane 영수증을 읽는 디코더(`decode_lane_action_receipt`, `patchbay_addon_chain.ml:353`), Lane 이 상태 이름을 쓰고 다시 읽는 표 둘(`lib/lane_addon/lane_addon_action.ml:10~11`, `:45~48`). 뽑은 코드가 아니다. 상태를 잘못 옮기면 표를 바꾸지 않고도 판정이 바뀐다(전제 A12). 타입을 보고 고르는 쪽(장부 쪽 함수 아홉과 Lane 이 쓰는 표)은 빠뜨린 갈래를 컴파일러가 잡는다. 이름을 읽는 표 둘은 문자열을 견준다. 이름 하나를 빠뜨려도 컴파일되고, 그 이름을 읽을 때 오류가 난다(`lib/lane_addon/lane_addon_action.ml:48`, `patchbay_addon_chain.ml:449`). 빠뜨린 이름과 잘못 이은 갈래는 시험이 잡아야 한다. 지금 시험이 보는 범위는 A12 에 적었다.
+- Lane 이 영수증과 인스턴스의 기록을 읽어 세 갈래로 답하는 코드(`retained_action`)와, 호스트가 그 답을 장부의 값으로 옮기는 코드(`Patchbay_addon_host.lane` 의 `action_status`). 지우는 순서와 읽는 순서는 전제 A7 이다.
 - 표에 없는 입력 검사. `abort_before_worker` 가 빈 사유를 거절하는 검사가 그렇다(`patchbay_addon_chain.ml:888`).
 
 닫지 않는 것.
@@ -530,16 +589,16 @@ Lane 의 상태와 패키지 답은 뽑은 타입과 생성자가 같다(`lib/la
 | 층 | 바꾸는 것 | 닫는 것 | 확인 |
 |---|---|---|---|
 | 1 | 증명 두 묶음과 이은 정리, 뽑은 모듈 둘, 장부 쪽 모듈의 `dune`, 증명 문서의 표 둘. 제품은 아직 부르지 않는다 | 없다. 규칙을 한 곳에 적는다 | PR 의 Rocq 검증이 두 묶음을 포함해 통과한다. 묶음 사이 보고서를 손으로 돌려 두 묶음이 이어지는지 본다. `type-check` 통과 |
-| 2 | §5.2 를 재현하는 시험. 재현되면 고치고 전제 A7 을 정리로 바꾼다. §5.3 은 남은 진입점의 도메인을 읽어 확인하고, 다른 도메인에서 부르는 곳이 있으면 고친다 | 돈 요청이 「워커에 닿지 않음」으로 적히는 경우 | 새 시험이 고치기 전에 실패하고 고친 뒤 통과한다 |
+| 2 | §5.2 를 재현하는 시험과 고침. Lane 의 읽기가 세 갈래로 답하고, 지우는 쪽은 기록을 지우지 못한 인스턴스의 폴더를 남긴다. 표의 `read` 와 이은 모델을 거기에 맞춘다. 전제 A7 은 지우는 순서와 읽는 순서로 좁히고, 그 순서에서 J3 을 다시 증명한다. §5.3 은 남은 진입점의 도메인을 읽었고 고칠 곳을 찾지 못했다 | 돈 요청이 「워커에 닿지 않음」으로 적히는 경우 | 새 시험이 고치기 전에 실패하고 고친 뒤 통과한다. PR 의 Rocq 검증과 `type-check` 통과 |
 | 3 | 패치베이 장부가 뽑은 함수를 부른다. driver 의 `advance` 는 Lane 을 읽은 값을 `read` 에 넘긴다(§4.1). 장부 라이브러리의 `libraries` 에 뽑은 모듈의 라이브러리를 더한다 | 장부 판정이 증명 없이 바뀌는 일 | `type-check` 통과. 기존 장부 시험이 그대로 통과. 장부 파일의 네 함수(`settle_from_worker_state`, `abort_before_worker`, `mark_emitted`, `owed_step`)에 다음 단계를 고르는 `match` 가 남지 않는다. driver 의 `advance` 에 영수증이 없을 때 적을 결과를 고르는 갈래가 남지 않는다 |
 | 4 | Lane 영수증이 뽑은 함수를 부른다(§4.2) | 영수증 판정이 증명 없이 바뀌는 일 | `type-check` 통과. 기존 Lane 시험이 그대로 통과. Lane 의 상태 타입과 패키지 답 타입이 `.ml` 과 `.mli` 에서 뽑은 타입을 다시 내보낸다. 네 함수에서 상태를 손으로 적는 곳이 15곳에서 첫 `Queued` 하나로 준다. `state` 칸을 쓰는 식도 열한 곳에서 그 하나로 준다. 영수증을 바꾸는 열한 자리에서 `detail`·`executor`·`result` 를 채우는 식이 그대로이고, 사유 문자열 13개가 문자열 리터럴로 한 번씩 남는다. 자리마다 표에 넣는 값이 저장을 확인한 상태이고, 닿지 않는 `None` 갈래가 오류로 남는다(§4.2, §4.3) |
 
 - 1층은 증명 문서의 표 둘에 줄을 더한다. 묶음 표(`proofs/README.md`)는 사용처 칸에 부르는 곳이 아직 없다고 적는다. 3층과 4층이 그 칸을 채운다. 묶음 사이 표(`proofs/COMPOSITION.md`)는 이은 정리 하나와, 그 가정을 견줄 제품 코드를 적는다.
 - 뽑은 모듈 둘은 두는 자리가 다르다. 장부 라이브러리 `masc.patchbay_addon` 은 큰 라이브러리 `masc` 밖에 있고, `masc` 가 그것에 기댄다(`lib/patchbay_addon/dune:11~18`, `lib/dune` 의 `libraries` 목록). 장부 쪽 모듈을 `masc` 안에 두면 장부가 부를 수 없다. 그래서 `lib/patchbay_loop_laws/dune` 과 같은 모양의 따로 라이브러리로 두고, 3층에서 장부의 `libraries` 에 더한다(`lib/patchbay_addon/dune:18`). Lane 코드는 `masc` 안에 있다. Lane 쪽 모듈을 `lib/lane_addon/` 에 뽑으면 고칠 `dune` 이 없다. `lib/librarian` 에 뽑는 묶음들이 그렇게 한다(`proofs/suites.tsv`). 실험 나무는 두 모듈을 `dune` 없는 폴더 둘에 뽑았다.
-- 넣은 순서는 1층, 3층이다. 3층을 2층보다 먼저 넣었다. 1층이 넣은 장부 쪽 모델은 제품이 부르기 전까지 손으로 맞춘 사본이었다(§7). 3층은 2층에 기대지 않는다.
-- 2층은 1층에 기대지 않는다. 재현되지 않으면 전제를 지키는 코드를 찾아 §3.5 에 적고 닫는다. 아직 시작하지 않았다.
-- 2층의 시험은 설정 패스가 두 번 돌거나, 서버가 멈추기 전에 더 새 인스턴스가 이미 있어야 재현한다. 시작 뒤 첫 패스는 앞 서버의 가장 새 인스턴스를 지우지 않는다(§5.2).
-- 3층과 4층은 동작을 바꾸지 않는다. 그래서 새 시험을 쓰지 않는다.
+- 넣은 순서는 1층, 3층, 2층이다. 3층을 2층보다 먼저 넣었다. 1층이 넣은 장부 쪽 모델은 제품이 부르기 전까지 손으로 맞춘 사본이었다(§7). 3층은 2층에 기대지 않는다.
+- 2층은 §8.2 의 1번으로 고쳤다. 3층 뒤에 넣었으니 장부의 판정은 표의 `read` 를 고쳐서 바꿨다.
+- 2층의 시험은 선언을 껐다 켜서 revision 이 같은 새 인스턴스를 붙이고, 설정 패스를 더 돌려 옛 인스턴스의 기록을 지운다. 장부를 Act 를 보내기 전의 단계로 되돌리는 일은 시험이 손으로 한다(§5.2).
+- 3층과 4층은 동작을 바꾸지 않는다. 그래서 새 시험을 쓰지 않는다. 2층은 동작을 바꾼다. 시험 넷을 더했다. Lane 과 설정 패스를 돌리는 시험 하나, 못 읽은 기록이 읽기를 오류로 끝내는지 보는 Lane 시험 하나, 가짜 Lane 을 쓰는 장부 시험 둘이다. 넷 다 통과한다. 첫 시험이 고치기 전 커밋에서 실패하는 것도 봤다(§5.2).
 - 4층의 확인이 세는 15곳은 네 함수가 영수증의 상태가 될 생성자를 식으로 적은 곳이다(1306, 1310, 1318, 1389, 1392, 1412, 1415, 1436~1438, 1448, 5161, 5163, 5253, 5258). 표에 넣는 저장된 상태를 적은 곳은 세지 않는다.
 - 생성자 없이 `state` 칸을 쓰는 식은 그 15곳에 들지 않는다. 그래서 따로 센다. 지금 네 함수에서 `state` 칸을 쓰는 식은 열한 곳이다(1292, 1389, 1392, 1412, 1415, 1442, 1448, 5161, 5163, 5253, 5258). 영수증을 바꾸는 열한 자리(§4.2)와는 다른 것을 센 수다. 4층 뒤에는 새 영수증의 하나(5253)만 남고, `move` 안에 하나가 생긴다.
 - 사유 문자열 13개는 지금 `lane_addon_runtime.ml` 에 문자열 리터럴로 한 번씩 있다. 줄을 찾아 세면 `action result persistence failed: ` 가 두 줄에 나온다(1446, 1447). 1447 은 앞에 `; ` 가 붙은 다른 리터럴이다.
@@ -548,11 +607,12 @@ Lane 의 상태와 패키지 답은 뽑은 타입과 생성자가 같다(`lib/la
 ## 7. 대가와 위험
 
 - 이 길의 규칙을 바꾸려면 증명도 같이 고쳐야 한다. 생긴 뒤 엿새 동안 커밋 9개가 고친 길이다.
-- 제품이 부르지 않는 모델은 손으로 맞춘 사본으로 남아 낡는다. 장부 쪽 모델은 3층부터 제품이 부른다. Lane 쪽 모델은 4층을 넣기 전까지 그런 사본이다. 4층을 넣지 않으면 이은 정리 아홉 개는 손으로 맞춘 Lane 모델 위의 정리로 남는다.
-- 3층과 4층은 지금 보이는 고장을 고치지 않는다. 이득은 앞으로의 변경뿐이다(§5.4). 2층에서 재현되지 않으면 이 RFC 가 고치는 고장은 없다.
+- 제품이 부르지 않는 모델은 손으로 맞춘 사본으로 남아 낡는다. 장부 쪽 모델은 3층부터 제품이 부른다. Lane 쪽 모델은 4층을 넣기 전까지 그런 사본이다. 4층을 넣지 않으면 이은 정리 열한 개는 손으로 맞춘 Lane 모델 위의 정리로 남는다.
+- 3층과 4층은 지금 보이는 고장을 고치지 않는다. 이득은 앞으로의 변경뿐이다(§5.4). 이 RFC 가 고치는 고장은 2층의 하나다. 코드를 읽어 찾았고, 운영에서 생겼다는 보고는 없다(§5.2). Keeper 를 쓰는 사람에게 평소에 달라지는 것은 없다. 운영자가 장부에서 읽는 사유가 달라진다.
 - 전제(§3.5)가 틀리면 증명이 통과해도 어긋난다.
-- 4층 뒤에도 손으로 맞추는 것이 남는다. 이은 모델(`Composition.v` 의 움직임 일곱)과 전제 표다. 제품이 부르는 것은 표 둘의 함수이고, 이은 모델은 제품이 부르지 않는다. driver 나 Lane 의 순서를 바꾸면 이은 모델과 전제 표를 손으로 다시 맞춰야 한다.
-- 뽑은 모듈 둘, 장부 쪽 모듈의 `dune` 하나, 장부 쪽에서 타입을 옮기는 함수 다섯이 는다. Lane 은 하던 요청마다 저장을 확인한 상태를 하나 더 든다(§4.2).
+- 4층 뒤에도 손으로 맞추는 것이 남는다. 이은 모델(`Composition.v` 의 움직임 열하나)과 전제 표다. 제품이 부르는 것은 표 둘의 함수이고, 이은 모델은 제품이 부르지 않는다. driver 나 Lane 의 순서를 바꾸면 이은 모델과 전제 표를 손으로 다시 맞춰야 한다.
+- 뽑은 모듈 둘, 장부 쪽 모듈의 `dune` 하나, 장부 쪽에서 타입을 옮기는 함수 여섯이 는다. Lane 은 하던 요청마다 저장을 확인한 상태를 하나 더 든다(§4.2).
+- 2층 뒤로 기록이 없는 인스턴스의 요청은 워커에 닿지 않았어도 「결과 모름」으로 닫힌다(§5.2). 다시 보내지 않는 것은 같다.
 - 1층은 Rocq 검증에 두 묶음을 더한다(로컬에서 12초, §3.4). 그 workflow 는 15분에 끊긴다(`.github/workflows/rocq-proofs.yml:29`). 최근 성공한 여섯 번은 9.4~11.6분이 걸렸다(2026-12-17 UTC, 기다린 시간 포함).
 
 ## 8. 열린 질문
@@ -573,14 +633,14 @@ Lane 의 상태와 패키지 답은 뽑은 타입과 생성자가 같다(`lib/la
 - 틀로 빼면 세 묶음이 한 정의에 묶인다. 한 파일의 규칙을 바꿀 때 나머지 둘의 증명도 다시 돌려야 한다.
 - Fusion 영수증을 증명하면서 같은 정리를 세 번째로 쓰게 되면 그때 뺀다.
 
-### 8.2 2층에서 재현되면 어떻게 고칠까
+### 8.2 지워진 기록을 어떻게 다룰까
 
-후보는 둘이다.
+2층에서 1번으로 고쳤다(§5.2). 후보는 둘이었다.
 
-1. 읽기가 세 갈래로 답한다. 「영수증 있음」, 「이 인스턴스에 그런 요청 없음」, 「이 인스턴스의 기록이 지워짐」. 장부는 세 번째를 늘 「결과 모름」으로 적는다. 지우는 쪽은 바인딩을 먼저 지우니(`lane_addon_runtime.ml:4127` 의 주석) 바인딩이 남아 있는지로 가를 수 있다. 그러려면 두 가지를 같이 고친다. 지금은 바인딩을 지우지 못해도 폴더를 지운다(`lane_addon_runtime.ml:4144~4149`). 바인딩을 지우지 못한 인스턴스의 폴더는 남긴다. 읽는 쪽은 영수증을 먼저 보고 바인딩을 나중에 본다. 새 저장 상태도 Gate 도 없다. 「워커에 닿지 않음」이 거짓이 되는 경우가 없어진다. 신호를 잃는 경우는 남는다.
+1. 읽기가 세 갈래로 답한다. 「영수증 있음」, 「이 인스턴스에 그런 요청 없음」, 「이 인스턴스의 기록이 지워짐」. 장부는 세 번째를 늘 「결과 모름」으로 적는다. 지우는 쪽은 바인딩을 먼저 지우니(`lane_addon_runtime.ml:4127` 의 주석) 바인딩이 남아 있는지로 가를 수 있다. 그러려면 두 가지를 같이 고친다. 고치기 전에는 바인딩을 지우지 못해도 폴더를 지웠다(`lane_addon_runtime.ml:4144~4149`). 바인딩을 지우지 못한 인스턴스의 폴더는 남긴다. 읽는 쪽은 영수증을 먼저 보고 바인딩을 나중에 본다. 새 저장 상태도 Gate 도 없다. 「워커에 닿지 않음」이 거짓이 되는 경우는 둘이 남는다. 지워진 기록이 다시 쓰이는 길(전제 A14)과, 설치 전 검사가 지우라고 한 영수증이다(전제 A7). 신호를 잃는 경우는 남는다.
 2. 지우는 쪽이 기다린다. 열린 장부가 가리키는 인스턴스의 영수증 폴더는 지우지 않는다. Lane 은 패치베이를 직접 알 수 없으니 콜백으로 묻는다. 두 경우가 모두 없어진다. 대신 Lane 의 정리가 패치베이 상태에 묶인다.
 
-권고는 1번부터다. 신호를 잃는 경우가 실제로 문제면 2번을 더한다.
+2번은 넣지 않았다. 신호를 잃는 경우가 실제로 문제면 그때 더한다.
 
 ### 8.3 작성자가 자기 플러그인을 미리 돌려 보는 검사기
 

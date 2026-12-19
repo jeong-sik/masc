@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -7,7 +7,9 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { ConnectorTimeline } from './connector-timeline'
 import { connectorCalls, type TimelineCall, type TimelineSource } from './connector-timeline-model'
 import { timelinePageReader } from './connector-timeline-read'
+import { useTimelinePreferences } from './connector-timeline-preferences'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
+import { viewportWidth } from '../../shell/shell-state'
 
 function openRow(output: unknown, execution = 'first', tool = 'github_get_pr_info') {
   const entry = {
@@ -245,5 +247,37 @@ describe('Timeline output provenance', () => {
     const view = openRow('{}', '', 'slack_add_reaction')
     expect(view.getByText(/호출 기록 미리보기/)).toBeTruthy()
     expect(view.queryByText(/빈 응답/)).toBeNull()
+  })
+})
+
+describe('Timeline on a phone', () => {
+  afterEach(() => { cleanup() })
+
+  it('opens with its filters folded, unless a link or a saved filter picked something to show', async () => {
+    const width = viewportWidth.value
+    const key = 'ct-phone-test'
+    const Saved = () => html`<${ConnectorTimeline} sources=${[]} rows=${[]} renderResult=${() => null}
+      preferences=${useTimelinePreferences(key)} />`
+    const folded = (target?: { kind: 'receipt'; id: string }, saved = false) => {
+      const view = render(saved ? html`<${Saved} />`
+        : html`<${ConnectorTimeline} sources=${[]} rows=${[]} renderResult=${() => null} target=${target} />`)
+      const value = view.container.querySelector('.ct-view')?.getAttribute('data-focused')
+      cleanup()
+      return value
+    }
+    try {
+      viewportWidth.value = 428
+      expect(folded()).toBe('true')
+      expect(folded({ kind: 'receipt', id: 'r1' })).toBe('false')
+      window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'all', filters: {} }))
+      expect(folded(undefined, true)).toBe('true')
+      window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'all', filters: { flow: 'tool' } }))
+      expect(folded(undefined, true)).toBe('false')
+      await act(async () => { viewportWidth.value = 1024 })
+      expect(folded()).toBe('false')
+    } finally {
+      window.localStorage.removeItem(key)
+      await act(async () => { viewportWidth.value = width })
+    }
   })
 })

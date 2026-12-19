@@ -179,6 +179,159 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     expect(loginUrls).toEqual(['/api/v1/setup/host-accounts/login?auth_hints=1'])
   })
 
+  it('adds a new Claude Code account: one button signs in, then the chosen models are declared', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-add-account' })
+    const loginBodies: unknown[] = []
+    const addBodies: unknown[] = []
+    let modelReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/setup/host-accounts/login') && init?.method === 'POST') {
+        loginBodies.push(JSON.parse(String(init.body)))
+        const events = [
+          `event: started\ndata: ${JSON.stringify({ login_id: 'add-login-1', integration_id: 'claude-code', status: 'running' })}\n\n`,
+          `event: complete\ndata: ${JSON.stringify({ login_id: 'add-login-1', integration_id: 'claude-code', status: 'complete', authentication: 'authenticated', account_ref: 'ref-1' })}\n\n`,
+        ]
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const event of events) controller.enqueue(new TextEncoder().encode(event))
+            controller.close()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url === '/api/v1/setup/host-accounts/models/claude-code') {
+        modelReads += 1
+        if (modelReads === 1) return jsonResponse({ error: 'model catalog unavailable' }, 503)
+        return jsonResponse({
+          integration_id: 'claude-code',
+          account_availability_verified: false,
+          models: [
+            { id: 'claude-opus-5-5', max_context: 1_000_000, supports_image_input: true },
+            { id: 'claude-sonnet-5-5', max_context: 1_000_000, supports_image_input: null },
+          ],
+        })
+      }
+      if (url === '/api/v1/setup/host-accounts/add' && init?.method === 'POST') {
+        addBodies.push(JSON.parse(String(init.body)))
+        return jsonResponse({ ok: true, provider_id: 'claude_code_1a2b3c4d', runtime_ids: ['claude_code_1a2b3c4d.claude-sonnet-5-5_aa'], commit: {} })
+      }
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory([
+          gqlIntegration('openai', 'OpenAI'),
+          { ...gqlIntegration('claude-code', 'Claude Code', { setupSupport: 'NEW_CONNECTION' }), protocol: 'claude-code', origin: 'MASC_INTEGRATION', enabled: null },
+        ]))
+      }
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const onSaved = vi.fn()
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
+    const addButton = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-account-new-claude-code"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    expect(container.querySelector('[data-testid="host-account-new-openai"]')).toBeNull()
+    addButton.click()
+
+    // A failed catalog read keeps the signed-in login: reading again offers
+    // the same login's models, and no second login can replace it meanwhile.
+    const retry = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-account-models-retry"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    expect(addButton.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-claude-code"]')?.disabled).toBe(true)
+    buttons(container).find((b) => b.textContent?.trim() === '+ API 키 등록')!.click()
+    const keyFormLogin = await vi.waitFor(() => {
+      const btn = buttons(container).find((b) => b.textContent?.trim() === 'CLI OAuth 로그인 시작')
+      expect(btn).toBeDefined()
+      return btn!
+    })
+    expect(keyFormLogin.disabled).toBe(true)
+    retry.click()
+
+    const picker = await vi.waitFor(() => {
+      const group = container.querySelector<HTMLElement>('[data-testid="host-account-models"]')
+      expect(group?.querySelectorAll('input[type="checkbox"]').length).toBe(2)
+      return group!
+    })
+    expect(loginBodies).toEqual([{ integration_id: 'claude-code' }])
+    const add = picker.querySelector<HTMLButtonElement>('[data-testid="host-account-add"]')!
+    expect(add.disabled).toBe(true)
+    fireEvent.click(picker.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!)
+    await vi.waitFor(() => expect(add.disabled).toBe(false))
+    add.click()
+
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-account-models"]')).toBeNull())
+    expect(addBodies).toEqual([{ login_id: 'add-login-1', models: ['claude-sonnet-5-5'] }])
+    expect(onSaved).toHaveBeenCalled()
+    expect(modelReads).toBe(2)
+    expect(loginBodies).toHaveLength(1)
+  })
+
+  it('offers the models of a login the receipt read finds complete after the stream dropped', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-add-account' })
+    let modelReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/setup/host-accounts/login') && init?.method === 'POST') {
+        const started = `event: started\ndata: ${JSON.stringify({ login_id: 'add-login-2', integration_id: 'codex', status: 'running' })}\n\n`
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(started))
+            controller.close()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url === '/api/v1/setup/host-accounts/login/add-login-2') {
+        return jsonResponse({ login_id: 'add-login-2', integration_id: 'codex', status: 'complete', authentication: 'authenticated', account_ref: 'ref-2' })
+      }
+      if (url === '/api/v1/setup/host-accounts/models/codex') {
+        modelReads += 1
+        return jsonResponse({
+          integration_id: 'codex',
+          account_availability_verified: false,
+          models: [{ id: 'gpt-6.1-sol', max_context: 500_000, supports_image_input: true }],
+        })
+      }
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory([
+          { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', enabled: null },
+        ]))
+      }
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
+    const addButton = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-account-new-codex"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    addButton.click()
+    const refresh = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="setup-login-panel"] [data-label="영수증 상태 새로고침"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    expect(container.querySelector('[data-testid="host-account-models"]')).toBeNull()
+    refresh.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="host-account-models"]')?.querySelectorAll('input[type="checkbox"]').length).toBe(1)
+    })
+    refresh.click()
+    await flushUi()
+    expect(modelReads).toBe(1)
+  })
+
   it('surfaces a malformed Query.setupInventory payload as an alert instead of an empty inventory', async () => {
     let integrations: unknown = 'oops'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

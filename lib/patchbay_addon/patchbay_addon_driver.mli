@@ -28,9 +28,9 @@ type lane =
   ; action_status :
       instance_id:string ->
       request_id:string ->
-      (Yojson.Safe.t option, string) result
-      (** The worker's receipt JSON for one request, [None] when that instance
-          holds no such request. *)
+      (Yojson.Safe.t Patchbay_addon_chain.lane_reading, string) result
+      (** What the Lane's store shows for one request under one instance:
+          the receipt JSON when it holds one. *)
   }
 
 (** One [Trigger_addon_act] effect. [request_id] is the engine's. *)
@@ -107,9 +107,11 @@ val dispatch :
 (** Moves the receipt of [request_id] as far as the worker's current answer
     allows. [Ok None] when no receipt exists.
 
-    A worker that holds no such request closes the receipt as aborted: before
-    the worker answered, because the request never reached it; after, because
-    its outcome can no longer be read. Neither is sent again. *)
+    A Lane that holds no receipt for the request closes the chain receipt
+    as aborted, and the request is not sent again. Before the worker
+    answered, the request never reached it when the instance's record is on
+    disk, and its outcome is unknown when that record is gone too. After
+    the worker answered, its outcome can no longer be read. *)
 val advance_request :
   masc_dir:string ->
   now:float ->

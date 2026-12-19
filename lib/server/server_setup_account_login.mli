@@ -14,16 +14,19 @@ type person =
 type owner =
   | Operator of { actor : string }
       (** Single-user: the caller passed [CanAdmin], and [actor] is its agent
-          name. The home goes under the workspace's official-clients
-          directory, and a confirmed login publishes the account to the setup
-          registry. *)
+          name. A login through a provider runtime.toml declares signs in to
+          the [account-home] that provider declares; one that declares none is
+          refused. A login through a client row of the setup inventory, which
+          no provider declares, makes a new home under the workspace's
+          official-clients directory. A confirmed login publishes the account
+          to the setup registry. *)
   | Person of person
       (** Multi-account: the caller passed [Manage_own_provider] as [user_id]
           (plan D1-4). The home goes under [accounts/<namespace>] of the
           workspace's masc directory, and a confirmed login links the account,
           whose id is the login id, to [user_id] in the authorization log. A
-          person always makes a new account: [account_ref] is refused. A
-          person logs in only where {!Person_login_target.person_target} allows. *)
+          person always makes a new account. A person logs in only where
+          {!Person_login_target.person_target} allows. *)
 
 (** The CORS headers of the event stream that {!start} answers. A person's
     stream has none: the page of the account server reads it from the same
@@ -43,9 +46,10 @@ val sign_in_browser : owner -> (Runtime_setup_login_client.browser, string) resu
 
 val start : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
-(** Starts the account login stream. [auth_hints=1] in the start request
-    opts into [auth_url] and [device_code] events. The default stream retains
-    the original set of events for existing clients. *)
+(** Starts the account login stream. The body is [integration_id] and an
+    optional [terminal_size]. [auth_hints=1] in the start request opts into
+    [auth_url] and [device_code] events. The default stream retains the
+    original set of events for existing clients. *)
 
 val control : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
@@ -169,10 +173,16 @@ val key_account_home_kind_at
   -> Runtime_key_account_files.home_kind
 
 module For_testing : sig
+  val account_of
+    :  owner
+    -> Runtime_schema.config
+    -> integration_id:string
+    -> Runtime_setup_login_client.client
+    -> (Runtime_setup_login_client.account, string) result
+
   val initial_account_for_login
     :  owner
     -> Runtime_setup_login_client.client
-    -> Runtime_setup_accounts.reference option
     -> base_path:string
     -> integration_id:string
     -> cli_path:string

@@ -19,6 +19,17 @@ val install_published_shell_reader :
 val read : light:bool -> Workspace.config -> snapshot
 (** Read the workspace's dashboard shell snapshot. *)
 
+type answers
+(** What [Query.dashboardShell] answers from one Shell publication, with and
+    without [light], less the time the build stamped on it. A member of the
+    published JSON the query does not answer, such as the runtime resolution
+    and its open file counts, is no part of it. *)
+
+val answers :
+  config:Workspace.config -> shell:Yojson.Safe.t -> shell_light:Yojson.Safe.t -> answers
+
+val equal_answers : answers -> answers -> bool
+
 val make_field :
   authorize:('ctx -> (Workspace.config, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field

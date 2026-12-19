@@ -545,6 +545,16 @@
   flex-shrink: 0;
 }
 
+/* A phone's drawer is the whole screen wide, whatever width a wider screen saved, so it
+   has no width to drag or widen; its close button is 44px wide. */
+.ap-shell[data-mobile="true"] .qpeek[data-resizable="true"] {
+  width: 100vw;
+}
+
+.ap-shell[data-mobile="true"] .qpeek-actions > button {
+  min-width: var(--mobile-touch-target-min);
+}
+
 .qpeek-body {
   flex: 1 1 auto;
   overflow-y: auto;

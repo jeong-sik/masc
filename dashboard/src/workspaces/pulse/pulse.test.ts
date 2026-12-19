@@ -1056,7 +1056,7 @@ describe('PulseWorkspace DOM Integration', () => {
     }
     await waitFor(() => expectLists('first'))
 
-    const attention = getByRole('region', { name: '주의 필요 대기열' })
+    const attention = getByRole('region', { name: '주의할 일' })
     const activeKeepers = container.querySelector('[data-kpi-id="active_keepers"]')
     await waitFor(() => expect(attention.textContent).toContain('처리가 필요한 대기 항목이 없습니다.'))
 
@@ -1257,7 +1257,7 @@ describe('PulseWorkspace DOM Integration', () => {
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
-      const attn = view.container.querySelector('section[aria-label="주의 필요 대기열"]')
+      const attn = view.container.querySelector('section[aria-label="주의할 일"]')
       expect(attn?.textContent).toContain('1건 · 일부 미확인')
       expect(attn?.textContent).toContain('provider 429')
       expect(attn?.querySelector('[data-attention-unchecked="true"]')).not.toBeNull()
@@ -1531,7 +1531,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(row?.querySelector('.pulse-attn-title')?.textContent?.trim()).toBe('답 없는 반려 · Task 2개')
     // The row asks nobody for a decision: it is not a warning, and alone it does not turn the queue's pill to one.
     expect(row?.getAttribute('data-sev')).toBe('info')
-    const pill = [...view.container.querySelectorAll<HTMLElement>('[aria-label="주의 필요 대기열"] .pulse-pill')]
+    const pill = [...view.container.querySelectorAll<HTMLElement>('[aria-label="주의할 일"] .pulse-pill')]
       .find((each) => each.textContent?.trim() === '1건')
     expect(pill?.getAttribute('data-tone')).toBe('info')
     expect(row?.querySelector('[data-testid="pulse-attn-age"]')?.textContent?.trim()).toBe('2h')
@@ -1754,7 +1754,7 @@ describe('PulseWorkspace DOM Integration', () => {
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     const late = (): string | undefined =>
-      [...view.container.querySelectorAll<HTMLElement>('[aria-label="주의 필요 대기열"] .pulse-pill')]
+      [...view.container.querySelectorAll<HTMLElement>('[aria-label="주의할 일"] .pulse-pill')]
         .find((pill) => pill.textContent?.trim() === '지연됨')?.dataset.stale
     await waitFor(() => expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).not.toBeNull())
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

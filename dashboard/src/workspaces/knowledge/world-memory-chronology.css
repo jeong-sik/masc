@@ -376,7 +376,6 @@
 
 @container (max-width: 470px) {
   .wc-axis { --wc-time-label: 3.85rem; }
-  .wc-axis-labels { font-size: 0.66rem; }
   .wc-entry {
     --wc-time-col: 3.45rem;
     grid-template-columns: var(--wc-time-col) minmax(0, 1fr);

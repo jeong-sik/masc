@@ -9,7 +9,10 @@
  * - A key goes to POST /api/v1/setup/credential with the runtime.toml
  *   source_revision read from `Query.runtimeConfigRaw`: a save without
  *   that revision is refused here, never sent with a made-up one.
- * - A CLI login streams /api/v1/setup/host-accounts/login*.
+ * - A CLI login streams /api/v1/setup/host-accounts/login*. A login through
+ *   the Codex or Claude Code client row makes a new account; once it signs
+ *   in, the operator picks its models and /api/v1/setup/host-accounts/add
+ *   declares it in runtime.toml.
  *
  * A member's own subscriptions are in Account → 제공자 계정.
  */
@@ -37,6 +40,8 @@ import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { HostKeyForm, type HostKeyFormValue } from './host-key-form'
+import { HostAccountModels } from './host-account-models'
+import { addsAccount, useAccountAddition } from './host-account-addition'
 
 const hostProvidersPanelRuntimeConfigRawQuery = graphql`
   query HostProvidersPanelRuntimeConfigRawQuery {
@@ -51,6 +56,10 @@ const WATCHED_TOPICS: ReadonlySet<string> = new Set(['setup_inventory', 'config'
  *  the client reports, or why the login file was not read. */
 export function accountLine(row: SetupAccountEmail | undefined): string | null {
   return formatAccountEmailEntry(row)
+}
+
+function integrationsOf(observed: ReturnType<typeof readSetupInventory>): readonly SetupIntegration[] {
+  return observed.kind === 'value' && Array.isArray(observed.data.integrations) ? observed.data.integrations : []
 }
 
 interface SourceRevision {
@@ -171,13 +180,25 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     reloadSourceRevision()
   })
 
+  const addition = useAccountAddition({
+    onFailure: setBanner,
+    onClearFailure: () => setBanner(null),
+    onChanged: () => {
+      void loadSetupInventory('manual')
+      reloadSourceRevision()
+      onSaved()
+    },
+  })
+
   const login = useProviderLogin({
     scope: 'host',
     allowed: canAccessAdmin,
     onFailure: setBanner,
     onClearFailure: () => setBanner(null),
-    onComplete: () => {
+    onComplete: (integrationId, _accountRef, loginId) => {
       void loadSetupInventory('manual')
+      const row = integrationsOf(inventoryObs).find((integ) => integ.id === integrationId)
+      if (row !== undefined && addsAccount(row) && loginId !== '') void addition.offer(row, loginId)
     },
   })
 
@@ -237,8 +258,8 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
 
   if (!canAccessAdmin(session)) return null
 
-  const integrations: readonly SetupIntegration[] =
-    inventoryObs.kind === 'value' && Array.isArray(inventoryObs.data.integrations) ? inventoryObs.data.integrations : []
+  const integrations = integrationsOf(inventoryObs)
+  const addRows = integrations.filter(addsAccount)
   const accountEmails = new Map<string, SetupAccountEmail>(
     inventoryObs.kind === 'value' && Array.isArray(inventoryObs.data.account_emails)
       ? inventoryObs.data.account_emails.map((row) => [row.integration_id, row] as const)
@@ -246,20 +267,36 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   )
   const enabledCount = integrations.filter((i) => i.enabled !== false).length
   const anyBusy = saving || login.busy !== null
+  // One signed-in account waits for its models at a time: no login starts
+  // until its picker closes, since a login through a client row would replace
+  // it and leave its account folder unused.
+  const addingAccount = addition.value !== null
+  const startLogin = (integrationId: string) => {
+    if (addingAccount) return
+    void login.start(integrationId)
+  }
 
   return html`
     <section className="wka-card" data-testid="host-provider-inventory-section" aria-label="호스트 제공자" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
       <div className="wka-h">
         <h3>호스트 제공자 (${integrations.length}개 · 활성 ${enabledCount})</h3>
-        <button
-          type="button"
-          className="btn-primary"
-          ref=${register}
-          disabled=${saving}
-          onClick=${(e: SyntheticEvent<HTMLButtonElement>) => openKeyForm(e.currentTarget, integrations[0]?.id ?? 'openai')}
-        >
-          + API 키 등록
-        </button>
+        <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+          ${addRows.map((row) => html`
+            <button type="button" className="btn-ghost" key=${row.id} data-testid=${`host-account-new-${row.id}`}
+              disabled=${anyBusy || addingAccount} onClick=${() => startLogin(row.id)}>
+              + ${row.display_name} 계정
+            </button>
+          `)}
+          <button
+            type="button"
+            className="btn-primary"
+            ref=${register}
+            disabled=${saving}
+            onClick=${(e: SyntheticEvent<HTMLButtonElement>) => openKeyForm(e.currentTarget, integrations[0]?.id ?? 'openai')}
+          >
+            + API 키 등록
+          </button>
+        </div>
       </div>
       <p style=${{ margin: 0, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
         이 서버의 모든 Keeper lane 이 쓰는 키와 CLI 로그인이에요. 내 구독은 Account → 제공자 계정에서 이어요.
@@ -271,17 +308,21 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
         <${HostKeyForm}
           value=${keyForm}
           saving=${saving}
-          loginDisabled=${anyBusy}
+          loginDisabled=${anyBusy || addingAccount}
           onProvider=${(providerId: string) => setKeyForm((prev) => (prev ? { ...prev, providerId } : prev))}
           onSecret=${(secret: string) => setKeyForm((prev) => (prev ? { ...prev, secret } : prev))}
           onClose=${closeKeyForm}
           onSubmit=${saveKey}
-          onLogin=${(providerId: string) => void login.start(providerId)}
+          onLogin=${startLogin}
         />
       `}
 
       ${login.receipt !== null && html`
         <${LoginPanel} login=${login} receipt=${login.receipt} onFailure=${setBanner} onVerify=${null} />
+      `}
+
+      ${addition.value !== null && html`
+        <${HostAccountModels} value=${addition.value} onToggle=${addition.toggle} onAdd=${() => void addition.add()} onRetry=${() => void addition.retry()} onClose=${addition.close} />
       `}
 
       ${inventoryObs.kind === 'failed' && html`
@@ -316,9 +357,10 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
                       disabled=${saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => openKeyForm(e.currentTarget, integ.id)}>
                       API 키
                     </button>
-                    <button type="button" className="btn-ghost" aria-label=${`CLI OAuth · ${integ.display_name} (${integ.id})`}
-                      disabled=${saving} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void login.start(integ.id)}>
-                      CLI OAuth
+                    <button type="button" className="btn-ghost"
+                      aria-label=${`${addsAccount(integ) ? '계정 추가' : 'CLI OAuth'} · ${integ.display_name} (${integ.id})`}
+                      disabled=${saving || addingAccount} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => startLogin(integ.id)}>
+                      ${addsAccount(integ) ? '계정 추가' : 'CLI OAuth'}
                     </button>
                     <button type="button" className="btn-ghost" aria-label=${`Open Config Key · ${integ.display_name} (${integ.id})`}
                       onClick=${() => onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(integ.id)}`)}>

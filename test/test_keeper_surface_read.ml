@@ -459,15 +459,15 @@ let test_known_lanes_still_read_with_bindings () =
    the Slack REST client tests; here a page becomes JSON and a ts is parsed. *)
 
 let test_thread_ts_accepts_a_slack_message_ts () =
-  match TR.thread_ts_of_string "1700000000.000100" with
+  match Slack_ts.of_string "1700000000.000100" with
   | Ok thread_ts ->
-    check string "round trip" "1700000000.000100" (TR.thread_ts_to_string thread_ts)
+    check string "round trip" "1700000000.000100" (Slack_ts.to_string thread_ts)
   | Error message -> failf "expected Ok, got %s" message
 
 let test_thread_ts_refuses_anything_else () =
   List.iter
     (fun raw ->
-      match TR.thread_ts_of_string raw with
+      match Slack_ts.of_string raw with
       | Error _ -> ()
       | Ok _ -> failf "expected %S to be refused" raw)
     [ ""
@@ -478,6 +478,9 @@ let test_thread_ts_refuses_anything_else () =
     ; "1.2.3"
     ; "abc.def"
     ; "1700000000.00010x"
+    ; "1700000000.0001"
+    ; "+1700000000.000100"
+    ; "01700000000.000100"
     ]
 
 let thread_page_body =
@@ -494,7 +497,7 @@ let writer (message : Rest.history_message) =
 let thread_result_json ~body =
   match
     ( Rest.parse_conversations_replies_response ~status:200 ~body
-    , TR.thread_ts_of_string "1700000000.000100" )
+    , Slack_ts.of_string "1700000000.000100" )
   with
   | Ok page, Ok thread_ts ->
     `Assoc
@@ -583,7 +586,7 @@ let test_thread_result_fills_writer_workspaces () =
   in
   match
     ( Rest.parse_conversations_replies_response ~status:200 ~body
-    , TR.thread_ts_of_string "1700000000.000100" )
+    , Slack_ts.of_string "1700000000.000100" )
   with
   | Ok page, Ok thread_ts ->
     let asked = ref [] in

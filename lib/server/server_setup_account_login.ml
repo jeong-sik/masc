@@ -24,18 +24,13 @@ let parse body =
   try
     match Yojson.Safe.from_string body with
     | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
-      && List.for_all (fun (key, _) -> List.mem key ["integration_id"; "account_ref"; "terminal_size"]) fields ->
-      (match List.assoc_opt "integration_id" fields, List.assoc_opt "account_ref" fields with
-       | Some (`String integration_id), reference when String.trim integration_id <> "" ->
-         let* reference = match reference with
-           | None -> Ok None
-           | Some (`String value) -> Runtime_setup_accounts.reference_of_string value
-               |> Result.map Option.some |> Result.map_error Runtime_setup_accounts.error_message
-           | Some _ -> Error "account_ref must be an account reference." in
+      && List.for_all (fun (key, _) -> List.mem key ["integration_id"; "terminal_size"]) fields ->
+      (match List.assoc_opt "integration_id" fields with
+       | Some (`String integration_id) when String.trim integration_id <> "" ->
          let* terminal_size = parse_terminal_size (List.assoc_opt "terminal_size" fields) in
-         Ok (integration_id, reference, terminal_size)
-       | _ -> Error "integration_id is required.")
-    | _ -> Error "Expected integration_id and optional account_ref and terminal_size."
+         Ok (integration_id, terminal_size)
+       | Some _ | None -> Error "integration_id is required.")
+    | _ -> Error "Expected integration_id and optional terminal_size."
   with Yojson.Json_error _ -> Error "Invalid login request."
 
 let session_status = function
@@ -103,8 +98,32 @@ let runtime_root_of ~base_path = function
 
 let person_runtime_root person ~base_path = runtime_root_of ~base_path (Person person)
 
-let person_reference_refused =
-  "In multi-account mode a login makes a new account, and account_ref is not read."
+let ambient_home_refused =
+  "This connection declares no account-home, so it uses the sign-in of the user \
+   who runs the server. That user signs in with the client at a terminal of this \
+   machine. To add an account, log in through the client's own row."
+
+(* Which account a login signs in to. An operator's login through a provider
+   runtime.toml declares is the account of that provider: the home it
+   declares, or the host store of an ACP client. A provider that declares no
+   home uses the sign-in of the server's user, which this login does not
+   change. A login through a client row of the inventory, which no provider
+   declares, makes a new account. A person always makes a new account. *)
+let account_of owner (config : Runtime_schema.config) ~integration_id client =
+  let declared =
+    List.find_opt (fun (provider : Runtime_schema.provider) ->
+      String.equal provider.id integration_id) config.providers in
+  match owner, client, declared with
+  | (Operator _ | Person _),
+    (Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp), (Some _ | None) ->
+    Ok Client.Host_store
+  | Operator _, (Client.Codex | Client.Claude), Some { Runtime_schema.account_home = Some home; _ } ->
+    Ok (Client.Declared_home home)
+  | Operator _, (Client.Codex | Client.Claude), Some { Runtime_schema.account_home = None; _ } ->
+    Error ambient_home_refused
+  | Operator _, (Client.Codex | Client.Claude), None
+  | Person _, (Client.Codex | Client.Claude), (Some _ | None) ->
+    Ok Client.New_home
 
 (* What a confirmed login leaves behind. An operator's account is published to
    the setup registry, from which setup selects it (except OS-keyring ACP
@@ -112,14 +131,14 @@ let person_reference_refused =
    [Receipt.Keyring_host]). A person's account is linked to them in the
    authorization log, and the registry, which has no owner, does not hear of
    it. *)
-let initial_account_for_login owner client reference ~base_path ~integration_id ~cli_path home =
-  match owner, client, reference with
-  | Operator _, (Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp), (None | Some _) ->
+let initial_account_for_login owner client ~base_path ~integration_id ~cli_path home =
+  match owner, client with
+  | Operator _, (Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp) ->
     Ok Receipt.Keyring_host
-  | Operator _, (Codex | Claude), (None | Some _) ->
+  | Operator _, (Codex | Claude) ->
     Client.publish ~workspace:base_path ~integration_id ~cli_path home
     |> Result.map (fun reference -> Receipt.Published reference)
-  | Person _, (Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp), (None | Some _) ->
+  | Person _, (Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp) ->
     Ok Receipt.Unselected
 ;;
 
@@ -176,7 +195,7 @@ let start ~owner ~base_path ~body request reqd =
     status, error_message error
   in
   let prepared =
-    let* integration_id, reference, terminal_size = parse body |> Result.map_error bad_request in
+    let* integration_id, terminal_size = parse body |> Result.map_error bad_request in
     let* config = Server_runtime_setup_actions.config ~base_path
       |> Result.map_error target_error in
     let* target = match owner with
@@ -191,21 +210,19 @@ let start ~owner ~base_path ~body request reqd =
         Server_runtime_setup_actions.login_target_of_config config ~integration_id
         |> Result.map_error target_error in
     let Server_runtime_setup_actions.{client; cli_path; spawn_path} = target in
-    let* existing = match owner, reference with
-      | (Operator _ | Person _), None -> Ok None
-      | Person _, Some _ -> Error (bad_request person_reference_refused)
-      | Operator _, Some reference -> Runtime_setup_accounts.resolve ~workspace:base_path ~integration_id ~cli_path reference
-          |> Result.map Option.some
-          |> Result.map_error (fun error -> bad_request (Runtime_setup_accounts.error_message error)) in
-    Ok (integration_id, client, cli_path, spawn_path, reference, existing, terminal_size)
+    let* selection = account_of owner config ~integration_id client |> Result.map_error bad_request in
+    Ok (integration_id, client, cli_path, spawn_path, selection, terminal_size)
   in
   match prepared, Eio_context.get_env_opt () with
   | Error (status, message), _ -> respond ~status ~request reqd message
   | Ok _, None -> respond ~status:`Service_unavailable ~request reqd "Login requires the server process environment."
-  | Ok (integration_id, client, cli_path, spawn_path, reference, existing, terminal_size), Some env ->
-    let account_key = match existing with
-      | None -> Ok (Auth.generate_token ())
-      | Some (Runtime_setup_accounts.Native_home {account_home}) -> canonical_account_key account_home in
+  | Ok (integration_id, client, cli_path, spawn_path, selection, terminal_size), Some env ->
+    (* Two logins of one declared home share a key, so the second is refused
+       while the first runs. A new home has no home yet to share; its key is
+       bound to the home once [Client.prepare] makes it. *)
+    let account_key = match selection with
+      | Client.Declared_home account_home -> canonical_account_key account_home
+      | New_home | Host_store -> Ok (Auth.generate_token ()) in
     let result = match account_key with
     | Error message -> respond ~status:`Service_unavailable ~request reqd message; Ok ()
     | Ok account_key -> Session.with_session ~workspace:base_path ~actor ~account_key (fun session ->
@@ -224,14 +241,14 @@ let start ~owner ~base_path ~body request reqd =
               Runtime_account_access.Own_account { user_id; provider_account_id })
             |> Result.map_error (fun _ -> account_failure) in
         let* home = Client.prepare ~account_request ~browser ~runtime_root
-          ~account_id:(Session.id session) ~client ~existing in
+          ~account_id:(Session.id session) ~client ~account:selection in
         let* () =
           let* account_key = canonical_account_key (Client.home_dir home) in
           Session.bind_account session ~account_key
           |> Result.map_error Session.error_message in
         let* child_env = Client.environment home in
         let* account =
-          initial_account_for_login owner client reference ~base_path ~integration_id ~cli_path home
+          initial_account_for_login owner client ~base_path ~integration_id ~cli_path home
         in
         let receipt = { Receipt.login_id = Session.id session; integration_id;
           account; status = Receipt.Running } in
@@ -724,6 +741,7 @@ let verify ~person ~base_path ~body request reqd =
   | Ok json -> Http.Response.json_value ~request ~extra_headers:["cache-control", "no-store"] json reqd
 
 module For_testing = struct
+  let account_of = account_of
   let initial_account_for_login = initial_account_for_login
   let finish_login = finish
   let auth_hint_sender = auth_hint_sender

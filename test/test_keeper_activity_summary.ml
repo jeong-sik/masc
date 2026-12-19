@@ -88,13 +88,29 @@ let test_the_first_turn_is_compared_with_the_turn_before_the_window () =
   check int "turn 7 repeats turn 6" 1 (repeated_of (nth_turn summary 1) "jira_search")
 ;;
 
+(* The ledger stamps a call when it ends: a late row of turn 4 is newer than
+   turn 5's rows. Turn 6 is still compared with turn 5. *)
+let test_rows_out_of_turn_order_do_not_change_the_previous_turn () =
+  let before =
+    [ row ~turn:4 ~digest:"x" ~ts:80.0 "jira_search"
+    ; row ~turn:5 ~digest:"a" ~ts:85.0 "jira_search"
+    ; row ~turn:4 ~digest:"y" ~ts:90.0 "jira_search"
+    ]
+  in
+  let summary = count ~before [ row ~turn:6 ~digest:"a" ~ts:110.0 "jira_search" ] in
+  check int "turn 6 repeats turn 5" 1 (repeated_of (nth_turn summary 0) "jira_search")
+;;
+
 let test_a_keeper_made_again_keeps_its_turns_apart () =
   let summary =
     count
       ~logged:[ logged ~opened_at:105.0 (turn_ref ~trace:"trace-2" 1) ]
-      [ row ~trace:"trace-1" ~turn:1 ~ts:110.0 "read"; row ~trace:"trace-2" ~turn:1 ~ts:150.0 "read" ]
+      [ row ~trace:"trace-1" ~turn:1 ~digest:"a" ~ts:110.0 "read"
+      ; row ~trace:"trace-2" ~turn:1 ~digest:"a" ~ts:150.0 "read"
+      ]
   in
   check int "two turns numbered 1" 2 (List.length summary.turns);
+  check int "a trace's first turn repeats nothing" 0 (repeated_of (nth_turn summary 1) "read");
   match summary.turns with
   | [ old; again ] ->
     check bool "the old trace is not in the log" true
@@ -177,67 +193,109 @@ let test_only_tool_call_rows_are_calls () =
     (List.map (fun (count : Summary.tool_count) -> count.tool) (nth_turn summary 0).tools)
 ;;
 
-(* The turn log on disk: two closed turns and an open one. A read from a time
-   inside the second turn starts at its [Opened] line. *)
-let test_the_turn_log_read_starts_at_the_turn_open_then () =
+(* A turn log on disk, removed after [f]. *)
+let with_turn_log f =
   let dir = Filename.temp_dir "activity-turns" "" in
-  let path = Turn_store.path_for_keepers_dir ~keepers_dir:dir ~keeper_id:"alpha" in
-  let mark : Turn_log.mark =
-    { trace = "trace-1"
-    ; closed_messages = 0
-    ; session = ""
-    ; history_bytes = 0
-    ; internal_bytes = 0
-    ; chat_bytes = 0
-    ; external_rows = 0
-    }
-  in
-  let at_end () = match Fs_compat.file_size path with Some n -> n | None -> 0 in
-  let append line =
-    match Turn_store.append ~path ~at_end:(at_end ()) (line, []) with
-    | Ok { last_at; _ } -> last_at
-    | Error (_ : Turn_store.append_error) -> fail "the fixture turn log was not written"
-  in
-  let log_id =
-    match Turn_log.Log_id.of_string (String.make 32 'b') with
-    | Some id -> id
-    | None -> fail "the fixture log id"
-  in
-  let opened at n =
-    append
-      (Turn_log.Opened
-         { at; turn_ref = turn_ref n; runtime = "test"; task = No_task; stimuli = []; baseline = mark })
-  in
-  let closed at turn outcome =
-    let (_ : int) =
-      append (Turn_log.Closed { turn; at; outcome; after = mark; unattributed = []; own = [] })
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
+    let path = Turn_store.path_for_keepers_dir ~keepers_dir:dir ~keeper_id:"alpha" in
+    let mark : Turn_log.mark =
+      { trace = "trace-1"
+      ; closed_messages = 0
+      ; session = ""
+      ; history_bytes = 0
+      ; internal_bytes = 0
+      ; chat_bytes = 0
+      ; external_rows = 0
+      }
     in
-    ()
-  in
-  let (_ : int) = append (Turn_log.Log_started { id = log_id; at = 1.0; mark }) in
-  closed 20.0 (opened 10.0 1) Turn_log.Completed;
-  closed 40.0 (opened 30.0 2) Turn_log.Errored;
-  let (_ : int) = opened 50.0 3 in
-  let read since =
-    match Turns.read ~path ~since with
-    | Ok turns ->
-      List.map
-        (fun (turn_ref, (logged : Turns.logged)) ->
-          ( Ids.Turn_ref.absolute_turn turn_ref
-          , match logged.closed with
-            | Some outcome -> Masc.Keeper_turn_log_codec.outcome_token outcome
-            | None -> "open" ))
-        turns
-    | Error error -> fail (Turns.error_to_string error)
-  in
-  check (list (pair int string)) "from inside turn 2"
-    [ 2, "errored"; 3, "open" ] (read 35.0);
-  check (list (pair int string)) "before every turn reads from the start"
-    [ 1, "completed"; 2, "errored"; 3, "open" ] (read 5.0);
-  check (list (pair int string)) "no log is no turns" []
-    (match Turns.read ~path:(Filename.concat dir "missing.jsonl") ~since:1.0 with
-     | Ok turns -> List.map (fun (turn_ref, (_ : Turns.logged)) -> Ids.Turn_ref.absolute_turn turn_ref, "") turns
-     | Error error -> fail (Turns.error_to_string error))
+    let at_end () = match Fs_compat.file_size path with Some n -> n | None -> 0 in
+    let append line =
+      match Turn_store.append ~path ~at_end:(at_end ()) (line, []) with
+      | Ok { last_at; _ } -> last_at
+      | Error (_ : Turn_store.append_error) -> fail "the fixture turn log was not written"
+    in
+    let log_id =
+      match Turn_log.Log_id.of_string (String.make 32 'b') with
+      | Some id -> id
+      | None -> fail "the fixture log id"
+    in
+    let (_ : int) = append (Turn_log.Log_started { id = log_id; at = 1.0; mark }) in
+    let opened at n =
+      append
+        (Turn_log.Opened
+           { at; turn_ref = turn_ref n; runtime = "test"; task = No_task; stimuli = []; baseline = mark })
+    in
+    let closed at turn outcome =
+      let (_ : int) =
+        append (Turn_log.Closed { turn; at; outcome; after = mark; unattributed = []; own = [] })
+      in
+      ()
+    in
+    let read ?(until = 1000.0) ?(turns = []) since =
+      match Turns.read ~path ~since ~until ~turns with
+      | Ok logged ->
+        List.map
+          (fun (turn_ref, (logged : Turns.logged)) ->
+            ( Ids.Turn_ref.absolute_turn turn_ref
+            , match logged.closed with
+              | Some outcome -> Masc.Keeper_turn_log_codec.outcome_token outcome
+              | None -> "open" ))
+          logged
+      | Error error -> fail (Turns.error_to_string error)
+    in
+    f ~dir ~opened ~closed ~read)
+;;
+
+let turns_read = list (pair int string)
+
+(* Two closed turns and an open one. A read from a time inside the second
+   turn starts at its [Opened] line. *)
+let test_the_turn_log_read_starts_at_the_turn_open_then () =
+  with_turn_log (fun ~dir ~opened ~closed ~read ->
+    closed 20.0 (opened 10.0 1) Turn_log.Completed;
+    closed 40.0 (opened 30.0 2) Turn_log.Errored;
+    let (_ : int) = opened 50.0 3 in
+    check turns_read "from inside turn 2" [ 2, "errored"; 3, "open" ] (read 35.0);
+    check turns_read "before every turn reads from the start"
+      [ 1, "completed"; 2, "errored"; 3, "open" ] (read 5.0);
+    check turns_read "before the log started reads from the start"
+      [ 1, "completed"; 2, "errored"; 3, "open" ] (read 0.5);
+    check turns_read "a turn opened at until is past the window"
+      [ 1, "completed"; 2, "errored" ] (read ~until:50.0 5.0);
+    match
+      Turns.read ~path:(Filename.concat dir "missing.jsonl") ~since:1.0 ~until:1000.0 ~turns:[]
+    with
+    | Ok [] -> ()
+    | Ok (_ :: _) -> fail "no log is no turns"
+    | Error error -> fail (Turns.error_to_string error))
+;;
+
+(* Turn 1 was cancelled while a call ran; the call ended and was stamped
+   after turn 2 opened. The window's oldest call is that late one, so the
+   read walks back past turn 2 to turn 1's line by its number. *)
+let test_a_late_call_takes_the_read_back_to_its_turn () =
+  with_turn_log (fun ~dir:_ ~opened ~closed ~read ->
+    closed 20.0 (opened 10.0 1) Turn_log.Cancelled;
+    let (_ : int) = opened 30.0 2 in
+    check turns_read "the cancelled turn is read"
+      [ 1, "cancelled"; 2, "open" ] (read ~turns:[ turn_ref 1; turn_ref 2 ] 35.0);
+    check turns_read "without its number the read starts at the turn open then"
+      [ 2, "open" ] (read ~turns:[ turn_ref 2 ] 35.0))
+;;
+
+(* More lines than one locked read walks lie between the end and the line the
+   read starts at; the walk goes on over several reads. The forward read stops
+   at the first turn opened at or after until. *)
+let test_the_walk_back_goes_past_one_locked_read () =
+  with_turn_log (fun ~dir:_ ~opened ~closed ~read ->
+    closed 20.0 (opened 10.0 1) Turn_log.Completed;
+    let later = Turn_store.scan_window_rows in
+    for n = 2 to later + 1 do
+      let at = 100.0 +. float_of_int n in
+      closed (at +. 0.5) (opened at n) Turn_log.Completed
+    done;
+    check turns_read "only the turn that held the window"
+      [ 1, "completed" ] (read ~until:60.0 ~turns:[ turn_ref 1 ] 15.0))
 ;;
 
 let () =
@@ -248,6 +306,8 @@ let () =
             test_a_call_the_previous_turn_sent_is_repeated
         ; test_case "the window's first turn is compared with the turn before it" `Quick
             test_the_first_turn_is_compared_with_the_turn_before_the_window
+        ; test_case "rows out of turn order do not change the previous turn" `Quick
+            test_rows_out_of_turn_order_do_not_change_the_previous_turn
         ; test_case "a Keeper made again keeps its turns apart" `Quick
             test_a_keeper_made_again_keeps_its_turns_apart
         ; test_case "how a turn ended comes from the log" `Quick
@@ -258,6 +318,10 @@ let () =
     ; ( "turn log"
       , [ test_case "the read starts at the turn open then" `Quick
             test_the_turn_log_read_starts_at_the_turn_open_then
+        ; test_case "a late call takes the read back to its turn" `Quick
+            test_a_late_call_takes_the_read_back_to_its_turn
+        ; test_case "the walk back goes past one locked read" `Quick
+            test_the_walk_back_goes_past_one_locked_read
         ] )
     ]
 ;;

@@ -95,28 +95,27 @@ let by_turn rows =
   |> List.map (fun ((_ : int), turn_ref, rows_rev) -> turn_ref, List.rev rows_rev)
 ;;
 
-(* The rows of the newest turn in [before] that has no call in the window.
-   Turns do not overlap in one Keeper, so its rows are the run of rows naming
-   it, read back from the newest. *)
-let previous_turn ~window_turns before =
-  let in_window turn_ref = String_map.mem (key turn_ref) window_turns in
-  let rec take turn_ref rows = function
-    | [] -> rows
-    | (row : Keeper_tool_call_view.row) :: older ->
-      (match row.turn_ref with
-       | None -> take turn_ref rows older
-       | Some other when Ids.Turn_ref.equal other turn_ref -> take turn_ref (row :: rows) older
-       | Some _ -> rows)
-  in
-  let rec find = function
-    | [] -> []
-    | (row : Keeper_tool_call_view.row) :: older ->
-      (match row.turn_ref with
-       | None -> find older
-       | Some turn_ref when in_window turn_ref -> find older
-       | Some turn_ref -> take turn_ref [ row ] older)
-  in
-  find (List.rev before)
+(* The turn a turn is compared with: the one of the same trace with the next
+   lower number, with every row it has in the window or before it. Turn
+   numbers only grow within a trace, so this does not depend on where the
+   rows sit: the ledger stamps a call when it ends, and two turns' rows can
+   interleave. A trace's first turn has none. *)
+let previous_rows ~turns turn_ref =
+  let trace = Ids.Turn_ref.trace_id turn_ref in
+  let number = Ids.Turn_ref.absolute_turn turn_ref in
+  List.fold_left
+    (fun best (other, rows) ->
+      let other_number = Ids.Turn_ref.absolute_turn other in
+      if String.equal (Ids.Turn_ref.trace_id other) trace && other_number < number
+      then (
+        match best with
+        | Some (kept, (_ : Keeper_tool_call_view.row list))
+          when Ids.Turn_ref.absolute_turn kept >= other_number -> best
+        | Some _ | None -> Some (other, rows))
+      else best)
+    None
+    turns
+  |> Option.fold ~none:[] ~some:snd
 ;;
 
 let failed (row : Keeper_tool_call_view.row) =
@@ -243,20 +242,16 @@ let is_call (row : Keeper_tool_call_view.row) =
   | Keeper_tool_call_log.Composition_run | Keeper_tool_call_log.Lifecycle_event -> false
 ;;
 
+let calls rows = List.filter is_call rows
+
 let count ~keeper ~from_ ~until ~(window : Keeper_tool_call_view.window) ~before ~logged =
-  let calls = List.filter is_call window.entries in
+  let calls = calls window.entries in
   let before = List.filter is_call before in
   let grouped = by_turn calls in
-  let window_turns =
-    List.fold_left
-      (fun turns (turn_ref, (_ : Keeper_tool_call_view.row list)) ->
-        String_map.add (key turn_ref) () turns)
-      String_map.empty
-      grouped
-  in
-  let _, turns_rev =
-    List.fold_left
-      (fun (previous, turns) (turn_ref, rows) ->
+  let every_turn = by_turn (calls @ before) in
+  let turns =
+    List.map
+      (fun (turn_ref, rows) ->
         let opened_at, ended = in_log logged turn_ref in
         let first_call_at, last_call_at =
           List.fold_left
@@ -265,20 +260,15 @@ let count ~keeper ~from_ ~until ~(window : Keeper_tool_call_view.window) ~before
             (Float.infinity, Float.neg_infinity)
             rows
         in
-        let turn =
-          { turn_ref
-          ; opened_at
-          ; first_call_at
-          ; last_call_at
-          ; ended
-          ; tools = tool_counts ~previous rows
-          }
-        in
-        rows, turn :: turns)
-      (previous_turn ~window_turns before, [])
+        { turn_ref
+        ; opened_at
+        ; first_call_at
+        ; last_call_at
+        ; ended
+        ; tools = tool_counts ~previous:(previous_rows ~turns:every_turn turn_ref) rows
+        })
       grouped
   in
-  let turns = List.rev turns_rev in
   { keeper
   ; from_
   ; until

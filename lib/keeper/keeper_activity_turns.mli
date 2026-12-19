@@ -1,12 +1,18 @@
 (** The turn log's account of the turns that held a time window
     (RFC a-window-summary-starts-from-counted-facts §3.2).
 
-    The read starts at the [Opened] line of the turn that was open at
-    [since], found by walking back from the end of the log one line at a
-    time, and reads forward to the end. A log holds one open turn at a time
-    ({!Keeper_turn_log.step} refuses an [Opened] while one is open), so every
-    turn that made a call at or after [since] opens at or after that line.
-    A recent window reads the end of the log, not the whole log. *)
+    The read walks back from the end of the log to the [Opened] line it
+    starts at, then reads forward until a turn opens at or after [until].
+    A log holds one open turn at a time ({!Keeper_turn_log.step} refuses an
+    [Opened] while one is open), so a turn's [Closed] line comes before the
+    next [Opened] line. A recent window reads the end of the log, not the
+    whole log.
+
+    Each locked read walks back at most
+    {!Keeper_turn_log_store.scan_window_rows} lines, the bound the log's
+    appends wait for, and the next read goes on from where it stopped. A
+    window that starts before the log's [Log_started] line reads forward from
+    the first line without walking back. *)
 
 type logged =
   { opened_at : float  (** The [Opened] line's time. *)
@@ -24,7 +30,20 @@ type error =
 
 val error_to_string : error -> string
 
-val read : path:string -> since:float -> ((Ids.Turn_ref.t * logged) list, error) result
-(** The turns the log opened from the turn open at [since] to its end, in
-    log order. No log is no turns. When no [Opened] line is at or before
-    [since], the read starts at the first line. *)
+val read
+  :  path:string
+  -> since:float
+  -> until:float
+  -> turns:Ids.Turn_ref.t list
+  -> ((Ids.Turn_ref.t * logged) list, error) result
+(** The turns the log opened from the starting line until one opens at or
+    after [until], in log order. No log is no turns.
+
+    [since] is the time of the window's first call and [turns] the turns its
+    calls name. The read starts at the nearest [Opened] line at or before
+    [since] whose turn number is at most the lowest number [turns] holds for
+    its trace. The ledger stamps a call when the call ends, so a call of a
+    cancelled turn can be stamped after the next turn opened; the number
+    takes the walk back to that turn's line. A trace [turns] does not name
+    stops the walk at the first [Opened] line at or before [since]. When no
+    line is accepted, the read starts at the first line. *)

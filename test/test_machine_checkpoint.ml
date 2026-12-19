@@ -207,6 +207,51 @@ let test_list_pages () =
       (Result.is_error (C.limit_of_int (C.max_limit + 1))))
 ;;
 
+(* A file the listing cannot stat has no time to be placed by, so the
+   listing names it and fails instead of paging around a hole. *)
+let test_list_names_a_file_it_cannot_stat () =
+  with_dir (fun dir ->
+    write_ok dir "kept" (header ());
+    Unix.symlink "loop.ckpt" (file dir "loop");
+    match C.list first_page ~dir with
+    | Ok _ -> fail "a symlink loop listed"
+    | Error message ->
+      check bool "the error names the file" true
+        (String.length message >= 9 && String.sub message 0 9 = "loop.ckpt"))
+;;
+
+(* One reading of a restore's arguments for every machine: a slot restores
+   and takes only the restore's own fields; no slot lists and takes only
+   cursor and limit; anything else is named, never dropped. *)
+let test_restore_call_of_arguments () =
+  let call fields =
+    C.restore_call_of_arguments ~machine:C.Dos ~restore_only:[ "discard" ] (`Assoc fields)
+  in
+  let refused label fields = check bool label true (Result.is_error (call fields)) in
+  check bool "no field lists the first page" true
+    (match call [] with
+     | Ok (C.List_slots { after = None; limit }) -> (limit :> int) = (C.default_limit :> int)
+     | Ok (C.List_slots _ | C.Restore _) | Error _ -> false);
+  check bool "a slot restores, with the restore's own field" true
+    (match call [ ("slot", `String "quick"); ("discard", `Bool true) ] with
+     | Ok (C.Restore slot) -> C.slot_to_string slot = "quick"
+     | Ok (C.List_slots _) | Error _ -> false);
+  check bool "a limit pages" true
+    (match call [ ("limit", `Int 3) ] with
+     | Ok (C.List_slots { limit; _ }) -> (limit :> int) = 3
+     | Ok (C.Restore _) | Error _ -> false);
+  refused "a cursor beside a slot" [ ("slot", `String "quick"); ("cursor", `String "x") ];
+  refused "a limit beside a slot" [ ("slot", `String "quick"); ("limit", `Int 1) ];
+  refused "a restore field without a slot" [ ("discard", `Bool true) ];
+  refused "an unknown field with a slot" [ ("slot", `String "quick"); ("frames", `Int 1) ];
+  refused "an unknown field without one" [ ("frames", `Int 1) ];
+  refused "an empty slot" [ ("slot", `String "") ];
+  refused "a slot that is not a string" [ ("slot", `Int 1) ];
+  refused "a limit that is not an integer" [ ("limit", `String "3") ];
+  check bool "arguments that are not an object" true
+    (Result.is_error (C.restore_call_of_arguments ~machine:C.Dos ~restore_only:[] (`List [])))
+;;
+
 (* Bytes the listing allocates are the proof it read the front of the file and
    not the file: the fixture is a valid header followed by a 256 MiB sparse
    body, which a whole-file read would allocate and a header read never
@@ -374,6 +419,9 @@ let () =
         ; test_case "a failed copy leaves the target" `Quick test_copy_failures_leave_the_target
         ; test_case "list" `Quick test_list
         ; test_case "list pages" `Quick test_list_pages
+        ; test_case "list names a file it cannot stat" `Quick
+            test_list_names_a_file_it_cannot_stat
+        ; test_case "restore call of arguments" `Quick test_restore_call_of_arguments
         ; test_case "list reads only the header" `Quick test_list_reads_only_the_header
         ; test_case "list refuses a header that outgrows its file" `Quick
             test_list_refuses_a_header_that_outgrows_its_file

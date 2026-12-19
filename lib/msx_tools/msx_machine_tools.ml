@@ -540,25 +540,16 @@ type checkpoint_call =
   | List_slots of Machine_checkpoint.listing
   | Slot of string
 
-let is_listing_field (name, _) = String.equal name "cursor" || String.equal name "limit"
-
-let checkpoint_call ~restore = function
-  | `Assoc fields when restore && not (List.mem_assoc "slot" fields) ->
-    (match List.filter (fun field -> not (is_listing_field field)) fields with
-     | [] ->
-       Result.map
-         (fun listing -> List_slots listing)
-         (Machine_checkpoint.listing_of_fields ~machine:Machine_checkpoint.Msx fields)
-     | (name, _) :: _ ->
-       Error
-         (Printf.sprintf
-            "a restore without a slot lists the slots and takes only cursor and limit, not %s"
-            name))
-  | `Assoc fields when restore && List.exists is_listing_field fields ->
-    Error "cursor and limit page the list a restore without a slot gives: pass slot to \
-           restore, or cursor and limit alone to list"
-  | (`Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as args ->
-    Result.map (fun slot -> Slot slot) (checkpoint_slot args)
+let checkpoint_call ~restore args =
+  if restore then
+    match
+      Machine_checkpoint.restore_call_of_arguments ~machine:Machine_checkpoint.Msx
+        ~restore_only:[] args
+    with
+    | Ok (Machine_checkpoint.List_slots listing) -> Ok (List_slots listing)
+    | Ok (Machine_checkpoint.Restore slot) -> Ok (Slot (Machine_checkpoint.slot_to_string slot))
+    | Error message -> Error message
+  else Result.map (fun slot -> Slot slot) (checkpoint_slot args)
 
 (* One page of the slots a restore can name: the regular files under saves/
    whose name is a valid slot, newest first. Reads nothing from the files and

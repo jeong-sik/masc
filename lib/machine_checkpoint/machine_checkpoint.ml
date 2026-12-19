@@ -365,16 +365,20 @@ let position_of_cursor ~machine raw =
 
 type listing = { after : position option; limit : limit }
 
+let cursor_field = "cursor"
+let limit_field = "limit"
+let slot_field = "slot"
+
 let listing_of_fields ~machine fields =
   let after =
-    match List.assoc_opt "cursor" fields with
+    match List.assoc_opt cursor_field fields with
     | None -> Ok None
     | Some (`String raw) -> Result.map Option.some (position_of_cursor ~machine raw)
     | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
       Error "cursor must be one string"
   in
   let limit =
-    match List.assoc_opt "limit" fields with
+    match List.assoc_opt limit_field fields with
     | None -> Ok default_limit
     | Some (`Int n) -> limit_of_int n
     | Some (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
@@ -383,6 +387,50 @@ let listing_of_fields ~machine fields =
   match after, limit with
   | Error message, _ | _, Error message -> Error message
   | Ok after, Ok limit -> Ok { after; limit }
+;;
+
+type restore_call =
+  | List_slots of listing
+  | Restore of slot
+
+let is_listing_field name = String.equal name cursor_field || String.equal name limit_field
+
+(* The first field the call may not carry, if any: a restore takes the slot
+   and [restore_only]; a listing takes the cursor and the limit. *)
+let first_stray ~allowed fields =
+  List.find_map (fun (name, _) -> if allowed name then None else Some name) fields
+;;
+
+let restore_call_of_arguments ~machine ~restore_only = function
+  | `Assoc fields ->
+    (match List.assoc_opt slot_field fields with
+     | Some value ->
+       let allowed name =
+         String.equal name slot_field || List.exists (String.equal name) restore_only
+       in
+       (match first_stray ~allowed fields with
+        | Some name when is_listing_field name ->
+          Error
+            "cursor and limit page the list a restore without a slot gives: pass slot to \
+             restore, or cursor and limit alone to list"
+        | Some name -> Error (Printf.sprintf "%s is not an argument of a restore" name)
+        | None ->
+          (match value with
+           | `String s -> Result.map (fun slot -> Restore slot) (slot_of_string s)
+           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+             Error "slot must be one string"))
+     | None ->
+       (match first_stray ~allowed:is_listing_field fields with
+        | Some name when List.exists (String.equal name) restore_only ->
+          Error (Printf.sprintf "%s goes with a slot; without one the call only lists" name)
+        | Some name ->
+          Error
+            (Printf.sprintf
+               "a restore without a slot lists the slots and takes only cursor and limit, not %s"
+               name)
+        | None -> Result.map (fun listing -> List_slots listing) (listing_of_fields ~machine fields)))
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "arguments must be an object"
 ;;
 
 type 'row page = { rows : 'row list; next : position option }
@@ -401,6 +449,8 @@ let comes_after { at_modified; at_slot } (e : entry) =
   | order -> order < 0
 ;;
 
+let position_of (e : entry) = { at_modified = e.modified; at_slot = e.slot }
+
 let page { after; limit } found =
   let ordered = List.sort newest_first found in
   let remaining =
@@ -408,16 +458,15 @@ let page { after; limit } found =
     | None -> ordered
     | Some position -> List.filter (comes_after position) ordered
   in
-  let rows = List.filteri (fun i _ -> i < limit) remaining in
-  let next =
-    if List.compare_length_with remaining limit <= 0 then None
-    else
-      match List.rev rows with
-      | (last : entry) :: _ -> Some { at_modified = last.modified; at_slot = last.slot }
-      (* limit is at least 1, so a list longer than it shows a row *)
-      | [] -> None
+  (* [last] is the position of the last row taken; rows left once [limit]
+     are taken make it the next cursor. *)
+  let rec take room last shown = function
+    | [] -> { rows = List.rev shown; next = None }
+    | (e : entry) :: rest ->
+      if room = 0 then { rows = List.rev shown; next = last }
+      else take (room - 1) (Some (position_of e)) (e :: shown) rest
   in
-  { rows; next }
+  take limit None [] remaining
 ;;
 
 type listed = {

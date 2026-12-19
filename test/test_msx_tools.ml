@@ -957,10 +957,10 @@ let test_restore_without_a_slot_lists_and_restores_nothing () =
   let saves = Filename.concat (Filename.concat base_path ".masc/msx") "saves" in
   List.iter
     (fun (name, t) -> Unix.utimes (Filename.concat saves (name ^ ".json")) t t)
-    [ ("quick", 100.); ("campaign", 200.) ];
+    [ ("campaign", 100.); ("quick", 200.) ];
   let listing = call "masc_msx_restore" [] in
   check bool "the listing completes" true (is_completed listing);
-  check (list string) "both saved slots, newest first" [ "campaign"; "quick" ]
+  check (list string) "both saved slots, newest first, not by name" [ "quick"; "campaign" ]
     (listed_slots listing);
   let next_cursor result =
     match member "next_cursor" (Tool_result.data result) with
@@ -970,13 +970,13 @@ let test_restore_without_a_slot_lists_and_restores_nothing () =
   in
   check bool "one page holds them all" true (next_cursor listing = None);
   let first = call "masc_msx_restore" [ "limit", `Int 1 ] in
-  check (list string) "a page of one" [ "campaign" ] (listed_slots first);
+  check (list string) "a page of one" [ "quick" ] (listed_slots first);
   let rest =
     match next_cursor first with
     | Some cursor -> call "masc_msx_restore" [ "limit", `Int 1; "cursor", `String cursor ]
     | None -> fail "a slot remains"
   in
-  check (list string) "the cursor resumes after it" [ "quick" ] (listed_slots rest);
+  check (list string) "the cursor resumes after it" [ "campaign" ] (listed_slots rest);
   check bool "and the last page has no cursor" true (next_cursor rest = None);
   check int "the machine stays where it was" stepped
     (frame_of (call "masc_msx_screen" []));

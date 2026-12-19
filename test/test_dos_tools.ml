@@ -2109,11 +2109,32 @@ let test_restore_refusals_and_listing () =
       (dispatch ~base_path "masc_dos_restore" (("slot", `String "kept") :: resume p1));
     unchanged "a limit beside a slot"
       (dispatch ~base_path "masc_dos_restore" [ ("slot", `String "kept"); ("limit", `Int 1) ]);
+    unchanged "discard_previous_autosave without a slot"
+      (dispatch ~base_path "masc_dos_restore" [ ("discard_previous_autosave", `Bool true) ]);
     unchanged "a cursor this tool did not issue"
       (dispatch ~base_path "masc_dos_restore" [ ("cursor", `String "abc") ]);
     unchanged "a limit of 0" (dispatch ~base_path "masc_dos_restore" [ ("limit", `Int 0) ]);
     unchanged "a limit that is not an integer"
       (dispatch ~base_path "masc_dos_restore" [ ("limit", `String "2") ]))
+;;
+
+(* The page bounds live twice: in Machine_checkpoint, which enforces them,
+   and in the two restore schemas, which the caller reads and which refuse a
+   value before the handler runs. They must be the same numbers. *)
+let test_restore_schemas_name_the_page_bounds () =
+  List.iter
+    (fun name ->
+      let schema = (Tool_definition_embedded.schema name).input_schema in
+      let limit =
+        match member "properties" schema with
+        | Some properties -> member "limit" properties
+        | None -> None
+      in
+      let bound key = Option.bind limit (member key) in
+      check bool (name ^ " limit minimum is 1") true (bound "minimum" = Some (`Int 1));
+      check bool (name ^ " limit maximum is the ceiling") true
+        (bound "maximum" = Some (`Int Machine_checkpoint.max_limit)))
+    [ "masc_dos_restore"; "masc_msx_restore" ]
 ;;
 
 (* A manual save cannot take a slot the lane writes itself. Saving under the
@@ -2970,6 +2991,8 @@ let () =
         ; test_case "ledger continues" `Quick test_the_ledger_continues_from_the_checkpoint
         ; test_case "restore leaves saves" `Quick test_a_restore_leaves_the_saves_directory
         ; test_case "restore refusals and listing" `Quick test_restore_refusals_and_listing
+        ; test_case "restore schemas name the page bounds" `Quick
+            test_restore_schemas_name_the_page_bounds
         ; test_case "refusals declare no effect" `Quick test_refusals_declare_no_effect
         ; test_case "autosave after a step" `Quick test_autosave_written_after_a_successful_step
         ; test_case "every tool that moves the guest autosaves" `Quick

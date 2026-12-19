@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+;; The signal-triggers bridge's wire (add-on OCaml RFC #60623, layer 6): the
+;; 22 signal kinds, the 11 protocols it signs for, JSON read and written as
+;; the Python bridge did, and one signed request per protocol. It replaces
+;; MascWebhookSender.build_request in addons/signal-triggers/bridge.py and
+;; strict_json_loads in detectors.py. Nothing runs it yet.
+
+(library
+ (name signal_triggers)
+ (public_name masc.signal_triggers)
+ (libraries base64 digestif masc.addon_records yojson))

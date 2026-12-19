@@ -200,13 +200,18 @@ describe('workspaces/settings', () => {
     expect(document.documentElement.dataset.contrast).toBe('high')
     expect(activeContrast.value).toBe('high')
 
-    // Stage local edit on server.log_level -> Preview Diff (dry_run: true)
+    // Nothing is unsaved yet, so the save bar is not drawn.
+    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+
+    // Stage local edit on server.log_level -> preview (dry_run: true)
     selectEl.value = 'debug'
     selectEl.dispatchEvent(new Event('change', { bubbles: true }))
     await flushUi(20)
 
-    const previewBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Preview Diff (1)'),
+    const saveBar = container.querySelector('[data-testid="settings-save-bar"]')!
+    expect(saveBar.textContent).toContain('저장하지 않은 변경 1개')
+    const previewBtn = Array.from(saveBar.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('바뀌는 것 보기'),
     ) as HTMLButtonElement
     expect(previewBtn.disabled).toBe(false)
     previewBtn.focus()
@@ -217,15 +222,21 @@ describe('workspaces/settings', () => {
     expect(patchBodies[0]!.dry_run).toBe(true)
     expect(patchBodies[0]!.expected_sha256).toBe('sha256-initial-11111111')
 
-    // Verify unified diff & reload_scope honesty notice rendered
+    // The preview leads with the value before and after, and keeps the file
+    // diff folded underneath.
+    const card = container.querySelector('[data-testid="settings-change-cards"] [data-change-key="server.log_level"]')!
+    expect(card.querySelector('.set-change-before')!.textContent).toBe('info')
+    expect(card.querySelector('.set-change-after')!.textContent?.trim()).toBe('debug')
+    expect(card.textContent).toContain('바로 반영')
+    expect(container.querySelector('.set-diff-details')!.hasAttribute('open')).toBe(false)
     expect(container.querySelector('[data-testid="settings-unified-diff"]')!.textContent).toContain('+log_level = "debug"')
     expect(container.querySelector('[data-testid="settings-reload-scope-notice"]')!.className).toContain('set-reload-notice--warn')
 
     expect(document.activeElement).toBe(container.querySelector('[data-testid="settings-dry-run-panel"] h2'))
 
-    // Apply Patch (dry_run: false) -> renders snapshot_id receipt
-    const applyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Apply Patch',
+    // Save (dry_run: false) -> renders snapshot_id receipt
+    const applyBtn = Array.from(container.querySelectorAll('[data-testid="settings-dry-run-panel"] button')).find((b) =>
+      b.textContent?.trim() === '저장',
     ) as HTMLButtonElement
     const generationBeforeApply = runtimeTomlSourceGeneration.peek()
     applyBtn.focus()
@@ -242,7 +253,7 @@ describe('workspaces/settings', () => {
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(exports).toBe(0)
     expect(selectEl.disabled).toBe(true)
-    expect(container.querySelector<HTMLButtonElement>('.set-unstage-all')!.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="settings-save-bar"] .btn-ghost')!.disabled).toBe(true)
     fireEvent.input(search, { target: { value: '' } })
     finishApply()
     await vi.waitFor(() => expect(during.disabled).toBe(false))
@@ -314,11 +325,12 @@ describe('workspaces/settings', () => {
     })
     expect(input.value).toBe('8935')
     expect(container.querySelector('[data-field-key="server.broken"] input')).toBeNull()
-    const preview = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Preview Diff'))!
     input.value = ''
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await vi.waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'))
     expect(input.value).toBe('')
+    const preview = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button')]
+      .find((b) => b.textContent?.includes('바뀌는 것 보기'))!
     expect(preview.disabled).toBe(true)
     expect(patchBodies).toHaveLength(0)
 
@@ -370,8 +382,8 @@ describe('workspaces/settings', () => {
     selectEl.dispatchEvent(new Event('change', { bubbles: true }))
     await flushUi(15)
 
-    const previewBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Preview Diff (1)'),
+    const previewBtn = Array.from(container.querySelectorAll('[data-testid="settings-save-bar"] button')).find((b) =>
+      b.textContent?.includes('바뀌는 것 보기'),
     ) as HTMLButtonElement
     previewBtn.click()
     await flushUi(40)

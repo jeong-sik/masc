@@ -17,9 +17,6 @@ interface CategoryNavProps {
   readonly items: readonly CategoryChoice[]
   readonly current: string
   readonly onSelect: (id: string) => void
-  readonly drafts: number
-  readonly applying: boolean
-  readonly onDiscard: () => void
 }
 
 /** What a category's badge says: unsaved edits first, then the fields that
@@ -30,7 +27,7 @@ function badge(item: CategoryChoice): { readonly text: string; readonly spoken: 
   return null
 }
 
-export function SettingsCategoryNav({ items, current, onSelect, drafts, applying, onDiscard }: CategoryNavProps) {
+export function SettingsCategoryNav({ items, current, onSelect }: CategoryNavProps) {
   const nav = useRef<HTMLElement>(null)
   const focusCurrent = () => {
     // Search results have no current category. Use the first visible control.
@@ -83,12 +80,6 @@ export function SettingsCategoryNav({ items, current, onSelect, drafts, applying
           `
         })}
       </div>
-      ${drafts > 0 && html`
-        <button type="button" className="btn-ghost set-unstage-all" disabled=${applying}
-          onClick=${() => { focusCurrent(); onDiscard() }}>
-          변경 모두 취소 (${drafts})
-        </button>
-      `}
     </nav>
   `
 }

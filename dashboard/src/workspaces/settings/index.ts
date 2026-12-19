@@ -19,7 +19,7 @@
  * - Export World Config (GET /api/v1/world/configuration/export).
  */
 
-import { ChevronDown, ChevronRight, Clock, Lock, RotateCw, Zap } from 'lucide-react'
+import { ChevronDown, ChevronRight, Lock } from 'lucide-react'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import {
@@ -70,7 +70,6 @@ import {
   type ConfigFieldSpec as ConfigField,
   type ConfigPatchChange,
   type ConfigPatchResult,
-  type ConfigReloadScope,
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import type { WorkspaceViewProps } from '../types'
@@ -88,6 +87,8 @@ import {
   groupFields,
   type FieldGroupId,
 } from './settings-field-groups'
+import { ChangeCards, fieldChanges, reloadScopeIcon } from './settings-change-preview'
+import { SettingsSaveBar } from './settings-save-bar'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
@@ -122,14 +123,6 @@ interface ConfigPreview {
   readonly sha256: string
   readonly changes: readonly ConfigPatchChange[]
   readonly result: ConfigPatchResult
-}
-
-function reloadScopeIcon(scope: ConfigReloadScope) {
-  switch (scope) {
-    case 'hot_reload': return Zap
-    case 'next_turn': return Clock
-    case 'restart_required': return RotateCw
-  }
 }
 
 function formatFieldDisplayValue(field: ConfigField): string {
@@ -291,6 +284,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const drafts = useMemo(() => Object.values(staged), [staged])
   const hasInvalidNumber = drafts.some((draft) => draft.op === 'invalid_number')
   const stagedList = useMemo(() => drafts.filter((draft) => draft.op !== 'invalid_number'), [drafts])
+  const previewChanges = useMemo(() => {
+    const changes: Record<string, ConfigPatchChange> = {}
+    for (const [fullKey, draft] of Object.entries(staged)) {
+      if (draft.op !== 'invalid_number') changes[fullKey] = draft
+    }
+    return fieldChanges(categories.flatMap((category) => category.fields), changes)
+  }, [staged, categories])
   const errorBanner = !failure?.changes || failure.changes === stagedList ? failure?.message : null
   const stagedCount = stagedList.length
   const dryRunResult = preview && !hasInvalidNumber && preview.changes === stagedList
@@ -563,7 +563,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       {
         id: 'action:diff',
         label: '/diff',
-        description: `Preview Diff (${stagedCount})`,
+        description: '저장하면 바뀌는 것 보기',
         category: 'Actions',
         keywords: ['preview', 'diff', '미리보기'],
         disabled: stagedCount === 0 || hasInvalidNumber || busy !== null || !schemaData,
@@ -1011,18 +1011,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               ${busy === 'export' ? '내보내는 중…' : 'Export World Config'}
             </button>
           `}
-          <button
-            type="button"
-            className="btn-primary"
-            disabled=${stagedCount === 0 || hasInvalidNumber || busy !== null || !schemaData}
-            ref=${previewButton}
-            onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-              rememberSubmitter(event)
-              void handlePreviewDiff()
-            }}
-          >
-            ${busy === 'preview' ? 'Diff 생성 중…' : `Preview Diff (${stagedCount})`}
-          </button>
         </div>
       </header>
 
@@ -1080,7 +1068,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           data-testid="settings-dry-run-panel"
         >
           <div className="wka-h set-inspector-head">
-            <h2 ref=${resultRef} tabIndex=${-1}>변경 미리보기 (${stagedCount}건)</h2>
+            <h2 ref=${resultRef} tabIndex=${-1}>저장하면 바뀌는 것</h2>
             <div className="set-dry-run-actions">
               <button type="button" className="btn-ghost" onClick=${() => {
                 setPreview(null)
@@ -1095,10 +1083,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                   void handleApplyPatch()
                 }}
               >
-                ${busy === 'apply' ? '적용 중…' : 'Apply Patch'}
+                ${busy === 'apply' ? '저장하는 중…' : '저장'}
               </button>
             </div>
           </div>
+
+          <${ChangeCards} changes=${previewChanges} />
 
           ${(() => {
             const notice = reloadScopeNotice(dryRunResult.reload_scope)
@@ -1119,8 +1109,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           `}
 
           ${dryRunResult.unified_diff
-            ? renderUnifiedDiff(dryRunResult.unified_diff)
-            : html`<${EmptyState} compact message="변경된 Diff 라인이 없습니다." />`}
+            ? html`
+              <details className="set-diff-details">
+                <summary>파일에서 바뀌는 줄</summary>
+                ${renderUnifiedDiff(dryRunResult.unified_diff)}
+              </details>
+            `
+            : html`<${EmptyState} compact message="파일에서 바뀌는 줄이 없습니다." />`}
         </section>
       `}
 
@@ -1136,12 +1131,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               ? ''
               : activeCategory?.id ?? ''}
         onSelect=${selectCategory}
-        drafts=${drafts.length}
-        applying=${busy === 'apply'}
-        onDiscard=${() => {
-          setStaged({})
-          setPreview(null)
-        }}
       />
 
       <${SplitHandle}
@@ -1222,6 +1211,23 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             ${fieldGroups ? renderFieldGroups(fieldGroups) : renderFields(visibleFields)}
           </div>
         `}
+
+        <${SettingsSaveBar}
+          count=${drafts.length}
+          busy=${busy}
+          blocked=${stagedCount === 0 || hasInvalidNumber || !schemaData}
+          previewButtonRef=${previewButton}
+          onDiscard=${() => {
+            // The bar leaves with the edits; focus moves to the fields they were on.
+            fieldsRef.current?.focus()
+            setStaged({})
+            setPreview(null)
+          }}
+          onPreview=${(event: MouseEvent<HTMLButtonElement>) => {
+            rememberSubmitter(event)
+            void handlePreviewDiff()
+          }}
+        />
       </section>
       `}
     </div>

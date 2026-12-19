@@ -101,6 +101,18 @@ let test_rows_out_of_turn_order_do_not_change_the_previous_turn () =
   check int "turn 6 repeats turn 5" 1 (repeated_of (nth_turn summary 0) "jira_search")
 ;;
 
+(* Turn 11 only answered: turn 12 is compared with turn 10, the nearest
+   lower turn that called. *)
+let test_a_turn_without_calls_does_not_break_a_loop () =
+  let summary =
+    count
+      [ row ~turn:10 ~digest:"a" ~ts:110.0 "jira_search"
+      ; row ~turn:12 ~digest:"a" ~ts:130.0 "jira_search"
+      ]
+  in
+  check int "turn 12 repeats turn 10" 1 (repeated_of (nth_turn summary 1) "jira_search")
+;;
+
 let test_a_keeper_made_again_keeps_its_turns_apart () =
   let summary =
     count
@@ -193,6 +205,52 @@ let test_only_tool_call_rows_are_calls () =
     (List.map (fun (count : Summary.tool_count) -> count.tool) (nth_turn summary 0).tools)
 ;;
 
+(* What the summary reads around a window. *)
+let assemble ?(truncated = false) entries =
+  let before_until = ref None in
+  let log_read = ref None in
+  let result =
+    Summary.assemble ~keeper:"alpha" ~from_:100.0 ~until:200.0
+      ~window:{ entries; truncated; ledger_from = Some 0.0 }
+      ~read_before:(fun ~until ->
+        before_until := Some until;
+        Ok [ row ~turn:1 ~digest:"a" ~ts:90.0 "jira_search" ])
+      ~read_log:(fun ~since ~turns ->
+        log_read := Some (since, List.map Ids.Turn_ref.absolute_turn turns);
+        Ok [])
+  in
+  match result with
+  | Ok summary -> summary, !before_until, !log_read
+  | Error (_ : unit) -> fail "the fixture readers do not fail"
+;;
+
+let test_a_window_without_calls_reads_nothing_more () =
+  let (_ : Summary.t), before, log = assemble [] in
+  check (option (float 0.0)) "no rows before" None before;
+  check bool "no turn log" true (Option.is_none log);
+  let (_ : Summary.t), before, log =
+    assemble [ row ~turn:1 ~kind:"lifecycle_event" ~ts:150.0 "vision_candidate" ]
+  in
+  check (option (float 0.0)) "a lifecycle row is no call" None before;
+  check bool "still no turn log" true (Option.is_none log)
+;;
+
+(* The limit cut the window's oldest rows: what came before is read up to the
+   oldest call that is left, not up to from. *)
+let test_a_cut_window_reads_before_its_oldest_call () =
+  let summary, before, log =
+    assemble ~truncated:true
+      [ row ~turn:1 ~kind:"lifecycle_event" ~ts:140.0 "vision_candidate"
+      ; row ~turn:2 ~digest:"a" ~ts:150.0 "jira_search"
+      ; row ~turn:3 ~digest:"a" ~ts:160.0 "jira_search"
+      ]
+  in
+  check (option (float 0.0)) "up to the oldest call" (Some 150.0) before;
+  check bool "the turn log from that call, for the turns the calls name" true
+    (log = Some (150.0, [ 2; 3 ]));
+  check int "turn 2 repeats turn 1 read before it" 1 (repeated_of (nth_turn summary 0) "jira_search")
+;;
+
 (* A turn log on disk, removed after [f]. *)
 let with_turn_log f =
   let dir = Filename.temp_dir "activity-turns" "" in
@@ -220,10 +278,10 @@ let with_turn_log f =
       | None -> fail "the fixture log id"
     in
     let (_ : int) = append (Turn_log.Log_started { id = log_id; at = 1.0; mark }) in
-    let opened at n =
+    let opened ?trace at n =
       append
         (Turn_log.Opened
-           { at; turn_ref = turn_ref n; runtime = "test"; task = No_task; stimuli = []; baseline = mark })
+           { at; turn_ref = turn_ref ?trace n; runtime = "test"; task = No_task; stimuli = []; baseline = mark })
     in
     let closed at turn outcome =
       let (_ : int) =
@@ -255,19 +313,33 @@ let test_the_turn_log_read_starts_at_the_turn_open_then () =
     closed 20.0 (opened 10.0 1) Turn_log.Completed;
     closed 40.0 (opened 30.0 2) Turn_log.Errored;
     let (_ : int) = opened 50.0 3 in
-    check turns_read "from inside turn 2" [ 2, "errored"; 3, "open" ] (read 35.0);
+    let turns = [ turn_ref 2; turn_ref 3 ] in
+    check turns_read "from inside turn 2" [ 2, "errored"; 3, "open" ] (read ~turns 35.0);
     check turns_read "before every turn reads from the start"
-      [ 1, "completed"; 2, "errored"; 3, "open" ] (read 5.0);
+      [ 1, "completed"; 2, "errored"; 3, "open" ] (read ~turns 5.0);
     check turns_read "before the log started reads from the start"
-      [ 1, "completed"; 2, "errored"; 3, "open" ] (read 0.5);
+      [ 1, "completed"; 2, "errored"; 3, "open" ] (read ~turns 0.5);
     check turns_read "a turn opened at until is past the window"
-      [ 1, "completed"; 2, "errored" ] (read ~until:50.0 5.0);
+      [ 1, "completed"; 2, "errored" ] (read ~turns ~until:50.0 5.0);
     match
-      Turns.read ~path:(Filename.concat dir "missing.jsonl") ~since:1.0 ~until:1000.0 ~turns:[]
+      Turns.read ~path:(Filename.concat dir "missing.jsonl") ~since:1.0 ~until:1000.0
+        ~turns:[ turn_ref 1 ]
     with
     | Ok [] -> ()
     | Ok (_ :: _) -> fail "no log is no turns"
     | Error error -> fail (Turns.error_to_string error))
+;;
+
+(* The Keeper was made again under the same name and kept its log. Turn 1 of
+   trace-1 was cancelled and its call stamped after trace-2's turn opened:
+   the line of trace-2, which the window does not name, is not the start. *)
+let test_a_line_of_another_trace_is_not_the_start () =
+  with_turn_log (fun ~dir:_ ~opened ~closed ~read ->
+    closed 20.0 (opened 10.0 1) Turn_log.Cancelled;
+    let (_ : int) = opened ~trace:"trace-2" 30.0 1 in
+    check turns_read "the cancelled turn is read"
+      [ 1, "cancelled"; 1, "open" ] (read ~turns:[ turn_ref 1 ] 35.0);
+    check turns_read "no turns read nothing" [] (read 35.0))
 ;;
 
 (* Turn 1 was cancelled while a call ran; the call ended and was stamped
@@ -284,8 +356,9 @@ let test_a_late_call_takes_the_read_back_to_its_turn () =
 ;;
 
 (* More lines than one locked read walks lie between the end and the line the
-   read starts at; the walk goes on over several reads. The forward read stops
-   at the first turn opened at or after until. *)
+   read starts at: the walk carries on from where a read stopped, and the line
+   a read stopped on by its bound is not taken as the start. The forward read
+   stops at the first turn opened at or after until. *)
 let test_the_walk_back_goes_past_one_locked_read () =
   with_turn_log (fun ~dir:_ ~opened ~closed ~read ->
     closed 20.0 (opened 10.0 1) Turn_log.Completed;
@@ -308,6 +381,8 @@ let () =
             test_the_first_turn_is_compared_with_the_turn_before_the_window
         ; test_case "rows out of turn order do not change the previous turn" `Quick
             test_rows_out_of_turn_order_do_not_change_the_previous_turn
+        ; test_case "a turn without calls does not break a loop" `Quick
+            test_a_turn_without_calls_does_not_break_a_loop
         ; test_case "a Keeper made again keeps its turns apart" `Quick
             test_a_keeper_made_again_keeps_its_turns_apart
         ; test_case "how a turn ended comes from the log" `Quick
@@ -322,6 +397,14 @@ let () =
             test_a_late_call_takes_the_read_back_to_its_turn
         ; test_case "the walk back goes past one locked read" `Quick
             test_the_walk_back_goes_past_one_locked_read
+        ; test_case "a line of another trace is not the start" `Quick
+            test_a_line_of_another_trace_is_not_the_start
+        ] )
+    ; ( "assemble"
+      , [ test_case "a window without calls reads nothing more" `Quick
+            test_a_window_without_calls_reads_nothing_more
+        ; test_case "a cut window reads before its oldest call" `Quick
+            test_a_cut_window_reads_before_its_oldest_call
         ] )
     ]
 ;;

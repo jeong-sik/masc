@@ -79,11 +79,30 @@ val count :
 (** [window] holds the rows in [[from_, until)]; only {!calls} are counted.
     [before] holds rows stamped before the window's oldest call.
 
-    A call repeats when the previous turn of its trace, the one with the
-    next lower number, sent the same tool and input digest. That turn's rows
+    A call repeats when the previous turn of its trace sent the same tool
+    and input digest. The previous turn is, of the turns of that trace that
+    made calls, the one with the nearest lower number: a turn that only
+    answered in between does not break a loop. That turn's rows
     are taken from the window and from [before], so a loop that started
     before the window still counts, and rows the ledger stamped out of turn
     order do not change which turn is previous. A trace's first turn, and a
     turn whose previous one is in neither, repeats nothing. [logged] is
     {!Keeper_activity_turns.read} from the window's oldest call. *)
 
+val assemble :
+  keeper:string ->
+  from_:float ->
+  until:float ->
+  window:Keeper_tool_call_view.window ->
+  read_before:(until:float -> (Keeper_tool_call_view.row list, 'e) result) ->
+  read_log:
+    (since:float ->
+    turns:Ids.Turn_ref.t list ->
+    ((Ids.Turn_ref.t * Keeper_activity_turns.logged) list, 'e) result) ->
+  (t, 'e) result
+(** {!count} with the reads it needs. A window with no call reads nothing
+    more. Otherwise [read_before] reads the rows stamped before the window's
+    oldest call, not before [from_]: a window cut by its row limit lost its
+    oldest rows, and reading up to [from_] would skip the turn they belong
+    to. [read_log] reads the turn log from that call's time for the turns
+    the calls name. The first error ends the read. *)

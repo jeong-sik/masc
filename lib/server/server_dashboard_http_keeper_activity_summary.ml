@@ -37,29 +37,18 @@ let summary ~config ~keeper_name ~from_ ~until =
     let* window =
       ledger (Keeper_tool_call_view.read_between ~keeper_name ~from:from_ ~until ~limit)
     in
-    let count ~before ~logged =
-      Keeper_activity_summary.count ~keeper:keeper_name ~from_ ~until ~window ~before ~logged
-    in
-    match Keeper_activity_summary.calls window.entries with
-    | [] -> Ok (count ~before:[] ~logged:[])
-    | (oldest : Keeper_tool_call_view.row) :: (_ : Keeper_tool_call_view.row list) as calls ->
-      (* The rows before the window's oldest call hold the previous turn of
-         its first one, so a loop that began before the window counts as
-         repeated. A truncated window lost its oldest rows; reading up to
-         [from_] would skip the turn they belong to. *)
-      let* before =
-        ledger
-          (Keeper_tool_call_view.read_between ~keeper_name ~from:0.0 ~until:oldest.ts ~limit)
-      in
-      let* logged =
-        Keeper_activity_turns.read
-          ~path:(turn_log_path ~config ~keeper_name)
-          ~since:oldest.ts
-          ~until
-          ~turns:(List.filter_map (fun (row : Keeper_tool_call_view.row) -> row.turn_ref) calls)
-        |> Result.map_error (fun error -> Turn_log error)
-      in
-      Ok (count ~before:before.entries ~logged)
+    Keeper_activity_summary.assemble
+      ~keeper:keeper_name
+      ~from_
+      ~until
+      ~window
+      ~read_before:(fun ~until:oldest_call ->
+        Keeper_tool_call_view.read_between ~keeper_name ~from:0.0 ~until:oldest_call ~limit
+        |> Result.map (fun (before : Keeper_tool_call_view.window) -> before.entries)
+        |> Result.map_error (fun error -> Ledger error))
+      ~read_log:(fun ~since ~turns ->
+        Keeper_activity_turns.read ~path:(turn_log_path ~config ~keeper_name) ~since ~until ~turns
+        |> Result.map_error (fun error -> Turn_log error))
 ;;
 
 let refusal code detail =

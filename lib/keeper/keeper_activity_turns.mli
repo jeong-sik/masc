@@ -44,6 +44,6 @@ val read
     [since] whose turn number is at most the lowest number [turns] holds for
     its trace. The ledger stamps a call when the call ends, so a call of a
     cancelled turn can be stamped after the next turn opened; the number
-    takes the walk back to that turn's line. A trace [turns] does not name
-    stops the walk at the first [Opened] line at or before [since]. When no
-    line is accepted, the read starts at the first line. *)
+    takes the walk back to that turn's line. A line of a trace [turns] does
+    not name is never the start. When no line is accepted, the read starts
+    at the first line. No [turns] reads nothing. *)

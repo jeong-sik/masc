@@ -95,11 +95,13 @@ let by_turn rows =
   |> List.map (fun ((_ : int), turn_ref, rows_rev) -> turn_ref, List.rev rows_rev)
 ;;
 
-(* The turn a turn is compared with: the one of the same trace with the next
-   lower number, with every row it has in the window or before it. Turn
+(* The turn a turn is compared with: of the turns of the same trace that
+   made calls, the one with the nearest lower number, with every row it has
+   in the window or before it. A turn that made no call in between does not
+   break a loop: the connector timeline folds turns the same way. Turn
    numbers only grow within a trace, so this does not depend on where the
    rows sit: the ledger stamps a call when it ends, and two turns' rows can
-   interleave. A trace's first turn has none. *)
+   interleave. A trace's first turn that called has none. *)
 let previous_rows ~turns turn_ref =
   let trace = Ids.Turn_ref.trace_id turn_ref in
   let number = Ids.Turn_ref.absolute_turn turn_ref in
@@ -154,12 +156,10 @@ let tool_counts ~previous rows =
 ;;
 
 let in_log logged turn_ref =
-  match List.find_opt (fun (logged_ref, _) -> Ids.Turn_ref.equal logged_ref turn_ref) logged with
+  match String_map.find_opt (key turn_ref) logged with
   | None -> None, Not_in_log
-  | Some ((_ : Ids.Turn_ref.t), { Keeper_activity_turns.opened_at; closed = Some outcome }) ->
-    Some opened_at, Closed outcome
-  | Some ((_ : Ids.Turn_ref.t), { Keeper_activity_turns.opened_at; closed = None }) ->
-    Some opened_at, Open
+  | Some { Keeper_activity_turns.opened_at; closed = Some outcome } -> Some opened_at, Closed outcome
+  | Some { Keeper_activity_turns.opened_at; closed = None } -> Some opened_at, Open
 ;;
 
 let ends_completed = function
@@ -249,6 +249,12 @@ let count ~keeper ~from_ ~until ~(window : Keeper_tool_call_view.window) ~before
   let before = List.filter is_call before in
   let grouped = by_turn calls in
   let every_turn = by_turn (calls @ before) in
+  let logged =
+    List.fold_left
+      (fun logged (turn_ref, entry) -> String_map.add (key turn_ref) entry logged)
+      String_map.empty
+      logged
+  in
   let turns =
     List.map
       (fun (turn_ref, rows) ->
@@ -281,4 +287,17 @@ let count ~keeper ~from_ ~until ~(window : Keeper_tool_call_view.window) ~before
   ; truncated = window.truncated
   ; ledger_from = window.ledger_from
   }
+;;
+
+let ( let* ) = Result.bind
+
+let assemble ~keeper ~from_ ~until ~(window : Keeper_tool_call_view.window) ~read_before ~read_log =
+  let count ~before ~logged = count ~keeper ~from_ ~until ~window ~before ~logged in
+  match calls window.entries with
+  | [] -> Ok (count ~before:[] ~logged:[])
+  | (oldest : Keeper_tool_call_view.row) :: (_ : Keeper_tool_call_view.row list) as calls ->
+    let* before = read_before ~until:oldest.ts in
+    let turns = List.filter_map (fun (row : Keeper_tool_call_view.row) -> row.turn_ref) calls in
+    let* logged = read_log ~since:oldest.ts ~turns in
+    Ok (count ~before ~logged)
 ;;

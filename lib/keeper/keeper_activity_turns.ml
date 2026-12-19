@@ -49,7 +49,9 @@ let lowest_by_trace turns =
 
 (* Runs under the log's lock on a blocking worker: it decodes and does not
    raise. A line that does not decode is not the one looked for; the forward
-   read refuses it. *)
+   read refuses it. A line of a trace the window does not name is never the
+   start: a log that holds a Keeper made again under the same name would
+   otherwise stop the walk before a window turn's line. *)
 let starts_window ~since ~lowest row =
   match Keeper_turn_log_decode.row row with
   | Ok (Keeper_turn_log.Opened { at; turn_ref; _ }) ->
@@ -57,7 +59,7 @@ let starts_window ~since ~lowest row =
     &&
       (match String_map.find_opt (Ids.Turn_ref.trace_id turn_ref) lowest with
       | Some number -> Ids.Turn_ref.absolute_turn turn_ref <= number
-      | None -> true)
+      | None -> false)
   | Ok (Keeper_turn_log.Log_started _ | Keeper_turn_log.Closed _ | Keeper_turn_log.Reset _)
   | Error (Keeper_turn_log_decode.Not_json | Keeper_turn_log_decode.Malformed _) -> false
 ;;
@@ -119,6 +121,9 @@ let turns_of { opened_rev; closed } =
 ;;
 
 let read ~path ~since ~until ~turns =
+  match turns with
+  | [] -> Ok []
+  | _ :: _ ->
   let* start = start path ~since ~turns in
   match start with
   | No_log -> Ok []

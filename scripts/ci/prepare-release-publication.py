@@ -146,6 +146,8 @@ def validate_distribution(directory, checkout):
                          f'masc-native-addon-launcher-{arch}',
                          f'masc-browser-addon-worker-{arch}',
                          f'masc-addon-worker-{arch}',
+                         f'masc-codex-walk-hook-{arch}',
+                         f'masc-codex-walk-probe-{arch}',
                          f'masc-dashboard-{arch}.tar.gz', f'masc-release-dashboard-bundle-{arch}.py',
                          f'masc-runtime-{arch}.tar.gz'})
     actual = {p.name for p in directory.iterdir()}

@@ -1975,15 +1975,15 @@ function KeeperChatView(props: KeeperChatTabProps) {
           setLoadingHistory(false)
           setHistoryError(result.ok ? null : result.error.message)
           if (result.ok) {
+            // With broadcasts hidden, an empty page that has more rows only
+            // means its rows were all broadcasts; the transcript is not empty.
+            const authoritativeEmpty = result.value.messages.length === 0 && !result.value.hasMore
             const headOmitted = result.value.omittedBroadcasts
             setOmittedBroadcasts((previous) => ({
               keeperName: keeper.name,
               head: headOmitted,
-              earlier: previous.keeperName === keeper.name ? previous.earlier : 0,
+              earlier: previous.keeperName === keeper.name && !authoritativeEmpty ? previous.earlier : 0,
             }))
-            // With broadcasts hidden, an empty page that has more rows only
-            // means its rows were all broadcasts; the transcript is not empty.
-            const authoritativeEmpty = result.value.messages.length === 0 && !result.value.hasMore
             if (authoritativeEmpty) {
               invalidateEarlierReads()
               hasLoadedEarlierRef.current = false

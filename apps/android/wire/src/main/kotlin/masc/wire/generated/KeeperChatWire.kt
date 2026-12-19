@@ -671,6 +671,7 @@ data class KeeperChatHistoryPage(
     @SerialName("messages") val messages: List<KeeperChatHistoryRow>,
     @SerialName("has_more") val hasMore: Boolean,
     @SerialName("next_cursor") val nextCursor: String?,
+    @SerialName("omitted_broadcasts") val omittedBroadcasts: Long? = null,
 )
 
 @Serializable

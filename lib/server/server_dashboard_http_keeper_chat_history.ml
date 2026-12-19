@@ -168,15 +168,28 @@ let normalize_page_limit max_total =
    oldest row it read, so the next request goes on from there. Each read asks
    for exactly the rows still missing, so that cursor never passes a row the
    page did not return or count. Every read is projected, which strictly
-   decodes its rows, before its cursor is used. *)
+   decodes its rows, before its cursor is used.
+
+   An older read that fails ends the page before it once the page holds a
+   row: rows before the cursor do not change, so the next request from that
+   cursor reads the same rows and answers the error. A page with no row yet
+   answers the error itself. *)
 let page_without_unaddressed_broadcasts ~base_dir ~keeper_name ~limit
     (first : Keeper_chat_history_page.page) =
   let open Result.Syntax in
   let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name in
-  let rec collect ~kept ~omitted ~rows_read (raw : Keeper_chat_history_page.page) =
-    let* projected =
-      Keeper_chat_store.project_history_page_result ~base_dir ~keeper_name raw
+  let project raw =
+    Keeper_chat_store.project_history_page_result ~base_dir ~keeper_name raw
+  in
+  let read_older cursor ~max_rows =
+    let* raw =
+      Keeper_chat_history_page.read ~path ~owner:keeper_name ~cursor ~max_rows ()
     in
+    let* projected = project raw in
+    Ok (raw, projected)
+  in
+  let rec collect ~kept ~omitted ~rows_read (raw : Keeper_chat_history_page.page)
+      (projected : Keeper_chat_store.history_page) =
     let shown, hidden =
       List.partition
         (fun message -> not (Keeper_chat_store.is_unaddressed_broadcast message))
@@ -187,18 +200,21 @@ let page_without_unaddressed_broadcasts ~base_dir ~keeper_name ~limit
     let rows_read = rows_read + List.length raw.rows in
     let missing = limit - List.length kept in
     let budget = max_page_limit - rows_read in
-    match projected.next_cursor with
-    | Some cursor when missing > 0 && budget > 0 && not (List.is_empty raw.rows) ->
-      let* older =
-        Keeper_chat_history_page.read ~path ~owner:keeper_name ~cursor
-          ~max_rows:(min missing budget) ()
-      in
-      collect ~kept ~omitted ~rows_read older
-    | Some _ | None ->
+    let answer =
       Ok ({ Keeper_chat_store.history_messages = kept
           ; next_cursor = projected.next_cursor }, omitted)
+    in
+    match projected.next_cursor with
+    | Some cursor when missing > 0 && budget > 0 && not (List.is_empty raw.rows) ->
+      (match read_older cursor ~max_rows:(min missing budget), kept with
+       | Ok (older, older_projected), _ ->
+         collect ~kept ~omitted ~rows_read older older_projected
+       | Error _, _ :: _ -> answer
+       | Error error, [] -> Error error)
+    | Some _ | None -> answer
   in
-  collect ~kept:[] ~omitted:0 ~rows_read:0 first
+  let* projected = project first in
+  collect ~kept:[] ~omitted:0 ~rows_read:0 first projected
 ;;
 
 let render_page ~broadcasts ?max_total config name (raw : Keeper_chat_history_page.page) =

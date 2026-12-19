@@ -1666,17 +1666,20 @@ public struct KeeperChatHistoryPage: Equatable, Sendable, WireValue, WireWritabl
     public let messages: [KeeperChatHistoryRow]
     public let hasMore: Bool
     public let nextCursor: String?
+    public let omittedBroadcasts: Int?
 
     public init(
         schema: String,
         messages: [KeeperChatHistoryRow],
         hasMore: Bool,
-        nextCursor: String?
+        nextCursor: String?,
+        omittedBroadcasts: Int? = nil
     ) {
         self.schema = schema
         self.messages = messages
         self.hasMore = hasMore
         self.nextCursor = nextCursor
+        self.omittedBroadcasts = omittedBroadcasts
     }
 
     public init(wire: JSONValue) throws(WireDecodingError) {
@@ -1685,6 +1688,7 @@ public struct KeeperChatHistoryPage: Equatable, Sendable, WireValue, WireWritabl
         self.messages = try wire.required("messages")
         self.hasMore = try wire.required("has_more")
         self.nextCursor = try wire.required("next_cursor")
+        self.omittedBroadcasts = try wire.optional("omitted_broadcasts")
     }
 
     public func encode() throws(WireEncodingError) -> Data {
@@ -1697,6 +1701,7 @@ public struct KeeperChatHistoryPage: Equatable, Sendable, WireValue, WireWritabl
             ("messages", .some(self.messages)),
             ("has_more", .some(self.hasMore)),
             ("next_cursor", .some(self.nextCursor)),
+            ("omitted_broadcasts", self.omittedBroadcasts),
         ])
     }
 }

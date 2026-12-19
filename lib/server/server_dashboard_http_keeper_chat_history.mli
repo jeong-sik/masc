@@ -27,7 +27,9 @@ val keeper_chat_history_page_json :
     With [Broadcasts_hidden] the page reads older rows until it holds
     [max_total] other rows, the file runs out, or it has read 400 rows. It
     carries [omitted_broadcasts], the number of rows it left out, and its
-    [next_cursor] stands before the oldest row it read. *)
+    [next_cursor] stands before the oldest row it read. When a read of older
+    rows fails after the page holds a row, the page ends before that read and
+    the next request from its cursor answers the error. *)
 
 val keeper_chat_initial_reply_json :
   Workspace.config -> string ->

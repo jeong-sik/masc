@@ -66,7 +66,10 @@ let read ~masc_root ~now ~queue =
                        (String_set.diff ids (String_set.of_list held))
                        reading.gone;
                  }
-             | Error (_ : string) ->
+             | Error detail ->
+                 Log.Keeper.warn
+                   "patchbay_cable_line_watch: keeper queue not read keeper=%s: %s"
+                   keeper detail;
                  { reading with unread = String_set.add keeper reading.unread })
            rows
            { gone = String_map.empty; unread = String_set.empty })

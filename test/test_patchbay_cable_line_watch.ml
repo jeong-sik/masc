@@ -84,12 +84,13 @@ let append ~masc_root line =
   | Ok () -> ()
   | Error detail -> failf "append: %s" detail
 
-(* The queues the test sets, the Keepers whose queue is not read, and the
-   notices that went out. [compute] is one computation of the watch, run when
-   the test calls it. *)
+(* The queues the test sets, the Keepers whose queue is not read, whether a
+   notice fails, and how many notices were tried. [compute] is one
+   computation of the watch, run when the test calls it. *)
 type harness = {
   queues : (string * string list) list ref;
   unread : string list ref;
+  fails : bool ref;
   notices : int ref;
   compute : unit -> unit;
 }
@@ -98,6 +99,7 @@ let harness ~masc_root =
   let watch = Watch.create () in
   let queues = ref [] in
   let unread = ref [] in
+  let fails = ref false in
   let notices = ref 0 in
   let queue keeper =
     if List.mem keeper !unread then Error "the queue was not read"
@@ -110,12 +112,11 @@ let harness ~masc_root =
         match
           Watch.offer watch reading ~announce:(fun () ->
               incr notices;
-              Ok ())
+              if !fails then Error (Failure "down") else Ok ())
         with
-        | Last_announced.Announced | Unchanged -> ()
-        | Not_sent exn -> failf "not sent: %s" (Printexc.to_string exn))
+        | Last_announced.Announced | Unchanged | Not_sent (_ : exn) -> ())
   in
-  { queues; unread; notices; compute }
+  { queues; unread; fails; notices; compute }
 
 (* RFC a-notice-names-the-read-that-changed §3.8, server 2: a Keeper no group
    holds is still watched. *)
@@ -155,6 +156,11 @@ let test_a_queue_not_read_keeps_what_it_had () =
   append ~masc_root (delivered ~at:(Unix.gettimeofday ()) ~keeper:"solo" ~event_id:"ev-1");
   w.compute ();
   check int "the row is gone" 1 !(w.notices);
+  append ~masc_root (delivered ~at:(Unix.gettimeofday ()) ~keeper:"solo" ~event_id:"ev-2");
+  w.queues := [ ("solo", [ "ev-2" ]) ];
+  w.compute ();
+  check int "the second row still waits" 1 !(w.notices);
+  (* Read as empty, the queue would have lost ev-2. *)
   w.unread := [ "solo" ];
   w.compute ();
   check int "a queue not read sends nothing" 1 !(w.notices);
@@ -190,7 +196,24 @@ let test_a_removed_day_does_not_hide_a_new_row () =
   w.compute ();
   check int "the new row is gone" 2 !(w.notices);
   w.compute ();
-  check int "nothing new after that" 2 !(w.notices)
+  check int "nothing new after that" 2 !(w.notices);
+  (* The removed day's row left the baseline: the same row again is new. *)
+  append ~masc_root (delivered ~at:now ~keeper:"solo" ~event_id:"ev-old");
+  w.compute ();
+  check int "a removed day's row is not held" 3 !(w.notices)
+
+let test_a_notice_that_fails_goes_out_with_the_next_computation () =
+  with_record @@ fun ~masc_root ->
+  let w = harness ~masc_root in
+  append ~masc_root (delivered ~at:(Unix.gettimeofday ()) ~keeper:"solo" ~event_id:"ev-1");
+  w.fails := true;
+  w.compute ();
+  check int "the notice is tried" 1 !(w.notices);
+  w.fails := false;
+  w.compute ();
+  check int "the same rows are announced again" 2 !(w.notices);
+  w.compute ();
+  check int "then nothing" 2 !(w.notices)
 
 let () =
   run "patchbay_cable_line_watch"
@@ -207,5 +230,7 @@ let () =
             test_a_queue_not_read_keeps_what_it_had;
           test_case "a removed day does not hide a new row" `Quick
             test_a_removed_day_does_not_hide_a_new_row;
+          test_case "a notice that fails goes out with the next computation"
+            `Quick test_a_notice_that_fails_goes_out_with_the_next_computation;
         ] );
     ]

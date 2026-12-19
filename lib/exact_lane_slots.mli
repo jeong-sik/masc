@@ -37,12 +37,12 @@ val account_scheduler : Runtime_instance.t -> Llm_provider.Slot_scheduler.t opti
 val seats : admission_class:Llm_provider.Admission_class.t -> t -> Exact_lane_walk.seats
 (** An HTTP slot takes a seat of its endpoint
     ({!Agent_core.Exact_output.target_seats}). A target whose credential
-    failed is [Seatless]: its flow rejects the candidate with that
+    failed is [Refused_before_seat]: its flow rejects the candidate with that
     credential outcome before any request, so the failure names it. A CLI
     slot takes a seat of its account ({!Runtime_official_client_seats}). A
     CLI slot with no runtime, a runtime that is not an official client, or
-    an account that published no seats is [Seatless], and its visit fails
-    without running a client. A wait for a seat queues as
+    an account that published no seats is [Refused_before_seat], and its
+    visit fails without running a client. A wait for a seat queues as
     [admission_class]. *)
 
 (** What a CLI slot is asked: the lane's request written as one prompt. *)

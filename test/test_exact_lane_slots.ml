@@ -65,7 +65,7 @@ let test_the_registry_lists_http_slots_then_cli_slots () =
     (List.for_all
        (fun slot ->
           match Slots.seats ~admission_class:Llm_provider.Admission_class.Standard slot with
-          | Walk.Seatless -> true
+          | Walk.Refused_before_seat -> true
           | Walk.Seats_of _ -> false)
        slots)
 ;;

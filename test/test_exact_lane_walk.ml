@@ -193,22 +193,24 @@ let test_a_stopping_visit_ends_the_walk () =
   check int "the seat went back" 0 (active stopping)
 ;;
 
-(* A seatless slot sends nothing, so the walk does not wait behind a full
-   slot ahead of it. *)
-let test_a_seatless_slot_is_called_when_the_walk_reaches_it () =
+(* A slot refused before its seat sends nothing, so the walk visits it
+   without waiting behind a full slot ahead of it. It does not pass that
+   slot: the free seat after it is what passes the full slot. *)
+let test_a_refused_slot_is_visited_when_the_walk_reaches_it () =
   let busy = taken_elsewhere () in
   let visited = ref [] in
   let called, passed =
     answered
       (walk visited
          [ make "h1" Walk.Http (seats_of busy) Answers
-         ; make "h2" Walk.Http Walk.Seatless (Fails { rests = false })
+         ; make "h2" Walk.Http Walk.Refused_before_seat (Fails { rests = false })
          ; make "c1" Walk.Cli (seats_of (scheduler ())) Answers
          ])
   in
   check string "the slot after it answered" "c1" called;
-  check (list string) "the full slot, then the seatless one" [ "full h1"; "failed h2" ] passed;
-  check visits "the seatless slot was visited without a seat" [ "h2", false; "c1", true ]
+  check (list string) "the refused slot, then the full one the free seat passed"
+    [ "failed h2"; "full h1" ] passed;
+  check visits "the refused slot was visited without a seat" [ "h2", false; "c1", true ]
     !visited;
   check int "nothing waits on the full slot" 0 (queued busy)
 ;;
@@ -219,6 +221,47 @@ let rec await_queued scheduler =
   else (
     Eio.Fiber.yield ();
     await_queued scheduler)
+;;
+
+(* Release [scheduler]'s seat once the walk waits on it. A walk that ended
+   without waiting is left alone, so its result says what it did. *)
+let rec release_when_queued scheduler ~ended =
+  if queued scheduler > 0
+  then Slot_scheduler.release scheduler
+  else if Option.is_some !ended
+  then ()
+  else (
+    Eio.Fiber.yield ();
+    release_when_queued scheduler ~ended)
+;;
+
+(* A slot refused before its seat passes no busy slot ahead of it. That
+   slot was asked nothing, so after the refused one fails the walk waits
+   for its seat and calls it. *)
+let test_a_refused_slot_does_not_pass_a_busy_slot_as_full () =
+  Eio_main.run
+  @@ fun _env ->
+  let busy = taken_elsewhere () in
+  let visited = ref [] in
+  let result = ref None in
+  Eio.Fiber.both
+    (fun () ->
+       result
+       := Some
+            (walk visited
+               [ make "a" Walk.Http (seats_of busy) Answers
+               ; make "b" Walk.Cli Walk.Refused_before_seat (Fails { rests = false })
+               ]))
+    (fun () -> release_when_queued busy ~ended:result);
+  match !result with
+  | None -> fail "the walk did not end"
+  | Some result ->
+    let called, passed = answered result in
+    check string "the busy slot answered once its seat freed" "a" called;
+    check (list string) "only the refused slot was passed" [ "failed b" ] passed;
+    check visits "the refused slot without a seat, then the busy one with its seat"
+      [ "b", false; "a", true ] !visited;
+    check int "the seat went back" 0 (active busy)
 ;;
 
 let test_when_every_slot_is_full_the_first_seat_to_free_is_called () =
@@ -445,9 +488,9 @@ let test_curator_singleton_and_account_deadline () =
     Quota.note_exhausted ~scope ~source:Quota.Provider_quota_refused ~resets_at:until
   in
   hold dated;
-  let http = make ~quota_scope:dated "pair" Walk.Http Walk.Seatless Answers in
-  let cli = make "pair" Walk.Cli Walk.Seatless (Fails { rests = true }) in
-  let other = make ~quota_scope:soft "vetoed" Walk.Http Walk.Seatless Answers in
+  let http = make ~quota_scope:dated "pair" Walk.Http Walk.Refused_before_seat Answers in
+  let cli = make "pair" Walk.Cli Walk.Refused_before_seat (Fails { rests = true }) in
+  let other = make ~quota_scope:soft "vetoed" Walk.Http Walk.Refused_before_seat Answers in
   let lane = [ http; cli; other ] in
   let eligible s = String.equal s.id "pair" in
   let held now slot =
@@ -497,9 +540,13 @@ let () =
             `Quick
             test_a_full_slot_is_passed_for_a_free_slot_of_the_other_kind
         ; test_case
-            "a seatless slot is called when the walk reaches it"
+            "a refused slot is visited when the walk reaches it"
             `Quick
-            test_a_seatless_slot_is_called_when_the_walk_reaches_it
+            test_a_refused_slot_is_visited_when_the_walk_reaches_it
+        ; test_case
+            "a refused slot does not pass a busy slot as full"
+            `Quick
+            test_a_refused_slot_does_not_pass_a_busy_slot_as_full
         ; test_case
             "when every slot is full the first seat to free is called"
             `Quick

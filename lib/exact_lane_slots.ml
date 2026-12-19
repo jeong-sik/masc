@@ -78,13 +78,13 @@ let seats ~admission_class = function
   | Http_slot (slot : Registry.selected_slot) ->
     (match Exact.target_seats ~admission_class slot.admitted_target with
      | Ok source -> Exact_lane_walk.Seats_of source
-     | Error (_ : Exact.target_selection_error) -> Exact_lane_walk.Seatless)
-  | Cli_slot { runtime = None; runtime_id = _ } -> Exact_lane_walk.Seatless
+     | Error (_ : Exact.target_selection_error) -> Exact_lane_walk.Refused_before_seat)
+  | Cli_slot { runtime = None; runtime_id = _ } -> Exact_lane_walk.Refused_before_seat
   | Cli_slot { runtime = Some runtime; runtime_id = _ } ->
     (match account_scheduler runtime with
      | Some scheduler ->
        Exact_lane_walk.Seats_of (Provider_admission.Scheduler_seats { scheduler; admission_class })
-     | None -> Exact_lane_walk.Seatless)
+     | None -> Exact_lane_walk.Refused_before_seat)
 ;;
 
 type cli_request =

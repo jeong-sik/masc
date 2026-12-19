@@ -6,7 +6,7 @@ type kind =
 
 type seats =
   | Seats_of of Provider_admission.seat_source
-  | Seatless
+  | Refused_before_seat
 
 type ('value, 'failure, 'stop) visit_end =
   | Answer of 'value
@@ -83,11 +83,12 @@ let split_by_kind ~now ~kind ~quota_scope_of ~candidate_backpressure_of remainin
   }
 ;;
 
-(* The slots with seats ahead of the first seatless one, in order. *)
+(* The slots with seats ahead of the first slot refused before its seat,
+   in order. *)
 type 'slot front =
-  | Reaches_seatless of
+  | Reaches_refused of
       { seated : ('slot placed * Provider_admission.seat_source) list
-      ; seatless : 'slot placed
+      ; refused : 'slot placed
       }
   | Every_one_seated of ('slot placed * Provider_admission.seat_source) list
 
@@ -97,7 +98,7 @@ let front ~seats slots =
     | placed :: more ->
       (match seats placed.slot with
        | Seats_of source -> scan ((placed, source) :: seated) more
-       | Seatless -> Reaches_seatless { seated = List.rev seated; seatless = placed })
+       | Refused_before_seat -> Reaches_refused { seated = List.rev seated; refused = placed })
   in
   scan [] slots
 ;;
@@ -118,14 +119,17 @@ type 'slot choice =
 
 let choose ~seats first rest =
   match seats first.slot with
-  | Seatless -> { called = first; full = []; seat = None }
+  | Refused_before_seat -> { called = first; full = []; seat = None }
   | Seats_of first_source ->
     (match front ~seats rest with
-     | Reaches_seatless { seated; seatless } ->
+     | Reaches_refused { seated; refused } ->
        let seated = (first, first_source) :: seated in
        (match Provider_admission.try_first_seat seated with
         | Some (called, seat) -> { called; full = ahead_of called seated; seat = Some seat }
-        | None -> { called = seatless; full = List.map fst seated; seat = None })
+        (* The refused slot sends nothing, so it is visited now. It passes
+           no busy slot ahead of it: they were asked nothing, stay in the
+           walk, and a later step waits for their seats. *)
+        | None -> { called = refused; full = []; seat = None })
      | Every_one_seated more ->
        let called, seat = Provider_admission.take_first_seat (first, first_source) more in
        { called; full = ahead_of called ((first, first_source) :: more); seat = Some seat })

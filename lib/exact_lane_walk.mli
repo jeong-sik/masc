@@ -21,10 +21,11 @@ type kind =
 type seats =
   | Seats_of of Llm_provider.Provider_admission.seat_source
       (** The visit holds one seat of this source while it runs. *)
-  | Seatless
-      (** The visit sends nothing, because the slot is refused before any
-          request, so it needs no seat. The walk calls it when the order
-          reaches it, as it calls a slot with a free seat. *)
+  | Refused_before_seat
+      (** The lane refuses the slot before any request, so its visit sends
+          nothing, needs no seat, and fails with the reason. The walk visits
+          it without waiting when no slot with seats ahead of it has a free
+          one. *)
 
 (** How one visit ended. *)
 type ('value, 'failure, 'stop) visit_end =
@@ -92,16 +93,19 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
     HTTP slots nothing rests, then the CLI ones, then the resting HTTP
     slots, then the resting CLI ones.
 
-    {b Seats.} Among the slots it chooses from, the walk calls the first
-    that can be called without waiting: a [Seatless] slot, or one whose
-    source gives a seat at once
-    ({!Llm_provider.Provider_admission.try_first_seat}). When no slot can,
-    it waits on the sources of all of them and calls the slot whose seat
-    comes first ({!Llm_provider.Provider_admission.take_first_seat}). A
-    resting slot's free seat does not end that wait: an account that
-    refuses every request at once keeps its seat free. Either way the slots
-    with seats ahead of the called one are passed as [Seats_full] and not
-    called in this walk. Kind plays no part.
+    {b Seats.} Among the slots it chooses from, up to the first
+    [Refused_before_seat] one, the walk calls the first whose source gives
+    a seat at once ({!Llm_provider.Provider_admission.try_first_seat}).
+    When none does, it visits that refused slot, without a seat. When no
+    slot is refused, it waits on the sources of all of them and calls the
+    slot whose seat comes first
+    ({!Llm_provider.Provider_admission.take_first_seat}). A resting slot's
+    free seat does not end that wait: an account that refuses every
+    request at once keeps its seat free. The slots with seats ahead of a
+    slot called with a seat are passed as [Seats_full] and not called in
+    this walk. A refused slot passes none: the busy slots ahead of it were
+    asked nothing, stay in the walk, and a later step waits for their
+    seats. Kind plays no part.
 
     {b Visit.} The seat goes to [visit] and is returned when the visit
     ends: answered, failed, stopped or raised. A visit may hand the seat on

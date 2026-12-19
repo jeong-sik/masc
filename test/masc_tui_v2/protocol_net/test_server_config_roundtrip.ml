@@ -305,9 +305,9 @@ let test_quoted_model_entity_meta_roundtrip () =
       | Error msg -> Alcotest.fail ("decode_config_schema_with_meta failed: " ^ msg)
     in
     let gpt_meta = List.assoc_opt "models.\"gpt-5.6\".max_context" decoded_meta in
-    (match gpt_meta with
-     | Some { Wc.entity = Wc.Entity_model "gpt-5.6"; _ } -> ()
-     | Some _ | None -> Alcotest.fail "client decoded the quoted model as model gpt-5.6");
+    Alcotest.(check bool) "client decoded the quoted model as model gpt-5.6" true
+      (Option.map (fun (m : Wc.field_entity_meta) -> m.entity) gpt_meta
+       = Some (Wc.Entity_model "gpt-5.6"));
     (* The [<provider>.<model>] table is a binding of both, not a provider
        field with a model-shaped group name. *)
     Alcotest.(check (list (pair string string)))

@@ -11164,14 +11164,12 @@ let test_r2_pr7_closed_sum_decoders () =
        (Wire_keeper_context.turn_flow_status_of_string "running"));
 
   (* 3. Wire_config entity: the server's object, decoded to a closed sum *)
-  (match
-     Wire_config.decode_entity
+  Alcotest.(check bool) "a binding decodes with its provider and model" true
+    (Wire_config.decode_entity
        (`Assoc
           [ ("kind", `String "binding"); ("provider", `String "claude_code");
             ("model", `String "gpt-5.6") ])
-   with
-  | Ok (Wire_config.Entity_binding { provider = "claude_code"; model = "gpt-5.6" }) -> ()
-  | Ok _ | Error _ -> Alcotest.fail "expected a claude_code.gpt-5.6 binding");
+     = Ok (Wire_config.Entity_binding { provider = "claude_code"; model = "gpt-5.6" }));
   Alcotest.(check string) "a binding groups under its provider"
     "provider:claude_code"
     (Wire_config.entity_group_key

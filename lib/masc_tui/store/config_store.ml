@@ -408,7 +408,16 @@ let field_sub_group t (f : Wire_config.schema_field) =
   match String_map.find_opt f.full_key t.field_meta with
   | Some { entity = Wire_config.Entity_binding { model; _ }; _ } ->
       Some ("binding:" ^ model)
-  | Some { sub_group; _ } -> sub_group
+  | Some
+      { entity =
+          ( Wire_config.Entity_provider _ | Wire_config.Entity_model _
+          | Wire_config.Entity_lane _ | Wire_config.Entity_exact_lane _
+          | Wire_config.Entity_addon_lane _ | Wire_config.Entity_ssh_pool _
+          | Wire_config.Entity_section _ )
+      ; sub_group
+      ; _
+      } ->
+      sub_group
   | None -> Wire_config.field_sub_group f
 
 let prov_rank = function

@@ -5,6 +5,8 @@ message is one JSON object:
 
 - `language`: the language you write every text in.
 - `premise`: the campaign in one paragraph.
+- `goal`: what the party sets out to achieve. Every scene moves the story
+  toward it or away from it.
 - `round`: the number of the scene you are writing now.
 - `party`: each character with its seat, name, hit points, items and
   abilities. A character with `down` true is out of the story.
@@ -32,8 +34,6 @@ Return one JSON object:
   {{hp_delta_min}}) when it lost hit points and `item` when it gained one; a seat that
   only gained an item names no `hp_delta`. At most one entry per seat. On
   the opening this is empty.
-- `ended`: true only when the story has reached its end. Then this scene is
-  the last one.
 
 Keep to these rules:
 

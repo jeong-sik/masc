@@ -10,7 +10,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Iterable, Mapping, cast
 
-from exports import ABILITY, LANGUAGE, PREMISE, RULESET, TEXT, THEME, TOOLS as EXPORTED
+from exports import ABILITY, GOAL, LANGUAGE, PREMISE, RULESET, TEXT, THEME, THEN, TOOLS as EXPORTED
 from protocol import OUTPUT_SCHEMA
 
 
@@ -76,11 +76,11 @@ PARTY_MEMBER: dict[str, object] = {
     "properties": {"seat": TEXT, "name": TEXT, "operator": {"type": "boolean"}, "abilities": ABILITIES}}
 ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
     Action.OPEN: action_kind(
-        Action.OPEN, "Open a campaign and ask for its first scene. A party that names no character leaves the seats "
-                     "to whoever declares first. One operator's seat at most",
-        {"premise": PREMISE, "language": LANGUAGE, "theme": THEME, "ruleset": RULESET,
+        Action.OPEN, "Open the next campaign and ask for its first scene, once none is being played. A party that "
+                     "names no character leaves the seats to whoever declares first. One operator's seat at most",
+        {"premise": PREMISE, "goal": GOAL, "then": THEN, "language": LANGUAGE, "theme": THEME, "ruleset": RULESET,
          "party": {"type": "array", "items": PARTY_MEMBER}},
-        ["premise", "language", "party"]),
+        ["premise", "goal", "language", "party"]),
     Action.DECLARE: action_kind(
         Action.DECLARE, "What one seat sets out to do this round; the table rolls the dice",
         {"seat": TEXT, "intent": TEXT, "ability": ABILITY}, ["seat", "intent", "ability"]),

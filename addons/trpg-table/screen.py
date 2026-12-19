@@ -11,6 +11,7 @@ import sys
 import unicodedata
 from typing import Mapping
 
+from endings import Broken, Ending, Name, name_of
 from exports import OPEN
 from rules import Check
 from table import Table
@@ -48,6 +49,13 @@ class Words:
     success: str
     failure: str
     waiting_for: str
+    # Each ending by its name in the log.
+    endings: Mapping[Name, str]
+
+    def ending(self, ending: Ending) -> str:
+        """[ending] in these words. A broken campaign says why, as the log keeps it."""
+        named = self.endings[name_of(ending)]
+        return f"{named}: {ending.detail}" if isinstance(ending, Broken) else named
 
 
 KO = Words(
@@ -55,14 +63,18 @@ KO = Words(
     down="쓰러짐", operator="운영자",
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",
-    success="성공", failure="실패", waiting_for="선언을 기다리는 자리")
+    success="성공", failure="실패", waiting_for="선언을 기다리는 자리",
+    endings={Name.GOAL_MET: "목표를 이룸", Name.GOAL_MISSED: "목표를 놓침", Name.PARTY_DOWN: "모두 쓰러짐",
+             Name.STOPPED_BY_OPERATOR: "운영자가 끝냄", Name.BROKEN: "더 갈 수 없어 멈춤"})
 EN = Words(
     title="TRPG table", round="round", situation="Situation", question="Question", difficulty="DC", party="Party",
     down="down", operator="operator",
     items="Items", declarations="Declarations and dice", history="Earlier scenes",
     waiting="Waiting for the operator's answer", narrating="The next scene is being narrated",
     opening="The first scene is being narrated", ended="ended", success="success",
-    failure="failure", waiting_for="Still to declare")
+    failure="failure", waiting_for="Still to declare",
+    endings={Name.GOAL_MET: "goal met", Name.GOAL_MISSED: "goal missed", Name.PARTY_DOWN: "party down",
+             Name.STOPPED_BY_OPERATOR: "stopped by the operator", Name.BROKEN: "could not go on"})
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
 
 
@@ -259,7 +271,7 @@ def lines(table: Table | None) -> list[Line]:
     if owing:
         out.extend(said(text, Ink.GREY) for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
     if table.ended is not None:
-        tail = [said(text, Ink.RED) for text in fitting(f"◆ {words.ended}: ", table.ended)]
+        tail = [said(text, Ink.RED) for text in fitting(f"◆ {words.ended}: ", words.ending(table.ended))]
     elif table.pending is not None:
         tail = [said(f"◆ {words.opening if table.scene is None else words.narrating}", Ink.CYAN)]
     elif table.stall is not None:

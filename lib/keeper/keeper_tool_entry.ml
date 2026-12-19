@@ -7,10 +7,12 @@ let call_network (meta : Keeper_meta_contract.keeper_meta) =
   | Keeper_types_profile_sandbox.Remote_ssh -> None
 ;;
 
+let trace_session_dir ~config trace_id =
+  Filename.concat (Keeper_fs.session_store_path config) trace_id
+;;
+
 let session_dir ~config ~(meta : Keeper_meta_contract.keeper_meta) =
-  Filename.concat
-    (Keeper_fs.session_store_path config)
-    (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+  trace_session_dir ~config (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
 ;;
 
 let enter ~config ~meta writers =
@@ -90,4 +92,26 @@ let recorded_tool ~config ~meta call_effect tool =
            ; error_class = Some Agent_core.Types.Deterministic
            })
     tool
+;;
+
+let native_writers ~declared_servers posture =
+  match posture, declared_servers with
+  | Runtime_native_tools.Native_none, false -> []
+  | Runtime_native_tools.Native_none, true
+  | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), (true | false) ->
+    [ L.Unknown_writer ]
+;;
+
+let record_native_reads ~base_path ~input_source ~declared_servers posture =
+  match native_writers ~declared_servers posture, Keeper_request_source.trace_id input_source with
+  | [], (Some (_ : string) | None) -> Ok ()
+  (* A sessionless input keeps no history, so it has no record to add to.
+     Every sessionless turn runs at [Native_none] with no declared server. *)
+  | _ :: _, None -> Ok ()
+  | (_ :: _ as writers), Some trace_id ->
+    Keeper_session_record.enter
+      ~session_dir:(trace_session_dir ~config:(Workspace.default_config base_path) trace_id)
+      writers
+    |> Result.map_error
+         (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;

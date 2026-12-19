@@ -2729,6 +2729,13 @@ let run_without_lifecycle
           (Runtime_execution.own_tools_closed
              (Runtime_execution.own_tools ~measured:None (Runtime_execution.Acp config)))
   in
+  (* Built-in reads do not pass masc: their writers go on the session
+     record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
+     The agent is given masc's server alone, so no declared server runs. *)
+  let* () =
+    Keeper_tool_entry.record_native_reads ~base_path ~input_source ~declared_servers:false
+      native_posture
+  in
   (* Before the session claim, so a refusal leaves no claim to settle. *)
   let* native_cwd =
     native_cwd_of_posture ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~base_path

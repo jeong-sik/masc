@@ -248,11 +248,15 @@ class FollowTests(StationCase):
         response = await client.get(path, headers={"Host": "radio.example"})
         return response.headers["X-Radio-Receiver"], await response.read()
 
-    async def polls(self, count: int) -> None:
-        """Wait until the receiver has fetched the page this many times."""
-        files = len({name for name, _ in STATIC_FILES.values()})
-        async with asyncio.timeout(12):
-            while len(self.reads) < count * files:
+    async def refreshed(self, observe) -> None:
+        """Wait until a second schedule refresh, with any page fetch it makes, is over.
+
+        One refresh polls /station once per channel; the first one has ended
+        when the receiver starts. The third begins after the second ended.
+        """
+        per_refresh = observe.call_count
+        async with asyncio.timeout(15):
+            while observe.call_count <= 2 * per_refresh:
                 await asyncio.sleep(0.1)
 
     async def test_the_receiver_page_follows_a_publish_once_and_outlives_a_disconnect(self):
@@ -273,16 +277,19 @@ class FollowTests(StationCase):
         # The document itself asks the station first, then falls back to the copy.
         self.assertEqual(await self.page(client, "/"), ("site", (self.site / "index.html").read_bytes()))
 
-    async def test_a_page_that_does_not_match_its_name_is_not_taken_and_warns_once(self):
+    async def test_a_page_that_does_not_match_its_name_is_not_taken_or_fetched_again(self):
         await self.publish(RADIO, port=self.port)
         # The station now serves bytes other than the page it named.
         (self.site / "player.js").write_bytes(b"// changed after the publish named its page\n")
         self.reads.clear()
-        with self.assertLogs("radio.receiver", "WARNING") as logs:
+        with patch.object(self.watch, "observe", wraps=self.watch.observe) as observe, \
+                self.assertLogs("radio.receiver", "WARNING") as logs:
             client = await self.start(self.receiver)
-            await self.polls(2)
+            await self.refreshed(observe)
         refusals = [line for line in logs.output if "did not arrive whole" in line]
         self.assertEqual(len(refusals), 1, logs.output)
+        # The second refresh names the same page and fetches nothing.
+        self.assertEqual(sorted(self.reads), sorted({name for name, _ in STATIC_FILES.values()}))
         self.assertIn("differ from the page the station named", refusals[0])
         self.assertEqual(await self.page(client), ("site", (RADIO / "site" / "listening.js").read_bytes()))
         self.assertEqual(self.card()["receiver_site"], "different")
@@ -296,12 +303,16 @@ class FollowTests(StationCase):
         self.assertEqual(await self.page(client, "/player.js"),
                          ("site", (RADIO / "site" / "player.js").read_bytes()))
 
-    async def test_a_page_file_too_slow_to_arrive_is_not_taken_and_the_log_names_it(self):
+    async def test_a_page_file_too_slow_to_arrive_is_not_taken_and_is_tried_again(self):
         await self.publish(RADIO, port=self.port)
         read = web_module._read_static_safe
+        slow_once = ["player.js"]
 
         def slow(name):
-            if name == "player.js":
+            # The station reads files in a worker thread, so this holds only
+            # that one answer, not the event loop.
+            if name in slow_once:
+                slow_once.remove(name)
                 time.sleep(2.5)
             return read(name)
 
@@ -309,6 +320,11 @@ class FollowTests(StationCase):
             client = await self.start(self.receiver)
         self.assertIn("/player.js did not arrive", "\n".join(logs.output))
         self.assertEqual(await self.page(client), ("site", (RADIO / "site" / "listening.js").read_bytes()))
+        # A timeout is not final: the next poll takes the page.
+        newer = (self.site / "listening.js").read_bytes()
+        async with asyncio.timeout(8):
+            while (await self.page(client))[1] != newer:
+                await asyncio.sleep(0.2)
 
 
 @unittest.skipIf(TestClient is None, "aiohttp required")

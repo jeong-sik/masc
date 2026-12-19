@@ -98,10 +98,16 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     # Each page file, at one route the station serves it from.
     routes = {name: path for path, (name, _) in STATIC_FILES.items()}
     refused: str | None = None
+    # A page whose files answer other than 200 or hash to another name gives
+    # the same answer every poll, so it is not fetched again until the station
+    # names another page. A lost connection or a timeout is retried.
+    settled: str | None = None
 
-    def refuse(offered: str, reason: str) -> None:
-        # Retried at the next schedule poll; warned once per offered page.
-        nonlocal refused
+    def refuse(offered: str, reason: str, *, final: bool = False) -> None:
+        # Warned once per offered page.
+        nonlocal refused, settled
+        if final:
+            settled = offered
         if refused != offered:
             refused = offered
             LOG.warning("Keeping the receiver page; the station's page %s did not arrive whole: %s",
@@ -120,7 +126,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                         timeout=ClientTimeout(total=2),
                     ) as res:
                         if res.status != 200:
-                            return refuse(offered, f"{path} answered {res.status}")
+                            return refuse(offered, f"{path} answered {res.status}", final=True)
                         files[name] = await res.read()
         except DISCONNECT as exc:
             return refuse(offered, f"{path} did not arrive: {exc!r}")
@@ -128,7 +134,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
         # name, because the station leaves it out of the page it names.
         if site_digest(files) != offered:
             return refuse(offered, "the files differ from the page the station named; a publish that adds "
-                                   "or removes a page file needs the receiver started from that release")
+                                   "or removes a page file needs the receiver started from that release",
+                          final=True)
         before = versions[SITE_HEADER]
         # One step with no await: a request sees the old page or the new one.
         site.clear()
@@ -220,7 +227,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                     if ch != first:
                         await station(ch)
             # A receiver without its own copy already relays the station's page.
-            if site and offered is not None and offered != versions[SITE_HEADER]:
+            if site and offered is not None and offered not in (versions[SITE_HEADER], settled):
                 await follow(offered)
         except DISCONNECT:
             pass

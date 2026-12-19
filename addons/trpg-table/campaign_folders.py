@@ -14,7 +14,8 @@ from campaigns import Empty, Finish, Open, Over, Play, Playing, Request, State
 from endings import Ending
 from events import CampaignOpened, Ended, Event
 from records import LogError
-from table import FOLDER, Log, Table, fold
+from events import Step
+from table import FOLDER, Log, Table, advance
 
 CAMPAIGNS = "campaigns"
 # A campaign's folder is named by its number in decimal, one way each.
@@ -51,22 +52,43 @@ class Campaigns:
         self.root = state / FOLDER / CAMPAIGNS
         self._logs: dict[int, Log] = {}
         self._endings: dict[int, Ending] = {}
+        # Each campaign's lines folded so far and the table they fold to.
+        self._tables: dict[int, tuple[list[Step], Table | None]] = {}
 
     def log(self, campaign: int) -> Log:
         if campaign not in self._logs:
             self._logs[campaign] = Log(self.root / str(campaign))
         return self._logs[campaign]
 
+    def table(self, campaign: int) -> Table | None:
+        """The table campaign [campaign]'s log folds to, None before its first
+        complete line. Only the lines after those folded before are stepped:
+        the log keeps the lines it decoded, and decodes the file again from
+        its start once the bytes under them changed, so lines that are not
+        the ones held mean the whole log is folded again."""
+        lines = self.log(campaign).lines()
+        held, table = self._tables.get(campaign, ([], None))
+        if len(lines) < len(held) or (held and lines[len(held) - 1] is not held[-1]):
+            held, table = [], None
+        for line in lines[len(held):]:
+            table = advance(table, line)
+        self._tables[campaign] = (lines, table)
+        return table
+
     def numbers(self) -> list[int]:
-        """The campaign folders, 1 to the highest. Anything else under the
-        folder, or a number missing between, is an error the worker shows."""
+        """The campaign folders, 1 to the highest. A folder named otherwise,
+        or a number missing between, is an error the worker shows. A plain
+        file is no campaign and is passed over: a file browser leaves one
+        where an operator looked."""
         try:
             entries = sorted(self.root.iterdir()) if self.root.is_dir() else []
         except OSError as error:
             raise LogError(f"{self.root} cannot be listed: {error}") from error
         found: list[int] = []
         for entry in entries:
-            if not entry.is_dir() or NUMBER.fullmatch(entry.name) is None:
+            if not entry.is_dir():
+                continue
+            if NUMBER.fullmatch(entry.name) is None:
                 raise LogError(f"{entry} is not a campaign folder: each is named by its number from 1")
             found.append(int(entry.name))
         found.sort()
@@ -79,7 +101,7 @@ class Campaigns:
         """The ending of a campaign below the highest. Every one of them was
         opened and ended before the next opened."""
         if campaign not in self._endings:
-            table = fold(self.log(campaign).read())
+            table = self.table(campaign)
             if table is None:
                 raise LogError(f"campaign {campaign} under {self.root} holds no complete line")
             if table.ended is None:
@@ -96,13 +118,13 @@ class Campaigns:
         if not numbers:
             return Current(Empty(), None, None, 1)
         highest = numbers[-1]
-        table = fold(self.log(highest).read())
+        table = self.table(highest)
         if table is None:
             # Opened in part: a write cut short. The next open writes here again.
             if highest == 1:
                 return Current(Empty(), None, None, 1)
             below = self.log(highest - 1)
-            return Current(Over(highest - 1, self._ending(highest - 1)), fold(below.read()), below, highest)
+            return Current(Over(highest - 1, self._ending(highest - 1)), self.table(highest - 1), below, highest)
         if table.ended is None:
             return Current(Playing(highest), table, self.log(highest), highest + 1)
         return Current(Over(highest, table.ended), table, self.log(highest), highest + 1)

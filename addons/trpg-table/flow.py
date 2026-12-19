@@ -23,7 +23,7 @@ from endings import Broken, Cause, PartyDown, StoppedByOperator, Then, said
 from records import InvalidResult, LogError
 from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS
-from table import Pending, Table, fold, step
+from table import Pending, Table, advance, step
 from themes import DEFAULT_THEME, THEMES
 import events as e
 
@@ -149,11 +149,14 @@ class Flow:
         return [] if lines and isinstance(lines[0], e.CampaignOpened) else self.read_events()
 
     def table_after(self, lines: Lines) -> Table:
-        """The table once [lines] are written."""
-        table = fold((*self.before(lines), *lines))
-        if table is None:
-            raise InvalidResult("the lines leave no campaign")
-        return table
+        """The table once [lines] are written: the next step of the last
+        campaign's table, or the table they open."""
+        start = None if lines and isinstance(lines[0], e.CampaignOpened) else self.table()
+        if lines:
+            return advance(start, lines)
+        if start is None:
+            raise InvalidResult("no campaign is open at this table")
+        return start
 
     def write(self, lines: Lines) -> None:
         """Append [lines] to the campaign they belong to: a new folder for an
@@ -166,7 +169,22 @@ class Flow:
         log = self.campaigns.log(current.opens) if isinstance(request, Open) else current.log
         if log is None:
             raise LogError(refusal(current.state))
+        # A line the fold refuses would leave the whole log unreadable.
+        self.table_after(lines)
         log.append(list(lines))
+
+    def end(self, now: float) -> Outcome:
+        """End the campaign being played, by the operator's action. A question
+        the table asked is answered first: a campaign that ends empties the
+        host's requests, and would leave the question open there."""
+        table = self.playing()
+        if isinstance(table, Refused):
+            return table
+        if table.decision is not None:
+            return Refused("the table asks how to go on: answer that question, or end through it")
+        if table.operator_ask is not None:
+            return Refused("the table asks the operator's seat: answer it or step back first")
+        return (e.Ended(StoppedByOperator(), now),)
 
     def playing(self) -> Table | Refused:
         """The campaign being played, or why none takes a write."""
@@ -434,9 +452,7 @@ class Flow:
         narration is asked for: every seat has declared at a table opened with
         its party, or the operator's seat has declared a round a Keeper closed."""
         kept = tuple(line for line in lines if line is not declared)
-        table = fold((*self.before(kept), *kept))
-        if table is None:
-            raise InvalidResult("the log cannot be read")
+        table = self.table_after(kept)
         after = step(table, declared)
         if not (after.complete() or after.closing()):
             return lines
@@ -447,9 +463,7 @@ class Flow:
     def advance(self, lines: Lines, target: int, now: float) -> Lines:
         """Ask for the scene of round [target], or end the campaign when even
         the shortest request does not fit the frame."""
-        table = fold((*self.before(lines), *lines))
-        if table is None:
-            raise InvalidResult("the log cannot be read")
+        table = self.table_after(lines)
         request_id = f"narrate-{table.campaign_id}-{target}-{table.refusals + 1}"
         requested = e.NarrationRequested(request_id, target, now)
         if self.fits(n.request(step(table, requested), self.prompts.narrate, self.fits)):

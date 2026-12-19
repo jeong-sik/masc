@@ -525,6 +525,30 @@ let test_runtime_fields_report_their_value_state () =
       (List.exists (fun (_, state) -> String.equal state "optional_unset") provider_states))
 ;;
 
+(* A numeric row's default reaches the settings screen as a number, so the
+   screen can mark it. A phrase in its place, such as "(failsafe 600)", would
+   travel as text and leave the number unmarked; "(none)" reads as no default. *)
+let test_every_numeric_registry_default_is_a_number () =
+  let module Registry = Keeper_runtime_setting_registry in
+  let numeric =
+    List.filter
+      (fun (row : Registry.setting) ->
+         match row.value_kind with
+         | Registry.Integer _ | Registry.Float _ -> true
+         | Registry.Boolean | Registry.String -> false)
+      Registry.all
+  in
+  Alcotest.(check bool) "the registry has numeric rows" true (numeric <> []);
+  List.iter
+    (fun (row : Registry.setting) ->
+       match Config_schema_projection.registry_default_value row with
+       | Ok (Config_schema_projection.Val_int _ | Config_schema_projection.Val_float _
+            | Config_schema_projection.Val_null) -> ()
+       | Ok _ -> Alcotest.fail (row.env_name ^ ": a numeric default read as another kind")
+       | Error text -> Alcotest.fail (row.env_name ^ ": default is not a number: " ^ text))
+    numeric
+;;
+
 (* A connector the workspace turns off differs from this build's default, so
    the settings screen counts it as changed. The default is the value this
    build's config/runtime.toml holds, and a connector whose key the workspace
@@ -1177,6 +1201,10 @@ let () =
             "a connector turned off differs from the shipped default"
             `Quick
             test_a_connector_turned_off_differs_from_the_shipped_default
+        ; Alcotest.test_case
+            "every numeric registry default is a number or none"
+            `Quick
+            test_every_numeric_registry_default_is_a_number
         ; Alcotest.test_case
             "keeper.instructions keeps its line breaks through save and re-read"
             `Quick

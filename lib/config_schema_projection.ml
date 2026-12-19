@@ -488,27 +488,39 @@ let is_unset_effective_display (s : string) : bool =
     || String.starts_with ~prefix:"unset(" lower
 ;;
 
-let effective_value_to_field_value (row : Registry.setting) (raw_eff : string) : field_value =
-  let eff = redact_value_secrets raw_eff in
+(* A registry display read as its row's kind. Text that reads as unset is no
+   value; text a boolean or numeric row cannot read is an [Error] carrying it. *)
+let typed_display (row : Registry.setting) (raw : string) : (field_value, string) result =
+  let eff = redact_value_secrets raw in
   let trimmed = String.trim eff in
   if is_unset_effective_display trimmed
-  then Val_null
+  then Ok Val_null
   else (
     match row.value_kind with
     | Registry.Boolean ->
       (match String.lowercase_ascii trimmed with
-       | "true" -> Val_bool true
-       | "false" -> Val_bool false
-       | _ -> Val_null)
+       | "true" -> Ok (Val_bool true)
+       | "false" -> Ok (Val_bool false)
+       | _ -> Error eff)
     | Registry.Integer _ ->
       (match int_of_string_opt trimmed with
-       | Some i -> Val_int i
-       | None -> Val_null)
+       | Some i -> Ok (Val_int i)
+       | None -> Error eff)
     | Registry.Float _ ->
       (match float_of_string_opt trimmed with
-       | Some f when Float.is_finite f -> Val_float f
-       | Some _ | None -> Val_null)
-    | Registry.String -> Val_string eff)
+       | Some f when Float.is_finite f -> Ok (Val_float f)
+       | Some _ | None -> Error eff)
+    | Registry.String -> Ok (Val_string eff))
+;;
+
+let effective_value_to_field_value (row : Registry.setting) (raw_eff : string) : field_value =
+  match typed_display row raw_eff with
+  | Ok value -> value
+  | Error (_ : string) -> Val_null
+;;
+
+let registry_default_value (row : Registry.setting) : (field_value, string) result =
+  typed_display row (Registry.default_display row)
 ;;
 
 let is_routing_failover_key (full_key : string) : bool =
@@ -1240,10 +1252,15 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                  ~table ~key ~full_key ~kind ~current_value
                  ~default_value:
                    (* Typed like the current value, so a screen can mark a
-                      number's default without parsing display text. *)
+                      number's default without parsing display text. A
+                      default its kind cannot read travels as the registry's
+                      text; a test keeps every numeric row out of that. *)
                    (if is_cred
                     then Val_null
-                    else effective_value_to_field_value row (Registry.default_display row))
+                    else (
+                      match registry_default_value row with
+                      | Ok value -> value
+                      | Error text -> Val_string text))
                  ~provenance ~reload_scope:Restart_required ~secret:is_cred ~writable
                  ~description:row.description ()))
          Registry.all;

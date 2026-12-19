@@ -654,9 +654,8 @@ let all =
       ~exposure:(Toml_only "turn.stream_idle_timeout_sec")
       ~value_kind:(Float Number_unit.Seconds)
       ~default:
-        (Printf.sprintf
-           "(failsafe %g)"
-           Env_config_keeper.KeeperKeepalive.stream_idle_failsafe_floor_sec)
+        (* Unset, the resolved layer uses this fail-safe floor. *)
+        (display_float Env_config_keeper.KeeperKeepalive.stream_idle_failsafe_floor_sec)
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context" ]
       ~category:Turn
       "Streaming provider inter-line idle timeout"
@@ -678,9 +677,8 @@ let all =
       ~exposure:(Toml_only "turn.first_event_timeout_sec")
       ~value_kind:(Float Number_unit.Seconds)
       ~default:
-        (Printf.sprintf
-           "(failsafe %g)"
-           Env_config_keeper.KeeperKeepalive.first_event_failsafe_floor_sec)
+        (* Unset, the resolved layer uses this fail-safe floor. *)
+        (display_float Env_config_keeper.KeeperKeepalive.first_event_failsafe_floor_sec)
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context" ]
       ~category:Turn
       "Streaming provider first-event (TTFT/prefill) timeout"
@@ -702,9 +700,8 @@ let all =
       ~exposure:(Toml_only "turn.provider_call_deadline_sec")
       ~value_kind:(Float Number_unit.Seconds)
       ~default:
-        (Printf.sprintf
-           "(failsafe %g)"
-           Env_config_keeper.KeeperKeepalive.provider_call_deadline_failsafe_floor_sec)
+        (* Unset, the resolved layer uses this fail-safe floor. *)
+        (display_float Env_config_keeper.KeeperKeepalive.provider_call_deadline_failsafe_floor_sec)
       ~consumers:
         [ "Keeper_runtime_resolved"
         ; "Keeper_turn_driver_try_provider attempt watchdog"

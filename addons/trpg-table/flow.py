@@ -11,7 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 import random
-from typing import assert_never
+from typing import Callable, assert_never
 
 import narrate as n
 from asks import Choice, decision_ask, decision_questions, operator_ask, operator_questions
@@ -66,6 +66,8 @@ class Prompts:
 
 Lines = tuple[e.Event, ...]
 Outcome = Lines | Refused
+# Why the worker's replies cannot hold the table some lines leave, or None when they can.
+Holds = Callable[[Lines], str | None]
 
 
 def _digest(*parts: str) -> str:
@@ -125,10 +127,11 @@ def refusal(state: State) -> str:
 
 
 class Flow:
-    def __init__(self, campaigns: Campaigns, prompts: Prompts, fits: n.Fits):
+    def __init__(self, campaigns: Campaigns, prompts: Prompts, fits: n.Fits, holds: Holds):
         self.campaigns = campaigns
         self.prompts = prompts
         self.fits = fits
+        self.holds = holds
 
     def table(self) -> Table | None:
         """The table of the last campaign opened. A log that cannot be read is
@@ -390,22 +393,25 @@ class Flow:
             lines = self.decided(table, ask_result_of(result), now)
         else:
             lines = self.operator_declared(table, ask_result_of(result), now)
+        # Text the log cannot keep is never written, and neither is a table the
+        # worker's replies could not hold: the log is read first, since the
+        # replies are measured as text. The table goes on by the same roads a
+        # refusal or a held-back seat take.
         problem = _unkeepable(lines)
-        if problem is not None:
-            # Text the log cannot keep is never written. The table goes on by
-            # the same roads a refusal or a held-back seat take.
-            lines = self.without(table, request_id, problem, now)
+        reason = self.holds(lines) if problem is None else f"the answer holds text the log cannot keep: {problem}"
+        if reason is not None:
+            lines = self.without(table, request_id, reason, now)
         self.write(lines)
         return True
 
-    def without(self, table: Table, request_id: str, problem: str, now: float) -> Lines:
-        """The lines for an answer the log cannot keep."""
+    def without(self, table: Table, request_id: str, reason: str, now: float) -> Lines:
+        """The lines for an answer the table cannot keep, and why."""
         if table.pending is not None and request_id == table.pending.request_id:
-            return narration_refused(table.pending, f"the answer holds text the log cannot keep: {problem}", now)
+            return narration_refused(table.pending, reason, now)
         if table.decision is not None and request_id == table.decision.ask_id:
             return (e.DecisionAnswered(request_id, False, {"status": UNKEEPABLE}, now),
-                    e.Ended(Broken(Cause.OPERATOR_ANSWER_UNKEEPABLE, problem), now))
-        return self.operator_declared(table, Unanswered(UNKEEPABLE, problem), now)
+                    e.Ended(Broken(Cause.OPERATOR_ANSWER_UNKEEPABLE, reason), now))
+        return self.operator_declared(table, Unanswered(UNKEEPABLE, reason), now)
 
     # -- the writes behind deliver ------------------------------------------
 

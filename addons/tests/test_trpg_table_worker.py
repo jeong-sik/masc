@@ -630,7 +630,7 @@ class OverStdio(unittest.TestCase):
         self.addCleanup(narrow.close)
         refused = narrow.call("lane_act", {"context": CONTEXT, "request_id": "open-1", "action": OPEN})["structuredContent"]
         self.assertEqual((refused["status"], refused["result"]["reason"]),
-                         ("failed_before_effect", "the reply would exceed max_reply_bytes; nothing was written"))
+                         ("failed_before_effect", "the table's rows would exceed max_reply_bytes; nothing was written"))
         self.assertFalse((self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").exists())
 
     def test_no_write_leaves_trpg_table_too_large_to_read(self):
@@ -645,25 +645,63 @@ class OverStdio(unittest.TestCase):
             read = narrow.keeper("trpg-kiri", "trpg_table", {})
             self.assertEqual(read["isError"], False, read)
             if opened["isError"]:
-                self.assertEqual(opened["structuredContent"]["message"],
-                                 "the reply would exceed max_reply_bytes; nothing was written")
+                self.assertRegex(opened["structuredContent"]["message"],
+                                 "would exceed max_reply_bytes( once the campaign ends)?; nothing was written$")
                 refused += 1
                 break
             self.assertEqual(narrow.act(f"end-{campaign}", {"kind": "end"})["status"], "confirmed")
         self.assertEqual(refused, 1)
 
-    def test_a_host_request_that_does_not_fit_is_an_error_and_not_an_empty_list(self):
-        # 7000 bytes let the narration request through and stop the operator's question after a long scene.
-        narrow = Worker(self.state, self.narrow(7000))
+    def test_a_scene_the_replies_cannot_hold_is_refused_and_the_campaign_still_ends(self):
+        # A scene of 12000 characters would leave trpg_table near 76000 bytes. The answer goes the way a
+        # refused narration goes, and the operator ends the campaign through the question it asks.
+        narrow = Worker(self.state, self.narrow(60000))
         self.addCleanup(narrow.close)
         self.assertEqual(narrow.act("open-1", OPEN)["status"], "confirmed")
         narration, = narrow.requests()
-        assert narrow.deliver(narration["request_id"], narrated({
-            **SCENE, "situation": "긴 복도다. " * 400}))
-        reply = narrow.call("lane_host_requests", {})
-        self.assertEqual((reply["isError"], reply["content"][0]["text"]),
-                         (True, "a host request does not fit the frame of 7000 bytes"))
+        self.assertTrue(narrow.deliver(narration["request_id"], narrated({**SCENE, "narration": "가" * 12000})))
+        decision, = narrow.requests()
+        self.assertEqual(decision["questions"][0]["prompt"], "trpg_table would exceed max_reply_bytes")
+        self.assertEqual(narrow.keeper("trpg-kiri", "trpg_table", {})["isError"], False)
+        self.assertTrue(narrow.deliver(decision["request_id"], {
+            "status": "answered", "responder": {"name": "operator"}, "answered_at": 5.0,
+            "answers": [{"question_id": f"{decision['request_id']}-choice",
+                         "response": {"kind": "chose", "choice_ids": ["end"]}}]}))
+        read = narrow.keeper("trpg-kiri", "trpg_table", {})
+        self.assertEqual((read["isError"], read["structuredContent"]["ended"]),
+                         (False, {"ending": "stopped_by_operator"}))
 
+    def test_the_operator_ends_a_campaign_left_as_large_as_a_write_may_leave_it(self):
+        # An open is measured with the end that may follow it, so the largest premise the table takes
+        # still ends, and leaves a table the host and every Keeper read. Each try starts on its own
+        # state: an accepted open would move the bound for the next.
+        server = self.narrow(30000)
+
+        def opened(premise: int) -> Worker | None:
+            worker = Worker(Path(tempfile.mkdtemp(dir=self.state)), server)
+            if not worker.keeper("trpg-gm", "trpg_open", {"premise": "가" * premise, "goal": GOAL,
+                                                           "language": "ko"})["isError"]:
+                return worker
+            worker.close()
+            return None
+
+        low, high = 0, 30000
+        while low + 1 < high:
+            middle = (low + high) // 2
+            worker = opened(middle)
+            if worker is None:
+                high = middle
+            else:
+                worker.close()
+                low = middle
+        largest = opened(low)
+        assert largest is not None
+        self.addCleanup(largest.close)
+        self.assertEqual(largest.act("end", {"kind": "end"})["status"], "confirmed")
+        # The widest reader: a Keeper not at the table, under the longest name a seat takes.
+        self.assertEqual(largest.keeper("k" * 128, "trpg_table", {})["isError"], False)
+        self.assertEqual(largest.call("lane_observe", {"context": CONTEXT, "binding": {"sources": []},
+                                                       "sources": []})["isError"], False)
 
 if __name__ == "__main__":
     unittest.main()

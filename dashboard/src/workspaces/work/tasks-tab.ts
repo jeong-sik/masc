@@ -1048,11 +1048,13 @@ export function TasksTab(props: TasksTabProps) {
               <div className="wk-section-head">
                 <div className="wk-min-w-0">
                   <div className="mono wk-sub-id">${selectedTask.id}</div>
-                  <button type="button" className="btn-ghost"
-                    onClick=${() => props.onNavigate(connectorTimelinePath({ kind: 'task', id: selectedTask.id }))}>커넥터 타임라인</button>
                   <h2 className="wk-heading">${selectedTask.title}</h2>
                 </div>
-                <span className=${`wk-badge wk-badge--${taskStatusTone(selectedTask.status)}`}>${TASK_STATUS_COPY[selectedTask.status].ko}</span>
+                <div className="wk-actions">
+                  <span className=${`wk-badge wk-badge--${taskStatusTone(selectedTask.status)}`}>${TASK_STATUS_COPY[selectedTask.status].ko}</span>
+                  <button type="button" className="btn-ghost"
+                    onClick=${() => props.onNavigate(connectorTimelinePath({ kind: 'task', id: selectedTask.id }))}>커넥터 타임라인</button>
+                </div>
               </div>
               ${selectedTaskArchived && html`
                 <div className="wk-notice wk-notice--info" role="note" data-testid="task-archived-notice">

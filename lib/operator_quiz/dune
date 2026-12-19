@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+;; The operator quiz's record and what it publishes: its log events and their
+;; JSON lines, the fold of the log into sessions, verdicts and review items,
+;; and the rows of an observation (add-on OCaml RFC). It replaces
+;; addons/operator-quiz/quiz_log.py, quiz_grading.py and quiz_projection.py;
+;; the log lines it writes are byte for byte the Python worker's.
+
+(library
+ (name operator_quiz)
+ (public_name masc.operator_quiz)
+ (libraries digestif masc.addon_records masc.iana_zone yojson))

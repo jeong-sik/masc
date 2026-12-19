@@ -71,6 +71,10 @@
   masc.auth
   masc.sse_about
   masc.fs_compat
+  ; The walk hook desk (runtime_codex_walk_hook_desk.ml): what its directory
+  ; must be, and what it and the hook program say to each other.
+  masc.resource_requirement
+  masc.codex_walk_hook
   masc.sqlite_file
   masc.http_client
   masc.fd_accountant

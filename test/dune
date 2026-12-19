@@ -629,6 +629,7 @@
   test_keeper_codex_write_path_note
   test_keeper_codex_blank_system_prompt
   test_runtime_codex_pre_tool_hook
+  test_runtime_codex_walk_hook_desk
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse
@@ -981,6 +982,7 @@
   test_keeper_codex_write_path_note
   test_keeper_codex_blank_system_prompt
   test_runtime_codex_pre_tool_hook
+  test_runtime_codex_walk_hook_desk
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse
@@ -1214,6 +1216,9 @@
   ;; test_keeper_chat_event_log replays provider retry observations; the wire
   ;; payloads live in the runtime library.
   masc.runtime
+  ;; test_runtime_codex_walk_hook_desk asks a desk the way the hook program
+  ;; does; what the two say to each other is a library of its own.
+  masc.codex_walk_hook
   ;; Model-input and delivery-evidence cases exercise a one-worker pool.
   masc.masc_core eio eio_main
   masc.cost_ledger

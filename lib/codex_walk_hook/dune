@@ -1,0 +1,13 @@
+; The pre-tool hook of a Codex walk
+; (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.3): what the
+; hook program and the server's desk say to each other. Codex starts the
+; program before every tool call, so this library links nothing of the
+; server.
+
+(include_subdirs no)
+
+(library
+ (name masc_codex_walk_hook)
+ (public_name masc.codex_walk_hook)
+ (wrapped false)
+ (libraries unix yojson))

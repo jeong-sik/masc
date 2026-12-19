@@ -189,6 +189,17 @@
  (package masc)
  (libraries exec_shim))
 
+;; The pre-tool hook of a Codex walk
+;; (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.3). Codex
+;; starts it before every tool call, so it links what asking the server's
+;; desk takes and nothing of the server.
+(executable
+ (name masc_codex_walk_hook)
+ (modules masc_codex_walk_hook)
+ (public_name masc-codex-walk-hook)
+ (package masc)
+ (libraries masc.codex_walk_hook))
+
 (executable
  (name masc_exec_ssh_bootstrap)
  (modules masc_exec_ssh_bootstrap)

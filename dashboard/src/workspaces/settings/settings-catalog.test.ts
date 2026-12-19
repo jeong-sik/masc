@@ -35,6 +35,8 @@ function field(
     default_value: null,
     provenance: valueState === 'inherited' ? 'default' : 'project',
     value_state: valueState,
+    // A value written unlike the shipped file always carries the shipped one.
+    shipped_value: valueState === 'written_unlike_shipped' ? 'shipped' : null,
     reload_scope: 'next_turn',
     secret: false,
     writable: true,
@@ -180,6 +182,7 @@ const wire = (spec: ConfigFieldSpec) => ({
   default_value: null,
   provenance: spec.provenance,
   value_state: spec.value_state,
+  shipped_value: spec.shipped_value,
   reload_scope: 'next_turn',
   secret: false,
   writable: true,

@@ -26,6 +26,16 @@ const WIRE_VALUE_STATES = ['optional_unset', 'inherited', 'written_as_shipped', 
 
 export type ConfigValueState = (typeof WIRE_VALUE_STATES)[number]
 
+/** A value written unlike this build always comes with what the build
+ *  ships there: the summary shows it as the value before. */
+function decodeShippedValue(fullKey: string, state: ConfigValueState, raw: unknown): unknown {
+  const shipped = raw ?? null
+  if (state === 'written_unlike_shipped' && shipped === null) {
+    throw new Error(`Configuration field ${fullKey} is written unlike the shipped file but carries no shipped_value`)
+  }
+  return shipped
+}
+
 function decodeValueState(fullKey: string, raw: unknown): ConfigValueState {
   const state = WIRE_VALUE_STATES.find((known) => known === raw)
   if (state === undefined) {
@@ -144,6 +154,10 @@ export interface ConfigFieldSpec {
   readonly default_value: unknown
   readonly provenance: ConfigProvenance
   readonly value_state: ConfigValueState
+  /** What this build's config/runtime.toml holds at the key, shown as
+   *  `current_value` is; `null` where it ships none and for a Keeper or
+   *  group field. `value_state` compares the written value with it. */
+  readonly shipped_value: unknown
   readonly reload_scope: ConfigReloadScope
   readonly secret: boolean
   readonly writable: boolean
@@ -330,6 +344,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
         || typeof field.full_key !== 'string' || !field.full_key
         || typeof field.type !== 'string' || !field.type
         || !isReloadScope(field.reload_scope)) continue
+    const valueState = decodeValueState(field.full_key, field.value_state)
     fields.push({
       table: field.table,
       key: field.key,
@@ -339,7 +354,8 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       current_value: field.current_value,
       default_value: field.default_value,
       provenance: decodeProvenance(field.provenance),
-      value_state: decodeValueState(field.full_key, field.value_state),
+      value_state: valueState,
+      shipped_value: decodeShippedValue(field.full_key, valueState, field.shipped_value),
       reload_scope: field.reload_scope,
       secret: field.secret !== false,
       writable: field.writable === true,

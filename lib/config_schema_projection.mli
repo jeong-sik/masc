@@ -164,6 +164,13 @@ type field_spec =
   ; default_value : field_value
   ; provenance : provenance
   ; value_state : value_state
+  ; shipped_value : field_value option
+      (** What this build's config/runtime.toml holds at [full_key], shown
+          as [current_value] is: a secret masked, a credential inside text
+          redacted. [value_state] compares the written value with it.
+          [None] where the build ships no value, and for every Keeper or
+          group field. It is not [default_value]: removing a key the file
+          writes does not bring the shipped value back. *)
   ; reload_scope : reload_scope
   ; secret : bool
   ; writable : bool

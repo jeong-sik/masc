@@ -18,6 +18,7 @@ from answers import (Answered, Chose, Narrated, Skipped, Unanswered, Wrote, ask_
                      narration_result_of)
 from campaign_folders import Campaigns  # noqa: E402
 from endings import Broken, Cause, Then  # noqa: E402
+import events as e  # noqa: E402
 from flow import Flow, Prompts, SKIPPED  # noqa: E402
 from records import InvalidResult  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
@@ -158,8 +159,12 @@ class AtTheTable(unittest.TestCase):
             with self.subTest(words=words):
                 flow = self.flow()
                 self.assertTrue(flow.deliver(at_the_decision(flow), shape, 3.0))
-                self.assertEqual((current(flow).ended, flow.listing()),
-                                 (Broken(Cause.DECISION_UNANSWERED, f"the decision ended as {words}"), ()))
+                self.assertEqual((current(flow).ended, flow.listing()), (Broken(Cause.DECISION_UNANSWERED), ()))
+                # The end holds no words: the host's stay on the answer's line.
+                answered = next(event for event in reversed(flow.read_events())
+                                if isinstance(event, e.DecisionAnswered))
+                kept = answered.responder
+                self.assertEqual(f"{kept['status']}: {kept['words']}" if "words" in kept else kept["status"], words)
 
     def test_a_refused_operator_ask_holds_the_seat_back_and_says_why(self):
         for shape, words in ASK_REFUSALS:

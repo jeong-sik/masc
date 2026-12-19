@@ -36,7 +36,7 @@ finally:
     del sys.path[:2]
 
 ENDINGS = (endings.GoalMet(), endings.GoalMissed(), endings.PartyDown(), endings.StoppedByOperator(),
-           *(endings.Broken(cause, "evidence") for cause in endings.Cause))
+           *(endings.Broken(cause) for cause in endings.Cause))
 STATES = (campaigns.Empty(), *(campaigns.Playing(n) for n in NUMBERS),
           *(campaigns.Over(n, ending) for n in NUMBERS for ending in ENDINGS))
 REQUESTS = (campaigns.Open(), campaigns.Play(), *(campaigns.Finish(ending) for ending in ENDINGS))

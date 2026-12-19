@@ -32,7 +32,7 @@ from screen import EMPTY, FULL, RULE, WIDTH, lines, wide_letters  # noqa: E402
 from themes import FILE  # noqa: E402
 import trpg_table_scenes as scenes  # noqa: E402
 from watch import (  # noqa: E402
-    LANE, NAME_SLOT, PAGE_LIMIT, PAGES, POLICY, SITE, Serving, Site, Unavailable, Watch, read_site,
+    LANE, NAME_SLOT, PAGE_LIMIT, PAGES, POLICY, SITE, Serving, Site, Unavailable, Watch, Why, read_site, sentence,
 )
 
 PROMPTS = Prompts("You are the game master.")
@@ -523,10 +523,11 @@ class Port(unittest.TestCase):
             watch.start()
             screen = watch.screen()
             assert isinstance(screen, Unavailable), screen
+            self.assertEqual(screen.why, Why.PORT_TAKEN)
             row = watch.observed()
             self.assertEqual((row["lane_id"], row["subject_id"], row["fields"]),
-                             (LANE, "screen", {"state": "unavailable", "text": screen.reason}))
-            self.assertIn(str(port), screen.reason)
+                             (LANE, "screen", {"state": "unavailable", "text": sentence(Why.PORT_TAKEN, port)}))
+            self.assertIn(str(port), row["fields"]["text"])
             holder.close()
             deadline = time.monotonic() + DEADLINE_SECONDS
             while isinstance(watch.screen(), Unavailable) and time.monotonic() < deadline:

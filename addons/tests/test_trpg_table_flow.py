@@ -559,8 +559,7 @@ class Choices(unittest.TestCase):
         assert isinstance(brin, e.Declared) and isinstance(brin.taken, e.Chose)
         assert isinstance(kiri, e.Declared) and isinstance(kiri.taken, e.Chose)
         after = table.table()
-        self.assertEqual(after.ended, Broken(Cause.NARRATION_REQUEST_UNFIT,
-                                             "the narration request does not fit the frame"))
+        self.assertEqual(after.ended, Broken(Cause.NARRATION_REQUEST_UNFIT))
         door, lock = brin.taken.roll.success, kiri.taken.roll.success
         self.assertEqual([result.round_no for result in after.results], [1])
         self.assertEqual((after.goal_track, after.danger_track),

@@ -54,6 +54,12 @@ class Refused:
     reason: str
 
 
+class Unfit(Exception):
+    """Lines that are not written: the log cannot keep their text, or the
+    worker's replies could not hold the table they leave. The message says
+    which; nothing of the lines is on disk."""
+
+
 @dataclass(frozen=True, slots=True)
 class Prompts:
     narrate: str
@@ -71,13 +77,13 @@ def _digest(*parts: str) -> str:
 
 def _unkeepable(lines: Lines) -> str | None:
     """Why the log cannot keep these lines, or None. The log writes a line as
-    UTF-8 and refuses one it cannot encode, so that is read here first and the
-    answer goes the way a refusal goes instead of failing on every delivery."""
+    UTF-8 and refuses one it cannot encode, so that is read before the lines
+    are measured or written."""
     for event in lines:
         try:
             json.dumps(e.event_to_json(event), ensure_ascii=False, allow_nan=False).encode("utf-8")
         except (UnicodeEncodeError, ValueError):
-            return f"{type(event).__name__} holds text UTF-8 cannot encode"
+            return f"text the log cannot keep: {type(event).__name__} holds text UTF-8 cannot encode"
     return None
 
 
@@ -177,7 +183,9 @@ class Flow:
     def write(self, lines: Lines) -> None:
         """Append [lines] to the campaign they belong to: a new folder for an
         open, the last campaign's otherwise. Lines the campaigns do not take
-        now are an error and nothing is written."""
+        now are an error, and lines the log cannot keep or the replies could
+        not hold are Unfit; either way nothing is written. Every write of the
+        table comes here, so none of them goes unmeasured."""
         current = self.campaigns.current()
         request = request_of(lines)
         if transition(current.state, request) is None:
@@ -187,6 +195,11 @@ class Flow:
             raise LogError(refusal(current.state))
         # A line the fold refuses would leave the whole log unreadable.
         self.table_after(lines)
+        reason = _unkeepable(lines)
+        if reason is None:
+            reason = self.holds(lines)
+        if reason is not None:
+            raise Unfit(reason)
         log.append(list(lines))
 
     def end(self, now: float) -> Outcome:
@@ -484,7 +497,10 @@ class Flow:
     def listing(self) -> tuple[dict[str, object], ...]:
         """The narration first, then the open asks. An ask waits on the
         operator with no end, so nothing is listed behind one."""
-        table = self.table()
+        return self.listing_of(self.table())
+
+    def listing_of(self, table: Table | None) -> tuple[dict[str, object], ...]:
+        """The same for [table], as a write that leaves it is measured."""
         if table is None or table.ended is not None:
             return ()
         out: list[dict[str, object]] = []
@@ -499,36 +515,51 @@ class Flow:
     def deliver(self, request_id: str, result: object, now: float) -> bool:
         """Consumes one delivered result. False when no request of the current
         listing has that id, as for a superseded one. A result that is not an
-        answer to that request is an InvalidResult."""
+        answer to that request is an InvalidResult, and nothing is written.
+
+        The answer is written as it came when the log can keep it and the
+        replies hold the table it leaves. Else the lines that stand for it
+        are: a refused narration with the operator's question, or a seat
+        that holds back. Else the campaign ends on that line alone, as the
+        answer ended it or broken for the answer's kind. Every write before
+        made sure that end fits, so a delivery is always consumed."""
         table = self.table()
         if table is None:
             return False
         if all(listed["request_id"] != request_id for listed in self.listing()):
             return False
+        otherwise: Ending
         if table.pending is not None and request_id == table.pending.request_id:
             lines = self.narrated(table, narration_result_of(result), now)
+            otherwise = Broken(Cause.NARRATION_ANSWER_UNKEEPABLE)
         elif table.decision is not None and request_id == table.decision.ask_id:
-            lines = self.decided(table, ask_result_of(result), now)
+            lines, otherwise = self.decided(table, ask_result_of(result), now)
         else:
             lines = self.operator_declared(table, ask_result_of(result), now)
-        # Text the log cannot keep is never written, and neither is a table the
-        # worker's replies could not hold: the log is read first, since the
-        # replies are measured as text. The table goes on by the same roads a
-        # refusal or a held-back seat take.
-        problem = _unkeepable(lines)
-        reason = self.holds(lines) if problem is None else f"the answer holds text the log cannot keep: {problem}"
-        if reason is not None:
-            lines = self.without(table, request_id, reason, now)
-        self.write(lines)
+            otherwise = Broken(Cause.OPERATOR_ANSWER_UNKEEPABLE)
+        try:
+            self.write(lines)
+            return True
+        except Unfit as unfit:
+            reason = str(unfit)
+        instead = self.instead(table, request_id, reason, now)
+        if instead is not None:
+            try:
+                self.write(instead)
+                return True
+            except Unfit:
+                pass
+        self.write((e.Ended(ending(table, otherwise), now),))
         return True
 
-    def without(self, table: Table, request_id: str, reason: str, now: float) -> Lines:
-        """The lines for an answer the table cannot keep, and why."""
+    def instead(self, table: Table, request_id: str, reason: str, now: float) -> Lines | None:
+        """The lines that stand for an answer that cannot be written, and
+        why: a refused narration with the operator's question, or a seat
+        that holds back. None for a decision, which has no shorter lines."""
         if table.pending is not None and request_id == table.pending.request_id:
             return narration_refused(table.pending, reason, now)
         if table.decision is not None and request_id == table.decision.ask_id:
-            return (e.DecisionAnswered(request_id, False, {"status": UNKEEPABLE}, now),
-                    e.Ended(ending(table, Broken(Cause.OPERATOR_ANSWER_UNKEEPABLE, reason)), now))
+            return None
         return self.operator_declared(table, Unanswered(UNKEEPABLE, reason), now)
 
     # -- the writes behind deliver ------------------------------------------
@@ -555,29 +586,36 @@ class Flow:
             case _:
                 assert_never(draft)
 
-    def decided(self, table: Table, result: AskResult, now: float) -> Lines:
+    def decided(self, table: Table, result: AskResult, now: float) -> tuple[Lines, Ending]:
         """The operator asks again, or ends the table where it stalled. The
         host takes words in place of a choice from any question: they ask
         again, and the model reads what they say. A decision the host could
-        not bring ends the table, and the log says how."""
+        not bring ends the table, and the log says how. Beside the lines, the
+        end that stands for them when they cannot be written: the one they
+        end with, or broken for an answer that could not be kept."""
         decision, stall = table.decision, table.stall
         if decision is None or stall is None:
             raise InvalidResult("no decision is asked")
         if not isinstance(result, Answered):
-            return (e.DecisionAnswered(decision.ask_id, False, {"status": result.status}, now),
-                    e.Ended(ending(table, Broken(Cause.DECISION_UNANSWERED, f"the decision ended as {result}")), now))
+            # The host's words stay on the answer's line as evidence: the end holds none.
+            evidence: dict[str, object] = {"status": result.status, "words": result.words} if result.words \
+                else {"status": result.status}
+            unanswered = Broken(Cause.DECISION_UNANSWERED)
+            return (e.DecisionAnswered(decision.ask_id, False, evidence, now),
+                    e.Ended(ending(table, unanswered), now)), unanswered
         responder, at = result.responder, result.answered_at
         choice, = responses_to(result, decision_questions(decision.ask_id))
+        unkept = Broken(Cause.OPERATOR_ANSWER_UNKEEPABLE)
         match choice:
             case Chose((Choice.RETRY,)):
                 return (e.DecisionAnswered(decision.ask_id, True, responder, at),
-                        *self.advance((), stall.round_no, now))
+                        *self.advance((), stall.round_no, now)), unkept
             case Wrote(words):
                 written = e.DecisionWritten(decision.ask_id, words, responder, at)
-                return (written, *self.advance((written,), stall.round_no, now))
+                return (written, *self.advance((written,), stall.round_no, now)), unkept
             case Chose((Choice.END,)) | Skipped():
                 return (e.DecisionAnswered(decision.ask_id, False, responder, at),
-                        e.Ended(ending(table, StoppedByOperator()), now))
+                        e.Ended(ending(table, StoppedByOperator()), now)), StoppedByOperator()
             case other:
                 raise InvalidResult(f"the decision is answered with {Choice.RETRY} or {Choice.END}, not {other!r}")
 
@@ -636,5 +674,4 @@ class Flow:
             return (requested,)
         if asked.decided is not None:
             return (requested, e.Ended(ending_of(asked.decided), now))
-        return (requested,
-                e.Ended(Broken(Cause.NARRATION_REQUEST_UNFIT, "the narration request does not fit the frame"), now))
+        return (requested, e.Ended(Broken(Cause.NARRATION_REQUEST_UNFIT), now))

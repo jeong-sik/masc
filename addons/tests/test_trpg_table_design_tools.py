@@ -238,24 +238,24 @@ class Measured(unittest.TestCase):
                                               server.difficulty_of(DESIGN["difficulty"], "difficulty"), DESIGN["reason"])
         return server.design_step(self.worker(MOST).flow.read_designs(), made)
 
-    def test_a_proposal_is_measured_with_the_operators_end_after_it(self):
+    def test_a_proposal_is_measured_with_each_end_after_it(self):
         designs = self.proposed()
         # The least max_reply_bytes the replies hold the design log in as written leaves no room for the end.
         low, high = 1, MOST
         while low < high:
             middle = (low + high) // 2
-            low, high = (low, middle) if self.worker(middle).overflow((), 0, designs) is None else (middle + 1, high)
-        self.assertRegex(self.worker(low).design_holds(designs) or "", "would exceed max_reply_bytes once the campaign ends$")
-        self.assertIsNone(self.worker(MOST).design_holds(designs))
+            low, high = (low, middle) if self.worker(middle).overflow((), 0, designs, ()) is None else (middle + 1, high)
+        self.assertRegex(self.worker(low).room((), designs) or "", "would exceed max_reply_bytes once the campaign ends$")
+        self.assertIsNone(self.worker(MOST).room((), designs))
 
     def test_a_write_is_measured_with_the_design_slot_the_table_serves_after_it(self):
         before = self.worker(MOST)
         table = before.flow.table()
-        ended = (server.e.Ended(server.ending(table, server.StoppedByOperator()), table.at),)
-        measured = before.served(ended, before.flow.designs_now())[2]["design"]
+        ended = (server.e.Ended(server.ending(table, server.ESCAPES[0]), table.at),)
+        measured = before.served(ended, before.flow.designs_now(), {})[2]["design"]
         self.assertEqual(self.stdio.act("end-1", {"kind": "end"})["status"], "confirmed")
         after = self.worker(MOST)
-        served = after.served((), after.flow.designs_now())[2]["design"]
+        served = after.served((), after.flow.designs_now(), {})[2]["design"]
         self.assertEqual((measured, served["designs_next"], served["waiting"]), (served, True, True))
 
 

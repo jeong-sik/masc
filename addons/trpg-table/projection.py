@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 
 from designs import Designs
 from endings import ending_to_json
@@ -17,6 +18,9 @@ from exports import option_of, proposal_of
 from table import Declaration, Table
 from tally import Tally, tally_to_json
 
+# The time whose text is the longest: a sign, 17 digits, the point and an exponent of three digits.
+# A write is measured with the times that may follow it at this length.
+WIDEST_TIME = -sys.float_info.min
 SCENES = "trpg/scene"
 CHARACTERS = "trpg/characters"
 DECLARATIONS = "trpg/declarations"

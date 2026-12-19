@@ -14,12 +14,13 @@ Import ListNotations.
 
 (** * How a campaign ends *)
 
-(** Why an Add-on that could not go on stopped. The package keeps a sentence
-    beside the cause as evidence; nothing reads the sentence to decide. *)
+(** Why an Add-on that could not go on stopped. An ending holds no words, so
+    the ends a campaign may still take are a set the package measures. *)
 Inductive cause : Set :=
 | OperatorAnswerUnkeepable
 | DecisionUnanswered
-| NarrationRequestUnfit.
+| NarrationRequestUnfit
+| NarrationAnswerUnkeepable.
 
 Inductive ending : Set :=
 | GoalMet                (* the goal track filled *)

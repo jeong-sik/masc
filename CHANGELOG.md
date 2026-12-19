@@ -480,6 +480,7 @@
   shows no mark, and a Keeper lane's candidates show none (#60836).
 - 설정 → 프로바이더·모델의 호스트 제공자가 카드 대신 한 줄짜리 목록이에요. runtime.toml 에 선언된 제공자가 먼저 나오고, 더 붙일 수 있는 제공자는 접혀 있어요. 이름이나 id 로 찾을 수 있고, 「API 키」는 선언된 제공자에만 있어요 (#60841)
 - Dashboard: on a phone the last controls under 44px (Lanes stations, folds and fault marks, Quotas rows, Storage chips and links, sort buttons, memory claims and more) reach the 44px touch floor (#60842)
+- Dashboard: a phone held on its side shows the sub-tabs in its top bar instead of a row under it, giving the screen 53px more height (#60849)
 
 ### Fixed
 

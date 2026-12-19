@@ -42,6 +42,7 @@ import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { HostKeyForm, type HostKeyFormValue } from './host-key-form'
 import { HostAccountModels } from './host-account-models'
 import { addsAccount, useAccountAddition } from './host-account-addition'
+import { UnusedAccountHomes } from './unused-account-homes'
 
 const hostProvidersPanelRuntimeConfigRawQuery = graphql`
   query HostProvidersPanelRuntimeConfigRawQuery {
@@ -174,19 +175,30 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
 
   // A runtime.toml commit elsewhere arrives as a config frame: the revision
   // goes old with the inventory.
+  // The account folders runtime.toml does not declare change with it, and
+  // with every login through a client row.
+  const [unusedRevision, setUnusedRevision] = useState(0)
+  const rereadUnused = () => setUnusedRevision((n) => n + 1)
+
   useStreamRefresh(WATCHED_TOPICS, () => {
     if (!canAccessAdmin(authSession.peek())) return
     void loadSetupInventory('sse')
     reloadSourceRevision()
+    rereadUnused()
   })
+
+  const configChanged = () => {
+    void loadSetupInventory('manual')
+    reloadSourceRevision()
+    onSaved()
+  }
 
   const addition = useAccountAddition({
     onFailure: setBanner,
     onClearFailure: () => setBanner(null),
     onChanged: () => {
-      void loadSetupInventory('manual')
-      reloadSourceRevision()
-      onSaved()
+      configChanged()
+      rereadUnused()
     },
   })
 
@@ -197,6 +209,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     onClearFailure: () => setBanner(null),
     onComplete: (integrationId, _accountRef, loginId) => {
       void loadSetupInventory('manual')
+      rereadUnused()
       const row = integrationsOf(inventoryObs).find((integ) => integ.id === integrationId)
       if (row !== undefined && addsAccount(row) && loginId !== '') void addition.offer(row, loginId)
     },
@@ -371,6 +384,14 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
               `)}
             </div>
           `}
+
+      <${UnusedAccountHomes}
+        revision=${unusedRevision}
+        pendingLoginId=${addition.value?.loginId ?? null}
+        onFailure=${setBanner}
+        onClearFailure=${() => setBanner(null)}
+        onChanged=${configChanged}
+      />
     </section>
   `
 }

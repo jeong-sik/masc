@@ -15,14 +15,30 @@ export type AccountModels =
   | { readonly kind: 'read'; readonly models: readonly HostAccountModel[] }
   | { readonly kind: 'failed'; readonly message: string }
 
-/** An account signed in through a client row, waiting for its models. */
-export interface AccountAddition {
-  readonly integrationId: string
+/** The models offered for an account and the ones the operator ticked. */
+export interface ModelChoice {
   readonly displayName: string
-  readonly loginId: string
   readonly models: AccountModels
   readonly chosen: ReadonlySet<string>
   readonly saving: boolean
+}
+
+/** An account signed in through a client row, waiting for its models. */
+export interface AccountAddition extends ModelChoice {
+  readonly integrationId: string
+  readonly loginId: string
+}
+
+/** What an addition whose answer did not come back tells the operator. */
+export const ADDITION_OUTCOME_UNCERTAIN =
+  '계정이 추가됐는지 확인하지 못했습니다. 다시 추가하기 전에 목록을 확인하세요.'
+
+/** The chosen models with [id] ticked or unticked. */
+export function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  const next = new Set(set)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  return next
 }
 
 const TOKENS_PER_K = 1000
@@ -32,14 +48,14 @@ function contextLabel(tokens: number): string {
 }
 
 export interface HostAccountModelsProps {
-  readonly value: AccountAddition
+  readonly value: ModelChoice
   readonly onToggle: (modelId: string) => void
   readonly onAdd: () => void
   readonly onRetry: () => void
   readonly onClose: () => void
 }
 
-function modelList(value: AccountAddition, onToggle: (modelId: string) => void, onRetry: () => void): ReactElement {
+function modelList(value: ModelChoice, onToggle: (modelId: string) => void, onRetry: () => void): ReactElement {
   const models = value.models
   switch (models.kind) {
     case 'reading':

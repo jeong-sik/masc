@@ -605,6 +605,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       if (url.startsWith('/api/v1/setup/host-accounts/login/host-cancel-1/')) {
         return new Promise<Response>((resolve) => { pending.push(resolve) })
       }
+      if (url === '/api/v1/setup/host-accounts/unused') return jsonResponse({ accounts: [] })
       const op = graphqlOp(url)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory())

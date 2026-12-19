@@ -10,7 +10,7 @@ import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessi
 import { addHostAccount, loadHostAccountModels } from '../../api/host-account-add'
 import { pushShellToast } from '../../shell/shell-state'
 import type { SetupIntegration } from '../runtime/types'
-import type { AccountAddition, AccountModels } from './host-account-models'
+import { ADDITION_OUTCOME_UNCERTAIN, toggled, type AccountAddition, type AccountModels } from './host-account-models'
 
 /** The protocols of a client that keeps its sign-in in an account home. */
 const ACCOUNT_HOME_PROTOCOLS: ReadonlySet<string> = new Set(['claude-code', 'codex-app-server'])
@@ -20,13 +20,6 @@ const ACCOUNT_HOME_PROTOCOLS: ReadonlySet<string> = new Set(['claude-code', 'cod
 export function addsAccount(row: SetupIntegration): boolean {
   return row.origin === 'masc_integration'
     && typeof row.protocol === 'string' && ACCOUNT_HOME_PROTOCOLS.has(row.protocol)
-}
-
-function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
-  const next = new Set(set)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  return next
 }
 
 export interface AccountAdditionFlow {
@@ -121,7 +114,7 @@ export function useAccountAddition(options: AccountAdditionOptions): AccountAddi
     if (!res.ok) {
       setValue((cur) => (cur?.loginId === current.loginId ? { ...cur, saving: false } : cur))
       optionsRef.current.onFailure(res.outcomeUncertain
-        ? '계정이 추가됐는지 확인하지 못했습니다. 다시 추가하기 전에 목록을 확인하세요.'
+        ? ADDITION_OUTCOME_UNCERTAIN
         : `계정 추가 실패: ${res.error.message}`)
       if (res.outcomeUncertain) optionsRef.current.onChanged()
       return

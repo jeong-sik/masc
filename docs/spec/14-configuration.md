@@ -337,8 +337,9 @@ added and removed:
 - `POST /api/v1/setup/host-accounts/unused/check` takes exactly `client` and
   `account_id` and answers `authenticated`: whether the official client of
   that row reports an account signed in on the home. It holds the home's login
-  key while the client is asked. `false` is also the answer when the client
-  could not be asked; the reason goes to the server log.
+  key while the client is asked. `false` means the client answered that no
+  account it signs in to is there. When the client gives no answer, the
+  check answers 503 and the reason goes to the server log.
 - `POST /api/v1/setup/host-accounts/unused/add` takes exactly `client`,
   `account_id` and `models`. It asks the client as `check` does, and refuses
   with 409 unless an account is signed in on the home. It then writes the rows

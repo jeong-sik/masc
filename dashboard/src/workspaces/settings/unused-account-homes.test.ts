@@ -98,6 +98,26 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
     expect(server.posts).toEqual([{ url: `${UNUSED}/check`, body: { client: 'codex', account_id: 'codex-login-1' } }])
   })
 
+  it('tells a folder with no account from a client that gave no answer', async () => {
+    const answers = [
+      () => jsonResponse({ authenticated: false }),
+      () => jsonResponse({ error: 'The official client gave no answer about this home.' }, 503),
+    ]
+    serve(() => [codexHome, claudeHome], { [`${UNUSED}/check`]: () => answers.shift()!() })
+    mount()
+    const codex = await vi.waitFor(() => {
+      const found = row(container, 'codex/codex-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    button(codex, 'unused-account-home-check')!.click()
+    await vi.waitFor(() => expect(codex.textContent).toContain('로그인 안 됨'))
+    const claude = row(container, 'claude/claude-login-1')!
+    button(claude, 'unused-account-home-check')!.click()
+    await vi.waitFor(() => expect(claude.textContent).toContain('확인 실패'))
+    expect(claude.textContent).not.toContain('로그인 안 됨')
+  })
+
   it('adds a folder with the models chosen, then reads the list again', async () => {
     let homes: readonly unknown[] = [codexHome]
     const server = serve(() => homes, {

@@ -210,7 +210,7 @@ def read(name, words):
 
 
 def designs(ruleset):
-    """Designs to ask of [ruleset], as the words of a driver D line: its own
+    """Designs to ask of [ruleset], as the words of a driver N line: its own
     values and its tightest (each track one step, each range its low end
     alone), then each of them with one value one down or one up. That
     reaches a track of 0, a range turned upside down and each end of each
@@ -227,7 +227,7 @@ def designs(ruleset):
 
 
 def difficulty_file(ruleset, words):
-    """The difficulty a designer would send for the words of a D line. The
+    """The difficulty a designer would send for the words of an N line. The
     difficulty class is the ruleset's: the proof has none."""
     goal, danger, idle, gain_low, gain_high, danger_low, danger_high, hp_low, hp_high = words
     return {"tracks": {"goal": goal, "danger": danger, "idle": idle},
@@ -356,13 +356,13 @@ class TrpgRulesComparisonTest(unittest.TestCase):
         counted = {True: 0, False: 0}
         for ruleset in (*rulesets.RULESETS.values(), sound, rulesets.ruleset_of("lopsided", lopsided)):
             asked = list(designs(ruleset))
-            answers = self.ask([line(*numbers(ruleset)), *(line("D", *words) for words in asked)])
+            answers = self.ask([line(*numbers(ruleset)), *(line("N", *words) for words in asked)])
             self.assertEqual(len(answers), len(asked))
             for words, got in zip(asked, answers):
                 was = taken(ruleset, words)
                 counted[was] += 1
                 with self.subTest(ruleset=ruleset.name, design=words):
-                    self.assertEqual(got, line("D", *words, flag(was), *numbers(narrowed(ruleset, words))[1:]))
+                    self.assertEqual(got, line("N", *words, flag(was), *numbers(narrowed(ruleset, words))[1:]))
                     if was:
                         narrow = narrowed(ruleset, words)
                         self.assertEqual(self.ask([line(*numbers(narrow)), "L"]),

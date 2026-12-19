@@ -14,7 +14,7 @@
      K n die*n                   -> the score dealt dice give
      A hp delta most             -> the hit points after one change of delta
      L                           -> which assumptions the ruleset keeps
-     D goal danger idle gain_low gain_high danger_low danger_high hp_low hp_high
+     N goal danger idle gain_low gain_high danger_low danger_high hp_low hp_high
                                  -> whether the design is within the ruleset,
                                     and the ruleset it narrows to
 
@@ -134,7 +134,7 @@ let answer rs kind numbers =
   | "K", _ -> [ string_of_int (kept rs (dice numbers)) ]
   | "A", [ hp; delta; most ] -> [ string_of_int (affected hp delta most) ]
   | "L", [] -> List.map flag (kept_assumptions rs)
-  | "D", [ goal; danger; idle; gain_low; gain_high; danger_low; danger_high; hp_low; hp_high ] ->
+  | "N", [ goal; danger; idle; gain_low; gain_high; danger_low; danger_high; hp_low; hp_high ] ->
       let d =
         {
           design_goal_track = goal;

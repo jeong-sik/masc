@@ -42,7 +42,7 @@ let rec fold_result f state = function
 
 let ( let* ) = Result.bind
 
-let scan tree root glob =
+let scan tree root (glob : glob) =
   let failed path error = Error { path; error } in
   (* An open directory's names that are UTF-8, with their characters:
      read once however many parts use them in one visit. *)
@@ -97,7 +97,8 @@ let scan tree root glob =
             | _ :: _, Directory -> descend handle path name rest progress
             | _ :: _, (File _ | Other) -> Ok progress)
         progress entries in
-  let* progress = enter root watched (listing root watched) glob { found = Paths.empty; visited = Visits.empty } in
+  let* progress =
+    enter root watched (listing root watched) (glob :> Signal_fs_glob.part list) { found = Paths.empty; visited = Visits.empty } in
   Ok progress.found
 
 type change = Created of { path : string; size : int } | Modified of { path : string; size : int } | Deleted of { path : string }

@@ -9,8 +9,9 @@ type part =
   | Exact of string  (** Text without [*], [?] or [[]: that name exactly. *)
   | Pattern of token array  (** A shell pattern for one name, as [fnmatch] reads it. *)
 
-type t = part list
-(** Never two [Recursive] in a row: they stand for what one does. *)
+type t = private part list
+(** Never two [Recursive] in a row: they stand for what one does. Only
+    {!of_string} makes one. *)
 
 type error = Empty | Holds_nul | Not_utf8 | Absolute | Parent_traversal | No_part | Names_directories
 

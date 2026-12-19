@@ -630,15 +630,37 @@ let test_page_writers_take_in_the_people_who_reacted () =
          ; L.Bot_app "B5"
          ])
 
-(* A lane's writers, one per row it shows: a user row is its speaker, and the
-   Keeper's own line keeps no writer. *)
+(* A lane's writers, one per row it shows: a user row is its speaker's
+   account, a row on a surface that names no account is anyone's, and the
+   Keeper's own line keeps no writer. A row of another lane is not shown. *)
 let test_lane_writers_follow_the_rows_shown () =
+  let on_discord row =
+    { row with
+      Store.surface =
+        Some
+          (Masc.Surface_ref.Discord
+             { guild_id = None
+             ; channel_id = "C1"
+             ; channel_name = None
+             ; parent_channel_id = None
+             ; thread_id = None
+             })
+    }
+  in
+  let rows =
+    [ on_discord (msg ~ts:1.0 ~speaker:(external_speaker "98791450001") ~role:Store.Role.User "a")
+    ; on_discord (msg ~ts:2.0 ~role:Store.Role.Assistant "b")
+    ; msg ~ts:3.0 ~lane:"discord" ~speaker:(external_speaker "777") ~role:Store.Role.User "c"
+    ; on_discord (msg ~ts:4.0 ~speaker:(external_speaker "555") ~role:Store.Role.User "d")
+    ; msg ~ts:5.0 ~lane:"dashboard" ~speaker:(external_speaker "888") ~role:Store.Role.User "e"
+    ]
+  in
   check bool "discord lane" true
-    (SR.lane_writers ~surface:" discord " { Store.history_messages = discord_fixture; next_cursor = None }
+    (SR.lane_writers ~surface:" discord " { Store.history_messages = rows; next_cursor = None }
      = [ L.Discord_account "98791450001"
        ; L.Unknown_writer
-       ; L.Discord_account "98791450001"
-       ; L.Discord_account "55500001111"
+       ; L.Unknown_writer
+       ; L.Discord_account "555"
        ])
 
 (* mode = "messages" on Slack: a channel's page has the fields of a

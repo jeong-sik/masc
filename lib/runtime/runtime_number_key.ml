@@ -129,8 +129,7 @@ let fractional ?lower ?upper unit =
 ;;
 
 let declaration = function
-  | Max_context | Max_output_tokens | Max_tokens -> whole ~min:1 Number_unit.Tokens
-  | Num_ctx -> whole Number_unit.Tokens
+  | Max_context | Max_output_tokens | Max_tokens | Num_ctx -> whole ~min:1 Number_unit.Tokens
   | Admission_priority_run_limit | Top_k | Tail_window_messages | Max_concurrent ->
     whole ~min:1 Number_unit.Count
   (* -1 reads the whole context and 0 turns the penalty window off. *)
@@ -159,7 +158,8 @@ let declaration = function
     fractional ~lower:(Kind.Exclusive 0.0) ~upper:(Kind.Exclusive 1.0) Number_unit.Multiple
   (* A factor on repeated tokens; 1.0 leaves them alone. *)
   | Repeat_penalty -> fractional ~lower:(Kind.Exclusive 0.0) Number_unit.Multiple
-  | Price_input | Price_output -> fractional Number_unit.Plain
+  | Price_input | Price_output ->
+    fractional ~lower:(Kind.Inclusive 0.0) Number_unit.Plain
 ;;
 
 let kind number = (declaration number).kind

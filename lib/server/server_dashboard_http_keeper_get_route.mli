@@ -19,6 +19,7 @@ type keeper_route =
   | Tool_stats
   | Tool_result
   | Tool_calls
+  | Activity_summary
   | Waiting_inventory
   | Board_attention_status
   | Working_context

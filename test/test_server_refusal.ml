@@ -225,6 +225,11 @@ let test_preregistered_draft_and_ssot_codes () =
     , "keeper_event_queue_audit_unavailable"
     , 503
     ; C.Keeper_read C.Metrics_projection_invalid, "metrics_projection_invalid", 503
+    ; C.Keeper_read C.Invalid_activity_window, "invalid_activity_window", 400
+    ; C.Keeper_read C.Activity_summary_rows_invalid, "activity_summary_rows_invalid", 500
+    ; C.Keeper_read C.Tool_call_row_unreadable, "tool_call_row_unreadable", 500
+    ; C.Keeper_read C.Turn_log_unavailable, "turn_log_unavailable", 503
+    ; C.Keeper_read C.Turn_log_line_undecodable, "turn_log_line_undecodable", 500
     ; C.Observer C.Observer_instance_required, "observer_instance_required", 400
     ; C.Observer C.Observer_instance_changed, "observer_instance_changed", 409
     ; C.Runtime_config C.Runtime_assignment_revision_conflict

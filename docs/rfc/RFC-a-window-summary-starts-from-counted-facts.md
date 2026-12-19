@@ -99,11 +99,11 @@ type window = {
 - 색인에 들지 못한 줄(JSON 이 아닌 줄, `keeper`·`ts` 가 없는 줄)은 이 읽기로 셀 수 없다. 색인을 만들 때 그런 줄을 건너뛰기 때문이다.
 - `Tool_call` 행만 호출로 센다. `Composition_run` 은 이미 센 호출을 모은 행이고, `Lifecycle_event` 는 호출 안의 한 걸음이다.
 - `ledger_from` 은 날짜 파일 이름에서 날짜를 읽지 않고 색인의 `MIN(ts)` 로 정한다. 보존 기간은 날짜 파일을 통째로 지우므로 이 값보다 앞은 남아 있지 않다.
-- `limit` 은 `config/runtime.toml` 의 `[activity_summary]` 에 둔다.
+- `limit` 은 `config/runtime.toml` 의 `dashboard.activity_summary_rows` 다.
 
 ### 3.2 요약 사실
 
-모듈 `Activity_summary` 가 기간과 읽을 수 있는 Keeper 목록을 받아 묶음 하나를 만든다. 종류는 모두 닫힌 타입이다.
+모듈 `Keeper_activity_summary` 가 Keeper 하나의 기간을 받아 묶음 하나를 만든다. 종류는 모두 닫힌 타입이다.
 
 ```ocaml
 type turn_end =
@@ -119,23 +119,26 @@ type tool_count = {
 }
 
 type turn = {
-  keeper : string;
   turn_ref : Ids.Turn_ref.t;   (* trace 와 턴 번호. 같은 이름으로 다시 만든 Keeper 도 갈린다 *)
   opened_at : float option;    (* 턴 로그 Opened.at. Not_in_log 면 없다 *)
+  first_call_at : float;
+  last_call_at : float;
   ended : turn_end;
   tools : tool_count list;
 }
 
 type attention =
-  | Ended_not_completed of { keeper : string; turn_ref : Ids.Turn_ref.t; outcome : Keeper_turn_log.outcome; calls : int }
-  | Failed_calls of { keeper : string; failure_class : Keeper_tool_call_view.failure_class option; calls : int }
-  | Repeated_calls of { keeper : string; calls : int; turns : int }
+  | Ended_not_completed of { turn_ref : Ids.Turn_ref.t; outcome : Keeper_turn_log.outcome; calls : int }
+  | Failed_calls of { failure_class : Keeper_tool_call_view.failure_class option; calls : int }
+  | Repeated_calls of { calls : int; turns : int }
 
-type summary = {
+type t = {
+  keeper : string;
   from_ : float;
   until : float;
-  turns : turn list;                (* Keeper, 시작 시각 순 *)
-  waiting : waiting list;           (* Server_keeper_waiting_inventory 의 Keeper 별 요약을 그대로 *)
+  calls : int;
+  calls_outside_turns : int;        (* 턴을 적지 않은 호출 *)
+  turns : turn list;                (* 첫 호출 순 *)
   attention : attention list;       (* 호출 수가 많은 순 *)
   truncated : bool;
   ledger_from : float option;
@@ -144,13 +147,19 @@ type summary = {
 
 - `Ended_not_completed` 는 `outcome` 이 `Completed` 도 `Rolled_over` 도 아니면서 호출이 있었던 턴이다. 빈 칸에서 짐작하지 않고 턴 로그의 값을 그대로 쓴다.
 - `Failed_calls` 의 분류가 없는 행은 `None` 으로 센다. 버리지 않는다.
-- 반복은 같은 Keeper 의 바로 앞 턴과 비교한다. 기간의 첫 턴은 `from` 앞의 마지막 턴과 비교한다. 그 턴은 턴 로그의 앞 `Opened` 로 찾고, 그 시각부터 `from` 까지를 한 번 더 읽는다.
+- 반복은 같은 trace 에서 호출한 턴 가운데 번호가 가장 가까운 아래 턴과 비교한다. 사이에 답만 한 턴은 반복을 끊지 않는다. 커넥터 타임라인의 턴 접기도 같다. 그 턴의 행은 기간 안과, 기간의 가장 오래된 호출 앞에서 읽은 행에서 모은다. 그래서 기간 시작 전에 시작한 반복도 센다. 원장은 호출이 끝날 때 시각을 찍어서 두 턴의 행이 섞일 수 있다. 턴 번호는 trace 안에서 커지기만 하므로 행 순서에 기대지 않는다. trace 에서 처음 호출한 턴은 비교할 앞 턴이 없다.
+- 앞 턴을 찾는 읽기는 `from` 이 아니라 기간의 가장 오래된 호출까지다. 행이 한도를 넘어 잘린 기간은 오래된 행을 잃는다. `from` 까지 읽으면 잃은 행의 턴을 건너뛰고 한 턴 더 앞과 비교한다.
+- 턴 로그는 통째로 읽지 않는다. 끝에서부터 거슬러 올라가 `Opened` 줄 하나를 찾는다. 그 줄은 시각이 기간의 가장 오래된 호출 이하이고, 턴 번호가 기간의 그 trace 턴 가운데 가장 낮은 번호 이하인 가장 가까운 줄이다. 번호 조건은 취소된 턴의 호출이 다음 턴이 열린 뒤에 찍힌 경우를 위해 있다. 기간이 이름하지 않은 trace 의 줄은 시작이 되지 않는다. 같은 이름으로 다시 만든 Keeper 가 로그를 이어 쓰면 그 줄에서 멈춰 기간의 턴을 놓치기 때문이다. 기간 호출이 턴을 하나도 적지 않았으면 턴 로그를 읽지 않는다. 거기서부터 `until` 이후에 열린 턴을 만날 때까지 읽는다. 한 로그에 열린 턴은 하나뿐이라(`Keeper_turn_log.step`) 턴의 `Closed` 줄은 다음 `Opened` 줄보다 앞에 있다. 운영 턴 로그는 Keeper 하나에 최대 18.6MB(12-19 측정)라서 통째로 읽으면 요청마다 수백 ms 가 든다.
+- 거슬러 읽기는 잠금 한 번에 `Keeper_turn_log_store.scan_window_rows` 줄까지만 읽고 잠금을 놓는다. 다음 읽기는 멈춘 줄부터 이어 간다. 턴 로그에 쓰는 쪽은 이 한도만큼만 기다린다. 기간이 로그의 `Log_started` 보다 앞이면 거슬러 읽지 않고 첫 줄부터 읽는다.
+- `Closed` 줄은 `Opened` 줄의 offset 으로 턴을 가리킨다. 순서로 짝짓지 않는다.
 - provider 는 서버가 붙이지 않는다. 도구 이름은 원장에 적힌 그대로다. 화면은 지금처럼 Keeper 연결로 이름표를 붙인다. provider 를 원장에 쓰는 일은 §6 의 열린 질문이다.
 
 ### 3.3 읽는 길과 권한
 
-- REST `GET /api/v1/activity-summary?from=<unix>&until=<unix>` 하나다.
-- 읽기 범위는 커넥터 타임라인과 같다. 운영자는 읽을 수 있는 모든 Keeper, 개인 사용자는 자기 Keeper 만이다.
+- REST `GET /api/v1/keepers/<name>/activity-summary?from=<unix>&until=<unix>` 다. Keeper 하나에 하나다.
+- Keeper 아래 경로라서 `/tool-calls` 와 같은 권한(`Private_read`)으로 읽힌다. 커넥터 타임라인이 Keeper 마다 `/tool-calls` 를 부르듯 화면이 Keeper 마다 부른다. 여러 Keeper 를 한 번에 읽는 권한 규칙을 따로 만들지 않는다.
+- 읽는 행 수는 `config/runtime.toml` 의 `dashboard.activity_summary_rows` 다. 기간 안의 행과, 앞 턴을 찾으려고 읽는 `from` 앞의 행에 각각 적용된다.
+- 사람이 답할 Ask·승인은 이 묶음에 넣지 않는다. 화면은 Keeper 목록이 이미 읽는 기다림 요약(GraphQL `waiting { waitingCount waitingHeads }`)을 그대로 쓴다. 같은 값을 두 길로 나르지 않는다.
 - 이 RFC 에서는 MCP 도구를 만들지 않는다. Keeper 가 남의 활동을 읽는 범위는 §5 에서 정한다.
 
 ### 3.4 화면: 커넥터 타임라인의 「요약」
@@ -160,7 +169,7 @@ type summary = {
 | 칸 | 묶음에서 오는 것 | 누르면 |
 |---|---|---|
 | 지금 하는 일 | Keeper 마다 턴 수, 많이 부른 도구와 횟수, 마지막 턴 시각. 호출 수를 막대로 | 그 Keeper·그 기간으로 거른 타임라인 |
-| 사람이 할 일 | `waiting`. 기다린 시간 순 | 그 Ask·승인 |
+| 사람이 할 일 | Keeper 목록이 이미 읽는 기다림 요약. 기다린 시간 순 | 그 Ask·승인 |
 | 봐야 할 것 | `attention`. 끝까지 가지 못한 턴, 실패한 호출, 앞 턴 반복 | 그 턴 줄 또는 그 실패 행 |
 
 - `truncated` 이거나 `ledger_from` 이 `from` 보다 늦으면 칸 위에 「어디부터 셌는지」를 적는다. 빈 결과를 「활동 없음」으로 바꾸지 않는다.
@@ -171,7 +180,7 @@ type summary = {
 | 단계 | PR | 확인 |
 |---|---|---|
 | 1 | `rows_between`, `Keeper_tool_call_view.row` 에 두 필드 | 고정 원장 조각 시험: 기간 경계, limit, 읽지 못한 행은 실패, 빈 원장의 `ledger_from` |
-| 2 | `Activity_summary` 와 REST | 고정 원장·턴 로그 조각 시험: 반복(기간 첫 턴 포함), 다시 만든 Keeper, 열린 턴, 로그에 없는 턴 |
+| 2 | `Keeper_activity_summary`, `Keeper_activity_turns`, Keeper 별 REST | 고정 원장·턴 로그 조각 시험: 반복(기간 첫 턴 포함), 다시 만든 Keeper, 열린 턴, 로그에 없는 턴 |
 | 3 | 대시보드 「요약」 세 칸 | 묶음 → 화면 시험, 1440·390 폭 화면 확인 |
 
 ## 5. 다음 RFC: Keeper 가 쓰는 정리

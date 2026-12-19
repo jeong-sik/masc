@@ -556,6 +556,10 @@ shell_prewarm_outer_timeout_sec = 35.0
 # memory for the Account activity tab, at least 1. Older changes stay in the
 # authorization log file and the tab says so.
 access_change_ring_entries = 500
+# How many tool-call rows one activity summary reads for one Keeper, at least
+# 1: the window's rows, and again the rows before it that hold the previous
+# turn. A window that holds more counts its newest rows and says it was cut.
+activity_summary_rows = 2000
 
 [web_search]
 # Use an HTTP(S) base with an optional port and path prefix. Omit queries and

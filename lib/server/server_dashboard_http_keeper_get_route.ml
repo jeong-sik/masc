@@ -16,6 +16,7 @@ type keeper_route =
   | Tool_stats
   | Tool_result
   | Tool_calls
+  | Activity_summary
   | Waiting_inventory
   | Board_attention_status
   | Working_context
@@ -64,6 +65,7 @@ let suffix = function
   | Tool_stats -> "/tool-stats"
   | Tool_result -> "/tool-result"
   | Tool_calls -> "/tool-calls"
+  | Activity_summary -> "/activity-summary"
   | Waiting_inventory -> "/waiting-inventory"
   | Board_attention_status -> "/board-attention/status"
   | Working_context -> Types.keeper_suffix_working_context

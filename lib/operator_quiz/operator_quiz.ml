@@ -7,3 +7,6 @@ module Grading = Operator_quiz_grading
 module Row = Operator_quiz_row
 module Rows = Operator_quiz_rows
 module Projection = Operator_quiz_projection
+module Draft = Operator_quiz_draft
+module Bodies = Operator_quiz_bodies
+module Results = Operator_quiz_results

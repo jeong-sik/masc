@@ -200,6 +200,50 @@
   color: var(--fg-3);
 }
 
+/* A phone names a card the way a summary tile does: the icon sits on the
+   label's line, and the value and its note follow. On a line of its own the
+   icon took 44px of every card. */
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .pulse-kpi {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "icon label chevron"
+      "value value value"
+      "sub sub sub";
+    align-items: center;
+    column-gap: var(--sp-2);
+    row-gap: var(--sp-1);
+  }
+
+  .pulse-kpi-top {
+    display: contents;
+  }
+
+  .pulse-kpi-icon {
+    grid-area: icon;
+    width: var(--ctrl-h-sm);
+    height: var(--ctrl-h-sm);
+    border-radius: var(--radius-md);
+  }
+
+  .pulse-kpi-chevron {
+    grid-area: chevron;
+  }
+
+  .pulse-kpi-label {
+    grid-area: label;
+  }
+
+  .pulse-kpi-value {
+    grid-area: value;
+  }
+
+  .pulse-kpi-sub {
+    grid-area: sub;
+  }
+}
+
 /* Main two-column layout */
 .pulse-grid {
   display: grid;

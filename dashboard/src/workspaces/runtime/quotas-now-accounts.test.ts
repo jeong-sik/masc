@@ -59,7 +59,7 @@ function account(id: string, standing: RuntimeStanding, runtimeExtra: Partial<Ru
 }
 
 const declaredLane = (rows: readonly Row[]): RuntimeLaneSnapshot =>
-  ({ id: 'lane', declared: true, runtime_ids: rows.map((row) => row.runtime.id) })
+  ({ id: 'lane', declared: true, runtime_ids: rows.map((row) => row.runtime.id), order: 'fixed' })
 
 function propsFor(
   rows: readonly Row[],
@@ -166,7 +166,7 @@ describe('the now tab accounts by standing', () => {
   it('counts an account in a lane a Keeper assignment makes on its own as in a lane, as the Keeper line does', () => {
     // A Keeper on a bare runtime id dispatches through an undeclared lane of that id.
     const bare = account('bare', standingOf('verified'))
-    const lanes: RuntimeLaneSnapshot[] = [{ id: bare.runtime.id, declared: false, runtime_ids: [bare.runtime.id] }]
+    const lanes: RuntimeLaneSnapshot[] = [{ id: bare.runtime.id, declared: false, runtime_ids: [bare.runtime.id], order: 'fixed' }]
     const assignments: RuntimeAssignment[] = [
       { keeper: 'k1', assignment_source: 'explicit', resolved: { kind: 'lane', id: bare.runtime.id } },
     ]
@@ -180,8 +180,8 @@ describe('the now tab accounts by standing', () => {
     const ok = account('ok', standingOf('verified'))
     const held = account('held', standingOf('deferred', 'window', NOW + 600))
     const lanes: RuntimeLaneSnapshot[] = [
-      { id: 'lane-ok', declared: true, runtime_ids: [ok.runtime.id] },
-      { id: 'lane-held', declared: true, runtime_ids: [held.runtime.id] },
+      { id: 'lane-ok', declared: true, runtime_ids: [ok.runtime.id], order: 'fixed' },
+      { id: 'lane-held', declared: true, runtime_ids: [held.runtime.id], order: 'fixed' },
     ]
     const assignments: RuntimeAssignment[] = [
       { keeper: 'k-ok', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-ok' } },

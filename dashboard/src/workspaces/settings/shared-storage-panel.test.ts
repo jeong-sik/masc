@@ -167,8 +167,9 @@ describe('Shared folder inventory', () => {
     expect(view.queryByText(studio.path)).toBeNull()
     fireEvent.click(nav.getByRole('button', { name: /라우팅|Routing/ }))
     expect(currentRoute.value.query).toEqual({ section: 'routing' })
+    // The settings address without a section opens the summary.
     navigate(ROUTE.settings)
-    await waitFor(() => expect(nav.getByRole('button', { name: /일반|General/ }).getAttribute('aria-current')).toBe('page'))
+    await waitFor(() => expect(nav.getByRole('button', { name: '요약' }).getAttribute('aria-current')).toBe('page'))
   })
 
   it('moves focus to the shared folder heading when the command removes the search input', async () => {

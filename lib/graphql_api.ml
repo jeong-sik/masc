@@ -11270,6 +11270,18 @@ let runtime_resolved_runtime_typ =
             r.failed_attempt)
       ]
 
+let runtime_lane_order_name = function
+  | Runtime_resolved_view.Fixed -> "FIXED"
+  | Runtime_resolved_view.Spread_by_keeper -> "SPREAD_BY_KEEPER"
+;;
+
+let runtime_lane_order_typ =
+  Schema.enum "RuntimeLaneOrder"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_lane_order_name v) ~value:v)
+         Runtime_resolved_view.all_of_lane_order)
+
 let runtime_resolved_lane_typ =
   Schema.obj "RuntimeResolvedLane"
     ~fields:
@@ -11288,6 +11300,10 @@ let runtime_resolved_lane_typ =
             match l.origin with
             | Runtime_dispatch_lanes.Declared -> true
             | Runtime_dispatch_lanes.From_assignment -> false)
+      ; Schema.field "order"
+          ~typ:(Schema.non_null runtime_lane_order_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Runtime_resolved_view.lane) -> l.order)
       ]
 
 let runtime_exact_lane_typ =

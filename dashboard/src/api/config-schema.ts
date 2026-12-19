@@ -3,7 +3,9 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import type { Result } from '../lib/result'
 import { isRecord, isStringArray } from '../lib/type-guards'
 
-export type ConfigReloadScope = 'hot_reload' | 'next_turn' | 'restart_required'
+/** When a saved field takes effect, in the order a page lists them. */
+export const CONFIG_RELOAD_SCOPES = ['hot_reload', 'next_turn', 'restart_required'] as const
+export type ConfigReloadScope = (typeof CONFIG_RELOAD_SCOPES)[number]
 
 /** Where a field's value comes from, as the server names it
  *  (`provenance_to_string`, server_dashboard_http_candle_config.ml). */
@@ -193,7 +195,7 @@ export interface ConfigPatchResult {
 }
 
 function isReloadScope(value: unknown): value is ConfigReloadScope {
-  return value === 'hot_reload' || value === 'next_turn' || value === 'restart_required'
+  return CONFIG_RELOAD_SCOPES.some((scope) => scope === value)
 }
 
 /**

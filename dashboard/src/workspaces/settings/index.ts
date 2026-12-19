@@ -90,6 +90,7 @@ import {
 } from './settings-field-groups'
 import { ChangeCards, fieldChanges, reloadScopeIcon, secretValueText } from './settings-change-preview'
 import { SettingsSaveBar } from './settings-save-bar'
+import { SettingsSummary } from './settings-summary'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
@@ -138,6 +139,10 @@ function renderUnifiedDiff(diffText: string) {
   return html`<${UnifiedDiffView} diffText=${diffText} testId="settings-unified-diff" />`
 }
 
+// The runtime file's home page: what differs from the defaults, the lanes,
+// and when a save applies. A Keeper file has no home page.
+const SETTINGS_SUMMARY_ID = 'summary'
+
 function mapSectionToCategoryId(rawSection: string | undefined): string | null {
   const s = (rawSection ?? '').trim().toLowerCase()
   if (!s) return null
@@ -164,7 +169,7 @@ function resolveInitialCategoryId(rawRouteSection: string | undefined): string {
     const winSection = mapSectionToCategoryId(new URLSearchParams(window.location.search).get('section') ?? undefined)
     if (winSection) return winSection
   }
-  return 'general'
+  return SETTINGS_SUMMARY_ID
 }
 
 export function SettingsWorkspace(props: WorkspaceViewProps) {
@@ -292,7 +297,18 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     && preview.target === schemaData?.target && preview.sha256 === schemaData.file_sha256
     ? preview.result : null
 
-  const activeCategory = categories.find((c) => c.id === activeCategoryId) ?? categories[0] ?? null
+  const summaryOpen = target === 'runtime' && activeCategoryId === SETTINGS_SUMMARY_ID
+  const activeCategory = summaryOpen
+    ? null
+    : categories.find((c) => c.id === activeCategoryId) ?? categories[0] ?? null
+  const summaryCategories = useMemo(
+    () => categories.map((cat) => ({
+      id: cat.id,
+      label: settingsCategoryLabel(cat.id, cat.title, uiLang),
+      fields: cat.fields,
+    })),
+    [categories, uiLang],
+  )
 
   const slashTrigger = useMemo(
     () => extractCommandTrigger(searchQuery, searchQuery.length, ['/']),
@@ -320,7 +336,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     () => (effectiveSearchQuery ? null : groupFields(visibleFields)),
     [visibleFields, effectiveSearchQuery],
   )
-  const groupStateKey = (id: FieldGroupId) => JSON.stringify([target, activeCategory?.id ?? null, id])
+  const groupKeyOf = (categoryId: string | null, id: FieldGroupId) => JSON.stringify([target, categoryId, id])
+  const groupStateKey = (id: FieldGroupId) => groupKeyOf(activeCategory?.id ?? null, id)
   const isGroupOpen = (id: FieldGroupId) => openGroups[groupStateKey(id)] ?? fieldGroupOpensFirst(id, target)
 
   const fieldsRef = useRef<HTMLDivElement>(null)
@@ -329,14 +346,27 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const fieldId = (key: string) => `${fieldPrefix}-${encodeURIComponent(key)}`
   const pendingField = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (!pendingField.current) return
-    document.getElementById(pendingField.current)?.focus()
+    const id = pendingField.current
+    if (!id) return
     pendingField.current = null
+    // A read-only control cannot take focus; the field list takes it so
+    // focus does not fall back to the page.
+    const control = document.getElementById(id)
+    if (control && !control.matches(':disabled')) control.focus()
+    else fieldsRef.current?.focus()
   }, [staged, visibleFields])
 
   const invalidFields = hasInvalidNumber
     ? categories.flatMap((cat) => cat.fields.filter((field) => staged[field.full_key]?.op === 'invalid_number'))
     : []
+
+  // The field sits in its page's "changed" group, opened here in case it
+  // was folded, so it is drawn once the page opens.
+  const openChangedField = (categoryId: string, fullKey: string) => {
+    pendingField.current = fieldId(fullKey)
+    setOpenGroups((prev) => ({ ...prev, [groupKeyOf(categoryId, 'changed')]: true }))
+    selectCategory(categoryId)
+  }
 
   const focusInvalid = (key: string) => {
     const current = document.getElementById(fieldId(key))
@@ -512,6 +542,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       keywords: [cat.title, settingsCategoryLabel(cat.id, cat.title), cat.id],
       onSelect: () => selectCategory(cat.id),
     }))
+    if (target === 'runtime') navItems.unshift({
+      id: `cat:${SETTINGS_SUMMARY_ID}`,
+      label: `/${SETTINGS_SUMMARY_ID}`,
+      description: '요약',
+      category: 'Categories',
+      keywords: ['요약', 'summary', 'home'],
+      onSelect: () => selectCategory(SETTINGS_SUMMARY_ID),
+    })
     if (canInspectStorage) navItems.unshift({
       id: 'cat:storage',
       label: '/storage',
@@ -586,7 +624,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return [...navItems, ...actionItems]
   }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canExportWorldConfig, uiLang,
-    canInspectConnectors, canInspectStorage, selectCategory])
+    canInspectConnectors, canInspectStorage, selectCategory, target])
 
   const slashOpen = isSlashMode && !slashDismissed
   const slashMatches = useMemo(
@@ -599,6 +637,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (adminLocked) {
       return canInspectConnectors ? [connectorsTab] : []
     }
+    const summary: CategoryChoice[] = target === 'runtime'
+      ? [{ id: SETTINGS_SUMMARY_ID, label: '요약' }]
+      : []
     const choices = categories.map((cat) => ({
       id: cat.id,
       title: cat.title,
@@ -609,8 +650,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const topTabs: CategoryChoice[] = []
     if (canInspectConnectors) topTabs.push(connectorsTab)
     if (canInspectStorage) topTabs.push(storageTab)
-    return [...topTabs, ...choices]
-  }, [adminLocked, categories, staged, uiLang, canInspectConnectors, canInspectStorage])
+    return [...topTabs, ...summary, ...choices]
+  }, [adminLocked, categories, staged, uiLang, canInspectConnectors, canInspectStorage, target])
 
   const fieldIdentity = (field: ConfigField) => {
     const id = fieldId(field.full_key)
@@ -1117,7 +1158,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             ? storageTab.id
             : effectiveSearchQuery
               ? ''
-              : activeCategory?.id ?? ''}
+              : summaryOpen ? SETTINGS_SUMMARY_ID : activeCategory?.id ?? ''}
         onSelect=${selectCategory}
       />
 
@@ -1150,19 +1191,21 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           <h2>
             ${effectiveSearchQuery
               ? `검색 결과: "${effectiveSearchQuery}" (${visibleFields.length})`
-              : activeCategory ? settingsCategoryLabel(activeCategory.id, activeCategory.title) : '설정'}
+              : activeCategory ? settingsCategoryLabel(activeCategory.id, activeCategory.title) : summaryOpen ? '요약' : '설정'}
           </h2>
           <div className="set-inspector-actions">
-            <${SegmentedControl}
-              ariaLabel="설정 보기 방식"
-              testId="settings-view-mode"
-              value=${viewMode}
-              onChange=${setViewMode}
-              options=${[
-                { value: 'cards', label: tCommon('viewCards'), testId: 'settings-view-cards' },
-                { value: 'table', label: tCommon('viewTable'), testId: 'settings-view-table' },
-              ]}
-            />
+            ${!(summaryOpen && !effectiveSearchQuery) && html`
+              <${SegmentedControl}
+                ariaLabel="설정 보기 방식"
+                testId="settings-view-mode"
+                value=${viewMode}
+                onChange=${setViewMode}
+                options=${[
+                  { value: 'cards', label: tCommon('viewCards'), testId: 'settings-view-cards' },
+                  { value: 'table', label: tCommon('viewTable'), testId: 'settings-view-table' },
+                ]}
+              />
+            `}
             <${RefreshButton} label="스키마 새로고침" onRefresh=${() => loadSchema('manual')} />
           </div>
         </div>
@@ -1190,7 +1233,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           />
         `}
 
-        ${schemaObs.kind === 'value' && visibleFields.length === 0 && html`
+        ${summaryOpen && !effectiveSearchQuery && schemaObs.kind === 'value' && html`
+          <${SettingsSummary} categories=${summaryCategories} onOpenField=${openChangedField} />
+        `}
+
+        ${schemaObs.kind === 'value' && visibleFields.length === 0 && !(summaryOpen && !effectiveSearchQuery) && html`
           <${EmptyState} compact message="이 카테고리에 표시할 설정 필드가 없습니다." />
         `}
 

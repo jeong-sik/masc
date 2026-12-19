@@ -252,7 +252,9 @@ export interface RuntimeLaneSnapshot {
   readonly id: string
   readonly declared: boolean
   readonly runtime_ids: readonly string[]
-  readonly order?: RuntimeLaneOrder
+  /** `spread_by_keeper` starts each Keeper at a different candidate, so
+   *  `runtime_ids` is the set, not the order one Keeper walks. */
+  readonly order: RuntimeLaneOrder
 }
 
 /** An Exact lane and the runtime ids it walks, HTTP slots then CLI slots

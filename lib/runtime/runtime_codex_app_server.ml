@@ -3846,13 +3846,6 @@ let validate_asks_first (config : config) hook =
 let validate_process_config config =
   if String.trim config.cli_path = ""
   then Error (Invalid_config "cli_path must not be empty")
-  else if
-    match config.native, config.full_shell_boundary with
-    | Runtime_native_tools.Native_full, None -> true
-    | Runtime_native_tools.Native_full, Some (_ : full_shell_boundary)
-    | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_none), (Some _ | None) ->
-      false
-  then Error (Invalid_config full_shell_boundary_missing)
   else if Option.fold ~none:false ~some:(fun tokens -> tokens <= 0) config.context_window
   then Error (Invalid_config "context_window must be positive")
   else
@@ -3864,6 +3857,15 @@ let validate_process_config config =
     match config.pre_tool_hook with
     | None -> Ok ()
     | Some trusted -> validate_asks_first config trusted.hook
+  in
+  (* After the hook: a hook on a posture with built-in tools is refused for
+     the hook, whatever else that posture lacks. *)
+  let* () =
+    match config.native, config.full_shell_boundary with
+    | Runtime_native_tools.Native_full, None -> Error (Invalid_config full_shell_boundary_missing)
+    | Runtime_native_tools.Native_full, Some (_ : full_shell_boundary)
+    | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_none), (Some _ | None) ->
+      Ok ()
   in
   if
     not (Float.is_finite config.admission_timeout_s)

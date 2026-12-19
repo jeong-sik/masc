@@ -1922,12 +1922,18 @@ export function BoardTab(props: WorkspaceViewProps) {
   }, [selectedPostId, renderNowBucketMs])
 
   const masterPane = useMemo(() => {
+    // The feed holds the newest BOARD_FEED_LIMIT posts and the search looks only there. A phone
+    // says so in the search field instead of a note above the list.
+    const searchHint = mobile && bundle.hasMore ? `최근 ${BOARD_FEED_LIMIT}건에서 검색…` : '제목, 본문, 작성자 검색…'
+    const emptyText = query.trim() !== '' && bundle.hasMore
+      ? `최근 ${BOARD_FEED_LIMIT}건 안에 맞는 글이 없습니다.`
+      : '표시할 게시글이 없습니다.'
     // A phone puts the search first, on screen and for the keyboard and reader alike.
     const searchField = html`
       <input
         type="search"
         className="kn-input"
-        placeholder="제목, 본문, 작성자 검색…"
+        placeholder=${searchHint}
         value=${query}
         onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
         aria-label="게시판 검색"
@@ -2100,7 +2106,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
       ${bundle.filterError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${bundle.filterError}</div>`}
 
-      ${(bundle.signalScanTruncated || bundle.hasMore || bundle.filteredOutCount > 0) && html`
+      ${(bundle.signalScanTruncated || (!mobile && (bundle.hasMore || bundle.filteredOutCount > 0))) && html`
         <div className="kn-notice kn-notice--info kn-inset" role="note">
           ${bundle.signalScanTruncated
             ? '신호 필터가 오래된 글 일부를 건너뛰었을 수 있습니다. 전체 글에서 보세요.'
@@ -2124,7 +2130,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               ariaLabel="게시판 목록"
               keyboardNavigation=${true}
               getItemKey=${getBoardRowKey}
-              empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">표시할 게시글이 없습니다.</span></div>`}
+              empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">${emptyText}</span></div>`}
               renderItem=${renderBoardRow}
             />
           `}

@@ -75,7 +75,7 @@ val of_lsusb : string -> devices
     expression did: [N] in decimal digits of any script, whitespace being
     [str.isspace]'s. *)
 
-type change = Connected of t | Disconnected of t
+type change = private Connected of t | Disconnected of t
 
 val diff : name_filter:string option -> previous:devices -> devices -> change list
 (** The devices of the second set missing from [previous], in its order,

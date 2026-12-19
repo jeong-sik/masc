@@ -50,9 +50,26 @@ let to_list devices =
 
 let mem devices device = Ids.mem (id device) devices.by_id
 
+(* Every JSON value but an object, and every one but a list: what a
+   reader that wants one passes over. *)
+type not_object =
+  [ `Null | `Bool of bool | `Int of int | `Intlit of string | `Float of float | `String of string | `List of Yojson.Safe.t list ]
+
+type not_list =
+  [ `Null
+  | `Bool of bool
+  | `Int of int
+  | `Intlit of string
+  | `Float of float
+  | `String of string
+  | `Assoc of (string * Yojson.Safe.t) list ]
+
 (* JSON as Python's dict.get read it. *)
-let member key = function `Assoc fields -> Option.value (List.assoc_opt key fields) ~default:`Null | _ -> `Null
-let list_of = function `List items -> Some items | _ -> None
+let member key : Yojson.Safe.t -> Yojson.Safe.t = function
+  | `Assoc fields -> Option.value (List.assoc_opt key fields) ~default:`Null
+  | #not_object -> `Null
+
+let list_of : Yojson.Safe.t -> Yojson.Safe.t list option = function `List items -> Some items | #not_list -> None
 
 let python_true = "True"
 
@@ -100,7 +117,7 @@ let profiled_bluetooth devices (name, info) =
            rssi = member rssi_key info;
            battery = member battery_key info;
          })
-  | _ -> devices
+  | #not_object -> devices
 
 let of_macos_bluetooth raw =
   of_json raw @@ fun data ->
@@ -110,9 +127,9 @@ let of_macos_bluetooth raw =
       | `Assoc _ ->
         let connected = match member connected_key section with `Null -> `List [] | value -> value in
         fold_list
-          (fun devices entry -> match entry with `Assoc fields -> List.fold_left profiled_bluetooth devices fields | _ -> devices)
+          (fun devices entry -> match entry with `Assoc fields -> List.fold_left profiled_bluetooth devices fields | #not_object -> devices)
           devices connected
-      | _ -> devices)
+      | #not_object -> devices)
     empty (member bluetooth_sections data)
 
 let name_keys = [ "_name"; "device_name" ]
@@ -138,7 +155,7 @@ let rec collect bus devices node =
     List.fold_left
       (fun devices key -> match List.assoc_opt key fields with Some children -> fold_list (collect bus) devices children | None -> devices)
       devices child_keys
-  | _ -> devices
+  | #not_object -> devices
 
 let of_macos_hardware raw =
   of_json raw @@ fun data ->

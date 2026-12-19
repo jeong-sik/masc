@@ -51,7 +51,7 @@ let diff ~previous current =
   let tags_changed =
     match added, removed with
     | [], [] -> []
-    | _ -> [ Tags_changed { added; removed; branch = current.branch; head = current.head } ] in
+    | _ :: _, _ | [], _ :: _ -> [ Tags_changed { added; removed; branch = current.branch; head = current.head } ] in
   branch_changed @ commit_changed @ tags_changed
 
 let max_tags = 50

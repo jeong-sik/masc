@@ -30,7 +30,7 @@ val tags : exit_code:int -> string -> (tags, failure) result
 
 type t = { head : string option; branch : string option; tags : tags }
 
-type event =
+type event = private
   | Branch_changed of { previous : string option; branch : string option; head : string option }
   | Commit_changed of { previous : string option; head : string option; branch : string option }
   | Tags_changed of { added : string list; removed : string list; branch : string option; head : string option }

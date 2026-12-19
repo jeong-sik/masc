@@ -1092,6 +1092,36 @@ let all =
       ~category:Transport
       "Seconds Slack reads may take before the event they are for is acknowledged; a reaction's reads share it, a message's two reads each get it"
   ; shipped_file_setting
+      ~range:(float_range ~min_exclusive:0.0 ())
+      ~effective:(Reader (fun () -> display_file_float (Env_config_slack.user_info_ttl_sec ())))
+      ~env_name:Env_config_slack.user_info_ttl_store_name
+      ~toml_key:Env_config_slack.user_info_ttl_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:
+        [ "Server_slack_in_process_gateway users.info answers, one cache per Slack app" ]
+      ~category:Transport
+      "Seconds a Slack users.info answer (name, workspace, bot flag) is reused before it is asked again"
+  ; shipped_file_setting
+      ~range:(float_range ~min_exclusive:0.0 ())
+      ~effective:
+        (Reader (fun () -> display_file_float (Env_config_slack.user_info_failure_ttl_sec ())))
+      ~env_name:Env_config_slack.user_info_failure_ttl_store_name
+      ~toml_key:Env_config_slack.user_info_failure_ttl_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:
+        [ "Server_slack_in_process_gateway users.info answers, one cache per Slack app" ]
+      ~category:Transport
+      "Seconds a failed Slack users.info answer is kept; names in text and mentions are not asked for again until then"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ~max:0x7fffffff ())
+      ~effective:(Reader (fun () -> display_int (Env_config_slack.context_max_entries ())))
+      ~env_name:Env_config_slack.context_max_entries_store_name
+      ~toml_key:Env_config_slack.context_max_entries_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "Server_slack_in_process_gateway viewing contexts of every Slack app" ]
+      ~category:Transport
+      "How many Slack viewing contexts are kept for all apps together; past this the one used longest ago is dropped"
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:0x7fffffff ())
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_concurrent_streams ())))
       ~env_name:"MASC_H2_MAX_CONCURRENT_STREAMS"

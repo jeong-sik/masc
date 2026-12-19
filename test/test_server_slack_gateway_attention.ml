@@ -130,6 +130,7 @@ let test_duplicate_wire_delivery_keeps_one_pending () =
 let test_resolve_event_identity_maps_author_names () =
   let directory =
     Slack_user_directory.create
+      ~success_ttl_sec:3600.0 ~failure_ttl_sec:300.0
       ~fetch:(fun ~user_id ->
         if String.equal user_id "U09L0RHPW7P" then
           Ok

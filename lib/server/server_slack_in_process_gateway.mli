@@ -174,7 +174,7 @@ module For_testing : sig
     ?team_id:string ->
     ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
-    ?context_cache:Slack_context_cache.t ->
+    context_cache:Slack_context_cache.t ->
     ?set_suggested_prompts:
       (token:string ->
        channel_id:string ->
@@ -211,7 +211,7 @@ module For_testing : sig
     app:gateway_app ->
     ?team_id:string -> ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
-    ?context_cache:Slack_context_cache.t ->
+    context_cache:Slack_context_cache.t ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:(Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
@@ -223,7 +223,7 @@ module For_testing : sig
     ?deliver:(unit -> unit) ->
     ?team_id:string -> ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
-    ?context_cache:Slack_context_cache.t ->
+    context_cache:Slack_context_cache.t ->
     ?post_ephemeral:
       (channel_id:string ->
        user_id:string ->

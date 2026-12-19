@@ -471,6 +471,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "slack_files.download_deadline_sec", "40.1234567"
         ; "slack_files.upload_timeout_sec", "50.1234567"
         ; "slack_events.read_before_ack_sec", "2.1234567"
+        ; "slack_caches.user_info_ttl_sec", "3600.1234567"
+        ; "slack_caches.user_info_failure_ttl_sec", "300.1234567"
         ; "turn.lane_admission_wait_budget_sec", "60.1234567"
         ; "vision.candidate_backoff_base_sec", "0.1234567"
         ; "vision.candidate_backoff_max_sec", "1.1234567"
@@ -549,6 +551,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_slack.download_deadline_sec ());
       exact "Slack file upload time" 50.1234567 (Env_config_slack.upload_timeout_sec ());
       exact "Slack read before ack" 2.1234567 (Env_config_slack.read_before_ack_sec ());
+      exact "Slack user info time" 3600.1234567 (Env_config_slack.user_info_ttl_sec ());
+      exact "Slack user info failure time" 300.1234567
+        (Env_config_slack.user_info_failure_ttl_sec ());
       exact "lane admission budget" 60.1234567
         (Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec ());
       exact "vision backoff base" 0.1234567

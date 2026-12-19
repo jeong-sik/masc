@@ -18,6 +18,10 @@ module State = Channel_gate_slack_state
 external unsetenv : string -> unit = "masc_test_unsetenv"
 
 let ps p = Slack_gateway_state.trigger_policy_to_string p
+
+(* A call that does not test viewing contexts gets a cache of its own, so no
+   test sees another's. *)
+let fresh_context_cache () = Slack_context_cache.create ~max_entries:16 ()
 let default_str = ps (G.default_trigger_policy ())
 
 let with_env key value f =
@@ -341,7 +345,7 @@ let test_a_name_seen_once_is_remembered () =
         queued_receipt ~channel ~keeper_name ~idempotency_key
       in
       let submit ~user_name ~ts =
-        G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
+        G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
           ingress ~dispatch_for_delivery:(fun _ -> dispatch)
           ~clock:(Eio.Stdenv.clock env)
           ~base_dir:(Env_config_core.base_path ())
@@ -379,7 +383,7 @@ let test_a_missing_author_name_is_not_replaced_by_the_id () =
           ~metadata:_ ~content:_ =
         queued_receipt ~channel ~keeper_name ~idempotency_key
       in
-      G.For_testing.submit_event ~app:luna_app
+      G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
         ~team_id:"T123"
         ~deliver:(fun () -> ())
         ingress
@@ -431,7 +435,7 @@ let test_an_app_message_queues_exact_slack_ts () =
         observed_delivery := Some delivery;
         dispatch
       in
-      G.For_testing.submit_event ~app:luna_app
+      G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
         ~team_id:"T123" ~bot_user_id:"B123"
         ~deliver:(fun () ->
           if not !accepted_before_delivery then
@@ -770,7 +774,7 @@ let with_luna_app f =
 
 let ambient_admit env sw base =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  fun ?team_id event -> G.For_testing.submit_ambient_event ~app:luna_app ?team_id ingress
+  fun ?team_id event -> G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ?team_id ingress
     ~dispatch_for_delivery:(fun _delivery -> fun ~channel:_ ~channel_user_id:_ ~channel_user_name:_
       ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
       fail "original ambient work must not become a triggered operation")
@@ -857,7 +861,7 @@ let test_triggered_unproven_dispatch_withholds_ack () =
     Gate_protocol.Reply {content="looks successful";structured=None;stats=None;message_request=None} in
   let acks = ref [] in
   let delivery = ambient_delivery "1710000004.000001" in
-  let admit = G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> fail "no notice before durable proof")
+  let admit = G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> fail "no notice before durable proof")
     ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   (match Slack_socket_client.For_testing.deliver ~admit ~send_ack:(fun id -> acks:=id :: !acks) delivery with
    | Error (Gw.Retryable_refusal _) -> () | Ok _ -> fail "unproven reply authorized ACK");
@@ -885,7 +889,7 @@ let test_policy_changed_retry_preserves_original_ambient () =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
     ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ = fail "policy change minted a new triggered operation" in
-  let triggered = G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+  let triggered = G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> ()) delivery);
   check int "consumed ambient source stays consumed after policy change" 0 (List.length (pending_queue base));
@@ -905,11 +909,11 @@ let test_policy_changed_retry_preserves_original_operation () =
     let _ = Store.submit store ~now:(Unix.gettimeofday ()) ~operation_id ~source ~input:(`String content) |> store_ok in
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let delivery = ambient_delivery "1710000006.000001" in
-  let triggered = G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+  let triggered = G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   (match Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> raise Exit) delivery with
    | exception Exit -> () | Ok _ | Error _ -> fail "lost ACK not exercised");
-  let ambient = G.For_testing.submit_ambient_event ~app:luna_app ~team_id:"T123" ingress
+  let ambient = G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
   let inventory = Store.inventory store |> store_ok in
@@ -1017,7 +1021,7 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   in
   let app : G.gateway_app = { G.keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
   let submit ~channel_id ~conversation ~ts =
-    G.For_testing.submit_event ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base
       (Slack_gateway_state.Message_create
          { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
@@ -1065,7 +1069,7 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
   in
   let app : G.gateway_app = { G.keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
   let submit event =
-    G.For_testing.submit_event ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base event
     |> expect_ingress
   in
@@ -1332,11 +1336,11 @@ let thread_lanes env sw base ~dispatched =
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let clock = Eio.Stdenv.clock env in
   let reply event =
-    G.For_testing.submit_thread_message ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123"
+    G.For_testing.submit_thread_message ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123"
       ~bot_user_id:"UBOT" ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock
       ~base_dir:base event in
   let mention event =
-    G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123" ~bot_user_id:"UBOT"
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123" ~bot_user_id:"UBOT"
       ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event in
   reply, mention
 
@@ -1459,6 +1463,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
   with_luna_app @@ fun env sw base ->
   let directory =
     Slack_user_directory.create
+      ~success_ttl_sec:3600.0 ~failure_ttl_sec:300.0
       ~fetch:(fun ~user_id ->
         let named display_name =
           Ok { Slack_rest_client.user_id; name = None; real_name = None
@@ -1477,7 +1482,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let clock = Eio.Stdenv.clock env in
   let triggered ?bot_user_id event =
-    G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
       ~user_directory:directory ?bot_user_id ingress
       ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event
     |> expect_ingress in
@@ -1497,7 +1502,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
     ; "@KinoBot 듄 @KinoBot @Vincent" ]
     (List.rev !delivered);
   expect_ingress
-    (G.For_testing.submit_ambient_event ~app:luna_app ~team_id:"T123" ~user_directory:directory
+    (G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~user_directory:directory
        ~bot_user_id:"UBOT" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock ~base_dir:base (message "1710000010.000004"));
@@ -1540,7 +1545,7 @@ let submit_direct_message ?conversation env sw base ~team_id ~channel_id ~ts =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch, dispatched = recording_dispatch () in
   let receipt =
-    G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ()) ingress
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env)
       ~base_dir:base (direct_message ?conversation ~team_id ~channel_id ~ts ()) in
   receipt, dispatched ()
@@ -1587,11 +1592,11 @@ let test_both_lanes_record_the_files_of_a_message () =
   in
   let dispatch, _ = recording_dispatch () in
   expect_ingress
-    (G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
+    (G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
        ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base
        (message "1710000020.000001"));
   expect_ingress
-    (G.For_testing.submit_ambient_event ~app:luna_app ~team_id:"T123" ingress
+    (G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock ~base_dir:base (message "1710000020.000002"));
   let recorded =
@@ -1651,12 +1656,12 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
   let delivery : Gw.delivery =
     { envelope_id = Some ("envelope-" ^ ts)
     ; event = direct_message ~team_id:"T123" ~channel_id:"D777" ~ts () } in
-  let triggered = G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ()) ingress
+  let triggered = G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base in
   (match Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> raise Exit) delivery with
    | exception Exit -> ()
    | Ok _ | Error _ -> fail "lost ACK not exercised");
-  let ambient = G.For_testing.submit_ambient_event ~app:luna_app ingress
+  let ambient = G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
   check int "the recovered DM is not ambient work" 0 (List.length (pending_queue base));
@@ -1680,7 +1685,7 @@ let test_a_dms_turn_posts_back_into_its_dm () =
   let continuations = ref [] in
   let submit event =
     expect_ingress
-      (G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ()) ingress
+      (G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ingress
          ~dispatch_for_delivery:(fun (delivery : Gate_keeper_backend.connector_delivery) ->
            continuations := delivery.continuation_channel :: !continuations;
            dispatch)
@@ -1754,7 +1759,7 @@ let no_suggested_prompts ~token:_ ~channel_id:_ ~title:_ ~prompts:_ = Ok ()
 
 let test_viewing_context_metadata_and_observational_agent_events () =
   with_luna_app @@ fun env sw base ->
-  let context_cache = Slack_context_cache.create () in
+  let context_cache = Slack_context_cache.create ~max_entries:16 () in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let seen_metadata = ref [] in
   let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
@@ -1828,7 +1833,7 @@ let test_viewing_context_metadata_and_observational_agent_events () =
 
 let test_viewing_context_cache_populated_and_consulted_on_inbound () =
   with_luna_app @@ fun env sw base ->
-  let context_cache = Slack_context_cache.create () in
+  let context_cache = Slack_context_cache.create ~max_entries:16 () in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let latest_metadata = ref None in
   let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
@@ -1992,7 +1997,7 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
   let ingress =
     Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> incr failures) ()
   in
-  let context_cache = Slack_context_cache.create () in
+  let context_cache = Slack_context_cache.create ~max_entries:16 () in
   let home_called = ref false in
   let prompts_sent, resolve_prompts = Eio.Promise.create () in
   let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
@@ -2164,7 +2169,7 @@ let test_the_stop_button_stops_only_its_threads_work () =
     ~posted_at:channel_thread;
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let stop ~app ~channel_id ~thread_ts ~team_id =
-    G.For_testing.submit_event ~app ~deliver:(fun () -> fail "a stop delivers nothing")
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "a stop delivers nothing")
       ingress
       ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
         ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
@@ -2201,7 +2206,7 @@ let test_a_feedback_click_is_counted () =
       ()
   in
   let click ?(keeper_name = "sol") rating =
-    G.For_testing.submit_event ~app:sol_app ~deliver:(fun () -> fail "a rating delivers nothing")
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:sol_app ~deliver:(fun () -> fail "a rating delivers nothing")
       ingress
       ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
         ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
@@ -2359,7 +2364,7 @@ let test_inbound_slack_files_ride_the_operation () =
   let observed = ref None in
   let fork_candidate = ref None in
   let receipt =
-    G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ())
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ())
       ~team_id:"T123" ~bot_user_id:"B123" ingress
       ~dispatch_for_delivery:(fun (delivery : Gate_keeper_backend.connector_delivery)
           ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
@@ -2443,7 +2448,7 @@ let test_tool_approval_authorized_approve_and_deny () =
       ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
       (fun () ->
          let click () =
-           G.For_testing.submit_event ~app:luna_app
+           G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
              ~deliver:(fun () -> fail "tool approval delivers no reply")
              ~approval_registry:registry ~approval_late_store:late
              ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
@@ -2525,7 +2530,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
        let click ~policy ~operator_keeper_authorized ~user_id decision =
-         G.For_testing.submit_event ~app:luna_app
+         G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
            ~deliver:(fun () -> fail "tool approval delivers no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_trigger_policy:policy
@@ -2618,7 +2623,7 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
        let click ~policy ?(operator_keeper_authorized = true) ~user_id () =
-         G.For_testing.submit_event ~app:luna_app
+         G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
            ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_trigger_policy:policy
@@ -2700,7 +2705,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
     (fun () ->
        let send ?(app = sol_app) ~channel_id ~message_ts ~keeper_name
            ~approval_id ~user_id () =
-         G.For_testing.submit_event ~app ~deliver:(fun () -> fail "no reply")
+         G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
            ~approval_operator_keeper_authorized:true
@@ -2800,7 +2805,7 @@ let test_tool_approval_late_answer_remembered () =
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
        let send_click () =
-         G.For_testing.submit_event ~app:luna_app
+         G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
            ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")

@@ -1485,7 +1485,7 @@ let test_decode_app_context_changed_user_id () =
     (parsed_user ~bot_user_id:None (envelope ()))
 
 let test_context_cache_user_and_fallback_keys () =
-  let cache = Slack_context_cache.create () in
+  let cache = Slack_context_cache.create ~max_entries:16 () in
   let ch id = S.Channel_context { channel_id = id; team_id = Some "T1" } in
   let fmt entities = List.map S.format_app_context_entity entities in
   check (list string) "empty cache returns []" []

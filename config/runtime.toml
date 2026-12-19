@@ -1925,6 +1925,32 @@ upload_timeout_sec = 10.0
 # it again; a channel's name not read in time leaves its id standing in.
 read_before_ack_sec = 2.0
 
+[slack_caches]
+# Seconds masc reuses what Slack said about a user (users.info) before it asks
+# again, more than 0: the user's name, workspace and whether it is a bot. The
+# name stands in for the user id: who wrote a message and whom it mentions.
+# The workspace lets the sender check find a linked person whose message
+# named no workspace. A person who changes their name shows the old one
+# until then. Each Slack app keeps its own.
+user_info_ttl_sec = 3600.0
+
+# Seconds masc keeps a users.info answer that failed, more than 0. Until then
+# a name in a message's text or mentions is not asked for again, so a user
+# Slack keeps refusing (for example without the users:read scope) is not
+# asked for on every message, and a fixed scope is picked up after this.
+# Finding a writer's workspace or whether a user who reacted is a bot asks
+# again at once.
+user_info_failure_ttl_sec = 300.0
+
+# How many viewing contexts masc keeps for all Slack apps together, at least
+# 1. A viewing context is what a person had open in Slack (a channel) when
+# they last opened the app or changed what they look at. A direct message to
+# the app that does not mention it and carries no context of its own gets
+# its writer's. When Slack does not say who was looking, the app keeps one
+# for the whole workspace, and any writer's message gets that. Past this
+# many, the context used longest ago is dropped.
+context_max_entries = 1024
+
 # 운영자 Keeper 의 기록을 Admin 세션 말고 누가 읽는지 정한다. 채팅, 추론, 도구 인자와
 # 결과, raw trace 가 든다.
 # "admins": Admin 세션만 읽는다.

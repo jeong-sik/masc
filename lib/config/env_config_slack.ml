@@ -100,3 +100,31 @@ let read_before_ack_sec () =
     read_before_ack_store_name
 ;;
 
+(* Toml_only, in their own table for the reason above. Each Slack app keeps
+   the users.info answers it read; one viewing-context cache serves every
+   app. *)
+let user_info_ttl_store_name = "MASC_SLACK_USER_INFO_TTL_SEC"
+let user_info_ttl_toml_key = "slack_caches.user_info_ttl_sec"
+
+let user_info_ttl_sec () =
+  get_float ~default:(Shipped_runtime_toml.float user_info_ttl_toml_key) user_info_ttl_store_name
+;;
+
+let user_info_failure_ttl_store_name = "MASC_SLACK_USER_INFO_FAILURE_TTL_SEC"
+let user_info_failure_ttl_toml_key = "slack_caches.user_info_failure_ttl_sec"
+
+let user_info_failure_ttl_sec () =
+  get_float
+    ~default:(Shipped_runtime_toml.float user_info_failure_ttl_toml_key)
+    user_info_failure_ttl_store_name
+;;
+
+let context_max_entries_store_name = "MASC_SLACK_CONTEXT_MAX_ENTRIES"
+let context_max_entries_toml_key = "slack_caches.context_max_entries"
+
+let context_max_entries () =
+  get_int
+    ~default:(Shipped_runtime_toml.int context_max_entries_toml_key)
+    context_max_entries_store_name
+;;
+

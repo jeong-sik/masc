@@ -470,6 +470,8 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     const view = render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
     const opener = await view.findByRole('button', { name: /API 키 · alpha/ })
     const other = view.getByRole('button', { name: /API 키 · beta/ })
+    // A user opens the provider's line before its buttons are on screen.
+    opener.closest('details')!.open = true
     fireEvent.click(opener)
     const form = view.getByTestId('host-key-form') as HTMLFormElement
     expect(form.contains(document.activeElement)).toBe(true)
@@ -488,6 +490,24 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     expect(writes).toBe(1)
     expect(document.activeElement).toBe(moved ? outside : opener)
     expect(other.matches(':disabled')).toBe(false)
+  })
+
+  it('gives focus to the register button when the line holding the opener was closed', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const op = graphqlOp(String(input))
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-a'))
+      if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory([gqlIntegration('alpha', 'alpha')]))
+      return jsonResponse({})
+    }) as typeof fetch
+    const view = render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
+    const opener = await view.findByRole('button', { name: /API 키 · alpha/ })
+    const line = opener.closest('details')!
+    line.open = true
+    fireEvent.click(opener)
+    line.open = false
+    fireEvent.click(buttons(view.getByTestId('host-key-form')).find((b) => b.textContent?.trim() === '닫기')!)
+    await vi.waitFor(() => expect(view.queryByTestId('host-key-form')).toBeNull())
+    expect(document.activeElement?.textContent?.trim()).toBe('+ API 키 등록')
   })
 
   it('reads the inventory again when the observer stream names it, and not for other topics', async () => {
@@ -521,7 +541,9 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
 
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     const section = () => container.querySelector('[data-testid="host-provider-inventory-section"]')?.textContent ?? ''
-    await vi.waitFor(() => expect(section()).toContain('활성 1'))
+    // The first read has the provider on; a line says 「비활성」 only when it is off.
+    await vi.waitFor(() => expect(section()).toContain('OpenAI'))
+    expect(section()).not.toContain('비활성')
     expect(listeners.length).toBeGreaterThan(0)
 
     expect(revisionReads).toBe(1)
@@ -532,7 +554,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     expect(revisionReads).toBe(1)
 
     emit('setup_inventory')
-    await vi.waitFor(() => expect(section()).toContain('활성 0'), { timeout: 2000 })
+    await vi.waitFor(() => expect(section()).toContain('비활성'), { timeout: 2000 })
     expect(inventoryReads).toBe(2)
     // A runtime.toml commit elsewhere comes as such a frame: the revision is read again too.
     expect(revisionReads).toBe(2)

@@ -14,7 +14,7 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { loadSetupInventory, runtimeAccountEmail, SETUP_INVENTORY_KEY } from '../runtime/setup-inventory-read'
-import type { SetupInventoryPayload } from '../runtime/types'
+import type { SetupIntegration, SetupInventoryPayload } from '../runtime/types'
 import { KeeperHeader } from './keeper-header'
 import { KeeperRoster } from './keeper-roster'
 import type { KeeperRosterItem } from './types'
@@ -24,7 +24,7 @@ const UNREAD_RUNTIME = 'claude_code_9d3a2e70.claude-opus'
 const NO_ROW_RUNTIME = 'claude_code_5b7f0c19.claude-opus'
 const EMAIL = 'alice@example.com'
 
-const integration = (id: string, runtimeIds: readonly string[]) => ({
+const integration = (id: string, runtimeIds: readonly string[]): SetupIntegration => ({
   id,
   display_name: 'Claude Code',
   protocol: 'claude-code-cli',

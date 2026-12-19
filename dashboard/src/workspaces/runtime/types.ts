@@ -356,11 +356,16 @@ export function loadLaneRun(
   return fetchLaneRunDetailGql(runId, signal)
 }
 
+/** Where a host provider row comes from: declared in this server's
+ *  runtime.toml, or one it could add from the provider catalog or a MASC
+ *  integration. */
+export type SetupIntegrationOrigin = 'runtime_config' | 'agent_core_catalog' | 'masc_integration'
+
 export interface SetupIntegration {
   readonly id: string
   readonly display_name: string
   readonly protocol?: string | null
-  readonly origin?: string
+  readonly origin: SetupIntegrationOrigin
   readonly setup_support: string
   readonly enabled?: boolean
   readonly credential_kind?: string | null

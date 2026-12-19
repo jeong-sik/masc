@@ -31,9 +31,7 @@ import {
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { saveRuntimeSetupCredential } from '../../api/dashboard-runtime'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
-import { ROUTE } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
-import { formatAccountEmailEntry } from '../runtime/quota-rest-groups'
 import { loadSetupInventory, readSetupInventory } from '../runtime/setup-inventory-read'
 import type { SetupAccountEmail, SetupIntegration } from '../runtime/types'
 import { LoginPanel } from '../provider-credentials/login-panel'
@@ -43,6 +41,7 @@ import { HostKeyForm, type HostKeyFormValue } from './host-key-form'
 import { HostAccountModels } from './host-account-models'
 import { addsAccount, useAccountAddition } from './host-account-addition'
 import { UnusedAccountHomes } from './unused-account-homes'
+import { HostProviderRows } from './host-provider-rows'
 
 const hostProvidersPanelRuntimeConfigRawQuery = graphql`
   query HostProvidersPanelRuntimeConfigRawQuery {
@@ -52,12 +51,6 @@ const hostProvidersPanelRuntimeConfigRawQuery = graphql`
   }
 `
 const WATCHED_TOPICS: ReadonlySet<string> = new Set(['setup_inventory', 'config', 'dataset_invalidation'])
-
-/** The account line under a provider: its login email and the plan labels
- *  the client reports, or why the login file was not read. */
-export function accountLine(row: SetupAccountEmail | undefined): string | null {
-  return formatAccountEmailEntry(row)
-}
 
 function integrationsOf(observed: ReturnType<typeof readSetupInventory>): readonly SetupIntegration[] {
   return observed.kind === 'value' && Array.isArray(observed.data.integrations) ? observed.data.integrations : []
@@ -100,9 +93,13 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     keyTrigger.current = button
     setKeyForm({ providerId, secret: '' })
   }
+  // The opener sits inside a provider line. A refresh or a cleared search may
+  // remove that line, and the user may have closed it; focus() on a button
+  // in a closed <details> does nothing, so the register button takes it.
   const focusTrigger = () => {
     const opener = keyTrigger.current
-    const target = opener?.isConnected ? opener : register.current
+    const reachable = opener?.isConnected === true && opener.closest('details:not([open])') === null
+    const target = reachable ? opener : register.current
     target?.focus()
     keyTrigger.current = null
   }
@@ -278,7 +275,6 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
       ? inventoryObs.data.account_emails.map((row) => [row.integration_id, row] as const)
       : [],
   )
-  const enabledCount = integrations.filter((i) => i.enabled !== false).length
   const anyBusy = saving || login.busy !== null
   // One signed-in account waits for its models at a time: no login starts
   // until its picker closes, since a login through a client row would replace
@@ -292,7 +288,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   return html`
     <section className="wka-card" data-testid="host-provider-inventory-section" aria-label="호스트 제공자" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
       <div className="wka-h">
-        <h3>호스트 제공자 (${integrations.length}개 · 활성 ${enabledCount})</h3>
+        <h3>호스트 제공자</h3>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           ${addRows.map((row) => html`
             <button type="button" className="btn-ghost" key=${row.id} data-testid=${`host-account-new-${row.id}`}
@@ -346,43 +342,15 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
           ? null
           : html`<div className="dtable-absent">${inventoryObs.kind === 'loading' ? '불러오는 중…' : '등록된 제공자 인벤토리가 없습니다.'}</div>`)
         : html`
-            <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(290px, 100%), 1fr))', gap: 'var(--sp-2)' }}>
-              ${integrations.map((integ) => html`
-                <div key=${integ.id} style=${{ minWidth: 0, overflowWrap: 'anywhere', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                  <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)' }}>
-                    <div>
-                      <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${integ.display_name}</div>
-                      <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                        ${integ.id} · ${integ.credential_kind ?? integ.protocol ?? '없음'}
-                      </div>
-                      ${accountLine(accountEmails.get(integ.id)) !== null && html`
-                        <div data-testid="provider-account-line" className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-                          ${accountLine(accountEmails.get(integ.id))}
-                        </div>
-                      `}
-                    </div>
-                    <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: integ.enabled === false ? 'var(--fg-3)' : 'var(--ok-fg)' }}>
-                      ${integ.enabled === false ? '비활성' : '활성'}
-                    </span>
-                  </div>
-                  <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-                    <button type="button" className="btn-ghost" aria-label=${`API 키 · ${integ.display_name} (${integ.id})`}
-                      disabled=${saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => openKeyForm(e.currentTarget, integ.id)}>
-                      API 키
-                    </button>
-                    <button type="button" className="btn-ghost"
-                      aria-label=${`${addsAccount(integ) ? '계정 추가' : 'CLI OAuth'} · ${integ.display_name} (${integ.id})`}
-                      disabled=${saving || addingAccount} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => startLogin(integ.id)}>
-                      ${addsAccount(integ) ? '계정 추가' : 'CLI OAuth'}
-                    </button>
-                    <button type="button" className="btn-ghost" aria-label=${`Open Config Key · ${integ.display_name} (${integ.id})`}
-                      onClick=${() => onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(integ.id)}`)}>
-                      Open Config Key
-                    </button>
-                  </div>
-                </div>
-              `)}
-            </div>
+            <${HostProviderRows}
+              integrations=${integrations}
+              accountEmails=${accountEmails}
+              saving=${saving}
+              addingAccount=${addingAccount}
+              onKey=${openKeyForm}
+              onLogin=${startLogin}
+              onNavigate=${onNavigate}
+            />
           `}
 
       <${UnusedAccountHomes}

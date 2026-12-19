@@ -9,6 +9,10 @@
 import { html } from '../../lib/html'
 import { useMemo, useState } from 'react'
 import type { ChatChartBlock, ChatChartSeries } from '../../types/core'
+import './rich-code-preview.css'
+import {
+  BASE_HEIGHT, BASE_LABEL_PX, BASE_WIDTH, MIN_PLOT_PX, placeXLabels, useDrawnBox,
+} from './structured-chart-layout'
 
 export type StructuredChartType = 'line' | 'bar' | 'area' | 'pie'
 
@@ -253,6 +257,8 @@ export function StructuredChartView({ block, tickLabels }: {
   readonly tickLabels?: readonly string[]
 }) {
   const [hover, setHover] = useState<HoverReadout | null>(null)
+  const [svg, setSvg] = useState<SVGSVGElement | null>(null)
+  const box = useDrawnBox(svg)
   const chartType = normalizeChartType(block.chartType)
 
   if (chartType === 'pie') {
@@ -282,15 +288,17 @@ export function StructuredChartView({ block, tickLabels }: {
   }
 
   const maxPoints = Math.max(...block.series.map((s) => s.values.length), 1)
-  const w = 440
-  const h = 190
-  const yTicks = [...new Set([minVal, minVal + (maxVal - minVal) * 0.5, maxVal])]
-  const padL = Math.max(44, ...yTicks.map(tick => formatTickValue(tick).length * 6 + 8))
+  const k = box.labelPx / BASE_LABEL_PX
+  const w = box.width
   const padR = 14
   const padT = 14
-  const padB = block.labels && block.labels.length > 0 ? 34 : 22
-  const innerW = w - padL - padR
-  const innerH = h - padT - padB
+  const padB = (block.labels && block.labels.length > 0 ? 35.5 : 22) * k
+  // A narrow chart keeps a plot area; the 440:190 shape alone would leave it none.
+  const h = Math.min(Math.max(Math.round(w * BASE_HEIGHT / BASE_WIDTH), Math.round(padT + padB + MIN_PLOT_PX)), box.maxHeight)
+  const yTicks = [...new Set([minVal, minVal + (maxVal - minVal) * 0.5, maxVal])]
+  const padL = Math.max(44, ...yTicks.map(tick => formatTickValue(tick).length * 6 * k + 8))
+  const innerW = Math.max(1, w - padL - padR)
+  const innerH = Math.max(1, h - padT - padB)
 
   const yAt = (v: number): number => padT + innerH - ((v - minVal) / (maxVal - minVal)) * innerH
   const baselineY = yAt(Math.max(minVal, Math.min(0, maxVal)))
@@ -305,9 +313,15 @@ export function StructuredChartView({ block, tickLabels }: {
   // Distribute ticks across the full range. Forcing a final label after
   // a fixed stride can leave two adjacent labels at the right boundary.
   const captions = tickLabels ?? block.labels ?? []
-  const tickCount = Math.min(maxPoints, captions.some(label => label.length > 6) ? 4 : 6)
-  const tickPositions = new Set(Array.from({ length: tickCount }, (_, i) =>
-    Math.round(i * (maxPoints - 1) / Math.max(1, tickCount - 1))))
+  const xLabels = placeXLabels({
+    captions: Array.from({ length: maxPoints }, (_, index) => tickLabels?.[index] ?? block.labels?.[index]),
+    points: maxPoints,
+    xAt: xAtIndex,
+    width: w,
+    labelPx: box.labelPx,
+    cutBeforeDropping: chartType === 'bar',
+    maxCount: captions.some(label => label.length > 6) ? 4 : 6,
+  })
 
   const handlePointHover = (idx: number) => {
     const label = block.labels?.[idx] ?? `#${idx + 1}`
@@ -349,6 +363,7 @@ export function StructuredChartView({ block, tickLabels }: {
       `}
 
       <svg
+        ref=${setSvg}
         viewBox=${`0 0 ${w} ${h}`}
         className="chat-block-chart-svg"
         role="img"
@@ -372,7 +387,6 @@ export function StructuredChartView({ block, tickLabels }: {
                 x=${padL - 6}
                 y=${y + 3}
                 textAnchor="end"
-                fontSize="9.5"
                 fill="var(--fg-3, var(--color-fg-muted))"
               >
                 ${formatTickValue(tick)}
@@ -460,34 +474,24 @@ export function StructuredChartView({ block, tickLabels }: {
               `
             }))}
 
-        ${Array.from({ length: maxPoints }, (_, idx) => {
-          if (!tickPositions.has(idx)) return null
-          const lbl = tickLabels?.[idx] ?? block.labels?.[idx]
-          if (!lbl) return null
-          const chars = Array.from(lbl.slice(0, 22))
-          const caption = chars.length > 10 ? chars.slice(0, 9).join('') + '…' : lbl
-          const margin = Math.min(10, chars.length) * (/[\u0080-\uffff]/.test(caption) ? 5.6 : 3.6) + 2
-          const x = Math.max(margin, Math.min(w - margin, xAtIndex(idx)))
-          return html`
-            <text
-              key=${idx}
-              x=${x.toFixed(1)}
-              y=${h - 12}
-              textAnchor="middle"
-              fontSize="9.5"
-              fill="var(--fg-3, var(--color-fg-muted))"
-            >
-              ${caption}
-            </text>
-          `
-        })}
+        ${xLabels.map(label => html`
+          <text
+            key=${label.index}
+            x=${label.x.toFixed(1)}
+            y=${h - 13.5 * k}
+            textAnchor="middle"
+            fill="var(--fg-3, var(--color-fg-muted))"
+          >
+            ${label.caption}
+          </text>
+        `)}
 
         ${block.xLabel && html`
           <text
+            className="chat-block-chart-axis-title"
             x=${w / 2}
-            y=${h - 2}
+            y=${h - 2 * k}
             textAnchor="middle"
-            fontSize="9"
             fill="var(--fg-3, var(--color-fg-muted))"
           >
             ${block.xLabel}
@@ -495,12 +499,12 @@ export function StructuredChartView({ block, tickLabels }: {
         `}
         ${block.yLabel && html`
           <text
-            x=${10}
+            className="chat-block-chart-axis-title"
+            x=${10 * k}
             y=${padT + innerH / 2}
             textAnchor="middle"
-            fontSize="9"
             fill="var(--fg-3, var(--color-fg-muted))"
-            transform=${`rotate(-90 10 ${padT + innerH / 2})`}
+            transform=${`rotate(-90 ${10 * k} ${padT + innerH / 2})`}
           >
             ${block.yLabel}
           </text>

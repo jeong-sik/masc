@@ -378,6 +378,11 @@
   gap: 16px;
 }
 
+/* A line, bar or area chart draws in CSS px (structured-chart.ts), so its labels
+   take the text tokens as they are. */
+.chat-block-chart-svg { font-size: var(--fs-11); }
+.chat-block-chart-svg .chat-block-chart-axis-title { font-size: var(--fs-10); }
+
 .chat-block-chart-svg.is-pie {
   max-width: 220px;
   flex: 0 0 220px;

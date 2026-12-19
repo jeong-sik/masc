@@ -365,6 +365,16 @@ class OverStdio(unittest.TestCase):
         self.assertNotEqual(again["campaign"], first["campaign"])
         self.assertEqual((again["round"], again["ended"], again["then"]), (0, None, "stop"))
         self.assertTrue((self.state / "trpg-table" / "campaigns" / "2" / "log.jsonl").is_file())
+        # Export returns the campaign opened last unless the operator names another that was opened.
+        for named, campaign in ((None, 2), (1, 1), (2, 2)):
+            with self.subTest(named=named):
+                action = {"kind": "export"} if named is None else {"kind": "export", "campaign": named}
+                exported = self.worker.act(f"x-{named}", action)["output"]["artifacts"][0]["data_base64"]
+                self.assertEqual(base64.b64decode(exported), (self.state / "trpg-table" / "campaigns" / str(campaign)
+                                                              / "log.jsonl").read_bytes())
+        self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "x-3",
+                                                          "action": {"kind": "export", "campaign": 3}}),
+                         "no campaign 3 was opened at this table")
 
     def test_then_is_stop_unless_it_is_one_of_its_names(self):
         for then in ("later", ["next"]):

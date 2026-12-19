@@ -81,7 +81,9 @@ the host's requests and would leave the question open there.
 Both `trpg_turn` and `trpg_resolve` require the `round` returned by `trpg_table`.
 If the scene changed, read the new scene before deciding what to do.
 
-The operator acts through `masc_lane_act`: `open`, `sit`, `resolve`, `export`.
+The operator acts through `masc_lane_act`: `open`, `sit`, `resolve`, `then`,
+`end`, `export`. `export` returns the log of the campaign opened last, or of
+the campaign its `campaign` names.
 A row action, **Next scene**, on the table's row sends `resolve` for the round
 the row shows, on a screen that draws row actions. The Dashboard draws no
 row actions; its Add-ons action form sends `resolve`.
@@ -132,6 +134,18 @@ declaration logged. A replay rolls nothing.
 Keys: space plays and pauses, ← and → step, Home goes to the first frame and
 End goes live.
 
+The last frame of an ended campaign tallies it under its ending: its score,
+the rounds it closed, its checks, the characters still standing, and whether
+the next campaign opens. A replay shows the tally as the table did.
+
+A picker lists every campaign, the last first, each named in its own
+language with its ending and score. Picking an ended campaign opens
+`/?campaign=<n>`: the same page, reading that campaign's frames. An ended
+campaign never changes, so its page follows no stream; going live goes to
+the page of the campaign opened last. The worker reads an ended campaign's
+log with a reader of its own, on the screen's thread, and keeps only the
+campaign read last.
+
 The frames the worker serves are one edition of the log. Every start of the
 worker begins another, and so does a log replaced under it: deleted, cut
 short or written anew. The worker is the log's only writer, so its reader
@@ -162,8 +176,10 @@ machine, the port needs a tunnel of its own; this package opens none.
 | Path | Answers |
 |---|---|
 | `/` | The page: `screen/index.html` and its modules |
+| `/?campaign=<n>` | The same page, for campaign `n` |
+| `/api/campaigns?after=<n>&limit=<count>` | The tallies of the campaigns after the `n` last, the last first, each with a label in its language, how many there are, and the number of the campaign opened last (`current`) |
 | `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, and `limit`, the most frames one request gives |
-| `/api/frames?after=<n>&limit=<count>` | The frames after line `n`, their edition, and how many lines the log holds |
+| `/api/frames?after=<n>&limit=<count>[&campaign=<n>]` | The frames after line `n`, their edition, and how many lines the log holds: of the campaign opened last, or of an ended campaign `campaign` names; a campaign that did not end before the last opened is 404 |
 | `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds and the page served, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
 | `/themes.json` | What each theme looks like, and the default one: `screen/themes.json` |
 

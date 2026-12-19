@@ -98,7 +98,10 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
         {"then": {**THEN, "description": "next opens the next campaign once this one ends, stop stops"}}, ["then"]),
     Action.END: action_kind(Action.END, "End the campaign being played, once no question of the table is open",
                             {}, []),
-    Action.EXPORT: action_kind(Action.EXPORT, "Return the whole log", {}, [])})
+    Action.EXPORT: action_kind(
+        Action.EXPORT, "Return the whole log of a campaign: the one opened last unless campaign names another",
+        {"campaign": {"type": "integer", "minimum": 1, "description": "The number of the campaign whose log is returned"}},
+        [])})
 # What a cable into in.act:resolve sends: the action by its id, and pointers, never words. The host
 # checks it against this schema as it checks any other action, so it is one alternative of it.
 CABLED: dict[str, object] = {

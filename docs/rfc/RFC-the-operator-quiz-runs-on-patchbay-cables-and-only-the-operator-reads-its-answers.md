@@ -20,19 +20,18 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
   - 이 규칙은 기록 권한에서 나온다. 기록 권한은 선언에도, 보관된 바인딩 기록에도 적혀 있다(§3.1).
   - 그래서 V1 전에 `Shared` 로 적힌 옛 기록도 같은 규칙으로 좁혀 읽는다.
 - 그다음 네 묶음을 층으로 넣는다.
-  - A 보이게: 출력을 lane 하나에 하나씩 일곱으로 나눈다. 카드에서 울리지 않는 잭을 지운다. 기록 권한과 `author`·`grade` slot 을 카드에 보인다. 「공부 책상」 템플릿을 싣는다.
+  - A 보이게: 출력을 lane 하나에 하나씩 일곱으로 나눈다. 카드에서 울리지 않는 잭을 지운다. 기록 권한과 `author`·`grade` slot 을 카드에 보인다. 코치 Keeper 에게 결과를 보내는 운영자 패치를 안내서에 싣는다.
   - B 알림: 퀴즈 질문이 대시보드 Inbox, 데스크톱 알림, Web Push 로 간다.
   - C 케이블로 움직이기: 케이블이 `compose` 를 보낸다. 시계 모듈이 예약을 맡는다. 케이블이 가리키는 기록을 재료로 읽는다.
   - D 증명: 세션과 채점의 상태 기계를 Rocq 로 증명한다. 워커는 뽑은 함수를 부른다.
 - walk·Fusion 이 `author`·`grade` 를 채우는 일은 이 RFC 에서 뺀다. 케이블 고리 법칙과 V1 이 막는다. 다음 RFC 로 넘긴다(§3.4 C4).
-<!-- 사용자 결정 대기 -->
-- `out.quiz` 는 지운다. 그 잭을 부르는 저장된 패치는 거절된다(§5).
+- Keeper 에게 여는 퀴즈 출력은 없다. 코치 Keeper 는 운영자가 그은 패치로만 결과를 받는다(§3.1).
+- `out.quiz` 는 지운다. 호환 경로는 없다. 그 잭을 부르던 케이블은 울리지 않고, 같은 패치의 다른 케이블은 그대로 돈다(§3.2 A1, §5).
 - 새로 더하는 것과 그 자리. 각각 없으면 무엇을 못 하는지 §3 에 적는다.
-  - 패키지 키 둘(`[world.actions] cabled`, `[world.outputs.*] record_free`), 바인딩 키 하나(`cabled_questions`).
-  - 바인딩 기록 칸 하나(`open_visibility`).
+  - 패키지 키 하나(`[world.actions] cabled`), 바인딩 키 하나(`cabled_questions`).
   - 예약 종류 하나(`masc.patchbay_clock`)와 모듈 하나(`clock:<id>`), 잭 하나(`clock:<id>.out.tick`).
-  - 호스트 요청 하나(`read_ref`), 패치 거절 사유 하나(`Refused_addon_jack`), 대기 목록 하나(`Installation_questions`).
-  - `record_free`, `open_visibility`, `Refused_addon_jack` 은 사용자 결정을 기다린다(§3.1 V2, §3.2 A1 의 3번).
+  - 호스트 요청 하나(`read_ref`), 대기 목록 하나(`Installation_questions`).
+  - 새 Gate, 새 읽기 범위, 새 기록 칸은 없다.
 
 이 문서에서 쓰는 말이다.
 
@@ -106,8 +105,7 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
 
 목표.
 
-<!-- 사용자 결정 대기 -->
-- 퀴즈의 답·정답·인용문은 운영자만 읽는다. 답이 없는 출력(`scorecard`, `topics`)은 따로 연다.
+- 퀴즈 출력은 운영자만 읽는다. Keeper 에게 가는 것은 운영자가 그은 패치가 골라 보낸 글뿐이다.
 - 퀴즈의 입력과 출력이 Patchbay 의 잭으로 보인다. 울리지 않는 잭은 없다.
 - 케이블 하나로 출제를 시키고, 시계로 예약하고, 재료를 넣는다.
 - 케이블이 보낸 출제도 Rack 계약 안에 있다.
@@ -123,6 +121,8 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
 - 문제 품질 판정. 증명은 규칙만 본다.
 - 이미 Keeper 가 읽은 답을 되돌리기. V1 전에 Broadcast 로 낸 증거도 그대로 둔다.
 - walk·Fusion 이 `author`·`grade` 를 채우기. 다음 RFC 의 일이다(§3.4 C4).
+- 패키지 선언으로 퀴즈 출력 일부를 Keeper 에게 열기. 까닭은 §3.1 「Keeper 에게는 운영자 패치로만 간다」에 있다.
+- 선언에 없는 잭을 부르는 패치를 거절하기. 그 케이블은 울리지 않을 뿐이다(§3.2 A1).
 
 ## 3. 설계
 
@@ -252,48 +252,31 @@ V1 뒤에 바뀌는 것.
 - 질문 신호 `lane_addon_asks_changed` 도 선언 id 만 싣고, 받는 사람을 거르지 않는다(`lib/lane_addon/lane_addon_ask_broadcast.ml`, `lib/sse.ml:347~348`).
 - 받아들이는 까닭: 때는 답·정답·인용문을 말하지 않는다. 내용은 읽는 자리에서 막는다. 지금 `shared_storage` 로 좁힌 설치도 같은 처지다. 막으려면 Patchbay 가 모든 패키지의 사건을 패치 권한으로 걸러야 한다. 이 RFC 밖의 일이다.
 
-#### V2. 답이 없는 출력을 연다
+#### Keeper 에게는 운영자 패치로만 간다
 
-<!-- 사용자 결정 대기 -->
+V1 뒤 퀴즈 출력은 모두 운영자만 읽는다. 패키지 선언으로 일부를 Keeper 에게 여는 길은 두지 않는다. 처음 방향은 「답이 없는 출력만 따로 연다」였다. 아래 까닭으로 바꿨다.
 
-규칙: 패키지가 출력에 `record_free = true` 를 적으면, 그 출력의 lane 은 기록 권한이 좁히기 전의 범위로 읽힌다.
+- 열 후보는 `scorecard` 와 `topics` 였다. 둘 다 답·정답 칸이 없다.
+- 그래도 두 행에는 기록 권한으로 읽은 글에서 나온 말이 있다.
+  - `scorecard` 의 `miss_topics` 와 `topics` 의 행 id 는 주제 이름이다(`lane.toml:74~80`). author 모델이 기록을 읽고 붙인 자유 글이다.
+  - 기록은 Board `internal`·`direct` 글일 수 있다(`lane.toml:52~57`). 주제 이름은 그 글이 무엇에 관한 것인지 말한다.
+  - `topics` 행은 인용문도 싣는다(`operator_quiz_rows.ml:174~175`).
+- 패키지가 「이 출력에는 비공개 글이 없다」고 약속할 수 없다. 모델이 쓴 글이 무엇을 옮길지 코드가 정하지 못한다.
+- 그래서 무엇을 Keeper 에게 보낼지는 운영자가 고른다. 운영자의 패치가 퀴즈 출력을 여는 유일한 길이다.
 
-```toml
-[world.outputs.scorecard]
-lanes = ["quiz/scorecard"]
-record_free = true
-```
+운영자 패치로 보내는 것은 읽기 권한이 아니라 투영이다.
 
-- 뜻: 「이 출력의 행은 기록 권한과 운영자 질문으로 받은 글을 옮기지 않는다」. 패키지의 약속이다.
-- 열린 출력의 범위는 기록 권한 항을 뺀 `installation_visibility` 다. `sources`·`shared_storage`·webhook 주인이 좁힌 것은 그대로다.
-- 기존 사실에서 끌어낼 수 없다. 출력 선언은 이름과 lane 만 가진다(`lib/lane_addon/lane_addon_types.mli:28~30`). `world` 의 다른 키(`lib/lane_addon/lane_addon_manifest.ml:270~271`)도 출력의 내용을 말하지 않는다.
-- 운영자 선언이 아니라 패키지에 둔다. 행에 무엇이 있는지는 패키지 코드가 정한다. 운영자는 TOML 을 읽고 그것을 판단할 수 없다.
-
-저장하는 것.
-
-- 바인딩 기록은 범위를 `visibility` 칸 하나로 적는다(`lane_addon_runtime.ml:697`, `:415~424`). V1 뒤의 퀴즈는 이 칸이 늘 `operator` 다. 기록 권한을 빼기 전의 범위는 이 칸에서 다시 얻을 수 없다.
-- 그래서 V2 는 바인딩 기록에 `open_visibility` 칸을 더한다. 기록 권한 항을 뺀 범위다. `record_free` 출력이 있고 기록 권한이 있는 바인딩에만 적는다.
-- 이 칸이 없는 기록에는 열린 출력이 없다. V2 전의 기록이 그렇다. 칸이 없다는 사실 그대로 읽으므로 옮길 데이터도 없다.
-- 보관 바인딩은 패키지의 출력 표를 이미 적는다(`lib/patchbay_addon_evidence.ml:200~204`). `record_free` 는 그 표에 같이 적는다.
-- V1 의 규칙 (b) 를 열린 범위에도 건다. 옛 바인딩의 열린 범위는 자기 것과 가장 새 바인딩의 것 가운데 좁은 쪽이다.
-
-읽는 자리.
-
-- 행을 주는 길은 행마다 본다. 설치 범위로 읽거나, 행의 lane 이 열린 출력에 있고 열린 범위로 읽으면 준다. 그 길은 `snapshot`(`:3863~3867`), `slice`(`:3935`), `observe` 다. `observe` 는 지금 설치 범위로 먼저 막는다(`:5834`, `:5839~5845`). V2 는 열린 범위로 들여보내고 행을 거른다.
-- coverage 는 설치 범위로 읽는 사람에게만 준다.
-- `lane_output` 소스가 열린 출력을 이름으로 고르면, 그 소비자는 열린 범위를 물려받는다(`lib/lane_addon/lane_addon_sources.mli:10`). 지금은 설치 범위로 본다(`lane_addon_runtime.ml:908~914`, `:4003~4007`).
-- Patchbay 카드는 출력 잭마다 「운영자만」 표시를 단다. 읽을 수 없는 사람에게는 열린 출력 잭만 보인다.
-
-퀴즈에서 여는 출력은 `scorecard` 와 `topics` 둘이다.
-
-- `topics` 행은 지금 열 수 없다. `open_debt_items[].sources` 에 인용문이 있다(`operator_quiz_rows.ml:174~175`). V2 는 이 칸에서 `sources` 를 빼고 `item_id` 만 남긴다. 인용문은 `quiz/items`·`quiz/review` 에 그대로 있다.
-- `scorecard` 행은 수와 `miss_topics` 다(`lane.toml:74~80`). 주제 이름은 author 모델이 기록을 읽고 붙인 이름이다. 인용문이 아니다. §6 의 1번이 이것을 다룬다.
+- 운영자 권한 패치의 walk 가 퀴즈 출력을 읽는다. walk 는 사건이 가리키는 Add-on 출력을 글로 읽고(`lib/patchbay_walk_host.ml:397~398`, `lib/patchbay_fusion_brief.mli:6~12`), 그 읽기는 운영자 권한이다(`lib/patchbay_addon_evidence.ml:196~198`).
+- walk 의 답 글이 사건과 함께 받는 쪽에 간다(`lib/patchbay_walk_host.ml:130~137`). 코치 Keeper 가 받는 것은 그 글뿐이다.
+- 코치 Keeper 는 퀴즈 설치를 읽을 권한을 얻지 않는다. `masc_lane_slice` 는 여전히 퀴즈 행을 빼고 답한다.
+- walk 를 돌리는 케이블은 운영자 권한 패치에만 둘 수 있다(`lib/patchbay_stage/patchbay_first_class.ml:631~636`, `lib/patchbay/patchbay_toml.ml:873~881`). Keeper 가 저장한 패치로는 이 길을 열 수 없다.
+- 운영자가 쓰는 패치는 §3.2 A3 에 있다.
 
 ### 3.2 A. 보이게
 
 #### A1. 잭은 패키지가 선언한 것만 내민다
 
-호스트 규칙 셋을 바꾼다. 모든 패키지에 걸린다.
+호스트 규칙 둘을 바꾼다. 모든 패키지에 걸린다. 셋째 항목은 새 규칙이 아니라 지금 동작을 적은 것이다.
 
 1. 출력 잭은 패키지의 `[world.outputs.*]` 와 webhook 포트만이다. exact output 은 뺀다(`graphql_patchbay.ml:1616~1621`). 퀴즈와 candle-appraiser, trpg-table 의 exact output 잭이 같이 빠진다. 셋 다 울린 적이 없다.
 2. 동작 잭은 패키지가 케이블로 받는다고 선언한 id 와, 선언의 webhook outbound 포트다. webhook 쪽은 지금 그대로다(`graphql_patchbay.ml:1623~1625`).
@@ -315,21 +298,21 @@ record_free = true
    - 지금 `Patchbay_jack_rings.Package_actions` 는 인자가 없다(`lib/patchbay/patchbay_jack_rings.mli:25`). 그래서 동작 도구가 있는 패키지의 동작 id 는 모두 울린다고 답한다(`patchbay_jack_rings.ml:142`).
    - A1a 는 `Package_actions` 가 `cabled` 의 id 목록을 갖게 바꾼다. 목록 밖의 `action_completed` 는 울리지 않는다고 답한다.
    - 퀴즈는 A1 에서 빈 목록이다. C1 이 `compose` 를 더한다.
-<!-- 사용자 결정 대기 -->
-3. 선언된 설치가 갖지 않은 잭을 부르는 패치는 거절한다.
-   - 저장할 때 거절한다. 저장 길은 이미 Fusion 배선을 디스크에서 읽어 본다(`graphql_patchbay.ml:2571`, `:2662`). 같은 자리에 둔다.
-   - 저장된 파일도 읽을 때 거절한다. 사유는 새 `Refused_addon_jack` 이고, 잭 이름을 적는다. 지금 스캔이 walk 법칙을 어긴 파일을 격리하는 것과 같은 모양이다(`lib/patchbay/patchbay_toml.mli:173~178`).
-   - 엔진은 `read_patches` 로 패치를 읽고 거절된 파일을 따로 둔다(`lib/patchbay_runtime.ml:1439~1465`). 화면 목록은 `graphql_patchbay.ml:783~784` 에서 읽는다. 두 곳이 스캔 뒤에 같은 검사를 부른다. 거절 사유의 `match` 는 경우를 다 적으므로(`patchbay_runtime.ml:1446~1455`) 새 사유를 빠뜨리면 컴파일이 멈춘다.
-   - 판정 입력은 Lane 런타임이 메모리에 든 선언 읽기다(`lane_addon_runtime.ml:284~291`, `:321`). 라우팅마다 디스크를 더 읽지 않는다.
-   - 선언이 없는 설치를 부르는 케이블은 거절하지 않는다. 템플릿처럼 설치 전에 쓴 패치가 있다.
-   - 선언을 아직 읽지 못했으면 이 사유로 거절하지 않는다. 그동안 엔진은 선언되지 않은 출력을 울리지 않고, 선언되지 않은 동작은 Lane 이 스키마로 거절한다.
+3. 선언된 설치가 갖지 않은 잭을 부르는 케이블은 울리지 않는다. 패치는 거절하지 않는다.
+   - 저장 검사는 Add-on 출력 잭이 울릴 수 있는지를 선언 없이 본다. 출력 이름이 무엇이든 울린다고 답한다(`lib/patchbay/patchbay_producer.ml:599~604`, `:788~792`). 그래서 `out.quiz` 를 부르는 패치도 저장되고 읽힌다.
+   - 엔진은 서버가 돌리는 Add-on 이 알린 출력만 울린다(`lib/patchbay/patchbay_jack_rings.mli:11~13`). A2 뒤 퀴즈는 `quiz` 출력을 알리지 않으므로 그 케이블에는 사건이 오지 않는다.
+   - 카드는 그 케이블을 「울리지 않음」으로 그린다. 선언에 없는 출력은 울리지 않는다고 답하는 판정이 이미 있다(`lib/patchbay/patchbay_jack_rings.ml:137~139`). 화면은 그 답으로 소리 없는 잭을 고른다(`dashboard/src/workspaces/lanes/patchbay-rack.ts:1936~1939`, `:3686`).
+   - exact output 잭(`out.author`, `out.grade`, trpg-table 의 `out.narrate`)과 `cabled` 밖의 동작 잭도 같다. 판정은 출력에 `outputs`, 동작에 1번·2번의 목록을 쓴다(`patchbay_jack_rings.ml:137~143`).
+   - 같은 패치의 다른 케이블은 그대로 돈다. 새 Gate 는 없다.
+   - `out.quiz` 는 그래도 지운다. 포트가 없어지고, 옛 이름을 새 출력으로 옮겨 읽는 길은 두지 않는다.
 
 선언을 읽는 때와 출처.
 
-- 카드와 패치 저장은 GraphQL 호출마다 선언 폴더를 다시 읽는다(`graphql_patchbay.ml:1588~1595`, `:1664~1671`). 1번과 2번의 잭 목록은 이 읽기에서 나온다.
-- 엔진은 Add-on 선언을 읽지 않는다. 워커가 알린 출력만 울리고(`Patchbay_jack_rings` 의 `Addon_output`), 동작은 Lane 이 워커 스키마로 본다(`lane_addon_runtime.ml:5326~5333`).
-- 그래서 `lane.toml` 을 고친 뒤 선언이 다시 적용되기 전에는 둘이 어긋날 수 있다. 카드는 새 잭을 보이는데, 돌고 있는 워커는 아직 그 동작을 받지 않는다. 그 동작은 Lane 이 스키마로 거절하고, 장부에 실패가 남는다.
-- 3번(사용자 결정 대기)은 Lane 런타임이 메모리에 든 선언 읽기를 쓴다고 적었다. 카드와 다른 출처다. 3번을 둔다면 둘 가운데 하나로 맞춘다.
+- 카드는 GraphQL 호출마다 선언 폴더를 다시 읽는다(`graphql_patchbay.ml:1588~1595`, `:1664~1671`). 1번·2번의 잭 목록과 3번의 「울리지 않음」은 이 읽기에서 나온다.
+- 엔진은 Add-on 선언을 읽지 않는다. 돌고 있는 워커가 알린 출력만 울리고, 동작은 Lane 이 워커 스키마로 본다(`lane_addon_runtime.ml:5326~5333`).
+- 그래서 `lane.toml` 을 고친 뒤 선언이 다시 적용되기 전에는 둘이 어긋날 수 있다.
+  - 카드는 새 동작 잭을 보이는데, 돌고 있는 워커는 아직 그 동작을 받지 않는다. 그 동작은 Lane 이 스키마로 거절하고, 장부에 실패가 남는다.
+  - 카드가 「울리지 않음」으로 그린 케이블에 옛 워커가 아직 사건을 보낼 수 있다. 다시 적용하면 맞는다.
 
 `cabled` 를 선언으로 둔 까닭.
 
@@ -356,21 +339,67 @@ record_free = true
 - 한 lane 에 출력 하나다. 묶는 기준을 정할 사람이 없고, 케이블은 필요한 것만 고른다.
 - `out.quiz` 는 지운다. 패키지 revision 을 올린다.
 - 「질문이 나왔다」만 따로 울리는 lane 은 만들지 않는다. 그 알림은 B 가 운영자에게 직접 보낸다.
-- 서버가 다시 뜨면 행을 고르는 출력마다 한 번 울린다(`docs/guides/lane-output-ports.md:73~75`). 템플릿은 `carry` 로 받는다.
+- 서버가 다시 뜨면 행을 고르는 출력마다 한 번 울린다(`docs/guides/lane-output-ports.md:73~75`). A3 의 패치는 그때마다 walk 를 돌린다.
 
-#### A3. 「공부 책상」 템플릿
+#### A3. 코치에게 결과를 보내는 운영자 패치
 
-<!-- 사용자 결정 대기 -->
+안내서에 운영자가 복사해 쓰는 패치 하나를 싣는다. `docs/examples/operator-quiz-study-coach-patch.toml` 이고, `docs/guides/operator-quiz.md` 가 그 파일을 가리킨다. Slack 손님 답변 예시와 같은 자리다(`docs/examples/slack-guest-answer-patch.toml:1~13`).
 
-`config/patch-templates/preset-study-desk/` 에 `patch.toml`, `card.toml`, `groups/study-coaches.toml` 을 둔다.
+```toml
+[patch]
+name = "공부 코치"
+description = "퀴즈 점수표와 주제가 바뀌면 운영자가 고른 Keeper 의 walk 가 읽고, 코치 그룹에 할 일만 보냅니다."
+enabled = false
+operator_authority = true
 
-- 카드는 `output_binding = "chosen_installation"` 이다. 적용할 때 운영자가 돌고 있는 퀴즈 설치를 고른다(`lib/patchbay_template_card.mli` 의 `Chosen_installation`).
-- 케이블은 둘이다. 둘 다 V2 가 연 출력에서 나간다.
-  - `addon:operator-study/operator-quiz.out.scorecard` → `group:study-coaches.in.dispatch_one`, `wake = "carry"`.
-  - `addon:operator-study/operator-quiz.out.topics` → `group:study-coaches.in.dispatch_one`, `wake = "carry"`.
-- 패치는 `operator_authority = false` 다. 운영자만 읽는 출력에서 나가는 케이블은 없다.
-- 그룹 지시문: 점수표와 주제를 `masc_lane_slice` 로 읽는다. 약한 주제에 대해 워크스페이스의 기록에서 읽을거리를 고른다. 운영자에게 어디로 말할지는 Keeper 가 정한다.
-- trpg-table 의 프리셋과 같은 모양이다(`config/patch-templates/preset-trpg-table/patch.toml:11~25`). 템플릿 시험이 모든 템플릿을 파서와 그래프 검사에 통과시킨다(`docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md:872`).
+[[walks]]
+id = "study-coach"
+keeper = "concierge"
+tools = []
+memory = "none"
+instructions = """
+퀴즈 점수표와 주제 행을 읽는다. 코치가 이번 주에 볼 주제와 읽을거리 종류를 짧게 쓴다.
+정답, 운영자의 답, 출처 인용문은 옮기지 않는다.
+"""
+
+[[cables]]
+id = "scorecard-to-coach"
+from = "addon:operator-quiz/operator-quiz.out.scorecard"
+to = "walk:study-coach.in.run"
+wake = "now"
+
+[[cables]]
+id = "topics-to-coach"
+from = "addon:operator-quiz/operator-quiz.out.topics"
+to = "walk:study-coach.in.run"
+wake = "now"
+
+[[cables]]
+id = "coach-to-group"
+from = "walk:study-coach.out.answered"
+to = "group:study-coaches.in.dispatch_one"
+wake = "carry"
+```
+
+- `concierge` 는 운영 Keeper 이름의 예다. 운영자가 자기 운영 Keeper 이름으로 바꾸고, 퀴즈의 run·설치 이름을 맞춘 뒤 켠다.
+- walk 는 운영자가 고른 Keeper 의 런타임으로 돈다. 그 런타임이 퀴즈 출력을 읽는다. 운영자가 고른 일이다.
+- 채점된 답 하나에 점수표와 주제가 같이 바뀌면 walk 가 두 번 돈다. 한 번만 돌리려면 케이블 하나만 긋는다.
+- 지시문은 모델에게 주는 부탁이다. 무엇이 나가는지를 코드가 보장하지 않는다. 나가기 전에 한 번 더 보고 싶으면 운영자가 검토 walk 를 더한다(`docs/rfc/RFC-a-patch-cable-runs-a-named-keeper-walk.md:38`).
+
+저장 검사를 지나는가. 모두 지금 코드다.
+
+- 운영자 권한: walk 를 선언하거나 `in.run` 에 꽂는 패치는 `operator_authority = true` 여야 한다(`lib/patchbay/patchbay_toml.ml:873~881`, `patchbay_first_class.ml:631~636`). 운영자가 저장한다.
+- 포인터: Add-on 출력 사건은 `Addon_output_ref` 를 싣는다(`patchbay_first_class.ml:556`). `in.run` 은 포인터 종류 가운데 하나를 요구하고(`:646~649`), 그 목록에 `Addon_output_ref` 가 있다(`:465~478`). walk 의 `out.answered` 는 `Walk_result_ref` 를 싣고(`:560`), `in.dispatch_one` 은 포인터를 요구하지 않는다(`:650~657`).
+- 턴 없는 고리: Add-on 과 walk 는 턴 없는 모듈이고, 그룹은 아니다(`:2058~2073`). 변은 퀴즈 → walk, walk → 그룹 둘뿐이다. 턴 없는 모듈끼리 돌아오는 변이 없다.
+- Rocq 고리 법칙: 코치 그룹에서 나가는 케이블이 없다. 그래서 일이 끝난 사건이 다시 일을 시작하는 길이 없다.
+- walk 법칙: 주인이 운영 Keeper 이고, `memory = "none"` 이고, 손님 walk 가 아니다. 그룹 잭은 walk 법칙에서 「그 밖의 잭」이다(walk RFC `:310`). 그 잭으로 답을 보내는 것은 손님 walk 와 `digest` walk 에만 막힌다(`:250`, `:271`).
+- `wake` 로 길을 가리는 것은 `steer` 하나다(`lib/patchbay/patchbay_signal.ml:750~753`). `carry` 면 코치는 다음 턴에 답 글을 본다.
+
+배포 템플릿으로 싣지 않는 까닭.
+
+- walk 의 `keeper` 는 등록된 운영 Keeper 여야 저장된다(walk RFC `:269`, `lib/patchbay/patchbay_walks.ml:266`).
+- 템플릿 시험은 모든 템플릿을 운영 Keeper 가 하나도 없다고 보고 저장한다(`test/test_patchbay_templates.ml:145~153`). 템플릿은 역할을 적고 작업 공간의 모듈을 적지 않는다(`:198`).
+- 카드가 적용할 때 고르게 하는 것은 Add-on 설치 하나뿐이다(`lib/patchbay_template_card.mli:19~24`). walk 의 주인을 고르게 하려면 카드에 새 binding 과 대시보드 선택 칸이 필요하다. §6 의 2번이 이것을 묻는다.
 
 ### 3.3 B. 질문 알림
 
@@ -575,11 +604,10 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 | 층 | 하는 일 | 고치는 파일 | 시험 | 확인 |
 |---|---|---|---|---|
 | V1 | `narrow_by_records`, `effective_visibility`, `installation_questions ~access` | `lib/lane_addon/lane_addon_runtime.ml(i)`, `lib/server/server_routes_http_routes_lane_addons.ml`, `lib/graphql_lane_addons.ml`, `docs/guides/operator-quiz.md`, `docs/guides/lane-addon-toml.md`, `changelog.d/` | (1) 기록 권한이 있는 선언은 `Operator_only` 로 붙고, Keeper 권한 `slice` 는 퀴즈 행을 못 읽는다. (2) 기록 권한이 있는데 `shared` 로 적힌 보관 기록을 Keeper 권한 `slice`·`observe`·`evidence` 가 못 읽는다. 같은 revision 에 그 기록이 있어도 선언은 `Records_unsettled` 없이 붙는다. (3) Keeper 권한의 REST 질문 목록과 GraphQL `laneAddonAsks` 에 퀴즈 질문이 없다 | 시험 셋이 고치기 전 커밋에서 실패하고 고친 뒤 통과한다. `rg -nw "visibility_of_fields" lib/` 가 정의, `effective_visibility` 안, Broadcast 기록(`lane_addon_runtime.ml:5634`) 세 곳만 보인다. 안내서의 「Keeper 는 `masc_lane_act` 로 이 action 을 보낸다」(`docs/guides/operator-quiz.md:247`)가 지워졌다 |
-| A1a | 출력 잭에서 exact output 빼기. `[world.actions] cabled`. 선언에 없는 잭을 부르는 패치 거절 | `lib/lane_addon/lane_addon_manifest.ml`, `lane_addon_types.ml(i)`, `lib/graphql_patchbay.ml`, `lib/patchbay/patchbay_jack_rings.ml(i)`, `lib/patchbay/patchbay_toml.ml(i)`, `lib/patchbay_runtime.ml`, `addons/trpg-table/lane.toml`, `addons/camera/lane.toml` | (1) 선언에 없는 출력·동작을 부르는 패치는 저장이 거절된다. (2) 그런 저장 파일은 `Refused_addon_jack` 으로 격리되고 엔진이 돌리지 않는다. (3) 선언이 없는 설치를 부르는 패치는 그대로 돈다 | `Query.patchbay` 가 trpg-table 에 `in.act:resolve` 만 내민다 |
+| A1a | 출력 잭에서 exact output 빼기. `[world.actions] cabled` | `lib/lane_addon/lane_addon_manifest.ml`, `lane_addon_types.ml(i)`, `lib/graphql_patchbay.ml`, `lib/patchbay/patchbay_jack_rings.ml(i)`, `addons/trpg-table/lane.toml`, `addons/camera/lane.toml` | (1) `Query.patchbay` 가 exact output 을 출력 잭으로 내밀지 않는다. (2) `cabled` 밖의 동작 id 에서 나가는 케이블은 `fromJackProduced = false` 다. (3) 선언에 없는 출력에서 나가는 케이블이 있는 패치도 저장되고, 그 케이블만 `fromJackProduced = false` 이며 같은 패치의 다른 케이블은 `true` 다 | `Query.patchbay` 가 trpg-table 에 `in.act:resolve` 만 내민다 |
 | A1b | 카드에 기록 권한과 exact slot 보이기. 도구 이름 잭 지우기 | `schema.graphql`, `lib/graphql_patchbay.ml`, `dashboard/src/workspaces/lanes/patchbay-rack.ts` 와 그 시험 | 없다. 화면 문구를 보는 시험은 만들지 않는다 | 브라우저 실측 스크린숏을 PR 본문에 둔다 |
-| A2 | 퀴즈 출력 일곱. `out.quiz` 삭제. revision 올리기 | `addons/operator-quiz/lane.toml`, `docs/guides/operator-quiz.md`, `changelog.d/` | 없다. 거절은 A1a 가 시험한다 | `Query.patchbay` 가 퀴즈에 출력 잭 일곱을 내민다 |
-| V2 | `record_free`. 열린 출력 읽기. `topics` 에서 인용문 빼기 | `lane_addon_manifest.ml`, `lane_addon_types.ml(i)`, `lane_addon_runtime.ml`, `lib/graphql_patchbay.ml`, `addons/operator-quiz/lane.toml`, `lib/operator_quiz/operator_quiz_rows.ml`, `docs/` | (1) Keeper 권한 `slice` 가 `quiz/scorecard`·`quiz/topics` 는 읽고 `quiz/questions`·`quiz/review` 는 못 읽는다 | `quiz/topics` 행에 `sources` 가 없다 |
-| A3 | 「공부 책상」 템플릿 | `config/patch-templates/preset-study-desk/`, `docs/guides/operator-quiz.md` | 없다. 기존 템플릿 시험이 읽는다 | 템플릿 메뉴에서 적용해 케이블 둘이 저장된다 |
+| A2 | 퀴즈 출력 일곱. `out.quiz` 삭제. revision 올리기 | `addons/operator-quiz/lane.toml`, `docs/guides/operator-quiz.md`, `changelog.d/` | 없다. 울리지 않는 케이블은 A1a 가 시험한다 | `Query.patchbay` 가 퀴즈에 출력 잭 일곱을 내민다 |
+| A3 | 코치에게 결과를 보내는 운영자 패치 예시 | `docs/examples/operator-quiz-study-coach-patch.toml`, `docs/guides/operator-quiz.md`, `test/test_patchbay_example_patches.ml`, `test/dune` | (1) 예시를 켜고(`enabled = true`), `concierge` 를 운영 Keeper 로 보고, 운영자 자격으로 `Patchbay_toml.save_atomic` 을 부르면 거절 없이 저장된다. 꺼진 패치는 고리 검사를 건너뛰므로 켜서 저장한다(`lib/patchbay/patchbay_toml.mli:235~236`). 그래프·포인터·턴 없는 고리·walk 법칙을 모두 지난다. Slack 손님 예시 시험과 같은 모양이다(`test/test_patchbay_example_patches.ml:209~233`) | 시험 통과 |
 | B | Add-on 질문 알림. 질문은 V1 의 `installation_questions ~access:Operator_configuration` 으로 읽는다 | `lib/server/server_operator_waiting.ml(i)`, `lib/server/server_web_push.ml`, `dashboard/src/shell/shell-state.ts`, Inbox 화면, `docs/guides/operator-quiz.md` | (1) 열린 퀴즈 질문이 `current` 에 있고 답한 것은 없다. (2) 답하면 `Ended` 가 나온다 | 질문을 내고 데스크톱 알림과 Inbox 항목을 실측한다 |
 | D1 | Rocq 모델과 정리, 뽑은 모듈. 제품은 아직 부르지 않는다 | `proofs/operator_quiz/`, `lib/operator_quiz_laws/`, `proofs/suites.tsv`, `proofs/README.md` | 없다. 증명이 시험이다 | `rocq-proofs` 통과. `Print Assumptions` 가 모두 공리 없이 닫힌다 |
 | D2 | 세션 fold 와 판정이 뽑은 함수를 부른다 | `lib/operator_quiz/operator_quiz_session.ml`, `operator_quiz_grading.ml`, `operator_quiz_rows.ml`, `lib/operator_quiz/dune` | 없다. 동작이 같다. 기존 퀴즈 시험이 그대로 통과한다 | 세 파일에 상태 전이를 고르는 손 `match` 가 남지 않는다 |
@@ -589,19 +617,17 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 | C3a | 호스트 요청 `read_ref` | `lib/lane_addon/lane_addon_host_request.ml(i)`, `lane_addon_runtime.ml`, `lib/patchbay_fusion_brief.ml(i)`, `docs/guides/lane-addon-toml.md` | (1) 동작 본문에 없는 포인터는 `not_allowed` 다. (2) `Operator_only` 가 아닌 설치의 `read_ref` 는 `not_allowed` 다. (3) Board 글 포인터는 글과 SHA-256 을 준다 | 시험 셋 통과 |
 | C3b | 퀴즈 `compose_from_refs`, pin `cable_ref` | `lib/addon_records/addon_records_pin.ml(i)`, `lib/operator_quiz/`, `lib/operator_quiz_worker/`, `addons/operator-quiz/lane.toml`, `docs/guides/operator-quiz.md` | (1) 케이블 포인터의 글로 만든 질문의 인용 확인이 그 블롭을 본다. (2) 글로 읽힌 포인터가 없으면 세션이 `no_material` 로 끝난다 | 시험 둘 통과 |
 
-<!-- 사용자 결정 대기 -->
-- A1a 의 시험 (1)·(2)는 A1 의 3번에, V2·A3 줄은 V2 에 달려 있다. 두 결정이 오면 같이 고친다.
-
 - 순서는 의존 순서다.
   - V1 이 먼저다. B 는 V1 의 `installation_questions ~access` 를 쓴다. C3a 는 V1 이 퀴즈를 `Operator_only` 로 만든 뒤에야 퀴즈가 쓸 수 있다.
-  - A1a 의 거절 규칙이 있어야 A2 가 `out.quiz` 를 지운다(A1 의 3번, 사용자 결정 대기). V2 는 A2 의 출력이 있어야 연다. A3 은 V2 가 연 출력을 쓴다.
+  - A2 는 A1a 에 기대지 않는다. `out.quiz` 를 지워도 그 케이블은 지금 판정대로 울리지 않는다(§3.2 A1 의 3번).
+  - A3 은 A2 의 `out.scorecard`·`out.topics` 를 쓴다. V1 뒤에 와야 「코치는 패치로만 받는다」가 참이 된다.
   - C1 은 A1a 의 `cabled` 를 쓴다. C2 의 시험은 C1 의 케이블 `compose` 를 쓴다. C3b 는 C1 의 케이블 갈래와 C3a 의 `read_ref` 를 쓴다.
   - D1·D2 는 앞 층에 기대지 않는다. C 앞에 둔다(§3.6).
 - 호스트 기능과 퀴즈 변경은 한 층에 섞지 않는다.
   - 섞였던 C3 을 호스트 C3a 와 퀴즈 C3b 로 나눴다.
   - A1a 의 trpg-table·camera `lane.toml` 은 퀴즈가 아니다. 호스트 규칙과 같이 가야 두 패키지의 동작 잭이 사라지지 않는다. 그래서 A1a 에 둔다.
   - B 의 안내서 고침(`docs/guides/operator-quiz.md`)은 문서뿐이다.
-- 스택은 짧게 나눈다. 다섯이다: V1·B / A1a·A1b·A2 / V2·A3(사용자 결정 대기) / D1·D2 / C1·C2a·C2b·C3a·C3b. 마지막 스택은 앞의 첫째·둘째가 main 에 들어간 뒤 시작한다.
+- 스택은 짧게 나눈다. 넷이다: V1·B / A1a·A1b·A2·A3 / D1·D2 / C1·C2a·C2b·C3a·C3b. 마지막 스택은 앞의 첫째·둘째가 main 에 들어간 뒤 시작한다.
 - 층마다 시작하기 전에 그 층이 닫는 것과 남은 일을 다시 견준다.
 
 ## 5. 운영자가 할 일
@@ -618,16 +644,18 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 
 ### A1a·A2 뒤: `out.quiz` 와 울리지 않던 잭
 
-<!-- 사용자 결정 대기 -->
-
 - 새 masc 를 깔면 설치가 `masc carried-addon-setup --declared` 를 다시 불러 새 revision 의 패키지 폴더를 쓴다(`docs/guides/operator-quiz.md:140`). 선언은 고치지 않는다.
-- 이 잭을 부르는 저장된 패치는 거절된다. 호환 경로는 없다.
+- 이 잭을 부르는 저장된 케이블은 울리지 않는다. 패치는 거절되지 않고, 같은 패치의 다른 케이블은 그대로 돈다. 옛 이름을 새 출력으로 옮겨 읽는 길은 없다.
   - `addon:<run>/<설치>.out.quiz`
   - exact output 잭: `out.author`, `out.grade`, trpg-table 의 `out.narrate`, candle-appraiser 의 exact output
   - 동작 도구 이름과 내보낸 도구 이름의 잭: `in.act:lane_act`, `out.action_completed:lane_act`, `out.action_completed:trpg_*` 같은 것
-- 운영자가 보는 것: Lanes → Workflows → Patchbay 의 패치 목록에 그 패치가 「거절됨」으로 있다. 사유는 `Refused_addon_jack` 이고 잭 이름이 적혀 있다. 엔진은 그 패치의 케이블을 하나도 돌리지 않는다.
-- 대시보드는 거절된 파일을 이유와 함께 보이기만 하고 편집기로 열지 않는다(`dashboard/src/workspaces/lanes/patchbay-rack.ts:3936~3940`).
-- 운영자가 할 일: 패치 파일을 손으로 고친다. 케이블의 `from` 을 새 출력(`out.review`, `out.scorecard` 등)으로 바꾸거나 케이블을 지운다. 서버는 파일을 고쳐 쓰지 않는다.
+- 운영자가 보는 것: Lanes → Workflows → Patchbay 에서 그 케이블이 「울리지 않음」으로 그려진다. 패치는 편집기에서 여느 때처럼 열린다.
+- 운영자가 할 일: 그 케이블의 `from` 을 새 출력(`out.review`, `out.scorecard` 등)으로 바꾸거나 케이블을 지운다. 그대로 두어도 다른 케이블에는 영향이 없다. 서버는 파일을 고쳐 쓰지 않는다.
+
+### A3 뒤
+
+- 코치 Keeper 에게 결과를 보내려면 `docs/examples/operator-quiz-study-coach-patch.toml` 을 복사한다. `concierge` 를 자기 운영 Keeper 이름으로, 퀴즈의 run·설치 이름을 자기 것으로 바꾸고, 코치 그룹을 만든 뒤 운영자 자격으로 저장하고 켠다.
+- 코치에게 무엇이 가는지는 walk 의 지시문이 정한다. 운영자가 그 글을 고친다.
 
 ### C1 뒤
 
@@ -639,13 +667,12 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 - 운영자 권한 패치에 `clock:<예약 id>.out.tick` → `addon:<run>/<설치>.in.act:compose` 를 긋는다.
 - 시계로 옮기면 같은 시각의 `masc.lane_act` `compose` 예약을 취소한다. 두면 하루에 두 번 낸다.
 
-옮길 데이터는 없다. 퀴즈 로그 형식은 바뀌지 않는다. V2 의 `topics` 행은 다음 관찰이 새 모양으로 다시 낸다.
+옮길 데이터는 없다. 퀴즈 로그 형식과 행 모양은 바뀌지 않는다.
 
 ## 6. 열린 질문
 
-<!-- 사용자 결정 대기 -->
-
-1. 주제 이름을 모든 Keeper 에게 보여도 되나.
-   - `scorecard` 의 `miss_topics` 와 `topics` 의 행 id 는 author 모델이 기록을 읽고 붙인 이름이다. 인용문은 아니다. 그래도 `internal`·`direct` 글을 읽게 한 설치에서는 그 글이 무엇에 관한 것인지 드러낼 수 있다.
-   - 제안: 정한 대로 연다. 안내서의 `visibilities` 설명(`docs/guides/operator-quiz.md:57`)에 「주제 이름은 열린 출력으로 Keeper 에게 보인다」를 더한다.
-2. C4(walk·Fusion 이 exact output 을 채우기)를 다음 RFC 로 넘겨도 되나. 까닭과 다음 RFC 의 출발점은 §3.4 C4 에 있다.
+1. C4(walk·Fusion 이 exact output 을 채우기)를 다음 RFC 로 넘겨도 되나. 까닭과 다음 RFC 의 출발점은 §3.4 C4 에 있다.
+2. 코치 패치를 한 번에 적용하는 배포 템플릿으로도 낼까.
+   - 지금은 예시 파일을 복사해 Keeper 이름을 바꾼다(§3.2 A3).
+   - 템플릿으로 내려면 카드가 적용할 때 walk 의 주인을 고르게 해야 한다. 카드 binding 하나, 대시보드 선택 칸, 템플릿 시험의 운영 Keeper 판정이 바뀐다. 호스트 층 하나가 더 생긴다.
+   - 제안: 예시 파일로 시작한다. walk 를 쓰는 템플릿이 둘째로 생기면 그때 binding 을 더한다.

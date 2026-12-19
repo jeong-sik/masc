@@ -10,6 +10,14 @@ type transport =
   | Cli
 [@@deriving enumerate]
 
+(** How an exact lane calls this runtime when one of its [slots] names it:
+    the runtime table's api format decides it
+    ({!Runtime_schema.exact_slot_kind_of_api_format}). *)
+type exact_slot_kind = Runtime_schema.exact_slot_kind =
+  | Exact_http
+  | Exact_cli
+[@@deriving enumerate]
+
 type runtime =
   { runtime_id : string
   ; provider : string
@@ -21,6 +29,7 @@ type runtime =
             under that model by this. *)
   ; declared_reasoning_effort : string option
   ; transport : transport
+  ; exact_slot_kind : exact_slot_kind
   ; is_local : bool
   ; credential_state : Runtime_credential_state.t
   ; supports_image_input : bool

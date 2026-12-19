@@ -3,6 +3,11 @@ type transport =
   | Cli
 [@@deriving enumerate]
 
+type exact_slot_kind = Runtime_schema.exact_slot_kind =
+  | Exact_http
+  | Exact_cli
+[@@deriving enumerate]
+
 type runtime =
   { runtime_id : string
   ; provider : string
@@ -11,6 +16,7 @@ type runtime =
   ; model_table_id : string
   ; declared_reasoning_effort : string option
   ; transport : transport
+  ; exact_slot_kind : exact_slot_kind
   ; is_local : bool
   ; credential_state : Runtime_credential_state.t
   ; supports_image_input : bool
@@ -112,6 +118,7 @@ let runtime_of ~now (rt : Runtime_instance.t) : runtime =
       (match rt.provider.transport with
        | Runtime_schema.Http _ -> Http
        | Runtime_schema.Cli _ -> Cli)
+  ; exact_slot_kind = Runtime_schema.exact_slot_kind_of_api_format rt.provider.api_format
   ; is_local = Runtime_instance.is_local_runtime rt
   ; credential_state
   ; supports_image_input =

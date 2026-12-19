@@ -65,11 +65,8 @@ let runtime_failed_attempt_json observed : Yojson.Safe.t =
 ;;
 
 let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
-  let exact_slot_kind =
-    Runtime_schema.exact_slot_kind_key
-      (Runtime_schema.exact_slot_kind_of_api_format rt.provider.api_format)
-  in
   let view = Runtime_resolved_view.runtime_of ~now rt in
+  let exact_slot_kind = Runtime_schema.exact_slot_kind_key view.exact_slot_kind in
   (* Life state: the quota window says whether the
      provider side of this runtime is currently refusing work (2026-09-12
      operator ask: the runtime list shows what exists, not what is alive).

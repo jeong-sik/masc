@@ -74,8 +74,10 @@ A campaign ends once, as one ending: the goal met or missed and the party
 down, each only as the tracks or the party decided it; stopped by the
 operator when the operator sends `end` or ends a table where the model's
 answer could not be used; or broken when the Add-on cannot go on (a decision
-the host brought no answer to, an operator's answer the log cannot keep, a
-narration request that does not fit the frame). The operator's `end` after an
+the host brought no answer to, an operator's answer or a narration the
+replies cannot hold, a narration request that does not fit the frame). A
+broken end names only its cause; the host's words stay on the line of the
+answer they came with. The operator's `end` after an
 end is decided ends the campaign as decided. The model never ends a
 campaign: it offers the choices, and the dice and the tracks decide. A refused answer is never repaired: the operator chooses
 between asking again, with the reason told to the model, and ending. Words
@@ -83,6 +85,17 @@ the operator writes in place of a choice ask again too. The model reads them
 with the reason until the scene is narrated. The `end` action is refused
 while the Add-on asks the operator a question: a campaign that ends empties
 the host's requests and would leave the question open there.
+
+Every reply fits `max_reply_bytes`. Each write of a campaign is measured
+before it is written: the action's reply with the rows and the screen's row
+at its widest, `trpg_table` for every seat and for a Keeper not seated, and
+each request the host then lists. While the campaign is played, the write is
+also measured with each end that may follow it on its own: the operator's,
+and each broken one. A write that does not fit is refused and nothing is
+written. An answer the host delivers that does not fit is kept as the lines
+that stand for it (a refused narration, or a seat that holds back), and
+else the campaign ends on that line alone, which the write before made sure
+fits.
 
 ### Two kinds of table
 

@@ -169,18 +169,45 @@ Ending =
   | GoalMissed            위험 칸이 찼다
   | PartyDown             캐릭터가 하나 이상 있고 모두 쓰러짐
   | StoppedByOperator     운영 동작으로 끝남: 거절된 낭독 뒤 「끝」, 또는 End 동작
-  | Broken(cause, detail) Add-on 이 더 갈 수 없어 끝남
+  | Broken(cause)         Add-on 이 더 갈 수 없어 끝남
 
 cause =
-  | OperatorAnswerUnkeepable
-  | DecisionUnanswered
-  | NarrationRequestUnfit
+  | OperatorAnswerUnkeepable    운영자의 답을 담을 수 없다
+  | DecisionUnanswered          어떻게 갈지 묻는 질문에 답이 오지 않았다
+  | NarrationRequestUnfit       낭독 요청이 프레임에 들어가지 않는다
+  | NarrationAnswerUnkeepable   낭독도, 낭독을 거절한 줄도 담을 수 없다
 ```
 
-- `detail` 은 증거로 남기는 글이다. 이 글을 읽어 갈래를 나누는 코드는 두지 않는다.
+- 끝은 글을 담지 않는다. 호스트가 보낸 글은 그 답의 줄(`decision_answered`)에 증거로 남는다.
+- 그래서 끝이 될 수 있는 값은 Add-on 이 아는 닫힌 집합이다. §3.4 는 이 집합을 잰다.
 - Python 에서는 갈래마다 `@dataclass(frozen=True, slots=True)` 를 두고, `match` 와 `assert_never` 로 다룬다.
-- 기록에는 `{"ending": "goal_met"}` 이나 `{"ending": "broken", "cause": "…", "detail": "…"}` 로 들어간다.
-- 리더는 모르는 값을 거절한다.
+- 기록에는 `{"ending": "goal_met"}` 이나 `{"ending": "broken", "cause": "…"}` 로 들어간다.
+- 리더는 모르는 값과 모르는 필드를 거절한다. `detail` 이 있는 줄도 거절한다.
+
+### 3.4 답은 언제나 프레임에 들어간다
+
+호스트는 `max_reply_bytes` 보다 큰 worker 답을 받지 않는다.
+글 칸에는 길이 상한이 없다. 그래서 Add-on 은 쓰기 전에 잰다.
+
+- 재는 곳은 `Flow.write` 하나다. 캠페인 기록에 들어가는 쓰기는 모두 여기를 지난다.
+- 재는 답:
+  - 동작의 답(행 포함). 화면 행은 가장 넓은 꼴로 잰다.
+  - 자리마다, 그리고 자리에 없는 가장 긴 이름의 Keeper 마다 `trpg_table`.
+  - 쓰기 뒤에 호스트가 받을 요청 하나하나.
+- 캠페인이 이어지는 동안에는 쓰기 뒤에 올 수 있는 끝을 하나씩 붙여서도 잰다.
+  - 끝 후보는 `StoppedByOperator` 와 원인마다의 `Broken` 이다. 끝이 정해진 판이면 정해진 끝 하나다.
+  - 시간은 아직 모르므로, 끝이 쓰는 시간 칸마다 가장 긴 시간 글만큼 더 잡는다.
+- 들어가지 않는 동작은 거절하고 아무것도 쓰지 않는다. 끝을 쓰는 동작도 같다.
+- 호스트가 보낸 답은 세 번까지 시도한다.
+  1. 답 그대로.
+  2. 그 답을 대신하는 짧은 줄: 거절된 낭독과 운영자 질문, 또는 물러선 운영자 자리.
+  3. 끝 한 줄. 답이 끝낸 그대로이거나, 답 종류의 `Broken` 이다.
+- 3 은 언제나 들어간다. 바로 앞의 쓰기가 그 끝을 붙여 재고 받았기 때문이다.
+- 화면 행의 글도 닫힌 문장 몇 개다. 시스템이 준 자세한 오류는 stderr 로만 보낸다.
+
+남은 것: 끝난 판이 다음 판을 열 자리까지 남기지는 않는다.
+결산이 쌓여 최소한의 열기도 들어가지 않으면, 열기가 계속 거절된다.
+이 일은 따로 정한다.
 
 ## 4. 결산
 

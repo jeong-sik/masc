@@ -21,10 +21,10 @@ type semantic = { visit:visit; raw_sha:string; detail:string } [@@deriving yojso
 type local_stop = Already_started | Attempt_start | Measurement_start | Before_measurement
   | Measurement_terminal | Before_dispatch | Before_advance of failed
 [@@deriving yojson]
-type terminal = Not_started of string | Accepted of visit | Execution_exhausted of failed
+type terminal = Accepted of visit | Execution_exhausted of failed
   | Candidates_exhausted of failed | Execution_stopped of failed | Semantic_exhausted | Locally_stopped of local_stop
 [@@deriving yojson]
-type http_walk = { flow_id:string option; declared:binding list; visited:int;
+type http_walk = { flow_id:string; declared:binding list; visited:int;
   admissions:visit list; attempts:attempt list; measurements:string list;
   advances:advance list; semantic:semantic list; terminal:terminal; generation_sent:bool }
 [@@deriving yojson]
@@ -38,17 +38,26 @@ type response_observation = { visit:visit; call_id:string; family:response_famil
 [@@deriving yojson]
 type response_observations = response_observation list [@@deriving yojson]
 type http = { http_walk:http_walk; response_observations:response_observations }
-type cli_result = Not_reached | Prompt_unavailable | Answered of string | Exhausted
-  | Stopped_before_dispatch of string [@@deriving yojson]
-type cli = { visited:string list; dispatched:string list; failures:Failure.cli_observation list; result:cli_result }
+type slot_kind = Http | Cli [@@deriving yojson]
+type declared_slot = { id:string; kind:slot_kind } [@@deriving yojson]
+(* One slot the walk passed or ended on. A [Held] or [Seats_full] slot was
+   not called. A flow step keeps the slot's one-candidate flow. *)
+type step =
+  | Held of { slot_id:string; until:float }
+  | Seats_full of string
+  | Http_unfit of { slot_id:string; detail:string }
+  | Http_unstartable of { slot_id:string; detail:string }
+  | Http_flow of { slot_id:string; flow:http_walk; observations:response_observations }
+  | Cli_failed of Failure.cli_observation
+  | Cli_unfit of string
+  | Cli_seats_unpublished of { runtime_id:string; provider_id:string }
+  | Cli_answered of string
 [@@deriving yojson]
-type walk = { version:int; declared_http:string list; excluded_http:string list;
-  declared_cli:string list; http:http_walk; cli:cli } [@@deriving yojson]
-type t = { walk:walk; observations:response_observations }
-let response_observations receipt = receipt.observations
+type ending = Answered of string | Exhausted | Stopped of string | Not_walked of string
+[@@deriving yojson]
+type t = { version:int; declared:declared_slot list; excluded:string list; steps:step list; ending:ending }
+[@@deriving yojson]
 
-let cli ~visited ~dispatched ~failures ~result =
-  {visited;dispatched;failures=List.map Failure.cli_observation failures;result}
 let visit (v : Exact.flow_candidate_visit) =
   {ordinal=Exact.flow_visit_ordinal_to_int v.ordinal;candidate_id=v.identity.candidate_id}
 let binding (identity : Exact.flow_candidate_identity) =
@@ -87,7 +96,7 @@ let lifecycle = function
       | Failed -> Failed | Incomplete -> Incomplete | Cancelled -> Cancelled
       | Other value -> Other_digest Agent_core_sha256.(to_hex (digest_string value)))
 let capture evidence ~semantic ~terminal =
-  let walk={flow_id=Some (Exact.flow_id_to_string evidence.Exact.flow_id);
+  let walk={flow_id=Exact.flow_id_to_string evidence.Exact.flow_id;
    declared=List.map binding evidence.declared_candidate_snapshot;
    visited=Exact.candidate_visit_count_to_int evidence.candidate_visit_count;
    admissions=List.map (function
@@ -110,9 +119,6 @@ let capture evidence ~semantic ~terminal =
      body_sha256=Exact.generation_receipt_snapshot_response_body_sha256 a.receipt;
      lifecycle=Option.map lifecycle (Exact.generation_receipt_snapshot_responses_lifecycle a.receipt)}) evidence.attempts in
   {http_walk=walk;response_observations=observations}
-let http_not_started ~detail =
-  {http_walk={flow_id=None;declared=[];visited=0;admissions=[];attempts=[];measurements=[];
-   advances=[];semantic=[];terminal=Not_started detail;generation_sent=false};response_observations=[]}
 let http_success (success : ('a,'b) Exact.validated_flow_success) ~rejection_to_string =
   capture (Exact.flow_success_evidence success.transport_success)
     ~semantic:(List.map (semantic ~rejection_to_string) success.prior_rejections)
@@ -147,46 +153,37 @@ let failure = function
   | Execution_failed {cause;_} -> Failure.of_api_observation cause
 let terminal_failure = function
   | Execution_exhausted failed | Candidates_exhausted failed | Execution_stopped failed -> Some failed
-  | Not_started _ | Accepted _ | Semantic_exhausted | Locally_stopped _ -> None
-let failure_evidence receipt =
-  let receipt=receipt.walk in
+  | Accepted _ | Semantic_exhausted | Locally_stopped _ -> None
+let http_failure_evidence (http : http) =
+  let h=http.http_walk in
   let prior = List.fold_left (fun acc (advance : advance) -> Failure.combine acc (failure advance.failed))
-    Failure.empty receipt.http.advances in
+    Failure.empty h.advances in
   let prior = Option.fold ~none:prior ~some:(fun last -> Failure.combine prior (failure last))
-    (terminal_failure receipt.http.terminal) in
-  let prior = if receipt.http.semantic=[] then prior else Failure.with_invalid_output prior in
-  let prior = match receipt.cli.result with
-    | Not_reached -> prior
-    | Prompt_unavailable | Answered _ | Exhausted | Stopped_before_dispatch _ ->
-      Failure.without_measured_cli_capacity prior in
-  List.fold_left (fun acc observed -> Failure.combine acc (Failure.of_cli_observation observed)) prior receipt.cli.failures
-let generation_dispatch receipt =
-  let receipt=receipt.walk in
-  if receipt.http.generation_sent then Exact.Generation_dispatch_started else Exact.No_generation_dispatch
-let answered_slot receipt = let receipt=receipt.walk in match receipt.cli.result,receipt.http.terminal with
-  | Answered slot,_ -> Some slot
-  | (Not_reached | Prompt_unavailable | Exhausted | Stopped_before_dispatch _),Accepted visit ->
-    Some visit.candidate_id
-  | (Not_reached | Prompt_unavailable | Exhausted | Stopped_before_dispatch _),(Not_started _ | Execution_exhausted _
-      | Candidates_exhausted _ | Execution_stopped _ | Semantic_exhausted | Locally_stopped _) -> None
-let dispatched_failure = function
-  | Rejected _ -> false
-  | Execution_failed {cause;_} -> Failure.dispatched_valid_output_failure cause
-let exhausted_input_refusals receipt =
-  let evidence=failure_evidence receipt in
-  let receipt=receipt.walk in
-  match receipt.http.terminal,evidence.provider_input_refusals with
-  | Execution_exhausted last,(_::_ as causes)
-    when receipt.declared_cli=[] && receipt.excluded_http=[] && receipt.http.semantic=[]
-      && not evidence.invalid_output && receipt.http.visited=List.length receipt.http.declared
-      && dispatched_failure last && List.for_all (fun (a : advance) -> dispatched_failure a.failed) receipt.http.advances -> Some causes
-  | (Not_started _ | Accepted _ | Execution_exhausted _ | Candidates_exhausted _
-      | Execution_stopped _ | Semantic_exhausted | Locally_stopped _),([] | _::_) -> None
+    (terminal_failure h.terminal) in
+  if h.semantic=[] then prior else Failure.with_invalid_output prior
+let http_generation_dispatch (http : http) =
+  if http.http_walk.generation_sent then Exact.Generation_dispatch_started else Exact.No_generation_dispatch
+
+let flow_step slot_id (http : http) =
+  Http_flow {slot_id;flow=http.http_walk;observations=http.response_observations}
+let failed_step ~callback_error_to_string ~rejection_to_string = function
+  | Exact_lane_slots.Http_failed {slot_id;error} ->
+    flow_step slot_id (http_failure ~callback_error_to_string ~rejection_to_string error)
+  | Exact_lane_slots.Http_unfit {slot_id;reason} -> Http_unfit {slot_id;detail=reason}
+  | Exact_lane_slots.Cli_failed {runtime_id=_;failure} -> Cli_failed (Failure.cli_observation failure)
+  | Exact_lane_slots.Cli_rejected {runtime_id;rejection=_} ->
+    Cli_failed (Failure.cli_invalid_domain_answer ~runtime_id)
+  | Exact_lane_slots.Cli_unfit {runtime_id} -> Cli_unfit runtime_id
+  | Exact_lane_slots.Cli_seats_unpublished {runtime_id;provider_id} ->
+    Cli_seats_unpublished {runtime_id;provider_id}
+let passed_step ~callback_error_to_string ~rejection_to_string = function
+  | Exact_lane_walk.Held {slot;until} -> Held {slot_id=Exact_lane_slots.id slot;until}
+  | Exact_lane_walk.Seats_full slot -> Seats_full (Exact_lane_slots.id slot)
+  | Exact_lane_walk.Failed {slot=_;failure} -> failed_step ~callback_error_to_string ~rejection_to_string failure
 
 type http_slot = { slot_id:string; target_fingerprint:string }
 type http_slot_answer = Input_size_refused | Other_answer
-let http_slot_answers receipt =
-  let h=receipt.walk.http in
+let flow_slot_answers (h : http_walk) =
   let bound (visit : visit) = List.find_map (fun (b : binding) ->
     if String.equal b.candidate_id visit.candidate_id
     then Some {slot_id=b.candidate_id;target_fingerprint=b.target} else None) h.declared in
@@ -201,29 +198,33 @@ let http_slot_answers receipt =
     | Accepted visit -> Option.to_list (answered visit)
     | Execution_exhausted f | Candidates_exhausted f | Execution_stopped f
     | Locally_stopped (Before_advance f) -> Option.to_list (failed f)
-    | Not_started _ | Semantic_exhausted
+    | Semantic_exhausted
     | Locally_stopped (Already_started | Attempt_start | Measurement_start | Before_measurement
                       | Measurement_terminal | Before_dispatch) -> [] in
   List.filter_map (fun (a : advance) -> failed a.failed) h.advances
   @ List.filter_map (fun (s : semantic) -> answered s.visit) h.semantic
   @ terminal
+let http_slot_answers receipt = List.concat_map (function
+  | Http_flow {flow;_} -> flow_slot_answers flow
+  | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_failed _ | Cli_unfit _
+  | Cli_seats_unpublished _ | Cli_answered _ -> []) receipt.steps
+let response_observations receipt = List.concat_map (function
+  | Http_flow {observations;_} -> observations
+  | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_failed _ | Cli_unfit _
+  | Cli_seats_unpublished _ | Cli_answered _ -> []) receipt.steps
+let answered_slot receipt = match receipt.ending with
+  | Answered slot -> Some slot
+  | Exhausted | Stopped _ | Not_walked _ -> None
 
 let valid_digest = String_util.is_lowercase_sha256_hex
 let unique values = List.length values=List.length (List.sort_uniq String.compare values)
 let valid_names values = unique values && List.for_all (fun value -> String.trim value<>"") values
 let check condition detail = if condition then Ok () else Error detail
-let receipt_version = 2
-let validate receipt =
-  let h=receipt.http in
+let receipt_version = 3
+(* One slot's flow: it declared that slot alone. *)
+let validate_flow ~slot_id (h : http_walk) =
   let ids=List.map (fun (b : binding) -> b.candidate_id) h.declared in
-  let* ()=check (receipt.version=receipt_version && valid_names receipt.declared_http && valid_names receipt.declared_cli
-    && valid_names receipt.excluded_http) "invalid walk version or declarations" in
-  let* ()=check (List.for_all (fun id -> List.mem id receipt.declared_http) receipt.excluded_http)
-    "excluded HTTP member not declared" in
-  let* ()=check (ids=List.filter (fun id -> not (List.mem id receipt.excluded_http)) receipt.declared_http
-      || (match h.flow_id,h.terminal with None,Not_started _ -> true | (None|Some _),
-        (Accepted _|Execution_exhausted _|Candidates_exhausted _|Execution_stopped _|Semantic_exhausted|Locally_stopped _) | Some _,Not_started _ -> false))
-    "HTTP snapshot differs from original declaration" in
+  let* ()=check (String.trim h.flow_id<>"" && ids=[slot_id]) "HTTP flow differs from its slot" in
   let valid_visit (v : visit) = v.ordinal>0 && v.ordinal<=h.visited && v.ordinal<=List.length ids
     && List.nth_opt ids (v.ordinal-1)=Some v.candidate_id in
   let* ()=check (h.visited>=0 && h.visited<=List.length ids && List.length h.admissions=h.visited
@@ -252,23 +253,17 @@ let validate receipt =
   let* ()=check (List.for_all (fun (s : semantic) -> valid_visit s.visit
       && visit_was_sent s.visit && valid_digest s.raw_sha) h.semantic
       && unique (List.map (fun (s : semantic) -> s.visit.candidate_id) h.semantic)) "invalid semantic visits" in
-  let terminal_valid = match h.flow_id,h.terminal with
-    | None,Not_started _ -> h.visited=0 && h.declared=[] && h.attempts=[] && h.measurements=[]
-      && h.advances=[] && h.semantic=[] && not h.generation_sent
-    | Some flow,(Accepted v) -> String.trim flow<>"" && valid_visit v && v.ordinal=h.visited
-      && visit_was_sent v
-    | Some flow,(Execution_exhausted failed | Candidates_exhausted failed) ->
-      String.trim flow<>"" && valid_failed failed && (failed_visit failed).ordinal=h.visited
-      && h.visited=List.length h.declared
-    | Some flow,Execution_stopped failed -> String.trim flow<>"" && valid_failed failed
-    | Some flow,Semantic_exhausted -> String.trim flow<>"" && h.visited=List.length h.declared
+  let terminal_valid = match h.terminal with
+    | Accepted v -> valid_visit v && v.ordinal=h.visited && visit_was_sent v
+    | Execution_exhausted failed | Candidates_exhausted failed ->
+      valid_failed failed && (failed_visit failed).ordinal=h.visited && h.visited=List.length h.declared
+    | Execution_stopped failed -> valid_failed failed
+    | Semantic_exhausted -> h.visited=List.length h.declared
       && List.exists (fun (s : semantic) -> s.visit.ordinal=h.visited) h.semantic
-    | Some flow,Locally_stopped stop -> String.trim flow<>"" && (match stop with
+    | Locally_stopped stop -> (match stop with
         | Before_advance failed -> valid_failed failed
         | Already_started | Attempt_start | Measurement_start | Before_measurement
-        | Measurement_terminal | Before_dispatch -> true)
-    | None,(Accepted _|Execution_exhausted _|Candidates_exhausted _|Execution_stopped _|Semantic_exhausted|Locally_stopped _)
-    | Some _,Not_started _ -> false in
+        | Measurement_terminal | Before_dispatch -> true) in
   let* ()=check terminal_valid "invalid HTTP terminal" in
   let ordered_unique visits =
     List.map (fun (v : visit) -> v.ordinal) visits
@@ -280,7 +275,7 @@ let validate receipt =
     | Accepted v -> [v],true
     | Execution_exhausted failed | Candidates_exhausted failed -> [failed_visit failed],true
     | Semantic_exhausted -> [],true
-    | Not_started _ | Locally_stopped _ | Execution_stopped _ -> [],false in
+    | Locally_stopped _ | Execution_stopped _ -> [],false in
   let outcome_visits=List.map (fun (a : advance) -> failed_visit a.failed) h.advances
     @ List.map (fun (s : semantic) -> s.visit) h.semantic @ terminal_visits in
   let* ()=check (not complete || List.sort Int.compare (List.map (fun (v : visit) -> v.ordinal) outcome_visits)
@@ -290,11 +285,11 @@ let validate receipt =
     @ List.map (fun (s : semantic) -> s.visit) h.semantic
     @ (match h.terminal with Accepted v | Execution_exhausted (Execution_failed {visit=v;_}) -> [v]
        | Execution_exhausted (Rejected _) | Candidates_exhausted _ | Semantic_exhausted
-       | Execution_stopped _ | Not_started _ | Locally_stopped _ -> []) in
+       | Execution_stopped _ | Locally_stopped _ -> []) in
   let* ()=check (not complete || List.sort Int.compare (List.map (fun (v : visit) -> v.ordinal) executed_visits)
     = List.map (fun (a : attempt) -> a.visit.ordinal) h.attempts) "generation attempts differ from executed outcomes" in
   let sent = List.exists (fun (s : semantic) -> valid_visit s.visit) h.semantic
-    || (match h.terminal with Accepted _ -> true | Not_started _ | Execution_exhausted _
+    || (match h.terminal with Accepted _ -> true | Execution_exhausted _
         | Candidates_exhausted _ | Execution_stopped _ | Semantic_exhausted | Locally_stopped _ -> false)
     || List.exists (function Execution_failed {cause;_} -> Failure.dispatched_valid_output_failure cause
         | Rejected _ -> false) (List.map (fun (a : advance) -> a.failed) h.advances
@@ -302,47 +297,18 @@ let validate receipt =
   let* ()=check ((not sent || h.generation_sent)
     && h.generation_sent=List.exists (fun (a : attempt) -> a.generation_sent) h.attempts)
     "generation fact contradicts original attempts" in
-  let* ()=List.fold_left (fun result raw -> let* ()=result in
+  List.fold_left (fun result raw -> let* ()=result in
     let* measurement=Exact.measurement_receipt_snapshot_of_string raw
       |> Result.map_error Exact.measurement_receipt_snapshot_decode_error_to_string in
     let v={ordinal=Exact.flow_visit_ordinal_to_int measurement.visit_ordinal;candidate_id=measurement.candidate_id} in
     let binding=List.nth_opt h.declared (v.ordinal-1) in
-    check (valid_visit v && h.flow_id=Some (Exact.flow_id_to_string measurement.flow_id)
+    check (valid_visit v && String.equal h.flow_id (Exact.flow_id_to_string measurement.flow_id)
       && (match binding with None -> false | Some binding ->
         measurement.catalog_generation_fingerprint=binding.catalog_generation
         && measurement.catalog_evidence_sha256=binding.catalog_evidence))
-      "measurement belongs to another flow visit or catalog") (Ok ()) h.measurements in
-  let failure_ids=List.map Failure.cli_observation_slot receipt.cli.failures in
-  let c=receipt.cli in
-  let* ()=check (unique c.visited && unique c.dispatched && unique failure_ids
-    && List.for_all (fun id -> List.mem id receipt.declared_cli) c.visited)
-    "CLI visits differ from the original declaration" in
-  let expected_dispatch=List.filter_map (fun failure ->
-    if Failure.cli_was_dispatched failure then Some (Failure.cli_observation_slot failure) else None) c.failures
-    @ (match c.result with Answered slot -> [slot]
-       | Not_reached|Prompt_unavailable|Exhausted|Stopped_before_dispatch _ -> []) in
-  let* ()=check (c.dispatched=expected_dispatch) "CLI dispatch differs from original ordered outcomes" in
-  let* ()=check (match c.result with
-    | Not_reached -> c.visited=[] && c.dispatched=[] && c.failures=[]
-    | Prompt_unavailable -> receipt.declared_cli<>[] && c.visited=[] && c.dispatched=[] && c.failures=[]
-    | Answered slot -> List.mem slot receipt.declared_cli && not (List.mem slot failure_ids)
-        && c.visited=failure_ids@[slot]
-    | Exhausted -> receipt.declared_cli<>[] && c.visited=failure_ids
-        && List.sort String.compare c.visited=List.sort String.compare receipt.declared_cli
-    | Stopped_before_dispatch slot -> List.mem slot receipt.declared_cli
-        && not (List.mem slot failure_ids) && c.visited=failure_ids@[slot])
-    "incomplete or reordered CLI outcome" in
-  check (match h.terminal,receipt.cli.result with
-    | Accepted _,Not_reached -> true
-    | (Accepted _|Locally_stopped _|Execution_stopped _),
-      (Prompt_unavailable|Answered _|Exhausted|Stopped_before_dispatch _) -> false
-    | (Locally_stopped _|Execution_stopped _),Not_reached -> true
-    | (Not_started _|Execution_exhausted _|Candidates_exhausted _|Semantic_exhausted),
-      (Not_reached|Prompt_unavailable|Answered _|Exhausted|Stopped_before_dispatch _) -> true)
-    "CLI ran after a stopped HTTP flow"
+      "measurement belongs to another flow visit or catalog") (Ok ()) h.measurements
 
-let validate_observations walk observations =
-  let h=walk.http in
+let validate_observations (h : http_walk) observations =
   let* ()=check (List.length h.attempts=List.length observations)
     "response observations differ from the original attempts" in
   let* ()=check (unique (List.map (fun (observation : response_observation) -> observation.call_id) observations))
@@ -351,7 +317,7 @@ let validate_observations walk observations =
     @ (match h.terminal with
       | Execution_exhausted f | Candidates_exhausted f | Execution_stopped f
       | Locally_stopped (Before_advance f) -> [f]
-      | Not_started _ | Accepted _ | Semantic_exhausted
+      | Accepted _ | Semantic_exhausted
       | Locally_stopped (Already_started | Attempt_start | Measurement_start | Before_measurement
                         | Measurement_terminal | Before_dispatch) -> []) in
   let original_raw = List.filter_map (function
@@ -388,7 +354,7 @@ let validate_observations walk observations =
       "body deadline differs from its response observation" in
     let successful = List.exists (fun (semantic : semantic) -> semantic.visit=observation.visit) h.semantic
       || (match h.terminal with Accepted visit -> visit=observation.visit
-          | Not_started _ | Execution_exhausted _ | Candidates_exhausted _ | Execution_stopped _
+          | Execution_exhausted _ | Candidates_exhausted _ | Execution_stopped _
           | Semantic_exhausted | Locally_stopped _ -> false) in
     let successful_lifecycle=match observation.family,observation.lifecycle with
       | Other_codec,None -> true
@@ -404,32 +370,98 @@ let validate_observations walk observations =
       || observation.body_sha256=Some original) original_raw)
       "response digest differs from the original outcome") (Ok ()) (List.combine h.attempts observations)
 
-let make ~declared_http ~excluded_http ~declared_cli ~(http : http) ~cli =
-  let walk={version=receipt_version;declared_http;excluded_http;declared_cli;http=http.http_walk;cli} in
-  let* ()=validate walk in
-  let* ()=validate_observations walk http.response_observations in
-  Ok {walk;observations=http.response_observations}
-let to_json receipt =
-  match walk_to_yojson receipt.walk with
-  | `Assoc fields -> `Assoc
-      (("response_observations",response_observations_to_yojson receipt.observations) :: fields)
-  | _ -> invalid_arg "original walk encoding must be an object"
+let step_slot = function
+  | Held {slot_id;_} | Seats_full slot_id | Http_unfit {slot_id;_} | Http_unstartable {slot_id;_}
+  | Http_flow {slot_id;_} | Cli_unfit slot_id | Cli_answered slot_id -> slot_id
+  | Cli_seats_unpublished {runtime_id;_} -> runtime_id
+  | Cli_failed observation -> Failure.cli_observation_slot observation
+(* The kind of slot a step can belong to; a slot of either kind can be passed
+   without a call. *)
+let step_kind = function
+  | Held _ | Seats_full _ -> None
+  | Http_unfit _ | Http_unstartable _ | Http_flow _ -> Some Http
+  | Cli_failed _ | Cli_unfit _ | Cli_seats_unpublished _ | Cli_answered _ -> Some Cli
+type role = Passed | Answer | Stop
+let step_role = function
+  | Held _ | Seats_full _ | Http_unfit _ | Cli_failed _ | Cli_unfit _ | Cli_seats_unpublished _ -> Passed
+  | Http_unstartable _ -> Stop
+  | Cli_answered _ -> Answer
+  | Http_flow {flow;_} -> (match flow.terminal with
+      | Accepted _ -> Answer
+      | Execution_exhausted _ | Candidates_exhausted _ | Semantic_exhausted -> Passed
+      | Execution_stopped _ | Locally_stopped _ -> Stop)
+let validate_step = function
+  | Http_flow {slot_id;flow;observations} ->
+    let* ()=validate_flow ~slot_id flow in
+    validate_observations flow observations
+  | Held {slot_id=_;until} -> check (Float.is_finite until) "held slot without a finite time"
+  | Http_unfit {detail;_} | Http_unstartable {detail;_} -> check (String.trim detail<>"") "HTTP step without detail"
+  | Cli_seats_unpublished {provider_id;_} -> check (String.trim provider_id<>"") "CLI step without provider"
+  | Seats_full _ | Cli_failed _ | Cli_unfit _ | Cli_answered _ -> Ok ()
+let validate receipt =
+  let ids=List.map (fun slot -> slot.id) receipt.declared in
+  let* ()=check (receipt.version=receipt_version && valid_names ids && valid_names receipt.excluded)
+    "invalid walk version or declarations" in
+  let* ()=check (List.for_all (fun id -> List.mem {id;kind=Http} receipt.declared) receipt.excluded)
+    "excluded slot is not a declared HTTP slot" in
+  let walked=List.filter (fun slot -> not (List.mem slot.id receipt.excluded)) receipt.declared in
+  let step_ids=List.map step_slot receipt.steps in
+  let* ()=check (unique step_ids && List.for_all (fun step ->
+      List.exists (fun slot -> String.equal slot.id (step_slot step)
+        && Option.fold ~none:true ~some:(fun kind -> kind=slot.kind) (step_kind step)) walked) receipt.steps)
+    "steps differ from the walked slots" in
+  let* ()=List.fold_left (fun result step -> let* ()=result in validate_step step) (Ok ()) receipt.steps in
+  let ending_steps=List.filter (fun step -> step_role step<>Passed) receipt.steps in
+  let last=match List.rev receipt.steps with last::_ -> Some last | [] -> None in
+  let ends_on role slot = match last with
+    | Some last -> ending_steps=[last] && step_role last=role && String.equal (step_slot last) slot
+    | None -> false in
+  check (match receipt.ending with
+    | Answered slot -> ends_on Answer slot
+    | Stopped slot -> ends_on Stop slot
+      || (ending_steps=[] && not (List.mem slot step_ids)
+          && List.exists (fun declared -> String.equal declared.id slot) walked)
+    | Exhausted -> ending_steps=[]
+      && List.sort String.compare step_ids=List.sort String.compare (List.map (fun slot -> slot.id) walked)
+    | Not_walked detail -> receipt.steps=[] && String.trim detail<>"")
+    "walk ending differs from its steps"
+
+let declared_slot slot = {id=Exact_lane_slots.id slot;kind=match Exact_lane_slots.kind slot with
+  | Exact_lane_walk.Http -> Http | Exact_lane_walk.Cli -> Cli}
+let of_walk ~callback_error_to_string ~rejection_to_string ~declared ~excluded result =
+  let passed=List.map (passed_step ~callback_error_to_string ~rejection_to_string) in
+  let steps,ending=match result with
+    | Exact_lane_walk.Answered {slot;value;passed=before} ->
+      let answer=match value with
+        | Exact_lane_slots.Http_answered {slot_id;success} ->
+          flow_step slot_id (http_success success ~rejection_to_string)
+        | Exact_lane_slots.Cli_answered {runtime_id;accepted=_} -> Cli_answered runtime_id in
+      passed before@[answer],Answered (Exact_lane_slots.id slot)
+    | Exact_lane_walk.Exhausted {passed=before;standing=_} -> passed before,Exhausted
+    | Exact_lane_walk.Stopped {slot;stop;passed=before} ->
+      let stopped=match stop with
+        | Exact_lane_slots.Http_unstartable {slot_id;reason} -> [Http_unstartable {slot_id;detail=reason}]
+        | Exact_lane_slots.Http_stopped {slot_id;error} ->
+          [flow_step slot_id (http_failure ~callback_error_to_string ~rejection_to_string error)]
+        (* A record that failed before the visit or the move sent nothing to
+           the slot, so the slot has no step. *)
+        | Exact_lane_slots.Record_failed _ -> [] in
+      passed before@stopped,Stopped (Exact_lane_slots.id slot) in
+  let receipt={version=receipt_version;declared=List.map declared_slot declared;excluded;steps;ending} in
+  let* ()=validate receipt in
+  Ok receipt
+let not_walked ~declared ~excluded ~detail =
+  {version=receipt_version;declared=List.map declared_slot declared;excluded;steps=[];ending=Not_walked detail}
+let to_json=to_yojson
 let of_json json =
-  let* fields=match json with
-    | `Assoc fields -> Ok fields
+  let* ()=match json with
+    | `Assoc fields -> (match List.assoc_opt "version" fields with
+      | Some (`Int version) when version=receipt_version -> Ok ()
+      | Some _ | None -> Error (Printf.sprintf "an original walk receipt must be version %d" receipt_version))
     | _ -> Error "original walk evidence must be an object" in
-  let* ()=match List.assoc_opt "version" fields with
-    | Some (`Int version) when version=receipt_version -> Ok ()
-    | Some _ | None ->
-      Error (Printf.sprintf "an original walk receipt must be version %d" receipt_version) in
-  let* encoded=Option.to_result ~none:"missing response observations" (List.assoc_opt "response_observations" fields) in
-  let* observations=response_observations_of_yojson encoded in
-  let walk_fields=`Assoc (List.filter (fun (key,_) -> key<>"response_observations") fields) in
-  let* walk=walk_of_yojson walk_fields in
-  let value={walk;observations} in
+  let* value=of_yojson json in
   let* original=Lane_addon_action.canonical json in
   let* encoded=Lane_addon_action.canonical (to_json value) in
   let* ()=check (original=encoded) "unknown or noncanonical original walk evidence" in
-  let* ()=validate walk in
-  let* ()=validate_observations walk observations in
+  let* ()=validate value in
   Ok value

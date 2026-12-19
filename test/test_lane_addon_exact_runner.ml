@@ -107,6 +107,30 @@ let original_receipt ~store id =
 let original_slot_observations ~store id = Eio_unix.run_in_systhread (fun () ->
   Exact.read_latest_slot_observations ~store ~declaration_id ~schema (request id))
 
+(* Replace [field] of an object with [transform] of its value. *)
+let change_field field transform = function
+  | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,if key=field then transform value else value) fields)
+  | _ -> fail "expected an object in the original receipt"
+
+(* Apply [transform] to the payload of the receipt step at [index]. A step is
+   written as its constructor and its payload. *)
+let change_step index transform = change_field "steps" (function
+  | `List steps -> `List (List.mapi (fun i step -> if i<>index then step else match step with
+      | `List [kind;payload] -> `List [kind;transform payload]
+      | _ -> fail "a step is its constructor and its payload") steps)
+  | _ -> fail "the original receipt has no steps")
+
+(* Each step of a retained receipt as its constructor and its slot. *)
+let receipt_steps receipt =
+  Yojson.Safe.Util.(Keeper_exact_walk_receipt.to_json receipt |> member "steps" |> to_list
+    |> List.map (function
+      | `List [`String kind;`String slot] -> kind,slot
+      | `List [`String kind;(`Assoc _ as payload)] ->
+        kind,(match payload |> member "slot_id",payload |> member "runtime_id" with
+          | `String slot,_ | `Null,`String slot -> slot
+          | _ -> fail "a step names its slot")
+      | _ -> fail "a step is its constructor and its payload"))
+
 let answered_by = function
   | Exact.Final (Exact.Call_final (Exact.Answered { output; slot; usage })) -> Some (Exact.checked_json output, slot, usage)
   | Exact.Final _ | Exact.Not_final _ -> None
@@ -181,7 +205,7 @@ let test_original_response_observations_are_bound_to_each_visit () =
      | [first;second] ->
        check (list string) "original candidate order" ["first";"second"]
          [first.visit.candidate_id;second.visit.candidate_id];
-       check (list int) "original visit ordinals" [1;2] [first.visit.ordinal;second.visit.ordinal];
+       check (list int) "each slot is the first visit of its own flow" [1;1] [first.visit.ordinal;second.visit.ordinal];
        check bool "visits retain different call identities" true (first.call_id<>second.call_id);
        List.iter (fun (observed,body) ->
          check bool "Responses wire family" true (observed.Receipt.family=Receipt.Responses_codec);
@@ -190,45 +214,39 @@ let test_original_response_observations_are_bound_to_each_visit () =
          check bool "same parse reports completed" true
            (observed.lifecycle=Some (Receipt.Observed_status Receipt.Completed)))
          [first,wrong_body;second,right_body]
-     | [] | [_] | _ :: _ :: _ :: _ -> fail "version 2 should retain both actual response observations");
+     | [] | [_] | _ :: _ :: _ :: _ -> fail "the receipt should retain both actual response observations");
     let wire=Receipt.to_json receipt in
-    let legacy=match wire with
-      | `Assoc fields -> `Assoc (List.filter_map (fun (key,value) ->
-          if key="response_observations" then None
-          else Some (key,if key="version" then `Int 1 else value)) fields)
-      | _ -> fail "original receipt is not an object" in
-    check bool "a version 1 receipt is refused, since no proof holds one" true
-      (Result.is_error (Receipt.of_json legacy));
-    let change_observations f = match wire with
-      | `Assoc fields -> `Assoc (List.map (fun (key,value) ->
-          key,if key="response_observations" then f value else value) fields)
-      | _ -> fail "original receipt is not an object" in
-    let change_first field replacement = change_observations (function
+    let previous=change_field "version" (fun _ -> `Int 2) wire in
+    check bool "a version 2 receipt is refused, since no proof holds one" true
+      (Result.is_error (Receipt.of_json previous));
+    let change_observations index f = change_step index (change_field "observations" f) wire in
+    let observations_of position = match List.nth Yojson.Safe.Util.(wire |> member "steps" |> to_list) position with
+      | `List [_;payload] -> Yojson.Safe.Util.member "observations" payload
+      | _ -> fail "a step is its constructor and its payload" in
+    let change_first field replacement = change_observations 0 (function
       | `List (`Assoc first::rest) -> `List (`Assoc (List.map (fun (key,value) ->
           key,if key=field then replacement else value) first)::rest)
       | _ -> fail "actual observations are missing") in
-    let remove_first_body=change_observations (function
+    let remove_first_body=change_observations 0 (function
       | `List (`Assoc first::rest) -> `List (`Assoc (List.map (fun (key,value) ->
           key,if key="body_sha256" || key="lifecycle" then `Null else value) first)::rest)
       | _ -> fail "actual observations are missing") in
-    let reversed=change_observations (function `List observations -> `List (List.rev observations)
-      | _ -> fail "actual observations are missing") in
-    let missing=change_observations (function `List (_::rest) -> `List rest
+    let swapped=wire
+      |> change_step 0 (change_field "observations" (fun _ -> observations_of 1))
+      |> change_step 1 (change_field "observations" (fun _ -> observations_of 0)) in
+    let missing=change_observations 0 (function `List (_::rest) -> `List rest
       | _ -> fail "actual observations are missing") in
     List.iter (fun altered -> check bool "mismatched or missing visit evidence is refused" true
       (Result.is_error (Receipt.of_json altered)))
-      [reversed;missing;remove_first_body;change_first "call_id" (`String "another-call");
+      [swapped;missing;remove_first_body;change_first "call_id" (`String "another-call");
        change_first "body_sha256" (`String (String.make 64 'a'));
        change_first "http_status" (`Int 429);
        change_first "lifecycle" (`List [`String "Observed_status";`List [`String "Queued"]]);
        change_first "lifecycle" (`List [`String "Unreadable_json"]);
        change_first "family" (`List [`String "Other_codec"])];
-    let change_field field transform = function
-      | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,if key=field then transform value else value) fields)
-      | _ -> fail "expected an object in the original receipt" in
-    let first_attempt transform = change_field "http" (change_field "attempts" (function
+    let first_attempt transform = change_step 0 (change_field "flow" (change_field "attempts" (function
       | `List (first::rest) -> `List (transform first::rest)
-      | _ -> fail "original attempts are missing")) in
+      | _ -> fail "original attempts are missing"))) in
     let float_version=change_field "version" (function `Int version -> `Float (float_of_int version)
       | _ -> fail "original version is missing") in
     let float_dispatch=first_attempt (change_field "dispatch_count" (fun _ -> `Float 1.0)) in
@@ -236,21 +254,21 @@ let test_original_response_observations_are_bound_to_each_visit () =
     List.iter (fun original -> List.iter (fun alter ->
       check bool "integer fields refuse integral JSON floats" true (Result.is_error (Receipt.of_json (alter original))))
       [float_version;float_dispatch;float_ordinal]) [wire];
-    let float_observation=change_observations (function
+    let float_observation=change_observations 0 (function
       | `List (first::rest) -> `List (change_field "visit" (change_field "ordinal" (fun _ -> `Float 1.0)) first::rest)
       | _ -> fail "actual observations are missing") in
-    check bool "v2 observation ordinal refuses an integral float" true
+    check bool "an observation ordinal refuses an integral float" true
       (Result.is_error (Receipt.of_json float_observation));
     let erased_success = wire
-      |> change_field "response_observations" (function
-        | `List [first;second] -> `List [first;
-          second |> change_field "http_status" (fun _ -> `Null)
-                 |> change_field "body_sha256" (fun _ -> `Null)
-                 |> change_field "lifecycle" (fun _ -> `Null)]
-        | _ -> fail "actual observations are missing")
-      |> change_field "http" (change_field "attempts" (function
-        | `List [first;second] -> `List [first;change_field "phase" (fun _ -> `List [`String "Wire_started"]) second]
-        | _ -> fail "original attempts are missing")) in
+      |> change_step 1 (change_field "observations" (function
+        | `List [accepted] -> `List [
+          accepted |> change_field "http_status" (fun _ -> `Null)
+                   |> change_field "body_sha256" (fun _ -> `Null)
+                   |> change_field "lifecycle" (fun _ -> `Null)]
+        | _ -> fail "actual observations are missing"))
+      |> change_step 1 (change_field "flow" (change_field "attempts" (function
+        | `List [accepted] -> `List [change_field "phase" (fun _ -> `List [`String "Wire_started"]) accepted]
+        | _ -> fail "original attempts are missing"))) in
     check bool "an accepted visit cannot erase its complete response" true
       (Result.is_error (Receipt.of_json erased_success));
     check int "first provider called once" 1 (F.post_count wrong);
@@ -290,25 +308,16 @@ let test_original_incomplete_responses_body_stays_unobserved () =
        check (option string) "an incomplete body has no complete digest" None observation.body_sha256;
        check bool "an incomplete body has no parsed lifecycle" true (observation.lifecycle=None)
      | [] | _ :: _ :: _ -> fail "expected one incomplete response observation");
-    let unregistered_header=match Receipt.to_json receipt with
-      | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,
-        if key="response_observations" then (match value with
-          | `List [`Assoc observation] -> `List [`Assoc (List.map (fun (key,value) ->
-              key,if key="http_status" then `Int 600 else value) observation)]
-          | _ -> fail "expected one response observation") else value) fields)
-      | _ -> fail "expected original receipt" in
+    let unregistered_header=change_step 0 (change_field "observations" (function
+      | `List [`Assoc observation] -> `List [`Assoc (List.map (fun (key,value) ->
+          key,if key="http_status" then `Int 600 else value) observation)]
+      | _ -> fail "expected one response observation")) (Receipt.to_json receipt) in
     check bool "a body deadline requires its successful response status" true
       (Result.is_error (Receipt.of_json unregistered_header));
-    let terminal_body_deadline=match Receipt.to_json receipt with
-      | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,
-        if key="http" then (match value with
-          | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,
-            if key="attempts" then (match value with
-              | `List [`Assoc attempt] -> `List [`Assoc (List.map (fun (key,value) ->
-                  key,if key="phase" then `List [`String "Terminal"] else value) attempt)]
-              | _ -> fail "expected one response attempt") else value) fields)
-          | _ -> fail "expected HTTP walk") else value) fields)
-      | _ -> fail "expected original receipt" in
+    let terminal_body_deadline=change_step 0 (change_field "flow" (change_field "attempts" (function
+      | `List [`Assoc attempt] -> `List [`Assoc (List.map (fun (key,value) ->
+          key,if key="phase" then `List [`String "Terminal"] else value) attempt)]
+      | _ -> fail "expected one response attempt"))) (Receipt.to_json receipt) in
     check bool "a body deadline cannot be a terminal response" true
       (Result.is_error (Receipt.of_json terminal_body_deadline));
     let module EO=Agent_core.Exact_output in
@@ -339,18 +348,13 @@ let test_an_answer_outside_the_schema_advances () =
      | None -> fail "the second slot's answer must be answered");
     check int "the first slot was asked once" 1 (F.post_count wrong);
     let original=original_receipt ~store "a2" |> Keeper_exact_walk_receipt.to_json in
-    let unsent_accepted=match original with
-      | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,if key="http" then
-          (match value with `Assoc fields -> `Assoc (List.map (fun (key,value) ->
-            key,if key="attempts" then (match value with
-              | `List [first;`Assoc accepted] -> `List [first;`Assoc
-                  (List.map (fun (key,value) -> key,(match key with
-                    | "generation_sent" -> `Bool false | "dispatch_count" -> `Int 0
-                    | "phase" -> `List [`String "Before_wire"] | _ -> value)) accepted)]
-              | _ -> fail "two actual HTTP attempts missing") else value) fields)
-           | _ -> fail "HTTP receipt missing") else value) fields)
-      | _ -> fail "original receipt missing" in
-    check bool "earlier semantic generation cannot authorize an unsent accepted visit" true
+    let unsent_accepted=change_step 1 (change_field "flow" (change_field "attempts" (function
+      | `List [`Assoc accepted] -> `List [`Assoc
+          (List.map (fun (key,value) -> key,(match key with
+            | "generation_sent" -> `Bool false | "dispatch_count" -> `Int 0
+            | "phase" -> `List [`String "Before_wire"] | _ -> value)) accepted)]
+      | _ -> fail "the accepted HTTP attempt is missing"))) original in
+    check bool "an earlier slot's semantic generation cannot authorize an unsent accepted visit" true
       (Result.is_error (Keeper_exact_walk_receipt.of_json unsent_accepted)))
 
 let test_every_answer_outside_the_schema_is_invalid_output () =
@@ -434,10 +438,8 @@ let test_measurement_failure_is_not_a_terminal_input_size_refusal () =
       | Ok (Exact.Completed_original result) -> result.receipt
       | Ok Exact.No_completed_original -> fail "missing original measurement walk"
       | Error detail -> fail detail in
-    check bool "measurement never grants a generation fact" true
-      (Keeper_exact_walk_receipt.generation_dispatch receipt=Agent_core.Exact_output.No_generation_dispatch);
-    check bool "measurement-only candidate rejection cannot authorize unread" true
-      (Keeper_exact_walk_receipt.exhausted_input_refusals receipt=None);
+    check bool "measurement never grants a generation fact or an input refusal" true
+      (Keeper_exact_walk_receipt.http_slot_answers receipt=[]);
     check (list string) "only token measurement was dispatched" ["/v1/messages/count_tokens"] (F.request_paths server))
 
 let test_output_limit_keeps_the_original_cli_tail ~valid () =
@@ -655,8 +657,8 @@ let test_no_wake_before_the_reset_starts_a_call () =
    refused for its account's rest would, minus the call. A walked slot's input
    refusal then cannot end the request, as when the held slot was called and
    answered 429 (test_a_slot_that_may_pass_keeps_the_request_open). The
-   receipt check compares walked candidates in order, so a wrong
-   declared/excluded pair would raise instead of returning. *)
+   receipt checks that its steps cover the walked slots, so a held slot left
+   without its step would raise instead of returning. *)
 let test_a_held_slot_keeps_the_request_open_without_a_call () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
     let held = F.start_server ~sw ~net ~clock (F.Reply_with (fun _ _ -> `Too_many_requests, refusal_body "rate_limit_error")) in
@@ -816,18 +818,24 @@ let test_the_newest_answer_of_a_slot_decides () =
         (run_request ~base_path ~store "skip6");
       check int "the slot is sent the request on the held wake" 3 (F.post_count changing)))
 
-let excluded_http ~store ~attempt_ordinal id =
+let attempt_receipt ~store ~attempt_ordinal id =
   match Eio_unix.run_in_systhread (fun () -> Exact.read_original_execution ~store
     ~declaration_id ~schema ~attempt_ordinal (request id)) with
-  | Ok (Exact.Completed_original result) ->
-    Yojson.Safe.Util.(
-      Keeper_exact_walk_receipt.to_json result.receipt |> member "excluded_http" |> to_list
-      |> List.map to_string)
+  | Ok (Exact.Completed_original result) -> result.receipt
   | Ok Exact.No_completed_original -> fail "the walk left no proof"
   | Error detail -> fail detail
 
+let excluded ~store ~attempt_ordinal id =
+  Yojson.Safe.Util.(
+    Keeper_exact_walk_receipt.to_json (attempt_receipt ~store ~attempt_ordinal id) |> member "excluded" |> to_list
+    |> List.map to_string)
+
+let held_steps receipt =
+  List.filter_map (fun (kind,slot) -> if kind="Held" then Some slot else None) (receipt_steps receipt)
+
 (* A walk that leaves a slot out still runs when a CLI slot can be called. Its
-   receipt records the held slot and the left-out slot as exclusions. *)
+   receipt records the left-out slot as an exclusion and the held slot as a
+   step the walk passed without a call. *)
 let test_a_left_out_slot_is_an_exclusion_in_the_receipt () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
     let held = F.start_server ~sw ~net ~clock too_large in
@@ -846,10 +854,13 @@ let test_a_left_out_slot_is_an_exclusion_in_the_receipt () =
       check bool "the CLI slot answers on the second wake" true
         (answered_by (run_request ~runner ~base_path ~store "skip4") <> None);
       check int "the slot that refused the size is sent the request once" 1 (F.post_count sized);
-      check (list string) "the first walk excludes only the held slot" [ "held" ]
-        (excluded_http ~store ~attempt_ordinal:1 "skip4");
-      check (list string) "the second walk excludes the held slot and the left-out slot" [ "held"; "sized" ]
-        (excluded_http ~store ~attempt_ordinal:2 "skip4")))
+      check (list string) "the first walk excludes nothing" []
+        (excluded ~store ~attempt_ordinal:1 "skip4");
+      check (list string) "the second walk excludes the left-out slot" [ "sized" ]
+        (excluded ~store ~attempt_ordinal:2 "skip4");
+      List.iter (fun attempt_ordinal ->
+        check (list string) "each walk passes the held slot without a call" [ "held" ]
+          (held_steps (attempt_receipt ~store ~attempt_ordinal "skip4"))) [ 1; 2 ]))
 
 (* R4 on a lane that declares HTTP slots only: a slot held by its own
    Retry-After is not called, and with no other slot the lane ends held. *)
@@ -873,11 +884,6 @@ let test_an_http_lane_whose_every_slot_waits_starts_nothing () =
       check int "the held slot is not called" 0 (F.post_count held);
       check (list string) "the host retains one deferral and no Started attempt"
         [ "every_slot_held" ] (attempt_labels ~store "h5")))
-
-let cli_trace receipt field =
-  Yojson.Safe.Util.(
-    Keeper_exact_walk_receipt.to_json receipt |> member "cli" |> member field |> to_list
-    |> List.map to_string)
 
 (* R5 with a held CLI slot behind a walked HTTP slot: the CLI slot is visited
    as Held and never started, and the receipt the host retains keeps that
@@ -909,8 +915,10 @@ let test_a_held_cli_slot_survives_the_retained_receipt () =
        | Exact.Not_final (Exact.Provider_refused (Exact.Provider_unavailable _)) -> ()
        | _ -> fail "a rate-limited HTTP slot beside a held CLI slot must not end the request");
       let receipt = original_receipt ~store "h4" in
-      check (list string) "the held CLI slot is visited" [ F.cli_primary_runtime ] (cli_trace receipt "visited");
-      check (list string) "the held CLI slot is not dispatched" [] (cli_trace receipt "dispatched");
+      check (list string) "the held CLI slot is passed as held" [ F.cli_primary_runtime ] (held_steps receipt);
+      check (list string) "the held CLI slot has no other step" [ F.cli_primary_runtime ]
+        (List.filter_map (fun (_,slot) -> if slot=F.cli_primary_runtime then Some slot else None)
+           (receipt_steps receipt));
       check bool "the next wake reads the retained record and answers" true
         (answered_by (run_request ~runner ~base_path ~store "h4") <> None);
       check (list string) "the held CLI slot is never started" [] !calls;
@@ -1252,27 +1260,33 @@ let test_a_replaced_declaration_stops_a_cli_walk_and_ends_the_request_on_the_nex
     check int "no CLI slot was ever sent to" 0 !calls;
     check int "the guard was asked at the first start, before the slot, and at the second start" 3 !checks)
 
+(* An explicit synthetic CLI walk: [declared] slots with no runtime. *)
+let cli_slot runtime_id = Exact_lane_slots.Cli_slot {runtime_id;runtime=None}
+let synthetic_receipt ~declared walk =
+  Keeper_exact_walk_receipt.of_walk ~callback_error_to_string:Fun.id ~rejection_to_string:Fun.id
+    ~declared:(List.map cli_slot declared) ~excluded:[] walk
+let unknown_runtime runtime_id = Exact_lane_walk.Failed {slot=cli_slot runtime_id;
+  failure=Exact_lane_slots.Cli_failed {runtime_id;failure=Keeper_lane_cli_oneshot.Unknown_runtime {runtime_id}}}
+
 let test_cli_stop_before_dispatch_receipt () =
   let module Receipt = Keeper_exact_walk_receipt in
-  let failed=Keeper_lane_cli_oneshot.Unknown_runtime {runtime_id="unresolved"} in
-  let make ~visited ~dispatched ~stopped =
-    Receipt.make ~declared_http:[] ~excluded_http:[] ~declared_cli:["unresolved";"stopped";"later"]
-      ~http:(Receipt.http_not_started ~detail:"explicit synthetic CLI trace")
-      ~cli:(Receipt.cli ~visited ~dispatched ~failures:[failed] ~result:(Receipt.Stopped_before_dispatch stopped)) in
-  (match make ~visited:["unresolved";"stopped"] ~dispatched:[] ~stopped:"stopped" with
+  let stopped=Exact_lane_walk.Stopped {slot=cli_slot "stopped";
+    stop=Exact_lane_slots.Record_failed "explicit synthetic guard refusal";passed=[unknown_runtime "unresolved"]} in
+  (match synthetic_receipt ~declared:["unresolved";"stopped";"later"] stopped with
    | Error detail -> fail detail
    | Ok receipt ->
      check bool "a stop before dispatch survives its strict encoding" true
        (match Receipt.of_json (Receipt.to_json receipt) with
         | Ok decoded -> Yojson.Safe.equal (Receipt.to_json decoded) (Receipt.to_json receipt)
         | Error _ -> false);
-     check (option string) "a stop names no answering slot" None (Receipt.answered_slot receipt));
-  check bool "the stopped slot was not sent to" true
-    (Result.is_error (make ~visited:["unresolved";"stopped"] ~dispatched:["stopped"] ~stopped:"stopped"));
-  check bool "no slot is visited after the stop" true
-    (Result.is_error (make ~visited:["unresolved";"stopped";"later"] ~dispatched:[] ~stopped:"stopped"));
-  check bool "the stopped slot is itself a visit" true
-    (Result.is_error (make ~visited:["unresolved"] ~dispatched:[] ~stopped:"stopped"))
+     check (option string) "a stop names no answering slot" None (Receipt.answered_slot receipt);
+     check (list string) "the stopped slot has no step" ["unresolved"]
+       (List.map snd (receipt_steps receipt));
+     let sent_to_stopped=change_field "steps" (function
+       | `List steps -> `List (steps@[`List [`String "Cli_failed";
+           `Assoc ["runtime_id",`String "stopped";"cause",`List [`String "Invalid_json_answer"]]]])
+       | _ -> fail "the receipt has no steps") (Receipt.to_json receipt) in
+     check bool "the stopped slot was not sent to" true (Result.is_error (Receipt.of_json sent_to_stopped)))
 
 let test_worker_names_do_not_grant_background () =
   with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
@@ -1294,49 +1308,25 @@ let test_original_mixed_failure_proof () =
     ignore (run_request ~base_path ~store "mixed-original");
     let reopened=Lane_addon_store.create ~root:(Lane_addon_store.root store) in
     let receipt=original_receipt ~store:reopened "mixed-original" in
-    let evidence=Keeper_exact_walk_receipt.failure_evidence receipt in
-    check bool "the original named capacity survives the quota" true evidence.named_input_capacity;
-    check bool "quota still vetoes recursive whole-input partition" true evidence.size_independent_execution_failure;
-    check bool "the separate actually exhausted API-only proof retains named causes" true
-      (Keeper_exact_walk_receipt.exhausted_input_refusals receipt=Some [Keeper_exact_input_refusal.Request_body_refused]);
+    check bool "each slot's own answer to the request survives the reopen" true
+      (List.map (fun ((slot : Keeper_exact_walk_receipt.http_slot),answer) -> slot.slot_id,answer)
+         (Keeper_exact_walk_receipt.http_slot_answers receipt)
+       = ["size",Keeper_exact_walk_receipt.Input_size_refused;"quota",Keeper_exact_walk_receipt.Other_answer]);
     let wire=Keeper_exact_walk_receipt.to_json receipt in
-    let missing_advance=match wire with
-      | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,if key="http" then
-          (match value with `Assoc fields -> `Assoc (List.map (fun (key,value) ->
-            key,if key="advances" then `List [] else value) fields) | _ -> fail "http object") else value) fields)
-      | _ -> fail "receipt object" in
+    let missing_step=change_field "steps" (function `List (_::rest) -> `List rest
+      | _ -> fail "the receipt has no steps") wire in
     check bool "a missing actual predecessor outcome cannot become exhaustion" true
-      (Result.is_error (Keeper_exact_walk_receipt.of_json missing_advance));
+      (Result.is_error (Keeper_exact_walk_receipt.of_json missing_step));
     List.iter (fun (field,replacement) ->
-      let contradictory=match wire with
-        | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,if key="http" then
-            (match value with `Assoc fields -> `Assoc (List.map (fun (key,value) ->
-              key,if key="attempts" then (match value with
-                | `List (`Assoc attempt::rest) -> `List (`Assoc
-                    (List.map (fun (key,value) -> key,if key=field then replacement else value) attempt)::rest)
-                | _ -> fail "missing real generation attempt") else value) fields)
-             | _ -> fail "http object") else value) fields)
-        | _ -> fail "receipt object" in
+      let contradictory=change_step 0 (change_field "flow" (change_field "attempts" (function
+        | `List (`Assoc attempt::rest) -> `List (`Assoc
+            (List.map (fun (key,value) -> key,if key=field then replacement else value) attempt)::rest)
+        | _ -> fail "missing real generation attempt"))) wire in
       check bool "a contradictory original generation state refuses" true
         (Result.is_error (Keeper_exact_walk_receipt.of_json contradictory)))
       ["dispatch_count",`Int 0;"phase",`List [`String "Fresh"];"generation_sent",`Bool false];
     check int "receipt consumption did not replay size provider" 1 (F.post_count size);
     check int "receipt consumption did not replay quota provider" 1 (F.post_count quota))
-
-let test_semantic_failure_veto_survives_capacity () =
-  with_case (fun ~sw ~net ~clock ~base_path ~store ->
-    let invalid=F.start_server ~sw ~net ~clock (F.Reply (F.openai_response (`Assoc ["wrong",`String "value"]))) in
-    let size=F.start_server ~sw ~net ~clock (F.Reply_with (fun _ _ ->
-      `Request_entity_too_large,refusal_body "invalid_request_error")) in
-    publish ~base_path [{F.id="semantic";base_url=invalid.base_url};{F.id="size";base_url=size.base_url}];
-    ignore (run_request ~base_path ~store "semantic-size-original");
-    let receipt=original_receipt ~store "semantic-size-original" in
-    let evidence=Keeper_exact_walk_receipt.failure_evidence receipt in
-    check bool "an earlier actual domain rejection remains an invalid-output veto" true evidence.invalid_output;
-    check bool "that veto prevents partitioning despite later named capacity" false
-      (Keeper_exact_walk_failure.refuses_input_capacity evidence);
-    check bool "semantic moves outside advances still disqualify unread authority" true
-      (Keeper_exact_walk_receipt.exhausted_input_refusals receipt=None))
 
 let test_original_cli_prior_failure_proof () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
@@ -1355,50 +1345,34 @@ let test_original_cli_prior_failure_proof () =
       (Keeper_exact_walk_receipt.answered_slot receipt);
     check (list string) "actual official-client visits retain failed predecessor" [F.cli_primary_runtime;F.cli_secondary_runtime]
       (List.rev !calls);
-    check bool "the failed earlier CLI JSON remains visible after success" true
-      (Keeper_exact_walk_receipt.failure_evidence receipt).invalid_output;
-    let wire=Keeper_exact_walk_receipt.to_json receipt in
-    List.iter (fun field ->
-      let reversed=match wire with
-        | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,if key="cli" then
-            (match value with `Assoc fields -> `Assoc (List.map (fun (key,value) ->
-              key,if key=field then (match value with `List values -> `List (List.rev values)
-                | _ -> fail "CLI ordered trace missing") else value) fields)
-             | _ -> fail "CLI object missing") else value) fields)
-        | _ -> fail "original receipt object missing" in
-      check bool "reversed original CLI visit or dispatch prefix refuses" true
-        (Result.is_error (Keeper_exact_walk_receipt.of_json reversed))) ["visited";"dispatched"];
-    check bool "declared CLI participation never becomes API-only unread authority" true
-      (Keeper_exact_walk_receipt.exhausted_input_refusals receipt=None))
+    check (list (pair string string)) "the failed earlier CLI JSON remains a step after success"
+      ["Http_flow","size";"Cli_failed",F.cli_primary_runtime;"Cli_answered",F.cli_secondary_runtime]
+      (receipt_steps receipt);
+    let reversed=change_field "steps" (function `List steps -> `List (List.rev steps)
+      | _ -> fail "the receipt has no steps") (Keeper_exact_walk_receipt.to_json receipt) in
+    check bool "reversed original steps refuse" true
+      (Result.is_error (Keeper_exact_walk_receipt.of_json reversed)))
 
 let test_original_undispatched_cli_visit_order () =
   let module Receipt = Keeper_exact_walk_receipt in
-  let failures=List.map (fun runtime_id -> Keeper_lane_cli_oneshot.Unknown_runtime {runtime_id})
-    ["unresolved-b";"unresolved-a"] in
-  let cli=Receipt.cli ~visited:["unresolved-b";"unresolved-a"] ~dispatched:[]
-    ~failures ~result:Receipt.Exhausted in
-  let original=match Receipt.make ~declared_http:[] ~excluded_http:[]
-      ~declared_cli:["unresolved-a";"unresolved-b"]
-      ~http:(Receipt.http_not_started ~detail:"explicit synthetic CLI trace") ~cli with
+  let original=match synthetic_receipt ~declared:["unresolved-a";"unresolved-b"]
+      (Exact_lane_walk.Exhausted {passed=[unknown_runtime "unresolved-b";unknown_runtime "unresolved-a"];
+        standing=Exact_lane_walk.Not_every_slot_resting}) with
     | Ok receipt -> receipt | Error detail -> fail detail in
   check bool "actual visits may differ from configured order without inventing dispatch" true
     (Result.is_ok (Receipt.of_json (Receipt.to_json original)));
-  let reversed=match Receipt.to_json original with
-    | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,if key="cli" then
-        (match value with `Assoc fields -> `Assoc (List.map (fun (key,value) ->
-          key,if key="failures" then (match value with `List values -> `List (List.rev values)
-            | _ -> fail "CLI failures missing") else value) fields)
-         | _ -> fail "CLI object missing") else value) fields)
-    | _ -> fail "original receipt missing" in
-  check bool "an exhausted declaration set cannot hide reordered original failures" true
-    (Result.is_error (Receipt.of_json reversed))
+  check (list string) "the steps keep the actual order" ["unresolved-b";"unresolved-a"]
+    (List.map snd (receipt_steps original));
+  let missing=change_field "steps" (function `List (_::rest) -> `List rest
+    | _ -> fail "the receipt has no steps") (Receipt.to_json original) in
+  check bool "an exhausted walk cannot hide a declared slot" true
+    (Result.is_error (Receipt.of_json missing))
 
 let () =
   run "lane add-on exact runner"
     [ ( "runner"
       , [ test_case "undispatched CLI failures preserve actual order" `Quick test_original_undispatched_cli_visit_order
         ; test_case "actual mixed failure proof survives Store reopen" `Quick test_original_mixed_failure_proof
-        ; test_case "actual semantic predecessor veto survives capacity" `Quick test_semantic_failure_veto_survives_capacity
         ; test_case "actual CLI success retains prior failure" `Quick test_original_cli_prior_failure_proof
         ; test_case "queued generation rechecks execution authority after permit" `Quick
             (test_http_flow_preserves_host_admission_class ~revoke_while_queued:true Agent_core.Llm_provider.Admission_class.Background)
@@ -1406,7 +1380,7 @@ let () =
         ; test_case "a CLI authority veto sends nothing and leaves the request open" `Quick test_cli_dispatch_veto_never_advances
         ; test_case "a replaced declaration stops a CLI walk and ends the request on the next run" `Quick
             test_a_replaced_declaration_stops_a_cli_walk_and_ends_the_request_on_the_next_run
-        ; test_case "a CLI stop before dispatch keeps its visit order" `Quick test_cli_stop_before_dispatch_receipt
+        ; test_case "a CLI stop before dispatch leaves the stopped slot without a step" `Quick test_cli_stop_before_dispatch_receipt
         ; test_case "an answer that matches the schema is answered" `Quick test_an_answer_that_matches_the_schema_is_answered
         ; test_case "original response observations follow each visit" `Quick test_original_response_observations_are_bound_to_each_visit
         ; test_case "original Responses parse failure keeps wire status" `Quick test_original_responses_parse_failure_keeps_wire_status

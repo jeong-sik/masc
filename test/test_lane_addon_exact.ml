@@ -4,18 +4,24 @@ open Alcotest
 module Exact = Masc.Lane_addon_exact
 
 (* These fixtures exercise host publication, not real provider capture. Their
-   explicit synthetic CLI success never claims API-only failure coverage. *)
+   explicit synthetic CLI walk never claims API-only failure coverage. *)
+let synthetic_cli_receipt ~slot output =
+  let module Slots = Masc.Exact_lane_slots in
+  let cli = Slots.Cli_slot {runtime_id = slot; runtime = None} in
+  Masc.Keeper_exact_walk_receipt.of_walk ~callback_error_to_string:Fun.id ~rejection_to_string:Fun.id
+    ~declared:[cli] ~excluded:[]
+    (Masc.Exact_lane_walk.Answered {slot = cli; value = Slots.Cli_answered {runtime_id = slot; accepted = output}; passed = []})
 let executed outcome =
-  let module Receipt = Masc.Keeper_exact_walk_receipt in
-  let declared_cli, dispatched, result = match outcome with
-    | Exact.Call_ended (Exact.Answered {slot; _}) -> [slot], [slot], Receipt.Answered slot
+  let receipt = match outcome with
+    | Exact.Call_ended (Exact.Answered {slot; output; _}) -> synthetic_cli_receipt ~slot output
     | Exact.Call_ended (Exact.Invalid_output _ | Exact.Input_refused _ | Exact.Output_limit_reached _)
-    | Exact.Call_refused _ -> [], [], Receipt.Not_reached in
-  let receipt = match Receipt.make ~declared_http:[] ~excluded_http:[] ~declared_cli
-      ~http:(Receipt.http_not_started ~detail:"synthetic host publication fixture")
-      ~cli:(Receipt.cli ~visited:dispatched ~dispatched ~failures:[] ~result) with
-    | Ok receipt -> receipt | Error detail -> Alcotest.fail detail in
-  {Exact.outcome; receipt}
+    | Exact.Call_refused _ ->
+      Masc.Keeper_exact_walk_receipt.of_walk ~callback_error_to_string:Fun.id ~rejection_to_string:Fun.id
+        ~declared:[] ~excluded:[]
+        (Masc.Exact_lane_walk.Exhausted {passed = []; standing = Masc.Exact_lane_walk.Not_every_slot_resting}) in
+  match receipt with
+  | Ok receipt -> {Exact.outcome; receipt}
+  | Error detail -> Alcotest.fail detail
 module Store = Masc.Lane_addon_store
 module Types = Masc.Lane_addon_types
 
@@ -447,9 +453,7 @@ let test_v2_proof_recovers_lost_outcome_publication () =
         incr sent;
         Unix.chmod directory 0o500;
         let output=require (validate question) in
-        let cli=Receipt.cli ~visited:["s"] ~dispatched:["s"] ~failures:[] ~result:(Receipt.Answered "s") in
-        let receipt=require (Receipt.make ~declared_http:[] ~excluded_http:[] ~declared_cli:["s"]
-          ~http:(Receipt.http_not_started ~detail:"synthetic host publication fixture") ~cli) in
+        let receipt=require (synthetic_cli_receipt ~slot:"s" output) in
         {Exact.outcome=Exact.Call_ended (Exact.Answered {output;slot="s";usage=None});receipt}) in
     let result=Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:locking original in
     Unix.chmod directory 0o700;

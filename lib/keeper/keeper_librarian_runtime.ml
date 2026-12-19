@@ -348,9 +348,6 @@ let no_callback_error_to_string : no_callback_error -> string = function
 ;;
 
 let exact_execution_error
-      ~declared_http
-      ~excluded_http
-      ~declared_cli
       ~semantic_rejections
       (error : no_callback_error Exact_output.flow_execution_error)
   =
@@ -360,18 +357,8 @@ let exact_execution_error
       ~rejection_to_string:Keeper_librarian.parse_error_to_string
       (Exact_output.Flow_execution_terminal { cause = error; prior_rejections = semantic_rejections })
   in
-  let cli =
-    Keeper_exact_walk_receipt.cli ~visited:[] ~dispatched:[] ~failures:[] ~result:Not_reached
-  in
-  let receipt =
-    match
-      Keeper_exact_walk_receipt.make ~declared_http ~excluded_http ~declared_cli ~http ~cli
-    with
-    | Ok receipt -> receipt
-    | Error detail -> invalid_arg ("invalid Librarian walk: " ^ detail)
-  in
   let outward_effect =
-    match Keeper_exact_walk_receipt.generation_dispatch receipt with
+    match Keeper_exact_walk_receipt.http_generation_dispatch http with
     | Exact_output.No_generation_dispatch -> No_outward_effect
     | Generation_dispatch_started -> Outward_effect_started
   in
@@ -382,7 +369,7 @@ let exact_execution_error
       error
   in
   { outward_effect
-  ; failure_evidence = Keeper_exact_walk_receipt.failure_evidence receipt
+  ; failure_evidence = Keeper_exact_walk_receipt.http_failure_evidence http
   ; detail
   }
 ;;
@@ -465,7 +452,6 @@ let with_cli_failure prior_error = function
 
 let execute_callable
       ~selected_slots
-      ~held_ids
       ~cli_slots
       ~requirement
       ~validate
@@ -546,22 +532,10 @@ let execute_callable
            | None -> ());
           Ok (success.accepted, Api_slot selected_slot)
         | Error (Exact_output.Flow_execution_terminal { cause; prior_rejections }) ->
-          let declared_http =
-            List.map
-              (fun (slot : Runtime_exact_output_registry.selected_slot) -> slot.slot_id)
-              selected_slots
-            @ held_ids
-          in
-          let excluded_http =
-            List.map (fun (slot : slot_refusal) -> slot.slot_id) preflight.unusable @ held_ids
-          in
           let terminal () =
             Error
               (Exact_execution_failed
                  (exact_execution_error
-                    ~declared_http
-                    ~excluded_http
-                    ~declared_cli:cli_slots
                     ~semantic_rejections:prior_rejections
                     cause))
           in
@@ -578,9 +552,6 @@ let execute_callable
                   (with_cli_failure
                      (Exact_execution_failed
                         (exact_execution_error
-                           ~declared_http
-                           ~excluded_http
-                           ~declared_cli:cli_slots
                            ~semantic_rejections:prior_rejections
                            cause))
                      cli_failure))
@@ -617,11 +588,8 @@ let execute_answer
       ?usage_observer
       ()
   =
-  let held_ids =
-    List.map (fun (held : Runtime_exact_lane_backpressure.held_slot) -> held.slot_id) held_http
-  in
   let callable () =
-    execute_callable ~selected_slots ~held_ids ~cli_slots ~requirement ~validate ?cli_runner ~clock
+    execute_callable ~selected_slots ~cli_slots ~requirement ~validate ?cli_runner ~clock
       ~net ~base_path ~keeper_id ~messages ?usage_observer ()
   in
   match held_http with

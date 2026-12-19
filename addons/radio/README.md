@@ -424,8 +424,10 @@ playback.
 
 The YouTube player sits below the listening controls. It can start automatically
 when the tab is visible and more than half the player is in view. In the
-background, **Automatic** can go straight to another connected copy or a
-station feature authorized for this song. A request restricted to the original
+background, the receiver can go straight to another connected copy or a
+station feature authorized for this song. This applies to every player choice
+except YouTube, including when the service you picked cannot play the song.
+A request restricted to the original
 recording keeps that restriction. If you picked YouTube, bring the player into
 view. After a tab switch the receiver checks the current broadcast position,
 lets an authorized feature finish, and can join the song if it is still on air.

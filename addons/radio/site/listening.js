@@ -317,8 +317,10 @@
     return choices.concat(short);
   }
 
+  // Only a listener who chose YouTube waits for the frame. For any other
+  // choice the video is a stand-in for a recording that service lacks.
   function skipVideo(ready) {
-    return preferred === "auto" && !ready.pausedRoute && ready.videoVisible?.() === false;
+    return preferred !== "youtube" && !ready.pausedRoute && ready.videoVisible?.() === false;
   }
 
   function options(seg, ready) {

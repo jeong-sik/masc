@@ -220,7 +220,12 @@ async function readPage(after, limit) {
   const page = /** @type {FramePage} */ (await answerTo(framesPath(after, limit, CAMPAIGN)))
   unopened = page.unopened
   edition ??= page.edition
-  if (page.edition !== edition) return null
+  if (page.edition !== edition) {
+    // An ended campaign's page follows no stream to name the new edition: the worker started again,
+    // maybe with another package, and the page loads anew.
+    if (CAMPAIGN !== null) window.location.reload()
+    return null
+  }
   for (const frame of page.frames) frames.set(frame.seq, frame)
   return page.total
 }
@@ -621,7 +626,8 @@ function render() {
   const written = frame === undefined ? '' : ` · ${clock(frame.at)}`
   where.textContent = empty ? '' : `${said.frame} ${state.at} / ${state.total}${written}`
   buttons.live.textContent = `● ${said.live}`
-  document.body.dataset.mode = state.mode
+  // An ended campaign's page has no live frames to follow.
+  document.body.dataset.mode = CAMPAIGN === null ? state.mode : 'replay'
   // Live is said by the button; the line under the deck says anything else.
   status.textContent = problem !== null ? problem
     : !connected ? said.reconnecting
@@ -675,6 +681,8 @@ function follow() {
       reading.clear()
     }
     edition = named.edition
+    // A new edition is a campaign opened or a worker started again: the list may have changed.
+    void listCampaigns()
     shown = -1
     move(rebased(state, named.total))
   })
@@ -764,16 +772,22 @@ let current = null
 async function listCampaigns() {
   try {
     const { limit } = await readLayout()
-    const listed = /** @type {Listing} */ (await answerTo(`/api/campaigns?after=0&limit=${limit}`))
+    let listed = /** @type {Listing} */ (await answerTo(`/api/campaigns?after=0&limit=${limit}`))
+    const campaigns = [...listed.campaigns]
+    // The list comes a page at a time, the last campaign first.
+    while (listed.campaigns.length > 0 && campaigns.length < listed.total) {
+      listed = /** @type {Listing} */ (await answerTo(`/api/campaigns?after=${campaigns.length}&limit=${limit}`))
+      campaigns.push(...listed.campaigns)
+    }
     current = listed.current
     if (CAMPAIGN !== null && CAMPAIGN === current) {
       window.location.replace('/')
       return
     }
     const showing = CAMPAIGN ?? current
-    picker.replaceChildren(...listed.campaigns.map((campaign) =>
+    picker.replaceChildren(...campaigns.map((campaign) =>
       new Option(campaign.label, String(campaign.number), false, campaign.number === showing)))
-    picker.hidden = listed.campaigns.length === 0
+    picker.hidden = campaigns.length === 0
   } catch (error) {
     misread = error instanceof Error ? error.message : String(error)
     render()

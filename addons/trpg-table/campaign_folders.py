@@ -57,7 +57,9 @@ class Campaigns:
     counted once and its lines are let go."""
 
     def __init__(self, state: Path):
-        self.root = state / FOLDER / CAMPAIGNS
+        # The Add-on's folder, which holds the campaign folders and the design log.
+        self.folder = state / FOLDER
+        self.root = self.folder / CAMPAIGNS
         self._logs: dict[int, Log] = {}
         # The tally and ending of each campaign below the highest.
         self._closed: dict[int, tuple[Tally, Ending]] = {}

@@ -64,6 +64,20 @@ type row =
   ; result_bytes : int option
   ; truncated_to : int option
   ; file_target : file_target option
+  ; record_kind : Keeper_tool_call_log.record_kind
+        (** What the row records. Only [Tool_call] is a call; a
+            [Composition_run] sums calls already in the log, and a
+            [Lifecycle_event] is a step inside one. A row with no
+            [record_kind] is a [Tool_call], as {!Keeper_tool_call_log.log_call}
+            writes by default. *)
+  ; turn_ref : Ids.Turn_ref.t option
+        (** The Keeper turn that made the call: the row's [trace_id] and
+            [keeper_turn_id], read by
+            {!Keeper_tool_call_log_context.turn_ref_of_ids}, the pair the turn
+            log names a turn by. *)
+  ; input_fingerprint : string option
+        (** The ledger's digest of the call's input. Two calls with the same
+            tool and digest sent the same input. *)
   }
 
 val row_of_json : Yojson.Safe.t -> (row, string) result
@@ -113,6 +127,19 @@ type page =
 val read_page :
   config:Workspace.config -> keeper_name:string -> limit:int -> (page, error) result
 (** The [limit] most recent rows of one Keeper. [limit] is not clamped here. *)
+
+type window =
+  { entries : row list  (** Oldest first, every record kind. *)
+  ; truncated : bool  (** The window held more than [limit] rows; the oldest were left out. *)
+  ; ledger_from : float option
+        (** The oldest row the ledger still holds for any Keeper. *)
+  }
+
+val read_between :
+  keeper_name:string -> from:float -> until:float -> limit:int -> (window, error) result
+(** One Keeper's rows with [ts] in [[from, until)], decoded like
+    {!read_page}: an unreadable row fails the read with [Row_unreadable]. A
+    window that ends before it starts is [Invalid_request]. *)
 
 val default_limit : int
 (** The rows [read_page] is asked for when the caller names no limit. *)

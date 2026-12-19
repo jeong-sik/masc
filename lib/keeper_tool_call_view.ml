@@ -69,6 +69,9 @@ type row =
   ; result_bytes : int option
   ; truncated_to : int option
   ; file_target : file_target option
+  ; record_kind : Keeper_tool_call_log.record_kind
+  ; turn_ref : Ids.Turn_ref.t option
+  ; input_fingerprint : string option
   }
 
 (* A key that is absent and a key that is null say the same thing. *)
@@ -154,6 +157,16 @@ let file_target_field json =
   | Some _ -> wrong_type "file_target" "an object"
 ;;
 
+let record_kind_field json =
+  match member "record_kind" json with
+  | None -> Ok Keeper_tool_call_log.Tool_call
+  | Some (`String name) ->
+    (match Keeper_tool_call_log.record_kind_of_string name with
+     | Some kind -> Ok kind
+     | None -> Error (Printf.sprintf "record_kind %S is not a record kind" name))
+  | Some _ -> wrong_type "record_kind" "a string"
+;;
+
 let row_of_json json =
   match json with
   | `Assoc _ ->
@@ -173,6 +186,11 @@ let row_of_json json =
     let* result_bytes = int_opt "result_bytes" json in
     let* truncated_to = int_opt "truncated_to" json in
     let* file_target = file_target_field json in
+    let* record_kind = record_kind_field json in
+    let* trace_id = string_opt "trace_id" json in
+    let* keeper_turn_id = int_opt "keeper_turn_id" json in
+    let* input_fingerprint = string_opt "input_fingerprint" json in
+    let turn_ref = Keeper_tool_call_log_context.turn_ref_of_ids ~trace_id ~keeper_turn_id in
     let input_json =
       match member "input" json with
       | None -> "null"
@@ -202,6 +220,9 @@ let row_of_json json =
       ; result_bytes
       ; truncated_to
       ; file_target
+      ; record_kind
+      ; turn_ref
+      ; input_fingerprint
       }
   | _ -> Error "a tool call row must be a JSON object"
 ;;
@@ -310,6 +331,22 @@ let read_page ~config ~keeper_name ~limit =
         entries
     in
     Ok { keeper = keeper_name; count = List.length rows; status; rows }
+;;
+
+type window =
+  { entries : row list
+  ; truncated : bool
+  ; ledger_from : float option
+  }
+
+let read_between ~keeper_name ~from ~until ~limit =
+  if until < from then Error (Invalid_request "the window ends before it starts")
+  else
+    match Keeper_tool_call_log.read_between ~keeper_name ~from ~until ~limit () with
+    | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error (Store_unavailable detail)
+    | Ok { Keeper_tool_call_index.entries; truncated; ledger_from } ->
+      let* entries = rows_of_entries (List.map Keeper_tool_definition_source.annotate_row entries) in
+      Ok { entries; truncated; ledger_from }
 ;;
 
 let default_limit = 50

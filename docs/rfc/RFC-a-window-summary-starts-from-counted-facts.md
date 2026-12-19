@@ -58,7 +58,7 @@ Keeper 가 이 사실을 읽고 글로 정리하는 일은 다음 RFC 로 넘긴
 | 재료 | 위치 | 이 RFC 에서 |
 |---|---|---|
 | 도구 호출 원장의 색인 | `lib/keeper_tool_call_index/keeper_tool_call_index.ml:19-36`. `rows` 표에 `ts`, `keeper_name` 이 있고 `(keeper_name, ts)`, `(ts)` 색인이 있다 | 기간 읽기를 여기에 더한다. 지금 읽기는 최근 N개(`recent_rows`)와 실행 id 뿐이다 |
-| 도구 호출 행 디코더 | `lib/keeper_tool_call_view.mli` 의 `row`. 실패 분류는 닫힌 타입 `failure_class`(`:25`) | `keeper_turn_id`, `input_fingerprint` 를 같은 디코더에 더한다. 두 번째 디코더는 만들지 않는다 |
+| 도구 호출 행 디코더 | `lib/keeper_tool_call_view.mli` 의 `row`. 실패 분류는 닫힌 타입 `failure_class`(`:25`) | `turn_ref`(행의 `trace_id` 와 `keeper_turn_id`)와 `input_fingerprint` 를 같은 디코더에 더한다. 두 번째 디코더는 만들지 않는다 |
 | 턴 로그 | `lib/keeper/keeper_turn_log.mli:174-205`. `Opened { at; turn_ref; … }`, `Closed { turn; at; outcome; … }`. `outcome` 은 닫힌 타입(`:57`) | 턴의 시작 시각과 끝난 모습을 여기서 읽는다. 짐작하지 않는다 |
 | 기다리는 일 | `Server_keeper_waiting_inventory.keeper_summary_for_keeper` (GraphQL `keeperWaitingInventory`, `lib/graphql_api.ml:18740`) | 사람이 답할 Ask·승인 |
 
@@ -88,14 +88,17 @@ val rows_between :
   (window, string) result
 
 type window = {
-  rows : Yojson.Safe.t list;   (* ts 순. recent_rows 처럼 원장에서 다시 읽어 확인한 행 *)
+  entries : Yojson.Safe.t list;   (* ts 순. recent_rows 처럼 원장에서 다시 읽어 확인한 행 *)
   truncated : bool;            (* limit 에 걸렸다 *)
-  ledger_from : float option;  (* 디스크에 남은 가장 오래된 날의 시작. from 보다 늦으면 기간 앞부분이 없다 *)
+  ledger_from : float option;  (* 색인에 남은 가장 오래된 행의 ts. from 보다 늦으면 그 앞은 셀 것이 없다 *)
 }
 ```
 
 - `ts >= from && ts < until` 를 `(keeper_name, ts)` 색인으로 고른다. 날짜 파일 전체를 읽지 않는다.
-- 행은 `Keeper_tool_call_view.row` 하나로 디코드한다. 읽지 못한 행은 버리지 않고 개수로 센다.
+- 행은 `Keeper_tool_call_view.row` 하나로 디코드한다. 색인에 든 행을 디코드하지 못하면 타임라인처럼 `Row_unreadable` 로 실패한다. 건너뛰고 세면 빠진 숫자가 맞는 숫자처럼 보인다.
+- 색인에 들지 못한 줄(JSON 이 아닌 줄, `keeper`·`ts` 가 없는 줄)은 이 읽기로 셀 수 없다. 색인을 만들 때 그런 줄을 건너뛰기 때문이다.
+- `Tool_call` 행만 호출로 센다. `Composition_run` 은 이미 센 호출을 모은 행이고, `Lifecycle_event` 는 호출 안의 한 걸음이다.
+- `ledger_from` 은 날짜 파일 이름에서 날짜를 읽지 않고 색인의 `MIN(ts)` 로 정한다. 보존 기간은 날짜 파일을 통째로 지우므로 이 값보다 앞은 남아 있지 않다.
 - `limit` 은 `config/runtime.toml` 의 `[activity_summary]` 에 둔다.
 
 ### 3.2 요약 사실
@@ -136,7 +139,6 @@ type summary = {
   attention : attention list;       (* 호출 수가 많은 순 *)
   truncated : bool;
   ledger_from : float option;
-  unreadable_rows : int;
 }
 ```
 
@@ -168,7 +170,7 @@ type summary = {
 
 | 단계 | PR | 확인 |
 |---|---|---|
-| 1 | `rows_between`, `Keeper_tool_call_view.row` 에 두 필드 | 고정 원장 조각 시험: 기간 경계, limit, 읽지 못한 행 수, 앞부분 없는 기간 |
+| 1 | `rows_between`, `Keeper_tool_call_view.row` 에 두 필드 | 고정 원장 조각 시험: 기간 경계, limit, 읽지 못한 행은 실패, 빈 원장의 `ledger_from` |
 | 2 | `Activity_summary` 와 REST | 고정 원장·턴 로그 조각 시험: 반복(기간 첫 턴 포함), 다시 만든 Keeper, 열린 턴, 로그에 없는 턴 |
 | 3 | 대시보드 「요약」 세 칸 | 묶음 → 화면 시험, 1440·390 폭 화면 확인 |
 
@@ -195,4 +197,4 @@ type summary = {
 
 1. provider 를 원장 행에 쓸지. 지금은 화면이 도구 이름 앞부분을 연결과 맞춰 붙이고, 연결을 떼면 옛 행은 이름표를 잃는다. 쓸 때 적으면 이 맞춤이 사라진다.
 2. 「사람이 할 일」에 끝까지 가지 못한 턴도 넣을지. 지금은 기다리는 Ask·승인만 넣는다.
-3. 운영 원장은 하루 파일이 크다(`lib/keeper_tool_call_log.mli:549-551`, 24시간 242MB 측정). 색인으로 고른 행만 다시 읽으므로 기간이 짧으면 작다. 「오늘」 같은 긴 기간에서 실제로 걸리는 시간은 단계 1 에서 잰다.
+3. 운영 원장은 하루 파일이 크다(`lib/keeper_tool_call_log.mli:560-562`, 24시간 242MB 측정). 색인으로 고른 행만 다시 읽으므로 기간이 짧으면 작다. 「오늘」 같은 긴 기간에서 실제로 걸리는 시간은 단계 1 에서 잰다.

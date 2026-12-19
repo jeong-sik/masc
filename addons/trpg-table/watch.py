@@ -20,6 +20,7 @@ after."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -32,11 +33,13 @@ from urllib.parse import parse_qsl, urlsplit
 
 from designs import Designs, ProposalId
 from frames import UNOPENED, Frames, Listed, Missing, Page, Readable, Unreadable
-from projection import row
+from projection import WIDEST_TIME, row
 from screen import layout, next_designs, opened_from, picked
 from tally import tally_to_json
 
 HOST = "127.0.0.1"
+# The largest TCP port, and so the longest a port is in the screen's row.
+PORT_MOST = 65535
 LANE = "trpg/screen"
 SITE = Path(__file__).resolve().parent / "screen"
 PAGES = {"/": ("index.html", "text/html; charset=utf-8"),
@@ -75,9 +78,36 @@ class Serving:
     url: str
 
 
+class Why(StrEnum):
+    """Why the screen is not served."""
+
+    WAITING = "waiting"
+    PORT_TAKEN = "port_taken"
+    PAGE_UNREAD = "page_unread"
+    PAGE_UNNAMED = "page_unnamed"
+
+
 @dataclass(frozen=True, slots=True)
 class Unavailable:
-    reason: str
+    """The screen is not served, for [why]. [said] is what the system said
+    of it: it goes to stderr and into no reply, so the screen's row is one
+    of a few sentences and the replies can be measured with the widest."""
+
+    why: Why
+    said: str
+
+
+def sentence(why: Why, port: int) -> str:
+    """Why the screen is not served at [port], as its row says it."""
+    match why:
+        case Why.WAITING:
+            return f"the screen has not taken port {port} yet"
+        case Why.PORT_TAKEN:
+            return f"the screen cannot take port {port} on {HOST}"
+        case Why.PAGE_UNREAD:
+            return "the screen cannot read its page"
+        case Why.PAGE_UNNAMED:
+            return "the screen's index.html does not hold one slot for its name"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +129,7 @@ def read_site(site: Path = SITE, limit: int = PAGE_LIMIT) -> Site | Unavailable:
     try:
         bodies = {path: ((site / name).read_bytes(), mime) for path, (name, mime) in PAGES.items()}
     except OSError as error:
-        return Unavailable(f"the screen cannot read its page: {error}")
+        return Unavailable(Why.PAGE_UNREAD, str(error))
     made = hashlib.sha256(json.dumps(laid, sort_keys=True).encode("utf-8"))
     for body, _ in bodies.values():
         made.update(body)
@@ -107,12 +137,24 @@ def read_site(site: Path = SITE, limit: int = PAGE_LIMIT) -> Site | Unavailable:
     page, mime = bodies["/"]
     # A page without its name would take every worker for another and load itself again and again.
     if page.count(NAME_SLOT) != 1:
-        return Unavailable(f"the screen's index.html holds {page.count(NAME_SLOT)} slots for its name, not one")
+        return Unavailable(Why.PAGE_UNNAMED, f"index.html holds {page.count(NAME_SLOT)} slots for its name")
     named = page.replace(NAME_SLOT, b'data-page="' + name.encode("ascii") + b'"')
     return Site(MappingProxyType({**bodies, "/": (named, mime)}), MappingProxyType(laid), name)
 
 
 Screen = Serving | Unavailable
+
+
+def _widest() -> dict[str, object]:
+    """The widest row the screen may show: its longest sentence or address
+    under the longest port, and the longest time. A write is measured with
+    it, so the replies still fit when the screen's row changes on its own."""
+    texts = (f"http://{HOST}:{PORT_MOST}/", *(sentence(why, PORT_MOST) for why in Why))
+    text = max(texts, key=lambda said: len(json.dumps(said, ensure_ascii=False).encode("utf-8")))
+    return row(LANE, "screen", "Screen", WIDEST_TIME, {"state": "unavailable", "text": text})
+
+
+WIDEST_ROW = MappingProxyType(_widest())
 
 
 class Watch:
@@ -125,7 +167,7 @@ class Watch:
         self._clock = clock
         self._retry_seconds = retry_seconds
         self._lock = threading.Lock()
-        self._screen: Screen = Unavailable(f"the screen has not taken port {port} yet")
+        self._screen: Screen = Unavailable(Why.WAITING, "")
         self._since = clock()
         self._stopped = threading.Event()
         self._server: _Server | None = None
@@ -161,15 +203,15 @@ class Watch:
         match screen:
             case Serving(url):
                 fields: dict[str, object] = {"state": "serving", "text": url}
-            case Unavailable(reason):
-                fields = {"state": "unavailable", "text": reason}
+            case Unavailable(why, _):
+                fields = {"state": "unavailable", "text": sentence(why, self.port)}
         return row(LANE, "screen", "Screen", since, fields)
 
     def _take(self, site: Site) -> bool:
         try:
             server = _Server((HOST, self.port), self, site)
         except OSError as error:
-            self._set(Unavailable(f"the screen cannot take port {self.port} on {HOST}: {error.strerror or error}"))
+            self._set(Unavailable(Why.PORT_TAKEN, error.strerror or str(error)))
             return False
         with self._lock:
             self._server = server
@@ -188,7 +230,7 @@ class Watch:
                 return
             self._screen, self._since = screen, self._clock()
         if isinstance(screen, Unavailable):
-            print(f"trpg-table: {screen.reason}", file=sys.stderr, flush=True)
+            print(f"trpg-table: {sentence(screen.why, self.port)}: {screen.said}", file=sys.stderr, flush=True)
 
 
 class _Server(ThreadingHTTPServer):

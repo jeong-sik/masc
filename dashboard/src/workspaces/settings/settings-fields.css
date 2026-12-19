@@ -150,6 +150,19 @@
   overflow-wrap: anywhere;
 }
 
+/* The file changes, but a variable that wins over it keeps the value. */
+.set-change-after.is-held {
+  color: var(--fg-2);
+  font-weight: 400;
+}
+
+.set-change-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--warn-fg);
+  font-size: var(--fs-12);
+}
+
 .set-diff-details > summary {
   cursor: pointer;
   color: var(--fg-2);

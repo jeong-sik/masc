@@ -26,6 +26,7 @@ function field(
     table: 'group',
     key,
     full_key: `group.${key}`,
+    env: null,
     current_value: currentValue,
     default_value: null,
     provenance: 'project',

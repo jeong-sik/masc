@@ -99,6 +99,21 @@ let value_state_to_string = function
   | Written_unshipped -> "written_unshipped"
 ;;
 
+type env_precedence =
+  | Env_over_file
+  | File_over_env
+[@@deriving enumerate]
+
+let env_precedence_to_string = function
+  | Env_over_file -> "env_over_file"
+  | File_over_env -> "file_over_env"
+;;
+
+type env_binding =
+  { name : string
+  ; precedence : env_precedence
+  }
+
 (* Every constructor is written out, so a constructor added to [toml_value]
    stops the build here instead of reading as unequal. A table is the same
    content as [x] or x = { ... }, and an array of tables the same as [[x]] or
@@ -369,7 +384,7 @@ type field_spec =
   { table : string
   ; key : string
   ; full_key : string
-  ; env : string option
+  ; env : env_binding option
   ; kind : Config_field_kind.t
   ; current_value : field_value
   ; default_value : field_value
@@ -986,7 +1001,12 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          in
          push
            cat
-           (make_runtime_field ?env:env_name_opt ~table ~key ~full_key ~kind ~current_value
+           (make_runtime_field
+              ?env:
+                (Option.map
+                   (fun name -> { name; precedence = File_over_env })
+                   env_name_opt)
+              ~table ~key ~full_key ~kind ~current_value
               ~default_value ~provenance ~reload_scope:reload ~secret:false ~writable:true
               ~description ())
        in
@@ -1143,7 +1163,13 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
             let writable = Option.is_some toml_key_opt in
             push
               cat
-              (make_runtime_field ~env:row.env_name ~table ~key ~full_key ~kind ~current_value
+              (make_runtime_field
+                 ?env:
+                   (* A Toml_only row never reads the variable of its name. *)
+                   (if Registry.reads_process_env row
+                    then Some { name = row.env_name; precedence = Env_over_file }
+                    else None)
+                 ~table ~key ~full_key ~kind ~current_value
                  ~default_value:
                    (if is_cred then Val_null else Val_string (Registry.default_display row))
                  ~provenance ~reload_scope:Restart_required ~secret:is_cred ~writable
@@ -1822,7 +1848,8 @@ let field_value_to_json = function
 let field_spec_to_json (f : field_spec) =
   let env_members =
     match f.env with
-    | Some e -> [ "env", `String e ]
+    | Some { name; precedence } ->
+      [ "env", `String name; "env_precedence", `String (env_precedence_to_string precedence) ]
     | None -> []
   in
   let entity_members =

@@ -2,6 +2,7 @@ import { ArrowRight, Clock, RotateCw, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import type {
+  ConfigEnvBinding,
   ConfigFieldSpec as ConfigField,
   ConfigPatchChange,
   ConfigReloadScope,
@@ -61,6 +62,16 @@ export function fieldChanges(
   })
 }
 
+/** The variable that keeps deciding a field after a save: it is set, and it
+ *  wins over the file, so the save changes only the file. */
+function envHoldingValue(field: ConfigField): ConfigEnvBinding | null {
+  if (field.provenance !== 'env_override' || field.env === null) return null
+  switch (field.env.precedence) {
+    case 'env_over_file': return field.env
+    case 'file_over_env': return null
+  }
+}
+
 /** What a save does, one card per field: the value now, the value after, and
  *  when the server starts using it. A removed key falls back to the default. */
 export function ChangeCards({ changes }: { readonly changes: readonly FieldChange[] }) {
@@ -71,6 +82,7 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
         const after = removed ? field.default_value : change.value
         const reload = reloadScopeNotice(field.reload_scope)
         const ReloadIcon = reloadScopeIcon(field.reload_scope)
+        const heldBy = envHoldingValue(field)
         return html`
           <li key=${field.full_key} className="set-change-card" data-change-key=${field.full_key}>
             <div className="set-change-name">
@@ -80,10 +92,16 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
             <div className="set-change-values">
               <span className="mono set-change-before">${changeValueText(field, field.current_value)}</span>
               <${ArrowRight} size=${14} role="img" aria-label="바뀐 뒤" />
-              <span className="mono set-change-after">
+              <span className=${`mono set-change-after${heldBy ? ' is-held' : ''}`}>
                 ${changeValueText(field, after)}${removed ? ' (기본값)' : ''}
               </span>
             </div>
+            ${heldBy && html`
+              <p className="set-change-note">
+                환경변수 <span className="mono">${heldBy.name}</span> 가 이 칸을 정합니다.
+                저장하면 파일만 바뀌고, 서버는 그 환경변수를 지울 때까지 지금 값을 씁니다.
+              </p>
+            `}
             <span
               className=${`set-pill set-pill--reload ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
               title=${reload.detail}

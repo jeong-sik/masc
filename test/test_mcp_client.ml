@@ -161,6 +161,79 @@ let test_a_version_this_build_does_not_speak_is_refused () =
       Alcotest.fail "talked to a server in a dialect neither side agreed on"
   | Error _ -> ()
 
+(* z.ai's web search server as it answered on 2026-12-19: every answer an
+   event stream with no space after [data:], [server/discover] unknown, and
+   2024-11-05 named whatever initialize offered. The search answer is cut to
+   one result; its text is JSON inside a JSON string, as sent. *)
+let zai_search_text =
+  {zai|"[{\"title\":\"Sphere (venue)\",\"link\":\"https://en.wikipedia.org/wiki/Sphere_(venue)\",\"content\":\"Sphere is a music and entertainment arena in Paradise, Nevada, United States, east of the Las Vegas Strip. Opened in 202\",\"refer\":\"ref_1\"}]"|zai}
+
+let test_a_server_that_names_the_first_revision_is_spoken_to_in_it () =
+  let post, sent, answer = recording () in
+  let stream json =
+    response
+      ~headers:
+        [ ("content-type", "text/event-stream;charset=UTF-8");
+          ("mcp-session-id", "zai-session") ]
+      ("id:1\nevent:message\ndata:" ^ json ^ "\n\n")
+  in
+  (answer :=
+     fun body ->
+       match method_of body with
+       | "server/discover" ->
+           stream
+             {|{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found: server/discover"}}|}
+       | "initialize" ->
+           stream
+             {|{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"logging":{},"tools":{"listChanged":true}},"serverInfo":{"name":"mcp-web-search-prime","version":"0.0.1"}}}|}
+       | "notifications/initialized" -> response ~status:202 ~headers:[] ""
+       | "tools/call" ->
+           stream
+             (Yojson.Safe.to_string
+                (`Assoc
+                  [ ("jsonrpc", `String "2.0");
+                    ("id", `Int (request_id body));
+                    ( "result",
+                      `Assoc
+                        [ ( "content",
+                            `List
+                              [ `Assoc
+                                  [ ("type", `String "text");
+                                    ("text", `String zai_search_text) ] ] );
+                          ("isError", `Bool false) ] ) ]))
+       | _ -> response "{}");
+  match
+    Mcp_client.connect ~post ~url:"https://api.z.ai/api/mcp/web_search_prime/mcp"
+      ~access_token:"the-token" ()
+  with
+  | Error err ->
+      Alcotest.failf "refused the first published revision: %s"
+        (Mcp_client.error_to_string err)
+  | Ok client -> (
+      check str "the server's revision" "2024-11-05"
+        (Mcp_client.negotiated_protocol_version client);
+      match
+        Mcp_client.call_tool ~post client ~name:"web_search_prime"
+          ~arguments:
+            (`Assoc
+              [ ("search_query", `String "Las Vegas Sphere opening");
+                ("location", `String "us") ])
+      with
+      | Error err ->
+          Alcotest.failf "the search answer was not read: %s"
+            (Mcp_client.error_to_string err)
+      | Ok { Mcp_client.is_error; text; _ } ->
+          check Alcotest.bool "an answer, not a failed tool" false is_error;
+          check str "the text as sent" zai_search_text text;
+          check (Alcotest.list str) "in order"
+            [ "server/discover"; "initialize"; "notifications/initialized";
+              "tools/call" ]
+            (List.map method_of (sent_bodies sent));
+          check (Alcotest.option str) "the call claims the revision"
+            (Some "2024-11-05") (header_of sent "MCP-Protocol-Version");
+          check (Alcotest.option str) "and carries the session"
+            (Some "zai-session") (header_of sent "Mcp-Session-Id"))
+
 let test_a_refused_token_carries_where_to_get_one () =
   (* The live server answers exactly this; it is the only part of a 401
      worth acting on. *)
@@ -1276,6 +1349,8 @@ let () =
             `Quick test_the_version_kept_is_the_one_the_server_named;
           Alcotest.test_case "a version this build does not speak is refused"
             `Quick test_a_version_this_build_does_not_speak_is_refused;
+          Alcotest.test_case "a server naming 2024-11-05 is spoken to in it"
+            `Quick test_a_server_that_names_the_first_revision_is_spoken_to_in_it;
           Alcotest.test_case "a refused token carries where to get one" `Quick
             test_a_refused_token_carries_where_to_get_one;
           Alcotest.test_case "a pointer inside another parameter is not one" `Quick

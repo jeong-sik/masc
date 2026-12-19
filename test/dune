@@ -5197,8 +5197,6 @@
        ../docs/examples/lane-addons/dos-value-statistics.toml
        ../docs/examples/lane-addons/dos-statistics.toml
        ../docs/examples/lane-addons/output-statistics.toml
-       ../addons/fusion-compute/lane.toml ../addons/fusion-report/lane.toml
-       (glob_files ../docs/examples/lane-addons/fusion-compute/*.toml)
        ; The operator quiz case loads its declaration and runs its worker.
        ../docs/examples/lane-addons/operator-quiz.toml ../addons/protocol.py ../addons/records.py
        (glob_files ../addons/operator-quiz/*.py) ../addons/operator-quiz/lane.toml
@@ -5217,18 +5215,15 @@
 (test
  (name test_lane_addon_composition)
  (modules test_lane_addon_composition)
- (deps ../addons/fusion_judge.py ../addons/fusion_sampling.py ../addons/protocol.py ../addons/output-statistics/server.py
+ (deps ../addons/protocol.py ../addons/output-statistics/server.py
        ../addons/msx-observer/server.py ../addons/vst-phrase/server.py
        ../addons/tests/test_packages.py
-       ../addons/tests/stdio_fixture.py
-       ../addons/fusion-results/server.py ../addons/fusion-results/lane.toml
-       ../addons/fusion-report/server.py ../addons/fusion-report/lane.toml)
+       ../addons/tests/stdio_fixture.py)
  (libraries masc.machine_configuration masc_test_deps masc.fusion_core masc.msx_lane masc.msx_worker
   mcp_protocol mcp_protocol.eio eio eio.unix eio_main yojson unix))
 
 (include stanzas/test_operator_quiz_package.inc)
 (include stanzas/test_operator_lesson_package.inc)
-(include stanzas/test_lane_fusion_compute_packages.inc)
 
 (test
  (name test_lane_addon_reconcile)

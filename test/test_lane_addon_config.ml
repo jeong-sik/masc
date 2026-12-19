@@ -1248,18 +1248,6 @@ request_schema = true
   let empty = unwrap (install {|exact_outputs = []|}) in
   check string "empty override without declarations keeps effective identity" absent.revision empty.revision)
 
-let assembled_fusion_declarations () =
-  List.iter (fun name ->
-    let loaded = unwrap (load_in_repository ~path:(repo_file
-      ("docs/examples/lane-addons/fusion-compute/" ^ name ^ ".toml"))) in
-    check string "assembled workers belong to one host run" "assembled-fusion" loaded.run_id;
-    let expected = if name="report" then Lane_addon_types.Model_disabled
-      else Lane_addon_types.Host_sampling in
-    check bool "computation has explicit model access; reporting has none" true
-      (loaded.package.model_access=expected);
-    check bool "the shipped installation has an enforceable binding schema" true
-      (Option.is_some loaded.package.binding_schema)) ["panel-a";"panel-b";"judge";"report"]
-
 let alternative_probes_do_not_observe_tool_calls () =
   let object_schema fields = `Assoc ["type",`String "object";
     "properties",`Assoc fields;"required",`List (List.map (fun (key,_) -> `String key) fields);
@@ -1329,27 +1317,10 @@ let alternative_probes_do_not_observe_tool_calls () =
           | Some (`String value) -> Some value
           | _ -> None)))
 
-let judge_source_schema_is_enforced () =
-  let loaded = unwrap (load_in_repository ~path:(repo_file
-    "docs/examples/lane-addons/fusion-compute/judge.toml")) in
-  let schema = Option.get loaded.package.binding_schema in
-  let validate value = Lane_addon_action.validate_value ~schema ~name:"binding" value in
-  check bool "shipped judge source contract is accepted" true (Result.is_ok (validate loaded.binding));
-  let snapshot = `Assoc ["source_id",`String "input";"kind",`String "snapshot_file";
-    "path",`String "/fixture/snapshot.json"] in
-  let change role = match loaded.binding with
-    | `Assoc fields -> `Assoc (("role",`String role)::("sources",`List [snapshot])::
-        (List.remove_assoc "role" (List.remove_assoc "sources" fields)))
-    | _ -> fail "binding must be an object" in
-  check bool "judge snapshot is rejected before worker start" true (Result.is_error (validate (change "judge")));
-  check bool "panel snapshot remains accepted" true (Result.is_ok (validate (change "panel")));
-  with_directory (fun _root _packages declarations ->
-    let path = Filename.concat declarations "role.toml" in
-    let declaration role = Printf.sprintf "id = \"role-check\"\nrun_id = \"role-check\"\nmanifest_path = %S\n[binding]\nanalysis_id = \"a\"\nrole = %S\nprompt = \"compare\"\ninstructions = \"judge evidence\"\nmax_tokens = 8\nmodel_route = \"declared\"\n[[binding.sources]]\nsource_id = \"input\"\nkind = \"snapshot_file\"\npath = \"snapshot.json\"\n" loaded.manifest_path role in
-    write path (declaration "judge");
-    check bool "load_declaration rejects unusable judge snapshot declaration" true (Result.is_error (load_in_repository ~path));
-    write path (declaration "panel");
-    check bool "load_declaration accepts panel snapshot declaration" true (Result.is_ok (load_in_repository ~path)));
+(* The binding contract validator answers a refusal with the constraint that
+   failed, never with the submitted value, and refuses a schema it cannot
+   enforce. *)
+let union_schema_messages_name_constraints_not_values () =
   let branch = `Assoc ["type",`String "string"] in
   let union branches = `Assoc ["type",`String "string";"oneOf",`List branches] in
   let check_union_error label branches value expected =
@@ -1835,8 +1806,6 @@ let () = run "Lane Add-on declarative composition"
      test_case "persistent state is explicit and revisioned" `Quick persistent_state_is_explicit_and_revisioned;
      test_case "tool exports are explicit and revisioned" `Quick tool_exports_are_explicit_and_revisioned;
      test_case "alternative probes do not observe tool calls" `Quick alternative_probes_do_not_observe_tool_calls;
-     test_case "judge source schema is enforced before worker start" `Quick judge_source_schema_is_enforced;
-     test_case "assembled Fusion declarations load with explicit model boundaries" `Quick assembled_fusion_declarations;
      test_case "model access is explicit and changes configuration identity" `Quick model_access_is_explicit_and_revisioned;
      test_case "tool hooks are selectable per installation and revisioned" `Quick tool_hooks_are_selected_and_revisioned;
      test_case "exact outputs are package schemas in the configuration identity" `Quick exact_outputs_are_package_schemas;
@@ -1865,6 +1834,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "comments, rename and key order preserve identity" `Quick comments_rename_and_key_order;
      test_case "meaningful configuration and package changes alter revision" `Quick meaningful_changes;
      test_case "invalid values remain errors" `Quick reject_invalid_values;
+     test_case "union schema messages name constraints, not values" `Quick union_schema_messages_name_constraints_not_values;
      test_case "resources are checked where they are read" `Quick resources_are_checked_where_they_are_read;
      test_case "malformed files retain membership and identity" `Quick invalid_files_remain_visible;
      test_case "duplicate identities do not elect a winner" `Quick duplicates_have_no_winner;

@@ -199,8 +199,7 @@ different inputs. A failure comes back as a JSON-RPC error with code `-32603`.
 Its `error.message` may encode JSON with `status` (`host_error`,
 `invalid_response` or `outcome_unknown`) and `evidence`. It can also be plain
 text, even after a model call, if the host cannot retain the outcome or fit the
-response. Treat missing evidence as unconfirmed. See
-`addons/fusion-compute/server.py`.
+response. Treat missing evidence as unconfirmed.
 
 For the host's rules, the code under `lib/lane_addon/` decides. For the Python
 helper, `addons/protocol.py` does. Where this section disagrees with either,

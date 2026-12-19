@@ -319,6 +319,27 @@ runtime.toml with the models the operator chooses:
   model table another provider or a model set names stays, and the home stays
   on disk. The answer names `provider_id` and the added `runtime_ids`.
 
+The operator's account homes that no provider declares are listed and removed:
+
+- `GET /api/v1/setup/host-accounts/unused` lists each home under
+  `<.masc>/official-clients/<client>/<account id>` that no provider runs on,
+  newest first: `client` (`codex` or `claude`), `account_id` and
+  `modified_at`. A provider runs on its `account-home`, or, for Codex and
+  Claude Code without one, on the home its client resolves from
+  `CODEX_HOME` or `CLAUDE_CONFIG_DIR`; paths are compared as spelled and by
+  real path. Only private directories of the server user count, under
+  client and `official-clients` folders that are private directories too
+  and not links. A person's homes are not listed.
+- `POST /api/v1/setup/host-accounts/unused/remove` takes exactly `client` and
+  `account_id`. It holds the home's login key, so a login running on the home
+  refuses the removal with 409. Inside the config write lock the home must
+  still be unused: 409 when a provider declares it, 404 when it is no unused
+  home. The setup registry forgets the home's references, then the directory
+  is removed; runtime.toml is not written. A removal that stops partway
+  answers 503 and leaves the home listed, so removing it again finishes it.
+  A keychain entry Claude Code made for the home stays. The removal is
+  audited as `account_home_removed`.
+
 Codex and Claude expose an `authenticated` native observation. Antigravity reports
 `credential_captured`; this is not a network
 verification. All login receipts retain `invocation_verified:false`. The returned

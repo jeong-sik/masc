@@ -3,6 +3,11 @@
     models offered for it, and the runtime.toml rows that declare it with the
     models chosen ({!Runtime_account_addition}). *)
 
+val setup_error : Server_runtime_setup_actions.error -> Httpun.Status.t * string
+(** The answer for a setup inventory or runtime.toml that could not be used:
+    503 for a file or executable that could not be read, 400 for a row this
+    call cannot use. *)
+
 val models : base_path:string -> Httpun.Request.t -> Http_reqd.t -> unit
 (** [GET /api/v1/setup/host-accounts/models/<integration_id>]: the catalog
     models of the client of that row, each with [id], [max_context] and

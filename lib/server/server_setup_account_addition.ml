@@ -11,7 +11,7 @@ let respond ~status ~request reqd message =
   Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
     (Server_refusal.json message) reqd
 
-let target_error error =
+let setup_error error =
   let status = match error with
     | Setup_actions.Executable_path_unavailable (_ : Runtime_official_cli_install.path_error) ->
       `Service_unavailable
@@ -25,7 +25,7 @@ let not_a_home_client =
 (* The client of a row, when it keeps its sign-in in an account home. *)
 let client_of_row config ~integration_id =
   let* target = Setup_actions.login_target_of_config config ~integration_id
-    |> Result.map_error target_error in
+    |> Result.map_error setup_error in
   match target.client with
   | Runtime_setup_login_client.Claude -> Ok (Runtime_client_models.Claude_code, target)
   | Codex -> Ok (Runtime_client_models.Codex, target)
@@ -54,7 +54,7 @@ let models ~base_path request reqd =
     let* integration_id = match Server_utils.extract_path_param ~prefix:models_prefix path with
       | Some id when String.trim id <> "" -> Ok id
       | Some _ | None -> Error (`Not_found, "Name the row of the setup inventory.") in
-    let* config = Setup_actions.config ~base_path |> Result.map_error target_error in
+    let* config = Setup_actions.config ~base_path |> Result.map_error setup_error in
     let* client, (_ : Setup_actions.login_target) = client_of_row config ~integration_id in
     let* models = catalog_models client in
     Ok
@@ -123,7 +123,7 @@ let add state ~actor ~body request reqd =
         | Receipt.Not_found -> `Not_found, "This login is not available in this workspace."
         | Receipt.Unavailable -> `Service_unavailable, "The login receipt could not be read.") in
     let* reference = signed_in_reference receipt in
-    let* config = Setup_actions.config ~base_path |> Result.map_error target_error in
+    let* config = Setup_actions.config ~base_path |> Result.map_error setup_error in
     let* client, target = client_of_row config ~integration_id:receipt.integration_id in
     let* (Runtime_setup_accounts.Native_home { account_home }) =
       Runtime_setup_accounts.resolve ~workspace:base_path ~integration_id:receipt.integration_id

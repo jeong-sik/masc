@@ -6,6 +6,7 @@ let is_valid value =
   && String.equal (Filename.basename value) value
   && not (String.equal value ".")
   && not (String.equal value "..")
+  && not (String.contains value '\000')
 ;;
 
 let of_string value = if is_valid value then Some value else None

@@ -549,6 +549,12 @@ class Choices(unittest.TestCase):
             with self.subTest(round_no=round_no), self.assertRaisesRegex(
                     LogError, f"the epilogue of round {round_no} follows round {decided.round_no}"):
                 fold([*lines, told(round_no)])
+        # The flow writes the epilogue and the end in one line, once.
+        story = e.Epilogue(decided.round_no + 1, "n", "e", 9.0)
+        for line, said in (((story, story, e.Ended(GoalMissed(), 9.0)), "is told once"),
+                           ((story,), "is told and not written")):
+            with self.subTest(said=said), self.assertRaisesRegex(LogError, said):
+                fold([*lines, line])
 
     def test_a_scene_written_once_the_end_is_decided_is_refused_and_the_epilogue_asked_again(self):
         self.idle_until_decided()

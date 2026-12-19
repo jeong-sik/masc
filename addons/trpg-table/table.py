@@ -211,7 +211,7 @@ def step(table: Table, event: Event) -> Table:
         case CampaignOpened():
             raise LogError("a campaign is opened once, as the first line of the log")
         case DesignApplied():
-            raise LogError("a design is applied once, as the event right after the campaign opens")
+            raise LogError("a design is applied once, as the second event of the log's first line")
         case NarrationRequested():
             # The first ask for the scene after a round counts what the round came to. The refusal
             # stands until a scene is narrated: the model is told what was wrong with its last answer.
@@ -232,6 +232,8 @@ def step(table: Table, event: Event) -> Table:
         case Epilogue():
             if table.decided is None:
                 raise LogError("an epilogue tells an end the tracks or the party decided, and none is")
+            if table.told is not None:
+                raise LogError(f"the end of campaign {table.campaign_id} is told once")
             if event.round_no != table.round_no + 1:
                 raise LogError(f"the epilogue of round {event.round_no} follows round {table.round_no}")
             return replace(table, told=Told(event.round_no, event.narration, event.epilogue), pending=None,
@@ -458,6 +460,9 @@ def advance(table: Table | None, line: Step) -> Table:
     current, rest = opening(line) if table is None else (table, line)
     for event in rest:
         current = step(current, event)
+    # The write that tells the end ends the campaign: no line waits after an epilogue.
+    if current.told is not None and current.ended is None:
+        raise LogError(f"the end of campaign {current.campaign_id} is told and not written")
     return current
 
 

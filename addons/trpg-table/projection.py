@@ -10,9 +10,10 @@ from __future__ import annotations
 import hashlib
 import json
 
+from designs import Designs
 from endings import ending_to_json
 from events import Chose, HeldBack
-from exports import option_of
+from exports import option_of, proposal_of
 from table import Declaration, Table
 from tally import Tally, tally_to_json
 
@@ -21,6 +22,8 @@ CHARACTERS = "trpg/characters"
 DECLARATIONS = "trpg/declarations"
 TABLE = "trpg/table"
 CAMPAIGNS = "trpg/campaigns"
+DESIGN = "trpg/design"
+DESIGN_NOTES = "trpg/design-notes"
 
 
 def row(lane: str, subject: str, title: str, observed_at: float, fields: dict[str, object],
@@ -102,3 +105,28 @@ def campaign_rows(tallies: tuple[Tally, ...]) -> list[dict[str, object]]:
         out.append(row(CAMPAIGNS, f"campaign/{tally.number}", f"Campaign {tally.number}", at, fields))
     return out
 
+
+
+def design_rows(designs: Designs | str, number: int) -> list[dict[str, object]]:
+    """The latest proposal and the latest note for campaign [number], the next
+    to open, a row each (designer RFC §4.2). The proposal row changes when a
+    proposal is made, and wakes the game master; the note row changes when a
+    note is made, and wakes the designer, and only it counts the notes, so the
+    game master's own note never wakes it. Neither row is there before the
+    first of its kind, and both go once the campaign opens. A design log that
+    cannot be read shows its reason in trpg_table, not here."""
+    if isinstance(designs, str):
+        return []
+    out: list[dict[str, object]] = []
+    proposals, notes = designs.proposed_for(number), designs.noted_for(number)
+    if proposals:
+        last = proposals[-1]
+        shown = {key: value for key, value in proposal_of(last).items() if key != "premise"}
+        out.append(row(DESIGN, f"design/{number}", f"Design for campaign {number}", last.at,
+                        {"number": number, **shown}))
+    if notes:
+        note = notes[-1]
+        out.append(row(DESIGN_NOTES, f"design-notes/{number}", f"Notes for campaign {number}", note.at,
+                        {"number": number, "proposal": str(note.proposal), "by": note.by, "note": note.note,
+                         "notes": len(notes)}))
+    return out

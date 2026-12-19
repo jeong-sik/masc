@@ -10,7 +10,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Iterable, Mapping, cast
 
-from exports import ABILITY, GOAL, INTENT, LANGUAGE, OPTION, PREMISE, RULESET, TEXT, THEME, THEN, TOOLS as EXPORTED
+from exports import (ABILITY, GOAL, INTENT, LANGUAGE, OPTION, PREMISE, PROPOSAL, RULESET, TEXT, THEME, THEN,
+                     TOOLS as EXPORTED)
 from protocol import OUTPUT_SCHEMA
 
 
@@ -78,11 +79,13 @@ PARTY_MEMBER: dict[str, object] = {
     "properties": {"seat": TEXT, "name": TEXT, "operator": {"type": "boolean"}, "abilities": ABILITIES}}
 ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
     Action.OPEN: action_kind(
-        Action.OPEN, "Open the next campaign and ask for its first scene, once none is being played. A party that "
-                     "names no character leaves the seats to whoever declares first. One operator's seat at most",
-        {"premise": PREMISE, "goal": GOAL, "then": THEN, "language": LANGUAGE, "theme": THEME, "ruleset": RULESET,
-         "party": {"type": "array", "items": PARTY_MEMBER}},
-        ["premise", "goal", "language", "party"]),
+        Action.OPEN, "Open the next campaign and ask for its first scene, once none is being played: directly "
+                     "with a premise and a goal, or from a scenario designer's proposal by its id, which holds them "
+                     "and the ruleset. A party that names no character leaves the seats to whoever declares first. "
+                     "One operator's seat at most",
+        {"premise": PREMISE, "goal": GOAL, "design": PROPOSAL, "then": THEN, "language": LANGUAGE, "theme": THEME,
+         "ruleset": RULESET, "party": {"type": "array", "items": PARTY_MEMBER}},
+        ["language", "party"]),
     Action.DECLARE: action_kind(
         Action.DECLARE, "One seat takes one of the scene's options this round; the table rolls the dice",
         {"seat": TEXT, "option": OPTION, "intent": INTENT}, ["seat", "option", "intent"]),
@@ -95,7 +98,8 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
         {"seat": TEXT, "name": TEXT, "abilities": ABILITIES}, ["seat", "name", "abilities"]),
     Action.THEN: action_kind(
         Action.THEN, "Change what follows the campaign being played once it ends",
-        {"then": {**THEN, "description": "next opens the next campaign once this one ends, stop stops"}}, ["then"]),
+        {"then": {**THEN, "description": "next opens the next campaign once this one ends, design opens it from a "
+                                         "scenario designer's proposal, stop stops"}}, ["then"]),
     Action.END: action_kind(Action.END, "End the campaign being played, once no question of the table is open",
                             {}, []),
     Action.EXPORT: action_kind(

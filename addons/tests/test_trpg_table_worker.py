@@ -27,8 +27,8 @@ from themes import THEMES  # noqa: E402
 from trpg_table_scenes import DOOR, EPILOGUE, LOCK, written  # noqa: E402
 
 TOOLS = {"lane_observe", "lane_act", "lane_host_requests", "lane_host_result", "lane_call", "lane_tool_effects",
-         "trpg_open", "trpg_resolve", "trpg_table", "trpg_turn"}
-EXPORTED = ("trpg_open", "trpg_resolve", "trpg_table", "trpg_turn")
+         "trpg_design", "trpg_design_note", "trpg_open", "trpg_resolve", "trpg_table", "trpg_turn"}
+EXPORTED = ("trpg_design", "trpg_design_note", "trpg_open", "trpg_resolve", "trpg_table", "trpg_turn")
 # Why the host calls the worker's answer a refusal: nothing was written, and the same call is refused again.
 REFUSED = {"io.github.jeong-sik/masc.lane.failure": {"class": "workflow_rejection", "effect": "proven_pre_effect"}}
 CABLED = {"action_id": "resolve", "refs": [], "subject_key": "trpg-party", "source_event_id": "pb-1",
@@ -40,6 +40,11 @@ OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "g
         "party": [{"seat": "brin", "name": "브린", "operator": False, "abilities": SCORES},
                   {"seat": "me", "name": "나", "operator": True, "abilities": SCORES}]}
 SCENE = written("축축한 지하 감옥", "잠긴 철문")
+# A proposal a scenario designer may make with the basic ruleset.
+DESIGN = {"premise": "안개 낀 항구", "goal": "등대를 다시 켠다", "reason": "지난 판은 세 라운드에 끝났다",
+          "difficulty": {"tracks": {"goal": 4, "danger": 5, "idle": 1}, "dc": {"low": 10, "high": 15},
+                         "option": {"gain": {"low": 1, "high": 1}, "danger": {"low": 1, "high": 2}},
+                         "scene_hp": {"low": -4, "high": -1}}}
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 # A test that hangs on a read is killed after this long.
@@ -145,8 +150,12 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(alternatives[-1]["properties"]["action_id"], {"type": "string", "const": "resolve"})
         self.assertEqual(alternatives[0]["properties"]["theme"]["enum"], list(THEMES))
         opened = next(tool for tool in listed if tool["name"] == "trpg_open")
+        # An open goes one of two ways, directly or from a design, so only the language is required of both
+        # and the worker refuses a call that gives neither way or both (designer RFC §4.4).
         self.assertEqual((opened["inputSchema"]["properties"]["theme"]["enum"], opened["inputSchema"]["required"]),
-                         (list(THEMES), ["premise", "goal", "language"]))
+                         (list(THEMES), ["language"]))
+        self.assertEqual((alternatives[0]["required"], "design" in alternatives[0]["properties"]),
+                         (["kind", "language", "party"], True))
         # The host keeps these schemas from the worker's start, and a campaign is played by its own ruleset
         # and its own scenes, so no schema names an ability, a score's range or how many choices a scene
         # offers: the table checks them.
@@ -168,7 +177,8 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(effects["inputSchema"]["x-io.github.jeong-sik/masc.observation-effects"], {"version": 1})
         self.assertEqual(self.worker.call("lane_tool_effects", {})["structuredContent"],
                          {"tools": {"trpg_open": "may_change", "trpg_resolve": "may_change", "trpg_table": "reads_only",
-                                    "trpg_turn": "may_change"}})
+                                    "trpg_turn": "may_change", "trpg_design": "may_change",
+                                    "trpg_design_note": "may_change"}})
         # An empty table has no rows of its own; the worker still says where its screen is.
         observed = self.worker.observe()
         self.assertEqual((observed["coverage"], list(self.worker.lanes(observed))), ([], ["trpg/screen"]))
@@ -190,6 +200,9 @@ class OverStdio(unittest.TestCase):
                          json.loads(manifest["interface"]["binding_schema"]))
         self.scene()
         self.worker.act("d-1", {"kind": "declare", "seat": "brin", "option": 1, "intent": "문을 찬다"})
+        # A proposal and a note for the next campaign show the two design rows.
+        proposal = self.worker.keeper("trpg-designer", "trpg_design", DESIGN)["structuredContent"]["proposal"]
+        self.worker.keeper("trpg-gm", "trpg_design_note", {"proposal": proposal, "note": "위험 칸이 너무 짧다"})
         lanes = self.worker.lanes(self.worker.observe())
         # Every lane rings an output but the one that says where the screen is.
         self.assertEqual({lane for output in manifest["world"]["outputs"].values() for lane in output["lanes"]},
@@ -407,9 +420,12 @@ class OverStdio(unittest.TestCase):
                                                             "then": "next"})["then"], "next")
 
     def test_keepers_play_without_naming_a_seat_or_reading_a_lane(self):
-        self.assertEqual(self.seen("kiri", "trpg_table", {}),
-                         {"campaign": None, "seat": "kiri", "at_the_table": False, "seats_open": False,
-                          "your_turn": False, "campaigns": [], "opens_next": False})
+        empty = self.seen("kiri", "trpg_table", {})
+        design = empty.pop("design")
+        self.assertEqual(empty, {"campaign": None, "seat": "kiri", "at_the_table": False, "seats_open": False,
+                                 "your_turn": False, "campaigns": [], "opens_next": False})
+        self.assertEqual({key: design[key] for key in ("next", "designs_next", "waiting", "proposals", "notes")},
+                         {"next": 1, "designs_next": False, "waiting": False, "proposals": [], "notes": []})
         opened = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko",
                                                      "theme": "dungeon"})
         self.assertEqual((opened["seats_open"], opened["party"], opened["narration_pending"], opened["theme"]),

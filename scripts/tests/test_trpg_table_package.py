@@ -12,7 +12,7 @@ class Install(InstallCase):
     def test_the_package_is_its_tree_and_the_shared_modules_its_worker_imports(self):
         files = package_files(ADDONS)
         self.assertEqual(sorted(name for name in files if "/" not in name),
-                         ["action_input.py", "answers.py", "asks.py", "campaign_folders.py", "campaigns.py", "endings.py",
+                         ["action_input.py", "answers.py", "asks.py", "campaign_folders.py", "campaigns.py", "designs.py", "endings.py",
                       "events.py", "exports.py", "flow.py", "frames.py",
                           "lane.toml", "narrate.py", "projection.py", "protocol.py", "records.py", "rounds.py", "rules.py",
                           "rulesets.py", "scenes.py", "schemas.py", "screen.py", "server.py", "strict.py", "table.py", "tally.py",

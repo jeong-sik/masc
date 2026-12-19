@@ -31,20 +31,21 @@ sys.path.insert(0, str(HERE.parent))
 
 from action_input import party_of_json, sit_of_json  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
+from designs import Design, Designs, ProposalId, proposal_id_of, step as design_step  # noqa: E402
 from endings import StoppedByOperator, Then, ending_to_json  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused, ending  # noqa: E402
 from frames import Frames  # noqa: E402
 from narrate import template_of  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
-from projection import campaign_rows, rows  # noqa: E402
+from projection import campaign_rows, design_rows, rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
 from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Action, Tool,  # noqa: E402
                      problem_of)
 from strict import integer, named  # noqa: E402
 from table import Table  # noqa: E402
 from tally import Tally  # noqa: E402
-from rulesets import DEFAULT_NAME as DEFAULT_RULESET  # noqa: E402
+from rulesets import DEFAULT_NAME as DEFAULT_RULESET, Difficulty, difficulty_of  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
 import exports  # noqa: E402
 from watch import Watch  # noqa: E402
@@ -167,6 +168,24 @@ def then_of(fields: dict[str, object]) -> Then:
     return then
 
 
+def design_of_open(fields: dict[str, object]) -> ProposalId | None:
+    """Which way an open goes: from the proposal `design` names, or directly
+    from `premise` and `goal`. A call that gives a proposal and any of what it
+    holds, or neither way, is refused, naming the fields (designer RFC §4.4)."""
+    if "design" in fields:
+        given = [name for name in ("premise", "goal", "ruleset") if name in fields]
+        if given:
+            raise InvalidInput(f"an open from a design takes no {', '.join(given)}: the proposal holds them")
+        try:
+            return proposal_id_of(fields["design"], "design")
+        except LogError as error:
+            raise InvalidInput(str(error)) from error
+    missing = [name for name in ("premise", "goal") if name not in fields]
+    if missing:
+        raise InvalidInput(f"an open without a design needs {' and '.join(missing)}")
+    return None
+
+
 def ruleset_of(fields: dict[str, object]) -> str:
     """The ruleset a campaign is opened with. One that names none is played by
     the package's default one."""
@@ -196,10 +215,29 @@ class Worker:
         self.context: dict[str, object] | None = None
         self.screen = screen
 
-    def shown(self, table: Table | None, tallies: tuple[Tally, ...]) -> list[dict[str, object]]:
-        """The table's rows, a row for each campaign shown, and the row that
+    def shown(self, table: Table | None, tallies: tuple[Tally, ...], designs: Designs | str,
+              number: int) -> list[dict[str, object]]:
+        """The table's rows, a row for each campaign shown, the rows of the
+        designs for campaign [number], the next to open, and the row that
         says where its screen is."""
-        return [*rows(table), *campaign_rows(tallies), self.screen()]
+        return [*rows(table), *campaign_rows(tallies), *design_rows(designs, number), self.screen()]
+
+    def served(self, lines: tuple[e.Event, ...],
+               designs: Designs | str) -> tuple[Table | None, list[dict[str, object]], dict[str, object]]:
+        """Everything a reply serves once [lines] are written to the campaign
+        and the design log holds [designs]: the table, its rows, and what
+        trpg_table adds to the table as a Keeper sees it. No lines is the
+        table as it stands."""
+        if lines:
+            after: Table | None = self.flow.table_after(lines)
+            tallies, opens = self.flow.tallies_after(lines), self.flow.opens_next_after(lines)
+            designing = self.flow.designs_next_after(lines)
+        else:
+            after, tallies = self.flow.table(), self.flow.tallies()
+            opens, designing = self.flow.opens_next(), self.flow.designs_next()
+        number = self.flow.next_after(lines)
+        added = {**exports.campaigns_of(tallies, opens), "design": exports.design_of(designs, number, designing)}
+        return after, self.shown(after, tallies, designs, number), added
 
     def fits(self, request: dict[str, object]) -> bool:
         return self.listing_bytes([request]) <= self.max_reply_bytes
@@ -218,7 +256,7 @@ class Worker:
         """The table's rows. A log that cannot be read is an error, so the host
         shows it instead of an empty table."""
         try:
-            return {"rows": self.shown(self.flow.table(), self.flow.tallies()), "coverage": []}
+            return {"rows": self.served((), self.flow.designs_now())[1], "coverage": []}
         except LogError as error:
             raise InvalidInput(f"the table's log cannot be read: {error}") from error
 
@@ -261,11 +299,15 @@ class Worker:
             fields = exact(action, ACTIONS[kind], kind)
             match kind:
                 case Action.OPEN:
-                    outcome = self.flow.open(request_id, string(fields["premise"], "premise"),
-                                             string(fields["goal"], "goal"), then_of(fields),
-                                             string(fields["language"], "language"),
-                                             party_of_json(fields["party"]), time.time(), theme_of(fields),
-                                             ruleset_of(fields))
+                    design = design_of_open(fields)
+                    language, party = string(fields["language"], "language"), party_of_json(fields["party"])
+                    if design is None:
+                        outcome = self.flow.open(request_id, string(fields["premise"], "premise"),
+                                                 string(fields["goal"], "goal"), then_of(fields), language, party,
+                                                 time.time(), theme_of(fields), ruleset_of(fields))
+                    else:
+                        outcome = self.flow.open_designed(request_id, design, then_of(fields), language, party,
+                                                          time.time(), theme_of(fields))
                 case Action.DECLARE:
                     outcome = self.flow.declare(string(fields["seat"], "seat"), integer(fields["option"], "option"),
                                                 string(fields["intent"], "intent"), time.time())
@@ -297,26 +339,49 @@ class Worker:
     def answer(self, lines: tuple[e.Event, ...]) -> dict[str, object]:
         """An action's reply once [lines] are written: the receipt and the
         table's rows, which observe then answers too."""
-        return confirmed(lines, self.shown(self.flow.table_after(lines), self.flow.tallies_after(lines)))
+        return confirmed(lines, self.served(lines, self.flow.designs_now())[1])
 
-    def overflow(self, lines: tuple[e.Event, ...], times: int) -> str | None:
-        """Which reply outgrows max_reply_bytes once [lines] are written, or
-        None: the action's reply with the table's rows, or trpg_table as a
-        Keeper then reads it, every seat at the table and one not seated under
-        the longest name. [times] is how much longer than written each time
-        of the end may be: one in each row, and two in each campaign's result."""
-        after = self.flow.table_after(lines)
-        tallies = self.flow.tallies_after(lines)
-        rows = self.shown(after, tallies)
+    def overflow(self, lines: tuple[e.Event, ...], times: int, designs: Designs | str) -> str | None:
+        """Which reply outgrows max_reply_bytes once [lines] are written and
+        the design log holds [designs], or None: the action's reply with the
+        table's rows, or trpg_table as a Keeper then reads it, every seat at
+        the table and one not seated under the longest name. [times] is how
+        much longer than written each time of the end may be: one in each row,
+        and two in each campaign's result."""
+        after, rows, added = self.served(lines, designs)
         size = len((reply(WIDEST_ID, tool_result(confirmed(lines, rows), CONFIRMED)) + "\n").encode("utf-8"))
         if size + times * (len(rows) + 2) > self.max_reply_bytes:
             return "the table's rows"
-        campaigns = exports.campaigns_of(tallies, self.flow.opens_next_after(lines))
-        for caller in (WIDEST_UNSEATED, *(member.seat for member in after.characters)):
-            read = {**exports.view(after, caller), **campaigns}
+        seats = () if after is None else tuple(member.seat for member in after.characters)
+        for caller in (WIDEST_UNSEATED, *seats):
+            read = {**exports.view(after, caller), **added}
             if len((reply(WIDEST_ID, keeper_reply(read)) + "\n").encode("utf-8")) + times * 2 > self.max_reply_bytes:
                 return "trpg_table"
         return None
+
+    def design_holds(self, designs: Designs) -> str | None:
+        """Why the replies cannot hold the design log once it holds [designs],
+        or None. It is measured as written and, while a campaign is played,
+        with the operator's end after it, as every other write is."""
+        written = self.overflow((), 0, designs)
+        if written is not None:
+            return f"{written} would exceed max_reply_bytes"
+        table = self.flow.table()
+        if table is None or table.ended is not None:
+            return None
+        then = self.overflow((e.Ended(ending(table, StoppedByOperator()), table.at),), TIME_TEXT_MOST, designs)
+        return None if then is None else f"{then} would exceed max_reply_bytes once the campaign ends"
+
+    def designed(self, design: Design) -> None:
+        """Write a proposal or a note once the replies hold it."""
+        reason = self.design_holds(design_step(self.flow.read_designs(), design))
+        if reason is not None:
+            raise TooLarge(reason)
+        try:
+            self.flow.write_design(design)
+        except OSError as error:
+            # The line may or may not be on disk.
+            raise Unkept(str(error)) from error
 
     def holds(self, lines: tuple[e.Event, ...]) -> str | None:
         """Why the replies cannot hold the table [lines] leave, or None. Lines
@@ -327,14 +392,15 @@ class Worker:
         ends = any(isinstance(line, e.Ended) for line in lines)
         if ends and not isinstance(lines[0], e.CampaignOpened):
             return None
-        written = self.overflow(lines, 0)
+        designs = self.flow.designs_now()
+        written = self.overflow(lines, 0, designs)
         if written is not None:
             return f"{written} would exceed max_reply_bytes"
         if ends:
             return None
         after = self.flow.table_after(lines)
         ended = (*lines, e.Ended(ending(after, StoppedByOperator()), after.at))
-        then = self.overflow(ended, TIME_TEXT_MOST)
+        then = self.overflow(ended, TIME_TEXT_MOST, designs)
         return None if then is None else f"{then} would exceed max_reply_bytes once the campaign ends"
 
     def prepared(self, lines: tuple[e.Event, ...]) -> tuple[dict[str, object], tuple[e.Event, ...]]:
@@ -388,21 +454,51 @@ class Worker:
         def option_of(value: object) -> int:
             return integer(value, "option")
 
+        def proposal_of(value: object) -> ProposalId:
+            return proposal_id_of(value, "proposal")
+
+        def difficulty(value: object) -> Difficulty:
+            return difficulty_of(value, "difficulty")
+
         match typed["tool"]:
             case exports.OPEN:
                 fields = arguments_of(exports.OPEN, arguments)
-                premise, language = string(fields["premise"], "premise"), string(fields["language"], "language")
-                goal = string(fields["goal"], "goal")
+                language, design = string(fields["language"], "language"), design_of_open(fields)
                 # The campaign's number is in the hash: the same Keeper asking the same
                 # open twice is refused the second time, as a campaign is then being played.
                 opens = self.flow.campaigns.current().opens
-                outcome = self.flow.open("keeper-" + hashlib.sha256(
-                    f"{opens}\n{seat}\n{language}\n{premise}\n{goal}".encode("utf-8", "surrogatepass")).hexdigest(),
-                    premise, goal, then_of(fields), language, (), now, theme_of(fields), ruleset_of(fields))
+
+                def asked(words: str) -> str:
+                    return "keeper-" + hashlib.sha256(
+                        f"{opens}\n{seat}\n{language}\n{words}".encode("utf-8", "surrogatepass")).hexdigest()
+
+                if design is None:
+                    premise, goal = string(fields["premise"], "premise"), string(fields["goal"], "goal")
+                    outcome = self.flow.open(asked(f"{premise}\n{goal}"), premise, goal, then_of(fields), language, (),
+                                             now, theme_of(fields), ruleset_of(fields))
+                else:
+                    outcome = self.flow.open_designed(asked(f"design {design}"), design, then_of(fields), language,
+                                                      (), now, theme_of(fields))
             case exports.TABLE:
                 arguments_of(exports.TABLE, arguments)
-                return {**exports.view(self.flow.table(), seat),
-                        **exports.campaigns_of(self.flow.tallies(), self.flow.opens_next())}
+                table, _, added = self.served((), self.flow.designs_now())
+                return {**exports.view(table, seat), **added}
+            case exports.DESIGN:
+                fields = arguments_of(exports.DESIGN, arguments)
+                proposed = self.flow.propose(seat, now, string(fields["premise"], "premise"),
+                                             string(fields["goal"], "goal"), ruleset_of(fields),
+                                             argued(difficulty, fields["difficulty"]), string(fields["reason"], "reason"))
+                if isinstance(proposed, Refused):
+                    raise Refusal(proposed.reason)
+                self.designed(proposed)
+                return {"proposal": str(proposed.proposal), "campaign": proposed.proposal.campaign}
+            case exports.NOTE:
+                fields = arguments_of(exports.NOTE, arguments)
+                noted = self.flow.note(seat, now, argued(proposal_of, fields["proposal"]), string(fields["note"], "note"))
+                if isinstance(noted, Refused):
+                    raise Refusal(noted.reason)
+                self.designed(noted)
+                return {"proposal": str(noted.proposal), "noted": True}
             case exports.TURN:
                 fields = arguments_of(exports.TURN, arguments)
                 outcome = self.flow.declare(seat, argued(option_of, fields["option"]), string(fields["intent"], "intent"),

@@ -1,0 +1,168 @@
+"""The game master and a scenario designer agree the next campaign through
+the table's tools, over the worker's stdio as the host drives it
+(designer RFC §3, §4, §5)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+from test_trpg_table_worker import CONTEXT, DESIGN, GOAL, PACKAGE, SCENE, Worker, narrated
+
+GM, DESIGNER = "trpg-gm", "trpg-designer"
+OPENED = {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko", "then": "design"}
+
+
+class Agreed(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+        self.worker = self.started(self.state)
+
+    def started(self, state: Path, server: Path | None = None) -> Worker:
+        worker = Worker(state) if server is None else Worker(state, server)
+        self.addCleanup(worker.close)
+        return worker
+
+    def seen(self, name: str, tool: str, arguments: dict, worker: Worker | None = None) -> dict:
+        reply = (worker or self.worker).keeper(name, tool, arguments)
+        assert reply["isError"] is False, reply
+        return reply["structuredContent"]
+
+    def refused(self, name: str, tool: str, arguments: dict) -> str:
+        reply = self.worker.keeper(name, tool, arguments)
+        assert reply["isError"] is True, reply
+        return reply["structuredContent"]["message"]
+
+    def design(self) -> dict:
+        return self.seen(GM, "trpg_table", {})["design"]
+
+    def rows(self) -> dict[str, list]:
+        return self.worker.lanes(self.worker.observe())
+
+    def played_and_ended(self) -> None:
+        """Campaign 1 opens asking for a design next, its first scene is told,
+        and the operator ends it."""
+        self.seen(GM, "trpg_open", OPENED)
+        narration, = self.worker.requests()
+        assert self.worker.deliver(narration["request_id"], narrated(SCENE))
+        assert self.worker.act("end-1", {"kind": "end"})["status"] == "confirmed"
+
+    def test_the_game_master_notes_a_proposal_and_opens_the_next_campaign_from_the_one_after(self):
+        self.played_and_ended()
+        design = self.design()
+        self.assertEqual((design["next"], design["designs_next"], design["waiting"], design["proposals"]),
+                         (2, True, True, []))
+        self.assertEqual(self.seen(GM, "trpg_table", {})["opens_next"], True)
+        self.assertEqual({lane for lane in self.rows() if lane.startswith("trpg/design")}, set())
+
+        first = self.seen(DESIGNER, "trpg_design", DESIGN)
+        self.assertEqual(first, {"proposal": "2-1", "campaign": 2})
+        self.assertEqual(self.design()["waiting"], False)
+        row, = self.rows()["trpg/design"]
+        self.assertEqual((row["fields"]["proposal"], row["fields"]["by"], row["fields"]["difficulty"]),
+                         ("2-1", DESIGNER, DESIGN["difficulty"]))
+
+        self.seen(GM, "trpg_design_note", {"proposal": "2-1", "note": "위험 칸이 목표 칸보다 길어 지난 판과 같다"})
+        self.assertEqual(self.design()["waiting"], True)
+        note, = self.rows()["trpg/design-notes"]
+        self.assertEqual((note["fields"]["proposal"], note["fields"]["notes"]), ("2-1", 1))
+        # The game master's note leaves the proposal row as it was, so it does not wake the game master.
+        self.assertEqual(self.rows()["trpg/design"], [row])
+
+        shorter = {**DESIGN, "difficulty": {**DESIGN["difficulty"], "tracks": {"goal": 4, "danger": 4, "idle": 1}}}
+        self.assertEqual(self.seen(DESIGNER, "trpg_design", shorter)["proposal"], "2-2")
+        design = self.design()
+        self.assertEqual(([p["proposal"] for p in design["proposals"]], [n["proposal"] for n in design["notes"]],
+                          design["waiting"]), (["2-2", "2-1"], ["2-1"], False))
+
+        opened = self.seen(GM, "trpg_open", {"design": "2-2", "language": "ko", "then": "design"})
+        self.assertEqual((opened["premise"], opened["goal"], opened["ruleset"]["name"]),
+                         (DESIGN["premise"], DESIGN["goal"], "basic"))
+        self.assertEqual(opened["tracks"], {"goal": {"value": 0, "length": 4}, "danger": {"value": 0, "length": 4}})
+        line = json.loads((self.state / "trpg-table" / "campaigns" / "2" / "log.jsonl").read_text().splitlines()[0])
+        self.assertEqual([event["kind"] for event in line["events"]][:3],
+                         ["campaign_opened", "design_applied", "narration_requested"])
+        self.assertEqual(line["events"][1]["proposal"], "2-2")
+        # The next number is 3 now: campaign 2's proposals and notes leave the rows.
+        self.assertEqual(self.design()["next"], 3)
+        self.assertEqual({lane for lane in self.rows() if lane.startswith("trpg/design")}, set())
+
+    def test_a_proposal_or_note_out_of_place_is_refused_naming_why(self):
+        self.played_and_ended()
+        wide = {**DESIGN, "difficulty": {**DESIGN["difficulty"], "scene_hp": {"low": -11, "high": 0}}}
+        for tool, arguments, message in (
+            ("trpg_design", wide, "difficulty.scene_hp -11..0 reaches past basic's -10..0"),
+            ("trpg_design", {**DESIGN, "goal": "첫째 줄\n둘째 줄"}, "goal is one line of text"),
+            ("trpg_design", {**DESIGN, "ruleset": "gone"}, "ruleset"),
+            ("trpg_design", {**DESIGN, "difficulty": {**DESIGN["difficulty"], "extra": 1}}, "difficulty fields"),
+            ("trpg_design_note", {"proposal": "2-1", "note": "짚을 곳"}, "proposal 2-1 is not in the design log"),
+            ("trpg_design_note", {"proposal": "two", "note": "짚을 곳"}, "such as 4-2"),
+            ("trpg_open", {"design": "2-1", "premise": "p", "language": "ko"}, "takes no premise"),
+            ("trpg_open", {"premise": "p", "language": "ko"}, "needs goal"),
+            ("trpg_open", {"design": "2-1", "language": "ko"}, "design 2-1 is not in the design log"),
+        ):
+            with self.subTest(tool=tool, message=message):
+                self.assertIn(message, self.refused(DESIGNER if tool == "trpg_design" else GM, tool, arguments))
+        self.assertFalse((self.state / "trpg-table" / "designs" / "log.jsonl").exists())
+        self.seen(DESIGNER, "trpg_design", DESIGN)
+        self.seen(GM, "trpg_open", {"design": "2-1", "language": "ko"})
+        # 2-1 is for campaign 2, which is open now: a note goes to proposals for campaign 3.
+        self.assertIn("notes go to proposals for campaign 3",
+                      self.refused(GM, "trpg_design_note", {"proposal": "2-1", "note": "짚을 곳"}))
+
+    def test_a_proposal_made_while_a_campaign_is_played_is_for_the_one_after(self):
+        self.seen(GM, "trpg_open", OPENED)
+        self.assertEqual(self.seen(DESIGNER, "trpg_design", DESIGN)["proposal"], "2-1")
+        design = self.design()
+        self.assertEqual((design["next"], design["designs_next"], design["waiting"]), (2, False, False))
+        self.assertIn("one campaign at a time", self.refused(GM, "trpg_open", {"design": "2-1", "language": "ko"}))
+
+    def test_the_operator_opens_from_a_design_too(self):
+        self.played_and_ended()
+        self.seen(DESIGNER, "trpg_design", DESIGN)
+        both = self.worker.call("lane_act", {"context": CONTEXT, "request_id": "open-2", "action": {
+            "kind": "open", "design": "2-1", "goal": GOAL, "language": "ko", "party": []}})["structuredContent"]
+        self.assertEqual(both["status"], "failed_before_effect")
+        self.assertIn("takes no goal", both["result"]["reason"])
+        opened = self.worker.act("open-2", {"kind": "open", "design": "2-1", "language": "ko", "party": []})
+        self.assertEqual(opened["status"], "confirmed")
+        self.assertEqual(self.seen(GM, "trpg_table", {})["goal"], DESIGN["goal"])
+
+    def test_a_design_log_that_cannot_be_read_stops_the_designs_and_the_campaigns_go_on(self):
+        self.seen(GM, "trpg_open", OPENED)
+        designs = self.state / "trpg-table" / "designs"
+        designs.mkdir(parents=True)
+        (designs / "log.jsonl").write_text('{"kind": "design_rejected"}\n', encoding="utf-8")
+        design = self.design()
+        self.assertIn("design_rejected", design["unreadable"])
+        self.assertEqual(self.worker.observe()["rows"][0]["lane_id"], "trpg/table")
+        narration, = self.worker.requests()
+        self.assertTrue(self.worker.deliver(narration["request_id"], narrated(SCENE)))
+        refused = self.worker.keeper(DESIGNER, "trpg_design", DESIGN)
+        self.assertEqual(refused["isError"], True)
+        self.assertIn("design_rejected", refused["structuredContent"]["message"])
+
+    def test_a_proposal_the_replies_cannot_hold_is_refused_and_nothing_is_written(self):
+        narrow = self.state / "narrow"
+        shutil.copytree(PACKAGE, narrow, ignore=shutil.ignore_patterns("__pycache__", ".ruff_cache"))
+        manifest = narrow / "lane.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+            "max_reply_bytes = 4194304", "max_reply_bytes = 30000"), encoding="utf-8")
+        state = self.state / "narrow-state"
+        worker = self.started(state, narrow / "server.py")
+        self.seen(GM, "trpg_open", OPENED, worker)
+        refused = worker.keeper(DESIGNER, "trpg_design", {**DESIGN, "goal": "가" * 6000})
+        self.assertEqual(refused["isError"], True)
+        self.assertRegex(refused["structuredContent"]["message"],
+                         "would exceed max_reply_bytes( once the campaign ends)?; nothing was written$")
+        self.assertFalse((state / "trpg-table" / "designs" / "log.jsonl").exists())
+        self.assertEqual(self.seen(DESIGNER, "trpg_design", DESIGN, worker)["proposal"], "2-1")
+        self.assertEqual(worker.act("end-1", {"kind": "end"})["status"], "confirmed")
+
+
+if __name__ == "__main__":
+    unittest.main()

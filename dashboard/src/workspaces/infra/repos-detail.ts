@@ -146,7 +146,7 @@ export function RepoDetail(props: {
       render: () => html`
         <div className="rp-section">
           <div className="rp-chips">
-            <${KeeperBadge} id=${change.keeper} size="sm" />
+            <${KeeperBadge} id=${change.keeper} />
             <${Chip} tone=${change.succeeded ? 'ok' : 'bad'}>${change.succeeded ? '적용 성공' : '실패'}<//>
             ${change.turn !== null && html`<span className="rp-section-note">turn #${change.turn}</span>`}
           </div>

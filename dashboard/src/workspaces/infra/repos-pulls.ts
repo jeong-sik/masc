@@ -63,7 +63,7 @@ function pullColumns(slug: string | null): readonly DataTableColumn<RepoPull>[] 
       sortable: true,
       sortValue: (pull) => pull.keeper ?? pull.author ?? '',
       cell: (pull) => pull.keeper
-        ? html`<${KeeperBadge} id=${pull.keeper} size="sm" />`
+        ? html`<${KeeperBadge} id=${pull.keeper} />`
         : html`<span className="rp-plain rp-nowrap">${pull.author ?? '미보고'}</span>`,
     },
     {

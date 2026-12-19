@@ -924,7 +924,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                       </div>
                     </div>
                     <div className="kn-row-meta">
-                      <${KeeperBadge} id=${a.author} size="sm" />
+                      <${KeeperBadge} id=${a.author} />
                       <span className="mono tnum">r${a.revision}</span>
                       <span className="tnum">${formatBytes(a.bytes)}</span>
                       <span>${formatRelativeTime(a.createdAt)}</span>
@@ -1124,7 +1124,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             </div>
 
             <div className="kn-row-meta">
-              <${KeeperBadge} id=${doc.artifact.author} size="sm" />
+              <${KeeperBadge} id=${doc.artifact.author} />
               <span className="mono kn-sha256" data-testid="artifact-sha256" title=${doc.artifact.sha256 || undefined}>
                 SHA-256: ${doc.artifact.sha256 || '없음'}
               </span>

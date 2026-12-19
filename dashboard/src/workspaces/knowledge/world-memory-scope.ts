@@ -212,7 +212,7 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
               if (selectedOnly) selectedToggle.current?.focus({ preventScroll: true })
               onToggle(id)
             }}>
-            ${group === 'keepers' ? html`<${KeeperBadge} id=${id} size="sm" />` : label}
+            ${group === 'keepers' ? html`<${KeeperBadge} id=${id} />` : label}
             <span className="mg-seg-count">${count}</span>
           </button>
         `)}

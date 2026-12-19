@@ -1913,7 +1913,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           ${p.hearth && html`<span className="kn-badge">#${p.hearth}</span>`}
         </div>
         <div className="kn-row-meta">
-          <${KeeperBadge} id=${p.author} size="sm" />
+          <${KeeperBadge} id=${p.author} />
           <span className="tnum">▲ ${p.votes}</span>
           <span className="tnum">💬 ${p.commentCount}</span>
           ${p.attachments.length > 0 && html`<span className="tnum" aria-label=${`첨부 ${p.attachments.length}개`}>📎 ${p.attachments.length}</span>`}
@@ -2182,7 +2182,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           <div className="kn-section-head">
             <div className="kn-min-w-0">
               <div className="kn-row-meta">
-                <${KeeperBadge} id=${activePost.author} size="sm" />
+                <${KeeperBadge} id=${activePost.author} />
                 ${renderPostOrigin(activePost)}
                 ${activePost.hearth && html`<span className="kn-badge">#${activePost.hearth}</span>`}
                 ${renderAudienceBadges(activePost.audience)}
@@ -2341,7 +2341,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                 className=${`kn-comment ${c.parentId ? 'kn-comment--nested' : ''}`.trim()}>
                 <div className="kn-row-top">
                   <div className="kn-row-meta">
-                    <${KeeperBadge} id=${c.author} size="sm" />
+                    <${KeeperBadge} id=${c.author} />
                     ${renderAudienceBadges(c.audience)}
                     <span>${formatRelativeTime(c.createdAt)}</span>
                   </div>

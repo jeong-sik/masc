@@ -224,7 +224,7 @@ export function CandleTab(props: WorkspaceViewProps) {
       header: 'Keeper',
       sortable: true,
       sortValue: (r) => r.keeper,
-      cell: (r) => html`<${KeeperBadge} id=${r.keeper} portrait=${true} size="sm" />`,
+      cell: (r) => html`<${KeeperBadge} id=${r.keeper} portrait=${true} />`,
     },
     {
       id: 'decayed',

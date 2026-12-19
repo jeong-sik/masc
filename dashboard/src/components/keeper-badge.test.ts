@@ -105,6 +105,51 @@ describe('KeeperBadge & authenticated portrait cache', () => {
     expect(container.querySelector('.kb-label')?.textContent).toBe('code-reviewer-sister')
   })
 
+  it('persona prints the name beside a decorative avatar, with no chip box', () => {
+    render(h(KeeperBadge, { id: 'code-reviewer-sister', variant: 'persona' }), { container })
+    const persona = container.querySelector('.kb-persona')
+    expect(persona).not.toBeNull()
+    expect(container.querySelector('.kb-chip')).toBeNull()
+    expect(persona?.querySelector('.kb-name')?.textContent?.trim()).toBe('code-reviewer-sister')
+    expect(persona?.querySelector('.kb-sigil')?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('a chip carries no size class and fits its avatar, while a sigil alone keeps its name for readers', () => {
+    render(h('div', null,
+      h(KeeperBadge, { id: 'code-reviewer-sister' }),
+      h(KeeperBadge, { id: 'code-reviewer-sister', variant: 'sigil' }),
+    ), { container })
+    const chip = container.querySelector('.kb-chip')
+    expect([...(chip?.classList ?? [])].some((c) => c.startsWith('kb-chip--'))).toBe(false)
+    const sigils = container.querySelectorAll('.kb-sigil')
+    expect(sigils[0]?.getAttribute('aria-hidden')).toBe('true')
+    expect(sigils[1]?.getAttribute('aria-hidden')).toBe('false')
+    expect(sigils[1]?.classList.contains('kb-sigil--md')).toBe(true)
+    // @ts-expect-error a chip takes no size: its avatar is fitted to the chip
+    h(KeeperBadge, { id: 'code-reviewer-sister', size: 'sm' })
+  })
+
+  it('persona shows the portrait at its own size as decoration beside the name', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:keeper-portrait-persona')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    globalThis.fetch = vi.fn(async () => new Response(new Blob(['png-bytes'], { type: 'image/png' }), {
+      status: 200,
+      headers: { 'Content-Type': 'image/png' },
+    })) as unknown as typeof fetch
+
+    render(h(KeeperBadge, { id: 'e-masc-the-leader', variant: 'persona', portrait: true }), { container })
+
+    await waitFor(() => {
+      const img = container.querySelector('.kb-persona img.kb-portrait')
+      expect(img).not.toBeNull()
+      expect(img?.getAttribute('alt')).toBe('')
+      expect(img?.getAttribute('aria-hidden')).toBe('true')
+      expect(img?.classList.contains('kb-portrait--md')).toBe(true)
+    })
+    expect(container.querySelector('.kb-persona .kb-name')?.textContent?.trim()).toBe('e-masc-the-leader')
+  })
+
   it('fetches portrait with same-origin cookies for signed-in members, caches blob URL, revokes on epoch bump, and falls back to sigil on error', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
 
@@ -116,7 +161,7 @@ describe('KeeperBadge & authenticated portrait cache', () => {
     }))
     globalThis.fetch = fetchMock as unknown as typeof fetch
 
-    render(h(KeeperBadge, { id: 'e-masc-the-leader', portrait: true, size: 'lg' }), { container })
+    render(h(KeeperBadge, { id: 'e-masc-the-leader', portrait: true }), { container })
 
     await waitFor(() => {
       const img = container.querySelector('img.kb-portrait') as HTMLImageElement | null

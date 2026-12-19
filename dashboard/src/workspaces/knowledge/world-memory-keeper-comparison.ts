@@ -55,7 +55,7 @@ function ClaimCard({ claim, pair, selectedClaimId, onOpenClaim }: {
           const proposed = proposers.has(keeper)
           if (!proposed && !contributors.has(keeper)) return null
           return html`<span key=${keeper} className="wk-comparison-role">
-            <${KeeperBadge} id=${keeper} size="sm" />
+            <${KeeperBadge} id=${keeper} />
             <span>${proposed ? '제안' : '기여'}</span>
           </span>`
         })}

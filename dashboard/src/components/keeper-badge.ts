@@ -43,29 +43,45 @@ export function keeperPortraitUrl(id: string, size = 64): string {
   return `/api/v1/keepers/${encodeURIComponent(id)}/portrait.png?size=${size}`
 }
 
-export type KeeperBadgeSize = 'sm' | 'md' | 'lg'
-export type KeeperBadgeVariant = 'sigil' | 'full' | 'name'
+export type KeeperBadgeSize = 'sm' | 'md'
 
-export interface KeeperBadgeProps {
+interface KeeperBadgeCommonProps {
   id: string
   name?: string
-  size?: KeeperBadgeSize
-  variant?: KeeperBadgeVariant
   title?: string
   beat?: boolean
-  /** Render a 28-36px portrait thumbnail with 1.5px slot ring (falls back to sigil on error). */
+  /** Render the portrait with a 1.5px slot ring (falls back to the sigil on error). */
   portrait?: boolean | string
 }
 
-export function KeeperBadge({
-  id,
-  name,
-  size = 'md',
-  variant = 'full',
-  title,
-  beat = false,
-  portrait = false,
-}: KeeperBadgeProps): ReactElement {
+/** A chip (design-system chip-* tokens): one size, its avatar fitted to the chip. */
+interface KeeperBadgeChipProps extends KeeperBadgeCommonProps {
+  variant?: 'full'
+  size?: never
+}
+
+/** The avatar alone (`sigil`), or the avatar beside the name with no chip box (`persona`). */
+interface KeeperBadgeAvatarProps extends KeeperBadgeCommonProps {
+  variant: 'sigil' | 'persona'
+  size?: KeeperBadgeSize
+}
+
+/** The name alone, in the keeper's colour. */
+interface KeeperBadgeNameProps extends KeeperBadgeCommonProps {
+  variant: 'name'
+  size?: never
+}
+
+export type KeeperBadgeProps = KeeperBadgeChipProps | KeeperBadgeAvatarProps | KeeperBadgeNameProps
+export type KeeperBadgeVariant = NonNullable<KeeperBadgeProps['variant']>
+
+export function KeeperBadge(props: KeeperBadgeProps): ReactElement {
+  const { id, name, title, beat = false, portrait = false } = props
+  const variant: KeeperBadgeVariant = props.variant ?? 'full'
+  // A chip sizes its avatar from the chip; the sm classes give the sigil its small type.
+  const size: KeeperBadgeSize = props.variant === 'sigil' || props.variant === 'persona' ? props.size ?? 'md' : 'sm'
+  // The chip and the persona print the name beside the avatar, so the avatar is decoration there.
+  const avatarDecorative = variant === 'full' || variant === 'persona'
   const slot = kSlot(id)
   const display = name ?? id
   const sigil = kSigil(display)
@@ -86,8 +102,8 @@ export function KeeperBadge({
           className=${`kb-portrait kb-portrait--${size}${beat ? ' kb-beat' : ''}`}
           src=${authenticatedPortraitSrc}
           data-portrait-url=${portraitSrc ?? undefined}
-          alt=${variant === 'full' ? '' : display}
-          aria-hidden=${variant === 'full' ? 'true' : undefined}
+          alt=${avatarDecorative ? '' : display}
+          aria-hidden=${avatarDecorative ? 'true' : undefined}
           loading="lazy"
           decoding="async"
           onError=${() => setFailedSrc(authenticatedPortraitSrc)}
@@ -96,7 +112,7 @@ export function KeeperBadge({
     : html`
         <span
           className=${`kb-sigil kb-sigil--${size}${beat ? ' kb-beat' : ''}`}
-          aria-hidden=${variant === 'full' ? 'true' : 'false'}
+          aria-hidden=${avatarDecorative ? 'true' : 'false'}
         >${sigil}</span>
       `
 
@@ -119,9 +135,18 @@ export function KeeperBadge({
     `
   }
 
+  if (variant === 'persona') {
+    return html`
+      <span className=${`kb-persona kb-slot-${slot}`} data-keeper-slot=${slot} title=${title}>
+        ${avatarEl}
+        <span className="kb-name">${display}</span>
+      </span>
+    `
+  }
+
   return html`
     <span
-      className=${`kb-chip kb-chip--${size} kb-slot-${slot}`}
+      className=${`kb-chip kb-slot-${slot}`}
       data-keeper-slot=${slot}
       title=${title}
     >

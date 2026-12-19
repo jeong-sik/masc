@@ -893,13 +893,13 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                         className="pulse-handoff-row"
                         onClick=${() => props.onNavigate(h.route)}
                       >
-                        <${KeeperBadge} id=${h.fromKeeper} size="sm" portrait=${knownKeeperSet.has(h.fromKeeper)} />
+                        <${KeeperBadge} id=${h.fromKeeper} portrait=${knownKeeperSet.has(h.fromKeeper)} />
                         ${h.toKeepers.length > 0 && html`
                           <span className="pulse-handoff-arrow" aria-hidden="true">
                             ${h.kind === 'succession' ? '⇒' : '→'}
                           </span>
                           ${h.toKeepers.map((target) => html`
-                            <${KeeperBadge} key=${target} id=${target} size="sm" portrait=${knownKeeperSet.has(target)} />
+                            <${KeeperBadge} key=${target} id=${target} portrait=${knownKeeperSet.has(target)} />
                           `)}
                         `}
                         <span className="pulse-handoff-title">${h.title}</span>

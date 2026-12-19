@@ -1204,7 +1204,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       width: '20.5rem',
       sortable: true,
       sortValue: (r) => r.keeper,
-      cell: (r) => html`<${KeeperBadge} id=${r.keeper} size="sm" />`,
+      cell: (r) => html`<${KeeperBadge} id=${r.keeper} />`,
     },
     {
       id: 'turns',

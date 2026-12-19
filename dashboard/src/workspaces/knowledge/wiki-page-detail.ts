@@ -300,7 +300,7 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
       </div>
 
       <div className="kn-row-meta">
-        <${KeeperBadge} id=${pageDetail.frontmatter.author} size="sm" />
+        <${KeeperBadge} id=${pageDetail.frontmatter.author} />
         <span>수정: ${formatRelativeTime(pageDetail.frontmatter.updated)}</span>
         ${pageDetail.frontmatter.tags.map((tag) => html`<span key=${tag} className="kn-badge">#${tag}</span>`)}
       </div>

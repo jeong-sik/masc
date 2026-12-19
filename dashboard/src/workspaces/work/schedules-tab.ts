@@ -379,7 +379,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
                 <span className="wk-schedule-row-body">
                   <span className="wk-schedule-row-title" title=${s.summary ?? s.scheduleId}>${s.summary ?? s.scheduleId}</span>
                   <span className="wk-schedule-row-meta">
-                    ${s.keeperName ? html`<${KeeperBadge} id=${s.keeperName} size="sm" />` : s.target}
+                    ${s.keeperName ? html`<${KeeperBadge} id=${s.keeperName} />` : s.target}
                     <${ScheduleBadge} label=${runStatus(s.lastWake, s.queueStatus)} />
                   </span>
                   ${repeat && html`<span className="wk-schedule-recurrence" title=${repeat}>${repeat}</span>`}

@@ -79,7 +79,7 @@ function FileRow(props: {
         </button>
         <span className="rp-file-meta">
           ${file.failed > 0 && html`<${Chip} tone="bad">실패 ${formatCount(file.failed)}<//>`}
-          ${file.keepers.slice(0, KEEPERS_SHOWN).map((keeper) => html`<${KeeperBadge} key=${keeper} id=${keeper} size="sm" />`)}
+          ${file.keepers.slice(0, KEEPERS_SHOWN).map((keeper) => html`<${KeeperBadge} key=${keeper} id=${keeper} />`)}
           ${moreKeepers > 0 && html`<span className="rp-section-note" title=${file.keepers.slice(KEEPERS_SHOWN).join(', ')}>+${moreKeepers}</span>`}
           <span className="rp-file-count">쓰기 ${formatCount(file.writes.length)}회</span>
           <span className="rp-file-when"><${Ago} atSec=${file.lastAt} /></span>
@@ -91,7 +91,7 @@ function FileRow(props: {
             <li key=${`${write.at}-${index}`} className="rp-write">
               <div className="rp-write-h">
                 <span className="rp-section-note rp-nowrap">${formatTimestampKo(write.at)}</span>
-                <${KeeperBadge} id=${write.keeper} size="sm" />
+                <${KeeperBadge} id=${write.keeper} />
                 ${write.task_id !== null && html`<span className="rp-section-note mono">${write.task_id}</span>`}
                 ${!write.succeeded && html`<${Chip} tone="bad">실패<//>`}
                 <button type="button" className="rp-textbtn" onClick=${() => props.onInspect(write)}>전체 Diff</button>

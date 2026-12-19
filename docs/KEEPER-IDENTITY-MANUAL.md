@@ -309,6 +309,16 @@ reaches this server.
 Tool names read `<service>_<original name>`, so fetching a Jira issue is
 `atlassian_getJiraIssue`. Two services using the same name do not collide.
 
+A service's tool that says to load a skill, or to read a `skill://` address,
+means `keeper_identity_resource`. Pass `provider` (the prefix of the
+service's tool names, such as `figma` in `figma_get_metadata`), `action`
+`read` and the `uri`, or `action` `list` for every address the service
+publishes. The Keeper has to be attached to the service, and its profile
+has to keep at least one of the service's tools. A read changes nothing on
+the service, so it asks for no approval. A document too long to show whole
+is stored, and the Keeper reads the rest from its marker with
+`keeper_artifact_read`.
+
 Readers with access to private tool details can view result cards in Keeper
 chat and the tool inspector. Supported searches and lookups include Confluence
 pages, Jira issues, Atlassian Rovo search results, GitHub issues and pull requests,

@@ -395,8 +395,8 @@ let test_recovery_settles_a_receipt_a_stopped_server_left_open () =
           let instance_id = Option.get (live_instance config) in
           await clock (fun () ->
             match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
-            | Some receipt -> receipt.state = Lane_addon_action.Confirmed
-            | None -> false);
+            | Runtime.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
+            | Runtime.No_action_held | Runtime.No_instance_record -> false);
           request_id) in
     check closed "the receipt is still open" Open (ledger config request_id);
     check delivery "and its completion was never published" [] (told_reader config);
@@ -420,8 +420,8 @@ let test_a_completion_owed_while_no_patch_is_read_stays_owed () =
           let instance_id = Option.get (live_instance config) in
           await clock (fun () ->
             match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
-            | Some receipt -> receipt.state = Lane_addon_action.Confirmed
-            | None -> false);
+            | Runtime.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
+            | Runtime.No_action_held | Runtime.No_instance_record -> false);
           request_id) in
     let patches = Filename.concat config_root "patches" in
     let aside = patches ^ ".aside" in
@@ -536,7 +536,9 @@ let accepted () : (Masc_http_client.response, Masc_http_client.failure) result =
   Ok {status = 202; headers = []; body = {|{"state":"retained"}|}}
 
 let retained config ~instance_id ~request_id =
-  Runtime.retained_action ~config ~instance_id ~request_id |> unwrap
+  match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
+  | Runtime.Action_held receipt -> Some receipt
+  | Runtime.No_action_held | Runtime.No_instance_record -> None
 
 let header name headers =
   List.find_map (fun (key, value) ->
@@ -794,6 +796,71 @@ let test_person_keeper_uses_only_its_bound_connection () =
       check bool "the submitted task's actor was a different principal" true
         (envelope.actor <> Some keeper)))
 
+(* The reason an aborted request's receipt closed with. *)
+let aborted_reason config request_id =
+  match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
+  | Some { AC.phase = AC.Emitted (AC.Action_aborted { reason }); _ } -> reason
+  | Some _ | None -> fail "the request has no receipt that closed as aborted"
+
+(* Whether [instance] still has its binding record. *)
+let recorded config instance =
+  let reading =
+    Lane_addon_store.read_binding (Lane_addon_store.of_config config) ~instance_id:instance |> unwrap in
+  reading.readable <> [] || reading.unreadable <> []
+
+(* The worker ran a request whose answer never reached the receipt, and then
+   the instance's records were removed: a newer instance of the declaration
+   stands, and the pass after it deleted the older one's binding and receipts.
+   Nothing on disk says any more whether the older instance took the request,
+   so the receipt must not close as a request that never reached a worker.
+
+   The receipt is put back by hand to where it stood before [Act] was sent.
+   This test does not walk a path that loses the answer; it starts from the
+   files such a path leaves. *)
+let test_a_receipt_whose_instance_records_were_removed_does_not_close_as_never_reached () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare ->
+    let masc_dir = Workspace.masc_dir config in
+    let older = Option.get (live_instance config) in
+    let request_id =
+      Runtime.For_testing.with_action_settled_observer
+        (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
+        (fun () ->
+          let request_id = fire config (submitted ~task:"task-8" ~revision:"rev-1") in
+          await clock (fun () -> match retained config ~instance_id:older ~request_id with
+            | Some receipt -> receipt.state = Lane_addon_action.Confirmed | None -> false);
+          request_id) in
+    let (receipt : AC.chain_receipt) =
+      match AC.read_receipt ~masc_dir ~request_id |> unwrap with
+      | Some receipt -> receipt
+      | None -> fail "the dispatch wrote no receipt" in
+    check string "the receipt names the instance that ran the action" older receipt.instance_id;
+    Sys.remove (AC.receipt_path ~masc_dir ~request_id |> unwrap);
+    (match
+       AC.acquire_dispatch ~masc_dir ~request_id ~patch_id:receipt.patch_id ~cable_id:receipt.cable_id
+         ~run_id:receipt.run_id ~installation_id:receipt.installation_id ~instance_id:receipt.instance_id
+         ~action_id:receipt.action_id ~subject_key:receipt.subject_key
+         ~input_revision_digest:receipt.input_revision_digest |> unwrap
+     with
+     | AC.Admit_prepare _ -> ()
+     | AC.Already_in_flight _ | AC.Pending_terminal_settlement _ | AC.Skip_already_emitted _ ->
+       fail "the receipt was not put back to before Act");
+    declare ~enabled:false;
+    await clock (fun () -> Option.is_none (live_instance config));
+    declare ~enabled:true;
+    await clock (fun () -> match live_instance config with
+      | Some newer -> not (String.equal newer older) | None -> false);
+    let directory = Filename.concat config_root "lane-addons" in
+    await clock (fun () ->
+      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+      not (recorded config older));
+    check bool "the older instance's receipt went with its records" true
+      (Option.is_none (retained config ~instance_id:older ~request_id));
+    Patchbay_runtime.recover_addon_acts ~config;
+    check string "the receipt closes without saying the request never reached a worker"
+      "outcome_unknown:the instance's records were removed" (aborted_reason config request_id);
+    check delivery "no completion is published" [] (told_reader config);
+    check int "the worker ran the action once, and it is not sent again" 1 (List.length !(worker.calls)))
+
 let () =
   run "Patchbay_addon_act"
     [ ( "in.act",
@@ -808,7 +875,9 @@ let () =
         ; test_case "a completion published twice is delivered once" `Quick
             test_a_completion_published_twice_is_delivered_once
         ; test_case "with no live worker nothing is sent and no receipt is written" `Quick
-            test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written ] )
+            test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written
+        ; test_case "a receipt whose instance records were removed does not close as never reached" `Quick
+            test_a_receipt_whose_instance_records_were_removed_does_not_close_as_never_reached ] )
     ; ( "webhook delivery",
         [ test_case "a signed Act POST and its settled receipt survive lost notification" `Quick
             test_webhook_confirmed_recovery

@@ -21,6 +21,11 @@ type ('d, 'r) step =
 | Moves of ('d, 'r) phase
 | Conflict
 
+type ('d, 'r) reading =
+| Holds of ('d, 'r) worker_state
+| Holds_none
+| Records_gone
+
 type 'd owed =
 | Reconcile_preparing
 | Poll_worker_status
@@ -47,5 +52,5 @@ val mark_emitted : ('a1, 'a2) phase -> ('a1, 'a2) step
 val owed_step : ('a1, 'a2) phase -> 'a1 owed
 
 val read :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a2 -> 'a2 -> ('a1, 'a2)
-  phase -> ('a1, 'a2) worker_state option -> ('a1, 'a2) step
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a2 -> 'a2 -> 'a2 -> ('a1,
+  'a2) phase -> ('a1, 'a2) reading -> ('a1, 'a2) step

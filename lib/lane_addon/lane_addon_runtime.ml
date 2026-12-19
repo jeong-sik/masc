@@ -4128,7 +4128,10 @@ let superseded_removal m ~folders ~(reading : retained_reading) (count : Lane_ad
 (* Deletes retained Lane instance records. Bindings go
    first: a reader then sees an instance that is gone, never one whose
    observations are half removed, and a pass stopped after a binding leaves
-   folders the next pass finds unclaimed. Configuration passes run one after
+   folders the next pass finds unclaimed. A binding that could not be removed
+   keeps its instance's folders for the same reason: [retained_action] reads
+   a missing receipt under a binding as a request the instance never took.
+   Configuration passes run one after
    another on one pulse, and this runs inside its pass, so two removals never
    overlap. One offload per record lets a server stop end the pass between
    records. *)
@@ -4142,14 +4145,17 @@ let remove_superseded m removal =
         | Error detail ->
             Log.Misc.warn "Superseded Lane instance record %s was not removed: %s" relative detail;
             false in
-      let removed_bindings = List.length (List.filter (fun instance_id ->
+      let removed, stayed = List.partition (fun instance_id ->
         remove (Lane_addon_store.binding_path instance_id)
-          (fun () -> Lane_addon_store.remove_binding m.store ~instance_id)) bindings) in
+          (fun () -> Lane_addon_store.remove_binding m.store ~instance_id)) bindings in
+      let stayed = List.map Lane_addon_store.instance_key stayed in
+      let leaving = List.filter (fun folder ->
+        not (List.mem (Lane_addon_store.instance_folder_key folder) stayed)) folders in
       let removed_folders = List.length (List.filter (fun folder ->
         remove (Lane_addon_store.instance_folder_path folder)
-          (fun () -> Lane_addon_store.remove_instance_folder m.store folder)) folders) in
+          (fun () -> Lane_addon_store.remove_instance_folder m.store folder)) leaving) in
       Log.Misc.info "Superseded Lane instances removed: %d of %d bindings and %d of %d instance folders"
-        removed_bindings (List.length bindings) removed_folders (List.length folders)
+        (List.length removed) (List.length bindings) removed_folders (List.length folders)
 type superseded_reading = { root : string; eligible : string list; kept : string list }
 (* RFC-0497 layer one at server start: the whole reading once, with the
    instances this process holds now. Not under the configuration lock: a
@@ -5173,10 +5179,32 @@ let action_status m args =
     let* receipt = runtime_result (retained_action_unlocked m ~instance_id ~request_id) in
     match receipt with None -> Error (Request_rejected "unknown action request")
     | Some receipt -> Ok (Lane_addon_action.to_json receipt))
+type action_reading =
+  | Action_held of Lane_addon_action.receipt
+  | No_action_held
+  | No_instance_record
+(* The receipt is read before the binding. [remove_superseded] takes an
+   instance's binding before its receipts, so a binding that is on disk after
+   a receipt was found missing means the instance never stored one. A
+   receipt file deleted by hand and a binding written again after its removal
+   are outside that order. Read the other way round, a removal between the
+   two reads would pass for an instance that never stored one. A
+   binding that could not be read shows neither: the open can fail on a path
+   that holds no file. *)
 let retained_action ~config ~instance_id ~request_id =
   Eio_context.run_on_owner_domain (fun () ->
     let m = manager config in
-    Eio.Mutex.use_ro m.action_mutex (fun () -> retained_action_unlocked m ~instance_id ~request_id))
+    Eio.Mutex.use_ro m.action_mutex (fun () ->
+      let* receipt = retained_action_unlocked m ~instance_id ~request_id in
+      match receipt with
+      | Some receipt -> Ok (Action_held receipt)
+      | None ->
+          let* stored = offload (fun () -> Lane_addon_store.read_binding m.store ~instance_id) in
+          (match stored with
+           | { Lane_addon_store.readable = []; unreadable = [] } -> Ok No_instance_record
+           | { Lane_addon_store.readable = _ :: _; unreadable = _ } -> Ok No_action_held
+           | { Lane_addon_store.readable = []; unreadable = issue :: _ } ->
+               Error (issue.Lane_addon_store.path ^ ": " ^ issue.detail))))
 let patchbay_connection (e : entry) ~action_id ~executor =
   let matching_port = match executor, e.configuration with
     | Package_at_revision expected, Some owner ->

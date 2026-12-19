@@ -1003,8 +1003,18 @@ let settle_from_worker_state ~masc_dir ~now ~request_id ~instance_id
   in
   Ok (settlement_of moved)
 
+type 'held lane_reading =
+  | Holds of 'held
+  | Holds_none
+  | Records_gone
+
+let law_reading = function
+  | Holds worker_state -> Laws.Holds (law_worker worker_state)
+  | Holds_none -> Laws.Holds_none
+  | Records_gone -> Laws.Records_gone
+
 let read_worker ~masc_dir ~now ~request_id ~instance_id ~never_reached
-    ~no_longer_held worker_state =
+    ~no_longer_held ~records_removed reading =
   let* () = require_non_blank ~field:"never_reached" never_reached in
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
@@ -1021,8 +1031,9 @@ let read_worker ~masc_dir ~now ~request_id ~instance_id ~never_reached
          String.equal
          never_reached
          (format_abort_reason ~tag:outcome_unknown_tag (Some no_longer_held))
+         (format_abort_reason ~tag:outcome_unknown_tag (Some records_removed))
          (law_phase existing.phase)
-         (Option.map law_worker worker_state))
+         (law_reading reading))
   in
   Ok (settlement_of moved)
 

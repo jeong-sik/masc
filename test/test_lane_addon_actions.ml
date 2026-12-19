@@ -168,6 +168,25 @@ let with_fixture f =
                 outcome=ref Confirm;barrier=ref None;exited=ref None;action_schema=ref schema} in
               Runtime.For_testing.with_backend (backend fixture) (fun () -> f clock fixture))))))
 let rejects label = function Error _ -> () | Ok value -> failf "%s accepted: %s" label (Yojson.Safe.to_string value)
+(* The receipt the instance holds for the request. *)
+let held fixture id request_id =
+  match Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id |> unwrap with
+  | Runtime.Action_held receipt -> receipt
+  | Runtime.No_action_held | Runtime.No_instance_record -> fail "the instance holds no receipt for the request"
+
+(* A binding that cannot be read is not a binding that is there. The reading
+   fails; it does not say the instance never took the request. *)
+let test_an_unreadable_binding_fails_the_reading () = with_fixture (fun clock fixture ->
+  let id = attach clock fixture ~acting:true in
+  let ghost = "never-attached" in
+  let read () = Runtime.retained_action ~config:fixture.config ~instance_id:ghost ~request_id:"never-sent" in
+  check bool "an instance with no binding has no record" true (read () = Ok Runtime.No_instance_record);
+  let path = Filename.concat (Store.root (Store.of_config fixture.config)) (Store.binding_path ghost) in
+  Out_channel.with_open_bin path (fun channel -> output_string channel "{damaged");
+  let damaged = read () in
+  Sys.remove path;
+  check bool "a binding that cannot be read fails the reading" true (Result.is_error damaged);
+  detach clock fixture id)
 
 let test_private_read_does_not_publish_an_observation () = with_fixture (fun clock fixture ->
   let marker = "io.github.jeong-sik/masc.observation-effect" in
@@ -371,14 +390,15 @@ let test_a_settled_request_is_announced_once_its_receipt_is_terminal () = with_f
   let announced = ref [] in
   let observer ~base_path ~instance_id ~request_id ~requester =
     let state = match Runtime.retained_action ~config:fixture.config ~instance_id ~request_id with
-      | Ok (Some receipt) -> text "state" (Action.to_json receipt)
-      | Ok None -> "absent"
+      | Ok (Runtime.Action_held receipt) -> text "state" (Action.to_json receipt)
+      | Ok (Runtime.No_action_held | Runtime.No_instance_record) -> "absent"
       | Error detail -> "unreadable: " ^ detail in
     announced := (base_path, String.concat " " [request_id; requester; state]) :: !announced in
   Runtime.For_testing.with_action_settled_observer observer (fun () ->
     let id = attach clock fixture ~acting:true in
     check bool "an instance holds no receipt for a request it was never sent" true
-      (Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id:"never-sent" = Ok None);
+      (Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id:"never-sent"
+       = Ok Runtime.No_action_held);
     ignore (act fixture id "finished" (`Int 1) |> unwrap);
     await clock (fun () -> !announced <> []);
     let barrier, _release = Eio.Promise.create () in fixture.barrier := Some barrier;
@@ -526,8 +546,7 @@ let test_poll_during_action_output_publication () = with_fixture (fun clock fixt
       Atomic.set armed true;
       ignore (act fixture id request_id (`Int 1) |> unwrap);
       await clock (fun () -> Atomic.get publishing);
-      let receipt = Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id
-                    |> unwrap |> Option.get in
+      let receipt = held fixture id request_id in
       check bool "the worker still owns the unpublished result" true (receipt.state = Action.Running);
       check string "a status read cannot commit provisional uncertainty" "running"
         (text "state" (status fixture id request_id)));
@@ -846,7 +865,9 @@ let test_failed_terminal_and_fallback_keep_hot_uncertainty ~detach_first () = wi
       let replacement = attach clock fixture ~acting:true in
       let untouched instance_id request_id =
         check bool "repair belongs to one instance and request" true
-          (Runtime.retained_action ~config:fixture.config ~instance_id ~request_id = Ok None) in
+          (match Runtime.retained_action ~config:fixture.config ~instance_id ~request_id with
+           | Ok (Runtime.No_action_held | Runtime.No_instance_record) -> true
+           | Ok (Runtime.Action_held _) | Error _ -> false) in
       untouched replacement request_id;
       untouched id "unrelated";
       detach clock fixture replacement);
@@ -864,8 +885,7 @@ let test_failed_terminal_and_fallback_keep_hot_uncertainty ~detach_first () = wi
     Atomic.set armed false;
     let recovered, retained = Eio.Fiber.pair
       (fun () -> status fixture id request_id)
-      (fun () -> Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id
-        |> unwrap |> Option.get) in
+      (fun () -> held fixture id request_id) in
     check bool "recovery observes the same uncertainty" true (retained.state = Action.Outcome_unknown);
     check int "concurrent readers share one repair" 1 (Atomic.get repairs);
     check string "repair retains uncertainty instead of upgrading confirmation" "outcome_unknown"
@@ -1306,6 +1326,7 @@ let () = run "Lane action workflow" ["canonical request identity",[
   test_case "an action commits its output once" `Quick test_action_commits_its_output_once;
   test_case "an observation beside queued actions runs once after them" `Quick test_observation_requested_beside_queued_actions_runs_once_after_them;
   test_case "orphan receipts recover without replay" `Quick test_orphan_receipts_are_not_replayed;
+  test_case "an unreadable binding fails the reading" `Quick test_an_unreadable_binding_fails_the_reading;
   test_case "a settled request is announced once its receipt is terminal" `Quick
     test_a_settled_request_is_announced_once_its_receipt_is_terminal;
   test_case "post-rename sync failure preserves observed result" `Quick test_result_survives_failed_parent_sync]]

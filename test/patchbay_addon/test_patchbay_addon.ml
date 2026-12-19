@@ -862,7 +862,7 @@ type lane_script =
   ; mutable act_bodies : Yojson.Safe.t list
   ; mutable status_calls : (string * string) list
   ; mutable act_answer : unit -> (Yojson.Safe.t, AD.act_error) result
-  ; mutable status_answer : unit -> (Yojson.Safe.t option, string) result
+  ; mutable status_answer : unit -> (Yojson.Safe.t AC.lane_reading, string) result
   }
 
 let new_lane_script ~live =
@@ -975,7 +975,7 @@ let test_driver_dispatch_to_completion () =
      | [] | _ :: _ :: _ -> Alcotest.fail "expected exactly one Act");
     Alcotest.(check int) "no status call yet" 0 (List.length script.status_calls);
     (* The worker is still running it. *)
-    script.status_answer <- (fun () -> Ok (Some (worker_answer ~request_id "running")));
+    script.status_answer <- (fun () -> Ok (AC.Holds (worker_answer ~request_id "running")));
     let still =
       waiting "running" (advanced "running" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id))
     in
@@ -984,7 +984,7 @@ let test_driver_dispatch_to_completion () =
     let result = `Assoc [ ("verdict", `String "pass") ] in
     let digest = AC.sha256_hex (Yojson.Safe.to_string result) in
     script.status_answer
-    <- (fun () -> Ok (Some (worker_answer ~request_id ~result "confirmed")));
+    <- (fun () -> Ok (AC.Holds (worker_answer ~request_id ~result "confirmed")));
     (match advanced "confirmed" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id) with
      | AD.Owes_completed_signal { receipt; out_jack; output_ref; settled_at = _ } ->
        Alcotest.(check string) "out jack" "addon:run-1/judge.out.action_completed:verify"
@@ -1063,7 +1063,7 @@ let test_driver_refused_and_unanswered_act () =
       (stored_phase "unanswered" ~masc_dir ~request_id:lost_id);
     (* Later the recorded instance says it never held the request. *)
     script.live <- [ "inst-z" ];
-    script.status_answer <- (fun () -> Ok None);
+    script.status_answer <- (fun () -> Ok AC.Holds_none);
     let lost =
       closed "never reached" (advanced "never reached" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id:lost_id))
     in
@@ -1082,7 +1082,7 @@ let test_driver_refused_and_unanswered_act () =
     let _ = expect_error "reply lost" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:held_id)) in
     let result = `Assoc [ ("verdict", `String "pass") ] in
     script.status_answer
-    <- (fun () -> Ok (Some (worker_answer ~request_id:held_id ~result "confirmed")));
+    <- (fun () -> Ok (AC.Holds (worker_answer ~request_id:held_id ~result "confirmed")));
     (match advanced "held after all" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id:held_id) with
      | AD.Owes_completed_signal _ -> ()
      | AD.Waiting_on_worker _ | AD.Closed _ -> Alcotest.fail "expected Owes_completed_signal"))
@@ -1098,7 +1098,7 @@ let test_driver_keeps_instance_and_closes_lost_requests () =
     (* The same trigger again while the worker runs it: another instance is
        live now, and the recorded one is still the one asked. *)
     script.live <- [ "inst-z" ];
-    script.status_answer <- (fun () -> Ok (Some (worker_answer ~request_id "running")));
+    script.status_answer <- (fun () -> Ok (AC.Holds (worker_answer ~request_id "running")));
     let again = waiting "in flight" (continued "in flight" (AD.dispatch ~masc_dir ~now:test_now ~lane req)) in
     Alcotest.(check string) "instance unchanged" "inst-a" again.instance_id;
     Alcotest.(check int) "Inspect not repeated" 1 script.inspect_calls;
@@ -1107,7 +1107,7 @@ let test_driver_keeps_instance_and_closes_lost_requests () =
      | (instance_id, _) :: _ -> Alcotest.(check string) "asked inst-a" "inst-a" instance_id
      | [] -> Alcotest.fail "expected a status call");
     (* The worker no longer holds a request it once accepted. *)
-    script.status_answer <- (fun () -> Ok None);
+    script.status_answer <- (fun () -> Ok AC.Holds_none);
     let gone = closed "lost" (advanced "lost" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id)) in
     check_phase "aborted, outcome unknown"
       (AC.Emitted
@@ -1139,6 +1139,104 @@ let test_driver_keeps_instance_and_closes_lost_requests () =
     let _ = expect_error "other instance" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:other_id)) in
     check_phase "still preparing" AC.Preparing_dispatch
       (stored_phase "other instance" ~masc_dir ~request_id:other_id))
+
+(* The recorded instance's records are gone, so nothing says whether it took
+   the request. The receipt closes without a result and never as a request
+   that did not reach a worker. *)
+let test_driver_closes_removed_records_as_unknown () =
+  with_temp_masc_dir (fun masc_dir ->
+    let script = new_lane_script ~live:[ "inst-a" ] in
+    let lane = scripted_lane script in
+    script.status_answer <- (fun () -> Ok AC.Records_gone);
+    (* Before the worker's answer reached the receipt. *)
+    let unanswered_id = request_id_of_char 'a' in
+    script.act_answer <- (fun () -> Error (AD.Act_failed "reply lost"));
+    let _ =
+      expect_error "reply lost" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:unanswered_id))
+    in
+    check_phase "still preparing" AC.Preparing_dispatch
+      (stored_phase "reply lost" ~masc_dir ~request_id:unanswered_id);
+    let unanswered =
+      closed "unanswered"
+        (advanced "unanswered" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id:unanswered_id))
+    in
+    check_phase "aborted, outcome unknown"
+      (AC.Emitted
+         (AC.Action_aborted { reason = "outcome_unknown:the instance's records were removed" }))
+      unanswered.phase;
+    (* After the worker accepted it. *)
+    let accepted_id = request_id_of_char 'b' in
+    script.act_answer <- (fun () -> Ok (worker_answer ~request_id:accepted_id "queued"));
+    let _ =
+      waiting "accepted"
+        (dispatched "accepted" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:accepted_id)))
+    in
+    let accepted =
+      closed "accepted"
+        (advanced "accepted" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id:accepted_id))
+    in
+    check_phase "aborted, outcome unknown"
+      (AC.Emitted
+         (AC.Action_aborted
+            { reason = "outcome_unknown:the worker no longer holds this request" }))
+      accepted.phase;
+    Alcotest.(check int) "neither request is sent again" 2 (List.length script.act_bodies))
+
+(* [read_worker] called as the driver calls it, with reasons of its own. *)
+let test_read_worker_closes_by_phase_and_reading () =
+  with_temp_masc_dir (fun masc_dir ->
+    let read ?(instance_id = "inst-1") ?(never_reached = "never reached") request_id reading =
+      AC.read_worker
+        ~masc_dir
+        ~now:test_now
+        ~request_id
+        ~instance_id
+        ~never_reached
+        ~no_longer_held:"no longer held"
+        ~records_removed:"records removed"
+        reading
+    in
+    let preparing c =
+      let request_id = request_id_of_char c in
+      ignore
+        (admit
+           "acquire"
+           (acquire_receipt ~masc_dir ~request_id ~cable_id:(String.make 1 c) ~instance_id:"inst-1" ()));
+      request_id
+    in
+    let dispatched c =
+      let request_id = preparing c in
+      (match expect_ok "queued" (read request_id (AC.Holds AC.Worker_queued)) with
+       | AC.Still_in_progress (r : AC.chain_receipt) ->
+         check_phase "the worker holds it" AC.Dispatched_to_worker r.phase
+       | AC.Settled_ready _ -> Alcotest.fail "expected Still_in_progress");
+      request_id
+    in
+    let aborted label reason result =
+      match expect_ok label result with
+      | AC.Settled_ready (r : AC.chain_receipt) ->
+        check_phase
+          label
+          (AC.Settled_pending_emit { outcome = AC.Action_aborted { reason }; settled_at = test_now })
+          r.phase
+      | AC.Still_in_progress _ -> Alcotest.failf "%s: expected Settled_ready" label
+    in
+    aborted "preparing, the instance holds none" "never reached" (read (preparing 'a') AC.Holds_none);
+    aborted "preparing, its records are gone" "outcome_unknown:records removed"
+      (read (preparing 'b') AC.Records_gone);
+    aborted "dispatched, the instance holds none" "outcome_unknown:no longer held"
+      (read (dispatched 'c') AC.Holds_none);
+    aborted "dispatched, its records are gone" "outcome_unknown:no longer held"
+      (read (dispatched 'd') AC.Records_gone);
+    (* A reading that cannot be applied moves nothing. *)
+    let kept = preparing 'e' in
+    ignore (expect_error "a blank never_reached" (read ~never_reached:" " kept AC.Holds_none));
+    ignore (expect_error "another instance" (read ~instance_id:"inst-2" kept AC.Holds_none));
+    check_phase "still preparing" AC.Preparing_dispatch (stored_phase "kept" ~masc_dir ~request_id:kept);
+    (* An outcome once recorded stays, whatever is read afterwards. *)
+    let settled = preparing 'f' in
+    aborted "first reading" "never reached" (read settled AC.Holds_none);
+    aborted "a later reading" "never reached" (read settled AC.Records_gone))
 
 let () =
   Alcotest.run
@@ -1192,5 +1290,13 @@ let () =
             "the recorded instance is kept, and a request the worker lost is closed"
             `Quick
             test_driver_keeps_instance_and_closes_lost_requests
+        ; Alcotest.test_case
+            "an instance whose records are gone closes the receipt as unknown, never as never reached"
+            `Quick
+            test_driver_closes_removed_records_as_unknown
+        ; Alcotest.test_case
+            "read_worker closes by phase and reading, and refuses a blank reason or another instance"
+            `Quick
+            test_read_worker_closes_by_phase_and_reading
         ] )
     ]

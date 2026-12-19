@@ -23,7 +23,7 @@ export function SettingsSaveBar({
       <span className="set-save-bar-text">저장하지 않은 변경 ${count}개</span>
       <div className="set-save-bar-actions">
         <button type="button" className="btn-ghost" disabled=${busy === 'apply'} onClick=${onDiscard}>
-          되돌리기
+          모두 취소
         </button>
         <button
           type="button"

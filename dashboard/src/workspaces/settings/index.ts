@@ -13,9 +13,10 @@
  *   category picker, `/` `SlashCommandMenu` quick-jump commands, and
  *   inline validation (`aria-invalid` + `aria-describedby`).
  * - Safe CAS Dry-Run Diff Flow:
- *   Local staging -> Preview Diff (POST /api/v1/config/patch dry_run:true + expected_sha256)
- *   -> Unified diff + reload_scope honesty notice -> explicit Apply Patch (dry_run:false)
- *   showing resulting snapshot_id + explicit 409 conflict_cas reload handling.
+ *   Local staging -> the save bar's preview (POST /api/v1/config/patch dry_run:true
+ *   + expected_sha256) -> before/after cards with reload timing, the unified diff
+ *   folded -> explicit save (dry_run:false) showing the resulting snapshot_id +
+ *   explicit 409 conflict_cas reload handling.
  * - Export World Config (GET /api/v1/world/configuration/export).
  */
 
@@ -87,7 +88,7 @@ import {
   groupFields,
   type FieldGroupId,
 } from './settings-field-groups'
-import { ChangeCards, fieldChanges, reloadScopeIcon } from './settings-change-preview'
+import { ChangeCards, fieldChanges, reloadScopeIcon, secretValueText } from './settings-change-preview'
 import { SettingsSaveBar } from './settings-save-bar'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
@@ -126,7 +127,7 @@ interface ConfigPreview {
 }
 
 function formatFieldDisplayValue(field: ConfigField): string {
-  if (field.secret) return field.current_value ? '••••••••' : tCommon('empty')
+  if (field.secret) return secretValueText(field.current_value)
   if (field.current_value === null || field.current_value === undefined) return ''
   if (Array.isArray(field.current_value)) return field.current_value.join('\n')
   if (typeof field.current_value === 'object') return JSON.stringify(field.current_value)
@@ -323,6 +324,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const isGroupOpen = (id: FieldGroupId) => openGroups[groupStateKey(id)] ?? fieldGroupOpensFirst(id, target)
 
   const fieldsRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
   const fieldPrefix = useId()
   const fieldId = (key: string) => `${fieldPrefix}-${encodeURIComponent(key)}`
   const pendingField = useRef<string | null>(null)
@@ -956,6 +958,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         <div className="set-head-actions">
           <div className="set-search-wrap">
             <input
+              ref=${searchRef}
               type="search"
               role="combobox"
               className="ap-input set-search"
@@ -1035,7 +1038,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           role="status"
         >
           <div className="set-receipt-title">
-            ✓ 설정 패치 적용 완료 (${reloadScopeNotice(applyResult.reload_scope).label})
+            ✓ 저장했습니다 (${reloadScopeNotice(applyResult.reload_scope).label})
           </div>
           <div className="mono set-receipt-meta">
             snapshot_id: ${applyResult.snapshot_id ?? tCommon('empty')} · new_sha256: ${applyResult.new_sha256.slice(0, 16)}
@@ -1203,8 +1206,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           blocked=${stagedCount === 0 || hasInvalidNumber || !schemaData}
           previewButtonRef=${previewButton}
           onDiscard=${() => {
-            // The bar leaves with the edits; focus moves to the fields they were on.
-            fieldsRef.current?.focus()
+            // The bar leaves with the edits. Focus moves to the field list, or
+            // to search when the page draws no field.
+            const focusTarget = fieldsRef.current ?? searchRef.current
+            focusTarget?.focus()
             setStaged({})
             setPreview(null)
           }}

@@ -109,7 +109,7 @@ describe('workspaces/settings', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders all 7 TUI categories, Appearance dark/light + static High-Contrast toggles, and executes safe CAS dry_run -> Apply Patch flow', async () => {
+  it('renders all 7 TUI categories, Appearance dark/light + static High-Contrast toggles, and saves through the CAS dry_run preview', async () => {
     const patchBodies: Record<string, unknown>[] = []
     let finishApply!: () => void
     const applying = new Promise<void>((done) => { finishApply = done })

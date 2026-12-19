@@ -1,5 +1,6 @@
 import { ArrowRight, Clock, RotateCw, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
 import type {
   ConfigFieldSpec as ConfigField,
   ConfigPatchChange,
@@ -18,10 +19,23 @@ export function reloadScopeIcon(scope: ConfigReloadScope) {
 const SECRET_MASK = '••••••••'
 const EMPTY_TEXT = '비어 있음'
 
+/** Whether a secret field holds a value. The server sends a stored secret as
+ *  `{ kind: 'secret_state', configured }`, set or not; an edit not saved yet is
+ *  the typed text. */
+function secretIsSet(value: unknown): boolean {
+  if (isRecord(value) && value.kind === 'secret_state') return value.configured === true
+  return typeof value === 'string' && value !== ''
+}
+
+/** A secret as the page shows it: set or empty, never the value. */
+export function secretValueText(value: unknown): string {
+  return secretIsSet(value) ? SECRET_MASK : EMPTY_TEXT
+}
+
 /** A value as a person reads it: a switch is on or off, an empty value says
  *  so, and a secret never shows. */
 export function changeValueText(field: ConfigField, value: unknown): string {
-  if (field.secret) return value ? SECRET_MASK : EMPTY_TEXT
+  if (field.secret) return secretValueText(value)
   if (value === null || value === undefined || value === '') return EMPTY_TEXT
   if (typeof value === 'boolean') return value ? '켜짐' : '꺼짐'
   if (Array.isArray(value)) return value.length === 0 ? EMPTY_TEXT : value.join(', ')
@@ -65,7 +79,7 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
             </div>
             <div className="set-change-values">
               <span className="mono set-change-before">${changeValueText(field, field.current_value)}</span>
-              <${ArrowRight} size=${14} aria-label="바뀐 뒤" />
+              <${ArrowRight} size=${14} role="img" aria-label="바뀐 뒤" />
               <span className="mono set-change-after">
                 ${changeValueText(field, after)}${removed ? ' (기본값)' : ''}
               </span>

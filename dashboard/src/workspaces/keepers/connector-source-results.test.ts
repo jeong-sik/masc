@@ -73,6 +73,21 @@ describe('Provider response shapes', () => {
     expect(compact.queryByText('다음 페이지가 있습니다.')).toBeNull()
   })
 
+  it('shows a Jira search that asked only for status and due date as issue cards', () => {
+    // A daily digest asks `fields: ["status", "duedate"]`: each row has no summary.
+    const view = show('atlassian_searchJiraIssuesUsingJql', { data: {
+      isLast: true, appliedContentFormat: 'markdown', issues: [
+        { id: '7', key: 'CAST-7', fields: { status: { name: 'Review', statusCategory: { name: 'In Progress' } }, duedate: '2026-12-24' } },
+        { id: '8', key: 'CAST-8', fields: { status: { name: 'Done', statusCategory: { name: 'Done' } } } },
+      ],
+    } })
+    expect(view.getByText('CAST-7')).toBeTruthy()
+    expect(view.getByText('CAST-8')).toBeTruthy()
+    expect(view.getByText('Review')).toBeTruthy()
+    expect(view.getByText('기한 2026-12-24')).toBeTruthy()
+    expect(connectorResult('atlassian_getJiraIssue', JSON.stringify({ key: 'CAST-9' }))).toBeNull()
+  })
+
   it('keeps GitHub search and PR details including merged state and change counts', () => {
     const basic = { issue_number: 34, title: 'Keep the take', display_url: 'https://github.com/org/app/pull/34' }
     const results = show('github_search_pull_requests', { issues: [basic] })

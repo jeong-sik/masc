@@ -419,7 +419,10 @@ function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem 
   if (hasError(fields)) return null
   const key = asString(row.key)
   const summary = asString(fields.summary)
-  if (!key || !summary) return null
+  // A search may ask for a few fields such as status and duedate only. The
+  // row still names an issue when Jira returns its `fields` object; without
+  // one, an object with a bare key and no summary is not read as an issue.
+  if (!key || (!summary && !asRecord(row.fields))) return null
   const href = jiraLink(row, key, args)
   const base = href ? new URL(href).origin : null
   const people = [...identity('assignee', fields.assignee, base), ...identity('reporter', fields.reporter, base)]
@@ -429,7 +432,7 @@ function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem 
   const body = richBody(fields.description, format)
   const comments = jiraComments(asRecord(fields.comment), base, format)
   return {
-    kind: 'issue', title: key + ' · ' + summary, href, people, files: media, body, comments,
+    kind: 'issue', title: summary ? key + ' · ' + summary : key, href, people, files: media, body, comments,
     tags: labels(fields.labels),
     statusCategory: jiraStatusCategory(status),
     parentTitle: asString(asRecord(asRecord(fields.parent)?.fields)?.summary),

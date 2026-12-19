@@ -10,9 +10,9 @@ from typing import assert_never
 
 from endings import Ending, Then, ending_of_json, ending_to_json, then_of
 from records import LogError
-from rules import Abilities, Character, Check, Effect, Ruleset
+from rules import Abilities, Character, Check, Ruleset
 from rulesets import ruleset_of, ruleset_to_json
-from scenes import DC, HP_DELTA, covered
+from scenes import BOUNDS, covered
 from themes import THEMES
 from strict import abilities_of, array, boolean, integer, keys, named, obj, real, text
 
@@ -46,17 +46,43 @@ class NarrationRequested:
 
 
 @dataclass(frozen=True, slots=True)
+class Option:
+    """One choice a scene offers: what a character does, the ability it
+    rolls and how hard, how far a success moves the goal track, what a
+    failure costs the seat that failed and moves the danger track, and the
+    item a success finds, if any."""
+
+    text: str
+    ability: str
+    dc: int
+    gain: int
+    hp_delta: int
+    danger: int
+    item: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class SceneNarrated:
-    """The scene numbered `round_no`, as the model wrote it. Its effects pay
-    for the declarations of the round before it. The model never ends a
-    campaign: an end is written once, as `Ended`."""
+    """The scene numbered `round_no`, as the model wrote it: what the round
+    before it came to, told as a story, and the choices the party has now.
+    What the choices cost or gave is counted by the package (rounds.py), never
+    written by the model, and the model never ends a campaign."""
 
     round_no: int
     narration: str
     situation: str
-    dc: int
-    prompt: str
-    effects: tuple[Effect, ...]
+    options: tuple[Option, ...]
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
+class Epilogue:
+    """The story of how the campaign ended, once the tracks or the party
+    decided its end after round `round_no`."""
+
+    round_no: int
+    narration: str
+    epilogue: str
     at: float
 
 
@@ -97,14 +123,29 @@ class DecisionWritten:
 
 
 @dataclass(frozen=True, slots=True)
+class Chose:
+    """A seat rolled on choice `option` of the scene, counted from 1."""
+
+    option: int
+    roll: Check
+
+
+@dataclass(frozen=True, slots=True)
+class HeldBack:
+    """The operator's seat did nothing this round."""
+
+
+type Taken = Chose | HeldBack
+
+
+@dataclass(frozen=True, slots=True)
 class Declared:
-    """What one seat set out to do. A seat that held back has no roll."""
+    """What one seat set out to do: a choice it rolled on, or holding back."""
 
     round_no: int
     seat: str
     intent: str
-    ability: str | None
-    roll: Check | None
+    taken: Taken
     at: float
 
 
@@ -168,6 +209,7 @@ class Kind(StrEnum):
     CAMPAIGN_OPENED = "campaign_opened"
     NARRATION_REQUESTED = "narration_requested"
     SCENE_NARRATED = "scene_narrated"
+    EPILOGUE = "epilogue"
     NARRATION_REFUSED = "narration_refused"
     DECISION_ASKED = "decision_asked"
     DECISION_ANSWERED = "decision_answered"
@@ -181,20 +223,16 @@ class Kind(StrEnum):
     ENDED = "ended"
 
 
-Event = (CampaignOpened | NarrationRequested | SceneNarrated | NarrationRefused | DecisionAsked
+Event = (CampaignOpened | NarrationRequested | SceneNarrated | Epilogue | NarrationRefused | DecisionAsked
          | DecisionAnswered | DecisionWritten | Declared | OperatorAsked | OperatorAnswered | RoundClosed
          | SeatJoined | ThenSet | Ended)
 
 
-def check_to_json(roll: Check | None) -> dict[str, object] | None:
-    if roll is None:
-        return None
+def check_to_json(roll: Check) -> dict[str, object]:
     return {"dice": list(roll.dice), "modifier": roll.modifier, "dc": roll.dc}
 
 
-def _check_of(value: object) -> Check | None:
-    if value is None:
-        return None
+def _check_of(value: object) -> Check:
     fields = obj(value, "roll")
     keys(fields, ("dice", "modifier", "dc"), "roll")
     dice = tuple(integer(die, f"roll.dice[{index}]") for index, die in enumerate(array(fields["dice"], "roll.dice")))
@@ -202,37 +240,44 @@ def _check_of(value: object) -> Check | None:
                  dc=integer(fields["dc"], "roll.dc"))
 
 
-def effect_to_json(effect: Effect) -> dict[str, object]:
-    return {"seat": effect.seat, "hp_delta": effect.hp_delta, "item": effect.item}
+def option_to_json(option: Option) -> dict[str, object]:
+    """A choice as the log holds it: every field, with a null `item` for none."""
+    return {"text": option.text, "ability": option.ability, "dc": option.dc, "gain": option.gain,
+            "hp_delta": option.hp_delta, "danger": option.danger, "item": option.item}
 
 
-NO_LOSS = 0
+def _option_of(value: object, label: str) -> Option:
+    fields = obj(value, label)
+    keys(fields, ("text", "ability", "dc", "gain", "hp_delta", "danger", "item"), label)
+    item = None if fields["item"] is None else text(fields["item"], f"{label}.item")
+    return Option(text(fields["text"], f"{label}.text"), text(fields["ability"], f"{label}.ability"),
+                  integer(fields["dc"], f"{label}.dc"), integer(fields["gain"], f"{label}.gain"),
+                  integer(fields["hp_delta"], f"{label}.hp_delta"), integer(fields["danger"], f"{label}.danger"), item)
 
 
-def effect_of_json(value: object) -> Effect:
-    """An effect names its seat and what the scene did to it: hit points lost,
-    an item gained, both or neither, as schemas/narrate.json has it. A seat
-    that lost none names no `hp_delta`, and a seat that gained none names no
-    `item`: on a production table the model wrote an effect that way, and a
-    schema that demanded the number refused the whole scene. The log writes
-    all three fields, with a null `item` for none."""
-    fields = obj(value, "effect")
-    shape = set(fields)
-    if shape == {"seat", "hp_delta", "item"}:
-        item = fields["item"]
-        if item is not None and not isinstance(item, str):
-            raise LogError("effect.item must be a string or null")
-        lost = integer(fields["hp_delta"], "effect.hp_delta")
-    elif shape == {"seat", "hp_delta"}:
-        item, lost = None, integer(fields["hp_delta"], "effect.hp_delta")
-    elif shape == {"seat", "item"}:
-        item, lost = text(fields["item"], "effect.item"), NO_LOSS
-    elif shape == {"seat"}:
-        item, lost = None, NO_LOSS
-    else:
-        raise LogError("effect fields must be exactly ['seat'], ['hp_delta', 'seat'], ['item', 'seat'] or "
-                       "['hp_delta', 'item', 'seat']")
-    return Effect(seat=text(fields["seat"], "effect.seat"), hp_delta=lost, item=item)
+def taken_to_json(taken: Taken) -> dict[str, object]:
+    match taken:
+        case Chose(option, roll):
+            return {"kind": "chose", "option": option, "roll": check_to_json(roll)}
+        case HeldBack():
+            return {"kind": "held_back"}
+        case _:
+            assert_never(taken)
+
+
+def _taken_of(value: object) -> Taken:
+    """A declaration's choice and roll, or holding back: a choice with no
+    roll, or a roll with no choice, is not a declaration."""
+    fields = obj(value, "taken")
+    match fields.get("kind"):
+        case "chose":
+            keys(fields, ("kind", "option", "roll"), "taken")
+            return Chose(integer(fields["option"], "taken.option"), _check_of(fields["roll"]))
+        case "held_back":
+            keys(fields, ("kind",), "taken")
+            return HeldBack()
+        case other:
+            raise LogError(f"taken.kind must be chose or held_back, not {other!r}")
 
 
 def character_to_json(member: Character) -> dict[str, object]:
@@ -263,8 +308,11 @@ def event_to_json(event: Event) -> dict[str, object]:
                     "at": event.at}
         case SceneNarrated():
             return {"kind": Kind.SCENE_NARRATED.value, "round_no": event.round_no, "narration": event.narration,
-                    "situation": event.situation, "dc": event.dc, "prompt": event.prompt,
-                    "effects": [effect_to_json(effect) for effect in event.effects], "at": event.at}
+                    "situation": event.situation, "options": [option_to_json(option) for option in event.options],
+                    "at": event.at}
+        case Epilogue():
+            return {"kind": Kind.EPILOGUE.value, "round_no": event.round_no, "narration": event.narration,
+                    "epilogue": event.epilogue, "at": event.at}
         case NarrationRefused():
             return {"kind": Kind.NARRATION_REFUSED.value, "request_id": event.request_id, "round_no": event.round_no,
                     "reason": event.reason, "at": event.at}
@@ -279,8 +327,7 @@ def event_to_json(event: Event) -> dict[str, object]:
                     "responder": event.responder, "answered_at": event.answered_at}
         case Declared():
             return {"kind": Kind.DECLARED.value, "round_no": event.round_no, "seat": event.seat, "intent": event.intent,
-                    "ability": event.ability,
-                    "roll": check_to_json(event.roll), "at": event.at}
+                    "taken": taken_to_json(event.taken), "at": event.at}
         case OperatorAsked():
             return {"kind": Kind.OPERATOR_ASKED.value, "ask_id": event.ask_id, "round_no": event.round_no,
                     "at": event.at}
@@ -314,7 +361,7 @@ def _ruleset_of(value: object) -> Ruleset:
     fields = obj(value, "ruleset")
     keys(fields, ("name", "file"), "ruleset")
     ruleset = ruleset_of(text(fields["name"], "ruleset.name"), fields["file"])
-    covered((ruleset,), DC, HP_DELTA)
+    covered((ruleset,), BOUNDS)
     return ruleset
 
 
@@ -336,12 +383,16 @@ def event_of_json(value: object) -> Event:
             return NarrationRequested(text(fields["request_id"], "request_id"),
                                       integer(fields["round_no"], "round_no"), real(fields["at"], "at"))
         case Kind.SCENE_NARRATED:
-            keys(fields, ("kind", "round_no", "narration", "situation", "dc", "prompt", "effects", "at"), "event")
+            keys(fields, ("kind", "round_no", "narration", "situation", "options", "at"), "event")
             return SceneNarrated(integer(fields["round_no"], "round_no"), text(fields["narration"], "narration"),
-                                 text(fields["situation"], "situation"), integer(fields["dc"], "dc"),
-                                 text(fields["prompt"], "prompt"),
-                                 tuple(effect_of_json(effect) for effect in array(fields["effects"], "effects")),
+                                 text(fields["situation"], "situation"),
+                                 tuple(_option_of(option, f"options[{index}]")
+                                       for index, option in enumerate(array(fields["options"], "options"))),
                                  real(fields["at"], "at"))
+        case Kind.EPILOGUE:
+            keys(fields, ("kind", "round_no", "narration", "epilogue", "at"), "event")
+            return Epilogue(integer(fields["round_no"], "round_no"), text(fields["narration"], "narration"),
+                            text(fields["epilogue"], "epilogue"), real(fields["at"], "at"))
         case Kind.NARRATION_REFUSED:
             keys(fields, ("kind", "request_id", "round_no", "reason", "at"), "event")
             return NarrationRefused(text(fields["request_id"], "request_id"),
@@ -360,11 +411,9 @@ def event_of_json(value: object) -> Event:
             return DecisionWritten(text(fields["ask_id"], "ask_id"), text(fields["words"], "words"),
                                    obj(fields["responder"], "responder"), real(fields["answered_at"], "answered_at"))
         case Kind.DECLARED:
-            keys(fields, ("kind", "round_no", "seat", "intent", "ability", "roll", "at"), kind.value)
-            ability = None if fields["ability"] is None else text(fields["ability"], "ability")
+            keys(fields, ("kind", "round_no", "seat", "intent", "taken", "at"), kind.value)
             return Declared(integer(fields["round_no"], "round_no"), text(fields["seat"], "seat"),
-                            text(fields["intent"], "intent"), ability, _check_of(fields["roll"]),
-                            real(fields["at"], "at"))
+                            text(fields["intent"], "intent"), _taken_of(fields["taken"]), real(fields["at"], "at"))
         case Kind.OPERATOR_ASKED:
             keys(fields, ("kind", "ask_id", "round_no", "at"), "event")
             return OperatorAsked(text(fields["ask_id"], "ask_id"), integer(fields["round_no"], "round_no"),

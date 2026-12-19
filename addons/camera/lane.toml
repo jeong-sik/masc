@@ -1,10 +1,10 @@
 id = "camera"
-revision = "0.1.0"
+revision = "0.2.0"
 title = "Camera · 로컬 미리보기"
 ui_category = "voice_media"
 runtime = "host_process"
 contributions = ["observe", "act"]
-command = ["python3", "-B", "server.py", "--port", "19473"]
+command = ["masc-addon-worker", "camera", "--port", "19473"]
 
 [world.outputs.connection]
 lanes = ["camera/status"]

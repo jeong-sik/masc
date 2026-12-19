@@ -382,7 +382,7 @@
  (modules masc_addon_worker)
  (public_name masc-addon-worker)
  (package masc)
- (libraries masc.addon_worker masc.webhook_worker eio eio_main))
+ (libraries masc.addon_worker masc.camera_worker masc.webhook_worker eio eio_main))
 
 (executable
  (name masc_native_addon_launcher)

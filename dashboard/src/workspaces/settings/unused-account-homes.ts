@@ -46,16 +46,25 @@ function keyOf(home: UnusedAccountHome): string {
 
 const stamp = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 
-function checkLabel(check: Check | undefined) {
+// A short answer sits at the tile's top right and never wraps; a failure
+// carries the server's sentence, so it takes a line of its own below.
+const badgeStyle = { fontSize: 'var(--fs-11)', whiteSpace: 'nowrap', flexShrink: 0 } as const
+
+function checkBadge(check: Check | undefined) {
   if (check === undefined) return null
   switch (check.kind) {
-    case 'checking': return html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>확인하는 중…</span>`
+    case 'checking': return html`<span className="mono" style=${{ ...badgeStyle, color: 'var(--fg-3)' }}>확인하는 중…</span>`
     case 'checked':
       return check.authenticated
-        ? html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--ok-fg)' }}>로그인됨</span>`
-        : html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>로그인 안 됨</span>`
-    case 'failed': return html`<span className="ap-error" style=${{ fontSize: 'var(--fs-11)' }}>확인 실패: ${check.message}</span>`
+        ? html`<span className="mono" style=${{ ...badgeStyle, color: 'var(--ok-fg)' }}>로그인됨</span>`
+        : html`<span className="mono" style=${{ ...badgeStyle, color: 'var(--fg-3)' }}>로그인 안 됨</span>`
+    case 'failed': return null
   }
+}
+
+function checkFailure(check: Check | undefined) {
+  if (check?.kind !== 'failed') return null
+  return html`<div className="ap-error" style=${{ fontSize: 'var(--fs-11)' }}>확인 실패: ${check.message}</div>`
 }
 
 function useUnusedHomes(epoch: number, revision: number): Listing {
@@ -231,15 +240,17 @@ export function UnusedAccountHomes({ revision, pendingLoginId, onChanged }: Unus
                 <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)' }}>
                   <div style=${{ minWidth: 0 }}>
                     <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${clientLabel(home.client)}</div>
+                    <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', display: 'flex', flexWrap: 'wrap', columnGap: 'var(--sp-2)' }}>
+                      <span>${home.accountId}</span>
+                      <time dateTime=${home.modifiedAt}>${stamp.format(new Date(home.modifiedAt))}</time>
+                    </div>
                     <div className="mono" data-testid="unused-account-home-account" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
                       ${formatAccountEmailEntry(home.account)}
                     </div>
-                    <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                      ${home.accountId} · <time dateTime=${home.modifiedAt}>${stamp.format(new Date(home.modifiedAt))}</time>
-                    </div>
                   </div>
-                  ${checkLabel(checks.get(key))}
+                  ${checkBadge(checks.get(key))}
                 </div>
+                ${checkFailure(checks.get(key))}
                 <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap', alignItems: 'center' }}>
                   ${confirming === key
                     ? html`

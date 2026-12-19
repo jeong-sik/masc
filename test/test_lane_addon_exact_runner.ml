@@ -1011,18 +1011,72 @@ let test_cli_refuses_assistant_without_dispatch () =
         incr cli_calls; Ok (Yojson.Safe.to_string question)
     in
     let runner = Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner in
+    (* RFC exact-lane-walks-one-slot-list 3.4: the conversation skips the CLI
+       slot, so the HTTP slot's answer is the lane's last word. *)
     (match run_request ~runner ~messages:conversation ~base_path ~store "cli-history" with
-     | Exact.Not_final (Exact.Provider_refused (Exact.Provider_configuration_refused _)) -> ()
-     | _ -> fail "an incompatible CLI tail must preserve the unresolved conversation");
+     | Exact.Final (Exact.Call_final (Exact.Invalid_output _)) -> ()
+     | _ -> fail "a CLI slot the conversation cannot use must not keep it open");
     check int "the HTTP path was attempted" 1 (F.post_count server);
+    check int "the CLI process was never entered" 0 !cli_calls)
+
+let counted_cli_runner () =
+  let cli_calls = ref 0 in
+  let cli_runner : Keeper_lane_cli_oneshot.runner =
+    fun ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ ->
+      incr cli_calls; Ok (Yojson.Safe.to_string question)
+  in
+  cli_calls, cli_runner
+
+(* A lane with only a CLI slot has nothing a conversation can use. The
+   request stays open, and a configuration event can select a capable HTTP
+   slot. The same request then answers without rewriting its retained body
+   or replaying input. *)
+let test_a_conversation_on_a_cli_lane_waits_for_configuration () =
+  with_case (fun ~sw ~net ~clock ~base_path ~store ->
+    publish ~base_path ~cli_slots:[F.cli_primary_runtime] [];
+    let cli_calls, cli_runner = counted_cli_runner () in
+    let runner = Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner in
+    (match run_request ~runner ~messages:conversation ~base_path ~store "cli-only-history" with
+     | Exact.Not_final (Exact.Provider_refused (Exact.Provider_configuration_refused _)) -> ()
+     | _ -> fail "a lane with no slot the conversation can use must leave it open");
     check int "the CLI process was never entered" 0 !cli_calls;
-    (* A configuration event can select a capable HTTP slot. The same request
-       then answers without rewriting its retained body or replaying input. *)
     let capable = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
     publish ~base_path [{F.id="capable";base_url=capable.base_url}];
     check bool "the original request answers after configuration changes" true
-      (answered_by (run_request ~runner ~messages:conversation ~base_path ~store "cli-history") <> None);
+      (answered_by (run_request ~runner ~messages:conversation ~base_path ~store "cli-only-history") <> None);
     check int "one capable call" 1 (F.post_count capable))
+
+(* A CLI slot cannot answer a conversation, so it does not count as a slot
+   the conversation may call now. With its HTTP slot held by Retry-After the
+   lane parks the request until the stated time, and nothing is started. *)
+let test_a_conversation_waits_for_its_held_http_slot_beside_a_cli_slot () =
+  with_case (fun ~sw ~net ~clock ~base_path ~store ->
+    let held = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
+    with_a_held_slot ~base_path ~held:held.base_url (fun ~publish_beside ~release:_ ->
+      publish_beside ~cli_slots:[F.cli_primary_runtime] [];
+      let cli_calls, cli_runner = counted_cli_runner () in
+      let runner = Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner in
+      (match run_request ~runner ~messages:conversation ~base_path ~store "held-history" with
+       | Exact.Not_final (Exact.Lane_unavailable (Exact.Every_slot_held _)) -> ()
+       | _ -> fail "a conversation whose only usable slot is held must wait for it");
+      check int "the held slot is not called" 0 (F.post_count held);
+      check int "the CLI process was never entered" 0 !cli_calls;
+      check (list string) "the host retains one deferral and no Started attempt"
+        [ "every_slot_held" ] (attempt_labels ~store "held-history")))
+
+(* A conversation whose every HTTP slot refuses it for size ends on that
+   refusal: the CLI slot it skips does not keep it open. *)
+let test_a_conversation_refused_for_size_ends_beside_a_cli_slot () =
+  with_case (fun ~sw ~net ~clock ~base_path ~store ->
+    let sized = F.start_server ~sw ~net ~clock too_large in
+    publish ~base_path ~cli_slots:[F.cli_primary_runtime] [{F.id="sized";base_url=sized.base_url}];
+    let cli_calls, cli_runner = counted_cli_runner () in
+    let runner = Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner in
+    (match run_request ~runner ~messages:conversation ~base_path ~store "sized-history" with
+     | Exact.Final (Exact.Call_final (Exact.Input_refused Exact.Request_body_refused)) -> ()
+     | _ -> fail "a size refusal must end a conversation the CLI slot cannot answer");
+    check int "the HTTP slot is sent the request once" 1 (F.post_count sized);
+    check int "the CLI process was never entered" 0 !cli_calls)
 
 let test_requested_shape_advances_http_without_replacing_baseline () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
@@ -1496,6 +1550,12 @@ let () =
         ; test_case "the cli tail answers after the http slots" `Quick test_the_cli_tail_answers_after_the_http_slots
         ; test_case "HTTP preserves conversation roles" `Quick test_http_preserves_conversation_roles
         ; test_case "CLI refuses assistant history before dispatch" `Quick test_cli_refuses_assistant_without_dispatch
+        ; test_case "a conversation on a CLI lane waits for configuration" `Quick
+            test_a_conversation_on_a_cli_lane_waits_for_configuration
+        ; test_case "a conversation waits for its held HTTP slot beside a CLI slot" `Quick
+            test_a_conversation_waits_for_its_held_http_slot_beside_a_cli_slot
+        ; test_case "a conversation refused for size ends beside a CLI slot" `Quick
+            test_a_conversation_refused_for_size_ends_beside_a_cli_slot
         ; test_case "a conversation waits for its HTTP seat beside a free CLI seat" `Quick
             test_a_conversation_waits_for_its_http_seat_beside_a_free_cli_seat
         ; test_case "request shape advances HTTP without replacing baseline" `Quick test_requested_shape_advances_http_without_replacing_baseline

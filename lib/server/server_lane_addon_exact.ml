@@ -33,7 +33,8 @@ let ending = function
   | [] ->
     (* A walk that reached no slot leaves no evidence about the input or the
        answer, so it cannot end the request. *)
-    Addon.Call_refused (Addon.Provider_configuration_refused { detail = "no slot reported an outcome" })
+    Addon.Call_refused
+      (Addon.Provider_configuration_refused { detail = "no slot the request can use reported an outcome" })
   | failures ->
     let detail =
       String.concat "; " (List.map (fun { slot; detail; _ } -> slot ^ ": " ^ detail) failures)
@@ -101,9 +102,10 @@ let slot_failures = function
   | Slots.Cli_failed { runtime_id; failure } -> [ cli_failure runtime_id failure ]
   | Slots.Cli_rejected { runtime_id; rejection } ->
     [ cli_failure runtime_id (Oneshot.Invalid_domain_output { runtime_id; detail = rejection }) ]
-  | Slots.Cli_unfit { runtime_id } ->
-    [ { slot = runtime_id; failure = Failure.Configuration_refused
-      ; detail = "a one-shot CLI cannot preserve assistant conversation turns" } ]
+  (* A request one prompt cannot keep skips its CLI slots (RFC
+     exact-lane-walks-one-slot-list 3.4). The receipt records the slot as
+     unfit; it neither keeps the request open nor ends it. *)
+  | Slots.Cli_unfit { runtime_id = _ } -> []
   | Slots.Cli_seats_unpublished { runtime_id; provider_id } ->
     [ { slot = runtime_id; failure = Failure.Configuration_refused
       ; detail = "its account " ^ provider_id ^ " published no seats" } ]
@@ -132,8 +134,6 @@ let stop_failures ~slot = function
   | Slots.Http_stopped { slot_id; error } -> flow_failures ~slot_id error
   | Slots.Record_failed detail -> [ { slot = Slots.id slot; failure = Failure.Transient; detail } ]
 
-(* The request as one prompt, for a one-shot CLI. [None] when the request has
-   an assistant turn, which one prompt cannot keep. *)
 (* The fingerprint a walk binds this slot's target under. *)
 let slot_target_fingerprint (slot : Registry.selected_slot) =
   match flow_candidate slot with
@@ -182,6 +182,8 @@ let order_at ~now ~size_refused slots =
   in
   order, skip_size_refused ~size_refused order
 
+(* The request as one prompt, for a one-shot CLI. [None] when the request has
+   an assistant turn, which one prompt cannot keep. *)
 let cli_prompt messages =
   let rec texts acc = function
     | [] -> Some (String.concat "\n\n" (List.rev acc))
@@ -189,6 +191,19 @@ let cli_prompt messages =
     | { Addon.role = Assistant; text = _ } :: _ -> None
   in
   texts [] messages
+
+(* The slots [request] can be sent to. A request one prompt cannot keep
+   skips the lane's CLI slots (RFC exact-lane-walks-one-slot-list 3.4): they
+   are passed as unfit, so they neither wait for it nor keep it open. *)
+let usable_slots (request : Addon.request) slots =
+  match cli_prompt request.messages with
+  | Some (_ : string) -> slots
+  | None ->
+    List.filter
+      (function
+        | Slots.Http_slot (_ : Registry.selected_slot) -> true
+        | Slots.Cli_slot { runtime_id = _; runtime = _ } -> false)
+      slots
 
 let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema
     (request : Addon.request) ~validate =
@@ -214,7 +229,9 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_r
        a hold that ended since the runner checked the lane leaves nothing
        out. A skipped slot leaves no failure: the held slot keeps the
        request open. *)
-    let _order, skipped = order_at ~now:(Eio.Time.now clock) ~size_refused slots in
+    let _order, skipped =
+      order_at ~now:(Eio.Time.now clock) ~size_refused (usable_slots request slots)
+    in
     let walked = List.filter (fun slot -> not (List.mem (Slots.id slot) skipped)) slots in
     let guard dispatch = Eio.Fiber.check (); before_dispatch dispatch in
     let result =
@@ -266,10 +283,11 @@ let resolve ~lane_key =
     | Ok { Registry.selected_slots = []; cli_slots = []; _ } -> Error Addon.No_admitted_slots
     | Ok resolved -> Ok resolved
 
-(* The earliest stated time when no slot may be called now. [resolve] admits
-   a lane only with a slot, the order keeps every slot in [walk] or [held],
-   and [skip_size_refused] leaves a slot out only beside a held one, so an
-   empty walk has a held slot. *)
+(* The earliest stated time when no slot the request can use may be called
+   now. The order keeps every such slot in [walk] or [held], and
+   [skip_size_refused] leaves a slot out only beside a held one, so an empty
+   walk has a held slot unless the request can use no slot of the lane. Then
+   nothing is held, and the walk passes the slots it cannot use. *)
 let every_slot_held ~skipped (order : Slots.t Standing.exact_order) =
   match List.filter (fun slot -> not (List.mem (Slots.id slot) skipped)) order.walk, order.held with
   | _ :: _, _ | [], [] -> None
@@ -287,7 +305,9 @@ let runner_with ~cli_runner ~base_path : Addon.runner =
     (* [call] reports the missing execution context. *)
     | None -> Ok call
     | Some clock ->
-      let order, skipped = order_at ~now:(Eio.Time.now clock) ~size_refused slots in
+      let order, skipped =
+        order_at ~now:(Eio.Time.now clock) ~size_refused (usable_slots request slots)
+      in
       (match every_slot_held ~skipped order with
        | Some until -> Error (Addon.Every_slot_held { until })
        | None -> Ok call))

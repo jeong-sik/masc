@@ -842,6 +842,14 @@
   text-decoration: underline;
 }
 
+/* A phone gives the chips and links the 44px floor (shell.css). The chips wrap into
+   rows, so each grows as a box; the links centre their text in theirs. */
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .conn-oauth-keepers { gap: var(--sp-2); }
+  .conn-oauth-keeper-chip { padding-inline: var(--sp-3); }
+  .conn-oauth-link { display: inline-flex; align-items: center; }
+}
+
 .conn-oauth-fallback {
   display: flex;
   flex-wrap: wrap;

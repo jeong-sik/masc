@@ -154,7 +154,7 @@ export function AppearancePanel(): ReactElement {
               <p className="up-preview-text">
                 미리보기 문장입니다.
               </p>
-              <span className="up-preview-chip mono">tool: git_diff · 12ms</span>
+              <span className="up-preview-chip">tool: git_diff · 12ms</span>
               <pre className="up-preview-code"><code>const scale = userPrefs.value.uiScale // ${prefs.uiScale.toFixed(2)}x</code></pre>
             </div>
           </div>
@@ -200,7 +200,7 @@ export function AppearancePanel(): ReactElement {
               <button
                 key=${accent.id}
                 type="button"
-                className=${`up-accent-chip${active ? ' is-active' : ''}`}
+                className="btn-ghost"
                 data-accent-option=${accent.id}
                 aria-pressed=${active}
                 onClick=${() => updateUserPrefs({ accent: accent.id })}

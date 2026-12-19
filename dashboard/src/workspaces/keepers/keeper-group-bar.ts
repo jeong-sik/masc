@@ -426,7 +426,8 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
                       <button
                         key=${m.name}
                         type="button"
-                        className=${`kgb-member-pill mono ${activeKeeper?.name === m.name ? 'is-active' : ''}`.trim()}
+                        className="btn-ghost btn-sm mono"
+                        aria-pressed=${activeKeeper?.name === m.name ? 'true' : 'false'}
                         onClick=${() => onSelectKeeper?.(m.name)}
                       >
                         ${m.name}

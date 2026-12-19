@@ -38,7 +38,7 @@ const DRAWER_ID = 'settings-catalog-drawer'
 function RowMarks({ changed, staged }: { readonly changed: number; readonly staged: number }) {
   return html`
     ${changed > 0 && html`<span className="set-pill set-pill--changed">기본값과 다름 ${changed}</span>`}
-    ${staged > 0 && html`<span className="set-pill set-pill--staged">저장 전 ${staged}</span>`}
+    ${staged > 0 && html`<span className="set-pill">저장 전 ${staged}</span>`}
   `
 }
 

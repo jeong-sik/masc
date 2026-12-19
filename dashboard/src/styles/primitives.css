@@ -1390,13 +1390,16 @@
   flex-wrap: wrap;
 }
 .att-card-badge {
-  padding: var(--sp-0) var(--sp-1);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--info-border);
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
   background: var(--info-soft);
   color: var(--info-fg);
-  font-size: var(--fs-10);
-  font-weight: 600;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
   flex-shrink: 0;
 }
 .att-card-info {

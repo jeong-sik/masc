@@ -50,7 +50,7 @@ function EditDiffBlock(props: {
   return html`
     <div className=${`udiff-shell source-edit${wrapped ? ' is-wrapped' : ''}`}>
       <div className="udiff-toolbar">
-        <span className="udiff-stat-badge">편집 입력</span>
+        <span className="udiff-label">편집 입력</span>
         <div className="udiff-actions">
           <button type="button" className="rich-code-btn" aria-pressed=${split}
             onClick=${() => setSplit(!split)}>나란히 보기</button>

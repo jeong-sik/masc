@@ -45,22 +45,14 @@
   color: var(--fg-3);
 }
 
-.set-pill--changed {
-  border-color: var(--brass-border);
-  background: var(--brass-soft);
-  color: var(--brass-1);
-}
+.set-pill--changed { background: var(--brass-soft); color: var(--brass-1); }
 
-.set-pill--env {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
-  color: var(--warn-fg);
-}
+.set-pill--env { background: var(--warn-soft); color: var(--warn-fg); }
 
 .set-pill--reload {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-0);
+  gap: var(--chip-gap);
 }
 
 /* A control under the save bar counts as out of view, so focus scrolls it

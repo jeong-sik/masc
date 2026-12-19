@@ -659,7 +659,7 @@ export function UPlotChart(props: UPlotChartProps) {
           ${props.title && html`<${Heading} className="uplot-title">${props.title}<//>`}
           <div className="uplot-header-meta">
             ${isZoomed && html`
-              <span className="uplot-zoom-pill" data-testid="uplot-zoom-active">
+              <span className="uplot-zoom-state" data-testid="uplot-zoom-active">
                 <span>확대됨</span>
                 <button
                   type="button"
@@ -672,7 +672,7 @@ export function UPlotChart(props: UPlotChartProps) {
               </span>
             `}
             ${props.brushRange && html`
-              <span className="uplot-brush-pill" data-testid="uplot-brush-active">
+              <span className="uplot-brush-state" data-testid="uplot-brush-active">
                 <span className="mono">범위: ${formatBrushRangeLabel(props.brushRange)}</span>
                 ${brushingEnabled && html`
                   <button

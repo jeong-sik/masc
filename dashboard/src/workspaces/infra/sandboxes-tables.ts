@@ -231,7 +231,7 @@ function PoolKeepers(props: { readonly pool: SshPool; readonly onOpen: (keeper: 
         <button
           key=${keeper}
           type="button"
-          className="btn-ghost v2-sandbox-keeper-chip"
+          className="btn-ghost v2-sandbox-keeper-btn"
           title=${`${keeper} 샌드박스 설정 열기`}
           onClick=${() => props.onOpen(keeper)}
         >

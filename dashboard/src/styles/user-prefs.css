@@ -315,32 +315,6 @@
   gap: var(--sp-2);
 }
 
-.up-accent-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-height: var(--btn-h, 32px);
-  padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
-  font-size: var(--fs-12);
-  color: var(--fg-2);
-  cursor: pointer;
-  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
-}
-
-.up-accent-chip:hover {
-  border-color: var(--line-2);
-  color: var(--fg-1);
-}
-
-.up-accent-chip.is-active {
-  border-color: var(--brass-1);
-  background: var(--brass-soft);
-  color: var(--fg-1);
-  font-weight: 600;
-}
 
 .up-accent-dot {
   width: 11px;
@@ -477,14 +451,18 @@
 .up-preview-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1);
+  gap: var(--chip-gap);
   align-self: flex-start;
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--brass-border);
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
   background: var(--brass-soft);
   color: var(--brass-1);
-  font-size: var(--fs-11);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
 }
 
 .up-preview-code {

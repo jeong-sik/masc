@@ -220,7 +220,7 @@ function ReloadLegend() {
         const Icon = reloadScopeIcon(scope)
         return html`
           <li key=${scope} className="set-reload-legend-item">
-            <span className=${`set-pill set-pill--reload ${scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}>
+            <span className=${`set-pill set-pill--reload ${scope === 'restart_required' ? 'set-pill--restart' : ''}`}>
               <${Icon} size=${12} aria-hidden="true" />${notice.label}
             </span>
             <span className="set-summary-note">${notice.detail}</span>

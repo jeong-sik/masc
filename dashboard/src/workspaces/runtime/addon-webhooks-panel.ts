@@ -583,7 +583,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                   </div>
                   <div className="rack-wh-row-badges">
                     <span className="rack-wh-chip" title=${protoInfo.providers.join(', ')}>${protocolShortLabel(binding.protocol)} · <span className="mono">${binding.protocol}</span></span>
-                    <span className="rack-wh-chip">
+                    <span className="rack-wh-chip" title=${binding.identity.kind === 'installation' ? undefined : binding.identity.keeper}>
                       ${binding.identity.kind === 'installation' ? '설치 공용' : html`Keeper <bdi className="mono">${binding.identity.keeper}</bdi>`}
                     </span>
                     <span className="rack-wh-pill" data-tone=${statusInfo.tone} title=${statusInfo.detail}>${statusInfo.label}</span>

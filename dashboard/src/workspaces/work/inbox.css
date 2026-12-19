@@ -1,0 +1,17 @@
+/* A phone in one item of the Inbox: the filters filter a list that is not on
+   screen, so the item starts under its way back. The decision's progress and
+   result show at the top of the item instead (inbox-tab.ts). */
+.ap-shell[data-mobile="true"] .wk-inbox-shell:has(> .wk-pane-grow > .md-container > .md-split[data-pane="detail"]) > .wk-toolbar {
+  display: none;
+}
+
+.wk-detail-pad > .wk-status-pill {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+/* A phone decides with the thumb: the item's decision buttons share the row
+   and each is as wide as the others. A third wraps to a row of its own. */
+.ap-shell[data-mobile="true"] .wk-inbox-shell .md-detail .tla-actions > button {
+  flex: 1 1 8rem;
+}

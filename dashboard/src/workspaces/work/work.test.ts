@@ -3460,6 +3460,50 @@ describe('workspaces/work', () => {
     expect(emptyLine()).toBe(true)
   })
 
+  it('on a phone shows a decision\'s result at the top of the next item, where the filters were', async () => {
+    let decided = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) {
+        const waits = [
+          { approvalId: 'apr-a', toolCallId: 'tc-a', keeper: 'sangsu', tool: 'tool-a', askedAt: 1_700_000_000 },
+          { approvalId: 'apr-b', toolCallId: 'tc-b', keeper: 'sangsu', tool: 'tool-b', askedAt: 1_700_000_100 },
+        ]
+        return jsonResponse({ data: keeperToolApprovalsData(decided ? waits.slice(1) : waits) })
+      }
+      if (url.startsWith('/api/v1/keepers/tool-approval') && init?.method === 'POST') {
+        decided = true
+        return jsonResponse({ settled: true })
+      }
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 428 })
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+      ;[...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+        .find((button) => button.textContent?.includes('tool-a'))!.click()
+      await flushUi()
+      const detailPill = () => container.querySelector('.md-detail .wk-detail-pad > .wk-status-pill')?.textContent ?? null
+      expect(detailPill()).toBeNull()
+      ;[...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
+        .find((button) => button.textContent?.includes('승인 (Approve)'))!.click()
+      await flushUi(5)
+      expect(decided).toBe(true)
+      expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe('tool-b')
+      expect(detailPill()).toBe('sangsu / tool-a → 승인됨')
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
+    // A wide screen keeps it beside the filters, where the list is in view.
+    expect(container.querySelector('.md-detail .wk-detail-pad > .wk-status-pill')).toBeNull()
+    expect(container.querySelector('.wk-toolbar-end .wk-status-pill')?.textContent).toBe('sangsu / tool-a → 승인됨')
+  })
+
   it('retains Goal Confirmation evidence across stale/loading revalidation and clears it on authoritative rejection', async () => {
     let goalCalls = 0
     let confirmCalls = 0

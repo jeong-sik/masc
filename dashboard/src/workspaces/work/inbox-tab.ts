@@ -94,6 +94,7 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { ApprovalInputPreview } from './approval-input-preview'
+import './inbox.css'
 import { answersOf, AskQuestionEditor, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-question-editor'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
@@ -1624,6 +1625,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const detailPane = selectedEntry
     ? html`
         <div className="wk-detail-pad">
+          ${isMobileViewport.value && decisionPill}
           ${decisionErrorNotice}
           ${selectedEntry.kind === 'tool_approval' && html`
             <div className="wk-section-head">

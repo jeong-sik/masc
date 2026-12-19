@@ -343,7 +343,10 @@ V1 뒤 퀴즈 출력은 모두 운영자만 읽는다. 패키지 선언으로 �
 
 #### A3. 코치에게 결과를 보내는 운영자 패치
 
-안내서에 운영자가 복사해 쓰는 패치 하나를 싣는다. `docs/examples/operator-quiz-study-coach-patch.toml` 이고, `docs/guides/operator-quiz.md` 가 그 파일을 가리킨다. Slack 손님 답변 예시와 같은 자리다(`docs/examples/slack-guest-answer-patch.toml:1~13`).
+안내서 `docs/guides/operator-quiz.md` 에 「코치에게 결과 보내기」 절을 더한다. 운영자가 복사해 쓰는 패치 하나와 고칠 곳을 적는다. 호스트 코드는 바뀌지 않는다.
+
+- 패치 파일은 `docs/examples/operator-quiz-study-coach-patch.toml` 에 두고 안내서가 가리킨다. 시험이 그 파일을 읽어 저장 검사에 넣는다(§4 A3).
+- Slack 손님 답변 예시와 같은 자리이고 같은 꼴이다(`docs/examples/slack-guest-answer-patch.toml:1~13`).
 
 ```toml
 [patch]
@@ -397,9 +400,10 @@ wake = "carry"
 
 배포 템플릿으로 싣지 않는 까닭.
 
-- walk 의 `keeper` 는 등록된 운영 Keeper 여야 저장된다(walk RFC `:269`, `lib/patchbay/patchbay_walks.ml:266`).
-- 템플릿 시험은 모든 템플릿을 운영 Keeper 가 하나도 없다고 보고 저장한다(`test/test_patchbay_templates.ml:145~153`). 템플릿은 역할을 적고 작업 공간의 모듈을 적지 않는다(`:198`).
-- 카드가 적용할 때 고르게 하는 것은 Add-on 설치 하나뿐이다(`lib/patchbay_template_card.mli:19~24`). walk 의 주인을 고르게 하려면 카드에 새 binding 과 대시보드 선택 칸이 필요하다. §6 의 2번이 이것을 묻는다.
+- walk 의 `keeper` 는 등록된 운영 Keeper 여야 저장된다(walk RFC `:269`). 저장 검사는 그 Keeper 가 운영 Keeper 인지 묻고(`lib/patchbay/patchbay_walks.ml:266`), 아니면 `Host_not_operator` 로 거절한다(`lib/patch_walk_laws/patch_walk_laws.mli:76`).
+- 템플릿에는 작업 공간의 Keeper 이름을 적을 수 없다. 템플릿 시험은 모든 템플릿을 운영 Keeper 가 하나도 없다고 보고 저장한다(`test/test_patchbay_templates.ml:145~176`). 템플릿은 역할을 적고 작업 공간의 모듈을 적지 않는다(`:198`).
+- 카드가 적용할 때 고르게 하는 것은 Add-on 설치 하나뿐이다(`lib/patchbay_template_card.mli:19~24`). walk 의 주인을 고르는 칸은 없다.
+- 그래서 지금은 안내서의 패치를 복사해 Keeper 이름을 바꾼다. 한 번에 적용하는 템플릿은 §6 의 2번이 묻는다.
 
 ### 3.3 B. 질문 알림
 
@@ -654,7 +658,7 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 
 ### A3 뒤
 
-- 코치 Keeper 에게 결과를 보내려면 `docs/examples/operator-quiz-study-coach-patch.toml` 을 복사한다. `concierge` 를 자기 운영 Keeper 이름으로, 퀴즈의 run·설치 이름을 자기 것으로 바꾸고, 코치 그룹을 만든 뒤 운영자 자격으로 저장하고 켠다.
+- 코치 Keeper 에게 결과를 보내려면 안내서 「코치에게 결과 보내기」 절의 패치를 복사한다. `concierge` 를 자기 운영 Keeper 이름으로, 퀴즈의 run·설치 이름을 자기 것으로 바꾸고, 코치 그룹을 만든 뒤 운영자 자격으로 저장하고 켠다.
 - 코치에게 무엇이 가는지는 walk 의 지시문이 정한다. 운영자가 그 글을 고친다.
 
 ### C1 뒤
@@ -672,7 +676,9 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 ## 6. 열린 질문
 
 1. C4(walk·Fusion 이 exact output 을 채우기)를 다음 RFC 로 넘겨도 되나. 까닭과 다음 RFC 의 출발점은 §3.4 C4 에 있다.
-2. 코치 패치를 한 번에 적용하는 배포 템플릿으로도 낼까.
-   - 지금은 예시 파일을 복사해 Keeper 이름을 바꾼다(§3.2 A3).
-   - 템플릿으로 내려면 카드가 적용할 때 walk 의 주인을 고르게 해야 한다. 카드 binding 하나, 대시보드 선택 칸, 템플릿 시험의 운영 Keeper 판정이 바뀐다. 호스트 층 하나가 더 생긴다.
-   - 제안: 예시 파일로 시작한다. walk 를 쓰는 템플릿이 둘째로 생기면 그때 binding 을 더한다.
+2. 코치 패치를 나중에 버튼 한 번으로 적용하게 할까.
+   - 지금 운영자는 안내서의 패치를 복사하고, `concierge` 를 자기 운영 Keeper 이름으로 바꿔 저장한다(§3.2 A3).
+   - 버튼 한 번으로 하려면 템플릿을 적용할 때 walk 를 맡을 운영 Keeper 를 고르는 칸이 있어야 한다.
+   - 바뀌는 것은 셋이다. 카드에 새 binding(`walk_host = "chosen_operator_keeper"`)을 더한다. 대시보드에 운영 Keeper 를 고르는 칸을 둔다. 템플릿 시험이 그 binding 을 가진 walk 의 주인을 운영 Keeper 로 보게 바꾼다.
+   - 이것은 퀴즈가 아니라 호스트의 일이고, 층 하나가 따로 생긴다.
+   - 제안: 안내서로 시작한다. walk 를 쓰는 템플릿이 둘째로 생기면 그때 이 층을 넣는다.

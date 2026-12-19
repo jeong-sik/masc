@@ -20,11 +20,15 @@ type ('directory, 'error) tree = {
   with_child : 'a. 'directory -> string -> ('directory -> 'a) -> ('a option, 'error) result;
 }
 
-type 'error failure = { path : string; error : 'error }
+type step = Listing | Lookup
+type 'error failure = { path : string; step : step; error : 'error }
 
 module Paths = Map.Make (String)
 
 type snapshot = file Paths.t
+type 'error scan = { found : snapshot; unread : 'error failure list }
+
+let empty = Paths.empty
 
 (* A directory, by its path, and how many parts of the glob are still to
    apply there. The parts left are always the glob's last ones, so their
@@ -36,30 +40,29 @@ module Visits = Set.Make (struct
     match String.compare path other_path with 0 -> Int.compare left other_left | order -> order
 end)
 
-type progress = { found : snapshot; visited : Visits.t }
+type 'error progress = { files : snapshot; visited : Visits.t; failures : 'error failure Paths.t }
 
 let watched = ""
-let below path name = if String.equal path watched then name else path ^ String.make 1 Signal_fs_glob.separator ^ name
+let separator = String.make 1 Signal_fs_glob.separator
+let below path name = if String.equal path watched then name else path ^ separator ^ name
 
 let found path entry progress =
-  match entry with File file -> { progress with found = Paths.add path file progress.found } | Directory | Other -> progress
+  match entry with File file -> { progress with files = Paths.add path file progress.files } | Directory | Other -> progress
 
-let rec fold_result f state = function
-  | [] -> Ok state
-  | item :: items -> Result.bind (f state item) (fun state -> fold_result f state items)
-
-let ( let* ) = Result.bind
+(* The first failure at a path stands for the others: two routes to one
+   directory fail the same way. *)
+let failing path step error progress =
+  if Paths.mem path progress.failures then progress
+  else { progress with failures = Paths.add path { path; step; error } progress.failures }
 
 let scan tree root (glob : glob) =
-  let failed path error = Error { path; error } in
   (* An open directory's names that are UTF-8, with their characters:
      read once however many parts use them in one visit. *)
-  let listing handle path =
+  let listing handle =
     lazy
-      (match tree.read_dir handle with
-       | Error error -> failed path error
-       | Ok entries ->
-         Ok (List.filter_map (fun (name, entry) -> Option.map (fun chars -> (name, chars, entry)) (Signal_fs_glob.uchars name)) entries)) in
+      (Result.map
+         (List.filter_map (fun (name, entry) -> Option.map (fun chars -> (name, chars, entry)) (Signal_fs_glob.uchars name)))
+         (tree.read_dir handle)) in
   (* No pair reaches [enter] twice: [descend] passes over a visited one,
      and the parts after a [**] are entered only from that [**]'s own
      visit. *)
@@ -67,51 +70,74 @@ let scan tree root (glob : glob) =
     apply handle path names parts { progress with visited = Visits.add (path, List.length parts) progress.visited }
   and descend handle path name parts progress =
     let path = below path name in
-    if Visits.mem (path, List.length parts) progress.visited then Ok progress
+    if Visits.mem (path, List.length parts) progress.visited then progress
     else
-      match tree.with_child handle name (fun child -> enter child path (listing child path) parts progress) with
-      | Ok (Some result) -> result
-      | Ok None -> Ok progress
-      | Error error -> failed path error
+      match tree.with_child handle name (fun child -> enter child path (listing child) parts progress) with
+      | Ok (Some progress) -> progress
+      | Ok None -> progress
+      | Error error -> failing path Listing error progress
   and apply handle path names parts progress =
     match parts with
-    | [] -> Ok progress
-    | Signal_fs_glob.Recursive :: rest ->
-      let* entries = Lazy.force names in
-      let* progress =
-        match rest with
-        | [] -> Ok (List.fold_left (fun progress (name, _, entry) -> found (below path name) entry progress) progress entries)
-        | _ :: _ -> enter handle path names rest progress in
-      fold_result
-        (fun progress (name, _, entry) ->
-          match entry with Directory -> descend handle path name parts progress | File _ | Other -> Ok progress)
-        progress entries
+    | [] -> progress
+    | Signal_fs_glob.Recursive :: rest -> (
+      match Lazy.force names with
+      | Error error -> failing path Listing error progress
+      | Ok entries ->
+        let progress =
+          match rest with
+          | [] -> List.fold_left (fun progress (name, _, entry) -> found (below path name) entry progress) progress entries
+          | _ :: _ -> enter handle path names rest progress in
+        List.fold_left
+          (fun progress (name, _, entry) ->
+            match entry with Directory -> descend handle path name parts progress | File _ | Other -> progress)
+          progress entries)
     | Exact name :: rest -> (
       match tree.entry handle name with
-      | Error error -> failed (below path name) error
+      | Error error -> failing (below path name) Lookup error progress
       | Ok entry -> (
         match rest, entry with
-        | [], Some entry -> Ok (found (below path name) entry progress)
+        | [], Some entry -> found (below path name) entry progress
         | _ :: _, Some Directory -> descend handle path name rest progress
-        | [], None | _ :: _, (Some (File _ | Other) | None) -> Ok progress))
-    | Pattern tokens :: rest ->
-      let* entries = Lazy.force names in
-      fold_result
-        (fun progress (name, chars, entry) ->
-          if not (Signal_fs_glob.matches tokens chars) then Ok progress
-          else
-            match rest, entry with
-            | [], entry -> Ok (found (below path name) entry progress)
-            | _ :: _, Directory -> descend handle path name rest progress
-            | _ :: _, (File _ | Other) -> Ok progress)
-        progress entries in
-  let* progress =
-    enter root watched (listing root watched) (glob :> Signal_fs_glob.part list) { found = Paths.empty; visited = Visits.empty } in
-  Ok progress.found
+        | [], None | _ :: _, (Some (File _ | Other) | None) -> progress))
+    | Pattern tokens :: rest -> (
+      match Lazy.force names with
+      | Error error -> failing path Listing error progress
+      | Ok entries ->
+        List.fold_left
+          (fun progress (name, chars, entry) ->
+            if not (Signal_fs_glob.matches tokens chars) then progress
+            else
+              match rest, entry with
+              | [], entry -> found (below path name) entry progress
+              | _ :: _, Directory -> descend handle path name rest progress
+              | _ :: _, (File _ | Other) -> progress)
+          progress entries) in
+  let progress =
+    enter root watched (listing root) (glob :> Signal_fs_glob.part list)
+      { files = Paths.empty; visited = Visits.empty; failures = Paths.empty } in
+  match Paths.find_opt watched progress.failures with
+  | Some failure -> Error failure
+  | None -> Ok { found = progress.files; unread = List.map snd (Paths.bindings progress.failures) }
 
 type change = Created of { path : string; size : int } | Modified of { path : string; size : int } | Deleted of { path : string }
 
-let diff ~previous current =
+(* The files found, and each previous file the scan could not read: under
+   a directory it could not list, and at or under a name it could not
+   look up, whose kind it never learned. A directory it could not list
+   is a directory now, so a file once at its path is gone. *)
+let kept ~previous scan =
+  let keep kept (path, file) = if Paths.mem path kept then kept else Paths.add path file kept in
+  List.fold_left
+    (fun kept { path; step; _ } ->
+      let kept =
+        match step, Paths.find_opt path previous with
+        | Lookup, Some file -> keep kept (path, file)
+        | Lookup, None | Listing, (Some _ | None) -> kept in
+      let inside = path ^ separator in
+      Seq.fold_left keep kept (Seq.take_while (fun (key, _) -> String.starts_with ~prefix:inside key) (Paths.to_seq_from inside previous)))
+    scan.found scan.unread
+
+let changes ~previous current =
   let present =
     Paths.fold
       (fun path file changes ->
@@ -123,6 +149,10 @@ let diff ~previous current =
       current [] in
   let gone = Paths.fold (fun path _ changes -> if Paths.mem path current then changes else Deleted { path } :: changes) previous [] in
   List.rev_append present (List.rev gone)
+
+let diff ~previous scan =
+  let current = kept ~previous scan in
+  (current, changes ~previous current)
 
 let signal ~directory change =
   let event, path, size =

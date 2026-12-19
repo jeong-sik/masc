@@ -28,10 +28,11 @@ let dumps value = match S.Json.to_string value with Ok text -> text | Error _ ->
 let case_insensitive () = match items (field "case_insensitive" (Lazy.force fixture)) with [ value ] -> bool value | _ -> Alcotest.fail "one flag"
 
 (* A tree from entries, each a path of parts and what is there. An open
-   directory is its path. Reading a directory in [denied] fails; a
+   directory is its path. Listing a directory in [denied] fails, opening
+   one in [refused] fails, and looking up a name in [unknown] fails; a
    directory in [vanished] is listed but gone when opened. [reads] counts
    the directories read. *)
-let tree ?(denied = []) ?(vanished = []) ?(reads = ref 0) ~fold entries =
+let tree ?(denied = []) ?(refused = []) ?(unknown = []) ?(vanished = []) ?(reads = ref 0) ~fold entries =
   let key parts = String.concat "/" (List.map fold parts) in
   let table = Hashtbl.create (List.length entries) in
   let children = Hashtbl.create (List.length entries) in
@@ -42,9 +43,13 @@ let tree ?(denied = []) ?(vanished = []) ?(reads = ref 0) ~fold entries =
       | name :: above -> Hashtbl.add children (key (List.rev above)) (name, entry)
       | [] -> Alcotest.fail "an entry with no path")
     entries;
-  let held path = List.mem (key path) (List.map fold denied) in
+  let among names path = List.mem (key path) (List.map fold names) in
+  let held = among denied in
   {
-    S.Fs.entry = (fun path name -> Ok (Hashtbl.find_opt table (key (path @ [ name ]))));
+    S.Fs.entry =
+      (fun path name ->
+        let path = path @ [ name ] in
+        if among unknown path then Error ("unknown " ^ key path) else Ok (Hashtbl.find_opt table (key path)));
     read_dir =
       (fun path ->
         incr reads;
@@ -53,24 +58,29 @@ let tree ?(denied = []) ?(vanished = []) ?(reads = ref 0) ~fold entries =
       (fun path name read ->
         let path = path @ [ name ] in
         match Hashtbl.find_opt table (key path) with
-        | Some S.Fs.Directory when not (List.mem (key path) (List.map fold vanished)) -> Ok (Some (read path))
+        | Some S.Fs.Directory when among refused path -> Error ("refused " ^ key path)
+        | Some S.Fs.Directory when not (among vanished path) -> Ok (Some (read path))
         | Some (S.Fs.Directory | File _ | Other) | None -> Ok None);
   }
 
-let tree_of_nothing () = tree ~fold:Fun.id []
-
-let scanned what tree glob =
+let partly what tree glob =
   match S.Fs.scan tree [] glob with
-  | Ok snapshot -> snapshot
-  | Error { S.Fs.path; error } -> Alcotest.failf "%s: %s at %S" what error path
+  | Ok scan -> scan
+  | Error { S.Fs.path; error; _ } -> Alcotest.failf "%s: %s at %S" what error path
 
-(* Each file found, with its size, in path order: what a diff from a scan
-   of no files calls created. *)
+(* A scan that read every place it looked. *)
+let scanned what tree glob =
+  let scan = partly what tree glob in
+  match scan.S.Fs.unread with
+  | [] -> scan
+  | { S.Fs.path; error; _ } :: _ -> Alcotest.failf "%s: unread %S (%s)" what path error
+
+(* Each file found, with its size, in path order: what a diff from the
+   empty snapshot calls created. *)
 let files what tree glob =
-  let none = scanned what (tree_of_nothing ()) glob in
   List.map
     (function S.Fs.Created { path; size } -> (path, size) | Modified _ | Deleted _ -> Alcotest.failf "%s: not created" what)
-    (S.Fs.diff ~previous:none (scanned what tree glob))
+    (snd (S.Fs.diff ~previous:S.Fs.empty (scanned what tree glob)))
 
 let ascii_fold () = if case_insensitive () then String.lowercase_ascii else Fun.id
 
@@ -140,7 +150,8 @@ let test_diffs () =
           let what = Printf.sprintf "%s %d" name i in
           let glob = glob what (text (field "pattern" row)) in
           let scan key = scanned what (listing (field key row)) glob in
-          let got = List.map (S.Fs.signal ~directory:(text (field "directory" row))) (S.Fs.diff ~previous:(scan "previous") (scan "current")) in
+          let changes = snd (S.Fs.diff ~previous:(scan "previous").S.Fs.found (scan "current")) in
+          let got = List.map (S.Fs.signal ~directory:(text (field "directory" row))) changes in
           let want = items (field "signals" row) in
           Alcotest.(check (list (pair string string))) what
             (List.map (fun s -> (text (field "kind" s), text (field "fields" s))) want)
@@ -172,22 +183,85 @@ let test_not_utf8_names () =
       Alcotest.(check (list (pair string int))) pattern [ ("ok.txt", 1) ] (files pattern t (glob pattern pattern)))
     [ "*"; "**"; "*.txt"; "**/*.txt" ]
 
-(* A directory that cannot be read fails the scan, so the caller keeps
-   its snapshot: Python read it as empty and reported its files deleted.
-   A directory gone between its listing and its opening holds nothing. *)
+let file size = S.Fs.File { size; modified = 0. }
+
+(* The places a scan could not read, and the changes [diff] gives with
+   the snapshot it keeps. *)
+let unread scan =
+  List.map
+    (fun { S.Fs.path; step; error } -> (path, (match step with S.Fs.Listing -> "listing" | Lookup -> "lookup"), error))
+    scan.S.Fs.unread
+
+let changes ~previous scan =
+  let kept, changes = S.Fs.diff ~previous scan in
+  ( kept,
+    List.map
+      (function
+        | S.Fs.Created { path; size } -> ("created", path, size)
+        | Modified { path; size } -> ("modified", path, size)
+        | Deleted { path } -> ("deleted", path, 0))
+      changes )
+
+let unread_check = Alcotest.(list (triple string string string))
+let changes_check = Alcotest.(list (triple string string int))
+
+(* A directory that cannot be opened or listed is passed over: what is
+   under it keeps its last state, and the files beside it still signal.
+   Python read it as empty and reported its files deleted. Once it can
+   be read, its own changes show. *)
 let test_unreadable () =
-  let file size = S.Fs.File { size; modified = 0. } in
-  let entries = [ ([ "logs" ], S.Fs.Directory); ([ "logs"; "a.txt" ], file 1); ([ "b.txt" ], file 2) ] in
-  let pattern = glob "**/*.txt" "**/*.txt" in
-  Alcotest.(check (list (pair string int))) "readable" [ ("b.txt", 2); ("logs/a.txt", 1) ] (files "readable" (tree ~fold:Fun.id entries) pattern);
-  (match S.Fs.scan (tree ~denied:[ "logs" ] ~fold:Fun.id entries) [] pattern with
-   | Error { S.Fs.path; error } -> Alcotest.(check (pair string string)) "denied" ("logs", "denied logs") (path, error)
-   | Ok _ -> Alcotest.fail "an unreadable directory read as a snapshot");
-  (match S.Fs.scan (tree ~denied:[ "" ] ~fold:Fun.id entries) [] pattern with
-   | Error { S.Fs.path; _ } -> Alcotest.(check string) "watched directory" "" path
-   | Ok _ -> Alcotest.fail "an unreadable watched directory read as a snapshot");
-  Alcotest.(check (list (pair string int))) "vanished" [ ("b.txt", 2) ]
-    (files "vanished" (tree ~vanished:[ "logs" ] ~fold:Fun.id entries) pattern)
+  let pattern = glob "**/*.md" "**/*.md" in
+  let project ?denied ?refused ~notes ~inside () =
+    tree ?denied ?refused ~fold:Fun.id
+      [
+        ([ "notes.md" ], file notes); ([ "data" ], S.Fs.Directory); ([ "data"; "pgdata" ], S.Fs.Directory);
+        ([ "data"; "pgdata"; "x.md" ], file inside); ([ "src" ], S.Fs.Directory); ([ "src"; "readme.md" ], file 3);
+      ] in
+  let baseline = (scanned "baseline" (project ~notes:1 ~inside:1 ()) pattern).S.Fs.found in
+  let blocked = partly "refused" (project ~refused:[ "data/pgdata" ] ~notes:2 ~inside:5 ()) pattern in
+  Alcotest.check unread_check "refused" [ ("data/pgdata", "listing", "refused data/pgdata") ] (unread blocked);
+  let kept, got = changes ~previous:baseline blocked in
+  Alcotest.check changes_check "beside the refused one" [ ("modified", "notes.md", 2) ] got;
+  let _, got = changes ~previous:kept (scanned "again" (project ~notes:2 ~inside:5 ()) pattern) in
+  Alcotest.check changes_check "readable again" [ ("modified", "data/pgdata/x.md", 5) ] got;
+  let denied = partly "denied" (project ~denied:[ "data/pgdata" ] ~notes:1 ~inside:1 ()) pattern in
+  Alcotest.check unread_check "denied" [ ("data/pgdata", "listing", "denied data/pgdata") ] (unread denied);
+  Alcotest.check changes_check "denied" [] (snd (changes ~previous:baseline denied));
+  (match S.Fs.scan (project ~denied:[ "" ] ~notes:1 ~inside:1 ()) [] pattern with
+   | Error { S.Fs.path; step = Listing; error } -> Alcotest.(check (pair string string)) "watched directory" ("", "denied ") (path, error)
+   | Error { S.Fs.step = Lookup; _ } | Ok _ -> Alcotest.fail "an unreadable watched directory read as a scan");
+  (* Gone between its listing and its opening: nothing is there, which is
+     read, not unread. *)
+  let gone =
+    scanned "vanished"
+      (tree ~vanished:[ "data/pgdata" ] ~fold:Fun.id
+         [ ([ "notes.md" ], file 1); ([ "data" ], S.Fs.Directory); ([ "data"; "pgdata" ], S.Fs.Directory); ([ "src" ], S.Fs.Directory); ([ "src"; "readme.md" ], file 3) ])
+      pattern in
+  Alcotest.check changes_check "vanished" [ ("deleted", "data/pgdata/x.md", 0) ] (snd (changes ~previous:baseline gone))
+
+(* A name that cannot be looked up keeps what was at it and under it, as
+   the scan never learned its kind. A file replaced by a directory that
+   cannot be opened is gone: the listing says a directory is there. *)
+let test_unread_names () =
+  let exact = glob "src/readme.md" "src/readme.md" in
+  let entries = [ ([ "src" ], S.Fs.Directory); ([ "src"; "readme.md" ], file 3) ] in
+  let baseline = (scanned "baseline" (tree ~fold:Fun.id entries) exact).S.Fs.found in
+  let blocked = partly "unknown" (tree ~unknown:[ "src/readme.md" ] ~fold:Fun.id entries) exact in
+  Alcotest.check unread_check "unknown" [ ("src/readme.md", "lookup", "unknown src/readme.md") ] (unread blocked);
+  Alcotest.check changes_check "unknown" [] (snd (changes ~previous:baseline blocked));
+  let inside = glob "src/*.md" "src/*.md" in
+  let before = (scanned "inside" (tree ~fold:Fun.id entries) inside).S.Fs.found in
+  let blocked = partly "unknown directory" (tree ~unknown:[ "src" ] ~fold:Fun.id entries) inside in
+  Alcotest.check unread_check "unknown directory" [ ("src", "lookup", "unknown src") ] (unread blocked);
+  let kept, got = changes ~previous:before blocked in
+  Alcotest.check changes_check "unknown directory" [] got;
+  Alcotest.check changes_check "known again" [] (snd (changes ~previous:kept (scanned "known" (tree ~fold:Fun.id entries) inside)));
+  let everything = glob "**" "**" in
+  let was_file = (scanned "a file" (tree ~fold:Fun.id [ ([ "logs" ], file 1); ([ "keep" ], file 2) ]) everything).S.Fs.found in
+  let now_directory =
+    partly "a directory" (tree ~refused:[ "logs" ] ~fold:Fun.id [ ([ "logs" ], S.Fs.Directory); ([ "logs"; "a" ], file 1); ([ "keep" ], file 2) ]) everything in
+  Alcotest.check unread_check "a directory" [ ("logs", "listing", "refused logs") ] (unread now_directory);
+  Alcotest.check changes_check "a directory" [ ("deleted", "logs", 0) ] (snd (changes ~previous:was_file now_directory))
 
 (* Directories read for a glob of several [**] over a chain of [a]: at
    most once for each directory and part still to apply, and once each
@@ -215,4 +289,4 @@ let tests =
   [ ( "fs",
       [ Alcotest.test_case "globs" `Quick test_globs; Alcotest.test_case "scans" `Quick test_scans;
         Alcotest.test_case "matches" `Quick test_matches; Alcotest.test_case "diffs" `Quick test_diffs; Alcotest.test_case "names not UTF-8" `Quick test_not_utf8_names;
-        Alcotest.test_case "unreadable" `Quick test_unreadable; Alcotest.test_case "reads" `Quick test_reads ] ) ]
+        Alcotest.test_case "unreadable" `Quick test_unreadable; Alcotest.test_case "unread names" `Quick test_unread_names; Alcotest.test_case "reads" `Quick test_reads ] ) ]

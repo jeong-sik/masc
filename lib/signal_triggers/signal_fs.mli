@@ -61,14 +61,30 @@ type ('directory, 'error) tree = {
     so a directory swapped for a link while a scan runs is never
     followed. *)
 
-type 'error failure = { path : string; error : 'error }
-(** Where a scan stopped: the path below the watched directory, its parts
-    joined by [/] (the empty path is the watched directory itself), and
-    the tree's error there. *)
+type step =
+  | Listing  (** A directory could not be opened ([with_child]) or listed ([read_dir]). *)
+  | Lookup  (** A name could not be looked up ([entry]). *)
+
+type 'error failure = { path : string; step : step; error : 'error }
+(** A place the scan could not read: its path below the watched
+    directory, parts joined by [/] (the empty path is the watched
+    directory itself), what failed there, and the tree's error. *)
 
 type snapshot
 
-val scan : ('directory, 'error) tree -> 'directory -> glob -> (snapshot, 'error failure) result
+val empty : snapshot
+(** No files. Python's first scan was its baseline and made no signal:
+    on the first poll, keep the snapshot [diff ~previous:empty] gives and
+    send none of its changes. When the first scan fails, the baseline is
+    [empty], as Python's [{}] was, and the files a later scan finds come
+    as created. *)
+
+type 'error scan = private { found : snapshot; unread : 'error failure list }
+(** What one scan read: the files it found, and each place it could not
+    read, in path order, one failure a path. Keep [unread] as evidence to
+    log or report; {!diff} reads it so nothing there looks changed. *)
+
+val scan : ('directory, 'error) tree -> 'directory -> glob -> ('error scan, 'error failure) result
 (** The regular files under the open watched directory whose path
     matches the glob, through directories only: what
     [scan_directory_snapshot] kept of [Path.glob]'s results. Part by
@@ -81,16 +97,25 @@ val scan : ('directory, 'error) tree -> 'directory -> glob -> (snapshot, 'error 
     to apply there, so a glob of several [**] costs the directories times
     the parts. A [**] that ends the glob reads each directory once.
 
-    An error from the tree ends the scan. The caller keeps the snapshot
-    it had and makes no signal for that poll.
+    A directory below the watched one that cannot be opened or listed, or
+    a name that cannot be looked up, is passed over and named in
+    [unread]; the rest of the tree is still read. That covers a tree
+    deeper than the process has file descriptors left: the scan holds
+    one open directory for each level it is below the watched one, so
+    past them [with_child] fails ([EMFILE]) and the deeper directories
+    are unread. The scan fails as a whole only when the watched directory
+    itself cannot be listed; the caller then keeps the snapshot it had
+    and sends no signal for that poll.
 
     Differs from Python on purpose:
-    - Python's glob passed over a directory it could not read as if it
-      were empty, and the diff then reported every file under it
-      deleted. Here the scan fails, so a directory that stays unreadable
-      stops the watch's signals until it can be read.
-    - Python opened each directory by its path. Here the scan holds one
-      open directory for each level it is below the watched one.
+    - Python's glob passed over a place it could not read as if it held
+      nothing, so the diff reported every file under it deleted, and
+      created again once it could be read. Here those files keep their
+      last state until the place can be read. When the watched directory
+      itself cannot be listed, Python reported every file deleted; here
+      the poll makes no signal.
+    - Python opened each directory by its path. Here every name is
+      looked up in the open directory that holds it.
     - A name that is not UTF-8 never matches. Python matched it as text
       with lone surrogates, which the signal then wrote as [\udcXX]
       escapes. *)
@@ -106,12 +131,17 @@ type change = private
           nanoseconds. *)
   | Deleted of { path : string }
 
-val diff : previous:snapshot -> snapshot -> change list
-(** Files created or modified, in path order, then files deleted, in path
-    order.
+val diff : previous:snapshot -> 'error scan -> snapshot * change list
+(** The snapshot to keep for the next poll, and the changes from
+    [previous] to it: files created or modified, in path order, then
+    files deleted, in path order. The snapshot holds the files the scan
+    found and each previous file it could not read, as it was: those
+    under a directory in [unread] ([Listing]), and those at or under a
+    name in [unread] ([Lookup]), whose kind the scan never learned. A
+    file once at a [Listing] path is gone, as a directory is there now.
 
-    Differs from Python on purpose: Python listed them in the order the
-    file system gave the names. *)
+    Differs from Python on purpose: Python listed the changes in the
+    order the file system gave the names. *)
 
 val signal : directory:string -> change -> Signal_kind.t * (string * Yojson.Safe.t) list
 (** The [fs_watch] signal, without [trigger_kind] and [observed_at]:

@@ -25,7 +25,7 @@ val start : sw:Eio.Switch.t -> directory:string -> (t, string) result
     0700, short enough for a socket path, and holding nothing where the
     socket goes. [Error] names what is wrong with it. A socket already there
     is left alone, whoever made it: the desk removes only the one it bound.
-    Called inside an Eio event loop.
+    Called inside an Eio event loop. Raises when [sw] has already ended.
 
     The desk accepts in a fiber of [sw]. An accept that fails fails [sw]: a
     desk that no longer answers is not left standing. *)

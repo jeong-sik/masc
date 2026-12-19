@@ -906,12 +906,13 @@ let memory_health_moved ~base_path ~keeper_name =
 ;;
 
 (* The stored metas name the Keepers that the runtime document lists
-   ([Keeper_meta_store.persisted_keeper_names_result]), and only an Owner
-   writes or removes its Keeper's meta. A commit that creates or removes the
-   meta therefore changes that list. *)
-let creates_or_removes_meta ~old_state (transition : Keeper_owner_reducer.transition) =
-  let before = (Keeper_owner_reducer.projection old_state).meta in
-  not (Bool.equal (Option.is_some before) (Option.is_some transition.projection.meta))
+   ([Keeper_meta_store.persisted_keeper_names_result]). An Owner writes and
+   removes its Keeper's meta; the only other change is moving an unreadable
+   meta aside, which announces itself. A write that creates or removes the
+   meta changes that list. *)
+let creates_or_removes_meta = function
+  | Keeper_owner_reducer.Create_snapshot _ | Keeper_owner_reducer.Remove_snapshot _ -> true
+  | Keeper_owner_reducer.No_persistence | Keeper_owner_reducer.Replace_snapshot _ -> false
 ;;
 
 let set_metadata_fault t ~moves_roster detail =
@@ -958,7 +959,7 @@ let commit ~on_uncertain store transition =
   in
   match transition.Keeper_owner_reducer.persistence with
   | Keeper_owner_reducer.No_persistence -> Ok transition.state
-  | Replace_snapshot meta ->
+  | Create_snapshot meta | Replace_snapshot meta ->
     (match attempt (fun () -> store.replace meta) with
      | Ok () -> Ok transition.state
      | Error detail -> Error (Store_unavailable detail))
@@ -993,7 +994,7 @@ let observe_uncertain_write ~unsettled ~base_path ~keeper_name ~moves_roster () 
 ;;
 
 let apply_transition t store old_state transition =
-  let moves_roster = creates_or_removes_meta ~old_state transition in
+  let moves_roster = creates_or_removes_meta transition.Keeper_owner_reducer.persistence in
   match commit
     ~on_uncertain:
       (observe_uncertain_write
@@ -1024,7 +1025,8 @@ let apply_transition t store old_state transition =
       Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
     (match transition.persistence with
      | Keeper_owner_reducer.No_persistence -> ()
-     | Keeper_owner_reducer.Replace_snapshot _ | Keeper_owner_reducer.Remove_snapshot _ ->
+     | Keeper_owner_reducer.Create_snapshot _ | Keeper_owner_reducer.Replace_snapshot _
+     | Keeper_owner_reducer.Remove_snapshot _ ->
        Keeper_row_broadcast.changed ~keeper_name:t.keeper_name;
        if moves_roster then Keeper_row_broadcast.roster_changed ());
     (* Only a new trace, a created meta or a removed one moves the memory
@@ -4100,11 +4102,11 @@ let begin_stopping t = request t Begin_stopping
 module For_testing = struct
   let mailbox_depth t = Eio.Stream.length t.mailbox
   let enqueue_unless_closed = enqueue_unless_closed
-  let commit_metadata_transition ~base_path ~keeper_name ~old_state store transition =
+  let commit_metadata_transition ~base_path ~keeper_name store transition =
     commit
       ~on_uncertain:
         (observe_uncertain_write ~unsettled:(Atomic.make false) ~base_path ~keeper_name
-           ~moves_roster:(creates_or_removes_meta ~old_state transition))
+           ~moves_roster:(creates_or_removes_meta transition.Keeper_owner_reducer.persistence))
       store
       transition
 

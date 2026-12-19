@@ -1407,7 +1407,7 @@ let test_health_observer_wakes_after_persistence_exception () =
       ; remove = (fun _ -> fail "unexpected remove") }
     in
     (match Owner.For_testing.commit_metadata_transition
-       ~old_state:state ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name replace_store pause with
+       ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name replace_store pause with
      | _ -> fail "replace exception did not propagate"
      | exception exn when exn == cancelled -> ()
      | exception exn -> fail ("unexpected replace exception: " ^ Printexc.to_string exn));
@@ -1420,7 +1420,7 @@ let test_health_observer_wakes_after_persistence_exception () =
     in
     cancel_observer := true;
     (match Owner.For_testing.commit_metadata_transition
-       ~old_state:state ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name remove_store remove with
+       ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name remove_store remove with
      | _ -> fail "remove exception did not propagate"
      | exception exn when exn == remove_error -> ()
      | exception exn -> fail ("unexpected remove exception: " ^ Printexc.to_string exn));
@@ -1432,11 +1432,11 @@ let test_health_observer_wakes_after_persistence_exception () =
       ; remove = (fun _ -> fail "unexpected remove") }
     in
     (match Owner.For_testing.commit_metadata_transition
-       ~old_state:state ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name error_store pause with
+       ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name error_store pause with
      | Error (Owner.Store_unavailable _) -> ()
      | _ -> fail "returned error did not remain a store error");
     (match Owner.For_testing.commit_metadata_transition
-       ~old_state:state ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name error_store (Reducer.begin_stopping state) with
+       ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name error_store (Reducer.begin_stopping state) with
      | Ok _ -> ()
      | Error error -> fail (Owner.error_to_string error));
     check int "returned errors and no-persistence transitions do not notify here" 2
@@ -1453,7 +1453,7 @@ let test_health_observer_wakes_after_persistence_exception () =
              raise store_error)
          ; remove = (fun _ -> fail "unexpected remove") }
        in
-       Owner.For_testing.commit_metadata_transition ~old_state:state ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name store pause) with
+       Owner.For_testing.commit_metadata_transition ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name store pause) with
      | _ -> fail "persistence exception was lost during scope cancellation"
      | exception exn when exn == store_error -> ()
      | exception exn -> fail ("unexpected scope exception: " ^ Printexc.to_string exn));
@@ -1591,7 +1591,7 @@ let test_raised_metadata_write_announces_the_keeper_row () =
   let store : Owner.store =
     { replace = (fun _ -> raise raised); remove = (fun _ -> fail "unexpected remove") } in
   hearing_row_changes ~base_path (fun heard ->
-    (match Owner.For_testing.commit_metadata_transition ~old_state:state ~base_path ~keeper_name:initial.name
+    (match Owner.For_testing.commit_metadata_transition ~base_path ~keeper_name:initial.name
        store pause with
      | _ -> fail "the write exception did not propagate"
      | exception exn when exn == raised -> ());
@@ -1604,7 +1604,7 @@ let test_raised_metadata_write_announces_the_keeper_row () =
         let store : Owner.store =
           { replace = (fun _ -> Eio.Cancel.cancel context scope_cancel; raise raised)
           ; remove = (fun _ -> fail "unexpected remove") } in
-        Owner.For_testing.commit_metadata_transition ~old_state:state ~base_path ~keeper_name:initial.name
+        Owner.For_testing.commit_metadata_transition ~base_path ~keeper_name:initial.name
           store pause) with
       | _ -> fail "the write exception was lost during scope cancellation"
       | exception exn when exn == raised -> ());
@@ -1647,11 +1647,19 @@ let test_creating_or_removing_the_meta_announces_the_roster () =
     let raised = Failure "create outcome unknown" in
     let store : Owner.store =
       { replace = (fun _ -> raise raised); remove = (fun _ -> fail "unexpected remove") } in
-    (match Owner.For_testing.commit_metadata_transition ~old_state:state
+    (match Owner.For_testing.commit_metadata_transition
        ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:meta.name store create with
      | _ -> fail "the create exception did not propagate"
      | exception exn when exn == raised -> ());
-    check int "a create that raised announces the roster, since the file may exist" 3 !heard)
+    check int "a create that raised announces the roster, since the file may exist" 3 !heard;
+    let refused = make_meta "roster-announce-fenced" in
+    let fenced = owner_ok (start_owner ~sw
+      ~store:{ replace = (fun _ -> Error "unconfirmed"); remove = (fun _ -> Ok ()) }
+      ~keeper_name:refused.name ~initial_meta:None) in
+    (match Owner.apply_meta fenced (Reducer.Create refused) with
+     | Error (Owner.Store_unavailable _) -> ()
+     | _ -> fail "a refused create was accepted");
+    check int "the failure that fences a create announces the roster" 4 !heard)
 ;;
 
 let test_health_observer_callback_cancellation_is_isolated () =

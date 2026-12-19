@@ -17,6 +17,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 
 import events as e  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
+from designs import ProposalId  # noqa: E402
 from endings import (Broken, Cause, GoalMet, GoalMissed, PartyDown, StoppedByOperator, Then,  # noqa: E402
                      ending_of_json)
 from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
@@ -328,7 +329,8 @@ class Codec(unittest.TestCase):
                 e.Epilogue(3, "문이 열렸다", "둘은 감옥을 빠져나갔다", 11.9),
                 *(e.Ended(ending, 12.0) for ending in (
                     GoalMet(), GoalMissed(), PartyDown(), StoppedByOperator(),
-                    *(Broken(cause, "왜") for cause in Cause)))]
+                    *(Broken(cause, "왜") for cause in Cause))),
+                e.DesignApplied(ProposalId(4, 2))]
 
     def test_every_fact_reads_back_as_it_was_written(self):
         for fact in self.facts():

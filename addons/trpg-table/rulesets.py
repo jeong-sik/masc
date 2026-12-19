@@ -252,6 +252,15 @@ def difficulty_of(value: object, label: str) -> Difficulty:
                       _stakes(fields["option"], f"{label}.option"), _range(fields["scene_hp"], f"{label}.scene_hp"))
 
 
+def difficulty_to_json(difficulty: Difficulty) -> dict[str, object]:
+    """The value difficulty_of reads as [difficulty]."""
+    tracks, option = difficulty.tracks, difficulty.option
+    return {"tracks": {"goal": tracks.goal, "danger": tracks.danger, "idle": tracks.idle},
+            "dc": _range_to_json(difficulty.dc),
+            "option": {"gain": _range_to_json(option.gain), "danger": _range_to_json(option.danger)},
+            "scene_hp": _range_to_json(difficulty.scene_hp)}
+
+
 def design_problem(difficulty: Difficulty, ruleset: Ruleset, label: str) -> str | None:
     """Why [difficulty] is not within [ruleset], naming the field, or None:
     proofs/trpg_rules' design_within, and the difficulty class beside it.

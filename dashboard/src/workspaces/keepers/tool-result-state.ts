@@ -52,8 +52,15 @@ export interface ToolResultState {
   /** The pages come from the operator route for the artifact a stored
    *  reference names; continuations must use the same route. */
   readonly original?: 'artifact'
+  /** The label of the stored reference whose artifact `original` pages come
+   *  from. Those pages are the stored bytes, so the stored size is known only
+   *  from the marker. */
+  readonly storedLabel?: string
   /** The recorded page is a stored reference whose artifact could not be read. */
   readonly storedError?: string
+  /** With `storedError`: the stored original is gone for good, so asking
+   *  again gives the same answer. Absent when another request may read it. */
+  readonly storedFinal?: boolean
 }
 
 export function formatByteSize(bytes: number): string {
@@ -91,7 +98,8 @@ export type ToolResultRead = (
  *  timeline's limiter and cache apply. The request names the execution only:
  *  a digest inside a result grants no read. Any other recorded page, and any
  *  failure, leaves the recorded page in place, with the reason when the
- *  artifact could not be read. */
+ *  artifact could not be read. The artifact's pages carry no marker, so the
+ *  resolved state keeps the reference's label. */
 export async function readStoredOriginal(params: {
   readonly read: ToolResultRead
   readonly keeperName: string
@@ -100,8 +108,9 @@ export async function readStoredOriginal(params: {
   readonly signal: AbortSignal
 }): Promise<ToolResultState> {
   const { read, keeperName, executionId, recorded, signal } = params
+  const storedLabel = storedResultLabel(recorded.rawContent)
   if (recorded.status !== 'loaded' || recorded.eof !== true || recorded.original !== undefined
-    || storedResultLabel(recorded.rawContent) === undefined) return recorded
+    || storedLabel === undefined) return recorded
   const res = await read(keeperName, executionId, TOOL_RESULT_PAGE_BYTES, signal, { original: 'artifact' })
   if (!res.ok) {
     if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return recorded
@@ -111,7 +120,7 @@ export async function readStoredOriginal(params: {
   if (next.status === 'pending') {
     return { ...recorded, storedError: '이 호출이 속한 턴이 끝나면 저장된 원본을 읽을 수 있습니다.' }
   }
-  if (next.status === 'unavailable') return { ...recorded, storedError: next.detail }
+  if (next.status === 'unavailable') return { ...recorded, storedError: next.detail, storedFinal: true }
   if (next.status !== 'loaded') {
     return { ...recorded, storedError: `저장된 원본을 읽을 수 없습니다 (${next.detail ?? next.status})` }
   }
@@ -119,7 +128,7 @@ export async function readStoredOriginal(params: {
   if (storedResultLabel(next.rawContent) !== undefined) {
     return { ...recorded, storedError: '서버가 저장 참조를 풀지 못했습니다.' }
   }
-  return next
+  return { ...next, storedLabel }
 }
 
 export function formatToolResultProgress(state: ToolResultState | undefined): string | null {
@@ -230,6 +239,7 @@ export function applyToolResultPage(
         encoding: response.encoding,
         isBinary: true,
         original: prev.original,
+        storedLabel: prev.storedLabel,
         pagesLoaded: (prev.pagesLoaded ?? 1) + 1,
         loadingMore: false,
         loadMoreError: null,
@@ -257,6 +267,7 @@ export function applyToolResultPage(
       encoding: response.encoding,
       isBinary: false,
       original: prev.original,
+      storedLabel: prev.storedLabel,
       pagesLoaded: (prev.pagesLoaded ?? 1) + 1,
       loadingMore: false,
       loadMoreError: null,

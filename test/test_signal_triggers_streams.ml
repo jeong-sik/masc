@@ -1,0 +1,474 @@
+(* lib/signal_triggers stream codecs (WebSocket, MQTT, SSE) against what the
+   Python signal-triggers bridge decoded, sent and emitted
+   (fixtures/signal_triggers/README.md names the commit). The tone detector
+   is in Test_signal_triggers_tone. *)
+
+module S = Signal_triggers
+
+let fixture name = Yojson.Safe.from_file (Filename.concat "fixtures/signal_triggers" name)
+
+let field name = function
+  | `Assoc fields -> (
+    match List.assoc_opt name fields with Some value -> value | None -> Alcotest.failf "no %s" name)
+  | _ -> Alcotest.failf "%s of a non-object" name
+
+let optional name = function
+  | `Assoc fields -> Option.value (List.assoc_opt name fields) ~default:`Null
+  | _ -> `Null
+
+let text = function `String value -> value | _ -> Alcotest.fail "a string"
+let text_opt = function `Null -> None | value -> Some (text value)
+let int = function `Int value -> value | _ -> Alcotest.fail "an int"
+let int_opt = function `Null -> None | value -> Some (int value)
+let bool = function `Bool value -> value | _ -> Alcotest.fail "a bool"
+let items = function `List values -> values | _ -> Alcotest.fail "a list"
+let dumps value = match S.Json.to_string value with Ok text -> text | Error _ -> Alcotest.fail "unwritable"
+
+let hex value =
+  String.init (String.length value / 2) (fun i -> Char.chr (int_of_string ("0x" ^ String.sub value (2 * i) 2)))
+
+let to_hex bytes =
+  String.concat "" (List.init (String.length bytes) (fun i -> Printf.sprintf "%02x" (Char.code bytes.[i])))
+
+let sha256 bytes = Digestif.SHA256.(to_hex (digest_string bytes))
+
+(* [[item, count], ...]: equal items in a row, as the generator packed them. *)
+let unpack runs =
+  List.concat_map (fun run -> match items run with [ item; count ] -> List.init (int count) (fun _ -> item) | _ -> Alcotest.fail "a run") (items runs)
+
+(* Bytes as the generator cut them: hex pieces and [byte, count] runs. *)
+let segments value =
+  String.concat ""
+    (List.map (function `String piece -> hex piece | run -> (match items run with [ byte; count ] -> String.concat "" (List.init (int count) (fun _ -> hex (text byte))) | _ -> Alcotest.fail "a segment")) (items value))
+
+(* A frame or packet: its hex, or its head, length and SHA-256 past 300 bytes. *)
+let check_bytes what v got =
+  match optional "frame" v with
+  | `String frame -> Alcotest.(check string) what frame (to_hex got)
+  | _ ->
+    Alcotest.(check (triple string int string)) what
+      (text (field "head" v), int (field "length" v), text (field "sha256" v))
+      (to_hex (String.sub got 0 (min 14 (String.length got))), String.length got, sha256 got)
+
+(* A signal as the fixture has it: kind and fields' JSON, or the JSON's
+   SHA-256 and length when it is long. *)
+let check_fields what want (kind, fields) =
+  let json = dumps (`Assoc fields) in
+  Alcotest.(check string) (what ^ " kind") (text (field "kind" want)) (S.Kind.to_string kind);
+  match optional "fields" want with
+  | `String fields -> Alcotest.(check string) what fields json
+  | _ ->
+    Alcotest.(check (pair string int)) what
+      (text (field "fields_sha256" want), int (field "length" want))
+      (sha256 json, String.length json)
+
+(* Signals are a plain list, or packed in runs where they repeat. *)
+let unpack_or_list value =
+  match items value with
+  | [] -> []
+  | `List _ :: _ -> unpack value
+  | _ :: _ -> items value
+
+let check_signals what want got =
+  let want = unpack_or_list want in
+  Alcotest.(check int) (what ^ " signals") (List.length want) (List.length got);
+  List.iteri (fun i (w, g) -> check_fields (Printf.sprintf "%s signal %d" what i) w g) (List.combine want got)
+
+(* ---------------------------------------------------------------- WebSocket *)
+
+let opcode_name = function
+  | S.Websocket.Continuation -> "continuation"
+  | Text -> "text"
+  | Binary -> "binary"
+  | Close -> "close"
+  | Ping -> "ping"
+  | Pong -> "pong"
+
+let opcode_of_int = function
+  | 0x0 -> S.Websocket.Continuation
+  | 0x1 -> Text
+  | 0x2 -> Binary
+  | 0x8 -> Close
+  | 0x9 -> Ping
+  | 0xA -> Pong
+  | other -> Alcotest.failf "opcode %d" other
+
+let opcode_of_name name = List.find (fun op -> String.equal (opcode_name op) name) S.Websocket.[ Continuation; Text; Binary; Close; Ping; Pong ]
+
+let ws_reason = function
+  | S.Websocket.Reserved_bits -> "reserved_bits"
+  | Reserved_opcode _ -> "reserved_opcode"
+  | Fragmented_control -> "fragmented_control"
+  | Unmasked -> "unmasked"
+  | Control_too_long -> "control_too_long"
+  | Too_long -> "too_long"
+
+(* The generator's payload_bytes and client_frame: masked with 11 22 33 44. *)
+let payload_bytes size = String.init size (fun i -> Char.chr ((i * 13 + 5) land 0xFF))
+
+let client_frame ?(form = "auto") ~opcode ~fin payload =
+  let size = String.length payload in
+  let form = if String.equal form "auto" then if size < 126 then "7" else if size <= 0xFFFF then "16" else "64" else form in
+  let head = Buffer.create 14 in
+  Buffer.add_char head (Char.chr ((if fin then 0x80 else 0) lor opcode));
+  (match form with
+   | "7" -> Buffer.add_char head (Char.chr (0x80 lor size))
+   | "16" ->
+     Buffer.add_char head (Char.chr (0x80 lor 126));
+     Buffer.add_uint16_be head size
+   | _ ->
+     Buffer.add_char head (Char.chr (0x80 lor 127));
+     Buffer.add_int64_be head (Int64.of_int size));
+  let key = "\x11\x22\x33\x44" in
+  Buffer.add_string head key;
+  Buffer.add_string head (String.mapi (fun i c -> Char.chr (Char.code c lxor Char.code key.[i land 3])) payload);
+  Buffer.contents head
+
+let recipe_frame v =
+  match items v with
+  | [ op; fin; size ] -> client_frame ~opcode:(int op) ~fin:(bool fin) (payload_bytes (int size))
+  | [ op; fin; size; form ] -> client_frame ~form:(text form) ~opcode:(int op) ~fin:(bool fin) (payload_bytes (int size))
+  | _ -> Alcotest.fail "a recipe"
+
+let test_ws_accept () =
+  List.iter (fun v ->
+    let input = text (field "text" v) in
+    Alcotest.(check (option string)) (Printf.sprintf "%S" input) (text_opt (field "accept" v)) (S.Websocket.accept_key input))
+    (items (field "accept" (fixture "websocket.json")))
+
+let test_ws_encode () =
+  List.iter (fun v ->
+    let size = int (field "size" v) and opcode = opcode_of_name (text (field "opcode" v)) in
+    let payload = String.init size (fun i -> Char.chr ((i * 7 + size) land 0xFF)) in
+    let mask = Option.map (fun m -> Option.get (S.Websocket.mask (hex m))) (text_opt (field "mask" v)) in
+    check_bytes (Printf.sprintf "%s %d" (opcode_name opcode) size) v (S.Websocket.encode ?mask opcode payload))
+    (items (field "encode" (fixture "websocket.json")))
+
+let decode_input v =
+  match optional "hex" v with
+  | `String raw -> hex raw
+  | _ -> String.sub (recipe_frame (field "recipe" v)) 0 (int (field "cut" v))
+
+let test_ws_decode () =
+  List.iter (fun v ->
+    let raw = decode_input v and want = field "result" v in
+    let what = to_hex (String.sub raw 0 (min 16 (String.length raw))) in
+    match S.Websocket.decode raw 0 with
+    | S.Read.Short n -> Alcotest.(check (option int)) (what ^ " short") (int_opt (optional "short" want)) (Some n)
+    | Refused e ->
+      Alcotest.(check (option string)) (what ^ " reason") (text_opt (optional "reason" want)) (Some (ws_reason e));
+      (match e with
+       | Reserved_opcode op -> Alcotest.(check int) (what ^ " opcode") (int (field "opcode" want)) op
+       | Reserved_bits | Fragmented_control | Unmasked | Control_too_long | Too_long -> ())
+    | Read (frame, next) ->
+      let payload = if String.length frame.payload > 300 then sha256 frame.payload else to_hex frame.payload in
+      Alcotest.(check (list string)) what
+        [ string_of_bool (bool (field "fin" want)); text (field "opcode" want); text (field "payload" want); string_of_int (int (field "next" want)) ]
+        [ string_of_bool frame.fin; opcode_name frame.opcode; payload; string_of_int next ])
+    (items (field "decode" (fixture "websocket.json")))
+
+(* The listener's frame loop on one connection's bytes, with a rate limiter
+   that answers from a list and then allows. *)
+let ws_listen stream answers =
+  let answers = ref answers and calls = ref 0 in
+  let allow () =
+    incr calls;
+    match !answers with
+    | [] -> true
+    | answer :: rest ->
+      answers := rest;
+      answer in
+  let rec go session offset replies signals =
+    if S.Websocket.finished session || offset >= String.length stream then (replies, signals)
+    else
+      match S.Websocket.decode stream offset with
+      | S.Read.Short _ | Refused _ -> (replies, signals)
+      | Read (frame, next) -> (
+        let session, step = S.Websocket.step session frame in
+        match step with
+        | S.Websocket.Reply_close -> (S.Websocket.encode Close "" :: replies, signals)
+        | Reply_pong payload -> if allow () then go session next (S.Websocket.encode Pong payload :: replies) signals else (replies, signals)
+        | Pong_seen -> if allow () then go session next replies signals else (replies, signals)
+        | Held -> go session next replies signals
+        | Message message ->
+          go session next replies (if allow () then S.Websocket.signal ~peer:"127.0.0.1:50000" message :: signals else signals)
+        | Violation -> (replies, signals)) in
+  let replies, signals = go S.Websocket.session 0 [] [] in
+  (List.rev replies, List.rev signals, !calls)
+
+let test_ws_runs () =
+  List.iter (fun v ->
+    let name = text (field "name" v) in
+    let stream = String.concat "" (List.map (function `String raw -> hex raw | recipe -> recipe_frame recipe) (items (field "frames" v))) in
+    let replies, signals, calls = ws_listen stream (List.map bool (items (field "limiter" v))) in
+    Alcotest.(check (list string)) (name ^ " replies") (List.map text (unpack (field "replies" v))) (List.map to_hex replies);
+    Alcotest.(check int) (name ^ " limiter") (int (field "limiter_calls" v)) calls;
+    check_signals name (field "signals" v) signals)
+    (items (field "runs" (fixture "websocket.json")))
+
+(* ---------------------------------------------------------------- MQTT *)
+
+let length_reason = function S.Mqtt.Packet_too_long -> "packet_too_long" | Malformed_length -> "malformed_length"
+
+let filter_reason = function S.Mqtt.Empty_or_nul -> "empty_or_nul" | Bad_hash -> "bad_hash" | Bad_plus -> "bad_plus"
+
+let encode_reason = function
+  | S.Mqtt.Not_utf8 -> "not_utf8"
+  | String_too_long -> "string_too_long"
+  | Body_too_long -> "body_too_long"
+  | Bad_topic -> "bad_topic"
+
+let publish_reason = function
+  | S.Mqtt.Truncated_topic_length -> "truncated_topic_length"
+  | Truncated_topic -> "truncated_topic"
+  | Topic_not_utf8 -> "topic_not_utf8"
+  | Bad_topic_name -> "bad_topic_name"
+  | Bad_qos -> "bad_qos"
+  | Truncated_packet_id -> "truncated_packet_id"
+  | Zero_packet_id -> "zero_packet_id"
+
+let suback_reason = function
+  | S.Mqtt.Suback_flags _ -> "suback_flags"
+  | Suback_length _ -> "suback_length"
+  | Suback_packet_id _ -> "suback_packet_id"
+  | Subscription_refused -> "subscription_refused"
+  | Bad_return_code -> "bad_return_code"
+
+let filter_exn value = match S.Mqtt.topic_filter value with Ok filter -> filter | Error _ -> Alcotest.failf "filter %S" value
+
+let subscription_of = function
+  | first :: rest -> S.Mqtt.subscription (filter_exn first) (List.map filter_exn rest)
+  | [] -> Alcotest.fail "no topics"
+
+let packet_exn raw = match S.Mqtt.read_packet raw 0 with S.Read.Read (packet, _) -> packet | Short _ | Refused _ -> Alcotest.fail "a packet"
+
+let check_encoded what v = function
+  | Ok bytes -> check_bytes what v bytes
+  | Error e -> Alcotest.(check (option string)) what (text_opt (optional "reason" v)) (Some (encode_reason e))
+
+let test_mqtt_lengths () =
+  let cases = fixture "mqtt.json" in
+  List.iter (fun v ->
+    let value = int (field "value" v) in
+    Alcotest.(check (option string)) (string_of_int value) (text_opt (field "hex" v)) (Option.map to_hex (S.Mqtt.encode_remaining_length value)))
+    (items (field "remaining_length_encode" cases));
+  List.iter (fun v ->
+    let raw = text (field "hex" v) and want = field "result" v in
+    let got =
+      match S.Mqtt.decode_remaining_length (hex raw) 0 with
+      | S.Read.Read (value, next) -> `Assoc [ ("value", `Int value); ("next", `Int next) ]
+      | Short n -> `Assoc [ ("short", `Int n) ]
+      | Refused e -> `Assoc [ ("reason", `String (length_reason e)) ] in
+    Alcotest.(check string) raw (Yojson.Safe.to_string want) (Yojson.Safe.to_string got))
+    (items (field "remaining_length_decode" cases))
+
+let test_mqtt_topics () =
+  let cases = fixture "mqtt.json" in
+  List.iter (fun v ->
+    let input = text (field "text" v) in
+    let got = match S.Mqtt.topic_filter input with Ok _ -> None | Error e -> Some (filter_reason e) in
+    Alcotest.(check (option string)) (Printf.sprintf "%S" input) (text_opt (field "reason" v)) got)
+    (items (field "filters" cases));
+  List.iter (fun v ->
+    let filter = text (field "filter" v) and topic = text (field "topic" v) in
+    Alcotest.(check bool) (Printf.sprintf "%S %S" filter topic) (bool (field "matches" v)) (S.Mqtt.topic_matches (filter_exn filter) topic))
+    (items (field "matches" cases))
+
+(* A string the generator kept as hex, or past 100 bytes as one byte
+   repeated ([fill] bytes of [byte]), or as its first byte and a second one
+   repeated to the length. *)
+let filled ~hex_name ~fill_name ~byte v =
+  match optional hex_name v with
+  | `String raw -> Some (hex raw)
+  | _ -> (
+    match optional fill_name v with
+    | `Null -> None
+    | `Int count -> Some (String.make count byte)
+    | fill -> (
+      match items fill with
+      | [ first; second; `Int count ] -> Some (hex (text first) ^ String.make (count - 1) (hex (text second)).[0])
+      | _ -> Alcotest.fail "a fill"))
+
+let test_mqtt_encode () =
+  let cases = fixture "mqtt.json" in
+  List.iter (fun v ->
+    let client_id = Option.get (filled ~hex_name:"client_id" ~fill_name:"client_id_fill" ~byte:'x' v) in
+    let login =
+      match (filled ~hex_name:"user" ~fill_name:"user_fill" ~byte:'u' v, filled ~hex_name:"password" ~fill_name:"password_fill" ~byte:'p' v) with
+      | None, None -> S.Mqtt.Anonymous
+      | Some user, None -> User user
+      | Some user, Some password -> User_and_password (user, password)
+      | None, Some _ -> Alcotest.fail "a password without a user" in
+    check_encoded "connect" v (S.Mqtt.encode_connect ~client_id ~keepalive:(int (field "keepalive" v)) login))
+    (items (field "connect" cases));
+  List.iter (fun v ->
+    let topics =
+      List.map2 (fun raw fill -> match (raw, fill) with `String raw, _ -> hex raw | _, `Int count -> String.make count 'x' | _ -> Alcotest.fail "a topic")
+        (items (field "topics" v)) (items (field "fill" v)) in
+    check_encoded "subscribe" v (S.Mqtt.encode_subscribe (subscription_of topics)))
+    (items (field "subscribe" cases));
+  List.iter (fun v ->
+    let topic = Option.get (filled ~hex_name:"topic" ~fill_name:"topic_fill" ~byte:'x' v) in
+    let payload = Option.value ~default:"" (filled ~hex_name:"payload" ~fill_name:"payload_fill" ~byte:'p' v) in
+    let packet_id = Option.map (fun id -> Option.get (S.Mqtt.packet_id id)) (int_opt (field "packet_id" v)) in
+    check_encoded "publish" v (S.Mqtt.encode_publish ~retain:(bool (field "retain" v)) ?packet_id ~topic payload))
+    (items (field "publish" cases));
+  let fixed = field "fixed" cases in
+  let id n = Option.get (S.Mqtt.packet_id n) in
+  Alcotest.(check (list string)) "fixed"
+    (List.map (fun name -> text (field name fixed)) [ "puback_7"; "puback_65535"; "pingreq"; "disconnect" ])
+    (List.map to_hex [ S.Mqtt.encode_puback (id 7); S.Mqtt.encode_puback (id 65535); S.Mqtt.pingreq; S.Mqtt.disconnect ]);
+  Alcotest.(check (list (option int))) "packet ids" [ None; Some 1; Some 65535; None ]
+    (List.map (fun n -> Option.map (fun (id : S.Mqtt.packet_id) -> (id :> int)) (S.Mqtt.packet_id n)) [ 0; 1; 65535; 65536 ]);
+  Alcotest.(check (list (option string))) "client ids"
+    [ Some "masc-sig-0123456789"; None; Some "masc-pub-deadbeef"; None ]
+    [ S.Mqtt.subscriber_client_id "\x01\x23\x45\x67\x89"; S.Mqtt.subscriber_client_id "\x01\x23\x45\x67";
+      S.Mqtt.publisher_client_id "\xde\xad\xbe\xef"; S.Mqtt.publisher_client_id "\xde\xad\xbe\xef\x00" ]
+
+let publish_packet flags body =
+  packet_exn (String.make 1 (Char.chr (0x30 lor flags)) ^ Option.get (S.Mqtt.encode_remaining_length (String.length body)) ^ body)
+
+let test_mqtt_publish_decode () =
+  List.iter (fun v ->
+    let flags = int (field "flags" v) and body = hex (text (field "body" v)) in
+    let what = Printf.sprintf "%d %s" flags (text (field "body" v)) in
+    match S.Mqtt.decode_publish (publish_packet flags body) with
+    | Ok publish -> Alcotest.(check (option string)) what (text_opt (optional "fields" v)) (Some (dumps (`Assoc (S.Mqtt.fields publish))))
+    | Error e -> Alcotest.(check (option string)) what (text_opt (optional "reason" v)) (Some (publish_reason e)))
+    (items (field "publish_decode" (fixture "mqtt.json")))
+
+(* run_mqtt_subscriber on one connection's bytes: what it sent, emitted and
+   ended on. *)
+let mqtt_subscribe ~broker ~topics ~login script =
+  let subscription = subscription_of topics in
+  let client_id = Option.get (S.Mqtt.subscriber_client_id "\x01\x23\x45\x67\x89") in
+  let connect = Result.get_ok (S.Mqtt.encode_connect ~client_id ~keepalive:30 login) in
+  let rec packets offset sent signals =
+    match S.Mqtt.read_packet script offset with
+    | S.Read.Short 1 when offset = String.length script -> (S.Mqtt.disconnect :: sent, signals, None)
+    | Short _ -> (sent, signals, Some "short")
+    | Refused e -> (sent, signals, Some (length_reason e))
+    | Read (packet, next) -> (
+      match packet.packet_type with
+      | S.Mqtt.Publish -> (
+        match S.Mqtt.decode_publish packet with
+        | Error e -> (sent, signals, Some (publish_reason e))
+        | Ok publish ->
+          let sent = match S.Mqtt.puback publish with Some ack -> ack :: sent | None -> sent in
+          let signals = match S.Mqtt.signal ~broker subscription publish with Some s -> s :: signals | None -> signals in
+          packets next sent signals)
+      | Suback -> (
+        match S.Mqtt.check_suback subscription packet with
+        | Ok () -> packets next sent signals
+        | Error e -> (sent, signals, Some (suback_reason e)))
+      | Reserved_0 | Connect | Connack | Puback | Pubrec | Pubrel | Pubcomp | Subscribe | Unsubscribe | Unsuback | Pingreq
+      | Pingresp | Disconnect | Reserved_15 ->
+        packets next sent signals) in
+  let sent, signals, error =
+    match S.Mqtt.read_connack script 0 with
+    | S.Read.Short _ -> ([ connect ], [], Some "short")
+    | Refused Not_connack -> ([ connect ], [], Some "not_connack")
+    | Refused (Connection_refused _) -> ([ connect ], [], Some "connection_refused")
+    | Read ((), next) -> packets next [ Result.get_ok (S.Mqtt.encode_subscribe subscription); connect ] [] in
+  (List.rev sent, List.rev signals, error)
+
+let test_mqtt_runs () =
+  let cases = fixture "mqtt.json" in
+  let broker = text (field "broker" cases) in
+  List.iter (fun v ->
+    let name = text (field "name" v) in
+    let login =
+      match (text_opt (field "user" v), text_opt (field "password" v)) with
+      | None, None -> S.Mqtt.Anonymous
+      | Some user, None -> User user
+      | Some user, Some password -> User_and_password (user, password)
+      | None, Some _ -> Alcotest.fail "a password without a user" in
+    let sent, signals, error = mqtt_subscribe ~broker ~topics:(List.map text (items (field "topics" v))) ~login (hex (text (field "script" v))) in
+    Alcotest.(check (list string)) (name ^ " sent") (List.map text (items (field "sent" v))) (List.map to_hex sent);
+    Alcotest.(check (option string)) (name ^ " error") (text_opt (field "reason" v)) error;
+    check_signals name (field "signals" v) signals)
+    (items (field "runs" cases))
+
+(* ---------------------------------------------------------------- SSE *)
+
+let event_json = function
+  | None -> `Null
+  | Some event ->
+    let json = dumps (`Assoc (S.Sse.event_fields event)) in
+    if String.length json > 2000 then `Assoc [ ("fields_sha256", `String (sha256 json)); ("length", `Int (String.length json)) ]
+    else `Assoc [ ("fields", `String json) ]
+
+let id_json = function
+  | None -> `Null
+  | Some id when String.length id > 300 -> `Assoc [ ("sha256", `String (sha256 id)); ("length", `Int (String.length id)) ]
+  | Some id -> `String id
+
+let parser_state parser =
+  [ ("last_event_id", id_json (S.Sse.last_event_id parser)); ("retry_ms", match S.Sse.retry_ms parser with Some ms -> `Int ms | None -> `Null) ]
+
+let check_steps what want got =
+  let want = List.map Yojson.Safe.to_string (unpack want) and got = List.map Yojson.Safe.to_string got in
+  Alcotest.(check (list string)) what want got
+
+let line_steps lines =
+  let _, steps =
+    List.fold_left (fun (parser, steps) line ->
+      let parser, event = S.Sse.feed_line parser line in
+      (parser, `Assoc (("event", event_json event) :: parser_state parser) :: steps))
+      (S.Sse.parser, []) lines in
+  List.rev steps
+
+let chunk_steps chunks =
+  let _, steps =
+    List.fold_left (fun (decoder, steps) chunk ->
+      let decoder, events = S.Sse.feed decoder chunk in
+      (decoder, `Assoc (("events", `List (List.map (fun e -> event_json (Some e)) events)) :: parser_state (S.Sse.decoder_parser decoder)) :: steps))
+      (S.Sse.decoder S.Sse.parser, []) chunks in
+  List.rev steps
+
+let test_sse_lines () =
+  let cases = fixture "sse.json" in
+  Alcotest.(check (pair int int)) "limits" (int (field "max_line_bytes" cases), int (field "max_data_bytes" cases)) (S.Sse.max_line_bytes, S.Sse.max_data_bytes);
+  List.iter (fun v ->
+    check_steps (text (field "name" v)) (field "steps" v) (line_steps (List.map segments (unpack (field "lines" v)))))
+    (items (field "lines" cases) @ items (field "line_differ" cases))
+
+let test_sse_chunks () =
+  let cases = fixture "sse.json" in
+  List.iter (fun v ->
+    check_steps (text (field "name" v)) (field "steps" v) (chunk_steps (List.map segments (unpack (field "chunks" v)))))
+    (items (field "chunks" cases) @ items (field "chunk_differ" cases))
+
+(* The same bytes in every split must give the same events. *)
+let test_sse_splits () =
+  let stream = "\xef\xbb\xbfid: 1\r\ndata: {\"a\": 1}\r\n\r\nevent: x\rdata: two\r\rdata: three\n\n: c\r\n" in
+  let events chunks = List.concat_map (fun step -> match step with `Assoc (("events", `List e) :: _) -> e | _ -> []) (chunk_steps chunks) in
+  let whole = events [ stream ] in
+  Alcotest.(check int) "events" 3 (List.length whole);
+  for cut = 0 to String.length stream do
+    for cut2 = cut to String.length stream do
+      let chunks = [ String.sub stream 0 cut; String.sub stream cut (cut2 - cut); String.sub stream cut2 (String.length stream - cut2) ] in
+      Alcotest.(check (list string)) (Printf.sprintf "cut %d %d" cut cut2) (List.map Yojson.Safe.to_string whole) (List.map Yojson.Safe.to_string (events chunks))
+    done
+  done
+
+let test_sse_subscriber () =
+  List.iter (fun v ->
+    let filter = text_opt (field "filter" v) and url = text (field "url" v) in
+    let _, events = List.fold_left (fun (decoder, events) chunk -> let decoder, more = S.Sse.feed decoder (hex (text chunk)) in (decoder, events @ more)) (S.Sse.decoder S.Sse.parser, []) (items (field "chunks" v)) in
+    check_signals (Printf.sprintf "filter %s" (Option.value filter ~default:"none")) (field "signals" v) (List.filter_map (S.Sse.signal ~url ~filter) events))
+    (items (field "subscriber" (fixture "sse.json")))
+
+let () =
+  Alcotest.run "signal_triggers streams"
+    ([ ( "websocket",
+         [ Alcotest.test_case "accept" `Quick test_ws_accept; Alcotest.test_case "encode" `Quick test_ws_encode;
+           Alcotest.test_case "decode" `Quick test_ws_decode; Alcotest.test_case "runs" `Quick test_ws_runs ] );
+       ( "mqtt",
+         [ Alcotest.test_case "lengths" `Quick test_mqtt_lengths; Alcotest.test_case "topics" `Quick test_mqtt_topics;
+           Alcotest.test_case "encode" `Quick test_mqtt_encode; Alcotest.test_case "publish decode" `Quick test_mqtt_publish_decode;
+           Alcotest.test_case "runs" `Quick test_mqtt_runs ] );
+       ( "sse",
+         [ Alcotest.test_case "lines" `Quick test_sse_lines; Alcotest.test_case "chunks" `Quick test_sse_chunks;
+           Alcotest.test_case "splits" `Quick test_sse_splits; Alcotest.test_case "subscriber" `Quick test_sse_subscriber ] ) ]
+    @ Test_signal_triggers_tone.tests)

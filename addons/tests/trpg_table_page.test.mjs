@@ -26,15 +26,15 @@ const CAME_OF = 'DC 12 success'
 /** A log longer than two pages: the page reads its first and its last page when it opens. */
 const LONG = 400
 /** The campaign that opens next, as the server lists it when nothing opens from a design. */
-const NO_DESIGN = { next: 1, designs_next: false, waiting: false, unreadable: null, proposals: [], notes: [] }
+const NO_DESIGN = /** @type {string[]} */ ([])
 /**
  * What the server lists of the campaigns and of the one that opens next.
- * @typedef {{ total: number, current: number | null, design: typeof NO_DESIGN,
- *   campaigns: { number: number, label: string, design: string | null, reason: string | null }[] }} Listing
+ * @typedef {{ total: number, current: number | null, designs: string[],
+ *   campaigns: { number: number, label: string, opened: string | null }[] }} Listing
  */
 /** A campaign as the server lists it, opened directly. */
 function entry(/** @type {number} */ number, /** @type {string} */ label) {
-  return { number, label, design: null, reason: null }
+  return { number, label, opened: /** @type {string | null} */ (null) }
 }
 /** What the page says when a draw fails because the browser gave it no canvas. */
 const NO_CANVAS = 'the browser gives this page no canvas to draw on'
@@ -89,9 +89,10 @@ function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme =
  * What the worker of a test serves.
  * What the server lists of the campaigns, whether that read fails or waits for the test to answer it,
  * and the query the page was opened with.
+ * How many times the design slot changed, as the stream names it.
  * @typedef {{ edition: string, total: number, theme?: string, diceFrom?: number,
  *   layout?: import('../trpg-table/screen/play.mjs').Layout, search?: string, listFails?: boolean,
- *   holdLists?: boolean,
+ *   holdLists?: boolean, designed?: number,
  *   campaigns?: Listing }} Served
  */
 /**
@@ -222,7 +223,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     if (url === '/themes.json') return THEMES
     const query = new URL(url, 'http://127.0.0.1').searchParams
     if (url.startsWith('/api/campaigns')) {
-      const listing = worker.campaigns ?? { total: 0, current: null, campaigns: [], design: NO_DESIGN }
+      const listing = worker.campaigns ?? { total: 0, current: null, campaigns: [], designs: NO_DESIGN }
       const from = Number(query.get('after'))
       return { ...listing, campaigns: listing.campaigns.slice(from, from + Number(query.get('limit'))) }
     }
@@ -322,7 +323,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     },
     /** The stream names [edition], its lines, and the page that its worker serves. */
     named: async (/** @type {string} */ edition, /** @type {number} */ total, served = PAGE_NAME) => {
-      await page.hear('table', { edition, total, page: served })
+      await page.hear('table', { edition, total, page: served, designed: page.worker.designed ?? 0 })
     },
     seek: async (/** @type {number} */ seq) => {
       const scrub = /** @type {Element} */ (elements.get('scrub'))
@@ -786,7 +787,7 @@ test('a page opened in a tab no one sees reads its frames, and follows once it i
 
 /** Two campaigns, as the server lists them: the second is being played. */
 const TWO = { total: 2, current: 2, campaigns: [entry(2, '2 · being played'),
-  entry(1, '1 · Stopped by the operator · Score 20')], design: { ...NO_DESIGN, next: 3 } }
+  entry(1, '1 · Stopped by the operator · Score 20')], designs: NO_DESIGN }
 
 test('the picker lists the campaigns, the one being played chosen, and opens the page of the one picked', async () => {
   const page = await open('picker', { edition: 'A.0', total: 3, campaigns: TWO })
@@ -836,7 +837,7 @@ test('the page of an ended campaign loads anew when its worker serves another ed
 test('a tab opened before the first campaign shows the picker once the stream names a campaign', async () => {
   const page = await open('before', { edition: 'A.0', total: 0 })
   assert.deepEqual(page.picker(), { hidden: true, options: [] })
-  page.worker.campaigns = { total: 1, current: 1, campaigns: [entry(1, '1 · being played')], design: { ...NO_DESIGN, next: 2 } }
+  page.worker.campaigns = { total: 1, current: 1, campaigns: [entry(1, '1 · being played')], designs: NO_DESIGN }
   Object.assign(page.worker, { edition: 'A.1', total: 1 })
   await page.named('A.1', 1)
   assert.deepEqual(page.picker(), { hidden: false, options: [{ text: '1 · being played', value: '1', selected: true }] })
@@ -873,7 +874,7 @@ test('a list that comes after a later one was asked for is dropped', async () =>
 test('the picker lists every campaign, a page of the list at a time', async () => {
   const campaigns = Array.from({ length: 150 }, (_, index) => entry(150 - index, `${150 - index}`))
   const page = await load('many', { edition: 'A.0.c20', total: 3, search: '?campaign=20',
-    campaigns: { total: 150, current: 150, campaigns, design: NO_DESIGN } })
+    campaigns: { total: 150, current: 150, campaigns, designs: NO_DESIGN } })
   await page.answerAll()
   assert.deepEqual(page.made.filter((url) => url.startsWith('/api/campaigns')),
     ['/api/campaigns?after=0&limit=100', '/api/campaigns?after=100&limit=100'])
@@ -881,26 +882,43 @@ test('the picker lists every campaign, a page of the list at a time', async () =
   assert.deepEqual([options.length, options.find((option) => option.selected)?.value], [150, '20'])
 })
 
-/** A proposal for campaign 3 and the game master's note on an earlier one, as exports.design_of lists them. */
-const PROPOSED = { ...NO_DESIGN, next: 3, designs_next: true,
-  proposals: [{ proposal: '3-2', reason: 'danger 4 after a note',
-    difficulty: { tracks: { goal: 6, danger: 4, idle: 1 }, dc: { low: 10, high: 15 } } }],
-  notes: [{ proposal: '3-1', note: 'danger as long as the last campaign' }] }
+/** What the server words of campaign 3, the next to open, as screen.next_designs says it. */
+const WAITING = ['Next campaign 3 · waiting for a design']
+const PROPOSED = ['Next campaign 3', 'proposal 3-2 · goal 6 danger 4 · DC 10~15 · danger 4 after a note',
+  'note 3-1 · danger as long as the last campaign']
 
 test('the page says the proposal its campaign opened from and the ones for the next, and reads them again as the stream says',
   async () => {
-    const opened = { ...TWO, campaigns: [{ ...entry(2, '2 (proposal 2-1) · being played'), design: '2-1', reason: 'danger 5' },
+    const opened = { ...TWO, campaigns: [{ ...entry(2, '2 (proposal 2-1) · being played'), opened: 'proposal 2-1 · danger 5' },
       TWO.campaigns[1]] }
     const page = await open('designs', { edition: 'A.0', total: 3, campaigns: opened })
-    assert.deepEqual(page.designs(), ['Proposal 2-1 · danger 5'])
+    assert.deepEqual(page.designs(), ['proposal 2-1 · danger 5'])
     // Campaign 2 ended asking for a design: the table waits for one until the designer proposes.
-    page.worker.campaigns = { ...opened, design: { ...NO_DESIGN, next: 3, designs_next: true, waiting: true } }
-    await page.hear('design', {})
-    assert.deepEqual(page.designs(), ['Proposal 2-1 · danger 5', 'Next campaign 3 · waiting for a design'])
-    page.worker.campaigns = { ...opened, design: PROPOSED }
-    await page.hear('design', {})
-    assert.deepEqual(page.designs(), ['Proposal 2-1 · danger 5', 'Next campaign 3',
-      'Proposal 3-2 · goal 6 danger 4 · DC 10~15 · danger 4 after a note', 'Note 3-1 · danger as long as the last campaign'])
+    page.worker.campaigns = { ...opened, designs: WAITING }
+    page.worker.designed = 1
+    await page.hear('design', { designed: 1 })
+    assert.deepEqual(page.designs(), ['proposal 2-1 · danger 5', ...WAITING])
+    const lists = () => page.made.filter((url) => url.startsWith('/api/campaigns')).length
+    const read = lists()
+    // A stream that starts again names the same edition and count: nothing changed, so nothing is read.
+    await page.named('A.0', 3)
+    assert.equal(lists(), read)
+    // The designer proposed while the stream was away: the stream that starts again names another count.
+    page.worker.campaigns = { ...opened, designs: PROPOSED }
+    page.worker.designed = 2
+    await page.named('A.0', 3)
+    assert.deepEqual(page.designs(), ['proposal 2-1 · danger 5', ...PROPOSED])
+    await page.hear('design', { designed: 2 })
+    assert.equal(lists(), read + 1)
+    // The worker started again: its count starts again too, and only the new edition's count is compared.
+    page.worker.designed = 1
+    Object.assign(page.worker, { edition: 'B.0', total: 3 })
+    await page.named('B.0', 3)
+    assert.equal(lists(), read + 2)
+    page.worker.campaigns = { ...opened, designs: WAITING }
+    await page.hear('design', { designed: 2 })
+    assert.equal(lists(), read + 3)
+    assert.deepEqual(page.designs(), ['proposal 2-1 · danger 5', ...WAITING])
   })
 
 test('a table that opens nothing from a design says nothing of designs, and an ended campaign\'s page not the next one',
@@ -908,7 +926,7 @@ test('a table that opens nothing from a design says nothing of designs, and an e
     const page = await open('no designs', { edition: 'A.0', total: 3, campaigns: TWO })
     assert.equal(page.designs(), null)
     const ended = await load('ended designs', { edition: 'A.0.c1', total: 3, search: '?campaign=1',
-      campaigns: { ...TWO, design: PROPOSED } })
+      campaigns: { ...TWO, designs: PROPOSED } })
     await ended.answerAll()
     assert.equal(ended.designs(), null)
   })

@@ -8,8 +8,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import {
-  arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, designLines, face, framesPath, inkOf, live, pause, play,
-  rebased,
+  arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, face, framesPath, inkOf, live, pause, play, rebased,
   rolled, rolls, seek, step, themeOf, tick, wideBy, withSpeed,
 } from '../trpg-table/screen/play.mjs'
 
@@ -174,29 +173,4 @@ test('the page names a campaign by one whole number, and reads and links its fra
   assert.equal(framesPath(4, 100, null), '/api/frames?after=4&limit=100')
   assert.equal(framesPath(0, 100, 2), '/api/frames?after=0&limit=100&campaign=2')
   assert.deepEqual([campaignPage(5, 5), campaignPage(2, 5), campaignPage(2, null)], ['/', '/?campaign=2', '/?campaign=2'])
-})
-
-test('the design lines read what exports.design_of lists, the last first', () => {
-  const said = { next: 'Next campaign', waitingDesign: 'waiting for a design', proposal: 'Proposal', note: 'Note',
-    goal: 'goal', danger: 'danger' }
-  const slot = python(`
-import json
-from designs import Designs, Noted, ProposalId, Proposed
-from exports import design_of
-from rules import Range, Tracks
-from rulesets import DEFAULT, Difficulty
-narrowed = Difficulty(Tracks(6, 4, 1), Range(10, 15), DEFAULT.option, Range(-4, -1))
-first = Proposed(ProposalId(3, 1), "trpg-designer", 1.0, "port", "light", "basic", narrowed, "danger 4")
-second = Proposed(ProposalId(3, 2), "trpg-designer", 3.0, "port", "light", "basic", narrowed, "the same, shorter goal")
-noted = Noted(ProposalId(3, 1), "trpg-gm", 2.0, "as long as the last")
-print(json.dumps(design_of(Designs((first, second), (noted,)), 3, True)))`)
-  assert.deepEqual(designLines(slot, said), ['Next campaign 3',
-    'Proposal 3-2 · goal 6 danger 4 · DC 10~15 · the same, shorter goal',
-    'Proposal 3-1 · goal 6 danger 4 · DC 10~15 · danger 4', 'Note 3-1 · as long as the last'])
-  const none = python('import json; from designs import NONE; from exports import design_of; '
-    + 'print(json.dumps(design_of(NONE, 2, False)))')
-  assert.deepEqual(designLines(none, said), [])
-  assert.deepEqual(designLines({ ...none, designs_next: true, waiting: true }, said),
-    ['Next campaign 2 · waiting for a design'])
-  assert.deepEqual(designLines({ ...none, unreadable: 'line 1: unknown kind' }, said), ['Next campaign 2', 'line 1: unknown kind'])
 })

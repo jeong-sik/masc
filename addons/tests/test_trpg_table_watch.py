@@ -199,41 +199,48 @@ class Served(unittest.TestCase):
             assert not isinstance(outcome, Refused), outcome
             self.flow.write(outcome)
         self.frames.refresh()
-        design = self.json("/api/campaigns?after=0&limit=10")[1]["design"]
-        self.assertEqual({key: design[key] for key in ("next", "designs_next", "waiting", "proposals")},
-                         {"next": 2, "designs_next": True, "waiting": True, "proposals": []})
+        # The lines are in the last campaign's language, as the package words them.
+        self.assertEqual(self.json("/api/campaigns?after=0&limit=10")[1]["designs"], ["다음 캠페인 2 · 설계를 기다리는 중"])
         self.proposed(5.0, 5)
-        listed = self.json("/api/campaigns?after=0&limit=10")[1]
-        self.assertEqual(([p["proposal"] for p in listed["design"]["proposals"]], listed["design"]["waiting"]),
-                         (["2-1"], False))
+        self.assertEqual(self.json("/api/campaigns?after=0&limit=10")[1]["designs"],
+                         ["다음 캠페인 2", "제안 2-1 · 목표 6 위험 5 · 난이도 10~15 · 위험 칸 5"])
         opened = self.flow.open_designed("request-2", ProposalId(2, 1), Then.STOP, "ko", (), 6.0)
         assert not isinstance(opened, Refused), opened
         self.flow.write(opened)
         self.frames.refresh()
         listed = self.json("/api/campaigns?after=0&limit=10")[1]
-        self.assertEqual([(c["number"], c["label"], c["reason"]) for c in listed["campaigns"]],
-                         [(2, "2 (제안 2-1) · 진행 중", "위험 칸 5"), (1, "1 · 운영자가 끝냄 · 점수 25", None)])
-        self.assertEqual({key: listed["design"][key] for key in ("next", "designs_next", "waiting", "proposals")},
-                         {"next": 3, "designs_next": False, "waiting": False, "proposals": []})
+        self.assertEqual([(c["number"], c["label"], c["opened"]) for c in listed["campaigns"]],
+                         [(2, "2 (제안 2-1) · 진행 중", "제안 2-1 · 위험 칸 5"), (1, "1 · 운영자가 끝냄 · 점수 25", None)])
+        # Campaign 3 opens next, directly, and nothing is proposed for it.
+        self.assertEqual(listed["designs"], [])
 
     def test_a_proposal_is_said_on_the_stream_and_a_design_log_that_cannot_be_read_stops_only_the_designs(self):
+        stream = self.request("/api/live?after=0")
+        table, _ = self.events(stream, 2)
+        self.assertEqual((table["event"], json.loads(table["data"])["designed"]), ("table", 0))
+        # The campaign ends asking for a design: the slot says it waits, and no line of the design log changed.
         for make in (lambda: self.flow.set_then(Then.DESIGN, 4.0), lambda: self.flow.end(4.5)):
             outcome = make()
             assert not isinstance(outcome, Refused), outcome
             self.flow.write(outcome)
         self.frames.refresh()
-        stream = self.request("/api/live?after=0")
-        self.assertEqual([event["event"] for event in self.events(stream, 2)], ["table", "frame"])
+        said = [event for event in self.events(stream, 3) if event["event"] != "frame"]
+        self.assertEqual([(event["event"], json.loads(event["data"])) for event in said], [("design", {"designed": 1})])
+        self.assertEqual(self.json("/api/campaigns?after=0&limit=10")[1]["designs"], ["다음 캠페인 2 · 설계를 기다리는 중"])
         self.proposed(5.0, 5)
         said, = self.events(stream, 1)
-        self.assertEqual((said["event"], "id" in said, json.loads(said["data"])), ("design", False, {}))
+        self.assertEqual((said["event"], "id" in said, json.loads(said["data"])), ("design", False, {"designed": 2}))
+        # A stream that starts again names the count with the edition, so a page away meanwhile reads the list.
+        again = self.request("/api/live?after=0")
+        self.assertEqual(json.loads(self.events(again, 1)[0]["data"])["designed"], 2)
         (self.state / "trpg-table" / "designs" / "log.jsonl").write_text('{"kind": "design_rejected"}\n',
                                                                       encoding="utf-8")
         self.frames.refresh()
         self.assertEqual(self.events(stream, 1)[0]["event"], "design")
         status, listed = self.json("/api/campaigns?after=0&limit=10")
-        self.assertEqual((status, listed["total"], listed["design"]["proposals"]), (200, 1, []))
-        self.assertIn("design_rejected", listed["design"]["unreadable"])
+        self.assertEqual((status, listed["total"], listed["designs"][0]), (200, 1, "다음 캠페인 2 · 설계를 기다리는 중"))
+        self.assertIn("design_rejected", listed["designs"][1])
+        self.assertEqual(len(listed["designs"]), 2)
         self.assertEqual(self.json("/api/frames?after=0&limit=1")[0], 200)
 
     def test_an_ended_campaign_is_served_by_its_number_and_the_last_one_by_default(self):
@@ -341,10 +348,13 @@ class Served(unittest.TestCase):
 
     def named(self, event: dict[str, str]) -> dict[str, Any]:
         """The edition and the count a `table` event names, beside the page
-        served. It carries no id: the browser goes on naming the last frame it had."""
+        served and how many times the design slot changed, which no design
+        changes here. It carries no id: the browser goes on naming the last
+        frame it had."""
         self.assertEqual((event["event"], "id" in event), ("table", False))
         names = json.loads(event["data"])
         self.assertIn(f'data-page="{names.pop("page")}"'.encode(), self.request("/").read())
+        self.assertEqual(names.pop("designed"), 0)
         return names
 
     def test_the_stream_names_the_edition_then_sends_the_newest_frame_then_each_new_one(self):

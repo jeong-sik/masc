@@ -14,8 +14,7 @@
 // draws a frame of the new worker.
 import {
   CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, DIE_TOP, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, SPEEDS, TOLD_HEIGHT,
-  TOLD_TOP, arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, designLines, face, framesPath, live, pause,
-  play,
+  TOLD_TOP, arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, face, framesPath, live, pause, play,
   rebased, rolled, rolls, screenSize, seek, step, themeOf, tick, trayColumns, unit, wideBy, withSpeed,
 } from './play.mjs'
 
@@ -37,14 +36,15 @@ import {
  */
 // What frames.py and watch.py write.
 /** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
-/** @typedef {{ edition: string, total: number, page: string }} Named */
+/** @typedef {{ edition: string, total: number, page: string, designed: number }} Named */
+/** @typedef {{ designed: number }} Designed */
 /** @typedef {{ problem: string }} Problem */
 /**
- * The campaigns the server lists, the last first, the number of the one opened last, and the campaign that opens
- * next (watch.py). A campaign opened from a proposal names it and why it chose its difficulty.
- * @typedef {{ number: number, label: string, design: string | null, reason: string | null }} Listed
- * @typedef {{ total: number, current: number | null, campaigns: Listed[],
- *   design: import('./play.mjs').DesignSlot }} Listing
+ * The campaigns the server lists, the last first, the number of the one opened last, and what the live page says
+ * of the campaign that opens next (watch.py). A campaign opened from a proposal says it and why under the deck.
+ * The package words each line, as it words each campaign's label.
+ * @typedef {{ number: number, label: string, opened: string | null }} Listed
+ * @typedef {{ total: number, current: number | null, campaigns: Listed[], designs: string[] }} Listing
  */
 
 // A letter one column wide takes a monospace font, whose letters are each as
@@ -73,12 +73,10 @@ const CAMPAIGN = campaignOf(window.location.search)
 const WORDS = {
   ko: { live: '실시간', replay: '다시 보기', first: '처음', back: '한 칸 뒤로', play: '재생', pause: '멈춤',
     forward: '한 칸 앞으로', toLive: '실시간으로', speed: '빠르기', frame: '장면', waiting: '캠페인이 아직 열리지 않았습니다',
-    reconnecting: '다시 잇는 중', deck: '다시 보기 조작', campaign: '캠페인', next: '다음 캠페인',
-    waitingDesign: '설계를 기다리는 중', proposal: '제안', note: '메모', goal: '목표', danger: '위험' },
+    reconnecting: '다시 잇는 중', deck: '다시 보기 조작', campaign: '캠페인' },
   en: { live: 'Live', replay: 'Replay', first: 'First', back: 'One back', play: 'Play', pause: 'Pause',
     forward: 'One forward', toLive: 'Go live', speed: 'Speed', frame: 'Frame', waiting: 'No campaign is open yet',
-    reconnecting: 'Reconnecting', deck: 'Replay controls', campaign: 'Campaign', next: 'Next campaign',
-    waitingDesign: 'waiting for a design', proposal: 'Proposal', note: 'Note', goal: 'goal', danger: 'danger' },
+    reconnecting: 'Reconnecting', deck: 'Replay controls', campaign: 'Campaign' },
 }
 
 /**
@@ -603,6 +601,21 @@ function clock(/** @type {number} */ seconds) {
   return [at.getHours(), at.getMinutes(), at.getSeconds()].map((part) => String(part).padStart(2, '0')).join(':')
 }
 
+/**
+ * How many times the design slot had changed, as the stream said, when the
+ * list was last asked for. The worker counts from 0 and reads its logs before
+ * it serves a page, so a count of 0 means the slot has not changed since it
+ * started, and the list the page read as it loaded holds.
+ */
+let listedFor = 0
+
+/** Reads the list again when the stream says the design slot changed since it was asked for. */
+function relistFor(/** @type {number} */ count) {
+  if (count === listedFor) return
+  listedFor = count
+  void listCampaigns()
+}
+
 function render() {
   const said = words()
   const frame = frames.get(state.at)
@@ -680,6 +693,8 @@ function follow() {
     problem = null
     misread = null
     if (named.edition === edition) {
+      // A stream started again names the same edition; the slot may have changed while it was away.
+      relistFor(named.designed)
       move(arrived(state, named.total))
       return
     }
@@ -691,6 +706,7 @@ function follow() {
     }
     edition = named.edition
     // A new edition is a campaign opened or a worker started again: the list may have changed.
+    listedFor = named.designed
     void listCampaigns()
     shown = -1
     move(rebased(state, named.total))
@@ -702,8 +718,9 @@ function follow() {
     problem = null
     move(arrived(state, frame.seq))
   })
-  // A proposal or a note was written: the list says the campaign that opens next.
-  stream.addEventListener('design', () => void listCampaigns())
+  // A proposal or a note was written, or a campaign ended asking for one: the list says the next campaign.
+  stream.addEventListener('design', (event) =>
+    relistFor(/** @type {Designed} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data)).designed))
   stream.addEventListener('problem', (event) => {
     problem = /** @type {Problem} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data)).problem
     render()
@@ -808,13 +825,8 @@ async function listCampaigns() {
       new Option(campaign.label, String(campaign.number), false, campaign.number === showing)))
     picker.hidden = campaigns.length === 0
     // The proposal the campaign shown opened from, and on the live page the campaign that opens next.
-    const said = words()
-    const opened = campaigns.find((campaign) => campaign.number === showing)
-    const told = [
-      ...(opened === undefined || opened.design === null ? []
-        : [`${said.proposal} ${opened.design} · ${opened.reason ?? ''}`]),
-      ...(CAMPAIGN === null ? designLines(listed.design, said) : []),
-    ]
+    const opened = campaigns.find((campaign) => campaign.number === showing)?.opened ?? null
+    const told = [...(opened === null ? [] : [opened]), ...(CAMPAIGN === null ? listed.designs : [])]
     designed.textContent = told.join('\n')
     designed.hidden = told.length === 0
   } catch (error) {

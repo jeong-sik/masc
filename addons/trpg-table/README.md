@@ -100,7 +100,7 @@ the host's requests and would leave the question open there.
 | `trpg_turn` | a player | Takes one of the scene's choices by its number and says how. The reply carries the check: each die, the modifier, the total and `success` |
 | `trpg_resolve` | the game master | Closes the round |
 | `trpg_open` | the game master | Opens the next campaign with a premise, a goal, what follows it, a language, a theme and a ruleset, or from a scenario designer's proposal by its id (`design`), which brings the premise, the goal and the ruleset it narrowed |
-| `trpg_design` | a scenario designer | Proposes the premise, goal and difficulty of the campaign that opens next, and why. The difficulty narrows a ruleset of the package: each track no longer and each range no wider. The reply is the proposal's id, such as `2-1` |
+| `trpg_design` | a scenario designer | Proposes the premise, goal and difficulty of the campaign that opens next, and why. The difficulty narrows the ruleset the proposal names, the ended campaign's unless it changes the rules: each track no longer and each range no wider. The reply is the proposal's id, such as `2-1` |
 | `trpg_design_note` | the game master | Notes what the latest proposal for the campaign that opens next is at odds with |
 
 Both `trpg_turn` and `trpg_resolve` require the `round` returned by `trpg_table`.
@@ -137,9 +137,12 @@ shows a frame.
 Under the deck the page says the proposal the campaign shown opened from and
 why, and on the live page the campaign that opens next from a design: whether
 the table waits for one, then its proposals and notes, the last first. The
-page reads them with the campaign list (`/api/campaigns`, whose `design` is
-what `trpg_table` answers) and again when the stream sends a `design` event,
-which it does when the proposals or notes change.
+package words these lines in the last campaign's language, as it words each
+campaign's label, and the page reads them with the campaign list
+(`/api/campaigns`). The stream counts how many times they changed: a proposal,
+a note, or a campaign that ends asking for a design. It sends the count in a
+`design` event, and in `table` when it starts again, so a page that was away
+reads the list again.
 
 A campaign is opened under a theme, and its first line keeps the theme.
 The `theme` input of `trpg_open` lists the themes there are.
@@ -212,10 +215,10 @@ machine, the port needs a tunnel of its own; this package opens none.
 |---|---|
 | `/` | The page: `screen/index.html` and its modules |
 | `/?campaign=<n>` | The same page, for campaign `n` |
-| `/api/campaigns?after=<n>&limit=<count>` | The tallies of the campaigns after the `n` last, the last first, each with a label in its language, how many there are, and the number of the campaign opened last (`current`) |
+| `/api/campaigns?after=<n>&limit=<count>` | The tallies of the campaigns after the `n` last, the last first, each with a label in its language and the line on the proposal it opened from (`opened`), how many there are, the number of the campaign opened last (`current`), and the lines on the campaign that opens next (`designs`) |
 | `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, and `limit`, the most frames one request gives |
 | `/api/frames?after=<n>&limit=<count>[&campaign=<n>]` | The frames after line `n`, their edition, and how many lines the log holds: of the campaign opened last, or of an ended campaign `campaign` names; a campaign that did not end before the last opened is 404 |
-| `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds and the page served, then `frame` sends each frame and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
+| `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds, the page served and how many times the design lines changed, then `frame` sends each frame, `design` the count when the design lines change, and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
 | `/themes.json` | What each theme looks like, and the default one: `screen/themes.json` |
 
 The page is plain JavaScript modules with no build step, and it draws in 2D

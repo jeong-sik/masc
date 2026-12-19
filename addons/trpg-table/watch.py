@@ -31,10 +31,9 @@ from typing import Callable, Mapping, cast
 from urllib.parse import parse_qsl, urlsplit
 
 from designs import Designs, ProposalId
-from exports import design_of
 from frames import UNOPENED, Frames, Listed, Missing, Page, Readable, Unreadable
 from projection import row
-from screen import layout, picked
+from screen import layout, next_designs, opened_from, picked
 from tally import tally_to_json
 
 HOST = "127.0.0.1"
@@ -307,13 +306,13 @@ class _Handler(BaseHTTPRequestHandler):
             if query is None or not 1 <= query["limit"] <= PAGE_LIMIT:
                 return self.answer(400, {"problem": f"after is a count, and limit is 1 to {PAGE_LIMIT}"})
             match self.watch.frames.listed(query["after"], query["limit"]):
-                case Listed(total, current, tallies, designs, designs_next):
-                    # The next campaign takes the number after the last; before the first it is 1.
+                case Listed(total, current, tallies, designs, opens, designs_next, language):
+                    # The page shows what the package words, as it shows each campaign's label.
                     return self.answer(200, {"total": total, "current": current,
                                              "campaigns": [{**tally_to_json(tally), "label": picked(tally),
-                                                            "reason": _reason(designs, tally.design)}
+                                                            "opened": opened_from(tally, _reason(designs, tally.design))}
                                                            for tally in tallies],
-                                             "design": design_of(designs, (current or 0) + 1, designs_next)})
+                                             "designs": next_designs(designs, opens, designs_next, language)})
                 case Unreadable(reason):
                     return self.answer(500, {"problem": reason})
         if split.path == "/api/layout" and not split.query:
@@ -365,8 +364,7 @@ class _Handler(BaseHTTPRequestHandler):
         # What the page was last told: the edition of its frames, and the problem it shows.
         edition: str | None = None
         problem: str | None = None
-        # The proposals and notes as the page last read them: it reads the list once the stream names the
-        # first edition, so only a change after the stream started is said.
+        # How many times the design slot changed, as the page was last told.
         designed: int | None = None
         try:
             self.headed(200, "text/event-stream; charset=utf-8")
@@ -379,17 +377,20 @@ class _Handler(BaseHTTPRequestHandler):
                             self.event("problem", None, {"problem": reason})
                             problem = reason
                     case Readable(now, total, changes):
-                        if designed is not None and changes != designed:
-                            # The proposals or notes changed: the page reads the list again.
-                            self.event("design", None, {})
-                        designed = changes
                         if now != edition or problem is not None:
-                            self.event("table", None, {"edition": now, "total": total, "page": self.site.name})
+                            # The page reads the list again when the edition or the count is not the one it
+                            # read the list for: a stream that starts again names both.
+                            self.event("table", None, {"edition": now, "total": total, "page": self.site.name,
+                                                       "designed": changes})
                             # A page told of another edition drops its frames and reads the ones it shows: the
                             # stream sends only what comes after. A page that names more lines than the log
                             # holds followed another log.
                             sent = total if edition is not None and now != edition else min(sent, total)
                             edition, problem = now, None
+                        elif changes != designed:
+                            # The proposals, the notes, or whether the next campaign waits for one changed.
+                            self.event("design", None, {"designed": changes})
+                        designed = changes
                         if total > sent:
                             start = sent + 1 if total - sent <= behind else total
                             page = frames.page(start - 1, total - start + 1)

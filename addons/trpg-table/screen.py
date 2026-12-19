@@ -13,10 +13,11 @@ from typing import Mapping
 
 from endings import Broken, Ending, Name, name_of
 from events import Chose, HeldBack, Option
-from exports import OPEN
+from designs import Designs
+from exports import OPEN, waits_for_a_design
 from rules import Check
 from table import Result, Table
-from tally import Finished, Tally, finished_of
+from tally import SHOWN, Finished, Tally, finished_of
 from themes import Ink
 
 # The columns a line has. The page leaves a margin of its own beside them.
@@ -67,6 +68,10 @@ class Words:
     playing: str
     # A scenario designer's proposal, as the title and the list name the one a campaign opened from.
     design: str
+    # The campaign that opens next, that it waits for a proposal, and the game master's note on one.
+    next: str
+    waiting_design: str
+    note: str
     # Each ending by its name in the log.
     endings: Mapping[Name, str]
 
@@ -86,6 +91,7 @@ KO = Words(
     success="성공", failure="실패", waiting_for="선언을 기다리는 자리", result="결과",
     score="점수", rounds="닫은 라운드", checks="성공한 판정", standing="버틴 캐릭터",
     opens="다음 캠페인을 열 차례", stops="다음 캠페인은 열지 않음", playing="진행 중", design="제안",
+    next="다음 캠페인", waiting_design="설계를 기다리는 중", note="메모",
     endings={Name.GOAL_MET: "목표를 이룸", Name.GOAL_MISSED: "목표를 놓침", Name.PARTY_DOWN: "모두 쓰러짐",
              Name.STOPPED_BY_OPERATOR: "운영자가 끝냄", Name.BROKEN: "더 갈 수 없어 멈춤"})
 EN = Words(
@@ -99,7 +105,7 @@ EN = Words(
     failure="failure", waiting_for="Still to declare", result="Result",
     score="Score", rounds="rounds closed", checks="checks succeeded", standing="characters standing",
     opens="The next campaign is to be opened", stops="No campaign is to be opened next", playing="being played",
-    design="proposal",
+    design="proposal", next="Next campaign", waiting_design="waiting for a design", note="note",
     endings={Name.GOAL_MET: "goal met", Name.GOAL_MISSED: "goal missed", Name.PARTY_DOWN: "party down",
              Name.STOPPED_BY_OPERATOR: "stopped by the operator", Name.BROKEN: "could not go on"})
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
@@ -307,6 +313,39 @@ def picked(tally: Tally) -> str:
     if finished is None:
         return f"{number} · {words.playing}"
     return f"{number} · {words.endings[name_of(finished.ending)]} · {words.score} {finished.score}"
+
+
+def opened_from(tally: Tally, reason: str | None) -> str | None:
+    """What the page says under the deck of a campaign opened from a
+    proposal, in its language: the proposal and why it chose its difficulty,
+    which is not known while the design log cannot be read. None for a
+    campaign opened directly."""
+    if tally.design is None:
+        return None
+    words = WORDS.get(tally.language, EN)
+    return " · ".join([f"{words.design} {tally.design}", *([] if reason is None else [reason])])
+
+
+def next_designs(designs: Designs | str, number: int, designs_next: bool, language: str | None) -> list[str]:
+    """What the live page says of campaign [number], the next to open, in
+    [language], the last campaign's: whether it waits for a design, why the
+    design log cannot be read, then the proposals and notes for it, the last
+    first (designer RFC §5.3). Nothing when it opens from no design and none
+    is proposed for it."""
+    words = EN if language is None else WORDS.get(language, EN)
+    if isinstance(designs, str):
+        waiting, unreadable, proposals, notes = designs_next, [designs], (), ()
+    else:
+        waiting, unreadable = waits_for_a_design(designs, number, designs_next), []
+        proposals, notes = designs.proposed_for(number)[-SHOWN:], designs.noted_for(number)[-SHOWN:]
+    if not designs_next and not (unreadable or proposals or notes):
+        return []
+    head = f"{words.next} {number}"
+    return [f"{head} · {words.waiting_design}" if waiting else head, *unreadable,
+            *(f"{words.design} {p.proposal} · {words.goal} {p.difficulty.tracks.goal} {words.danger} "
+              f"{p.difficulty.tracks.danger} · {words.difficulty} {p.difficulty.dc.low}~{p.difficulty.dc.high} · "
+              f"{p.reason}" for p in reversed(proposals)),
+            *(f"{words.note} {n.proposal} · {n.note}" for n in reversed(notes))]
 
 
 def lines(table: Table | None) -> list[Line]:

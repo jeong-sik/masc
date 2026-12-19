@@ -54,9 +54,12 @@ Ending = GoalMet | GoalMissed | PartyDown | StoppedByOperator | Broken
 
 
 class Then(StrEnum):
-    """What follows a campaign once it ends: the next one, or nothing."""
+    """What follows a campaign once it ends: the next one, opened by the game
+    master; the next one, opened from a scenario designer's proposal; or
+    nothing."""
 
     NEXT = "next"
+    DESIGN = "design"
     STOP = "stop"
 
 

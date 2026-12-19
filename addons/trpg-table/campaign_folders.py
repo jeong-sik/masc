@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-from campaigns import Empty, Finish, Open, Over, Play, Playing, Request, State
+from campaigns import Empty, Finish, Open, Over, Play, Playing, Request, State, next_number
 from endings import Ending
 from events import CampaignOpened, Ended, Event
 from records import LogError
@@ -41,7 +41,12 @@ class Current:
     state: State
     table: Table | None
     log: Log | None
-    opens: int
+
+    @property
+    def opens(self) -> int:
+        """The folder the next open writes to. A folder opened in part is the
+        one after the last campaign the state names, so it is this one too."""
+        return next_number(self.state)
 
 
 class Campaigns:
@@ -178,7 +183,7 @@ class Campaigns:
         """The state of the Add-on, read from its folders."""
         numbers = self.numbers()
         if not numbers:
-            return Current(Empty(), None, None, 1)
+            return Current(Empty(), None, None)
         last = self._last(numbers)
         for campaign in range(1, last):
             self._closed_tally(campaign)
@@ -188,10 +193,10 @@ class Campaigns:
             # Opened in part: a write cut short. The next open writes here again.
             below = None if last == 0 else self.table(last)
             if below is None:
-                return Current(Empty(), None, None, highest)
+                return Current(Empty(), None, None)
             if below.ended is None:
                 raise LogError(f"campaign {last} under {self.root} did not end, and campaign {highest} follows it")
-            return Current(Over(last, below.ended), below, self.log(last), highest)
+            return Current(Over(last, below.ended), below, self.log(last))
         if table.ended is None:
-            return Current(Playing(highest), table, self.log(highest), highest + 1)
-        return Current(Over(highest, table.ended), table, self.log(highest), highest + 1)
+            return Current(Playing(highest), table, self.log(highest))
+        return Current(Over(highest, table.ended), table, self.log(highest))

@@ -545,6 +545,55 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
   })
 
+  it.each([
+    ['webhooks', 'webhook'],
+    ['signals', 'signal-triggers'],
+  ])('shows the server refusing a new %s module whose package is not installed', async (tab, packageName) => {
+    const refusal = `lane addon declaration package ${packageName} is not installed; masc carried-addon-setup writes it`
+    const posted: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        posted.push(String((JSON.parse(String(init.body)) as Record<string, unknown>).source_text))
+        return jsonResponse({ error: refusal, code: 'invalid_declaration', current: null }, 400)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const onSelect = vi.fn()
+    const onRefresh = vi.fn()
+
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${onSelect}
+        onClose=${vi.fn()}
+        onRefreshAll=${onRefresh}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId(`pb-wh-mode-${tab}`))
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    await act(async () => {
+      fireEvent.input(view.getByTestId('pb-wh-create-form').querySelectorAll('input')[0]!, { target: { value: 'new-module' } })
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-wh-create-form'))
+    })
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain(`package = "${packageName}"\n`)
+    const form = view.getByTestId('pb-wh-create-form')
+    expect(form.querySelector('[role="alert"]')?.textContent).toBe(refusal)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onRefresh).not.toHaveBeenCalled()
+  })
+
   it.each(['replace', 'remove', 'unchanged'])('confirms only the binding still shown after an inventory refresh (%s)', async mode => {
     const calls: Record<string, unknown>[] = []
     let revision = 'a'.repeat(64)
@@ -914,6 +963,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
   it.each([200, 409, 413, 'removed'])('auto-creates an outbound Discord connection and checks the revision on key retry (%s)', async retryStatus => {
     const calls: string[] = []
+    const editedBaseTexts: string[] = []
+    const createdTexts: string[] = []
     let keyAttempts = 0
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -921,6 +972,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       calls.push(`${init?.method ?? 'GET'} ${url}`)
       if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        if (body.mode === 'create') createdTexts.push(String(body.source_text))
         const rev = body.mode === 'create' ? '1'.repeat(64) : '2'.repeat(64)
         return jsonResponse({
           document: {
@@ -940,6 +992,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        editedBaseTexts.push(String(body.source_text))
         return jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\n` })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -988,6 +1041,11 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
     // Atomic single-write creation: declaration/edit precedes a single POST /declaration (mode: 'create').
     // The new module names the carried webhook package, so the catalog is not read.
+    expect(editedBaseTexts).toHaveLength(1)
+    expect(editedBaseTexts[0]).toContain('package = "webhook"\n')
+    expect(editedBaseTexts[0]).not.toContain('signal-triggers')
+    expect(createdTexts).toHaveLength(1)
+    expect(createdTexts[0]).toContain('package = "webhook"\n')
     expect(calls).not.toContain('GET /api/v1/lane-addons/package-catalog')
     expect(calls.filter((c) => c === 'POST /api/v1/lane-addons/declaration')).toHaveLength(1)
     expect(calls.indexOf('POST /api/v1/lane-addons/declaration/edit')).toBeLessThan(
@@ -1081,6 +1139,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       }],
     }
     const editedBaseTexts: string[] = []
+    const createdTexts: string[] = []
     const requestedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -1092,6 +1151,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       }
       if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        if (body.mode === 'create') createdTexts.push(String(body.source_text))
         return jsonResponse({
           document: {
             file_name: 'signal-hub.toml',
@@ -1131,9 +1191,49 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
     expect(editedBaseTexts).toHaveLength(1)
-    expect(editedBaseTexts[0]).toContain('package = "signal-triggers"')
+    expect(editedBaseTexts[0]).toContain('package = "signal-triggers"\n')
     expect(editedBaseTexts[0]).not.toContain('manifest_path')
+    expect(createdTexts).toHaveLength(1)
+    expect(createdTexts[0]).toContain('package = "signal-triggers"\n')
     expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
+  })
+
+  it('shows the server refusing a new module whose package is not installed', async () => {
+    const refusal = 'lane addon declaration package signal-triggers is not installed; masc carried-addon-setup writes it'
+    const requestedUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\nid = "udp-in"\n` })
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        return jsonResponse({ error: refusal, code: 'invalid_declaration', current: null }, 400)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const onSelectInstallation = vi.fn()
+
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[]}
+        keepers=${['maker']}
+        groups=${[]}
+        onSelectInstallation=${onSelectInstallation}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+    })
+    expect(view.getByTestId('pb-wiz-error').textContent).toContain(refusal)
+    expect(requestedUrls).not.toContain('/api/v1/lane-addons/webhook-credentials')
+    expect(onSelectInstallation).not.toHaveBeenCalled()
   })
 
   it('aborts with CAS conflict when declaration sourceRevision changed since Step 2 opened', async () => {

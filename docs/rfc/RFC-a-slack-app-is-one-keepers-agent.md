@@ -3,9 +3,9 @@ rfc: "a-slack-app-is-one-keepers-agent"
 title: "Slack 앱 하나가 Keeper 하나의 에이전트가 된다"
 status: Draft
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-18
 author: claude
-related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting-message-in-one-turn"]
+related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting-message-in-one-turn", "a-keeper-has-its-own-slack-app"]
 ---
 
 # RFC: Slack 앱 하나가 Keeper 하나의 에이전트가 된다
@@ -26,10 +26,10 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 - **[사실]** Keeper 를 찾는 길은 채널 ID 하나로 찾는 것뿐이다(`lib/gate/channel_gate_slack_state.ml:296`). 기본 정책에서 스레드 밖 DM 은 ambient 쪽으로 가고, 연결이 없어 버려진다(`lib/server/server_slack_in_process_gateway.ml:717-719`).
 - **[사실]** 답은 `chat.postMessage` 로 만든 초안을 3초마다 `chat.update` 로 고쳐 보여 준다(`lib/keeper/keeper_chat_slack.ml:35`). 초안 아래에 도구 호출 목록(tool trail)이 코드 블록으로 붙는다(`keeper_chat_slack.ml:619-621`). 진행 표시는 2027년 2월에 없어지는 `assistant.threads.setStatus` 다(`keeper_chat_slack.ml:370`).
 - **[결정]** `agent_view` 만 지원한다. `assistant.threads.*` 호출은 지운다(운영자, 12-11).
-- **[결정]** 채널 연결은 그대로 둔다. DM 전체를 받는 Keeper 를 정하는 행을 하나 더한다(운영자, 12-11).
+- **[결정]** Slack 앱 하나가 Keeper 하나다. 그 앱의 DM 은 모두 그 Keeper 에게 간다(운영자, 12-12. RFC a-keeper-has-its-own-slack-app).
 - **[결정]** 도구 호출로 이어진 글(혼잣말)은 Slack 에 보내지 않는다. 작업 카드에도 넣지 않는다(운영자, 12-11).
 - **[결정]** Slack 에이전트도 그냥 Keeper 다. 여러 사람의 DM 을 받아도 기억과 기록을 나누지 않는다(운영자, 12-11).
-- **[제안]** DM 연결 행을 Slack 전용 파일에 따로 둔다. 에이전트 이벤트를 해석한다. 답을 Slack 공식 스트리밍으로 보내고, 도구 호출마다 작업 카드를 띄운다.
+- **[제안]** 에이전트 이벤트를 해석한다. 답을 Slack 공식 스트리밍으로 보내고, 도구 호출마다 작업 카드를 띄운다.
 
 ## 1. Slack 쪽 약속
 
@@ -68,37 +68,23 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 
 ## 3. 설계
 
-### 3.1 DM 연결 행을 따로 둔다
+### 3.1 앱의 DM 은 모두 그 Keeper 의 것이다
 
-- 채널 연결은 지금 파일과 형식 그대로다. `<base-path>/.masc/connectors/slack/bindings.json` 의 `{"channel_id","keeper_name"}` 행을 바이트 하나 바꾸지 않는다.
-  - Slack·Discord·iMessage 가 같이 쓰는 `Channel_gate_binding_store` 와 `Channel_gate_connector.S` 도 바뀌지 않는다.
-  - 그래서 Fresh state 가 없다. 업그레이드해도 기존 채널 연결이 그대로 동작한다(§0 결정).
-- DM 행은 Slack 전용 파일 `<base-path>/.masc/connectors/slack/direct_messages.json` 에 둔다.
-  - 행 형식은 `{"team_id":"T…","keeper_name":"…"}` 다. 빈 문자열 `team_id` 는 없다.
-  - 워크스페이스마다 한 행이다. Slack 앱 하나가 Keeper 하나의 에이전트다.
-  - 새 파일이라 옛 데이터가 없다. 바꾸는 코드도, 옛 형식 reader 도 만들지 않는다.
-- Keeper 를 찾는 순서: 채널 행 → `channel_type` 이 `Im` 이고 Events API 감싸개(`payload.team_id`)의 팀이 같으면 DM 행.
-  - `auth.test` 가 돌려준 팀으로 찾지 않는다. 서버는 시작할 때 그 호출이 실패해도 계속 돈다. 그때는 다음 재시작까지 팀 값이 없어서, 그 값으로 찾으면 모든 DM 이 알림 없이 버려진다.
-  - 감싸개에 팀이 없으면 DM 은 자기 채널 행으로만 찾는다.
+- Keeper 는 자기 Slack 앱 하나로 Slack 에 닿는다(RFC a-keeper-has-its-own-slack-app).
+- 사람마다 그 앱과의 DM 채널(`D…`)이 다르다. 그래도 모두 그 Keeper 와 사람의 대화다. 받은 앱이 Keeper 를 정한다. 채널 ID 로 Keeper 를 찾지 않는다.
 - 바뀌는 곳:
-  - Slack 커넥터에 DM 행 전용 bind·unbind·조회를 따로 둔다. 공용 인터페이스에는 넣지 않는다.
-  - 연결은 지금처럼 REST `POST /api/v1/gate/connector/bind` 로 한다. 어느 커넥터도 GraphQL 로 연결하지 않는다. Slack 몸체에 `target_kind: "direct_messages"` 와 `target_id`(팀 ID)를 더하고, 연결 대상 종류에 `DIRECT_MESSAGES` 를 더한다. 대시보드 연결 화면에 「DM 전체」 선택지를 더한다.
-  - poll lane(`server_slack_poll_lane.ml:300-307`)은 채널 행만 읽는다. DM 은 모으지 않는다.
-  - `keeper_surface_post`: DM 행이 있는 Keeper 는 지금 턴이 온 DM 에 글을 올릴 수 있다. 다른 사람의 DM 을 이름으로 고르는 길은 없다.
-    - DM 행이 메시지를 Keeper 에게 주면, 게이트웨이가 그 워크스페이스를 continuation 의 `direct_messages_team_id` 에 적는다. 채널 행이 준 메시지에는 적지 않는다.
-    - 글을 올릴 때 그 워크스페이스의 DM 행이 아직 그 Keeper 를 가리키면 continuation 의 채널에 올린다. 채널 ID 모양(`D…`)으로 DM 을 가리지 않는다.
-    - 그래서 DM 행은 채널을 열지 못한다. 연결이 풀린 채널의 continuation 이 DM 행으로 다시 열리는 일도 없다.
-    - 자율 턴에는 DM continuation 이 없다. 그래서 DM 행만 가진 Keeper 는 그 턴에서 Slack 에 글을 올리지 못한다.
-    - 예약은 만든 턴의 continuation 을 이어받는다. DM 턴에서 만든 예약이 울리면, 그 워크스페이스의 DM 행이 아직 그 Keeper 를 가리키는 동안 그 DM 에 글을 올린다. DM 에서 「내일 알려줘」라고 하면 그 DM 으로 알려 주는 것이다.
-    - DM 파일은 DM 행이 준 턴에서만 읽는다. 파일이 고장 나도 채널 행으로 받은 턴의 글은 막히지 않는다.
-  - `keeper_surface_read`, `gate_surface`(Connected Surfaces): DM 행도 그 Keeper 의 Slack 연결로 센다. 읽을 수 있는 범위는 §3.6 이 정한다.
+  - 게이트웨이는 그 앱의 DM 에서 온 턴의 continuation `direct_messages_team_id` 에 그 앱의 워크스페이스를 적는다. 채널에서 온 턴에는 적지 않는다. DM 인지는 대화 종류(`Im`)로 가른다. 채널 ID 모양(`D…`)으로 가리지 않는다.
+  - `keeper_surface_post`: Keeper 는 자기 앱이 멤버인 DM 에 글을 올린다. 이 턴이 온 DM 이 아니어도 된다. 멤버인지는 Slack 이 가린다.
+    - 예약은 만든 턴의 continuation 을 이어받는다. DM 에서 「내일 알려줘」라고 하면 그 DM 으로 알려 준다.
+    - 자율 턴에는 continuation 이 없다. Keeper 가 채널 ID 를 직접 준다.
+  - `keeper_surface_read`, `gate_surface`(Connected Surfaces): 그 Keeper 앱을 Slack 연결 하나로 센다. 읽을 수 있는 범위는 §3.6 이 정한다.
 
 ### 3.2 어떤 메시지가 턴을 시작하는가
 
 - `subtype` 을 해석 경계에서 닫힌 합으로 읽는다.
-  - 사람이 쓴 메시지: `subtype` 이 없거나 `file_share`·`thread_broadcast`·`me_message` 다. Socket Mode 해석과 history poll 이 같은 분류 함수를 쓴다.
+  - 사람이 쓴 메시지: `subtype` 이 없거나 `file_share`·`thread_broadcast`·`me_message` 다. Socket Mode 해석이 이 분류 함수를 쓴다.
   - 나머지(`message_changed`, `message_deleted`, `bot_message`, 입퇴장 등)는 `Ignored_event` 로 ack 하고 끝낸다.
-- `channel_type` 을 닫힌 합으로 읽는다: `Channel | Group | Im | Mpim | App_home`. 필드가 없으면 `None` 이고 채널 행으로만 찾는다.
+- `channel_type` 을 닫힌 합으로 읽는다: `Channel | Group | Im | Mpim | App_home`. 필드가 없으면 `None` 이고 채널 메시지로 다룬다.
 - `Im` 메시지는 트리거 정책 `user_only:<id>` 일 때만 그 사람으로 거른다. 다른 정책(`mention_only`, `mention_or_thread`, `all`)에서는 언제나 턴을 시작한다. 그 앱에게 직접 보낸 말이기 때문이다.
 - 주의 등급(urgency)은 `Direct_message` 다(`keeper_external_attention.mli:53`).
 - 자기 메시지를 거르는 지금 검사(`server_slack_in_process_gateway.ml:493-497` 의 `bot_id`)는 이 `Im` 규칙보다 앞에 그대로 둔다. Keeper 가 DM 에 쓴 답이 사람 메시지로 돌아와 턴을 다시 여는 일이 없다.
@@ -116,7 +102,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 
 **정지.** 멈출 작업은 Owner 의 저장된 상태에서 찾는다. 새 표를 만들지 않는다.
 
-1. 정지 이벤트의 `channel` 로 Keeper 를 찾는다. 채널 행이 없으면 DM 행이다. DM 인지 채널 ID 모양으로 가르지 않는다.
+1. 정지 이벤트를 받은 앱의 Keeper 다.
 2. 그 Keeper 의 실행 중 작업과 대기 작업의 `source` 를 continuation 코덱으로 읽는다. `Slack { channel_id; thread_ts }` 가 정지 이벤트와 같고, 그 작업을 만든 메시지의 `ts`(`external_message_id`)가 정지 이벤트의 `event_ts` 보다 늦지 않은 작업을 고른다. 다시 연결하는 동안 보낸 이벤트는 1~6분 늦게 왔다(§6). 늦게 온 정지가 그 뒤에 같은 스레드에 쓴 새 메시지의 턴을 멈추지 않게 한다. 두 값 모두 Slack 의 시계다.
 3. 실행 중이면 `Keeper_owner.interrupt_turn (Direct_operation id)`, 대기 중이면 `cancel_queued_operation` 이다. Keeper 는 멈추지 않는다. 저장소가 답하지 못하면 ACK 를 보내지 않아 Slack 이 정지를 다시 보낸다.
 4. 끊긴 턴을 전하던 쪽이 자기 스트림을 `chat.stopStream` 으로 닫는다. 열린 카드는 `error` 로 닫는다. 세션은 그 호출의 `session_status` 기본값으로 `active` 가 된다. 스트림이 없던 턴이면 `setStatus active` 를 부른다. 이 호출들은 끊김에 취소되지 않는다. 요청 제한(429)을 기다리지 않아서, 호출마다 요청 제한 시간(10초) 안에서 끝난다. 정지 처리기는 이벤트의 `streaming_message_ts[]` 를 따로 닫지 않는다. 그 스트림을 연 턴이 닫는다.
@@ -166,9 +152,9 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 
 - 답에만 `context_actions{feedback_buttons}` 를 붙인다. 상태, 안내, 답 없는 턴에는 붙이지 않는다. 답의 마지막 조각 아래에 붙는다. 답이 한 조각이고 스트림으로 가면 마지막 `stopStream` 의 `blocks` 에, 보통 메시지로 가면 그 메시지에 붙는다.
 - Slack 이 스트림 호출을 거절해 보통 메시지로 다시 보낼 때는 버튼을 빼고 보낸다. 거절된 까닭이 버튼일 수 있어서, 같은 블록을 다시 보내면 답까지 잃는다.
-- 버튼마다 `value` 에 Keeper 이름, 턴(`trace_id#번호`), 좋아요·아쉬워요를 JSON 으로 넣는다. 누른 값만으로 무엇을 평가했는지 알 수 있어서, 바인딩을 다시 찾지 않는다. `value` 가 Slack 한도(2,000자)를 넘으면 버튼을 붙이지 않는다. 넘으면 Slack 이 메시지 전체를 거절한다.
+- 버튼마다 `value` 에 Keeper 이름, 턴(`trace_id#번호`), 좋아요·아쉬워요를 JSON 으로 넣는다. 누른 값만으로 무엇을 평가했는지 알 수 있다. `value` 가 Slack 한도(2,000자)를 넘으면 버튼을 붙이지 않는다. 넘으면 Slack 이 메시지 전체를 거절한다.
 - `interactive` envelope 의 `block_actions` 를 읽는다. 피드백은 `actions[]` 중 `type = "feedback_buttons"` 이고 `action_id` 가 masc 의 것인 action 이다. `value` 는 그 action 의 `value`, 답 메시지는 `container.message_ts` 다(실측).
-- 봇은 아무 값으로나 버튼을 올릴 수 있다(`keeper_surface_post` 의 blocks). 그래서 클릭한 채널이 버튼이 말하는 Keeper 의 것일 때만 센다. Keeper 는 세션 정지처럼 찾는다(채널 행, 없으면 워크스페이스의 DM 행).
+- 봇은 아무 값으로나 버튼을 올릴 수 있다(`keeper_surface_post` 의 blocks). 그래서 클릭을 받은 앱이 버튼이 말하는 Keeper 의 앱일 때만 센다.
 - 피드백은 `masc_slack_feedback_total{keeper, rating}` 과 로그 한 줄(Keeper, 턴, 좋아요·아쉬워요)로 남긴다. 저장소에는 쓰지 않는다. 읽는 쪽이 운영자 지표뿐이기 때문이다. 누를 때마다 센다. 한 사람이 두 번 누르면 두 번이다.
 - masc 가 쓰지 않은 값이나 피드백이 아닌 interactive payload 는 ACK 하고 로그만 남긴다. ACK 하지 않으면 Slack 이 같은 클릭을 다시 보내고 사람에게 오류를 보인다.
 - 앱 설정에서 Interactivity 를 켜야 한다. 시험 앱은 켜 둔 채로 클릭을 받았다. 꺼 둔 Socket Mode 앱이 클릭을 받는지는 재지 않았다.
@@ -200,7 +186,7 @@ A 가 DM 으로 한 말은 Keeper 의 기억과 대화 기록에 남고, B 와 �
 - 본문은 JSON `{channel, timestamp, name}` 이다. `timestamp` 는 메시지의 `ts` 다.
 - Keeper 는 그 `ts` 를 두 곳에서 본다. Slack 턴의 채널 맥락은 Discord 처럼 `channel_id`·`thread_ts`·`message_id` 를 보여 준다. `keeper_surface_read` 에서는 `external_message_id` 다. 그 결과의 `ts` 필드는 masc 가 행을 저장한 시각이라 쓰면 안 된다.
 - `name` 은 `thumbsup` 같은 이름이다. 피부색은 `thumbsup::skin-tone-2` 처럼 붙인다. 메시지 글에 보이는 `:thumbsup:` 은 콜론을 떼고 보낸다. 이름이 있는지는 Slack 이 판정한다(`invalid_name`).
-- 바인딩은 글쓰기와 같다. 연결된 채널, 그리고 이 턴이 온 DM 에만 단다(§3.1). 승인을 기다린 뒤에는 바인딩을 다시 읽는다.
+- 닿는 곳은 글쓰기와 같다. Keeper 앱이 멤버인 채널과 DM 에 단다(§3.1). 멤버인지는 Slack 이 가린다.
 - `already_reacted` 는 성공으로 본다. 반응이 이미 달려 있다는 뜻이기 때문이다.
 - 속도 제한은 HTTP 429 와 `Retry-After`(초)로 온다. 기다림이 요청 제한 시간 안이면 한 번 기다렸다가 남은 시간으로 다시 보낸다. Discord 반응과 같다. Slack 은 429 로 거절한 호출을 적용하지 않으므로, masc 의 모든 Slack Web API 호출이 `Slack_rest_client.send` 에서 이 규칙을 쓴다. 다시 붙는 일을 상태 기계가 맡는 `apps.connections.open` 과, 서둘러 끝내야 해서 `Return_at_once` 를 고른 스트림 호출은 기다리지 않는다.
 - `fatal_error`·`internal_error` 는 Slack 이 일부 적용했을 수 있다고 적은 코드다. 이 둘과 전송 실패만 「적용 여부 모름」으로 남기고, 나머지 `ok=false` 는 적용 전 실패로 본다.
@@ -219,8 +205,8 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 층 | 내용 | 확인 |
 |---|---|---|
 | 0 | 이 RFC | 리뷰 |
-| 1 | `subtype`·`channel_type` 해석과 DM 턴 시작(1a), DM 연결 행 파일과 Keeper 찾기(1b), 문서 | DM 한 통이 DM 행의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
-| 2 | 연결 route·GraphQL·TUI 의 DM 행(2a-1), 대시보드 「DM 전체」(2a-2), surface post(2b-1), surface read·Connected Surfaces(2b-2) | 대시보드에서 연결하고, Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
+| 1 | `subtype`·`channel_type` 해석과 DM 턴 시작, 문서 | DM 한 통이 그 앱의 Keeper 턴이 된다. 수정·삭제 이벤트는 ack 되고 턴이 없다 |
+| 2 | surface post(2b-1), surface read·Connected Surfaces(2b-2) | Keeper 가 그 DM 에 `keeper_surface_post` 로 글을 올린다 |
 | 2c | Slack 반응 도구(§3.8) | Keeper 가 DM 메시지에 반응을 단다 |
 | 3 | 세션 상태(`assistant.threads.setStatus` 를 `agents.sessions.setStatus` 로), 정지. 정지 버튼은 세션이 `processing` 일 때만 보여서 세션 상태가 이 층에 온다. 화면 정보는 payload 를 받은 뒤 | 정지 버튼을 누르면 그 턴이 멈추고 세션이 `active` 가 된다 |
 | 4 | 스트리밍과 작업 카드, Slack tool trail 삭제 | 도구 3개를 부르는 턴에서 카드 3개가 완료로 바뀌고, 혼잣말이 보이지 않는다 |
@@ -254,7 +240,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 - 봇 이벤트 더하기: `app_context_changed`, `agent_session_stopped`, `agent_session_title_changed`
 - Interactivity 켜기(§3.5). Socket Mode 라 요청 URL 은 필요 없다
 - `agent_view.suggested_prompts` 에 고정 질문 넣기
-- 서버 환경에 그 앱의 `SLACK_APP_TOKEN`·`SLACK_BOT_TOKEN` 넣기
+- 그 Keeper 의 앱 토큰과 봇 토큰 저장하기(RFC a-keeper-has-its-own-slack-app §7)
 
 ## 8. 열린 질문
 

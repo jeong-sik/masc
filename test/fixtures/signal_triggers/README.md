@@ -81,11 +81,13 @@ Python 3.14.4.
   `ws_decode_frame` on whole and cut frames (the bytes it used, or how
   many it asked for before the input ran out), and runs of the real
   `WebSocketTriggerListener._handle_client` over a fake socket: the replies
-  it sent, the signals it emitted and how often it asked the rate limiter.
+  it sent, the signals it emitted, how often it asked the rate limiter,
+  and the `violation` OCaml ends the connection on where Python broke out
+  of its loop.
 - `mqtt.json`: the remaining length both ways, the subscriber's read of a
   packet (every prefix of a few packets included),
   `validate_mqtt_topic_filter`, `mqtt_topic_matches`, the CONNECT,
-  SUBSCRIBE, PUBLISH, PUBACK, PINGREQ and DISCONNECT encoders,
+  SUBSCRIBE, PUBLISH, PINGREQ and DISCONNECT encoders,
   `mqtt_decode_publish`, and runs of the real
   `run_mqtt_subscriber` over one fake connection: the packets it sent,
   the signals it emitted and the error it reconnected on. `uuid4` was
@@ -94,12 +96,13 @@ Python 3.14.4.
   over chunks (the events, the last event id and the retry delay after
   each), and `run_sse_subscriber` against a loopback server with four
   event filters. The port in the URL is written `PORT`.
-- `tone.json`: the DTMF keys, `synthesize_dtmf_pcm16`, `pcm16_to_floats`,
+- `tone.json`: the DTMF keys, `synthesize_dtmf_pcm16` (the test keeps a
+  copy: no bridge path called it), `pcm16_to_floats`,
   the mean square, `rms_dbfs` and `goertzel_power` as hex floats,
-  `GoertzelFrequencyDetector.analyze_pcm16` for 15 detectors over 55
+  `GoertzelFrequencyDetector.analyze_pcm16` for 16 detectors over 55
   frames and for peaks set on a frame's exact level and the floats beside
   it, CPython's `sum` of squares over floats no frame holds, the
-  detectors OCaml refuses (with what Python did with them),
+  detectors OCaml refuses (the reason, and what Python did with them),
   the frame size per sample rate, and runs of `run_audio_frequency_watcher`
   over a byte stream with a fixed clock.
 
@@ -114,13 +117,33 @@ Four `synth` rows at 2^40 Hz put a sample exactly half-way between two
 integers; their angles are below 2^-26, where a correctly rounded `sin`
 returns its argument, as glibc's and macOS's do.
 
-Python read JSON that it could not write back: `1e400` became `inf`, and a
-`\u` escape could leave a surrogate unpaired. OCaml reads such text as
-text. The files hold OCaml's result: the generator ran the bridge with
-`strict_json_loads` refusing those values, and kept Python's own result
-next to it as `python` where the two differ. `line_differ` and
-`chunk_differ` hold a `retry` of more than 4,300 digits, where Python's
-`int()` raised and OCaml takes the number.
+The files hold OCaml's result. Where OCaml differs from Python on
+purpose, Python's own result is next to it as `python`:
+
+- Python read JSON that it could not write back: `1e400` became `inf`,
+  and a `\u` escape could leave a surrogate unpaired. OCaml reads such
+  text as text; the generator ran the bridge with `strict_json_loads`
+  refusing those values.
+- An SSE `id` line becomes the last event id when its event is
+  dispatched (WHATWG). Python set it on the line. The generator gives
+  OCaml's value as Python's as of the last blank line. `chunk_differ`
+  holds streams that end inside an event.
+- `line_differ` and `chunk_differ` hold a `retry` of more than 4,300
+  digits, where Python's `int()` raised and OCaml takes the number.
+- OCaml writes no WebSocket frame a peer must refuse (`refused` in
+  `encode`), and ends the connection on a text message that is not UTF-8
+  and on a close frame with a one-byte body, a code a peer may not send
+  or a reason that is not UTF-8 (`run_differ`).
+- MQTT: OCaml refuses U+0000 in a client id, user name or topic name, a
+  filter that is not UTF-8 or past 65,535 bytes where Python's encoder
+  failed later, DUP on a QoS 0 publish, flags in CONNACK's reserved bits,
+  a grant above the QoS 0 the subscriber asked for, any publish above
+  QoS 0, and packet types a broker never sends (`run_differ`).
+
+A `run_differ` row's run is Python's on the frames or packets before the
+one OCaml refuses, with OCaml's reason. For MQTT the refused packet and
+the rest were swapped for one Python refuses at the same point without a
+reply; `python` holds what Python did with the whole script.
 
 `cos`, `sin` and `log10` come from the C library. Each `analyze` row says
 whether its hit stays the same with `cos` and `log10` up to four ulps off
@@ -129,6 +152,14 @@ when this machine's `cos` and `log10` give the recorded values on the
 recorded inputs (the `dsp` rows, and in `coefficients` every Goertzel
 coefficient a detector computes); otherwise the floats within 1e-9 and
 only the stable hits.
+
+`product` in `signal_tone.ml` rounds each product on its own, as Python
+did. ocamlopt on arm64 would otherwise fuse `a +. b *. c` into one
+multiply-add. Only the bit-for-bit comparison sees the difference, and
+it runs only where the libm matches. CI runs on x86_64 Linux, where
+OCaml never fuses: CI passes with `product` removed. A run on arm64
+macOS, whose libm matched when the files were written, fails without
+it.
 
 The generator is not kept in the repository. It is too long for a PR
 body, so its source is in two comments on the PR that added these

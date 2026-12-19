@@ -21,6 +21,9 @@ let search_path = [ "/usr/share/zoneinfo"; "/usr/lib/zoneinfo"; "/usr/share/lib/
 let seconds_per_day = 86400
 let default_change_time = 7200
 let offset_hours = 24  (* POSIX: an offset is at most 24 hours *)
+(* 24:59:59, the most a POSIX offset can write. A local time type past it is
+   a damaged file, not a zone. *)
+let largest_offset = (offset_hours * 3600) + (59 * 60) + 59
 let change_hours = 167  (* RFC 8536 3.3.1: a change time is within 167 hours *)
 
 (* -- Civil days (proleptic Gregorian), days since 1970-01-01. *)
@@ -81,11 +84,13 @@ let name text at =
     (match String.index_from_opt text at '>' with
      | Some close when close > at + 1 -> Ok (close + 1)
      | Some _ | None -> Error "a quoted zone name is not closed")
-  | Some _ | None ->
+  | Some ('A' .. 'Z' | 'a' .. 'z') ->
     let rec stop i =
       match peek text i with Some ('A' .. 'Z' | 'a' .. 'z') -> stop (i + 1) | Some _ | None -> i in
     let finish = stop at in
     if finish - at >= 3 then Ok finish else Error "a zone name needs three letters"
+  | Some _ -> Error "the footer has an unexpected character"
+  | None -> Error "a zone name is missing"
 
 (* [+-]hh[:mm[:ss]] as signed seconds, hh at most [hours]. *)
 let clock ~hours:limit text at =
@@ -207,6 +212,8 @@ let block bytes ~size counts at =
     Array.iteri (fun i value -> if i > 0 && Int64.compare times.(i - 1) value >= 0 then ascending := false) times;
     if Array.exists (fun kind -> kind >= counts.typecnt) kinds then Error "a transition names no local time type"
     else if not !ascending then Error "transitions are not in order"
+    else if Array.exists (fun k -> abs (offset k) > largest_offset) (Array.init counts.typecnt Fun.id)
+    then Error "a local time type's offset is out of range"
     else Ok ({ transitions = Array.map int_of_time times; offsets = Array.map offset kinds;
                initial = offset 0; footer = None }, at + length)
 
@@ -217,9 +224,10 @@ let of_tzif bytes =
   match version with
   | '\000' -> let* zone, _ = block bytes ~size:4 counts at in Ok zone
   | '2' | '3' | '4' ->
-    let* _, counts, at = header bytes (at + block_length ~size:4 counts) in
+    let* second, counts, at = header bytes (at + block_length ~size:4 counts) in
     let* zone, at = block bytes ~size:8 counts at in
-    if peek bytes at <> Some '\n' then Error "the TZif footer is missing"
+    if second <> version then Error "the two TZif headers name different versions"
+    else if peek bytes at <> Some '\n' then Error "the TZif footer is missing"
     else
       (match String.index_from_opt bytes (at + 1) '\n' with
        | None -> Error "the TZif footer is not closed"
@@ -238,14 +246,18 @@ let load ?(search_path = search_path) key =
      || List.exists (String.equal "") (String.split_on_char '/' key)
   then Error (Printf.sprintf "%S is not a time zone key" key)
   else
+    (* A missing file sends the search to the next folder. A file that is
+       there but cannot be read ends it with the reason, so a refused read
+       is not taken for a missing zone. *)
     let read folder =
       let path = Filename.concat folder key in
       match In_channel.with_open_bin path In_channel.input_all with
-      | bytes -> Some bytes
-      | exception Sys_error _ -> None in
+      | bytes -> Some (Ok bytes)
+      | exception Sys_error reason -> if Sys.file_exists path then Some (Error reason) else None in
     match List.find_map read search_path with
     | None -> Error (Printf.sprintf "no time zone %S" key)
-    | Some bytes -> Result.map_error (fun reason -> key ^ ": " ^ reason) (of_tzif bytes)
+    | Some (Error reason) -> Error reason
+    | Some (Ok bytes) -> Result.map_error (fun reason -> key ^ ": " ^ reason) (of_tzif bytes)
 
 let offset_seconds zone instant =
   let count = Array.length zone.transitions in

@@ -16,16 +16,19 @@ val load : ?search_path:string list -> string -> (t, string) result
 (** The zone a key such as [Asia/Seoul] names. A key with a character other
     than letters, digits, [_], [-], [+] and [/], or with an empty segment (so
     also an empty or absolute key), is refused, as is a file that is not
-    TZif. *)
+    TZif. A folder without the file passes the search to the next one; a
+    file that is there but cannot be read, such as a folder or one without
+    read permission, is refused with the system's reason. *)
 
 val of_tzif : string -> (t, string) result
 (** A zone from the bytes of a TZif file of version 1 to 4. The 64-bit
     block is read and the version 1 block skipped; the footer rule answers
     instants after the last transition. A footer whose daylight dates are
     not of the [Mm.w.d] form, or that names daylight time without them, is
-    refused, as is a number longer than its field or an offset over 24
-    hours. A 64-bit transition time beyond [int] is read as [min_int] or
-    [max_int]. *)
+    refused, as is a number longer than its field. An offset past 24:59:59,
+    in the footer or in a local time type, is refused, as is a second header
+    naming another version than the first. A 64-bit transition time beyond
+    [int] is read as [min_int] or [max_int]. *)
 
 val offset_seconds : t -> int -> int
 (** Seconds east of UTC at an instant, in whole seconds since the epoch.

@@ -27,16 +27,23 @@ let system_zones () =
 
 let int32 n = let b = Bytes.create 4 in Bytes.set_int32_be b 0 (Int32.of_int n); Bytes.to_string b
 let int64 n = let b = Bytes.create 8 in Bytes.set_int64_be b 0 n; Bytes.to_string b
-let header counts = "TZif2" ^ String.make 15 '\000' ^ String.concat "" (List.map int32 counts)
+let header ?(version = '2') counts =
+  "TZif" ^ String.make 1 version ^ String.make 15 '\000' ^ String.concat "" (List.map int32 counts)
 let small_v1 = header [ 0; 0; 0; 0; 1; 4 ] ^ int32 0 ^ "\000\000ZZZ\000"
 
 (* A version 2 file: [v1], which the reader skips, then 64-bit [times]
    switching to the local time types [kinds] names in [offsets]. *)
-let tzif ?(v1 = small_v1) ?(times = []) ?(kinds = []) ~offsets footer =
+let tzif ?(v1 = small_v1) ?version ?(times = []) ?(kinds = []) ~offsets footer =
   let types = String.concat "" (List.map (fun offset -> int32 offset ^ "\000\000") offsets) in
-  v1 ^ header [ 0; 0; 0; List.length times; List.length offsets; 4 ]
+  v1 ^ header ?version [ 0; 0; 0; List.length times; List.length offsets; 4 ]
   ^ String.concat "" (List.map int64 times) ^ String.concat "" (List.map (fun k -> String.make 1 (Char.chr k)) kinds)
   ^ types ^ "ZZZ\000" ^ "\n" ^ footer ^ "\n"
+
+(* A version 1 file: one block of 32-bit times and no footer. *)
+let tzif_v1 ~times ~kinds ~offsets =
+  header ~version:'\000' [ 0; 0; 0; List.length times; List.length offsets; 4 ]
+  ^ String.concat "" (List.map int32 times) ^ String.concat "" (List.map (fun k -> String.make 1 (Char.chr k)) kinds)
+  ^ String.concat "" (List.map (fun offset -> int32 offset ^ "\000\000") offsets) ^ "ZZZ\000"
 
 let check_offsets label zone cases =
   List.iter (fun (at, expected) ->
@@ -73,7 +80,33 @@ let transitions () =
   let beyond = ok (Iana_zone.of_tzif (tzif ~times:[ Int64.max_int ] ~kinds:[ 1 ] ~offsets:[ 0; 3600 ] "")) in
   check_offsets "a time after int" beyond [ 0, 0 ];
   (* The version 1 block is skipped, even one with no local time type. *)
-  ignore (ok (Iana_zone.of_tzif (tzif ~v1:(header [ 0; 0; 0; 0; 0; 0 ]) ~offsets:[ 0 ] "UTC0")))
+  ignore (ok (Iana_zone.of_tzif (tzif ~v1:(header [ 0; 0; 0; 0; 0; 0 ]) ~offsets:[ 0 ] "UTC0")));
+  (* A version 1 file's 32-bit times are signed, and the last type holds after them. *)
+  let v1 = ok (Iana_zone.of_tzif (tzif_v1 ~times:[ -2147483648; 0 ] ~kinds:[ 1; 0 ] ~offsets:[ 0; 36000 ])) in
+  check_offsets "version 1" v1 [ -2147483649, 0; -2147483648, 36000; -1, 36000; 0, 0; 1_000_000_000, 0 ];
+  (* 24:59:59 is the largest offset either part may write. *)
+  let edge = ok (Iana_zone.of_tzif (tzif ~offsets:[ -89999 ] "<-245959>24:59:59")) in
+  check_offsets "the largest offset" edge [ 0, -89999 ]
+
+(* A zone folder written here: the search moves past a folder without the
+   file, and stops at a file it cannot read instead of calling it missing. *)
+let search_path () =
+  let root = Filename.temp_dir "iana_zone" "" in
+  let missing = Filename.concat root "missing" and zones = Filename.concat root "zones" in
+  Sys.mkdir zones 0o700;
+  Sys.mkdir (Filename.concat zones "Test") 0o700;
+  Out_channel.with_open_bin (Filename.concat zones "Test/Zone") (fun channel ->
+    Out_channel.output_string channel (tzif ~offsets:[ 3600 ] "<+01>-1"));
+  let zone = ok (Iana_zone.load ~search_path:[ missing; zones ] "Test/Zone") in
+  check_offsets "a written zone" zone [ 0, 3600 ];
+  let no_zone = Printf.sprintf "no time zone %S" "Test/Other" in
+  Alcotest.(check (result reject string)) "nowhere" (Error no_zone)
+    (Result.map (fun _ -> ()) (Iana_zone.load ~search_path:[ missing; zones ] "Test/Other"));
+  match Iana_zone.load ~search_path:[ zones; missing ] "Test" with
+  | Ok _ -> Alcotest.fail "a folder read as a zone"
+  | Error reason ->
+    Alcotest.(check bool) "a folder is not a missing zone" false
+      (String.equal reason (Printf.sprintf "no time zone %S" "Test"))
 
 let refusals () =
   let refused label = function
@@ -87,6 +120,17 @@ let refusals () =
       "a long offset", "UTC99999999999999999999";
       "a long change time", "EST5EDT,M3.2.0/99999999999999999999,M11.1.0";
       "an offset over 24 hours", "AAA-30" ];
+  (* A flipped high bit in a type's offset (36000 with 2^25 set, and with
+     the sign bit set) is a damaged file, not a far zone. *)
+  List.iter (fun offset -> refused (Printf.sprintf "type offset %d" offset)
+                (Iana_zone.of_tzif (tzif ~offsets:[ offset ] "")))
+    [ 33590432; -2147447648; 90000; -90000 ];
+  refused "a version 1 type offset"
+    (Iana_zone.of_tzif (tzif_v1 ~times:[] ~kinds:[] ~offsets:[ 33590432 ]));
+  refused "headers naming two versions" (Iana_zone.of_tzif (tzif ~version:'X' ~offsets:[ 0 ] "UTC0"));
+  Alcotest.(check (result reject string)) "trailing space names its cause"
+    (Error "the footer has an unexpected character")
+    (Result.map (fun _ -> ()) (Iana_zone.of_tzif (tzif ~offsets:[ 0 ] "UTC0 ")));
   refused "not TZif" (Iana_zone.of_tzif ("TZjf2" ^ String.make 60 '\000'));
   refused "a cut header" (Iana_zone.of_tzif (String.sub small_v1 0 40));
   let whole = tzif ~times:[ 0L ] ~kinds:[ 0 ] ~offsets:[ 0 ] "UTC0" in
@@ -97,4 +141,5 @@ let () =
     [ "zone", [ Alcotest.test_case "system zones answer as zoneinfo does" `Quick system_zones;
                 Alcotest.test_case "the footer rule takes the latest change" `Quick footer_rule;
                 Alcotest.test_case "transitions and their edges" `Quick transitions;
-                Alcotest.test_case "bad keys and files are refused" `Quick refusals ] ]
+                Alcotest.test_case "bad keys and files are refused" `Quick refusals;
+                Alcotest.test_case "the search path" `Quick search_path ] ]

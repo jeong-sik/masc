@@ -12,4 +12,4 @@ Extract Inlined Constant List.filter => "Stdlib.List.filter".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "keeper_fork_effects_laws.ml" branch_step arbiter_step conflict.
+Extraction "keeper_fork_effects_laws.ml" branch_step arbiter_step conflict after_join.

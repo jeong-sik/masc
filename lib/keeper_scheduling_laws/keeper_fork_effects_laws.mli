@@ -51,6 +51,8 @@ val branch_step :
   ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) event -> ('a1, 'a2, 'a3) phase
   option
 
+val outcome_journal : ('a1, 'a2, 'a3) outcome -> 'a3 journal
+
 type 's claim =
 | Whole
 | Scoped of 's * 's list
@@ -126,3 +128,26 @@ val arbiter_step :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a3 -> 'a3 -> bool) ->
   ('a4 -> 'a4 -> bool) -> ('a1, 'a2, 'a3, 'a4) arbiter -> ('a1, 'a2, 'a3,
   'a4) arbiter_event -> ('a1, 'a2, 'a3, 'a4) arbiter * answer
+
+type origin =
+| Channel
+| Not_channel
+
+type target =
+| Answer_confirmed
+| Answer_unknown
+| Hand_to_turn
+| Parent_queue
+
+type reply_seen =
+| Seen_none
+| Seen_unknown
+| Seen_confirmed
+
+val stronger : reply_seen -> reply_seen -> reply_seen
+
+val receipt_seen : receipt -> reply_seen
+
+val replies_seen : ('a1 -> bool) -> ('a1 * receipt) list -> reply_seen
+
+val after_join : ('a3 -> bool) -> origin -> ('a1, 'a2, 'a3) outcome -> target

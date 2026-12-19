@@ -224,6 +224,11 @@ let test_keeper_asks_name_where_the_answer_returns () =
           (Keeper_continuation_channel.slack ~sender_team_id:(Some "T1")
              ~team_id:(Some "T1") ~channel_id:"C1"
              ~thread_ts:(Some "1765960000.000100") ~user_id:"U1") )
+    ; ( "DISCORD_CONVERSATION"
+      , channel
+          (Keeper_continuation_channel.discord ~guild_id:(Some "G1")
+             ~channel_id:"D1" ~parent_channel_id:None ~thread_id:None
+             ~user_id:"U1" ()) )
     ; ("ELSEWHERE", Keeper_continuation_channel.unrouted "no origin")
     ]
   in

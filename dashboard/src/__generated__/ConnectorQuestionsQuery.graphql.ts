@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<75e969d52fa621d28d72d8a5dae3f839>>
+ * @generated SignedSource<<06eb659bbe54675711d54262df315c3e>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskMode = "MULTI" | "SINGLE" | "%future added value";
-export type KeeperAskReturnsTo = "ELSEWHERE" | "KEEPER" | "SLACK_CONVERSATION" | "SLACK_DIRECT_MESSAGE" | "%future added value";
+export type KeeperAskReturnsTo = "DISCORD_CONVERSATION" | "ELSEWHERE" | "KEEPER" | "SLACK_CONVERSATION" | "SLACK_DIRECT_MESSAGE" | "%future added value";
 export type ConnectorQuestionsQuery$variables = Record<PropertyKey, never>;
 export type ConnectorQuestionsQuery$data = {
   readonly keeperAsks: {

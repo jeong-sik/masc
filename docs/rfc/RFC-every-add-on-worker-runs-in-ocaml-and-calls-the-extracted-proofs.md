@@ -14,7 +14,8 @@ related: ["an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worke
 
 ## 0. 요약
 
-- Python 으로 쓴 Add-on 20개 가운데 9개를 OCaml 로 옮기고, 11개는 옮기지 않고 지운다(§7). 남는 Python 은 radio 의 음성 합성뿐이다.
+- Python 으로 쓴 Add-on 20개 가운데 9개를 OCaml 로 옮기고, 11개는 옮기지 않고 지운다(§7).
+- Add-on 에 남는 Python 은 radio 의 음성 합성 여섯 파일과 그 시험 하나다(§7). `say_live` `weather_voice` `voice_server` `voice_meari` `voice_voxtream` 과 `local_voice` 의 서버 쪽이다.
 - TRPG Add-on(`trpg-table`)과 radio 는 Rocq 에서 뽑은 함수를 직접 부른다. Python 은 그 함수를 못 불러 규칙을 다시 썼다.
 - act 워커는 호스트와 같은 답 코덱을 쓴다. 답 문자열을 손으로 적는 곳이 없어진다.
 - 층 하나가 PR 하나다. 그 층의 Python 코드와 시험을 같이 지운다. radio 만 radio RFC §6 의 층을 따르고, 그동안 두 벌이 있다.
@@ -105,7 +106,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 
 ## 4. 옮기는 순서
 
-토대를 놓고, 안 쓰는 것을 지운 뒤, 작은 act 워커부터 옮긴다. 층 하나가 PR 하나다. §3 의 조각은 부르는 곳이 처음 생기는 층에서 들어온다.
+0층은 act 답 코덱을 놓는다. 1층은 안 쓰는 9개를 지우고 공용 라이브러리를 들인다. 2층부터 작은 act 워커를 옮긴다. 층 하나가 PR 하나다. §3 의 조각은 부르는 곳이 처음 생기는 층에서 들어온다.
 
 - 0층: `lane_action_laws` 작은 라이브러리와 act 답 코덱. 호스트가 그날부터 코덱으로 워커 답을 읽는다.
 - 1층: `masc.addon_worker`. 첫 사용자는 Docker 검사의 시험 전용 워커다.
@@ -122,10 +123,11 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 | 5 | operator-quiz | 2,503 | 3,051 | `lane_action` 코덱 | `records.py` 1,033, operator-lesson 1,513·802 |
 | 6 | signal-triggers | 7,006 | 3,476 | `lane_action` 코덱 | — |
 | 7 | candle-appraiser, vst-phrase, music-studio | 787 | 1,369 | — | `exact_worker.py` 620, 실린 컨테이너 패키지 길 |
-| 8 | radio | 40,806 | 55,365 | `radio_clock` | `protocol.py` 438 |
+| 8 | radio | 40,806 | 55,225 | `radio_clock` | `protocol.py` 438 |
 
-- 시험 줄은 그 층에서 지우는 `addons/tests` 파일의 합이다. 다 더하면 72,267 이다.
-- act 답은 2·3층에서 거친다. webhook 은 늘 `failed_before_effect` 로 답한다(`addons/webhook/server.py:63~71`). camera 가 `confirmed` 를 처음 낸다.
+- 시험 줄은 그 층에서 지우는 `addons/tests` 파일의 합이다. 「같이 지우는 것」 칸의 시험은 그 칸에 따로 적었다.
+  - 시험 줄 칸을 더하면 71,278 이다. 따로 적은 시험 849줄(shared-folders 47, operator-lesson 802)과 8층에 남는 시험 140줄을 더하면 §1 의 72,267 이다.
+- act 답은 2~6층의 다섯 Add-on 이 코덱으로 낸다. 2층 webhook 이 처음이다. webhook 은 늘 `failed_before_effect` 로 답한다(`addons/webhook/server.py:63~71`). 3층 camera 가 `confirmed` 를 처음 낸다.
   - 옮기는 Add-on 가운데 act 에 `outcome_unknown` 으로 답하는 것은 없다. operator-quiz 는 호스트가 준 결과의 `outcome_unknown` 을 읽기만 한다(`addons/operator-quiz/quiz_flow.py:592`, `:735`).
 
 ### 1층: 9개 지우기
@@ -141,7 +143,12 @@ frame-progress, fusion-compute, fusion-report, fusion-results, hitl-auto-judge, 
 - 이 이름을 부르는 저장소 안 자리(시험, `docs/examples/lane-addons/`, 안내서, 대시보드 목록, 사용자 설명서)는 같은 PR 에서 고친다. 자리는 `rg -l <id>` 로 찾는다.
 - 호스트 기능의 시험이 이 패키지를 fixture 로 쓰던 곳은 시험 안의 작은 manifest 로 바꾼다. 출력 잇기(`docs/guides/lane-output-composition.md`) 안내서의 예제도 그렇게 바꾼다. 호스트의 출력 잇기 기능은 그대로다.
 - hitl-auto-judge 는 서버가 싣는 패키지다. `Lane_addon_carried.id` 의 생성자와 `lib/embedded_carried_addons/dune` 의 규칙을 같이 지운다.
-- Docker 검사(`.github/workflows/linux-x64-probe.yml:632~647`, `bin/lane_fusion_container_probe.ml`)는 fusion-compute·fusion-report 를 실제 컨테이너 일감으로 쓴다. 이 일감을 `test/` 아래 시험 전용 OCaml 워커로 바꾼다. 그 워커는 0층의 `masc.addon_worker` 로 쓰고, 호스트 모델 호출을 한 번 한다. 그래서 1층은 0층 뒤에 온다.
+  - 밑줄 이름 `hitl_auto_judge`(`lib/runtime/lane_run_identity.ml:13`, `config/runtime.toml:681`)는 패키지가 아니다. 런타임 slot 으로 도는 호스트의 내장 exact lane 이다.
+  - Add-on 은 그 lane 을 맡을 수 있던 다른 길이었다(`lib/runtime/runtime_exact_output_registry.mli:159~163`). 1층은 이 lane 을 남긴다. 패키지 이름을 부르는 자리(`bin/main_eio.ml:1962` 의 도움말 등)만 고친다.
+- Docker 검사(`.github/workflows/linux-x64-probe.yml:632~647`, `bin/lane_fusion_container_probe.ml`)는 fusion-compute·fusion-report 를 실제 컨테이너 일감으로 쓴다. 이 일감을 `test/` 아래 시험 전용 OCaml 워커로 바꾼다.
+  - 그 워커는 1층이 들이는 `masc.addon_worker` 의 MCP 틀과 Source·row·coverage 를 모두 쓴다. 지금 두 일감이 `protocol.py` 에서 쓰는 것과 같다(`addons/fusion-compute/server.py:16`, `addons/fusion-report/server.py:192`, `:450`). 검사는 그 행과 coverage 를 읽는다(`bin/lane_fusion_container_probe.ml:321`).
+  - 그 워커는 호스트 모델 호출을 한 번 한다(`addons/fusion-compute/server.py:251`). 이 호출 코드는 `test/` 의 워커 안에 둔다. 옮기는 9개는 호스트 모델을 부르지 않는다(§3).
+  - 그 워커는 act 를 받지 않는다. 그래서 0층의 코덱을 부르지 않고, 1층은 0층에 기대지 않는다.
 - 검사가 이미지 안의 `protocol.py` 를 저장소 파일과 견주던 확인(`bin/lane_fusion_container_probe.ml:348~351`)은 일감과 함께 없어진다. 네트워크·읽기 전용 루트·capability 확인(`:340~346`)은 남는다.
 - fusion-results 의 운영자 CLI `export_snapshot.py`(`addons/fusion-results/README.md:41`)도 같이 지운다.
 
@@ -158,7 +165,9 @@ candle-appraiser 는 서버가 싣는 컨테이너 패키지다(`lib/lane_addon/
 - `package = "candle-appraiser"` 선언은 그 서버 빌드의 파일로 풀린다(`docs/guides/lane-addon-toml.md:55~59`). 새 masc 를 까는 순간 옛 선언이 새 host 패키지를 가리키고, 둘 가운데 하나로 거절된다.
   - 선언에 `operator_authority` 가 없다(`lib/lane_addon/lane_addon_runtime.ml:4183`).
   - 같은 설치 ID 에 상태가 있다(`:4054`, "Persistent state belongs to a different runtime").
-- 그래서 이렇게 선언한 설치는 새 masc 를 깔기 전에 새 설치 ID 와 `operator_authority = true` 를 적은 새 선언을 쓴다. 되돌리기는 옛 masc 판을 다시 까는 것이다. `manifest_path` 로 복사한 폴더를 가리키는 설치는 §5 를 따른다.
+- 그래서 이렇게 선언한 설치는 이 순서로 넘긴다. 옛 masc 를 멈춘다. 새 설치 ID 와 `operator_authority = true` 를 적은 새 선언을 쓴다. 새 masc 를 깔고 띄운다.
+  - 옛 masc 가 새 선언으로 그 설치를 띄우면 상태가 컨테이너 실행기에 묶인다. 그러면 새 masc 가 같은 설치 ID 를 거절한다(`lib/lane_addon/lane_addon_runtime.ml:4045~4054`).
+- 되돌리기는 옛 masc 판을 다시 까는 것이다. `manifest_path` 로 복사한 폴더를 가리키는 설치는 §5 를 따른다.
 - vst-phrase 는 상태 없는 컨테이너, music-studio 는 설치 스크립트로 까는 host_process 다(§3).
 - 이 층에서 지우는 것: 컨테이너로 싣던 길(`lib/embedded_carried_addons/dune:83~91` 의 `exact_worker.py`·`protocol.py` 의존), `carried-addon-setup` 의 Docker 이미지 길(`lib/carried_addon_setup.ml:43~113`). 이 층 뒤에는 실린 컨테이너 패키지가 없다.
 
@@ -167,13 +176,51 @@ candle-appraiser 는 서버가 싣는 컨테이너 패키지다(`lib/lane_addon/
 radio 는 이 RFC 의 일반 절차(§5)를 따르지 않는다. radio RFC §6 의 0~6층과 그 되돌리기(§6.3)를 따른다.
 
 - radio RFC 3~5층 동안은 Python 핵심과 OCaml 핵심이 둘 다 있다. 3층 실행기가 같은 시나리오를 두 워커에 넣어 비교하고, 5층의 되돌리기는 워커 명령을 되돌리는 것이다. 이 RFC 의 「두 벌 없음」은 radio 에 걸지 않는다.
-- Python 핵심과 그 시험은 radio RFC 6층에서 지운다. 이 RFC 의 8층은 그 6층과 같은 PR 이다.
+- Python 핵심과 그 시험은 radio RFC 6층에서 지운다. 옮긴 자식 21개의 Python 파일과 시험도 같이 지운다. 이 RFC 의 8층은 그 6층과 같은 PR 이다.
 - 설치 스크립트는 남는다(§3). 스크립트의 시계 잠금 확인(`scripts/install-radio.py:440~470`)도 남는다. 소켓 없이 게시한 컨트롤러는 embedded clock 을 띄운다. 따로 도는 방송국이 잠금을 쥐고 있으면 붙을 때마다 끝난다. 그래서 OCaml 워커도 같은 확인을 거친 명령으로만 뜬다.
 - 서비스 관리자가 `.radio.published/current/` 에서 띄우는 `public_receiver.py` 와 `station_service.py`(`docs/rfc/RFC-an-installed-radio-station-follows-the-masc-install.md:146`, `:221~224`)도 radio RFC 5층의 전환 때 OCaml 명령으로 바꾼다. 바꾸지 않으면 옛 Python 프로세스가 계속 돈다.
-- radio RFC 의 Python 자식 표(그 RFC §5) 가운데 음성 합성만 남는다(§7). 판정하거나 상태를 가진 자식은 OCaml 로 옮긴다.
+- radio RFC §5 의 Python 자식 27개 가운데 음성 합성 여섯 파일만 Python 으로 남는다. 나머지 21개는 OCaml 로 옮긴다. 파일마다의 행선지는 아래 표에 있다.
 - `addons/tests/keeper_fork_station.py` 는 `test/test_keeper_fork_timeline.ml:336` 의 짝으로 방송국 역할을 한다. 이 층에서 같은 일을 OCaml 시험 도우미가 맡고, `docs/guides/KEEPER-FORKS.md` 의 실행 절차를 고친다.
-- `scripts/ci/addon-tests-each-file.sh` 와 `stdio_fixture.py` 는 이 층에서 지운다. 브라우저 시험 다섯(`.cjs` `.mjs`)은 남는다.
+- `stdio_fixture.py` 는 이 층에서 지운다. `scripts/ci/addon-tests-each-file.sh` 는 남는 시험 하나를 돌리므로 둔다. 브라우저 시험 다섯(`.cjs` `.mjs`)도 남는다.
 - 바깥 작성자 안내(§3 끝)를 이 층에서 고친다. 그 뒤 저장소에는 `protocol.py` 가 없다.
+
+#### radio 자식 27개의 행선지
+
+radio RFC §5 는 자식 27개를 네 묶음으로 나눈다. 가르는 기준은 Python 전용 음성 모델 라이브러리를 쓰는가다. 이 절의 `.py` 경로는 `addons/radio/` 아래다.
+
+| radio RFC §5 묶음 | Python 으로 남는다 | OCaml 로 옮긴다 |
+|---|---|---|
+| 목소리와 소리 처리 10 | `say_live` `voice_server` `voice_meari` `voice_voxtream` `local_voice`(서버 쪽) | `voice` `spot_mix` `voice_desk` `voice_config` `spotify_bridge` |
+| 바깥에서 가져오기 9 | `weather_voice` | `news_wire` `weather_desk` `weather_kma` `weather_points` `weather_audio` `traffic` `search` `report_excerpt` |
+| 보관함 5 | — | `hub` `media_vault` `stage` `human_bridge` `external_intake` |
+| 하루 정리 3 | — | `daily_studio` `daily_page` `daily_view` |
+| 합 27 | 6 | 21 |
+
+남는 여섯은 음성 모델을 돌린다.
+
+- `say_live`·`weather_voice` 는 Supertonic 과 `numpy` 로 글을 소리로 바꾼다(`say_live.py:11~12`, `weather_voice.py:15~16`). 워커가 설치한 음성 환경(`voice_python`)으로 띄운다(`voice.py:781`, `weather_audio.py:72`).
+- `voice_server` 는 로컬 음성 모델을 띄워 둔다(`voice_server.py:134`, `:188`, `:237`). `voice_meari`·`voice_voxtream` 은 `voice_server` 만 import 한다(`:248`, `:251`).
+- `voice_meari` 는 `onnxruntime` 을, `voice_voxtream` 은 `torch` 를 쓴다(`voice_meari.py:21`, `voice_voxtream.py:8`).
+- `local_voice` 는 서버 쪽 함수(`reserve_model` `listener` `serve`)만 남는다. `voice_server` 가 이 함수로 소켓을 연다(`voice_server.py:16`).
+
+옮기는 21개는 음성 모델을 돌리지 않는다.
+
+- 바깥 라이브러리는 `aiohttp` 하나만 쓴다(`voice.py:158`, `news_wire.py:171`, `traffic.py:111`, `weather_kma.py:220`). 나머지는 표준 라이브러리와 바깥 명령(`ffmpeg`, `yt-dlp`, `say`, `masc voice-render`)이다.
+- HTTP·WebSocket·SQLite·XML·HTML·zip·HMAC 은 masc 가 이미 쓰는 라이브러리가 맡는다(`dune-project:124`, `:146`, `:173`, `:181`, `:195`, `:198~199`).
+- 판정하거나 상태를 가진 것도 있다. `voice` 는 합성 길을 고르고 ElevenLabs 의 쉬는 시간을 기억한다(`voice.py:426~427`, `:622`). `voice_config` 는 운영자 TOML 을 고친다(`voice_config.py:1`). 보관함 다섯은 `broadcast.sqlite3` 에 쓴다(`hub.py:1~6`). `search` 는 라디오 DB 의 곡 목록을 쓴다(`search.py:4~6`).
+- 판정도 상태도 없는 `weather_points`(관측소 표)와 `daily_view`(HTML 틀)도 음성 합성이 아니므로 옮긴다.
+- 음성 모델을 쓰지 않는 합성 길도 옮긴다. `voice` 의 ElevenLabs·`masc voice-render`·`say` 길(`voice.py:3~7`)과 `spot_mix` 의 `ffmpeg` 섞기(`spot_mix.py:1~9`)다.
+
+경계와 시점은 이렇다.
+
+- OCaml 워커와 남는 여섯 사이는 지금의 경계를 그대로 쓴다.
+  - `say_live` 는 표준 입력의 글을 WAV 로 표준 출력에 낸다(`say_live.py:25`, `:50`).
+  - `weather_voice` 는 표준 입력의 JSON 을 받아 MP3 파일을 쓴다(`weather_voice.py:25`, `:50`).
+  - `voice_server` 는 `local_voice` 소켓으로 PCM 을 돌려준다.
+- `local_voice` 의 클라이언트 쪽(`synthesize_local`, `engine_running`)은 OCaml 이 맡는다(`local_voice.py:71`, `:124`). 두 쪽은 소켓 이름(`:30~38`)과 PCM 머리(`:27`)를 같이 지킨다.
+- 옮기는 21개는 radio RFC 3층에서 OCaml 핵심과 같이 짓는다. 그래서 3층이 핵심 import 를 끊는 자식은 남는 여섯뿐이다.
+- `broadcast.sqlite3` 는 옮긴 보관함만, 라디오 DB 는 핵심만 쓴다. 파일마다 쓰는 쪽이 하나라는 radio RFC §5.1 의 규칙은 그대로다.
+- 남는 시험 `addons/tests/test_radio_voice_server.py`(140줄)는 지우지 않는다. 이 시험이 import 하는 `models`(`:13`)는 radio RFC 3층이 `voice_server.py` 의 import 와 같이 끊는다.
 
 ## 5. 넘기기와 되돌리기
 
@@ -226,10 +273,11 @@ container 에서 host_process 로(operator-quiz, candle-appraiser, vst-phrase):
 2026-12-18 에 정했다.
 
 1. radio 의 음성 합성은 Python 자식으로 남는다.
+   - 남는 것은 음성 합성 여섯 파일이다. 다섯은 Python 전용 음성 모델 라이브러리를 쓴다. `local_voice` 는 `voice_server` 가 여는 소켓의 서버 쪽만 남는다. 파일마다의 근거는 §4 8층에 있다.
    - `supertonic` TTS 와 `numpy` 를 쓴다(`addons/radio/say_live.py:11~12`, `addons/radio/voice_server.py:237`). 날씨 음성도 `numpy` 로 소리를 다룬다(`addons/radio/weather_voice.py:15`, `:36~47`).
    - 이 자식은 받은 글을 소리로 바꾸는 I/O 일 뿐이고, 판정을 하지 않는다. 모델과 목소리는 방송국과 대시보드가 고른다(`addons/radio/voice_server.py:20`).
-   - 지금 `voice_server.py` 는 방송국 핵심 `models`(StationConfig 등)를 import 한다(`:17~18`). radio RFC 3층이 이 import 를 끊는다. 그 뒤 자식은 핵심 없이 돈다.
-   - 판정하거나 상태를 가진 것은 모두 OCaml 로 간다.
+   - 지금 `voice_server.py`(`:17`)와 `local_voice.py`(`:20`)는 방송국 핵심 `models` 를 import 한다. radio RFC 3층이 이 import 를 끊는다. 그 뒤 자식은 핵심 없이 돈다.
+   - 판정하거나 상태를 가진 것은 모두 OCaml 로 간다. 음성 모델을 쓰지 않는 합성 길도 OCaml 로 간다(§4 8층).
 2. 상태가 있는 컨테이너는 host_process 로 옮기고, 새 설치 ID 의 빈 상태에서 시작한다. 코드는 새 설치 ID 까지만 요구한다(`lib/lane_addon/lane_addon_runtime.ml:4045~4054`). 빈 상태는 그 위에 정한 것이다. 옛 볼륨을 새 상태 폴더로 옮기지 않는다(§5).
 3. 증명을 부르지 않는 Add-on 은 운영에서 쓰는 것만 옮긴다.
 
@@ -238,11 +286,15 @@ container 에서 host_process 로(operator-quiz, candle-appraiser, vst-phrase):
 4. 운영 설정에 선언이 없는 11개는 옮기지 않고 지운다(§4 1·2·5층). 다시 필요하면 지운 커밋에서 꺼내 OCaml 로 옮긴다.
 5. signal-triggers 는 운영 선언이 없지만 대시보드의 신호 트리거 기능이 쓰므로 옮긴다. 운영자 브리지도 같이 옮긴다(§4 6층).
 
-남는 Python 은 radio 의 음성 합성 자식(`say_live.py`, `voice_server.py`, `local_voice.py`, `weather_voice.py`)뿐이다.
+Add-on 에 남는 Python 은 radio 의 음성 합성 여섯 파일과 그 시험 하나다.
+
+- `addons/radio/` 의 `say_live.py`, `weather_voice.py`, `voice_server.py`, `voice_meari.py`, `voice_voxtream.py`, `local_voice.py` 의 서버 쪽.
+- 시험 `addons/tests/test_radio_voice_server.py`.
 
 ## 8. 대가
 
-- Python 55,552줄을 다시 쓴다. radio 가 그 가운데 40,806줄이다.
+- Python 55,552줄 가운데 음성 합성 여섯 파일 706줄을 뺀 54,846줄을 다시 쓴다. radio 는 그 가운데 40,100줄이다.
+- `local_voice.py` 는 클라이언트 함수 둘(`synthesize_local`, `engine_running`)만 OCaml 로 다시 쓴다.
 - 지우는 11개는 3,763줄이다. 출력 잇기 안내서의 예제 패키지가 시험 안 manifest 로 바뀐다.
 - 워커를 고치려면 masc 판이 나가야 한다. radio·music-studio 는 지금처럼 설치 스크립트로 따로 나간다.
 - 컨테이너에서 나오는 셋은 네트워크·파일시스템·capability 격리와 자원 한도를 잃는다(§5).

@@ -375,6 +375,11 @@ describe('Multi-Page /tool-result Continuation, Pretty-Printing & 409 Recovery',
       expect(jsonCard.textContent).toContain('"done": true')
       expect(jsonCard.querySelector('[data-testid="tool-result-pager"]')).toBeNull()
     })
+    // Whole now, the result's bar says its size once, in the size badge: no
+    // second chip repeats the stored original's bytes.
+    const resultBar = Array.from(jsonCard.querySelectorAll<HTMLElement>('[data-testid="tool-section-bar"]')).at(-1)!
+    expect(Array.from(resultBar.querySelectorAll('.kp-pill-row > .kp-pill'), (pill) => pill.getAttribute('data-testid')))
+      .toEqual(['tool-section-meta'])
 
     // 2. Bounded "끝까지 불러오기" loop stops at TOOL_RESULT_MAX_PAGES_PER_BURST (16 pages per click)
     const burstCard = cards[1]!

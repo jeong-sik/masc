@@ -64,7 +64,6 @@ class Draft:
     situation: str
     dc: int
     prompt: str
-    ended: bool
     effects: tuple[Effect, ...]
 
 
@@ -104,7 +103,7 @@ def payload(table: Table, history: int) -> dict[str, object]:
     target = target_of(table)
     last = table.scene_of(target - 1)
     stall = table.stall if table.stall is not None and table.stall.round_no == target else None
-    return {"language": table.language, "premise": table.premise, "round": target,
+    return {"language": table.language, "premise": table.premise, "goal": table.goal, "round": target,
             "party": [{"seat": c.seat, "name": c.name, "operator": c.operator, "hp": c.hp, "max_hp": table.max_hp_of(c),
                        "down": c.down, "items": list(c.items), "abilities": c.abilities.to_json()}
                       for c in _party(table)],
@@ -144,16 +143,14 @@ def draft_of(output: object, table: Table) -> Draft | str:
     fields = cast(dict[str, object], output)
     if set(fields) != set(SCENE_FIELDS):
         return f"the scene has exactly the fields {sorted(SCENE_FIELDS)}"
-    narration, situation, prompt, dc, ended, effects = (fields[k] for k in
-                                                        ("narration", "situation", "prompt", "dc", "ended", "effects"))
+    narration, situation, prompt, dc, effects = (fields[k] for k in
+                                                 ("narration", "situation", "prompt", "dc", "effects"))
     if not isinstance(narration, str) or not isinstance(situation, str) or not isinstance(prompt, str):
         return "narration, situation and prompt are text"
     if not all(t.strip() for t in (narration, situation, prompt)):
         return "narration, situation and prompt are non-blank text"
     if isinstance(dc, bool) or not isinstance(dc, int) or not table.ruleset.dc.holds(dc):
         return f"dc is an integer in {table.ruleset.dc}"
-    if not isinstance(ended, bool):
-        return "ended is true or false"
     if not isinstance(effects, list):
         return "effects is an array"
     try:
@@ -163,4 +160,4 @@ def draft_of(output: object, table: Table) -> Draft | str:
     problem = effects_problem(applied, _party(table), table.ruleset.scene_hp, opening=target_of(table) == 1)
     if problem is not None:
         return problem
-    return Draft(narration.strip(), situation.strip(), dc, prompt.strip(), ended, applied)
+    return Draft(narration.strip(), situation.strip(), dc, prompt.strip(), applied)

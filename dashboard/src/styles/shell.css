@@ -225,7 +225,8 @@
   min-height: var(--mobile-touch-target-min);
   padding: var(--sp-1) var(--sp-2);
   max-width: 100%;
-  min-width: 0;
+  min-width: var(--mobile-touch-target-min);
+  justify-content: center;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -233,6 +234,34 @@
 .ap-mobile-subtabs .ap-subtab:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+/* One Keeper on a phone: back, the Keeper's name, then which of its screens. */
+.ap-mobile-subtabs[data-keeper-detail-nav] {
+  flex-wrap: nowrap;
+}
+
+.ap-mobile-subtabs .ap-mobile-back {
+  flex: none;
+  justify-content: center;
+  min-width: var(--mobile-touch-target-min);
+  padding: 0;
+}
+
+.ap-mobile-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-16);
+  font-weight: 600;
+}
+
+.ap-mobile-subtabs[data-keeper-detail-nav] .ap-select {
+  flex: none;
+  width: auto;
+  max-width: 45%;
 }
 
 .ap-subtab {
@@ -1016,6 +1045,23 @@
   padding-bottom: calc(var(--mobile-touch-target-min, 44px) + var(--sp-5) + env(safe-area-inset-bottom, 0px));
 }
 
+/* Inside one Keeper the phone shows neither the top bar nor the tab bar; the
+   Keeper's own bar leads back. Its screen keeps only the home-indicator inset. */
+.ap-shell[data-dive="true"] .ap-topbar {
+  display: none;
+}
+
+.ap-shell[data-dive="true"] .ap-main {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* iOS Safari zooms the page into any field whose text is under 16px when it
+   takes focus, and leaves it zoomed after. 16px is that threshold, so it holds
+   under a smaller UI scale too. Dialogs portaled to body are covered as well. */
+body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+  font-size: max(16px, var(--fs-16), 1em);
+}
+
 /* ── Mobile Navigation (<768px) ── */
 .ap-mobile-bar {
   position: fixed;
@@ -1049,6 +1095,10 @@
   .btn-warn,
   .btn-compact,
   .ap-input,
+  .wk-input,
+  .kn-input,
+  .wk-chip,
+  .kn-chip,
   .ap-select,
   .up-select,
   .ap-viewbtn,
@@ -1069,16 +1119,43 @@
   .up-accent-chip,
   .up-tab,
   .set-nav-btn,
-  .ap-touch-label
+  .ap-touch-label,
+  .wc-period > button,
+  .wc-pagination > button
 ) {
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
 }
 
-.ap-shell[data-mobile="true"] :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn) {
+/* The top bar's pills lose their words on a phone, so each icon keeps a full-width target. */
+.ap-shell[data-mobile="true"] :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-pill, .ln-view-btn, .wc-period > button, .ap-copy) {
   min-width: var(--mobile-touch-target-min);
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] :where(.ap-topbar .ap-pill, .ln-view-btn) {
+  justify-content: center;
+}
+
+/* A control set in a line of text keeps its look and takes a 44px square of touch
+   around it, as iOS controls do: a link in a row, a pill, the line that opens
+   advanced details. None of them sits right above another control. A copy button
+   does, in lines of ids stacked with no gap, so it gets a real 44px box above. */
+.ap-shell[data-mobile="true"] :where(.wc-link, .ln-pill--interactive, .ap-advanced > summary) {
+  position: relative;
+  overflow: visible;
+  touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] :where(.wc-link, .ln-pill--interactive, .ap-advanced > summary)::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--mobile-touch-target-min));
+  height: max(100%, var(--mobile-touch-target-min));
+  transform: translate(-50%, -50%);
 }
 
 .ap-mobile-tab {

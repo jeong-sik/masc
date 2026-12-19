@@ -24,6 +24,9 @@ type wake_candidate = {
   latest_sequence : int;
 }
 type operation = Inspect | Save | Read | Acknowledge
+val operation_of_args : Yojson.Safe.t -> (operation, string) result
+(** The [operation] field of a request: [inspect], [save], [read] or
+    [acknowledge]. Any other value, or none, is an error. *)
 val key : subscription -> string
 (** Deterministic SHA-256 identity derived strictly from the 4-tuple
     [(keeper_name, run_id, installation_id, output_id)]. Toggling [wake]

@@ -55,6 +55,12 @@ export interface MasterDetailProps {
    * item. Left out, the panes are two views with no pick between them.
    */
   readonly selectionKey?: string | number | null
+  /**
+   * The detail has a view of its own while no row is picked, as the whole
+   * Add-on rack has. No row leads to it, so a phone keeps the switch beside
+   * the list.
+   */
+  readonly detailWithoutPick?: boolean
   /** The item a link to this screen names, `null` for a link to the screen. */
   readonly linkedKey?: string | number | null
   /** Pass the same object across data refreshes and a new one when the reader follows the link again. */
@@ -128,6 +134,7 @@ export function MasterDetail(props: MasterDetailProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const splitRef = useRef<HTMLDivElement>(null)
   const masterRef = useRef<HTMLElement>(null)
+  const switchRef = useRef<HTMLDivElement>(null)
   const detailRef = useRef<HTMLElement>(null)
   const listOpener = useRef<HTMLElement | null>(null)
   const returningByEscape = useRef(false)
@@ -140,6 +147,8 @@ export function MasterDetail(props: MasterDetailProps) {
 
   const followsSelection = props.selectionKey !== undefined
   const nothingSelected = props.selectionKey === null
+  // A row is the way into the detail: a phone needs no switch beside the list.
+  const rowsOpenDetail = followsSelection && props.detailWithoutPick !== true
   const selected = props.selectionKey ?? null
   const linked = props.linkedKey ?? null
 
@@ -322,6 +331,13 @@ export function MasterDetail(props: MasterDetailProps) {
     const shown = hiddenPane === 'master' ? detailRef.current : masterRef.current
     if (!hidden || !shown) return
     const active = document.activeElement
+    // The way back on a phone hides itself once the list is shown: the focus
+    // goes where Escape would put it, not to the page.
+    const switchBox = switchRef.current
+    if (shownNow === 'master' && switchBox?.contains(active) && getComputedStyle(switchBox).display === 'none') {
+      focusMaster()
+      return
+    }
     const nowhere = active === null || active === document.body || !active.isConnected
     const last = lastFocus.current
     const hadItUntilHidden = last !== null && last.pane === hiddenPane && !last.left
@@ -380,10 +396,11 @@ export function MasterDetail(props: MasterDetailProps) {
         ref=${splitRef}
         className=${`md-split ${props.className ?? ''}`.trim()}
         data-pane=${shownPane}
+        data-rows-open-detail=${rowsOpenDetail ? 'true' : undefined}
         data-resizable=${resizable ? 'true' : undefined}
         style=${resizable ? { '--md-master-w': `${masterWidth}px` } : undefined}
       >
-        <div className="md-switch" role="group" aria-label=${tCommon('viewRegion')}>
+        <div ref=${switchRef} className="md-switch" role="group" aria-label=${tCommon('viewRegion')}>
           <button
             type="button"
             className="md-switch-btn"

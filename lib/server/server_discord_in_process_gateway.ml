@@ -19,9 +19,16 @@ let default_intents : Gw.intent list =
 
 let bot_token_opt () = Env_config_discord.bot_token_opt ()
 
-(* Default trigger policy when none is configured (empty/unset). The
-   "quiet, mention-triggered bot" baseline. *)
-let default_trigger_policy : Gw.trigger_policy = Gw.Mention_or_thread
+(* Trigger policy when none is configured (empty/unset): the value this
+   build's config/runtime.toml holds, the same value the settings screen shows
+   as the default. A shipped value the grammar rejects is a broken build. *)
+let default_trigger_policy () : Gw.trigger_policy =
+  let key = String.concat "." [ Runtime_toml_namespace.(key Discord); "trigger_policy" ] in
+  match Discord_gateway_state.parse_trigger_policy (Shipped_runtime_toml.string key) with
+  | Ok policy -> policy
+  | Error detail ->
+    raise (Env_config_core.Config_error (Printf.sprintf "this build's %s: %s" key detail))
+;;
 
 (* The TOML walk lives in [Connector_trigger_policy]: this module and the
    Slack sibling each carried a byte-for-byte copy of it. A missing file or
@@ -73,7 +80,7 @@ let resolved_trigger_policy_for_base_path ~base_path =
   match load_trigger_policy_from_toml ~path with
   | Error _ as error -> error
   | Ok (Trigger_policy_loaded policy) -> Ok policy
-  | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok default_trigger_policy
+  | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok (default_trigger_policy ())
 ;;
 
 let trigger_policy_sync_mu = Cross_context_mutex.create ()

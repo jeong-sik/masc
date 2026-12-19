@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import assert_never
 
+from endings import Ending, Then, ending_of_json, ending_to_json, then_of
 from records import LogError
 from rules import Abilities, Character, Check, Effect, Ruleset
 from rulesets import ruleset_of, ruleset_to_json
@@ -20,10 +21,13 @@ from strict import abilities_of, array, boolean, integer, keys, named, obj, real
 class CampaignOpened:
     """A campaign opens with the ruleset it is played by, whole: the package's
     file of that name may change or go, and the campaign keeps its rules. It
-    opens under a theme too, the look its screen takes."""
+    opens under a theme too, the look its screen takes, with a goal the
+    scenes are told, and with what follows it once it ends."""
 
     campaign_id: str
     premise: str
+    goal: str
+    then: Then
     language: str
     seed: int
     ruleset: Ruleset
@@ -44,7 +48,8 @@ class NarrationRequested:
 @dataclass(frozen=True, slots=True)
 class SceneNarrated:
     """The scene numbered `round_no`, as the model wrote it. Its effects pay
-    for the declarations of the round before it."""
+    for the declarations of the round before it. The model never ends a
+    campaign: an end is written once, as `Ended`."""
 
     round_no: int
     narration: str
@@ -52,7 +57,6 @@ class SceneNarrated:
     dc: int
     prompt: str
     effects: tuple[Effect, ...]
-    ended: bool
     at: float
 
 
@@ -146,7 +150,7 @@ class SeatJoined:
 
 @dataclass(frozen=True, slots=True)
 class Ended:
-    reason: str
+    ending: Ending
     at: float
 
 
@@ -241,7 +245,7 @@ def event_to_json(event: Event) -> dict[str, object]:
     match event:
         case CampaignOpened():
             return {"kind": Kind.CAMPAIGN_OPENED.value, "campaign_id": event.campaign_id, "premise": event.premise,
-                    "language": event.language, "seed": event.seed, "at": event.at,
+                    "goal": event.goal, "then": event.then.value, "language": event.language, "seed": event.seed, "at": event.at,
                     "ruleset": {"name": event.ruleset.name, "file": ruleset_to_json(event.ruleset)},
                     "theme": event.theme,
                     "characters": [character_to_json(member) for member in event.characters]}
@@ -251,8 +255,7 @@ def event_to_json(event: Event) -> dict[str, object]:
         case SceneNarrated():
             return {"kind": Kind.SCENE_NARRATED.value, "round_no": event.round_no, "narration": event.narration,
                     "situation": event.situation, "dc": event.dc, "prompt": event.prompt,
-                    "effects": [effect_to_json(effect) for effect in event.effects], "ended": event.ended,
-                    "at": event.at}
+                    "effects": [effect_to_json(effect) for effect in event.effects], "at": event.at}
         case NarrationRefused():
             return {"kind": Kind.NARRATION_REFUSED.value, "request_id": event.request_id, "round_no": event.round_no,
                     "reason": event.reason, "at": event.at}
@@ -281,7 +284,7 @@ def event_to_json(event: Event) -> dict[str, object]:
             return {"kind": Kind.SEAT_JOINED.value, "round_no": event.round_no, "seat": event.seat, "name": event.name,
                     "operator": event.operator, "abilities": event.abilities.to_json(), "at": event.at}
         case Ended():
-            return {"kind": Kind.ENDED.value, "reason": event.reason, "at": event.at}
+            return {"kind": Kind.ENDED.value, **ending_to_json(event.ending), "at": event.at}
         case _:
             assert_never(event)
 
@@ -309,9 +312,10 @@ def event_of_json(value: object) -> Event:
     kind = named(Kind, fields.get("kind"))
     match kind:
         case Kind.CAMPAIGN_OPENED:
-            keys(fields, ("kind", "campaign_id", "premise", "language", "seed", "ruleset", "theme", "characters",
-                          "at"), kind.value)
+            keys(fields, ("kind", "campaign_id", "premise", "goal", "then", "language", "seed", "ruleset", "theme",
+                          "characters", "at"), kind.value)
             return CampaignOpened(text(fields["campaign_id"], "campaign_id"), text(fields["premise"], "premise"),
+                                  text(fields["goal"], "goal"), then_of(fields["then"], "then"),
                                   text(fields["language"], "language"), integer(fields["seed"], "seed"),
                                   _ruleset_of(fields["ruleset"]), _theme_of(fields["theme"]),
                                   tuple(_character_of(member) for member in array(fields["characters"], "characters")),
@@ -321,13 +325,12 @@ def event_of_json(value: object) -> Event:
             return NarrationRequested(text(fields["request_id"], "request_id"),
                                       integer(fields["round_no"], "round_no"), real(fields["at"], "at"))
         case Kind.SCENE_NARRATED:
-            keys(fields, ("kind", "round_no", "narration", "situation", "dc", "prompt", "effects", "ended", "at"),
-                  "event")
+            keys(fields, ("kind", "round_no", "narration", "situation", "dc", "prompt", "effects", "at"), "event")
             return SceneNarrated(integer(fields["round_no"], "round_no"), text(fields["narration"], "narration"),
                                  text(fields["situation"], "situation"), integer(fields["dc"], "dc"),
                                  text(fields["prompt"], "prompt"),
                                  tuple(effect_of_json(effect) for effect in array(fields["effects"], "effects")),
-                                 boolean(fields["ended"], "ended"), real(fields["at"], "at"))
+                                 real(fields["at"], "at"))
         case Kind.NARRATION_REFUSED:
             keys(fields, ("kind", "request_id", "round_no", "reason", "at"), "event")
             return NarrationRefused(text(fields["request_id"], "request_id"),
@@ -369,8 +372,7 @@ def event_of_json(value: object) -> Event:
                               text(fields["name"], "name"), boolean(fields["operator"], "operator"),
                               abilities_of(fields["abilities"], "event.abilities"), real(fields["at"], "at"))
         case Kind.ENDED:
-            keys(fields, ("kind", "reason", "at"), "event")
-            return Ended(text(fields["reason"], "reason"), real(fields["at"], "at"))
+            return Ended(ending_of_json(fields, ("kind", "at"), kind.value), real(fields["at"], "at"))
         case None:
             raise LogError(f"an event has no kind {fields.get('kind')!r}")
         case _:

@@ -3,11 +3,11 @@ rfc: "exact-lane-walks-one-slot-list"
 title: "An exact lane walks one slot list in the order it is written"
 status: Draft
 created: 2026-09-28
-updated: 2026-12-07
+updated: 2026-12-19
 author: claude
 supersedes: []
 superseded_by: null
-related: ["cli-runtimes-as-lane-slots", "fusion-seat-routes", "every-lane-is-one-row-in-one-registry", "one-slot-fault-judgment-for-every-walk", "exact-lane-waits-for-a-stated-reset", "exact-request-waits-only-for-a-seat", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line"]
+related: ["cli-runtimes-as-lane-slots", "fusion-seat-routes", "every-lane-is-one-row-in-one-registry", "one-slot-fault-judgment-for-every-walk", "exact-lane-waits-for-a-stated-reset", "exact-request-waits-only-for-a-seat", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "a-lane-is-a-ring-of-slots-and-its-order-picks-where-a-walk-enters"]
 ---
 
 # exact lane 은 슬롯 목록 하나를 적힌 순서대로 걷는다
@@ -192,7 +192,7 @@ resting slot =
 - 별도 실행기를 주입한 경우에는 `Exact_lane_slots`가 성공과 후보별 제한을 기록한다. `Keeper_lane_cli_oneshot.refused_for_binding_rest`는 방문한 모든 슬롯이 대기 중인지 판단할 때도 사용한다.
 
 **정렬.**
-1. 적힌 순서에서 시작한다.
+1. 적힌 순서에서 시작한다. hard cut 뒤 `order = "random_entry"` 인 lane 은 걷기마다 뽑은 슬롯에서 한 바퀴 돈 순서에서 시작한다(`RFC-a-lane-is-a-ring-of-slots-and-its-order-picks-where-a-walk-enters` §3.5).
 2. Keeper 선호 순서를 입힌다. 선호 저장소는 id 로 읽으므로 CLI id 도 받는다.
 3. provider 가 말한 시각(quota scope 의 리셋, 그 slot 이 받은 Retry-After) 전의 slot 은 이번 걸음에서 부르지 않는다. 목록에는 남는다(`RFC-exact-lane-waits-for-a-stated-reset`).
 4. masc 가 정한 쉼은 안정 분할(stable partition)로 뒤로 보낸다. 쉬지 않는 slot 이 적힌 순서대로 먼저, 쉬는 slot 이 적힌 순서대로 뒤에 온다.

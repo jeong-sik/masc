@@ -13,9 +13,12 @@ import tempfile
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+GOAL = "감옥에서 빠져나간다"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
+from campaign_folders import Campaigns  # noqa: E402
+from endings import Then  # noqa: E402
 from flow import Flow, Prompts, Refused, dealt  # noqa: E402
 from records import LogError  # noqa: E402
 from rules import Abilities, Ability, Deal, Dice, HitPoints, Member, Said, character, max_hp, modifier  # noqa: E402
@@ -26,7 +29,7 @@ import exports  # noqa: E402
 import schemas  # noqa: E402
 import screen  # noqa: E402
 from strict import obj, text  # noqa: E402
-from table import Log, Table  # noqa: E402
+from table import Table  # noqa: E402
 
 BASIC = json.loads((FOLDER / "basic.json").read_text(encoding="utf-8"))
 
@@ -155,14 +158,14 @@ def played() -> Table:
     """A table played by the basic ruleset: a party of one that declared once."""
     scores = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
     with tempfile.TemporaryDirectory() as state:
-        flow = Flow(Log(Path(state)), Prompts("You are the game master."), lambda _request: True)
-        flow.log.append(list(flow.open("request-1", "두 도적", "ko", (Member("brin", "브린", False, scores),), 1.0)))
-        opening = {"narration": "감옥", "situation": "문", "dc": 12, "prompt": "무엇을", "effects": [], "ended": False}
+        flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True)
+        flow.write(flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (Member("brin", "브린", False, scores),), 1.0))
+        opening = {"narration": "감옥", "situation": "문", "dc": 12, "prompt": "무엇을", "effects": []}
         assert flow.deliver(str(flow.listing()[0]["request_id"]),
                             {"status": "answered", "output": opening, "slot": "local.narrator"}, 2.0)
         declared = flow.declare("brin", "문을 찬다", "str", 3.0)
         assert not isinstance(declared, Refused), declared
-        flow.log.append(list(declared))
+        flow.write(declared)
         table = flow.table()
         assert table is not None
         return table
@@ -191,7 +194,7 @@ class ByTheRuleset(unittest.TestCase):
         table = played()
         member = table.member("brin")
         assert member is not None
-        flow = Flow(Log(Path(tempfile.gettempdir()) / "unused"), Prompts(""), lambda _request: True)
+        flow = Flow(Campaigns(Path(tempfile.gettempdir()) / "unused"), Prompts(""), lambda _request: True)
         three = dataclasses.replace(self.OTHER, dice=Dice(3, 6))
         for seed in range(40):
             other = dataclasses.replace(table, ruleset=three, seed=seed)
@@ -205,11 +208,11 @@ class ByTheRuleset(unittest.TestCase):
 
     def test_a_campaign_opens_by_the_ruleset_it_names_and_by_no_other(self):
         with tempfile.TemporaryDirectory() as state:
-            flow = Flow(Log(Path(state)), Prompts(""), lambda _request: True)
-            self.assertEqual(flow.open("request-1", "두 도적", "ko", (), 1.0, ruleset="garden"),
+            flow = Flow(Campaigns(Path(state)), Prompts(""), lambda _request: True)
+            self.assertEqual(flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, ruleset="garden"),
                              Refused(f"the ruleset is one of {', '.join(RULESETS)}, not garden"))
-            self.assertFalse((Path(state) / "trpg-table" / "log.jsonl").exists())
-            opened = flow.open("request-1", "두 도적", "ko", (), 1.0, ruleset=DEFAULT_NAME)
+            self.assertFalse((Path(state) / "trpg-table" / "campaigns" / "1" / "log.jsonl").exists())
+            opened = flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, ruleset=DEFAULT_NAME)
             assert not isinstance(opened, Refused), opened
             first = opened[0]
             assert isinstance(first, e.CampaignOpened)
@@ -229,17 +232,17 @@ class ByTheRuleset(unittest.TestCase):
         gone = dataclasses.replace(self.OTHER, name="gone", dice=Dice(2, 6))
         scores = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
         with tempfile.TemporaryDirectory() as state:
-            Log(Path(state)).append([e.CampaignOpened("c-1", "두 도적", "ko", 7, gone, "dungeon",
+            Campaigns(Path(state)).log(1).append([e.CampaignOpened("c-1", "두 도적", GOAL, Then.STOP, "ko", 7, gone, "dungeon",
                                                       (character(gone, "brin", "브린", False, scores),), 1.0),
                                      e.NarrationRequested("narrate-c-1-1-1", 1, 1.0)])
-            flow = Flow(Log(Path(state)), Prompts("You are the game master."), lambda _request: True)
+            flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True)
             opening: dict[str, object] = {"narration": "감옥", "situation": "문", "dc": 12, "prompt": "무엇을",
-                                          "effects": [], "ended": False}
+                                          "effects": []}
             assert flow.deliver(str(flow.listing()[0]["request_id"]),
                                 {"status": "answered", "output": opening, "slot": "local.narrator"}, 2.0)
             lines = flow.declare("brin", "문을 찬다", "str", 3.0)
             assert not isinstance(lines, Refused), lines
-            flow.log.append(list(lines))
+            flow.write(lines)
             table = flow.table()
         assert table is not None
         declared = lines[0]

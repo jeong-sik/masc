@@ -19,9 +19,10 @@
     [DISCORD_BOT_TOKEN] is unset the gateway logs a warning and
     skips startup; the server still boots normally. *)
 
-val default_trigger_policy : Discord_gateway_client.trigger_policy
-(** Policy used when none is configured (empty/unset): the quiet,
-    mention-triggered baseline ([Mention_or_thread]). *)
+val default_trigger_policy : unit -> Discord_gateway_client.trigger_policy
+(** Policy used when none is configured (empty/unset): the value this build's
+    config/runtime.toml holds. Raises {!Env_config_core.Config_error} when
+    that value does not parse, which is a broken build. *)
 
 (** Typed trigger-policy loading, mirroring the Slack sibling. A missing
     runtime.toml or missing key is "unset"; unreadable/malformed

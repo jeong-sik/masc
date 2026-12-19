@@ -118,11 +118,11 @@ describe('a roster row', () => {
         waiting_summary: { unavailable: true, reason: 'store locked' },
       }),
     ])
-    expect(seen.get('a-turn')).toMatchObject({ line: 'Execute', parts: ['Execute'], hover: 'Execute · 실행 중 · rt-1', waitingUnread: null })
-    expect(seen.get('d-turn-none-waiting')).toMatchObject({ line: 'Execute', parts: ['Execute'], hover: 'Execute · 실행 중 · rt-1', waitingUnread: null })
+    expect(seen.get('a-turn')).toMatchObject({ line: 'Execute', parts: ['Execute'], hover: 'Execute · 도구 실행 중 · rt-1', waitingUnread: null })
+    expect(seen.get('d-turn-none-waiting')).toMatchObject({ line: 'Execute', parts: ['Execute'], hover: 'Execute · 도구 실행 중 · rt-1', waitingUnread: null })
     expect(seen.get('b-turn-waiting')).toMatchObject({
       line: 'Execute · 대기 3', parts: ['Execute', ' · 대기 3'], trailingWaiting: ' · 대기 3', waitingUnread: null,
-      hover: 'Execute · 실행 중 · 대기 3 · rt-1',
+      hover: 'Execute · 도구 실행 중 · 대기 3 · rt-1',
     })
     // A waiting read failure stays first so a narrow row cannot drop it and look like 0 waiting.
     expect(seen.get('c-turn-unread')).toMatchObject({
@@ -131,7 +131,7 @@ describe('a roster row', () => {
       waitingUnread: 'true',
       unreadMarker: '대기 목록 읽기 실패',
       trailingWaiting: null,
-      hover: 'Execute · 실행 중 · 대기 목록 읽기 실패 · rt-1',
+      hover: 'Execute · 도구 실행 중 · 대기 목록 읽기 실패 · rt-1',
     })
     expect(seen.get('e-turn-words-unread')).toMatchObject({
       line: '대기 ? · 준비 중 · 작업공간 메모리',
@@ -166,10 +166,10 @@ describe('a roster row', () => {
       keeper('b-not-started', { active_turn: turn([tool('Read', 'requested'), tool('Grep', 'requested')]) }),
     ])
     expect(seen.get('a-several')).toMatchObject({
-      line: 'Execute 외 2건 · 대기 3', parts: ['Execute', ' 외 2건', ' · 대기 3'], hover: 'Execute 외 2건 · 실행 중 · 대기 3 · rt-1',
+      line: 'Execute 외 2건 · 대기 3', parts: ['Execute', ' 외 2건', ' · 대기 3'], hover: 'Execute 외 2건 · 도구 실행 중 · 대기 3 · rt-1',
     })
     expect(seen.get('b-not-started')).toMatchObject({
-      line: 'Read 외 1건', parts: ['Read', ' 외 1건'], hover: 'Read 외 1건 · 호출 준비 · rt-1',
+      line: 'Read 외 1건', parts: ['Read', ' 외 1건'], hover: 'Read 외 1건 · 도구 호출 준비 · rt-1',
     })
   })
 
@@ -271,7 +271,7 @@ describe('a roster row', () => {
     })
     expect(rows(keepers).get('alpha')?.line).toBe('Grep')
     const seen = rows(keepers, sent)
-    expect(seen.get('alpha')).toMatchObject({ line: 'Execute 외 1건', hover: 'Execute 외 1건 · 실행 중 · rt-1' })
+    expect(seen.get('alpha')).toMatchObject({ line: 'Execute 외 1건', hover: 'Execute 외 1건 · 도구 실행 중 · rt-1' })
     // The same owner key on another Keeper's turn is another turn.
     expect(seen.get('beta')?.line).toBe('Read')
   })

@@ -23,6 +23,7 @@ import {
   isRouteLockedForSession,
   navigate,
 } from '../routes/router'
+import { ROUTE } from '../routes/paths'
 import type { WorkspaceId } from '../workspaces/types'
 import { ConnectorTimelineLink } from './connector-timeline-link'
 import { ShellIcon, type ShellIconName } from './icons'
@@ -39,6 +40,8 @@ import {
 } from './shell-state'
 
 const MOBILE_PRIMARY_TABS: readonly WorkspaceId[] = ['lanes', 'work', 'keepers', 'knowledge']
+// The badge on Work counts Inbox, so on a phone that tab opens what it counts.
+const MOBILE_TAB_PATH: Readonly<Partial<Record<WorkspaceId, string>>> = { work: ROUTE.workInbox }
 const MOBILE_MORE_WORKSPACES: readonly WorkspaceId[] = ['observability', 'settings', 'account']
 
 export function MobileNav(): ReactElement {
@@ -178,12 +181,13 @@ export function MobileNav(): ReactElement {
     >
       ${MOBILE_PRIMARY_TABS.map((id) => {
         const def = WORKSPACE_NAV_BY_ID[id]
+        const path = MOBILE_TAB_PATH[id] ?? def.defaultPath
         const active = route.workspace === id && !timelineActive
         const badge = id === 'work' ? workBadge : null
         return html`
           <a
             key=${id}
-            href=${`#${def.defaultPath}`}
+            href=${`#${path}`}
             className=${`ap-mobile-tab ap-touch-target${active ? ' is-active' : ''}`}
             aria-current=${active ? 'page' : undefined}
             aria-label=${badge !== null ? `${def.label} (${workBadgeLabel})` : undefined}
@@ -192,7 +196,7 @@ export function MobileNav(): ReactElement {
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
               event.preventDefault()
               mobileMoreOpen.value = false
-              navigate(def.defaultPath)
+              navigate(path)
             }}
           >
             <${ShellIcon} name=${id as ShellIconName} size=${18} />

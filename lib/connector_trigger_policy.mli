@@ -26,8 +26,9 @@ module type CONNECTOR = sig
       policy: silently answering with a default would run the gateway on a
       stance the operator did not write. *)
 
-  val default : policy
-  (** Answers only when both planes are absent. *)
+  val default : unit -> policy
+  (** Answers only when both planes are absent: the value this build's
+      config/runtime.toml holds. *)
 end
 
 module Make (C : CONNECTOR) : sig

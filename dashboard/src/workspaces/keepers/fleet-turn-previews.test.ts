@@ -222,7 +222,7 @@ describe('the Keepers workspace between two reads of the turns', () => {
     const says = () => pill()?.textContent?.trim()
     const rosterLine = (name: string) =>
       view.container.querySelector(`.kp-roster-row[data-keeper="${name}"] [data-roster-state]`)?.textContent
-    await waitFor(() => expect(says()).toBe('● 자율 턴 · Grep · 실행 중'))
+    await waitFor(() => expect(says()).toBe('● 자율 턴 · Grep · 도구 실행 중'))
     expect(pill()?.getAttribute('title')).toBe('rt-1 · tool running: Grep')
     expect(rosterLine('alpha-one')).toBe('Grep')
     expect(rosterLine('beta-two')).toBe('Read')
@@ -241,7 +241,7 @@ describe('the Keepers workspace between two reads of the turns', () => {
     // The Keeper on screen moves on to two other tools; the one beside it starts to think.
     send('alpha-one', 'A', 4, 'rt-1 · tool running: Execute · tool called: Read', [tool('Execute', 'executing'), tool('Read', 'requested')])
     send('beta-two', 'B', 4, 'rt-1 · receiving reasoning', thinking)
-    await waitFor(() => expect(says()).toBe('● 자율 턴 · Execute 외 1건 · 실행 중'))
+    await waitFor(() => expect(says()).toBe('● 자율 턴 · Execute 외 1건 · 도구 실행 중'))
     expect(pill()?.getAttribute('title')).toBe('rt-1 · tool running: Execute · tool called: Read')
     expect(rosterLine('alpha-one')).toBe('Execute 외 1건')
     await waitFor(() => expect(rosterLine('beta-two')).toBe('추론 중'))
@@ -254,7 +254,7 @@ describe('the Keepers workspace between two reads of the turns', () => {
     // A marker frame after them: once it is drawn, the three before it were handled.
     send('alpha-one', 'A', 5, 'rt-1 · receiving reasoning · tool running: Execute', [...thinking, tool('Execute', 'executing')])
     await waitFor(() => expect(pill()?.getAttribute('title')).toBe('rt-1 · receiving reasoning · tool running: Execute'))
-    expect(says()).toBe('● 자율 턴 · Execute · 실행 중')
+    expect(says()).toBe('● 자율 턴 · Execute · 도구 실행 중')
     expect(rosterLine('alpha-one')).toBe('Execute')
     expect(rosterLine('beta-two')).toBe('추론 중')
 
@@ -264,7 +264,7 @@ describe('the Keepers workspace between two reads of the turns', () => {
     // Another session starts from the snapshot: what this one heard is not shown to it.
     // The session change also ends this session's stream.
     bumpSessionEpoch()
-    await waitFor(() => expect(says()).toBe('● 자율 턴 · Grep · 실행 중'))
+    await waitFor(() => expect(says()).toBe('● 자율 턴 · Grep · 도구 실행 중'))
     expect(rosterLine('alpha-one')).toBe('Grep')
     expect(rosterLine('beta-two')).toBe('Read')
     await stream

@@ -1610,7 +1610,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(observerConnected.value).toBe(true))
     const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const status = () => view.container.querySelector('.kp-turn-progress-active strong')?.textContent
-    await waitFor(() => expect(status()).toBe('Working'))
+    await waitFor(() => expect(status()).toBe('작업 중'))
 
     refresh = true
     let read!: Promise<void>
@@ -1619,13 +1619,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         read = loadKeeperRoster('sse')
         await started
       })
-      expect(status()).toBe('Working')
+      expect(status()).toBe('작업 중')
     } finally {
       releaseTurns()
       await read
     }
 
-    await waitFor(() => expect(status()).toBe('Working'))
+    await waitFor(() => expect(status()).toBe('작업 중'))
     observer.close()
     await stream
     await waitFor(() => expect(status()).toBe('마지막 확인'))
@@ -1675,7 +1675,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       `data: ${JSON.stringify({ type: 'keeper_turn_changed', name })}\n\n`,
     ))
     try {
-      await waitFor(() => expect(status()).toBe('Working'))
+      await waitFor(() => expect(status()).toBe('작업 중'))
       change('another-keeper')
       await waitFor(() => expect(turnReads).toBe(2))
       const initialObservation = readKeeperRosterSources().turns
@@ -1687,15 +1687,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         const turnObservation = readKeeperRosterSources().turns
         expect(turnObservation.kind === 'value' && turnObservation.stale).toBe(true)
         expect(turnObservation).not.toBe(initialObservation)
-        expect(status()).toBe(selectedChanged ? '마지막 확인' : 'Working')
+        expect(status()).toBe(selectedChanged ? '마지막 확인' : '작업 중')
       })
       await waitFor(() => expect(turnReads).toBe(3))
-      expect(status()).toBe(selectedChanged ? '마지막 확인' : 'Working')
+      expect(status()).toBe(selectedChanged ? '마지막 확인' : '작업 중')
       reads[1]!.release()
       await waitFor(() => {
         const turnObservation = readKeeperRosterSources().turns
         expect(turnObservation.kind === 'value' && !turnObservation.stale).toBe(true)
-        expect(status()).toBe('Working')
+        expect(status()).toBe('작업 중')
       })
     } finally {
       reads.forEach(read => read.release())
@@ -1738,7 +1738,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
     const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    const opener = view.getByRole('button', { name: '+ Create Keeper' })
+    const opener = view.getByRole('button', { name: '+ Keeper 만들기' })
     opener.focus()
     fireEvent.click(opener)
     const dialog = await view.findByRole('dialog', { name: '새 Keeper 만들기' })
@@ -2728,24 +2728,24 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         { kind: 'tool', tool_use_id: 'a', name: 'Execute', stage: 'executing', started_at_unix: now - 9, since_unix: now - 8, cohort: null, reach: 'sandbox' },
       ] })
     // The call that runs is named, with how long it has run; the rows below say each call.
-    await waitFor(() => expect(sentence()).toMatch(/^Working · Execute 외 1건 · 실행 중 · [78]s · Keeper 턴$/))
+    await waitFor(() => expect(sentence()).toMatch(/^작업 중 · Execute 외 1건 · 도구 실행 중 · [78]s · Keeper 턴$/))
     expect(timers()).toEqual(['이 상태로 지난 시간'])
     expect([...view.container.querySelectorAll('.kp-open-work-phrase')].map((row) => row.textContent)).toEqual([
-      'Read · 호출 준비', 'Execute · 실행 중',
+      'Read · 도구 호출 준비', 'Execute · 도구 실행 중',
     ])
 
     // A server from before the list: the activity's word, and no time for a state it did not date.
     send({ revision: 2, status_text: 'rt · tool', activity: 'tool', last_tool: 'Grep', updated_at_unix: now })
-    await waitFor(() => expect(sentence()).toBe('Working · 도구 실행 중 · Keeper 턴'))
+    await waitFor(() => expect(sentence()).toBe('작업 중 · 도구 실행 중 · Keeper 턴'))
     expect(timers()).toEqual([])
 
     // Nothing open between two steps: the activity's word again.
     send({ revision: 3, status_text: 'rt · waiting', activity: 'waiting', last_tool: 'Grep', updated_at_unix: now, open_activities: [] })
-    await waitFor(() => expect(sentence()).toBe('Working · 응답 대기 중 · Keeper 턴'))
+    await waitFor(() => expect(sentence()).toBe('작업 중 · 응답 대기 중 · Keeper 턴'))
 
     send({ revision: 4, status_text: 'rt · receiving reasoning', activity: 'streaming', last_tool: 'Grep', updated_at_unix: now,
       open_activities: [{ kind: 'response', channel: 'thinking', started_at_unix: now - 4, since_unix: now - 3 }] })
-    await waitFor(() => expect(sentence()).toMatch(/^Working · 추론 중 · [34]s · Keeper 턴$/))
+    await waitFor(() => expect(sentence()).toMatch(/^작업 중 · 추론 중 · [34]s · Keeper 턴$/))
 
     // An attempt that failed: its list is not what happens now.
     send({ revision: 5, status_text: 'rt · provider attempt failed', activity: 'failed', last_tool: 'Grep', updated_at_unix: now,
@@ -2755,7 +2755,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // Once the stream is gone the turn is a last observation: what was open stays, how long does not.
     send({ revision: 6, status_text: 'rt · receiving reasoning', activity: 'streaming', last_tool: 'Grep', updated_at_unix: now,
       open_activities: [{ kind: 'response', channel: 'thinking', started_at_unix: now - 4, since_unix: now - 3 }] })
-    await waitFor(() => expect(sentence()).toMatch(/^Working · 추론 중/))
+    await waitFor(() => expect(sentence()).toMatch(/^작업 중 · 추론 중/))
     observer.close()
     await stream
     await waitFor(() => expect(sentence()).toBe('마지막 확인 · 추론 중 · Keeper 턴'))
@@ -2790,13 +2790,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // The last tool observed is a call the model has only started: its row says so, and no pill says that it runs.
     send({ revision: 1, status_text: 'rt · tool called: Read', activity: 'tool', last_tool: 'Read', open_activities: [call('Read', 'requested')] })
-    await waitFor(() => expect(rows()).toEqual(['Read · 호출 준비']))
+    await waitFor(() => expect(rows()).toEqual(['Read · 도구 호출 준비']))
     expect(toolPills()).toEqual([])
 
     // The last tool observed has returned while another call runs: it is the last tool, not the one that runs.
     send({ revision: 2, status_text: 'rt · tool running: Execute', activity: 'tool', last_tool: 'Grep', open_activities: [call('Execute', 'executing')] })
     await waitFor(() => expect(toolPills()).toEqual(['최근 도구 · Grep']))
-    expect(rows()).toEqual(['Execute · 실행 중'])
+    expect(rows()).toEqual(['Execute · 도구 실행 중'])
 
     // Nothing is open and no streaming tail or failure: live card stays hidden while composer bar shows status.
     send({ revision: 3, status_text: 'rt · waiting', activity: 'waiting', last_tool: 'Grep', open_activities: [] })
@@ -2805,7 +2805,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // A server from before the list with a streaming tail still shows the tool pill on the card.
     send({ revision: 4, status_text: 'rt · tool', activity: 'tool', last_tool: 'Grep', text_tail: 'searching' })
-    await waitFor(() => expect(toolPills()).toEqual(['실행 중 · Grep']))
+    await waitFor(() => expect(toolPills()).toEqual(['도구 실행 중 · Grep']))
 
     observer.close()
     await stream
@@ -2844,7 +2844,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // The rows say what runs: the server's sentence is not drawn beside them, and stays behind the lane's name.
     send({ status_text: 'rt-1 · tool running: Execute', activity: 'tool', open_activities: [call('Execute')] })
-    await waitFor(() => expect(texts('.kp-open-work-phrase')).toEqual(['Execute · 실행 중']))
+    await waitFor(() => expect(texts('.kp-open-work-phrase')).toEqual(['Execute · 도구 실행 중']))
     expect(lines()).toEqual(['rows'])
     expect(laneTitle()).toBe('rt-1 · tool running: Execute')
 
@@ -2906,12 +2906,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const step = { phase: 'workspace_memory', turn_ref: null, started_at_unix: now - 4, state: 'active', finished_at_unix: null, elapsed_ns: null }
 
     send(step)
-    await waitFor(() => expect(sentence()).toMatch(/^Working · 준비 중 · 작업공간 메모리 · [45]s · Keeper 턴$/))
+    await waitFor(() => expect(sentence()).toMatch(/^작업 중 · 준비 중 · 작업공간 메모리 · [45]s · Keeper 턴$/))
     expect(progress()?.getAttribute('data-tone')).toBe('info')
 
     // The step is done and the server has seen nothing after it yet: no time runs.
     send({ ...step, state: 'prepared', finished_at_unix: now - 1, elapsed_ns: '3000000000' })
-    await waitFor(() => expect(sentence()).toBe('Working · 작업공간 메모리 준비 완료 · Keeper 턴'))
+    await waitFor(() => expect(sentence()).toBe('작업 중 · 작업공간 메모리 준비 완료 · Keeper 턴'))
 
     // A step that did not finish: the turn is not said to be working.
     send({ ...step, phase: 'tools', state: 'raised', finished_at_unix: now, elapsed_ns: '4000000000' })
@@ -2921,7 +2921,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // A server from before the field, or a step this dashboard cannot read: the activity's word.
     send(undefined)
-    await waitFor(() => expect(sentence()).toBe('Working · 준비 중 · Keeper 턴'))
+    await waitFor(() => expect(sentence()).toBe('작업 중 · 준비 중 · Keeper 턴'))
     expect(progress()?.getAttribute('data-tone')).toBe('info')
 
     observer.close()
@@ -3384,6 +3384,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                     current_value: 'manual',
                     default_value: 'manual',
                     provenance: 'keeper',
+                    value_state: 'written_unshipped',
                     reload_scope: 'next_turn',
                     secret: false,
                     writable: true,
@@ -4025,7 +4026,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             keeper: 'code-reviewer-sister',
             file_exists: true,
             file_sha256: 'deadbeef1234',
-            categories: [{ id: 'autonomy', title: 'Autonomy', field_count: 1, fields: [{ table: 'keeper', key: 'activation_mode', full_key: 'keeper.activation_mode', type: 'enum', current_value: 'manual', default_value: 'manual', provenance: 'keeper', reload_scope: 'next_turn', secret: false, writable: true, description: 'mode', enum_values: ['manual', 'autonomous'] }] }],
+            categories: [{ id: 'autonomy', title: 'Autonomy', field_count: 1, fields: [{ table: 'keeper', key: 'activation_mode', full_key: 'keeper.activation_mode', type: 'enum', current_value: 'manual', default_value: 'manual', provenance: 'keeper', value_state: 'written_unshipped', reload_scope: 'next_turn', secret: false, writable: true, description: 'mode', enum_values: ['manual', 'autonomous'] }] }],
           },
         })
       }
@@ -4845,7 +4846,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(header(null)).toBeNull()
     // The open work, with the server's sentence behind it and none of the reply's text.
     expect(header(turn('autonomous', { open_activities: [tool('Read', 'requested'), tool('Execute', 'executing')] }))).toEqual({
-      says: '● 자율 턴 · Execute 외 1건 · 실행 중', tone: 'brass', title: 'rt-1 · said by the server',
+      says: '● 자율 턴 · Execute 외 1건 · 도구 실행 중', tone: 'brass', title: 'rt-1 · said by the server',
     })
     // A server that sends no list: the activity's word, and no guess from the last tool.
     expect(header(turn('chat_operation', {}))?.says).toBe('● 대화 턴 · 도구 실행 중')
@@ -4873,14 +4874,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         onDeleted=${vi.fn()}
       />`
     const view = render(header(null))
-    expect(view.getByText('idle', { exact: true })).toBeTruthy()
+    expect(view.getByText('첫 턴 전', { exact: true })).toBeTruthy()
 
     view.rerender(header(activeTurn))
-    expect(view.queryByText('idle', { exact: true })).toBeNull()
+    expect(view.queryByText('첫 턴 전', { exact: true })).toBeNull()
     expect(view.getByText('● 대화 턴', { exact: true })).toBeTruthy()
 
     view.rerender(header(activeTurn, { paused: true }))
-    expect(view.getByText('Paused', { exact: true })).toBeTruthy()
+    expect(view.getByText('일시정지', { exact: true })).toBeTruthy()
 
     view.rerender(header(activeTurn, {
       attention: { state: 'blocked', summary: 'Provider configuration is missing' },
@@ -4893,7 +4894,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
 
     view.rerender(header(null))
-    expect(view.getByText('idle', { exact: true })).toBeTruthy()
+    expect(view.getByText('첫 턴 전', { exact: true })).toBeTruthy()
   })
 
   it('colors the Ctx pill of the header and the ring of the Chat tab by how full the context is, and leaves them plain with no reading', () => {
@@ -5391,7 +5392,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.input(input, { target: { value: 'Follow-up queued mid-stream' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(streamCalls.length).toBe(2))
-    await waitFor(() => expect(getByRole('button', { name: 'Queue ↵' }).hasAttribute('disabled')).toBe(false))
+    await waitFor(() => expect(getByRole('button', { name: '보내기 ↵' }).hasAttribute('disabled')).toBe(false))
     expect(streamCalls[1]!.message).toBe('Follow-up queued mid-stream')
     expect(firstAborted).toBe(false)
 
@@ -5436,6 +5437,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                   current_value: schemaCalls >= 3 ? 'autonomous' : 'manual',
                   default_value: 'manual',
                   provenance: 'keeper',
+                  value_state: 'written_unshipped',
                   reload_scope: 'next_turn',
                   secret: false,
                   writable: true,
@@ -5455,6 +5457,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                   current_value: 'remote_ssh',
                   default_value: 'apple_container',
                   provenance: 'keeper',
+                  value_state: 'written_unshipped',
                   reload_scope: 'restart_required',
                   secret: false,
                   writable: true,
@@ -6695,11 +6698,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     cfg.unmount()
 
-    // 2. KeeperRoster hides + Create Keeper button for non-admin worker
+    // 2. KeeperRoster hides the + Keeper 만들기 button for non-admin worker
     const rosterView = render(
       html`<${KeeperRoster} roster=${observedValue([makeRosterKeeper()])} turnsObservation=${null} selectedKeeper="code-reviewer-sister" onSelectKeeper=${vi.fn()} onCreatedKeeper=${vi.fn()} />`,
     )
-    expect(rosterView.queryByRole('button', { name: /\+ Create Keeper|새 키퍼/ })).toBeNull()
+    expect(rosterView.queryByRole('button', { name: /\+ Keeper 만들기|새 키퍼/ })).toBeNull()
     rosterView.unmount()
 
     // 3. KeeperDebugCompanion skips /api/v1/config/schema on Config Diff tab and renders admin-locked state

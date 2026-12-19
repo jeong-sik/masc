@@ -95,6 +95,7 @@ jobs:
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
       rocq: ${{ steps.filter.outputs.rocq }}
+      radio_web: ${{ steps.filter.outputs.radio_web }}
     steps:
       # No checkout and no REST call. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
@@ -131,6 +132,7 @@ jobs:
             echo "workflow_dispatch — no PR to filter, running the check"
             echo "src=true" >> "$GITHUB_OUTPUT"
             echo "rocq=true" >> "$GITHUB_OUTPUT"
+            echo "radio_web=true" >> "$GITHUB_OUTPUT"
             case "${DISPATCH_DASHBOARD_SINCE:-}" in
               "") ;;
               *)
@@ -174,6 +176,12 @@ jobs:
             *) echo "unexpected rocq-proofs answer from the decision script: $rocq" >&2; exit 1 ;;
           esac
           echo "rocq=$rocq" >> "$GITHUB_OUTPUT"
+          radio_web="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer radio-web)"
+          case "$radio_web" in
+            true|false) ;;
+            *) echo "unexpected radio-web answer from the decision script: $radio_web" >&2; exit 1 ;;
+          esac
+          echo "radio_web=$radio_web" >> "$GITHUB_OUTPUT"
           since="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer dashboard-since)"
           if [ "$since" = none ]; then
             since=""
@@ -276,6 +284,30 @@ jobs:
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_committed_secrets.py" \
             > "$checker/pr_committed_secrets.py"
           python3 -I "$checker/pr_committed_secrets.py" --git-dir "$work" --merge "$GITHUB_SHA"
+
+      # The fifth thing this required job answers: do the radio add-on's
+      # receiver, installer and operator CLI tests pass? No workflow ran
+      # addons/tests/test_radio_web.py, so a change that broke them merged
+      # green (#60629). They run here, in a required job, only when the
+      # decision script says the pull request touches what they read; they
+      # need the standard library and Node, which the runner image carries
+      # (the aiohttp HTTP tests skip, as the test module says). A failure
+      # fails `changes`, and `type-check` is then skipped until a push fixes it.
+      - name: Check out the radio add-on and its scripts
+        if: steps.filter.outputs.radio_web == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            addons
+            scripts
+
+      - name: Run the radio add-on web tests
+        if: steps.filter.outputs.radio_web == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I addons/tests/test_radio_web.py -v
 
   type-check:
     needs: [changes]

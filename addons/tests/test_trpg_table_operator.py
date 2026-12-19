@@ -10,16 +10,20 @@ import tempfile
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+GOAL = "감옥에서 빠져나간다"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
 import events as e  # noqa: E402
+from campaign_folders import Campaigns  # noqa: E402
+from endings import Then  # noqa: E402
 from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
 from narrate import Fits, Draft, draft_of  # noqa: E402
 from projection import TABLE, rows  # noqa: E402
 from records import InvalidResult  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
-from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Table  # noqa: E402
+from endings import Broken, Cause, PartyDown, StoppedByOperator  # noqa: E402
+from table import Table  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
@@ -27,7 +31,7 @@ BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
 OPENING: dict[str, object] = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까",
-                              "effects": [], "ended": False}
+                              "effects": []}
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 
@@ -62,12 +66,12 @@ class Harness:
     def __init__(self, state: Path, party: tuple[Member, ...] = PARTY, fits: Fits = always):
         self.state = state
         self.party = party
-        self.flow = Flow(Log(state), PROMPTS, fits)
+        self.flow = Flow(Campaigns(state), PROMPTS, fits)
 
     def open(self) -> None:
-        outcome = self.flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", self.party, 1.0)
+        outcome = self.flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", self.party, 1.0)
         assert not isinstance(outcome, Refused), outcome
-        self.flow.log.append(list(outcome))
+        self.flow.write(outcome)
 
     def table(self) -> Table:
         table = self.flow.table()
@@ -84,7 +88,7 @@ class Harness:
         outcome = self.flow.declare(seat, intent, ability, 4.0)
         if isinstance(outcome, Refused):
             return outcome
-        self.flow.log.append(list(outcome))
+        self.flow.write(outcome)
         first = outcome[0]
         assert isinstance(first, e.Declared)
         return first
@@ -121,19 +125,18 @@ class WithoutOperator(unittest.TestCase):
 
     def test_a_party_at_zero_hit_points_ends_the_campaign(self):
         self.table.narrate({**OPENING, "effects": [{"seat": "brin", "hp_delta": -6}, {"seat": "kiri", "hp_delta": -6}]})
-        self.assertEqual((self.table.table().ended, self.table.flow.listing()), (PARTY_DOWN, ()))
+        self.assertEqual((self.table.table().ended, self.table.flow.listing()), (PartyDown(), ()))
 
     def test_a_scene_cannot_cost_more_than_a_scene_may(self):
         self.table.narrate({**OPENING, "effects": [{"seat": "brin", "hp_delta": -12}]})
         self.assertEqual(self.table.table().stall.reason, "brin loses -12, outside -10..0")
         self.assertEqual([c.hp for c in self.table.table().characters], [6, 6])
 
-    def test_the_last_scene_ends_the_story(self):
-        self.table.narrate({**OPENING, "ended": True})
-        self.assertEqual((self.table.table().ended, self.table.flow.listing()), (STORY_CONCLUDED, ()))
-        self.assertEqual(self.table.declare("brin"), Refused("the campaign ended: story_concluded"))
+    def test_an_ended_campaign_takes_no_declaration_and_says_how_it_ended(self):
+        self.table.narrate({**OPENING, "effects": [{"seat": "brin", "hp_delta": -6}, {"seat": "kiri", "hp_delta": -6}]})
+        self.assertEqual(self.table.declare("brin"), Refused("campaign 1 ended as party down"))
         status = next(r for r in rows(self.table.table()) if r["lane_id"] == TABLE)
-        self.assertEqual((status["fields"]["ended"], status["fields"]["waiting_for"]), (STORY_CONCLUDED, []))
+        self.assertEqual((status["fields"]["ended"], status["fields"]["waiting_for"]), ({"ending": "party_down"}, []))
 
     def test_an_operator_only_party_at_zero_hit_points_ends_the_campaign(self):
         with tempfile.TemporaryDirectory() as state:
@@ -145,7 +148,7 @@ class WithoutOperator(unittest.TestCase):
                                                            ("ability", {"kind": "chose", "choice_ids": ["str"]})]), 3.0)
             self.assertEqual([r["kind"] for r in table.flow.listing()], ["exact_output"])
             table.narrate({**OPENING, "effects": [{"seat": "me", "hp_delta": -6}]})
-            self.assertEqual((table.table().ended, table.flow.listing()), (PARTY_DOWN, ()))
+            self.assertEqual((table.table().ended, table.flow.listing()), (PartyDown(), ()))
 
     def test_a_narration_that_cannot_fit_the_frame_ends_the_campaign(self):
         def never(_request: dict[str, object]) -> bool:
@@ -154,7 +157,7 @@ class WithoutOperator(unittest.TestCase):
             table = Harness(Path(state), KEEPERS, never)
             table.open()
             self.assertEqual((table.table().ended, table.flow.listing()),
-                             ("the narration request does not fit the frame", ()))
+                             (Broken(Cause.NARRATION_REQUEST_UNFIT, "the narration request does not fit the frame"), ()))
 
 
 
@@ -195,7 +198,7 @@ class Refusal(unittest.TestCase):
         self.assertEqual([payload_of(again)[name] for name in ("refused", "operator_words")],
                          ["dc is an integer in 5..30", "더 짧게 써 주세요"])
         # The log holds the words, so a restarted worker asks for the same scene.
-        self.assertEqual(Flow(Log(self.table.state), PROMPTS, always).listing(), self.table.flow.listing())
+        self.assertEqual(Flow(Campaigns(self.table.state), PROMPTS, always).listing(), self.table.flow.listing())
         # They stand while the scene has not come, and go with it.
         self.refused(refused)
         decision = self.table.listed("ask")["request_id"]
@@ -213,8 +216,7 @@ class Refusal(unittest.TestCase):
         self.assertEqual(draft_of({**OPENING, "effects": [{"seat": "nope", "hp_delta": -1}]}, self.table.table()),
                          "effect names nope, which is not at the table")
         self.assertEqual(draft_of({**OPENING, "extra": 1}, self.table.table()),
-                         "the scene has exactly the fields ['dc', 'effects', 'ended', 'narration', 'prompt', "
-                         "'situation']")
+                         "the scene has exactly the fields ['dc', 'effects', 'narration', 'prompt', 'situation']")
         self.assertEqual(draft_of({**OPENING, "effects": [{"seat": "brin", "hp": -1}]}, self.table.table()),
                          "effect fields must be exactly ['seat'], ['hp_delta', 'seat'], ['item', 'seat'] or "
                          "['hp_delta', 'item', 'seat']")
@@ -252,26 +254,26 @@ class Refusal(unittest.TestCase):
         self.refused(answered("x", {**OPENING, "narration": " "}))
         decision = self.table.listed("ask")
         assert self.table.flow.deliver(decision["request_id"], chose(decision["request_id"], "end"), 3.0)
-        self.assertEqual((self.table.table().ended, self.table.flow.listing()), (OPERATOR_ENDED, ()))
+        self.assertEqual((self.table.table().ended, self.table.flow.listing()), (StoppedByOperator(), ()))
 
     def test_a_skipped_decision_ends_the_table(self):
         self.refused(answered("x", {**OPENING, "narration": " "}))
         decision = self.table.listed("ask")["request_id"]
         assert self.table.flow.deliver(decision, said(decision, [("-choice", {"kind": "skipped"})]), 3.0)
-        self.assertEqual((self.table.table().ended, self.table.flow.listing()), (OPERATOR_ENDED, ()))
+        self.assertEqual((self.table.table().ended, self.table.flow.listing()), (StoppedByOperator(), ()))
 
     def test_a_decision_the_host_brought_no_answer_to_ends_the_table_and_says_how(self):
         self.refused(answered("x", {**OPENING, "narration": " "}))
         decision = self.table.listed("ask")["request_id"]
         assert self.table.flow.deliver(decision, {"status": "not_allowed", "reason": "lane off"}, 3.0)
         self.assertEqual((self.table.table().ended, self.table.flow.listing()),
-                         ("the decision ended as not_allowed: lane off", ()))
+                         (Broken(Cause.DECISION_UNANSWERED, "the decision ended as not_allowed: lane off"), ()))
 
     def test_a_narration_the_log_cannot_keep_goes_to_the_operator(self):
         request_id = self.table.listed("exact_output")["request_id"]
         bad = {**OPENING, "narration": "축축한 \ud800 감옥"}
         assert self.table.flow.deliver(request_id, answered("x", bad), 2.0)
-        self.assertEqual([type(event) for event in self.table.flow.log.read()][-2:],
+        self.assertEqual([type(event) for event in self.table.flow.read_events()][-2:],
                          [e.NarrationRefused, e.DecisionAsked])
         stall = self.table.table().stall
         assert stall is not None

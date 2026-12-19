@@ -63,7 +63,7 @@ const resolvedWith = (exact_lanes: RuntimeExactLanes): RuntimeResolvedPayload =>
   spare_lane: null,
   default_runtime: null,
   runtimes: [],
-  lanes: [{ id: 'main', declared: true, runtime_ids: ['cc.work', 'cc.key', 'cc.new'] }],
+  lanes: [{ id: 'main', declared: true, runtime_ids: ['cc.work', 'cc.key', 'cc.new'], order: 'fixed' }],
   exact_lanes,
   assignments: [],
 })

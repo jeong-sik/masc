@@ -1285,12 +1285,12 @@ let validate_connector_runtime_ops ~ops toml =
       | Field_resolution.Missing -> Ok ()
       | Field_resolution.Type_mismatch { expected; message; _ } ->
         Error (Printf.sprintf "slack.poll_interval_sec expected %s: %s" expected message)
-      | Field_resolution.Present n when n >= 60 -> Ok ()
+      | Field_resolution.Present n when n >= Env_config_slack.poll_interval_min_sec -> Ok ()
       | Field_resolution.Present n ->
         Error
           (Printf.sprintf
-             "invalid slack.poll_interval_sec: must be an int >= 60 seconds, got %d"
-             n))
+             "invalid slack.poll_interval_sec: must be an int >= %d seconds, got %d"
+             Env_config_slack.poll_interval_min_sec n))
   in
   let touched_any_imessage_config =
     ops_touch_runtime_key ~ops [ "imessage"; "reply_mode" ]
@@ -1299,10 +1299,18 @@ let validate_connector_runtime_ops ~ops toml =
     || ops_touch_runtime_key ~ops [ "imessage"; "self_chat_guid" ]
     || ops_touch_runtime_key ~ops [ "imessage"; "cursor_path" ]
   in
+  (* A value that is not a boolean still runs the config check below; the
+     key's own type check reports it. *)
   let enabling_imessage =
     ops_touch_runtime_key ~ops [ imessage_table; "enabled" ]
-    && Field_resolution.resolve_bool toml [ imessage_table; "enabled" ]
-       <> Field_resolution.Present false
+    &&
+    match
+      Server_connector_credentials.resolve_enabled_flag
+        ~path:Config_dir_resolver.runtime_toml_filename
+        ~namespace:Runtime_toml_namespace.Imessage (Some toml)
+    with
+    | Ok enabled -> enabled
+    | Error _ -> true
   in
   if not (touched_any_imessage_config || enabling_imessage)
   then Ok ()
@@ -1346,13 +1354,17 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
       in
       let slack_table = Runtime_toml_namespace.(key Slack) in
       let discord_table = Runtime_toml_namespace.(key Discord) in
-      let telegram_table = Runtime_toml_namespace.(key Telegram) in
-      let imessage_table = Runtime_toml_namespace.(key Imessage) in
-      let resolve_enabled table =
-        match Field_resolution.resolve_bool toml [ table; "enabled" ] with
-        | Field_resolution.Present false -> false
-        | Field_resolution.Present true | Field_resolution.Missing -> true
-        | Field_resolution.Type_mismatch _ -> false
+      let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+      (* The same reading as boot: a key the file leaves out takes this build's
+         config/runtime.toml value. A value that is not a boolean keeps the
+         connector off. *)
+      let resolve_enabled namespace =
+        match
+          Server_connector_credentials.resolve_enabled_flag ~path:runtime_path ~namespace
+            (Some toml)
+        with
+        | Ok enabled -> enabled
+        | Error _ -> false
       in
       if touched_slack_policy
       then (
@@ -1361,13 +1373,13 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
           | Field_resolution.Present raw ->
             let trimmed = String.trim raw in
             if String.equal trimmed ""
-            then Some Server_slack_in_process_gateway.default_trigger_policy
+            then Some (Server_slack_in_process_gateway.default_trigger_policy ())
             else (
               match Slack_gateway_state.parse_trigger_policy trimmed with
               | Ok parsed -> Some parsed
               | Error _ -> None)
           | Field_resolution.Missing ->
-            Some Server_slack_in_process_gateway.default_trigger_policy
+            Some (Server_slack_in_process_gateway.default_trigger_policy ())
           | Field_resolution.Type_mismatch _ -> None
         in
         Option.iter
@@ -1382,13 +1394,13 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
           | Field_resolution.Present raw ->
             let trimmed = String.trim raw in
             if String.equal trimmed ""
-            then Some Server_discord_in_process_gateway.default_trigger_policy
+            then Some (Server_discord_in_process_gateway.default_trigger_policy ())
             else (
               match Discord_gateway_state.parse_trigger_policy trimmed with
               | Ok parsed -> Some parsed
               | Error _ -> None)
           | Field_resolution.Missing ->
-            Some Server_discord_in_process_gateway.default_trigger_policy
+            Some (Server_discord_in_process_gateway.default_trigger_policy ())
           | Field_resolution.Type_mismatch _ -> None
         in
         Option.iter
@@ -1405,22 +1417,22 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
       then
         record
           (Server_slack_in_process_gateway.set_enabled
-             ~commit_order ~enabled:(resolve_enabled slack_table) ());
+             ~commit_order ~enabled:(resolve_enabled Runtime_toml_namespace.Slack) ());
       if touched_discord_enabled
       then
         record
           (Server_discord_in_process_gateway.set_enabled
-             ~commit_order ~enabled:(resolve_enabled discord_table) ());
+             ~commit_order ~enabled:(resolve_enabled Runtime_toml_namespace.Discord) ());
       if touched_telegram_enabled
       then
         record
           (Server_telegram_in_process_gateway.set_enabled
-             ~commit_order ~enabled:(resolve_enabled telegram_table) ());
+             ~commit_order ~enabled:(resolve_enabled Runtime_toml_namespace.Telegram) ());
       if touched_imessage_enabled || touched_imessage_config
       then (
         if touched_imessage_enabled
         then (
-          let enabled = resolve_enabled imessage_table in
+          let enabled = resolve_enabled Runtime_toml_namespace.Imessage in
           if enabled
           then (
             if touched_imessage_config

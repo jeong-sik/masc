@@ -11,6 +11,9 @@ blobless fetch of the pull request's merge commit, once per answer:
                             changes neither
   --answer rocq-proofs      `true` or `false`: does it need the Rocq proof
                             verifier (`bash proofs/verify.sh`)
+  --answer radio-web        `true` or `false`: does it need the radio
+                            add-on's receiver, installer and CLI tests
+                            (addons/tests/test_radio_web.py)
 
 The answer goes to stdout and the reason to stderr. Any git failure exits
 non-zero, so the job goes red instead of skipping a check.
@@ -70,10 +73,20 @@ ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
 ROCQ_CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
 # test_rocq_trpg_rules.py compares the proved TRPG ruleset rules with the
 # package's rules, its ruleset reader and the ruleset files it ships, and
-# imports what the reader imports.
+# test_rocq_trpg_campaigns.py the proved campaign steps with campaigns.py and
+# the endings it names. Each imports what those modules import.
 ROCQ_COMPARED = ("addons/trpg-table/rules.py", "addons/trpg-table/rulesets.py", "addons/trpg-table/strict.py",
-                 "addons/records.py")
+                 "addons/trpg-table/campaigns.py", "addons/trpg-table/endings.py", "addons/records.py")
 ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
+# addons/tests/test_radio_web.py imports the radio package and the shared
+# protocol module, loads the installer and the operator CLI from scripts/, and
+# runs the receiver's Node tests beside it (radio_player.test.cjs,
+# radio_report.test.cjs). No other workflow runs it (#60629), so a change to
+# any of these, or to the workflow or this script, runs it in `changes`.
+RADIO_PACKAGE = "addons/radio/"
+RADIO_TESTS = ("addons/tests/test_radio_web.py",)
+RADIO_TEST_FIXTURES = "addons/tests/radio_"
+RADIO_READ = ("addons/protocol.py", "scripts/install-radio.py", "scripts/radio-ctl.py")
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +147,20 @@ def is_rocq_input(path: str) -> bool:
 
 def needs_rocq_check(paths: Iterable[str]) -> bool:
     return any(is_rocq_input(path) for path in paths)
+
+
+def is_radio_web_input(path: str) -> bool:
+    return (
+        path.startswith(RADIO_PACKAGE)
+        or path in RADIO_TESTS
+        or path.startswith(RADIO_TEST_FIXTURES)
+        or path in RADIO_READ
+        or path in ROCQ_CHECK_DEFINITIONS
+    )
+
+
+def needs_radio_web_check(paths: Iterable[str]) -> bool:
+    return any(is_radio_web_input(path) for path in paths)
 
 
 def _field(value: object, name: str) -> object:
@@ -242,7 +269,8 @@ def main() -> int:
     parser.add_argument("--remote", required=True, help="remote to fetch the stack base from")
     parser.add_argument("--merge", required=True, help="the pull request's merge commit")
     parser.add_argument(
-        "--answer", choices=("type-check", "dashboard-since", "rocq-proofs"), default="type-check"
+        "--answer", choices=("type-check", "dashboard-since", "rocq-proofs", "radio-web"),
+        default="type-check"
     )
     args = parser.parse_args()
     git_dir: str = args.git_dir
@@ -260,6 +288,10 @@ def main() -> int:
         rocq = needs_rocq_check(found.paths)
         print(f"rocq={'true' if rocq else 'false'}: {found.reason}", file=sys.stderr)
         print("true" if rocq else "false")
+    elif answer == "radio-web":
+        radio = needs_radio_web_check(found.paths)
+        print(f"radio_web={'true' if radio else 'false'}: {found.reason}", file=sys.stderr)
+        print("true" if radio else "false")
     else:
         since = dashboard_since(found)
         print(f"dashboard_since={since or 'none'}: {found.reason}", file=sys.stderr)

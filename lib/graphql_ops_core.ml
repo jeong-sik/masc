@@ -279,6 +279,19 @@ let config_provenance_name = function
   | Csp.Prov_env_override -> "ENV_OVERRIDE"
 ;;
 
+let config_value_state_name = function
+  | Csp.Optional_unset -> "OPTIONAL_UNSET"
+  | Csp.Inherited -> "INHERITED"
+  | Csp.Written_as_shipped -> "WRITTEN_AS_SHIPPED"
+  | Csp.Written_unlike_shipped -> "WRITTEN_UNLIKE_SHIPPED"
+  | Csp.Written_unshipped -> "WRITTEN_UNSHIPPED"
+;;
+
+let config_env_precedence_name = function
+  | Csp.Env_over_file -> "ENV_OVER_FILE"
+  | Csp.File_over_env -> "FILE_OVER_ENV"
+;;
+
 let all_config_reload_scopes = [ Csp.Hot_reload; Csp.Next_turn; Csp.Restart_required ]
 
 let config_reload_scope_name = function
@@ -1547,6 +1560,20 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (config_provenance_name v) ~value:v)
            all_config_provenances)
   in
+  let config_value_state_typ =
+    Schema.enum "ConfigValueState"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (config_value_state_name v) ~value:v)
+           Csp.all_of_value_state)
+  in
+  let config_env_precedence_typ =
+    Schema.enum "ConfigEnvPrecedence"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (config_env_precedence_name v) ~value:v)
+           Csp.all_of_env_precedence)
+  in
   let config_reload_scope_typ =
     Schema.enum "ConfigReloadScope"
       ~values:
@@ -1662,7 +1689,11 @@ let make_fields (type ctx)
         ; Schema.field "fullKey" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) -> f.full_key)
         ; Schema.field "env" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (f : Csp.field_spec) -> f.env)
+            ~resolve:(fun _ (f : Csp.field_spec) ->
+              Option.map (fun (e : Csp.env_binding) -> e.name) f.env)
+        ; Schema.field "envPrecedence" ~typ:config_env_precedence_typ ~args:Arg.[]
+            ~resolve:(fun _ (f : Csp.field_spec) ->
+              Option.map (fun (e : Csp.env_binding) -> e.precedence) f.env)
         ; Schema.field "fieldType" ~typ:(Schema.non_null config_field_type_typ) ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) -> config_field_type_of_kind f.kind)
         ; Schema.field "enumValues" ~typ:(Schema.list (Schema.non_null Schema.string))
@@ -1700,6 +1731,9 @@ let make_fields (type ctx)
             ~resolve:(fun _ (f : Csp.field_spec) -> wrap_config_value f.default_value)
         ; Schema.field "provenance" ~typ:(Schema.non_null config_provenance_typ) ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) -> f.provenance)
+        ; Schema.field "valueState" ~typ:(Schema.non_null config_value_state_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (f : Csp.field_spec) -> f.value_state)
         ; Schema.field "reloadScope" ~typ:(Schema.non_null config_reload_scope_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) -> f.reload_scope)

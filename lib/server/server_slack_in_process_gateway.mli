@@ -43,9 +43,10 @@
     arriving while the keeper is in flight is enqueued with the leaf-owned
     Slack delivery source for deferred delivery, not dropped. *)
 
-val default_trigger_policy : Slack_gateway_state.trigger_policy
-(** Policy used when none is configured (empty/unset): the quiet,
-    mention-triggered baseline ([Mention_or_thread]). *)
+val default_trigger_policy : unit -> Slack_gateway_state.trigger_policy
+(** Policy used when none is configured (empty/unset): the value this build's
+    config/runtime.toml holds. Raises {!Env_config_core.Config_error} when
+    that value does not parse, which is a broken build. *)
 
 type trigger_policy_toml_load =
   | Runtime_toml_missing

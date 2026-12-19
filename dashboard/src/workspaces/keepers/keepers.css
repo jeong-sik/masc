@@ -21,8 +21,7 @@
   }
 
   [data-keeper-pane="list"] .kp-stage,
-  [data-keeper-pane="detail"] .kp-roster,
-  [data-keeper-pane="detail"] > .kgb-bar {
+  [data-keeper-pane="detail"] .kp-roster {
     display: none;
   }
 
@@ -1057,6 +1056,29 @@
   touch-action: manipulation;
 }
 
+/* Above a phone conversation the header is one row: health, the running turn, the status menu and
+   a way to stop the turn. The name is in the bar above; Ctx is beside the composer. */
+.kp-hero[data-compact="true"] {
+  gap: 0;
+  padding-block: 0;
+}
+
+.kp-hero[data-compact="true"] :is(.kp-hero-portrait-ring, .kp-hero-links, .kp-pill[data-ctx]),
+.kp-hero[data-compact="true"] .kp-lifecycle-bar > :not([data-interrupt]) {
+  display: none;
+}
+
+.kp-hero[data-compact="true"] .kp-hero-top.kp-hero-columns {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.kp-hero[data-compact="true"] .kp-pill-row {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
 .kp-tab {
   padding: var(--sp-2) var(--sp-3);
   border: none;
@@ -1807,6 +1829,13 @@ details[open] > .kp-sub-summary::before {
   font-style: italic;
 }
 
+.kp-tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
 .kp-block-subbar {
   display: flex;
   flex-wrap: wrap;
@@ -2328,6 +2357,128 @@ details[open] > .kp-sub-summary::before {
   .kp-chat-main:has(.kp-queue-rows .kp-queue-row) > .kp-composer {
     position: static;
   }
+}
+
+/* A phone conversation: the message list is the one thing that scrolls, and
+   the composer is a single row under it: attach, the growing field, send.
+   Rows the composer adds (turn progress, attachments) sit above that row. */
+/* The history's first row, the toolbar, brings its own space, so the history starts at its top
+   edge and a section bar that sticks there hides everything scrolled under it. */
+.ap-shell[data-mobile="true"] .kp-chat-list {
+  padding-top: 0;
+}
+
+/* The first row of the history on a phone: quiet, and each control a full touch target. */
+.ap-shell[data-mobile="true"] .kp-chat-list > .kp-chat-toolbar {
+  justify-content: center;
+  padding-block: var(--sp-2);
+  border-bottom: none;
+  background: transparent;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list > .kp-chat-toolbar .btn-ghost {
+  height: auto;
+  min-height: var(--mobile-touch-target-min);
+}
+
+/* A phone reads a tool call by tapping it open: every row and control it taps is a full touch
+   target, and an opened section reads in the history's one scroll, not in a box of its own. */
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group-summary, .kp-block-summary, .kp-sub-summary),
+.ap-shell[data-mobile="true"] .kp-waiting-strip > .kp-activity-group-summary,
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-toggle-btn,
+.ap-shell[data-mobile="true"] .kp-chat-list .spv-collapsed-preview,
+.ap-shell[data-mobile="true"] .kp-scroll-bottom-btn {
+  min-height: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-toggle-btn {
+  height: auto;
+  min-width: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-pre {
+  max-height: none;
+}
+
+/* While a long section is read, its bar (copy, fold) stays at the top of the history. The card
+   clips instead of hiding its overflow, so it does not become the scroller the bar sticks to. */
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-card {
+  overflow-x: clip;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-1);
+}
+
+/* A late or failed read is one row a phone can read past: the words, then the retry. */
+.ap-shell[data-mobile="true"] .kp-stage > .kp-read-notices {
+  margin: 0;
+  gap: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-stage > .kp-read-notices .kp-read-notice {
+  flex-wrap: nowrap;
+  padding: 0 0 0 var(--sp-3);
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer {
+  position: static;
+  flex-flow: row wrap;
+  align-items: flex-end;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .kp-composer > * {
+  flex: 1 1 100%;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-footer {
+  display: contents;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-meta,
+.ap-shell[data-mobile="true"] .kp-composer-actions {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: var(--sp-1);
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-meta {
+  order: 1;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer .kp-textarea {
+  order: 2;
+  flex: 1 1 0;
+  min-height: var(--mobile-touch-target-min);
+  max-height: 40dvh;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: calc(var(--mobile-touch-target-min) / 2);
+  resize: none;
+  field-sizing: content;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-actions {
+  order: 3;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-send {
+  order: 1;
+}
+
+.kp-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--mobile-touch-target-min);
+  padding: 0;
+  border-radius: 50%;
 }
 
 .kp-ctx-ring {

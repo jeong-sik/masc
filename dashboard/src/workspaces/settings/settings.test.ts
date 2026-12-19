@@ -9,7 +9,7 @@ import {
 } from '../../core'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import { navigate, resetRouterForTests } from '../../routes/router'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs } from '../../lib/user-prefs'
 import {
@@ -17,8 +17,9 @@ import {
   SettingsWorkspace,
   type WorkspaceInspectPayload,
 } from './index'
-import { matchCanonicalCategoryId } from './types'
+import { sectionOfServerCategory } from './types'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -38,7 +39,7 @@ const SAMPLE_SCHEMA = {
   file_sha256: 'sha256-initial-11111111',
   categories: [
     {
-      id: 'general',
+      id: 'observability_ops',
       title: 'General & UI',
       field_count: 1,
       fields: [{
@@ -47,8 +48,9 @@ const SAMPLE_SCHEMA = {
         full_key: 'server.log_level',
         type: 'enum',
         current_value: 'info',
-        default_value: 'info',
+        default_value: 'warn',
         provenance: 'project',
+        value_state: 'written_unlike_shipped',
         reload_scope: 'hot_reload',
         secret: false,
         writable: true,
@@ -57,7 +59,7 @@ const SAMPLE_SCHEMA = {
       }],
     },
     {
-      id: 'providers',
+      id: 'runtime_providers',
       title: 'Providers & Models',
       field_count: 1,
       fields: [{
@@ -68,6 +70,7 @@ const SAMPLE_SCHEMA = {
         current_value: 'sk-redacted',
         default_value: null,
         provenance: 'env_override',
+        value_state: 'inherited',
         reload_scope: 'restart_required',
         secret: true,
         writable: true,
@@ -86,7 +89,8 @@ describe('workspaces/settings', () => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    resetRouterForTests('/settings')
+    // Category pages are tested from General; the summary test opens /settings itself.
+    resetRouterForTests('/settings?section=general')
     resetShellStateForTests()
     resourceCache.clearAll()
     delete document.documentElement.dataset.theme
@@ -107,7 +111,7 @@ describe('workspaces/settings', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders all 7 TUI categories, Appearance dark/light + static High-Contrast toggles, and executes safe CAS dry_run -> Apply Patch flow', async () => {
+  it('renders all 7 TUI categories, Appearance dark/light + static High-Contrast toggles, and saves through the CAS dry_run preview', async () => {
     const patchBodies: Record<string, unknown>[] = []
     let finishApply!: () => void
     const applying = new Promise<void>((done) => { finishApply = done })
@@ -198,13 +202,18 @@ describe('workspaces/settings', () => {
     expect(document.documentElement.dataset.contrast).toBe('high')
     expect(activeContrast.value).toBe('high')
 
-    // Stage local edit on server.log_level -> Preview Diff (dry_run: true)
+    // Nothing is unsaved yet, so the save bar is not drawn.
+    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+
+    // Stage local edit on server.log_level -> preview (dry_run: true)
     selectEl.value = 'debug'
     selectEl.dispatchEvent(new Event('change', { bubbles: true }))
     await flushUi(20)
 
-    const previewBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Preview Diff (1)'),
+    const saveBar = container.querySelector('[data-testid="settings-save-bar"]')!
+    expect(saveBar.textContent).toContain('저장하지 않은 변경 1개')
+    const previewBtn = Array.from(saveBar.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('바뀌는 것 보기'),
     ) as HTMLButtonElement
     expect(previewBtn.disabled).toBe(false)
     previewBtn.focus()
@@ -215,15 +224,21 @@ describe('workspaces/settings', () => {
     expect(patchBodies[0]!.dry_run).toBe(true)
     expect(patchBodies[0]!.expected_sha256).toBe('sha256-initial-11111111')
 
-    // Verify unified diff & reload_scope honesty notice rendered
+    // The preview leads with the value before and after, and keeps the file
+    // diff folded underneath.
+    const card = container.querySelector('[data-testid="settings-change-cards"] [data-change-key="server.log_level"]')!
+    expect(card.querySelector('.set-change-before')!.textContent).toBe('info')
+    expect(card.querySelector('.set-change-after')!.textContent?.trim()).toBe('debug')
+    expect(card.textContent).toContain('바로 반영')
+    expect(container.querySelector('.set-diff-details')!.hasAttribute('open')).toBe(false)
     expect(container.querySelector('[data-testid="settings-unified-diff"]')!.textContent).toContain('+log_level = "debug"')
     expect(container.querySelector('[data-testid="settings-reload-scope-notice"]')!.className).toContain('set-reload-notice--warn')
 
     expect(document.activeElement).toBe(container.querySelector('[data-testid="settings-dry-run-panel"] h2'))
 
-    // Apply Patch (dry_run: false) -> renders snapshot_id receipt
-    const applyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Apply Patch',
+    // Save (dry_run: false) -> renders snapshot_id receipt
+    const applyBtn = Array.from(container.querySelectorAll('[data-testid="settings-dry-run-panel"] button')).find((b) =>
+      b.textContent?.trim() === '저장',
     ) as HTMLButtonElement
     const generationBeforeApply = runtimeTomlSourceGeneration.peek()
     applyBtn.focus()
@@ -240,7 +255,7 @@ describe('workspaces/settings', () => {
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(exports).toBe(0)
     expect(selectEl.disabled).toBe(true)
-    expect(container.querySelector<HTMLButtonElement>('.set-unstage-all')!.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="settings-save-bar"] .btn-ghost')!.disabled).toBe(true)
     fireEvent.input(search, { target: { value: '' } })
     finishApply()
     await vi.waitFor(() => expect(during.disabled).toBe(false))
@@ -312,11 +327,12 @@ describe('workspaces/settings', () => {
     })
     expect(input.value).toBe('8935')
     expect(container.querySelector('[data-field-key="server.broken"] input')).toBeNull()
-    const preview = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Preview Diff'))!
     input.value = ''
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await vi.waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'))
     expect(input.value).toBe('')
+    const preview = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button')]
+      .find((b) => b.textContent?.includes('바뀌는 것 보기'))!
     expect(preview.disabled).toBe(true)
     expect(patchBodies).toHaveLength(0)
 
@@ -368,8 +384,8 @@ describe('workspaces/settings', () => {
     selectEl.dispatchEvent(new Event('change', { bubbles: true }))
     await flushUi(15)
 
-    const previewBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Preview Diff (1)'),
+    const previewBtn = Array.from(container.querySelectorAll('[data-testid="settings-save-bar"] button')).find((b) =>
+      b.textContent?.includes('바뀌는 것 보기'),
     ) as HTMLButtonElement
     previewBtn.click()
     await flushUi(40)
@@ -409,20 +425,212 @@ describe('workspaces/settings', () => {
     })
   })
 
-  it('matches canonical settings categories without bare "ui" substring false positives', () => {
-    expect(matchCanonicalCategoryId({ id: 'general', title: 'General & UI', field_count: 0, fields: [] })).toBe('general')
-    expect(matchCanonicalCategoryId({ id: 'appearance', title: 'UI Preferences', field_count: 0, fields: [] })).toBe('general')
-    expect(matchCanonicalCategoryId({ id: 'build_release', title: 'Build & Quick Guide', field_count: 0, fields: [] })).toBe('build_release')
-    expect(matchCanonicalCategoryId({ id: 'suite_req', title: 'Required Suite Equipment', field_count: 0, fields: [] })).toBe('suite_req')
-    expect(matchCanonicalCategoryId({ id: 'board_memory_candle', title: 'Board, Memory & Candle', field_count: 0, fields: [] })).toBe('board_memory_candle')
-    // All 7 closed server category IDs map deterministically regardless of localized title text
-    expect(matchCanonicalCategoryId({ id: 'observability_ops', title: '관측', field_count: 0, fields: [] })).toBe('general')
-    expect(matchCanonicalCategoryId({ id: 'runtime_providers', title: '공급자', field_count: 0, fields: [] })).toBe('providers')
-    expect(matchCanonicalCategoryId({ id: 'routing_failover', title: '라우팅', field_count: 0, fields: [] })).toBe('routing')
-    expect(matchCanonicalCategoryId({ id: 'keepers_autonomy', title: '키퍼', field_count: 0, fields: [] })).toBe('keepers')
-    expect(matchCanonicalCategoryId({ id: 'sandbox_infra', title: '샌드박스', field_count: 0, fields: [] })).toBe('sandbox')
-    expect(matchCanonicalCategoryId({ id: 'economy_connectors', title: '연동', field_count: 0, fields: [] })).toBe('voice')
-    expect(matchCanonicalCategoryId({ id: 'memory_knowledge', title: '메모리', field_count: 0, fields: [] })).toBe('board_memory_candle')
+  it('opens the section the server category names, and keeps any other category as its own', () => {
+    const category = (id: string) => ({ id, title: id, field_count: 0, fields: [] })
+    expect(sectionOfServerCategory(category('observability_ops'))).toBe('general')
+    expect(sectionOfServerCategory(category('runtime_providers'))).toBe('providers')
+    expect(sectionOfServerCategory(category('routing_failover'))).toBe('routing')
+    expect(sectionOfServerCategory(category('keepers_autonomy'))).toBe('keepers')
+    expect(sectionOfServerCategory(category('sandbox_infra'))).toBe('sandbox')
+    expect(sectionOfServerCategory(category('economy_connectors'))).toBe('voice')
+    expect(sectionOfServerCategory(category('memory_knowledge'))).toBe('board_memory_candle')
+    // A title is never read: an id the server does not send keeps its own section.
+    expect(sectionOfServerCategory({ id: 'appearance', title: 'UI Preferences', field_count: 0, fields: [] })).toBe('appearance')
+  })
+
+  // The sidebar counts only values that differ from this build's defaults,
+  // and a category page opens those first. Untouched and empty optional
+  // fields stay folded and are not drawn until their group opens.
+  it('counts the fields that differ from the defaults and folds the rest', async () => {
+    const field = (fullKey: string, provenance: string, valueState: string) => ({
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+      key: fullKey.split('.')[1]!,
+      full_key: fullKey,
+      label: fullKey,
+      provenance,
+      value_state: valueState,
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1,
+          data: {
+            ...SAMPLE_SCHEMA,
+            categories: [
+              {
+                id: 'observability_ops',
+                title: 'General & UI',
+                field_count: 5,
+                fields: [
+                  field('server.log_level', 'project', 'written_unlike_shipped'),
+                  field('server.token', 'env_override', 'inherited'),
+                  field('server.port', 'default', 'inherited'),
+                  field('server.host', 'project', 'written_as_shipped'),
+                  field('server.extra', 'default', 'optional_unset'),
+                ],
+              },
+              {
+                id: 'runtime_providers',
+                title: 'Providers & Models',
+                field_count: 1,
+                fields: [field('providers.mode', 'default', 'inherited')],
+              },
+            ],
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-field-key="server.log_level"]')).not.toBeNull()
+    }, { timeout: 3000 })
+
+    const navCount = (label: string) => {
+      const button = Array.from(container.querySelectorAll('nav button'))
+        .find((b) => b.getAttribute('title') === label)
+      return button?.querySelector('.set-nav-count .sr-only')?.textContent ?? null
+    }
+    expect(navCount(SETTINGS_CATEGORY_COPY.general.en)).toBe('기본값과 다른 값 2개')
+    expect(navCount(SETTINGS_CATEGORY_COPY.providers.en)).toBeNull()
+
+    expect(container.querySelector('[data-field-key="server.token"]')).not.toBeNull()
+    for (const folded of ['server.port', 'server.host', 'server.extra']) {
+      expect(container.querySelector(`[data-field-key="${folded}"]`)).toBeNull()
+    }
+    const asDefault = container.querySelector('[data-testid="settings-group-as_default"] button')!
+    expect(asDefault.getAttribute('aria-expanded')).toBe('false')
+    expect(asDefault.querySelector('.set-field-group-count')!.textContent).toBe('2')
+
+    fireEvent.click(asDefault)
+    expect(container.querySelector('[data-field-key="server.port"]')).not.toBeNull()
+    expect(container.querySelector('[data-field-key="server.host"]')).not.toBeNull()
+    expect(container.querySelector('[data-field-key="server.extra"]')).toBeNull()
+
+    // A group opened on one category stays folded on another.
+    const providersNav = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button'))
+      .find((b) => b.getAttribute('title') === SETTINGS_CATEGORY_COPY.providers.en)!
+    fireEvent.click(providersNav)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="settings-group-as_default"] button')!.getAttribute('aria-expanded')).toBe('false')
+    })
+    expect(container.querySelector('[data-field-key="providers.mode"]')).toBeNull()
+  })
+
+  // The runtime settings open on a summary: what differs from the defaults,
+  // each lane's candidates, and when a save applies. A changed value opens
+  // on its own page with focus on its control, or on the field list when
+  // the control is read-only.
+  it('opens on a summary of changed values, lanes and reload timing', async () => {
+    resetRouterForTests('/settings')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1,
+          data: {
+            ...SAMPLE_SCHEMA,
+            categories: [{
+              id: 'observability_ops',
+              title: 'General & UI',
+              field_count: 2,
+              fields: [
+                {
+                  ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+                  current_value: 'debug',
+                  default_value: 'info',
+                  provenance: 'project',
+                  value_state: 'written_unlike_shipped',
+                },
+                { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, key: 'port', full_key: 'server.port', value_state: 'inherited' },
+                {
+                  ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+                  key: 'token',
+                  full_key: 'server.token',
+                  provenance: 'env_override',
+                  value_state: 'inherited',
+                  writable: false,
+                },
+              ],
+            }],
+          },
+        })
+      }
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
+          default_route: 'coding',
+          lanes: [
+            { id: 'coding', declared: true, runtime_ids: ['zai.glm', 'openai.gpt'] },
+            { id: 'review', declared: true, runtime_ids: ['anthropic.claude', 'zai.glm'], order: 'spread_by_keeper' },
+          ],
+          assignments: [
+            { keeper: 'a', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'coding' } },
+            { keeper: 'b', assignment_source: 'default', resolved: { kind: 'lane', id: 'coding' } },
+          ],
+        }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    function RoutedSettings() {
+      return html`<${RoutedScreen} screen=${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+    }
+    render(html`<${RoutedSettings} />`, { container })
+    const changed = await vi.waitFor(() => {
+      const list = container.querySelector('[data-testid="settings-summary-changed"]')
+      expect(list).not.toBeNull()
+      return list!
+    }, { timeout: 3000 })
+    expect(container.querySelector('nav [aria-current="page"]')?.textContent).toContain('요약')
+    const card = changed.querySelector('[data-change-key="server.log_level"]')!
+    // A screen reader hears which side is the default.
+    expect(card.querySelector('.set-change-before')?.textContent).toBe('기본값 info')
+    expect(card.querySelector('.set-change-after')?.textContent).toBe('debug')
+    expect(changed.querySelector('[data-change-key="server.port"]')).toBeNull()
+    expect(changed.querySelector('[data-change-key="server.token"] .set-pill--env')).not.toBeNull()
+    // The summary draws no field editor.
+    expect(container.querySelector('[data-field-key]')).toBeNull()
+
+    const lanes = await vi.waitFor(() => {
+      const list = container.querySelector('[data-testid="settings-summary-lanes"]')
+      expect(list).not.toBeNull()
+      return list!
+    }, { timeout: 3000 })
+    const coding = lanes.querySelector('[data-lane="coding"]')!
+    expect(coding.textContent).toContain('기본')
+    expect(coding.textContent).toContain('Keeper 2')
+    expect([...coding.querySelectorAll('ol .set-route-runtime')].map((node) => node.textContent))
+      .toEqual(['zai.glm', 'openai.gpt'])
+    // A spread lane starts each Keeper elsewhere, so it is a set, not a chain.
+    const review = lanes.querySelector('[data-lane="review"]')!
+    expect(review.querySelector('ol')).toBeNull()
+    expect(review.textContent).toContain('Keeper 마다 다른 후보부터 시작합니다')
+    expect(container.querySelectorAll('.set-reload-legend-item')).toHaveLength(3)
+
+    fireEvent.click(card.querySelector('button')!)
+    expect(currentRoute.value.query).toEqual({ section: 'general' })
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(container.querySelector('[data-field-key="server.log_level"] select'))
+    }, { timeout: 3000 })
+
+    navigate('/settings')
+    const tokenCard = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('[data-change-key="server.token"] button')
+      expect(button).not.toBeNull()
+      return button!
+    }, { timeout: 3000 })
+    fireEvent.click(tokenCard)
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(container.querySelector('.set-field-groups'))
+    }, { timeout: 3000 })
   })
 
   it('renders Export World Config for admin sessions and skips all schema reads for non-admin sessions', async () => {

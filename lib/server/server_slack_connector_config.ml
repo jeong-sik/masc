@@ -9,9 +9,21 @@ let error_to_string = function
   | Invalid_enabled path -> "slack.enabled must be a boolean in " ^ path
 ;;
 
+(* [slack.enabled] that the workspace file leaves out, or a workspace without
+   the file, reads the value this build's config/runtime.toml holds. *)
+let state_of_doc ~path doc_opt =
+  match
+    Server_connector_credentials.resolve_enabled_flag ~path
+      ~namespace:Runtime_toml_namespace.Slack doc_opt
+  with
+  | Ok true -> Ok Env_config_slack.Enabled
+  | Ok false -> Ok Env_config_slack.Disabled
+  | Error _ -> Error (Invalid_enabled path)
+;;
+
 let load ~path =
   match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Env_config_slack.Enabled
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> state_of_doc ~path None
   | exception Unix.Unix_error _ -> Error (Unreadable path)
   | _ ->
     (match Safe_ops.read_file_safe path with
@@ -19,12 +31,7 @@ let load ~path =
      | Ok contents ->
        (match Otoml.Parser.from_string_result contents with
         | Error _ -> Error (Invalid_toml path)
-        | Ok toml ->
-          (match Field_resolution.resolve_bool toml [ Runtime_toml_namespace.(key Slack); "enabled" ] with
-           | Field_resolution.Missing | Field_resolution.Present true ->
-             Ok Env_config_slack.Enabled
-           | Field_resolution.Present false -> Ok Env_config_slack.Disabled
-           | Field_resolution.Type_mismatch _ -> Error (Invalid_enabled path))))
+        | Ok toml -> state_of_doc ~path (Some toml)))
 ;;
 
 let configure ~config_root =

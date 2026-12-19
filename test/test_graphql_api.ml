@@ -2645,7 +2645,11 @@ let runtime_resolved_toml =
    default = \"rr_claude.sonnet\"\n\
    \n\
    [runtime.assignments]\n\
-   assigned = \"rr_codex.sol\"\n"
+   assigned = \"rr_codex.sol\"\n\
+   \n\
+   [runtime.lanes.spread]\n\
+   candidates = [\"rr_claude.sonnet\", \"rr_codex.sol\"]\n\
+   order = \"spread_by_keeper\"\n"
 
 let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -2707,7 +2711,7 @@ let test_runtime_resolved_query () =
                 quotaRest { cause resetStated until }
                 failedAttempt { notedAt failure recordedBy }
               }
-              lanes { laneId runtimeIds declared }
+              lanes { laneId runtimeIds declared order }
               media { visionReader imageGenerator }
               exactLanes {
                 __typename
@@ -2871,6 +2875,25 @@ let test_runtime_resolved_query () =
       Alcotest.(check bool) "the assignment's lane is listed" true
         (List.exists
            (fun l -> l |> member "runtimeIds" |> to_list |> List.map to_string = [ "rr_codex.sol" ])
+           lanes);
+      Alcotest.(check (list (pair string string)))
+        "each lane names the order the view walks it in"
+        (List.map
+           (fun (l : Masc.Runtime_resolved_view.lane) ->
+             ( l.lane_id
+             , match l.order with
+               | Masc.Runtime_resolved_view.Fixed -> "FIXED"
+               | Masc.Runtime_resolved_view.Spread_by_keeper -> "SPREAD_BY_KEEPER" ))
+           view.lanes)
+        (List.map
+           (fun l -> (l |> member "laneId" |> to_string, l |> member "order" |> to_string))
+           lanes);
+      Alcotest.(check (option string)) "the spread lane is spread" (Some "SPREAD_BY_KEEPER")
+        (List.find_map
+           (fun l ->
+             if String.equal (l |> member "laneId" |> to_string) "spread"
+             then Some (l |> member "order" |> to_string)
+             else None)
            lanes))
 
 let test_world_memory_query () =

@@ -5,8 +5,8 @@
  * - Closed language union (`'ko' | 'en'`).
  * - Strict language parser (`parseUiLang` returns `null` for unknown codes).
  * - Closed key tables for workspaces, settings categories, common actions,
- *   feedback states, reload scopes, diff statuses, and the 15 closed
- *   `Prompt_block_id` labels.
+ *   feedback states, reload scopes, diff statuses, running-turn activities,
+ *   Task states, and the 16 closed `Prompt_block_id` labels.
  */
 
 import { signal } from '@preact/signals-react'
@@ -108,6 +108,7 @@ export const COMMON_COPY = Object.freeze({
   applyPatch: { ko: '패치 적용', en: 'Apply Patch' },
   exportWorldConfig: { ko: '월드 설정 내보내기', en: 'Export World Config' },
   readOnly: { ko: '읽기 전용', en: 'Read-only' },
+  paused: { ko: '일시정지', en: 'Paused' },
   secret: { ko: '비밀', en: 'Secret' },
   splitHandleHint: {
     ko: '드래그 또는 방향키로 조절, 더블클릭/Enter로 기본값 복원',
@@ -160,6 +161,31 @@ export const DIFF_STATUS_COPY = Object.freeze({
 } as const satisfies Record<string, BilingualCopy>)
 
 export type DiffStatusKey = keyof typeof DIFF_STATUS_COPY
+
+/** What a running turn is doing. The Keeper chat, the roster line and
+ *  Quotas · 지금 say the same state with the same word. Those lines are
+ *  written in Korean, so they read `.ko` and stay in one language whatever
+ *  the UI language is. */
+export const TURN_ACTIVITY_COPY = Object.freeze({
+  preparing: { ko: '준비 중', en: 'Preparing' },
+  waiting: { ko: '응답 대기 중', en: 'Awaiting response' },
+  streaming: { ko: '응답 받는 중', en: 'Receiving response' },
+  tool: { ko: '도구 실행 중', en: 'Running tool' },
+  failed: { ko: '시도 실패', en: 'Attempt failed' },
+} as const satisfies Record<string, BilingualCopy>)
+
+/** A Task's state, for Work and the Keeper connector timeline. The keys are
+ *  the server's `TaskStatus` words, so a new state fails the type check where
+ *  a caller indexes the table. Work and the timeline are written in Korean and
+ *  read `.ko`. */
+export const TASK_STATUS_COPY = Object.freeze({
+  Todo: { ko: '시작 전', en: 'To do' },
+  Claimed: { ko: '배정', en: 'Claimed' },
+  InProgress: { ko: '진행 중', en: 'In progress' },
+  AwaitingVerification: { ko: '검증 대기', en: 'Awaiting verification' },
+  Done: { ko: '완료', en: 'Done' },
+  Cancelled: { ko: '취소됨', en: 'Cancelled' },
+} as const satisfies Record<string, BilingualCopy>)
 
 export const RELOAD_SCOPE_COPY = Object.freeze({
   hot_reload: {

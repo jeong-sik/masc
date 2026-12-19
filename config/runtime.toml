@@ -1863,11 +1863,25 @@ candidates = [
 # Per-keeper routing belongs in <base>/.masc/config/runtime.toml.
 
 # Connectors: trigger_policy in {"mention_or_thread", "mention_only", "all", "user_only:<id>"}.
+# enabled = false keeps a connector from starting. A workspace file that leaves
+# a key out reads the value here.
 [discord]
+enabled = true
 trigger_policy = "mention_or_thread"
 
 [slack]
+enabled = true
 trigger_policy = "mention_or_thread"
+# The polling lane is a fallback for workspaces without Socket Mode. It reads
+# channel history every poll_interval_sec seconds (60 or more).
+poll_enabled = false
+poll_interval_sec = 900
+
+[telegram]
+enabled = true
+
+[imessage]
+enabled = true
 
 [slack_socket]
 # Seconds between WebSocket Pings on each Slack Socket Mode connection, more

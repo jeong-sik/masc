@@ -32,8 +32,9 @@ val is_enabled : unit -> bool
 
 val configure_connector : connector_state -> unit
 (** Installed from the resolved [runtime.toml] during server bootstrap, before
-    the gateway starts, and updated live on hot-toggle. Missing [discord.enabled]
-    preserves [Enabled]. *)
+    the gateway starts, and updated live on hot-toggle. A workspace file
+    without [discord.enabled] takes the value this build's config/runtime.toml
+    holds. *)
 
 val unavailable_reason : unit -> string option
 (** Operator-facing configuration reason, without credential values. *)

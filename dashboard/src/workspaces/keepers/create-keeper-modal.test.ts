@@ -13,8 +13,8 @@ vi.mock('../../api/config-schema', async (importOriginal) => ({
 
 function field(table: string, key: string, kind: ConfigFieldSpec['kind'], defaultValue: unknown): ConfigFieldSpec {
   return {
-    table, key, full_key: `${table}.${key}`, kind, default_value: defaultValue,
-    current_value: defaultValue, provenance: 'default', reload_scope: 'next_turn',
+    table, key, full_key: `${table}.${key}`, env: null, kind, default_value: defaultValue,
+    current_value: defaultValue, provenance: 'default', value_state: 'inherited', reload_scope: 'next_turn',
     secret: false, writable: true, description: 'server description',
   }
 }

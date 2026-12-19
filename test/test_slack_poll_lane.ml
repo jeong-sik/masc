@@ -331,10 +331,12 @@ poll_enabled = false
 poll_enabled = true
 |})
     (fun path ->
-      (* No interval: the documented 900-second default. *)
+      (* No interval: the value this build's config/runtime.toml holds. *)
       match Poll.load_poll_config ~path with
       | Ok (Poll.Poll_enabled { Poll.interval_sec }) ->
-        check bool "default interval" (interval_sec = 900.0) true
+        check bool "shipped interval"
+          (interval_sec = Float.of_int (Shipped_runtime_toml.int "slack.poll_interval_sec"))
+          true
       | _ -> failwith "expected enabled with default interval");
   with_temp_toml
     (Some {| [slack]
@@ -354,12 +356,22 @@ poll_enabled = "yes"
       match Poll.load_poll_config ~path with
       | Error (Poll.Poll_enabled_not_bool _) -> ()
       | _ -> failwith "expected not-bool error");
+  (* A file without the key, and no file at all, both read this build's
+     config/runtime.toml. *)
+  let shipped_label =
+    if Shipped_runtime_toml.bool "slack.poll_enabled" then "enabled" else "disabled"
+  in
+  let check_shipped name path =
+    match Poll.load_poll_config ~path with
+    | Ok loaded -> check string name shipped_label (config_case_label loaded)
+    | Error e -> failwith (name ^ ": " ^ Poll.poll_config_error_to_string e)
+  in
+  with_temp_toml (Some {| [slack]
+enabled = true
+|}) (check_shipped "key left out");
   with_temp_toml None (fun path ->
-      (* Missing file: the lane is off, same as an absent key. *)
       Sys.remove path;
-      match Poll.load_poll_config ~path with
-      | Ok Poll.Poll_disabled -> ()
-      | _ -> failwith "expected disabled for missing file")
+      check_shipped "missing file" path)
 ;;
 
 (* ---------------------------------------------------------------- *)

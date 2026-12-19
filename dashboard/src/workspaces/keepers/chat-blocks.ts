@@ -16,6 +16,7 @@ import type { KeeperChatTranscriptSlot } from '../../keeper-delivery-provenance'
 import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
+import { TURN_ACTIVITY_COPY } from '../../lib/copy'
 import type { ChatToolBlock, ChatTranscriptEntry, TurnActivity } from './types'
 
 export type ThinkingViewMode = 'hidden' | 'collapsed' | 'expanded'
@@ -1125,15 +1126,15 @@ export function formatTurnActivityLabel(activity: TurnActivity | undefined): {
     case undefined:
       return { label: '진행 중', tone: 'info' }
     case 'preparing':
-      return { label: '준비 중', tone: 'info' }
+      return { label: TURN_ACTIVITY_COPY.preparing.ko, tone: 'info' }
     case 'waiting':
-      return { label: '응답 대기 중', tone: 'warn' }
+      return { label: TURN_ACTIVITY_COPY.waiting.ko, tone: 'warn' }
     case 'streaming':
-      return { label: '스트리밍 중', tone: 'brass' }
+      return { label: TURN_ACTIVITY_COPY.streaming.ko, tone: 'brass' }
     case 'tool':
-      return { label: '도구 실행 중', tone: 'info' }
+      return { label: TURN_ACTIVITY_COPY.tool.ko, tone: 'info' }
     case 'failed':
-      return { label: '시도 실패', tone: 'bad' }
+      return { label: TURN_ACTIVITY_COPY.failed.ko, tone: 'bad' }
   }
 }
 

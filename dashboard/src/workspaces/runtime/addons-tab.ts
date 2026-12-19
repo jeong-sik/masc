@@ -1704,6 +1704,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 defaultMasterWidth=${560}
                 maxMasterWidth=${1100}
                 selectionKey=${selectedModule?.id ?? selectedPastKey ?? WHOLE_RACK_KEY}
+                detailWithoutPick=${true}
                 onDetailVisibilityChange=${setDetailVisible}
                 linkedKey=${props.entityId ?? null}
                 linkRequest=${linkRequest}

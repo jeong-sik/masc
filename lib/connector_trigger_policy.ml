@@ -8,7 +8,7 @@ module type CONNECTOR = sig
 
   val table : string
   val parse : string -> (policy, string) result
-  val default : policy
+  val default : unit -> policy
 end
 
 module Make (C : CONNECTOR) = struct
@@ -60,6 +60,6 @@ module Make (C : CONNECTOR) = struct
     match load_from_toml ~path:toml_path with
     | Error _ as error -> error
     | Ok (Trigger_policy_loaded policy) -> Ok policy
-    | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok C.default
+    | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok (C.default ())
   ;;
 end

@@ -310,6 +310,137 @@ let test_quoted_model_entity_meta_roundtrip () =
            Option.map Wc.entity_group_to_string m.entity_group)))
 ;;
 
+(* Each runtime field says whether the workspace file writes it, and whether
+   the written value is the one this build's config/runtime.toml holds. A
+   table written inline with its keys in another order is the same value as
+   the shipped [[...]] blocks. A provider's optional keys come as optional
+   slots, not as empty values. *)
+let test_runtime_fields_report_their_value_state () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    write_file_raw
+      (Filename.concat base_path ".masc/config/runtime.toml")
+      "[heartbeat]\n\
+       interval_sec = 300\n\
+       [discord]\n\
+       trigger_policy = \"mention_only\"\n\
+       [skills]\n\
+       sources = [\n\
+       { path = \".masc/skills\", access = \"read-write\", id = \"project-masc\", anchor = \"base-path\" },\n\
+       { path = \".agents/skills\", access = \"read-write\", id = \"project-agents\", anchor = \"base-path\" },\n\
+       { path = \".masc/skills\", access = \"read-write\", id = \"user-masc\", anchor = \"user-home\" },\n\
+       { path = \".agents/skills\", access = \"read-write\", id = \"user-agents\", anchor = \"user-home\" },\n\
+       ]\n\
+       [providers.workspace_only]\n\
+       display-name = \"Workspace only\"\n";
+    let schema =
+      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+      |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+    in
+    let open Yojson.Safe.Util in
+    let fields =
+      schema |> member "data" |> member "categories" |> to_list
+      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+    in
+    let string_member name field = field |> member name |> to_string in
+    let state_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (string_member "value_state")
+    in
+    Alcotest.(check (option string))
+      "a value written as this build ships it"
+      (Some "written_as_shipped")
+      (state_of "heartbeat.interval_sec");
+    Alcotest.(check (option string))
+      "the shipped [[skills.sources]] written inline with keys reordered"
+      (Some "written_as_shipped")
+      (state_of "skills.sources");
+    Alcotest.(check (option string))
+      "a value written differently from this build"
+      (Some "written_unlike_shipped")
+      (state_of "discord.trigger_policy");
+    Alcotest.(check (option string))
+      "a registry key the file does not write"
+      (Some "inherited")
+      (state_of "turn.lane_admission_wait_budget_sec");
+    (* Which side wins when both the environment and the file can set a field,
+       so the save preview can say whether saving changes what the server uses. *)
+    let precedence_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (fun field -> field |> member "env_precedence" |> to_string_option)
+    in
+    Alcotest.(check (option (option string)))
+      "a registry key that reads its variable: the variable wins over the file"
+      (Some (Some "env_over_file"))
+      (precedence_of "heartbeat.interval_sec");
+    Alcotest.(check (option (option string)))
+      "a registry key that never reads a variable has none"
+      (Some None)
+      (precedence_of "turn.lane_admission_wait_budget_sec");
+    Alcotest.(check (option (option string)))
+      "an iMessage key the file writes wins over its environment variable"
+      (Some (Some "file_over_env"))
+      (precedence_of "imessage.reply_mode");
+    let provider_states =
+      List.filter
+        (fun field -> String.equal (string_member "table" field) "providers.workspace_only")
+        fields
+      |> List.map (fun field -> string_member "key" field, string_member "value_state" field)
+    in
+    Alcotest.(check (option string))
+      "a provider key this build ships no value for"
+      (Some "written_unshipped")
+      (List.assoc_opt "display-name" provider_states);
+    Alcotest.(check bool)
+      "the provider's optional keys are optional slots"
+      true
+      (List.exists (fun (_, state) -> String.equal state "optional_unset") provider_states))
+;;
+
+(* A connector the workspace turns off differs from this build's default, so
+   the settings screen counts it as changed. The default is the value this
+   build's config/runtime.toml holds, and a connector whose key the workspace
+   leaves out reads that same value. *)
+let test_a_connector_turned_off_differs_from_the_shipped_default () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    write_file_raw
+      (Filename.concat base_path ".masc/config/runtime.toml")
+      "[slack]\nenabled = false\n[telegram]\nenabled = true\n";
+    let schema =
+      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+      |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+    in
+    let open Yojson.Safe.Util in
+    let field_of full_key =
+      schema |> member "data" |> member "categories" |> to_list
+      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+      |> List.find (fun field -> String.equal (field |> member "full_key" |> to_string) full_key)
+    in
+    let state_of full_key = field_of full_key |> member "value_state" |> to_string in
+    Alcotest.(check string)
+      "Slack turned off" "written_unlike_shipped" (state_of "slack.enabled");
+    Alcotest.(check bool)
+      "the default is the shipped value"
+      (Shipped_runtime_toml.bool "slack.enabled")
+      (field_of "slack.enabled" |> member "default_value" |> to_bool);
+    Alcotest.(check string)
+      "Telegram left on as shipped" "written_as_shipped" (state_of "telegram.enabled");
+    Alcotest.(check string)
+      "Discord the file leaves out" "inherited" (state_of "discord.enabled");
+    let runtime_path = Filename.concat base_path ".masc/config/runtime.toml" in
+    match Server_connector_credentials.load_discord_enabled ~path:runtime_path with
+    | Error error ->
+      Alcotest.fail (Server_connector_credentials.connector_config_error_to_string error)
+    | Ok state ->
+      Alcotest.(check bool)
+        "the connector reads the default the schema shows"
+        (field_of "discord.enabled" |> member "default_value" |> to_bool)
+        (match state with
+         | Env_config_discord.Enabled -> true
+         | Env_config_discord.Disabled | Env_config_discord.Invalid_configuration _ -> false))
+;;
+
 (* A Keeper's instructions run to many lines. The server reports the field as
    text, so an editor that keeps line breaks opens it (#55490), and a value
    with line breaks written through the patch endpoint reads back unchanged. *)
@@ -906,6 +1037,14 @@ let () =
             "quoted dotted model table -> Wire_config.decode_config_schema_with_meta"
             `Quick
             test_quoted_model_entity_meta_roundtrip
+        ; Alcotest.test_case
+            "runtime fields report whether the file writes them as shipped"
+            `Quick
+            test_runtime_fields_report_their_value_state
+        ; Alcotest.test_case
+            "a connector turned off differs from the shipped default"
+            `Quick
+            test_a_connector_turned_off_differs_from_the_shipped_default
         ; Alcotest.test_case
             "keeper.instructions keeps its line breaks through save and re-read"
             `Quick

@@ -11,16 +11,19 @@ import tempfile
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+GOAL = "감옥에서 빠져나간다"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
 import events as e  # noqa: E402
+from campaign_folders import Campaigns  # noqa: E402
+from endings import StoppedByOperator, Then  # noqa: E402
 from flow import Flow, Prompts, Refused, SKIPPED, dealt  # noqa: E402
 from narrate import Fits  # noqa: E402
 from projection import rows  # noqa: E402
 from rules import Abilities, Member, abilities_problem, max_hp  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
-from table import Log, Table  # noqa: E402
+from table import Table  # noqa: E402
 from themes import DEFAULT_THEME, THEMES  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
@@ -29,8 +32,7 @@ SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
-OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": [],
-           "ended": False}
+OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": []}
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 
@@ -65,12 +67,12 @@ class Harness:
     def __init__(self, state: Path, party: tuple[Member, ...] = PARTY, fits: Fits = always):
         self.state = state
         self.party = party
-        self.flow = Flow(Log(state), PROMPTS, fits)
+        self.flow = Flow(Campaigns(state), PROMPTS, fits)
 
     def open(self) -> None:
-        outcome = self.flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", self.party, 1.0)
+        outcome = self.flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", self.party, 1.0)
         assert not isinstance(outcome, Refused), outcome
-        self.flow.log.append(list(outcome))
+        self.flow.write(outcome)
 
     def table(self) -> Table:
         table = self.flow.table()
@@ -87,14 +89,14 @@ class Harness:
         outcome = self.flow.declare(seat, intent, ability, 4.0)
         if isinstance(outcome, Refused):
             return outcome
-        self.flow.log.append(list(outcome))
+        self.flow.write(outcome)
         declared = next(line for line in outcome if isinstance(line, e.Declared))
         return declared
 
     def resolve(self, round_no: int | None = None) -> tuple[e.Event, ...] | Refused:
         outcome = self.flow.resolve(5.0, round_no)
         if not isinstance(outcome, Refused):
-            self.flow.log.append(list(outcome))
+            self.flow.write(outcome)
         return outcome
 
 
@@ -132,15 +134,15 @@ class Open(unittest.TestCase):
                  ("a campaign opens in a language", (BRIN,), "premise", " ")]
         for reason, party, premise, language in cases:
             with self.subTest(reason=reason):
-                outcome = Flow(Log(self.state), PROMPTS, always).open("r", premise, language, party, 1.0)
+                outcome = Flow(Campaigns(self.state), PROMPTS, always).open("r", premise, GOAL, Then.STOP, language, party, 1.0)
                 self.assertEqual(outcome, Refused(reason))
-        self.assertFalse((self.state / "trpg-table" / "log.jsonl").exists())
+        self.assertFalse((self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").exists())
 
     def test_a_table_is_opened_once(self):
         table = Harness(self.state)
         table.open()
-        self.assertEqual(table.flow.open("request-2", "premise", "ko", PARTY, 5.0),
-                         Refused("a campaign is already open at this table"))
+        self.assertEqual(table.flow.open("request-2", "premise", GOAL, Then.STOP, "ko", PARTY, 5.0),
+                         Refused("campaign 1 is being played: one campaign at a time"))
 
 
 class Theme(unittest.TestCase):
@@ -151,25 +153,25 @@ class Theme(unittest.TestCase):
 
     def test_a_campaign_is_opened_under_a_theme_it_keeps(self):
         table = Harness(self.state)
-        outcome = table.flow.open("request-1", "premise", "ko", PARTY, 1.0, theme="sea")
+        outcome = table.flow.open("request-1", "premise", GOAL, Then.STOP, "ko", PARTY, 1.0, theme="sea")
         assert not isinstance(outcome, Refused), outcome
-        table.flow.log.append(list(outcome))
+        table.flow.write(outcome)
         first = table.flow.read_events()[0]
         assert isinstance(first, e.CampaignOpened)
         self.assertEqual((first.theme, table.table().theme), ("sea", "sea"))
 
     def test_a_campaign_that_names_no_theme_is_played_under_the_default_one(self):
         table = Harness(self.state)
-        outcome = table.flow.open("request-1", "premise", "ko", PARTY, 1.0)
+        outcome = table.flow.open("request-1", "premise", GOAL, Then.STOP, "ko", PARTY, 1.0)
         assert not isinstance(outcome, Refused), outcome
-        table.flow.log.append(list(outcome))
+        table.flow.write(outcome)
         self.assertEqual(table.table().theme, DEFAULT_THEME)
 
     def test_a_theme_the_package_does_not_have_opens_nothing(self):
         table = Harness(self.state)
-        self.assertEqual(table.flow.open("request-1", "premise", "ko", PARTY, 1.0, theme="garden"),
+        self.assertEqual(table.flow.open("request-1", "premise", GOAL, Then.STOP, "ko", PARTY, 1.0, theme="garden"),
                          Refused(f"the theme is one of {', '.join(THEMES)}"))
-        self.assertFalse((self.state / "trpg-table" / "log.jsonl").exists())
+        self.assertFalse((self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").exists())
 
 
 class TakingSeats(unittest.TestCase):
@@ -200,7 +202,7 @@ class TakingSeats(unittest.TestCase):
         # One line holds the seat and the declaration, each once: two rows of one identity
         # would make the host refuse every later observation of the table.
         self.assertEqual([type(line).__name__ for line in outcome], ["SeatJoined", "Declared"])
-        self.table.flow.log.append(list(outcome))
+        self.table.flow.write(outcome)
         seed = self.table.table().seed
         scores = dealt(BASIC, seed, "brin")
         self.assertEqual(len(self.table.table().characters), 1)
@@ -257,8 +259,8 @@ class TakingSeats(unittest.TestCase):
         assert isinstance(self.table.resolve(1), tuple)
         self.assertEqual(self.table.resolve(), Refused("the next scene is already being asked for"))
         self.assertEqual(self.table.declare("kiri"), Refused("round 1 is closed: declare in the next scene"))
-        self.table.narrate({**OPENING, "ended": True})
-        self.assertEqual(self.table.resolve(), Refused("the campaign ended: story_concluded"))
+        self.table.flow.write((e.Ended(StoppedByOperator(), 6.0),))
+        self.assertEqual(self.table.resolve(), Refused("campaign 1 ended as stopped by operator"))
 
     def test_sitting_during_narration_keeps_the_request_stable_across_restart(self):
         for opening in (True, False):
@@ -272,7 +274,7 @@ class TakingSeats(unittest.TestCase):
                 request = game.listed("exact_output")
                 lines = game.flow.sit("me", "나", SCORES, 5.5)
                 assert not isinstance(lines, Refused)
-                game.flow.log.append(list(lines))
+                game.flow.write(lines)
                 again = Harness(Path(state), ())
                 self.assertEqual(again.listed("exact_output"), request)
                 again.narrate(OPENING)
@@ -284,7 +286,7 @@ class TakingSeats(unittest.TestCase):
         self.assertEqual(lines, (e.SeatJoined(1, "me", "나", True, SCORES, 3.0),
                                  e.OperatorAsked(f"ask-{campaign}-1", 1, 3.0)))
         assert not isinstance(lines, Refused), lines
-        self.table.flow.log.append(list(lines))
+        self.table.flow.write(lines)
         mine = self.table.table().member("me")
         assert mine is not None
         self.assertEqual((mine.name, mine.operator), ("나", True))
@@ -296,7 +298,7 @@ class TakingSeats(unittest.TestCase):
     def test_a_round_a_keeper_closed_waits_for_the_operator_and_then_goes_on(self):
         lines = self.table.flow.sit("me", "나", SCORES, 3.0)
         assert not isinstance(lines, Refused), lines
-        self.table.flow.log.append(list(lines))
+        self.table.flow.write(lines)
         self.table.declare("brin")
         # The operator's seat owes a declaration, so the round closes and the scene waits.
         self.assertEqual(self.table.resolve(), (e.RoundClosed(1, 5.0),))
@@ -354,7 +356,7 @@ class Round(unittest.TestCase):
             self.assertEqual((again.roll.dice, again.roll.modifier), ((die,), 0))
             brin = other.table().member("brin")
             assert brin is not None
-            self.assertEqual(Flow(Log(Path(state)), PROMPTS, always).roll(other.table(), brin, "cha", 12).dice, (die,))
+            self.assertEqual(Flow(Campaigns(Path(state)), PROMPTS, always).roll(other.table(), brin, "cha", 12).dice, (die,))
 
     def test_a_seat_declares_once_a_round_and_the_operator_by_question_only(self):
         self.assertEqual(self.table.declare("no-one"), Refused("no-one is not at the table"))

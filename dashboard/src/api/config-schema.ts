@@ -3,7 +3,9 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import type { Result } from '../lib/result'
 import { isRecord, isStringArray } from '../lib/type-guards'
 
-export type ConfigReloadScope = 'hot_reload' | 'next_turn' | 'restart_required'
+/** When a saved field takes effect, in the order a page lists them. */
+export const CONFIG_RELOAD_SCOPES = ['hot_reload', 'next_turn', 'restart_required'] as const
+export type ConfigReloadScope = (typeof CONFIG_RELOAD_SCOPES)[number]
 
 /** Where a field's value comes from, as the server names it
  *  (`provenance_to_string`, server_dashboard_http_candle_config.ml). */
@@ -15,6 +17,42 @@ export type ConfigProvenance = (typeof WIRE_PROVENANCES)[number] | 'unknown'
 
 function decodeProvenance(raw: unknown): ConfigProvenance {
   return WIRE_PROVENANCES.find((provenance) => provenance === raw) ?? 'unknown'
+}
+
+/** Whether the target's own file writes a field, and for the workspace
+ *  runtime.toml whether the written value is the one this build ships
+ *  (`value_state_to_string`, config_schema_projection.ml). */
+const WIRE_VALUE_STATES = ['optional_unset', 'inherited', 'written_as_shipped', 'written_unlike_shipped', 'written_unshipped'] as const
+
+export type ConfigValueState = (typeof WIRE_VALUE_STATES)[number]
+
+function decodeValueState(fullKey: string, raw: unknown): ConfigValueState {
+  const state = WIRE_VALUE_STATES.find((known) => known === raw)
+  if (state === undefined) {
+    throw new Error(`Configuration field ${fullKey} has unknown value_state ${JSON.stringify(raw)}`)
+  }
+  return state
+}
+
+/** Which side decides a field both an environment variable and the file can
+ *  set: `env_over_file` keeps the variable's value while it is set,
+ *  `file_over_env` lets a key the file writes win. */
+const WIRE_ENV_PRECEDENCES = ['env_over_file', 'file_over_env'] as const
+export type ConfigEnvPrecedence = (typeof WIRE_ENV_PRECEDENCES)[number]
+
+export interface ConfigEnvBinding {
+  readonly name: string
+  readonly precedence: ConfigEnvPrecedence
+}
+
+/** A field names its variable together with which side wins, or neither. */
+function decodeEnvBinding(fullKey: string, name: unknown, precedence: unknown): ConfigEnvBinding | null {
+  if (name === undefined && precedence === undefined) return null
+  const known = WIRE_ENV_PRECEDENCES.find((value) => value === precedence)
+  if (typeof name !== 'string' || !name || known === undefined) {
+    throw new Error(`Configuration field ${fullKey} has env ${JSON.stringify(name)} with precedence ${JSON.stringify(precedence)}`)
+  }
+  return { name, precedence: known }
 }
 
 /**
@@ -39,10 +77,12 @@ export interface ConfigFieldSpec {
   readonly table: string
   readonly key: string
   readonly full_key: string
+  readonly env: ConfigEnvBinding | null
   readonly kind: ConfigFieldKind
   readonly current_value: unknown
   readonly default_value: unknown
   readonly provenance: ConfigProvenance
+  readonly value_state: ConfigValueState
   readonly reload_scope: ConfigReloadScope
   readonly secret: boolean
   readonly writable: boolean
@@ -155,7 +195,7 @@ export interface ConfigPatchResult {
 }
 
 function isReloadScope(value: unknown): value is ConfigReloadScope {
-  return value === 'hot_reload' || value === 'next_turn' || value === 'restart_required'
+  return CONFIG_RELOAD_SCOPES.some((scope) => scope === value)
 }
 
 /**
@@ -199,10 +239,12 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       table: field.table,
       key: field.key,
       full_key: field.full_key,
+      env: decodeEnvBinding(field.full_key, field.env, field.env_precedence),
       kind: decodeFieldKind(field.full_key, field.type, field.enum_values),
       current_value: field.current_value,
       default_value: field.default_value,
       provenance: decodeProvenance(field.provenance),
+      value_state: decodeValueState(field.full_key, field.value_state),
       reload_scope: field.reload_scope,
       secret: field.secret !== false,
       writable: field.writable === true,

@@ -147,7 +147,7 @@ describe('KeeperSandboxTerminal', () => {
 
     const view = render(html`<${KeeperSandboxTerminal} keeperName="idle-keeper" ownership=${{ kind: 'operator' }} />`)
     await waitFor(() => {
-      expect(view.getByTestId('kst-empty-state').textContent).toContain('서버 시작 이후')
+      expect(view.getByTestId('kst-empty-state').textContent).toContain('실행 중인 명령이 없습니다.')
     })
     expect(view.getByTestId('kst-empty-state').textContent).toContain('Tool Calls')
 

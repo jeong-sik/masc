@@ -2,7 +2,13 @@
   "type": "object",
   "description": "One scene of the table: how the declared actions turned out, and what the party faces now.",
   "additionalProperties": false,
-  "required": ["narration", "situation", "dc", "prompt", "effects", "ended"],
+  "required": [
+    "narration",
+    "situation",
+    "dc",
+    "prompt",
+    "effects"
+  ],
   "properties": {
     "narration": {
       "type": "string",
@@ -31,7 +37,9 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["seat"],
+        "required": [
+          "seat"
+        ],
         "properties": {
           "seat": {
             "type": "string",
@@ -50,10 +58,6 @@
           }
         }
       }
-    },
-    "ended": {
-      "type": "boolean",
-      "description": "True only when the story has reached its end and no round follows this scene."
     }
   }
 }

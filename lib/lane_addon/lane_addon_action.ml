@@ -5,7 +5,8 @@ type receipt = {
   executor : Lane_addon_lifecycle.resource option; input_sha256 : string; action : Yojson.Safe.t;
   state : state; result : Yojson.Safe.t option; detail : string option;
 }
-type package_status = Package_confirmed | Package_failed_before_effect | Package_outcome_unknown
+type package_status = Lane_action_laws.package_status =
+  | Package_confirmed | Package_failed_before_effect | Package_outcome_unknown
 type package_result = { status : package_status; result : Yojson.Safe.t; output : Lane_addon_types.output }
 let state_name = function Queued -> "queued" | Running -> "running" | Confirmed -> "confirmed"
   | Failed_before_effect -> "failed_before_effect" | Outcome_unknown -> "outcome_unknown"
@@ -244,11 +245,7 @@ let validate ~schema ~name input =
   validate_input ~schema ~name input
 let decode_result ~store json =
   let* fields = exact ["status"; "result"; "output"] json in
-  let* status = match List.assoc "status" fields with
-    | `String "confirmed" -> Ok Package_confirmed
-    | `String "failed_before_effect" -> Ok Package_failed_before_effect
-    | `String "outcome_unknown" -> Ok Package_outcome_unknown
-    | _ -> Error "action result requires an explicit package outcome" in
+  let* status = Lane_action_wire.status_of_json (List.assoc "status" fields) in
   let* result = match List.assoc "result" fields with
     | `Assoc _ as value -> canonical value
     | _ -> Error "package action result must be an object" in

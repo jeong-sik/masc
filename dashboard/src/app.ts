@@ -46,6 +46,7 @@ import {
   currentRoute,
   evaluateRouteAccess,
   initAPlusRouter,
+  isKeeperDetail,
   isKeeperTimeline,
   isRouteLockedForSession,
   navigate,
@@ -541,6 +542,9 @@ function drawWorkspace(
 
 function FastApprovalHost(): ReactElement | null {
   if (!hasFastApprovalStripContent.value) return null
+  // On a phone Inbox lists what the strip would point to, right below it.
+  const route = currentRoute.value
+  if (isMobileViewport.value && route.workspace === 'work' && route.subroute === 'inbox') return null
   return html`
     <${Suspense} fallback=${null}>
       <${LazyFastApprovalStrip} />
@@ -626,6 +630,9 @@ function readWindowFocused(): boolean {
 export function App(): ReactElement {
   const mobile = isMobileViewport.value
   const route = currentRoute.value
+  // A phone dives into one Keeper the way a message thread opens: the
+  // Keeper's own bar (with its way back) replaces the top bar and the tabs.
+  const dive = mobile && isKeeperDetail(route)
   const paletteMounted = commandPaletteMounted.value
   const [windowFocused, setWindowFocused] = useState<boolean>(readWindowFocused)
 
@@ -768,6 +775,7 @@ export function App(): ReactElement {
         className="ap-shell"
         data-workspace=${route.workspace}
         data-mobile=${mobile ? 'true' : 'false'}
+        data-dive=${dive ? 'true' : undefined}
         data-authenticated=${isAuthenticated.value ? 'true' : 'false'}
         data-window-focused=${windowFocused ? 'true' : 'false'}
       >
@@ -781,7 +789,7 @@ export function App(): ReactElement {
           <${QuickPeekHost} />
         </div>
 
-        ${mobile && html`<${MobileNav} />`}
+        ${mobile && !dive && html`<${MobileNav} />`}
         <${ShellToastHost} />
         <${DocumentPageViewerHost} />
 

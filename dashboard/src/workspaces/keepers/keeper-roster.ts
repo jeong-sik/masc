@@ -19,6 +19,8 @@ import {
 import { isWaitingUnavailable, waitingCounts } from './turn-context'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
 import { authSession, canAccessAdmin } from '../../core/auth'
+import { ShellIcon } from '../../shell/icons'
+import { isMobileViewport } from '../../shell/shell-state'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, RETAINED_VALUE_NOTE, type Observed } from '../../core/resource-cache'
 import { formatTimeHmMs } from '../../lib/format-time'
@@ -61,6 +63,8 @@ import {
   loadKeeperIdentityConnections,
   readKeeperIdentityConnections,
 } from './keeper-identity-connections'
+import { keeperHealthLabel } from './keeper-health'
+import { COMMON_COPY } from '../../lib/copy'
 import type {
   KeeperDeclaration,
   KeeperPreparationRequirement,
@@ -193,6 +197,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
   )
   const getRosterKey = useCallback((k: KeeperRosterItem) => k.name, [])
 
+  const mobile = isMobileViewport.value
   const late = useLateRead(props.roster)
   const lateHint = late && props.roster.kind === 'value' && !props.roster.refreshError
     ? `목록을 다시 읽는 중입니다 · ${formatTimeHmMs(props.roster.updatedAt)} 조회 결과`
@@ -218,10 +223,11 @@ export function KeeperRoster(props: KeeperRosterProps) {
             <button
               ref=${createButtonRef}
               type="button"
-              className="btn-primary"
+              className=${mobile ? 'btn-ghost kp-icon-btn' : 'btn-primary'}
+              aria-label=${mobile ? 'Keeper 만들기' : undefined}
               onClick=${() => setCreateOpen(true)}
             >
-              + Create Keeper
+              ${mobile ? html`<${ShellIcon} name="plus" size=${22} />` : '+ Keeper 만들기'}
             </button>
           `}
         </div>
@@ -229,7 +235,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
         <input
           type="search"
           className="kp-input"
-          placeholder="Keeper, 회사, 런타임 검색…"
+          placeholder="Keeper, 그룹, 런타임 검색…"
           aria-label="Keeper 검색"
           value=${query}
           onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
@@ -242,7 +248,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
             ...${modeBar.toggle('companies')}
             onClick=${() => setMode('companies')}
           >
-            Companies
+            그룹
           </button>
           <button
             type="button"
@@ -250,7 +256,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
             ...${modeBar.toggle('attention')}
             onClick=${() => setMode('attention')}
           >
-            Attention
+            주의
           </button>
           <button
             type="button"
@@ -258,7 +264,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
             ...${modeBar.toggle('wall24h')}
             onClick=${() => setMode('wall24h')}
           >
-            24h Wall
+            24시간
           </button>
         </div>
       </div>
@@ -315,7 +321,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                     : WAITING_UNREAD_LABEL
                   const waiting = waitingWords(k)
                   const waitingCount = waitingUnread ? null : waiting
-                  const inactive = k.paused ? '일시정지' : !k.keepalive_running ? '자동 실행 꺼짐' : null
+                  const inactive = k.paused ? COMMON_COPY.paused.ko : !k.keepalive_running ? '자동 실행 꺼짐' : null
                   // A warning or a rest is said before a turn. A row in a turn says
                   // what the turn is doing, how much waits, and the runtime its
                   // attempt calls now rather than the lane it was given.
@@ -360,12 +366,12 @@ export function KeeperRoster(props: KeeperRosterProps) {
                     ? NOT_STARTED_LABEL
                     : mode === 'wall24h'
                       ? (k.turns_24h_breakdown && k.turns_24h_breakdown.failed > 0
-                          ? `${k.turns_24h_breakdown.ok}ok/${k.turns_24h_breakdown.failed}fail`
+                          ? `성공 ${k.turns_24h_breakdown.ok} · 실패 ${k.turns_24h_breakdown.failed}`
                           : k.turns_24h !== null
-                            ? `${k.turns_24h}t/24h`
+                            ? `${k.turns_24h}턴`
                             : '없음')
                       : mode === 'attention' && failing
-                        ? `⚠ ${actionableDisposition ?? k.health}`
+                        ? `⚠ ${actionableDisposition ?? keeperHealthLabel(k.health)}`
                         : mode === 'attention' && resting
                           ? '⏸ 휴식'
                           : k.group === null

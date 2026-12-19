@@ -1805,8 +1805,8 @@ describe('workspaces/knowledge', () => {
     await flushUi(4)
 
     expect(container.textContent).toContain('@code-reviewer')
-    expect(container.textContent).toContain('신호 스캔 상한에 도달')
-    expect(container.textContent).toContain('시스템/비신호 글 14건 숨김')
+    expect(container.textContent).toContain('신호 필터가 오래된 글 일부를 건너뛰었을 수 있습니다.')
+    expect(container.textContent).toContain('숨긴 글 14건')
     expect(container.textContent).toContain('First page comment')
 
     const loadMoreBtn = [...container.querySelectorAll('button')].find((b) =>

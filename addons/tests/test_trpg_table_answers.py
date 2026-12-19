@@ -10,19 +10,22 @@ import tempfile
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+GOAL = "감옥에서 빠져나간다"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
 from answers import (Answered, Chose, Narrated, Skipped, Unanswered, Wrote, ask_result_of,  # noqa: E402
                      narration_result_of)
+from campaign_folders import Campaigns  # noqa: E402
+from endings import Broken, Cause, Then  # noqa: E402
 from flow import Flow, Prompts, SKIPPED  # noqa: E402
 from records import InvalidResult  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
-from table import Log, Table  # noqa: E402
+from table import Table  # noqa: E402
 
 SLOT = "local.narrator"
 SCENE: dict[str, object] = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까",
-                            "effects": [], "ended": False}
+                            "effects": []}
 SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 PARTY = (Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES),
          Member("me", "나", True, SCORES))
@@ -95,10 +98,10 @@ class Read(unittest.TestCase):
 
 
 def opened(state: Path) -> Flow:
-    flow = Flow(Log(state), Prompts("You are the game master."), lambda _request: True)
-    outcome = flow.open("request-1", "두 도적이 감옥에서 깨어난다", "ko", PARTY, 1.0)
+    flow = Flow(Campaigns(state), Prompts("You are the game master."), lambda _request: True)
+    outcome = flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", PARTY, 1.0)
     assert isinstance(outcome, tuple), outcome
-    flow.log.append(list(outcome))
+    flow.write(outcome)
     return flow
 
 
@@ -126,7 +129,7 @@ def at_the_operator(flow: Flow) -> str:
     for seat in ("brin", "kiri"):
         outcome = flow.declare(seat, "문을 찬다", "str", 3.0)
         assert isinstance(outcome, tuple), outcome
-        flow.log.append(list(outcome))
+        flow.write(outcome)
     return listed(flow, "ask")
 
 
@@ -154,7 +157,8 @@ class AtTheTable(unittest.TestCase):
             with self.subTest(words=words):
                 flow = self.flow()
                 self.assertTrue(flow.deliver(at_the_decision(flow), shape, 3.0))
-                self.assertEqual((current(flow).ended, flow.listing()), (f"the decision ended as {words}", ()))
+                self.assertEqual((current(flow).ended, flow.listing()),
+                                 (Broken(Cause.DECISION_UNANSWERED, f"the decision ended as {words}"), ()))
 
     def test_a_refused_operator_ask_holds_the_seat_back_and_says_why(self):
         for shape, words in ASK_REFUSALS:

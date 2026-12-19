@@ -1,0 +1,41 @@
+From MascKeeperForkEffects Require Import KeeperForkEffectsLaws.
+From MascKeeperForkEffects Require Composition.
+
+Print Assumptions no_rerun_after_effect.
+Print Assumptions effect_at_most_once.
+Print Assumptions acting_moves_out.
+Print Assumptions refused_intent_stores_nothing.
+Print Assumptions stop_latched.
+Print Assumptions recover_total.
+Print Assumptions recover_marks_unknown.
+Print Assumptions settled_fixed.
+Print Assumptions buggy_rerun_reissues.
+Print Assumptions buggy_lost_stop.
+Print Assumptions claims_compatible.
+Print Assumptions claims_kept.
+Print Assumptions done_releases.
+Print Assumptions branch_never_waits.
+Print Assumptions branch_granted_when_free.
+Print Assumptions whole_never_to_branch.
+Print Assumptions main_not_overtaken.
+Print Assumptions main_queues_only_when_blocked.
+Print Assumptions wait_is_justified.
+Print Assumptions main_granted_when_free.
+Print Assumptions waiter_is_current.
+Print Assumptions wait_ends_with_its_turn.
+Print Assumptions wait_kept_by_others.
+Print Assumptions lifetime_sets_cur.
+Print Assumptions old_lifetime_gets_nothing.
+Print Assumptions reset_clears.
+Print Assumptions buggy_no_priority_overtakes.
+Print Assumptions buggy_old_lifetime_granted.
+Print Assumptions holds_only_while_live.
+Print Assumptions effect_under_claim.
+Print Assumptions isolation_per_resource.
+Print Assumptions buggy_per_call_claims_interleave.
+Print Assumptions buggy_unclaimed_reply_interleaves.
+Print Assumptions no_wait_cycle.
+Print Assumptions buggy_waiting_branch_deadlocks.
+Print Assumptions message_settled_once.
+Print Assumptions buggy_join_before_destination.
+Print Assumptions Composition.log_only_by_join.

@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+GOAL = "감옥에서 빠져나간다"
 SERVER = PACKAGE / "server.py"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
@@ -34,11 +35,11 @@ CABLED = {"action_id": "resolve", "refs": [], "subject_key": "trpg-party", "sour
 CONTEXT = {"instance_id": "trpg-table-1", "incarnation": "trpg-table-1"}
 SCORES = [{"ability": ability, "score": score}
           for ability, score in {"str": 15, "dex": 12, "con": 14, "int": 10, "wis": 8, "cha": 13}.items()]
-OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "language": "ko",
+OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko",
         "party": [{"seat": "brin", "name": "브린", "operator": False, "abilities": SCORES},
                   {"seat": "me", "name": "나", "operator": True, "abilities": SCORES}]}
 SCENE = {"narration": "축축한 지하 감옥", "situation": "잠긴 철문", "dc": 12, "prompt": "무엇을 합니까",
-         "effects": [], "ended": False}
+         "effects": []}
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 # A test that hangs on a read is killed after this long.
@@ -140,12 +141,12 @@ class OverStdio(unittest.TestCase):
         act = next(tool for tool in listed if tool["name"] == "lane_act")
         alternatives = act["inputSchema"]["properties"]["action"]["oneOf"]
         self.assertEqual([alternative["properties"].get("kind", {}).get("const") for alternative in alternatives],
-                         ["open", "declare", "resolve", "sit", "export", None])
+                         ["open", "declare", "resolve", "sit", "end", "export", None])
         self.assertEqual(alternatives[-1]["properties"]["action_id"], {"type": "string", "const": "resolve"})
         self.assertEqual(alternatives[0]["properties"]["theme"]["enum"], list(THEMES))
         opened = next(tool for tool in listed if tool["name"] == "trpg_open")
         self.assertEqual((opened["inputSchema"]["properties"]["theme"]["enum"], opened["inputSchema"]["required"]),
-                         (list(THEMES), ["premise", "language"]))
+                         (list(THEMES), ["premise", "goal", "language"]))
         # The host keeps these schemas from the worker's start, and a campaign is played by its own ruleset,
         # so no schema names an ability or a score's range: the table checks them by the campaign's ruleset.
         turn = next(tool for tool in listed if tool["name"] == "trpg_turn")
@@ -231,7 +232,7 @@ class OverStdio(unittest.TestCase):
         url = self.worker.lanes(opened["output"])["trpg/screen"][0]["fields"]["text"]
         with urllib.request.urlopen(url + "api/frames?after=0&limit=100", timeout=DEADLINE_SECONDS) as answer:
             page = json.loads(answer.read())
-        written = (self.state / "trpg-table" / "log.jsonl").read_text(encoding="utf-8").splitlines()
+        written = (self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual((page["total"], len(page["frames"])), (len(written), len(written)))
         self.assertEqual([(shown["seat"], shown["value"]) for shown in page["frames"][-1]["dice"]], [("brin", die)])
         self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "d-2",
@@ -282,7 +283,7 @@ class OverStdio(unittest.TestCase):
     def test_export_after_a_torn_write_contains_only_the_recovered_rounds(self):
         self.worker.act("open-1", OPEN)
         self.worker.close()
-        path = self.state / "trpg-table" / "log.jsonl"
+        path = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
         committed = path.read_bytes()
         interrupted = committed + b'{"events":[{"kind":"scene_narrated","narration":"\xec\xa0'
         path.write_bytes(interrupted)
@@ -341,7 +342,7 @@ class OverStdio(unittest.TestCase):
 
     def opened_by_a_keeper(self) -> None:
         """A game master opens the campaign and the first scene is narrated."""
-        self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "language": "ko"})
+        self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko"})
         narration, = self.worker.requests()
         assert self.worker.deliver(narration["request_id"], narrated(SCENE))
 
@@ -351,11 +352,33 @@ class OverStdio(unittest.TestCase):
         assert reply["isError"] is False, reply
         return reply["structuredContent"]
 
+    def test_the_operator_ends_a_campaign_and_a_keeper_opens_the_next(self):
+        self.opened_by_a_keeper()
+        first = self.seen("trpg-gm", "trpg_table", {})
+        self.assertEqual(self.worker.act("e-1", {"kind": "end"})["result"]["ended"],
+                         {"ending": "stopped_by_operator"})
+        refused = self.worker.keeper("trpg-kiri", "trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "str"})
+        self.assertEqual(refused["structuredContent"]["message"], "campaign 1 ended as stopped by operator")
+        # The same open as the first is a new request: the campaign number is in its id.
+        again = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko"})
+        self.assertNotEqual(again["campaign"], first["campaign"])
+        self.assertEqual((again["round"], again["ended"], again["then"]), (0, None, "stop"))
+        self.assertTrue((self.state / "trpg-table" / "campaigns" / "2" / "log.jsonl").is_file())
+
+    def test_then_is_stop_unless_it_is_one_of_its_names(self):
+        for then in ("later", ["next"]):
+            with self.subTest(then=then):
+                refused = self.worker.keeper("trpg-gm", "trpg_open", {"premise": "p", "goal": GOAL, "language": "ko",
+                                                                      "then": then})
+                self.assertEqual(refused["isError"], True)
+        self.assertEqual(self.seen("trpg-gm", "trpg_open", {"premise": "p", "goal": GOAL, "language": "ko",
+                                                            "then": "next"})["then"], "next")
+
     def test_keepers_play_without_naming_a_seat_or_reading_a_lane(self):
         self.assertEqual(self.seen("kiri", "trpg_table", {}),
                          {"campaign": None, "seat": "kiri", "at_the_table": False, "seats_open": False,
                           "your_turn": False})
-        opened = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "language": "ko",
+        opened = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko",
                                                      "theme": "dungeon"})
         self.assertEqual((opened["seats_open"], opened["party"], opened["narration_pending"], opened["theme"]),
                          (True, [], True, "dungeon"))
@@ -428,19 +451,19 @@ class OverStdio(unittest.TestCase):
 
     def test_the_theme_comes_from_the_package_s_list(self):
         refused = f"the theme is one of {', '.join(THEMES)}"
-        for tool, arguments in (("trpg_open", {"premise": "두 도적", "language": "ko", "theme": "garden"}),
-                                ("trpg_open", {"premise": "두 도적", "language": "ko", "theme": 7})):
+        for tool, arguments in (("trpg_open", {"premise": "두 도적", "goal": GOAL, "language": "ko", "theme": "garden"}),
+                                ("trpg_open", {"premise": "두 도적", "goal": GOAL, "language": "ko", "theme": 7})):
             with self.subTest(arguments=arguments):
                 reply = self.worker.keeper("trpg-gm", tool, arguments)
                 self.assertTrue(reply["isError"], reply)
                 self.assertIn("theme", reply["structuredContent"]["message"])
-        self.assertEqual(self.worker.keeper("trpg-gm", "trpg_open", {"premise": "두 도적", "language": "ko",
+        self.assertEqual(self.worker.keeper("trpg-gm", "trpg_open", {"premise": "두 도적", "goal": GOAL, "language": "ko",
                                                                    "theme": "garden"})["structuredContent"]["message"], refused)
         # The operator names it the same way.
         self.assertEqual(self.worker.refused("lane_act", {
             "context": CONTEXT, "request_id": "open-x", "action": {
-                "kind": "open", "premise": "premise", "language": "ko", "party": [], "theme": "garden"}}), refused)
-        opened = self.worker.act("open-1", {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "language": "ko",
+                "kind": "open", "premise": "premise", "goal": GOAL, "language": "ko", "party": [], "theme": "garden"}}), refused)
+        opened = self.worker.act("open-1", {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko",
                                            "party": [], "theme": "space"})
         self.assertEqual(opened["status"], "confirmed")
         self.assertEqual(self.seen("trpg-gm", "trpg_table", {})["theme"], "space")
@@ -453,7 +476,7 @@ class OverStdio(unittest.TestCase):
                  "trpg_turn arguments: missing fields: ability"),
                 ("trpg_turn", {"round": 1, "intent": "문을 찬다", "ability": "luck"},
                  "luck is not an ability of the basic ruleset: str, dex, con, int, wis, cha"),
-                ("trpg_open", {"premise": "또 하나의 캠페인", "language": "ko"}, "a campaign is already open at this table"),
+                ("trpg_open", {"premise": "또 하나의 캠페인", "goal": GOAL, "language": "ko"}, "campaign 1 is being played: one campaign at a time"),
                 ("trpg_resolve", {}, "trpg_resolve arguments: missing fields: round"),
                 ("trpg_resolve", {"round": True}, "round must be an integer"),
                 ("trpg_retire", {}, "'trpg_retire' is not a tool of this table")):
@@ -552,7 +575,7 @@ class OverStdio(unittest.TestCase):
 
     def test_a_log_that_cannot_be_read_is_an_error_reply_and_the_worker_lives(self):
         self.worker.act("open-1", OPEN)
-        path = self.state / "trpg-table" / "log.jsonl"
+        path = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
         path.write_text(path.read_text(encoding="utf-8") + '{"kind": "future_event"}\n', encoding="utf-8")
         for name, arguments in (("lane_observe", {"context": CONTEXT, "binding": {"sources": []}, "sources": []}),
                                 ("lane_host_requests", {})):
@@ -568,7 +591,7 @@ class OverStdio(unittest.TestCase):
     def test_a_log_that_cannot_be_opened_is_an_error_reply_and_the_worker_and_its_screen_answer_on(self):
         self.worker.act("open-1", OPEN)
         address = self.worker.lanes(self.worker.observe())["trpg/screen"][0]["fields"]["text"]
-        path = self.state / "trpg-table" / "log.jsonl"
+        path = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
         kept = path.with_name("kept.jsonl")
         path.rename(kept)
         # Opening a folder fails with an OSError for whoever runs the test, as a log without permissions does.
@@ -590,7 +613,7 @@ class OverStdio(unittest.TestCase):
 
     def test_a_worker_started_on_a_log_it_cannot_open_answers(self):
         with tempfile.TemporaryDirectory() as other:
-            (Path(other) / "trpg-table" / "log.jsonl").mkdir(parents=True)
+            (Path(other) / "trpg-table" / "campaigns" / "1" / "log.jsonl").mkdir(parents=True)
             # The worker answers initialize as it starts; one that read its screen's log first and died would not.
             worker = Worker(Path(other))
             try:
@@ -607,7 +630,7 @@ class OverStdio(unittest.TestCase):
         refused = narrow.call("lane_act", {"context": CONTEXT, "request_id": "open-1", "action": OPEN})["structuredContent"]
         self.assertEqual((refused["status"], refused["result"]["reason"]),
                          ("failed_before_effect", "the reply would exceed max_reply_bytes; nothing was written"))
-        self.assertFalse((self.state / "trpg-table" / "log.jsonl").exists())
+        self.assertFalse((self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").exists())
 
     def test_a_host_request_that_does_not_fit_is_an_error_and_not_an_empty_list(self):
         # 7000 bytes let the narration request through and stop the operator's question after a long scene.

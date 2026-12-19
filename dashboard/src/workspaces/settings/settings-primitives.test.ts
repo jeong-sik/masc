@@ -24,7 +24,7 @@ const SCHEMA = {
   file_sha256: 'sha256-primitives-test',
   categories: [
     {
-      id: 'general',
+      id: 'observability_ops',
       title: 'General & UI',
       field_count: 1,
       fields: [{
@@ -33,9 +33,10 @@ const SCHEMA = {
         full_key: 'server.port',
         label: 'Port',
         type: 'integer',
-        current_value: 8935,
+        current_value: 9000,
         default_value: 8935,
         provenance: 'project',
+        value_state: 'written_unlike_shipped',
         reload_scope: 'hot_reload',
         secret: false,
         writable: true,
@@ -43,7 +44,7 @@ const SCHEMA = {
       }],
     },
     {
-      id: 'providers',
+      id: 'runtime_providers',
       title: 'Providers & Models',
       field_count: 1,
       fields: [{
@@ -52,9 +53,10 @@ const SCHEMA = {
         full_key: 'providers.openai.model',
         label: 'Model',
         type: 'string',
-        current_value: 'gpt-5',
+        current_value: 'gpt-5.5',
         default_value: 'gpt-5',
-        provenance: 'default',
+        provenance: 'project',
+        value_state: 'written_unlike_shipped',
         reload_scope: 'next_turn',
         secret: false,
         writable: true,
@@ -72,7 +74,8 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    resetRouterForTests('/settings')
+    // Category pages are tested from General; the summary test opens /settings itself.
+    resetRouterForTests('/settings?section=general')
     resetShellStateForTests()
     resourceCache.clearAll()
     localStorage.clear()

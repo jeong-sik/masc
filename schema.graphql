@@ -581,6 +581,11 @@ type ConfigBoolValue {
   value: Boolean!
 }
 
+enum ConfigEnvPrecedence {
+  ENV_OVER_FILE
+  FILE_OVER_ENV
+}
+
 enum ConfigFieldType {
   BOOLEAN
   INTEGER
@@ -660,6 +665,7 @@ type ConfigSchemaField {
   key: String!
   fullKey: String!
   env: String
+  envPrecedence: ConfigEnvPrecedence
   fieldType: ConfigFieldType!
   enumValues: [String!]
   intRange: ConfigIntRange
@@ -667,6 +673,7 @@ type ConfigSchemaField {
   currentValue: ConfigFieldValue
   defaultValue: ConfigFieldValue
   provenance: ConfigProvenance!
+  valueState: ConfigValueState!
   reloadScope: ConfigReloadScope!
   secret: Boolean!
   writable: Boolean!
@@ -707,6 +714,14 @@ type ConfigStringValue {
 
 type ConfigStructuredValue {
   json: String!
+}
+
+enum ConfigValueState {
+  OPTIONAL_UNSET
+  INHERITED
+  WRITTEN_AS_SHIPPED
+  WRITTEN_UNLIKE_SHIPPED
+  WRITTEN_UNSHIPPED
 }
 
 type DashboardCacheComputingEntry {
@@ -6639,6 +6654,11 @@ type RuntimeKeeperAssignment {
   resolved: RuntimeAssignmentResolution!
 }
 
+enum RuntimeLaneOrder {
+  FIXED
+  SPREAD_BY_KEEPER
+}
+
 type RuntimeMediaOverrides {
   visionReader: String
   imageGenerator: String
@@ -6872,6 +6892,7 @@ type RuntimeResolvedLane {
   laneId: String!
   runtimeIds: [String!]!
   declared: Boolean!
+  order: RuntimeLaneOrder!
 }
 
 type RuntimeResolvedRuntime {

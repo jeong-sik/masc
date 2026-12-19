@@ -83,6 +83,94 @@ type reload_scope = Shared_types.Config_reload_scope.t =
 
 let reload_scope_to_string = Shared_types.Config_reload_scope.to_string
 
+type value_state =
+  | Optional_unset
+  | Inherited
+  | Written_as_shipped
+  | Written_unlike_shipped
+  | Written_unshipped
+[@@deriving enumerate]
+
+let value_state_to_string = function
+  | Optional_unset -> "optional_unset"
+  | Inherited -> "inherited"
+  | Written_as_shipped -> "written_as_shipped"
+  | Written_unlike_shipped -> "written_unlike_shipped"
+  | Written_unshipped -> "written_unshipped"
+;;
+
+type env_precedence =
+  | Env_over_file
+  | File_over_env
+[@@deriving enumerate]
+
+let env_precedence_to_string = function
+  | Env_over_file -> "env_over_file"
+  | File_over_env -> "file_over_env"
+;;
+
+type env_binding =
+  { name : string
+  ; precedence : env_precedence
+  }
+
+(* Every constructor is written out, so a constructor added to [toml_value]
+   stops the build here instead of reading as unequal. A table is the same
+   content as [x] or x = { ... }, and an array of tables the same as [[x]] or
+   x = [{ ... }]. Tables compare as key sets, so key order does not count. *)
+let rec equal_toml_value
+          (a : Keeper_toml_loader.toml_value)
+          (b : Keeper_toml_loader.toml_value)
+  =
+  let equal_entries xs ys =
+    List.compare_lengths xs ys = 0
+    && List.for_all
+         (fun (key, x) ->
+            match List.assoc_opt key ys with
+            | Some y -> equal_toml_value x y
+            | None -> false)
+         xs
+  in
+  match a, b with
+  | Keeper_toml_loader.Toml_string x, Keeper_toml_loader.Toml_string y -> String.equal x y
+  | Keeper_toml_loader.Toml_int x, Keeper_toml_loader.Toml_int y -> Int.equal x y
+  | Keeper_toml_loader.Toml_float x, Keeper_toml_loader.Toml_float y -> Float.equal x y
+  | Keeper_toml_loader.Toml_bool x, Keeper_toml_loader.Toml_bool y -> Bool.equal x y
+  | Keeper_toml_loader.Toml_string_array x, Keeper_toml_loader.Toml_string_array y ->
+    List.equal String.equal x y
+  | ( (Keeper_toml_loader.Toml_array x | Keeper_toml_loader.Toml_table_array x)
+    , (Keeper_toml_loader.Toml_array y | Keeper_toml_loader.Toml_table_array y) ) ->
+    List.equal equal_toml_value x y
+  | ( (Keeper_toml_loader.Toml_table x | Keeper_toml_loader.Toml_inline_table x)
+    , (Keeper_toml_loader.Toml_table y | Keeper_toml_loader.Toml_inline_table y) ) ->
+    equal_entries x y
+  | Keeper_toml_loader.Toml_offset_datetime x, Keeper_toml_loader.Toml_offset_datetime y
+  | Keeper_toml_loader.Toml_local_datetime x, Keeper_toml_loader.Toml_local_datetime y
+  | Keeper_toml_loader.Toml_local_date x, Keeper_toml_loader.Toml_local_date y
+  | Keeper_toml_loader.Toml_local_time x, Keeper_toml_loader.Toml_local_time y ->
+    String.equal x y
+  | ( ( Keeper_toml_loader.Toml_string _
+      | Keeper_toml_loader.Toml_int _
+      | Keeper_toml_loader.Toml_float _
+      | Keeper_toml_loader.Toml_bool _
+      | Keeper_toml_loader.Toml_string_array _
+      | Keeper_toml_loader.Toml_array _
+      | Keeper_toml_loader.Toml_table _
+      | Keeper_toml_loader.Toml_inline_table _
+      | Keeper_toml_loader.Toml_table_array _
+      | Keeper_toml_loader.Toml_offset_datetime _
+      | Keeper_toml_loader.Toml_local_datetime _
+      | Keeper_toml_loader.Toml_local_date _
+      | Keeper_toml_loader.Toml_local_time _ )
+    , _ ) -> false
+;;
+
+let index_toml_doc (doc : Keeper_toml_loader.toml_doc) =
+  let index = Hashtbl.create (List.length doc) in
+  List.iter (fun (key, value) -> Hashtbl.replace index key value) doc;
+  index
+;;
+
 let registry_row_kind (row : Registry.setting) : Config_field_kind.t =
   match row.value_kind, row.value_range with
   | Registry.Boolean, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)
@@ -296,11 +384,12 @@ type field_spec =
   { table : string
   ; key : string
   ; full_key : string
-  ; env : string option
+  ; env : env_binding option
   ; kind : Config_field_kind.t
   ; current_value : field_value
   ; default_value : field_value
   ; provenance : provenance
+  ; value_state : value_state
   ; reload_scope : reload_scope
   ; secret : bool
   ; writable : bool
@@ -710,7 +799,34 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
   label, entity_group, entity_title, sub_group
 ;;
 
-let runtime_schema ~base_path =
+(* Where a connector field's default comes from. [Code_default] is a value
+   the connector derives in code when the key is blank or left out; the field
+   then has no shipped value to compare a written one with. *)
+type connector_default =
+  | Shipped_default
+  | Code_default of field_value
+
+(* This build's config/runtime.toml, parsed by the same parser as the
+   workspace file (which normalizes line ends and string escapes first), so a
+   value written as shipped compares equal. Parsed on first use and kept: the
+   table is never written after it is built. Two fibers that race here both
+   parse the same embedded text and keep equal tables. *)
+let shipped_runtime_index = Atomic.make None
+
+let shipped_runtime_values () =
+  match Atomic.get shipped_runtime_index with
+  | Some parsed -> parsed
+  | None ->
+    let parsed =
+      match Embedded_config.read Config_dir_resolver.runtime_toml_filename with
+      | None -> Error "the file is not embedded"
+      | Some text -> Result.map index_toml_doc (Keeper_toml_loader.parse_toml text)
+    in
+    Atomic.set shipped_runtime_index (Some parsed);
+    parsed
+;;
+
+let runtime_schema_with_shipped ~base_path ~shipped_values =
   let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   let file_exists = Sys.file_exists runtime_path in
   let raw_res =
@@ -735,6 +851,16 @@ let runtime_schema ~base_path =
      | Error detail -> Error (Validation_failed ("runtime.toml parse failed: " ^ detail))
      | Ok doc ->
        let known_provider_ids, provider_display_names = collect_provider_catalog doc in
+       let written_values = index_toml_doc doc in
+       let file_value_state full_key =
+         match Hashtbl.find_opt written_values full_key with
+         | None -> Inherited
+         | Some written ->
+           (match Hashtbl.find_opt shipped_values full_key with
+            | Some shipped when equal_toml_value written shipped -> Written_as_shipped
+            | Some _ -> Written_unlike_shipped
+            | None -> Written_unshipped)
+       in
        let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
        List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
        let push cat spec =
@@ -758,6 +884,7 @@ let runtime_schema ~base_path =
          ; current_value
          ; default_value
          ; provenance
+         ; value_state = file_value_state full_key
          ; reload_scope
          ; secret
          ; writable
@@ -816,14 +943,29 @@ let runtime_schema ~base_path =
             ~description:
               "Optional image-generator runtime override when the active runtime does not generate images natively"
             ());
-       (* 1b. Explicit connector runtime fields in Cat_economy_connectors *)
+       (* 1b. Explicit connector runtime fields in Cat_economy_connectors.
+          [Shipped_default] reads the default from this build's
+          config/runtime.toml, the file [value_state] compares a written value
+          with. A connector reads a key the workspace leaves out from that
+          same file, so the default lives in one place. *)
        let push_explicit_runtime_field
              ?env_knob
              ?parse_env
              ?redact_value
-             ~cat ~table ~key ~kind ~default_value ~reload ~description ()
+             ~cat ~table ~key ~kind ~default ~reload ~description ()
          =
          let full_key = table ^ "." ^ key in
+         let default_value =
+           match default with
+           | Code_default value -> value
+           | Shipped_default ->
+             (match Hashtbl.find_opt shipped_values full_key with
+              | Some v -> toml_value_to_field_value ~secret:false v
+              | None ->
+                raise
+                  (Env_config_core.Config_error
+                     ("this build's config/runtime.toml has no " ^ full_key)))
+         in
          let current_opt = List.assoc_opt full_key doc in
          let apply_redact v =
            match redact_value with
@@ -859,59 +1001,70 @@ let runtime_schema ~base_path =
          in
          push
            cat
-           (make_runtime_field ?env:env_name_opt ~table ~key ~full_key ~kind ~current_value
+           (make_runtime_field
+              ?env:
+                (Option.map
+                   (fun name -> { name; precedence = File_over_env })
+                   env_name_opt)
+              ~table ~key ~full_key ~kind ~current_value
               ~default_value ~provenance ~reload_scope:reload ~secret:false ~writable:true
               ~description ())
        in
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack" ~key:"enabled"
-         ~kind:Config_field_kind.Boolean ~default_value:(Val_bool true) ~reload:Hot_reload
+         ~kind:Config_field_kind.Boolean ~default:Shipped_default ~reload:Hot_reload
          ~description:
            "Enable or disable the Slack connector (Socket Mode & per-Keeper dedicated apps). Applies immediately without restarting the server."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack"
          ~key:"trigger_policy" ~kind:Config_field_kind.Line
-         ~default_value:(Val_string "mention_or_thread") ~reload:Hot_reload
+         ~default:Shipped_default ~reload:Hot_reload
          ~description:
            "When Slack bots reply: mention_or_thread, mention_only, all, or user_only:<USER_ID>."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack"
-         ~key:"poll_enabled" ~kind:Config_field_kind.Boolean ~default_value:(Val_bool false)
+         ~key:"poll_enabled" ~kind:Config_field_kind.Boolean ~default:Shipped_default
          ~reload:Restart_required
          ~description:
            "Enable the legacy Slack polling lane fallback (requires server restart)." ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack"
          ~key:"poll_interval_sec"
-         ~kind:(Config_field_kind.Integer { min_inclusive = Some 60; max_inclusive = None })
-         ~default_value:(Val_int 900) ~reload:Restart_required
+         ~kind:
+           (Config_field_kind.Integer
+              { min_inclusive = Some Env_config_slack.poll_interval_min_sec
+              ; max_inclusive = None
+              })
+         ~default:Shipped_default ~reload:Restart_required
          ~description:
-           "Polling interval in seconds when slack.poll_enabled is true (minimum 60, default 900)."
+           (Printf.sprintf
+              "Polling interval in seconds when slack.poll_enabled is true (minimum %d)."
+              Env_config_slack.poll_interval_min_sec)
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"discord" ~key:"enabled"
-         ~kind:Config_field_kind.Boolean ~default_value:(Val_bool true) ~reload:Hot_reload
+         ~kind:Config_field_kind.Boolean ~default:Shipped_default ~reload:Hot_reload
          ~description:
            "Enable or disable the Discord connector. Applies immediately without restarting the server."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"discord"
          ~key:"trigger_policy" ~kind:Config_field_kind.Line
-         ~default_value:(Val_string "mention_or_thread") ~reload:Hot_reload
+         ~default:Shipped_default ~reload:Hot_reload
          ~description:
            "When Discord bot replies: mention_or_thread, mention_only, all, or user_only:<USER_ID>."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"telegram"
-         ~key:"enabled" ~kind:Config_field_kind.Boolean ~default_value:(Val_bool true)
+         ~key:"enabled" ~kind:Config_field_kind.Boolean ~default:Shipped_default
          ~reload:Hot_reload
          ~description:
            "Enable or disable the Telegram connector. Applies immediately without restarting the server."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"imessage"
-         ~key:"enabled" ~kind:Config_field_kind.Boolean ~default_value:(Val_bool true)
+         ~key:"enabled" ~kind:Config_field_kind.Boolean ~default:Shipped_default
          ~reload:Hot_reload
          ~description:
            "Enable or disable the iMessage connector. Applies immediately without restarting the server."
          ();
        push_explicit_runtime_field ~env_knob:Env_setting.String_opt_knob.Imessage_reply_mode
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"reply_mode"
-         ~kind:Config_field_kind.Line ~default_value:(Val_string "") ~reload:Hot_reload
+         ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload
          ~description:
            "iMessage reply routing mode: self-chat (default when blank) or source-chat." ();
        push_explicit_runtime_field
@@ -924,12 +1077,12 @@ let runtime_schema ~base_path =
          ~kind:
            (Config_field_kind.Float
               { min_inclusive = Some 0.5; min_exclusive = None; max_inclusive = Some 300.0 })
-         ~default_value:(Val_float 2.0) ~reload:Hot_reload
+         ~default:(Code_default (Val_float 2.0)) ~reload:Hot_reload
          ~description:
            "iMessage chat.db poll interval in seconds (0.5 to 300.0, default 2.0)." ();
        push_explicit_runtime_field ~env_knob:Env_setting.String_opt_knob.Imessage_chat_db_path
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"chat_db_path"
-         ~kind:Config_field_kind.Line ~default_value:(Val_string "") ~reload:Hot_reload
+         ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload
          ~description:
            "Optional override path to Messages.app chat.db (blank uses $HOME/Library/Messages/chat.db)."
          ();
@@ -942,13 +1095,13 @@ let runtime_schema ~base_path =
              | Val_string_list _ | Val_structured _ | Val_secret _ ) as other ->
              other)
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"self_chat_guid"
-         ~kind:Config_field_kind.Line ~default_value:(Val_string "") ~reload:Hot_reload
+         ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload
          ~description:
            "Optional explicit note-to-self chat GUID for self-chat mode (blank auto-resolves from chat.db). Displayed masked."
          ();
        push_explicit_runtime_field ~env_knob:Env_setting.String_opt_knob.Imessage_cursor_path
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"cursor_path"
-         ~kind:Config_field_kind.Line ~default_value:(Val_string "") ~reload:Hot_reload
+         ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload
          ~description:"Optional override path for the durable iMessage ROWID cursor JSON file."
          ();
        (* 2. Project every Keeper_runtime_setting_registry row *)
@@ -1010,7 +1163,13 @@ let runtime_schema ~base_path =
             let writable = Option.is_some toml_key_opt in
             push
               cat
-              (make_runtime_field ~env:row.env_name ~table ~key ~full_key ~kind ~current_value
+              (make_runtime_field
+                 ?env:
+                   (* A Toml_only row never reads the variable of its name. *)
+                   (if Registry.reads_process_env row
+                    then Some { name = row.env_name; precedence = Env_over_file }
+                    else None)
+                 ~table ~key ~full_key ~kind ~current_value
                  ~default_value:
                    (if is_cred then Val_null else Val_string (Registry.default_display row))
                  ~provenance ~reload_scope:Restart_required ~secret:is_cred ~writable
@@ -1175,11 +1334,12 @@ let runtime_schema ~base_path =
          if not (Hashtbl.mem known_keys full_key)
          then (
            Hashtbl.replace known_keys full_key ();
-           push
-             Cat_runtime_providers
-             (make_runtime_field ~table ~key ~full_key ~kind ~current_value:Val_null
-                ~default_value:Val_null ~provenance:Prov_default ~reload_scope:Hot_reload
-                ~secret:false ~writable:true ~description ()))
+           let descriptor =
+             make_runtime_field ~table ~key ~full_key ~kind ~current_value:Val_null
+               ~default_value:Val_null ~provenance:Prov_default ~reload_scope:Hot_reload
+               ~secret:false ~writable:true ~description ()
+           in
+           push Cat_runtime_providers { descriptor with value_state = Optional_unset })
        in
        let positive_int =
          Config_field_kind.Integer { min_inclusive = Some 1; max_inclusive = None }
@@ -1242,6 +1402,15 @@ let runtime_schema ~base_path =
          ; file_sha256
          ; categories
          })
+;;
+
+(* A build that cannot supply its own config/runtime.toml is broken: the
+   registry's shipped defaults read the same file and raise then too. *)
+let runtime_schema ~base_path =
+  match shipped_runtime_values () with
+  | Error detail ->
+    Error (Store_unavailable ("this build's config/runtime.toml cannot be read: " ^ detail))
+  | Ok shipped_values -> runtime_schema_with_shipped ~base_path ~shipped_values
 ;;
 
 let read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt =
@@ -1337,6 +1506,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; current_value
       ; default_value = if secret then Val_null else default_value
       ; provenance = prov_of full_key
+      ; value_state = (if Option.is_some (lookup full_key) then Written_unshipped else Inherited)
       ; reload_scope = reload
       ; secret
       ; writable
@@ -1355,9 +1525,8 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
   let network_enums = Sandbox_profile.valid_network_mode_strings in
   let microvm_enums = Keeper_microvm_backend.valid_strings in
   let runtime_assignment_field =
-    let prov =
-      if is_create || Option.is_none assigned_runtime_opt then Prov_default else Prov_project
-    in
+    let written = (not is_create) && Option.is_some assigned_runtime_opt in
+    let prov = if written then Prov_project else Prov_default in
     let kind =
       match Config_field_kind.runtime_target_of_choices runtime_choices with
       | Some k -> k
@@ -1375,6 +1544,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
            | None -> Val_null)
       ; default_value = Val_null
       ; provenance = prov
+      ; value_state = (if written then Written_unshipped else Inherited)
       ; reload_scope = Next_turn
       ; secret = false
       ; writable = true
@@ -1599,6 +1769,7 @@ let group_schema ~base_path ~id =
             ; current_value
             ; default_value = Val_null
             ; provenance = if present full_key then Prov_project else Prov_default
+            ; value_state = (if present full_key then Written_unshipped else Inherited)
             ; reload_scope = Next_turn
             ; secret = false
             ; writable
@@ -1677,7 +1848,8 @@ let field_value_to_json = function
 let field_spec_to_json (f : field_spec) =
   let env_members =
     match f.env with
-    | Some e -> [ "env", `String e ]
+    | Some { name; precedence } ->
+      [ "env", `String name; "env_precedence", `String (env_precedence_to_string precedence) ]
     | None -> []
   in
   let entity_members =
@@ -1699,6 +1871,7 @@ let field_spec_to_json (f : field_spec) =
      @ [ "current_value", field_value_to_json f.current_value
        ; "default_value", field_value_to_json f.default_value
        ; "provenance", `String (provenance_to_string f.provenance)
+       ; "value_state", `String (value_state_to_string f.value_state)
        ; "reload_scope", `String (reload_scope_to_string f.reload_scope)
        ; "secret", `Bool f.secret
        ; "writable", `Bool f.writable

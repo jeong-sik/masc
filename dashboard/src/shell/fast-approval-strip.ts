@@ -121,7 +121,8 @@ export function FastApprovalStrip(): ReactElement | null {
   }
 
   useEffect(() => {
-    if (!headApproval && !headAsk && !headGate && !headGoalConfirm) return
+    // The keys follow the strip: a phone hides a Goal confirmation, so J waits too.
+    if (!headApproval && !headAsk && !headGate && (mobile || !headGoalConfirm)) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (commandPaletteOpen.peek() || mobileMoreOpen.peek()) return
@@ -168,7 +169,7 @@ export function FastApprovalStrip(): ReactElement | null {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [headApproval, headAsk, headGate, headGoalConfirm, capturedEpoch, lockedRevision, submittingId, openInbox])
+  }, [headApproval, headAsk, headGate, headGoalConfirm, mobile, capturedEpoch, lockedRevision, submittingId, openInbox])
 
   const loadingHitl = hitlLoading.value
   const visibleUnchecked = loadingHitl
@@ -176,6 +177,11 @@ export function FastApprovalStrip(): ReactElement | null {
     : inboxUnchecked
   const totalPending = approvals.length + asks.length + gates.length + goalConfirms.length
   const countTag = formatInboxPendingCount(totalPending, inboxUnchecked.length > 0)
+
+  // A phone shows the strip only while a Keeper waits on the operator: a tool
+  // approval, an ask or a gate. Goal confirmations and unread sources wait in
+  // Inbox, which the phone's Work tab counts and opens.
+  if (mobile && !headApproval && !headAsk && !headGate) return null
 
   // 0px when genuinely clear with all inbox HITL sources observed, or while initial reads are still in flight.
   if (!headApproval && !headAsk && !headGate && !headGoalConfirm) {
@@ -185,7 +191,7 @@ export function FastApprovalStrip(): ReactElement | null {
       .join(' · ')
     return html`
       <section
-        className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
+        className="ap-fast-strip ap-fast-strip--ask"
         role="status"
         aria-label="HITL 대기열 일부 미확인"
         data-testid="fast-approval-strip"
@@ -256,7 +262,7 @@ export function FastApprovalStrip(): ReactElement | null {
                         disabled=${lockState.locked || busy}
                         onClick=${() => submitDecision(headApproval, 'approve')}
                       >
-                        승인 <kbd className="ap-kbd">Y</kbd>
+                        승인${!mobile && html` <kbd className="ap-kbd">Y</kbd>`}
                       </button>
                       <button
                         type="button"
@@ -264,7 +270,7 @@ export function FastApprovalStrip(): ReactElement | null {
                         disabled=${lockState.locked || busy}
                         onClick=${() => submitDecision(headApproval, 'deny')}
                       >
-                        거절 <kbd className="ap-kbd">N</kbd>
+                        거절${!mobile && html` <kbd className="ap-kbd">N</kbd>`}
                       </button>
                     `
                   : html`<span className="ap-fast-question" data-testid="fast-approval-admin-locked">관리자 전용</span>`}
@@ -273,7 +279,7 @@ export function FastApprovalStrip(): ReactElement | null {
                   className="btn-ghost ap-fast-btn"
                   onClick=${() => navigate(ROUTE.workInbox)}
                 >
-                  Inbox <kbd className="ap-kbd">J</kbd>
+                  Inbox${!mobile && html` <kbd className="ap-kbd">J</kbd>`}
                 </button>
               </div>
             </div>
@@ -303,7 +309,7 @@ export function FastApprovalStrip(): ReactElement | null {
               className="btn-primary ap-fast-btn"
               onClick=${openInbox}
             >
-              답변하기 <kbd className="ap-kbd">J</kbd>
+              답변하기${!mobile && html` <kbd className="ap-kbd">J</kbd>`}
             </button>
           </div>
         </div>
@@ -331,7 +337,7 @@ export function FastApprovalStrip(): ReactElement | null {
               className="btn-primary ap-fast-btn"
               onClick=${() => navigate(ROUTE.workInbox)}
             >
-              Inbox <kbd className="ap-kbd">J</kbd>
+              Inbox${!mobile && html` <kbd className="ap-kbd">J</kbd>`}
             </button>
           </div>
         </div>
@@ -341,7 +347,7 @@ export function FastApprovalStrip(): ReactElement | null {
 
   return html`
     <section
-      className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
+      className="ap-fast-strip ap-fast-strip--ask"
       role="region"
       aria-label="Goal 완료 확인 대기"
       data-testid="fast-approval-strip"

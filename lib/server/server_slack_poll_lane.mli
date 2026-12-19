@@ -41,9 +41,9 @@ val poll_config_error_to_string : poll_config_error -> string
 
 val load_poll_config :
   path:string -> (poll_config_load, poll_config_error) result
-(** Read and validate the poll knobs. Missing file or key is
-    {!Poll_disabled}; [poll_enabled = true] without an interval yields the
-    900-second default; an interval below 60 seconds is rejected. *)
+(** Read and validate the poll knobs. A missing file or key reads the value
+    this build's config/runtime.toml holds, which ships the lane off. An
+    interval below 60 seconds is rejected. *)
 
 module For_testing : sig
   val pollable :

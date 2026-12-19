@@ -169,7 +169,7 @@ export function AppearancePanel(): ReactElement {
                 <span className="mono up-preview-ts">방금 전</span>
               </div>
               <p className="up-preview-text">
-                테마 팔레트·글꼴 크기·밀도 변경이 채팅과 코드 블록에 즉시 반영됩니다.
+                미리보기 문장입니다.
               </p>
               <span className="up-preview-chip mono">tool: git_diff · 12ms</span>
               <pre className="up-preview-code"><code>const scale = userPrefs.value.uiScale // ${prefs.uiScale.toFixed(2)}x</code></pre>

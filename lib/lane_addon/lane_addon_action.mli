@@ -13,7 +13,8 @@ type receipt = {
   result : Yojson.Safe.t option;
   detail : string option;
 }
-type package_status = Package_confirmed | Package_failed_before_effect | Package_outcome_unknown
+type package_status = Lane_action_laws.package_status =
+  | Package_confirmed | Package_failed_before_effect | Package_outcome_unknown
 type package_result = { status : package_status; result : Yojson.Safe.t; output : Lane_addon_types.output }
 val to_json : receipt -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (receipt, string) result

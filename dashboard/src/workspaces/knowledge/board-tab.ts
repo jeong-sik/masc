@@ -85,7 +85,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import {
   asFiniteNumber,
   asNonEmptyString,
@@ -900,12 +900,15 @@ function boardActorForSession(session: AuthSession): string {
     : 'operator'
 }
 
+/** How many posts one feed read asks for. */
+const BOARD_FEED_LIMIT = 200
+
 function boardCacheKeyFor(
   sortBy: 'recent' | 'hot' | 'trending' | 'discussed',
   signalOnly: boolean,
   selectedHearth: string,
 ): { readonly sortOrder: BoardSortOrder; readonly cacheKey: string } {
-  const params = new URLSearchParams({ sort_by: sortBy, limit: '200' })
+  const params = new URLSearchParams({ sort_by: sortBy, limit: String(BOARD_FEED_LIMIT) })
   if (signalOnly) {
     params.set('signal_only', 'true')
     params.set('exclude_system', 'true')
@@ -1016,7 +1019,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             boardTabPostsQuery,
             {
               sortBy: sortOrder,
-              limit: 200,
+              limit: BOARD_FEED_LIMIT,
               signalOnly,
               excludeSystem: signalOnly,
               hearth: selectedHearth || null,
@@ -1881,6 +1884,8 @@ export function BoardTab(props: WorkspaceViewProps) {
   }, [allHearthOptions, selectedHearth])
 
   const overflowHearthCount = Math.max(0, allHearthOptions.length - TOP_HEARTH_CHIP_LIMIT)
+  // A phone picks a Hearth from the one list that holds them all, beside the other filters.
+  const mobile = isMobileViewport.value
 
   const renderNowBucketMs = Math.floor(Date.now() / 15_000) * 15_000
   const getBoardRowKey = useCallback((e: FoldedBoardEntry) => e.head.id, [])
@@ -1915,7 +1920,19 @@ export function BoardTab(props: WorkspaceViewProps) {
     `
   }, [selectedPostId, renderNowBucketMs])
 
-  const masterPane = useMemo(() => html`
+  const masterPane = useMemo(() => {
+    // A phone puts the search first, on screen and for the keyboard and reader alike.
+    const searchField = html`
+      <input
+        type="search"
+        className="kn-input"
+        placeholder="제목, 본문, 작성자 검색…"
+        value=${query}
+        onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+        aria-label="게시판 검색"
+      />
+    `
+    return html`
     <div className="kn-pane-col">
       <div className="kn-pane-head">
         <h2 className="kn-pane-title">Board <span className="kn-chip-count">(${foldedFeed.length})</span></h2>
@@ -1929,7 +1946,8 @@ export function BoardTab(props: WorkspaceViewProps) {
         </div>
       </div>
 
-      <div className="kn-filter-bar">
+      <div className="kn-filter-bar kn-board-filter-bar">
+        ${mobile && searchField}
         <div className="kn-toolbar">
           <div className="kn-chips" role="group" aria-label="피드 신호 필터">
             <button
@@ -1938,7 +1956,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               aria-pressed=${signalOnly}
               onClick=${() => setSignalOnly(true)}
             >
-              Signal Only
+              신호 글만
             </button>
             <button
               type="button"
@@ -1946,7 +1964,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               aria-pressed=${!signalOnly}
               onClick=${() => setSignalOnly(false)}
             >
-              All Posts
+              전체 글
             </button>
           </div>
           <select
@@ -1962,18 +1980,11 @@ export function BoardTab(props: WorkspaceViewProps) {
           </select>
         </div>
 
-        <input
-          type="search"
-          className="kn-input"
-          placeholder="제목, 본문, 작성자 검색…"
-          value=${query}
-          onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-          aria-label="게시판 검색"
-        />
+        ${!mobile && searchField}
 
         ${(allHearthOptions.length > 0 || selectedHearth !== '') && html`
           <div className="kn-hearth-bar">
-            <div className="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
+            ${!mobile && html`<div className="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
               <button
                 type="button"
                 className="kn-chip"
@@ -1994,15 +2005,18 @@ export function BoardTab(props: WorkspaceViewProps) {
                   ${item.label} <span className="kn-chip-count">${item.count}</span>
                 </button>
               `)}
-            </div>
-            ${overflowHearthCount > 0 && html`
+            </div>`}
+            ${(mobile || overflowHearthCount > 0) && html`
               <select
                 className="kn-select kn-hearth-select"
                 aria-label="전체 Hearth 선택"
                 value=${selectedHearth}
                 onChange=${(e: SyntheticEvent) => setSelectedHearth((e.target as HTMLSelectElement).value)}
               >
-                <option value="">더보기 (+${overflowHearthCount})</option>
+                <option value="">${mobile ? '전체 Hearth' : `더보기 (+${overflowHearthCount})`}</option>
+                ${selectedHearth !== '' && !allHearthOptions.some((item) => item.value === selectedHearth) && html`
+                  <option value=${selectedHearth}>${selectedHearth}</option>
+                `}
                 ${allHearthOptions.map((item) => html`
                   <option key=${item.key} value=${item.value}>
                     ${item.label} (${item.count})
@@ -2083,12 +2097,12 @@ export function BoardTab(props: WorkspaceViewProps) {
       ${(bundle.signalScanTruncated || bundle.hasMore || bundle.filteredOutCount > 0) && html`
         <div className="kn-notice kn-notice--info kn-inset" role="note">
           ${bundle.signalScanTruncated
-            ? '신호 스캔 상한에 도달하여 일부 오래된 글이 생략되었을 수 있습니다.'
+            ? '신호 필터가 오래된 글 일부를 건너뛰었을 수 있습니다. 전체 글에서 보세요.'
             : bundle.hasMore
-              ? '피드에 추가 게시글이 더 있습니다 (최대 200건 표시).'
+              ? `${BOARD_FEED_LIMIT}건까지만 표시합니다.`
               : ''}
           ${bundle.filteredOutCount > 0
-            ? `${bundle.signalScanTruncated || bundle.hasMore ? ' · ' : ''}시스템/비신호 글 ${bundle.filteredOutCount}건 숨김`
+            ? `${bundle.signalScanTruncated || bundle.hasMore ? ' · ' : ''}숨긴 글 ${bundle.filteredOutCount}건`
             : ''}
         </div>
       `}
@@ -2108,7 +2122,8 @@ export function BoardTab(props: WorkspaceViewProps) {
             />
           `}
     </div>
-  `, [
+  `
+  }, [
     foldedFeed,
     canWriteBoard,
     showCreate,
@@ -2120,6 +2135,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     selectedHearth,
     visibleHearthChips,
     overflowHearthCount,
+    mobile,
     newTitle,
     newHearth,
     newBody,

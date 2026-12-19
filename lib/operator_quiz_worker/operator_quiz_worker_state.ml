@@ -1,0 +1,203 @@
+module Flow = Operator_quiz.Flow
+module Projection = Operator_quiz.Projection
+module Json = Addon_records.Json
+
+type t = {
+  flow : Flow.t;
+  max_reply_bytes : int;
+  now : unit -> float;
+  mutable binding : ((string * Yojson.Safe.t) list * Iana_zone.t) option;
+  mutable context : (string * Yojson.Safe.t) list option;
+}
+
+let ( let* ) = Result.bind
+
+(* The largest JSON-RPC id the host can send, so a measured reply is an upper bound. *)
+let widest_id = `Intlit "9007199254740992"
+
+let listing_bytes requests =
+  let count = List.length requests in
+  let line = `Assoc [ "jsonrpc", `String "2.0"; "id", widest_id; "result", `Assoc [
+      "content", `List [ `Assoc [ "type", `String "text"; "text", `String (Printf.sprintf "%d host requests" count) ] ];
+      "structuredContent", `Assoc [ "requests", `List requests ]; "isError", `Bool false ] ] in
+  match Json.dumps ~sort_keys:false ~separators:Json.Spaced ~allow_nan:false line with
+  | Ok text -> String.length text + 1
+  | Error _ -> max_int  (* a request the log could not have written never fits *)
+
+let max_reply_bytes worker = worker.max_reply_bytes
+
+let create ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
+  let max_reply_bytes = manifest.max_reply_bytes in
+  { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> listing_bytes [ request ] <= max_reply_bytes);
+    max_reply_bytes; now; binding = None; context = None }
+
+(* An object as a Python dict holds it: one value per key, the last one
+   given, at the place the key first appeared. *)
+let rec as_loaded = function
+  | `Assoc fields ->
+    let keys = List.fold_left (fun keys (key, _) -> if List.mem key keys then keys else key :: keys) [] fields in
+    let last key = List.fold_left (fun found (other, value) -> if String.equal other key then Some value else found) None fields in
+    `Assoc (List.filter_map (fun key -> Option.map (fun value -> (key, as_loaded value)) (last key)) (List.rev keys))
+  | `List values -> `List (List.map as_loaded values)
+  | (`Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) as value -> value
+
+let object_value value label = match value with
+  | `Assoc fields -> Ok fields
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error (label ^ " must be an object")
+
+let exact value keys label =
+  let* fields = object_value value label in
+  let sorted = List.sort_uniq String.compare in
+  if sorted (List.map fst fields) = sorted keys then Ok fields
+  else Error (Printf.sprintf "%s fields must be exactly %s" label
+                (Json.repr (`List (List.map (fun key -> `String key) (sorted keys)))))
+
+let field fields key = Option.value (List.assoc_opt key fields) ~default:`Null
+
+let bind worker raw =
+  let* context = exact raw [ "instance_id"; "incarnation" ] "context" in
+  match worker.context with
+  | Some pinned when not (Yojson.Safe.equal (`Assoc pinned) (`Assoc context)) ->
+    Error "request targets a different worker incarnation"
+  | Some _ | None -> worker.context <- Some context; Ok ()
+
+let unbound = "no observation has given this worker its binding yet"
+let unreadable error = "the quiz log cannot be read: " ^ Addon_records.Errors.message error
+
+(* An error of the log is shown as unreadable; any other is its own text. *)
+let reason = function
+  | `Log_error _ as error -> unreadable error
+  | (`Invalid_result _ | `Invalid_binding _ | `Io_error _) as error -> Addon_records.Errors.message error
+
+let observation ?export worker =
+  match worker.binding with
+  | None -> Error unbound
+  | Some (_, zone) ->
+    let read =
+      let* sessions = Flow.sessions worker.flow in
+      let scopes session_id =
+        List.find_map (fun (session : Operator_quiz.Session.t) ->
+          if String.equal session.session_id session_id then session.history_scope else None) sessions in
+      let* output = Projection.observation ~scopes ~zone ~now:(worker.now ()) ?export sessions in
+      Ok (Projection.output_to_json output) in
+    Result.map_error reason read
+
+let timezone binding =
+  let refused = Error "binding.timezone must name an IANA time zone, such as Asia/Seoul" in
+  match field binding "timezone" with
+  | `String name when name <> "" -> (match Iana_zone.load name with Ok zone -> Ok zone | Error _ -> refused)
+  | `String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> refused
+
+let observe worker args =
+  let* args = exact (as_loaded args) [ "context"; "binding"; "sources" ] "observe arguments" in
+  let* () = bind worker (field args "context") in
+  let* binding = object_value (field args "binding") "binding" in
+  let binding_error result = Result.map_error Addon_records.Errors.message result in
+  let* _ = binding_error (Addon_records.Grant.of_binding binding) in
+  let* _ = binding_error (Flow.language_of_binding binding) in
+  let* zone = timezone binding in
+  let* () = match field args "sources" with
+    | `List _ -> Ok ()
+    | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error "sources must be an array" in
+  let* () = binding_error (Flow.no_sources binding) in
+  worker.binding <- Some (binding, zone);
+  observation worker
+
+let empty_output = `Assoc [ "rows", `List []; "coverage", `List [] ]
+
+let refuse worker request_id reason =
+  let output = match observation worker with Ok output -> output | Error _ -> empty_output in
+  `Assoc [ "status", `String "failed_before_effect";
+           "result", `Assoc [ "reason", `String reason;
+                              "request_id", (match request_id with Some id -> `String id | None -> `Null) ];
+           "output", output ]
+
+(* The action is written now; an observation that cannot be read does not
+   undo it, so the receipt still says confirmed. *)
+let confirmed ?export worker result =
+  let output = match observation ?export worker with Ok output -> output | Error _ -> empty_output in
+  `Assoc [ "status", `String "confirmed"; "result", `Assoc result; "output", output ]
+
+let read_log path =
+  if Sys.file_exists path then
+    match In_channel.with_open_bin path In_channel.input_all with
+    | data -> Ok data
+    | exception Sys_error problem -> Error (`Io_error problem)
+  else Ok ""
+
+let compose worker request_id ~binding action =
+  match List.sort String.compare (List.map fst action), field action "questions" with
+  | [ "kind"; "questions" ], `Int questions when questions >= 1 ->
+    (match Flow.compose worker.flow ~action_request_id:request_id ~questions ~binding ~opened_at:(worker.now ()) with
+     | Ok session_id -> confirmed worker [ "session_id", `String session_id ]
+     | Error error -> refuse worker (Some request_id) (reason error))
+  | _, (`Int _ | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) ->
+    refuse worker (Some request_id) "compose names how many questions to write"
+
+let dispute worker request_id action =
+  match List.sort String.compare (List.map fst action),
+        field action "ask_id", field action "question_id", field action "note" with
+  | [ "ask_id"; "kind"; "note"; "question_id" ], `String ask_id, `String question_id, `String note ->
+    (match Flow.dispute worker.flow ~action_request_id:request_id ~ask_id ~question_id ~note with
+     | Ok grade_request_id -> confirmed worker [ "grade_request_id", `String grade_request_id ]
+     | Error (`Dispute_refused refusal) -> refuse worker (Some request_id) refusal
+     | Error (#Addon_records.Errors.t as error) -> refuse worker (Some request_id) (reason error))
+  | _, _, _, _ -> refuse worker (Some request_id) "dispute names exactly ask_id, question_id and note"
+
+let export worker request_id action =
+  match List.map fst action with
+  | [ "kind" ] ->
+    let read =
+      let* data = read_log (Flow.log_path worker.flow) in
+      (* An unreadable log is not exported as if it were the record. *)
+      let* _ = Flow.sessions worker.flow in
+      Ok data in
+    (match read with
+     | Error error -> refuse worker (Some request_id) (reason error)
+     | Ok data ->
+       let export = { Projection.id = "log"; mime_type = "application/x-ndjson"; data_base64 = Base64.encode_string data } in
+       confirmed ~export worker [ "sha256", `String Digestif.SHA256.(to_hex (digest_string data));
+                                  "bytes", `Int (String.length data) ])
+  | _ -> refuse worker (Some request_id) "export takes no other field"
+
+let act worker args =
+  let checked =
+    let* args = exact (as_loaded args) [ "context"; "request_id"; "action" ] "action arguments" in
+    let* () = bind worker (field args "context") in
+    let* request_id = match field args "request_id" with
+      | `String id when not (Json.is_blank id) -> Ok id
+      | `String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
+        Error "request_id must be a non-blank string" in
+    let* action = object_value (field args "action") "action" in
+    Ok (request_id, action) in
+  match checked with
+  | Error refusal -> refuse worker None refusal
+  | Ok (request_id, action) ->
+    match worker.binding with
+    | None -> refuse worker (Some request_id) unbound
+    | Some (binding, _) ->
+      match field action "kind" with
+      | `String "compose" -> compose worker request_id ~binding action
+      | `String "dispute" -> dispute worker request_id action
+      | `String "export" -> export worker request_id action
+      | (`String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other ->
+        refuse worker (Some request_id) (Json.repr other ^ " is not an action of this package")
+
+let host_requests worker args =
+  let* _ = exact (as_loaded args) [] "lane_host_requests arguments" in
+  let* listing = Result.map_error reason (Flow.listing worker.flow) in
+  (* A request that does not fit with those before it is listed in a later
+     reply. New author and ask requests fit alone. *)
+  let listed = List.fold_left (fun listed request ->
+      if listing_bytes (List.rev (request :: listed)) <= worker.max_reply_bytes then request :: listed else listed)
+      [] listing in
+  Ok (`Assoc [ "requests", `List (List.rev listed) ])
+
+let host_result worker args =
+  let* args = exact (as_loaded args) [ "request_id"; "result" ] "lane_host_result arguments" in
+  let* request_id = match field args "request_id" with
+    | `String id -> Ok id
+    | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> Error "request_id must be a string" in
+  match Flow.deliver worker.flow ~request_id (field args "result") with
+  | Ok accepted -> Ok (`Assoc [ "accepted", `Bool accepted ])
+  | Error (`Invalid_result text | `Log_error text | `Invalid_binding text | `Io_error text) -> Error text

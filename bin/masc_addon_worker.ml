@@ -2,7 +2,7 @@
    argument picks the add-on (add-on OCaml RFC #60623 §3). A release installs
    it beside masc, where a carried host package's command is looked up. *)
 
-let usage = "usage: masc-addon-worker webhook | camera [options]"
+let usage = "usage: masc-addon-worker webhook | camera | operator-quiz [options]"
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
@@ -13,5 +13,9 @@ let () =
   | "camera" :: arguments ->
     (match Camera_worker.options_of_args arguments with
      | Ok options -> Eio_main.run (Camera_worker.run options)
+     | Error message -> prerr_endline message; exit 2)
+  | "operator-quiz" :: arguments ->
+    (match Operator_quiz_worker.options_of_args arguments with
+     | Ok options -> Eio_main.run (Operator_quiz_worker.run options)
      | Error message -> prerr_endline message; exit 2)
   | _ -> prerr_endline usage; exit 2

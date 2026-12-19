@@ -83,12 +83,15 @@ Python 3.14.4.
   `WebSocketTriggerListener._handle_client` over a fake socket: the replies
   it sent, the signals it emitted, how often it asked the rate limiter,
   and the `violation` OCaml ends the connection on where Python broke out
-  of its loop.
+  of its loop. Such a run's replies end with OCaml's close frame;
+  `python_replies` holds Python's.
 - `mqtt.json`: the remaining length both ways, the subscriber's read of a
   packet (every prefix of a few packets included),
-  `validate_mqtt_topic_filter`, `mqtt_topic_matches`, the CONNECT,
-  SUBSCRIBE, PUBLISH, PINGREQ and DISCONNECT encoders,
-  `mqtt_decode_publish`, and runs of the real
+  `validate_mqtt_topic_filter` and `mqtt_topic_matches` (`filters` and
+  `matches`, which `Signal_mqtt_topic` answers), the CONNECT,
+  SUBSCRIBE, PUBLISH at QoS 0, PINGREQ and DISCONNECT encoders,
+  `mqtt_decode_publish` (`publish_decode`, read by OCaml's `receive`),
+  and runs of the real
   `run_mqtt_subscriber` over one fake connection: the packets it sent,
   the signals it emitted and the error it reconnected on. `uuid4` was
   fixed, so the client id is `masc-sig-0123456789`.
@@ -128,20 +131,41 @@ purpose, Python's own result is next to it as `python`:
   dispatched (WHATWG). Python set it on the line. The generator gives
   OCaml's value as Python's as of the last blank line. `chunk_differ`
   holds streams that end inside an event.
+- An empty SSE `id` is no id: OCaml's last event id is then null and so
+  is the event's `id`, where Python kept `""`. Python and WHATWG sent no
+  `Last-Event-ID` for it either.
 - `line_differ` and `chunk_differ` hold a `retry` of more than 4,300
   digits, where Python's `int()` raised and OCaml takes the number.
-- OCaml writes no WebSocket frame a peer must refuse (`refused` in
-  `encode`), and ends the connection on a text message that is not UTF-8
+- OCaml's WebSocket encoder refuses the frames a peer must fail on
+  (`refused` in `encode`): a continuation with FIN set, a control frame
+  past 125 bytes, text that is not UTF-8, and a close body of one byte,
+  with a code a peer may not send, or with a reason that is not UTF-8.
+- OCaml ends a WebSocket connection on a text message that is not UTF-8
   and on a close frame with a one-byte body, a code a peer may not send
-  or a reason that is not UTF-8 (`run_differ`).
+  or a reason that is not UTF-8 (`run_differ`). Before it ends any
+  connection on a violation it sends a close frame (RFC 6455 7.1.7):
+  status 1007 for text or a close reason that is not UTF-8, 1009 for a
+  message past the limit, 1002 otherwise. Python sent no close frame
+  then, and answered a bad close frame with an empty close (`8800`).
 - MQTT: OCaml refuses U+0000 in a client id, user name or topic name, a
   filter that is not UTF-8 or past 65,535 bytes where Python's encoder
   failed later, DUP on a QoS 0 publish, flags in CONNACK's reserved bits,
-  a grant above the QoS 0 the subscriber asked for, any publish above
-  QoS 0, and packet types a broker never sends (`run_differ`).
+  Session Present after a clean-session CONNECT, a grant above the QoS 0
+  the subscriber asked for, any publish above QoS 0 before its packet id
+  is read, packet types a broker never sends, and a fixed header other
+  than the type's: flags 0010 for PUBREL and 0000 for the rest, a body
+  of 2 bytes for CONNACK, PUBACK, PUBREC, PUBREL, PUBCOMP and UNSUBACK
+  and of none for PINGRESP (`run_differ`, reasons `<type>_flags` and
+  `<type>_length`). OCaml writes PUBLISH at QoS 0 only, the QoS
+  `send_mqtt` used.
+- Tone: OCaml refuses a detector with nothing to detect, a target or
+  peak that can never make a hit, and DTMF at 3,266 Hz or less, where
+  the samples cannot hold 1633 Hz: keys A to D are lost or read as 2, 5,
+  8 or 0 (`refused`, with what Python did).
 
 A `run_differ` row's run is Python's on the frames or packets before the
-one OCaml refuses, with OCaml's reason. For MQTT the refused packet and
+one OCaml refuses, with OCaml's reason; a WebSocket run then ends with
+OCaml's close frame. For MQTT the refused packet and
 the rest were swapped for one Python refuses at the same point without a
 reply; `python` holds what Python did with the whole script.
 

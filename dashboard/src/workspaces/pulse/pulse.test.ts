@@ -1534,6 +1534,13 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(toggle()).toBeNull())
     act(() => { pendingVerifications.value = stopped })
     await waitFor(() => expect(toggle()?.getAttribute('aria-expanded')).toBe('false'))
+
+    // Down to one row, the group is a plain row; grouped again, it is new.
+    fireEvent.click(toggle()!)
+    act(() => { pendingVerifications.value = [stopped[0]!] })
+    await waitFor(() => expect(toggle()).toBeNull())
+    act(() => { pendingVerifications.value = stopped })
+    await waitFor(() => expect(toggle()?.getAttribute('aria-expanded')).toBe('false'))
   })
 
   it('lists the rejections nobody has answered as one row that opens their filter in Work', async () => {

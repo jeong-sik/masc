@@ -145,7 +145,7 @@ val append_decision_record :
   turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell ->
   observation:Keeper_world_observation.world_observation ->
   latency_ms:int ->
-  outcome:Keeper_decision_outcome.t ->
+  turn_end:Keeper_unified_metrics_decision.turn_end ->
   lane:Keeper_execution_outcome.lane ->
   degraded_retry_applied:Keeper_error_classify.degraded_retry option ->
   degraded_retry_deferred:Keeper_error_classify.degraded_retry option ->

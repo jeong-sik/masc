@@ -299,10 +299,11 @@ let test_seed_knows_the_log_from_rows_of_any_event () =
     check_known "a chat row is the log's first row" (at_slot 85) (seeded config "chat-inside"))
 ;;
 
-(* A row counts when it is a turn of either lane with a known outcome. Another
-   event, a turn with no execution path and a line that is not JSON are read
-   past, so the slots show which rows counted. With no turn log, the
-   autonomous turns count as unknown and the direct turn as chat. *)
+(* A row counts when it is a turn of either lane with a known outcome. A
+   rested row counts as a rest, not a failure. Another event, a turn with no
+   execution path and a line that is not JSON are read past, so the slots show
+   which rows counted. With no turn log, the autonomous turns count as unknown
+   and the direct turn as chat. *)
 let test_seed_counts_both_lanes_by_outcome () =
   let line ?(path = {|,"execution_path":"autonomous_cycle"|}) ~event ~slot ~outcome () =
     Printf.sprintf
@@ -325,6 +326,7 @@ let test_seed_counts_both_lanes_by_outcome () =
           ~outcome:"success"
           ()
       ; line ~path:"" ~event:"turn" ~slot:94 ~outcome:"success" ()
+      ; line ~event:"turn" ~slot:95 ~outcome:"rested" ()
       ; "not json"
       ];
     match seeded config "mixed" with
@@ -333,7 +335,8 @@ let test_seed_counts_both_lanes_by_outcome () =
         tally_list
         "both lanes' turns are counted, no other row is"
         (flat
-           [ base + (93 * Pulse.slot_seconds), 1, 0, 0
+           [ base + (95 * Pulse.slot_seconds), 0, 1, 0
+           ; base + (93 * Pulse.slot_seconds), 1, 0, 0
            ; base + (91 * Pulse.slot_seconds), 0, 0, 1
            ; base + (90 * Pulse.slot_seconds), 1, 0, 0
            ])
@@ -341,7 +344,8 @@ let test_seed_counts_both_lanes_by_outcome () =
       Alcotest.check
         cause_list
         "the direct turn is chat, the autonomous turns are unknown without a turn log"
-        [ base + (93 * Pulse.slot_seconds), [ 0; 0; 1; 0; 0 ]
+        [ base + (95 * Pulse.slot_seconds), [ 0; 0; 0; 0; 1 ]
+        ; base + (93 * Pulse.slot_seconds), [ 0; 0; 1; 0; 0 ]
         ; base + (91 * Pulse.slot_seconds), [ 0; 0; 0; 0; 1 ]
         ; base + (90 * Pulse.slot_seconds), [ 0; 0; 0; 0; 1 ]
         ]

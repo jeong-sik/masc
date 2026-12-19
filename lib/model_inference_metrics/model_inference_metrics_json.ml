@@ -259,7 +259,7 @@ let compute_cost_latency_json ~base_path ~window_minutes =
   let samples_by_model = List.fold_left
     (fun samples (entry : raw_entry) ->
        match entry.outcome with
-       | Keeper_decision_outcome.Failed -> samples
+       | Keeper_decision_outcome.(Failed | Rested) -> samples
        | Keeper_decision_outcome.(Success | Checkpoint | Input_required) ->
          StringMap.update entry.model
            (fun previous -> Some (entry :: Option.value ~default:[] previous)) samples)

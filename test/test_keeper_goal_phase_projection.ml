@@ -437,7 +437,7 @@ max-concurrent = 1
     let log_path = Keeper_types_support.keeper_decision_log_path config meta.name in
     Keeper_unified_metrics_decision.append_decision_record ~config ~meta
       ~keeper_turn_id:1 ~turn_ctx_cell:(Keeper_tool_call_log.create_turn_ctx_cell ())
-      ~observation ~latency_ms:0 ~outcome:Keeper_decision_outcome.Success
+      ~observation ~latency_ms:0 ~turn_end:Keeper_unified_metrics_decision.Ended_success
       ~lane:(Keeper_execution_outcome.Autonomous decision)
       ~degraded_retry_applied:None ~degraded_retry_deferred:None ();
     let rows = Fs_compat.load_file log_path |> String.split_on_char '\n'

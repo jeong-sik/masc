@@ -18,7 +18,15 @@ open Model_inference_metrics_reader
 let is_error_entry (e : raw_entry) =
   match e.outcome with
   | Keeper_decision_outcome.Failed -> true
-  | Keeper_decision_outcome.(Success | Checkpoint | Input_required) -> false
+  | Keeper_decision_outcome.(Success | Checkpoint | Input_required | Rested) -> false
+;;
+
+(* A rest is neither: the provider asked the turn to stop, so it has no usage
+   to sample and is no error. *)
+let is_success_entry (e : raw_entry) =
+  match e.outcome with
+  | Keeper_decision_outcome.(Success | Checkpoint | Input_required) -> true
+  | Keeper_decision_outcome.(Failed | Rested) -> false
 ;;
 
 let cached_input_of_entries (entries : raw_entry list) : cached_input option =
@@ -32,10 +40,10 @@ let cached_input_of_entries (entries : raw_entry list) : cached_input option =
              ci_cache_read_tokens = previous.ci_cache_read_tokens + cached;
              ci_sample_count = previous.ci_sample_count + 1 }
     (* Guard misses (absent or out-of-range token fields) keep the running
-       total, as does a Failed entry. Every outcome constructor is named so a
+       total, as does a Failed or Rested entry. Every outcome constructor is named so a
        new one fails this match instead of silently falling through. *)
     | Keeper_decision_outcome.(Success | Checkpoint | Input_required), _, _
-    | Keeper_decision_outcome.Failed, _, _ -> total) None entries
+    | Keeper_decision_outcome.(Failed | Rested), _, _ -> total) None entries
 
 let counted_entry = function
   | Turn entry | Turn_without_ledger_row entry | Reading entry -> entry
@@ -59,7 +67,7 @@ let spend_of_counted = function
    readings are all here and nothing counts twice. *)
 let spend_entries_of (counted : counted list) : raw_entry list =
   List.filter_map spend_of_counted counted
-  |> List.filter (fun e -> not (is_error_entry e))
+  |> List.filter (fun e -> is_success_entry e)
 ;;
 
 let as_turns (entries : raw_entry list) : counted list =
@@ -89,7 +97,7 @@ let group_counted (counted : counted list) : counted list StringMap.t =
    row never say "unknown" where the row says a number. *)
 let turn_cost_total (entries : raw_entry list) : float option =
   entries
-  |> List.filter (fun e -> Option.is_some e.cost_usd || not (is_error_entry e))
+  |> List.filter (fun e -> Option.is_some e.cost_usd || is_success_entry e)
   |> complete_sum ( +. ) (fun e -> e.cost_usd)
 ;;
 
@@ -99,7 +107,7 @@ let aggregate_counted (counted : counted list) : model_stats list =
     (fun model_id counted acc ->
        let entries = List.filter_map turn_of_counted counted in
        let n = List.length entries in
-       let success_entries = List.filter (fun e -> not (is_error_entry e)) entries in
+       let success_entries = List.filter (fun e -> is_success_entry e) entries in
        let spend_entries = spend_entries_of counted in
        let tok_vals =
          List.filter_map (fun e -> e.tok_per_sec) success_entries |> Array.of_list
@@ -327,7 +335,7 @@ let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric 
          List.filter_map (fun e -> e.latency_ms) bucket_entries |> Array.of_list
        in
        Array.sort Float.compare lat_vals;
-       let success_count = count_if (fun e -> not (is_error_entry e)) bucket_entries in
+       let success_count = count_if (fun e -> is_success_entry e) bucket_entries in
        let error_count = count_if is_error_entry bucket_entries in
        let cached_input = cached_input_of_entries spend_entries in
        let cache_hit_ratio =

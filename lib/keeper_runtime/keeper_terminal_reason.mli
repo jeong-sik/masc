@@ -29,6 +29,19 @@ type t =
 
 val to_wire : t -> string
 
+(** An [Internal] or [Internal_carried] error, read once through the typed
+    carriers masc adds. [Opaque_internal] is a carrier none of them
+    recognises, or a plain [Internal] message. *)
+type internal_cause =
+  | Carried_agent of Agent_core.Error.agent_error
+  | Session_refused of Keeper_official_client_session_refusal.t
+  | Account_refused of Keeper_account_refusal.t
+  | Provider_refused of Keeper_provider_refusal.t
+  | Masc of Keeper_internal_error.masc_internal_error
+  | Opaque_internal
+
+val internal_cause : Agent_core.Error.t -> internal_cause
+
 (** The wire of [Failed err]. Surfaces that carry only an error's code use it:
     the typed bridge [Keeper_turn_terminal_code], trajectory outcomes and
     event payloads. Provider text inside an error (a reported error type, an

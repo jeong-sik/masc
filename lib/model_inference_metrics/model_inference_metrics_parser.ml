@@ -159,14 +159,16 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
                | None -> Error Invalid_outcome)
            | Some _ -> Error Invalid_outcome
          in
-         let is_error =
+         (* A failed or rested turn ended without a run result; both are read
+            the same way and keep their own outcome. *)
+         let no_result_outcome =
            match outcome_result with
-           | Ok Keeper_decision_outcome.Failed -> true
+           | Ok (Keeper_decision_outcome.(Failed | Rested) as outcome) -> Some outcome
            | Ok Keeper_decision_outcome.(Success | Checkpoint | Input_required)
-           | Error _ -> false
+           | Error _ -> None
          in
-         if is_error
-         then (
+         (match no_result_outcome with
+         | Some no_result_outcome -> (
            (* Error turns: attribute to the runtime that answered, or to the
               unobserved label when none did. No silent [__error__] marker —
               a row without the attribution field is refused so the caller
@@ -201,7 +203,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
              ; inference_key = None
              ; ledger_row = No_ledger_row
              ; ts_unix = ts
-             ; outcome = Keeper_decision_outcome.Failed
+             ; outcome = no_result_outcome
              ; stop_reason = json_string_field_opt "stop_reason" tfields
              ; turn_lane = json_string_field_opt "turn_lane" tfields
              ; tok_per_sec = None
@@ -229,7 +231,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
              ; streaming_inter_chunk_count = json_int_field_opt "streaming_inter_chunk_count" tfields
              ; streaming_inter_chunk_avg_ms = json_float_field_opt "streaming_inter_chunk_avg_ms" tfields
              })
-         else (
+         | None -> (
            (* Success turns: full telemetry parsing. Model attribution is
               structural: prefer the explicit selected/model fields, then use
               the answering runtime when AGENT_CORE did not surface a concrete
@@ -324,7 +326,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
              match outcome with
              | Keeper_decision_outcome.Success ->
                success_inference_identity fields tfields
-             | Keeper_decision_outcome.(Checkpoint | Input_required | Failed) ->
+             | Keeper_decision_outcome.(Checkpoint | Input_required | Failed | Rested) ->
                Ok None
            in
            Result.map
@@ -361,7 +363,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
                 ; streaming_inter_chunk_count = json_int_field_opt "streaming_inter_chunk_count" tfields
                 ; streaming_inter_chunk_avg_ms = json_float_field_opt "streaming_inter_chunk_avg_ms" tfields
                 })
-             inference_key)
+             inference_key))
        | _ -> Error No_telemetry_object)
     | _ -> Error Not_assoc)
 ;;

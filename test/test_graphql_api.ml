@@ -867,6 +867,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: [\"e1\"]) { tool } }" )
     ; ( "keeperTurnRecords"
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
+    ; ( "keeperFailedTurns"
+      , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ( "keeperPromptCaptures"
@@ -4484,6 +4486,8 @@ let test_runtime_defaults_query () =
       , "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: [\"e1\"]) { tool } }" )
     ; ( "keeperTurnRecords"
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
+    ; ( "keeperFailedTurns"
+      , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ("laneRuns", "{ laneRuns { runId } }")
@@ -10705,6 +10709,101 @@ let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
            (errors_of ~reads_keeper:(fun _ -> true) ~caller:player query)))
     (queries "alpha")
 
+(* Query.keeperFailedTurns reads the failed turns behind a Pulse chip from
+   each Keeper's decision logs, the rotated one included. It keeps only
+   [outcome = "error"] turn rows that wrote a cause, counts the rows it could
+   not read and the failed rows without a cause, and counts a requested Keeper
+   the caller may not read instead of leaving it out. *)
+let test_keeper_failed_turns_reads_causes_from_decision_logs () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let now = Unix.gettimeofday () in
+  let row ?cause ?(event = "turn") ?trace_id ?turn_id ?runtime ?error ~outcome ago =
+    let opt name f = function Some v -> [ (name, f v) ] | None -> [] in
+    Yojson.Safe.to_string
+      (`Assoc
+         ([ ("event", `String event)
+          ; ("ts_unix", `Float (now -. ago))
+          ; ("outcome", `String outcome)
+          ]
+          @ opt "failure_cause" (fun c -> `String c) cause
+          @ opt "trace_id" (fun t -> `String t) trace_id
+          @ opt "turn_id" (fun t -> `Int t) turn_id
+          @ opt "provider_context"
+              (fun r -> `Assoc [ ("executed_runtime_id", `String r) ])
+              runtime
+          @ opt "error" (fun e -> `String e) error))
+  in
+  let two_days = 2. *. 86_400. in
+  let write path lines =
+    mkdir_p (Filename.dirname path);
+    write_raw path (String.concat "\n" lines ^ "\n")
+  in
+  let log name = Masc.Keeper_types_support.keeper_decision_log_path config name in
+  (* Oldest first, as the log is appended. *)
+  write (log "alpha")
+    [ row ~outcome:"error" ~cause:"timed_out" two_days
+    ; row ~outcome:"rested" ~cause:"rate_limited" 400.
+    ; row ~event:"tool_exec" ~outcome:"error" 300.
+    ; row ~outcome:"success" 240.
+    ; row ~outcome:"error" ~cause:"made_up" 180.
+    ; "not json"
+    ; row ~outcome:"error" 120.
+    ; row ~outcome:"error" ~cause:"rate_limited" ~trace_id:"t1" ~turn_id:3
+        ~runtime:"rt-a" ~error:"429 Too Many Requests" 60.
+    ];
+  write (log "beta" ^ ".1")
+    [ row ~outcome:"success" two_days
+    ; row ~outcome:"error" ~cause:"timed_out" 3600.
+    ];
+  write (log "beta") [ row ~outcome:"error" ~cause:"network" 30. ];
+  let response =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~reads_keeper:(fun keeper -> keeper <> "gamma")
+      ~query:
+        "{ keeperFailedTurns(keepers: [\"alpha\", \"beta\", \"gamma\", \"alpha\"]) \
+         { windowStart turns { keeper traceId turnId cause executedRuntimeId error } \
+         unreadableRows failedRowsWithoutCause knownSince { keeper knownSince } \
+         hiddenKeepers } }"
+      ()
+  in
+  let json = Yojson.Safe.from_string response.body in
+  Alcotest.(check bool) "no errors" true (json |> member "errors" = `Null);
+  let answer = json |> member "data" |> member "keeperFailedTurns" in
+  let turns = answer |> member "turns" |> to_list in
+  Alcotest.(check (list (pair string string)))
+    "failed turns with a cause, newest first, the rotated log included"
+    [ ("beta", "NETWORK"); ("alpha", "RATE_LIMITED"); ("beta", "TIMED_OUT") ]
+    (List.map
+       (fun t ->
+         (t |> member "keeper" |> to_string, t |> member "cause" |> to_string))
+       turns);
+  let alpha = List.nth turns 1 in
+  Alcotest.(check (option string)) "traceId" (Some "t1")
+    (alpha |> member "traceId" |> to_string_option);
+  Alcotest.(check (option int)) "turnId" (Some 3)
+    (alpha |> member "turnId" |> to_int_option);
+  Alcotest.(check (option string)) "executedRuntimeId" (Some "rt-a")
+    (alpha |> member "executedRuntimeId" |> to_string_option);
+  Alcotest.(check (option string)) "error" (Some "429 Too Many Requests")
+    (alpha |> member "error" |> to_string_option);
+  Alcotest.(check int) "an unknown cause and a line that is not JSON" 2
+    (answer |> member "unreadableRows" |> to_int);
+  Alcotest.(check int) "a failed row written without a cause" 1
+    (answer |> member "failedRowsWithoutCause" |> to_int);
+  Alcotest.(check int) "gamma is counted, not left out" 1
+    (answer |> member "hiddenKeepers" |> to_int);
+  let window_start = answer |> member "windowStart" |> to_number in
+  Alcotest.(check (list (pair string (float 0.))))
+    "both logs reach back past the window start"
+    [ ("alpha", window_start); ("beta", window_start) ]
+    (List.map
+       (fun k ->
+         (k |> member "keeper" |> to_string, k |> member "knownSince" |> to_number))
+       (answer |> member "knownSince" |> to_list));
+  Alcotest.(check bool) "the window is the chip's 48 half-hour slots" true
+    (window_start > now -. 86_400. && window_start <= now -. 84_600.)
+
 let test_worker_reads_admitted_keeper_records () =
   let module Log = Masc.Keeper_tool_call_log in
   let open Yojson.Safe.Util in
@@ -12573,6 +12672,8 @@ let () =
             `Quick test_keeper_private_reads_declare_read_state_and_judge_the_keeper
         ; test_case "Worker reads four record views for an admitted Keeper"
             `Quick test_worker_reads_admitted_keeper_records
+        ; test_case "failed turns carry causes and count what they leave out"
+            `Quick test_keeper_failed_turns_reads_causes_from_decision_logs
         ] )
     ; ( "taskLoop"
       , [ test_case "enum variable WEEK/DAY/MONTH, snapshot metrics, and unreadable union"

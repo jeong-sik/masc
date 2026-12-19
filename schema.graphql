@@ -2867,6 +2867,30 @@ enum KeeperEfficiencyWindowKind {
   MONTH_COMPLETE
 }
 
+type KeeperFailedTurn {
+  keeper: String!
+  at: Float!
+  traceId: String
+  turnId: Int
+  cause: KeeperTurnFailureCause!
+  executedRuntimeId: String
+  error: String
+}
+
+type KeeperFailedTurns {
+  windowStart: Float!
+  turns: [KeeperFailedTurn!]!
+  unreadableRows: Int!
+  failedRowsWithoutCause: Int!
+  knownSince: [KeeperFailedTurnsKnownSince!]!
+  hiddenKeepers: Int!
+}
+
+type KeeperFailedTurnsKnownSince {
+  keeper: String!
+  knownSince: Float!
+}
+
 type KeeperGatewaySpendRow {
   keeperName: String!
   billingSource: String
@@ -4017,6 +4041,30 @@ enum KeeperTurnActivity {
 }
 
 union KeeperTurnEntry = KeeperTurnReady | KeeperTurnUnavailable
+
+enum KeeperTurnFailureCause {
+  AUTHORIZATION_REFUSED
+  PAYMENT_REQUIRED
+  QUOTA_EXHAUSTED
+  RATE_LIMITED
+  ACCOUNT_BUSY
+  RUNTIME_EXHAUSTED
+  PROVIDER_UNAVAILABLE
+  CONTEXT_OVERFLOW
+  INVALID_REQUEST
+  RESPONSE_UNREADABLE
+  PROVIDER_REPORTED
+  NETWORK
+  TIMED_OUT
+  LOCAL_ADMISSION_TIMEOUT
+  CONFIG_INVALID
+  TOOL_OR_AGENT
+  SESSION_REFUSED
+  HOST_STOPPED
+  FAILED_AFTER_EFFECT
+  INTERNAL
+  OPAQUE_INTERNAL
+}
 
 type KeeperTurnFailureStreak {
   count: Int!
@@ -6318,6 +6366,7 @@ type Query {
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!
   keeperToolCalls(keeper: String!, limit: Int): KeeperToolCalls!
   keeperToolCallsByExecutionIds(executionIds: [String!]!, keeper: String!): [KeeperToolCall!]!
+  keeperFailedTurns(keepers: [String!]!): KeeperFailedTurns!
   keeperTurnRecords(keeper: String!, limit: Int): KeeperTurnRecords!
   keeperCheckpoints(keeper: String!): KeeperCheckpoints!
   keeperPromptCaptures(keeper: String!, limit: Int): PromptCaptureIndex!

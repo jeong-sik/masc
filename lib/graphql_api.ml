@@ -127,6 +127,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperToolCalls", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolCallsByExecutionIds", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperTurnRecords", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperFailedTurns", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCheckpoints", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperPromptCaptures", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeConfigRaw", Holds Masc_domain.CanAdmin)
@@ -14890,6 +14891,166 @@ let keeper_tool_calls_typ =
           ~resolve:(fun _ (p : Keeper_tool_call_view.page) -> p.rows)
       ]
 
+(* The failed turns behind a Pulse chip (RFC #60658 §3.5). A cause's name is
+   its stored label in capitals, so the enum and the decision row cannot
+   drift apart. *)
+let keeper_turn_failure_cause_typ =
+  Schema.enum "KeeperTurnFailureCause"
+    ~values:
+      (List.map
+         (fun cause ->
+           Schema.enum_value
+             (String.uppercase_ascii (Keeper_turn_failure_cause.to_wire cause))
+             ~value:cause)
+         Keeper_turn_failure_cause.all)
+
+let keeper_failed_turn_typ =
+  Schema.obj "KeeperFailedTurn"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_failed_turns.row) -> r.keeper_name)
+      ; Schema.field "at"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_failed_turns.row) -> r.at)
+      ; Schema.field "traceId" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_failed_turns.row) -> r.trace_id)
+      ; Schema.field "turnId" ~typ:Schema.int ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_failed_turns.row) -> r.turn_id)
+      ; Schema.field "cause"
+          ~typ:(Schema.non_null keeper_turn_failure_cause_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_failed_turns.row) -> r.cause)
+      ; Schema.field "executedRuntimeId" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_failed_turns.row) -> r.executed_runtime_id)
+      ; Schema.field "error" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_failed_turns.row) -> r.error)
+      ]
+
+type keeper_failed_turns_answer = {
+  failed_turns_window_start : float;
+  failed_turns_rows : Keeper_failed_turns.row list;  (** Newest first. *)
+  failed_turns_unreadable_rows : int;
+  failed_turns_without_cause : int;
+  failed_turns_known_since : (string * float) list;
+  failed_turns_hidden_keepers : int;
+}
+
+let keeper_failed_turns_known_since_typ =
+  Schema.obj "KeeperFailedTurnsKnownSince"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (keeper, _) -> keeper)
+      ; Schema.field "knownSince"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_, known_since) -> known_since)
+      ]
+
+let keeper_failed_turns_typ =
+  Schema.obj "KeeperFailedTurns"
+    ~fields:
+      [ Schema.field "windowStart"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ a -> a.failed_turns_window_start)
+      ; Schema.field "turns"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_failed_turn_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ a -> a.failed_turns_rows)
+      ; Schema.field "unreadableRows"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ a -> a.failed_turns_unreadable_rows)
+      ; Schema.field "failedRowsWithoutCause"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ a -> a.failed_turns_without_cause)
+      ; Schema.field "knownSince"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_failed_turns_known_since_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ a -> a.failed_turns_known_since)
+      ; Schema.field "hiddenKeepers"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ a -> a.failed_turns_hidden_keepers)
+      ]
+
+(* The requested Keepers the caller may read are read; the rest are counted
+   in [hiddenKeepers], not dropped in silence. A decision log that exists but
+   cannot be read fails the answer and names its Keeper: its failed turns are
+   unknown, and an answer without them would read as fewer failures. *)
+let read_keeper_failed_turns (live : live_ctx) keepers =
+  match live.reads_keeper with
+  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
+  | Some reads_keeper -> (
+      let readable, hidden =
+        List.partition reads_keeper (List.sort_uniq String.compare keepers)
+      in
+      match
+        List.find_opt (fun keeper -> not (Keeper_config.validate_name keeper)) readable
+      with
+      | Some invalid ->
+          Error (Gql_field_error.Failed (Keeper_config.invalid_name_error invalid))
+      | None ->
+          let now = Time_compat.now () in
+          let readings =
+            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                List.map
+                  (fun keeper_name ->
+                    ( keeper_name
+                    , Keeper_failed_turns.read ~config:live.workspace_config ~now
+                        ~keeper_name ))
+                  readable)
+          in
+          let read, failed =
+            List.partition_map
+              (fun (keeper, reading) ->
+                match reading with
+                | Ok (r : Keeper_failed_turns.reading) -> Either.Left (keeper, r)
+                | Error exn_class ->
+                    Either.Right
+                      (Printf.sprintf "%s (%s)" keeper
+                         (Keeper_memory_recall_exn_class.to_label exn_class)))
+              readings
+          in
+          match failed with
+          | _ :: _ ->
+              Error
+                (Gql_field_error.Failed
+                   ("decision log unreadable: " ^ String.concat ", " failed))
+          | [] ->
+              let sum f =
+                List.fold_left (fun total (_, r) -> total + f r) 0 read
+              in
+              Ok
+                {
+                  failed_turns_window_start = Keeper_failed_turns.window_start ~now;
+                  failed_turns_rows =
+                    List.concat_map (fun (_, (r : Keeper_failed_turns.reading)) -> r.rows) read
+                    |> List.stable_sort (fun (a : Keeper_failed_turns.row) b ->
+                           Float.compare b.at a.at);
+                  failed_turns_unreadable_rows =
+                    sum (fun (r : Keeper_failed_turns.reading) -> r.unreadable_rows);
+                  failed_turns_without_cause =
+                    sum (fun (r : Keeper_failed_turns.reading) ->
+                        r.failed_rows_without_cause);
+                  failed_turns_known_since =
+                    List.map
+                      (fun (keeper, (r : Keeper_failed_turns.reading)) ->
+                        (keeper, r.known_since))
+                      read;
+                  failed_turns_hidden_keepers = List.length hidden;
+                })
+
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"
     ~fields:
@@ -18844,6 +19005,19 @@ let schema : ctx Schema.schema =
                     (Gql_field_error.Failed
                        (Keeper_tool_call_view.error_message error))
               | Ok (Ok rows) -> Ok rows))
+    ; Schema.io_field "keeperFailedTurns"
+        ~typ:(Schema.non_null keeper_failed_turns_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "keepers"
+                ~typ:(Arg.non_null (Arg.list (Arg.non_null Arg.string)))
+            ]
+        ~resolve:(fun info () keepers ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperFailedTurns"
+          with
+          | Error msg -> Error msg
+          | Ok live -> read_keeper_failed_turns live keepers)
     ; Schema.io_field "keeperTurnRecords"
         ~typ:(Schema.non_null keeper_turn_records_typ)
         ~args:

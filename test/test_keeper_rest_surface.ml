@@ -219,10 +219,12 @@ let test_the_header_the_prefix_and_the_key_name_are_checked () =
   refuses ("rest.token_env must not be empty", key_named {|token_env = ""|});
   refuses ("rest.token_env must be a string", key_named {|token_env = 1|});
   List.iter
-    (fun env ->
-       check str "the name is kept as written" env
+    (fun (env, name) ->
+       check str "the name is kept as written" name
          (rest_of (key_named env)).Keeper_rest_surface.token_env)
-    [ "_team_key"; "FIGMA_API_KEY_v2" ]
+    [ ({|token_env = "_team_key"|}, "_team_key")
+    ; ({|token_env = "FIGMA_API_KEY_v2"|}, "FIGMA_API_KEY_v2")
+    ]
 
 let test_the_table_is_refused () =
   List.iter
@@ -250,7 +252,7 @@ let test_the_table_is_refused () =
    operator did not write. It cannot read a digit run longer than an int. *)
 let test_the_address_names_the_host_the_client_reads () =
   let at_base url = declaration ~rest:[ Printf.sprintf {|base_url = %s|} url; token_env ] () in
-  let as_written url = (rest_of (at_base url)).Keeper_rest_surface.base_url in
+  let quoted url = declaration ~rest:[ Printf.sprintf {|base_url = "%s"|} url; token_env ] () in
   List.iter
     (fun url -> refuses (address_rule, at_base url))
     [ {|"https://api.figma.com@evil.com"|}
@@ -271,7 +273,7 @@ let test_the_address_names_the_host_the_client_reads () =
   (* A host's case does not matter, an empty port is no port, and a short
      numeric host is read as written. *)
   List.iter
-    (fun url -> check str "read as written" url (as_written url))
+    (fun url -> check str "read as written" url (rest_of (quoted url)).Keeper_rest_surface.base_url)
     [ "https://HOST.example"; "https://host.example:/v2"; "https://127.1/x"; "https://host:443/v2" ]
 
 (* The table's reads and their parameters may be written inline. *)
@@ -329,9 +331,9 @@ let test_a_read_is_refused () =
     ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams?x=1"))
     ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams#f"))
       (* The client reads an address up to a line break. *)
-    ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams\n/else"))
-    ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams\t"))
-    ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams\r\nX: 1"))
+    ; (path_rule, without_parameter (read_named "list_team_folders" {|/v2/teams\n/else|}))
+    ; (path_rule, without_parameter (read_named "list_team_folders" {|/v2/teams\t|}))
+    ; (path_rule, without_parameter (read_named "list_team_folders" {|/v2/teams\r\nX: 1|}))
     ; ( "rest.reads[0].path must be a path with a path parameter for every {name}"
       , without_parameter read )
     ; ("rest.reads[0].params must be an array of tables",

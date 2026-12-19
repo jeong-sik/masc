@@ -685,6 +685,46 @@ let test_text_addressed_to_the_assistant_alone_stays_out_of_what_a_person_reads 
 
 (* ---- failures and renewal ---- *)
 
+(* The model's error for a read that failed. Nothing is kept on this path. *)
+let failure_of ~base_path read_error =
+  let projection =
+    Identity_tools.tool_result_of_read ~base_path ~inline_ceiling_bytes:inline_ceiling_bytes
+      ~retain_artifacts:(fun _roots -> ()) (Error read_error)
+  in
+  match projection.Identity_tools.tool_result with
+  | Error error -> error
+  | Ok _ -> Alcotest.fail "a failed read reached the model as an answer"
+;;
+
+(* A status from the service says whether the same read can answer later. A
+   rate limit and a server error can. A missing document cannot, and the
+   model is not told to send the read again. *)
+let test_a_status_from_the_service_says_whether_the_same_read_can_answer () =
+  with_base_path
+  @@ fun base_path ->
+  let with_status status =
+    let error =
+      Mcp_client.Http
+        { status
+        ; body = Mcp_client.Server_text.of_string {|{"error":"nothing there"}|}
+        ; www_authenticate = []
+        ; bearer_error = None
+        ; required_scope = None
+        ; resource_metadata = None
+        }
+    in
+    failure_of ~base_path (Identity_tools.Read_failed { error; credential = Identity_tools.This_host })
+  in
+  check (Alcotest.bool) "a missing document does not answer later" false
+    (with_status 404).Agent_core.Types.recoverable;
+  check (Alcotest.bool) "a rate limit may" true (with_status 429).Agent_core.Types.recoverable;
+  check (Alcotest.bool) "a server error may" true (with_status 503).Agent_core.Types.recoverable;
+  check (Alcotest.bool) "a missing document is a deterministic failure" true
+    ((with_status 404).Agent_core.Types.error_class = Some Agent_core.Types.Deterministic);
+  check (Alcotest.bool) "and a server error is a transient one" true
+    ((with_status 503).Agent_core.Types.error_class = Some Agent_core.Types.Transient)
+;;
+
 let test_a_failed_read_never_speaks_of_an_effect () =
   with_base_path
   @@ fun base_path ->
@@ -904,6 +944,8 @@ let () =
             test_text_addressed_to_the_assistant_alone_stays_out_of_what_a_person_reads
         ; Alcotest.test_case "a failed read never speaks of an effect" `Quick
             test_a_failed_read_never_speaks_of_an_effect
+        ; Alcotest.test_case "a status from the service says whether the same read can answer" `Quick
+            test_a_status_from_the_service_says_whether_the_same_read_can_answer
         ; Alcotest.test_case "a refused credential after the read renews once and sends it again" `Quick
             test_a_refused_credential_after_the_read_is_renewed_once_and_the_read_sent_again
         ; Alcotest.test_case "a refusal after a proactive renewal is cleared by one more" `Quick

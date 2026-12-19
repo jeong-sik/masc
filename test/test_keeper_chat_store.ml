@@ -941,12 +941,13 @@ let test_direct_owner_context_excludes_connector_turns () =
         K.append_user_message_once ~base_dir ~keeper_name ~delivery_key:(failure_key "live")
           ~content:"current request" ~attachments:[] ()
         |> Result.get_ok |> ignore;
-        let context ?(user_blocks = []) ?(operation_start =
-            Masc.Keeper_turn_driver.From_admitted_input { on_input_restart = (fun () -> false) })
+        let context ?(input_operations = [ operation_id, "current request" ]) ?(user_blocks = [])
+            ?(operation_start =
+              Masc.Keeper_turn_driver.From_admitted_input { on_input_restart = (fun () -> false) })
             ~direct_reply ~channel () =
           let direct_message =
             Masc.Keeper_invocation_contract.direct_message
-              ~input_operations:[ operation_id, "current request" ]
+              ~input_operations
               ~media_store:(Agent_core.History.Memory_store.create ())
               ~keeper_name ~prompt:"current request" ~direct_reply ~channel
               ~user_blocks ~attachments:[] ()
@@ -962,11 +963,36 @@ let test_direct_owner_context_excludes_connector_turns () =
           Masc.Keeper_multimodal_input.User_image
             (Url_ref { value = "https://example.org/image.png"; mime_type = Some "image/png" })
         in
+        (* Since #60856 the executor lists an operation only when the input it
+           renders carries that operation's own text
+           (Keeper_chat_operation_batch.supplies_message). An image-only input
+           is rendered with its text in front, so the row is supplied and left
+           out; a different text block does not carry it, so the operation is
+           not listed and the transcript row stays. *)
         List.iter
-          (fun user_blocks ->
-             let rendered = context ~user_blocks ~direct_reply:true ~channel:"" () in
-             check_contains ~name:"blocks omit the original question" ~needle:"current request" rendered)
-          [ [ image ]; [ Masc.Keeper_multimodal_input.User_text "different" ] ];
+          (fun (user_blocks, supplied) ->
+             let input_operations =
+               if Masc.Keeper_chat_operation_batch.supplies_message
+                    ~message:"current request" ~user_blocks
+               then [ operation_id, "current request" ]
+               else []
+             in
+             Alcotest.(check bool) "executor lists the operation only when supplied"
+               supplied (input_operations <> []);
+             let user_blocks =
+               Masc.Keeper_chat_operation_batch.member_blocks
+                 ~message:"current request" ~user_blocks
+             in
+             let rendered =
+               context ~input_operations ~user_blocks ~direct_reply:true ~channel:"" ()
+             in
+             if supplied then
+               Alcotest.(check bool) "supplied input is not repeated from the transcript" false
+                 (String_util.contains_substring rendered "current request")
+             else
+               check_contains ~name:"blocks omit the original question" ~needle:"current request"
+                 rendered)
+          [ [ image ], true; [ Masc.Keeper_multimodal_input.User_text "different" ], false ];
         List.iter
           (fun operation_start ->
              let resumed = context ~operation_start ~direct_reply:true ~channel:"" () in

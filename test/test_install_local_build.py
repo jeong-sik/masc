@@ -13,7 +13,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts/install-local-build.sh"
-BROWSER_ADDON_PROGRAMS = ("masc_native_addon_launcher", "masc_browser_addon_worker")
+BROWSER_ADDON_PROGRAMS = ("masc_native_addon_launcher", "masc_browser_addon_worker", "masc_addon_worker")
 MACHINE_WORKERS = ("masc_dos_addon_worker", "masc_msx_addon_worker")
 
 

@@ -98,7 +98,7 @@
 #   --skip-build    install what --build-dir already holds
 #   --build-dir     directory holding main_eio.exe, masc_tui.exe,
 #                   masc_native_addon_launcher.exe, masc_browser_addon_worker.exe,
-#                   deployment_preflight_helper.exe,
+#                   masc_addon_worker.exe, deployment_preflight_helper.exe,
 #                   and masc_exec_ssh_bootstrap.exe; with --machine-workers,
 #                   or a machine worker already in the prefix, also
 #                   masc_dos_addon_worker.exe and masc_msx_addon_worker.exe
@@ -135,9 +135,10 @@ prefix="$HOME/.local/bin"
 build_dir="$repo/_build/default/bin"
 skip_build=false
 # Every browser route runs in the browser Add-on, so its programs are installed with masc, from the same build, unless
-# --no-browser-addon says the workspace needs no browser.
+# --no-browser-addon says the workspace needs no browser. The launcher starts every host Add-on, and
+# masc_addon_worker is the worker of the host packages masc carries, so they come with it.
 browser_addon=true
-browser_addon_programs=(masc_native_addon_launcher masc_browser_addon_worker)
+browser_addon_programs=(masc_native_addon_launcher masc_browser_addon_worker masc_addon_worker)
 # Only an operator who runs a machine as a host process wants these, and a
 # release artifact never carries them, so they are built on request, or when
 # an earlier install left them in the prefix.
@@ -930,7 +931,7 @@ install -m 755 "$build_dir/deployment_preflight_helper.exe" "$prefix/masc-deploy
 install -m 755 "$build_dir/masc_exec_ssh_bootstrap.exe" "$prefix/masc-exec-ssh-bootstrap"
 install -m 755 "$repo/scripts/check-runtime-deployment-preflight.sh" "$prefix/masc-check-runtime-deployment-preflight"
 if [ "$browser_addon" = true ]; then
-  echo "installed masc, masc-tui, masc-native-addon-launcher, masc-browser-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix"
+  echo "installed masc, masc-tui, masc-native-addon-launcher, masc-browser-addon-worker, masc-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix"
 else
   echo "installed masc, masc-tui, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix (no browser Add-on)"
 fi

@@ -53,6 +53,7 @@ INSTALL_BINARIES=(
     "$FIXTURE_DIR/repo/_build/default/bin/masc_tui.exe"
     "$FIXTURE_DIR/repo/_build/default/bin/masc_native_addon_launcher.exe"
     "$FIXTURE_DIR/repo/_build/default/bin/masc_browser_addon_worker.exe"
+    "$FIXTURE_DIR/repo/_build/default/bin/masc_addon_worker.exe"
     "$FIXTURE_DIR/repo/_build/default/bin/masc_exec_ssh_bootstrap.exe"
 )
 touch "${INSTALL_BINARIES[@]}"

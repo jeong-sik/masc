@@ -4783,7 +4783,9 @@
  (alias runtest-test_deploy_preflight)
  (deps
   test_deploy_preflight.sh
-  ../scripts/check-runtime-deployment-preflight.sh)
+  ../scripts/check-runtime-deployment-preflight.sh
+  ; The fixture copies the installer, so its list of programs is read here.
+  ../scripts/install-local-build.sh)
  (action
   (run bash %{dep:test_deploy_preflight.sh})))
 

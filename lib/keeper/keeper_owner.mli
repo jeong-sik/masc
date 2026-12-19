@@ -744,9 +744,11 @@ val operation_error_kind : Keeper_chat_operation_store.error -> operation_error_
 
 module For_testing : sig
   val commit_metadata_transition :
-    base_path:string -> keeper_name:string -> store -> Keeper_owner_reducer.transition ->
+    base_path:string -> keeper_name:string -> old_state:Keeper_owner_reducer.state ->
+    store -> Keeper_owner_reducer.transition ->
     (Keeper_owner_reducer.state, error) result
-  (** Exercise the Owner's persistence exception boundary without a mailbox. *)
+  (** Exercise the Owner's persistence exception boundary without a mailbox.
+      [old_state] is the state [transition] was computed from. *)
 
   val observe_state_changes : sw:Eio.Switch.t -> (unit -> unit) -> unit
   (** Compose a non-yielding test observer with the installed observer until

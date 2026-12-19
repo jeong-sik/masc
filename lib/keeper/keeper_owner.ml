@@ -905,7 +905,16 @@ let memory_health_moved ~base_path ~keeper_name =
     ~keeper_id:keeper_name
 ;;
 
-let set_metadata_fault t detail =
+(* The stored metas name the Keepers that the runtime document lists
+   ([Keeper_meta_store.persisted_keeper_names_result]), and only an Owner
+   writes or removes its Keeper's meta. A commit that creates or removes the
+   meta therefore changes that list. *)
+let creates_or_removes_meta ~old_state (transition : Keeper_owner_reducer.transition) =
+  let before = (Keeper_owner_reducer.projection old_state).meta in
+  not (Bool.equal (Option.is_some before) (Option.is_some transition.projection.meta))
+;;
+
+let set_metadata_fault t ~moves_roster detail =
   match !(t.metadata_error) with
   | Some _ -> () (* Sticky until restart; the first detail is the cause. *)
   | None ->
@@ -916,6 +925,7 @@ let set_metadata_fault t detail =
     (* A failed durable replace or remove can still have changed the file
        before its durability became uncertain. Revalidate that observation. *)
     Keeper_row_broadcast.changed ~keeper_name:t.keeper_name;
+    if moves_roster then Keeper_row_broadcast.roster_changed ();
     memory_health_moved ~base_path:t.base_path ~keeper_name:t.keeper_name;
     notify_state_change_observer ~keeper_name:t.keeper_name
 ;;
@@ -974,23 +984,26 @@ let health_metadata_equal before after =
    announcement must already find that the projection no longer stands for
    the file. The row is announced next: the observer may re-raise a
    cancellation of this fiber, and the row's readers must still hear. *)
-let observe_uncertain_write ~unsettled ~base_path ~keeper_name () =
+let observe_uncertain_write ~unsettled ~base_path ~keeper_name ~moves_roster () =
   Atomic.set unsettled true;
   Keeper_row_broadcast.changed ~keeper_name;
+  if moves_roster then Keeper_row_broadcast.roster_changed ();
   memory_health_moved ~base_path ~keeper_name;
   notify_state_change_observer ~keeper_name
 ;;
 
 let apply_transition t store old_state transition =
+  let moves_roster = creates_or_removes_meta ~old_state transition in
   match commit
     ~on_uncertain:
       (observe_uncertain_write
          ~unsettled:t.meta_write_unsettled
          ~base_path:t.base_path
-         ~keeper_name:t.keeper_name)
+         ~keeper_name:t.keeper_name
+         ~moves_roster)
     store transition with
   | Error (Store_unavailable detail as error) ->
-    set_metadata_fault t detail;
+    set_metadata_fault t ~moves_roster detail;
     Error (old_state, error)
   | Error
       (Reducer_rejected _ | Operation_rejected _ | Store_fenced _ | Owner_stopping
@@ -1012,7 +1025,8 @@ let apply_transition t store old_state transition =
     (match transition.persistence with
      | Keeper_owner_reducer.No_persistence -> ()
      | Keeper_owner_reducer.Replace_snapshot _ | Keeper_owner_reducer.Remove_snapshot _ ->
-       Keeper_row_broadcast.changed ~keeper_name:t.keeper_name);
+       Keeper_row_broadcast.changed ~keeper_name:t.keeper_name;
+       if moves_roster then Keeper_row_broadcast.roster_changed ());
     (* Only a new trace, a created meta or a removed one moves the memory
        health row. *)
     let trace =
@@ -4086,10 +4100,11 @@ let begin_stopping t = request t Begin_stopping
 module For_testing = struct
   let mailbox_depth t = Eio.Stream.length t.mailbox
   let enqueue_unless_closed = enqueue_unless_closed
-  let commit_metadata_transition ~base_path ~keeper_name store transition =
+  let commit_metadata_transition ~base_path ~keeper_name ~old_state store transition =
     commit
       ~on_uncertain:
-        (observe_uncertain_write ~unsettled:(Atomic.make false) ~base_path ~keeper_name)
+        (observe_uncertain_write ~unsettled:(Atomic.make false) ~base_path ~keeper_name
+           ~moves_roster:(creates_or_removes_meta ~old_state transition))
       store
       transition
 

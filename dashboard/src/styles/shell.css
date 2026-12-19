@@ -225,7 +225,8 @@
   min-height: var(--mobile-touch-target-min);
   padding: var(--sp-1) var(--sp-2);
   max-width: 100%;
-  min-width: 0;
+  min-width: var(--mobile-touch-target-min);
+  justify-content: center;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1094,6 +1095,10 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
   .btn-warn,
   .btn-compact,
   .ap-input,
+  .wk-input,
+  .kn-input,
+  .wk-chip,
+  .kn-chip,
   .ap-select,
   .up-select,
   .ap-viewbtn,

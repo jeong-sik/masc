@@ -542,6 +542,9 @@ function drawWorkspace(
 
 function FastApprovalHost(): ReactElement | null {
   if (!hasFastApprovalStripContent.value) return null
+  // On a phone Inbox lists what the strip would point to, right below it.
+  const route = currentRoute.value
+  if (isMobileViewport.value && route.workspace === 'work' && route.subroute === 'inbox') return null
   return html`
     <${Suspense} fallback=${null}>
       <${LazyFastApprovalStrip} />

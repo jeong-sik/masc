@@ -309,6 +309,31 @@
   cursor: pointer;
 }
 
+/* A phone keeps a toolbar's filters on one row it can swipe, the toolbar's end
+   beside it at full width. Chips that answer a question still wrap. */
+.ap-shell[data-mobile="true"] .wk-toolbar:has(> .wk-chips) {
+  flex-wrap: nowrap;
+}
+
+.ap-shell[data-mobile="true"] .wk-toolbar > .wk-chips {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ap-shell[data-mobile="true"] .wk-toolbar > .wk-chips > .wk-chip {
+  flex: none;
+  padding-inline: var(--sp-3);
+}
+
+/* A decision's note shares the end with Refresh and gives way to the chips:
+   it takes at most half the row and cuts its text short. */
+.ap-shell[data-mobile="true"] .wk-toolbar > .wk-toolbar-end {
+  flex: none;
+  max-width: 50%;
+}
+
 .wk-chip:disabled {
   opacity: 0.45;
   cursor: not-allowed;

@@ -3316,6 +3316,61 @@ describe('workspaces/work', () => {
     expect(syncSlot()?.textContent?.trim()).toBe('')
   })
 
+  it('keeps the Inbox counts and its empty line through a re-read until that re-read is late', async () => {
+    let resolveSecondApprovals!: (r: Response) => void
+    let approvalCalls = 0
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) {
+        approvalCalls += 1
+        if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData([]) }))
+        return new Promise<Response>((resolve) => { resolveSecondApprovals = resolve })
+      }
+      if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
+      if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
+      if (url.includes('/scheduled-automation/failures')) {
+        return Promise.resolve(jsonResponse({
+          schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true,
+          requests: [], truncated: false, next_cursor: null,
+        }))
+      }
+      if (url.startsWith('/graphql')) return Promise.resolve(gqlPlanning([]))
+      return Promise.resolve(jsonResponse({}))
+    })
+
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const allOpen = () => [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
+      .find((element) => element.textContent?.trim().startsWith('All Open'))!.querySelector('.wk-chip-count')?.textContent
+    const emptyLine = () => container.textContent?.includes('처리가 필요한 항목이 없습니다.')
+    expect(allOpen()).toBe('0')
+    expect(emptyLine()).toBe(true)
+
+    const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((el) => el.textContent?.trim() === '새로고침')!
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      refresh.click()
+      // A re-read that is out keeps the last count and the empty line.
+      await vi.advanceTimersByTimeAsync(READ_LATE_AFTER_MS - 1)
+      expect(allOpen()).toBe('0')
+      expect(emptyLine()).toBe(true)
+      // Once it is late, the list says it does not know.
+      await vi.advanceTimersByTimeAsync(1)
+    } finally {
+      vi.useRealTimers()
+    }
+    await flushUi()
+    expect(allOpen()).toBe('—')
+    expect(emptyLine()).toBe(false)
+    expect(container.querySelector('[data-testid="inbox-queue-sync-slot"]')?.textContent).toContain('도구 승인 · 마지막 조회 결과')
+
+    resolveSecondApprovals(jsonResponse({ data: keeperToolApprovalsData([]) }))
+    await flushUi()
+    expect(allOpen()).toBe('0')
+    expect(emptyLine()).toBe(true)
+  })
+
   it('retains Goal Confirmation evidence across stale/loading revalidation and clears it on authoritative rejection', async () => {
     let goalCalls = 0
     let confirmCalls = 0

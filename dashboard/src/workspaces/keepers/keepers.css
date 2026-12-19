@@ -2474,6 +2474,28 @@ details[open] > .kp-sub-summary::before {
   background: var(--bg-1);
 }
 
+/* An opened group lists its calls the way a settings list does: rows parted by a hairline,
+   not a box in a box. Each row is still its own full touch target. */
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-activity-group .kp-hierarchy-rail {
+  gap: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-activity-group .kp-hierarchy-rail > .kp-block-card--tool {
+  padding: 0;
+  border-width: 0 0 1px;
+  border-color: var(--line-1);
+  border-radius: 0;
+  background: transparent;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-activity-group .kp-hierarchy-rail > .kp-block-card--tool[open] {
+  padding-bottom: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-activity-group .kp-hierarchy-rail > .kp-block-card--tool:last-child {
+  border-bottom-width: 0;
+}
+
 /* A late or failed read is one row a phone can read past: the words, then the retry. */
 .ap-shell[data-mobile="true"] .kp-stage > .kp-read-notices {
   margin: 0;

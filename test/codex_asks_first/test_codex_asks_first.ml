@@ -101,8 +101,9 @@ let of_the_named_codex ask =
 
 let judged model = of_the_named_codex (fun judge -> judge model)
 
-(* A judgement that came out of a measuring run, whichever way it went. *)
-let was_measured = function
+(* The candidate was measured and the measurement was judged, whichever way
+   the judgement went. *)
+let was_judged = function
   | Ok _ | Error (Server.Refused _) -> true
   | Error
       ( Server.No_model
@@ -127,8 +128,8 @@ let test_askers_of_one_candidate_share_one_measurement () =
   let counted = !measurements in
   let later = judged code_mode_model in
   check int "a later judgement measures nothing" counted !measurements;
-  check bool "each judgement came out of the measuring run" true
-    (List.for_all was_measured [ first; second; later ]);
+  check bool "each asker got a judgement of the measurement" true
+    (List.for_all was_judged [ first; second; later ]);
   check bool "the three judgements agree" true
     (Result.is_ok first = Result.is_ok second && Result.is_ok second = Result.is_ok later)
 ;;

@@ -313,11 +313,13 @@ class OverStdio(unittest.TestCase):
         self.worker.act("open-1", OPEN)
         self.worker.act("end-1", {"kind": "end"})
         self.worker.act("open-2", OPEN)
+        # The worker has read campaign 1 to its end and keeps its tally: it does not read that folder
+        # again, so the log gone since is found as the export reads it.
+        self.worker.observe()
         (self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").unlink()
         refused = self.worker.act("export-1", {"kind": "export", "campaign": 1})
         self.assertEqual(refused["status"], "failed_before_effect")
-        # The folders are read before the log is: a campaign without its lines is refused there.
-        self.assertRegex(refused["result"]["reason"], r"^campaign 1 under .* holds no complete line$")
+        self.assertRegex(refused["result"]["reason"], r"^the log .*/campaigns/1/log\.jsonl is gone$")
         self.assertNotIn("artifacts", refused["output"])
 
     def test_what_the_worker_refuses(self):

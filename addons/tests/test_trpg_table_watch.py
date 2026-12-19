@@ -189,7 +189,8 @@ class Served(unittest.TestCase):
         status, rest = self.json("/api/campaigns?before=2&limit=10")
         self.assertEqual((status, rest["total"], [campaign["number"] for campaign in rest["campaigns"]]), (200, 3, [1]))
         self.assertEqual(self.json("/api/campaigns?before=1&limit=10")[1]["campaigns"], [])
-        for query in ("limit=0", "before=1", "before=0&limit=1", "after=0&limit=1", "before=-1&limit=1",
+        for query in ("limit=0", "before=1", "before=0&limit=1", "before=01&limit=1", "limit=010",
+                      "after=0&limit=1", "before=-1&limit=1",
                       "before=1&limit=1&campaign=1"):
             with self.subTest(query=query):
                 self.assertEqual(self.json(f"/api/campaigns?{query}")[0], 400)
@@ -237,7 +238,9 @@ class Served(unittest.TestCase):
         self.frames.refresh()
         said = [event for event in self.events(stream, 3) if event["event"] != "frame"]
         self.assertEqual([(event["event"], json.loads(event["data"])) for event in said], [("list", {"listed": 2})])
-        self.assertEqual(self.json("/api/campaigns?limit=10")[1]["designs"], ["다음 캠페인 2 · 설계를 기다리는 중"])
+        listed = self.json("/api/campaigns?limit=10")[1]
+        # The list says which count it is of, as the stream counts it.
+        self.assertEqual((listed["designs"], listed["listed"]), (["다음 캠페인 2 · 설계를 기다리는 중"], 2))
         self.proposed(5.0, 5)
         said, = self.events(stream, 1)
         self.assertEqual((said["event"], "id" in said, json.loads(said["data"])), ("list", False, {"listed": 3}))
@@ -274,6 +277,13 @@ class Served(unittest.TestCase):
         self.assertEqual(self.json("/api/frames?after=0&limit=10&campaign=2")[0], 500)
         status, ended = self.json("/api/frames?after=0&limit=10&campaign=1")
         self.assertEqual((status, ended["edition"]), (200, "w.c1"))
+        # A worker started again over the broken log has seen no campaign end: it says why, not
+        # that campaign 1 is missing.
+        again = Frames(self.state, "w2")
+        again.refresh()
+        for campaign in (1, 2, 3):
+            with self.subTest(campaign=campaign):
+                self.assertIsInstance(again.of(campaign, 0, 5), Unreadable)
 
     def test_an_ended_campaign_is_served_by_its_number_and_the_last_one_by_default(self):
         written = self.written()

@@ -105,7 +105,8 @@ class Listed:
     campaigns there are, and the number of the last, None before the first.
     Then the proposals and notes, or why they cannot be read, the number the
     next campaign opens with, whether it opens from a design, and the last
-    campaign's language, None before the first."""
+    campaign's language, None before the first. Last, how many times the list
+    had changed when it was read, as the stream counts it."""
     total: int
     current: int | None
     tallies: tuple[Tally, ...]
@@ -113,6 +114,7 @@ class Listed:
     opens: int
     designs_next: bool
     language: str | None
+    listed: int
 
 
 def _marked(read: list[Step] | tuple[Step, ...], start: int, last: Table | None) -> tuple[Table | None, list[Table]]:
@@ -258,8 +260,9 @@ class Frames:
         are taken under, so a campaign that opens in between changes neither.
         An ended campaign's log is read by the screen's thread with a reader
         of its own. It never changes, so the campaign read last is kept: a
-        replay reads one campaign page by page. A campaign that ended is read
-        from its own log, so a problem with the last one's leaves it be."""
+        replay reads one campaign page by page. A campaign this reader saw end
+        is read from its own log, so a problem with the last one's leaves it
+        be."""
         with self._changed:
             if campaign == self._number:
                 if self._problem is not None:
@@ -267,7 +270,10 @@ class Frames:
                 edition, read, marks = self._edition(), self._lines, tuple(self._marks)
                 return Page(edition, len(read), _folded(read, marks, after, limit))
             if self._number is None or not 1 <= campaign < self._number:
-                return Missing(campaign)
+                # Which campaigns ended is known from a read of the folders that held. While they
+                # cannot be read, one this reader has not seen end is not known to be missing:
+                # the page is told why.
+                return Missing(campaign) if self._problem is None else Unreadable(self._problem)
             archive = self._archive[1] if self._archive is not None and self._archive[0] == campaign else None
         if archive is None:
             try:
@@ -293,7 +299,8 @@ class Frames:
                 return Unreadable(self._problem)
             below = tuple(tally for tally in self._tallies if before is None or tally.number < before)
             return Listed(len(self._tallies), self._number, below[:limit], self._designs,
-                          self._opens, self._designs_next, self._tallies[0].language if self._tallies else None)
+                          self._opens, self._designs_next, self._tallies[0].language if self._tallies else None,
+                          self._listed)
 
     def watch(self, version: int, timeout: float) -> tuple[int, Served]:
         """Waits up to [timeout] seconds for a change after [version]. Returns

@@ -349,14 +349,15 @@ class _Handler(BaseHTTPRequestHandler):
             if query is None or not 1 <= query[LIMIT] <= PAGE_LIMIT or query.get(BEFORE, 1) < 1:
                 return self.answer(400, {"problem": f"before is a campaign's number, and limit is 1 to {PAGE_LIMIT}"})
             match self.watch.frames.listed(query.get(BEFORE), query[LIMIT]):
-                case Listed(total, current, tallies, designs, opens, designs_next, language):
+                case Listed(total, current, tallies, designs, opens, designs_next, language, listed):
                     # The page shows what the package words, as it shows each campaign's label. The
                     # tallies themselves are trpg_table's: the picker needs no more than the number.
                     return self.answer(200, {"total": total, "current": current,
                                              "campaigns": [{"number": tally.number, "label": picked(tally),
                                                             "opened": opened_from(tally, _reason(designs, tally.design))}
                                                            for tally in tallies],
-                                             "designs": next_designs(designs, opens, designs_next, language)})
+                                             "designs": next_designs(designs, opens, designs_next, language),
+                                             "listed": listed})
                 case Unreadable(reason):
                     return self.answer(500, {"problem": reason})
         if split.path == "/api/layout" and not split.query:

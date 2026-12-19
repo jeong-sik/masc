@@ -230,7 +230,7 @@ machine, the port needs a tunnel of its own; this package opens none.
 |---|---|
 | `/` | The page: `screen/index.html` and its modules |
 | `/?campaign=<n>` | The same page, for campaign `n` |
-| `/api/campaigns?[before=<n>&]limit=<count>` | The campaigns numbered below `n`, or all, the last first: each one's `number`, its label in its language and the line on the proposal it opened from (`opened`); how many there are, the number of the campaign opened last (`current`), and the lines on the campaign that opens next (`designs`). A page names where the next one starts by a number, so a campaign that opens between two pages moves none. The tallies themselves are `trpg_table`'s |
+| `/api/campaigns?[before=<n>&]limit=<count>` | The campaigns numbered below `n`, or all, the last first: each one's `number`, its label in its language and the line on the proposal it opened from (`opened`); how many there are, the number of the campaign opened last (`current`), the lines on the campaign that opens next (`designs`), and the count of list changes it is of (`listed`). A page names where the next one starts by a number, so a campaign that opens between two pages moves none. The tallies themselves are `trpg_table`'s |
 | `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, and `limit`, the most frames one request gives |
 | `/api/frames?after=<n>&limit=<count>[&campaign=<n>]` | The frames after line `n`, their edition, and how many lines the log holds: of the campaign opened last, or of an ended campaign `campaign` names; a campaign that did not end before the last opened is 404 |
 | `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds, the page served and how many times the list changed, then `frame` sends each frame, `list` the count when the list changes, and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
@@ -238,8 +238,10 @@ machine, the port needs a tunnel of its own; this package opens none.
 
 Every number in a query and in `Last-Event-ID` is ASCII digits with no
 leading zero: one count has one text, so `01` is refused as `1` is not.
-An ended campaign is read from its own log, so its frames are served while
-the last campaign's log cannot be read.
+A campaign the worker has seen end is read from its own log, so its frames
+are served while the last campaign's log cannot be read. A worker that starts
+while that log cannot be read has seen none end: it answers each campaign
+with why the log cannot be read.
 
 The page is plain JavaScript modules with no build step, and it draws in 2D
 without WebAssembly.

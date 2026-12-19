@@ -261,8 +261,8 @@ let as_newer_version path =
 
 (* A checkpoint no turn can decode fails every turn, so the operator's clear
    deletes it: the canonical is gone, nothing else in the session directory
-   changes (the history window included), and the next turn starts from no
-   checkpoint. *)
+   changes (the history window included) except the session record the
+   clear starts, and the next turn starts from no checkpoint. *)
 let test_undecodable_checkpoint_is_removed () =
   with_keeper ~paused:false ~install_owner:true
   @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session ~restart:_ ->
@@ -286,8 +286,16 @@ let test_undecodable_checkpoint_is_removed () =
   check bool "result carries the decode error" true
     (String.length Yojson.Safe.Util.(member "decode_error" removed |> to_string) > 0);
   check bool "the canonical checkpoint is gone" true (is_absent path);
-  check (list string) "nothing else in the session directory changed" others_before
+  (* The clear kept no message, so it starts the session record (#60723):
+     that file is the one new entry, and it holds only the [Started] line. *)
+  check (list string) "only the session record was added to the session directory"
+    (List.sort String.compare
+       (Filename.basename (Keeper_session_record.path ~session_dir) :: others_before))
     (session_entries session_dir);
+  check bool "the session record starts with Started and holds nothing else" true
+    (match Keeper_session_record.read_lines ~session_dir with
+     | Ok [ (1, Ok Keeper_session_record.Started) ] -> true
+     | _ -> false);
   check bool "a removed checkpoint counts as found" true
     Yojson.Safe.Util.(Tool_result.data result |> member "checkpoint_found" |> to_bool);
   (* No message was counted and no system prompt was kept, so neither is

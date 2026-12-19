@@ -100,7 +100,7 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
     })
     expect(row(container, 'claude/claude-login-1')).not.toBeNull()
     expect(row(container, 'claude/pending-login')).toBeNull()
-    expect(container.textContent).toContain('쓰이지 않는 계정 폴더 (2개)')
+    expect(container.textContent).toContain('쓰이지 않는 계정 폴더 2개')
 
     button(codex, 'unused-account-home-check')!.click()
     await vi.waitFor(() => expect(codex.textContent).toContain('로그인됨'))
@@ -118,7 +118,7 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
     const line = (item: ParentNode) => item.querySelector('[data-testid="unused-account-home-account"]')?.textContent?.trim()
     expect(line(codex)).toBe('codex@example.com · pro')
     expect(line(row(container, 'claude/claude-login-1')!)).toBe('계정 미확인 (source_unavailable)')
-    expect(container.querySelector('[data-testid="unused-account-homes"] h3')?.textContent).toBe('쓰이지 않는 계정 폴더 (2개)')
+    expect(container.querySelector('[data-testid="unused-account-homes"] h3')?.textContent).toBe('쓰이지 않는 계정 폴더 2개')
   })
 
   it('tells a folder with no account from a client that gave no answer', async () => {

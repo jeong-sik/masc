@@ -26,6 +26,7 @@ import { useDeliverySummaries } from './connector-webhook-receipt'
 import './connector-timeline.css'
 import './connector-timeline-results.css'
 import './connector-timeline-message.css'
+import './connector-timeline-phone.css'
 
 const flowIcons = {
   in: ArrowDownLeft, out: ArrowUpRight, tool: Wrench, patch: Cable, decision: ListChecks, change: BellRing,

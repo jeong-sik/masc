@@ -1,0 +1,38 @@
+/* A phone taps every control above the feed as a 44px target; an icon-only button is
+   44px wide. Picked filters wrap in full instead of scrolling inside two rows. */
+.ap-shell[data-mobile="true"] .ct-view :is(.ct-controls button, .ct-controls select, .ct-services button, .ct-notice :is(button, select), .ct-next, .ct-return) {
+  min-height: var(--mobile-touch-target-min);
+}
+.ap-shell[data-mobile="true"] .ct-view .ct-title button {
+  min-width: var(--mobile-touch-target-min);
+}
+.ap-shell[data-mobile="true"] .ct-view .ct-picked {
+  max-height: none;
+}
+
+/* Each control in a feed row is a 44px target too: in its line, the time that opens the
+   record, the service, Keeper and scope that filter to it, the settings link and the
+   content toggles; under it, a decision's answers and links, a result's buttons and a
+   webhook receipt's buttons and disclosures. The time and the icon-only settings and chat are 44px wide. */
+.ap-shell[data-mobile="true"] .ct-row :is(.ct-line :is(button, a), .ct-decision button, .ct-decision-meta a, .connector-local, .connector-enlarge, .wh-receipt-head :is(button, summary)) {
+  min-height: var(--mobile-touch-target-min);
+}
+.ap-shell[data-mobile="true"] .ct-row .ct-line a {
+  display: inline-flex;
+  align-items: center;
+}
+.ap-shell[data-mobile="true"] .ct-row :is(.ct-receipt-link, .ct-settings, .ct-status .ct-chat) {
+  min-width: var(--mobile-touch-target-min);
+  justify-content: center;
+}
+
+/* In a column, a result's enlarge button sits beside the 44px row above it. */
+.ap-shell[data-mobile="true"] .ct-cell .ct-row:has(.ct-content > .connector-frame:first-child) .ct-event-sub {
+  padding-inline-end: calc(var(--mobile-touch-target-min) + 6px);
+  min-height: var(--mobile-touch-target-min);
+}
+.ap-shell[data-mobile="true"] .ct-cell .ct-row .ct-content > .connector-frame:first-child > .connector-enlarge {
+  inset-block-start: calc(-1 * var(--mobile-touch-target-min) - 3px);
+  width: var(--mobile-touch-target-min);
+  height: var(--mobile-touch-target-min);
+}

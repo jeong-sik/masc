@@ -604,15 +604,3 @@
 @container connector-feed (max-width: 23rem) {
   .ct-view[data-focused="true"] .ct-title button.ct-by-work { font-size: 0; gap: 0; }
 }
-
-/* A phone taps every control above the feed as a 44px target; an icon-only button is
-   44px wide. Picked filters wrap in full instead of scrolling inside two rows. */
-.ap-shell[data-mobile="true"] .ct-view :is(.ct-controls button, .ct-controls select, .ct-services button, .ct-notice :is(button, select), .ct-next, .ct-return) {
-  min-height: var(--mobile-touch-target-min);
-}
-.ap-shell[data-mobile="true"] .ct-view .ct-title button {
-  min-width: var(--mobile-touch-target-min);
-}
-.ap-shell[data-mobile="true"] .ct-view .ct-picked {
-  max-height: none;
-}

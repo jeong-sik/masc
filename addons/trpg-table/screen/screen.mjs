@@ -74,6 +74,8 @@ const EDITION_GONE = 409
 /** How far from its points a shape is drawn: a fill on the grid's lines, a stroke through the cells' middles. */
 const ON_THE_LINES = 0
 const THROUGH_THE_CELLS = 0.5
+/** The most lines a reason takes under its words in a picture's box; a longer one is cut, ending in …. */
+const WHY_LINES = 8
 /** The name of this page, as the worker that served it wrote it in. What the page reads later may come from another. */
 const PAGE = document.body.dataset.page
 /**
@@ -417,20 +419,42 @@ function drawArt(/** @type {CanvasRenderingContext2D} */ context, /** @type {The
     context.drawImage(grid, box.left, box.top, box.width, box.height)
     context.imageSmoothingEnabled = true
   } else {
+    context.font = LABEL_FONT
+    const why = art.why === null ? [] : wrapped(context, art.why, box.width - 2 * CELL_WIDTH, WHY_LINES)
+    // The words and the lines of the reason under them sit in the middle of the box.
+    const middle = box.left + box.width / 2
+    const first = box.top + box.height / 2 - why.length * CELL_HEIGHT / 2
     context.textAlign = 'center'
     context.textBaseline = 'middle'
     context.fillStyle = theme.inks.grey
     context.font = WIDE_FONT
-    context.fillText(art.words, box.left + box.width / 2, box.top + box.height / 2 - (art.why === null ? 0 : CELL_HEIGHT / 2))
-    if (art.why !== null) {
-      context.font = LABEL_FONT
-      context.fillText(art.why, box.left + box.width / 2, box.top + box.height / 2 + CELL_HEIGHT / 2, box.width)
-    }
+    context.fillText(art.words, middle, first)
+    context.font = LABEL_FONT
+    why.forEach((line, index) => context.fillText(line, middle, first + (index + 1) * CELL_HEIGHT))
     context.textAlign = 'left'
   }
   context.strokeStyle = theme.inks.grey
   context.lineWidth = 1
   context.strokeRect(box.left - 0.5, box.top - 0.5, box.width + 1, box.height + 1)
+}
+
+/** [text] in lines no wider than [width] in [context]'s font, at most [most] of them: a longer text ends in …. A
+ * reason may hold a model's answer with no spaces, so a line breaks between any two letters. */
+function wrapped(/** @type {CanvasRenderingContext2D} */ context, /** @type {string} */ text, /** @type {number} */ width,
+  /** @type {number} */ most) {
+  /** @type {string[]} */
+  const lines = []
+  let line = ''
+  for (const letter of text) {
+    if (line === '' || context.measureText(line + letter).width <= width) {
+      line += letter
+      continue
+    }
+    if (lines.length === most - 1) return [...lines, `${Array.from(line).slice(0, -1).join('')}…`]
+    lines.push(line)
+    line = letter
+  }
+  return line === '' ? lines : [...lines, line]
 }
 
 function drawLines(/** @type {CanvasRenderingContext2D} */ context,

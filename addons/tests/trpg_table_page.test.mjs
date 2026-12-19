@@ -19,6 +19,8 @@ const THEMES = JSON.parse(readFileSync(new URL('../trpg-table/screen/themes.json
 const LAYOUT = { columns: 78, wide: [], rule: '─', full: '█', empty: '░', picture: { width: 160, height: 90 }, limit: 100 }
 /** The name the worker wrote into this page. */
 const PAGE_NAME = 'this page'
+/** How wide the fake canvas measures every letter. */
+const LETTER_WIDTH = 7
 const UNOPENED = 'UNOPENED'
 /** What the worker tells of a die. The tray writes it once the die has landed; a tumbling die has none of it. */
 const LANDED = 'd20 17 +2 = 19'
@@ -150,6 +152,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     get: (kept, key) => key in kept ? kept[key]
       : key === 'createRadialGradient' ? () => ({ addColorStop() {} })
         : key === 'fillText' ? (/** @type {unknown} */ text) => words.push(String(text))
+          // Every letter is as wide as LETTER_WIDTH, so a test can count the letters a line holds.
+          : key === 'measureText' ? (/** @type {unknown} */ text) => ({ width: Array.from(String(text)).length * LETTER_WIDTH })
           : key === 'drawImage' ? (/** @type {unknown} */ _grid, /** @type {number[]} */ ...at) => images.push(at)
           : key === 'strokeRect' ? (/** @type {number} */ x) => {
             if (x !== 2.5) return
@@ -1103,6 +1107,18 @@ test('a picture that cannot be read leaves its scene on the canvas and says why 
   await page.refuse(0, 'the screen serves no edition A.0')
   assert.equal(page.canvas(), 'A.0#4')
   assert.ok(page.drawn().includes('The picture could not be read') && page.drawn().includes('the screen serves no edition A.0'))
+})
+
+test('a long reason a picture was refused for is wrapped inside its box, and cut after the lines that fit', async () => {
+  const reason = `the host answered output_limit_reached: raw_response=${'{"shapes":['.repeat(200)}`
+  const page = await open('long-why', { edition: 'A.0', total: 3, round: 2, pictured: { kind: 'refused', reason } })
+  const start = page.drawn().indexOf('This scene has no picture')
+  const lines = page.drawn().slice(start + 1, start + 1 + 9)
+  // The box is 640 wide less a cell each side: 620 holds 88 letters 7 wide.
+  assert.deepEqual([lines.slice(0, 8).every((line) => Array.from(line).length <= 88), lines[0].startsWith('the host'),
+    lines[7].endsWith('…'), lines.slice(0, 8).join('').length < reason.length, lines[8]?.startsWith('{"shapes"')],
+  [true, true, true, true, false])
+  assert.equal(lines.slice(0, 7).join(''), reason.slice(0, 7 * 88))
 })
 
 test('a campaign that draws none asks for no picture and draws none', async () => {

@@ -8,6 +8,14 @@
     FM-PAC: a load that asks for it shows its BIOS in page 1 of slot 1. *)
 open Alcotest
 
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let require = function Ok value -> value | Error error -> fail (Msx_lane.error_to_string error)
 
 (* At reset the Z80 runs page 0 of slot 0, the main BIOS ROM: DI, then
@@ -111,7 +119,7 @@ let test_three_moves_follow_on_as_the_core_plays_them () =
 let test_a_restore_starts_the_sound_again () = with_loaded (fun directory ->
   move 30;
   let path = Filename.concat directory "sound.json" in
-  let saved = require (Msx_lane.save ~path) in
+  let saved = require (Msx_lane.save ~cap:slot_cap ~path) in
   ignore (observe ());
   (* Played and not yet observed when the restore comes. *)
   move 20;
@@ -221,7 +229,7 @@ let scc_cartridge = rom 131072 [ 0x32; 0x00; 0x90 ]
 let test_a_peek_leaves_an_scc_cartridge_as_it_was () =
   with_loaded ~roms:[ rom 32768 scc_bios; rom 16384 []; rom 16384 [] ] ~cartridge:scc_cartridge
     (fun directory ->
-      let saved name = (require (Msx_lane.save ~path:(Filename.concat directory name))).checkpoint_sha256 in
+      let saved name = (require (Msx_lane.save ~cap:slot_cap ~path:(Filename.concat directory name))).checkpoint_sha256 in
       let before = saved "before.json" in
       ignore (signature ());
       check string "the machine after the peek is the machine before it" before (saved "after.json"))

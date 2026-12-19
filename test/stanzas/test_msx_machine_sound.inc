@@ -6,5 +6,5 @@
 (test
  (name test_msx_machine_sound)
  (modules test_msx_machine_sound)
- (libraries alcotest unix masc.msx_lane masc.machine_configuration masc.agent_core.digest
+ (libraries masc.machine_checkpoint alcotest unix masc.msx_lane masc.machine_configuration masc.agent_core.digest
   ocaml-msx.msx))

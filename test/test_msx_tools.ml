@@ -8,10 +8,19 @@
 
 open Alcotest
 open Masc
-let dispatch ~base_path ?(agent = "msx-test") name assoc =
+
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
+let dispatch ~base_path ?(slot_cap = slot_cap) ?(agent = "msx-test") name assoc =
   match Msx_tool.of_name name with
   | Some tool ->
-    Msx_machine_tools.dispatch ~relay:Machine_msx_host_events.relay ~base_path ~agent ~tool
+    Msx_machine_tools.dispatch ~relay:Machine_msx_host_events.relay ~base_path ~slot_cap ~agent ~tool
       ~arguments:(`Assoc assoc)
   | None -> fail (name ^ " is not an MSX tool")
 ;;
@@ -985,6 +994,39 @@ let test_restore_without_a_slot_lists_and_restores_nothing () =
     (is_completed (call "masc_msx_restore" ["slot", `String "quick"]))
 ;;
 
+(* A worker keeps a fixed number of slots. Past it a save under a new name is
+   refused and writes nothing; a save over a kept name still goes, and a
+   delete makes room without a machine. *)
+let test_delete_and_slot_cap () =
+  with_workspace @@ fun base_path ->
+  let two =
+    match Machine_checkpoint.slot_cap_of_int 2 with
+    | Ok cap -> cap
+    | Error message -> fail message
+  in
+  let save slot = dispatch ~base_path ~slot_cap:two "masc_msx_save" [ "slot", `String slot ] in
+  let delete fields = dispatch ~base_path "masc_msx_delete" fields in
+  let saves = Filename.concat (Filename.concat base_path ".masc/msx") "saves" in
+  let kept slot = Sys.file_exists (Filename.concat saves (slot ^ ".json")) in
+  check bool "machine loaded" true (is_completed (boot_machine base_path));
+  check bool "a first name" true (is_completed (save "a"));
+  check bool "a second name" true (is_completed (save "b"));
+  check bool "a third name past the cap is refused" true (rejected (save "c"));
+  check bool "nothing was written" false (kept "c");
+  check bool "a save over a kept name needs no room" true (is_completed (save "a"));
+  check bool "a slot never saved is refused" true (rejected (delete [ "slot", `String "never" ]));
+  check bool "a delete without a slot is refused" true (rejected (delete []));
+  check bool "both kept slots are still there" true (kept "a" && kept "b");
+  check bool "machine ejected" true (is_completed (dispatch ~base_path "masc_msx_eject" []));
+  let deleted = delete [ "slot", `String "b" ] in
+  check bool "a delete needs no machine" true (is_completed deleted);
+  check bool "the delete says which slot went" true
+    (member "deleted" (Tool_result.data deleted) = Some (`String "b"));
+  check bool "and takes its file" false (kept "b");
+  check bool "machine loaded again" true (is_completed (boot_machine base_path));
+  check bool "the freed place takes a new name" true (is_completed (save "c"))
+;;
+
 let test_restore_listing_names_only_regular_slot_files () =
   with_workspace @@ fun base_path ->
   let call name args = dispatch ~base_path name args in
@@ -1204,7 +1246,7 @@ let test_disk_backup_failure_preserves_machine () =
   let ledger_dir, _, b = disk_swap_fixture base_path in
   read_guest_disk '~';
   let snapshot = Filename.concat base_path "before.json" in
-  ignore (Msx_lane.save ~path:snapshot |> lane_observation "save baseline");
+  ignore (Msx_lane.save ~cap:slot_cap ~path:snapshot |> lane_observation "save baseline");
   let before = In_channel.with_open_bin snapshot In_channel.input_all in
   let ledger_path = Filename.concat ledger_dir "ledger.jsonl" in
   let ledger_before = In_channel.with_open_bin ledger_path In_channel.input_all in
@@ -1218,7 +1260,7 @@ let test_disk_backup_failure_preserves_machine () =
      | Error (Msx_lane.Unreadable _) -> ()
      | Error e -> fail ("wrong backup failure: " ^ Msx_lane.error_to_string e)
      | Ok _ -> fail "swap must not publish when its backup fails");
-    ignore (Msx_lane.save ~path:snapshot |> lane_observation "save after rejected swap");
+    ignore (Msx_lane.save ~cap:slot_cap ~path:snapshot |> lane_observation "save after rejected swap");
     check string "failed backup preserves disk, media, CPU, frame and input" before
       (In_channel.with_open_bin snapshot In_channel.input_all);
     check string "failed backup preserves on-disk ledger" ledger_before
@@ -1246,7 +1288,7 @@ let test_press_that_raises_releases_its_keys () =
   in
   let probe = Filename.concat base_path "probe.json" in
   let machine () =
-    ignore (Msx_lane.save ~path:probe |> lane_observation "probe save");
+    ignore (Msx_lane.save ~cap:slot_cap ~path:probe |> lane_observation "probe save");
     match Yojson.Safe.from_file probe with
     | `Assoc fields ->
       (match List.assoc_opt "machine" fields with
@@ -2005,6 +2047,7 @@ let () =
         ; test_case "checkpoint survives eject and rejects corruption" `Quick test_checkpoint_roundtrip
         ; test_case "restore without a slot lists and restores nothing" `Quick
             test_restore_without_a_slot_lists_and_restores_nothing
+        ; test_case "delete and slot cap" `Quick test_delete_and_slot_cap
         ; test_case "restore listing names only regular slot files" `Quick
             test_restore_listing_names_only_regular_slot_files
         ; test_case "restore refuses arguments that are not one slot" `Quick

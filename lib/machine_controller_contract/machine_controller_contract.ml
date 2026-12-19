@@ -65,6 +65,7 @@ type dos_tool =
   | Dos_type
   | Dos_peek
   | Dos_save
+  | Dos_delete
   | Dos_restore
 [@@deriving enumerate]
 
@@ -81,6 +82,7 @@ let dos_tool_name = function
   | Dos_type -> "masc_dos_type"
   | Dos_peek -> "masc_dos_peek"
   | Dos_save -> "masc_dos_save"
+  | Dos_delete -> "masc_dos_delete"
   | Dos_restore -> "masc_dos_restore"
 
 let dos_tool_of_name name =
@@ -95,7 +97,7 @@ let controller_need = function
   | Dos_load | Dos_eject | Dos_step | Dos_press | Dos_click | Dos_type
   | Dos_restore -> Takes_controller
   | Dos_pass -> Hands_controller
-  | Dos_meta | Dos_inventory | Dos_screen | Dos_peek | Dos_save -> No_controller
+  | Dos_meta | Dos_inventory | Dos_screen | Dos_peek | Dos_save | Dos_delete -> No_controller
 
 type call_effect =
   | Reads_only
@@ -104,7 +106,7 @@ type call_effect =
 let call_effect = function
   | Dos_meta | Dos_inventory | Dos_screen | Dos_peek -> Reads_only
   | Dos_load | Dos_eject | Dos_pass | Dos_step | Dos_press | Dos_click | Dos_type
-  | Dos_save | Dos_restore -> Changes_state
+  | Dos_save | Dos_delete | Dos_restore -> Changes_state
 
 (* The recipient of a hand-off. [to] left out (or null) frees the controller;
    that is the only way to free it. An empty or blank [to] is an error: a

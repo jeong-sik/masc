@@ -1,4 +1,13 @@
 open Alcotest
+
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let require = function Ok value -> value | Error error -> fail (Msx_lane.error_to_string error)
 let parse text = match Otoml.Parser.from_string_result text with
   | Error error -> fail error
@@ -52,7 +61,7 @@ let test_off_retains () = with_machine @@ fun directory ->
   ignore (require (Msx_lane.peek ~address:(Result.get_ok (Msx_lane.Address.parse "0")) ~length:1));
   ignore (require (Msx_lane.ram_diff ()));
   let path = Filename.concat directory "retained.json" in
-  ignore (require (Msx_lane.save ~path));
+  ignore (require (Msx_lane.save ~cap:slot_cap ~path));
   check bool "checkpoint can be saved while off" true (Sys.file_exists path);
   current := { !current with msx_enabled = true };
   let resumed = require (Msx_lane.step ~frames:1) in
@@ -76,7 +85,7 @@ let test_accepted_finishes () = with_machine @@ fun _ ->
   rejected "subsequent step" (Msx_lane.step ~frames:1)
 let test_checkpoint_effect_evidence () = with_machine @@ fun directory ->
   let path = Filename.concat directory "evidence.json" in
-  let saved = require (Msx_lane.save ~path) in
+  let saved = require (Msx_lane.save ~cap:slot_cap ~path) in
   let info = require (Msx_lane.checkpoint_info ~path) in
   check string "save digest names committed bytes" info.sha256 saved.checkpoint_sha256;
   let restored = require (Msx_lane.restore ~path ~ledger_dir:directory) in

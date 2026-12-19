@@ -76,7 +76,7 @@ let screen ~tool_name ~start_time ~arguments =
             "width", `Int frame.width; "height", `Int frame.height;
             "media_type", `String "image/png"] (Ok observation))
 
-let invoke_unguarded ~base_path ~principal ~(tool : Msx_tool.t) ~arguments =
+let invoke_unguarded ~base_path ~slot_cap ~principal ~(tool : Msx_tool.t) ~arguments =
   let actor = match principal with
     | Lane_addon_call_context.Keeper name | Authenticated_agent name | Host_actor name -> name
     | Operator | Anonymous -> Lane_addon_call_context.actor_label principal in
@@ -86,12 +86,12 @@ let invoke_unguarded ~base_path ~principal ~(tool : Msx_tool.t) ~arguments =
   | Msx_tool.Screen -> screen ~tool_name:name ~start_time ~arguments
   | Msx_tool.Step when Tool_args.get_bool arguments "include_frame" false ->
     response (Msx_worker_frame.step ~arguments)
-  | Msx_tool.(Load | Eject | Save | Restore | Export_disk | Change_disk | Meta | Checkpoint_info
+  | Msx_tool.(Load | Eject | Save | Delete | Restore | Export_disk | Change_disk | Meta | Checkpoint_info
              | Press | Step | Step_until_change | Peek | Ram_diff) ->
     let events = ref [] in
     let relay ~author content =
       events := `Assoc ["author", `String author; "content", `String content] :: !events in
-    let result = Machine.dispatch ~relay ~base_path ~agent:actor ~tool ~arguments in
+    let result = Machine.dispatch ~relay ~base_path ~slot_cap ~agent:actor ~tool ~arguments in
     let result = match !events with
       | [] -> result
       | events ->
@@ -99,9 +99,9 @@ let invoke_unguarded ~base_path ~principal ~(tool : Msx_tool.t) ~arguments =
           Tool_result.with_metadata (`Assoc (("io.github.jeong-sik/masc.machine.events", `List (List.rev events)) :: metadata)) result in
     response result
 
-let invoke ~base_path ~principal ~tool ~arguments =
+let invoke ~base_path ~slot_cap ~principal ~tool ~arguments =
   contain ~tool_name:(Msx_tool.name tool) ~start_time:(Tool_timing.start ())
-    (fun () -> invoke_unguarded ~base_path ~principal ~tool ~arguments)
+    (fun () -> invoke_unguarded ~base_path ~slot_cap ~principal ~tool ~arguments)
 
 (* Every observation keeps its screen as evidence. The screen leaves as a PNG
    file of its own, as the DOS worker's does (#49804), and the sound the
@@ -129,7 +129,7 @@ let observation history () =
   | Error
       (( Msx_lane.Activity_disabled | Msx_lane.Activity_unobserved
        | Msx_lane.Invalid_request _ | Msx_lane.Effect_unknown _ | Msx_lane.Unreadable _
-       | Msx_lane.Dependency_unavailable _ ) as error) ->
+       | Msx_lane.Dependency_unavailable _ | Msx_lane.Slots_full _ ) as error) ->
     Error (Msx_lane.error_to_string error)
   | Ok capture ->
       let o = capture.Msx_lane.observation in
@@ -176,7 +176,7 @@ let reply_of data =
   {S.content=[S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];
    is_error=Some false;structured_content=Some data;_meta=None}
 
-let create ~base_path ~max_reply_bytes () =
+let create ~base_path ~max_reply_bytes ~slot_cap () =
   (* No reply carries more samples than this, so the machine keeps no more
      waiting for one, whoever observes it and however rarely. *)
   Msx_lane.install_sound_keep (Some (Msx_worker_sound.most_samples ~max_reply_bytes));
@@ -205,7 +205,7 @@ let create ~base_path ~max_reply_bytes () =
               match Tool_input_contract.check_arguments ~contract:Tool_input_contract.Host_tool ~schema:(Some schema.input_schema)
                   ~name:schema.name ~args:call.arguments with
               | Error error -> Ok (response (Tool_input_contract.rejection_result error))
-              | Ok (arguments, _) -> Ok (invoke ~base_path ~principal:call.principal
+              | Ok (arguments, _) -> Ok (invoke ~base_path ~slot_cap ~principal:call.principal
                   ~tool ~arguments))) server in
   let server = Server.tool Machine_input_history.tool_name
     ~description:"Read a page of the last observed immutable input history."

@@ -299,6 +299,7 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_dos_pass", No_keeper, play_machine_tool);
     ("masc_play_room", No_keeper, play_machine_tool);
     ("masc_dos_save", No_keeper, mutating_tool);
+    ("masc_dos_delete", No_keeper, mutating_tool);
     ("masc_dos_restore", No_keeper, mutating_tool);
     ("masc_dos_eject", No_keeper, mutating_tool);
     ("masc_dos_step", No_keeper, play_machine_tool);

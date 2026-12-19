@@ -179,7 +179,7 @@ let activity_of_misc_operation : Tool_schemas_misc.misc_operation -> activity = 
     (match tool with
      | Msx_tool.(Load | Eject | Restore | Change_disk | Press | Step | Step_until_change) ->
        Machine_changed Machine_lane.Msx
-     | Msx_tool.(Export_disk | Save | Screen | Meta | Checkpoint_info | Peek | Ram_diff) ->
+     | Msx_tool.(Export_disk | Save | Delete | Screen | Meta | Checkpoint_info | Peek | Ram_diff) ->
        Tool_completed)
   | Misc_dos_load | Misc_dos_eject | Misc_dos_step | Misc_dos_press
   | Misc_dos_click | Misc_dos_type
@@ -191,7 +191,7 @@ let activity_of_misc_operation : Tool_schemas_misc.misc_operation -> activity = 
   | Misc_browser_session | Misc_browser_goto | Misc_browser_act
   | Misc_browser_interact -> Browser_changed
   | Misc_browser_tabs | Misc_browser_read
-  | Misc_dos_meta | Misc_dos_inventory | Misc_dos_screen | Misc_dos_peek | Misc_dos_save
+  | Misc_dos_meta | Misc_dos_inventory | Misc_dos_screen | Misc_dos_peek | Misc_dos_save | Misc_dos_delete
   | Misc_lane_declaration_read | Misc_lane_declaration_save | Misc_lane_attach
   | Misc_lane_inspect | Misc_lane_observe | Misc_lane_slice | Misc_lane_detach
   | Misc_lane_evidence | Misc_lane_act | Misc_lane_action_status | Misc_lane_updates

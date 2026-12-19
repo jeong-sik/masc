@@ -2,7 +2,9 @@ name = "masc_msx_save"
 description = """
 Checkpoint the MSX machine under a name.
 
-Save the complete workspace MSX machine to a named checkpoint without advancing it. Includes CPU, RAM, VRAM, cartridge SRAM, disk bytes and open file positions; survives server restart. Replaces the named slot."""
+Save the complete workspace MSX machine to a named checkpoint without advancing it. Includes CPU, RAM, VRAM, cartridge SRAM, disk bytes and open file positions; survives server restart. Replaces the named slot.
+
+The worker keeps a fixed number of slots. A save under a new name past it is refused and says how many are kept; nothing is removed to make room. Save over a name already kept, or free one with masc_msx_delete."""
 defer_loading = true
 
 [[params]]

@@ -1,0 +1,17 @@
+name = "masc_dos_delete"
+description = """
+Delete one saved DOS checkpoint by name.
+
+Removes the slot's file, whatever it holds, so a later save under a new \
+name has room: the worker keeps a fixed number of named slots and refuses \
+a save under a new name past it. autosave and autosave-prev are the lane's \
+own, so a delete to either is refused. Needs no machine and no controller. \
+masc_dos_restore with no slot lists the slots, newest first."""
+
+defer_loading = true
+
+[[params]]
+name = "slot"
+type = "string"
+required = true
+description = "The slot to delete: 1..64 letters, digits, _ or -. No default."

@@ -3743,7 +3743,7 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
    | (Some (Tool_schemas_misc.Misc_dos_click), None)
    | (Some (Tool_schemas_misc.Misc_dos_type), None) | (Some (Tool_schemas_misc.Misc_dos_peek), None)
    | (Some (Tool_schemas_misc.Misc_play_room), None)
-   | (Some (Tool_schemas_misc.Misc_dos_pass), None) | (Some (Tool_schemas_misc.Misc_dos_save), None)
+   | (Some (Tool_schemas_misc.Misc_dos_pass), None) | (Some (Tool_schemas_misc.Misc_dos_save | Tool_schemas_misc.Misc_dos_delete), None)
    | (Some (Tool_schemas_misc.Misc_dos_restore), None)
    | (Some (Tool_schemas_misc.Misc_pull_requests), None) ->
      Tool_misc.dispatch ?ask_source_turn_ref ?ask_continuation_channel:continuation_channel

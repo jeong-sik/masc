@@ -2,6 +2,7 @@ type t =
   | Load
   | Eject
   | Save
+  | Delete
   | Restore
   | Export_disk
   | Change_disk
@@ -19,6 +20,7 @@ let name = function
   | Load -> "masc_msx_load"
   | Eject -> "masc_msx_eject"
   | Save -> "masc_msx_save"
+  | Delete -> "masc_msx_delete"
   | Restore -> "masc_msx_restore"
   | Export_disk -> "masc_msx_export_disk"
   | Change_disk -> "masc_msx_change_disk"
@@ -43,8 +45,8 @@ let reads_only = function
      touches the machine, the ledger or the activity gate. *)
   | Meta | Checkpoint_info -> true
   (* Loading, ejecting, pressing and stepping change the shared machine;
-     saving and exporting write a file. *)
-  | Load | Eject | Save | Restore | Export_disk | Change_disk | Press | Step
+     saving and exporting write a file, and deleting removes one. *)
+  | Load | Eject | Save | Delete | Restore | Export_disk | Change_disk | Press | Step
   | Step_until_change ->
     false
 ;;

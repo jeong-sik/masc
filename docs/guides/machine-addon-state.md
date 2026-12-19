@@ -61,6 +61,13 @@ An observation carries the sound the machine made since the last one as a WAV
 file. When the reply would pass the limit, the worker keeps the newest
 samples and the screen still arrives.
 
+Each worker is also told how many named slots it keeps. Both manifests pass
+`--max-saved-slots 100` as a literal; no placeholder fills it. A save under a
+new name past that many is refused and says how many are kept, and nothing is
+removed to make room: the caller saves over a kept name or deletes one with
+`masc_dos_delete` or `masc_msx_delete`. DOS leaves `autosave` and
+`autosave-prev` out of the count, and neither can be deleted.
+
 ```toml
 # <resolved-config-root>/lane-addons/dos-machine-host.toml
 operator_authority = true

@@ -3,6 +3,15 @@ open Alcotest
 module Sources = Masc.Lane_addon_sources
 module Store = Masc.Lane_addon_store
 module Types = Masc.Lane_addon_types
+
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let require = function Ok value -> value | Error error -> fail error
 let member = Yojson.Safe.Util.member
 let text json = Yojson.Safe.Util.to_string json
@@ -561,7 +570,7 @@ let test_native_input_history_is_frozen_with_capture () = with_store (fun dir st
     check (Alcotest.list string) "actual callers preserved, not capture actor" ["keeper-A";"keeper-A";"keeper-B";"keeper-B"]
       (List.map (fun (entry : Msx_lane.entry) -> entry.who) (List.rev before.input_ledger));
     let checkpoint = Filename.concat dir "saved.json" in
-    ignore (msx (Msx_lane.save ~path:checkpoint));
+    ignore (msx (Msx_lane.save ~cap:slot_cap ~path:checkpoint));
     press "keeper-C" "return";
     let future = capture () in
     check string "future input has a separate cursor" "6" (member "input_cursor" future |> text);

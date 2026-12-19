@@ -56,7 +56,8 @@ let execution_machine operation arguments =
       (match tool with
        | Msx_tool.(Load | Restore | Change_disk | Press | Step | Step_until_change) ->
            Some Machine_lane.Msx
-       | Msx_tool.(Eject | Export_disk | Save | Screen | Meta | Checkpoint_info | Peek | Ram_diff) ->
+       | Msx_tool.(Eject | Export_disk | Save | Delete | Screen | Meta | Checkpoint_info | Peek
+                 | Ram_diff) ->
            None)
   | Some (Tool_schemas_misc.Misc_dos_load | Misc_dos_restore | Misc_dos_step
       | Misc_dos_press | Misc_dos_click | Misc_dos_type) -> Some Machine_lane.Dos
@@ -82,7 +83,7 @@ let execution_machine operation arguments =
   | Some (Tool_schemas_misc.Misc_candle_gift) | Some (Tool_schemas_misc.Misc_dos_meta)
   | Some (Tool_schemas_misc.Misc_dos_inventory) | Some (Tool_schemas_misc.Misc_dos_eject)
   | Some (Tool_schemas_misc.Misc_dos_screen) | Some (Tool_schemas_misc.Misc_dos_peek)
-  | Some (Tool_schemas_misc.Misc_play_room) | Some (Tool_schemas_misc.Misc_dos_save)
+  | Some (Tool_schemas_misc.Misc_play_room) | Some (Tool_schemas_misc.Misc_dos_save | Tool_schemas_misc.Misc_dos_delete)
   | Some (Tool_schemas_misc.Misc_pull_requests) -> None
 
 let require_activity machine =

@@ -20,7 +20,17 @@ let frame_after_input = function
   | Controller.Dos_step | Controller.Dos_press | Controller.Dos_click | Controller.Dos_type -> true
   | Controller.Dos_load | Controller.Dos_eject | Controller.Dos_pass | Controller.Dos_meta
   | Controller.Dos_inventory | Controller.Dos_screen | Controller.Dos_peek | Controller.Dos_save
-  | Controller.Dos_restore -> false
+  | Controller.Dos_delete | Controller.Dos_restore -> false
+
+(* A save or a delete changes the workspace's slots and goes on the activity
+   feed under its caller's name, so like a controller call it needs a named
+   caller. *)
+let writes_slots = function
+  | Controller.Dos_save | Controller.Dos_delete -> true
+  | Controller.Dos_load | Controller.Dos_eject | Controller.Dos_pass | Controller.Dos_meta
+  | Controller.Dos_inventory | Controller.Dos_screen | Controller.Dos_step | Controller.Dos_press
+  | Controller.Dos_click | Controller.Dos_type | Controller.Dos_peek | Controller.Dos_restore ->
+    false
 
 let json_response data : S.tool_result =
   { content = [S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];
@@ -88,7 +98,7 @@ let definition tool (schema : Masc_domain.tool_schema) =
       {listed with S.annotations = Some {S.title = None; read_only_hint = Some read_only;
         destructive_hint = None; idempotent_hint = None; open_world_hint = None}}
 
-let create ~base_path ~max_reply_bytes () =
+let create ~base_path ~max_reply_bytes ~slot_cap () =
   (* No reply carries more samples than this, so the machine keeps no more
      waiting for one, whoever observes it and however rarely. *)
   Dos_lane.install_sound_keep (Some (Dos_worker_sound.most_samples ~max_reply_bytes));
@@ -120,7 +130,7 @@ let create ~base_path ~max_reply_bytes () =
          | Dos_lane.Unsaveable _
          | Dos_lane.Checkpoint_refused _
          | Dos_lane.Other_program _
-         | Dos_lane.Would_discard_previous_autosave _ ) as error) -> Error (Dos_lane.error_to_string error) in
+         | Dos_lane.Would_discard_previous_autosave _ | Dos_lane.Slots_full _ ) as error) -> Error (Dos_lane.error_to_string error) in
   let authorize ~tool (call : Lane_addon_call_context.t) =
     let need = Controller.controller_need tool in
     let controlled = match need with
@@ -131,7 +141,7 @@ let create ~base_path ~max_reply_bytes () =
       | Keeper name | Authenticated_agent name | Host_actor name ->
           Validation.Id_shape.parse name |> Result.map (fun _ -> name)
       | (Operator | Anonymous) as principal ->
-          if controlled || tool = Controller.Dos_save then
+          if controlled || writes_slots tool then
             Error "DOS controller calls require a verified named host principal"
           else Ok (Lane_addon_call_context.actor_label principal) in
     let* released_controller = if not controlled then Ok false else
@@ -169,7 +179,7 @@ let create ~base_path ~max_reply_bytes () =
     | Error (Machine.Lane error) -> [missing (Dos_lane.error_to_string error)]
     | Error (Machine.Encode message) -> [missing message] in
   let invoke ~released_controller ~actor ~tool ~arguments =
-    let result = Machine.dispatch ~base_path ~agent:actor ~tool ~arguments in
+    let result = Machine.dispatch ~base_path ~slot_cap ~agent:actor ~tool ~arguments in
     let result = match result with
       | Tool_result.Failed failure when released_controller ->
           Tool_result.Failed {failure with effect_disposition=Tool_result.Proven_post_effect}
@@ -199,7 +209,7 @@ let create ~base_path ~max_reply_bytes () =
         | Dos_lane.Unsaveable _
         | Dos_lane.Checkpoint_refused _
         | Dos_lane.Other_program _
-        | Dos_lane.Would_discard_previous_autosave _ ) as error ->
+        | Dos_lane.Would_discard_previous_autosave _ | Dos_lane.Slots_full _ ) as error ->
           failure Controller.Screen_capture_failed (Machine.of_lane ~base_path ~tool_name ~start_time (Error error)) in
     let pad observation = if not (Tool_args.get_bool arguments "include_pad" false) then [] else
       let value = match observation.Dos_lane.saves_name with
@@ -266,7 +276,7 @@ let create ~base_path ~max_reply_bytes () =
              | Dos_lane.Unsaveable _
              | Dos_lane.Checkpoint_refused _
              | Dos_lane.Other_program _
-         | Dos_lane.Would_discard_previous_autosave _ ) as error) -> response (Machine.reject ~tool_name:Controller.release_tool
+         | Dos_lane.Would_discard_previous_autosave _ | Dos_lane.Slots_full _ ) as error) -> response (Machine.reject ~tool_name:Controller.release_tool
             ~start_time:(Tool_timing.start ()) (Dos_lane.error_to_string error)) in
       Ok {answer with S._meta=Some (`Assoc ["io.github.jeong-sik/masc.machine.events",
         `List (List.rev !events)])})) server in
@@ -381,7 +391,7 @@ let create ~base_path ~max_reply_bytes () =
            | Dos_lane.Unsaveable _
            | Dos_lane.Checkpoint_refused _
            | Dos_lane.Other_program _
-         | Dos_lane.Would_discard_previous_autosave _ ) as error) -> Error (Dos_lane.error_to_string error)
+         | Dos_lane.Would_discard_previous_autosave _ | Dos_lane.Slots_full _ ) as error) -> Error (Dos_lane.error_to_string error)
       | Ok capture ->
           let o = capture.Dos_lane.observation in
           let inputs = Machine_input_history.publish history ~incarnation:capture.incarnation

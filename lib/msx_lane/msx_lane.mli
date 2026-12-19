@@ -140,6 +140,9 @@ type error =
       (** something the request needs is not installed, such as the C-BIOS a
           cartridge or disk boots from. Nothing was started; the message names
           what is missing. *)
+  | Slots_full of Machine_checkpoint.full
+      (** {!save} to a path that was not there found the cap's worth of
+          slots beside it. Nothing was written and nothing was removed. *)
 
 val error_to_string : error -> string
 
@@ -619,9 +622,17 @@ type checkpoint_effect = {
     This is process-lifetime completion evidence, not a power-loss durability
     guarantee or an operation receipt by itself. *)
 
-val save : path:string -> (checkpoint_effect, error) result
+val save : path:string -> cap:Machine_checkpoint.slot_cap -> (checkpoint_effect, error) result
 (** Atomically replace a named checkpoint with the complete machine and ledger.
-    Does not advance or eject the machine. *)
+    Does not advance or eject the machine. A [path] that is not there takes
+    room under [cap] among the files beside it that end with its extension,
+    counted under the lane's lock: past it the save is {!Slots_full}. *)
+
+val delete :
+  dir:string -> suffix:string -> slot:Machine_checkpoint.slot -> (unit, error) result
+(** Removes [dir/<slot><suffix>] without reading it, under the lane's lock, so
+    it cannot land between a save's count and its write. Needs no machine.
+    Nothing there is [Invalid_request]: the caller named it. *)
 
 val restore : path:string -> ledger_dir:string -> (checkpoint_effect, error) result
 (** Restore an independently decoded checkpoint. Invalid files leave the current

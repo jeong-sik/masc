@@ -67,6 +67,7 @@ type error =
   | Checkpoint_refused of Machine_checkpoint.error
   | Other_program of { expected : string; loaded : string }
   | Would_discard_previous_autosave of discard
+  | Slots_full of Machine_checkpoint.full
 
 let error_to_string = function
   | Activity_disabled -> "machines.dos is off; enable it before new machine work"
@@ -94,6 +95,12 @@ let error_to_string = function
     Printf.sprintf
       "the previous autosave file cannot be read (%s) and would be replaced, so nothing was done"
       reason
+  | Slots_full { kept; cap } ->
+    Printf.sprintf
+      "%d named slots are saved and this machine keeps %d, so nothing was written: delete one \
+       with masc_dos_delete, or save over a name already kept (masc_dos_restore with no slot \
+       lists them)"
+      kept (cap :> int)
 ;;
 
 open Result.Syntax
@@ -550,7 +557,7 @@ let running st f =
    | Ok _ | Error (Unreadable _ | Guest_fault _) -> mark_change ()
    | Error
        ( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
-       | Other_program _ | Would_discard_previous_autosave _ ) ->
+       | Other_program _ | Would_discard_previous_autosave _ | Slots_full _ ) ->
      publish_stable ());
   result
 ;;
@@ -596,7 +603,7 @@ let with_control ~who f =
       | Error (Guest_fault message) -> Error (Guest_fault (reason_and_forget st message))
       | Error
           ( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
-          | Other_program _ | Would_discard_previous_autosave _ ) ->
+          | Other_program _ | Would_discard_previous_autosave _ | Slots_full _ ) ->
         st.controller <- before;
         result)
 ;;
@@ -1416,7 +1423,7 @@ let commit_load ~who prepared ~announce =
           | Error
               (( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _
                | Unreadable _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
-               | Other_program _ | Would_discard_previous_autosave _ ) as error) ->
+               | Other_program _ | Would_discard_previous_autosave _ | Slots_full _ ) as error) ->
             Error (Core_exception (error_to_string error))
           | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
           | exception exn -> Error (Core_exception (Printexc.to_string exn))
@@ -1750,7 +1757,7 @@ let type_text ~who ~text ~steps ~until_ready =
 
 (* ---------- checkpoints ---------- *)
 
-let save ~who ~dir ~slot =
+let save ~who ~dir ~slot ~cap =
   with_machine (fun st ->
     (* Read under the lock, so what is reported replaced is what the write
        replaces and not what was there a moment before. *)
@@ -1760,11 +1767,39 @@ let save ~who ~dir ~slot =
       | Autosave status -> Replaced status
       | Autosave_unreadable reason -> Replaced_unreadable reason
     in
+    let room =
+      match replaced with
+      | Replaced _ | Replaced_unreadable _ -> Ok ()
+      | Fresh_slot ->
+        (match
+           Machine_checkpoint.room cap ~dir ~suffix:Machine_checkpoint.extension
+             ~counted:(fun slot ->
+               match classify_slot slot with
+               | Named _ -> true
+               | Current_autosave | Previous_autosave -> false)
+         with
+         | Ok () -> Ok ()
+         | Error (Machine_checkpoint.Full full) -> Error (Slots_full full)
+         | Error (Machine_checkpoint.Uncounted message) ->
+           Error (Unreadable ("the saved slots cannot be counted: " ^ message)))
+    in
+    let* () = room in
     match write_checkpoint st ~who ~dir ~slot with
     | Ok () ->
       note_activity ~who ("save " ^ Machine_checkpoint.slot_to_string slot);
       Ok (observe st, replaced)
     | Error e -> Error e)
+;;
+
+let delete ~who ~dir ~slot =
+  locked (fun () ->
+    match Machine_checkpoint.remove ~dir ~suffix:Machine_checkpoint.extension slot with
+    | Ok () ->
+      note_activity ~who ("delete " ^ Machine_checkpoint.slot_to_string slot);
+      Ok ()
+    | Error (Machine_checkpoint.Nothing_saved slot) ->
+      Error (Checkpoint_refused (Machine_checkpoint.No_slot slot))
+    | Error (Machine_checkpoint.Not_removed message) -> Error (Unreadable message))
 ;;
 
 type restore_payload = {
@@ -1994,7 +2029,7 @@ let resume_autosave ~dir ~ledger_dir ~saves_dir_of =
            | Checkpoint_refused
                ( Machine_checkpoint.Unreadable _ | Machine_checkpoint.Other_machine _
                | Machine_checkpoint.Other_format _ | Machine_checkpoint.Corrupt _ )
-           | Other_program _ | Would_discard_previous_autosave _ ) as error) ->
+           | Other_program _ | Would_discard_previous_autosave _ | Slots_full _ ) as error) ->
         Not_resumed error
       | Ok prepared ->
         Fun.protect ~finally:(fun () -> discard_prepared_restore prepared) (fun () ->

@@ -4,6 +4,14 @@
     against the core run by itself (RFC §8, checks 2 to 6). *)
 open Alcotest
 
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let require = function Ok value -> value | Error error -> fail (Dos_lane.error_to_string error)
 let who = "sound-fixture"
 let w16 n = Printf.sprintf "%c%c" (Char.chr (n land 0xff)) (Char.chr ((n lsr 8) land 0xff))
@@ -139,7 +147,7 @@ let test_a_restore_starts_the_sound_again () = with_loaded tone (fun ~checkpoint
   let named = match Dos_lane.classify_slot slot with
     | Dos_lane.Named named -> named
     | Dos_lane.Current_autosave | Dos_lane.Previous_autosave -> fail "sound is a name a caller chose" in
-  ignore (require (Dos_lane.save ~who ~dir:checkpoints ~slot:named));
+  ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:checkpoints ~slot:named));
   ignore (clips_of [100_000]);
   ignore (require (Dos_lane.restore ~who ~dir:checkpoints ~slot
     ~previous_autosave:Dos_lane.Keep_previous_autosave ~ledger_dir:(Filename.dirname checkpoints)

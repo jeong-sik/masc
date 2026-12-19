@@ -10,6 +10,14 @@ module S = Mcp_protocol.Mcp_types
 module P = Machine_observation_packet
 module Store = Masc.Lane_addon_store
 
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let unwrap = function Ok value -> value | Error message -> fail message
 let require = function Ok value -> value | Error error -> fail (Msx_lane.error_to_string error)
 let member = Yojson.Safe.Util.member
@@ -77,7 +85,7 @@ let with_worker program run =
           let request_source, request_sink = Eio_unix.pipe sw in
           let response_source, response_sink = Eio_unix.pipe sw in
           Eio.Fiber.first
-            (fun () -> Mcp_protocol_eio.Server.run (Msx_addon_worker.create ~base_path ~max_reply_bytes ())
+            (fun () -> Mcp_protocol_eio.Server.run (Msx_addon_worker.create ~base_path ~max_reply_bytes ~slot_cap ())
               ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
             (fun () ->
               (* The client reads replies under the limit the host reads them

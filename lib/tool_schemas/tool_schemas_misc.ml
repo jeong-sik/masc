@@ -184,6 +184,7 @@ type misc_operation =
   | Misc_play_room
   | Misc_dos_pass
   | Misc_dos_save
+  | Misc_dos_delete
   | Misc_dos_restore
   | Misc_pull_requests
 [@@deriving enumerate]
@@ -207,6 +208,7 @@ let dos_tool_of_operation : misc_operation -> Machine_controller_contract.dos_to
   | Misc_dos_peek -> Some C.Dos_peek
   | Misc_dos_pass -> Some C.Dos_pass
   | Misc_dos_save -> Some C.Dos_save
+  | Misc_dos_delete -> Some C.Dos_delete
   | Misc_dos_restore -> Some C.Dos_restore
   | Misc_lane_declaration_read | Misc_lane_declaration_save
   | Misc_lane_updates | Misc_lane_attach | Misc_lane_inspect
@@ -294,6 +296,8 @@ let misc_tool_name = function
     Machine_controller_contract.(dos_tool_name Dos_pass)
   | Misc_dos_save ->
     Machine_controller_contract.(dos_tool_name Dos_save)
+  | Misc_dos_delete ->
+    Machine_controller_contract.(dos_tool_name Dos_delete)
   | Misc_dos_restore ->
     Machine_controller_contract.(dos_tool_name Dos_restore)
   | Misc_pull_requests -> "keeper_pull_requests_list"
@@ -325,6 +329,7 @@ let misc_registered_schema operation : tool_schema option =
   | Misc_play_room
   | Misc_dos_pass
   | Misc_dos_save
+  | Misc_dos_delete
   | Misc_dos_restore
   | Misc_web_fetch
   | Misc_web_search

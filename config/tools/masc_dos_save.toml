@@ -7,7 +7,11 @@ a server restart. Replaces the named slot and says what it held under \
 replaced (program, steps, who saved it, when). autosave and autosave-prev \
 are written by the lane itself, so a save to either is refused. Needs no \
 controller. Restore with masc_dos_restore. A game's own save menu is \
-separate."""
+separate.
+
+The worker keeps a fixed number of named slots. A save under a new name \
+past it is refused and says how many are kept; nothing is removed to make \
+room. Save over a name already kept, or free one with masc_dos_delete."""
 
 defer_loading = true
 

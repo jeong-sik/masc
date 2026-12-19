@@ -2025,6 +2025,11 @@ status: reference
   덮어쓴 체크포인트가 무엇이었는지(프로그램, 실행한 명령어 수, 저장한 사람, 시각)를
   `masc_dos_save` 응답의 `replaced` 로 알려 준다. `autosave`·`autosave-prev` 는 Lane 이
   직접 쓰는 이름이라 `masc_dos_save` 로는 저장할 수 없다(대소문자 구분 없이 거절한다).
+  기계마다 이름 붙인 슬롯을 정해진 수까지만 둔다. 그 수는 Add-on manifest 의 워커 인자
+  `--max-saved-slots` 다. 다 찬 뒤 새 이름으로 저장하면 거절하고, 몇 개가 있는지 알려 준다.
+  자리를 만들려고 아무것도 지우지 않는다. 이미 있는 이름에 덮어쓰거나
+  `masc_dos_delete`·`masc_msx_delete` 로 하나를 지운다. DOS 의 `autosave`·`autosave-prev` 는
+  세지 않고, 지울 수도 없다.
   → [Machine_checkpoint.slot_of_string](../../lib/machine_checkpoint/machine_checkpoint.mli)
 
 **자동 저장 (Autosave)**

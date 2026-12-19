@@ -1,4 +1,13 @@
 open Alcotest
+
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 (* The MSX package's resources.max_reply_bytes: the worker sizes each
    observation's sound to it. *)
 let msx_max_reply_bytes = 4194304
@@ -84,7 +93,7 @@ let test_worker_capture () =
           let response_source,response_sink = Eio_unix.pipe sw in
           Eio.Fiber.first
             (fun () -> Mcp_protocol_eio.Server.run
-                (Msx_addon_worker.create ~base_path ~max_reply_bytes:msx_max_reply_bytes ())
+                (Msx_addon_worker.create ~base_path ~max_reply_bytes:msx_max_reply_bytes ~slot_cap ())
               ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
             (fun () ->
               let client = Client.create ~stdin:response_source ~stdout:request_sink

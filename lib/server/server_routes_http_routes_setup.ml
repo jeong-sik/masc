@@ -80,6 +80,14 @@ let add_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/host-accounts/add" (fun state actor req reqd ->
            Http.Request.read_body_async reqd (fun body ->
              Server_setup_account_addition.add state ~actor ~body req reqd))
+  (* The account homes of the operator no provider declares, and removing
+     one of them from disk. *)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/host-accounts/unused" (fun state _actor req reqd ->
+           Server_setup_unused_accounts.list
+             ~base_path:(Mcp_server.workspace_config state).base_path req reqd)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/host-accounts/unused/remove" (fun state actor req reqd ->
+           Http.Request.read_body_async reqd (fun body ->
+             Server_setup_unused_accounts.remove state ~actor ~body req reqd))
   (* What removing an account changes, answered with the revision it was
      read at; [/remove] commits it only while the file is still that
      revision. *)

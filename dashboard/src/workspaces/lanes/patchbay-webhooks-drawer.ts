@@ -89,15 +89,24 @@ function tomlBasicString(value: string): string {
   return JSON.stringify(value)
 }
 
+// The server carries the webhook package, so a declaration names it; the
+// signal-triggers package is still a copied folder named by its path.
+type WebhookDeclarationSource =
+  | { readonly kind: 'carried'; readonly packageName: 'webhook' }
+  | { readonly kind: 'manifest'; readonly manifestPath: string }
+
 function buildWebhookDeclarationToml(input: {
   readonly id: string
   readonly runId: string
-  readonly manifestPath: string
+  readonly source: WebhookDeclarationSource
 }): string {
+  const source = input.source.kind === 'carried'
+    ? `package = ${tomlBasicString(input.source.packageName)}`
+    : `manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`
   return [
     `id = ${tomlBasicString(input.id.trim())}`,
     `run_id = ${tomlBasicString(input.runId.trim() || 'default')}`,
-    `manifest_path = ${tomlBasicString(input.manifestPath.trim())}`,
+    source,
     'enabled = true',
     'operator_authority = true',
     '',
@@ -107,23 +116,21 @@ function buildWebhookDeclarationToml(input: {
   ].join('\n')
 }
 
-function extractCatalogManifest(raw: unknown): { readonly webhook: string | null; readonly signalTriggers: string | null } {
-  let webhook: string | null = null
-  let signalTriggers: string | null = null
+function extractSignalTriggersManifest(raw: unknown): string | null {
   try {
     const rec = expectWireRecord(raw, `GET ${CATALOG_PATH}`)
-    if (!Array.isArray(rec.entries)) return { webhook, signalTriggers }
+    if (!Array.isArray(rec.entries)) return null
     for (const entry of rec.entries) {
       if (typeof entry !== 'object' || entry === null) continue
       const item = entry as Record<string, unknown>
-      if (item.kind !== 'package' || typeof item.manifest_path !== 'string') continue
-      if (item.id === 'webhook' && webhook === null) webhook = item.manifest_path
-      if (item.id === 'signal-triggers' && signalTriggers === null) signalTriggers = item.manifest_path
+      if (item.kind === 'package' && item.id === 'signal-triggers' && typeof item.manifest_path === 'string') {
+        return item.manifest_path
+      }
     }
   } catch {
-    return { webhook: null, signalTriggers: null }
+    return null
   }
-  return { webhook, signalTriggers }
+  return null
 }
 
 async function copyText(label: string, text: string): Promise<void> {
@@ -288,31 +295,26 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   }
 
   useEffect(() => {
-    if (!open || !createOpen) {
+    // Only a signal-triggers installation names a package folder.
+    if (!open || !createOpen || drawerTab !== 'signals') {
       setCreateManifest('')
       return
     }
-    const preferredPkg = drawerTab === 'signals' ? 'signal-triggers' : 'webhook'
-    const exactExisting = declarations.find((d) => d.packageId === preferredPkg && d.manifestPath !== null)?.manifestPath ?? null
-    if (exactExisting !== null) {
-      setCreateManifest((cur) => cur || exactExisting)
+    const existing = declarations.find((d) => d.packageId === 'signal-triggers' && d.manifestPath !== null)?.manifestPath ?? null
+    if (existing !== null) {
+      setCreateManifest((cur) => cur || existing)
       return
     }
-    const fallbackExisting = declarations.find((d) => isDynamicWebhookPackage(d.packageId) && d.manifestPath !== null)?.manifestPath ?? null
     const ctrl = new AbortController()
     const startEpoch = currentSessionEpoch()
-    void apiGet<{ readonly webhook: string | null; readonly signalTriggers: string | null }>(CATALOG_PATH, {
+    void apiGet<string | null>(CATALOG_PATH, {
       signal: ctrl.signal,
-      decode: extractCatalogManifest,
+      decode: extractSignalTriggersManifest,
     }).then((res) => {
       if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-      if (res.ok) {
-        const discovered = drawerTab === 'signals'
-          ? (res.value.signalTriggers ?? fallbackExisting ?? res.value.webhook)
-          : (res.value.webhook ?? fallbackExisting ?? res.value.signalTriggers)
-        if (discovered !== null) setCreateManifest((cur) => cur || discovered)
-      } else if (fallbackExisting !== null) {
-        setCreateManifest((cur) => cur || fallbackExisting)
+      if (res.ok && res.value !== null) {
+        const discovered = res.value
+        setCreateManifest((cur) => cur || discovered)
       }
     })
     return () => ctrl.abort()
@@ -497,17 +499,21 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       setCreateError('run_id는 영문·숫자·_- 만 사용할 수 있습니다 (예: default).')
       return
     }
-    if (manifestPath === '') {
-      setCreateError('webhook 또는 signal-triggers 패키지의 manifest_path (lane.toml 경로)를 입력해 주세요.')
+    const signals = drawerTab === 'signals'
+    if (signals && manifestPath === '') {
+      setCreateError('signal-triggers 패키지의 manifest_path (lane.toml 경로)를 입력하세요.')
       return
     }
+    const source: WebhookDeclarationSource = signals
+      ? { kind: 'manifest', manifestPath }
+      : { kind: 'carried', packageName: 'webhook' }
     const startEpoch = currentSessionEpoch()
     const gen = ++createGenRef.current
     setCreateBusy(true)
     setCreateError(null)
     try {
       const fileName = `${id}.toml`
-      const sourceText = buildWebhookDeclarationToml({ id, runId, manifestPath })
+      const sourceText = buildWebhookDeclarationToml({ id, runId, source })
       const res = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
         mode: 'create',
         file_name: fileName,
@@ -785,17 +791,21 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                 onInput=${(event: SyntheticEvent) => setCreateRunId((event.currentTarget as HTMLInputElement).value)}
               />
             </label>
-            <label className="pb-wh-create-wide">
-              <span>패키지 매니페스트 경로 (manifest_path · webhook 또는 signal-triggers)</span>
-              <input
-                type="text"
-                className="mono"
-                value=${createManifest}
-                placeholder="예: ../../packages/webhook-0.1.0/lane.toml"
-                disabled=${createBusy}
-                onInput=${(event: SyntheticEvent) => setCreateManifest((event.currentTarget as HTMLInputElement).value)}
-              />
-            </label>
+            ${drawerTab === 'signals'
+              ? html`<label className="pb-wh-create-wide">
+                  <span>패키지 매니페스트 경로 (manifest_path · signal-triggers)</span>
+                  <input
+                    type="text"
+                    className="mono"
+                    value=${createManifest}
+                    placeholder="예: ../../packages/signal-triggers-0.1.0/lane.toml"
+                    disabled=${createBusy}
+                    onInput=${(event: SyntheticEvent) => setCreateManifest((event.currentTarget as HTMLInputElement).value)}
+                  />
+                </label>`
+              : html`<p className="pb-wh-create-wide rack-wh-key-note" data-testid="pb-wh-create-package">
+                  서버가 싣는 <code className="mono">webhook</code> 패키지를 씁니다.
+                </p>`}
           </div>
           ${createError !== null && html`<div className="ap-error" role="alert">${createError}</div>`}
           <div className="pb-wh-create-foot">

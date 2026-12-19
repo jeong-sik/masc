@@ -1966,7 +1966,10 @@ let carried_addon_setup_cmd =
          ; `P
              "dos-machine-host and msx-machine-host run on the host. They are written only \
               with --host-packages, which an install passes when it put their workers \
-              beside this masc. A declaration that names one finds its worker there."
+              beside this masc. webhook also runs on the host; its worker, \
+              masc-addon-worker, is installed with every masc, so it is written without \
+              --host-packages. \
+              A declaration that names one finds its worker beside masc."
          ; `P
              "A declaration uses one of these packages with package = \"<name>\". This \
               writes no declaration and starts nothing. A package that fails does not \
@@ -1990,8 +1993,8 @@ let carried_addon_setup_cmd =
           value
           & flag
           & info [ "host-packages" ]
-              ~doc:"Also write the packages that run on the host. Pass it only when their \
-                    workers are installed beside this masc."))
+              ~doc:"Also write the DOS and MSX packages, which run on the host. Pass it only \
+                    when their workers are installed beside this masc."))
 
 let voice_local_setup_cmd =
   let voice =

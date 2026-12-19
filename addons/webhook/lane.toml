@@ -1,10 +1,10 @@
 id = "webhook"
-revision = "0.1.0"
+revision = "0.2.0"
 title = "Webhook"
 ui_category = "external_communications"
 contributions = ["observe", "act"]
 runtime = "host_process"
-command = ["python3", "server.py"]
+command = ["masc-addon-worker", "webhook"]
 
 [world.outputs.received]
 all_lanes = true

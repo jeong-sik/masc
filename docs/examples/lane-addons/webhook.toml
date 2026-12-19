@@ -1,8 +1,10 @@
-# Repository example. When installed under .masc/config/lane-addons/, use
-# ../../packages/webhook-0.1.0/lane.toml or an absolute installed manifest path.
+# The webhook package this server carries. Put this file in
+# .masc/config/lane-addons/ and run `masc carried-addon-setup --declared`,
+# which writes the packages the declarations name. The release installer
+# runs it too, unless it is told not to seed the workspace (--no-seed).
 id = "webhook"
 run_id = "webhook-demo"
-manifest_path = "../../../addons/webhook/lane.toml"
+package = "webhook"
 operator_authority = true
 
 [[webhooks]]

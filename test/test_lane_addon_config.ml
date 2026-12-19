@@ -944,8 +944,17 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
               check bool (name ^ " declares exact outputs") true (package.exact_outputs <> []);
               check bool (name ^ " carries its image inputs") true (Lane_addon_carried.image id <> None)
           | Lane_addon_types.Host_process _, true ->
-              check string (name ^ " is the host variant of the package its manifest declares")
-                (package.id ^ "-host") name;
+              (match id with
+               | Lane_addon_carried.Dos_machine_host | Lane_addon_carried.Msx_machine_host ->
+                   check string (name ^ " is the host variant of the package its manifest declares")
+                     (package.id ^ "-host") name
+               | Lane_addon_carried.Webhook -> check string (name ^ " declares its own id") name package.id
+               | Lane_addon_carried.Candle_appraiser -> failf "%s: expected a container package" name);
+              (* Every install puts masc-addon-worker beside masc, so only the
+                 packages it runs are written without --host-packages. *)
+              check bool (name ^ " waits for --host-packages unless masc-addon-worker runs it")
+                (match package.command with "masc-addon-worker" :: _ -> false | _ -> true)
+                (Lane_addon_carried.needs_host_packages id);
               check bool (name ^ " has no image") true (Lane_addon_carried.image id = None)
           | Lane_addon_types.Container _, true | Lane_addon_types.Host_process _, false ->
               failf "%s: runs_on_host disagrees with the manifest" name)
@@ -1681,15 +1690,25 @@ export=["pull.request","send-update"]
   check bool "all is a supported action name" true
     (Lane_webhook_config.outbound_action_ids all_action.webhooks=["all"] && Jack.equal_in_port specific_action.port (In_addon_act "all")))
 
-let shipped_webhook_package_and_catalog () = with_directory (fun root packages _directory ->
-  let declaration = load_in_repository ~path:(repo_file "docs/examples/lane-addons/webhook.toml") |> unwrap in
+(* The shipped example names the package this server carries; its worker is
+   masc-addon-worker, looked up beside MASC. *)
+let shipped_webhook_package_and_catalog () = with_directory (fun root packages directory ->
+  let path = Filename.concat directory "webhook.toml" in
+  write path (In_channel.with_open_bin (repo_file "docs/examples/lane-addons/webhook.toml") In_channel.input_all);
+  (match load_declaration ~path with
+   | Ok _ -> fail "a webhook package that is not installed was accepted"
+   | Error message ->
+       check bool "the refusal names the setup" true (contains message "masc carried-addon-setup writes it"));
+  ignore (place_carried packages Lane_addon_carried.Webhook);
+  let declaration = load_declaration ~path |> unwrap in
   check string "webhook package identity" "webhook" declaration.package.id;
   check (option string) "the actual send port" (Some "send") declaration.package.action_tool;
   check (list string) "the actual received port" ["received"] (List.map fst declaration.package.outputs);
   check (list string) "bound action belongs to the manifest" ["send"] (Lane_webhook_config.outbound_action_ids declaration.webhooks);
-  let folder = Filename.concat packages "webhook-0.1.0" in Unix.mkdir folder 0o700;
-  let path = Filename.concat folder "lane.toml" in
-  write path (In_channel.with_open_bin (repo_file "addons/webhook/lane.toml") In_channel.input_all);
+  check (list string) "the worker is masc-addon-worker" ["masc-addon-worker"; "webhook"] declaration.package.command;
+  check bool "looked up beside MASC" true (match declaration.package.execution with
+    | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
+    | Lane_addon_types.Container _ -> false);
   let catalog = Lane_addon_catalog.discover ~base_path:root ~root:packages ~load_package:(fun ~path ->
     Lane_addon_manifest.load ~path |> Result.map (fun (package:Lane_addon_types.package) ->
       {Lane_addon_catalog.id=package.id;title=package.title;revision=package.revision;

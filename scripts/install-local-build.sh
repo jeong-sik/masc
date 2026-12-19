@@ -135,10 +135,9 @@ prefix="$HOME/.local/bin"
 build_dir="$repo/_build/default/bin"
 skip_build=false
 # Every browser route runs in the browser Add-on, so its programs are installed with masc, from the same build, unless
-# --no-browser-addon says the workspace needs no browser. The launcher starts every host Add-on, and
-# masc_addon_worker is the worker of the host packages masc carries, so they come with it.
+# --no-browser-addon says the workspace needs no browser. The launcher starts every host Add-on, so it comes with it.
 browser_addon=true
-browser_addon_programs=(masc_native_addon_launcher masc_browser_addon_worker masc_addon_worker)
+browser_addon_programs=(masc_native_addon_launcher masc_browser_addon_worker)
 # Only an operator who runs a machine as a host process wants these, and a
 # release artifact never carries them, so they are built on request, or when
 # an earlier install left them in the prefix.
@@ -211,7 +210,8 @@ fi
 # machine worker in the prefix. Keep this
 # read-only query before the transaction lock and every workspace operation.
 build_targets=(./bin/main_eio.exe ./bin/masc_tui.exe
-  ./bin/deployment_preflight_helper.exe ./bin/masc_exec_ssh_bootstrap.exe)
+  ./bin/deployment_preflight_helper.exe ./bin/masc_exec_ssh_bootstrap.exe
+  ./bin/masc_addon_worker.exe)
 if [ "$browser_addon" = true ]; then
   for program in "${browser_addon_programs[@]}"; do
     build_targets+=("./bin/$program.exe")
@@ -357,6 +357,13 @@ fi
 preflight_helper="$build_dir/deployment_preflight_helper.exe"
 if [ ! -x "$build_dir/masc_exec_ssh_bootstrap.exe" ]; then
   echo "install-local-build: missing executable $build_dir/masc_exec_ssh_bootstrap.exe; nothing installed" >&2
+  exit 1
+fi
+# masc carried-addon-setup writes the packages masc-addon-worker runs on every
+# install (Lane_addon_carried.needs_host_packages), so the worker is always
+# this build's, --no-browser-addon or not.
+if [ ! -x "$build_dir/masc_addon_worker.exe" ]; then
+  echo "install-local-build: missing executable $build_dir/masc_addon_worker.exe; nothing installed" >&2
   exit 1
 fi
 if [ "$skip_build" = true ]; then
@@ -929,11 +936,12 @@ else
 fi
 install -m 755 "$build_dir/deployment_preflight_helper.exe" "$prefix/masc-deployment-preflight-helper"
 install -m 755 "$build_dir/masc_exec_ssh_bootstrap.exe" "$prefix/masc-exec-ssh-bootstrap"
+install -m 755 "$build_dir/masc_addon_worker.exe" "$prefix/masc-addon-worker"
 install -m 755 "$repo/scripts/check-runtime-deployment-preflight.sh" "$prefix/masc-check-runtime-deployment-preflight"
 if [ "$browser_addon" = true ]; then
   echo "installed masc, masc-tui, masc-native-addon-launcher, masc-browser-addon-worker, masc-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix"
 else
-  echo "installed masc, masc-tui, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix (no browser Add-on)"
+  echo "installed masc, masc-tui, masc-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix (no browser Add-on)"
 fi
 if [ "$machine_workers" = true ]; then
   echo "installed masc-dos-addon-worker, masc-msx-addon-worker into $prefix"
@@ -1022,7 +1030,8 @@ step_done "browser Add-on"
 # declaration that names one with package = "<name>" finds this build's copy.
 # The DOS and MSX packages run on the host, and their workers are found beside
 # masc: --host-packages writes them only when this run put those workers
-# there, so a new package never meets a worker of an older build. It writes no
+# there, so a new package never meets a worker of an older build. The packages
+# masc-addon-worker runs are written every time, as that worker is. It writes no
 # declaration. A package it cannot install, for one when Docker is absent, is
 # reported and does not fail the install: the server reports that package as
 # not installed.

@@ -13,7 +13,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts/install-local-build.sh"
-BROWSER_ADDON_PROGRAMS = ("masc_native_addon_launcher", "masc_browser_addon_worker", "masc_addon_worker")
+BROWSER_ADDON_PROGRAMS = ("masc_native_addon_launcher", "masc_browser_addon_worker")
 MACHINE_WORKERS = ("masc_dos_addon_worker", "masc_msx_addon_worker")
 
 
@@ -127,7 +127,7 @@ def browser_addon_programs(build):
 
 
 def binaries(build):
-    for exe in ("main_eio.exe", "masc_tui.exe", "masc_exec_ssh_bootstrap.exe"):
+    for exe in ("main_eio.exe", "masc_tui.exe", "masc_exec_ssh_bootstrap.exe", "masc_addon_worker.exe"):
         executable(build / exe, exe)
     browser_addon_programs(build)
 
@@ -181,7 +181,7 @@ class LocalBuildInstall(unittest.TestCase):
             root = Path(temporary).resolve()
             build = root / "build"
             build.mkdir()
-            for exe in ("masc_tui.exe", "masc_exec_ssh_bootstrap.exe"):
+            for exe in ("masc_tui.exe", "masc_exec_ssh_bootstrap.exe", "masc_addon_worker.exe"):
                 executable(build / exe, exe)
             fake_masc(build / "main_eio.exe")
             preflight_helper(build)
@@ -195,6 +195,9 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             for program in BROWSER_ADDON_PROGRAMS:
                 self.assertFalse((prefix / program.replace("_", "-")).exists())
+            # The packages it runs are written on every install, so it is too.
+            self.assertEqual((prefix / "masc-addon-worker").read_bytes(),
+                             (build / "masc_addon_worker.exe").read_bytes())
             self.assertEqual(addon_calls(prefix), [])
 
     def test_no_browser_addon_names_programs_an_earlier_install_left(self):
@@ -202,7 +205,7 @@ class LocalBuildInstall(unittest.TestCase):
             root = Path(temporary).resolve()
             build = root / "build"
             build.mkdir()
-            for exe in ("main_eio.exe", "masc_tui.exe", "masc_exec_ssh_bootstrap.exe"):
+            for exe in ("main_eio.exe", "masc_tui.exe", "masc_exec_ssh_bootstrap.exe", "masc_addon_worker.exe"):
                 executable(build / exe, exe)
             preflight_helper(build)
             prefix = root / "prefix"
@@ -236,7 +239,8 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(record.read_text().splitlines(), [
                 "build", "--root", str(checkout), "./bin/main_eio.exe", "./bin/masc_tui.exe",
-                "./bin/deployment_preflight_helper.exe", "./bin/masc_exec_ssh_bootstrap.exe"])
+                "./bin/deployment_preflight_helper.exe", "./bin/masc_exec_ssh_bootstrap.exe",
+                "./bin/masc_addon_worker.exe"])
 
     # A machine whose package runs as a host process uses its worker from the
     # build of the server that reads its screens.
@@ -1094,6 +1098,7 @@ class LocalBuildInstall(unittest.TestCase):
                                          "./bin/masc_tui.exe",
                                          "./bin/deployment_preflight_helper.exe",
                                          "./bin/masc_exec_ssh_bootstrap.exe",
+                                         "./bin/masc_addon_worker.exe",
                                          *[f"./bin/{program}.exe" for program in BROWSER_ADDON_PROGRAMS]])
 
     def test_dune_local_checks_mounts_on_both_sides_of_a_symlink(self):

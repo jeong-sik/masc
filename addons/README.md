@@ -32,13 +32,15 @@ retains committed output and host-owned evidence after either kind of removal.
 The package's `lane.toml` declares its image, command, contributions, resource
 envelope and optional `world` connections. A separate workspace declaration
 selects the package with `id`, `run_id`, `manifest_path` and `[binding]`.
-The masc server carries one Exact worker package (`candle-appraiser`)
-and the host variants of the DOS and MSX machines
-(`dos-machine-host`, `msx-machine-host`). A declaration selects one of them
-with `package = "<name>"` instead of `manifest_path`, and
-`masc carried-addon-setup` writes its folder and builds the image of a
-container package. It writes a host package only with `--host-packages`,
-which an install passes when it put that package's worker beside masc
+The masc server carries one Exact worker package (`candle-appraiser`),
+the host variants of the DOS and MSX machines
+(`dos-machine-host`, `msx-machine-host`) and `webhook`. A declaration
+selects one of them with `package = "<name>"` instead of `manifest_path`,
+and `masc carried-addon-setup` writes its folder and builds the image of a
+container package. It writes the DOS and MSX packages only with
+`--host-packages`, which an install passes when it put their workers beside
+masc. `webhook` runs on `masc-addon-worker`, which every install puts beside
+masc, so it is written without the flag
 ([TOML installation](../docs/guides/lane-addon-toml.md)).
 
 For a container package, load the image into the runtime selected by its

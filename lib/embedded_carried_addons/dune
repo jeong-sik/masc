@@ -7,6 +7,7 @@
   embedded_candle_appraiser
   embedded_dos_machine_host
   embedded_msx_machine_host
+  embedded_webhook
   embedded_exact_worker_shared)
  (wrapped false))
 
@@ -62,6 +63,20 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/msx-machine))))
+
+; The webhook package runs on the host as `masc-addon-worker webhook` (add-on
+; OCaml RFC #60623 §3). Its manifest is the whole package; the README stays
+; out.
+
+(rule
+ (target embedded_webhook.ml)
+ (deps
+  (sandbox always)
+  ../../addons/webhook/lane.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/webhook))))
 
 ; The modules every carried worker image copies beside its package
 ; (addons/<package>/Dockerfile). The sandbox holds only these two files, so

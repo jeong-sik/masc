@@ -4,6 +4,8 @@
  * Parses and surgically edits `[runtime.lanes.<id>]` (`candidates = [...]`) and
  * `[runtime.exact_output_lanes.<id>]` (`slots = [...]`, optional `max_output_tokens`,
  * `enabled`) inside `runtime.toml` (`source_text`) without requiring `$EDITOR`.
+ * An exact lane's `cli_slots` is read for display only: an edit rewrites `slots`
+ * and leaves `cli_slots` as written.
  * Preserves comments, ordering, and every unrelated table untouched.
  */
 
@@ -12,13 +14,22 @@ import { err, ok, type Result } from '../../lib/result'
 
 export type EditableLaneKind = 'failover' | 'exact_output'
 
-export interface ParsedTomlLane {
-  readonly kind: EditableLaneKind
-  readonly id: string
-  readonly candidates: readonly string[]
-  readonly maxOutputTokens?: number
-  readonly enabled?: boolean
-}
+export type ParsedTomlLane =
+  | {
+      readonly kind: 'failover'
+      readonly id: string
+      readonly candidates: readonly string[]
+    }
+  | {
+      readonly kind: 'exact_output'
+      readonly id: string
+      /** `slots`: the HTTP slots, walked first. */
+      readonly candidates: readonly string[]
+      /** `cli_slots`: the official-client slots, walked after every HTTP slot. */
+      readonly cliSlots: readonly string[]
+      readonly maxOutputTokens?: number
+      readonly enabled?: boolean
+    }
 
 export interface UpsertLaneSpec {
   readonly kind: EditableLaneKind
@@ -313,6 +324,7 @@ export function parseLanesFromToml(sourceText: string): readonly ParsedTomlLane[
         kind: 'exact_output',
         id: span.id,
         candidates,
+        cliSlots: extractStringArray(bodyLines, 'cli_slots'),
         maxOutputTokens: extractIntKey(body, 'max_output_tokens'),
         enabled: extractBoolKey(body, 'enabled'),
       }

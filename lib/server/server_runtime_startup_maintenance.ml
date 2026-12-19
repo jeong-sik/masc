@@ -46,19 +46,35 @@ let keeper_scoped_flat_stores = [ "raw-traces"; "runtime-manifests" ]
 
 (* A Keeper's memory health row reads the newest turn record that carries a
    response observation, so removing its old day files can change the row.
-   No other dated store is read by the row. *)
+   The patchbay rack ([Query.patchbay]) counts each cable's passage lines and
+   shows the time of the oldest one, and the pass removes the oldest days, so
+   removing passage day files changes the rack. No other dated store is read
+   by the row or the rack. *)
 let pruned_store ~masc_root location =
-  match Dated_jsonl.Store.keeper_store location with
-  | Some (keeper, Dated_jsonl.Store.Keeper.Turn_records) ->
+  let module Store = Dated_jsonl.Store in
+  match Store.keeper_store location with
+  | Some (keeper, Store.Keeper.Turn_records) ->
     Keeper_memory_health_input.written
       ~keepers_dir:(Filename.concat masc_root Common.keepers_runtime_dirname)
       ~keeper_id:keeper
   | Some
       ( _
-      , Dated_jsonl.Store.Keeper.(
+      , Store.Keeper.(
           ( Metrics | Execution_receipts | Provider_inputs | Provider_input_message_rows | Prompt_captures
-          | Memory_recall_artifacts | Crash_events )) )
-  | None -> ()
+          | Memory_recall_artifacts | Crash_events )) ) -> ()
+  | None -> (
+    match Store.of_location location with
+    | Store.Root Store.Root.Patchbay_passages ->
+      Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
+    | Store.Root
+        Store.Root.(
+          ( Transition_audit | Audit_approvals | Tool_events | Verdicts | Audit | Telemetry | Events
+          | Activity_events | Tool_calls | Tool_usage | Agent_core_events | Costs | Provider_usage_history
+          | Wire_capture | Schedule_signals | Telemetry_coverage_gaps ))
+    | Store.Reaction_ledger | Store.Decision_audit -> ()
+    (* [Store.keeper_store] names every location [Store.keeper] made, so a
+       per-keeper store never reaches this match. *)
+    | Store.Keeper (_ : Store.Keeper.t) -> ())
 ;;
 
 (* Both startup and the periodic pass share one admitted physical root and

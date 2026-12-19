@@ -145,7 +145,8 @@ type dataset =
           pass that rang a cable, when a GraphQL patchbay mutation stores or
           removes a patch or a Keeper group, when a group check run starts,
           is first asked to stop, ends, or first fails to have its end
-          written ([PatchbayGroup.checkRuns]), and
+          written ([PatchbayGroup.checkRuns]), when the retention pass removes
+          passage day files (the rack counts the passage lines), and
           on every write that invalidates the Keeper declaration snapshots
           [Query.patchbay] reads: a Keeper's settings, its group seat, its
           creation or removal, or a group file the config editor writes. The

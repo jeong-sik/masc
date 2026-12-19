@@ -1263,15 +1263,11 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        on Codex, as before. No caller passes a judgement yet, so this is
        [false] for every turn today. *)
     let none_supported =
-      match
-        Runtime_execution.own_tools ~measured:None (Codex_app_server config), posture_source
-      with
-      | Runtime_execution.Closed_by_kind, Runtime_native_tools.Program_defined _
-      | Runtime_execution.Closed_by_kind, Runtime_native_tools.Declared_on_disk
-      | Runtime_execution.Closed_by_measurement, Runtime_native_tools.Program_defined _ -> true
-      | Runtime_execution.Closed_by_measurement, Runtime_native_tools.Declared_on_disk
-      | Runtime_execution.Not_closed, Runtime_native_tools.Program_defined _
-      | Runtime_execution.Not_closed, Runtime_native_tools.Declared_on_disk -> false
+      Runtime_execution.own_tools_closed
+        (Runtime_execution.own_tools ~measured:None (Codex_app_server config))
+      && (match posture_source with
+          | Runtime_native_tools.Program_defined _ -> true
+          | Runtime_native_tools.Declared_on_disk -> false)
     in
     let* native_posture =
       Host.resolve_native_posture

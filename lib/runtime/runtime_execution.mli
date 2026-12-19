@@ -118,10 +118,11 @@ val own_tools : measured:Runtime_codex_asks_first.admitted option -> t -> own_to
 
 val own_tools_closed : own_tools -> bool
 (** Whether a run that takes every tool from MASC may run on that owner: a
-    guest's turn, a fork, a patch walk, a task completion review, a turn
-    whose Keeper declares [native = "none"]. It is
-    [Patch_walk_laws.admits_walk] over one entry that stands for every tool
-    of the owner's own but its session tools. *)
+    guest's turn, a fork, a patch walk, a task completion review. A turn
+    whose Keeper declares [native = "none"] is kept there too, on every
+    owner but Codex, which runs such a turn at [read] whatever this says.
+    It is [Patch_walk_laws.admits_walk] over one entry that stands for
+    every tool of the owner's own but its session tools. *)
 
 val model_id : t -> string option
 val label : t -> string

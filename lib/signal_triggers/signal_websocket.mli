@@ -33,11 +33,22 @@ val mask : string -> mask option
 (** [None] unless exactly four bytes. Python drew the key with
     [os.urandom(4)] inside [ws_encode_frame]; the caller draws it now. *)
 
+(** What a close frame's body may not be. *)
+type close_problem =
+  | Close_body_of_one_byte  (** A close body holds a 2-byte code or nothing (RFC 6455 5.5.1). *)
+  | Close_code_not_allowed of int
+      (** A close code a peer may not send: below 1000, 1004 to 1006, 1015
+          to 2999, or past 4999 (RFC 6455 7.4). 1012 to 1014, which IANA
+          registered later, are allowed. *)
+  | Close_reason_not_utf8  (** The text after a close code is not UTF-8. *)
+
 type encode_error =
   | Lone_continuation
       (** A continuation with FIN set ends a message this encoder never
           started: it writes no frame without FIN. *)
   | Control_payload_too_long  (** A close, ping or pong past 125 bytes (RFC 6455 5.5). *)
+  | Text_payload_not_utf8  (** A text frame, a whole message here, must be UTF-8 (RFC 6455 8.1). *)
+  | Close_payload of close_problem
 
 val encode : ?mask:mask -> opcode -> string -> (string, encode_error) result
 (** [ws_encode_frame(payload, opcode=..., mask=...)]: one frame with FIN
@@ -46,8 +57,9 @@ val encode : ?mask:mask -> opcode -> string -> (string, encode_error) result
     length and the payload is XORed with it.
 
     Differs from Python on purpose: Python wrote the frames
-    {!encode_error} names, which a peer must refuse. The listener never
-    asked for them; its replies come from {!step}. *)
+    {!encode_error} names, which a peer must refuse. No bridge path asked
+    for them: the listener's replies come from {!step}, and the client
+    sent UTF-8 text and an empty close. *)
 
 val max_payload : int
 (** 65,536: the most bytes one frame, and one message put together from
@@ -97,13 +109,8 @@ type violation =
   | Data_inside_message  (** A text or binary frame while a fragmented message is open. *)
   | Continuation_without_message  (** A continuation when no fragmented message is open. *)
   | Message_too_long  (** A fragmented message past {!max_payload}. *)
-  | Text_not_utf8  (** A whole text message that is not UTF-8 (RFC 6455 8.1, close code 1007). *)
-  | Close_body_of_one_byte  (** A close body holds a 2-byte code or nothing (RFC 6455 5.5.1). *)
-  | Close_code_not_allowed of int
-      (** A close code a peer may not send: below 1000, 1004 to 1006, 1015
-          to 2999, or past 4999 (RFC 6455 7.4). 1012 to 1014, which IANA
-          registered later, are allowed. *)
-  | Close_reason_not_utf8  (** The text after a close code is not UTF-8. *)
+  | Text_not_utf8  (** A whole text message that is not UTF-8 (RFC 6455 8.1). *)
+  | Bad_close of close_problem
 
 type step =
   | Reply_close of string  (** Send this frame, an empty close, and end the connection. *)
@@ -116,17 +123,24 @@ type step =
       (** A whole message. Ask the rate limiter: allowed, it is a
           [websocket] signal ({!signal}); refused, it is dropped and the
           connection goes on. *)
-  | Violation of violation  (** End the connection without a reply. *)
+  | Violation of { cause : violation; close : string }
+      (** Send [close], a close frame, and end the connection (RFC 6455
+          7.1.7). Its status is 1007 for text or a close reason that is not
+          UTF-8, 1009 for {!Message_too_long}, and 1002 otherwise
+          (7.4.1). *)
 
 val step : session -> frame -> session * step
 (** The listener's handling of one decoded frame. Close, ping and pong
     are answered even in the middle of a fragmented message.
 
-    Differs from Python on purpose: a text message that is not UTF-8 and
-    a close frame with a one-byte body, a code a peer may not send or a
-    reason that is not UTF-8 end the connection, as RFC 6455 requires.
-    Python made a signal of the text with U+FFFD for each invalid run,
-    and answered any close with a close. *)
+    Differs from Python on purpose:
+    - A text message that is not UTF-8 and a close frame with a one-byte
+      body, a code a peer may not send or a reason that is not UTF-8 end
+      the connection, as RFC 6455 requires. Python made a signal of the
+      text with U+FFFD for each invalid run, and answered any close with
+      an empty close.
+    - Each {!Violation} sends a close frame with a status first. Python
+      ended the connection without one. *)
 
 val finished : session -> bool
 (** {!max_frames} frames handled: the listener ended the connection once

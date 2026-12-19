@@ -127,9 +127,16 @@ let test_ws_accept () =
     Alcotest.(check (option string)) (Printf.sprintf "%S" input) (text_opt (field "accept" v)) (S.Websocket.accept_key input))
     (items (field "accept" (fixture "websocket.json")))
 
+let close_problem_name = function
+  | S.Websocket.Close_body_of_one_byte -> "close_body_of_one_byte"
+  | Close_code_not_allowed _ -> "close_code_not_allowed"
+  | Close_reason_not_utf8 -> "close_reason_not_utf8"
+
 let encode_refusal = function
   | S.Websocket.Lone_continuation -> "lone_continuation"
   | Control_payload_too_long -> "control_payload_too_long"
+  | Text_payload_not_utf8 -> "text_payload_not_utf8"
+  | Close_payload problem -> close_problem_name problem
 
 let test_ws_encode () =
   List.iter (fun v ->
@@ -173,9 +180,7 @@ let violation_name = function
   | Continuation_without_message -> "continuation_without_message"
   | Message_too_long -> "message_too_long"
   | Text_not_utf8 -> "text_not_utf8"
-  | Close_body_of_one_byte -> "close_body_of_one_byte"
-  | Close_code_not_allowed _ -> "close_code_not_allowed"
-  | Close_reason_not_utf8 -> "close_reason_not_utf8"
+  | Bad_close problem -> close_problem_name problem
 
 (* The listener's frame loop on one connection's bytes, with a rate limiter
    that answers from a list and then allows. *)
@@ -202,7 +207,7 @@ let ws_listen stream answers =
         | Held -> go session next replies signals
         | Message message ->
           go session next replies (if allow () then S.Websocket.signal ~peer:"127.0.0.1:50000" message :: signals else signals)
-        | Violation violation -> (replies, signals, Some violation)) in
+        | Violation { cause; close } -> (close :: replies, signals, Some cause)) in
   let replies, signals, violation = go S.Websocket.session 0 [] [] in
   (List.rev replies, List.rev signals, !calls, violation)
 
@@ -226,12 +231,20 @@ let test_ws_close_codes () =
     | S.Read.Read (frame, _) ->
       let got = match snd (S.Websocket.step S.Websocket.session frame) with
         | Reply_close _ -> None
-        | Violation (Close_code_not_allowed code) -> Some code
+        | Violation { cause = Bad_close (Close_code_not_allowed code); close } ->
+          Alcotest.(check string) (Printf.sprintf "%d close" code) "880203ea" (to_hex close);
+          Some code
         | Reply_pong _ | Pong_seen | Held | Message _ | Violation _ -> Some (-1) in
       Alcotest.(check (option int)) (string_of_int code) want got
     | Short _ | Refused _ | Bad_offset _ -> Alcotest.failf "close %d" code)
     [ (999, Some 999); (1000, None); (1003, None); (1004, Some 1004); (1006, Some 1006); (1007, None); (1014, None);
-      (1015, Some 1015); (2999, Some 2999); (3000, None); (4999, None); (5000, Some 5000); (65535, Some 65535) ]
+      (1015, Some 1015); (2999, Some 2999); (3000, None); (4999, None); (5000, Some 5000); (65535, Some 65535) ];
+  (* The encoder refuses the close bodies a peer would fail on. *)
+  List.iter (fun (body, want) ->
+    let got = match S.Websocket.encode S.Websocket.Close body with Ok frame -> to_hex frame | Error e -> encode_refusal e in
+    Alcotest.(check string) (to_hex body) want got)
+    [ ("", "8800"); ("\x03\xe8ok", "880403e86f6b"); ("\x03", "close_body_of_one_byte"); ("\x03\xed", "close_code_not_allowed");
+      ("\x03\xe8\xff", "close_reason_not_utf8") ]
 
 (* ---------------------------------------------------------------- MQTT *)
 

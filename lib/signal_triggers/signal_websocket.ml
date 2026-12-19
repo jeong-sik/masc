@@ -61,7 +61,8 @@ let header_64 = base_header + 8
 let max_payload = 65536
 let max_control_payload = 125
 
-type encode_error = Lone_continuation | Control_payload_too_long
+type close_problem = Close_body_of_one_byte | Close_code_not_allowed of int | Close_reason_not_utf8
+type encode_error = Lone_continuation | Control_payload_too_long | Text_payload_not_utf8 | Close_payload of close_problem
 
 (* One frame with FIN set; the callers hold the opcode and the length to
    what a peer accepts. *)
@@ -83,11 +84,34 @@ let write ?mask opcode payload =
   | None -> Buffer.contents header ^ payload
   | Some key -> Buffer.contents header ^ key ^ apply_mask key payload
 
+(* Close codes a peer may send. RFC 6455 7.4.1 defines 1000 to 1003 and
+   1007 to 1011 (1004 is reserved; 1005, 1006 and 1015 never go on the
+   wire), IANA has registered 1012 to 1014 since, and 7.4.2 leaves 3000
+   to 4999 to libraries and applications. *)
+let allowed_close_codes = [ (1000, 1003); (1007, 1014); (3000, 4999) ]
+let close_code_allowed code = List.exists (fun (low, high) -> low <= code && code <= high) allowed_close_codes
+let close_code_length = 2
+
+let close_problem body =
+  let length = String.length body in
+  if length = 0 then None
+  else if length < close_code_length then Some Close_body_of_one_byte
+  else begin
+    let code = String.get_uint16_be body 0 in
+    if not (close_code_allowed code) then Some (Close_code_not_allowed code)
+    else if not (String.is_valid_utf_8 (String.sub body close_code_length (length - close_code_length))) then
+      Some Close_reason_not_utf8
+    else None
+  end
+
 let encode ?mask opcode payload =
   match opcode with
   | Continuation -> Error Lone_continuation
   | (Close | Ping | Pong) when String.length payload > max_control_payload -> Error Control_payload_too_long
-  | Text | Binary | Close | Ping | Pong -> Ok (write ?mask opcode payload)
+  | Text when not (String.is_valid_utf_8 payload) -> Error Text_payload_not_utf8
+  | Close -> (
+    match close_problem payload with Some problem -> Error (Close_payload problem) | None -> Ok (write ?mask opcode payload))
+  | Text | Binary | Ping | Pong -> Ok (write ?mask opcode payload)
 
 type frame = { fin : bool; opcode : opcode; payload : string }
 
@@ -142,36 +166,33 @@ type session = { frames : int; open_message : fragments option }
 
 let session = { frames = 0; open_message = None }
 
-type violation =
-  | Data_inside_message
-  | Continuation_without_message
-  | Message_too_long
-  | Text_not_utf8
-  | Close_body_of_one_byte
-  | Close_code_not_allowed of int
-  | Close_reason_not_utf8
+type violation = Data_inside_message | Continuation_without_message | Message_too_long | Text_not_utf8 | Bad_close of close_problem
 
-type step = Reply_close of string | Reply_pong of string | Pong_seen | Held | Message of message | Violation of violation
+type step =
+  | Reply_close of string
+  | Reply_pong of string
+  | Pong_seen
+  | Held
+  | Message of message
+  | Violation of { cause : violation; close : string }
 
-(* Close codes a peer may send. RFC 6455 7.4.1 defines 1000 to 1003 and
-   1007 to 1011 (1004 is reserved; 1005, 1006 and 1015 never go on the
-   wire), IANA has registered 1012 to 1014 since, and 7.4.2 leaves 3000
-   to 4999 to libraries and applications. *)
-let allowed_close_codes = [ (1000, 1003); (1007, 1014); (3000, 4999) ]
-let close_code_allowed code = List.exists (fun (low, high) -> low <= code && code <= high) allowed_close_codes
-let close_code_length = 2
+(* The status a server fails the connection with (RFC 6455 7.4.1). *)
+let protocol_error = 1002
+let invalid_payload = 1007
+let message_too_big = 1009
 
-let close_violation body =
-  let length = String.length body in
-  if length = 0 then None
-  else if length < close_code_length then Some Close_body_of_one_byte
-  else begin
-    let code = String.get_uint16_be body 0 in
-    if not (close_code_allowed code) then Some (Close_code_not_allowed code)
-    else if not (String.is_valid_utf_8 (String.sub body close_code_length (length - close_code_length))) then
-      Some Close_reason_not_utf8
-    else None
-  end
+let status_of = function
+  | Text_not_utf8 | Bad_close Close_reason_not_utf8 -> invalid_payload
+  | Message_too_long -> message_too_big
+  | Data_inside_message | Continuation_without_message | Bad_close (Close_body_of_one_byte | Close_code_not_allowed _) ->
+    protocol_error
+
+let close_with status =
+  let body = Bytes.create close_code_length in
+  Bytes.set_uint16_be body 0 status;
+  write Close (Bytes.to_string body)
+
+let fail session cause = (session, Violation { cause; close = close_with (status_of cause) })
 
 let message ~text payload =
   if not text then Ok (Binary_message payload)
@@ -179,27 +200,25 @@ let message ~text payload =
   else Error Text_not_utf8
 
 let finish session ~text payload =
-  match message ~text payload with
-  | Ok message -> (session, Message message)
-  | Error violation -> (session, Violation violation)
+  match message ~text payload with Ok message -> (session, Message message) | Error cause -> fail session cause
 
 let step session frame =
   let session = { session with frames = session.frames + 1 } in
   let size = String.length frame.payload in
   match (frame.opcode, session.open_message) with
   | Close, (Some _ | None) -> (
-    match close_violation frame.payload with
-    | Some violation -> (session, Violation violation)
+    match close_problem frame.payload with
+    | Some problem -> fail session (Bad_close problem)
     | None -> (session, Reply_close (write Close "")))
   (* decode refused a control frame past 125 bytes: the pong is one a peer accepts. *)
   | Ping, (Some _ | None) -> (session, Reply_pong (write Pong frame.payload))
   | Pong, (Some _ | None) -> (session, Pong_seen)
-  | (Text | Binary), Some _ -> (session, Violation Data_inside_message)
+  | (Text | Binary), Some _ -> fail session Data_inside_message
   | (Text | Binary), None when not frame.fin ->
     ({ session with open_message = Some { text = is_text frame.opcode; parts = [ frame.payload ]; length = size } }, Held)
   | (Text | Binary), None -> finish session ~text:(is_text frame.opcode) frame.payload
-  | Continuation, None -> (session, Violation Continuation_without_message)
-  | Continuation, Some open_message when open_message.length + size > max_payload -> (session, Violation Message_too_long)
+  | Continuation, None -> fail session Continuation_without_message
+  | Continuation, Some open_message when open_message.length + size > max_payload -> fail session Message_too_long
   | Continuation, Some { text; parts; length } ->
     if not frame.fin then
       ({ session with open_message = Some { text; parts = frame.payload :: parts; length = length + size } }, Held)

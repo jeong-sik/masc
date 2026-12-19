@@ -63,7 +63,10 @@ function makeRelayInput(
     spareLane: null,
     defaultRuntime: rt,
     runtimes: [rt],
-    lanes: [{ laneId: 'main', declared: true, runtimeIds: ['openai.gpt-5'] }],
+    lanes: [
+      { laneId: 'main', declared: true, runtimeIds: ['openai.gpt-5'], order: 'FIXED' },
+      { laneId: 'pool', declared: true, runtimeIds: ['openai.gpt-5', 'zai.glm'], order: 'SPREAD_BY_KEEPER' },
+    ],
     exactLanes: {
       __typename: 'RuntimeExactLanesRead',
       lanes: [{ laneId: 'exact-verifier', runtimeIds: ['openai.gpt-5'] }],
@@ -118,7 +121,10 @@ describe('runtime-resolved-relay', () => {
     expect(res.value.config_path).toBe('/ws/.masc/config/runtime.toml')
     expect(res.value.default_route).toBe('main')
     expect(res.value.media).toEqual({ vision_reader: 'openai.gpt-5', image_generator: null })
-    expect(res.value.lanes).toEqual([{ id: 'main', declared: true, runtime_ids: ['openai.gpt-5'] }])
+    expect(res.value.lanes).toEqual([
+      { id: 'main', declared: true, runtime_ids: ['openai.gpt-5'], order: 'fixed' },
+      { id: 'pool', declared: true, runtime_ids: ['openai.gpt-5', 'zai.glm'], order: 'spread_by_keeper' },
+    ])
     expect(res.value.exact_lanes).toEqual({
       state: 'read',
       lanes: [{ id: 'exact-verifier', runtime_ids: ['openai.gpt-5'] }],

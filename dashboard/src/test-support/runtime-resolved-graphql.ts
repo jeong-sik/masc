@@ -173,6 +173,7 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
         : Array.isArray(rec.runtime_ids)
           ? rec.runtime_ids
           : [],
+      order: upperEnum(rec.order, 'FIXED'),
     }
   })
 

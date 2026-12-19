@@ -336,7 +336,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     () => (effectiveSearchQuery ? null : groupFields(visibleFields)),
     [visibleFields, effectiveSearchQuery],
   )
-  const groupStateKey = (id: FieldGroupId) => JSON.stringify([target, activeCategory?.id ?? null, id])
+  const groupKeyOf = (categoryId: string | null, id: FieldGroupId) => JSON.stringify([target, categoryId, id])
+  const groupStateKey = (id: FieldGroupId) => groupKeyOf(activeCategory?.id ?? null, id)
   const isGroupOpen = (id: FieldGroupId) => openGroups[groupStateKey(id)] ?? fieldGroupOpensFirst(id, target)
 
   const fieldsRef = useRef<HTMLDivElement>(null)
@@ -345,19 +346,25 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const fieldId = (key: string) => `${fieldPrefix}-${encodeURIComponent(key)}`
   const pendingField = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (!pendingField.current) return
-    document.getElementById(pendingField.current)?.focus()
+    const id = pendingField.current
+    if (!id) return
     pendingField.current = null
+    // A read-only control cannot take focus; the field list takes it so
+    // focus does not fall back to the page.
+    const control = document.getElementById(id)
+    if (control && !control.matches(':disabled')) control.focus()
+    else fieldsRef.current?.focus()
   }, [staged, visibleFields])
 
   const invalidFields = hasInvalidNumber
     ? categories.flatMap((cat) => cat.fields.filter((field) => staged[field.full_key]?.op === 'invalid_number'))
     : []
 
-  // The field sits in its page's open "changed" group, so it is drawn once
-  // the page opens.
+  // The field sits in its page's "changed" group, opened here in case it
+  // was folded, so it is drawn once the page opens.
   const openChangedField = (categoryId: string, fullKey: string) => {
     pendingField.current = fieldId(fullKey)
+    setOpenGroups((prev) => ({ ...prev, [groupKeyOf(categoryId, 'changed')]: true }))
     selectCategory(categoryId)
   }
 
@@ -535,6 +542,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       keywords: [cat.title, settingsCategoryLabel(cat.id, cat.title), cat.id],
       onSelect: () => selectCategory(cat.id),
     }))
+    if (target === 'runtime') navItems.unshift({
+      id: `cat:${SETTINGS_SUMMARY_ID}`,
+      label: `/${SETTINGS_SUMMARY_ID}`,
+      description: '요약',
+      category: 'Categories',
+      keywords: ['요약', 'summary', 'home'],
+      onSelect: () => selectCategory(SETTINGS_SUMMARY_ID),
+    })
     if (canInspectStorage) navItems.unshift({
       id: 'cat:storage',
       label: '/storage',
@@ -609,7 +624,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return [...navItems, ...actionItems]
   }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canExportWorldConfig, uiLang,
-    canInspectConnectors, canInspectStorage, selectCategory])
+    canInspectConnectors, canInspectStorage, selectCategory, target])
 
   const slashOpen = isSlashMode && !slashDismissed
   const slashMatches = useMemo(

@@ -9,7 +9,7 @@ import {
 } from '../../core'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import { navigate, resetRouterForTests } from '../../routes/router'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs } from '../../lib/user-prefs'
 import {
@@ -524,11 +524,11 @@ describe('workspaces/settings', () => {
   })
 
   // The runtime settings open on a summary: what differs from the defaults,
-  // each lane's candidates in the order they are tried, and when a save
-  // applies. A changed value opens on its own page.
+  // each lane's candidates, and when a save applies. A changed value opens
+  // on its own page with focus on its control, or on the field list when
+  // the control is read-only.
   it('opens on a summary of changed values, lanes and reload timing', async () => {
     resetRouterForTests('/settings')
-    const onNavigate = vi.fn()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/config/schema')) {
@@ -551,6 +551,14 @@ describe('workspaces/settings', () => {
                   value_state: 'written_unlike_shipped',
                 },
                 { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, key: 'port', full_key: 'server.port', value_state: 'inherited' },
+                {
+                  ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+                  key: 'token',
+                  full_key: 'server.token',
+                  provenance: 'env_override',
+                  value_state: 'inherited',
+                  writable: false,
+                },
               ],
             }],
           },
@@ -561,7 +569,7 @@ describe('workspaces/settings', () => {
           default_route: 'coding',
           lanes: [
             { id: 'coding', declared: true, runtime_ids: ['zai.glm', 'openai.gpt'] },
-            { id: 'review', declared: true, runtime_ids: ['anthropic.claude'] },
+            { id: 'review', declared: true, runtime_ids: ['anthropic.claude', 'zai.glm'], order: 'spread_by_keeper' },
           ],
           assignments: [
             { keeper: 'a', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'coding' } },
@@ -572,10 +580,10 @@ describe('workspaces/settings', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(
-      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
-      { container },
-    )
+    function RoutedSettings() {
+      return html`<${RoutedScreen} screen=${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+    }
+    render(html`<${RoutedSettings} />`, { container })
     const changed = await vi.waitFor(() => {
       const list = container.querySelector('[data-testid="settings-summary-changed"]')
       expect(list).not.toBeNull()
@@ -583,9 +591,11 @@ describe('workspaces/settings', () => {
     }, { timeout: 3000 })
     expect(container.querySelector('nav [aria-current="page"]')?.textContent).toContain('요약')
     const card = changed.querySelector('[data-change-key="server.log_level"]')!
-    expect(card.querySelector('.set-change-before')?.textContent).toBe('info')
+    // A screen reader hears which side is the default.
+    expect(card.querySelector('.set-change-before')?.textContent).toBe('기본값 info')
     expect(card.querySelector('.set-change-after')?.textContent).toBe('debug')
     expect(changed.querySelector('[data-change-key="server.port"]')).toBeNull()
+    expect(changed.querySelector('[data-change-key="server.token"] .set-pill--env')).not.toBeNull()
     // The summary draws no field editor.
     expect(container.querySelector('[data-field-key]')).toBeNull()
 
@@ -597,13 +607,30 @@ describe('workspaces/settings', () => {
     const coding = lanes.querySelector('[data-lane="coding"]')!
     expect(coding.textContent).toContain('기본')
     expect(coding.textContent).toContain('Keeper 2')
-    expect([...coding.querySelectorAll('.set-route-runtime')].map((node) => node.textContent))
+    expect([...coding.querySelectorAll('ol .set-route-runtime')].map((node) => node.textContent))
       .toEqual(['zai.glm', 'openai.gpt'])
-    expect(lanes.querySelector('[data-lane="review"]')?.textContent).not.toContain('Keeper')
+    // A spread lane starts each Keeper elsewhere, so it is a set, not a chain.
+    const review = lanes.querySelector('[data-lane="review"]')!
+    expect(review.querySelector('ol')).toBeNull()
+    expect(review.textContent).toContain('Keeper 마다 다른 후보부터 시작합니다')
     expect(container.querySelectorAll('.set-reload-legend-item')).toHaveLength(3)
 
     fireEvent.click(card.querySelector('button')!)
-    expect(onNavigate).toHaveBeenCalledWith('/settings?section=general')
+    expect(currentRoute.value.query).toEqual({ section: 'general' })
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(container.querySelector('[data-field-key="server.log_level"] select'))
+    }, { timeout: 3000 })
+
+    navigate('/settings')
+    const tokenCard = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('[data-change-key="server.token"] button')
+      expect(button).not.toBeNull()
+      return button!
+    }, { timeout: 3000 })
+    fireEvent.click(tokenCard)
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(container.querySelector('.set-field-groups'))
+    }, { timeout: 3000 })
   })
 
   it('renders Export World Config for admin sessions and skips all schema reads for non-admin sessions', async () => {

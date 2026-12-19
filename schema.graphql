@@ -6654,6 +6654,11 @@ type RuntimeKeeperAssignment {
   resolved: RuntimeAssignmentResolution!
 }
 
+enum RuntimeLaneOrder {
+  FIXED
+  SPREAD_BY_KEEPER
+}
+
 type RuntimeMediaOverrides {
   visionReader: String
   imageGenerator: String
@@ -6887,6 +6892,7 @@ type RuntimeResolvedLane {
   laneId: String!
   runtimeIds: [String!]!
   declared: Boolean!
+  order: RuntimeLaneOrder!
 }
 
 type RuntimeResolvedRuntime {

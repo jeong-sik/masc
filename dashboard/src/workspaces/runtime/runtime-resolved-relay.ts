@@ -9,6 +9,7 @@ import type {
   RuntimeCredentialState,
   RuntimeExactLanes,
   RuntimeFailedAttempt,
+  RuntimeLaneOrder,
   RuntimeQuotaRest,
   RuntimeResolution,
   RuntimeResolvedPayload,
@@ -87,6 +88,7 @@ const runtimeResolvedQuery = graphql`
         laneId
         declared
         runtimeIds
+        order
       }
       exactLanes {
         __typename
@@ -435,6 +437,21 @@ function mapExactLanes(
   }
 }
 
+function laneOrderOf(
+  order: RuntimeResolvedQuery$data['runtimeResolved']['lanes'][number]['order'],
+): RuntimeLaneOrder {
+  switch (order) {
+    case 'FIXED':
+      return 'fixed'
+    case 'SPREAD_BY_KEEPER':
+      return 'spread_by_keeper'
+    default: {
+      const _: '%future added value' = order
+      throw new Error(`Query.runtimeResolved: unknown RuntimeLaneOrder: ${String(_)}`)
+    }
+  }
+}
+
 function mapAssignment(
   raw: RuntimeResolvedQuery$data['runtimeResolved']['assignments'][number],
 ): RuntimeAssignment {
@@ -520,6 +537,7 @@ export function mapRelayRuntimeResolved(
       id: lane.laneId,
       declared: lane.declared,
       runtime_ids: [...lane.runtimeIds],
+      order: laneOrderOf(lane.order),
     }))
     const exact_lanes = mapExactLanes(raw.exactLanes)
     const assignments = raw.assignments.map(mapAssignment)

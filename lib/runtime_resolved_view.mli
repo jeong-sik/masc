@@ -32,9 +32,19 @@ type runtime =
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
 
+(** How a lane walks its candidates. [Fixed] walks [runtime_ids] head
+    first for every Keeper. [Spread_by_keeper] starts each Keeper at a
+    different candidate, so [runtime_ids] is the candidate set, not the order
+    any one Keeper walks. *)
+type lane_order = Runtime_lane.order =
+  | Fixed
+  | Spread_by_keeper
+[@@deriving enumerate]
+
 type lane =
   { lane_id : string
   ; runtime_ids : string list
+  ; order : lane_order
   ; origin : Runtime_dispatch_lanes.origin
   }
 

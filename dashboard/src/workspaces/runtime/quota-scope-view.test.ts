@@ -257,7 +257,7 @@ describe('quota-scope-view', () => {
       }),
     ]
     const lanes: RuntimeLaneSnapshot[] = [
-      { id: 'pool-a', declared: true, runtime_ids: ['codex_b.gpt', 'glm.glm-5-4'] },
+      { id: 'pool-a', declared: true, runtime_ids: ['codex_b.gpt', 'glm.glm-5-4'], order: 'fixed' },
     ]
     const assignments: RuntimeAssignment[] = [
       { keeper: 'wkbl-data', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'pool-a' } },
@@ -780,7 +780,7 @@ describe('quota-scope-view', () => {
       openai('openai.unlisted_healthy', null),
     ]
     const lanes: RuntimeLaneSnapshot[] = [
-      { id: 'team-b-lane', declared: true, runtime_ids: ['openai.gpt5_team_b'] },
+      { id: 'team-b-lane', declared: true, runtime_ids: ['openai.gpt5_team_b'], order: 'fixed' },
     ]
     const assignments: RuntimeAssignment[] = [
       { keeper: 'billing-keeper', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'team-b-lane' } },

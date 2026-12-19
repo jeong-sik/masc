@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import { exactLanesWithoutVerifiedAccount, groupAccountsByStanding, keepersWithoutVerifiedAccount } from './standing-view'
-import type { ProviderUsageScope, RuntimeAssignment, RuntimeStanding } from './types'
+import type { ProviderUsageScope, RuntimeAssignment, RuntimeLaneSnapshot, RuntimeStanding } from './types'
 
 function account(scopeId: string, runtimeIds: readonly string[], standing: RuntimeStanding | null): ProviderUsageScope {
   return {
@@ -62,9 +62,9 @@ describe('groupAccountsByStanding', () => {
 })
 
 describe('keepersWithoutVerifiedAccount', () => {
-  const lanes = [
-    { id: 'lane-a', declared: true, runtime_ids: ['a.one', 'b.one'] },
-    { id: 'lane-c', declared: true, runtime_ids: ['c.one'] },
+  const lanes: readonly RuntimeLaneSnapshot[] = [
+    { id: 'lane-a', declared: true, runtime_ids: ['a.one', 'b.one'], order: 'fixed' },
+    { id: 'lane-c', declared: true, runtime_ids: ['c.one'], order: 'fixed' },
   ]
 
   it('counts a Keeper whose lane has a verified account as covered, through any runtime of that account', () => {

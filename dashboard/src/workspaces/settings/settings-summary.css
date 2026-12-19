@@ -80,7 +80,8 @@
   gap: var(--sp-2);
 }
 
-.set-route-keepers {
+.set-route-keepers,
+.set-route-spread {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-0);
@@ -88,7 +89,12 @@
   font-size: var(--fs-11);
 }
 
-/* Candidates left to right in the order they are tried; the head is tinted. */
+.set-route-spread {
+  margin: 0;
+}
+
+/* A fixed lane's candidates left to right in the order they are tried, the
+   head tinted. A spread lane has no head. */
 .set-route-chain {
   display: flex;
   flex-wrap: wrap;
@@ -111,7 +117,7 @@
   font-size: var(--fs-12);
 }
 
-.set-route-step:first-child .set-route-runtime {
+.set-route-chain:not(.set-route-chain--spread) .set-route-step:first-child .set-route-runtime {
   border-color: var(--brass-border);
   background: var(--brass-soft);
 }

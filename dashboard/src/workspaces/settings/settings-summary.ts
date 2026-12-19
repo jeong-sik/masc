@@ -5,8 +5,9 @@
  * editor.
  */
 
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Shuffle } from 'lucide-react'
 import { CONFIG_RELOAD_SCOPES, type ConfigFieldSpec as ConfigField } from '../../api/config-schema'
+import { RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
 import { useRuntimeResolved } from '../keepers/keeper-runtime-resolved'
@@ -46,8 +47,8 @@ function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
           </button>
           ${field.provenance === 'env_override' && html`<span className="set-pill set-pill--env">환경변수</span>`}
           <div className="set-change-values">
-            <span className="mono set-change-before" title="기본값">${changeValueText(field, field.default_value)}</span>
-            <${ArrowRight} size=${14} aria-label="지금 값" />
+            <span className="mono set-change-before"><span className="sr-only">기본값 </span>${changeValueText(field, field.default_value)}</span>
+            <${ArrowRight} size=${14} role="img" aria-label="지금 값" />
             <span className="mono set-change-after">${changeValueText(field, field.current_value)}</span>
           </div>
         </li>
@@ -61,14 +62,55 @@ function keepersOn(lane: RuntimeLaneSnapshot, assignments: readonly RuntimeAssig
     assignment.resolved.kind === 'lane' && assignment.resolved.id === lane.id).length
 }
 
-/** Each lane as the order its runtimes are tried in, head first. */
+/** A fixed lane walks its candidates head first, drawn as a chain. A spread
+ *  lane starts each Keeper at a different candidate, so it is drawn as a set. */
+function LaneCandidates({ lane }: { readonly lane: RuntimeLaneSnapshot }) {
+  switch (lane.order) {
+    case 'fixed':
+      return html`
+        <ol className="set-route-chain" aria-label=${`${lane.id} 후보 순서`}>
+          ${lane.runtime_ids.map((runtimeId, index) => html`
+            <li key=${`${index}:${runtimeId}`} className="set-route-step">
+              ${index > 0 && html`<${ArrowRight} size=${12} aria-hidden="true" />`}
+              <span className="mono set-route-runtime">${runtimeId}</span>
+            </li>
+          `)}
+        </ol>
+      `
+    case 'spread_by_keeper':
+      return html`
+        <p className="set-route-spread">
+          <${Shuffle} size=${12} aria-hidden="true" />Keeper 마다 다른 후보부터 시작합니다
+        </p>
+        <ul className="set-route-chain set-route-chain--spread" aria-label=${`${lane.id} 후보`}>
+          ${lane.runtime_ids.map((runtimeId, index) => html`
+            <li key=${`${index}:${runtimeId}`} className="set-route-step">
+              <span className="mono set-route-runtime">${runtimeId}</span>
+            </li>
+          `)}
+        </ul>
+      `
+  }
+}
+
+/** Each lane, its Keepers and its candidates. */
 function RequestPath() {
   const resolved = useRuntimeResolved()
-  if (resolved.kind === 'loading') return html`<p className="set-summary-note">경로를 불러오는 중…</p>`
-  if (resolved.kind !== 'value') return html`<p className="set-summary-note">런타임 경로를 읽지 못했습니다.</p>`
+  switch (resolved.kind) {
+    case 'loading':
+      return html`<p className="set-summary-note">경로를 불러오는 중…</p>`
+    case 'failed':
+      return html`<p className="set-summary-note" role="alert">런타임 경로를 읽지 못했습니다: ${resolved.error.message}</p>`
+    case 'absent':
+    case 'unreported':
+      return html`<p className="set-summary-note">런타임 경로가 없습니다${resolved.reason ? `: ${resolved.reason}` : ''}</p>`
+    case 'value':
+      break
+  }
   const { lanes, default_route: defaultRoute, assignments } = resolved.data
   if (lanes.length === 0) return html`<p className="set-summary-note">정의된 lane 이 없습니다.</p>`
   return html`
+    ${resolved.refreshError && html`<p className="set-summary-note">${RETAINED_VALUE_NOTE}</p>`}
     <ul className="set-route-lanes" data-testid="settings-summary-lanes">
       ${lanes.map((lane) => {
         const keepers = keepersOn(lane, assignments)
@@ -79,14 +121,7 @@ function RequestPath() {
               ${lane.id === defaultRoute && html`<span className="set-pill">기본</span>`}
               ${keepers > 0 && html`<span className="set-route-keepers">Keeper ${keepers}</span>`}
             </div>
-            <ol className="set-route-chain" aria-label=${`${lane.id} 후보 순서`}>
-              ${lane.runtime_ids.map((runtimeId, index) => html`
-                <li key=${`${index}:${runtimeId}`} className="set-route-step">
-                  ${index > 0 && html`<${ArrowRight} size=${12} aria-hidden="true" />`}
-                  <span className="mono set-route-runtime">${runtimeId}</span>
-                </li>
-              `)}
-            </ol>
+            <${LaneCandidates} lane=${lane} />
           </li>
         `
       })}

@@ -25,9 +25,15 @@ type runtime =
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
 
+type lane_order = Runtime_lane.order =
+  | Fixed
+  | Spread_by_keeper
+[@@deriving enumerate]
+
 type lane =
   { lane_id : string
   ; runtime_ids : string list
+  ; order : lane_order
   ; origin : Runtime_dispatch_lanes.origin
   }
 
@@ -125,6 +131,7 @@ let runtime_of ~now (rt : Runtime_instance.t) : runtime =
 let lane_of ((lane : Runtime_lane.t), origin) : lane =
   { lane_id = Runtime_lane.id lane
   ; runtime_ids = Runtime_lane.ordered_candidates lane
+  ; order = Runtime_lane.order lane
   ; origin
   }
 ;;

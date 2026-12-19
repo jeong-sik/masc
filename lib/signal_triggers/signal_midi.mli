@@ -55,7 +55,8 @@ val encode : command -> channel:int -> data1:int -> data2:int -> (string, int) r
     when the channel is not 1 to 16. Data bytes keep their low seven bits.
     A program change is two bytes and ignores [data2]. A pitch bend takes
     its 14-bit value from [data1], clamped to 0 to 16383, and ignores
-    [data2]. *)
+    [data2]. Python checked the channel before the kind; a caller that
+    parses the kind first names the kind when both are wrong. *)
 
 type filter
 (** Which messages make a [midi] signal. *)

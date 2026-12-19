@@ -1,5 +1,4 @@
 module Meta = Keeper_meta_contract
-module Policy = Keeper_fork_policy
 
 type t =
   { meta : Meta.keeper_meta
@@ -8,11 +7,31 @@ type t =
   ; same_owner : unit -> bool
   ; trace : string
   ; route : string
-  ; policy : Policy.t
   ; basis : string option
   }
 
 let ( let* ) = Result.bind
+
+let one_destination channels =
+  let module C = Keeper_continuation_channel in
+  match channels with
+  | [] -> true
+  | None :: rest -> List.for_all Option.is_none rest
+  | Some first :: rest ->
+    C.is_routable first && List.for_all (Option.exists (C.same_route first)) rest
+;;
+
+let operator keeper =
+  match Runtime_account_access.engine_keeper_admission keeper with
+  | Registered_operator_keeper -> true
+  | Owner_disabled _ | Active_person_keeper _ | Unregistered_keeper | Authz_uncertain -> false
+;;
+
+let fork_route ~keeper =
+  if operator keeper then Keeper_isolated_runtime.fork_route ~keeper_name:keeper else None
+;;
+
+let can_fork ~keeper = Option.is_some (fork_route ~keeper)
 
 let check_entry (entry : Keeper_registry.registry_entry) =
   match entry with
@@ -27,12 +46,7 @@ let check_entry (entry : Keeper_registry.registry_entry) =
 ;;
 
 let observe_owner ~base_path ~keeper =
-  let* () =
-    match Runtime_account_access.engine_keeper_admission keeper with
-    | Registered_operator_keeper -> Ok ()
-    | Owner_disabled _ | Active_person_keeper _ | Unregistered_keeper | Authz_uncertain ->
-      Error "fork requires an active operator Keeper"
-  in
+  let* () = if operator keeper then Ok () else Error "fork requires an active operator Keeper" in
   let* entry, refresh = Keeper_registry.observe_current_owner ~base_path keeper
       |> Option.to_result ~none:"Keeper owner absent or changing" in
   let base_path = Keeper_registry.Registry_base_path.of_entry entry in
@@ -73,46 +87,31 @@ let current_profile ~base_path ~keeper =
   Ok (meta,profile)
 ;;
 
-let capture_with_policy ~base_path ~keeper ~include_basis policy =
+let capture_with ~base_path ~keeper ~include_basis =
   let* meta, profile, lane, same_owner = profile_for_entry ~base_path ~keeper in
-  if Policy.slots policy ~keeper ~uid:meta.keeper_id <= 0
-  then Error "forks disabled for this Keeper identity"
-  else
-    let* route = Keeper_isolated_runtime.fork_route ~keeper_name:keeper
-      |> Option.to_result ~none:"no assigned model supports isolated work without tools" in
-    let basis = if include_basis then Keeper_execution_basis.capture ~base_path ~keeper_name:keeper else None in
-    if same_owner () then Ok {meta;profile;lane;same_owner;trace=trace meta;route;policy;basis}
-    else Error "lifecycle changed while capturing the Keeper"
+  let* route = fork_route ~keeper
+    |> Option.to_result ~none:"no assigned model supports isolated work without tools" in
+  let basis = if include_basis then Keeper_execution_basis.capture ~base_path ~keeper_name:keeper else None in
+  if same_owner () then Ok {meta;profile;lane;same_owner;trace=trace meta;route;basis}
+  else Error "lifecycle changed while capturing the Keeper"
 ;;
 
-let capture ~base_path ~keeper =
-  let* policy = Policy.load ~base_path in
-  capture_with_policy ~base_path ~keeper ~include_basis:true policy
-;;
+let capture ~base_path ~keeper = capture_with ~base_path ~keeper ~include_basis:true
 
-let allows_dialogue host address =
-  Policy.allows_dialogue host.policy ~keeper:host.meta.name ~uid:host.meta.keeper_id
-    ~reactive:(Keeper_lifecycle_gate_env.enabled Reactive host.meta) address
+let scoped host =
+  Option.is_some host.meta.keeper_id && Keeper_lifecycle_gate_env.enabled Reactive host.meta
 ;;
 
 let offer_dialogue ~base_path ~keeper ~address ~source ~message =
   match Keeper_fork_installation.find ~base_path with
   | None -> Ok None
   | Some runner ->
-    match Policy.load ~base_path with
-    | Error _ -> Ok None
-    | Ok policy when Policy.is_empty policy -> Ok None
-    | Ok policy ->
-      match capture_with_policy ~base_path ~keeper ~include_basis:false policy with
-      | Ok host when allows_dialogue host address ->
-        Keeper_fork_admission.offer ~runner ~current:host.same_owner ~meta:host.meta
-          ~route:host.route ~address ~source ~message |> Result.map Option.some
-      | Error _ | Ok _ -> Ok None
-;;
-
-let allows_panel host ~installation ~output =
-  Policy.allows_panel host.policy ~keeper:host.meta.name ~uid:host.meta.keeper_id
-    ~reactive:(Keeper_lifecycle_gate_env.enabled Reactive host.meta) ~installation ~output
+    (* Without a branch the message stays an ordinary turn, as for an idle Keeper. *)
+    match capture_with ~base_path ~keeper ~include_basis:false with
+    | Ok host when scoped host ->
+      Keeper_fork_admission.offer ~runner ~current:host.same_owner ~meta:host.meta
+        ~route:host.route ~address ~source ~message |> Result.map Option.some
+    | Error _ | Ok _ -> Ok None
 ;;
 
 let recheck ~base_path (snapshot : Keeper_fork.input) =
@@ -120,8 +119,7 @@ let recheck ~base_path (snapshot : Keeper_fork.input) =
   let include_basis = match snapshot.source with
     | Dialogue _ -> false
     | Panel _ | Panel_delivery _ | Thought _ -> true in
-  let* policy = Policy.load ~base_path in
-  let* live = capture_with_policy ~base_path ~keeper ~include_basis policy in
+  let* live = capture_with ~base_path ~keeper ~include_basis in
   if not (String.equal live.trace snapshot.trace) then Error "Keeper lifetime changed"
   else if not (String.equal live.route snapshot.route) then Error "Keeper assignment changed"
   else if not (String.equal live.meta.instructions snapshot.persona) then Error "Keeper profile changed"
@@ -130,14 +128,10 @@ let recheck ~base_path (snapshot : Keeper_fork.input) =
     | Thought _ -> Ok live
     | Dialogue d ->
       if Option.exists (fun uid -> String.equal (Keeper_id.Uid.to_string uid) d.uid)
-           live.meta.keeper_id &&
-         allows_dialogue live d.address
-      then Ok live else Error "channel enrollment changed"
-    | Panel p when allows_panel live
-                      ~installation:p.installation ~output:p.output -> Ok live
-    | Panel_delivery p when allows_panel live
-                               ~installation:p.installation ~output:p.output -> Ok live
-    | Panel _ | Panel_delivery _ -> Error "panel enrollment changed"
+           live.meta.keeper_id && scoped live
+      then Ok live else Error "Keeper identity or reactions changed"
+    | Panel _ | Panel_delivery _ when scoped live -> Ok live
+    | Panel _ | Panel_delivery _ -> Error "Keeper identity or reactions changed"
 ;;
 
 let input host ~parent ~subject ~context ~source : Keeper_fork.input =

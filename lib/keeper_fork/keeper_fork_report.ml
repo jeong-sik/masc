@@ -2,7 +2,6 @@ module F = Keeper_fork
 module S = Keeper_fork_store
 module L = Keeper_fork_laws
 
-type enrollment = Unconfigured | Configured of int | Unbound of int | Unreadable
 
 let option f = function Some value -> f value | None -> `Null
 let text str = `String str
@@ -86,26 +85,20 @@ let row_fields (r : S.row) =
   ]
 ;;
 
-let overview keeper enrollment snapshot =
-  let configured,slots = match enrollment with
-    | Unconfigured -> "absent",`Int 0
-    | Configured n -> (if n = 0 then "paused" else "enabled"),`Int n
-    | Unbound n -> "unbound",`Int n
-    | Unreadable -> "unreadable",`Null in
+let overview keeper snapshot =
   let journal, pending, recent, next = match snapshot with
     | None -> "absent", [], [], None
     | Some page -> "present", page.S.outstanding, page.recent, page.next_before in
   let fields = [
-    "keeper",text keeper; "enrollment",text configured; "configured_slots",slots;
-    "journal",text journal; "outstanding",outstanding pending ] in
+    "keeper",text keeper; "journal",text journal; "outstanding",outstanding pending ] in
   fields, pending, recent, next
 ;;
 
-let inspect ~directory ~keeper ~enrollment ~before ~limit =
+let inspect ~directory ~keeper ~before ~limit =
   S.inspect ~directory ~keeper ~before ~limit
   |> Result.map (fun snapshot ->
-    let fields, _, recent, next = overview keeper enrollment snapshot in
-    `Assoc (("schema",text "masc.keeper-forks.v1") :: fields @ [
+    let fields, _, recent, next = overview keeper snapshot in
+    `Assoc (("schema",text "masc.keeper-forks.v2") :: fields @ [
       "rows",`List (List.map (fun r -> `Assoc (row_fields r)) recent);
       "next_before",option serial next ]))
 ;;
@@ -161,14 +154,14 @@ let turn_index rows read =
   scope, matches
 ;;
 
-let dashboard ~directory ~keeper ~enrollment ~before ~limit ~view ~trace ~evidence ~now =
+let dashboard ~directory ~keeper ~before ~limit ~view ~trace ~evidence ~now =
   (match view with
    | Recent -> S.inspect ~directory ~keeper ~before ~limit
    | Outstanding when limit <= 0 || Option.exists (fun n -> n <= 0L) before ->
      Error (S.Invalid "invalid fork page")
    | Outstanding -> S.inspect_active ~directory ~keeper)
   |> Result.map (fun snapshot ->
-    let fields, pending, recent, next = overview keeper enrollment snapshot in
+    let fields, pending, recent, next = overview keeper snapshot in
     let view_name, (rows, next) = match view with
       | Recent -> "recent", (recent, next)
       | Outstanding -> "outstanding", pending_page pending before limit in
@@ -189,7 +182,7 @@ let dashboard ~directory ~keeper ~enrollment ~before ~limit ~view ~trace ~eviden
         let since = Option.value ~default:r.created (Option.bind r.claims (fun c -> c.returned)) in
         Some (Option.fold ~none:since ~some:(Float.min since) earliest)
       | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> earliest) None pending in
-    `Assoc (("schema",text "masc.keeper-forks.dashboard.v1") :: fields @ [
+    `Assoc (("schema",text "masc.keeper-forks.dashboard.v2") :: fields @ [
       "view",text view_name; "sampled_at",`Float (now ()); "turn_log",text coverage;
       "first_waiting_at",timestamp first_waiting;
       "rows",`List (List.map describe rows); "next_before",option serial next ]))

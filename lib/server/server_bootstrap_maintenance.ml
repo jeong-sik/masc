@@ -466,7 +466,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
        ~http_post:Server_repository_pulls.default_http_post ~config);
   (* The engine owns the BasePath lease and switch. Register before
      recovering webhook deliveries. No journal for an unused workspace.
-     A prior journal still needs recovery when enrollment was removed. *)
+     A prior journal still needs recovery after its Keepers stop forking. *)
   (* Built once: a start that fails is tried again on every tick. *)
   let fork_channel = Server_keeper_fork_channel.channel ~sw ~clock ~base_path:config.Workspace.base_path in
   let reconcile_forks () =
@@ -493,9 +493,10 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
       | Error error -> failed (Keeper_fork_store.describe error)
       | Ok true -> start ()
       | Ok false ->
-        match Keeper_fork_policy.load ~base_path with
-        | Error why -> failed why
-        | Ok policy -> if not (Keeper_fork_policy.is_empty policy) then start ()
+        (* A workspace without an operator Keeper that can fork gets no journal. *)
+        let can_fork (entry : Keeper_registry.registry_entry) =
+          Keeper_fork_access.can_fork ~keeper:entry.meta.name in
+        if List.exists can_fork (Keeper_registry.all ~base_path ()) then start ()
   in
   (* A group's runs are part of Query.patchbay, so a change to them is
      announced as a patchbay change. *)

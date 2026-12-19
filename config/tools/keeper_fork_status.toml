@@ -1,5 +1,5 @@
 name = "keeper_fork_status"
-description = "Inspect fork capacity and unfinished work for this Keeper, or one exact fork_id. Results arrive automatically. Only request a specific previous proposal to check its original evidence. This never waits, returns a private prompt, or starts work."
+description = "Inspect running and unfinished forks for this Keeper, or one exact fork_id. Results arrive automatically. Only request a specific previous proposal to check its original evidence. This never waits, returns a private prompt, or starts work."
 defer_loading = true
 
 [[params]]
@@ -7,7 +7,7 @@ name = "fork_id"
 type = "string"
 pattern = "^[0-9a-f]{64}$"
 required = false
-description = "Exact fork_id from keeper_fork. Omit for current capacity and pending work."
+description = "Exact fork_id from keeper_fork. Omit for running and pending work."
 
 [[params]]
 name = "include_proposal"

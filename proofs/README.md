@@ -82,7 +82,7 @@ the product.
 | `tool_async` | `proofs/tool_async/ToolAsyncLaws.v` | `lib/tool_async_laws/tool_async_laws.{ml,mli}` | `lib/keeper/keeper_owned_job_store.ml` | 12 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 55 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 164 |
+| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 160 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` | 59 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
@@ -169,11 +169,6 @@ request. `all_checks_required` and `request_after_wait` show that a later
 candidate cannot clear an earlier refusal. The proofs assume the adapter
 calls the check at the admission point with faithful observations. They
 do not revoke bytes that have already been released.
-
-`eligible_iff` requires the enrolled Keeper UID for every new start.
-A replacement with the same name has a new identity. Automatic station
-responses also require the existing reactive gate. The adapter obtains
-the UID from the current Keeper and rechecks it after waits.
 
 `duty_first` brings a carry or schedule forward when a fork would take
 the whole input without authority to start a turn. It retains the ready

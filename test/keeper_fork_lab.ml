@@ -37,21 +37,9 @@ is-default = true
 
 type t =
   { base_path:string; config:Workspace.config; uid:Keeper_id.Uid.t
-  ; settings:string; database:Keeper_fork_store.t }
+  ; database:Keeper_fork_store.t }
 
-let enroll lab slots =
-  Fs_compat.save_file (Filename.concat lab.settings "keeper-forks.toml")
-    (Printf.sprintf {|[keepers.presenter]
-keeper_id = "%s"
-slots = %d
-[keepers.presenter.slack]
-"123" = ["456", "654"]
-[keepers.presenter.discord]
-"123" = ["456", "654"]
-|} (Keeper_id.Uid.to_string lab.uid) slots)
-;;
-
-let install ~sw ~base_path ~slots =
+let install ~sw ~base_path =
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper));
   let directory = Common.masc_dir_from_base_path ~base_path in
@@ -77,9 +65,7 @@ sandbox_image = "base"
           |> require |> Option.get);
   let database = Keeper_fork_store.open_store ~directory
     |> Result.map_error Keeper_fork_store.describe |> require in
-  let lab = {base_path;config;uid;settings;database} in
-  enroll lab slots;
-  lab
+  {base_path;config;uid;database}
 ;;
 
 let with_runtime ~port run =

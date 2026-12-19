@@ -4255,8 +4255,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       if (url.endsWith('/forks?view=recent')) {
         return json({
-          schema: 'masc.keeper-forks.dashboard.v1', keeper, view: 'recent',
-          enrollment: 'absent', journal: 'absent', configured_slots: 0,
+          schema: 'masc.keeper-forks.dashboard.v2', keeper, view: 'recent',
+          journal: 'absent',
           outstanding: { total: 0, awaiting_snapshot: 0, waiting: 0, occupied: 0, awaiting_handoff: 0, held_destinations: 0 },
           sampled_at: 1, first_waiting_at: null, turn_log: 'not_needed', rows: [], next_before: null,
         })

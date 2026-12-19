@@ -1,5 +1,4 @@
 module Access = Keeper_fork_access
-module Policy = Keeper_fork_policy
 module Store = Keeper_fork_store
 module Runner = Keeper_fork_runner
 module Radio = Keeper_fork_radio
@@ -180,26 +179,34 @@ let inbox ~(config : Workspace.config) ~keeper ~owner ~tools (reader : Export.t)
   payload
 ;;
 
+(* An idle Keeper, or one that cannot fork, answers the invitation in its
+   own queue. Without an Owner there is no turn to branch from. *)
+let busy ~base_path ~keeper =
+  match Keeper_owner_registry.get ~base_path ~keeper_name:keeper with
+  | Ok owner -> Keeper_owner.busy owner
+  | Error _ -> false
+;;
+
 let invitation ~(config : Workspace.config) ~keeper ~event =
   let base_path = config.base_path in
-  let* policy = Policy.load ~base_path in
-  let uid = Option.bind (Keeper_registry.get ~base_path keeper) (fun entry -> entry.meta.keeper_id) in
-  if Policy.slots policy ~keeper ~uid = 0 then Ok None
+  if not (Access.can_fork ~keeper && busy ~base_path ~keeper) then Ok None
   else
     let* found = delivery ~config ~keeper ~event in
     match found with
     | Some d ->
-      let* host = Access.capture ~base_path ~keeper in
-      if not (Access.allows_panel host ~installation:d.origin.installation_id
-                ~output:d.origin.output_id) then Ok None
-      else
-      (* A named installation can still be starting when Patchbay
-         replays its event. Retain only the opaque address. A present
-         but disallowed tool surface still refuses the admission. *)
-      let+ _ = panel_tools ~config host d in
-      let source = Keeper_fork.Panel_delivery
-          {installation=d.origin.installation_id; output=d.origin.output_id; event} in
-      Some (Access.input host ~parent:event ~subject:"radio_panel_ask" ~context:event ~source)
+      (* A Keeper that cannot branch now (tools off, no fork route, a
+         changing lifecycle) answers in its own queue, as a channel reply
+         does in Keeper_fork_access.offer_dialogue. *)
+      (match Access.capture ~base_path ~keeper with
+       | Ok host when Access.scoped host ->
+         (* A named installation can still be starting when Patchbay
+            replays its event. Retain only the opaque address. A present
+            but disallowed tool surface still refuses the admission. *)
+         let+ _ = panel_tools ~config host d in
+         let source = Keeper_fork.Panel_delivery
+             {installation=d.origin.installation_id; output=d.origin.output_id; event} in
+         Some (Access.input host ~parent:event ~subject:"radio_panel_ask" ~context:event ~source)
+       | Error _ | Ok _ -> Ok None)
     | None -> Ok None
 ;;
 
@@ -293,7 +300,7 @@ let observe ~(config : Workspace.config) (row : Store.row) =
 
 let panel ~sw ~(config : Workspace.config) : Keeper_fork_service.panel =
   (* install-radio uses the installation name for the package, including
-     nondefault stations. Subscribe on actual use, so enrollment changes
+     nondefault stations. Subscribe on actual use, so station changes
      and recovery of older rows require no separate configuration cache.
      Only the supervisor's domain calls [watch]. *)
   let watched = Hashtbl.create 4 in

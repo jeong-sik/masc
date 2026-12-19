@@ -52,10 +52,9 @@ let read ~(config:Workspace.config) ~name ~view ~before ~limit =
       meta.keeper_id, Some (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
     | Ok (Some _ | None) | Error _ -> None,None in
   let uid,trace = identity () in
-  let enrollment = Keeper_fork_policy.observe ~base_path ~keeper ~uid in
   let evidence () =
     Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper |> evidence in
-  match Report.dashboard ~directory ~keeper ~view ~enrollment ~before ~limit ~trace
+  match Report.dashboard ~directory ~keeper ~view ~before ~limit ~trace
           ~evidence ~now:Unix.gettimeofday with
   | Error _ -> Error Journal_unavailable
   | Ok report ->

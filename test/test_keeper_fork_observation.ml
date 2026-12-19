@@ -41,7 +41,7 @@ let with_directory run () =
 
 let report ?(view=R.Recent) ?before ?(limit=1) ?(current=Some trace) directory =
   let path = Filename.concat directory "openings" in
-  ok (R.dashboard ~directory ~keeper ~enrollment:(Configured 2) ~before ~limit
+  ok (R.dashboard ~directory ~keeper ~before ~limit
         ~view ~trace:current ~evidence:(fun () -> Keeper_fork_observation.evidence path)
         ~now:(fun () -> 12.))
 ;;

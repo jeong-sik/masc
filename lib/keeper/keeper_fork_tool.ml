@@ -175,12 +175,10 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
           Ok (`Assoc ["fork_id", `String row.id; "replayed", `Bool replay;
                       "phase", `String (F.phase_name row.phase)]))
     | Some {action=Status; _} when fields = [] && not include_proposal ->
-      let* policy = policy (Keeper_fork_policy.load ~base_path) in
       let* rows = stored (io (fun () -> Store.pending_for db ~keeper)) in
       let occupied = List.fold_left (fun n (r : Store.row) ->
         if Keeper_fork_laws.occupied r.phase then n+1 else n) 0 rows in
-      Ok (`Assoc ["slots", `Int (Keeper_fork_policy.slots policy ~keeper ~uid:meta.keeper_id);
-                  "occupied", `Int occupied;
+      Ok (`Assoc ["occupied", `Int occupied;
                   "pending", `List (List.filter visible rows |> List.map summary)])
     | Some {action=(Status | Cancel) as action; _} ->
       let* id = id_argument fields in

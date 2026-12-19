@@ -1,5 +1,5 @@
 name = "keeper_fork_cancel"
-description = "Request cancellation of a fork you own. A stopping fork holds its slot until the worker exits. An external decision that has already entered dispatch cannot be cancelled."
+description = "Request cancellation of a fork you own. A stopping fork counts as running until the worker exits. An external decision that has already entered dispatch cannot be cancelled."
 defer_loading = true
 
 [[params]]

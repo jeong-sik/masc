@@ -17,12 +17,12 @@ Extraction "keeper_fork_laws.ml" original_turn turn_record new_turn_key
   channel_history handed_back
   shares_destination
   check_reply
-  same_conversation route_operation dialogue_grant
+  same_conversation route_operation
   body_decision local_retry
   unique_goal seal_evidence
   observe_round tool_followup
   retained_basis
   project_previous read_proposal
   recallable
-  schedule eligible intake_order allow_peek relevance_of occupied settled transition quarantined held replay_delivery issue_allowed reserve prepared may_launch
+  schedule intake_order allow_peek relevance_of occupied settled transition quarantined held replay_delivery issue_allowed reserve prepared may_launch
   model_admission before_request question_guard lost_read recovery_committed can_recheck.

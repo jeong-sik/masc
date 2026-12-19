@@ -45,10 +45,8 @@ const Fork = Schema.Struct({
 })
 
 const Snapshot = Schema.Struct({
-  schema: Schema.Literal('masc.keeper-forks.dashboard.v1'),
+  schema: Schema.Literal('masc.keeper-forks.dashboard.v2'),
   keeper: Schema.String,
-  enrollment: Schema.Literal('enabled', 'paused', 'absent', 'unreadable', 'unbound'),
-  configured_slots: Schema.NullOr(Schema.NonNegativeInt),
   journal: Schema.Literal('present', 'absent'),
   outstanding: Schema.Struct({
     total: Schema.NonNegativeInt,

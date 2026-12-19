@@ -96,22 +96,17 @@ function useChanges(keeper: string, refresh: () => Promise<unknown>) {
   }, [keeper, refresh])
 }
 
-const enrollment = {
-  enabled: '사용 중', paused: '새 실행 일시 정지', absent: '미등록',
-  unreadable: '설정 읽기 실패', unbound: 'Keeper ID 확인 필요',
-} satisfies Record<ForkSnapshot['enrollment'], string>
 const coverage = {
   not_needed: '', complete: '전체 턴 로그 대조', tail: '최근 턴 로그만 대조',
   partial: '일부 턴 로그는 읽지 못했습니다.', unavailable: '턴 로그를 확인할 수 없습니다.',
 } satisfies Record<ForkSnapshot['turn_log'], string>
 
 function Overview({ report }: { report: ForkSnapshot }) {
-  const { outstanding: q, enrollment: status } = report
+  const { outstanding: q } = report
   const wait = q.waiting + q.awaiting_snapshot
   const oldest = report.first_waiting_at
-  const slots = status === 'enabled' || status === 'paused' ? report.configured_slots : null
   return html`<div className="kf-stats">
-    <div><span>슬롯 점유</span><strong>${q.occupied} <small>/ ${slots ?? '—'}</small></strong></div>
+    <div><span>실행 중</span><strong>${q.occupied}</strong></div>
     <div><span>실행 대기</span><strong>${wait}</strong>
       ${oldest !== null && html`<small>최장 ${elapsed(report.sampled_at - oldest)}</small>`}
     </div>
@@ -140,8 +135,6 @@ function Page({ keeper, view, before, switchTo, back, next, fetchPage }: {
           <circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/>
         </svg>
         <h3>Fork 흐름</h3>
-        ${report && html`<span className="kp-pill" data-tone=${report.enrollment === 'enabled' ? 'ok' : 'warn'}>
-          ${enrollment[report.enrollment]}</span>`}
       </div>
       <div className="kf-tools">
         ${report && html`<time>${showAt(report.sampled_at)} 기준</time>`}
@@ -150,9 +143,7 @@ function Page({ keeper, view, before, switchTo, back, next, fetchPage }: {
     </div>
     ${(!report || read.error !== null) && html`<${KeeperReadNotice} label="Fork" read=${read} />`}
     ${report && (empty
-      ? html`<p className="kp-roster-sub">${report.enrollment === 'absent'
-        ? '이 Keeper에 등록된 Fork와 처리 기록이 없습니다.'
-        : '아직 접수된 Fork가 없습니다.'}</p>`
+      ? html`<p className="kp-roster-sub">아직 접수된 Fork가 없습니다.</p>`
       : html`
         <${Overview} report=${report} />
         <div className="kf-controls">

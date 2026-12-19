@@ -375,6 +375,10 @@ val wake_operation_drain : t -> (unit, error) result
 val turn_in_flight : t -> turn_in_flight option
 (** Lock-free immutable projection of the single Owner-owned child turn. *)
 
+val busy : t -> bool
+(** Lock-free. A turn runs or an operation waits. A channel reply and a
+    station invitation branch only then; otherwise they join this queue. *)
+
 val shutdown_operation_id : t -> Keeper_shutdown_types.Operation_id.t option
 (** Lock-free immutable projection of the lifecycle shutdown reservation. *)
 

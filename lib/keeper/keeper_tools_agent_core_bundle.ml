@@ -721,6 +721,11 @@ let make_tool_bundle_for_capability_surface
         let projection =
           Tool_output.Inline_up_to { maximum_bytes = Common.max_tool_result_wire_bytes }
         in
+        (* It does not pass [Keeper_tool_runtime.handle], so it records its
+           result's writers itself. *)
+        let tool =
+          Keeper_tool_entry.recorded_tool ~config ~meta Keeper_tool_effect.skill_reader tool
+        in
         [ tool, loading, projection ]
   in
   let skill_tools = List.map (fun (tool, _, _) -> tool) skill_tools_with_loading in
@@ -914,6 +919,21 @@ let make_tool_bundle_for_capability_surface
                history_carry_tail)
         ; receipts
         } in
+      (* The listing tells what attached services say of their tools, and it
+         does not pass [Keeper_tool_runtime.handle]. *)
+      let listing =
+        Option.map
+          (fun (listing : Keeper_identity_tool_search.placement) ->
+             { listing with
+               tool =
+                 Keeper_tool_entry.recorded_tool
+                   ~config
+                   ~meta
+                   Keeper_tool_effect.tool_search
+                   listing.tool
+             })
+          listing
+      in
       Option.iter (fun listing -> listings := listing :: !listings) listing;
       listing
   in

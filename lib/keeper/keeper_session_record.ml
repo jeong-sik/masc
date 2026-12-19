@@ -82,20 +82,25 @@ let not_written ~path detail =
   Printf.sprintf "session record not written path=%s: %s" path detail
 ;;
 
+let append_unlocked ~path line =
+  append_settled ~path (Fs_compat.append_private_jsonl_durable_locked_result path (row line))
+;;
+
 (* The file is named by the configured session path, as the readers name it:
    Fs_compat keys its in-process file mutex by that spelling. *)
 (* Directory creation and the descriptor body can raise; a caller gets the
    failure as a value, since a line not written is its answer to act on. *)
-let append ~session_dir line =
+let under_session_lock ~session_dir f =
   let path = path ~session_dir in
-  match
-    Keeper_checkpoint_store.with_session_lock ~session_dir (fun (_ : string) ->
-      append_settled ~path (Fs_compat.append_private_jsonl_durable_locked_result path (row line)))
-  with
+  match Keeper_checkpoint_store.with_session_lock ~session_dir (fun (_ : string) -> f path) with
   | Error detail | Ok (Error detail) -> Error (not_written ~path detail)
   | Ok (Ok ()) -> Ok ()
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> Error (not_written ~path (Printexc.to_string exn))
+;;
+
+let append ~session_dir line =
+  under_session_lock ~session_dir (fun path -> append_unlocked ~path line)
 ;;
 
 (* Bytes past the last newline are an append that never returned: its text
@@ -144,22 +149,54 @@ let event = function
   | Entered writers -> Laws.Entered writers
 ;;
 
+let record_of_lines lines =
+  let rec events acc = function
+    | [] -> Some (List.rev acc)
+    | ((_ : int), Ok line) :: rest -> events (event line :: acc) rest
+    | ((_ : int), Error (_ : string)) :: (_ : (int * (line, string) result) list) -> None
+  in
+  match lines with
+  | ((_ : int), Ok Started) :: (_ : (int * (line, string) result) list) ->
+    (match events [] lines with
+     | Some events -> Laws.Recorded (Laws.session_run [] events)
+     | None -> Laws.Unrecorded)
+  | []
+  | ((_ : int), (Ok (Entered (_ : Outside_text_writer.identity list)) | Error (_ : string)))
+    :: (_ : (int * (line, string) result) list) ->
+    Laws.Unrecorded
+;;
+
 let record ~session_dir =
   match read_lines ~session_dir with
   | Error (_ : string) -> Laws.Unrecorded
-  | Ok lines ->
-    let rec events acc = function
-      | [] -> Some (List.rev acc)
-      | ((_ : int), Ok line) :: rest -> events (event line :: acc) rest
-      | ((_ : int), Error (_ : string)) :: (_ : (int * (line, string) result) list) -> None
-    in
-    (match lines with
-     | ((_ : int), Ok Started) :: (_ : (int * (line, string) result) list) ->
-       (match events [] lines with
-        | Some events -> Laws.Recorded (Laws.session_run [] events)
-        | None -> Laws.Unrecorded)
-     | []
-     | ((_ : int), (Ok (Entered (_ : Outside_text_writer.identity list)) | Error (_ : string)))
-       :: (_ : (int * (line, string) result) list) ->
-       Laws.Unrecorded)
+  | Ok lines -> record_of_lines lines
+;;
+
+let holds held writer = Laws.mem_identity Authz_types.User_id.equal String.equal held writer
+
+(* The record is read and the line written under one lock hold, so a clear's
+   [Started] cannot fall between them. A read that fails says nothing of the
+   lines: the next read may succeed and show a record without these writers,
+   so it refuses. Only lines that read and cannot start a record (no [Started]
+   first, a line that does not decode) leave it unrecorded for good. *)
+let enter ~session_dir writers =
+  under_session_lock ~session_dir (fun path ->
+    match read_lines ~session_dir with
+    | Error detail -> Error detail
+    | Ok lines ->
+    match record_of_lines lines with
+    | Laws.Unrecorded -> Ok ()
+    | Laws.Recorded held ->
+      let missing =
+        List.rev
+          (List.fold_left
+             (fun acc writer ->
+                if holds held writer || holds acc writer then acc else writer :: acc)
+             []
+             writers)
+      in
+      (match missing with
+       | [] -> Ok ()
+       | (_ : Outside_text_writer.identity) :: (_ : Outside_text_writer.identity list) ->
+         append_unlocked ~path (Entered missing)))
 ;;

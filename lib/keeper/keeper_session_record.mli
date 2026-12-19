@@ -45,3 +45,12 @@ val record :
     [Unrecorded] when there is no file, the file cannot be read, a line does
     not decode, or the first line is not [Started]: a session no clear has
     started yet. *)
+
+val enter : session_dir:string -> Outside_text_writer.identity list -> (unit, string) result
+(** Text these writers wrote is about to enter the session. Under the session
+    lock it reads the record and appends one [Entered] line with the writers
+    the record does not hold yet. It writes nothing when the record holds them
+    all, and nothing when its lines read but do not start a record (no
+    [Started] first, a line that does not decode): that record reads as text
+    from anyone for good. [Error] when the file cannot be read or the line was
+    not written: the caller must not let the text in. *)

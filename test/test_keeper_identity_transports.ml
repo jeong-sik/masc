@@ -322,7 +322,8 @@ let test_a_deadline_before_the_session_opened_is_a_safe_retry () =
     failf "not a transport fault before send: %s" (Mcp_client.error_to_string error)
   | Error (Keeper_identity_tools.Input_stopped _) -> fail "unexpected interactive input"
   | Error (Keeper_identity_tools.Precondition message)
-  | Error (Keeper_identity_tools.Transient_precondition message) ->
+  | Error (Keeper_identity_tools.Transient_precondition message)
+  | Error (Keeper_identity_tools.Session_record_unwritten message) ->
     failf "the call never reached the transport: %s" message
   | Ok _ -> fail "a session that never opened completed the call"
 ;;
@@ -365,7 +366,8 @@ let test_a_deadline_on_the_call_itself_is_not_a_blind_retry () =
        | Keeper_identity_tools.Tool_call -> "the tool call")
   | Error (Keeper_identity_tools.Input_stopped _) -> fail "unexpected interactive input"
   | Error (Keeper_identity_tools.Precondition message)
-  | Error (Keeper_identity_tools.Transient_precondition message) ->
+  | Error (Keeper_identity_tools.Transient_precondition message)
+  | Error (Keeper_identity_tools.Session_record_unwritten message) ->
     failf "the call never reached the transport: %s" message
   | Ok _ -> fail "a call the transport timed out completed"
 ;;

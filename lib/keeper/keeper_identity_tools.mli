@@ -314,6 +314,9 @@ type call_error =
   | Transient_precondition of string
       (** a renewal failed for a reason a retry may clear (a network blip, a
           5xx/429 from the token endpoint); nothing was sent *)
+  | Session_record_unwritten of string
+      (** the writers of the answer could not go on the session record, so
+          the answer could not enter the session; nothing was sent *)
   | Mcp of {
       phase : call_phase;
       error : Mcp_client.error;

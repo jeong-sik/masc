@@ -136,3 +136,9 @@ let ask_effect ~continuation ~asked =
 let attached_service = known L.Writes_outside unknown
 let skill_reader = known L.Within At_handler
 let tool_search = known L.Within unknown
+
+let writers_before_call = function
+  | Known { writers = Before_call writers; effect_kind = (_ : L.effect_kind known) } -> writers
+  | Known { writers = At_handler; effect_kind = (_ : L.effect_kind known) } | Unresolved ->
+    [ L.Unknown_writer ]
+;;

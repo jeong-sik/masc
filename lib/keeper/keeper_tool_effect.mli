@@ -75,3 +75,9 @@ val skill_reader : t
 val tool_search : t
 (** [Within]. It lists what connected services say of their tools:
     [{Unknown}]. *)
+
+val writers_before_call : t -> Outside_text_writer.identity list
+(** The writers whose text the call's result may bring in, as known before the
+    call runs. A call whose handler names the writers ([At_handler]) and an
+    [Unresolved] call are [{Unknown}]: the handler has not read its rows
+    yet. *)

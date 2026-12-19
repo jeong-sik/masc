@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from http import HTTPStatus
 from contextlib import suppress
 from itertools import count
 import json
@@ -98,9 +99,10 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     # Each page file, at one route the station serves it from.
     routes = {name: path for path, (name, _) in STATIC_FILES.items()}
     refused: str | None = None
-    # A page whose files answer other than 200 or hash to another name gives
-    # the same answer every poll, so it is not fetched again until the station
-    # names another page. A lost connection or a timeout is retried.
+    # A page whose files hash to another name, or whose request the station
+    # refuses (a 3xx or 4xx answer), gives the same answer every poll, so it is
+    # not fetched again until the station names another page. A server error,
+    # a lost connection or a timeout may pass and is retried.
     settled: str | None = None
 
     def refuse(offered: str, reason: str, *, final: bool = False) -> None:
@@ -126,7 +128,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                         timeout=ClientTimeout(total=2),
                     ) as res:
                         if res.status != 200:
-                            return refuse(offered, f"{path} answered {res.status}", final=True)
+                            return refuse(offered, f"{path} answered {res.status}",
+                                          final=res.status < HTTPStatus.INTERNAL_SERVER_ERROR)
                         files[name] = await res.read()
         except DISCONNECT as exc:
             return refuse(offered, f"{path} did not arrive: {exc!r}")

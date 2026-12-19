@@ -294,37 +294,52 @@ class FollowTests(StationCase):
         self.assertEqual(await self.page(client), ("site", (RADIO / "site" / "listening.js").read_bytes()))
         self.assertEqual(self.card()["receiver_site"], "different")
 
-    async def test_a_page_with_a_missing_file_is_not_taken_and_the_log_names_it(self):
+    async def test_a_page_with_a_missing_file_is_not_taken_or_fetched_again(self):
         await self.publish(RADIO, port=self.port)
         (self.site / "player.js").unlink()
-        with self.assertLogs("radio.receiver", "WARNING") as logs:
+        self.reads.clear()
+        with patch.object(self.watch, "observe", wraps=self.watch.observe) as observe, \
+                self.assertLogs("radio.receiver", "WARNING") as logs:
             client = await self.start(self.receiver)
+            await self.refreshed(observe)
         self.assertIn("/player.js answered 404", "\n".join(logs.output))
+        # A 404 repeats for the same page: the second refresh fetches nothing.
+        self.assertEqual(self.reads.count("player.js"), 1, self.reads)
         self.assertEqual(await self.page(client, "/player.js"),
                          ("site", (RADIO / "site" / "player.js").read_bytes()))
 
-    async def test_a_page_file_too_slow_to_arrive_is_not_taken_and_is_tried_again(self):
+    async def first_player_read_fails_then_the_page_is_taken(self, fail, warning: str) -> None:
         await self.publish(RADIO, port=self.port)
         read = web_module._read_static_safe
-        slow_once = ["player.js"]
+        once = ["player.js"]
 
-        def slow(name):
-            # The station reads files in a worker thread, so this holds only
-            # that one answer, not the event loop.
-            if name in slow_once:
-                slow_once.remove(name)
-                time.sleep(2.5)
+        def failing_once(name):
+            if name in once:
+                once.remove(name)
+                fail()
             return read(name)
 
-        with patch("web._read_static_safe", slow), self.assertLogs("radio.receiver", "WARNING") as logs:
+        with patch("web._read_static_safe", failing_once), self.assertLogs("radio.receiver", "WARNING") as logs:
             client = await self.start(self.receiver)
-        self.assertIn("/player.js did not arrive", "\n".join(logs.output))
+        self.assertIn(warning, "\n".join(logs.output))
         self.assertEqual(await self.page(client), ("site", (RADIO / "site" / "listening.js").read_bytes()))
-        # A timeout is not final: the next poll takes the page.
+        # The failure is not final: the next poll takes the page.
         newer = (self.site / "listening.js").read_bytes()
         async with asyncio.timeout(8):
             while (await self.page(client))[1] != newer:
                 await asyncio.sleep(0.2)
+
+    async def test_a_page_file_too_slow_to_arrive_is_not_taken_and_is_tried_again(self):
+        # The station reads files in a worker thread, so this holds only that
+        # one answer, not the event loop.
+        await self.first_player_read_fails_then_the_page_is_taken(lambda: time.sleep(2.5),
+                                                                  "/player.js did not arrive")
+
+    async def test_a_page_file_the_station_fails_to_read_is_not_taken_and_is_tried_again(self):
+        def unreadable():
+            raise PermissionError("a passing read failure")
+
+        await self.first_player_read_fails_then_the_page_is_taken(unreadable, "/player.js answered 500")
 
 
 @unittest.skipIf(TestClient is None, "aiohttp required")

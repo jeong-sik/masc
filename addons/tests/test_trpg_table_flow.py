@@ -24,7 +24,8 @@ from narrate import Fits  # noqa: E402
 from projection import rows  # noqa: E402
 from rules import Abilities, Member, abilities_problem, max_hp  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
-from table import Table  # noqa: E402
+from records import LogError  # noqa: E402
+from table import Table, fold  # noqa: E402
 from themes import DEFAULT_THEME, THEMES  # noqa: E402
 from trpg_table_scenes import DOOR, EPILOGUE, LOCK, written  # noqa: E402
 
@@ -534,6 +535,20 @@ class Choices(unittest.TestCase):
         self.assertEqual((ended.ended, told.narration, told.epilogue),
                          (GoalMissed(), EPILOGUE["narration"], EPILOGUE["epilogue"]))
         self.assertEqual(self.table.flow.listing(), ())
+
+    def test_an_epilogue_in_the_log_tells_the_round_after_the_one_that_decided_the_end(self):
+        self.idle_until_decided()
+        log = self.table.flow.campaigns.current().log
+        assert log is not None
+        lines = log.lines()
+        decided = self.table.table()
+        told = lambda round_no: (e.Epilogue(round_no, "n", "e", 9.0), e.Ended(GoalMissed(), 9.0))  # noqa: E731
+        ended = fold([*lines, told(decided.round_no + 1)])
+        self.assertEqual(None if ended is None else ended.ended, GoalMissed())
+        for round_no in (decided.round_no, decided.round_no + 2):
+            with self.subTest(round_no=round_no), self.assertRaisesRegex(
+                    LogError, f"the epilogue of round {round_no} follows round {decided.round_no}"):
+                fold([*lines, told(round_no)])
 
     def test_a_scene_written_once_the_end_is_decided_is_refused_and_the_epilogue_asked_again(self):
         self.idle_until_decided()

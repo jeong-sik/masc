@@ -21,6 +21,7 @@ from rounds import Offer, Rolled, danger_rise, decided, fair, finder, goal_rise,
 from rounds import HeldBack as Held
 from rounds import Taken as Counted
 from rules import Abilities, Character, Check, Ruleset, abilities_problem, character, dice_problem, max_hp
+from scenes import BOUNDS
 
 FOLDER = "trpg-table"
 
@@ -231,6 +232,8 @@ def step(table: Table, event: Event) -> Table:
         case Epilogue():
             if table.decided is None:
                 raise LogError("an epilogue tells an end the tracks or the party decided, and none is")
+            if event.round_no != table.round_no + 1:
+                raise LogError(f"the epilogue of round {event.round_no} follows round {table.round_no}")
             return replace(table, told=Told(event.round_no, event.narration, event.epilogue), pending=None,
                            stall=None, at=event.at)
         case NarrationRefused():
@@ -305,7 +308,18 @@ def ending_problem(decision: Decided | None, ending: Ending) -> str | None:
 
 
 def scene_problem(ruleset: Ruleset, options: tuple[Option, ...]) -> str | None:
-    """Why [options] are not choices a scene of [ruleset] offers, or None."""
+    """Why [options] are not choices a scene of [ruleset] offers, or None:
+    the one check of a scene, as the model writes it and as the log holds it.
+    A scene offers BOUNDS.options choices that roll two abilities at least,
+    no two of them the same stake, each within the ruleset's ranges."""
+    if not BOUNDS.options.holds(len(options)):
+        return f"options is an array of {BOUNDS.options} choices"
+    if len({option.ability for option in options}) < 2:
+        return "the choices roll two abilities at least"
+    stakes = [(option.ability, option.dc, option.gain, option.hp_delta, option.danger, option.item)
+              for option in options]
+    if len(set(stakes)) < len(stakes):
+        return "no two choices hold the same ability, numbers and item"
     offers = tuple(Offer(option.gain, option.danger, option.hp_delta) for option in options)
     if not fair(ruleset, offers, ()):
         return f"a choice's gain, danger or hit point change lies outside {ruleset.name}'s ranges"

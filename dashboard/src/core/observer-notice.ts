@@ -23,6 +23,8 @@ export type ServerRead =
   | 'lane_addon_asks'
   | 'goals'
   | 'verification_requests'
+  /** The Task backlog: `Query.tasks`, the Task feed and the read of one Task. */
+  | 'tasks'
   /** The Keeper rows Pulse lists. */
   | 'pulse_keepers'
   /** The two Shell views, `Query.dashboardShell`. */
@@ -61,7 +63,8 @@ export const TOPIC_READS: ReadsByName = {
   published_artifacts: [],
   artifact_checks: [],
   artifact_draft: [],
-  verification_requests: ['verification_requests', 'goals'],
+  // Also sent when the server invalidates the Task execution snapshot.
+  verification_requests: ['verification_requests', 'goals', 'tasks'],
   verification_rocq: [],
   activity: [],
   ide_presence: [],
@@ -93,8 +96,8 @@ export const DATASET_READS: ReadsByName = {
   repositories: [],
   candle_ledger: [],
   candle_shop_receipts: [],
-  backlog: ['goals'],
-  verification_requests: ['verification_requests', 'goals'],
+  backlog: ['goals', 'tasks'],
+  verification_requests: ['verification_requests', 'goals', 'tasks'],
   keeper_metrics: [],
   harness_verdicts: [],
   goals: ['goals'],

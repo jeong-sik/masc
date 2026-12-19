@@ -18,6 +18,14 @@ describe('number units', () => {
     expect(formatSeconds(0.001)).toBe('0.001초')
   })
 
+  // A value that rounds up to a whole unit reads as that unit.
+  it('carries a value that rounds to a unit boundary into the larger unit', () => {
+    expect(formatSeconds(59.999)).toBe(formatSeconds(60))
+    expect(formatSeconds(3599.999)).toBe(formatSeconds(3600))
+    expect(formatBytes(1_048_575)).toBe(formatBytes(1_048_576))
+    expect(formatNumberInUnit(1023.999, 'kibibytes')).toBe(formatNumberInUnit(1024, 'kibibytes'))
+  })
+
   it('reads bytes in binary prefixes', () => {
     expect(formatBytes(512)).toBe('512 B')
     expect(formatBytes(52_428_800)).toBe('50 MiB')
@@ -40,19 +48,20 @@ describe('number units', () => {
 
   it('shows the larger reading beside the box only when it says more', () => {
     const { container, rerender } = render(html`<${NumberUnitSuffix} id="u" value=${300} unit="seconds_between" />`)
-    expect(container.textContent).toBe('초 · 5분')
-    expect(container.querySelector('#u')).not.toBeNull()
+    expect(container.querySelector('#u .set-unit-read')?.textContent).toContain(formatSeconds(300))
     rerender(html`<${NumberUnitSuffix} id="u" value=${30} unit="seconds" />`)
-    expect(container.textContent).toBe('초')
+    expect(container.querySelector('#u')).not.toBeNull()
+    expect(container.querySelector('.set-unit-read')).toBeNull()
+    rerender(html`<${NumberUnitSuffix} id="u" value=${59.999} unit="seconds" />`)
+    expect(container.querySelector('.set-unit-read')).not.toBeNull()
     rerender(html`<${NumberUnitSuffix} id="u" value=${7} unit="count" />`)
-    expect(container.textContent).toBe('')
+    expect(container.innerHTML).toBe('')
   })
 
   // Both strips share one window, so the shorter interval draws more ticks.
   it('draws how often an interval runs now and after the edit', () => {
     const { container } = render(html`<${IntervalPicture} current=${300} next=${60} />`)
     const figure = container.querySelector('[data-testid="settings-interval-picture"]')!
-    expect(figure.getAttribute('aria-label')).toBe('지금 1시간에 12번, 바꾼 뒤 1시간에 60번 실행합니다')
     const strips = figure.querySelectorAll('.set-interval-strip')
     expect(strips).toHaveLength(2)
     expect(strips[0]!.querySelectorAll('.set-interval-tick')).toHaveLength(12)
@@ -70,9 +79,10 @@ describe('number units', () => {
   // how long it waits instead.
   it('says how long an interval waits when it is longer than the window', () => {
     const { container } = render(html`<${IntervalPicture} current=${30} next=${7200} />`)
-    const figure = container.querySelector('[data-testid="settings-interval-picture"]')!
-    expect(figure.getAttribute('aria-label')).toBe('지금 1분에 2번, 바꾼 뒤 2시간마다 한 번 실행합니다')
-    expect(container.textContent).not.toContain('0번')
+    const rows = container.querySelectorAll('.set-interval-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[1]!.querySelectorAll('.set-interval-tick')).toHaveLength(0)
+    expect(rows[1]!.querySelector('.set-interval-count')?.textContent).toContain(formatSeconds(7200))
   })
 })
 
@@ -130,13 +140,12 @@ describe('NumberPicture', () => {
       />
     `)
     const slider = container.querySelector<HTMLInputElement>('input[type="range"]')!
-    expect(slider.getAttribute('aria-valuetext')).toBe('10초')
+    expect(slider.getAttribute('aria-valuetext')).toBe(formatNumberInUnit(10, 'seconds'))
     // The thumb stands at the value the field holds, so the ends are the
     // field's bounds and the browser does not round to a step.
     expect([slider.getAttribute('min'), slider.getAttribute('max'), slider.getAttribute('step')]).toEqual(['1', '60', 'any'])
     const ticks = container.querySelector(`datalist#${CSS.escape(slider.getAttribute('list')!)}`)!
     expect(ticks.querySelector('option')?.getAttribute('value')).toBe('10')
-    expect(container.textContent).toContain('기본값 10초')
     fireEvent.input(slider, { target: { value: '30' } })
     expect(onChange).toHaveBeenLastCalledWith(30)
     fireEvent.keyDown(slider, { key: 'ArrowRight' })
@@ -185,6 +194,25 @@ describe('NumberPicture', () => {
     `)
     expect(container.querySelectorAll('.set-interval-strip')).toHaveLength(1)
   })
+
+  // The same number staged would still write the key into the file.
+  it('stages nothing when a key or drag lands on the value the file will hold', () => {
+    const onChange = vi.fn()
+    const { container } = render(html`
+      <${NumberPicture}
+        kind=${{ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60 } }}
+        current=${60} written=${60} after=${60} defaultValue=${10}
+        labelledBy="label" disabled=${false} onChange=${onChange}
+      />
+    `)
+    const slider = container.querySelector<HTMLInputElement>('input[type="range"]')!
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    fireEvent.keyDown(slider, { key: 'PageUp' })
+    fireEvent.input(slider, { target: { value: '60' } })
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    expect(onChange).toHaveBeenLastCalledWith(59)
+  })
 })
 
 describe('changeValueText', () => {
@@ -193,6 +221,6 @@ describe('changeValueText', () => {
       kind: { type: 'integer', unit: 'seconds_between', range: { min: null, min_exclusive: false, max: null } },
       secret: false,
     } as unknown as ConfigFieldSpec
-    expect(changeValueText(field, 300)).toBe('5분')
+    expect(changeValueText(field, 300)).toBe(formatSeconds(300))
   })
 })

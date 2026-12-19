@@ -208,6 +208,12 @@ export function NumberPicture({ kind, current, written, after, defaultValue, lab
   readonly onChange: (value: number) => void
 }) {
   const ticksId = useId()
+  // A drag or key that lands on the value the file will hold stages nothing.
+  // Staged, the same number would still write the key, and where the value
+  // comes from would turn from the default or a variable into the file.
+  const move = (next: number) => {
+    if (next !== written) onChange(next)
+  }
   const interval = kind.unit === 'seconds_between'
   const value = written
   const reference = defaultValue ?? value
@@ -230,12 +236,12 @@ export function NumberPicture({ kind, current, written, after, defaultValue, lab
             aria-labelledby=${labelledBy}
             aria-valuetext=${formatNumberInUnit(value, kind.unit)}
             disabled=${disabled}
-            onInput=${(event: SyntheticEvent) => onChange(scale.snap(Number((event.target as HTMLInputElement).value)))}
+            onInput=${(event: SyntheticEvent) => move(scale.snap(Number((event.target as HTMLInputElement).value)))}
             onKeyDown=${(event: KeyboardEvent) => {
               const steps = keySteps(event.key)
               if (steps === null) return
               event.preventDefault()
-              onChange(scale.stepFrom(value, steps))
+              move(scale.stepFrom(value, steps))
             }}
           />
           <span className="mono tnum">${formatNumberInUnit(max, kind.unit)}</span>

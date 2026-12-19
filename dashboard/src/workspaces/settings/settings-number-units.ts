@@ -117,7 +117,9 @@ const GRID_TOLERANCE = 1e-9
 
 interface SliderScale {
   readonly step: number
-  /** Rounds a dragged position to the grid, inside the field's bounds. */
+  /** Rounds a dragged position to the grid, inside the field's bounds. A
+   *  position at a bound (Home, End, a drag to either end) is that bound,
+   *  on the grid or not. */
   readonly snap: (position: number) => number
   /** The grid point `steps` away from `value`; from a value between two
    *  points, the first step lands on the next point that way. */
@@ -160,7 +162,7 @@ export function sliderScale(kind: NumberKind, reference: number): SliderScale | 
   const inside = (index: number) => Math.min(max, Math.max(min, Number((index * step).toFixed(decimals))))
   return {
     step,
-    snap: (position) => inside(Math.round(position / step)),
+    snap: (position) => position <= min ? min : position >= max ? max : inside(Math.round(position / step)),
     stepFrom: (value, steps) => {
       const position = value / step
       const nearest = Math.round(position)

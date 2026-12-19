@@ -83,6 +83,7 @@ describe('sliderScale', () => {
   it('steps a float range by a power of ten and snaps a position onto that grid', () => {
     const scale = sliderScale(float(0.1, 2), 1)!
     expect(scale.step).toBe(0.01)
+    expect(sliderScale(float(0.5, 300), 5)!.snap(0.5)).toBe(0.5)
     expect(scale.snap(0.30000000000000004)).toBe(0.3)
     expect(scale.snap(0.05)).toBe(0.1)
     expect(scale.stepFrom(0.3, 1)).toBe(0.31)
@@ -94,8 +95,11 @@ describe('sliderScale', () => {
   it('steps from an off-grid value to the next grid point and keeps inside the field bounds', () => {
     const scale = sliderScale({ type: 'integer', unit: 'seconds', range: { min: 15, min_exclusive: false, max: 3600 } }, 30)!
     expect(scale.step).toBe(10)
-    expect(scale.snap(0)).toBe(15)
+    expect(scale.snap(15)).toBe(15)
     expect(scale.snap(34)).toBe(30)
+    expect(scale.snap(3600)).toBe(3600)
+    const wide = sliderScale({ type: 'integer', unit: 'pixels', range: { min: 256, min_exclusive: false, max: 8192 } }, 2048)!
+    expect([wide.step, wide.snap(8192), wide.snap(256)]).toEqual([10, 8192, 256])
     expect(scale.stepFrom(15, 1)).toBe(20)
     expect(scale.stepFrom(15, -1)).toBe(15)
     expect(scale.stepFrom(20, 10)).toBe(120)

@@ -384,8 +384,8 @@
   min-width: 0;
 }
 
-/* An input-driven list should leave its active option readable above
-   the fixed mobile navigation, even in landscape. */
+/* On a narrow or short screen the search results stay in the page's flow
+   below the field, so they scroll with the page instead of being cut off. */
 @media (max-width: 767px), (max-height: 28rem) {
   .set-head-actions {
     width: 100%;
@@ -407,7 +407,6 @@
   .set-search-wrap .ap-slash-item {
     flex-shrink: 0;
     min-height: var(--mobile-touch-target-min);
-    scroll-margin-bottom: calc(var(--mobile-touch-target-min) + var(--sp-3) + env(safe-area-inset-bottom, 0px));
   }
 }
 

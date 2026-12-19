@@ -1083,11 +1083,6 @@
   padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
 }
 
-/* The bar below grows by the home-indicator inset, so the space kept for it grows the same. */
-.ap-shell[data-mobile="true"] .ap-main {
-  padding-bottom: calc(var(--mobile-touch-target-min, 44px) + var(--sp-5) + env(safe-area-inset-bottom, 0px));
-}
-
 /* Inside one Keeper the phone shows neither the top bar nor the tab bar; the
    Keeper's own bar leads back. Its screen keeps only the home-indicator inset. */
 .ap-shell[data-dive="true"] .ap-topbar {
@@ -1106,11 +1101,11 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
 }
 
 /* ── Mobile Navigation (the phone layout) ── */
+/* The shell's last row, so the screen above ends where the bar starts at any
+   bar height. It reaches past the shell's side insets to the screen's edges. */
 .ap-mobile-bar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  flex: none;
+  margin-inline: calc(-1 * env(safe-area-inset-left, 0px)) calc(-1 * env(safe-area-inset-right, 0px));
   z-index: var(--z-sticky);
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

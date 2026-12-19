@@ -40,6 +40,7 @@ import {
   parseGqlVariables,
 } from '../../test-support/published-artifacts-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { viewportWidth } from '../../shell/shell-state'
 import {
   KnowledgeWorkspace,
   buildMemoryFlowSeries,
@@ -633,6 +634,61 @@ describe('workspaces/knowledge', () => {
     await flushUi()
 
     expect(container.querySelector('h2.kn-heading')?.textContent).toBe('Archived post title')
+  })
+
+  it('a phone picks a Hearth from one select after the search, and keeps a picked Hearth that leaves the list', async () => {
+    const width = viewportWidth.value
+    try {
+      viewportWidth.value = 428
+      const post = gqlBoardPostRow({ postId: 'post-a', title: 'Post A', body: 'Body A', author: 'sangsu', hearth: 'arch', votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:00:00Z' })
+      // More Hearths than the desktop strip's six chips: the phone select lists them all.
+      const hearths = [
+        { name: 'eng', count: 30 },
+        ...Array.from({ length: 6 }, (_, idx) => ({ name: `topic-${idx + 1}`, count: 20 - idx })),
+        { name: 'arch', count: 1 },
+      ]
+      const label = (h: { name: string; count: number }) => `${h.name}:#${h.name} (${h.count})`
+      let hearthReads = 0
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const gql = parseGraphqlOp(input, init)
+        if (gql?.op === 'BoardTabHearthsQuery') {
+          hearthReads += 1
+          return gqlBoardHearths(hearthReads === 1 ? hearths : hearths.filter((h) => h.name !== 'arch'))
+        }
+        if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+        if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+        return jsonResponse({})
+      }) as typeof fetch
+
+      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+
+      const bar = container.querySelector('.kn-board-filter-bar')!
+      const select = () => bar.querySelector<HTMLSelectElement>('select.kn-hearth-select')!
+      const options = () => [...select().options].map((option) => `${option.value}:${option.textContent!.trim()}`)
+      expect(bar.firstElementChild!.matches('input[type="search"]')).toBe(true)
+      expect(bar.querySelector('.kn-hearth-strip')).toBeNull()
+      expect(options()).toEqual([':전체 Hearth', ...hearths.map(label)])
+
+      await act(async () => {
+        select().value = 'arch'
+        select().dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await flushUi()
+
+      expect(hearthReads).toBe(2)
+      expect(options()).toEqual([':전체 Hearth', 'arch:arch', ...hearths.filter((h) => h.name !== 'arch').map(label)])
+      expect(select().value).toBe('arch')
+
+      await act(async () => {
+        select().value = ''
+        select().dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await flushUi()
+      expect(select().value).toBe('')
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
   })
 
   it.each([false, true])('shows absence for a Board deep link with BoardPostNotFound (cached post: %s)', async (cachedPost) => {

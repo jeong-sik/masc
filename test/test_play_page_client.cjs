@@ -3689,7 +3689,7 @@ test('sound stays off until its button, and then the next move plays its clip', 
   page.get('sound-toggle').handlers.click();
   assert.equal(made.length, 1, 'the click makes the context');
   assert.equal(made[0].resumes, 1, 'and resumes it inside the click');
-  assert.equal(page.get('sound-toggle').attributes['aria-pressed'], 'true');
+  assert.equal(page.get('sound-toggle').textContent, '소리 끄기', 'the button names what the next click does');
   await page.settle();
   assert.equal(page.get('sound-resume').hidden, true, 'a running context needs no resume');
 

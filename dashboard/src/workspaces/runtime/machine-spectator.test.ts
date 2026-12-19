@@ -776,14 +776,13 @@ it('makes no AudioContext and reads no clip until its button is pressed, then pl
   fireEvent.keyDown(canvas, { key: 'ArrowUp' })
   await waitFor(() => expect(view.container.textContent).toContain('up 전달됨'))
   const button = view.getByRole('button', { name: '소리 켜기' })
-  expect(button.getAttribute('aria-pressed')).toBe('false')
   expect(made).toHaveLength(0)
   expect(clips).toHaveLength(0)
 
   fireEvent.click(button)
   expect(made).toHaveLength(1)
   expect(made[0]?.resume).toHaveBeenCalledTimes(1)
-  await waitFor(() => expect(button.getAttribute('aria-pressed')).toBe('true'))
+  await waitFor(() => expect(button.textContent).toBe('소리 끄기'))
   expect(clips).toHaveLength(0)
 
   stream.push('machine_frame', { ...frame(dos, green, 2), sound: clipSound(2) })

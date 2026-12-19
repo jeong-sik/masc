@@ -101,7 +101,7 @@ h2 { font-size:13px; color:var(--dim); margin:4px 0; font-weight:600; }
   <section id="game-pane" aria-label="게임 관전">
   <div id="turn">연결하는 중이에요</div>
   <div id="screen-wrap" tabindex="0" aria-label="게임 화면. 누르고 키보드로 조작해요"><canvas id="screen" width="320" height="200"></canvas></div>
-  <div class="row"><button id="sound-toggle" type="button" aria-pressed="false">소리 켜기</button><button id="sound-resume" type="button" hidden>소리가 멈췄어요 · 다시 켜기</button><span id="sound-status" role="status"></span></div>
+  <div class="row"><button id="sound-toggle" type="button">소리 켜기</button><button id="sound-resume" type="button" hidden>소리가 멈췄어요 · 다시 켜기</button><span id="sound-status" role="status"></span></div>
   <div id="status"></div>
   <div id="game-controls">
   <div id="pad" hidden aria-label="masc 패드">
@@ -1136,7 +1136,7 @@ function soundOff() {
   const context = audio;
   audio = null;
   clipMark = null;
-  el('sound-toggle').setAttribute('aria-pressed', 'false');
+  el('sound-toggle').textContent = '소리 켜기';
   el('sound-resume').hidden = true;
   setSoundStatus('');
   if (context) { context.onstatechange = null; context.close().catch(() => {}); }
@@ -1149,7 +1149,9 @@ el('sound-toggle').addEventListener('click', () => {
   catch (_) { setSoundStatus(SOUND_UNSUPPORTED); return; }
   audio = context;
   context.onstatechange = () => followAudio(context);
-  el('sound-toggle').setAttribute('aria-pressed', 'true');
+  // The label names what the next click does: a pressed state on a fixed
+  // label showed no change, and a second click turned the sound off again.
+  el('sound-toggle').textContent = '소리 끄기';
   setSoundStatus('');
   context.resume().then(() => followAudio(context), () => followAudio(context));
 });

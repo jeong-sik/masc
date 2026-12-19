@@ -226,10 +226,11 @@ let a_split_atom_at_the_boundary_never_gets_demoted_half () =
 (* --- 1. Bound soundness (RFC-0363 §6 test 2) -------------------------- *)
 
 (* The placeholder must bound the real marker for every byte range, because
-   [encode_for_agent_core] renders the preview with [%S] — bytes outside 0x20-0x7E
-   expand fourfold — and the JSON encoder then escapes those escapes. A Korean
-   body and a body of raw high bytes are the cases that broke the RFC's first
-   draft, where the bound was stated as a flat 200-300 bytes. *)
+   [encode_for_agent_core] quotes the preview (a quote becomes two characters,
+   a control or stray byte four) and the JSON encoder then escapes those
+   escapes again. A Korean body and a body of raw high bytes are the cases
+   that broke the RFC's first draft, where the bound was stated as a flat
+   200-300 bytes. *)
 let short_aged_result_uses_exact_preview () =
   let messages = history_with_tool_bodies [String.make 700 'a'] in
   let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
@@ -614,13 +615,14 @@ let structured_bodies_leave_every_provider_wire () = with_demotion_store @@ fun 
   wire "quotes and backslashes" [ Types.Text (String.make 4_000 'r' ^ String.concat "" (List.init 500 (fun _ -> "\"\\\n"))) ]
 ;;
 
-(* 433 Korean syllables, 1,299 bytes. [%S] writes the preview's 198 bytes as
-   [\ddd], so the marker is 1,116 bytes under one JSON escape, shorter than
-   the body's 1,301, and 1,514 under two, longer than the body's 1,299. The
-   lanes that send the blocks as one JSON string keep the body. Anthropic
-   and Gemini's structured function response escape the blocks once and
-   take the marker. *)
-let a_short_korean_block_stays_on_lanes_that_escape_twice () = with_demotion_store @@ fun store ->
+(* 433 Korean syllables, 1,299 bytes. The marker carries the body's first 198
+   bytes. Until 2026-12-19 the marker wrote each of them as [\ddd]: it was
+   1,116 bytes under one JSON escape and 1,514 under two, longer than the
+   body's 1,299, so the lanes that send the blocks as one JSON string kept
+   the body. The preview is UTF-8 now, so the marker is about 320 bytes under
+   either escape and every lane takes it. A body whose marker is longer than
+   itself is [a_text_block_shorter_than_its_marker_stays]. *)
+let a_short_korean_block_leaves_on_every_lane () = with_demotion_store @@ fun store ->
   let korean = String.concat "" (List.init 433 (fun _ -> "\234\176\128")) in
   Alcotest.(check int) "the body is 1,299 bytes" 1_299 (String.length korean);
   let messages = structured_cycle ~id:"ko" ~content:"" [ Types.Text korean ] in
@@ -631,19 +633,15 @@ let a_short_korean_block_stays_on_lanes_that_escape_twice () = with_demotion_sto
   Alcotest.(check int) "one JSON escape takes the marker" 1 (chosen stored_wire_bytes);
   List.iter
     (fun (lane, measure_wire_bytes, encode) ->
-       let expected =
-         List.assoc lane
-           [ "openai chat", 0; "responses", 0; "anthropic", 1; "gemini", 1; "ollama", 0; "glm", 0 ]
-       in
        let source = encode messages in
        Alcotest.(check bool) (lane ^ ": the structured Text reaches the wire") true
          (String_util.contains_substring source korean);
-       Alcotest.(check int) (lane ^ ": bodies chosen") expected (chosen measure_wire_bytes);
+       Alcotest.(check int) (lane ^ ": bodies chosen") 1 (chosen measure_wire_bytes);
        let planned = Demotion.plan ~measure_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:1 messages in
        let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
            ~pending:planned.Demotion.pending planned.Demotion.messages in
        let sent = encode outcome.Demotion.messages in
-       Alcotest.(check bool) (lane ^ ": only a selected body leaves the wire") (expected = 0)
+       Alcotest.(check bool) (lane ^ ": the body leaves the wire") false
          (String_util.contains_substring sent korean);
        Alcotest.(check bool) (lane ^ ": the request does not grow") true
          (String.length sent <= String.length source);
@@ -655,7 +653,7 @@ let a_short_korean_block_stays_on_lanes_that_escape_twice () = with_demotion_sto
 (* A stored reference is not stored again and a corrupt marker stays
    visible, inside the blocks as in [content]. Both are longer than a marker
    of their own, so only the marker check keeps them: the stored preview is
-   Korean, which [%S] writes as four bytes per byte. *)
+   4 KiB of Korean head and tail. *)
 let structured_markers_are_left_as_they_are () = with_demotion_store @@ fun store ->
   let stored =
     Tool_output.encode_for_agent_core
@@ -3344,8 +3342,8 @@ let () =
             a_text_block_shorter_than_its_marker_stays
         ; Alcotest.test_case "no provider wire carries a demoted body" `Quick
             structured_bodies_leave_every_provider_wire
-        ; Alcotest.test_case "a short Korean block stays on lanes that escape twice" `Quick
-            a_short_korean_block_stays_on_lanes_that_escape_twice
+        ; Alcotest.test_case "a short Korean block leaves on every lane" `Quick
+            a_short_korean_block_leaves_on_every_lane
         ; Alcotest.test_case "a body the lane does not send asks for no resend" `Quick
             a_body_the_lane_does_not_send_asks_for_no_resend
         ; Alcotest.test_case "markers inside the blocks are left as they are" `Quick

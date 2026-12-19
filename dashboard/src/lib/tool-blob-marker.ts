@@ -8,12 +8,13 @@
  * The optional answer digest identifies semantic output; sha256 still locates
  * the full-output artifact.
  *
- * `%S` wraps the preview in OCaml string-literal quoting, which uses
- * `"..."` with backslash-escaped double quotes and special chars. We
- * decode by anchoring on the field separators rather than parsing the
- * full OCaml literal grammar — the preview never contains a literal `]`
- * because the OCaml side sanitizes control chars and we always close
- * with `]` as the last character.
+ * The preview is written in quotes. A valid UTF-8 sequence stands as it is,
+ * so Korean text reads in the marker itself. A quote, a backslash, a control
+ * byte and a byte outside any sequence are escaped (`\"`, `\\`, `\DDD`), so
+ * a marker is ASCII or valid UTF-8 whatever the preview holds.
+ * We decode by anchoring on the field separators rather than parsing the
+ * full OCaml literal grammar: the preview may hold a `]`, and the match ends
+ * at the `"]` that closes the whole marker.
  */
 
 const MARKER_PREFIX = '[masc:blob '
@@ -56,11 +57,13 @@ export function isToolBlobMarker(text: string): boolean {
 }
 
 /**
- * Reverse of OCaml's `%S` quoting. `%S` escapes every byte outside printable
- * ASCII as a three-digit decimal `\DDD`, so a UTF-8 preview (Korean text,
- * the em-dash in `failure_class=<class> — <guidance>`) arrives one byte at a
- * time. Collect bytes and decode once; anything else `%S` emits is one of
- * `\\ \" \n \t \r \b`.
+ * Reverse of the marker's quoting. Text that stands as it is passes through.
+ * The writer now escapes a quote, a backslash and a control or stray byte as
+ * `\"`, `\\` or a three-digit decimal `\DDD`. In a marker written before
+ * 2026-12-19 a UTF-8 preview (Korean text, the em-dash in
+ * `failure_class=<class> — <guidance>`) arrived one byte at a time, because
+ * `%S` escaped every byte outside printable ASCII. Collect bytes and decode
+ * once; the older escapes `\' \n \t \r \b` and `\xHH` are still read.
  */
 function unescapeOcamlString(raw: string): string {
   const encoder = new TextEncoder()

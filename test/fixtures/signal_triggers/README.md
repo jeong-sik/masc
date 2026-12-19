@@ -77,14 +77,15 @@ detector of `lib/signal_triggers` against these files, written from
 `detectors.py` and `bridge.py` at the same commit, `19b2885f399`, by
 Python 3.14.4.
 
-- `websocket.json`: `ws_accept_key`, `ws_encode_frame` with a fixed mask,
-  `ws_decode_frame` on whole and cut frames (the bytes it used, or how
-  many it asked for before the input ran out), and runs of the real
+- `websocket.json`: `ws_accept_key`, `ws_encode_frame` with a fixed mask
+  (on the row's `payload` when it has one), `ws_decode_frame` on whole
+  and cut frames (the bytes it used, or how many it asked for before the
+  input ran out), and runs of the real
   `WebSocketTriggerListener._handle_client` over a fake socket: the replies
   it sent, the signals it emitted, how often it asked the rate limiter,
-  and the `violation` OCaml ends the connection on where Python broke out
-  of its loop. Such a run's replies end with OCaml's close frame;
-  `python_replies` holds Python's.
+  and the `violation` or `refused` frame OCaml ends the connection on
+  where Python broke out of its loop. Such a run's replies end with
+  OCaml's close frame; `python_replies` holds Python's.
 - `mqtt.json`: the remaining length both ways, the subscriber's read of a
   packet (every prefix of a few packets included),
   `validate_mqtt_topic_filter` and `mqtt_topic_matches` (`filters` and
@@ -142,12 +143,13 @@ purpose, Python's own result is next to it as `python`:
   with a code a peer may not send, or with a reason that is not UTF-8.
 - OCaml ends a WebSocket connection on a text message that is not UTF-8
   and on a close frame with a one-byte body, a code a peer may not send
-  or a reason that is not UTF-8 (`run_differ`). Before it ends any
-  connection on a violation it sends a close frame (RFC 6455 7.1.7):
-  status 1007 for text or a close reason that is not UTF-8, 1009 for a
-  message past the limit, 1002 otherwise. Python sent no close frame
-  then, and answered a bad close frame with an empty close (`8800`).
-- MQTT: OCaml refuses U+0000 in a client id, user name or topic name, a
+  or a reason that is not UTF-8 (`run_differ`). Before it ends a
+  connection on a violation or on a frame its decoder refused, it sends
+  a close frame (RFC 6455 7.1.7): status 1007 for text or a close reason
+  that is not UTF-8, 1009 for a frame or message past the limit, 1002
+  otherwise. Python answered a bad close frame with an empty close
+  (`8800`) and sent nothing for the others.
+- MQTT: OCaml refuses U+0000 in a client id or user name, a
   filter that is not UTF-8 or past 65,535 bytes where Python's encoder
   failed later, DUP on a QoS 0 publish, flags in CONNACK's reserved bits,
   Session Present after a clean-session CONNECT, a grant above the QoS 0
@@ -160,8 +162,8 @@ purpose, Python's own result is next to it as `python`:
   `send_mqtt` used.
 - Tone: OCaml refuses a detector with nothing to detect, a target or
   peak that can never make a hit, and DTMF at 3,266 Hz or less, where
-  the samples cannot hold 1633 Hz: keys A to D are lost or read as 2, 5,
-  8 or 0 (`refused`, with what Python did).
+  the samples cannot hold 1633 Hz: keys A to D are lost or read as
+  another key of their row (`refused`, with what Python did).
 
 A `run_differ` row's run is Python's on the frames or packets before the
 one OCaml refuses, with OCaml's reason; a WebSocket run then ends with

@@ -71,6 +71,25 @@
 - A Claude Code Keeper's built-in tools no longer read files in the base path; the Keeper reads them through MASC tools such as Execute in its Docker sandbox (#60798).
 - A Claude Code Keeper turn does not start when the user's MASC config directory lies inside the base path, as Codex and ACP Keeper turns already behave (#60798).
 - A Claude Code turn waiting at an approval Gate during the upgrade ends as unresumable (#60798).
+- The DOS machine package moves to 0.2.8 and the MSX machine package to
+  0.2.6. Both workers now require `--max-saved-slots`, which the new
+  manifests pass as `100`; an older worker refuses the flag and a newer one
+  refuses to start without it, so install each worker with its manifest. Build
+  the 0.2.8 / 0.2.6 container images with `lane-addon-images.yml` before
+  running the machines in containers. A workspace that already keeps more
+  than 100 named slots keeps all of them, and a save under a new name there
+  is refused until enough are deleted; the refusal says how many (#60791)
+- Deploy the server together with the dashboard: a dashboard built from this change refuses the sentence reasons an older server sends for an unavailable tool result (#60808).
+- Codex clients started on an account home no longer receive the MCP servers that account's `config.toml` declares; MASC tools are unchanged (#60828).
+- A Codex Keeper's `view_image` in the read posture no longer opens images outside the Keeper's own folder (#60828).
+- A Yolo Codex Keeper's shell can no longer read the workspace's `.masc`, the user's MASC config directory or the account home (#60828).
+- On Linux, Codex Keeper turns now need Codex's sandbox prerequisite, the OS `bubblewrap` package; without it a turn ends at `thread/start` with a bubblewrap error such as `loopback: Failed RTM_NEWADDR` (#60828).
+- A name in a remote_ssh endpoint's `env_allowlist` now also sends the
+  Keeper's stored secret of that name with each Execute command. Review the
+  lists of endpoints several Keepers share before upgrading (#60845).
+- A `secrets/base/env` or `secrets/<keeper>/env` directory that cannot be
+  read now refuses remote_ssh Execute, as it already refuses a Docker
+  Keeper's container (#60845).
 
 ### Known issues
 
@@ -130,6 +149,19 @@
   `effects` are gone, so the Add-on no longer reads a campaign folder opened by
   package 0.7.0. Move `<state>/trpg-table/campaigns` aside before upgrading.
   The package revision is 0.8.0 (#60754).
+- `runtime.toml` refuses to load while an exact lane table
+  (`[runtime.exact_output_lanes.*]`, `[runtime.addon_exact_lanes.*.*]`) still
+  has a `cli_slots` key. Stop the server, append each `cli_slots` list to the
+  end of the same table's `slots` (this keeps the old walk order), delete the
+  `cli_slots` key, then start the new binary. Do not start the old binary on
+  the edited file (#60825).
+- Every stored prompt preset under `.masc/presets/<name>/`, `_autosave`
+  included, is refused on read: the earlier writer put a `cli_slots` key on
+  every lane and wrote `schema_version` 1. For each preset, in `runtime.json`
+  move each lane's `cli_slots` ids to the end of its `slots`, delete the key,
+  and add `"enabled": true` to a lane that has no `enabled`; then set
+  `schema_version` to 2 in `manifest.json`. Leave `prompt_overrides.json` as
+  it is (#60825).
 
 ### Added
 
@@ -222,6 +254,22 @@
   The `trpg-table` screen names the proposal a campaign opened from, and the
   live page says whether the next campaign waits for a design and lists its
   proposals and notes (#60757).
+- DOS and MSX machines: `masc_dos_delete` and `masc_msx_delete` delete one
+  saved checkpoint by name. They need no machine and no controller and have
+  no default slot. DOS refuses `autosave` and `autosave-prev` and answers
+  with what the deleted slot held (#60791)
+- DOS and MSX machines: each worker keeps at most 100 named checkpoints. A
+  save under a new name past that is refused, writes nothing, and says how
+  many to delete; nothing is removed to make room, and a save over a kept
+  name still works (#60791)
+- A connector call that succeeds with an empty answer shows the values it sent, masked like other inputs, unless a card, images or an app have something to show (#60809).
+- The one-column connector timeline folds a Keeper turn's calls into one line with per-tool counts, calls that repeat the previous turn's tool and input, and failures (#60811).
+- `[slack_events] read_before_ack_sec` in `runtime.toml` sets how long the Slack reads made before an event is acknowledged may take (shipped `2.0`, more than 0 and at most 3). A reaction's reads share it; a message's writer read and channel-name read each get it. It replaces a fixed 2.0 seconds (#60822).
+- `[slack_socket] reconnect_first_wait_sec` and `reconnect_max_wait_sec` in `runtime.toml` set how long a Slack app waits before it opens its Socket Mode connection again (shipped `1.0` and `30.0`, each more than 0). Each wait doubles up to the longest; the calls tried again while an app opens use the same waits. They replace fixed values, and a longest past 32 seconds is now reached (#60835).
+- `[slack_caches]` in `runtime.toml` sets the Slack caches: `user_info_ttl_sec` (shipped `3600.0`) and `user_info_failure_ttl_sec` (shipped `300.0`) for how long each Slack app keeps a `users.info` answer and a failed one, and `context_max_entries` (shipped `1024`) for how many viewing contexts are kept for all apps together. They replace fixed values (#60843).
+- remote_ssh Execute commands carry the Keeper's secret env for the names
+  the endpoint lists in `env_allowlist`; a command's own `NAME=value` keeps
+  its value, and GitHub token names are never sent (#60845).
 
 ### Changed
 
@@ -376,6 +424,62 @@
   host's words: an `ended` line with a `detail` is refused, and a new cause,
   `narration_answer_unkeepable`, says a narration and the line refusing it
   both outgrew the replies. The screen says each cause in words (#60778).
+- Dashboard: on a phone the Personal Keeper list puts search and create in one row, like the Operator list, and drops the timeline button and role pill there (#60806)
+- Dashboard: on a phone the connector cards' Keeper chips, links and per-account check button reach the 44px touch floor (#60815)
+- The TRPG Add-on's screen lists campaigns a page at a time by number
+  (`/api/campaigns?before=<n>&limit=<m>`), each entry holding its number, label
+  and opening proposal, and the reply names the count of list changes it is
+  of. The stream sends a `list` event when a campaign's label, the proposals or
+  the next campaign's design slot change, and the page reads the list again
+  (#60819).
+- The TRPG Add-on reads a logged scene with the check its narration was taken
+  with (two to four choices, two abilities at least, no two of the same stakes,
+  within the ruleset's ranges), and refuses an epilogue that is not the round
+  after the one that decided the end, a second epilogue, or an epilogue written
+  without the end (#60820).
+- An exact-output lane names its slots in one `slots` list and walks them in
+  the written order, whatever their kind; HTTP and CLI slots may be mixed. A
+  slot's kind comes from what its id names in the runtime table: an official
+  client (Claude Code, Codex app-server, ACP host) is a CLI slot, an Agent Core
+  runtime is an HTTP slot (#60825).
+- With the default catalog, a slot id that names no runtime is refused at load,
+  naming the lane table and the id. With an `AGENT_CORE_MODEL_CATALOG`
+  replacement catalog the id is read as a catalog target (#60825).
+- A slot whose binding or provider says `enabled = false` is no longer refused
+  at load or by the install preflight. The registry leaves it out, the
+  projection lists it in `dropped_slots`, and boot logs one turned-off line. A
+  lane that is on and whose every slot is turned off or lacks a body deadline
+  is excused at boot, required lanes included, and the startup report names it
+  (#60825).
+- The lane editor edits the one list: an append goes to the end whatever its
+  kind, and a move or a replacement may cross kinds (#60825).
+- A CLI slot whose binding declares no `max-concurrent` is refused at load with
+  `Exact_lane_cli_slot_seats_undeclared` (#60825).
+- `masc.standalone_llm_lanes.v3` drops `admitted_slots`, `cli_slots` and
+  `declared_cli_slots`; `declared_slots` lists `{id, kind, admitted}` with
+  `kind` `http` or `cli`. `masc.lane-inventory/v2` uses the same
+  `declared_slots` shape. In `/api/v1/runtime/resolved`, `exact_slot_group` is
+  replaced by a non-null `exact_slot_kind` (`http` or `cli`). GraphQL
+  `PresetLane.cliSlots` is removed (#60825).
+- Prompt presets are `schema_version` 2: a lane keeps one `slots` list and
+  must state `enabled` (#60825).
+- `POST /api/v1/setup/host-accounts/unused/check` answers `false` only when
+  the official client reports no account it signs in to on the home, and
+  503 when the client gives no answer. `unused/add` answers 503 the same
+  way and still refuses a home with no account with 409. Settings →
+  Providers & Models shows "로그인 안 됨" for the first and a failed check
+  for the second (#60832).
+- Dashboard chips take one shape from the design tokens: 22px tall, 6px corners, no border, sans 12px. A tone is its soft fill, and a chip without a tone tints the surface beneath. The Keeper and Pulse chips move first; a stylesheet test lists the 82 chip classes still to move. (#60834)
+- On a phone, the Keeper chat header stays on one line: the state menu draws its label as a chip inside a 44px button, the running-turn chip hides while the composer shows the same turn, and the waiting strip is its summary row. (#60834)
+- GraphQL `RuntimeResolvedRuntime.exactSlotKind` (`HTTP` or `CLI`) states how
+  an exact lane calls a runtime its `slots` names, from the runtime table's api
+  format. REST `/api/v1/runtime/resolved` reads `exact_slot_kind` from the same
+  value (#60836).
+- The Model Routing lane list and the lane edit form mark each exact lane slot
+  HTTP or CLI from that value. A slot id the resolved runtimes do not carry
+  shows no mark, and a Keeper lane's candidates show none (#60836).
+- 설정 → 프로바이더·모델의 호스트 제공자가 카드 대신 한 줄짜리 목록이에요. runtime.toml 에 선언된 제공자가 먼저 나오고, 더 붙일 수 있는 제공자는 접혀 있어요. 이름이나 id 로 찾을 수 있고, 「API 키」는 선언된 제공자에만 있어요 (#60841)
+- Dashboard: on a phone the last controls under 44px (Lanes stations, folds and fault marks, Quotas rows, Storage chips and links, sort buttons, memory claims and more) reach the 44px touch floor (#60842)
 
 ### Fixed
 
@@ -481,6 +585,47 @@
 - The `trpg-table` screen's row says why the screen is unavailable in one of
   four sentences; the system's error goes to the worker's stderr (#60778).
 - A Claude Code Keeper turn runs in the Keeper's own folder under the user's MASC config directory instead of the base path, pre-approves no built-in read tool, and launches with Claude Code's `blockReadsOutsideWorkingDirectories` setting, so its built-in tools no longer read files outside that folder (#60798).
+- An open patchbay now reads a member's lamp again when its heartbeat wake
+  is consumed without a turn; before, the lamp stayed busy until the next
+  input (#60802).
+- A completion review that runs in a temporary root removes the official-client folders its turn made under the user's MASC config directory when it ends, instead of leaving an empty folder per review (#60804).
+- The connector timeline shows a Jira search that asked only for status and due date as issue cards instead of a folded raw result (#60807).
+- A tool result whose original cannot be read says why, its turn ended without a raw trace or the store no longer holds it, and no longer offers a retry that gives the same answer; the dashboard and TUI refuse an unknown reason (#60808).
+- Clipped message lines and structured-preview values in the connector timeline open in place when the line clamp hides text (#60810).
+- The settings summary's "before" value for a provider or model field written unlike this build's `config/runtime.toml` is now the shipped value the server compared it with, sent as `shipped_value` and masked like the current value, instead of "empty" (#60814).
+- Codex runtime: the private home MASC makes for runtime verification and the model list refresh no longer holds a copy of the account home's `auth.json`. It holds symbolic links to the account home's `auth.json` and `auth.lock`, so a login Codex refreshes there is written to the account home instead of going away with the private home (#60816)
+- Radio: while a presenter's follow-up question waits in the queue and a timed minute (`timed_minutes`) opens, the booked ad or campaign now airs first and station reserve songs play whole; before, the station repeated a reserve-song introduction every 15 s and cancelled each song while the booking never aired (#60818).
+- Exporting an ended campaign whose log was removed after the folders were read
+  is refused instead of sending an empty log (#60819).
+- A TRPG screen worker started while the last campaign's log cannot be read
+  answers an ended campaign with the read problem instead of saying it does not
+  exist; a campaign the worker has seen end is still served (#60819).
+- A TRPG design log the system cannot open stops only the designs, as a bad
+  line does: the campaign goes on, and an operator's Open from a design and the
+  game master's tool both say "the design log cannot be read" (#60820).
+- The TRPG screen shows what a round came to when nobody declared in it, and
+  the campaign list refuses a campaign that did not end under a highest folder
+  opened in part, as the campaign reader does (#60820).
+- An open patchbay now reads a cable's waiting rows again when a Keeper's
+  turn takes one of them from its queue; before, the count stayed until the
+  next routing notice (#60821).
+- `masc keeper-create` and the setup's imp start wait for the server's
+  answer instead of a fixed 10s window; a remote_ssh keeper whose endpoint
+  checks took longer was created but reported as a timeout with exit 1
+  (#60823).
+- A Lane Add-on instance the server has let go no longer writes its binding record again: a call that ended after its Detach could rewrite a record a configuration pass had already removed, and a Patchbay ledger still preparing that request's dispatch then recorded "worker not reached" for a request the worker ran. Such a call also no longer turns the detached instance failed or runs its cleanup a second time (#60824).
+- The deployment preflight's `fresh state` line for an action receipt it cannot read now names the binding record of the receipt's instance first, then the receipt, so the ledger of that request closes as outcome unknown instead of "worker not reached". `docs/guides/DURABLE-STORE-HARD-CUT.md` says what deleting the binding gives up (#60824).
+- The TRPG Add-on's open action no longer declares a `pattern` keyword on the
+  proposal id, which the host does not read in an action schema: the 0.8.0
+  worker failed as it attached and was attached again about once a minute. A
+  package test checks the action schema against the host's keyword list
+  (#60826).
+- A completion review closes the ACP host it started before it removes the official-client folders named for its temporary root, and removes nothing while a host has not closed. The host no longer idles in the pool for up to 30 minutes after the review. A cleanup that fails is logged and no longer turns a review that already returned its verdict into an error and a retry on the next slot (#60827).
+- Codex Keeper turns run under MASC's own permissions profiles instead of the vendor's `:read-only` and `:workspace`, so built-in tools read only the Keeper's folder and a full-posture shell is refused the server's private folders. The client starts by the real path of its command (#60828).
+- 설정의 프로바이더·모델·바인딩 숫자(`max-context`, `temperature`, `connect-timeout-s`, `max-tokens` 등 23개)에 단위와 범위가 붙어요. runtime 파서와 설정 화면이 같은 선언에서 키 이름과 범위를 읽어요. `max-tokens`·`max-output-tokens` 는 더 이상 가려진 비밀 칸으로 보이지 않아요 (#60829)
+- The TRPG Add-on screen clears a campaign list error as soon as a list read
+  works, reads the list on a first edition only when the stream's count is not
+  the one it read, and stops paging the list at campaign 1 (#60833).
 
 ### Documentation
 
@@ -587,6 +732,26 @@
   layer 3 into 3a and 3b, and leaves the task completion reviewer's turn off
   Codex until that question is decided. Comments at the Codex call site and in
   two runtime interfaces follow; no runtime behavior changes (#60776).
+- Each Keeper session now has a session record (`session-record.jsonl` in its trace dir) that only grows: `started` marks a stored conversation known to be empty, and `entered` lines name whose text came in (prompt-injection RFC layer 2a). The record is read with the proven `Outside_text_laws.session_run`; a missing file, a first line other than `started`, or any unreadable line reads as `Unrecorded`. Only a history clear that keeps no message and records the turn-store reset writes `started`, and its result reports `session_record_started`. Nothing appends `entered` yet; tool results come next (#60723).
+- `validate-stores` reads the session records as a preflight-only store (#60723).
+- A Keeper tool call now puts the writers its result may bring in on the session record before it runs, and does not run when they cannot be recorded (prompt-injection RFC layer 2): `Keeper_tool_entry` serves descriptor tools (`Keeper_tool_runtime.handle`), attached-service calls live and after approval (`Keeper_identity_gate.send_call`, which answers `Session_record_unwritten` and sends nothing), the Skill reader and the attached-tool listing. A writer already on the record adds no line; an unreadable record file refuses the call. A command's output is the workspace's only under a Docker or microVM sandbox without network; an SSH host's is `{Unknown}`, and so are writers a handler names while it runs (#60743).
+- A Keeper read whose writers only its handler knows now puts the real writers of the rows it showed on the session record, instead of `{Unknown}` (prompt-injection RFC layer 2): a Slack thread or channel read names each message's writer and each person who reacted, and a chat-history read names each user line's writer, with the Keeper's own, tool and host lines `{Unknown}`. Such a read still refuses to run on an unreadable record, and withholds its result when the writers cannot be added after it ran. A call that does more than read records `{Unknown}` before it runs, as before. The RFC holds the paths that carry text past a session clear (late results, the recent-work excerpt, the official-client bridge) until before layer 5 is switched on (#60764).
+- A Keeper image read or analysis now puts its image's writer on the session record before it runs, instead of `{Unknown}` (prompt-injection RFC layer 2): a sandbox `path` given alone is the workspace's, and a stored attachment (`artifact`, `attachment_id`) stays `{Unknown}`, since the attachment store keeps no sender. The analysis handler and the record pick the image with one function (`Keeper_image_source.sandbox_path`), and `keeper_analyze_image` now refuses a `path` given together with a stored image, which it used to store from the sandbox while it analysed the attachment (#60790).
+- New library `masc.signal_triggers` holds the signal-triggers bridge's
+  wire in OCaml, with no caller yet: the 22 signal kinds, the 11 protocols,
+  JSON read as `strict_json_loads` and written as `json.dumps` with
+  `ensure_ascii`, `fromtimestamp(...).isoformat()`, and one signed request
+  per protocol as a pure function of the key, delivery id, clock and
+  payload. Golden vectors from the Python bridge and the server's own
+  webhook check test it (#60817).
+- `masc.webhook_protocol` holds the Lane webhook protocols, their names and
+  the rule each reads its key by. The server and `masc.signal_triggers`
+  both use it, so the bridge signs with the key the server checks with.
+  `masc.secret_text` holds the one-final-newline rule that Keeper secrets
+  and webhook keys share (#60817).
+- `Addon_records.Json.dumps` takes `?ensure_ascii`; left out, it writes
+  what it wrote before (#60817).
+- An official-client turn (Claude Code, Codex, ACP) now puts `{Unknown}` on the session record before it runs when the client can read without passing masc: built-in tools under `Native_read` or `Native_full`, or, for Claude Code, MCP servers the Keeper declares, which it launches itself (prompt-injection RFC layer 2). A record that cannot be written stops the turn before it is dispatched, as a guidance preparation that could not be made (#60846).
 
 ### Removed
 

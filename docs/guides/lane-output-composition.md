@@ -12,7 +12,7 @@ it requests the whole completed output shown below.
 [[binding.sources]]
 source_id = "game"
 kind = "lane_output"
-installation_id = "msx-frames"
+installation_id = "msx-producer"
 selection = "latest_completed"
 ```
 
@@ -36,17 +36,13 @@ retiring an already applied installation. Removing or replacing a producer
 notifies consumers that their input is unavailable even if cleanup is pending.
 These checks apply to the optional connection, not to Keeper tasks or tools.
 
-The [output-statistics package](../../addons/output-statistics/README.md) is an
-example consumer. Its value rows count the rows actually supplied by each
-producer, with a separate input-completeness indicator. It does not accumulate
-repeated reads into a world event count. Its [installation example](../examples/lane-addons/output-statistics.toml)
-connects an existing MSX observer installation without a domain-specific UI
-component. For DOS, use [the DOS statistics declaration](../examples/lane-addons/dos-statistics.toml)
-with the [DOS installation](../../addons/dos-world/install.toml). Both declarations
-use `run_id = "dos-demo"`; the consumer's `installation_id = "dos-demo"` selects
-the producer's stable installation ID. Adjust each manifest path when copying the
-declarations into the active configuration directory. The statistics still count
-output rows, not the guest's counter or game score.
+The [first Add-on guide](lane-addon-first.md) builds an example consumer,
+`count-rows`. Its value rows count the rows each producer actually supplied. It
+does not accumulate repeated reads into a world event count. To read the
+[DOS installation](../../addons/dos-world/install.toml), a consumer declaration
+uses the same `run_id = "dos-demo"`, and its `installation_id = "dos-demo"`
+selects the producer's stable installation ID. The count is of output rows,
+not of the guest's counter or game score.
 
 The required package images can be built and exported by the Lane Add-on
 package images workflow; adding a package with `lane.toml` and `Dockerfile`

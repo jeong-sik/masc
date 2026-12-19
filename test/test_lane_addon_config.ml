@@ -327,30 +327,21 @@ sources = [{source_id = "page", kind = "browser_document",%s lane = "live", clie
   ignore (unwrap (load_declaration ~path)))
 
 
-(* The shipped DOS chain: every package declares the binding contract that
-   `load_file` enforces, and the checked-in declarations satisfy it. Without
-   a contract a wrong binding only failed inside the worker, after the
-   container had started, and the guided installer had nothing to offer. *)
-let shipped_dos_chain_declares_binding_contracts () =
-  let shipped = [
-    "addons/dos-world/install.toml", "dos-world", "dos-demo";
-    "docs/examples/lane-addons/dos-value-difference.toml", "value-difference", "dos-value-difference";
-    "docs/examples/lane-addons/dos-value-statistics.toml", "output-statistics", "dos-value-statistics";
-    "docs/examples/lane-addons/dos-statistics.toml", "output-statistics", "dos-statistics";
-    "docs/examples/lane-addons/output-statistics.toml", "output-statistics", "output-statistics"] in
-  List.iter (fun (relative, addon_id, id) ->
-    let loaded = unwrap (load_in_repository ~path:(repo_file relative)) in
-    check string ("declaration " ^ relative ^ " names its package") addon_id loaded.package.id;
-    check string ("declaration " ^ relative ^ " keeps its id") id loaded.id;
-    check bool (addon_id ^ " declares a binding contract") true (Option.is_some loaded.package.binding_schema))
-    shipped;
+(* The shipped DOS world declares the binding contract that `load_file`
+   enforces, and its checked-in declaration satisfies it. Without a contract a
+   wrong binding only failed inside the worker, after the container had
+   started, and the guided installer had nothing to offer. *)
+let shipped_dos_world_declares_its_binding_contract () =
+  let loaded = unwrap (load_in_repository ~path:(repo_file "addons/dos-world/install.toml")) in
+  check string "the install declaration names its package" "dos-world" loaded.package.id;
+  check string "and keeps its id" "dos-demo" loaded.id;
+  check bool "the package declares a binding contract" true (Option.is_some loaded.package.binding_schema);
   with_directory (fun _root _packages directory ->
-    let manifest name = Unix.realpath (repo_file ("addons/" ^ name ^ "/lane.toml")) in
     let path = Filename.concat directory "candidate.toml" in
-    let candidate ~package body = write path (Printf.sprintf {|id = "candidate"
+    let candidate body = write path (Printf.sprintf {|id = "candidate"
 run_id = "dos-demo"
 manifest_path = %S
-%s|} (manifest package) body) in
+%s|} (Unix.realpath (repo_file "addons/dos-world/lane.toml")) body) in
     let source = {|[[binding.sources]]
 source_id = "guest"
 kind = "lane_output"
@@ -358,40 +349,10 @@ installation_id = "dos-demo"
 output_id = "guest"
 selection = "latest_completed"
 |} in
-    candidate ~package:"value-difference" ("[binding]\nfield = \"counter\"\nunit = \"count\"\n" ^ source);
+    candidate "[binding]\nsources = []\n";
     ignore (unwrap (load_in_repository ~path));
-    candidate ~package:"value-difference" ("[binding]\nunit = \"count\"\n" ^ source);
-    rejected_in_repository "value-difference without the compared field is rejected before install" path;
-    candidate ~package:"value-difference" ("[binding]\nfield = \"counter\"\nunit = \"count\"\nwindow = 3\n" ^ source);
-    rejected_in_repository "value-difference rejects a binding key the package does not read" path;
-    candidate ~package:"output-statistics" ("[binding]\n" ^ source);
-    ignore (unwrap (load_in_repository ~path));
-    candidate ~package:"output-statistics" "[binding]\nsources = [{source_id = \"game\", kind = \"msx_capture\"}]\n";
-    rejected_in_repository "output-statistics accepts lane_output inputs only" path;
-    candidate ~package:"dos-world" "[binding]\nsources = []\n";
-    ignore (unwrap (load_in_repository ~path));
-    candidate ~package:"dos-world" ("[binding]\n" ^ source);
+    candidate ("[binding]\n" ^ source);
     rejected_in_repository "dos-world takes no external source" path)
-
-(* lane.host.toml runs the same output-statistics worker as a host process.
-   Both manifests must declare one package: a revision, port or binding change
-   to one of them fails here until the other follows. The packages are compared
-   through [package_to_json], the value a declaration revision reads, so a
-   failure prints the fields that differ. *)
-let output_statistics_host_manifest_differs_only_in_execution () =
-  let load name =
-    match Lane_addon_manifest.load ~path:(repo_file ("addons/output-statistics/" ^ name)) with
-    | Ok package -> package
-    | Error error -> fail (Lane_addon_manifest.error_to_string error) in
-  let container = load "lane.toml" and host = load "lane.host.toml" in
-  (match host.execution with
-   | Lane_addon_types.Host_process _ -> ()
-   | Lane_addon_types.Container _ -> fail "lane.host.toml declares a container");
-  check int "both manifests bound a reply the same"
-    (Lane_addon_types.max_reply_bytes container) (Lane_addon_types.max_reply_bytes host);
-  let render package = Yojson.Safe.pretty_to_string (Lane_addon_types.package_to_json package) in
-  check string "the host manifest keeps every package field but execution"
-    (render container) (render { host with execution = container.execution })
 
 (* A persistent host_process worker is told its directory by one argument; a
    package that cannot receive it, or one that carries the argument without
@@ -1817,8 +1778,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "a declaration names a carried package" `Quick a_declaration_names_a_carried_package;
      test_case "a declaration names a carried host package" `Quick a_declaration_names_a_carried_host_package;
      test_case "exact outputs are selectable independently from tool hooks" `Quick exact_outputs_are_selected_independently;
-     test_case "shipped DOS chain packages declare enforceable binding contracts" `Quick shipped_dos_chain_declares_binding_contracts;
-     test_case "the output-statistics host manifest differs only in execution" `Quick output_statistics_host_manifest_differs_only_in_execution;
+     test_case "the shipped DOS world declares an enforceable binding contract" `Quick shipped_dos_world_declares_its_binding_contract;
      test_case "a persistent host process receives its state directory as one argument" `Quick native_persistent_state_is_a_declared_argument;
      test_case "a worker receives its reply limit as an argument" `Quick a_worker_receives_its_reply_limit_as_an_argument;
      test_case "the DOS and MSX host manifests differ only in execution and state argument" `Quick machine_host_manifests_differ_only_in_execution_and_state_argument;

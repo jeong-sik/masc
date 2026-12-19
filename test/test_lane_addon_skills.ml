@@ -39,14 +39,15 @@ access = "read-only"
 |}
 let bundled_files = [
   "lane.toml";
-  "skills/msx-observation-rows/SKILL.md";
-  "skills/msx-observation-rows/references/observations.md";
-  "skills/msx-observation-rows/scripts/summarize.py";
+  "skills/observation-rows/SKILL.md";
+  "skills/observation-rows/references/notes.md";
+  "skills/observation-rows/scripts/summarize.sh";
 ]
-let fixture_package_source package_name =
+(* [folder] is relative to the repository root. *)
+let fixture_package_source folder =
   match Sys.getenv_opt "DUNE_SOURCEROOT" with
-  | Some root -> Filename.concat root ("addons/" ^ package_name)
-  | None -> Filename.concat (Filename.dirname Sys.executable_name) ("../addons/" ^ package_name)
+  | Some root -> Filename.concat root folder
+  | None -> Filename.concat (Filename.dirname Sys.executable_name) ("../" ^ folder)
 
 type fixture = {
   config : Workspace.config;
@@ -194,9 +195,9 @@ let detach clock fixture =
   (* Exercise the maintenance publication after cleanup completes. This
      fixture drives reconciliation explicitly rather than starting Pulse. *)
   ignore (reconcile fixture);
-  await clock (fun () -> absent (snapshot fixture) "msx-observation-rows")
+  await clock (fun () -> absent (snapshot fixture) "observation-rows")
 
-let with_fixture ?(runtime_text=base_config) ?(package_name="msx-observer")
+let with_fixture ?(runtime_text=base_config) ?(package_folder="test/fixtures/lane-addons/skill-package")
     ?(package_files=bundled_files)
     ?(sources="[{source_id = \"machine\", kind = \"msx_capture\"}]") f =
   let root = Filename.temp_dir "lane-skill-workflow-" "" in
@@ -207,9 +208,9 @@ let with_fixture ?(runtime_text=base_config) ?(package_name="msx-observer")
     let runtime_config = Filename.concat config_root "runtime.toml" in
     write runtime_config runtime_text;
     write (Filename.concat root "skills/ordinary-guide/SKILL.md") (document "ordinary-guide" ordinary_body);
-    let package = Filename.concat root ("packages/" ^ package_name) in
+    let package = Filename.concat root ("packages/" ^ Filename.basename package_folder) in
     List.iter (fun relative -> write (Filename.concat package relative)
-      (read (Filename.concat (fixture_package_source package_name) relative))) package_files;
+      (read (Filename.concat (fixture_package_source package_folder) relative))) package_files;
     let declaration = Filename.concat declarations "msx.toml" in
     write declaration (Printf.sprintf {|id = "msx-installation"
 run_id = "existing-machine"
@@ -243,14 +244,14 @@ let test_declaration_catalog_and_resources () = with_fixture (fun clock fixture 
   await_observer clock fixture;
   let published = snapshot fixture in
   check int "ordinary and package Skill are both discovered" 2 (List.length (Snapshot.effective_entries published));
-  let entry = skill published "msx-observation-rows" in
+  let entry = skill published "observation-rows" in
   let reference = Snapshot.entry_reference entry in
   check string "stable declaration-owned source identity"
     (Lane.skill_source_id (Lane.Declaration "msx-installation"))
     (Skill_source_config.source_id_to_string entry.identity.source_id);
   let source = Snapshot.sources published |> List.find (fun (scan : Snapshot.source_scan) -> scan.source.source.id = entry.identity.source_id) in
   check bool "package source is read-only" true (source.source.source.access = Skill_source_config.Read_only);
-  let raw_document = read (Filename.concat fixture.package "skills/msx-observation-rows/SKILL.md") in
+  let raw_document = read (Filename.concat fixture.package "skills/observation-rows/SKILL.md") in
   check string "content revision identifies exact SKILL.md bytes"
     (Skill_reference.content_revision_of_source_text raw_document
      |> Skill_reference.content_revision_to_string)
@@ -259,8 +260,8 @@ let test_declaration_catalog_and_resources () = with_fixture (fun clock fixture 
   checked_read reader "read-skill" (Skill_reference.to_yojson reference) entry.document.body;
   List.iter (fun file ->
     checked_read reader ("read-" ^ file) (with_file reference file)
-      (read (Filename.concat fixture.package ("skills/msx-observation-rows/" ^ file))))
-    ["scripts/summarize.py"; "references/observations.md"];
+      (read (Filename.concat fixture.package ("skills/observation-rows/" ^ file))))
+    ["scripts/summarize.sh"; "references/notes.md"];
   let catalog, diagnostics = Catalog.of_snapshot published in
   check int "instruction projection is valid" 0 (List.length diagnostics);
   let selected = Catalog.project_turn ~names:(Some ["ordinary-guide"]) ~global:catalog in
@@ -270,7 +271,7 @@ let test_declaration_catalog_and_resources () = with_fixture (fun clock fixture 
   check int "existing explicit empty selection still exposes none" 0 (List.length (Catalog.skills none.catalog));
   checked_read reader "ordinary-still-readable" (Skill_reference.to_yojson ordinary_reference) ordinary_body;
   ignore (refresh_base fixture);
-  check bool "ordinary refresh retains registered package sources" false (absent (snapshot fixture) "msx-observation-rows");
+  check bool "ordinary refresh retains registered package sources" false (absent (snapshot fixture) "observation-rows");
   check string "publication does not edit runtime configuration" original_config (read fixture.runtime_config);
   detach clock fixture)
 
@@ -278,22 +279,22 @@ let test_invalid_document_and_detach_preserve_ordinary_work () = with_fixture (f
   ignore (reconcile fixture);
   await_observer clock fixture;
   let published = snapshot fixture in
-  let entry = skill published "msx-observation-rows" in
+  let entry = skill published "observation-rows" in
   let reference = Snapshot.entry_reference entry in
   let frozen_reader = tool fixture in
   let ordinary_reference = skill published "ordinary-guide" |> Snapshot.entry_reference in
-  let path = Filename.concat fixture.package "skills/msx-observation-rows/SKILL.md" in
+  let path = Filename.concat fixture.package "skills/observation-rows/SKILL.md" in
   let original = read path in
-  write path "---\nname: msx-observation-rows\n---\nMissing required description.\n";
+  write path "---\nname: observation-rows\n---\nMissing required description.\n";
   ignore (refresh_base fixture);
-  check bool "malformed package document is absent from new discovery" true (absent (snapshot fixture) "msx-observation-rows");
+  check bool "malformed package document is absent from new discovery" true (absent (snapshot fixture) "observation-rows");
   check int "malformed document remains diagnosed" 1 (List.length (Snapshot.rejections (snapshot fixture)));
   checked_read (tool fixture) "ordinary-after-invalid" (Skill_reference.to_yojson ordinary_reference) ordinary_body;
   checked_read frozen_reader "frozen-turn-after-invalid" (Skill_reference.to_yojson reference) entry.document.body;
   check int "an invalid optional Skill does not stop its observer" 0 !(fixture.stops);
   write path original;
   ignore (refresh_base fixture);
-  check bool "corrected document is discoverable" false (absent (snapshot fixture) "msx-observation-rows");
+  check bool "corrected document is discoverable" false (absent (snapshot fixture) "observation-rows");
   detach clock fixture;
   check bool "managed detach removes the installation declaration" false (Sys.file_exists fixture.declaration);
   checked_read (tool fixture) "ordinary-after-detach" (Skill_reference.to_yojson ordinary_reference) ordinary_body;
@@ -328,7 +329,7 @@ let test_disabled_cleanup_withdraws_skill_until_replacement () =
     let id = installed fixture |> json_string "instance_id" in
     let source = read fixture.declaration in
     let owner = Lane.Declaration "msx-installation" in
-    let original = skill (snapshot fixture) "msx-observation-rows" in
+    let original = skill (snapshot fixture) "observation-rows" in
     let frozen_reader = tool fixture in
     fixture.cleanup_available := false;
     Fun.protect ~finally:(fun () -> fixture.cleanup_available := true) (fun () ->
@@ -339,7 +340,7 @@ let test_disabled_cleanup_withdraws_skill_until_replacement () =
       ignore (reconcile fixture);
       check bool "failed cleanup does not republish the Skill" false (has_source fixture owner);
       check bool "new readers cannot discover the stopped package" true
-        (absent (snapshot fixture) "msx-observation-rows");
+        (absent (snapshot fixture) "observation-rows");
       check string "off keeps the declaration" ("enabled = false\n" ^ source) (read fixture.declaration);
       check bool "ordinary Skill survives failed optional cleanup" false
         (absent (snapshot fixture) "ordinary-guide");
@@ -401,9 +402,9 @@ let test_failed_observation_and_manual_sources_remain_exported () =
     await clock (fun () -> instance fixture manual |> member "phase" |> json_string "kind" = "detached"))
 
 let test_machine_package_skills_follow_attachment () =
-  List.iter (fun (package_name, names) ->
+  List.iter (fun (package_folder, names) ->
     let package_files = "lane.toml" :: List.map (fun name -> "skills/" ^ name ^ "/SKILL.md") names in
-    with_fixture ~package_name ~package_files ~sources:"[]" (fun clock fixture ->
+    with_fixture ~package_folder ~package_files ~sources:"[]" (fun clock fixture ->
       List.iter (fun name -> check bool "machine skill absent before attachment" true
         (absent (snapshot fixture) name)) names;
       ignore (reconcile fixture);
@@ -433,7 +434,7 @@ let test_machine_package_skills_follow_attachment () =
         (absent (snapshot fixture) name)) names;
       check bool "ordinary instructions survive machine detachment" false
         (absent (snapshot fixture) "ordinary-guide")))
-    ["msx-machine", ["msx-observe";"msx-play";"sangokushi-2"]; "dos-machine", ["dos-play";"sangokushi-3"]]
+    ["addons/msx-machine", ["msx-observe";"msx-play";"sangokushi-2"]; "addons/dos-machine", ["dos-play";"sangokushi-3"]]
 
 let () = run "Lane package Skill workflow"
   ["declaration to existing reader", [

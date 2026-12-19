@@ -17,7 +17,7 @@ An installation in the same run selects the public port by name:
 [[binding.sources]]
 source_id = "observed-frames"
 kind = "lane_output"
-installation_id = "msx-frames"
+installation_id = "msx-producer"
 selection = "latest_completed"
 output_id = "frames"
 ```
@@ -31,10 +31,10 @@ the same Lane IDs does not replace the producer. This differs from ordered
 package settings such as command arguments and ordinary binding arrays.
 
 Packages whose output Lane IDs depend on their inputs can publish a whole-output
-port explicitly. The generic statistics package uses this form:
+port explicitly. The webhook package uses this form:
 
 ```toml
-[world.outputs.statistics]
+[world.outputs.received]
 all_lanes = true
 ```
 
@@ -75,10 +75,9 @@ The first observation of an instance is compared with no rows, so an
 installation that is attached again, a server restart included, rings once
 for each port that selects rows.
 
-The shipped MSX observer publishes `frames` (`msx/frame`), DOS world publishes
-`guest` (`dos/guest`), and output-statistics publishes `statistics` (all lanes).
-For the DOS installation in `addons/dos-world/install.toml`, a statistics
-installation uses the same `run_id = "dos-demo"` and this source:
+The shipped DOS world publishes `guest` (`dos/guest`). For the DOS
+installation in `addons/dos-world/install.toml`, a consumer installation uses
+the same `run_id = "dos-demo"` and this source:
 
 ```toml
 [[binding.sources]]
@@ -89,7 +88,7 @@ selection = "latest_completed"
 output_id = "guest"
 ```
 
-The [MSX statistics declaration](../examples/lane-addons/output-statistics.toml)
+The `count-rows` declaration in the [first Add-on guide](lane-addon-first.md)
 is a complete installation example. The existing worker packet and row wire
 formats are unchanged; the host selects rows before passing observations to the
 consumer. Package scripts, Skills and worker ownership continue using their

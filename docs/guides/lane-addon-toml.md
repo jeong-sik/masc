@@ -21,11 +21,11 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 읽고 저장한다. 원문 편집·충돌 확인·저장 영수증은
 [공통 선언 편집 가이드](lane-declaration-editor.md)를 따른다.
 
-[MSX 설치 예제](../examples/lane-addons/msx-frames.toml)는 현재 지원하는 형식이다.
+[MSX 설치 예제](../examples/lane-addons/msx-machine.toml)는 현재 지원하는 형식이다.
 다음 순서로 설치한다.
 
-1. 기존 MSX Lane에서 관측할 머신을 준비한다. 이 선언은 머신을 생성하거나 게임 입력을 보내지 않는다.
-2. [MSX 패키지 manifest](../../addons/msx-observer/lane.toml)가 가리키는 worker 이미지를 준비한다.
+1. 이 선언은 MSX 머신을 하나 띄운다. 같은 `run_id`의 다른 설치가 그 머신의 출력을 읽는다.
+2. [MSX 패키지 manifest](../../addons/msx-machine/lane.toml)가 가리키는 worker 이미지를 준비한다.
    이미지 구성은 [패키지 안내](../../addons/README.md)를 따른다. 설치 선언이 이미지를 빌드하지 않는다.
 3. 패키지를 서버의 workspace(`<base-path>`) 안에 둔다. 예제를 활성 config root의 `lane-addons/`
    바로 아래에 복사하고, `manifest_path`를 패키지 manifest의 절대 경로나 **설치한 선언 파일 기준**
@@ -352,8 +352,7 @@ directory = "skills"
 
 `directory`는 패키지 루트 아래의 Skill source 디렉터리다. 각 Skill은 기존 MASC 파서가 읽는
 `skills/<skill-name>/SKILL.md` 구조를 따른다. 본문이 참조하는 스크립트와 문서는 그 Skill 디렉터리
-아래에 둔다. [MSX 관측 Skill](../../addons/msx-observer/skills/msx-observation-rows/SKILL.md)은 실제 예제이며,
-관측 좌표를 정리하는 스크립트와 프레임·게임 턴을 구분하는 참조 문서를 포함한다.
+아래에 둔다. [DOS 놀이 Skill](../../addons/dos-machine/skills/dos-play/SKILL.md)은 실제 예제다.
 
 설치된 패키지의 source는 기존 Skill snapshot service에 read-only로 추가된다. 원래 설정한
 Skill source와 순서를 보존하며 `runtime.toml`이나 Keeper instructions를 수정하지 않는다.
@@ -361,7 +360,7 @@ Skill source와 순서를 보존하며 `runtime.toml`이나 Keeper instructions�
 수동 설치는 해당 instance에 묶인다. 실제 선택에는 카탈로그가 돌려준 정확한 Skill reference를 쓴다.
 
 Keeper는 기존 `keeper_skill`로 본문을 읽고, 같은 reference에 `file`을 지정해
-`references/observations.md` 또는 `scripts/summarize.py`를 읽을 수 있다. 리소스는 Skill 파일
+Skill 디렉터리 안의 스크립트나 참조 문서(예: `references/notes.md`)를 읽을 수 있다. 리소스는 Skill 파일
 상한(1 MiB)까지 읽는다. 인라인 tool-result 경계(16 KiB)를 넘는 파일은 미리보기가 붙은 artifact
 handle로 돌아오고, 상한을 넘는 파일은 크기와 상한을 담은 오류로 거절된다. `[skills]` 설정이 없으면
 패키지 source의 이용 불가를 진단하며 임의의 한도를 만들지 않는다. 기존 Keeper의 Skill 선택과

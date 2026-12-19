@@ -342,8 +342,8 @@ let test_outcomes_are_not_inferred () = with_fixture (fun clock fixture ->
 
 (* An action's package result carries its own output. Before this test the
    worker loop re-woke itself with an observation request after every action,
-   so a confirmed DOS increment committed the same capture twice and a derived
-   value-difference layer reported "0 · unchanged" right after the +1. *)
+   so a confirmed DOS increment committed the same capture twice and a layer
+   comparing consecutive values reported "0 · unchanged" right after the +1. *)
 let test_action_commits_its_output_once () = with_fixture (fun clock fixture ->
   let id = attach clock fixture ~acting:true in
   check int "attach observed once" 1 (number "observation_seq" (inspect fixture id));

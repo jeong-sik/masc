@@ -421,28 +421,49 @@ let test_refused_cleanup_invalidates_downstream_input_without_stopping_it () =
     await clock (fun () -> List.mem producer !stopped);
     check string "successful upstream cleanup still preserves consumer" consumer (active config "consumer" |> text "instance_id"))
 
-(* Run the shipped generic statistics implementation on host-acquired sources.
-   The process is a test-owned calculator; it does not start an emulator or model. *)
+(* The consumer in these tests stands in for a package. What a test checks
+   is what the host hands it and keeps of its answer, so the calculation
+   stays small: one row per supplied observation, with the evidence the host
+   gave and the fields a test reads. *)
+let observation_row source observation ~lane_id ~title ~subject_id ~clock ~fields ~evidence =
+  { Types.id = Store.digest (Yojson.Safe.to_string
+      (`List [member "source_id" source; member "incarnation" source; member "id" observation]));
+    lane_id; kind = Types.Value; title;
+    observed_at = Yojson.Safe.Util.to_number (member "observed_at" observation);
+    subject_id; clock; actor = None; fields;
+    evidence = List.map (fun item -> unwrap (Types.evidence_of_json item)) (list "evidence" observation)
+               @ evidence;
+    related_ids = [] }
+
+let observed_by kind ~row sources =
+  let answers = List.map (fun source ->
+      let rows = list "observations" source
+        |> List.filter (fun observation -> member "kind" observation = `String kind)
+        |> List.map (row source) in
+      List.map fst rows,
+      { Types.source_id = text "source_id" source; incarnation = text "incarnation" source;
+        cursor = Yojson.Safe.Util.to_string_option (member "cursor" source);
+        complete = rows <> [] && List.for_all snd rows; detail = None })
+      (Yojson.Safe.Util.to_list sources) in
+  { Types.rows = List.concat_map fst answers; coverage = List.map snd answers }
+
+(* Counts the rows of each completed output the host acquired. The input is
+   complete only when the source, the producer and every upstream coverage
+   entry say so. *)
 let statistics sources =
-  let package = match Sys.getenv_opt "DUNE_SOURCEROOT" with
-    | Some root -> Filename.concat root "addons/output-statistics/server.py"
-    | None -> Filename.concat (Filename.dirname Sys.executable_name) "../addons/output-statistics/server.py" in
-  let script = {|import json, runpy, sys
-module = runpy.run_path(sys.argv[1])
-from protocol import sources_from_json
-print(json.dumps(module["observe"]({}, sources_from_json(json.loads(sys.argv[2])))))
-|} in
-  Eio_unix.run_in_systhread (fun () ->
-    let channel = Unix.open_process_args_in "python3"
-      [|"python3"; "-c"; script; package; Yojson.Safe.to_string sources|] in
-    let bytes = match In_channel.input_all channel with
-      | bytes -> bytes
-      | exception exn -> ignore (Unix.close_process_in channel); raise exn in
-    match Unix.close_process_in channel with
-    | Unix.WEXITED 0 -> unwrap (Types.output_of_json (Yojson.Safe.from_string bytes))
-    | status -> failf "statistics fixture process failed: %s"
-        (match status with Unix.WEXITED n -> "exit " ^ string_of_int n
-         | Unix.WSIGNALED n -> "signal " ^ string_of_int n | Unix.WSTOPPED n -> "stopped " ^ string_of_int n))
+  observed_by "lane_output" sources ~row:(fun source observation ->
+    let producer = member "producer" observation and output = member "output" observation in
+    let complete = member "complete" source = `Bool true
+      && member "complete" (member "producer_status" observation) = `Bool true
+      && List.for_all (fun item -> member "complete" item = `Bool true) (list "coverage" output) in
+    let installation = text "installation_id" producer in
+    observation_row source observation ~lane_id:("outputs/" ^ installation ^ "/statistics")
+      ~title:"Supplied output row count" ~subject_id:installation ~clock:None ~evidence:[]
+      ~fields:[ "observed_row_count", `Int (List.length (list "rows" output));
+                "input_complete", `Bool complete; "producer", producer;
+                "upstream_rows", `List (List.map (fun row ->
+                    `Assoc [ "id", member "id" row; "lane_id", member "lane_id" row ]) (list "rows" output)) ],
+    complete)
 
 let test_named_output_flows_to_statistics_and_mapping_revision () =
   let partial = ref false in
@@ -466,7 +487,7 @@ let test_named_output_flows_to_statistics_and_mapping_revision () =
       text "lane_id" row = consumer ^ "/outputs/producer/statistics") in
     await clock (fun () -> Option.is_some (stats ()));
     let fields () = require_some "statistics row missing" (stats ()) |> member "fields" in
-    check int "only selected lane reaches real generic statistics" 1
+    check int "only the selected lane reaches the consumer" 1
       (fields () |> member "observed_row_count" |> Yojson.Safe.Util.to_int);
     check string "the selected producer lane is retained" (producer ^ "/msx/frame")
       (fields () |> list "upstream_rows" |> List.hd |> text "lane_id");
@@ -511,26 +532,24 @@ let test_named_output_flows_to_statistics_and_mapping_revision () =
       (instance config replacement |> member "package" |> member "outputs" |> member "frames"
         |> list "lanes" |> List.hd |> Yojson.Safe.Util.to_string))
 
-(* The native capture enters the actual shipped observer over MCP stdio. Only
-   container ownership is the fixture backend; no Docker isolation is claimed. *)
-let msx_observer ~binding ~sources =
-  let tests = match Sys.getenv_opt "DUNE_SOURCEROOT" with
-    | Some root -> Filename.concat root "addons/tests"
-    | None -> Filename.concat (Filename.dirname Sys.executable_name) "../addons/tests" in
-  let script = {|import json, sys
-sys.path.insert(0, sys.argv[1])
-from test_packages import ProtocolCase
-print(json.dumps(ProtocolCase().call("msx-observer", json.loads(sys.argv[2]), json.loads(sys.argv[3]))))
-|} in
-  Eio_unix.run_in_systhread (fun () ->
-    let channel = Unix.open_process_args_in "python3"
-      [|"python3"; "-c"; script; tests; Yojson.Safe.to_string binding; Yojson.Safe.to_string sources|] in
-    let bytes = match In_channel.input_all channel with
-      | bytes -> bytes
-      | exception exn -> ignore (Unix.close_process_in channel); raise exn in
-    match Unix.close_process_in channel with
-    | Unix.WEXITED 0 -> unwrap (Types.output_of_json (Yojson.Safe.from_string bytes))
-    | _ -> fail "MSX observer stdio process failed")
+(* Projects each MSX capture the host acquired: the frame on the machine's
+   clock, and the screen and input history as row evidence, so selecting the
+   row freezes the whole history. *)
+let msx_observer ~binding:_ ~sources =
+  observed_by "capture" sources ~row:(fun source capture ->
+    let machine = text "machine_id" capture and run = text "incarnation" capture in
+    let frame = member "frame" capture and screen = member "screen" capture in
+    let ledger = member "input_ledger" capture in
+    let ledger_evidence = match ledger with
+      | `Null -> []
+      | ledger -> [ unwrap (Types.evidence_of_json (member "evidence" ledger)) ] in
+    observation_row source capture ~lane_id:"msx/frame" ~title:"MSX frame captured" ~subject_id:machine
+      ~clock:(Some { Types.domain = Printf.sprintf "msx/%s/%s/frame" machine run;
+                     value = string_of_int (Yojson.Safe.Util.to_int frame) })
+      ~fields:[ "machine_id", `String machine; "machine_incarnation", `String run; "frame", frame;
+                "screen", screen; "input_cursor", member "input_cursor" capture; "input_ledger", ledger ]
+      ~evidence:(unwrap (Types.evidence_of_json screen) :: ledger_evidence),
+    member "complete" source = `Bool true)
 
 (* An msx_capture source reads the shared worker that exports masc_msx_screen.
    That worker is the shipped MSX worker server over in-process MCP pipes. *)
@@ -660,7 +679,7 @@ let phrase_observer ~binding ~sources =
     | None -> Filename.concat (Filename.dirname Sys.executable_name) "../addons/tests" in
   let script = {|import json, sys
 sys.path.insert(0, sys.argv[1])
-from test_packages import ProtocolCase
+from protocol_case import ProtocolCase
 print(json.dumps(ProtocolCase().call("vst-phrase", json.loads(sys.argv[2]), json.loads(sys.argv[3]))))
 |} in
   Eio_unix.run_in_systhread (fun () ->

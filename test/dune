@@ -5184,22 +5184,15 @@
 (test
  (name test_lane_addon_config)
  (modules test_lane_addon_config)
- ; The shipped DOS chain manifests and their checked-in declarations are read
- ; as files; the relative manifest_path in each example resolves inside _build.
+ ; Shipped manifests and their checked-in declarations are read as files;
+ ; the relative manifest_path in each example resolves inside _build.
  (deps ../addons/webhook/lane.toml ../docs/examples/lane-addons/webhook.toml
        ../addons/signal-triggers/lane.toml ../docs/examples/lane-addons/signal-triggers.toml
        ../addons/shared-folders/lane.toml ../docs/examples/lane-addons/shared-folders.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
-       ../addons/value-difference/lane.toml ../addons/output-statistics/lane.toml
-       ; The host manifest is compared with lane.toml.
-       ../addons/output-statistics/lane.host.toml
        ; The DOS and MSX host manifests are compared with their lane.toml.
        ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml
        ../addons/msx-machine/lane.toml ../addons/msx-machine/lane.host.toml
-       ../docs/examples/lane-addons/dos-value-difference.toml
-       ../docs/examples/lane-addons/dos-value-statistics.toml
-       ../docs/examples/lane-addons/dos-statistics.toml
-       ../docs/examples/lane-addons/output-statistics.toml
        ; The operator quiz case loads its declaration and runs its worker.
        ../docs/examples/lane-addons/operator-quiz.toml ../addons/protocol.py ../addons/records.py
        (glob_files ../addons/operator-quiz/*.py) ../addons/operator-quiz/lane.toml
@@ -5218,9 +5211,8 @@
 (test
  (name test_lane_addon_composition)
  (modules test_lane_addon_composition)
- (deps ../addons/protocol.py ../addons/output-statistics/server.py
-       ../addons/msx-observer/server.py ../addons/vst-phrase/server.py
-       ../addons/tests/test_packages.py
+ (deps ../addons/protocol.py ../addons/vst-phrase/server.py
+       ../addons/tests/protocol_case.py
        ../addons/tests/stdio_fixture.py)
  (libraries masc.machine_configuration masc_test_deps masc.fusion_core masc.msx_lane masc.msx_worker
   mcp_protocol mcp_protocol.eio eio eio.unix eio_main yojson unix))
@@ -5273,8 +5265,7 @@
  (name test_lane_addon_skills)
  (modules test_lane_addon_skills)
  (deps
-  ../addons/msx-observer/lane.toml
-  (source_tree ../addons/msx-observer/skills)
+  (source_tree fixtures/lane-addons/skill-package)
   ../addons/msx-machine/lane.toml
   (source_tree ../addons/msx-machine/skills)
   ../addons/dos-machine/lane.toml

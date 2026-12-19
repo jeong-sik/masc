@@ -343,30 +343,6 @@ type shell_payloads =
   ; shell_light : Yojson.Safe.t
   }
 
-let generated_at_field = "generated_at"
-
-type shell_content = Yojson.Safe.t * Yojson.Safe.t
-
-(* Each build stamps its own time and projection diagnostics on a view. The
-   rest is what the view says. *)
-let content_of_view = function
-  | `Assoc fields ->
-    `Assoc
-      (List.filter
-         (fun (key, _) ->
-           not
-             (String.equal key generated_at_field
-              || String.equal key Server_dashboard_http_core_cache.projection_diagnostics_field))
-         fields)
-  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as other -> other
-;;
-
-let shell_content { shell; shell_light } = content_of_view shell, content_of_view shell_light
-
-let equal_shell_content (shell, shell_light) (shell', shell_light') =
-  Yojson.Safe.equal shell shell' && Yojson.Safe.equal shell_light shell_light'
-;;
-
 type shell_tasks =
   { count : int
   ; done_24h : int
@@ -565,7 +541,7 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
     { status = status_json; tasks; persisted_keepers; profiles
     ; fleet; turns_24h; cost_24h; groups; paths },
     (`Assoc
-      [ generated_at_field, `String (Masc_domain.now_iso ())
+      [ "generated_at", `String (Masc_domain.now_iso ())
       ; "status", status_json
       ; "paths", paths
       ; ( "counts"

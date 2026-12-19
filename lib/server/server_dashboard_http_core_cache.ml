@@ -203,12 +203,10 @@ let unique_diagnostic_fields fields =
   collect [] [] fields
 ;;
 
-let projection_diagnostics_field = "projection_diagnostics"
-
 let attach_projection_diagnostics json metadata =
   match json with
   | `Assoc fields ->
-      let original = match List.assoc_opt projection_diagnostics_field fields with
+      let original = match List.assoc_opt "projection_diagnostics" fields with
         | Some (`Assoc original) -> original
         | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) | None -> [] in
       (* These fields are the producer's same-read outcome, including an
@@ -217,8 +215,8 @@ let attach_projection_diagnostics json metadata =
       let metadata = List.filter (fun (key, _) ->
         key <> "read_completeness" && key <> "read_error") metadata in
       let diagnostics = `Assoc (unique_diagnostic_fields (metadata @ original)) in
-      `Assoc ((projection_diagnostics_field, diagnostics)
-        :: List.filter (fun (key, _) -> key <> projection_diagnostics_field) fields)
+      `Assoc (("projection_diagnostics", diagnostics)
+        :: List.filter (fun (key, _) -> key <> "projection_diagnostics") fields)
   | other -> other
 ;;
 

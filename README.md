@@ -247,6 +247,11 @@ Add-ons out: the programs are not built or installed, the workspace's
 declarations are left as they are, and no browser route works. See
 [Browser Addon setup](addons/browser/README.md).
 
+The script also installs `masc-codex-walk-hook` and `masc-codex-walk-probe`
+into the same prefix. masc looks for both beside itself only: the hook is what
+Codex starts before a tool call of a Patchbay walk, and the probe is what the
+server hands to Codex when it measures whether a Codex runtime asks first.
+
 `./quickstart.sh` seeds a workspace under `~/masc-quickstart`, starts the
 server, and writes an MCP bearer to `.masc/config/mcp-client.env`. It starts
 no Keeper and needs no provider key. `--team classic` seeds a Keeper preset

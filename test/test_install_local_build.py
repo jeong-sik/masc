@@ -15,6 +15,8 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts/install-local-build.sh"
 BROWSER_ADDON_PROGRAMS = ("masc_native_addon_launcher", "masc_browser_addon_worker")
 MACHINE_WORKERS = ("masc_dos_addon_worker", "masc_msx_addon_worker")
+# The server finds these beside masc only, so every install carries them.
+CODEX_WALK_PROGRAMS = ("masc_codex_walk_hook", "masc_codex_walk_probe")
 
 
 def executable(path, text):
@@ -126,9 +128,15 @@ def browser_addon_programs(build):
         executable(build / f"{program}.exe", program)
 
 
+def codex_walk_programs(build):
+    for program in CODEX_WALK_PROGRAMS:
+        executable(build / f"{program}.exe", program)
+
+
 def binaries(build):
     for exe in ("main_eio.exe", "masc_tui.exe", "masc_exec_ssh_bootstrap.exe", "masc_addon_worker.exe"):
         executable(build / exe, exe)
+    codex_walk_programs(build)
     browser_addon_programs(build)
 
 
@@ -169,7 +177,7 @@ class LocalBuildInstall(unittest.TestCase):
             bootstrap = prefix / "masc-exec-ssh-bootstrap"
             self.assertEqual(bootstrap.read_bytes(), (build / "masc_exec_ssh_bootstrap.exe").read_bytes())
             self.assertTrue(os.access(bootstrap, os.X_OK))
-            for program in BROWSER_ADDON_PROGRAMS:
+            for program in BROWSER_ADDON_PROGRAMS + CODEX_WALK_PROGRAMS:
                 installed = prefix / program.replace("_", "-")
                 self.assertEqual(installed.read_bytes(), (build / f"{program}.exe").read_bytes())
                 self.assertTrue(os.access(installed, os.X_OK))
@@ -183,6 +191,7 @@ class LocalBuildInstall(unittest.TestCase):
             build.mkdir()
             for exe in ("masc_tui.exe", "masc_exec_ssh_bootstrap.exe", "masc_addon_worker.exe"):
                 executable(build / exe, exe)
+            codex_walk_programs(build)
             fake_masc(build / "main_eio.exe")
             preflight_helper(build)
             prefix = root / "prefix"
@@ -207,6 +216,7 @@ class LocalBuildInstall(unittest.TestCase):
             build.mkdir()
             for exe in ("main_eio.exe", "masc_tui.exe", "masc_exec_ssh_bootstrap.exe", "masc_addon_worker.exe"):
                 executable(build / exe, exe)
+            codex_walk_programs(build)
             preflight_helper(build)
             prefix = root / "prefix"
             prefix.mkdir()
@@ -240,7 +250,8 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertEqual(record.read_text().splitlines(), [
                 "build", "--root", str(checkout), "./bin/main_eio.exe", "./bin/masc_tui.exe",
                 "./bin/deployment_preflight_helper.exe", "./bin/masc_exec_ssh_bootstrap.exe",
-                "./bin/masc_addon_worker.exe"])
+                "./bin/masc_addon_worker.exe",
+                *[f"./bin/{program}.exe" for program in CODEX_WALK_PROGRAMS]])
 
     # A machine whose package runs as a host process uses its worker from the
     # build of the server that reads its screens.
@@ -442,6 +453,30 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertIn("masc_exec_ssh_bootstrap.exe", result.stderr)
             self.assertEqual((prefix / "masc").read_bytes(), previous)
             self.assertFalse((prefix / "masc-tui").exists())
+
+    # masc looks for the hook and the probe beside itself only, so a build
+    # without one of them is not installed in part.
+    def test_a_missing_codex_walk_program_installs_nothing(self):
+        for program in CODEX_WALK_PROGRAMS:
+            with self.subTest(program=program), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                build = root / "build"
+                build.mkdir()
+                binaries(build)
+                preflight_helper(build)
+                (build / f"{program}.exe").unlink()
+                prefix = root / "prefix"
+                prefix.mkdir()
+                previous = executable(prefix / "masc", "old masc").read_bytes()
+                result = subprocess.run(
+                    ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                     "--prefix", str(prefix),
+                     "--base-path", str(workspace(root)), "--no-browser-addon"],
+                    env=unnamed_env(root), capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{program}.exe", result.stderr)
+                self.assertEqual((prefix / "masc").read_bytes(), previous)
+                self.assertFalse((prefix / "masc-tui").exists())
 
     def test_a_missing_browser_addon_program_installs_nothing(self):
         for program in BROWSER_ADDON_PROGRAMS:
@@ -1099,6 +1134,7 @@ class LocalBuildInstall(unittest.TestCase):
                                          "./bin/deployment_preflight_helper.exe",
                                          "./bin/masc_exec_ssh_bootstrap.exe",
                                          "./bin/masc_addon_worker.exe",
+                                         *[f"./bin/{program}.exe" for program in CODEX_WALK_PROGRAMS],
                                          *[f"./bin/{program}.exe" for program in BROWSER_ADDON_PROGRAMS]])
 
     def test_dune_local_checks_mounts_on_both_sides_of_a_symlink(self):

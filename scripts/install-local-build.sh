@@ -84,8 +84,9 @@
 #                                       [--machine-workers]
 #                                       [--print-build-targets]
 #   --prefix        where masc, masc-tui, the browser Add-on programs, the
-#                   machine workers, SSH bootstrap and deployment preflight
-#                   pair go (default ~/.local/bin)
+#                   machine workers, the Codex walk hook and probe, SSH
+#                   bootstrap and deployment preflight pair go
+#                   (default ~/.local/bin)
 #   --from          build and install the commit REF names from the deploy
 #                   worktree <main checkout>/.worktrees/deploy instead of this
 #                   checkout, e.g. `git fetch origin main &&
@@ -98,7 +99,8 @@
 #   --skip-build    install what --build-dir already holds
 #   --build-dir     directory holding main_eio.exe, masc_tui.exe,
 #                   masc_native_addon_launcher.exe, masc_browser_addon_worker.exe,
-#                   masc_addon_worker.exe, deployment_preflight_helper.exe,
+#                   masc_addon_worker.exe, masc_codex_walk_hook.exe,
+#                   masc_codex_walk_probe.exe, deployment_preflight_helper.exe,
 #                   and masc_exec_ssh_bootstrap.exe; with --machine-workers,
 #                   or a machine worker already in the prefix, also
 #                   masc_dos_addon_worker.exe and masc_msx_addon_worker.exe
@@ -143,6 +145,11 @@ browser_addon_programs=(masc_native_addon_launcher masc_browser_addon_worker)
 # an earlier install left them in the prefix.
 machine_workers=false
 machine_worker_programs=(masc_dos_addon_worker masc_msx_addon_worker)
+# The hook Codex starts before a walk's tool call, and the probe the server's
+# measurement of a Codex candidate hands to Codex. The server looks for both
+# beside masc only (Runtime_codex_walk_program), so they are installed with
+# masc, from the same build.
+codex_walk_programs=(masc_codex_walk_hook masc_codex_walk_probe)
 print_build_targets=false
 from_ref=""
 build_dir_given=false
@@ -212,6 +219,9 @@ fi
 build_targets=(./bin/main_eio.exe ./bin/masc_tui.exe
   ./bin/deployment_preflight_helper.exe ./bin/masc_exec_ssh_bootstrap.exe
   ./bin/masc_addon_worker.exe)
+for program in "${codex_walk_programs[@]}"; do
+  build_targets+=("./bin/$program.exe")
+done
 if [ "$browser_addon" = true ]; then
   for program in "${browser_addon_programs[@]}"; do
     build_targets+=("./bin/$program.exe")
@@ -366,6 +376,14 @@ if [ ! -x "$build_dir/masc_addon_worker.exe" ]; then
   echo "install-local-build: missing executable $build_dir/masc_addon_worker.exe; nothing installed" >&2
   exit 1
 fi
+# A masc that finds no hook or probe beside it carries no walk on Codex, so
+# an install without them is not this build's.
+for program in "${codex_walk_programs[@]}"; do
+  if [ ! -x "$build_dir/$program.exe" ]; then
+    echo "install-local-build: missing executable $build_dir/$program.exe; nothing installed" >&2
+    exit 1
+  fi
+done
 if [ "$skip_build" = true ]; then
   build_hint="Build it, or drop --skip-build."
 else
@@ -937,11 +955,14 @@ fi
 install -m 755 "$build_dir/deployment_preflight_helper.exe" "$prefix/masc-deployment-preflight-helper"
 install -m 755 "$build_dir/masc_exec_ssh_bootstrap.exe" "$prefix/masc-exec-ssh-bootstrap"
 install -m 755 "$build_dir/masc_addon_worker.exe" "$prefix/masc-addon-worker"
+for program in "${codex_walk_programs[@]}"; do
+  install -m 755 "$build_dir/$program.exe" "$prefix/${program//_/-}"
+done
 install -m 755 "$repo/scripts/check-runtime-deployment-preflight.sh" "$prefix/masc-check-runtime-deployment-preflight"
 if [ "$browser_addon" = true ]; then
-  echo "installed masc, masc-tui, masc-native-addon-launcher, masc-browser-addon-worker, masc-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix"
+  echo "installed masc, masc-tui, masc-native-addon-launcher, masc-browser-addon-worker, masc-addon-worker, masc-codex-walk-hook, masc-codex-walk-probe, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix"
 else
-  echo "installed masc, masc-tui, masc-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix (no browser Add-on)"
+  echo "installed masc, masc-tui, masc-addon-worker, masc-codex-walk-hook, masc-codex-walk-probe, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix (no browser Add-on)"
 fi
 if [ "$machine_workers" = true ]; then
   echo "installed masc-dos-addon-worker, masc-msx-addon-worker into $prefix"

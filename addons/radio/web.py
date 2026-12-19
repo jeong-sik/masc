@@ -52,7 +52,7 @@ from models import (
     spotify_track_uri,
     video_id,
 )
-from receiver_version import ReceiverWatch
+from receiver_version import ReceiverWatch, site_digest
 from search import TrackSearcher
 from song_rotation import expand
 from spotify_bridge import SpotifySync
@@ -315,6 +315,8 @@ def build_app(
     receiver: ReceiverWatch | None = None,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
+    # A public receiver's page copy is compared with the one this package serves.
+    page = site_digest(site_files()) if receiver is not None else None
     apple_csp_cache: dict[str, object] = {"stamp": None, "csp": CSP}
 
     def current_csp() -> str:
@@ -534,8 +536,8 @@ def build_app(
 
     async def handle_station(request: web.Request) -> web.Response:
         now = float(air.clock())
-        if receiver is not None:
-            receiver.observe(request.headers, now)
+        if receiver is not None and page is not None:
+            receiver.observe(request.headers, now, page=page)
         st = config.station
         tz = st.tz()
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)

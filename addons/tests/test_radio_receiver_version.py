@@ -9,24 +9,28 @@ import sys
 import tempfile
 from types import ModuleType
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import SAMPLE_STATION_TOML
-from receiver_version import (CODE_HEADER, FORWARDS, MODULES_HEADER, SITE_HEADER, ReceiverWatch,
-                              code_digest, loaded_code, package_code, report_headers, site_digest)
+from receiver_version import (CODE_HEADER, FORWARDS, MAX_MODULE_NAME, MODULES_HEADER, SITE_HEADER,
+                              ReceiverWatch, code_digest, loaded_code, package_code, report_headers,
+                              site_digest)
 
 RADIO = Path(__file__).resolve().parents[1] / "radio"
 NOW = 1797210000.0
 
 try:
-    from aiohttp.test_utils import TestClient, TestServer
+    from aiohttp import ClientSession
+    from aiohttp.test_utils import TestClient, TestServer, unused_port
     from air import AirEngine
     from models import LiveConfig
     from public_receiver import SCHEDULE_CHECKED, build_receiver
     from search import TrackSearcher
     from store import RadioStore
     from voice import VoiceSynthesizer
-    from web import build_app, site_files
+    from web import build_app, site_files, start_web_servers
+    import worker as radio_worker
     from worker import RadioWorker
 except ModuleNotFoundError as exc:
     if exc.name != "aiohttp":
@@ -34,8 +38,8 @@ except ModuleNotFoundError as exc:
     TestClient = None
 
 
-def module(file: Path) -> ModuleType:
-    m = ModuleType(file.stem)
+def module(file: Path, name: str | None = None) -> ModuleType:
+    m = ModuleType(name or file.stem)
     m.__file__ = str(file)
     return m
 
@@ -57,7 +61,7 @@ class ReportTests(unittest.TestCase):
             (self.package / f"{name}.py").write_bytes(body)
         (self.release.parent / "protocol.py").write_bytes(b"VERSION = 1\n")
         (self.package / "protocol.py").write_bytes(b"VERSION = 1\n")
-        self.modules = [module(self.release / "public_receiver.py"), module(self.release / "web.py"),
+        self.modules = [module(self.release / "public_receiver.py", "__main__"), module(self.release / "web.py"),
                         module(self.release.parent / "protocol.py"), module(root / "elsewhere.py")]
         self.site = site_digest({"index.html": b"page", "player.js": b"player"})
 
@@ -66,48 +70,59 @@ class ReportTests(unittest.TestCase):
 
     def test_a_release_and_a_package_from_one_commit_agree(self):
         loaded = loaded_code(self.release, self.modules)
+        # The script's own module is named by its file, not "__main__".
         self.assertEqual(sorted(loaded), ["protocol", "public_receiver", "web"])
         self.assertEqual(code_digest(package_code(self.package, loaded)), code_digest(loaded))
 
     def test_fields_compare_the_last_report_with_this_package(self):
-        watch = ReceiverWatch(self.package, site=self.site)
+        watch = ReceiverWatch(self.package)
         self.assertEqual(watch.fields(NOW), {"receiver_site": "unseen", "receiver_code": "unseen"})
-        watch.observe(self.report(), NOW)
+        watch.observe(self.report(), NOW, page=self.site)
         self.assertEqual(watch.fields(NOW + 7.9), {"receiver_site": "same", "receiver_code": "same",
                                                    "receiver_seen_age_s": 7})
-        watch.observe(self.report(site=FORWARDS), NOW)
+        watch.observe(self.report(site=FORWARDS), NOW, page=self.site)
         self.assertEqual(watch.fields(NOW)["receiver_site"], "same")
-        watch.observe(self.report(site=site_digest({"index.html": b"older page"})), NOW)
+        watch.observe(self.report(site=site_digest({"index.html": b"older page"})), NOW, page=self.site)
         self.assertEqual(watch.fields(NOW)["receiver_site"], "different")
 
     def test_a_publish_that_changes_or_removes_a_loaded_module_reads_as_different(self):
-        watch = ReceiverWatch(self.package, site=self.site)
+        watch = ReceiverWatch(self.package)
         (self.package / "air.py").write_bytes(b"clock = 2\n")
-        watch.observe(self.report(), NOW)
+        watch.observe(self.report(), NOW, page=self.site)
         self.assertEqual(watch.fields(NOW)["receiver_code"], "same")
         (self.package / "web.py").write_bytes(b"import protocol\nimport air\n")
-        watch.observe(self.report(), NOW)
+        watch.observe(self.report(), NOW, page=self.site)
         # The same module list reuses the digest taken for it; a new worker
         # process reads its package afresh.
         self.assertEqual(watch.fields(NOW)["receiver_code"], "same")
-        fresh = ReceiverWatch(self.package, site=self.site)
-        fresh.observe(self.report(), NOW)
+        fresh = ReceiverWatch(self.package)
+        fresh.observe(self.report(), NOW, page=self.site)
         self.assertEqual(fresh.fields(NOW)["receiver_code"], "different")
         (self.package / "web.py").unlink()
-        gone = ReceiverWatch(self.package, site=self.site)
-        gone.observe(self.report(), NOW)
+        gone = ReceiverWatch(self.package)
+        gone.observe(self.report(), NOW, page=self.site)
         self.assertEqual(gone.fields(NOW)["receiver_code"], "different")
 
     def test_a_malformed_report_keeps_the_last_one(self):
-        watch = ReceiverWatch(self.package, site=self.site)
+        watch = ReceiverWatch(self.package)
         good = self.report()
-        watch.observe(good, NOW)
+        watch.observe(good, NOW, page=self.site)
         for broken in ({**good, CODE_HEADER: "0" * 63}, {**good, SITE_HEADER: "relay"},
                        {**good, MODULES_HEADER: "web,public_receiver"}, {**good, MODULES_HEADER: "web,web"},
                        {**good, MODULES_HEADER: "../worker"}, {**good, MODULES_HEADER: ""},
+                       {**good, MODULES_HEADER: "a" * (MAX_MODULE_NAME + 1)},
                        {k: v for k, v in good.items() if k != SITE_HEADER}):
-            watch.observe(broken, NOW + 60)
+            watch.observe(broken, NOW + 60, page=self.site)
         self.assertEqual(watch.fields(NOW + 60)["receiver_seen_age_s"], 60)
+
+    def test_an_unreadable_package_keeps_the_last_report_and_never_raises(self):
+        watch = ReceiverWatch(self.package)
+        watch.observe(self.report(), NOW, page=self.site)
+        fewer = [m for m in self.modules if m.__file__ != str(self.release / "web.py")]
+        with patch("receiver_version.package_code", side_effect=OSError("unreadable")), \
+                self.assertLogs("radio.receiver_version", "WARNING"):
+            watch.observe(self.report(modules=fewer), NOW + 30, page=self.site)
+        self.assertEqual(watch.fields(NOW + 30)["receiver_seen_age_s"], 30)
 
 
 @unittest.skipIf(TestClient is None, "aiohttp required")
@@ -133,7 +148,7 @@ class LiveReportTests(unittest.IsolatedAsyncioTestCase):
     async def publish(self, package: Path) -> None:
         """Run the worker side from a package directory, as a publish would."""
         search = TrackSearcher(self.store, allow_youtube=False)
-        self.watch = ReceiverWatch(package, site=site_digest(site_files()))
+        self.watch = ReceiverWatch(package)
         self.worker = RadioWorker(self.store, self.config, search, self.air, receiver=self.watch)
         self.station = TestServer(build_app(self.store, self.config, search, self.air,
                                             allowed_origin="https://radio.example", receiver=self.watch))
@@ -180,6 +195,62 @@ class LiveReportTests(unittest.IsolatedAsyncioTestCase):
         await self.publish(newer)
         await self.listen(serve_site=True)
         self.assertEqual(self.card()["receiver_code"], "different")
+
+
+@unittest.skipIf(TestClient is None, "aiohttp required")
+class StartupWiringTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_worker_hands_one_watch_to_its_card_and_both_web_ports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = radio_worker.build_parser().parse_args([
+                "--state-dir", str(Path(tmp) / "state"), "--no-youtube", "--web-port", "19999", "--mode", "off",
+            ])
+            seen = {}
+            real = radio_worker.RadioWorker
+
+            def make(*a, **kw):
+                seen["card"] = kw.get("receiver")
+                return real(*a, **kw)
+
+            def start(*a, **kw):
+                seen["web"] = kw.get("receiver")
+                raise OSError("stop here")
+
+            fake_web = type("FakeWeb", (), {"start_web_servers": staticmethod(start)})()
+            with patch.dict(sys.modules, {"web": fake_web}), patch("worker.RadioWorker", make), \
+                    self.assertRaises(OSError):
+                await radio_worker.serve(args)
+        self.assertIsInstance(seen["card"], ReceiverWatch)
+        self.assertIs(seen["web"], seen["card"])
+        self.assertEqual(seen["card"].root, RADIO)
+
+    async def test_both_web_ports_record_a_receiver_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            data.mkdir(mode=0o700)
+            (data / "station.toml").write_text(SAMPLE_STATION_TOML, encoding="utf-8")
+            os.chmod(data / "station.toml", 0o600)
+            store = RadioStore(root / "state")
+            self.addCleanup(store.close)
+            config = LiveConfig(data, dynamic_provider=store.list_dynamic_channels)
+            moment = [NOW]
+            air = AirEngine(store, config, VoiceSynthesizer(store.audio_dir), clock=lambda: moment[0])
+            self.addAsyncCleanup(air.shutdown)
+            watch = ReceiverWatch(RADIO)
+            port, local = unused_port(), unused_port()
+            shutdown = await start_web_servers(store, config, TrackSearcher(store, allow_youtube=False), air,
+                                               port=port, origin="https://radio.example", local_port=local,
+                                               receiver=watch)
+            self.addAsyncCleanup(shutdown)
+            report = report_headers(FORWARDS, loaded_code(RADIO, list(sys.modules.values())))
+            async with ClientSession() as session:
+                for at, (listen, host) in enumerate(((port, "radio.example"), (local, f"127.0.0.1:{local}"))):
+                    moment[0] = NOW + at
+                    async with session.get(f"http://127.0.0.1:{listen}/station",
+                                           headers={**report, "Host": host}) as res:
+                        self.assertEqual(res.status, 200)
+                    self.assertEqual(watch.last[0].at, NOW + at)
+            self.assertEqual(watch.fields(NOW + 1)["receiver_code"], "same")
 
 
 if __name__ == "__main__":

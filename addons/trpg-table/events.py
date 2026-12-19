@@ -78,7 +78,8 @@ class SceneNarrated:
 @dataclass(frozen=True, slots=True)
 class Epilogue:
     """The story of how the campaign ended, once the tracks or the party
-    decided its end after round `round_no`."""
+    decided its end. `round_no` is the round it was asked for: the one after
+    the round that decided the end."""
 
     round_no: int
     narration: str

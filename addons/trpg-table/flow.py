@@ -531,9 +531,9 @@ class Flow:
     def advance(self, lines: Lines, target: int, now: float) -> Lines:
         """Ask for the scene of round [target], or once the round before it
         decides the end, for the epilogue. When even the shortest request does
-        not fit the frame the campaign ends: broken, or as decided. A decided
-        end keeps the request on its line, because asking is what counts the
-        round that decided it."""
+        not fit the frame the campaign ends: broken, or as decided. Either end
+        keeps the request on its line, because asking is what counts the round
+        that closed before it."""
         table = self.table_after(lines)
         request_id = f"narrate-{table.campaign_id}-{target}-{table.refusals + 1}"
         requested = e.NarrationRequested(request_id, target, now)
@@ -542,4 +542,5 @@ class Flow:
             return (requested,)
         if asked.decided is not None:
             return (requested, e.Ended(ending_of(asked.decided), now))
-        return (e.Ended(Broken(Cause.NARRATION_REQUEST_UNFIT, "the narration request does not fit the frame"), now),)
+        return (requested,
+                e.Ended(Broken(Cause.NARRATION_REQUEST_UNFIT, "the narration request does not fit the frame"), now))

@@ -18,7 +18,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 
 import events as e  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
-from endings import GoalMissed, StoppedByOperator, Then  # noqa: E402
+from endings import Broken, Cause, GoalMissed, StoppedByOperator, Then  # noqa: E402
 from flow import Flow, Prompts, Refused, SKIPPED, dealt  # noqa: E402
 from narrate import Fits  # noqa: E402
 from projection import rows  # noqa: E402
@@ -547,6 +547,30 @@ class Choices(unittest.TestCase):
     def test_the_operator_ends_a_decided_campaign_as_it_was_decided(self):
         self.idle_until_decided()
         self.assertEqual(self.table.flow.end(7.0), (e.Ended(GoalMissed(), 7.0),))
+
+    def test_a_round_closed_before_a_request_that_does_not_fit_is_counted_before_the_campaign_breaks(self):
+        fitting = [True]
+        table = Harness(Path(self.temp.name) / "tight", KEEPERS, lambda _request: fitting[0])
+        table.open()
+        table.narrate(OPENING)
+        brin = table.declare("brin", 1)
+        fitting[0] = False
+        kiri = table.declare("kiri", 2)
+        assert isinstance(brin, e.Declared) and isinstance(brin.taken, e.Chose)
+        assert isinstance(kiri, e.Declared) and isinstance(kiri.taken, e.Chose)
+        after = table.table()
+        self.assertEqual(after.ended, Broken(Cause.NARRATION_REQUEST_UNFIT,
+                                             "the narration request does not fit the frame"))
+        door, lock = brin.taken.roll.success, kiri.taken.roll.success
+        self.assertEqual([result.round_no for result in after.results], [1])
+        self.assertEqual((after.goal_track, after.danger_track),
+                         ((int(DOOR["gain"]) if door else 0) + (int(LOCK["gain"]) if lock else 0),
+                          (0 if door else int(DOOR["danger"])) + (0 if lock else int(LOCK["danger"]))))
+        full = max_hp(BASIC, SCORES)
+        self.assertEqual({member.seat: member.hp for member in after.characters},
+                         {"brin": full + (0 if door else int(DOOR["hp_delta"])),
+                          "kiri": full + (0 if lock else int(LOCK["hp_delta"]))})
+        self.assertEqual(table.flow.listing(), ())
 
 
 if __name__ == "__main__":

@@ -245,12 +245,19 @@ let resolve_channel_name ~clock ~base_dir ~(app : gateway_app) ~channel_id =
     with
     | Some _ as known -> known
     | None -> (
-      match Slack_rest_client.conversations_info ~clock ~token:app.bot_token ~channel_id () with
+      (* The lookup runs before the event is acknowledged, and Slack sends an
+         event again when no acknowledgement comes in 3 s. It gets the same
+         deadline as the other reads made before the acknowledgement. *)
+      match
+        Slack_rest_client.conversations_info ~clock
+          ~timeout_sec:Server_slack_reaction_turn.read_deadline_sec ~token:app.bot_token
+          ~channel_id ()
+      with
       | Error _ ->
         (* A missing scope, a rate limit, a private channel the bot is not in,
-           or no answer within the client's time limit. None of those is a
-           reason to stop the message: the id keeps standing in, and the next
-           inbound retries. *)
+           or no answer by the deadline. None of those stops a message: the id
+           keeps standing in, and the next inbound retries. A reaction is read
+           under its own deadline, which a late answer can still pass. *)
         None
       | Ok { channel_name = None; _ } -> None
       | Ok { channel_name = Some name; _ } ->

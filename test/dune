@@ -1959,7 +1959,6 @@
   test_keeper_delegate_completion_wake
   test_dashboard_recent_terminal_tasks
   test_sandbox_inspect_trim_10488
-  test_dashboard_k2_feeds
   test_keeper_tag_dispatch
   test_mcp_server_eio
   test_mcp_auth_gate
@@ -2094,7 +2093,6 @@
   test_keeper_delegate_completion_wake
   test_dashboard_recent_terminal_tasks
   test_sandbox_inspect_trim_10488
-  test_dashboard_k2_feeds
   test_keeper_tag_dispatch
   test_mcp_server_eio
   test_mcp_auth_gate

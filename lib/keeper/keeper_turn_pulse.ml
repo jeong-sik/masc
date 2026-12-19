@@ -147,10 +147,14 @@ let record ~base_path ~keeper_name ~at ?cause outcome =
 
 let get ~base_path ~keeper_name = KeyMap.find_opt (base_path, keeper_name) (Atomic.get state)
 
+let window_first_slot ~now =
+  let slots_per_window = window_seconds / slot_seconds in
+  slot_start now - ((slots_per_window - 1) * slot_seconds)
+;;
+
 let turns_in_window ~now (pulse : pulse) =
   let current_slot = slot_start now in
-  let slots_per_window = window_seconds / slot_seconds in
-  let window_start = current_slot - ((slots_per_window - 1) * slot_seconds) in
+  let window_start = window_first_slot ~now in
   List.fold_left
     (fun total (slot : slot) ->
       if slot.starts_at >= window_start && slot.starts_at <= current_slot
@@ -282,12 +286,18 @@ let sample_of_row ~schedule_of_turn json =
 let seed_tail_max_bytes = 4 * 1024 * 1024
 let seed_tail_max_lines = 10_000
 
-type tail_reading =
-  | Log_absent
-  | Reaches_window_start of sample list
-      (** A row older than the window was read; samples newest first. *)
+(* One line of a decision log's tail, as the walk hands it to a reader. *)
+type tail_line =
+  | Unparsable_line  (** Not JSON. *)
+  | Row of { json : Yojson.Safe.t; at : float option }
+      (** [at] is the row's [ts_unix], when it has one. *)
+
+(* A missing log reads as an empty file read whole. *)
+type 'a tail_reading =
+  | Reaches_window_start of 'a list
+      (** A row older than the window was read; items newest first. *)
   | Starts_inside_window of
-      { samples : sample list  (** Newest first. *)
+      { items : 'a list  (** Newest first. *)
       ; oldest_row : float option  (** The oldest row read, of any event. *)
       ; whole_file : bool  (** The read reached the start of the file. *)
       }
@@ -300,10 +310,11 @@ let earliest a b =
 ;;
 
 (* [Error] is a log that exists but could not be read. It says nothing about
-   its turns, so the caller must not turn it into an empty pulse. A row stamped
-   after [now] is dropped: its slot would lie past every hour the TUI draws and
-   would prune the day behind it. *)
-let read_tail ~schedule_of_turn ~now ~window_start path =
+   its turns, so the caller must not turn it into an empty answer. A row
+   stamped after [now] is dropped: its slot would lie past every hour the TUI
+   draws and would prune the day behind it. [item] sees every other line the
+   window holds, newest first, including one that is not JSON or has no time. *)
+let read_tail ~site ~item ~now ~window_start path =
   match
     Keeper_memory_recall.read_file_tail_lines_with_completion
       path
@@ -311,32 +322,32 @@ let read_tail ~schedule_of_turn ~now ~window_start path =
       ~max_lines:seed_tail_max_lines
   with
   | Error exn_class ->
-    Keeper_memory_recall.record_memory_recall_read_error
-      ~site:"keeper_turn_pulse_seed"
-      path
-      exn_class;
+    Keeper_memory_recall.record_memory_recall_read_error ~site path exn_class;
     Error exn_class
   | Ok { lines; completion = _; from_file_start } ->
     (* [lines] runs oldest to newest; walk it newest first. *)
-    let rec collect samples oldest_row = function
+    let keep items line =
+      match item line with
+      | Some value -> value :: items
+      | None -> items
+    in
+    let rec collect items oldest_row = function
         | [] ->
           Starts_inside_window
-            { samples = List.rev samples; oldest_row; whole_file = from_file_start }
+            { items = List.rev items; oldest_row; whole_file = from_file_start }
         | line :: rest ->
           (match Yojson.Safe.from_string line with
-           | exception _ -> collect samples oldest_row rest
+           | exception _ -> collect (keep items Unparsable_line) oldest_row rest
            | json ->
              (match row_time json with
-              | None -> collect samples oldest_row rest
-              | Some at when at > now -> collect samples oldest_row rest
-              | Some at when at < window_start -> Reaches_window_start (List.rev samples)
+              | None -> collect (keep items (Row { json; at = None })) oldest_row rest
+              | Some at when at > now -> collect items oldest_row rest
+              | Some at when at < window_start -> Reaches_window_start (List.rev items)
               | Some at ->
-                let samples =
-                  match sample_of_row ~schedule_of_turn json with
-                  | Some sample -> sample :: samples
-                  | None -> samples
-                in
-                collect samples (earliest oldest_row (Some at)) rest))
+                collect
+                  (keep items (Row { json; at = Some at }))
+                  (earliest oldest_row (Some at))
+                  rest))
     in
     Ok (collect [] None (List.rev lines))
 ;;
@@ -402,36 +413,47 @@ let logged_schedules ~config ~keeper_name ~window_start =
   schedules
 ;;
 
-(* The logs hold every turn since the oldest row read, so the pulse is known
+(* The logs hold every turn since the oldest row read, so a reading is known
    from there; a row older than the window makes it the window start. With no
-   row read it is known from [now], when the server starts recording. *)
-let read_seed ~now ~config ~keeper_name =
+   row read it is known from [now]. *)
+let read_decision_logs ~site ~item ~now ~window_start ~config ~keeper_name =
   let primary_path = Keeper_types_support.keeper_decision_log_path config keeper_name in
+  let read path = read_tail ~site ~item ~now ~window_start path in
+  let known_from oldest_row = Option.value oldest_row ~default:now in
+  (* [newer] were read from the primary log, which begins where the rotated log
+     ends. A rotated log read whole may still follow a [.2] or a deleted log,
+     so its first row is as far back as the reading knows. *)
+  let with_rotated ~newer ~newer_oldest =
+    match read (primary_path ^ ".1") with
+    | Error exn_class -> Error exn_class
+    | Ok (Reaches_window_start older) -> Ok (window_start, newer @ older)
+    | Ok (Starts_inside_window { items = older; oldest_row; whole_file = _ }) ->
+      Ok (known_from (earliest oldest_row newer_oldest), newer @ older)
+  in
+  match read primary_path with
+  | Error exn_class -> Error exn_class
+  | Ok (Reaches_window_start items) -> Ok (window_start, items)
+  | Ok (Starts_inside_window { items; oldest_row; whole_file = false }) ->
+    Ok (known_from oldest_row, items)
+  | Ok (Starts_inside_window { items; oldest_row; whole_file = true }) ->
+    with_rotated ~newer:items ~newer_oldest:oldest_row
+;;
+
+let read_seed ~now ~config ~keeper_name =
   let window_start = now -. float_of_int window_seconds in
   (* The turn log is read only for a scheduled decision that needs input evidence. *)
   let schedules = lazy (logged_schedules ~config ~keeper_name ~window_start) in
   let schedule_of_turn turn_ref = Hashtbl.find_opt (Lazy.force schedules) turn_ref in
-  let read path = read_tail ~schedule_of_turn ~now ~window_start path in
-  let known_from oldest_row = Option.value oldest_row ~default:now in
-  (* [newer] were read from the primary log, which begins where the rotated log
-     ends. A rotated log read whole may still follow a [.2] or a deleted log,
-     so its first row is as far back as the seed knows. *)
-  let with_rotated ~newer ~newer_oldest =
-    match read (primary_path ^ ".1") with
-    | Error _ -> None
-    | Ok Log_absent -> Some (known_from newer_oldest, newer)
-    | Ok (Reaches_window_start older) -> Some (window_start, newer @ older)
-    | Ok (Starts_inside_window { samples = older; oldest_row; whole_file = _ }) ->
-      Some (known_from (earliest oldest_row newer_oldest), newer @ older)
+  let item = function
+    | Unparsable_line | Row { at = None; _ } -> None
+    | Row { json; at = Some _ } -> sample_of_row ~schedule_of_turn json
   in
-  match read primary_path with
-  | Error _ -> None
-  | Ok Log_absent -> with_rotated ~newer:[] ~newer_oldest:None
-  | Ok (Reaches_window_start samples) -> Some (window_start, samples)
-  | Ok (Starts_inside_window { samples; oldest_row; whole_file = false }) ->
-    Some (known_from oldest_row, samples)
-  | Ok (Starts_inside_window { samples; oldest_row; whole_file = true }) ->
-    with_rotated ~newer:samples ~newer_oldest:oldest_row
+  match
+    read_decision_logs ~site:"keeper_turn_pulse_seed" ~item ~now ~window_start ~config
+      ~keeper_name
+  with
+  | Ok reading -> Some reading
+  | Error (_ : Keeper_memory_recall_exn_class.t) -> None
 ;;
 
 let seed_from_decision_log ?(now = Time_compat.now ()) ~config ~keeper_name () =

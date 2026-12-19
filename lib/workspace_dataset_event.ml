@@ -297,31 +297,29 @@ let about = function
        Keeper_event_topic.of_keeper_name keeper_name
      | `Workspace | `Artifact _ -> Some Sse_about.Workspace)
 
-let attempt ~broadcast fields dataset =
+let broadcast_dataset ~broadcast fields dataset =
+  Option.iter
+    (fun about ->
+      broadcast ~about
+        (`Assoc
+          ([ "type", `String event_type; "dataset", `String (dataset_name dataset) ]
+           @ keeper_field dataset @ fields
+           @ [ "ts_unix", `Float (Time_compat.now ()) ])))
+    (about dataset)
+
+let report_failure dataset exn =
   let name = dataset_name dataset in
-  match
-    Option.iter
-      (fun about ->
-        broadcast ~about
-          (`Assoc
-            ([ "type", `String event_type; "dataset", `String name ]
-             @ keeper_field dataset @ fields
-             @ [ "ts_unix", `Float (Time_compat.now ()) ])))
-      (about dataset)
-  with
-  | () -> Ok ()
-  | exception exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string SseBroadcastFailures)
-      ~labels:[ "site", event_type ^ ":" ^ name ]
-      ();
-    Log.Keeper.warn "workspace_dataset_event: %s %s failed: %s" event_type name
-      (Printexc.to_string exn);
-    Error exn
+  Otel_metric_store.inc_counter
+    Keeper_metrics.(to_string SseBroadcastFailures)
+    ~labels:[ "site", event_type ^ ":" ^ name ]
+    ();
+  Log.Keeper.warn "workspace_dataset_event: %s %s failed: %s" event_type name
+    (Printexc.to_string exn)
 
 let send ~broadcast fields dataset =
-  match attempt ~broadcast fields dataset with
-  | Ok () | Error _ -> ()
+  match broadcast_dataset ~broadcast fields dataset with
+  | () -> ()
+  | exception exn -> report_failure dataset exn
 
 let to_observers ~about json = Sse.broadcast_to ~about Sse.Observers json
 
@@ -336,9 +334,13 @@ let announce_dashboard_observation ~scope topic =
   announce (Dashboard_observation { topic; scope })
 
 let try_announce_dashboard_observation ~scope topic =
-  match attempt ~broadcast:to_observers [] (Dashboard_observation { topic; scope }) with
-  | Error (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | (Ok () | Error _) as sent -> sent
+  let dataset = Dashboard_observation { topic; scope } in
+  match broadcast_dataset ~broadcast:to_observers [] dataset with
+  | () -> Ok ()
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    report_failure dataset exn;
+    Error exn
 
 let announce_lane_addon ~instance_id ~visibility =
   announce_with_fields [ "visibility", visibility ] (Lane_addons { instance_id })

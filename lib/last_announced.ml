@@ -18,4 +18,8 @@ let offer t value ~announce =
      | Ok () ->
        t.last <- Some value;
        Announced
-     | Error exn -> Not_sent exn)
+     | Error exn ->
+       (* A reader may read the value whose notice did not go out, so no
+          value is the last one until a notice goes out again. *)
+       t.last <- None;
+       Not_sent exn)

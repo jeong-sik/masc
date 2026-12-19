@@ -196,9 +196,9 @@ val try_announce_dashboard_observation :
   Sse_event.Types.dashboard_observation_topic -> (unit, exn) result
 (** {!announce_dashboard_observation} that says whether the event went out.
     An exception from [Sse.broadcast_to] is counted and logged as there, then
-    returned as [Error]; a [Cancelled] is raised again. For a caller that keeps
-    the last value it announced and moves it only when the announcement went
-    out ({!Last_announced}). *)
+    returned as [Error]. A [Cancelled] is raised again, and is neither counted
+    nor logged. For a caller that keeps the last value it announced
+    ({!Last_announced}). *)
 
 val announce_lane_addon : instance_id:string -> visibility:Yojson.Safe.t -> unit
 (** Announce an open Add-on with its durable reader visibility. Live and replay

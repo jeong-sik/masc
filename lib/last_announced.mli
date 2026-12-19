@@ -12,8 +12,9 @@ type outcome =
       (** The value differs and its notice went out; it is the last value now. *)
   | Unchanged  (** The value equals the last one; nothing is sent. *)
   | Not_sent of exn
-      (** The value differs and [announce] failed. The last value stays, so
-          the next offer of this value announces again. *)
+      (** The value differs and [announce] failed. A reader may read the value
+          all the same, so there is no last value now: the next offer
+          announces, whatever its value. *)
 
 val offer : 'a t -> 'a -> announce:(unit -> (unit, exn) result) -> outcome
 (** Calls [announce] when the value differs from the last one. One fiber

@@ -597,8 +597,9 @@ let test_a_shell_that_says_nothing_new_is_not_announced () =
               (Eio.Stream.length announced))))))
 ;;
 
-(* A notice that does not go out leaves the last value, so the next offer of
-   the same value announces it (RFC a-notice-names-the-read-that-changed §3.7). *)
+(* A notice that does not go out leaves no last value: a reader may read the
+   value all the same, so the next offer announces whatever its value (RFC
+   a-notice-names-the-read-that-changed §3.7). *)
 let test_a_notice_that_does_not_go_out_is_sent_again () =
   let last = Last_announced.create ~equal:Int.equal () in
   let refuse = ref true and sent = ref [] in
@@ -613,7 +614,11 @@ let test_a_notice_that_does_not_go_out_is_sent_again () =
   check string "the first notice fails" "not sent" (outcome (offer 1));
   check string "the same value goes out on the next offer" "announced" (outcome (offer 1));
   check string "then it is the last value" "unchanged" (outcome (offer 1));
-  check (list int) "one notice went out" [ 1 ] !sent
+  refuse := true;
+  check string "the notice for a new value fails" "not sent" (outcome (offer 2));
+  check string "going back to the announced value announces it" "announced"
+    (outcome (offer 1));
+  check (list int) "the notices that went out" [ 1; 1 ] !sent
 ;;
 
 let () = run "dashboard snapshot sources" ["production input", [

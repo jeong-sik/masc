@@ -120,6 +120,7 @@ function toGqlRuntime(
     provider: String(r.provider ?? ''),
     providerId: String(r.providerId ?? r.provider_id ?? r.provider ?? ''),
     model: String(r.model ?? ''),
+    modelTableId: String(r.modelTableId ?? r.model_table_id ?? r.model ?? ''),
     effectiveMaxContext: Number(r.effectiveMaxContext ?? r.effective_max_context ?? 128_000),
     maxContextSource: String(r.maxContextSource ?? r.max_context_source ?? 'capability'),
     maxOutputTokens: r.maxOutputTokens ?? r.max_output_tokens ?? null,

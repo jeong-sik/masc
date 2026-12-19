@@ -143,7 +143,11 @@ type value_state =
   제목은 지금처럼 `entity_title` 로 따로 보낸다. 칸의 이름·entity·제목·묶음은 `entity_meta option` 하나로 묶어, 있거나 다 없다.
   JSON 은 `"entity": {"kind": "binding", "provider": …, "model": …}` 꼴이다. GraphQL `entityGroup` 은 쓰는 곳이 없어 지운다.
   TUI 의 `Wire_config.entity_group_of_string`(앞머리 잘라 읽기, `Group_custom` 남은 자리)도 같이 바꾼다. 모르는 `kind` 는 디코드 오류다.
-- 대시보드: 모델 한 줄(프로바이더, 컨텍스트, 능력 칩, 쓰는 곳). 「쓰는 모델 / 전체」로 거른다. 줄을 누르면 서랍에서 고치고, 선택 키는 「옵션 추가」로 꺼낸다.
+- 서버: runtime 하나가 어느 `[models.X]` 표에서 왔는지 `model_table_id` 로 보낸다. `efforts` 는 `glm-5` 를 `glm-5-low`·`glm-5-high` 로 펼치므로 runtime id 에서 모델을 거꾸로 읽을 수 없다.
+- 서버: 바인딩 칸의 entity 도 그 모델이 나온 표를 `model_table` 로 보낸다. `[zai.glm-5-low]` 표는 `glm-5` 줄에 선다. runtime 설정을 못 읽으면 `null` 이고, 그 칸은 제 키 이름의 줄에 선다.
+  모델은 펼친 뒤에도 자기 표의 키를 들고 있다. 바인딩이 펼친 id 에 어떻게 닿든(바인딩의 efforts, 모델 세트 항목, 펼친 id 를 적은 항목) 같은 표로 간다.
+- 대시보드: 모델 한 줄(프로바이더, 컨텍스트, 능력 칩, 쓰는 곳). 「쓰거나 바꾼 모델 / 전체」로 거른다. 바꾼 모델은 쓰지 않아도 보인다. 줄을 누르면 서랍에서 고치고, 선택 키는 「옵션 추가」로 꺼낸다.
+  runtime 문서를 못 읽으면 쓰는 곳을 모르는 것이지 안 쓰는 것이 아니다. 거르개를 숨기고 모든 모델을 이유와 함께 보인다.
   능력 칩은 서버가 준 값으로만 그린다. `imageCapability` 의 키 끝 비교를 지운다.
 
 ### 3.4 단위와 그림 (서버·대시보드, 층 4)

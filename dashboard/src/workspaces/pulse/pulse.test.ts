@@ -183,6 +183,7 @@ function resolvedFor(accounts: RuntimeAccountsPayload): RuntimeResolvedPayload {
       provider: scope.providers[0]?.display_name ?? id,
       provider_id: scope.providers[0]?.id ?? id,
       model: 'fixture-model',
+      model_table_id: 'fixture-model',
       effective_max_context: 200_000,
       max_context_source: 'capability',
       max_output_tokens: null,

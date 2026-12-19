@@ -65,9 +65,10 @@
 
 /* A control under the save bar counts as out of view, so focus scrolls it
    above the bar (WCAG 2.2 SC 2.4.11). The bar sits in the main scroller; the
-   padding is the bar's height and a gap. */
+   room is the bar's height and a gap. A sticky drawer ends above it too. */
 .ap-main:has(.set-save-bar) {
-  scroll-padding-bottom: 4.5rem;
+  --set-save-bar-room: 4.5rem;
+  scroll-padding-bottom: var(--set-save-bar-room);
 }
 
 /* The save bar stays at the bottom of the inspector while edits are unsaved. */

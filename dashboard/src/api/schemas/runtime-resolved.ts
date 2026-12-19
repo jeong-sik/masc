@@ -134,6 +134,8 @@ const RuntimeResolutionSchema = object({
   provider: string(),
   provider_id: string(),
   model: string(),
+  // The [models.<id>] table the runtime's model comes from, before efforts expand it.
+  model_table_id: string(),
   effective_max_context: number(),
   max_context_source: MaxContextSourceSchema,
   api_max_concurrent: optional(nullable(number())),

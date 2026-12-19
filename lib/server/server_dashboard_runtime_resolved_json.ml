@@ -190,6 +190,7 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
          while Codex consults the client's model/effort advertisement.
          Actual client results remain the execution evidence. Surfacing
          admitted effort belongs to the detail view. *)
+    ; "model_table_id", `String view.Runtime_resolved_view.model_table_id
     ; ( "declared_reasoning_effort"
       , match view.Runtime_resolved_view.declared_reasoning_effort with
         | Some effort -> `String effort

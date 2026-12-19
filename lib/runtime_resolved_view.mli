@@ -15,6 +15,10 @@ type runtime =
   ; provider : string
   ; provider_id : string
   ; model : string
+  ; model_table_id : string
+        (** The [[models.<id>]] table this runtime's model comes from,
+            before [efforts] expand it. A settings screen puts the runtime
+            under that model by this. *)
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; is_local : bool

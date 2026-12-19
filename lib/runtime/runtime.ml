@@ -3599,7 +3599,7 @@ let api_concurrency_tables source (peers : t list) =
   let table_for (rt : t) =
     let provider_id = rt.binding.provider_id in
     let is_source (model_id, table) =
-      match Runtime_toml_bindings.parse_binding_fields provider_id model_id table with
+      match Runtime_toml_bindings.parse_binding_fields ~table_key:(Some model_id) provider_id model_id table with
       | Error _ -> false
       | Ok bindings ->
         List.exists (fun binding -> String.equal (Runtime_schema.binding_key binding) rt.id)

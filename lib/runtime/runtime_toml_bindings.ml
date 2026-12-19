@@ -143,7 +143,7 @@ let parse_effort_list ~(path : string) ~(key : string) (raw_values : string list
     loop [] [] raw_values
 ;;
 
-let parse_binding_fields (provider_id : string) (model_id : string) (tbl : Otoml.t)
+let parse_binding_fields ~(table_key : string option) (provider_id : string) (model_id : string) (tbl : Otoml.t)
   : (Runtime_schema.binding list, parse_error list) result
   =
   let path = Printf.sprintf "%s.%s" provider_id model_id in
@@ -391,6 +391,7 @@ let parse_binding_fields (provider_id : string) (model_id : string) (tbl : Otoml
   let base_binding : Runtime_schema.binding =
     { Runtime_schema.provider_id
     ; model_id
+    ; table_key
     ; enabled
     ; is_default
     ; wizard_default
@@ -440,7 +441,7 @@ let parse_provider_table (provider_id : string) (tbl : Otoml.t)
          (fun (model_id, sub) ->
             let path = Printf.sprintf "%s.%s" provider_id model_id in
             if is_toml_table sub
-            then parse_binding_fields provider_id model_id sub
+            then parse_binding_fields ~table_key:(Some model_id) provider_id model_id sub
             else
               Error
                 (error
@@ -636,7 +637,8 @@ let parse_bindings ~(declared_models : string list) (toml : Otoml.t)
             Result.map List.concat
               (partition_results
                  (List.map
-                    (fun model_id -> parse_binding_fields provider_id model_id (Otoml.TomlTable []))
+                    (fun model_id ->
+                       parse_binding_fields ~table_key:None provider_id model_id (Otoml.TomlTable []))
                     missing))))
     | Some _ -> Ok [] (* parse_providers reports the malformed provider. *)
   in

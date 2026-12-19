@@ -30,6 +30,7 @@ const runtimeResolvedRuntimeFragment = graphql`
     provider
     providerId
     model
+    modelTableId
     effectiveMaxContext
     maxContextSource
     maxOutputTokens
@@ -376,6 +377,7 @@ function mapRuntimeResolution(
     provider: raw.provider,
     provider_id: raw.providerId,
     model: raw.model,
+    model_table_id: raw.modelTableId,
     effective_max_context: requireFiniteNumber(raw.effectiveMaxContext, 'effectiveMaxContext'),
     max_context_source: mapMaxContextSource(raw.maxContextSource),
     api_max_concurrent: admission ? admission.declared_max : null,

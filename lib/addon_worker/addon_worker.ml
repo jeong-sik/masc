@@ -1,5 +1,5 @@
 module S = Mcp_protocol.Mcp_types
-module Server = Mcp_protocol_eio.Server
+module Stdio_server = Mcp_protocol_eio.Generic_server.Make (Mcp_protocol_eio.Stdio_transport)
 
 type source = {
   source_id : string;
@@ -8,7 +8,6 @@ type source = {
   complete : bool;
   detail : string option;
   observations : (string * Yojson.Safe.t) list list;
-  snapshot_evidence : Yojson.Safe.t option;
 }
 
 let ( let* ) = Result.bind
@@ -92,11 +91,7 @@ let sources_of_json = function
       let* complete = boolean "complete" (field fields "complete") in
       let* detail = optional "detail" (field fields "detail") in
       let* observations = all (object_value "observation") observations in
-      let* snapshot_evidence = match field fields "snapshot_evidence" with
-        | `Null -> Ok None
-        | (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `String _) as item ->
-          Result.map Option.some (evidence_item item) in
-      Ok { source_id; incarnation; cursor; complete; detail; observations; snapshot_evidence }) items
+      Ok { source_id; incarnation; cursor; complete; detail; observations }) items
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
     Error "sources must be an array"
 
@@ -149,14 +144,15 @@ let stable_id parts =
 
 let source_keys = [ "source_id"; "incarnation"; "source_event_id" ]
 
-let row ?(more_evidence = []) source observation ~lane ~subject ~title ~fields =
+let row source observation ~lane ~subject ~title ~fields =
   let* event_id = nonempty "observation.id" (field observation "id") in
   let* id = stable_id [ source.source_id; source.incarnation; event_id ] in
   let* observed_at = number "observed_at" (field observation "observed_at") in
   let* actor = optional "actor" (field observation "actor") in
   let* evidence = evidence (field observation "evidence") in
-  if List.exists (fun (key, _) -> List.mem key source_keys) fields then
-    Error "row fields must not replace source_id, incarnation or source_event_id"
+  let keys = source_keys @ List.map fst fields in
+  if List.length (List.sort_uniq String.compare keys) <> List.length keys then
+    Error "row fields must have distinct names other than source_id, incarnation and source_event_id"
   else
     Ok (`Assoc [
       "id", `String id; "lane_id", `String lane; "kind", `String "event"; "title", `String title;
@@ -165,7 +161,7 @@ let row ?(more_evidence = []) source observation ~lane ~subject ~title ~fields =
       "fields", `Assoc (("source_id", `String source.source_id)
                         :: ("incarnation", `String source.incarnation)
                         :: ("source_event_id", `String event_id) :: fields);
-      "evidence", `List (evidence @ more_evidence); "related_ids", `List [] ])
+      "evidence", `List evidence; "related_ids", `List [] ])
 
 let typed name = `Assoc [ "type", `String name ]
 let nullable_string = `Assoc [ "type", `List [ `String "string"; `String "null" ] ]
@@ -202,7 +198,7 @@ let input_schema =
   closed [ "binding", typed "object"; "sources", array (typed "object") ] [ "binding"; "sources" ]
 
 type observe =
-  Server.context -> binding:(string * Yojson.Safe.t) list -> source list -> (Yojson.Safe.t, string) result
+  Mcp_protocol_eio.Handler.context -> binding:(string * Yojson.Safe.t) list -> source list -> (Yojson.Safe.t, string) result
 
 let text_result ?structured ~is_error text : S.tool_result =
   { content = [ S.TextContent { type_ = "text"; text; annotations = None } ];
@@ -210,13 +206,11 @@ let text_result ?structured ~is_error text : S.tool_result =
 
 let non_finite = "JSON data must contain only finite numbers"
 
-(* An argument that is not an object is a malformed call and goes back as a
-   JSON-RPC error; everything the worker reads inside it goes back as an
-   error result, as addons/protocol.py answers. *)
+(* Every refusal goes back as an error result whose text is the reason. *)
 let call (observe : observe) context arguments =
   match arguments with
   | None | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
-    Error "arguments must be an object"
+    Ok (text_result ~is_error:true "arguments must be an object")
   | Some (`Assoc fields as arguments) ->
     let answer =
       if not (finite arguments) then Error non_finite
@@ -243,5 +237,14 @@ let server ~name ~version ~description ~samples observe =
       annotations = Some { title = None; read_only_hint = Some (not samples);
                            destructive_hint = Some false; idempotent_hint = Some (not samples);
                            open_world_hint = Some samples } } in
-  Server.create ~name ~version ()
-  |> Server.add_tool tool (fun context _name arguments -> contained observe context arguments)
+  Stdio_server.create ~name ~version ()
+  |> Stdio_server.add_tool tool (fun context _name arguments -> contained observe context arguments)
+
+type server = Stdio_server.t
+
+(* No clock: with one, the server gives every request to the host, a
+   sampling call included, 60 seconds. The host owns cancellation and keeps
+   the outcome of a model call it finished, so the worker waits for it. *)
+let run server ~max_message_bytes ~stdin ~stdout =
+  Stdio_server.run server
+    ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin ~stdout ~max_size:max_message_bytes ()) ()

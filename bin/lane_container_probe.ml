@@ -48,13 +48,15 @@ let manifest_path root = Filename.concat root (package_dir ^ "/lane.toml")
 let package root = Lane_addon_manifest.load ~path:(manifest_path root)
   |> Result.map_error Lane_addon_manifest.error_to_string |> require
 
+(* Where the image keeps the worker (test/fixtures/lane-addons/sampling-probe/Dockerfile). *)
+let worker_in_image = "/usr/local/bin/addon-sampling-probe-worker"
 let installation_name = "probe"
 let actual_model = "synthetic-probe-model"
 let answer_text = "Synthetic probe answer retains the shared input."
 let task = "Compare the retained inputs"
 let limit = 37
 
-let run ~repo_root ~output_dir ~head_sha =
+let run ~repo_root ~output_dir ~head_sha ~worker_binary =
   Fs_compat.mkdir_p output_dir;
   let last_snapshot = ref `Null and cleanup_receipt = ref `Null in
   let http_receipts = ref [] and container_receipts = ref [] in
@@ -119,6 +121,9 @@ let run ~repo_root ~output_dir ~head_sha =
       ignore (command ["git";"-C";repo_root;"diff";"--exit-code";"HEAD";"--"]);
       let untracked = command (["git";"-C";repo_root;"ls-files";"--others";"--exclude-standard";"--"] @ worker_sources) in
       ensure (String.trim untracked="") "untracked worker source files prevent exact-head qualification";
+      (* The workflow built this binary from the checked head and put it in
+         the image; the container must run exactly these bytes. *)
+      let worker_sha = Store.digest (In_channel.with_open_bin worker_binary In_channel.input_all) in
       summary := ["embedded_head_sha",`String compiled_sha;"mounted_head_sha",`String mounted_sha;
         "qualification_control_timeout_s",`Float control_timeout_s;
         "docker_server_version",`String daemon_version];
@@ -276,6 +281,9 @@ let run ~repo_root ~output_dir ~head_sha =
             ensure (text "User" container_config="65534:65534") "container is not the declared unprivileged image user";
             ensure (member "Env" container_config=(member "Config" image_record |> member "Env")) "host environment was injected into the worker";
             ensure (text "Image" data=text "Id" image_record) "container image differs from the qualified built image";
+            let running_sha = docker ["container";"exec";container;"sha256sum";worker_in_image]
+              |> String.split_on_char ' ' |> List.hd in
+            ensure (running_sha=worker_sha) "the worker in the container differs from the exact-head build";
             let int64 key = match member key host with
               | `Int value -> Int64.of_int value | `Intlit value -> Int64.of_string value
               | _ -> failwith ("Docker resource field is not an integer: " ^ key) in
@@ -294,6 +302,7 @@ let run ~repo_root ~output_dir ~head_sha =
             container_receipts := `Assoc ["instance_id",`String id;"container_id",`String container;
               "installation_id",member "configuration" instance |> member "id";
               "image",`String (container_spec qualified).image;"image_id",member "Image" data;
+              "worker_sha256",`String running_sha;
               "network",`String "none";"readonly_rootfs",`Bool true;"cap_drop",member "CapDrop" host;
               "security_options",member "SecurityOpt" host;"user",member "User" container_config;
               "nano_cpus",member "NanoCpus" host;"memory",member "Memory" host;
@@ -408,11 +417,13 @@ let run ~repo_root ~output_dir ~head_sha =
   | exn -> record "failed" (`String (Printexc.to_string exn)); raise exn
 
 let () =
-  let repo_root = ref "" and output_dir = ref "" and head_sha = ref "" in
+  let repo_root = ref "" and output_dir = ref "" and head_sha = ref "" and worker_binary = ref "" in
   Arg.parse ["--repo-root",Arg.Set_string repo_root,"Source checkout whose test package image is qualified";
     "--output-dir",Arg.Set_string output_dir,"Qualification evidence directory";
-    "--head-sha",Arg.Set_string head_sha,"Exact source and embedded binary commit"]
+    "--head-sha",Arg.Set_string head_sha,"Exact source and embedded binary commit";
+    "--worker-binary",Arg.Set_string worker_binary,"The worker binary the workflow built and put in the image"]
     (fun argument -> raise (Arg.Bad ("unexpected argument: " ^ argument))) "lane_container_probe";
-  ensure (!repo_root<>"" && !output_dir<>"" && String.length !head_sha=40)
-    "--repo-root, --output-dir and a full --head-sha are required";
+  ensure (!repo_root<>"" && !output_dir<>"" && String.length !head_sha=40 && !worker_binary<>"")
+    "--repo-root, --output-dir, a full --head-sha and --worker-binary are required";
   run ~repo_root:(Unix.realpath !repo_root) ~output_dir:!output_dir ~head_sha:!head_sha
+    ~worker_binary:!worker_binary

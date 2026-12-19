@@ -659,6 +659,7 @@ jobs:
           (cd "$PROBE_OUT" && sha256sum --check SHA256SUMS)
           opam exec -- "$PROBE_OUT/lane_container_probe.exe" \
             --repo-root "$GITHUB_WORKSPACE" --head-sha "$GITHUB_SHA" \
+            --worker-binary "$PROBE_OUT/addon_sampling_probe_worker.exe" \
             --output-dir "$PROBE_OUT/evidence" \
             2>&1 | tee "$PROBE_OUT/qualification.log"
       - name: Record attempt outcome even on failure

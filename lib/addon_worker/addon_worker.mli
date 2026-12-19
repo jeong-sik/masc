@@ -14,15 +14,12 @@ type source = private {
   complete : bool;
   detail : string option;
   observations : (string * Yojson.Safe.t) list list;
-  snapshot_evidence : Yojson.Safe.t option;
-      (** The host's own copy of a file source, as [{uri, sha256}]. *)
 }
 
 val sources_of_json : Yojson.Safe.t -> (source list, string) result
 (** Every source names a nonempty [source_id] and [incarnation], a
     [complete] flag and an array of observation objects. [cursor] and
-    [detail] are nonempty strings or null; [snapshot_evidence] is null or
-    one evidence item. *)
+    [detail] are nonempty strings or null. *)
 
 val coverage : source -> Yojson.Safe.t
 (** What this worker read of the source, as the host's output schema asks. *)
@@ -34,7 +31,6 @@ val stable_id : string list -> (string, string) result
     not valid UTF-8 is an error. *)
 
 val row :
-  ?more_evidence:Yojson.Safe.t list ->
   source ->
   (string * Yojson.Safe.t) list ->
   lane:string ->
@@ -45,19 +41,23 @@ val row :
 (** One event row for one observation. The observation must carry a
     nonempty [id], a finite [observed_at], an optional [actor] and an
     [evidence] array of [{uri, sha256}]. The row's fields start with the
-    source, its incarnation and the observation id, then [fields].
-    [more_evidence] follows the observation's own evidence. *)
+    source, its incarnation and the observation id, then [fields], whose
+    names must be distinct and other than those three. For a file source
+    the host already put its own copy first in every observation's
+    evidence, so the row cites it. *)
 
 val input_schema : Yojson.Safe.t
 val output_schema : Yojson.Safe.t
 
 type observe =
-  Mcp_protocol_eio.Server.context ->
+  Mcp_protocol_eio.Handler.context ->
   binding:(string * Yojson.Safe.t) list ->
   source list ->
   (Yojson.Safe.t, string) result
 (** [Ok output] goes back as the tool's structured content and as its text.
     [Error reason] goes back as an error result whose text is the reason. *)
+
+type server
 
 val server :
   name:string ->
@@ -65,9 +65,16 @@ val server :
   description:string ->
   samples:bool ->
   observe ->
-  Mcp_protocol_eio.Server.t
+  server
 (** A server with [lane_observe] only. [samples] says whether [observe]
     asks the host's model through [context.request_sampling]; it sets the
     tool's read-only, idempotent and open-world hints. An exception raised
     inside [observe] becomes an error result that names it, so the worker
     keeps serving; cancellation still unwinds. *)
+
+val run :
+  server -> max_message_bytes:int -> stdin:_ Eio.Flow.source -> stdout:_ Eio.Flow.sink -> unit
+(** Serve over stdio until the host closes it. [max_message_bytes] bounds
+    one line from the host; give it the manifest's [max_reply_bytes], the
+    envelope the host keeps for sources and model answers. A sampling call
+    waits as long as the host takes: the host owns cancellation. *)

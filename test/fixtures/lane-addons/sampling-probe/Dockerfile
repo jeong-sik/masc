@@ -4,4 +4,4 @@ FROM ubuntu:24.04
 COPY addon_sampling_probe_worker.exe /usr/local/bin/addon-sampling-probe-worker
 WORKDIR /addon
 USER 65534:65534
-CMD ["addon-sampling-probe-worker"]
+CMD ["addon-sampling-probe-worker", "--max-message-bytes", "4194304"]

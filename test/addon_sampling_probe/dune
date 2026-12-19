@@ -10,4 +10,4 @@
 (executable
  (name addon_sampling_probe_worker)
  (modules addon_sampling_probe_worker)
- (libraries addon_sampling_probe eio eio_main mcp_protocol.eio))
+ (libraries addon_sampling_probe eio eio_main masc.addon_worker))

@@ -28,12 +28,17 @@ let request ~prompt ~instructions ~max_tokens ~temperature (source : Addon_worke
     include_context = Some Sampling.None_; max_tokens; temperature; model_preferences = None;
     stop_sequences = None; metadata = None; tools = None; tool_choice = None; _meta = None }
 
+(* The host retains the request and its outcome and names both in [_meta].
+   An answer without them is not one the host vouches for. *)
 let host_evidence (answer : Sampling.create_message_result) =
   match answer._meta with
-  | Some (`Assoc meta) -> Option.value (List.assoc_opt "masc.lane_sampling" meta) ~default:`Null
-  | Some _ | None -> `Null
+  | Some (`Assoc meta) ->
+    (match List.assoc_opt "masc.lane_sampling" meta with
+     | Some (`Assoc _ as references) -> Ok references
+     | Some _ | None -> Error "the host answer names no retained model evidence")
+  | Some _ | None -> Error "the host answer names no retained model evidence"
 
-let observe (context : Mcp_protocol_eio.Server.context) ~binding sources =
+let observe (context : Mcp_protocol_eio.Handler.context) ~binding sources =
   let* prompt = text binding "prompt" in
   let* instructions = text binding "instructions" in
   let* max_tokens = max_tokens binding in
@@ -50,12 +55,12 @@ let observe (context : Mcp_protocol_eio.Server.context) ~binding sources =
       let* answer_text = match answer.content with
         | Text { text; _ } -> Ok text
         | Image _ -> Error "the host model answered without text" in
+      let* model_evidence = host_evidence answer in
       let* row =
-        Addon_worker.row source observation ~more_evidence:(Option.to_list source.snapshot_evidence)
-          ~lane:"probe/computation" ~subject:source.source_id
+        Addon_worker.row source observation ~lane:"probe/computation" ~subject:source.source_id
           ~title:"Sampling probe"
           ~fields:[ "text", `String answer_text; "model", `String answer.model;
-                    "model_evidence", host_evidence answer ] in
+                    "model_evidence", model_evidence ] in
       Ok (`Assoc [ "rows", `List [ row ]; "coverage", coverage ])
 
 let server () =

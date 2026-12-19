@@ -127,7 +127,7 @@ related: ["a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent", 
 - 공용 앱으로 Slack 을 쓰던 서버는 이 변경 뒤 Slack 에 닿지 않는다. Keeper 마다 Slack 앱을 깔고 앱 파일을 저장해야 한다(`docs/guides/slack-keeper-app.ko.md`).
 - `<base>/.masc/connectors/slack/` 아래의 `shared_credentials.toml`, Slack 연결 행 파일, `direct_messages.json` 은 읽지 않는다. masc 는 지우지 않는다. 운영자가 지운다.
 - `binding_audit.jsonl` 도 같은 폴더에 남는다.
-- 공용 앱으로 받은 손님 대기열 줄(`slack-guests/inbox.jsonl`)이 있는 Keeper 는 그 대기열을 열지 못한다. 공용 앱으로 시작한 fork 기록(`keeper-forks.sqlite3`)도 읽지 못한다. 옛 형식을 읽는 코드는 만들지 않으므로, 업그레이드 전에 운영자가 그 파일을 비운다.
+- 공용 앱으로 받은 손님 대기열 줄(`slack-guests/inbox.jsonl`)이 있는 Keeper 는 그 대기열을 열지 못한다. 공용 앱으로 시작한 fork 기록(`keeper-forks.sqlite3`)도 그 Keeper 에서 읽지 못한다. 옛 형식을 읽는 코드는 만들지 않으므로, 업그레이드 전에 운영자가 손님 대기열 파일을 비우고, fork 는 그 행만 지운다(안내서 「공용 앱을 쓰던 서버」).
 - 이미 대기열에 있는, 공용 앱 연결 행으로 온 대화의 답은 보낼 길이 없어 「닿지 않음」으로 끝난다. Keeper 앱 토큰으로 대신 보내지 않는다.
 - runtime.toml 에 남은 `slack.poll_enabled`·`slack.poll_interval_sec` 줄은 읽지 않는다. 대시보드 설정 화면은 이 줄을 모르는 키로 보여 준다.
 - `GET /api/v1/gate/connector/status?name=slack` 의 `status`·`connected` 는 공용 앱이 아니라 Keeper 앱들을 말한다.

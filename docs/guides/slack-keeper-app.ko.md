@@ -340,8 +340,20 @@ masc 는 옛 기록을 옮기지도, 고쳐 읽지도 않는다. 아래 파일�
 
 업그레이드하기 전에 지운다.
 
-- `<base>/.masc/keepers/<keeper>/slack-guests/inbox.jsonl`: 공용 앱으로 받은 손님 말이 남은 Keeper 의 파일이다. 남아 있으면 그 Keeper 는 이 파일을 읽지 못하고, 새 손님 말을 모두 거절한다.
-- `<base>/.masc/keeper-forks.sqlite3`: 공용 앱으로 시작한 fork 가 있었을 때만 지운다. 남아 있으면 그 Keeper 의 fork 기록과 기다리는 fork 를 읽지 못한다. 이 파일에는 모든 Keeper 의 fork 기록이 같이 있어서, 지우면 다른 Keeper 의 기록도 사라진다.
+- `<base>/.masc/keepers/<keeper>/slack-guests/inbox.jsonl`: 공용 앱으로 받은 손님 말이 남은 Keeper 의 파일이다. 남아 있으면 그 Keeper 는 이 파일을 읽지 못하고, 새 손님 말을 모두 거절한다. 오류에 이 파일 경로가 나온다.
+- `<base>/.masc/keeper-forks.sqlite3`: 파일은 두고, 공용 앱으로 시작한 fork 만 지운다. 남아 있으면 그 Keeper 의 fork 기록과 기다리는 fork 를 읽지 못한다. 오류에 그 fork 와 Keeper 가 나오고, 다른 Keeper 는 그대로 읽는다. masc 를 멈추고 아래를 실행한다.
+
+  ```sh
+  sqlite3 <base>/.masc/keeper-forks.sqlite3 <<'SQL'
+  CREATE TEMP TABLE unread AS SELECT ticket FROM forks
+   WHERE json_extract(input,'$[9][0]')='dialogue'
+     AND json_extract(input,'$[9][1][0][0][0]')='slack'
+     AND json_extract(input,'$[9][1][0][0][3]') IS NOT 'dedicated';
+  DELETE FROM fork_events WHERE ticket IN unread;
+  DELETE FROM fork_live WHERE ticket IN unread;
+  DELETE FROM forks WHERE ticket IN unread;
+  SQL
+  ```
 
 masc 가 더는 읽지 않는 것이다.
 

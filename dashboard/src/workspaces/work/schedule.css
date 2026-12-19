@@ -244,6 +244,21 @@
 
 .wk-schedule-row .wk-schedule-clock-date { flex-direction: column; }
 
+/* A phone's row shows the time alone: the day header over the rows gives
+   the date, and the zone is the phone's own. The row's detail keeps both.
+   Where the row is wide enough for the status beside the title, the
+   Keeper, the last run and the recurrence also take the width under it. */
+.ap-shell[data-mobile="true"] .wk-schedule-row .wk-schedule-clock-date { display: none; }
+
+@container schedule-master (min-width: 346px) {
+  .ap-shell[data-mobile="true"] .wk-schedule-row { row-gap: var(--sp-1); }
+  .ap-shell[data-mobile="true"] .wk-schedule-row-body { display: contents; }
+  .ap-shell[data-mobile="true"] .wk-schedule-row > .wk-schedule-clock { grid-area: 1 / 1; }
+  .ap-shell[data-mobile="true"] .wk-schedule-row-title { grid-area: 1 / 2; }
+  .ap-shell[data-mobile="true"] .wk-schedule-row > .wk-badge { grid-area: 1 / 3; }
+  .ap-shell[data-mobile="true"] .wk-schedule-row :is(.wk-schedule-row-meta, .wk-schedule-recurrence) { grid-column: 2 / -1; }
+}
+
 .wk-schedule-pager,
 .wk-schedule-run summary {
   display: flex;

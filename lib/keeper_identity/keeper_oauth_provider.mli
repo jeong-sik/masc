@@ -197,6 +197,10 @@ type t = private {
           of its own is a line in a file. [resource] is not one of these: it
           is RFC 8707 and comes from discovery, so every provider gets it
           without asking. *)
+  rest : Keeper_rest_surface.t option;
+      (** The GET reads the service offers over REST, with the entry of the
+          Keeper's secrets that holds the key for them. Absent when the
+          service declares none. Nothing in the OAuth exchange reads it. *)
 }
 
 val load : file_name:string -> contents:string -> (t, error) result

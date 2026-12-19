@@ -294,6 +294,7 @@ let with_bundle_tools
       ?(agent_core = false)
       ?(deferred_compositions = false)
       ?skills_lines
+      ?(skill_names = None)
       ?(current_task_id = None)
       ?(tool_deny = [])
       ?(addon_exports = [])
@@ -359,7 +360,7 @@ let with_bundle_tools
              @ List.map Keeper_lane_addon_descriptor.create addon_exports)
            ~tool_deny
            ~sandbox_profile:Masc.Keeper_types_profile.Docker
-           ~skill_names:None
+           ~skill_names
            ~global_skill_catalog:skill_catalog
            ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)
        in
@@ -1084,6 +1085,38 @@ let test_the_skill_tool_serves_the_body () =
            missing))
 ;;
 
+(* The production bundle hands [keeper_skill] the Skills a [skills] names
+   selection leaves out (#60628). The unit tests build the tool themselves;
+   this one goes through [make_tool_bundle_for_capability_surface], so a
+   bundle that stops passing them fails here. *)
+let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
+  with_bundle_tools
+    ~skill_names:(Some [ "gate-inline"; "gate-async"; "gate-mixed" ])
+    (fun _config _meta _snapshot () _surface tools ->
+       match
+         List.find_opt
+           (fun (tool : Agent_core.Tool.t) ->
+              String.equal tool.schema.name Keeper_instruction_skill.skill_tool_name)
+           tools
+       with
+       | None -> fail "the selected Skills put no keeper_skill tool on the surface"
+       | Some tool ->
+         check bool "the Available list leaves the unselected Skill out" false
+           (List.mem "gate-instruction" (available_rows tool.schema.description));
+         let served =
+           run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ])
+         in
+         check bool "the bundle tool reads it by its exact name" true
+           (contains ~needle:"body" served);
+         check bool "and does not refuse it" false
+           (contains ~needle:"outside this keeper" served);
+         let absent =
+           run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String "gate-absent" ] ])
+         in
+         check bool "a name no Skill holds is still refused" true
+           (contains ~needle:"no Skill of the catalog is named" absent))
+;;
+
 let test_a_revisionless_ask_is_taught_the_exact_reference () =
   with_bundle_tools (fun _config _meta _snapshot () _surface tools ->
     match
@@ -1282,6 +1315,8 @@ let () =
             test_the_skill_tool_lists_rows_as_the_workspace_chose
         ; test_case "a revisionless ask is taught the exact reference" `Quick
             test_a_revisionless_ask_is_taught_the_exact_reference
+        ; test_case "the bundle reads a Skill outside the selection by name" `Quick
+            test_the_bundle_reads_a_skill_outside_the_selection_by_name
         
 ] )
     ; ( "the approval policy"

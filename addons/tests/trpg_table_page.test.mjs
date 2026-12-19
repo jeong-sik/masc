@@ -71,8 +71,10 @@ function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme =
 
 /**
  * What the worker of a test serves.
+ * What the server lists of the campaigns, and the query the page was opened with.
  * @typedef {{ edition: string, total: number, theme?: string, diceFrom?: number,
- *   layout?: import('../trpg-table/screen/play.mjs').Layout }} Served
+ *   layout?: import('../trpg-table/screen/play.mjs').Layout, search?: string,
+ *   campaigns?: { total: number, current: number | null, campaigns: { number: number, label: string }[] } }} Served
  */
 /**
  * A browser with one page in it, and the worker the page reads: the worker
@@ -88,6 +90,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
   /** @type {{ url: string, closed: boolean, emit: (name: string, data: object) => void }[]} */
   const streams = []
   let reloads = 0
+  /** Where the page sent the tab. @type {string[]} */
+  const went = []
   /** @type {string[][]} */
   const draws = []
   /** @type {string[]} */
@@ -108,7 +112,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
   const logged = []
   /** @type {Map<string, Element>} */
   const elements = new Map()
-  const ids = ['reader', 'status', 'where', 'deck', 'first', 'back', 'play', 'forward', 'live', 'scrub', 'speed']
+  const ids = ['reader', 'status', 'where', 'deck', 'first', 'back', 'play', 'forward', 'live', 'scrub', 'speed',
+    'campaign']
   for (const id of ids) elements.set(id, new Element(id))
   // Drawing does nothing but keep the words; the frame drawn last around the canvas ends a draw.
   const context = new Proxy(/** @type {Record<string | symbol, unknown>} */ ({}), {
@@ -150,7 +155,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
       } },
     // Reduced motion lands a die at once, unless the test wants to see it tumble.
     window: { matchMedia: () => ({ matches: !motion }), devicePixelRatio: 1, setTimeout: later, clearTimeout,
-      location: { reload: () => { reloads += 1 } } },
+      location: { search: worker.search ?? '', reload: () => { reloads += 1 },
+        assign: (/** @type {string} */ to) => { went.push(to) }, replace: (/** @type {string} */ to) => { went.push(to) } } },
     console: { ...console, error: (/** @type {unknown} */ error) => logged.push(error) },
     // The browser draws a frame of an animation when the test says so.
     requestAnimationFrame: (/** @type {(now: number) => void} */ run) => painting.push(run),
@@ -187,6 +193,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
   const served = (/** @type {string} */ url) => {
     if (url === '/api/layout') return worker.layout ?? LAYOUT
     if (url === '/themes.json') return THEMES
+    if (url.startsWith('/api/campaigns')) return worker.campaigns ?? { total: 0, current: null, campaigns: [] }
     const query = new URL(url, 'http://127.0.0.1').searchParams
     const after = Number(query.get('after'))
     const last = Math.min(worker.total, after + Number(query.get('limit')))
@@ -223,6 +230,18 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     },
     stream: () => streams[streams.length - 1],
     reloads: () => reloads,
+    went,
+    /** The campaigns the picker offers, and whether it shows. */
+    picker: () => {
+      const picker = /** @type {Element & { hidden?: boolean }} */ (elements.get('campaign'))
+      return { hidden: picker.hidden, options: picker.children.map((option) => ({ ...option })) }
+    },
+    pick: async (/** @type {string} */ value) => {
+      const picker = /** @type {Element} */ (elements.get('campaign'))
+      picker.value = value
+      picker.fire('change')
+      await settle()
+    },
     /** Every draw of the canvas so far. */
     drawCount: () => draws.length,
     logged,
@@ -662,7 +681,8 @@ test('the page draws nothing before it has the layout and the themes, and reads 
   await page.named('A.0', 3)
   assert.equal(page.canvas(), '')
   await page.answer()
-  assert.deepEqual(page.reads.map((read) => read.url), ['/themes.json'])
+  // The campaign list is read once the layout is: it pages by the layout's limit.
+  assert.deepEqual(page.reads.map((read) => read.url), ['/themes.json', '/api/campaigns?after=0&limit=100'])
   await page.refuse(0, 'not from this screen')
   assert.deepEqual([page.canvas(), page.status(), page.drawn()], ['', 'not from this screen', []])
   await page.named('A.0', 3)

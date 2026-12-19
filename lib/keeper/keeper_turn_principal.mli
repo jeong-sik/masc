@@ -38,6 +38,11 @@ val speaker :
     [accounts_off] and [channel_person] are asked only for the cases that
     need them. *)
 
+val accounts_off : unit -> bool
+(** Whether the installation runs without accounts: the access environment
+    is the test operator's, or the zone's mode is [Off] or [Not_bootstrapped].
+    A zone that cannot be read is not. *)
+
 (** Who opened the turn. *)
 type turn_speaker =
   | Spoke of Keeper_input_speaker.t  (** The speaker of the turn's own message. *)

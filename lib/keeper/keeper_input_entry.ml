@@ -1,14 +1,83 @@
 module Input = Keeper_multimodal_input
 module Channel = Keeper_continuation_channel
+module Laws = Outside_text_laws
+
+type writer =
+  | Spoken of Outside_text_writer.identity
+  | Keeper_row
+
+type quoted =
+  | Host_note of string
+  | Speaker_line of string
+  | Written_by of Outside_text_writer.identity * string
+
+let quoted_text = function
+  | Host_note line | Speaker_line line | Written_by ((_ : Outside_text_writer.identity), line) ->
+    line
+
+let map_quoted_text f = function
+  | Host_note line -> Host_note (f line)
+  | Speaker_line line -> Speaker_line (f line)
+  | Written_by (writer, line) -> Written_by (writer, f line)
 
 type t =
   { speaker : Keeper_input_speaker.t
+  ; writer : writer
   ; surface : Surface_ref.t
   ; received_at : float
   ; reply_to : Channel.t
-  ; quoted : string list
+  ; quoted : quoted list
   ; blocks : Input.user_input_block list
   }
+
+let speaker_writer ~accounts_off ~dashboard_sender ~surface ~reply_to = function
+  | Keeper_input_speaker.Owner ->
+    (match dashboard_sender with
+     | Some person -> Spoken (Laws.Masc_person person)
+     | None -> Spoken (if accounts_off () then Laws.Operator_console else Laws.Unknown_writer))
+  | Keeper_input_speaker.External
+      { Keeper_input_speaker.user_id; channel = (_ : string); user_name = (_ : string option) } ->
+    (match surface, user_id with
+     | Surface_ref.Slack _, (Some _ | None) ->
+       Spoken
+         (Outside_text_writer.slack_writer
+            ~team_id:(Channel.slack_sender_team_id reply_to)
+            ~user_id
+            ~bot_id:None)
+     | Surface_ref.Discord _, Some user -> Spoken (Laws.Discord_account user)
+     | Surface_ref.Discord _, None
+     | ( ( Surface_ref.Dashboard _ | Surface_ref.Webhook _ | Surface_ref.Agent
+         | Surface_ref.Broadcast | Surface_ref.Gate _ )
+       , (Some _ | None) ) ->
+       Spoken Laws.Unknown_writer)
+  | Keeper_input_speaker.Agent_session (_ : string) -> Spoken Laws.Unknown_writer
+  | Keeper_input_speaker.Keeper (_ : Keeper_identity.Keeper_id.t) -> Keeper_row
+
+(* Each kind of text goes through the proved [entry_writers]: a message as
+   [Spoken], a Keeper's row as a row without its field, the quoted lines as
+   [Embedded]. *)
+let writers entries =
+  let entry_writers entry =
+    let own =
+      match entry.writer with
+      | Spoken identity -> Laws.Spoken identity
+      | Keeper_row -> Laws.Carried_row None
+    in
+    let quoted =
+      List.filter_map
+        (function
+          | Host_note (_ : string) | Speaker_line (_ : string) -> None
+          | Written_by (identity, (_ : string)) -> Some identity)
+        entry.quoted
+    in
+    Laws.entry_writers own @ Laws.entry_writers (Laws.Embedded quoted)
+  in
+  let held acc writer = Laws.mem_identity Authz_types.User_id.equal String.equal acc writer in
+  List.rev
+    (List.fold_left
+       (fun acc writer -> if held acc writer then acc else writer :: acc)
+       []
+       (List.concat_map entry_writers entries))
 
 let field label = function
   | None -> []
@@ -87,7 +156,7 @@ let tag ~index ~total entry =
 (* The tag and quoted lines open the input. A text block that opens it
    carries them; an input that opens with media gets its own. *)
 let entry_blocks ~index ~total entry =
-  let head = String.concat "\n" (tag ~index ~total entry :: entry.quoted) in
+  let head = String.concat "\n" (tag ~index ~total entry :: List.map quoted_text entry.quoted) in
   match entry.blocks with
   | Input.User_text text :: rest -> Input.User_text (head ^ "\n" ^ text) :: rest
   | (Input.User_image _ | Input.User_document _ | Input.User_audio _ | Input.User_attachment _) :: _

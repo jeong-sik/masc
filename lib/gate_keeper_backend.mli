@@ -79,11 +79,16 @@ type connector_turn_context =
       (** Host guidance for the whole turn: the channel metadata, how the
           channel keeps a reply ([context.reply_delivery]) and, for Slack,
           what it draws ([context.slack_drawing]). *)
-  ; quoted : string list  (** What the message answers, one line each. *)
+  ; quoted : Keeper_input_entry.quoted list
+      (** What the message answers and the room around it, one line each,
+          with who wrote each line. *)
   }
 
 val connector_turn_context :
-  channel:string -> metadata:(string * string) list -> quoted:string list -> connector_turn_context
+  channel:string ->
+  metadata:(string * string) list ->
+  quoted:Keeper_input_entry.quoted list ->
+  connector_turn_context
 (** What a connector turn shows besides its tagged inputs
     ({!Keeper_input_entry.render}). Who wrote and where it came in are on
     the input's tag, not here. *)

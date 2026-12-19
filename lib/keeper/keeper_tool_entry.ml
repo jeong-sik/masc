@@ -115,3 +115,12 @@ let record_native_reads ~base_path ~input_source ~declared_servers posture =
     |> Result.map_error
          (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;
+
+let record_input_writers ~config ~meta writers =
+  match writers with
+  | [] -> Ok ()
+  | (_ : Outside_text_writer.identity) :: (_ : Outside_text_writer.identity list) ->
+    Keeper_session_record.enter ~session_dir:(session_dir ~config ~meta) writers
+    |> Result.map_error
+         (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
+;;

@@ -395,6 +395,7 @@ is-default = true
       |> require "direct message" in
     let dispatched = Keeper_turn_dispatch_authority.run (fun admission_token ->
       Keeper_turn.handle_keeper_msg_admitted ~operation_id ~admission_token ~input_speaker:speaker
+        ~input_writers:[]
         ~approval_gate ~on_tool_result_ready ctx message) in
     (match dispatched with
      | Keeper_turn.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)

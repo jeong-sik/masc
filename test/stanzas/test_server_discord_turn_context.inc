@@ -13,6 +13,7 @@
   masc.keeper_chat_operations
   masc.keeper_runtime
   masc.masc_core
+  masc.outside_text_laws
   masc.server
   sqlite3
   unix

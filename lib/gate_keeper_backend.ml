@@ -94,7 +94,7 @@ let surface_paragraphs ~channel =
   | Keeper_continuation_channel.Kind_gate_label _
   | Keeper_continuation_channel.Kind_blank -> []
 
-type connector_turn_context = { guidance : string; quoted : string list }
+type connector_turn_context = { guidance : string; quoted : Keeper_input_entry.quoted list }
 
 let connector_turn_context ~channel ~metadata ~quoted =
   let metadata_lines =
@@ -107,7 +107,7 @@ let connector_turn_context ~channel ~metadata ~quoted =
     | [] -> []
     | lines -> ("[External channel metadata]" :: lines) @ [ "" ] in
   { guidance = String.concat "\n" (metadata_block @ (reply_delivery_paragraph () :: surface_paragraphs ~channel))
-  ; quoted = List.map normalized_context_line quoted
+  ; quoted = List.map (Keeper_input_entry.map_quoted_text normalized_context_line) quoted
   }
 
 let contextualize_message ~channel ~channel_user_id ~channel_user_name

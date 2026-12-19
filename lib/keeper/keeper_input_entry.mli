@@ -7,21 +7,73 @@
     sent it, where it came in, when it was received and where the reply
     goes. Every runtime is handed these same blocks. *)
 
+(** Who wrote an input's own text and media (RFC
+    a-turn-that-read-others-text-asks-before-acting-outward §3.1, §3.5). *)
+type writer =
+  | Spoken of Outside_text_writer.identity
+      (** A person's message, or an agent session's ([Unknown_writer]:
+          nobody verified the name it gave). {!speaker_writer}. *)
+  | Keeper_row
+      (** Another Keeper's message. Its queue row carries no session record
+          yet, so it enters as a row without that field: anyone. *)
+
+(** One line the host puts between an input's tag and its text. *)
+type quoted =
+  | Host_note of string
+      (** A line the host wrote itself: a heading, a count, a notice that
+          something could not be read. *)
+  | Speaker_line of string
+      (** A line that restates the input's own text, such as the accounts it
+          mentions. Its writer is the input's. *)
+  | Written_by of Outside_text_writer.identity * string
+      (** A line that carries someone's words, such as the message the input
+          answers or an earlier message in the room. *)
+
+val quoted_text : quoted -> string
+val map_quoted_text : (string -> string) -> quoted -> quoted
+
 type t =
   { speaker : Keeper_input_speaker.t
+  ; writer : writer
   ; surface : Surface_ref.t  (** Where the input came in. *)
   ; received_at : float
       (** When the Owner admitted the input, in Unix seconds: the
           operation's [created_at]. A stored fact, so a turn that starts
           again renders the same bytes. *)
   ; reply_to : Keeper_continuation_channel.t
-  ; quoted : string list
+  ; quoted : quoted list
       (** Lines the host read for this input, such as the message it
           answers. They sit between the tag and the input's text. *)
   ; blocks : Keeper_multimodal_input.user_input_block list
       (** The input's own blocks, its text first
           ({!Keeper_chat_operation_batch.member_blocks}). *)
   }
+
+val speaker_writer :
+  accounts_off:(unit -> bool) ->
+  dashboard_sender:Authz_types.User_id.t option ->
+  surface:Surface_ref.t ->
+  reply_to:Keeper_continuation_channel.t ->
+  Keeper_input_speaker.person ->
+  writer
+(** Who wrote a message, from who spoke and where it came in.
+    - A request with no other speaker ([Owner]) is the masc person the route
+      verified ([dashboard_sender]). Without one it is the console's when
+      the installation runs without accounts ([accounts_off], asked only
+      then) and [Unknown_writer] otherwise.
+    - A Slack speaker is the Slack account in the writer's workspace the
+      gateway judged the sender in
+      ({!Keeper_continuation_channel.slack_sender_team_id}). A Discord
+      speaker is the Discord account of its user id. A speaker of another
+      connector, or one without a user id, is [Unknown_writer]: no identity
+      names that account.
+    - An agent session is [Unknown_writer]. A Keeper is [Keeper_row]. *)
+
+val writers : t list -> Outside_text_writer.identity list
+(** Everyone whose words {!render} puts in front of the model: each input's
+    writer, then the writers of its quoted lines, through
+    {!Outside_text_laws.entry_writers} ([Spoken], [Carried_row None],
+    [Embedded]). In order, each once. *)
 
 val render :
   ?host_preface:string -> t list -> Keeper_multimodal_input.user_input_block list

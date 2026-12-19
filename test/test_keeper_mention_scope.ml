@@ -577,6 +577,10 @@ let test_a_batch_reaches_every_runtime_as_one_tagged_text () =
   let reply_to = Keeper_continuation_channel.dashboard ~thread_id:"t1" |> Result.get_ok in
   let entry ~received_at text =
     { Entry.speaker = Masc.Keeper_input_speaker.Person Masc.Keeper_input_speaker.Owner
+    ; writer =
+        Entry.speaker_writer ~accounts_off:(fun () -> true) ~dashboard_sender:None
+          ~surface:(Masc.Surface_ref.Dashboard { session_id = None }) ~reply_to
+          Masc.Keeper_input_speaker.Owner
     ; surface = Masc.Surface_ref.Dashboard { session_id = None }
     ; received_at
     ; reply_to
@@ -622,6 +626,10 @@ let test_an_input_that_opens_with_media_is_tagged_before_it () =
   in
   let entry ~received_at blocks =
     { Entry.speaker = Masc.Keeper_input_speaker.Person Masc.Keeper_input_speaker.Owner
+    ; writer =
+        Entry.speaker_writer ~accounts_off:(fun () -> true) ~dashboard_sender:None
+          ~surface:(Masc.Surface_ref.Dashboard { session_id = None }) ~reply_to
+          Masc.Keeper_input_speaker.Owner
     ; surface = Masc.Surface_ref.Dashboard { session_id = None }
     ; received_at
     ; reply_to

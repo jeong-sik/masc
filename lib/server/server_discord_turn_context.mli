@@ -79,10 +79,15 @@ val message_of_json :
 (** Read a Discord message object for what it mentions and replies to. The
     object must be the message [message_id] in [channel_id]. *)
 
-val message_lines : message_id:string -> message -> string list
+val message_lines : message_id:string -> message -> Keeper_input_entry.quoted list
 (** Message [message_id]'s mentions and reply target, rendered for the
     invocation prompt, one line each. Quoted text is prefixed with ["> "] after
-    every line break, so it cannot be read as a header of the envelope. *)
+    every line break, so it cannot be read as a header of the envelope.
+    - The mention line restates the speaker's text: it adds ids to the names
+      the stored text already carries.
+    - The reply target's lines are its author's: the Discord account, or the
+      bot account as an app when this bot posted it. A reply whose target
+      was not read is a host note. *)
 
 val load :
   base_path:string ->
@@ -135,8 +140,10 @@ val passive :
 val passive_quote : passive -> Keeper_chat_store.passive_quote option
 (** What the turn's user row records. *)
 
-val passive_lines : passive -> string list
+val passive_lines : passive -> Keeper_input_entry.quoted list
 (** The quote rendered for the invocation prompt, one line each. Every quoted
     row starts with ["> "], then the author's account id when the row has one,
     and carries no line break, so it cannot be read as a header of the
-    envelope. *)
+    envelope. A row is written by its author's Discord account, or by
+    [Unknown_writer] when it names none. The heading, the count of rows left
+    out and the notice of an unread interval are host notes. *)

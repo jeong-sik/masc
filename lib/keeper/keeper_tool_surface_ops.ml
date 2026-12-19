@@ -1642,6 +1642,7 @@ let handle_keeper_msg_stream_admitted
       ~operation_id
       ~admission_token
       ~input_speaker
+      ~input_writers
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
@@ -1678,6 +1679,7 @@ let handle_keeper_msg_stream_admitted
       ~operation_id
       ~admission_token
       ~input_speaker
+      ~input_writers
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation

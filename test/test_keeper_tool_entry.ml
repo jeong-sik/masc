@@ -496,6 +496,142 @@ let test_an_image_call_records_the_image_it_reads () =
     (same_writers [ L.Workspace; L.Unknown_writer ] (recorded_writers session_dir))
 ;;
 
+(* Who wrote a message, from who spoke and where it came in (RFC
+   a-turn-that-read-others-text-asks-before-acting-outward §3.1). *)
+let test_a_message_is_written_by_its_speaker () =
+  let module Input = Masc.Keeper_input_entry in
+  let module Speaker = Masc.Keeper_input_speaker in
+  let ok = function
+    | Ok value -> value
+    | Error detail -> fail detail
+  in
+  let dashboard = ok (Keeper_continuation_channel.dashboard ~thread_id:"t1") in
+  let shown = function
+    | Input.Spoken identity ->
+      Yojson.Safe.to_string (Masc.Outside_text_writer.identity_to_json identity)
+    | Input.Keeper_row -> "keeper_row"
+  in
+  let identity identity = shown (Input.Spoken identity) in
+  let writer
+        ?(accounts_off = fun () -> fail "asked whether accounts are off")
+        ?dashboard_sender
+        ?(surface = Masc.Surface_ref.Dashboard { session_id = None })
+        ?(reply_to = dashboard)
+        speaker
+    =
+    shown (Input.speaker_writer ~accounts_off ~dashboard_sender ~surface ~reply_to speaker)
+  in
+  let person =
+    match Authz_types.User_id.of_string "alice" with
+    | Ok person -> person
+    | Error error -> fail (Authz_id.error_to_string error)
+  in
+  check string "the person the route verified" (identity (L.Masc_person person))
+    (writer ~dashboard_sender:person Speaker.Owner);
+  check string "the console of an installation without accounts"
+    (identity L.Operator_console)
+    (writer ~accounts_off:(fun () -> true) Speaker.Owner);
+  check string "nobody verified on an installation with accounts"
+    (identity L.Unknown_writer)
+    (writer ~accounts_off:(fun () -> false) Speaker.Owner);
+  let external_ user_id =
+    Speaker.External { Speaker.channel = "gate"; user_id; user_name = Some "민수" }
+  in
+  check string "a Slack account in the workspace the sender was judged in"
+    (identity (L.Slack_account (Some "TW", "U1")))
+    (writer
+       ~surface:
+         (Masc.Surface_ref.Slack
+            { team_id = Some "TA"; channel_id = "C1"; channel_name = None; thread_ts = None })
+       ~reply_to:
+         (ok
+            (Keeper_continuation_channel.slack ~sender_team_id:(Some "TW") ~team_id:(Some "TA")
+               ~channel_id:"C1" ~thread_ts:None ~user_id:"U1"))
+       (external_ (Some "U1")));
+  let discord =
+    Masc.Surface_ref.Discord
+      { guild_id = Some "G1"
+      ; channel_id = "C1"
+      ; channel_name = None
+      ; parent_channel_id = None
+      ; thread_id = None
+      }
+  in
+  check string "a Discord account" (identity (L.Discord_account "D1"))
+    (writer ~surface:discord (external_ (Some "D1")));
+  check string "a Discord speaker without a user id" (identity L.Unknown_writer)
+    (writer ~surface:discord (external_ None));
+  check string "an agent session's name is not verified" (identity L.Unknown_writer)
+    (writer (Speaker.Agent_session "codex"));
+  match Masc.Keeper_identity.Keeper_id.of_string "keeper-1" with
+  | None -> fail "keeper id"
+  | Some keeper ->
+    check string "a Keeper's message is its row" "keeper_row" (writer (Speaker.Keeper keeper))
+;;
+
+(* A chat turn's rendered input goes on the record before the turn runs: each
+   input's writer, a Keeper's row as anyone, quoted lines by who wrote them.
+   A host note and a line that restates the input add no one. *)
+let test_a_turns_input_writers_go_on_the_record_before_it_runs () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  let module Input = Masc.Keeper_input_entry in
+  let reply_to =
+    match Keeper_continuation_channel.dashboard ~thread_id:"t1" with
+    | Ok channel -> channel
+    | Error detail -> fail detail
+  in
+  let input writer quoted =
+    { Input.speaker = Masc.Keeper_input_speaker.Person Masc.Keeper_input_speaker.Owner
+    ; writer
+    ; surface = Masc.Surface_ref.Dashboard { session_id = None }
+    ; received_at = 0.
+    ; reply_to
+    ; quoted
+    ; blocks = []
+    }
+  in
+  let writers =
+    Input.writers
+      [ input
+          (Input.Spoken (L.Discord_account "D1"))
+          [ Input.Host_note "[messages that did not ask you to answer]"
+          ; Input.Speaker_line "[message_id 1 mentions: 민수 (user_id D3)]"
+          ; Input.Written_by (L.Discord_account "D2", "> [user_id D2] 지나: 이거 봐")
+          ; Input.Written_by (L.Discord_account "D1", "> [user_id D1] 나: 아까 말")
+          ]
+      ; input Input.Keeper_row []
+      ]
+  in
+  check
+    (list string)
+    "each writer once, in order"
+    [ "D1"; "D2"; "unknown" ]
+    (List.map
+       (function
+         | L.Discord_account id -> id
+         | L.Unknown_writer -> "unknown"
+         | L.Slack_account _ | L.Masc_person _ | L.Operator_console | L.Bot_app _
+         | L.Web_domain _ | L.Addon_output _ | L.Workspace -> "other")
+       writers);
+  let record = Entry.record_input_writers ~config:ctx.config ~meta:ctx.meta in
+  check bool "no writers" true (Result.is_ok (record []));
+  check int "add no line" 1 (lines session_dir);
+  check bool "recorded" true (Result.is_ok (record writers));
+  check
+    bool
+    "they are on the session's record"
+    true
+    (same_writers writers (recorded_writers session_dir));
+  break_record session_dir;
+  check
+    bool
+    "a record that cannot be written stops the turn"
+    true
+    (Result.is_error (record [ L.Operator_console ]))
+;;
+
 let () =
   run
     "keeper_tool_entry"
@@ -528,6 +664,10 @@ let () =
             test_an_image_call_records_the_image_it_reads
         ; test_case "built-in reads record anyone before the turn" `Quick
             test_built_in_reads_record_anyone_before_the_turn
+        ; test_case "a message is written by its speaker" `Quick
+            test_a_message_is_written_by_its_speaker
+        ; test_case "a turn's input writers go on the record before it runs" `Quick
+            test_a_turns_input_writers_go_on_the_record_before_it_runs
         ] )
     ]
 ;;

@@ -919,6 +919,18 @@ let external_blob_mime declared =
   else mime
 ;;
 
+(* The beginning of a reply that is stored instead of inlined. It reaches the
+   model as a text block of its own, ahead of the marker. Every runtime sends
+   content_blocks to the model, and what a person reads is `content`, which
+   stays the bare marker (RFC
+   docs/rfc/RFC-a-stored-service-reply-gives-its-beginning-to-the-model-as-a-block.md).
+   A reader that cannot see where a 100 KB reply begins reads it page by page,
+   or walks the service's tree one node at a time: on 2026-12-18 a Keeper asked
+   for screenshots of a Figma page and made 83 metadata calls in one turn.
+   The value equals Tool_blob_store.preview_max but is a constant of its own:
+   that one is the budget of a head-and-tail preview. *)
+let stored_reply_head_bytes = 4096
+
 (* Raw received data belongs to the execution trace, never the model view.
    Register each durable root immediately, including when later projection fails. *)
 let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts answer =
@@ -1095,7 +1107,12 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                            | Llm_provider.Types.ToolResult _ | Llm_provider.Types.ToolReference _ | Llm_provider.Types.Image _
                            | Llm_provider.Types.Audio _ | Llm_provider.Types.Document _ -> true) blocks in
                        if String.length full_content > inline_ceiling_bytes
-                       then Some (Llm_provider.Types.Text content :: native)
+                       then
+                         Some
+                           ( Llm_provider.Types.Text
+                               (String_util.utf8_prefix ~max_bytes:stored_reply_head_bytes full_content)
+                           :: Llm_provider.Types.Text content
+                           :: native )
                        else Some (blocks @ [Llm_provider.Types.Text content])
                    in
                    shared_view := Some (match !model_artifact with

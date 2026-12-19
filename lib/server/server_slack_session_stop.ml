@@ -8,19 +8,6 @@ type outcome =
 (* One queue read's page; the queue is read to its end page by page. *)
 let queued_page_size = 100
 
-(* A Slack timestamp is "<seconds>.<microseconds>" with six fraction digits,
-   on Slack's clock. Parsed into a pair so two of them compare as numbers. *)
-let slack_ts_digits = 6
-
-let parse_slack_ts ts =
-  match String.split_on_char '.' ts with
-  | [ seconds; micros ] when String.length micros = slack_ts_digits ->
-    (match int_of_string_opt seconds, int_of_string_opt micros with
-     | Some seconds, Some micros -> Some (seconds, micros)
-     | (Some _ | None), (Some _ | None) -> None)
-  | [ _; _ ] | [] | [ _ ] | _ :: _ :: _ :: _ -> None
-;;
-
 (* A source that does not decode is not a Slack turn this thread started: the
    Slack gateway writes every source it submits through the same codec. A
    Slack source without its message's ts cannot be placed before the press,
@@ -45,8 +32,10 @@ let answers_session ~channel_id ~thread_ts ~pressed_at source =
     in
     same_thread
     &&
-    match Option.bind external_message_id parse_slack_ts with
-    | Some posted_at -> compare posted_at pressed_at <= 0
+    match
+      Option.bind external_message_id (fun id -> Result.to_option (Slack_ts.of_string id))
+    with
+    | Some posted_at -> Slack_ts.compare posted_at pressed_at <= 0
     | None -> false
 ;;
 
@@ -136,9 +125,9 @@ let cancel_queued ~base_path ~keeper_name operation_id =
 
 let stop ~base_path ~keeper_name ~channel_id ~thread_ts ~pressed_at =
   let* pressed_at =
-    match parse_slack_ts pressed_at with
-    | Some pressed_at -> Ok pressed_at
-    | None -> Error (Printf.sprintf "stop event_ts %S is not a Slack timestamp" pressed_at)
+    match Slack_ts.of_string pressed_at with
+    | Ok pressed_at -> Ok pressed_at
+    | Error _ -> Error (Printf.sprintf "stop event_ts %S is not a Slack timestamp" pressed_at)
   in
   let answers = answers_session ~channel_id ~thread_ts ~pressed_at in
   (* Queued work goes first: interrupting first frees the slot, and the Owner

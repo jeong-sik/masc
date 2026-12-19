@@ -125,16 +125,7 @@ type checkpoint =
 let high_water = function
   | Idle ts -> ts | Scanning window -> window.oldest | Ready ready -> ready.oldest
 
-let timestamp ts =
-  let digits s = s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s in
-  match String.split_on_char '.' ts with
-  | [seconds; fraction] when digits seconds && digits fraction && String.length fraction = 6 ->
-    (match Int64.of_string_opt seconds, Int64.of_string_opt fraction with
-     | Some seconds, Some fraction
-       when seconds <= Int64.div (Int64.sub Int64.max_int fraction) 1_000_000L ->
-       Ok (Int64.add (Int64.mul seconds 1_000_000L) fraction)
-     | _ -> Error "Slack timestamp is outside the supported range")
-  | _ -> Error "Slack timestamp must contain seconds and six fractional digits"
+let timestamp ts = Result.map Slack_ts.microseconds (Slack_ts.of_string ts)
 
 let field key fields = match List.assoc_opt key fields with
   | Some value -> Ok value | None -> Error ("checkpoint lacks " ^ key)

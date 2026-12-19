@@ -16,7 +16,7 @@ import type { KeeperChatTranscriptSlot } from '../../keeper-delivery-provenance'
 import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
-import type { ChatToolBlock, ChatTranscriptEntry } from './types'
+import type { ChatToolBlock, ChatTranscriptEntry, TurnActivity } from './types'
 
 export type ThinkingViewMode = 'hidden' | 'collapsed' | 'expanded'
 export type ToolsViewMode = 'hidden' | 'summary' | 'full'
@@ -1100,11 +1100,13 @@ export function formatTurnLaneLabel(lane: string): string {
   }
 }
 
-export function formatTurnActivityLabel(activity: string | undefined): {
+export function formatTurnActivityLabel(activity: TurnActivity | undefined): {
   readonly label: string
   readonly tone: 'info' | 'warn' | 'bad' | 'brass'
 } {
   switch (activity) {
+    case undefined:
+      return { label: '진행 중', tone: 'info' }
     case 'preparing':
       return { label: '준비 중', tone: 'info' }
     case 'waiting':
@@ -1113,12 +1115,8 @@ export function formatTurnActivityLabel(activity: string | undefined): {
       return { label: '스트리밍 중', tone: 'brass' }
     case 'tool':
       return { label: '도구 실행 중', tone: 'info' }
-    case 'tool_observed':
-      return { label: '도구 관측', tone: 'info' }
     case 'failed':
       return { label: '시도 실패', tone: 'bad' }
-    default:
-      return { label: '진행 중', tone: 'info' }
   }
 }
 

@@ -376,7 +376,7 @@ function toTurnPreview(raw: unknown): Record<string, unknown> | null {
     ? 'TOOL_OBSERVED'
     : activityRaw === 'STREAMING'
       ? 'RECEIVING_RESPONSE'
-      : activityRaw === 'AWAITING'
+      : activityRaw === 'WAITING'
         ? 'AWAITING_RESPONSE'
         : activityRaw
   return {

@@ -88,10 +88,14 @@ import {
   groupFields,
   type FieldGroupId,
 } from './settings-field-groups'
-import { ChangeCards, fieldChanges, reloadScopeIcon, secretValueText } from './settings-change-preview'
+import {
+  ChangeCards, fieldChanges, numberAfterSave, reloadScopeIcon, secretValueText, variableAfterSave,
+} from './settings-change-preview'
 import { SettingsSaveBar } from './settings-save-bar'
 import { SettingsSummary } from './settings-summary'
 import { catalogKeyOf, type CatalogKey, SettingsCatalog } from './settings-catalog'
+import { unitWord } from './settings-number-format'
+import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
@@ -694,11 +698,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const invalidNumber = stagedOp?.op === 'invalid_number'
     const id = fieldId(field.full_key)
     const errId = invalidNumber ? `${id}-error` : undefined
+    // The word beside a number box (초, 바이트) is read with the number.
+    const unitId = (field.kind.type === 'integer' || field.kind.type === 'float')
+      && field.kind.unit !== null && unitWord(field.kind.unit) !== null
+      ? `${id}-unit`
+      : undefined
     const control = {
       id,
       'aria-labelledby': (field.label || field.key) === field.full_key ? `${id}-label` : `${id}-label ${id}-key`,
       'aria-invalid': invalidNumber || undefined,
-      'aria-describedby': [errId, !compact && field.description && `${id}-help`].filter(Boolean).join(' ') || undefined,
+      'aria-describedby': [unitId, errId, !compact && field.description && `${id}-help`].filter(Boolean).join(' ') || undefined,
     }
     const currentDisplay = isModified
       ? (isRemoved
@@ -710,6 +719,23 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
     const kind = field.kind
     const isInt = kind.type === 'integer'
+    const asNumber = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+    const currentNumber = asNumber(field.current_value)
+    const defaultNumber = asNumber(field.default_value)
+    // What the file holds after the save: the staged number, the default a
+    // removal restores, or nothing while the box holds no number.
+    const writtenNumber = stagedOp === undefined
+      ? currentNumber
+      : stagedOp.op === 'remove'
+        ? defaultNumber
+        : stagedOp.op === 'set_int' || stagedOp.op === 'set_float'
+          ? asNumber(stagedOp.value)
+          : null
+    // What the server uses after the save. A variable that decides the field
+    // keeps the value it has now; one a removal hands it to may be unset, so
+    // what the server uses then is unknown here.
+    const variable = variableAfterSave(field, isRemoved)
+    const usedNumber = numberAfterSave(variable, writtenNumber, currentNumber)
     const disabled = !field.writable || busy === 'apply'
     const renderTextarea = () => html`
       <textarea
@@ -780,9 +806,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         case 'text':
           return renderTextarea()
         case 'integer':
-          return renderInput(1)
         case 'float':
-          return renderInput('any')
+          return html`
+            <span className="set-number">
+              ${renderInput(kind.type === 'integer' ? 1 : 'any')}
+              ${unitId !== undefined && kind.unit !== null && html`<${NumberUnitSuffix} id=${unitId} value=${writtenNumber} unit=${kind.unit} />`}
+            </span>
+          `
         case 'string':
         case 'structured':
         case 'secret':
@@ -797,7 +827,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     return html`
       <div className="set-field-controls">
         ${isRemoved
-          ? html`<span className="mono set-field-removed">기본값 복원 예정 (remove)</span>`
+          ? html`
+              <span className="mono set-field-removed">기본값 복원 예정 (remove)</span>
+              ${variable?.kind === 'if_set' && html`
+                <span className="set-field-removed">
+                  환경변수 <span className="mono">${variable.env.name}</span> 가 설정돼 있으면 서버는 그 값을 씁니다.
+                </span>
+              `}
+            `
           : renderEditor()}
 
         ${invalidNumber && html`
@@ -828,6 +865,18 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           </button>
         `}
       </div>
+      ${!compact && (kind.type === 'integer' || kind.type === 'float') && html`
+        <${NumberPicture}
+          kind=${kind}
+          current=${currentNumber}
+          written=${writtenNumber}
+          after=${usedNumber}
+          defaultValue=${defaultNumber}
+          labelledBy=${`${id}-label`}
+          disabled=${disabled || isRemoved}
+          onChange=${(value: number) => stageFieldChange(field, value)}
+        />
+      `}
     `
   }
 

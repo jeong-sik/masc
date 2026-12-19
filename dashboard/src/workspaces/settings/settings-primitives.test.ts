@@ -33,6 +33,7 @@ const SCHEMA = {
         full_key: 'server.port',
         label: 'Port',
         type: 'integer',
+        range: { kind: 'integer', min_inclusive: null, max_inclusive: null },
         current_value: 9000,
         default_value: 8935,
         provenance: 'project',

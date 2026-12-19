@@ -60,7 +60,7 @@ describe('keeper-diagnostics SSOT', () => {
   })
 
   it('builds typed ConfigPatchChange ops and rejects invalid numeric inputs', () => {
-    const intField = { table: 'keeper', key: 'max_turns', full_key: 'keeper.max_turns', kind: { type: 'integer' } } as const
+    const intField = { table: 'keeper', key: 'max_turns', full_key: 'keeper.max_turns', kind: { type: 'integer', unit: null, range: { min: null, min_exclusive: false, max: null } } } as const
     expect(patchOpForField(intField, '42')).toEqual({
       op: 'set_int',
       table: 'keeper',

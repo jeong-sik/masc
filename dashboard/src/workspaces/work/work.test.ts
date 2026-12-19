@@ -3504,6 +3504,47 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.wk-toolbar-end .wk-status-pill')?.textContent).toBe('sangsu / tool-a → 승인됨')
   })
 
+  it('lists an ask\'s short choices as rows on a phone and as chips on a wide screen', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeeperAsksOpenRead(url)) {
+        return jsonResponse({
+          data: gqlKeeperAsksListData([gqlKeeperAskFromRest({
+            ask_id: 'ask-short-1',
+            keeper: 'sangsu',
+            asked_at: 1_700_000_000,
+            questions: [{
+              question_id: 'q1', header: 'Release', prompt: 'Publish?', mode: 'single',
+              choices: [
+                { choice_id: 'yes', label: '발행 승인', description: null },
+                { choice_id: 'hold', label: '보류', description: null },
+              ],
+            }],
+          })]),
+        })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData([]) })
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const cards = () => [...container.querySelectorAll('.md-detail .wk-ask-choice-card')]
+    expect(cards()).toHaveLength(0)
+    expect([...container.querySelectorAll('.md-detail .wk-chips > .wk-chip')].map((chip) => chip.textContent?.trim()))
+      .toEqual(['발행 승인', '보류'])
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 428 })
+      expect(cards().map((card) => card.textContent?.trim())).toEqual(['발행 승인', '보류'])
+      cards()[1]!.querySelector<HTMLButtonElement>('button')!.click()
+      await flushUi()
+      expect(cards().map((card) => card.getAttribute('data-selected'))).toEqual(['false', 'true'])
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
+  })
+
   it('retains Goal Confirmation evidence across stale/loading revalidation and clears it on authoritative rejection', async () => {
     let goalCalls = 0
     let confirmCalls = 0

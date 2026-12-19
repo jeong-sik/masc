@@ -281,6 +281,7 @@
 {"name": "close inside fragments", "frames": ["01811122334470", "88821122334412ca", "80811122334473"], "limiter": [], "signals": [], "replies": [["8800", 1]], "limiter_calls": 0},
 {"name": "text while fragmented", "frames": ["01811122334470", "81811122334473", "8185112233447044472163"], "limiter": [], "signals": [], "replies": [], "limiter_calls": 0},
 {"name": "binary while fragmented", "frames": ["01811122334470", "82811122334473"], "limiter": [], "signals": [], "replies": [], "limiter_calls": 0},
+{"name": "text while fragmented then the end", "frames": ["01811122334470", "81811122334473", "80811122334472"], "limiter": [], "signals": [], "replies": [], "limiter_calls": 0},
 {"name": "continuation first", "frames": ["80811122334469", "8185112233447044472163"], "limiter": [], "signals": [], "replies": [], "limiter_calls": 0},
 {"name": "continuation after message", "frames": ["8181112233447c", "80811122334469"], "limiter": [], "signals": [[{"kind": "websocket", "fields": "{\"peer\":\"127.0.0.1:50000\",\"format\":\"text\",\"text\":\"m\"}"}, 1]], "replies": [], "limiter_calls": 1},
 {"name": "ping", "frames": ["898211223344794b", "8185112233447044472163"], "limiter": [], "signals": [[{"kind": "websocket", "fields": "{\"peer\":\"127.0.0.1:50000\",\"format\":\"text\",\"text\":\"after\"}"}, 1]], "replies": [["8a026869", 1]], "limiter_calls": 2},

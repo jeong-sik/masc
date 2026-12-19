@@ -96,23 +96,31 @@ let frame name = build (field name (field "frames" (Lazy.force fixture)))
 let coefficient target rate = 2.0 *. cos (2.0 *. Float.pi *. target /. Float.of_int rate)
 let level_of mean = 10.0 *. log10 mean
 
+let same_bits a b = Int64.equal (Int64.bits_of_float a) (Int64.bits_of_float b)
+
 (* Whether this machine's cos and log10 give Python's values on every input
-   of the fixture. *)
+   of the fixture: the dsp rows and every coefficient a detector computes. *)
 let libm_matches =
   lazy
-    (List.for_all (fun v ->
+    (List.for_all (fun entry ->
+       match items entry with
+       | [ rate; target; `String coefficient_hex ] ->
+         same_bits (coefficient (float_of target) (int rate)) (float_of (`String coefficient_hex))
+       | _ -> Alcotest.fail "a coefficient")
+       (items (field "coefficients" (Lazy.force fixture)))
+     && List.for_all (fun v ->
        let rate = int (field "rate" v) in
        let level_ok =
          match optional "rms_dbfs" v with
          | `Null -> true
          | rms ->
            let mean = float_of (field "mean_square" v) in
-           mean <= 1e-12 || Int64.equal (Int64.bits_of_float (level_of mean)) (Int64.bits_of_float (float_of rms)) in
+           mean <= 1e-12 || same_bits (level_of mean) (float_of rms) in
        level_ok
        && List.for_all (fun power ->
             match items power with
             | [ target; _; `String coefficient_hex ] ->
-              Int64.equal (Int64.bits_of_float (coefficient (float_of target) rate)) (Int64.bits_of_float (float_of (`String coefficient_hex)))
+              same_bits (coefficient (float_of target) rate) (float_of (`String coefficient_hex))
             | _ -> true)
             (items (field "powers" v)))
        (items (field "dsp" (Lazy.force fixture))))
@@ -166,6 +174,15 @@ let test_dsp () =
       | _ -> Alcotest.fail "a power")
       (items (field "powers" v)))
     (items (field "dsp" (Lazy.force fixture)))
+
+(* CPython's compensated sum on floats no frame holds. *)
+let test_sums () =
+  List.iter (fun v ->
+    let samples = Array.of_list (List.map float_of (items (field "samples" v))) in
+    let what = String.concat " " (Array.to_list (Array.map (Printf.sprintf "%h") samples)) in
+    check_float ~exact:true what (float_of (field "mean_square" v)) (S.Tone.mean_square samples))
+    (items (field "sums" (Lazy.force fixture)));
+  check_float ~exact:true "no samples" 0.0 (S.Tone.mean_square [||])
 
 let detector_of config =
   let target_hz = Option.map float_of (match optional "target_hz" config with `Null -> None | v -> Some v) in
@@ -243,6 +260,7 @@ let test_runs () =
 let tests =
   [ ( "tone",
       [ Alcotest.test_case "keys" `Quick test_keys; Alcotest.test_case "synthesize" `Quick test_synth;
-        Alcotest.test_case "dsp" `Quick test_dsp; Alcotest.test_case "analyze" `Quick test_analyze;
+        Alcotest.test_case "dsp" `Quick test_dsp; Alcotest.test_case "sums" `Quick test_sums;
+        Alcotest.test_case "analyze" `Quick test_analyze;
         Alcotest.test_case "refused" `Quick test_refused; Alcotest.test_case "frame bytes" `Quick test_frame_bytes;
         Alcotest.test_case "runs" `Quick test_runs ] ) ]

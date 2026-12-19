@@ -262,6 +262,50 @@ let test_mqtt_lengths () =
     Alcotest.(check string) raw (Yojson.Safe.to_string want) (Yojson.Safe.to_string got))
     (items (field "remaining_length_decode" cases))
 
+let packet_type_code = function
+  | S.Mqtt.Reserved_0 -> 0 | Connect -> 1 | Connack -> 2 | Publish -> 3 | Puback -> 4 | Pubrec -> 5 | Pubrel -> 6
+  | Pubcomp -> 7 | Subscribe -> 8 | Suback -> 9 | Unsubscribe -> 10 | Unsuback -> 11 | Pingreq -> 12 | Pingresp -> 13
+  | Disconnect -> 14 | Reserved_15 -> 15
+
+(* A decoder's answer as JSON, the offset it returns counted from where it
+   started. *)
+let read_json ~value ~reason offset = function
+  | S.Read.Read (v, next) -> `Assoc (value v @ [ ("next", `Int (next - offset)) ])
+  | Short n -> `Assoc [ ("short", `Int n) ]
+  | Refused e -> `Assoc [ ("reason", `String (reason e)) ]
+
+let packet_read raw offset =
+  read_json offset (S.Mqtt.read_packet raw offset) ~reason:length_reason ~value:(fun (packet : S.Mqtt.packet) ->
+    [ ("type", `Int (packet_type_code packet.packet_type)); ("flags", `Int packet.flags); ("body", `String (to_hex packet.body)) ])
+
+let test_mqtt_packets () =
+  List.iter (fun v ->
+    let raw = text (field "hex" v) in
+    Alcotest.(check string) raw (Yojson.Safe.to_string (field "result" v)) (Yojson.Safe.to_string (packet_read (hex raw) 0)))
+    (items (field "packets" (fixture "mqtt.json")))
+
+(* Bytes before the offset change nothing but the offset a decoder returns. *)
+let test_offsets () =
+  let before = "\x30\x02\xff" in
+  let same what decode raw =
+    Alcotest.(check string) (what ^ " " ^ to_hex raw)
+      (Yojson.Safe.to_string (decode raw 0)) (Yojson.Safe.to_string (decode (before ^ raw) (String.length before))) in
+  let ws raw offset =
+    read_json offset (S.Websocket.decode raw offset) ~reason:ws_reason ~value:(fun (frame : S.Websocket.frame) ->
+      [ ("fin", `Bool frame.fin); ("opcode", `String (opcode_name frame.opcode)); ("payload", `String (to_hex frame.payload)) ]) in
+  List.iter (fun v -> same "websocket" ws (decode_input v)) (items (field "decode" (fixture "websocket.json")));
+  let cases = fixture "mqtt.json" in
+  let length raw offset =
+    read_json offset (S.Mqtt.decode_remaining_length raw offset) ~reason:length_reason ~value:(fun n -> [ ("value", `Int n) ]) in
+  List.iter (fun v -> same "length" length (hex (text (field "hex" v)))) (items (field "remaining_length_decode" cases));
+  List.iter (fun v -> same "packet" packet_read (hex (text (field "hex" v)))) (items (field "packets" cases));
+  let connack raw offset =
+    read_json offset (S.Mqtt.read_connack raw offset) ~value:(fun () -> [])
+      ~reason:(function S.Mqtt.Not_connack -> "not_connack" | Connection_refused code -> Printf.sprintf "refused %d" code) in
+  List.iter (same "connack" connack)
+    [ ""; "\x20"; "\x20\x02"; "\x20\x02\x00"; "\x20\x02\x00\x00"; "\x20\x02\x01\x05"; "\x30\x02\x00\x00"; "\x20\x03\x00\x00";
+      "\x20\x02\x00\x00\x99" ]
+
 let test_mqtt_topics () =
   let cases = fixture "mqtt.json" in
   List.iter (fun v ->
@@ -465,7 +509,8 @@ let () =
          [ Alcotest.test_case "accept" `Quick test_ws_accept; Alcotest.test_case "encode" `Quick test_ws_encode;
            Alcotest.test_case "decode" `Quick test_ws_decode; Alcotest.test_case "runs" `Quick test_ws_runs ] );
        ( "mqtt",
-         [ Alcotest.test_case "lengths" `Quick test_mqtt_lengths; Alcotest.test_case "topics" `Quick test_mqtt_topics;
+         [ Alcotest.test_case "lengths" `Quick test_mqtt_lengths; Alcotest.test_case "packets" `Quick test_mqtt_packets;
+           Alcotest.test_case "offsets" `Quick test_offsets; Alcotest.test_case "topics" `Quick test_mqtt_topics;
            Alcotest.test_case "encode" `Quick test_mqtt_encode; Alcotest.test_case "publish decode" `Quick test_mqtt_publish_decode;
            Alcotest.test_case "runs" `Quick test_mqtt_runs ] );
        ( "sse",

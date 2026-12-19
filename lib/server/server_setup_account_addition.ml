@@ -105,7 +105,7 @@ let signed_in_reference (receipt : Receipt.t) =
 let addition_status : Addition.error -> Httpun.Status.t = function
   | Addition.No_models | Addition.Repeated_model _ | Addition.Unknown_model _
   | Addition.Invalid_selection _ -> `Bad_request
-  | Addition.Already_declared _ -> `Conflict
+  | Addition.Already_declared _ | Addition.Model_declared _ -> `Conflict
   | Addition.Unparsable_configuration _ -> `Service_unavailable
 
 (* Raised inside [Runtime.edit_config_text]'s edit, which cannot answer an
@@ -168,3 +168,7 @@ let add state ~actor ~body request reqd =
             ; "commit", Runtime.config_commit_receipt_to_yojson receipt
             ])
          reqd)
+
+module For_testing = struct
+  let signed_in_reference = signed_in_reference
+end

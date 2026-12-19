@@ -15,6 +15,9 @@ type error =
   | Unparsable_configuration of Runtime_toml.parse_error list
   | Already_declared of string
       (** The provider of runtime.toml that declares the account home already. *)
+  | Model_declared of string
+      (** A model table the addition writes is in runtime.toml already: a
+          removed account leaves its model tables. *)
 
 val error_message : error -> string
 
@@ -36,4 +39,5 @@ val runtime_ids : t -> string list
 
 val append : t -> string -> (string, error) result
 (** runtime.toml [text] with the addition appended. Refused when [text] does
-    not parse, or a provider of it declares the account home already. *)
+    not parse, a provider of it declares the account home already, or it has a
+    model table the addition writes. *)

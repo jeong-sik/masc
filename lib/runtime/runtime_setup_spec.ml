@@ -326,7 +326,7 @@ let table ?(array=false) path fields =
   "\n" ^ (if array then "[[" else "[") ^ String.concat "." (List.map quoted path)
   ^ (if array then "]]\n" else "]\n")
   ^ String.concat "" (List.map (fun (key,value) -> quoted key ^ " = " ^ Yojson.Safe.to_string value ^ "\n") fields)
-type rendered = {runtime_id:string;runtime_toml:string}
+type rendered = {runtime_id:string;model_key:string;runtime_toml:string}
 (* [--setup-lanes] points the exact-output lanes at the connection set up here
    when it is an HTTP one. An exact slot whose provider declares no
    [exact-body-timeout-s] is left out at boot and cannot be added by a save
@@ -553,7 +553,7 @@ let render ?include_provider ?wizard_default spec =
     ^ table [provider;model_key] (["max-context", `Int spec.context]
         @ (if wizard_default then ["wizard-default",`Bool true] else [])
         @ if spec.choice=Ollama then ["num-ctx",`Int spec.context] else []) in
-  {runtime_id;runtime_toml=runtime}
+  {runtime_id;model_key;runtime_toml=runtime}
 let matches_existing_selection spec (config:Runtime_schema.config) =
   match spec.named_provider with
   | None -> true

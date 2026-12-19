@@ -88,6 +88,23 @@ let test_a_declared_home_is_refused () =
   Alcotest.(check string) "a home another provider declares" "already codex_acct1"
     (refused (A.append codex existing))
 
+(* Removing an account keeps its model tables and its home on disk, so adding
+   the same home again would write those tables twice. *)
+let test_a_removed_account's_models_are_named () =
+  let addition = match addition [ "claude-opus-5-5" ] with
+    | Ok addition -> addition
+    | Error error -> Alcotest.fail (A.error_message error) in
+  let removed = match Runtime_account_removal.remove (added_text addition existing)
+                        ~id:(A.provider_id addition) with
+    | Ok removed -> removed.text
+    | Error error -> Alcotest.fail (Runtime_account_removal.error_message error) in
+  let outcome = match A.append addition removed with
+    | Error (A.Model_declared (_ : string)) -> "model declared"
+    | Error error -> "other: " ^ A.error_message error
+    | Ok (_ : string) -> "appended" in
+  Alcotest.(check string) "the leftover model table refuses, and nothing is written"
+    "model declared" outcome
+
 let test_a_selection_outside_the_catalog_is_refused () =
   let refusal = function
     | Ok (_ : A.t) -> "made"
@@ -96,7 +113,8 @@ let test_a_selection_outside_the_catalog_is_refused () =
     | Error (A.Unknown_model id) -> "unknown " ^ id
     | Error (A.Invalid_selection _) -> "invalid"
     | Error (A.Unparsable_configuration _) -> "unparsable"
-    | Error (A.Already_declared _) -> "declared" in
+    | Error (A.Already_declared _) -> "declared"
+    | Error (A.Model_declared _) -> "model declared" in
   Alcotest.(check string) "no model" "no models" (refusal (addition []));
   Alcotest.(check string) "a model twice" "repeated claude-opus-5-5"
     (refusal (addition [ "claude-opus-5-5"; "claude-opus-5-5" ]));
@@ -111,6 +129,8 @@ let () =
       , [ Alcotest.test_case "the account runs the models chosen" `Quick
             test_the_account_runs_the_models_chosen
         ; Alcotest.test_case "a declared home is refused" `Quick test_a_declared_home_is_refused
+        ; Alcotest.test_case "a removed account's models are named" `Quick
+            test_a_removed_account's_models_are_named
         ; Alcotest.test_case "a selection outside the catalog is refused" `Quick
             test_a_selection_outside_the_catalog_is_refused
         ] )

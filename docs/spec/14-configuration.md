@@ -313,8 +313,10 @@ runtime.toml with the models the operator chooses:
   appends one provider with the login's `account-home`, and for each model its
   model table and binding. The first model is the provider's `wizard-default`.
   No lane, default runtime or Keeper assignment changes. A home that a
-  provider already declares is refused with 409. The answer names
-  `provider_id` and the added `runtime_ids`.
+  provider already declares is refused with 409. So is a model table of the
+  account that is already there: removing an account keeps its model tables
+  and its home on disk. The answer names `provider_id` and the added
+  `runtime_ids`.
 
 Codex and Claude expose an `authenticated` native observation. Antigravity reports
 `credential_captured`; this is not a network

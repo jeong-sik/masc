@@ -7,6 +7,7 @@ type error =
   | Invalid_selection of string
   | Unparsable_configuration of Runtime_toml.parse_error list
   | Already_declared of string
+  | Model_declared of string
 
 let error_message = function
   | No_models -> "Choose at least one model."
@@ -21,6 +22,11 @@ let error_message = function
            errors)
   | Already_declared provider_id ->
     Printf.sprintf "The provider %s declares this account already." provider_id
+  | Model_declared model_key ->
+    Printf.sprintf
+      "runtime.toml declares the model %s of this account already, which a removed account \
+       leaves behind. Remove that model table, then add the account."
+      model_key
 
 type t =
   { choice : Runtime_setup_spec.choice
@@ -49,10 +55,14 @@ let spec ~client ~account_home (model : Runtime_client_models.model) =
   |> Runtime_setup_spec.of_json
   |> Result.map_error (fun error -> Invalid_selection (Runtime_setup_spec.error_message error))
 
-let rec distinct seen = function
-  | [] -> Ok ()
-  | id :: (_ : string list) when List.mem id seen -> Error (Repeated_model id)
-  | id :: rest -> distinct (id :: seen) rest
+module String_set = Set.Make (String)
+
+let distinct requested =
+  let rec go seen = function
+    | [] -> Ok ()
+    | id :: rest ->
+      if String_set.mem id seen then Error (Repeated_model id) else go (String_set.add id seen) rest in
+  go String_set.empty requested
 
 let all results =
   List.fold_right (fun result acc ->
@@ -62,7 +72,7 @@ let all results =
     results (Ok [])
 
 let make ~client ~account_home ~catalog requested =
-  let* () = distinct [] requested in
+  let* () = distinct requested in
   let* models = all (List.map (fun id ->
       match List.find_opt (fun (model : Runtime_client_models.model) -> String.equal model.id id) catalog with
       | Some model -> Ok model
@@ -93,9 +103,16 @@ let append t text =
     || (Runtime_setup_spec.choice_of_provider provider = Some t.choice
         && Runtime_setup_spec.account_home_matches t.choice
              (Some t.account_home) provider.account_home) in
-  match List.find_opt declares config.providers with
-  | Some provider -> Error (Already_declared provider.id)
-  | None ->
+  (* A model table keyed by this account's hash outlives the account's
+     removal; writing it again would repeat a table, which runtime.toml
+     refuses. *)
+  let own_model (model : Runtime_schema.model_spec) =
+    List.exists (fun (rendered : Runtime_setup_spec.rendered) -> String.equal rendered.model_key model.id)
+      t.rendered in
+  match List.find_opt declares config.providers, List.find_opt own_model config.models with
+  | Some provider, (_ : Runtime_schema.model_spec option) -> Error (Already_declared provider.id)
+  | None, Some model -> Error (Model_declared model.id)
+  | None, None ->
     let separator = if String.equal text "" || String.ends_with ~suffix:"\n" text then "\n" else "\n\n" in
     Ok (text ^ separator
         ^ String.concat "\n"

@@ -236,6 +236,33 @@ streaming = true
   check string "an ACP provider signs in to the host store" "host store"
     (account operator "vibe_acp" Client.Mistral_vibe)
 
+(* The add route takes a login as a sign-in only when the client reported the
+   account authenticated and the registry holds its home: a reference alone,
+   or a login that did not finish, adds nothing. *)
+let only_a_signed_in_login_adds_an_account () =
+  let module Receipt = Runtime_setup_login_receipt in
+  let reference = match Runtime_setup_accounts.reference_of_string (Auth.generate_token ()) with
+    | Ok reference -> reference
+    | Error _ -> fail "a generated token is a reference" in
+  let verdict status account =
+    match Server_setup_account_addition.For_testing.signed_in_reference
+            { Receipt.login_id = "login-1"; integration_id = "claude-code"; account; status } with
+    | Ok (_ : Runtime_setup_accounts.reference) -> "adds"
+    | Error (`Bad_request, (_ : string)) -> "400"
+    | Error (`Conflict, (_ : string)) -> "409"
+    | Error (other, (_ : string)) -> Httpun.Status.to_string other in
+  let authenticated = Receipt.Complete Runtime_setup_login_client.Authenticated in
+  check string "signed in, with the home in the registry" "adds"
+    (verdict authenticated (Receipt.Published reference));
+  check (list string) "signed in, with no registry home"
+    [ "400"; "400"; "400" ]
+    (List.map (verdict authenticated) [ Receipt.Unselected; Receipt.Linked; Receipt.Keyring_host ]);
+  check (list string) "not signed in, even with a reference"
+    [ "409"; "409"; "409"; "409"; "409" ]
+    (List.map (fun status -> verdict status (Receipt.Published reference))
+       [ Receipt.Complete Runtime_setup_login_client.Login_completed; Receipt.Running; Receipt.Failed;
+         Receipt.Cancelled; Receipt.Interrupted ])
+
 let auth_hint_sse_frames () =
   let hints : Runtime_setup_login_session.auth_hint list =
     [ Auth_url { url = "https://auth.openai.com/codex/device" }
@@ -270,4 +297,6 @@ let () = run "setup-account-login-routes" [
   "acp_refusals", [test_case "client-specific host-keyring refusal messages" `Quick acp_person_refusals];
   "row_account", [test_case "a login signs in to the account of its row" `Quick
     a_login_signs_in_to_the_account_of_its_row];
+  "account_addition", [test_case "only a signed-in login adds an account" `Quick
+    only_a_signed_in_login_adds_an_account];
   "auth_hints", [test_case "opt-in typed auth_url and device_code SSE frames" `Quick auth_hint_sse_frames]]

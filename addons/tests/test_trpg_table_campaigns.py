@@ -114,6 +114,20 @@ class Campaigns_(unittest.TestCase):
         # Campaign 1 is read once and let go; campaign 2 is the table the Add-on shows.
         self.assertEqual((sorted(campaigns._logs), sorted(campaigns._closed)), ([2, 3], [1]))
 
+    def test_two_folders_opened_in_part_are_an_error_and_nothing_is_opened(self):
+        # Only the highest folder may be a write cut short. Below it, the next open would write after
+        # campaign 1's end.
+        self.open()
+        self.end()
+        for number in (2, 3):
+            (self.root / str(number)).mkdir()
+        written = (self.root / "1" / "log.jsonl").read_bytes()
+        for read in (lambda: Campaigns(self.state).current(), lambda: Campaigns(self.state).tallies(5),
+                     lambda: self.flow.open("request-2", PREMISE, GOAL, Then.STOP, "ko", PARTY, 2.0)):
+            with self.assertRaisesRegex(LogError, "campaign 2 .* holds no complete line, and campaign 3 follows it"):
+                read()
+        self.assertEqual((self.root / "1" / "log.jsonl").read_bytes(), written)
+
     def test_a_first_folder_without_a_complete_line_is_an_add_on_that_opened_nothing(self):
         (self.root / "1").mkdir(parents=True)
         self.assertEqual((self.state_now(), Campaigns(self.state).current().opens), (Empty(), 1))

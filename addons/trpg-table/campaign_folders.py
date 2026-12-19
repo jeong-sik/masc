@@ -111,9 +111,18 @@ class Campaigns:
 
     def _last(self, numbers: list[int]) -> int:
         """The campaign whose table is the Add-on's now: the highest folder,
-        or the one below it while the highest is opened only in part. Every
-        campaign below it ended, and is read once and let go."""
-        return numbers[-1] if self.table(numbers[-1]) is not None else numbers[-1] - 1
+        or the one below it while the highest is opened only in part, 0 when
+        that is the first. Only the highest may be opened in part: a write cut
+        short opens nothing below a campaign. Every campaign below the last
+        ended, and is read once and let go."""
+        highest = numbers[-1]
+        if self.table(highest) is not None:
+            return highest
+        last = highest - 1
+        if last > 0 and self.table(last) is None:
+            raise LogError(f"campaign {last} under {self.root} holds no complete line, and campaign {highest} "
+                           "follows it")
+        return last
 
     def _closed_tally(self, campaign: int) -> tuple[Tally, Ending]:
         """The tally and ending of a campaign below the last. Every one of
@@ -178,7 +187,7 @@ class Campaigns:
             # Opened in part: a write cut short. The next open writes here again.
             below = None if last == 0 else self.table(last)
             if below is None:
-                return Current(Empty(), None, None, 1)
+                return Current(Empty(), None, None, highest)
             if below.ended is None:
                 raise LogError(f"campaign {last} under {self.root} did not end, and campaign {highest} follows it")
             return Current(Over(last, below.ended), below, self.log(last), highest)

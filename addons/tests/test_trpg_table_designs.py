@@ -38,9 +38,13 @@ class Ids(unittest.TestCase):
     def test_an_id_is_a_campaign_and_a_place_each_from_one(self):
         self.assertEqual(proposal_id_of("4-2", "design"), ProposalId(4, 2))
         self.assertEqual(str(ProposalId(4, 2)), "4-2")
-        for written in ("4", "0-1", "4-0", "04-2", "4-2-1", " 4-2", "a-b", ""):
-            with self.subTest(written=written), self.assertRaises(LogError):
+        self.assertEqual(proposal_id_of("999999999-1", "design"), ProposalId(999999999, 1))
+        # A number past nine digits is refused as text; one past 4300 digits would stop the worker in int().
+        for written in ("4", "0-1", "4-0", "04-2", "4-2-1", " 4-2", "a-b", "1000000000-1", "1" * 4301 + "-1"):
+            with self.subTest(written=written[:12]), self.assertRaisesRegex(LogError, "9 digits at most"):
                 proposal_id_of(written, "design")
+        with self.assertRaisesRegex(LogError, "nonempty"):
+            proposal_id_of("", "design")
 
 
 class Log(unittest.TestCase):
@@ -52,18 +56,22 @@ class Log(unittest.TestCase):
     def test_a_line_with_a_field_missing_or_unknown_is_refused(self):
         written = design_to_json(proposal(4, 1))
         for broken in ({k: v for k, v in written.items() if k != "reason"}, {**written, "score": 3},
-                       {**written, "kind": "design_rejected"}, {**written, "difficulty": {**SHORTER, "extra": 1}}):
+                       {**written, "kind": "design_rejected"}, {**written, "difficulty": {**SHORTER, "extra": 1}},
+                       {**written, "campaign": 0}, {**written, "order": -1}):
             with self.subTest(fields=sorted(broken)), self.assertRaises(LogError):
                 design_of_json(broken)
 
-    def test_a_proposal_takes_the_next_place_for_its_campaign_and_a_note_names_one_held(self):
+    def test_a_proposal_takes_the_next_place_for_its_campaign_and_a_note_names_the_latest(self):
         held = fold([proposal(4, 1), proposal(5, 1), proposal(4, 2),
                      Noted(ProposalId(4, 2), "trpg-gm", 2.0, "짚을 곳")])
         self.assertEqual([str(p.proposal) for p in held.proposed_for(4)], ["4-1", "4-2"])
         self.assertEqual(len(held.noted_for(4)), 1)
+        # A note on 4-1 after 4-2 would read the same as one before it: who spoke last could not be told.
         for lines, message in (([proposal(4, 2)], "follows 0 proposals"),
                                ([proposal(4, 1), proposal(4, 1)], "follows 1 proposals"),
-                               ([Noted(ProposalId(4, 1), "trpg-gm", 2.0, "짚을 곳")], "no line proposes")):
+                               ([Noted(ProposalId(4, 1), "trpg-gm", 2.0, "짚을 곳")], "no line proposes"),
+                               ([proposal(4, 1), proposal(4, 2), Noted(ProposalId(4, 1), "trpg-gm", 2.0, "짚을 곳")],
+                                "names proposal 4-1, and 4-2 was proposed after it")):
             with self.subTest(message=message), self.assertRaisesRegex(LogError, message):
                 fold(lines)
 
@@ -76,6 +84,22 @@ class Log(unittest.TestCase):
             self.assertEqual(len(log.path.read_text(encoding="utf-8").splitlines()), 2)
             self.assertEqual(DesignLog(Path(folder) / "designs").read(),
                              Designs((proposal(1, 1),), (Noted(ProposalId(1, 1), "trpg-gm", 2.0, "짚을 곳"),)))
+
+    def test_a_read_folds_the_lines_after_the_last_read_and_all_of_them_once_the_file_changed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = DesignLog(Path(folder) / "designs")
+            log.append(proposal(1, 1))
+            self.assertEqual(log.read(), Designs((proposal(1, 1),), ()))
+            log.append(proposal(1, 2))
+            self.assertEqual(log.read(), Designs((proposal(1, 1), proposal(1, 2)), ()))
+            # Another proposal 1-1 in place of the first line: the log decodes every line again, and so is folded.
+            first, second = log.path.read_text(encoding="utf-8").splitlines()
+            other = json.dumps({**json.loads(first), "reason": "다른 이유"}, ensure_ascii=False)
+            log.path.write_text(f"{other}\n{second}\n", encoding="utf-8")
+            self.assertEqual([p.reason for p in log.read().proposals], ["다른 이유", proposal(1, 2).reason])
+            log.path.write_text(f"{second}\n", encoding="utf-8")
+            with self.assertRaisesRegex(LogError, "follows 0 proposals"):
+                log.read()
 
 
 class Checks(unittest.TestCase):
@@ -94,14 +118,18 @@ class Checks(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertIn(message, proposal_problem(*args, RULESETS) or "")
 
-    def test_a_note_goes_only_to_a_held_proposal_for_the_next_campaign(self):
+    def test_a_note_goes_only_to_the_latest_proposal_for_the_next_campaign(self):
         held = fold([proposal(4, 1), proposal(5, 1)])
         self.assertIsNone(note_problem(held, 4, ProposalId(4, 1), "짚을 곳"))
+        later = fold([proposal(4, 1), proposal(4, 2)])
         for args, message in (((4, ProposalId(4, 2), "짚을 곳"), "not in the design log"),
                               ((5, ProposalId(4, 1), "짚을 곳"), "notes go to proposals for campaign 5"),
                               ((4, ProposalId(4, 1), "\n"), "note must not be blank")):
             with self.subTest(message=message):
                 self.assertIn(message, note_problem(held, *args) or "")
+        self.assertEqual(note_problem(later, 4, ProposalId(4, 1), "짚을 곳"),
+                         "proposal 4-2 followed 4-1; a note goes to the latest proposal")
+        self.assertIsNone(note_problem(later, 4, ProposalId(4, 2), "짚을 곳"))
 
     def test_a_campaign_opens_from_a_proposal_for_its_number_within_the_package_ruleset(self):
         held = fold([proposal(4, 1), proposal(5, 1), proposal(4, 2, ruleset="gone"),
@@ -123,22 +151,25 @@ class Opened(unittest.TestCase):
                                 apply_design(proposal(4, 1).difficulty, DEFAULT), "sea", (), 1.0)
 
     def test_a_campaign_keeps_the_proposal_it_opened_from(self):
-        table = fold_table([self.opened(), e.DesignApplied(ProposalId(4, 1)), e.NarrationRequested("n-1", 1, 2.0)])
+        table = fold_table([(self.opened(), e.DesignApplied(ProposalId(4, 1)), e.NarrationRequested("n-1", 1, 2.0))])
         assert table is not None
         self.assertEqual(table.design, ProposalId(4, 1))
         self.assertEqual(table.ruleset.tracks, Tracks(4, 5, 1))
-        plain = fold_table([self.opened(), e.NarrationRequested("n-1", 1, 2.0)])
+        plain = fold_table([(self.opened(), e.NarrationRequested("n-1", 1, 2.0))])
         assert plain is not None
         self.assertIsNone(plain.design)
 
-    def test_a_design_anywhere_but_right_after_the_open_is_refused(self):
-        for events in ([self.opened(), e.NarrationRequested("n-1", 1, 2.0), e.DesignApplied(ProposalId(4, 1))],
-                       [self.opened(), e.DesignApplied(ProposalId(4, 1)), e.DesignApplied(ProposalId(4, 1))]):
-            with self.subTest(events=[type(event).__name__ for event in events]), \
+    def test_a_design_anywhere_but_right_after_the_open_in_its_line_is_refused(self):
+        applied = e.DesignApplied(ProposalId(4, 1))
+        # The worker reads a log line by line: the open's own line holds the design, or no line does.
+        for lines in ([(self.opened(), e.NarrationRequested("n-1", 1, 2.0), applied)],
+                      [(self.opened(), applied, applied)],
+                      [(self.opened(),), (applied, e.NarrationRequested("n-1", 1, 2.0))]):
+            with self.subTest(lines=[[type(event).__name__ for event in line] for line in lines]), \
                     self.assertRaisesRegex(LogError, "a design is applied once"):
-                fold_table(events)
+                fold_table(lines)
         with self.assertRaisesRegex(LogError, "does not open a campaign"):
-            fold_table([e.DesignApplied(ProposalId(4, 1)), self.opened()])
+            fold_table([(applied, self.opened())])
 
     def test_the_difficulty_reads_back_as_written(self):
         difficulty = difficulty_of(SHORTER, "difficulty")

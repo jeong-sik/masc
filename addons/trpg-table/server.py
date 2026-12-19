@@ -31,7 +31,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from action_input import party_of_json, sit_of_json  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
-from designs import Design, Designs, ProposalId, proposal_id_of, step as design_step  # noqa: E402
+from designs import Design, DesignLogError, Designs, ProposalId, proposal_id_of, step as design_step  # noqa: E402
 from endings import StoppedByOperator, Then, ending_to_json  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused, ending  # noqa: E402
@@ -681,6 +681,8 @@ def keeper_tool(worker: Worker, arguments: object) -> dict[str, object]:
         return rejected(said(str(error)))
     except Unkept as error:
         return failed(f"the line could not be kept: {error}", written=True)
+    except DesignLogError as error:
+        return failed(f"the design log cannot be read: {error}", written=False)
     except (LogError, OSError, InvalidResult) as error:
         return failed(f"the table cannot be read: {error}", written=False)
 

@@ -5,7 +5,7 @@ worker who is calling, and that name is the seat. One call shows a Keeper the
 scene, its character and the round; one call declares."""
 from __future__ import annotations
 
-from designs import Designs, Noted, Proposed
+from designs import ID_PATTERN, Designs, Noted, Proposed
 from endings import Then, ending_to_json
 from events import Chose, HeldBack, Option
 from rules import Character, Check
@@ -47,7 +47,7 @@ def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> di
 
 
 # A proposal's id: the number of the campaign it is for, and its place among the proposals for it.
-PROPOSAL: dict[str, object] = {"type": "string", "pattern": "^[1-9][0-9]*-[1-9][0-9]*$",
+PROPOSAL: dict[str, object] = {"type": "string", "pattern": f"^{ID_PATTERN}$",
                                "description": f"A proposal's id as {TABLE} lists it under design, such as 4-2"}
 _SPAN = _closed({"low": {"type": "integer"}, "high": {"type": "integer"}}, ("low", "high"))
 _STEPS: dict[str, object] = {"type": "integer", "minimum": 1}
@@ -185,8 +185,8 @@ def note_of(note: Noted) -> dict[str, object]:
 def waits_for_a_design(designs: Designs, number: int, designs_next: bool) -> bool:
     """Whether the open waits for a proposal: the next campaign opens from a
     design, and it has none, or the last note names the last proposal. A
-    note is written after the proposal it names, so the game master spoke
-    last."""
+    note names the latest proposal as it is written, so a last note on the
+    last proposal came after it: the game master spoke last."""
     proposals, notes = designs.proposed_for(number), designs.noted_for(number)
     return designs_next and (not proposals or (bool(notes) and notes[-1].proposal == proposals[-1].proposal))
 

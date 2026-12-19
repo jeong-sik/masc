@@ -181,7 +181,12 @@ class Screen(unittest.TestCase):
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 다음 장면을 낭독하는 중")
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**SECOND, "effects": []}), 7.0)
         flow.write((e.Ended(Broken(Cause.DECISION_UNANSWERED, "the decision ended as postponed"), 8.0),))
-        self.assertEqual(lines(flow.table())[-1]["text"], "◆ 끝: 더 갈 수 없어 멈춤: the decision ended as postponed")
+        # The ending, then what the campaign came to: the operator's seat still stands, worth the
+        # basic ruleset's 20, and a broken campaign opens nothing next.
+        self.assertEqual([line["text"] for line in lines(flow.table())[-3:]],
+                         ["◆ 끝: 더 갈 수 없어 멈춤: the decision ended as postponed",
+                          "  점수 20  ·  닫은 라운드 2  ·  성공한 판정 0/0  ·  버틴 캐릭터 1/1",
+                          "  다음 캠페인은 열지 않습니다"])
 
     def test_a_character_at_zero_hit_points_is_shown_down_in_red(self):
         frail = Abilities.of(dict(str=10, dex=10, con=3, int=10, wis=10, cha=10))

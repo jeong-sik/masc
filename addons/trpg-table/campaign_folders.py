@@ -154,11 +154,12 @@ class Campaigns:
             self._tallies[campaign] = kept
         return kept[1]
 
-    def tallies(self, most: int) -> tuple[Tally, ...]:
-        """The tallies of the [most] campaigns opened last, the last first. A
-        campaign still being played comes first, without a result. A highest
-        folder opened in part holds no campaign yet and is not shown; every
-        folder below it holds an ended campaign, or it is an error."""
+    def tallies(self, most: int | None) -> tuple[Tally, ...]:
+        """The tallies of the [most] campaigns opened last, or of all of them,
+        the last first. A campaign still being played comes first, without a
+        result. A highest folder opened in part holds no campaign yet and is
+        not shown; every folder below it holds an ended campaign, or it is an
+        error."""
         numbers = self.numbers()
         if not numbers:
             return ()

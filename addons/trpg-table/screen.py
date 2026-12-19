@@ -15,6 +15,7 @@ from endings import Broken, Ending, Name, name_of
 from exports import OPEN
 from rules import Check
 from table import Table
+from tally import Finished, Tally, finished_of
 from themes import Ink
 
 # The columns a line has. The page leaves a margin of its own beside them.
@@ -49,6 +50,14 @@ class Words:
     success: str
     failure: str
     waiting_for: str
+    # What an ended campaign came to.
+    score: str
+    rounds: str
+    checks: str
+    standing: str
+    opens: str
+    stops: str
+    playing: str
     # Each ending by its name in the log.
     endings: Mapping[Name, str]
 
@@ -64,6 +73,8 @@ KO = Words(
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
     narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",
     success="성공", failure="실패", waiting_for="선언을 기다리는 자리",
+    score="점수", rounds="닫은 라운드", checks="성공한 판정", standing="버틴 캐릭터",
+    opens="다음 캠페인을 엽니다", stops="다음 캠페인은 열지 않습니다", playing="진행 중",
     endings={Name.GOAL_MET: "목표를 이룸", Name.GOAL_MISSED: "목표를 놓침", Name.PARTY_DOWN: "모두 쓰러짐",
              Name.STOPPED_BY_OPERATOR: "운영자가 끝냄", Name.BROKEN: "더 갈 수 없어 멈춤"})
 EN = Words(
@@ -73,6 +84,8 @@ EN = Words(
     waiting="Waiting for the operator's answer", narrating="The next scene is being narrated",
     opening="The first scene is being narrated", ended="ended", success="success",
     failure="failure", waiting_for="Still to declare",
+    score="Score", rounds="rounds closed", checks="checks succeeded", standing="characters standing",
+    opens="The next campaign opens", stops="No campaign opens next", playing="being played",
     endings={Name.GOAL_MET: "goal met", Name.GOAL_MISSED: "goal missed", Name.PARTY_DOWN: "party down",
              Name.STOPPED_BY_OPERATOR: "stopped by the operator", Name.BROKEN: "could not go on"})
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
@@ -211,6 +224,28 @@ def dice(table: Table | None) -> list[dict[str, object]]:
     return out
 
 
+def tallied(table: Table, words: Words, finished: Finished) -> list[Line]:
+    """What an ended campaign came to, under its ending: the score, the rounds
+    and checks it counts, and whether the next campaign opens."""
+    rolls = [d.roll for d in table.declarations if d.roll is not None]
+    standing = sum(not member.down for member in table.characters)
+    counted = (f"{words.score} {finished.score}  ·  {words.rounds} {table.rounds_closed}  ·  "
+               f"{words.checks} {sum(roll.success for roll in rolls)}/{len(rolls)}  ·  "
+               f"{words.standing} {standing}/{len(table.characters)}")
+    return [*(said(text, Ink.YELLOW) for text in fitting("  ", counted)),
+            said(f"  {words.opens if finished.opens_next else words.stops}", Ink.GREY)]
+
+
+def picked(tally: Tally) -> str:
+    """The campaign as the screen's list names it, in its language: its
+    number, and how it ended and its score once it ended."""
+    words = WORDS.get(tally.language, EN)
+    finished = tally.finished
+    if finished is None:
+        return f"{tally.number} · {words.playing}"
+    return f"{tally.number} · {words.endings[name_of(finished.ending)]} · {words.score} {finished.score}"
+
+
 def lines(table: Table | None) -> list[Line]:
     """The screen of the table as it stands, top line first."""
     if table is None:
@@ -270,8 +305,10 @@ def lines(table: Table | None) -> list[Line]:
     owing = table.undeclared()
     if owing:
         out.extend(said(text, Ink.GREY) for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
-    if table.ended is not None:
-        tail = [said(text, Ink.RED) for text in fitting(f"◆ {words.ended}: ", words.ending(table.ended))]
+    finished = finished_of(table)
+    if finished is not None:
+        tail = [*(said(text, Ink.RED) for text in fitting(f"◆ {words.ended}: ", words.ending(finished.ending))),
+                *tallied(table, words, finished)]
     elif table.pending is not None:
         tail = [said(f"◆ {words.opening if table.scene is None else words.narrating}", Ink.CYAN)]
     elif table.stall is not None:

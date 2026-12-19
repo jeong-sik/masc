@@ -19,7 +19,12 @@ one.
 A table holds the whole campaign up to its line: tables kept for every line
 would take memory that grows with the square of the campaign's length. The
 reader keeps the table after every MARK_EVERY lines, and a page folds the log
-again from the kept table before it."""
+again from the kept table before it.
+
+A campaign that ended before the last one opened never changes: its frames
+are read once, when a page first asks for them, and kept as an edition of
+their own. The worker also keeps the tallies of the campaigns as of its last
+refresh, for the list a page picks a campaign from."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -30,7 +35,8 @@ from campaign_folders import Campaigns
 from events import Step
 from records import LogError
 from screen import Line, dice, lines
-from table import Table, advance
+from table import Log, Table, advance
+from tally import Tally
 
 Frame = dict[str, object]
 # The screen before the first line: no campaign is open yet.
@@ -68,7 +74,57 @@ class Unreadable:
     reason: str
 
 
+@dataclass(frozen=True, slots=True)
+class Missing:
+    """No campaign ended under that number before the last one opened."""
+    campaign: int
+
+
 Served = Readable | Unreadable
+
+
+@dataclass(frozen=True, slots=True)
+class Archive:
+    """The lines of a campaign that ended before the last one opened, and the
+    tables kept every MARK_EVERY lines. They never change."""
+    lines: tuple[Step, ...]
+    marks: tuple[Table, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Listed:
+    """Tallies [after + 1] onwards, the last campaign first, and how many
+    campaigns there are."""
+    total: int
+    tallies: tuple[Tally, ...]
+
+
+def _marked(read: list[Step] | tuple[Step, ...], start: int, last: Table | None) -> tuple[Table | None, list[Table]]:
+    """Folds lines [start + 1] onwards from [last], the table after line
+    [start]: the table after the last of them, and the ones to keep."""
+    marks: list[Table] = []
+    for seq, line in enumerate(read[start:], start=start + 1):
+        last = advance(last, line)
+        if seq % MARK_EVERY == 0:
+            marks.append(last)
+    return last, marks
+
+
+def _folded(read: list[Step] | tuple[Step, ...], marks: list[Table] | tuple[Table, ...], after: int,
+            limit: int) -> tuple[Frame, ...]:
+    """Frames [after + 1] to [after + limit], folded from the kept table before them."""
+    end = min(after + limit, len(read))
+    if end <= after:
+        return ()
+    # One table is kept for each full MARK_EVERY lines, and [after] is under the lines held.
+    marked = after // MARK_EVERY
+    table = marks[marked - 1] if marked else None
+    shown: list[Frame] = []
+    for seq, line in enumerate(read[marked * MARK_EVERY:end], start=marked * MARK_EVERY + 1):
+        table = advance(table, line)
+        if seq > after:
+            shown.append(frame(seq, table))
+    return tuple(shown)
 
 
 class Frames:
@@ -92,6 +148,11 @@ class Frames:
         self._problem: str | None = None
         # Counts the changes to what is served, so a stream can wait for the next one.
         self._version = 0
+        # The number of the campaign whose lines are held, the campaigns ended before it, and the
+        # tallies of every campaign, the last first.
+        self._number: int | None = None
+        self._archives: dict[int, Archive] = {}
+        self._tallies: tuple[Tally, ...] = ()
 
     def _edition(self) -> str:
         return f"{self._reader}.{self._replaced}"
@@ -114,12 +175,8 @@ class Frames:
                 # holds none keeps its edition whichever log it starts on.
                 kept = not self._lines or (folder == self._folder and read[:len(self._lines)] == self._lines)
                 start = len(self._lines) if kept else 0
-                last = self._last if kept else None
-                marks: list[Table] = []
-                for seq, line in enumerate(read[start:], start=start + 1):
-                    last = advance(last, line)
-                    if seq % MARK_EVERY == 0:
-                        marks.append(last)
+                last, marks = _marked(read, start, self._last if kept else None)
+                tallies = self._campaigns.tallies(None)
             except (LogError, OSError) as error:
                 problem = str(error)
             else:
@@ -131,6 +188,8 @@ class Frames:
                 changed = len(read) > start or not kept
                 self._lines = read
                 self._folder = folder
+                self._number = None if folder is None else int(folder.name)
+                self._tallies = tallies
             if changed or problem != self._problem:
                 self._problem = problem
                 self._version += 1
@@ -143,20 +202,45 @@ class Frames:
         with self._changed:
             if self._problem is not None:
                 return Unreadable(self._problem)
-            edition, total = self._edition(), len(self._lines)
-            end = min(after + limit, total)
-            if end <= after:
-                return Page(edition, total, ())
-            # One table is kept for each full MARK_EVERY lines, and [after] is under the lines held.
-            marked = after // MARK_EVERY
-            table = self._marks[marked - 1] if marked else None
-            folded = self._lines[marked * MARK_EVERY:end]
-        shown: list[Frame] = []
-        for seq, line in enumerate(folded, start=marked * MARK_EVERY + 1):
-            table = advance(table, line)
-            if seq > after:
-                shown.append(frame(seq, table))
-        return Page(edition, total, tuple(shown))
+            # The lines are replaced on refresh, never changed in place; the marks grow in place.
+            edition, read, marks = self._edition(), self._lines, tuple(self._marks)
+        return Page(edition, len(read), _folded(read, marks, after, limit))
+
+    def ended(self, campaign: int, after: int, limit: int) -> Page | Unreadable | Missing:
+        """Frames [after + 1] to [after + limit] of campaign [campaign], which
+        ended before the last campaign opened. Its log is read the first time
+        a page asks, by the screen's thread and with a reader of its own, and
+        kept: it never changes."""
+        with self._changed:
+            if self._problem is not None:
+                return Unreadable(self._problem)
+            if self._number is None or not 1 <= campaign < self._number:
+                return Missing(campaign)
+            archive = self._archives.get(campaign)
+        if archive is None:
+            try:
+                read = tuple(Log(self._campaigns.root / str(campaign)).lines())
+                marks = _marked(read, 0, None)[1]
+            except (LogError, OSError) as error:
+                return Unreadable(str(error))
+            archive = Archive(read, tuple(marks))
+            with self._changed:
+                archive = self._archives.setdefault(campaign, archive)
+        return Page(f"{self._reader}.c{campaign}", len(archive.lines),
+                    _folded(archive.lines, archive.marks, after, limit))
+
+    def listed(self, after: int, limit: int) -> Listed | Unreadable:
+        """The tallies of campaigns [after + 1] to [after + limit], counted
+        from the last, as of the last refresh."""
+        with self._changed:
+            if self._problem is not None:
+                return Unreadable(self._problem)
+            return Listed(len(self._tallies), self._tallies[after:after + limit])
+
+    def number(self) -> int | None:
+        """The number of the campaign whose lines are held, None before the first."""
+        with self._changed:
+            return self._number
 
     def watch(self, version: int, timeout: float) -> tuple[int, Served]:
         """Waits up to [timeout] seconds for a change after [version]. Returns

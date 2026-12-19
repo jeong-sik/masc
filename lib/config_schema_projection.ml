@@ -422,6 +422,7 @@ type field_spec =
   ; default_value : field_value
   ; provenance : provenance
   ; value_state : value_state
+  ; shipped_value : field_value option
   ; reload_scope : reload_scope
   ; secret : bool
   ; writable : bool
@@ -930,14 +931,13 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        let known_provider_ids, provider_display_names = collect_provider_catalog doc in
        let model_tables = model_tables_of_text raw_text in
        let written_values = index_toml_doc doc in
-       let file_value_state full_key =
-         match Hashtbl.find_opt written_values full_key with
-         | None -> Inherited
-         | Some written ->
-           (match Hashtbl.find_opt shipped_values full_key with
-            | Some shipped when equal_toml_value written shipped -> Written_as_shipped
-            | Some _ -> Written_unlike_shipped
-            | None -> Written_unshipped)
+       let file_value_state full_key shipped =
+         match Hashtbl.find_opt written_values full_key, shipped with
+         | None, (Some _ | None) -> Inherited
+         | Some written, Some shipped when equal_toml_value written shipped ->
+           Written_as_shipped
+         | Some _, Some _ -> Written_unlike_shipped
+         | Some _, None -> Written_unshipped
        in
        let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
        List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
@@ -955,6 +955,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
            classify_entity_metadata ~known_provider_ids ~provider_display_names ~model_tables
              ~table ~key
          in
+         let shipped = Hashtbl.find_opt shipped_values full_key in
          { table
          ; key
          ; full_key
@@ -963,7 +964,8 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ; current_value
          ; default_value
          ; provenance
-         ; value_state = file_value_state full_key
+         ; value_state = file_value_state full_key shipped
+         ; shipped_value = Option.map (toml_value_to_field_value ~secret) shipped
          ; reload_scope
          ; secret
          ; writable
@@ -1618,6 +1620,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; default_value = if secret then Val_null else default_value
       ; provenance = prov_of full_key
       ; value_state = (if Option.is_some (lookup full_key) then Written_unshipped else Inherited)
+      ; shipped_value = None
       ; reload_scope = reload
       ; secret
       ; writable
@@ -1652,6 +1655,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; default_value = Val_null
       ; provenance = prov
       ; value_state = (if written then Written_unshipped else Inherited)
+      ; shipped_value = None
       ; reload_scope = Next_turn
       ; secret = false
       ; writable = true
@@ -1878,6 +1882,7 @@ let group_schema ~base_path ~id =
             ; default_value = Val_null
             ; provenance = if present full_key then Prov_project else Prov_default
             ; value_state = (if present full_key then Written_unshipped else Inherited)
+            ; shipped_value = None
             ; reload_scope = Next_turn
             ; secret = false
             ; writable
@@ -1996,6 +2001,10 @@ let field_spec_to_json (f : field_spec) =
        ; "default_value", field_value_to_json f.default_value
        ; "provenance", `String (provenance_to_string f.provenance)
        ; "value_state", `String (value_state_to_string f.value_state)
+       ; ( "shipped_value"
+         , match f.shipped_value with
+           | Some value -> field_value_to_json value
+           | None -> `Null )
        ; "reload_scope", `String (reload_scope_to_string f.reload_scope)
        ; "secret", `Bool f.secret
        ; "writable", `Bool f.writable

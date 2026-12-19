@@ -18,6 +18,7 @@ function field(overrides: Partial<ConfigField>): ConfigField {
     default_value: null,
     provenance: 'default',
     value_state: 'inherited',
+    shipped_value: null,
     reload_scope: 'hot_reload',
     secret: false,
     writable: true,

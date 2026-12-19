@@ -426,7 +426,9 @@ let test_runtime_fields_report_their_value_state () =
        ]\n\
        [providers.workspace_only]\n\
        display-name = \"Workspace only\"\n\
-       explicit-context-cache-ttl-s = 300\n";
+       explicit-context-cache-ttl-s = 300\n\
+       [providers.glm-coding]\n\
+       display-name = \"Z.AI Coding\"\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -457,6 +459,28 @@ let test_runtime_fields_report_their_value_state () =
       "a registry key the file does not write"
       (Some "inherited")
       (state_of "turn.lane_admission_wait_budget_sec");
+    (* What the file wrote over, so a summary can show it as the value before.
+       A provider key has no default: removing it does not bring this back. *)
+    let shipped_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (fun field -> Yojson.Safe.to_string (field |> member "shipped_value"))
+    in
+    Alcotest.(check (option string))
+      "a shipped provider written with another name"
+      (Some "written_unlike_shipped")
+      (state_of "providers.glm-coding.display-name");
+    Alcotest.(check (option string))
+      "it carries the name this build ships"
+      (Some "\"GLM Coding Plan\"")
+      (shipped_of "providers.glm-coding.display-name");
+    Alcotest.(check (option string))
+      "a registry key written differently carries the shipped value"
+      (Some "\"mention_or_thread\"")
+      (shipped_of "discord.trigger_policy");
+    Alcotest.(check (option string))
+      "a provider this build does not ship has none"
+      (Some "null")
+      (shipped_of "providers.workspace_only.display-name");
     (* Which side wins when both the environment and the file can set a field,
        so the save preview can say whether saving changes what the server uses. *)
     let precedence_of full_key =

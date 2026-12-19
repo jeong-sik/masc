@@ -28,6 +28,20 @@ interface SettingsSummaryProps {
   readonly onOpenField: (categoryId: string, fullKey: string) => void
 }
 
+/** What a changed value is set against: the value this build ships where
+ *  the file writes another, else the default an environment value replaces. */
+function valueBefore(field: ConfigField): unknown {
+  switch (field.value_state) {
+    case 'written_unlike_shipped':
+      return field.shipped_value
+    case 'optional_unset':
+    case 'inherited':
+    case 'written_as_shipped':
+    case 'written_unshipped':
+      return field.default_value
+  }
+}
+
 function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
   const rows = categories.flatMap((category) =>
     category.fields
@@ -39,7 +53,7 @@ function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
   return html`
     <ul className="set-change-cards" data-testid="settings-summary-changed">
       ${rows.map(({ category, field }) => {
-        const before = changeValueText(field, field.default_value)
+        const before = changeValueText(field, valueBefore(field))
         const now = changeValueText(field, field.current_value)
         return html`
         <li key=${field.full_key} className="set-change-card" data-change-key=${field.full_key}>

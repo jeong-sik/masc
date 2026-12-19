@@ -35,6 +35,7 @@ function field(
     default_value: null,
     provenance: valueState === 'inherited' ? 'default' : 'project',
     value_state: valueState,
+    shipped_value: null,
     reload_scope: 'next_turn',
     secret: false,
     writable: true,

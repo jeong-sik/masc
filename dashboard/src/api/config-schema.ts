@@ -144,6 +144,10 @@ export interface ConfigFieldSpec {
   readonly default_value: unknown
   readonly provenance: ConfigProvenance
   readonly value_state: ConfigValueState
+  /** What this build's config/runtime.toml holds at the key, shown as
+   *  `current_value` is; `null` where it ships none and for a Keeper or
+   *  group field. `value_state` compares the written value with it. */
+  readonly shipped_value: unknown
   readonly reload_scope: ConfigReloadScope
   readonly secret: boolean
   readonly writable: boolean
@@ -340,6 +344,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       default_value: field.default_value,
       provenance: decodeProvenance(field.provenance),
       value_state: decodeValueState(field.full_key, field.value_state),
+      shipped_value: field.shipped_value ?? null,
       reload_scope: field.reload_scope,
       secret: field.secret !== false,
       writable: field.writable === true,

@@ -719,6 +719,7 @@ describe('workspaces/settings', () => {
                   default_value: 'info',
                   provenance: 'project',
                   value_state: 'written_unlike_shipped',
+                  shipped_value: 'warn',
                 },
                 { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, key: 'port', full_key: 'server.port', value_state: 'inherited' },
                 {
@@ -765,8 +766,9 @@ describe('workspaces/settings', () => {
     }, { timeout: 3000 })
     expect(container.querySelector('nav [aria-current="page"]')?.textContent).toContain('요약')
     const card = changed.querySelector('[data-change-key="server.log_level"]')!
-    // A screen reader hears which side is the default.
-    expect(card.querySelector('.set-change-before')?.textContent).toBe('기본값 info')
+    // The value is set against what this build ships, which the file wrote
+    // over; a screen reader hears which side that is.
+    expect(card.querySelector('.set-change-before')?.textContent).toBe('기본값 warn')
     expect(card.querySelector('.set-change-after')?.textContent).toBe('debug')
     expect(changed.querySelector('[data-change-key="server.port"]')).toBeNull()
     expect(changed.querySelector('[data-change-key="server.token"] .set-pill--env')).not.toBeNull()

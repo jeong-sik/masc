@@ -32,6 +32,7 @@ function field(
     default_value: null,
     provenance: 'project',
     value_state: 'written_unshipped',
+    shipped_value: null,
     reload_scope: 'next_turn',
     secret: false,
     writable: true,

@@ -112,6 +112,22 @@ describe('fetchConfigSchemaApi field value state', () => {
   })
 })
 
+describe('fetchConfigSchemaApi shipped value', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reads the value this build ships, and null where it ships none', async () => {
+    const shippedOf = async (extra: Readonly<Record<string, unknown>>) => {
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'project', 'written_unlike_shipped', extra)))
+      const res = await fetchConfigSchemaApi('keeper:alpha')
+      if (!res.ok) throw new Error(res.error.message)
+      return res.value.categories[0]!.fields[0]!.shipped_value
+    }
+    expect(await shippedOf({ shipped_value: 'GLM Coding Plan' })).toBe('GLM Coding Plan')
+    expect(await shippedOf({ shipped_value: null })).toBeNull()
+    expect(await shippedOf({})).toBeNull()
+  })
+})
+
 describe('fetchConfigSchemaApi field environment variable', () => {
   afterEach(() => {
     vi.unstubAllGlobals()

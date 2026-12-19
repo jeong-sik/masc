@@ -42,12 +42,17 @@ class Element {
     this.listeners = new Map()
     /** @type {object[]} */
     this.children = []
+    this.hidden = false
   }
 
   setAttribute() {}
 
   append(/** @type {object[]} */ ...children) {
     this.children.push(...children)
+  }
+
+  replaceChildren(/** @type {object[]} */ ...children) {
+    this.children = children
   }
 
   addEventListener(/** @type {string} */ name, /** @type {(event: object) => void} */ listener) {
@@ -141,8 +146,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     HTMLSelectElement: class extends Element {},
     HTMLButtonElement: class extends Element {},
     Option: class {
-      constructor(/** @type {string} */ text, /** @type {string} */ value) {
-        Object.assign(this, { text, value })
+      constructor(/** @type {string} */ text, /** @type {string} */ value, defaultSelected = false, selected = false) {
+        Object.assign(this, { text, value }, selected ? { selected } : {})
       }
     },
     document: { getElementById: (/** @type {string} */ id) => elements.get(id) ?? null, documentElement: { lang: '' },
@@ -233,7 +238,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     went,
     /** The campaigns the picker offers, and whether it shows. */
     picker: () => {
-      const picker = /** @type {Element & { hidden?: boolean }} */ (elements.get('campaign'))
+      const picker = /** @type {Element} */ (elements.get('campaign'))
       return { hidden: picker.hidden, options: picker.children.map((option) => ({ ...option })) }
     },
     pick: async (/** @type {string} */ value) => {
@@ -743,4 +748,42 @@ test('a page opened in a tab no one sees reads its frames, and follows once it i
   assert.deepEqual([page.canvas(), page.stream()], ['A.0#3', undefined])
   await page.look('visible')
   assert.equal(page.stream().url, '/api/live?after=3')
+})
+
+/** Two campaigns, as the server lists them: the second is being played. */
+const TWO = { total: 2, current: 2, campaigns: [{ number: 2, label: '2 · being played' },
+  { number: 1, label: '1 · Stopped by the operator · Score 20' }] }
+
+test('the picker lists the campaigns, the one being played chosen, and opens the page of the one picked', async () => {
+  const page = await open('picker', { edition: 'A.0', total: 3, campaigns: TWO })
+  assert.deepEqual(page.picker(), { hidden: false, options: [
+    { text: '2 · being played', value: '2', selected: true },
+    { text: '1 · Stopped by the operator · Score 20', value: '1' }] })
+  await page.pick('1')
+  await page.pick('2')
+  assert.deepEqual(page.went, ['/?campaign=1', '/'])
+})
+
+test('a table with no campaign shows no picker', async () => {
+  const page = await open('no picker', { edition: 'A.0', total: 0 })
+  assert.deepEqual(page.picker(), { hidden: true, options: [] })
+  assert.equal(page.made.filter((url) => url.startsWith('/api/campaigns')).length, 1)
+})
+
+test('the page of an ended campaign reads its frames, follows no stream, and goes live at the last campaign', async () => {
+  const page = await load('ended', { edition: 'A.0.c1', total: 3, search: '?campaign=1', campaigns: TWO })
+  await page.answerAll()
+  assert.deepEqual(page.made.filter((url) => url.startsWith('/api/frames')),
+    ['/api/frames?after=0&limit=100&campaign=1'])
+  assert.equal(page.stream(), undefined)
+  assert.deepEqual([page.canvas(), page.status()], ['A.0.c1#3', 'Campaign 1'])
+  assert.equal(page.picker().options.find((option) => option.value === '1')?.selected, true)
+  await page.press('live')
+  assert.deepEqual(page.went, ['/'])
+})
+
+test('the page of the campaign opened last moves to the page that follows it', async () => {
+  const page = await load('last', { edition: 'A.0', total: 3, search: '?campaign=2', campaigns: TWO })
+  await page.answerAll()
+  assert.deepEqual(page.went, ['/'])
 })

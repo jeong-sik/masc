@@ -148,10 +148,10 @@ class Frames:
         self._problem: str | None = None
         # Counts the changes to what is served, so a stream can wait for the next one.
         self._version = 0
-        # The number of the campaign whose lines are held, the campaigns ended before it, and the
+        # The number of the campaign whose lines are held, the ended campaign read last, and the
         # tallies of every campaign, the last first.
         self._number: int | None = None
-        self._archives: dict[int, Archive] = {}
+        self._archive: tuple[int, Archive] | None = None
         self._tallies: tuple[Tally, ...] = ()
 
     def _edition(self) -> str:
@@ -208,15 +208,15 @@ class Frames:
 
     def ended(self, campaign: int, after: int, limit: int) -> Page | Unreadable | Missing:
         """Frames [after + 1] to [after + limit] of campaign [campaign], which
-        ended before the last campaign opened. Its log is read the first time
-        a page asks, by the screen's thread and with a reader of its own, and
-        kept: it never changes."""
+        ended before the last campaign opened. Its log is read by the screen's
+        thread with a reader of its own. It never changes, so the campaign
+        read last is kept: a replay reads one campaign page by page."""
         with self._changed:
             if self._problem is not None:
                 return Unreadable(self._problem)
             if self._number is None or not 1 <= campaign < self._number:
                 return Missing(campaign)
-            archive = self._archives.get(campaign)
+            archive = self._archive[1] if self._archive is not None and self._archive[0] == campaign else None
         if archive is None:
             try:
                 read = tuple(Log(self._campaigns.root / str(campaign)).lines())
@@ -225,7 +225,7 @@ class Frames:
                 return Unreadable(str(error))
             archive = Archive(read, tuple(marks))
             with self._changed:
-                archive = self._archives.setdefault(campaign, archive)
+                self._archive = (campaign, archive)
         return Page(f"{self._reader}.c{campaign}", len(archive.lines),
                     _folded(archive.lines, archive.marks, after, limit))
 

@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import {
-  arrived, cells, coloured, cssOf, deck, face, inkOf, live, pause, play, rebased, rolled, rolls, seek, step, themeOf,
-  tick, wideBy, withSpeed,
+  arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, face, framesPath, inkOf, live, pause, play, rebased,
+  rolled, rolls, seek, step, themeOf, tick, wideBy, withSpeed,
 } from '../trpg-table/screen/play.mjs'
 
 const PACKAGE = fileURLToPath(new URL('../trpg-table/', import.meta.url))
@@ -164,4 +164,13 @@ test('a theme or an ink the file does not hold is an error, and a line that name
   assert.deepEqual(coloured(theme, [{ text: 'down', ink: 'red' }, { text: 'plain', ink: null }]),
     [{ text: 'down', colour: theme.inks.red }, { text: 'plain', colour: theme.inks.white }])
   assert.throws(() => coloured(theme, [{ text: 'plain', ink: null }, { text: 'odd', ink: 'teal' }]), /no ink teal/)
+})
+
+test('the page names a campaign by one whole number, and reads and links its frames', () => {
+  assert.equal(campaignOf('?campaign=3'), 3)
+  for (const search of ['', '?campaign=0', '?campaign=03', '?campaign=-1', '?campaign=1.5', '?campaign=3&campaign=3',
+    '?campaign=9007199254740993', '?campaign= 3']) assert.equal(campaignOf(search), null, search)
+  assert.equal(framesPath(4, 100, null), '/api/frames?after=4&limit=100')
+  assert.equal(framesPath(0, 100, 2), '/api/frames?after=0&limit=100&campaign=2')
+  assert.deepEqual([campaignPage(5, 5), campaignPage(2, 5), campaignPage(2, null)], ['/', '/?campaign=2', '/?campaign=2'])
 })

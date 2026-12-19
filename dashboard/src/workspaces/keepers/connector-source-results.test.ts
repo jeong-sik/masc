@@ -96,6 +96,13 @@ describe('Provider response shapes', () => {
     // Without that request a bare key is not read as an issue.
     for (const input of [{ cloudId: 'c', jql: 'x' }, { cloudId: 'c', jql: 'x', fields: ['status'] }, undefined])
       expect(connectorResult('atlassian_searchJiraIssuesUsingJql', answer, input)).toBeNull()
+    const keyOnly = { cloudId: 'c', jql: 'x', fields: ['key'] }
+    // An issue that still carries fields is read as before; a key that is not an issue key is not an issue.
+    expect(connectorResult('atlassian_searchJiraIssuesUsingJql',
+      JSON.stringify({ data: { isLast: true, issues: [{ id: '7', key: 'CAST-7', fields: {} }] } }), keyOnly))
+      .toMatchObject({ items: [{ title: 'CAST-7' }] })
+    expect(connectorResult('atlassian_searchJiraIssuesUsingJql',
+      JSON.stringify({ data: { isLast: true, issues: [{ id: '7', key: 'not an issue' }] } }), keyOnly)).toBeNull()
   })
 
   it('keeps GitHub search and PR details including merged state and change counts', () => {

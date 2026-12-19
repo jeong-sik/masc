@@ -4,10 +4,13 @@ import { list, recordedArgs, type DocumentPage, type ItemDecoder, type Row, type
 
 // Figma may end a layer answer with a note for the model, such as to call
 // get_design_context next. Prose after the answer is that note; a blank
-// block, XML or JSON after it is another document and leaves the blocks unread.
+// block, or one that holds XML or JSON, is another document and leaves the
+// blocks unread.
+const modelNote = (block: string) => /^\s*[^\s<{[]/.test(block) && !/^\s*</m.test(block)
+
 function withoutModelNotes(blocks: readonly string[]) {
   let end = blocks.length
-  while (end > 1 && /^\s*[^\s<{[]/.test(blocks[end - 1]!)) end--
+  while (end > 1 && modelNote(blocks[end - 1]!)) end--
   return blocks.slice(0, end)
 }
 

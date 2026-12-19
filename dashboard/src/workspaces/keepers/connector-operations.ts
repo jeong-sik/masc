@@ -236,26 +236,33 @@ function log(row: Row, envelope: Row | null): ConnectorItem | null {
 const logColumns = new Set(['timestamp', 'level', 'message'])
 
 // A RailQL log query answers rows under named columns. Only a log's columns
-// are read; a metric series, other columns or a row that does not fit its
-// columns stay in the raw result.
+// are read; a metric series, other columns, a cell that is neither text nor
+// null, or a row that does not fit its columns stay in the raw result. The
+// query's warnings and whether more rows exist are said with the rows.
 const railwayLogs: Template['decode'] = value => {
   const answer = asRecord(value)
   const table = asRecord(answer?.rows)
-  if (answer?.resultType !== 'rows' || !table || !Array.isArray(table.columns) || !Array.isArray(table.rows)) return null
+  const warnings = answer?.warnings
+  if (answer?.resultType !== 'rows' || !table || !Array.isArray(table.columns) || !Array.isArray(table.rows)
+    || !Array.isArray(warnings) || !warnings.every(warning => typeof warning === 'string')) return null
   const names = table.columns.map(column => asString(asRecord(column)?.name))
   if (!names.includes('message') || new Set(names).size !== names.length
     || names.some(name => name === undefined || !logColumns.has(name))) return null
+  const more = asRecord(table.hasMore)
+  if (!more || typeof more.older !== 'boolean' || typeof more.newer !== 'boolean') return null
   const environment = asString(asRecord(answer.environment)?.name)
   const items: ConnectorItem[] = []
   for (const row of table.rows) {
-    if (!Array.isArray(row) || row.length !== names.length) return null
-    const cell = (name: string) => names.includes(name) ? asString(row[names.indexOf(name)]) : undefined
+    if (!Array.isArray(row) || row.length !== names.length
+      || !row.every(cell => cell === null || typeof cell === 'string')) return null
+    const cell = (name: string) => names.includes(name) ? row[names.indexOf(name)] as string | null : null
     const message = cell('message')
-    if (message === undefined) return null
-    items.push({ kind: 'log', title: message, href: null,
+    if (message === null) return null
+    items.push({ kind: 'log', title: environment ?? '로그', href: null, excerpt: message,
       metadata: meta({ updated: cell('timestamp'), level: cell('level'), environment }) })
   }
-  return { kind: 'list', items }
+  return { kind: 'list', items, note: warnings.length ? warnings.join(' · ') : undefined,
+    page: { more: more.older || more.newer, incomplete: false } }
 }
 
 export const operationsTemplates: Registration[] = [

@@ -327,7 +327,7 @@ function jiraLink(row: Row, key: string, args: Row | null): string | null {
 // fields. Only that request makes a bare key an issue.
 function bareIssue(row: Row, args: Row | null): ConnectorItem | null {
   const key = asString(row.key)
-  if (!key || row.fields !== undefined) return null
+  if (!key || !jiraProjectKey(key)) return null
   return { kind: 'issue', title: key, href: jiraLink(row, key, args), metadata: meta({}) }
 }
 
@@ -338,7 +338,7 @@ function jiraSearch(value: unknown, envelope: Row | null, input?: unknown) {
   const args = recordedArgs(input)
   const keysOnly = Array.isArray(args?.fields) && args.fields.length > 0 && args.fields.every(field => field === 'key')
   return list(Array.isArray(value) ? value : group?.nodes ?? issues,
-    row => keysOnly ? bareIssue(row, args) : issue(row, envelope, args))
+    row => keysOnly && row.fields === undefined ? bareIssue(row, args) : issue(row, envelope, args))
 }
 
 // The structured Rovo projection also wraps a single issue in issues.nodes.

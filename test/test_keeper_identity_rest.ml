@@ -1,0 +1,934 @@
+(* keeper_identity_rest: the REST reads a service's declaration offers, sent
+    with a key out of the Keeper's own secrets (RFC
+    a-keeper-reads-a-services-rest-api-with-a-key-of-its-own, sections 2.2
+    to 2.5 and 2.8).
+
+    Every claim runs against real files under a temp base path and a
+    recorded transport. Nothing reaches a network: the declared base address
+    is a closed port of this machine, so a call that wrongly went past the
+    recorded transport would leave nothing but a refused connection. *)
+
+module Declarations = Keeper_oauth_declarations
+module Execution = Masc.Keeper_tool_execution
+module Http = Masc_http_client
+module Pool = Http.Pool
+module Projection = Masc.Keeper_secret_projection
+module Rest = Masc.Keeper_identity_rest
+module Switch = Masc.Keeper_identity_switch
+
+let check = Alcotest.check
+let str = Alcotest.string
+let bool = Alcotest.bool
+let int = Alcotest.int
+
+let keeper = "rest-fixture"
+
+(* Far above any answer here but the ones that name their own ceiling. *)
+let inline_ceiling_bytes = 65_536
+
+(* A made-up key, long enough for the Keeper's redaction to hold on to. *)
+let key = "the-keepers-own-key-0123456789"
+let own_value = "the-keepers-own-value-0123456789"
+let another_secret = "another-secret-value-0123456789"
+let scrubbed = "[REDACTED]"
+
+let contains ~needle haystack =
+  let n = String.length needle and h = String.length haystack in
+  let rec scan i = i + n <= h && (String.sub haystack i n = needle || scan (i + 1)) in
+  n = 0 || scan 0
+;;
+
+let absent ~needle haystack = not (contains ~needle haystack)
+
+let rec remove_tree path =
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | _ -> Unix.unlink path
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+;;
+
+let rec mkdir_p dir =
+  if not (Sys.file_exists dir) then (mkdir_p (Filename.dirname dir); Unix.mkdir dir 0o700)
+;;
+
+let write_file path content =
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel content)
+;;
+
+(* A service that declares REST reads. Its base address is a closed port of
+   this machine. The key goes in the default header, [Authorization], and
+   [read] takes a path argument; [whoami] takes none. *)
+let declaration ?(rest = []) ?(token_env = "ACME_API_KEY") () =
+  String.concat "\n"
+    ( [ {|id = "acme"|}
+      ; {|label = "Acme"|}
+      ; {|mcp_url = "https://mcp.acme.test/mcp"|}
+      ; {|access_token_env = "ACME_ACCESS_TOKEN"|}
+      ; {|expires_at_env = "ACME_ACCESS_TOKEN_EXPIRES_AT"|}
+      ; {|refresh_token_file = "/home/keeper/.acme/refresh_token"|}
+      ; {|renew_before_sec = 600|}
+      ; "[rest]"
+      ; {|base_url = "https://127.0.0.1:9"|}
+      ; Printf.sprintf {|token_env = "%s"|} token_env
+      ]
+    @ rest
+    @ [ "[[rest.reads]]"
+      ; {|name = "list_things"|}
+      ; {|description = "The things of one account."|}
+      ; {|path = "/v2/accounts/{account_id}/things"|}
+      ; "[[rest.reads.params]]"
+      ; {|name = "account_id"|}
+      ; {|in = "path"|}
+      ; {|description = "The account's numeric ID."|}
+      ; "[[rest.reads]]"
+      ; {|name = "whoami"|}
+      ; {|description = "Who the key's owner is."|}
+      ; {|path = "/v1/me"|}
+      ] )
+;;
+
+(* A service that declares no REST read. *)
+let plain =
+  String.concat "\n"
+    [ {|id = "plain"|}
+    ; {|label = "Plain"|}
+    ; {|mcp_url = "https://mcp.plain.test/mcp"|}
+    ; {|access_token_env = "PLAIN_ACCESS_TOKEN"|}
+    ; {|expires_at_env = "PLAIN_ACCESS_TOKEN_EXPIRES_AT"|}
+    ; {|refresh_token_file = "/home/keeper/.plain/refresh_token"|}
+    ; {|renew_before_sec = 600|}
+    ]
+;;
+
+(* A base path with a declarations directory beside it, inside an Eio
+   context. The declarations are read from that directory until the call
+   returns, and what was set before is put back. [acme] left out leaves no
+   service that declares REST reads. *)
+let with_declarations ?(acme = true) ?rest ?token_env f =
+  let base_path =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-identity-rest-%d-%d" (Unix.getpid ()) (Random.int 1_000_000))
+  in
+  Unix.mkdir base_path 0o700;
+  Fun.protect
+    ~finally:(fun () -> remove_tree base_path)
+    (fun () ->
+       Eio_main.run
+       @@ fun env ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let previous = Declarations.runtime_dirs () in
+       Fun.protect
+         ~finally:(fun () ->
+            match previous with
+            | Some dirs -> Declarations.set_runtime_dirs dirs
+            | None -> Declarations.clear_runtime_dirs ())
+         (fun () ->
+            let identity_dir = Filename.concat base_path "identity" in
+            let overrides_dir = Filename.concat base_path "identity-overrides" in
+            Unix.mkdir identity_dir 0o700;
+            Unix.mkdir overrides_dir 0o700;
+            Declarations.set_runtime_dirs
+              { Declarations.identity_dir = Some identity_dir
+              ; overrides_dir
+              ; client_setup_dir = None
+              };
+            if acme then
+              write_file (Filename.concat identity_dir "acme.toml") (declaration ?rest ?token_env ());
+            write_file (Filename.concat identity_dir "plain.toml") plain;
+            if acme then
+              write_file (Filename.concat identity_dir "broken.toml")
+                {|id = "broken"
+label = "Broken"
+not_a_field = true
+|};
+            f base_path (Eio.Stdenv.clock env)))
+;;
+
+(* The Keeper's file. A docker Keeper names no endpoint; a remote_ssh Keeper
+   names one that runtime.toml declares. *)
+let seed_keeper ~base_path ?(profile = "docker") ?remote_endpoint () =
+  let endpoint =
+    match remote_endpoint with
+    | None -> ""
+    | Some name -> Printf.sprintf "\nremote_endpoint = \"%s\"" name
+  in
+  let text =
+    Printf.sprintf
+      "[keeper]\nactivation_mode = \"manual\"\nsandbox_profile = \"%s\"\ninstructions = \"Test \
+       keeper.\"%s"
+      profile endpoint
+  in
+  let image = if String.equal profile "remote_ssh" then "" else "\nsandbox_image = \"base\"" in
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper) (text ^ image)
+;;
+
+(* The runtime's endpoint registry: one endpoint, admitting [env_allowlist]. *)
+let seed_endpoint ~base_path ~env_allowlist =
+  write_file
+    (Filename.concat (Filename.concat base_path ".masc/config") "runtime.toml")
+    (Exec_ssh_endpoint.to_toml
+       Exec_ssh_endpoint.
+         { name = "box"
+         ; host = "box.invalid"
+         ; user = "masc"
+         ; port = default_port
+         ; identity_file = default_identity_file ~name:"box"
+         ; known_hosts_file = default_known_hosts_file ~name:"box"
+         ; remote_root = "/srv/masc/playground"
+         ; connect_timeout_sec = 1
+         ; max_concurrent_sessions = 2
+         ; env_allowlist
+         ; private_home = false
+         ; allowed_paths = []
+         })
+;;
+
+let set_entry ~base_path scope ~name ~value =
+  match Projection.set_env_entry ~base_path ~keeper_name:keeper ~scope ~name ~value with
+  | Ok () -> ()
+  | Error message -> Alcotest.failf "could not store an entry: %s" message
+;;
+
+let set_key ~base_path scope value = set_entry ~base_path scope ~name:"ACME_API_KEY" ~value
+
+let unset_key ~base_path scope =
+  match Projection.delete_env_entry ~base_path ~keeper_name:keeper ~scope ~name:"ACME_API_KEY" with
+  | Ok () -> ()
+  | Error message -> Alcotest.failf "could not remove a key: %s" message
+;;
+
+let switch_off ~base_path =
+  match
+    Switch.set (Masc.Workspace.default_config base_path) ~actor:"rest-test" ~keeper_name:keeper
+      ~provider_id:"acme" ~enabled:false
+  with
+  | Ok () -> ()
+  | Error message -> Alcotest.failf "could not throw the switch: %s" message
+;;
+
+let handle ~base_path ?transport ?clock ?(ceiling = fun () -> inline_ceiling_bytes) args =
+  Rest.handle ~config:(Masc.Workspace.default_config base_path) ~keeper_name:keeper ?transport ?clock
+    ~inline_ceiling_bytes:ceiling ~args ()
+;;
+
+(* A call of the tool: a read of one operation, with its arguments when it
+   gives any. *)
+let read ?(provider = "acme") operation ?(arguments = `Assoc []) () =
+  `Assoc
+    ([ ("provider", `String provider); ("action", `String "read"); ("operation", `String operation) ]
+    @ (match arguments with `Assoc [] -> [] | given -> [ ("arguments", given) ]))
+;;
+
+let listing provider = `Assoc [ ("provider", `String provider); ("action", `String "list") ]
+
+(* The service on the wire, recorded: what each request carried, oldest
+   first, and the answer the case gave. *)
+let recording answer =
+  let sent = ref [] in
+  let transport ~url ~headers ~timeout_sec =
+    sent := (url, headers, timeout_sec) :: !sent;
+    answer ()
+  in
+  transport, sent
+;;
+
+let ok ?(headers = []) status body : (Http.response, Http.failure) result =
+  Ok { Http.status; headers; body }
+;;
+
+let sent_count sent = List.length !sent
+
+(* What the one request a case sent carried in its one header. *)
+let sent_header sent =
+  match List.rev !sent with
+  | [ (_url, [ (_name, value) ], _timeout_sec) ] -> value
+  | _ ->
+      Alcotest.failf "%d requests were sent, and not each with one header" (List.length !sent)
+;;
+
+let sent_address sent =
+  match List.rev !sent with
+  | [ (url, _headers, _timeout_sec) ] -> url
+  | _ -> Alcotest.failf "%d requests were sent, not one" (List.length !sent)
+;;
+
+let text_of = function
+  | Agent_core.Types.Text text -> text
+  | _ -> Alcotest.fail "a block that is not text"
+;;
+
+let blocks_of execution =
+  match execution.Execution.content_blocks with
+  | Some blocks -> List.map text_of blocks
+  | None -> Alcotest.fail "the execution carried no blocks for the model"
+;;
+
+let completed execution =
+  (match execution.Execution.disposition with
+   | Tool_result.Completed () -> ()
+   | Tool_result.Failed class_ ->
+       Alcotest.failf "the read failed (%s): %s" (Tool_result.tool_failure_class_to_string class_)
+         execution.Execution.raw_output
+   | Tool_result.Deferred () -> Alcotest.fail "the read was deferred");
+  execution
+;;
+
+(* A call that did not answer. Every failure of a read proves no effect. *)
+let failed_with ~class_ execution =
+  (match execution.Execution.disposition with
+   | Tool_result.Failed recorded when recorded = class_ -> ()
+   | Tool_result.Failed other ->
+       Alcotest.failf "it failed with another class: %s: %s"
+         (Tool_result.tool_failure_class_to_string other) execution.Execution.raw_output
+   | Tool_result.Completed () | Tool_result.Deferred () -> Alcotest.fail "the call was not refused");
+  check bool "a failure of a read proves no effect" true
+    (execution.Execution.failure_effect_disposition = Tool_result.Proven_pre_effect);
+  execution
+;;
+
+(* masc refused it, and nothing of the read reached the service. *)
+let refused execution =
+  (failed_with ~class_:Tool_result.Policy_rejection execution).Execution.raw_output
+;;
+
+(* The request went out, and the service or the way to it did not answer. *)
+let not_answered execution =
+  (failed_with ~class_:Tool_result.Runtime_failure execution).Execution.raw_output
+;;
+
+let fetch ~base_path sha256 =
+  match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256 with
+  | Ok (Some bytes) -> bytes
+  | Ok None -> Alcotest.fail "nothing is stored at that address"
+  | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error)
+;;
+
+(* Everything a call stored: what it retained, and the artifact the model was
+   pointed to when there was one. *)
+let stored ~base_path execution =
+  let references =
+    execution.Execution.retained_artifacts
+    @ (match execution.Execution.model_artifact with Some reference -> [ reference ] | None -> [])
+  in
+  List.map
+    (fun (reference : Tool_output.artifact_ref) -> fetch ~base_path reference.Tool_output.sha256)
+    references
+;;
+
+(* Whether the same read may answer later, as the handler decides it. *)
+let later_of answer =
+  match Keeper_rest_answer.outcome_of answer with
+  | Keeper_rest_answer.Failed failure -> (Rest.failure_of failure ~shown:None).Rest.later
+  | Keeper_rest_answer.Answered _ -> Alcotest.fail "an answer has no failure to classify"
+;;
+
+(* ---- admission: nothing is sent ---- *)
+
+let test_the_arguments_are_read_strictly () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  let refusal args = refused (handle ~base_path ~transport args) in
+  check bool "an argument that would choose an address" true
+    (contains ~needle:"takes no url argument"
+       (refusal
+          (`Assoc
+             [ ("provider", `String "acme"); ("action", `String "read"); ("operation", `String "whoami")
+             ; ("url", `String "https://elsewhere.test/me")
+             ])));
+  check bool "an argument given twice" true
+    (contains ~needle:"takes each argument once"
+       (refusal (`Assoc [ ("provider", `String "acme"); ("provider", `String "acme"); ("action", `String "list") ])));
+  check bool "a read with no operation" true
+    (contains ~needle:"operation is required with action read"
+       (refusal (`Assoc [ ("provider", `String "acme"); ("action", `String "read") ])));
+  check bool "a list that carries an operation" true
+    (contains ~needle:"action list, which takes neither"
+       (refusal (`Assoc [ ("provider", `String "acme"); ("action", `String "list"); ("operation", `String "whoami") ])));
+  check bool "arguments that are not an object" true
+    (contains ~needle:"arguments must be an object"
+       (refusal
+          (`Assoc
+             [ ("provider", `String "acme"); ("action", `String "read"); ("operation", `String "whoami")
+             ; ("arguments", `List [])
+             ])));
+  check bool "a service that is not named" true
+    (contains ~needle:"provider is required" (refusal (`Assoc [ ("action", `String "list") ])));
+  check bool "another action" true
+    (contains ~needle:"action must be read or list, not \"write\""
+       (refusal (`Assoc [ ("provider", `String "acme"); ("action", `String "write") ])));
+  check bool "arguments that are not an object at the top" true
+    (contains ~needle:"takes an object" (refusal (`List [])));
+  check int "nothing was sent for any of them" 0 (sent_count sent)
+;;
+
+let test_a_service_that_declares_no_rest_read_is_refused_before_any_request () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  let refusal provider = refused (handle ~base_path ~transport (read "whoami" ~provider ())) in
+  check bool "a service nobody declared" true
+    (contains ~needle:"No service is declared as \"nope\"" (refusal "nope"));
+  check bool "a service declared without a [rest] table" true
+    (contains ~needle:"No REST read is declared for plain" (refusal "plain"));
+  check bool "a declaration that does not read" true
+    (contains ~needle:"The declaration of broken cannot be read" (refusal "broken"));
+  check bool "and the refusal names what this Keeper can read" true
+    (contains ~needle:"Services this Keeper can read over REST: acme." (refusal "nope"));
+  check int "nothing was sent" 0 (sent_count sent)
+;;
+
+(* What a refusal names depends on what is declared and on the switch
+   store. *)
+let test_the_refusal_names_what_can_be_read () =
+  let transport, _sent = recording (fun () -> ok 200 "{}") in
+  with_declarations ~acme:false @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  check str "no service declares REST reads"
+    "No service is declared as \"acme\". No service declares REST reads."
+    (refused (handle ~base_path ~transport (read "whoami" ())));
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  write_file (Switch.path ~base_path) "{ this is not json";
+  check str "a switch store that does not read leaves the declaring services named"
+    "No service is declared as \"nope\". Services that declare REST reads: acme."
+    (refused (handle ~base_path ~transport (read "whoami" ~provider:"nope" ())));
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  switch_off ~base_path;
+  check str "every declaring service switched off"
+    "No service is declared as \"nope\". Every service that declares REST reads is switched off \
+     for this Keeper."
+    (refused (handle ~base_path ~transport (read "whoami" ~provider:"nope" ())))
+;;
+
+let test_a_switched_off_service_is_not_read () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  switch_off ~base_path;
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  check str "a read" "An operator switched acme off for this Keeper"
+    (refused (handle ~base_path ~transport (read "whoami" ())));
+  check str "a listing too" "An operator switched acme off for this Keeper"
+    (refused (handle ~base_path ~transport (listing "acme")));
+  check int "nothing was sent" 0 (sent_count sent)
+;;
+
+let test_a_switch_store_that_does_not_read_refuses_the_read () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  write_file (Switch.path ~base_path) "{ this is not json";
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  check bool "the read is refused, and the refusal says why" true
+    (contains ~needle:"acme cannot be read now: identity switch store read failed"
+       (refused (handle ~base_path ~transport (read "whoami" ()))));
+  check int "nothing was sent" 0 (sent_count sent)
+;;
+
+let test_a_read_without_a_key_is_refused_and_names_the_entry () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  check str "a docker Keeper holds no key"
+    "This Keeper holds no ACME_API_KEY: set `ACME_API_KEY` in this Keeper's secrets."
+    (refused (handle ~base_path ~transport (read "whoami" ())));
+  set_key ~base_path Projection.Keeper_secret "";
+  check str "a key that is set but empty"
+    "ACME_API_KEY is set in this Keeper's secrets but is empty: put the key there."
+    (refused (handle ~base_path ~transport (read "whoami" ())));
+  unset_key ~base_path Projection.Keeper_secret;
+  seed_keeper ~base_path ~profile:"remote_ssh" ~remote_endpoint:"box" ();
+  seed_endpoint ~base_path ~env_allowlist:[];
+  check str "a remote_ssh Keeper is told where a shared entry has to be listed"
+    "This Keeper holds no ACME_API_KEY: set `ACME_API_KEY` in this Keeper's secrets. This \
+     Keeper's commands run on a remote_ssh endpoint, which receives a shared entry only when \
+     its env_allowlist lists the name."
+    (refused (handle ~base_path ~transport (read "whoami" ())));
+  check int "nothing was sent" 0 (sent_count sent)
+;;
+
+let test_a_secret_store_that_does_not_read_refuses_the_read () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  (* [env] must be a directory of one file per name. *)
+  write_file
+    (Filename.concat (Projection.secret_root ~base_path ~keeper_name:keeper) "env")
+    "NOT_A_DIRECTORY=1\n";
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  check bool "the refusal names the entry and the store" true
+    (contains ~needle:"This Keeper's secrets cannot be read, so ACME_API_KEY cannot be read: "
+       (refused (handle ~base_path ~transport (read "whoami" ()))));
+  check int "nothing was sent" 0 (sent_count sent)
+;;
+
+let test_an_undeclared_read_or_arguments_that_do_not_fit_are_refused_before_any_request () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  let refusal operation arguments =
+    refused (handle ~base_path ~transport (read operation ~arguments ()))
+  in
+  check str "a read the service does not declare"
+    "The service declares no read named \"delete_everything\"; its reads are: list_things, whoami"
+    (refusal "delete_everything" (`Assoc []));
+  check str "an argument the read does not take" "the read whoami takes no argument depth; it takes none"
+    (refusal "whoami" (`Assoc [ ("depth", `String "2") ]));
+  check str "a required argument that is not given" "the argument account_id is required; it takes account_id"
+    (refusal "list_things" (`Assoc []));
+  check str "a path argument that is .." "the path argument account_id must not be . or .."
+    (refusal "list_things" (`Assoc [ ("account_id", `String "..") ]));
+  check str "a path argument that is empty" "the path argument account_id must not be empty"
+    (refusal "list_things" (`Assoc [ ("account_id", `String "") ]));
+  check str "a value that is not a string" "the argument account_id must be a string"
+    (refusal "list_things" (`Assoc [ ("account_id", `Int 7) ]));
+  check str "an argument given twice" "the argument account_id is given twice"
+    (refusal "list_things" (`Assoc [ ("account_id", `String "1"); ("account_id", `String "2") ]));
+  check int "nothing was sent" 0 (sent_count sent)
+;;
+
+(* ---- the read ---- *)
+
+let test_a_read_reaches_the_declared_address_with_the_key_in_its_header () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let transport, sent =
+    recording (fun () -> ok ~headers:[ ("Content-Type", "application/json") ] 200 {|{"id":"1234"}|})
+  in
+  let execution =
+    completed
+      (handle ~base_path ~transport
+         (read "list_things" ~arguments:(`Assoc [ ("account_id", `String "12/34") ]) ()))
+  in
+  check str "the address is the declaration's, with the argument encoded into its place"
+    "https://127.0.0.1:9/v2/accounts/12%2F34/things" (sent_address sent);
+  check str "one header: the key, under the declared name" ("Bearer " ^ key) (sent_header sent);
+  check bool "the timeout is the attached services'" true
+    (match List.rev !sent with
+     | [ (_url, _headers, timeout_sec) ] ->
+         Float.equal timeout_sec (Env_config_runtime.Keeper_oauth.request_timeout_sec.read ())
+     | _ -> false);
+  check (Alcotest.list str) "the model reads the body" [ {|{"id":"1234"}|} ] (blocks_of execution);
+  check bool "and a person does too" true
+    (contains ~needle:{|{"id":"1234"}|} execution.Execution.raw_output)
+;;
+
+let test_the_header_is_the_one_the_declaration_names () =
+  with_declarations ~rest:[ {|token_header = "X-Acme-Token"|} ] @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  ignore (completed (handle ~base_path ~transport (read "whoami" ())));
+  check str "the declared header, with no prefix" key (sent_header sent)
+;;
+
+let json_testable =
+  Alcotest.testable
+    (fun formatter value -> Format.fprintf formatter "%s" (Yojson.Safe.to_string value))
+    Yojson.Safe.equal
+;;
+
+let test_a_listing_names_the_reads_and_sends_nothing () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  let execution = completed (handle ~base_path ~transport (listing "acme")) in
+  check int "nothing was sent, and no key was needed" 0 (sent_count sent);
+  check json_testable "every read with its description, its path and its arguments"
+    (`List
+       [ `Assoc
+           [ ("name", `String "list_things")
+           ; ("description", `String "The things of one account.")
+           ; ("path", `String "/v2/accounts/{account_id}/things")
+           ; ("params",
+              `List
+                [ `Assoc
+                    [ ("name", `String "account_id"); ("in", `String "path"); ("required", `Bool true)
+                    ; ("description", `String "The account's numeric ID.")
+                    ] ])
+           ]
+       ; `Assoc
+           [ ("name", `String "whoami")
+           ; ("description", `String "Who the key's owner is.")
+           ; ("path", `String "/v1/me")
+           ; ("params", `List [])
+           ]
+       ])
+    (Yojson.Safe.from_string (List.hd (blocks_of execution)));
+  check bool "the base address is not told" false
+    (contains ~needle:"127.0.0.1" execution.Execution.raw_output)
+;;
+
+(* ---- the key ---- *)
+
+(* What this Keeper's commands receive decides what the read may use: a
+   shared key reaches a docker Keeper's container, reaches a remote_ssh
+   Keeper only through its endpoint's allowlist, and reaches a micro_vm
+   guest never. The Keeper's own key is the Keeper's on every runtime. *)
+let test_the_key_is_the_one_this_keepers_commands_receive () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  set_key ~base_path Projection.Shared_secret key;
+  ignore (completed (handle ~base_path ~transport (read "whoami" ())));
+  check str "a docker Keeper reads with a shared key" key (sent_header sent);
+  set_key ~base_path Projection.Keeper_secret own_value;
+  ignore (completed (handle ~base_path ~transport (read "whoami" ())));
+  check str "the Keeper's own entry is read before the shared one" own_value (sent_header sent);
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ~profile:"remote_ssh" ~remote_endpoint:"box" ();
+  seed_endpoint ~base_path ~env_allowlist:[ "TERM" ];
+  set_key ~base_path Projection.Shared_secret key;
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  check bool "a shared key the endpoint does not list is refused, and the refusal says why" true
+    (contains
+       ~needle:
+         "ACME_API_KEY is set in the shared secrets. This Keeper's commands run on a remote_ssh \
+          endpoint, which receives a shared entry only when its env_allowlist lists the name, \
+          and it does not list this one."
+       (refused (handle ~base_path ~transport (read "whoami" ()))));
+  check int "nothing was sent" 0 (sent_count sent);
+  set_key ~base_path Projection.Keeper_secret own_value;
+  ignore (completed (handle ~base_path ~transport (read "whoami" ())));
+  check str "the Keeper's own key is read on a remote_ssh Keeper whose endpoint does not list the name"
+    own_value (sent_header sent);
+  unset_key ~base_path Projection.Keeper_secret;
+  seed_endpoint ~base_path ~env_allowlist:[ "ACME_API_KEY" ];
+  ignore (completed (handle ~base_path ~transport (read "whoami" ())));
+  check str "a shared key is read once the endpoint lists the name" key (sent_header sent);
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ~profile:"microvm" ();
+  set_key ~base_path Projection.Shared_secret key;
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  check bool "a shared key is refused for a micro_vm Keeper" true
+    (contains ~needle:"a micro_vm Keeper's commands receive no secret entry"
+       (refused (handle ~base_path ~transport (read "whoami" ()))));
+  check int "nothing was sent" 0 (sent_count sent);
+  set_key ~base_path Projection.Keeper_secret own_value;
+  ignore (completed (handle ~base_path ~transport (read "whoami" ())));
+  check str "its own key is still the Keeper's" own_value (sent_header sent)
+;;
+
+let test_no_keeper_reads_with_a_name_the_login_or_the_wire_owns () =
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  with_declarations ~token_env:"GITHUB_TOKEN" @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_entry ~base_path Projection.Keeper_secret ~name:"GITHUB_TOKEN" ~value:key;
+  check bool "a GitHub token name" true
+    (contains ~needle:"GITHUB_TOKEN is a GitHub token name"
+       (refused (handle ~base_path ~transport (read "whoami" ()))));
+  check int "nothing was sent" 0 (sent_count sent);
+  with_declarations ~token_env:"LD_PRELOAD" @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_entry ~base_path Projection.Keeper_secret ~name:"LD_PRELOAD" ~value:key;
+  check bool "a name the wire refuses" true
+    (contains ~needle:"LD_PRELOAD is a name the remote wire refuses"
+       (refused (handle ~base_path ~transport (read "whoami" ()))));
+  check int "nothing was sent" 0 (sent_count sent)
+;;
+
+(* ---- the request ---- *)
+
+let test_the_production_transport_sends_one_get_with_the_key_in_its_header () =
+  with_declarations @@ fun _base_path clock ->
+  let seen = ref [] in
+  let request ?clock:_clock ?timeout_sec ?max_body_bytes ?resolved_addresses ?path_encoding ~method_ ~url
+      ~headers ?body () =
+    ignore (resolved_addresses, body);
+    seen := (path_encoding, method_, url, headers, max_body_bytes, timeout_sec) :: !seen;
+    Ok { Http.status = 204; headers = []; body = "" }
+  in
+  let transport = Rest.production ~clock ~request () in
+  (match transport ~url:"https://127.0.0.1:9/v1/me" ~headers:[ ("Authorization", "Bearer x") ] ~timeout_sec:3.0 with
+   | Ok response -> check int "the typed result of the request function comes back" 204 response.Http.status
+   | Error _ -> Alcotest.fail "the recorded request did not answer");
+  match !seen with
+  | [ (path_encoding, method_, url, headers, max_body_bytes, timeout_sec) ] ->
+      check bool "path_encoding is Unreserved, so an argument's %2B stays escaped" true
+        (path_encoding = Some `Unreserved);
+      check bool "one GET" true (method_ = `GET);
+      check str "the address it was given" "https://127.0.0.1:9/v1/me" url;
+      check (Alcotest.list (Alcotest.pair str str)) "the headers it was given" [ ("Authorization", "Bearer x") ] headers;
+      check bool "the body is bounded by what a reader can open" true
+        (max_body_bytes = Some Tool_blob_store.max_served_bytes);
+      check bool "the timeout it was given" true (timeout_sec = Some 3.0)
+  | _ -> Alcotest.failf "%d requests, not one" (List.length !seen)
+;;
+
+(* That the pooled client follows no redirect, so the key in a header is
+   not sent on to another host, is read from the pool's own configuration
+   by test_pool_client_config. *)
+
+let test_a_process_without_a_clock_makes_no_request () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  check str "the refusal" "this process has no clock to bound the read with; nothing was sent"
+    (refused (handle ~base_path (read "whoami" ())))
+;;
+
+(* ---- the answer ---- *)
+
+let test_nothing_of_the_key_or_of_another_secret_reaches_the_model_or_the_store () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  set_entry ~base_path Projection.Keeper_secret ~name:"ANOTHER_SECRET" ~value:another_secret;
+  (* The service repeats the key it was sent twice and another secret of
+     this Keeper. *)
+  let transport, _sent =
+    recording (fun () ->
+        ok ~headers:[ ("Content-Type", "application/json") ] 200
+          (Printf.sprintf {|{"echo":"%s","again":"%s","other":"%s"}|} key key another_secret))
+  in
+  let execution = completed (handle ~base_path ~transport (read "whoami" ())) in
+  let clean = Printf.sprintf {|{"echo":"%s","again":"%s","other":"%s"}|} scrubbed scrubbed scrubbed in
+  check (Alcotest.list str) "the model's text" [ clean ] (blocks_of execution);
+  check bool "what a person reads" true (contains ~needle:clean execution.Execution.raw_output);
+  let kept = stored ~base_path execution in
+  check bool "the answer was kept" true (List.length kept >= 1);
+  List.iteri
+    (fun index bytes ->
+       check bool (Printf.sprintf "stored %d holds neither the key nor the other secret" index) true
+         (absent ~needle:key bytes && absent ~needle:another_secret bytes))
+    kept
+;;
+
+let test_a_long_answer_is_stored_and_its_beginning_is_given_to_the_model () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let lines =
+    List.init 2_000 (fun line ->
+        if line = 1_000 then "the key is " ^ key else Printf.sprintf "%04d 한 줄" line)
+  in
+  let transport, _sent = recording (fun () -> ok 200 (String.concat "\n" lines)) in
+  let execution =
+    completed (handle ~base_path ~transport ~ceiling:(fun () -> 256) (read "whoami" ()))
+  in
+  let marker = execution.Execution.raw_output in
+  let sha256 =
+    match Tool_output.decode_from_agent_core marker with
+    | Tool_output.Decoded reference -> reference.Tool_output.sha256
+    | Tool_output.Not_marker | Tool_output.Invalid_marker _ ->
+        Alcotest.failf "the person's text is no marker: %S" (String.sub marker 0 80)
+  in
+  let whole = fetch ~base_path sha256 in
+  check bool "the stored answer is the whole redacted body" true
+    (contains ~needle:("the key is " ^ scrubbed) whole);
+  check bool "and holds no key" true (absent ~needle:key whole);
+  (match blocks_of execution with
+   | [ beginning; stored_marker ] ->
+       check bool "the model's second block is the marker" true (String.equal marker stored_marker);
+       check bool "its first is the beginning of the stored text" true
+         (String.starts_with ~prefix:beginning whole);
+       check bool "no more than 4,096 bytes of it" true (String.length beginning <= 4_096)
+   | _ -> Alcotest.fail "the model was not given a beginning and a marker")
+;;
+
+let test_bytes_that_are_not_text_are_kept_as_an_artifact_and_read_by_address () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let magic = "\x89PNG\r\n\x1a\n" in
+  let transport, _sent =
+    recording (fun () -> ok ~headers:[ ("Content-Type", "application/octet-stream") ] 200 (magic ^ key ^ "\000\255\254"))
+  in
+  let execution = completed (handle ~base_path ~transport (read "whoami" ())) in
+  let blocks = blocks_of execution in
+  check bool "the model is pointed to an address of the read's answer" true
+    (List.exists (fun block -> contains ~needle:"[masc:blob sha256=" block && contains ~needle:"whoami" block) blocks);
+  check bool "and is given no bytes of it" true
+    (List.for_all (fun block -> absent ~needle:key block && absent ~needle:magic block) blocks);
+  let kept = stored ~base_path execution in
+  check bool "the scrubbed bytes are kept" true (List.mem (magic ^ scrubbed ^ "\000\255\254") kept);
+  List.iteri
+    (fun index bytes -> check bool (Printf.sprintf "stored %d holds no key" index) true (absent ~needle:key bytes))
+    kept
+;;
+
+let test_a_body_with_no_content_type_is_text_and_an_empty_body_is_empty_text () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let transport, _sent = recording (fun () -> ok 200 "<plain>&text") in
+  check (Alcotest.list str) "no content type is text" [ "<plain>&text" ]
+    (blocks_of (completed (handle ~base_path ~transport (read "whoami" ()))));
+  let transport, _sent = recording (fun () -> ok ~headers:[ ("Content-Type", "image/png") ] 204 "") in
+  check (Alcotest.list str) "an empty body is empty text" [ "" ]
+    (blocks_of (completed (handle ~base_path ~transport (read "whoami" ()))))
+;;
+
+(* ---- failures ---- *)
+
+(* The design's table, one answer each, with whether the same read may
+   answer later. *)
+let test_every_failure_is_recorded_as_proving_no_effect () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let origin : Pool.origin = { Pool.scheme = "https"; host = "127.0.0.1"; port = 9 } in
+  let cases =
+    [ ( "a redirect"
+      , ok ~headers:[ ("Location", "https://elsewhere.test/me") ] 301 ""
+      , false
+      , [ "301, a redirect. The declared address is wrong." ] )
+    ; ( "401"
+      , ok 401 {|{"error":"invalid_token"}|}
+      , false
+      , [ "The service answered 401: this Keeper's key was refused."; "The service said: {\"error\":\"invalid_token\"}" ] )
+    ; ( "403"
+      , ok 403 "no folders for you"
+      , false
+      , [ "403: the key's scope may be short for this read, or the key was refused."; "The service said: no folders for you" ] )
+    ; ("404", ok 404 "", false, [ "The service answered 404." ])
+    ; ( "429"
+      , ok
+          ~headers:
+            [ ("Retry-After", String.make 100 'x'); ("X-Rate-Limit-Remaining", "not-for-the-model") ]
+          429 "slow down"
+      , true
+      , [ "The service answered 429 and asks to wait. It asks to wait: Retry-After " ^ String.make 64 'x' ^ "."
+        ; "The service said: slow down"
+        ] )
+    ; ("5xx", ok 500 "the server said no", true, [ "The service answered 500. The service said: the server said no" ])
+    ; ( "a timeout"
+      , Error (Http.Request_failed (Pool.Timed_out { after_seconds = 12.0 }))
+      , true
+      , [ "The service did not answer within 12 seconds." ] )
+    ; ( "a connection failure"
+      , Error
+          (Http.Request_failed
+             (Pool.Connect_failed
+                { origin
+                ; failure = Pool.Tcp_failure (Unix.Unix_error (Unix.ECONNREFUSED, "connect", ""))
+                ; retry = Pool.Retry_unblocked
+                }))
+      , true
+      , [ "The service could not be reached: TCP connect failed" ] )
+    ; ( "a body over the limit"
+      , Error (Http.Request_failed (Pool.Body_limit_exceeded { status = 200; limit = Tool_blob_store.max_served_bytes }))
+      , false
+      , [ Printf.sprintf "more than %d bytes, the limit of one answer" Tool_blob_store.max_served_bytes ] )
+    ]
+  in
+  List.iter
+    (fun (name, answer, later, phrases) ->
+       let transport, sent = recording (fun () -> answer) in
+       let message = not_answered (handle ~base_path ~transport (read "whoami" ())) in
+       check bool (name ^ ": whether the same read may answer later") later (later_of answer);
+       check int (name ^ ": one request went out") 1 (sent_count sent);
+       check bool (name ^ ": no response header but a Retry-After is told") true
+         (absent ~needle:"not-for-the-model" message && absent ~needle:"elsewhere.test" message);
+       List.iter
+         (fun phrase -> check bool (name ^ ": says what happened") true (contains ~needle:phrase message))
+         phrases)
+    cases
+;;
+
+(* The start of the service's body as the model is given it. *)
+let failure_head ~base_path body =
+  let transport, _sent = recording (fun () -> ok 500 body) in
+  let message = not_answered (handle ~base_path ~transport (read "whoami" ())) in
+  let prefix = "The service answered 500. The service said: " in
+  check bool "the body follows the status" true (String.starts_with ~prefix message);
+  String.sub message (String.length prefix) (String.length message - String.length prefix)
+;;
+
+let test_a_failure_s_body_is_redacted_before_it_is_cut () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  (* A key that straddles the cut is scrubbed whole first, so no fragment
+     of it is left where the cut falls. *)
+  let straddling = failure_head ~base_path (String.make 500 'a' ^ key ^ String.make 200 'b') in
+  check int "no more than 512 bytes of the body" 512 (String.length straddling);
+  check str "the key is gone whole, and the rest of the head is kept" (String.make 500 'a' ^ scrubbed ^ "ta")
+    straddling;
+  (* A key that starts at byte 512 is beyond the cut. *)
+  check str "the head is the first 512 bytes" (String.make 512 'a')
+    (failure_head ~base_path (String.make 512 'a' ^ key));
+  (* The cut lands on a character boundary. *)
+  check int "510 bytes, before a three-byte letter" 510
+    (String.length (failure_head ~base_path (String.make 510 'a' ^ "한" ^ key)))
+;;
+
+let test_an_exception_inside_the_handler_is_recorded_as_proving_no_effect () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let transport, _sent = recording (fun () -> failwith ("a library broke on " ^ key)) in
+  let message = not_answered (handle ~base_path ~transport (read "whoami" ())) in
+  check bool "the exception is recorded where a failure is" true
+    (contains ~needle:("a library broke on " ^ scrubbed) message);
+  check bool "and holds no key" true (absent ~needle:key message);
+  let transport, _sent = recording (fun () -> ok 200 "{}") in
+  let message =
+    not_answered (handle ~base_path ~transport ~ceiling:(fun () -> failwith "no ceiling") (read "whoami" ()))
+  in
+  check bool "one raised before the answer is shown too" true (contains ~needle:"no ceiling" message)
+;;
+
+let () =
+  Alcotest.run "keeper_identity_rest"
+    [ ( "admission",
+        [ Alcotest.test_case "the arguments are read strictly" `Quick test_the_arguments_are_read_strictly
+        ; Alcotest.test_case "a service that declares no REST read is refused before any request" `Quick
+            test_a_service_that_declares_no_rest_read_is_refused_before_any_request
+        ; Alcotest.test_case "the refusal names what can be read" `Quick test_the_refusal_names_what_can_be_read
+        ; Alcotest.test_case "a switched off service is not read" `Quick test_a_switched_off_service_is_not_read
+        ; Alcotest.test_case "a switch store that does not read refuses the read" `Quick
+            test_a_switch_store_that_does_not_read_refuses_the_read
+        ; Alcotest.test_case "a read without a key is refused and names the entry" `Quick
+            test_a_read_without_a_key_is_refused_and_names_the_entry
+        ; Alcotest.test_case "a secret store that does not read refuses the read" `Quick
+            test_a_secret_store_that_does_not_read_refuses_the_read
+        ; Alcotest.test_case "an undeclared read or arguments that do not fit are refused before any request" `Quick
+            test_an_undeclared_read_or_arguments_that_do_not_fit_are_refused_before_any_request
+        ] )
+    ; ( "read",
+        [ Alcotest.test_case "a read reaches the declared address with the key in its header" `Quick
+            test_a_read_reaches_the_declared_address_with_the_key_in_its_header
+        ; Alcotest.test_case "the header is the one the declaration names" `Quick
+            test_the_header_is_the_one_the_declaration_names
+        ; Alcotest.test_case "a listing names the reads and sends nothing" `Quick
+            test_a_listing_names_the_reads_and_sends_nothing
+        ; Alcotest.test_case "the key is the one this Keeper's commands receive" `Quick
+            test_the_key_is_the_one_this_keepers_commands_receive
+        ; Alcotest.test_case "no Keeper reads with a name the login or the wire owns" `Quick
+            test_no_keeper_reads_with_a_name_the_login_or_the_wire_owns
+        ] )
+    ; ( "request",
+        [ Alcotest.test_case "the production transport sends one GET with the key in its header" `Quick
+            test_the_production_transport_sends_one_get_with_the_key_in_its_header
+        ; Alcotest.test_case "a process without a clock makes no request" `Quick
+            test_a_process_without_a_clock_makes_no_request
+        ] )
+    ; ( "answer",
+        [ Alcotest.test_case "nothing of the key or of another secret reaches the model or the store" `Quick
+            test_nothing_of_the_key_or_of_another_secret_reaches_the_model_or_the_store
+        ; Alcotest.test_case "a long answer is stored and its beginning is given to the model" `Quick
+            test_a_long_answer_is_stored_and_its_beginning_is_given_to_the_model
+        ; Alcotest.test_case "bytes that are not text are kept as an artifact and read by address" `Quick
+            test_bytes_that_are_not_text_are_kept_as_an_artifact_and_read_by_address
+        ; Alcotest.test_case "a body with no content type is text and an empty body is empty text" `Quick
+            test_a_body_with_no_content_type_is_text_and_an_empty_body_is_empty_text
+        ] )
+    ; ( "failure",
+        [ Alcotest.test_case "every failure is recorded as proving no effect" `Quick
+            test_every_failure_is_recorded_as_proving_no_effect
+        ; Alcotest.test_case "a failure's body is redacted before it is cut" `Quick
+            test_a_failure_s_body_is_redacted_before_it_is_cut
+        ; Alcotest.test_case "an exception inside the handler is recorded as proving no effect" `Quick
+            test_an_exception_inside_the_handler_is_recorded_as_proving_no_effect
+        ] )
+    ]
+;;

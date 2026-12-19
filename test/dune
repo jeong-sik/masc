@@ -4268,6 +4268,8 @@
 (include stanzas/test_keeper_addon_subscriptions.inc)
 (include stanzas/test_keeper_oauth_identity.inc)
 (include stanzas/test_keeper_rest_surface.inc)
+(include stanzas/test_keeper_rest_address.inc)
+(include stanzas/test_keeper_rest_answer.inc)
 
 (include stanzas/test_keeper_oauth_pending_cross_context.inc)
 
@@ -4283,6 +4285,8 @@
 (include stanzas/test_keeper_identity_gate.inc)
 
 (include stanzas/test_keeper_identity_resource.inc)
+
+(include stanzas/test_keeper_identity_rest.inc)
 
 (include stanzas/test_masc_ask_tool_surface.inc)
 (include stanzas/test_keeper_asks_http.inc)

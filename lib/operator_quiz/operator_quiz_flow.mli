@@ -1,6 +1,6 @@
 (** What the operator quiz lists, and what it does with each result (RFC
-    operator-quiz §4.4, §4.9, §5, §7): the OCaml form of [quiz_flow.py]
-    without the lesson it could follow.
+    operator-quiz §4.4, §4.9, §5, §7), without the lesson the 0.6.x Python
+    worker could follow.
 
     The listing is a function of the log and the bodies kept beside it, so
     a restarted worker lists the same requests with the same bodies. Every

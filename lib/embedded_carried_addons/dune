@@ -9,6 +9,7 @@
   embedded_msx_machine_host
   embedded_webhook
   embedded_camera
+  embedded_operator_quiz
   embedded_exact_worker_shared)
  (wrapped false))
 
@@ -91,6 +92,22 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/camera))))
+
+; The operator-quiz package runs on the host as `masc-addon-worker
+; operator-quiz`. The host reads its manifest and the two exact-output schemas
+; the manifest names; the worker carries its own prompts, and the README
+; stays out.
+
+(rule
+ (target embedded_operator_quiz.ml)
+ (deps
+  (sandbox always)
+  ../../addons/operator-quiz/lane.toml
+  (glob_files ../../addons/operator-quiz/schemas/*.json))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/operator-quiz))))
 
 ; The modules every carried worker image copies beside its package
 ; (addons/<package>/Dockerfile). The sandbox holds only these two files, so

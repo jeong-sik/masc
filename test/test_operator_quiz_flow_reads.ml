@@ -1,6 +1,6 @@
-(* masc.operator_quiz Flow, the OCaml form of addons/operator-quiz/quiz_flow.py
-   (test_operator_quiz_flow.py): sessions, and where each one starts reading
-   each record source. *)
+(* masc.operator_quiz Flow: sessions, and where each one starts reading
+   each record source. The cases are those of the Python worker's flow
+   tests at 8b99be90f7c. *)
 
 open Operator_quiz_fake_host
 module R = Q.Parts.Response

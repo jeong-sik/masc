@@ -1,7 +1,8 @@
-(* The operator quiz's rows on a fixed two-week history
-   (test_operator_quiz_projection.py): R over later-local-day re-asks, P
-   over posed questions, the debt map, the scorecard windows and the
-   wrong-answer note, and no key before an answer. *)
+(* The operator quiz's rows on a fixed two-week history (the one of the
+   Python worker's projection tests at 8b99be90f7c): R over
+   later-local-day re-asks, P over posed questions, the debt map, the
+   scorecard windows and the wrong-answer note, and no key before an
+   answer. *)
 
 module Q = Operator_quiz
 module E = Q.Event

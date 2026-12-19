@@ -1,6 +1,6 @@
-(** Fields of an object the host delivered, read as Python's [records.py]
-    read them. Each refusal is an [`Invalid_result] that names the object's
-    label and the key, in Python's words. *)
+(** Fields of an object the host delivered, read as the 0.6.x Python quiz
+    worker read them. Each refusal is an [`Invalid_result] that names the
+    object's label and the key, in that worker's words. *)
 
 type fields = (string * Yojson.Safe.t) list
 

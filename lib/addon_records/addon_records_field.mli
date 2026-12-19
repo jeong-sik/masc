@@ -1,6 +1,6 @@
 (** Strict readers of a logged value. Each refusal is a [`Log_error] that
-    names [label], in the words Python's [records.py] used, so an event
-    codec built on them refuses a line the way the Python worker did. *)
+    names [label], in the words the 0.6.x Python quiz worker used, so an
+    event codec built on them refuses a line the way that worker did. *)
 
 type fields = (string * Yojson.Safe.t) list
 

@@ -1,8 +1,9 @@
 (** What a delivered result of an author request, an ask or a grade
     request comes to, decided from the result alone (RFC operator-quiz
     §4.9, §6.2). The flow writes what these return. A result this package
-    cannot consume is an [`Invalid_result] in [quiz_flow.py]'s words: it is
-    not accepted, so the host keeps it and shows the failed delivery. *)
+    cannot consume is an [`Invalid_result] in the 0.6.x Python worker's
+    words: it is not accepted, so the host keeps it and shows the failed
+    delivery. *)
 
 module Event = Operator_quiz_event
 

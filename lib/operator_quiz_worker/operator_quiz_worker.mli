@@ -1,5 +1,5 @@
-(** The operator quiz Lane Add-on worker (add-on OCaml RFC #60623), the
-    OCaml form of [addons/operator-quiz/server.py]: [compose] opens a
+(** The operator quiz Lane Add-on worker (add-on OCaml RFC #60623), an
+    MCP server on stdio: [compose] opens a
     session, then the host asks what the worker waits for
     ([lane_host_requests]) and delivers each result ([lane_host_result]).
     Every decision is in [masc.operator_quiz] and every fact in the log

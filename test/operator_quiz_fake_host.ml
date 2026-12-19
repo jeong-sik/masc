@@ -1,5 +1,5 @@
-(* A fake Lane host for the operator quiz's flow tests, the OCaml form of
-   FakeHost in addons/tests/test_operator_quiz_flow.py. It answers each
+(* A fake Lane host for the operator quiz's flow tests, after the FakeHost
+   of the Python worker's flow tests at 8b99be90f7c. It answers each
    listed request the way the host does: Board, wiki, pull request and
    repository pages oldest first with a cursor, files at a commit, results
    too large for the frame in pieces, the exact outputs from the test, and

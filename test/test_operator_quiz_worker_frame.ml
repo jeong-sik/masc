@@ -1,7 +1,7 @@
-(* The reply frame of masc.operator_quiz_worker (the frame cases of
-   test_operator_quiz_worker.py): what a listing holds, what is recorded as
-   too large, and the last check of every reply. A reply is measured as the
-   line the stdio transport writes. *)
+(* The reply frame of masc.operator_quiz_worker (the frame cases of the
+   Python worker's tests at 8b99be90f7c): what a listing holds, what is
+   recorded as too large, and the last check of every reply. A reply is
+   measured as the line the stdio transport writes. *)
 
 open Operator_quiz_worker_harness
 module S = Mcp_protocol.Mcp_types
@@ -59,8 +59,9 @@ let wire_bytes result =
                                                  "result", S.tool_result_to_yojson result ])) + 1
 
 (* One post of [count] DEL characters. Yojson writes each as \u007f, six
-   bytes, where server.py's json.dumps wrote one, so a measure of
-   server.py's line lets a request through that the reply cannot carry.
+   bytes, where the 0.6.x Python worker's json.dumps wrote one, so a
+   measure of that worker's line lets a request through that the reply
+   cannot carry.
    Each size here is listed on a line that fits, or recorded as too large;
    no listing is an error reply. *)
 let del_characters_near_the_frame_are_listed_within_it_or_recorded_as_too_large state =

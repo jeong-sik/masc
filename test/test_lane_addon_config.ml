@@ -275,7 +275,22 @@ lanes = ["msx/state", "msx/frame"]
     write path (declaration (Printf.sprintf {|[binding]
 sources=[{source_id="upstream",kind="lane_output",installation_id="producer",selection="latest_completed",%s}]
 |} extra)); check_error ("invalid output selector: " ^ extra) path)
-    ["output_id=\"\""; "output_id=1"; "output=\"frames\""])
+    ["output_id=\"\""; "output_id=1"; "output=\"frames\""];
+  let lane_output fields = write path (declaration (Printf.sprintf
+    "[binding]\nsources=[{source_id=\"upstream\",kind=\"lane_output\",installation_id=\"producer\",%s}]\n" fields)) in
+  lane_output "output_id=\"frames\",selection=\"latest_completed\",extra=1";
+  check_refusal "a field a lane_output source does not have is refused" path
+    "lane_output contains duplicate or unknown fields";
+  lane_output "output_id=\"frames\"";
+  check_refusal "a lane_output source without its selection is refused" path
+    "lane_output selection must be latest_completed";
+  (* The host turns the binding into JSON before any schema reads it. *)
+  write path (declaration "[binding]\nwhen = 2026-11-12\n");
+  check_refusal "a TOML date in a binding is refused before the schema" path
+    "binding.when: TOML date/time values are unsupported; use an explicit string";
+  write path (declaration "[binding]\nwhen = nan\n");
+  check_refusal "a binding number that is not finite is refused before the schema" path
+    "binding.when: non-finite numbers are not supported")
 
 let package_interface () = with_directory (fun _root packages directory ->
   let manifest = install_package packages in
@@ -458,325 +473,6 @@ let machine_host_manifests_differ_only_in_execution_and_state_argument () =
       (render { host with execution = container.execution; command = container.command }))
     ["dos-machine"; "msx-machine"]
 
-(* The shipped operator quiz: the example declaration loads with the package's
-   own manifest, its record grants parse as operator-owned grants, and the
-   binding contract refuses a binding without the time zone R is counted in. *)
-let shipped_operator_quiz_declaration_loads () =
-  let loaded = unwrap (load_in_repository ~path:(repo_file "docs/examples/lane-addons/operator-quiz.toml")) in
-  let package = loaded.package in
-  check string "the declaration names the package" "operator-quiz" package.id;
-  check (list string) "the package declares the author and grade outputs"
-    ["author"; "grade"]
-    (List.sort String.compare
-       (List.map (fun (output : Lane_addon_types.exact_output) -> output.name) package.exact_outputs));
-  check bool "the package asks the operator" true package.operator_asks;
-  check bool "the quiz log lives on persistent state" true (package.state_storage = Lane_addon_types.Persistent);
-  check (option string) "compose and export arrive through lane_act" (Some "lane_act") package.action_tool;
-  check int "the example grants a Board and a repository" 2
-    (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true loaded.binding)));
-  with_directory (fun _root _packages directory ->
-    let path = Filename.concat directory "quiz.toml" in
-    let manifest = Unix.realpath (repo_file "addons/operator-quiz/lane.toml") in
-    let declaration binding = write path (Printf.sprintf {|id = "quiz"
-run_id = "quiz"
-manifest_path = %S
-
-[binding]
-sources = []
-language = "ko"
-%s
-[[binding.records]]
-source_id = "board"
-kind = "board"
-visibilities = ["public"]
-|} manifest binding) in
-    declaration "timezone = \"Asia/Seoul\"\n";
-    ignore (unwrap (load_in_repository ~path));
-    declaration "timezone = \"Asia/Seoul\"\n\n[[binding.records]]\nsource_id = \"wiki\"\nkind = \"wiki\"\n\n\
-                 [[binding.records]]\nsource_id = \"prs\"\nkind = \"github_pulls\"\nrepository_id = \"masc\"\n";
-    check int "the binding also takes wiki and github_pulls grants" 3
-      (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true (unwrap (load_in_repository ~path)).binding)));
-    (* Each rejected branch names the field that prevented a match. *)
-    declaration "";
-    check_refusal ~load:load_in_repository "missing time zone names the standalone branch and field" path
-      "Quiz on its own: /value/timezone is required";
-    check_refusal ~load:load_in_repository "the other alternative is named too" path
-      "Quiz after a lesson:";
-    declaration "timezone = \"Asia/Seoul\"\nwindow = 3\n";
-    check_refusal ~load:load_in_repository "an extra key names the offending field" path
-      "/value/window";
-    (* since says where a quiz that follows a lesson reads a record source
-       from until a session that asked has left a cursor on that source (RFC
-       operator-quiz-follows-lesson §3.8). *)
-    declaration "timezone = \"Asia/Seoul\"\nsince = 1794441600\n";
-    check_refusal ~load:load_in_repository "a quiz on its own refuses since" path "/value/since";
-    (* Before the schema the host reads the TOML, turns the binding into JSON
-       and checks the shape of each source: a declaration wrong there is
-       refused with that check's message. *)
-    declaration "timezone = \"Asia/Seoul\"\nsince = 1794441600\n\n[[binding.sources]]\nsource_id = \"lesson\"\n\
-                 kind = \"lane_output\"\ninstallation_id = \"operator-lesson\"\noutput_id = \"scenes\"\n\
-                 selection = \"latest_completed\"\n";
-    check_refusal ~load:load_in_repository "sources = [] left beside [[binding.sources]] does not read as TOML" path
-      "table [binding.sources] is duplicated by an array of tables [[binding.sources]]";
-    write path (Printf.sprintf {|id = "quiz"
-run_id = "quiz"
-manifest_path = %S
-
-[binding]
-sources = "lesson"
-language = "ko"
-timezone = "Asia/Seoul"
-
-[[binding.records]]
-source_id = "board"
-kind = "board"
-visibilities = ["public"]
-|} manifest);
-    check_refusal ~load:load_in_repository "sources that is not an array is refused" path
-      "binding.sources requires an array of observation sources";
-    write path (Printf.sprintf {|id = "quiz"
-run_id = "quiz"
-manifest_path = %S
-
-[binding]
-language = "ko"
-timezone = "Asia/Seoul"
-since = 1794441600
-
-[[binding.records]]
-source_id = "board"
-kind = "board"
-visibilities = ["public"]
-|} manifest);
-    check_refusal ~load:load_in_repository "a binding whose sources = [] was deleted with no source in its place is refused" path
-      "binding.sources requires an array of observation sources";
-    (* The TOML reader words the same mistake by where the lines are: with
-       the lesson source after two record grants it raises an internal error
-       of its own. The guide says so. *)
-    write path (Printf.sprintf {|id = "quiz"
-run_id = "quiz"
-manifest_path = %S
-
-[binding]
-sources = []
-language = "ko"
-timezone = "Asia/Seoul"
-since = 1794441600
-
-[[binding.records]]
-source_id = "board"
-kind = "board"
-visibilities = ["public"]
-
-[[binding.records]]
-source_id = "wiki"
-kind = "wiki"
-
-[[binding.sources]]
-source_id = "lesson"
-kind = "lane_output"
-installation_id = "operator-lesson"
-output_id = "scenes"
-selection = "latest_completed"
-|} manifest);
-    check_refusal ~load:load_in_repository "sources = [] left with the lesson source after two record grants is the reader's own error" path
-      "otoml internal error";
-    let following ?(since = "since = 1794441600\n") ?(selection = "selection = \"latest_completed\"\n") ?(more = "")
-        output = write path (Printf.sprintf {|id = "quiz"
-run_id = "quiz"
-manifest_path = %S
-
-[binding]
-language = "ko"
-timezone = "Asia/Seoul"
-%s
-[[binding.sources]]
-source_id = "lesson"
-kind = "lane_output"
-installation_id = "operator-lesson"
-output_id = %S
-%s%s
-[[binding.records]]
-source_id = "board"
-kind = "board"
-visibilities = ["public"]
-|} manifest since output selection more) in
-    following "scenes";
-    ignore (unwrap (load_in_repository ~path));
-    (* The worker takes zero and a fraction of a second, so the host does. *)
-    following ~since:"since = 0\n" "scenes";
-    ignore (unwrap (load_in_repository ~path));
-    following ~since:"since = 1794441600.5\n" "scenes";
-    ignore (unwrap (load_in_repository ~path));
-    let unmatched = "lane binding must match exactly one schema alternative" in
-    following ~since:"" "scenes";
-    check_refusal ~load:load_in_repository "a quiz that follows a lesson without since is refused" path unmatched;
-    following ~since:"since = \"yesterday\"\n" "scenes";
-    check_refusal ~load:load_in_repository "a since that is not a number is refused" path unmatched;
-    following ~since:"since = -1\n" "scenes";
-    check_refusal ~load:load_in_repository "a since before 1970 is refused" path unmatched;
-    following ~since:"since = 2026-11-12\n" "scenes";
-    check_refusal ~load:load_in_repository "a since written as a TOML date is refused before the schema" path
-      "binding.since: TOML date/time values are unsupported; use an explicit string";
-    following ~since:"since = nan\n" "scenes";
-    check_refusal ~load:load_in_repository "a since that is not finite is refused before the schema" path
-      "binding.since: non-finite numbers are not supported";
-    following "lesson";
-    check_refusal ~load:load_in_repository "a source that is not a lesson's scenes output is refused" path unmatched;
-    following ~more:"language = \"ko\"\n" "scenes";
-    check_refusal ~load:load_in_repository "a binding key written under the lesson source is refused as a field of that source" path
-      "lane_output contains duplicate or unknown fields";
-    following ~selection:"" "scenes";
-    check_refusal ~load:load_in_repository "a lesson source without its selection is refused" path
-      "lane_output selection must be latest_completed";
-    (* Then each record grant (#52373). The schema asks a grant for source_id
-       and kind only, so before the host read grants here a Board grant
-       without visibilities was saved and refused only when its worker was
-       attached. *)
-    let grant fields = declaration ("timezone = \"Asia/Seoul\"\n\n[[binding.records]]\n" ^ fields) in
-    grant "source_id = \"notes\"\nkind = \"board\"\n";
-    check_refusal ~load:load_in_repository "a Board grant without visibilities is refused" path
-      "binding.records: visibilities requires a non-empty array";
-    grant "source_id = \"wiki\"\nkind = \"wiki\"\npaths = [\"docs/\"]\n";
-    check_refusal ~load:load_in_repository "a wiki grant with paths is refused" path
-      "binding.records: a record grant has no key paths";
-    grant "source_id = \"board\"\nkind = \"wiki\"\n";
-    check_refusal ~load:load_in_repository "a second grant under a granted source_id is refused" path
-      "binding.records: records names the same source_id twice";
-    following ~more:"\n[[binding.sources]]\nsource_id = \"lesson-2\"\nkind = \"lane_output\"\n\
-                     installation_id = \"operator-lesson-2\"\noutput_id = \"scenes\"\n\
-                     selection = \"latest_completed\"\n" "scenes";
-    rejected_in_repository "a second lesson source is refused" path;
-    (* The example, changed as its comment says: without sources = [], and with
-       since and the lesson source uncommented. Every uncommented key has to
-       land in [binding] or in the source, not in a table after it. *)
-    let example = In_channel.with_open_bin
-        (repo_file "docs/examples/lane-addons/operator-quiz.toml") In_channel.input_all in
-    let _, lines = List.fold_left (fun (inside, kept) line ->
-        let starts prefix = String.starts_with ~prefix line in
-        let inside = inside || starts "# since = " in
-        let kept =
-          if line = "sources = []" then kept
-          else if starts "manifest_path = " then Printf.sprintf "manifest_path = %S" manifest :: kept
-          else if inside && starts "# " then String.sub line 2 (String.length line - 2) :: kept
-          else line :: kept in
-        (inside && not (starts "# selection = "), kept))
-        (false, []) (String.split_on_char '\n' example) in
-    write path (String.concat "\n" (List.rev lines));
-    let binding = (unwrap (load_in_repository ~path)).binding in
-    check bool "the example bound to a lesson keeps its time zone and since" true
-      Yojson.Safe.Util.(member "timezone" binding = `String "Asia/Seoul" && member "since" binding <> `Null);
-    check int "and reads the lesson's scenes output" 1
-      (List.length (Yojson.Safe.Util.(member "sources" binding |> to_list))))
-
-(* The shipped operator lesson: the example declaration loads with the
-   package's own manifest, and the binding contract refuses a binding without
-   the time the first lesson reads from. *)
-let shipped_operator_lesson_declaration_loads () =
-  let loaded = unwrap (load_in_repository ~path:(repo_file "docs/examples/lane-addons/operator-lesson.toml")) in
-  let package = loaded.package in
-  check string "the declaration names the package" "operator-lesson" package.id;
-  check (list string) "the package declares the outline and scene outputs"
-    ["outline"; "scene"]
-    (List.sort String.compare
-       (List.map (fun (output : Lane_addon_types.exact_output) -> output.name) package.exact_outputs));
-  check bool "the package does not ask the operator" false package.operator_asks;
-  check bool "the scenes port selects the scene lane alone" true
-    (List.assoc_opt "scenes" package.outputs = Some (Lane_addon_types.Selected_lanes ["lesson/scenes"]));
-  check bool "the lesson log lives on persistent state" true (package.state_storage = Lane_addon_types.Persistent);
-  check (option string) "compose and export arrive through lane_act" (Some "lane_act") package.action_tool;
-  check int "the example grants a Board and a repository" 2
-    (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true loaded.binding)));
-  with_directory (fun _root _packages directory ->
-    let path = Filename.concat directory "lesson.toml" in
-    let manifest = Unix.realpath (repo_file "addons/operator-lesson/lane.toml") in
-    let declaration binding = write path (Printf.sprintf {|id = "lesson"
-run_id = "lesson"
-manifest_path = %S
-
-[binding]
-sources = []
-language = "ko"
-%s
-[[binding.records]]
-source_id = "board"
-kind = "board"
-visibilities = ["public"]
-|} manifest binding) in
-    declaration "since = 1794441600\n";
-    ignore (unwrap (load_in_repository ~path));
-    declaration "";
-    rejected_in_repository "a binding without since is refused before install" path;
-    declaration "since = \"yesterday\"\n";
-    rejected_in_repository "a since that is not a number is refused" path;
-    declaration "since = 1794441600\ntimezone = \"Asia/Seoul\"\n";
-    rejected_in_repository "a binding key the package does not read is refused" path)
-
-(* The operator quiz worker itself, read with the host's own decoders: the
-   action schema the worker start checks, the observation packet, and the
-   host request listing after a compose. *)
-let operator_quiz_worker_speaks_the_host_contract () = with_directory (fun _root _packages directory ->
-  (* One JSON-RPC message per line, so no literal here spans two lines. *)
-  let binding = {|{"sources": [], "language": "ko", "timezone": "Asia/Seoul", |}
-    ^ {|"records": [{"source_id": "board", "kind": "board", "visibilities": ["public"]}]}|} in
-  let context = {|{"instance_id": "quiz-1", "incarnation": "quiz-1"}|} in
-  let calls = [
-    {|"initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}|};
-    {|"tools/list", "params": {}|};
-    Printf.sprintf {|"tools/call", "params": {"name": "lane_observe", "arguments": {"context": %s, "binding": %s, "sources": []}}|} context binding;
-    Printf.sprintf {|"tools/call", "params": {"name": "lane_act", "arguments": {"context": %s, "request_id": "act-1", "action": {"kind": "compose", "questions": 2}}}|} context;
-    {|"tools/call", "params": {"name": "lane_host_requests", "arguments": {}}|}] in
-  let input = String.concat "" (List.mapi (fun index call ->
-    Printf.sprintf {|{"jsonrpc": "2.0", "id": %d, "method": %s}|} (index + 1) call ^ "\n") calls) in
-  let state = Filename.concat directory "state" in
-  let output, input_channel = Unix.open_process_args "python3"
-    [|"python3"; repo_file "addons/operator-quiz/server.py"; "--state"; state|] in
-  output_string input_channel input;
-  close_out input_channel;
-  let lines = In_channel.input_lines output in
-  (match Unix.close_process (output, input_channel) with
-   | Unix.WEXITED 0 -> ()
-   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail "the quiz worker did not exit cleanly");
-  let result position = Yojson.Safe.Util.(List.nth lines position |> Yojson.Safe.from_string |> member "result") in
-  let structured position = Yojson.Safe.Util.member "structuredContent" (result position) in
-  let tools = Yojson.Safe.Util.(result 1 |> member "tools" |> to_list) in
-  let tool name = List.find (fun tool -> Yojson.Safe.Util.(member "name" tool) = `String name) tools in
-  check int "the worker advertises its four tools" 4 (List.length tools);
-  let schema = Yojson.Safe.Util.member "inputSchema" (tool "lane_act") in
-  ignore (unwrap (Lane_addon_action.validate_schema schema));
-  (* Each kind is its own closed alternative, so the host refuses a member
-     another kind uses before the worker sees the action. *)
-  let send action = Lane_addon_action.validate ~schema ~name:"lane_act"
-    (`Assoc [ "context", Yojson.Safe.from_string context; "request_id", `String "act-2";
-              "action", Yojson.Safe.from_string action ]) in
-  List.iter (fun (label, action) -> check bool label true (Result.is_ok (send action)))
-    [ "a compose with a count", {|{"kind":"compose","questions":2}|};
-      "a dispute with its three members", {|{"kind":"dispute","ask_id":"a","question_id":"q1","note":"n"}|};
-      "an export alone", {|{"kind":"export"}|} ];
-  List.iter (fun (label, action) -> check bool label true (Result.is_error (send action)))
-    [ "a dispute that names questions",
-      {|{"kind":"dispute","ask_id":"a","question_id":"q1","note":"n","questions":1}|};
-      "a compose without a count", {|{"kind":"compose"}|};
-      "a dispute without a note", {|{"kind":"dispute","ask_id":"a","question_id":"q1"}|} ];
-  (* The shipped dispute row action is offered on the Dispute alternative of
-     the schema this worker advertises, and leaves only the note. *)
-  let package = (unwrap (load_declaration ~path:(repo_file "docs/examples/lane-addons/operator-quiz.toml"))).package in
-  (match package.action_tool, package.presentation.Lane_addon_presentation.actions with
-   | Some tool_name, [ action ] ->
-       (match Lane_addon_row_action.judge ~tool_name ~tool_schema:schema action with
-        | Lane_addon_row_action.Offered
-            { branch = Some 1; human = [ { Lane_addon_row_action.name = "note"; required = true } ] } -> ()
-        | Lane_addon_row_action.(Offered _ | Refused _) ->
-            fail "the dispute row action is offered on the Dispute alternative and leaves the note")
-   | (Some _ | None), _ -> fail "the quiz declares one row action and its action tool");
-  ignore (unwrap (Lane_addon_packet.decode (structured 2)));
-  check string "compose is confirmed" "confirmed" Yojson.Safe.Util.(structured 3 |> member "status" |> to_string);
-  (match unwrap (Lane_addon_host_request.listing_of_json (structured 4)) with
-   (* No session has asked yet, so the first read starts at the time the
-      quiz began, not at the start of the Board (#44537). *)
-   | [Lane_addon_host_request.Read_records {source_id = "board"; start = Lane_addon_records.Since _; _}] -> ()
-   | _ -> fail "the first request of a session reads the granted Board since the quiz began"))
-
 let tool_hooks_are_selected_and_revisioned () = with_directory (fun _root packages directory ->
   let manifest = install_package packages in
   let path = Filename.concat directory "hooks.toml" in
@@ -941,7 +637,7 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
                | Lane_addon_carried.Dos_machine_host | Lane_addon_carried.Msx_machine_host ->
                    check string (name ^ " is the host variant of the package its manifest declares")
                      (package.id ^ "-host") name
-               | Lane_addon_carried.Webhook | Lane_addon_carried.Camera ->
+               | Lane_addon_carried.Webhook | Lane_addon_carried.Camera | Lane_addon_carried.Operator_quiz ->
                    check string (name ^ " declares its own id") name package.id
                | Lane_addon_carried.Candle_appraiser -> failf "%s: expected a container package" name);
               (* Every install puts masc-addon-worker beside masc, so only the
@@ -1295,6 +991,8 @@ let union_schema_messages_name_constraints_not_values () =
     (`String "x") "(2 matched)";
   check_union_error "unnamed alternatives identify their position and expected type" [branch]
     (`Int 1) "Alternative 1: /value requires string";
+  check_union_error "a titled alternative is named by its title" [`Assoc ["title",`String "Plain text";"type",`String "string"]]
+    (`Int 1) "Plain text: /value requires string";
   let minimum = `Assoc ["type", `String "number"; "minimum", `Int 0] in
   let number_union = `Assoc ["type", `String "number"; "oneOf", `List [minimum]] in
   (match Lane_addon_action.validate_value ~schema:number_union ~name:"value" (`Int (-123456)) with
@@ -1732,6 +1430,187 @@ let shipped_camera_package () = with_directory (fun _root packages directory ->
   check bool "looked up beside MASC" true (match declaration.package.execution with
     | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
     | Lane_addon_types.Container _ -> false))
+(* The operator quiz example names the carried package too. Its worker keeps
+   the quiz log in the state folder the host hands it, and the example's record
+   grants parse as operator-owned grants. *)
+let shipped_operator_quiz_package () = with_directory (fun _root packages directory ->
+  let path = Filename.concat directory "operator-quiz.toml" in
+  write path (In_channel.with_open_bin (repo_file "docs/examples/lane-addons/operator-quiz.toml") In_channel.input_all);
+  (match load_declaration ~path with
+   | Ok _ -> fail "an operator-quiz package that is not installed was accepted"
+   | Error message ->
+       check bool "the refusal names the setup" true (contains message "masc carried-addon-setup writes it"));
+  ignore (place_carried packages Lane_addon_carried.Operator_quiz);
+  let loaded = load_declaration ~path |> unwrap in
+  let package = loaded.package in
+  check string "operator-quiz package identity" "operator-quiz" package.id;
+  check (list string) "the package declares the author and grade outputs"
+    ["author"; "grade"]
+    (List.sort String.compare
+       (List.map (fun (output : Lane_addon_types.exact_output) -> output.name) package.exact_outputs));
+  check bool "the package asks the operator" true package.operator_asks;
+  check bool "the quiz log lives on persistent state" true (package.state_storage = Lane_addon_types.Persistent);
+  check (option string) "compose, dispute and export arrive through lane_act" (Some "lane_act") package.action_tool;
+  check (list string) "the worker is masc-addon-worker with its state folder"
+    ["masc-addon-worker"; "operator-quiz"; "--state-dir"; Lane_addon_types.state_directory_placeholder]
+    package.command;
+  check bool "looked up beside MASC" true (match package.execution with
+    | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
+    | Lane_addon_types.Container _ -> false);
+  check int "the example grants a Board and a repository" 2
+    (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true loaded.binding))))
+
+(* The quiz's binding contract, read by the host before the worker starts: a
+   time zone R is counted in, no source, and record grants of the four kinds. *)
+let operator_quiz_binding_contract () = with_directory (fun _root packages directory ->
+  ignore (place_carried packages Lane_addon_carried.Operator_quiz);
+  let path = Filename.concat directory "quiz.toml" in
+  let declaration binding = write path (Printf.sprintf {|id = "quiz"
+run_id = "quiz"
+package = "operator-quiz"
+
+[binding]
+sources = []
+language = "ko"
+%s
+[[binding.records]]
+source_id = "board"
+kind = "board"
+visibilities = ["public"]
+|} binding) in
+  declaration "timezone = \"Asia/Seoul\"\n";
+  ignore (unwrap (load_declaration ~path));
+  declaration "timezone = \"Asia/Seoul\"\n\n[[binding.records]]\nsource_id = \"wiki\"\nkind = \"wiki\"\n\n\
+               [[binding.records]]\nsource_id = \"prs\"\nkind = \"github_pulls\"\nrepository_id = \"masc\"\n";
+  check int "the binding also takes wiki and github_pulls grants" 3
+    (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true (unwrap (load_declaration ~path)).binding)));
+  (* The schema names the field that does not fit. *)
+  declaration "";
+  check_refusal "a missing time zone is named" path "\"value/timezone\": MISSING";
+  declaration "timezone = \"Asia/Seoul\"\nwindow = 3\n";
+  check_refusal "a key the package does not read is named" path "\"value/window\": unsupported field";
+  (* The quiz follows no lesson, so it reads no since and no source. *)
+  declaration "timezone = \"Asia/Seoul\"\nsince = 1794441600\n";
+  check_refusal "since is not read" path "\"value/since\": unsupported field";
+  write path {|id = "quiz"
+run_id = "quiz"
+package = "operator-quiz"
+
+[binding]
+language = "ko"
+timezone = "Asia/Seoul"
+
+[[binding.sources]]
+source_id = "lesson"
+kind = "lane_output"
+installation_id = "lesson"
+output_id = "scenes"
+selection = "latest_completed"
+
+[[binding.records]]
+source_id = "board"
+kind = "board"
+visibilities = ["public"]
+|};
+  check_refusal "an output of another installation is not read: the schema refuses the source" path
+    "\"value/sources";
+  write path {|id = "quiz"
+run_id = "quiz"
+package = "operator-quiz"
+
+[binding]
+language = "ko"
+timezone = "Asia/Seoul"
+
+[[binding.records]]
+source_id = "board"
+kind = "board"
+visibilities = ["public"]
+|};
+  check_refusal "a binding without sources = [] is refused" path
+    "binding.sources requires an array of observation sources";
+  (* Then each record grant (#52373). The schema asks a grant for source_id
+     and kind only, so before the host read grants here a Board grant
+     without visibilities was saved and refused only when its worker was
+     attached. *)
+  let grant fields = declaration ("timezone = \"Asia/Seoul\"\n\n[[binding.records]]\n" ^ fields) in
+  grant "source_id = \"notes\"\nkind = \"board\"\n";
+  check_refusal "a Board grant without visibilities is refused" path
+    "binding.records: visibilities requires a non-empty array";
+  grant "source_id = \"wiki\"\nkind = \"wiki\"\npaths = [\"docs/\"]\n";
+  check_refusal "a wiki grant with paths is refused" path
+    "binding.records: a record grant has no key paths";
+  grant "source_id = \"board\"\nkind = \"wiki\"\n";
+  check_refusal "a second grant under a granted source_id is refused" path
+    "binding.records: records names the same source_id twice")
+
+(* The operator quiz worker itself, read with the host's own decoders: the
+   action schema the worker start checks, the observation packet, and the
+   host request listing after a compose. The worker is the built
+   masc-addon-worker that test/dune copies beside this executable. *)
+let operator_quiz_worker_speaks_the_host_contract () = with_directory (fun _root packages directory ->
+  (* One JSON-RPC message per line, so no literal here spans two lines. *)
+  let binding = {|{"sources": [], "language": "ko", "timezone": "Asia/Seoul", |}
+    ^ {|"records": [{"source_id": "board", "kind": "board", "visibilities": ["public"]}]}|} in
+  let context = {|{"instance_id": "quiz-1", "incarnation": "quiz-1"}|} in
+  let calls = [
+    {|"initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}|};
+    {|"tools/list", "params": {}|};
+    Printf.sprintf {|"tools/call", "params": {"name": "lane_observe", "arguments": {"context": %s, "binding": %s, "sources": []}}|} context binding;
+    Printf.sprintf {|"tools/call", "params": {"name": "lane_act", "arguments": {"context": %s, "request_id": "act-1", "action": {"kind": "compose", "questions": 2}}}|} context;
+    {|"tools/call", "params": {"name": "lane_host_requests", "arguments": {}}|}] in
+  let input = String.concat "" (List.mapi (fun index call ->
+    Printf.sprintf {|{"jsonrpc": "2.0", "id": %d, "method": %s}|} (index + 1) call ^ "\n") calls) in
+  let state = Filename.concat directory "state" in
+  let worker = Filename.concat (Filename.dirname Sys.executable_name) "masc-addon-worker" in
+  let output, input_channel = Unix.open_process_args worker
+    [|worker; "operator-quiz"; "--state-dir"; state|] in
+  output_string input_channel input;
+  close_out input_channel;
+  let lines = In_channel.input_lines output in
+  (match Unix.close_process (output, input_channel) with
+   | Unix.WEXITED 0 -> ()
+   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail "the quiz worker did not exit cleanly");
+  let result position = Yojson.Safe.Util.(List.nth lines position |> Yojson.Safe.from_string |> member "result") in
+  let structured position = Yojson.Safe.Util.member "structuredContent" (result position) in
+  let tools = Yojson.Safe.Util.(result 1 |> member "tools" |> to_list) in
+  let tool name = List.find (fun tool -> Yojson.Safe.Util.(member "name" tool) = `String name) tools in
+  check int "the worker advertises its four tools" 4 (List.length tools);
+  let schema = Yojson.Safe.Util.member "inputSchema" (tool "lane_act") in
+  ignore (unwrap (Lane_addon_action.validate_schema schema));
+  (* Each kind is its own closed alternative, so the host refuses a member
+     another kind uses before the worker sees the action. *)
+  let send action = Lane_addon_action.validate ~schema ~name:"lane_act"
+    (`Assoc [ "context", Yojson.Safe.from_string context; "request_id", `String "act-2";
+              "action", Yojson.Safe.from_string action ]) in
+  List.iter (fun (label, action) -> check bool label true (Result.is_ok (send action)))
+    [ "a compose with a count", {|{"kind":"compose","questions":2}|};
+      "a dispute with its three members", {|{"kind":"dispute","ask_id":"a","question_id":"q1","note":"n"}|};
+      "an export alone", {|{"kind":"export"}|} ];
+  List.iter (fun (label, action) -> check bool label true (Result.is_error (send action)))
+    [ "a dispute that names questions",
+      {|{"kind":"dispute","ask_id":"a","question_id":"q1","note":"n","questions":1}|};
+      "a compose without a count", {|{"kind":"compose"}|};
+      "a dispute without a note", {|{"kind":"dispute","ask_id":"a","question_id":"q1"}|} ];
+  (* The shipped dispute row action is offered on the Dispute alternative of
+     the schema this worker advertises, and leaves only the note. *)
+  let manifest = Filename.concat (place_carried packages Lane_addon_carried.Operator_quiz) "lane.toml" in
+  let package = unwrap (Lane_addon_manifest.load ~path:manifest |> Result.map_error Lane_addon_manifest.error_to_string) in
+  (match package.action_tool, package.presentation.Lane_addon_presentation.actions with
+   | Some tool_name, [ action ] ->
+       (match Lane_addon_row_action.judge ~tool_name ~tool_schema:schema action with
+        | Lane_addon_row_action.Offered
+            { branch = Some 1; human = [ { Lane_addon_row_action.name = "note"; required = true } ] } -> ()
+        | Lane_addon_row_action.(Offered _ | Refused _) ->
+            fail "the dispute row action is offered on the Dispute alternative and leaves the note")
+   | (Some _ | None), _ -> fail "the quiz declares one row action and its action tool");
+  ignore (unwrap (Lane_addon_packet.decode (structured 2)));
+  check string "compose is confirmed" "confirmed" Yojson.Safe.Util.(structured 3 |> member "status" |> to_string);
+  (match unwrap (Lane_addon_host_request.listing_of_json (structured 4)) with
+   (* No session has asked yet, so the first read starts at the time the
+      quiz began, not at the start of the Board (#44537). *)
+   | [Lane_addon_host_request.Read_records {source_id = "board"; start = Lane_addon_records.Since _; _}] -> ()
+   | _ -> fail "the first request of a session reads the granted Board since the quiz began"))
 
 let shipped_signal_triggers_package_and_catalog () = with_directory (fun root packages _directory ->
   let declaration = load_in_repository ~path:(repo_file "docs/examples/lane-addons/signal-triggers.toml") |> unwrap in
@@ -1791,6 +1670,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
      test_case "camera example names the carried package" `Quick shipped_camera_package;
+     test_case "operator quiz example names the carried package" `Quick shipped_operator_quiz_package;
      test_case "signal-triggers package installs through normal declaration and catalog" `Quick shipped_signal_triggers_package_and_catalog;
      test_case "Ego installation Space is typed before publication and revisioned" `Quick ego_installation_space_is_validated_and_revisioned;
      test_case "UI category is strict metadata outside worker identity" `Quick ui_category_is_strict_display_metadata;
@@ -1816,9 +1696,8 @@ let () = run "Lane Add-on declarative composition"
      test_case "a persistent host process receives its state directory as one argument" `Quick native_persistent_state_is_a_declared_argument;
      test_case "a worker receives its reply limit as an argument" `Quick a_worker_receives_its_reply_limit_as_an_argument;
      test_case "the DOS and MSX host manifests differ only in execution and state argument" `Quick machine_host_manifests_differ_only_in_execution_and_state_argument;
-     test_case "the shipped operator quiz declaration loads with its manifest" `Quick shipped_operator_quiz_declaration_loads;
+     test_case "the operator quiz binding contract" `Quick operator_quiz_binding_contract;
      test_case "the operator quiz worker speaks the host contract" `Quick operator_quiz_worker_speaks_the_host_contract;
-     test_case "the shipped operator lesson declaration loads with its manifest" `Quick shipped_operator_lesson_declaration_loads;
      test_case "refresh suppression is an explicit package contract" `Quick refresh_policy_is_explicit;
      test_case "a browser document source names its browser installation" `Quick browser_document_names_its_browser_installation;
      test_case "package interface validates bindings before installation" `Quick package_interface;

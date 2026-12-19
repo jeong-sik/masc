@@ -1,7 +1,7 @@
-(* masc.addon_records, the OCaml form of addons/records.py: where reading
-   starts again (test_records_last_cursor.py), the log's durability rules,
-   pins, the order of reads, and digests and files byte for byte as the
-   Python worker wrote them. *)
+(* masc.addon_records: where reading starts again, the log's durability
+   rules, pins, the order of reads, and digests and files byte for byte as
+   the 0.6.x Python quiz worker wrote them. Values said to come from
+   records.py come from addons/records.py at 8b99be90f7c. *)
 
 module R = Addon_records
 module Grant = R.Grant
@@ -56,7 +56,7 @@ let page_read ?(source_id = "board") ?(complete = false) ?(commits = []) after n
                                                         complete; commits };
                             digest = "d" } }
 
-(* -- last_cursor (test_records_last_cursor.py) ----------------------------- *)
+(* -- last_cursor ----------------------------------------------------------- *)
 
 let reads_made_from_the_last_session_back () =
   let made = ref [] in
@@ -100,8 +100,8 @@ let keep_session blobs =
   let d = keep (file "f2") (`Assoc [ "status", `String "file" ]) in
   [ a; b; c; d ]
 
-(* #52417, as records.py gives it (python3): a refusal counts against the
-   sessions before it only. *)
+(* #52417, as records.py at 8b99be90f7c gives it: a refusal counts against
+   the sessions before it only. *)
 let a_refusal_counts_against_earlier_sessions_only () =
   Alcotest.(check (result (option string) string)) "its own session's cursor stands" (Ok (Some "c1"))
     (Read.last_cursor board [ (true, fun () -> Ok [ page_read None "c1"; refusal (Some "c1") ]) ]);
@@ -291,7 +291,8 @@ let malformed_pins_are_refused () =
 (* -- next_read ---------------------------------------------------------------- *)
 
 (* A file read counts for the grant it was read through only, as in
-   records.py: two repositories may change the same path at one commit. *)
+   records.py at 8b99be90f7c: two repositories may change the same path at
+   one commit. *)
 let file_reads_are_matched_by_source () =
   let repo source_id = grant source_id "repository" [ "docs/" ] in
   let page source_id =
@@ -408,7 +409,7 @@ let show_grants grants =
   String.concat ";" (List.map (fun (grant : Grant.t) ->
     Printf.sprintf "%s:%s:%s" grant.source_id (Grant.kind_name grant.kind) (String.concat "," (Grant.paths grant))) grants)
 
-(* Each outcome is what records.py gives for the same text, from python3. *)
+(* Each outcome is what records.py at 8b99be90f7c gives for the same text. *)
 let bindings_read_as_python_reads_them () =
   List.iter (fun (text, want) ->
     Alcotest.(check string) text want (outcome show_grants (Grant.of_binding (binding text))))
@@ -463,9 +464,9 @@ let bindings_read_as_python_reads_them () =
       {|{"since":12345678901234567890}|}, {|ok 1.2345678901234567e+19|};
       {|{"since":1,"since":2}|}, "refused binding names since twice" ]
 
-(* -- Results as records.py parses them ---------------------------------------- *)
+(* -- Results as records.py at 8b99be90f7c parsed them ------------------------- *)
 
-(* Each case with what records.py gives for it (python3): the answer, the
+(* Each case with what records.py at 8b99be90f7c gives for it: the answer, the
    kind and pin of each record it holds, and the first 16 hex digits of the
    digest of those records. A refusal shows its words up to the first ": ";
    after it come the decoder's own words, which differ. *)

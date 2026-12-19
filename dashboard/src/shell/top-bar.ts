@@ -421,7 +421,7 @@ function ProvenancePill(): ReactElement {
       <button
         ref=${triggerRef}
         type="button"
-        className=${`ap-pill ap-pill--${meta.tone}`}
+        className=${`ap-top-btn ap-top-btn--${meta.tone}`}
         aria-haspopup="dialog"
         aria-expanded=${open ? 'true' : 'false'}
         aria-label=${provLabel}
@@ -485,22 +485,22 @@ import { HOST_STORAGE_PATH, ROUTE, entityPath, keeperPath } from '../routes/path
 function DiskPressurePill({ session }: { readonly session: AuthSession }) {
   const { level, label, detail } = diskPressureSummary.value
   if (level === 'ok') return null
-  const tone = level === 'critical' || level === 'exhausted' ? 'ap-pill--err' : 'ap-pill--warn'
+  const tone = level === 'critical' || level === 'exhausted' ? 'err' : 'warn'
   const icon = html`<span aria-hidden="true">⚠</span>`
   if (!canAccessAdmin(session)) {
     return html`
-      <span className=${`ap-pill ap-pill--static ${tone}`} role="status" title=${detail}
+      <span className=${`ap-pill ap-pill--${tone}`} role="status" title=${detail}
         data-testid="topbar-disk-pressure-pill" data-disk-level=${level}>
         ${icon}<span className="tnum">${label}</span>
       </span>
     `
   }
   return html`
-    <button type="button" className=${`ap-pill ${tone}`}
+    <button type="button" className=${`ap-top-btn ap-top-btn--${tone}`}
       aria-label=${`${label} · 호스트 스토리지 보기`} title=${detail}
       data-testid="topbar-disk-pressure-pill" data-disk-level=${level}
       onClick=${() => navigate(HOST_STORAGE_PATH)}>
-      ${icon}<span className="ap-pill-label tnum">${label}</span>
+      ${icon}<span className="ap-top-label tnum">${label}</span>
     </button>
   `
 }
@@ -687,7 +687,7 @@ export function TopBar(): ReactElement {
               <${PopoverMenu}
                 triggerLabel=${html`<span className="tnum">${win}</span>`}
                 triggerIcon=${html`<${ShellIcon} name="chevron" size=${11} />`}
-                triggerClassName="ap-pill ap-win-compact-trigger"
+                triggerClassName="ap-top-btn ap-win-compact-trigger"
                 triggerTestId="time-window-pill"
                 popoverTestId="time-window-menu"
                 align="right"
@@ -719,7 +719,7 @@ export function TopBar(): ReactElement {
 
         <button
           type="button"
-          className="ap-pill"
+          className="ap-top-btn"
           aria-label="명령 팔레트 열기 (⌘K)"
           title="명령 팔레트 열기 (⌘K)"
           data-testid="cmdk-trigger"
@@ -737,7 +737,7 @@ export function TopBar(): ReactElement {
         ${!mobile && html`
           <button
             type="button"
-            className=${`ap-pill${pending > 0 || pendingUnchecked ? ' ap-pill--warn' : ''}`}
+            className=${`ap-top-btn${pending > 0 || pendingUnchecked ? ' ap-top-btn--warn' : ''}`}
             aria-label=${`Inbox (${pendingLabel})`}
             title=${`Inbox (${pendingLabel})`}
             data-testid="inbox-pill"
@@ -745,13 +745,13 @@ export function TopBar(): ReactElement {
             onClick=${() => navigate(ROUTE.workInbox)}
           >
             <${ShellIcon} name="inbox" size=${13} />
-            <span className="ap-pill-label">Inbox</span>
-            <span className="ap-pill-count tnum" title=${pendingLabel}>${pendingBadge}</span>
+            <span className="ap-top-label">Inbox</span>
+            <span className="ap-top-count tnum" title=${pendingLabel}>${pendingBadge}</span>
           </button>
 
           <button
             type="button"
-            className=${`ap-pill${overlay?.kind === 'queue_context' ? ' is-active' : ''}`}
+            className=${`ap-top-btn${overlay?.kind === 'queue_context' ? ' is-active' : ''}`}
             aria-pressed=${overlay?.kind === 'queue_context' ? 'true' : 'false'}
             aria-label="대기열과 컨텍스트"
             title="대기열과 컨텍스트"
@@ -763,7 +763,7 @@ export function TopBar(): ReactElement {
 
           <button
             type="button"
-            className=${`ap-pill${overlay?.kind === 'incidents' ? ' is-active' : ''}${unreadInc > 0 ? ' ap-pill--err' : ''}`}
+            className=${`ap-top-btn${overlay?.kind === 'incidents' ? ' is-active' : ''}${unreadInc > 0 ? ' ap-top-btn--err' : ''}`}
             aria-pressed=${overlay?.kind === 'incidents' ? 'true' : 'false'}
             aria-label=${`Incidents 빠른 보기 [I] (읽지 않음 ${unreadInc}건)`}
             title=${`Incidents 빠른 보기 [I] (읽지 않음 ${unreadInc}건)`}
@@ -771,12 +771,12 @@ export function TopBar(): ReactElement {
             onClick=${toggleIncidentsOverlay}
           >
             <${ShellIcon} name="bell" size=${13} />
-            ${unreadInc > 0 && html`<span className="ap-pill-count tnum">${unreadInc}</span>`}
+            ${unreadInc > 0 && html`<span className="ap-top-count tnum">${unreadInc}</span>`}
           </button>
 
           <button
             type="button"
-            className=${`ap-pill${overlay?.kind === 'notifications' ? ' is-active' : ''}${unreadNotif > 0 ? ' ap-pill--warn' : ''}`}
+            className=${`ap-top-btn${overlay?.kind === 'notifications' ? ' is-active' : ''}${unreadNotif > 0 ? ' ap-top-btn--warn' : ''}`}
             aria-pressed=${overlay?.kind === 'notifications' ? 'true' : 'false'}
             aria-label=${`알림 빠른 보기 (읽지 않음 ${unreadNotif}건)`}
             title=${`알림 빠른 보기 (읽지 않음 ${unreadNotif}건)`}
@@ -784,8 +784,8 @@ export function TopBar(): ReactElement {
             onClick=${toggleNotificationsOverlay}
           >
             <${ShellIcon} name="megaphone" size=${13} />
-            <span className="ap-pill-label">알림</span>
-            ${unreadNotif > 0 && html`<span className="ap-pill-count tnum" data-testid="notifications-badge">${formatNotificationBadge(unreadNotif)}</span>`}
+            <span className="ap-top-label">알림</span>
+            ${unreadNotif > 0 && html`<span className="ap-top-count tnum" data-testid="notifications-badge">${formatNotificationBadge(unreadNotif)}</span>`}
           </button>
         `}
       </div>

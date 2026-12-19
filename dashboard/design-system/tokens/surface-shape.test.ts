@@ -126,8 +126,8 @@ function parseFgMixAlpha(value: string): { readonly token: string; readonly alph
   return { token: match[1]!, alpha: Number(match[2]) / 100 }
 }
 
-/** The shared ghost button: a tint of the ink, or a tone's fill; its border is a transparent 1px. */
-const BUTTONS: readonly string[] = ['btn-ghost']
+/** The shared ghost button: a tint of the ink; its border is a transparent 1px. */
+const BUTTONS: readonly string[] = ['btn-ghost', 'ap-top-btn']
 const BUTTON_SHAPE: Shape = [
   [BORDER_RADIUS, [tokenVar('button-radius')]],
   [BORDER_COLOR, [tokenVar('button-ghost-border')]],
@@ -137,6 +137,20 @@ const BUTTON_SHAPE: Shape = [
     tokenVar('button-danger-bg'), tokenVar('button-danger-bg-hover'), 'transparent',
   ]],
   [/^box-shadow$/, ['none']],
+  ...NOTHING_ELSE,
+]
+
+/** A toned top-bar button: its tone's soft fill (the ghost fill while the window is unfocused),
+ * and nothing else about its shape. */
+const TONED_BUTTONS: readonly string[] = ['live', 'synced', 'gap', 'warn', 'err'].map((tone) => `ap-top-btn--${tone}`)
+const TONED_BUTTON_SHAPE: Shape = [
+  [/^background(?:-color)?$/, [
+    ...['ok', 'info', 'warn', 'err'].map((tone) => tokenVar(`${tone}-soft`)), tokenVar('button-ghost-bg'),
+  ]],
+  [BORDER_RADIUS, []],
+  [BORDER_COLOR, []],
+  [BORDER_WIDTH_OR_STYLE, []],
+  [/^box-shadow$/, []],
   ...NOTHING_ELSE,
 ]
 
@@ -259,6 +273,7 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
       ...shapeViolations(RULES, FIELDS, FIELD_SHAPE),
       ...shapeViolations(RULES, CONTROL_FIELDS, CONTROL_FIELD_SHAPE),
       ...shapeViolations(RULES, BUTTONS, BUTTON_SHAPE),
+      ...shapeViolations(RULES, TONED_BUTTONS, TONED_BUTTON_SHAPE),
     ]).toEqual([])
     expect(MOBILE_TOOL_ROW_RULES.map((rule) => rule.selector).sort()).toEqual([...MOBILE_TOOL_ROW_SELECTORS].sort())
   })

@@ -183,6 +183,20 @@ describe('NumberPicture', () => {
     expect(container.querySelector('input[type="range"]')).toBeNull()
   })
 
+  it('draws no slider for a value outside its range', () => {
+    const kind = { type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60 } } as const
+    for (const value of [0, 90]) {
+      const { container, unmount } = render(html`
+        <${NumberPicture}
+          kind=${kind} current=${value} written=${value} after=${value} defaultValue=${10}
+          labelledBy="label" disabled=${false} onChange=${vi.fn()}
+        />
+      `)
+      expect(container.querySelector('input[type="range"]'), String(value)).toBeNull()
+      unmount()
+    }
+  })
+
   // A variable that wins over the file keeps deciding how often it runs.
   it('draws what the server uses after the save, not what the file holds', () => {
     const { container } = render(html`

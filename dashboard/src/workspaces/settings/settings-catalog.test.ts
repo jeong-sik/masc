@@ -95,6 +95,23 @@ describe('catalogRows', () => {
     ])
   })
 
+  // [zai.old] enabled = false declares a model Z.AI does not serve.
+  it('leaves a turned-off binding table out of the provider count', () => {
+    const off: ConfigFieldSpec = {
+      ...field('zai.old.enabled', { kind: 'binding', provider: 'zai', model: 'old', model_table: 'old' }, 'Z.AI', 'written_unshipped'),
+      kind: { type: 'boolean' },
+      current_value: false,
+    }
+    const fields = [
+      off,
+      field('zai.glm-5.max-concurrent', ZAI_GLM, 'Z.AI'),
+      field('providers.zai.base-url', { kind: 'provider', id: 'zai' }, 'Z.AI'),
+    ]
+    const resolved = { default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] } } as unknown as RuntimeResolvedPayload
+    const { providers } = catalogRows(fields, resolved, new Set())
+    expect(providers.find((row) => row.id === 'zai')!.models).toEqual({ kind: 'known', count: 1 })
+  })
+
   // [zai.glm-5-low] names an id `efforts` expands from [models.glm-5]. The
   // runtime counts it under glm-5, so its fields stand there too.
   it('puts a binding table named after an expanded id under its model table', () => {
@@ -115,6 +132,7 @@ describe('catalogRows', () => {
     const glm = models.find((row) => row.id === 'glm-5')!
     expect(glm.parts.map((part) => [part.label, part.fields.length])).toEqual([['모델', 1], ['Z.AI 연결 · glm-5-low', 1]])
     expect(glm.usage).toEqual({ kind: 'known', lanes: 1, isDefault: false, media: false })
+    // ghost runs nothing but Z.AI declares it, so the row counts it.
     expect(providers.find((row) => row.id === 'zai')!.models).toEqual({ kind: 'known', count: 2 })
   })
 

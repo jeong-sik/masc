@@ -138,7 +138,12 @@ let require_explicit_mandatory_exact_output_lanes ~config_path lanes =
 let exact_output_catalog_for_lanes ~config_path lanes =
   require_explicit_mandatory_exact_output_lanes ~config_path lanes;
   let runtimes = Runtime.get_runtimes () in
-  match Runtime.exact_output_resolver_catalog ~exact_output_lane_decls:lanes runtimes with
+  match
+    Runtime.exact_output_resolver_catalog
+      ~turned_off_ids:(Runtime.turned_off_ids ())
+      ~exact_output_lane_decls:lanes
+      runtimes
+  with
   | Ok catalog -> lanes, catalog, runtimes
   | Error refusal ->
     raise
@@ -162,7 +167,7 @@ let exact_output_resolver_snapshot (catalog : Runtime.exact_output_catalog) =
   | Ok resolver_snapshot -> resolver_snapshot
 ;;
 
-(* A mandatory lane rule 3 emptied -- every slot a gap -- is
+(* A mandatory lane left empty -- every slot a gap or turned off -- is
    excused at a publication, so it alone is unavailable and every other lane
    still publishes. A config commit excuses the same lanes from the same
    derivation ([Runtime.exact_output_resolver_catalog]). A mandatory lane empty
@@ -194,6 +199,7 @@ let publish_exact_output_catalog (lanes, catalog, runtimes) =
   | Ok registry ->
     Runtime.report_exact_output_registry
       ~runtimes
+      ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
       ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
       registry;
     Log.Misc.info
@@ -237,6 +243,7 @@ let check_exact_output_registry ?config_root () =
     (match
        Runtime.rejected_exact_slot_refusals
          ~runtimes
+         ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
          ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
          resolver_snapshot
          rejected

@@ -316,7 +316,7 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
         (fun (key, _) ->
            if
              String.equal key "enabled"
-             || String.equal key "slots"
+             || String.equal key Runtime_schema.exact_lane_slots_key
              || String.equal key "max_output_tokens"
              || String.equal key "thinking"
            then []
@@ -334,7 +334,7 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
   in
   let enabled_result = typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean ~default:true in
   let slots_result =
-    match Otoml.find_opt tbl Fun.id [ "slots" ] with
+    match Otoml.find_opt tbl Fun.id [ Runtime_schema.exact_lane_slots_key ] with
     (* Absent reads as empty: an enabled lane is refused further down for
        having no slot, and a disabled one may keep none. *)
     | None -> Ok []

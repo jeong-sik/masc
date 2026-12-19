@@ -325,7 +325,7 @@ let remove text ~id =
          let table = S.exact_lane_table_path lane.owner in
          let what = "exact-output lane " ^ S.exact_lane_key lane.owner in
          if slots = lane.slot_ids then Ok text
-         else edit_list text ~table ~key:"slots" ~values:slots ~what)
+         else edit_list text ~table ~key:Runtime_schema.exact_lane_slots_key ~values:slots ~what)
       edited
       exact_lanes
   in

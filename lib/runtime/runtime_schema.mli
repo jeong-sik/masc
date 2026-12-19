@@ -572,6 +572,10 @@ val exact_lane_table_name : exact_lane_owner -> string
     {!Toml_line_editor.render_key}, so a declaration id that is not a bare key
     is quoted. *)
 
+val exact_lane_slots_key : string
+(** ["slots"]: the one key of an exact lane table that lists its slots, in
+    walk order (RFC exact-lane-walks-one-slot-list). *)
+
 type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool

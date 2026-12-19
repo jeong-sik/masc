@@ -429,12 +429,17 @@ type exact_output_catalog =
   ; catalog_description : string  (** A phrase naming it for the publication log. *)
   ; catalog_exact_slots : exact_slot_degradation
         (** What rule 3 leaves out of this build: the gap slots, which are not
-            targets, and the lanes they empty, which the registry does not
-            require. The same function [set_loaded] records for the startup
-            report. *)
+            targets, and the lanes left empty, which the registry does not
+            require. A lane is left empty when every slot is a gap or names a
+            binding in [catalog_turned_off_ids]. The same function
+            [set_loaded] records for the startup report. *)
+  ; catalog_turned_off_ids : string list
+        (** The turned-off bindings this build was judged with: a rejected
+            slot naming one is dropped, not refused. *)
   }
 
 val exact_output_resolver_catalog :
+  turned_off_ids:string list ->
   exact_output_lane_decls:Runtime_schema.exact_output_lane_decl list ->
   t list ->
   (exact_output_catalog, Runtime_account_access.refusal) result
@@ -452,14 +457,16 @@ val exact_output_resolver_catalog :
 
 val report_exact_output_registry
   :  runtimes:t list
+  -> turned_off_ids:string list
   -> gaps:exact_slot_body_deadline_gap list
   -> Runtime_exact_output_registry.t
   -> unit
 (** Log what [registry] left out: targets whose binding has no catalog row,
     rejected lane slots (a slot rule 3 left out is counted, not diagnosed
     again), [verifier_exact] slots that cannot judge, and the optional lanes
-    with nothing admitted. A rejected slot's binding is read from [runtimes]
-    and its rule-3 gap from [gaps], both the ones [registry] was built from.
+    with nothing admitted. A rejected slot's binding is read from [runtimes],
+    its rule-3 gap from [gaps] and whether it is turned off from
+    [turned_off_ids], all the ones [registry] was built from.
     Boot runs it after publishing and
     every config commit that replaces the registry runs it when what it
     reports changed (a kept registry's rejected slots are listed, not
@@ -468,6 +475,7 @@ val report_exact_output_registry
 
 val rejected_exact_slot_refusals
   :  runtimes:t list
+  -> turned_off_ids:string list
   -> gaps:exact_slot_body_deadline_gap list
   -> Agent_core.Exact_output.resolver_snapshot
   -> Runtime_exact_output_registry.rejected_slot list
@@ -475,18 +483,18 @@ val rejected_exact_slot_refusals
 (** One sentence per slot that a publication against [resolver_snapshot] goes
     without: its lane, position and id, why it is left out, and what to
     write. They are the words {!report_exact_output_registry} logs. A slot
-    naming a binding the loaded file turns off ([enabled = false] on the
-    binding or its provider) has no sentence: it is dropped, not refused
-    (RFC exact-lane-walks-one-slot-list §3.2 Q5). A slot in
-    [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it. A
-    slot's binding is read from [runtimes]; [runtimes] and [gaps] are the
-    ones the snapshot was built from. The deployment preflight refuses a
+    in [turned_off_ids] (a binding the judged text turns off with
+    [enabled = false] on the binding or its provider) has no sentence: it is
+    dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2 Q5). A slot
+    in [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it. A
+    slot's binding is read from [runtimes]; [runtimes], [turned_off_ids] and
+    [gaps] are the ones the snapshot was built from. The deployment preflight refuses a
     runtime.toml with these, after it has refused any rule-3 gap with
     {!exact_slot_degradation}'s own list, so there a rule-3 slot does not
     reach this function. *)
 
 val warn_exact_slot_degradation : exact_slot_degradation -> unit
-(** One WARN per exact slot rule 3 leaves out and one per lane it empties.
+(** One WARN per exact slot rule 3 leaves out and one per lane left empty.
     Boot logs it before publishing, so it is said even when the registry
     cannot be published. A config commit logs it after the write: a save
     refuses only the gaps it adds, so the text it commits can keep gaps the
@@ -521,7 +529,8 @@ val publish_exact_output_registry :
   (Runtime_exact_output_registry.t, string) result
 (** Publish one immutable AGENT_CORE resolver-and-lane snapshot and return that exact
     publication. [required_lane_ids] must each retain an admitted slot, less
-    [excused_lane_ids] (the lanes rule 3 emptied); that validation happens
+    [excused_lane_ids] (the lanes left empty by gaps or turned-off
+    slots); that validation happens
     before the global publication changes. *)
 
 val unpublish_exact_output_registry :
@@ -842,11 +851,13 @@ val media_reader_declarations : unit -> Runtime_schema.media_reader_decl list op
     publishes a runtime configuration or after {!enter_setup_required}. *)
 val source_config : unit -> Runtime_schema.config option
 
-val exact_slot_turned_off : string -> bool
-(** The loaded file declares a binding with this id and turns it off
-    ([enabled = false] on the binding or its provider). An exact-lane slot
-    naming one is dropped, not refused (RFC exact-lane-walks-one-slot-list
-    §3.2 Q5). *)
+val turned_off_ids : unit -> string list
+(** The bindings the loaded file declares and turns off ([enabled = false]
+    on the binding or its provider), from the same loaded state as
+    {!get_runtimes}. An exact-lane slot naming one is dropped, not refused
+    (RFC exact-lane-walks-one-slot-list §3.2 Q5). Boot and the deployment
+    preflight judge the loaded file with these; a save preview judges its
+    own text's set instead. *)
 
 val exact_slot_kind_of_id : string -> Runtime_schema.exact_slot_kind
 (** What an exact-lane slot id is, read from the loaded runtime table (RFC

@@ -213,7 +213,7 @@ let exact_lane_editable ~content config lane =
    not here. *)
 let write_exact_slots ~content ~lane ~values =
   Toml_line_editor.edit_table_multiline_array content
-    ~path:(exact_lane_table_path lane) ~key:"slots" ~values
+    ~path:(exact_lane_table_path lane) ~key:Runtime_schema.exact_lane_slots_key ~values
   |> closed_edit
 
 let plan_set_exact_slots ~content config ~lane ~slots =

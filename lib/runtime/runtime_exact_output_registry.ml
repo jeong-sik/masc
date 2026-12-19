@@ -406,7 +406,8 @@ let with_publication_lock f =
   Fun.protect ~finally:(fun () -> Mutex.unlock publication_mutex) f
 ;;
 
-(* A required lane rule 3 emptied is excused at this one publication: it is
+(* A required lane left empty -- every slot a rule-3 gap or turned off -- is
+   excused at this one publication: it is
    unavailable alone and every other lane still publishes. The registry keeps
    the full required list, so the next publication requires the lane again
    unless that text empties it too. *)

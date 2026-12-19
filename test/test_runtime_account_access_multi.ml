@@ -1002,7 +1002,7 @@ let test_multi_account () =
             with_env
               Runtime.agent_core_model_catalog_env_var_name
               (Filename.concat root "replacement-catalog.json")
-              (fun () -> Runtime.exact_output_resolver_catalog ~exact_output_lane_decls:[] [])
+              (fun () -> Runtime.exact_output_resolver_catalog ~turned_off_ids:[] ~exact_output_lane_decls:[] [])
           in
           (match replacement with
            | Error (Access.Host_account Access.Replacement_catalog) -> ()

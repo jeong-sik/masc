@@ -665,6 +665,8 @@ let exact_lane_table_path = function
 let exact_lane_table_name owner =
   String.concat "." (List.map Toml_line_editor.render_key (exact_lane_table_path owner))
 
+let exact_lane_slots_key = "slots"
+
 type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool

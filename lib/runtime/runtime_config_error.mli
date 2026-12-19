@@ -56,8 +56,10 @@ type exact_slot_body_deadline_gap =
 type exact_slot_degradation =
   { gaps : exact_slot_body_deadline_gap list
   ; emptied_lane_ids : string list
-        (** Lanes whose every slot is a gap. A CLI slot is never a gap.
-            Each is unavailable on its own; the other lanes still publish. *)
+        (** Lanes that are on and whose every slot is a gap or names a
+            binding the file turns off (RFC exact-lane-walks-one-slot-list
+            Q5). A CLI slot is never a gap. Each is unavailable on its own;
+            the other lanes still publish. *)
   }
 
 val exact_slot_body_deadline_gap_to_string : exact_slot_body_deadline_gap -> string

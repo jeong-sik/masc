@@ -6,6 +6,7 @@
 import { useId, type SyntheticEvent } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
+import { isMobileViewport } from '../../shell/shell-state'
 import type { AskQuestionItem } from './types'
 import './work.css'
 import './ask-question.css'
@@ -84,6 +85,9 @@ function AskQuestion({ question: q, answer, locked, onAnswer }: {
     `
   }
   const hasChoices = q.choices.length > 0
+  // A phone lists every choice as a row the thumb takes whole; a wider screen
+  // keeps short choices as chips on one line.
+  const asRows = isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
   const wordsHint = q.freeTextHint ?? (hasChoices ? '선택' : null)
   return html`
     <section className="wk-section" role="group" aria-labelledby=${promptId}>
@@ -94,7 +98,7 @@ function AskQuestion({ question: q, answer, locked, onAnswer }: {
       <div id=${promptId}>
         <${MarkdownContent} class="wk-prose" text=${q.prompt} />
       </div>
-      ${hasChoices && (q.choices.some((c) => Boolean(c.description))
+      ${hasChoices && (asRows
         ? html`
             <div className="wk-ask-choices">
               ${q.choices.map((c) => html`

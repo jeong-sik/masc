@@ -57,6 +57,11 @@
   z-index: 1;
 }
 
+/* A choice with no description is its label's row alone. */
+.ap-shell[data-mobile="true"] .wk-ask-choice-card:not(:has(> .wk-prose)) {
+  padding-bottom: 0;
+}
+
 .ap-shell[data-mobile="true"] .wk-ask-choice-card[data-selected="true"] {
   border-color: var(--selection-border);
   background: var(--selection-bg);

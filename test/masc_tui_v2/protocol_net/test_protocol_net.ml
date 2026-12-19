@@ -11181,6 +11181,33 @@ let test_r2_pr7_closed_sum_decoders () =
   Alcotest.(check bool) "an entity without its id fails" true
     (Result.is_error
        (Wire_config.decode_entity (`Assoc [ ("kind", `String "model") ])));
+  (* The same field decodes without a title and fails with a lone one. *)
+  let schema_with extra =
+    `Assoc
+      [ ("target", `String "runtime"); ("file_exists", `Bool true);
+        ("file_sha256", `String "sha");
+        ( "categories",
+          `List
+            [ `Assoc
+                [ ("id", `String "runtime_providers"); ("title", `String "Providers");
+                  ( "fields",
+                    `List
+                      [ `Assoc
+                          ([ ("table", `String "models.glm-5"); ("key", `String "max_context");
+                             ("full_key", `String "models.glm-5.max_context");
+                             ("type", `String "integer"); ("current_value", `Int 1);
+                             ("default_value", `Null); ("provenance", `String "project");
+                             ("value_state", `String "written_unshipped");
+                             ("reload_scope", `String "next_turn"); ("secret", `Bool false);
+                             ("writable", `Bool true) ]
+                           @ extra) ] ) ] ] ) ]
+  in
+  Alcotest.(check bool) "a field without entity or title decodes" true
+    (Result.is_ok (Wire_config.decode_config_schema_with_meta (schema_with [])));
+  Alcotest.(check bool) "an entity title without an entity fails" true
+    (Result.is_error
+       (Wire_config.decode_config_schema_with_meta
+          (schema_with [ ("entity_title", `String "glm-5") ])));
 
   (* 4. Wire_knowledge board_sort SSOT & full cycle *)
   let cycled =

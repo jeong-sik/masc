@@ -449,7 +449,10 @@ let decode_schema_field_with_meta json =
     | Error _ as err -> err
   in
   let* meta =
-    if not (has_field json "entity") then Ok None
+    if not (has_field json "entity") then
+      if has_field json "entity_title" then
+        Error (Printf.sprintf "field %s names an entity title without an entity" full_key)
+      else Ok None
     else
       let* entity = decode_entity (member "entity" json) in
       let* entity_title = required_nonblank_string json "entity_title" in
@@ -700,8 +703,6 @@ let sub_group_label ~lang sg =
         Say.resolve lang (Say.make ~ko:"사용량 조회 Usage Poll" ~en:"Usage Polling")
     | "capabilities" ->
         Say.resolve lang (Say.make ~ko:"모델 기능 Capabilities" ~en:"Capabilities")
-    | "model_bindings" ->
-        Say.resolve lang (Say.make ~ko:"모델 바인딩" ~en:"Model Bindings")
     | other -> title_case_key other
 
 let field_leaf_label ~lang (f : schema_field) =

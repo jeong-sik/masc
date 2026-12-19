@@ -294,7 +294,8 @@ let test_quoted_model_entity_meta_roundtrip () =
        [models.\"gpt-5.6\"]\n\
        max_context = 256000\n\
        [openrouter.\"gpt-5.6\"]\n\
-       is-default = true\n";
+       is-default = true\n\
+       efforts = [\"low\", \"high\"]\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -321,7 +322,25 @@ let test_quoted_model_entity_meta_roundtrip () =
            | Wc.Entity_provider _ | Wc.Entity_model _ | Wc.Entity_lane _
            | Wc.Entity_exact_lane _ | Wc.Entity_addon_lane _ | Wc.Entity_ssh_pool _
            | Wc.Entity_section _ -> None)
-         decoded_meta))
+         decoded_meta);
+    (* [efforts] expands the binding into gpt-5.6-low and gpt-5.6-high
+       runtimes. No table declares those ids, so none takes optional keys:
+       writing one would declare the expanded id a second time. *)
+    let open Yojson.Safe.Util in
+    let tables =
+      schema |> member "data" |> member "categories" |> to_list
+      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+      |> List.map (fun field -> field |> member "table" |> to_string)
+    in
+    Alcotest.(check (list string))
+      "no field sits under an id the efforts expand into"
+      []
+      (List.filter
+         (fun table ->
+           List.exists
+             (fun expanded -> List.mem expanded (Wc.split_dotted_segments table))
+             [ "gpt-5.6-low"; "gpt-5.6-high" ])
+         tables))
 ;;
 
 (* Each runtime field says whether the workspace file writes it, and whether

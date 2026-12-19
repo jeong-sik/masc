@@ -767,7 +767,7 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
            && not (String.equal mid "") ->
       Binding { provider = pid; model = mid }, provider_title pid, None
     | pid :: _ when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
-      Provider pid, provider_title pid, Some "model_bindings"
+      Provider pid, provider_title pid, None
     | "models" :: mid :: rest when not (String.equal mid "") ->
       let sub =
         match rest with
@@ -1327,14 +1327,10 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
            Hashtbl.replace seen_bindings pair ();
            binding_order := pair :: !binding_order)
        in
-       (match Runtime_toml.parse_string raw_text with
-        | Ok cfg ->
-          List.iter (fun (p : Runtime_schema.provider) -> add_provider p.id) cfg.providers;
-          List.iter (fun (m : Runtime_schema.model_spec) -> add_model m.id) cfg.models;
-          List.iter
-            (fun (b : Runtime_schema.binding) -> add_binding b.provider_id b.model_id)
-            cfg.bindings
-        | Error _ -> ());
+       (* Only tables the file writes take optional keys. A parsed config
+          also holds the ids its [efforts] expand into, which no table
+          declares; writing a key under one declares that id a second time,
+          and the runtime parser refuses the duplicate. *)
        List.iter
          (fun (full_key, _) ->
             let table, _ = split_table_key full_key in

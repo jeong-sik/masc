@@ -3955,7 +3955,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check bool) "collapse_or_leave pulls tree_scroll_offset <= selected_section_idx"
     true (cfg_collapsed.tree_scroll_offset <= cfg_collapsed.selected_section_idx);
   (* Round 5.5: human provider titles when display-name is absent/raw/server-titlecased
-     and per-model binding sub_group refinement even over server "model_bindings" meta *)
+     and a server binding grouped under its model *)
   let f_cc1_proto =
     mk_field "providers.claude_code_a1b2c3d4" "protocol"
       (Wire_config.Val_string "claude-code")

@@ -1,6 +1,11 @@
 (** Docker qualification, with synthetic HTTP model replies. This executable
     never installs a replacement Lane backend, control transport, or sampling
-    callback. Its only provider fixture is an actual loopback HTTP server. *)
+    callback. Its only provider fixture is an actual loopback HTTP server.
+
+    The workload is the test-only worker in [test/addon_sampling_probe]: one
+    container asks the host model once and writes one row. What this
+    qualifies is the container boundary and the host's sampling and evidence
+    path around it. *)
 open Masc
 module R = Lane_addon_runtime
 module T = Lane_addon_types
@@ -34,49 +39,29 @@ let installation snapshot name = list "instances" snapshot |> List.find_opt (fun
   | `Assoc fields -> List.assoc_opt "id" fields=Some (`String name)
   | _ -> false)
 let owned_instances snapshot = list "instances" snapshot |> List.map (text "instance_id")
-let package root id = Lane_addon_manifest.load ~path:(Filename.concat root ("addons/" ^ id ^ "/lane.toml"))
+
+(* The package and the worker source it is built from. The exact-head check
+   refuses untracked files under any of them. *)
+let package_dir = "test/fixtures/lane-addons/sampling-probe"
+let worker_sources = [package_dir; "test/addon_sampling_probe"; "lib/addon_worker"]
+let manifest_path root = Filename.concat root (package_dir ^ "/lane.toml")
+let package root = Lane_addon_manifest.load ~path:(manifest_path root)
   |> Result.map_error Lane_addon_manifest.error_to_string |> require
-let model_value row = List.assoc_opt "computation" row.T.fields
-type computation_status = Answered | Failed_status
 
-let computation_status_of_string = function
-  | "answered" -> Some Answered
-  | "host_error" | "outcome_unknown" | "invalid_response" -> Some Failed_status
-  | _ -> None
+(* Where the image keeps the worker (test/fixtures/lane-addons/sampling-probe/Dockerfile). *)
+let worker_in_image = "/usr/local/bin/addon-sampling-probe-worker"
+let installation_name = "probe"
+let actual_model = "synthetic-probe-model"
+let answer_text = "Synthetic probe answer retains the shared input."
+let task = "Compare the retained inputs"
+let limit = 37
 
-let answered row = match model_value row with
-  | Some (`Assoc fields) -> (match List.assoc_opt "status" fields with
-      | Some (`String s) -> (match computation_status_of_string s with
-          | Some Answered -> true
-          | Some Failed_status -> false
-          | None -> failwith "invalid computation status in retained output")
-      | Some _ | None -> failwith "invalid computation status in retained output")
-  | Some _ | None -> false
-
-type provider = Panel_a | Panel_b | Judge
-
-type probe_role = Panel | Judge
-
-let probe_role_to_string = function Panel -> "panel" | Judge -> "judge"
-
-let probe_role_of_string = function
-  | "panel" -> Some Panel
-  | "judge" -> Some Judge
-  | _ -> None
-let installation_id = function Panel_a -> "panel-a" | Panel_b -> "panel-b" | Judge -> "judge"
-let actual_model = function Panel_a -> "synthetic-panel-a-model" | Panel_b -> "synthetic-panel-b-model" | Judge -> "synthetic-judge-model"
-let answer_text = function
-  | Panel_a -> "Synthetic panel A measured comparison."
-  | Panel_b -> "Synthetic panel B independent objection."
-  | Judge -> "Synthetic Judge synthesis retains both panel A and panel B."
-let limit = function Panel_a | Panel_b -> 37 | Judge -> 51
-
-let run ~repo_root ~output_dir ~head_sha =
+let run ~repo_root ~output_dir ~head_sha ~worker_binary =
   Fs_compat.mkdir_p output_dir;
   let last_snapshot = ref `Null and cleanup_receipt = ref `Null in
   let http_receipts = ref [] and container_receipts = ref [] in
   let summary = ref [] in
-  let root = Filename.temp_dir "masc-fusion-container-" "" |> Unix.realpath in
+  let root = Filename.temp_dir "masc-container-probe-" "" |> Unix.realpath in
   let scope = ["scope",`String "real_docker_real_host_sampling_synthetic_http";
     "head_sha",`String head_sha; "production",`Bool false; "live_provider",`Bool false;
     "live_keeper_use",`String "not_proven"] in
@@ -124,11 +109,9 @@ let run ~repo_root ~output_dir ~head_sha =
       let docker args = command ("docker" :: args) in
       let daemon () = let version = String.trim (docker ["info";"--format";"{{.ServerVersion}}"])
         in ensure (version<>"") "Docker daemon did not return a server version"; version in
-      let images = [package repo_root "fusion-compute";package repo_root "fusion-report"] in
-      let image_records = List.map (fun (package : T.package) ->
-        let value = Yojson.Safe.from_string (docker ["image";"inspect";(container_spec package).image])
-          |> Yojson.Safe.Util.to_list |> List.hd in
-        (container_spec package).image, value) images in
+      let qualified = package repo_root in
+      let image_record = Yojson.Safe.from_string (docker ["image";"inspect";(container_spec qualified).image])
+        |> Yojson.Safe.Util.to_list |> List.hd in
       let daemon_version = daemon () in
       let compiled_sha = match Build_commit_generated.commit with Some sha -> sha
         | None -> failwith "probe binary has no embedded build commit" in
@@ -136,8 +119,11 @@ let run ~repo_root ~output_dir ~head_sha =
       let mounted_sha = command ["git";"-C";repo_root;"rev-parse";"HEAD"] |> String.trim in
       ensure (mounted_sha=head_sha) "mounted package checkout differs from the qualification head";
       ignore (command ["git";"-C";repo_root;"diff";"--exit-code";"HEAD";"--"]);
-      let untracked = command ["git";"-C";repo_root;"ls-files";"--others";"--exclude-standard";"--";"addons"] in
-      ensure (String.trim untracked="") "untracked package source files prevent exact-head qualification";
+      let untracked = command (["git";"-C";repo_root;"ls-files";"--others";"--exclude-standard";"--"] @ worker_sources) in
+      ensure (String.trim untracked="") "untracked worker source files prevent exact-head qualification";
+      (* The workflow built this binary from the checked head and put it in
+         the image; the container must run exactly these bytes. *)
+      let worker_sha = Store.digest (In_channel.with_open_bin worker_binary In_channel.input_all) in
       summary := ["embedded_head_sha",`String compiled_sha;"mounted_head_sha",`String mounted_sha;
         "qualification_control_timeout_s",`Float control_timeout_s;
         "docker_server_version",`String daemon_version];
@@ -187,12 +173,10 @@ let run ~repo_root ~output_dir ~head_sha =
             | Eio.Cancel.Cancelled _ as exn -> raise exn
             | exn -> cleanup_receipt := `Assoc ["verified",`Bool false;
                 "error",`String (Printexc.to_string exn)]; raise exn);
-          (* Qualification-only bound: a broken barrier or daemon must produce
-             failed evidence, rather than leave the CI qualification running.
-             This is not a Keeper or provider runtime budget. *)
+          (* Qualification-only bound: a broken daemon must produce failed
+             evidence, rather than leave the CI qualification running. This is
+             not a Keeper or provider runtime budget. *)
           Eio.Time.with_timeout_exn env#clock 180. (fun () ->
-          let seen_a = ref false and seen_b = ref false and released = ref false in
-          let barrier, release = Eio.Promise.create () in
           let retained_requests () = Eio_unix.run_in_systhread (fun () ->
             let path = Filename.concat (Store.root store) "evidence" in
             if not (Sys.file_exists path) then [] else Sys.readdir path |> Array.to_list
@@ -200,17 +184,15 @@ let run ~repo_root ~output_dir ~head_sha =
                 let bytes = In_channel.with_open_bin (Filename.concat path file) In_channel.input_all in
                 let value = Yojson.Safe.from_string bytes in
                 if member "kind" value=`String "model_request" then Some value else None)) in
-          let callback provider _connection _request body =
+          let callback _connection _request body =
             let body = Eio.Buf_read.(of_flow ~max_size:4194304 body |> take_all) |> Yojson.Safe.from_string in
             let messages = list "messages" body in
             let prompt = text "content" (List.nth messages 1) in
             let payload = Yojson.Safe.from_string prompt in
-            ensure (text "analysis_id" payload="container-analysis") "provider received another analysis";
-            ensure (Yojson.Safe.Util.to_int (member "max_tokens" body)=limit provider) "provider output limit was not serialized";
+            ensure (text "task" payload=task) "HTTP request changed the installed task";
+            ensure (Yojson.Safe.Util.to_int (member "max_tokens" body)=limit) "provider output limit was not serialized";
             ensure (Yojson.Safe.Util.to_float (member "temperature" body)=0.25) "provider temperature was not serialized";
-            let name = installation_id provider in
-            let current = snapshot () in
-            let worker = installation current name |> Option.get in
+            let worker = installation (snapshot ()) installation_name |> Option.get in
             let worker_id = text "instance_id" worker in
             let captures = retained_requests () |> List.filter (fun value -> text "instance_id" value=worker_id) in
             let capture = List.find (fun value ->
@@ -219,66 +201,39 @@ let run ~repo_root ~output_dir ~head_sha =
               | [{content=S.Text {text;_};_}] -> text=prompt
               | [{content=S.Image _;_}] | [] | _ :: _ :: _ -> false) captures in
             let params = member "params" capture |> S.create_message_params_of_yojson |> require in
-            ensure (params.max_tokens=limit provider) "durable request lost the requested provider output limit";
+            ensure (params.max_tokens=limit) "durable request lost the requested provider output limit";
             ensure (params.temperature=Some 0.25) "durable request lost sampling temperature";
             let system = match params.system_prompt with Some system -> system
               | None -> failwith "durable model request has no system instructions" in
             ensure (text "role" (List.hd messages)="system"
               && text "content" (List.hd messages)=system) "HTTP request lost retained system instructions";
-            ensure (text "task" payload="Compare the retained inputs") "HTTP request changed the installed task";
-            ensure (text "route" capture=name) "durable model request lost its exact host route";
-            http_receipts := `Assoc ["installation_id",`String name;"instance_id",`String worker_id;
+            ensure (text "route" capture=installation_name) "durable model request lost its exact host route";
+            http_receipts := `Assoc ["installation_id",`String installation_name;"instance_id",`String worker_id;
               "request_retained_before_http",`Bool true;"request",body;
               "retained_request",capture;
-              "actual_response_model",`String (actual_model provider)] :: !http_receipts;
-            (match provider with
-             | Panel_a -> ensure (not !seen_a) "panel A was sampled twice"; seen_a := true
-             | Panel_b -> ensure (not !seen_b) "panel B was sampled twice"; seen_b := true
-             | Judge ->
-                 ensure !released "Judge ran before both panel HTTP calls crossed the barrier";
-                 let inputs = list "untrusted_inputs" payload in
-                 ensure (List.length inputs=2) "Judge did not receive two independent panel ports";
-                 List.iter (fun panel ->
-                   let input = List.find (fun value -> text "source_id" value=installation_id panel) inputs in
-                   let observation = list "observations" input |> List.hd in
-                   let producer = member "producer" observation in
-                   ensure (text "installation_id" producer=installation_id panel) "Judge producer installation changed";
-                   let actual = installation current (installation_id panel) |> Option.get |> text "instance_id" in
-                   ensure (text "instance_id" producer=actual) "Judge producer incarnation changed";
-                   let output = member "output" observation |> list "rows" |> List.hd |> member "fields" in
-                   ensure ((member "computation" output |> text "text")=answer_text panel) "Judge lost the original panel answer";
-                   ensure ((member "computation" output |> text "model")=actual_model panel) "Judge lost the actual panel model") [Panel_a;Panel_b]);
-            if !seen_a && !seen_b && not !released then (released := true; Eio.Promise.resolve release ());
-            (match provider with Panel_a | Panel_b -> Eio.Promise.await barrier | Judge -> ());
-            let response = `Assoc ["id",`String ("http-" ^ name);"model",`String (actual_model provider);
+              "actual_response_model",`String actual_model] :: !http_receipts;
+            let response = `Assoc ["id",`String ("http-" ^ installation_name);"model",`String actual_model;
               "choices",`List [`Assoc ["index",`Int 0;"message",`Assoc ["role",`String "assistant";
-                "content",`String (answer_text provider)];"finish_reason",`String "stop"]]] in
+                "content",`String answer_text];"finish_reason",`String "stop"]]] in
             Cohttp_eio.Server.respond_string ~status:`OK ~body:(Yojson.Safe.to_string response) () in
-          let listen provider =
-            let socket = Eio.Net.listen env#net ~sw ~backlog:4 ~reuse_addr:true
-              (`Tcp (Eio.Net.Ipaddr.V4.loopback,0)) in
-            let port = match Eio.Net.listening_addr socket with `Tcp (_,port) -> port
-              | `Unix _ -> failwith "provider fixture did not bind loopback TCP" in
-            let server = Cohttp_eio.Server.make ~callback:(callback provider) () in
-            Eio.Fiber.fork_daemon ~sw (fun () -> Cohttp_eio.Server.run socket server ~on_error:raise);
-            port in
-          let providers = [Panel_a;Panel_b;Judge] |> List.map (fun provider -> provider,listen provider) in
+          let socket = Eio.Net.listen env#net ~sw ~backlog:4 ~reuse_addr:true
+            (`Tcp (Eio.Net.Ipaddr.V4.loopback,0)) in
+          let port = match Eio.Net.listening_addr socket with `Tcp (_,port) -> port
+            | `Unix _ -> failwith "provider fixture did not bind loopback TCP" in
+          let server = Cohttp_eio.Server.make ~callback () in
+          Eio.Fiber.fork_daemon ~sw (fun () -> Cohttp_eio.Server.run socket server ~on_error:raise);
           let catalog_path = Filename.concat root "catalog.toml" in
-          write catalog_path (String.concat "\n" (List.map (fun (provider,_) -> Printf.sprintf
+          write catalog_path (Printf.sprintf
             "[[models]]\nmodel_id=\"container-fixture\"\nprovider_name=%S\nbase=\"openai_chat\"\nmax_context_tokens=200000\nmax_output_tokens=256\nchat_output_budget_field=\"max_tokens\"\nsupports_tools=false\nsupports_system_prompt=true\nsupports_reasoning=false\nsupports_native_streaming=false\nignored_sampling_parameters=[]\n"
-            (installation_id provider)) providers));
+            installation_name);
           let models = Llm_provider.Model_catalog.load_file catalog_path |> require in
           Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some models) ~providers:None
           |> Result.map_error Llm_provider.Catalog_snapshot.error_to_string
           |> require |> Llm_provider.Catalog_snapshot.publish;
           let runtime_path = Filename.concat root "runtime.toml" in
-          let runtime = "[runtime]\ndefault=\"panel-a.sample\"\n"
-            ^ String.concat "\n" (List.map (fun (provider,port) -> let name = installation_id provider in
-                Printf.sprintf "[runtime.lanes.%s]\ncandidates=[%S]\n[providers.%s]\nprotocol=\"openai-compatible-http\"\nendpoint=\"http://127.0.0.1:%d\"\n"
-                  name (name ^ ".sample") name port) providers)
-            ^ "\n[models.sample]\napi-name=\"container-fixture\"\nmax-context=200000\ntools-support=false\nstreaming=false\n"
-            ^ String.concat "\n" (List.map (fun (provider,_) -> "[" ^ installation_id provider ^ ".sample]\n") providers) in
-          write runtime_path runtime;
+          write runtime_path (Printf.sprintf
+            "[runtime]\ndefault=\"%s.sample\"\n[runtime.lanes.%s]\ncandidates=[\"%s.sample\"]\n[providers.%s]\nprotocol=\"openai-compatible-http\"\nendpoint=\"http://127.0.0.1:%d\"\n\n[models.sample]\napi-name=\"container-fixture\"\nmax-context=200000\ntools-support=false\nstreaming=false\n[%s.sample]\n"
+            installation_name installation_name installation_name installation_name port installation_name);
           require (Runtime.init_default ~config_path:runtime_path);
           Server_lane_addon_sampling.register ~config ~net:env#net;
           (* Use the server's actual roster capture and transcript projection.
@@ -294,48 +249,29 @@ let run ~repo_root ~output_dir ~head_sha =
             "observations",`List [`Assoc ["id",`String "task-1";"kind",`String "research_input";
               "observed_at",`Float 100.;"actor",`Null;"evidence",`List [];
               "text",`String "Synthetic shared alternatives A and B"]]]);
-          let declare name manifest binding =
-            let path = Filename.concat directory (name ^ ".toml") in
-            write path (Printf.sprintf "id=%S\nrun_id=\"container-analysis\"\nmanifest_path=%S\n[binding]\n%s\n"
-              name (Filename.concat repo_root ("addons/" ^ manifest ^ "/lane.toml")) binding); path in
-          let compute role name sources = Printf.sprintf
-            "analysis_id=\"container-analysis\"\nrole=%S\nprompt=\"Compare the retained inputs\"\ninstructions=%S\nmax_tokens=%d\ntemperature=0.25\nmodel_route=%S\nsources=%s"
-            (probe_role_to_string role)
-            ("Qualification " ^ name ^ "; preserve the original evidence")
-            (match role with Judge -> 51 | Panel -> 37) name sources in
-          let edge source installation output = Printf.sprintf
-            "{source_id=%S,kind=\"lane_output\",installation_id=%S,output_id=%S,selection=\"latest_completed\"}"
-            source installation output in
-          let paths = [
-            declare "panel-a" "fusion-compute" (compute Panel "panel-a" (Printf.sprintf "[{source_id=\"project\",kind=\"snapshot_file\",path=%S}]" source_path));
-            declare "panel-b" "fusion-compute" (compute Panel "panel-b" (Printf.sprintf "[{source_id=\"project\",kind=\"snapshot_file\",path=%S}]" source_path));
-            declare "judge" "fusion-compute" (compute Judge "judge" ("[" ^ edge "panel-a" "panel-a" "result" ^ "," ^ edge "panel-b" "panel-b" "result" ^ "]"));
-            declare "report" "fusion-report" ("sources=[" ^ edge "judge" "judge" "result" ^ "]")] in
+          let declaration = Filename.concat directory (installation_name ^ ".toml") in
+          write declaration (Printf.sprintf
+            "id=%S\nrun_id=\"container-analysis\"\nmanifest_path=%S\n[binding]\nprompt=%S\ninstructions=%S\nmax_tokens=%d\ntemperature=0.25\nmodel_route=%S\nsources=[{source_id=\"project\",kind=\"snapshot_file\",path=%S}]\n"
+            installation_name (manifest_path repo_root) task
+            "Qualification probe; preserve the original evidence" limit installation_name source_path);
           ignore (require (R.reconcile_configuration ~config ~directory));
           let await f = let rec loop () = match f (snapshot ()) with
             | Some value -> value | None -> Eio.Time.sleep env#clock 0.02; loop () in loop () in
           let row = await (fun current ->
-            match installation current "report" with
+            match installation current installation_name with
             | None -> None
             | Some instance ->
                 let output = T.output_of_json (`Assoc ["rows",member "rows" current;"coverage",member "coverage" current]) |> require in
-                List.find_opt (fun row -> row.T.lane_id=text "instance_id" instance ^ "/fusion/report"
-                  && answered row && List.assoc_opt "input_complete" row.fields=Some (`Bool true)) output.rows) in
-          ensure !released "two panel HTTP calls did not overlap at the barrier";
-          ensure (List.length !http_receipts=3) "qualification expected two panel calls and one Judge call";
-          let report_fields = `Assoc row.fields in
-          ensure (probe_role_of_string (member "computation" report_fields |> text "role") = Some Judge) "report is not the Judge result";
-          ensure ((member "computation" report_fields |> text "model")=actual_model Judge) "report lost the responding Judge model";
-          ensure (String_util.contains_substring (text "body" report_fields) (answer_text Judge)) "report lost the Judge free text";
+                List.find_opt (fun row -> row.T.lane_id=text "instance_id" instance ^ "/probe/computation"
+                  && List.assoc_opt "text" row.fields=Some (`String answer_text)) output.rows) in
+          ensure (List.length !http_receipts=1) "qualification expected exactly one model call";
+          ensure (List.assoc_opt "model" row.fields=Some (`String actual_model)) "row lost the responding model";
           let current = snapshot () in
-          ensure (List.length !tracked=4) "qualification did not create exactly four installed workers";
+          ensure (List.length !tracked=1) "qualification did not create exactly one installed worker";
           List.iter (fun instance ->
             let id = text "instance_id" instance in
             let container = container_resource_id instance in
             let data = owned_container id container in
-            let package_id = text "addon_id" instance in
-            let package = List.find (fun (package : T.package) -> package.id=package_id) images in
-            let image = List.assoc (container_spec package).image image_records in
             let host = member "HostConfig" data and container_config = member "Config" data in
             ensure (text "NetworkMode" host="none") "container has network access";
             ensure (member "ReadonlyRootfs" host=`Bool true) "container root is writable";
@@ -343,30 +279,30 @@ let run ~repo_root ~output_dir ~head_sha =
             ensure (List.exists (function `String ("no-new-privileges" | "no-new-privileges:true") -> true | _ -> false)
               (list "SecurityOpt" host)) "container permits privilege escalation";
             ensure (text "User" container_config="65534:65534") "container is not the declared unprivileged image user";
-            ensure (member "Env" container_config=(member "Config" image |> member "Env")) "host environment was injected into the worker";
-            ensure (text "Image" data=text "Id" image) "container image differs from the qualified built image";
-            let protocol_bytes = In_channel.with_open_bin (Filename.concat repo_root "addons/protocol.py") In_channel.input_all in
-            let protocol_sha = docker ["container";"exec";container;"python3";"-c";
-              "import hashlib; print(hashlib.sha256(open('/protocol.py','rb').read()).hexdigest())"] |> String.trim in
-            ensure (protocol_sha=Store.digest protocol_bytes) "image MCP protocol bytes differ from the clean exact-head checkout";
+            ensure (member "Env" container_config=(member "Config" image_record |> member "Env")) "host environment was injected into the worker";
+            ensure (text "Image" data=text "Id" image_record) "container image differs from the qualified built image";
+            let running_sha = docker ["container";"exec";container;"sha256sum";worker_in_image]
+              |> String.split_on_char ' ' |> List.hd in
+            ensure (running_sha=worker_sha) "the worker in the container differs from the exact-head build";
             let int64 key = match member key host with
               | `Int value -> Int64.of_int value | `Intlit value -> Int64.of_string value
               | _ -> failwith ("Docker resource field is not an integer: " ^ key) in
-            ensure (int64 "NanoCpus"=Int64.of_float (Float.round ((container_spec package).resources.cpus *. 1_000_000_000.))) "Docker CPU limit differs from the installed package";
-            ensure (int64 "Memory"=(container_spec package).resources.memory_bytes
-              && int64 "MemorySwap"=(container_spec package).resources.memory_bytes
-              && Some (int64 "PidsLimit")=Option.map Int64.of_int (container_spec package).resources.pids) "Docker memory or PID limits differ from the installed package";
+            let resources = (container_spec qualified).resources in
+            ensure (int64 "NanoCpus"=Int64.of_float (Float.round (resources.cpus *. 1_000_000_000.))) "Docker CPU limit differs from the installed package";
+            ensure (int64 "Memory"=resources.memory_bytes
+              && int64 "MemorySwap"=resources.memory_bytes
+              && Some (int64 "PidsLimit")=Option.map Int64.of_int resources.pids) "Docker memory or PID limits differ from the installed package";
             (match list "Mounts" data with
              | [mount] -> ensure (member "RW" mount=`Bool false
-                 && text "Destination" mount="/addon" && text "Source" mount=package.directory)
+                 && text "Destination" mount="/addon" && text "Source" mount=qualified.directory)
                  "Docker package mount is not the exact declared read-only directory"
              | [] | _ :: _ :: _ -> failwith "Docker container has undeclared mounts");
             let keys = list "Env" container_config |> List.map (fun value ->
               Yojson.Safe.Util.to_string value |> String.split_on_char '=' |> List.hd) in
             container_receipts := `Assoc ["instance_id",`String id;"container_id",`String container;
               "installation_id",member "configuration" instance |> member "id";
-              "image",`String (container_spec package).image;"image_id",member "Image" data;
-              "protocol_sha256",`String protocol_sha;
+              "image",`String (container_spec qualified).image;"image_id",member "Image" data;
+              "worker_sha256",`String running_sha;
               "network",`String "none";"readonly_rootfs",`Bool true;"cap_drop",member "CapDrop" host;
               "security_options",member "SecurityOpt" host;"user",member "User" container_config;
               "nano_cpus",member "NanoCpus" host;"memory",member "Memory" host;
@@ -375,29 +311,27 @@ let run ~repo_root ~output_dir ~head_sha =
               "environment_matches_image",`Bool true;"mounts",member "Mounts" data] :: !container_receipts)
             (list "instances" current);
           let current_rows = T.output_of_json (`Assoc ["rows",member "rows" current;"coverage",member "coverage" current]) |> require in
-          let model_refs = List.concat_map (fun provider ->
-            let id = installation current (installation_id provider) |> Option.get |> text "instance_id" in
-            let model_row = List.find (fun row -> row.T.lane_id=id ^ "/fusion/computation" && answered row) current_rows.rows in
-            let refs = `Assoc model_row.fields |> member "model_evidence" in
+          let worker_id = installation current installation_name |> Option.get |> text "instance_id" in
+          let model_refs =
+            let refs = `Assoc row.fields |> member "model_evidence" in
             List.map (fun kind ->
               let reference = member kind refs |> T.evidence_of_json |> require in
               let bytes = Store.read_blob store reference |> require in
               let record = Yojson.Safe.from_string bytes in
               ensure (text "kind" record="model_" ^ kind) "model evidence has a different kind";
-              ensure (text "instance_id" record=id) "model evidence belongs to another worker";
-              if kind="outcome" then ensure (computation_status_of_string (text "status" record) = Some Answered
-                && (member "response" record |> text "model")=actual_model provider) "model outcome lost the actual provider response";
-              installation_id provider ^ "/" ^ kind,reference,bytes) ["request";"outcome"]) [Panel_a;Panel_b;Judge] in
+              ensure (text "instance_id" record=worker_id) "model evidence belongs to another worker";
+              if kind="outcome" then ensure (text "status" record="answered"
+                && (member "response" record |> text "model")=actual_model) "model outcome lost the actual provider response";
+              "model_" ^ kind,reference,bytes) ["request";"outcome"] in
           let snapshot_bytes = In_channel.with_open_bin source_path In_channel.input_all in
           let snapshot_sha = Store.digest snapshot_bytes in
           let snapshot_ref = List.concat_map (fun row -> row.T.evidence) current_rows.rows
             |> List.find (fun (reference : T.evidence) -> reference.sha256=Some snapshot_sha) in
           ensure ((Store.read_blob store snapshot_ref |> require) = snapshot_bytes) "shared snapshot evidence lost original source bytes";
           let required_evidence = ("shared_snapshot",snapshot_ref,snapshot_bytes) :: model_refs in
-          let report_id = installation current "report" |> Option.get |> text "instance_id" in
-          let selected = ["instance_id",`String report_id;"row_ids",`List [`String row.id]] in
+          let selected = ["instance_id",`String worker_id;"row_ids",`List [`String row.id]] in
           let frozen = dispatch config R.Evidence selected in
-          let broadcast_request_id = "container-report:" ^ row.id in
+          let broadcast_request_id = "container-probe:" ^ row.id in
           let published = dispatch ~caller:"container-probe-operator" config R.Evidence
             (selected @ ["broadcast",`Bool true;"request_id",`String broadcast_request_id]) in
           let delivery = member "delivery" published in
@@ -425,7 +359,7 @@ let run ~repo_root ~output_dir ~head_sha =
           let manifest = read artifact.sha256 in
           let artifacts = match Tool_output.artifact_manifest_of_json (Yojson.Safe.from_string manifest) with
             | Tool_output.Decoded_artifact_manifest {structured_content;_} -> list "artifacts" structured_content
-            | Tool_output.Not_artifact_manifest | Tool_output.Invalid_artifact_manifest _ -> failwith "published report artifact manifest is invalid" in
+            | Tool_output.Not_artifact_manifest | Tool_output.Invalid_artifact_manifest _ -> failwith "published row artifact manifest is invalid" in
           let retained = List.map (fun value ->
             let reference = member "artifact" value |> Tool_output.normalized_artifact_ref_of_json in
             match reference with
@@ -437,17 +371,17 @@ let run ~repo_root ~output_dir ~head_sha =
             | `Assoc fields -> (match List.assoc_opt "rows" fields with
                 | Some (`List rows) -> List.mem (T.row_to_json row) rows
                 | Some _ | None -> false)
-            | _ -> false) retained) "published evidence does not contain the exact selected report row";
+            | _ -> false) retained) "published evidence does not contain the exact selected row";
           List.iter (fun (label,(reference : T.evidence),expected) ->
             let _,_,bytes = List.find (fun (uri,_,_) -> uri=reference.uri) retained in
             ensure (bytes=expected) ("published artifact lost required evidence: " ^ label)) required_evidence;
-          List.iter Sys.remove paths;
+          Sys.remove declaration;
           ignore (require (R.reconcile_configuration ~config ~directory));
           ignore (await (fun current -> if List.for_all (fun value ->
             match phase value with T.Detached -> true | T.Attached | T.Observing | T.Detaching | T.Failed _ -> false)
             (list "instances" current) then Some () else None));
           cleanup ();
-          ensure (List.length !http_receipts=3)
+          ensure (List.length !http_receipts=1)
             "an unchanged completed input triggered an additional model call before detach";
           Fs_compat.remove_tree (Store.root store);
           store_removed := true;
@@ -464,14 +398,11 @@ let run ~repo_root ~output_dir ~head_sha =
           Fs_compat.mkdir_p (Filename.concat output_dir "artifacts");
           List.iter (fun (_,sha,bytes) -> write (Filename.concat output_dir ("artifacts/" ^ sha ^ ".json")) bytes) retained;
           write (Filename.concat output_dir "keeper-artifact-manifest.json") manifest;
-          json_file (Filename.concat output_dir "report-row.json") (T.row_to_json row);
+          json_file (Filename.concat output_dir "probe-row.json") (T.row_to_json row);
           json_file (Filename.concat output_dir "preserved-evidence.json") frozen;
           json_file (Filename.concat output_dir "broadcast-receipt.json") published;
-          summary := !summary @ ["panel_http_barrier",`String "both calls arrived before either response released";
-            "startup",`String "all_four_workers_in_one_reconciliation";
-            "horizontal_worker_instances",`Int 2;"judge_named_input_ports",`Int 2;
-            "report_row_id",`String row.id;"local_broadcast_request_id",`String broadcast_id;
-            "model_request_outcome_pairs_read_after_detach",`Int 3;
+          summary := !summary @ ["probe_row_id",`String row.id;"local_broadcast_request_id",`String broadcast_id;
+            "model_request_outcome_pair_read_after_detach",`Bool true;
             "required_evidence",`List evidence_receipts;
             "shared_snapshot_read_after_detach",`Bool true;
             "local_broadcast_sequence",`Int sequence;"keeper_artifact_read_after_detach",`Bool true;
@@ -486,11 +417,13 @@ let run ~repo_root ~output_dir ~head_sha =
   | exn -> record "failed" (`String (Printexc.to_string exn)); raise exn
 
 let () =
-  let repo_root = ref "" and output_dir = ref "" and head_sha = ref "" in
-  Arg.parse ["--repo-root",Arg.Set_string repo_root,"Source checkout whose package images are qualified";
+  let repo_root = ref "" and output_dir = ref "" and head_sha = ref "" and worker_binary = ref "" in
+  Arg.parse ["--repo-root",Arg.Set_string repo_root,"Source checkout whose test package image is qualified";
     "--output-dir",Arg.Set_string output_dir,"Qualification evidence directory";
-    "--head-sha",Arg.Set_string head_sha,"Exact source and embedded binary commit"]
-    (fun argument -> raise (Arg.Bad ("unexpected argument: " ^ argument))) "lane_fusion_container_probe";
-  ensure (!repo_root<>"" && !output_dir<>"" && String.length !head_sha=40)
-    "--repo-root, --output-dir and a full --head-sha are required";
+    "--head-sha",Arg.Set_string head_sha,"Exact source and embedded binary commit";
+    "--worker-binary",Arg.Set_string worker_binary,"The worker binary the workflow built and put in the image"]
+    (fun argument -> raise (Arg.Bad ("unexpected argument: " ^ argument))) "lane_container_probe";
+  ensure (!repo_root<>"" && !output_dir<>"" && String.length !head_sha=40 && !worker_binary<>"")
+    "--repo-root, --output-dir, a full --head-sha and --worker-binary are required";
   run ~repo_root:(Unix.realpath !repo_root) ~output_dir:!output_dir ~head_sha:!head_sha
+    ~worker_binary:!worker_binary

@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; What every OCaml add-on worker shares: the sources the host hands to
+;; lane_observe, the rows and coverage it checks, and that one tool over MCP
+;; stdio (add-on OCaml RFC #60623, layer 1). It replaces addons/protocol.py.
+
+(library
+ (name addon_worker)
+ (public_name masc.addon_worker)
+ (libraries digestif eio mcp_protocol mcp_protocol.eio yojson))

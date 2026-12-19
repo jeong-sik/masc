@@ -78,6 +78,7 @@
   z-index: 1;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
@@ -95,6 +96,33 @@
 
 .set-save-bar-actions {
   display: flex;
+  gap: var(--sp-2);
+}
+
+/* A draft whose setting is gone waits on its own row under the bar until it
+   is dropped. Two rows show and more scroll, so the bar keeps its room. */
+.ap-main:has(.set-save-bar-missing) {
+  --set-save-bar-room: 8rem;
+}
+
+.set-save-bar-missing {
+  order: 1;
+  display: flex;
+  flex-basis: 100%;
+  flex-direction: column;
+  gap: var(--sp-1);
+  max-height: 3.5rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.set-save-bar-missing li {
+  display: flex;
+  align-items: center;
   gap: var(--sp-2);
 }
 

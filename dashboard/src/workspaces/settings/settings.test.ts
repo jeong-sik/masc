@@ -312,6 +312,52 @@ describe('workspaces/settings', () => {
     expect(leave.defaultPrevented).toBe(true)
   })
 
+  // An edit waits across visits; when the file loses its key meanwhile, the
+  // save bar names it and drops it, since no field is left to undo it on.
+  it('lists a waiting edit whose setting is gone and drops it from the save bar', async () => {
+    // Only sent as JSON, so each read may have a different shape.
+    let schema: unknown = SAMPLE_SCHEMA
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: schema })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const screen = html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    render(screen, { container })
+    const select = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    select.value = 'debug'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushUi(20)
+    expect(container.querySelector('.set-save-bar-missing')).toBeNull()
+
+    render(null, { container })
+    schema = {
+      ...SAMPLE_SCHEMA,
+      categories: SAMPLE_SCHEMA.categories.map((category) => {
+        const fields = category.fields.filter((field) => field.full_key !== 'server.log_level')
+        return { ...category, fields, field_count: fields.length }
+      }),
+    }
+    resourceCache.clearAll()
+    render(screen, { container })
+    const drop = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('.set-save-bar-missing button')
+      expect(button).not.toBeNull()
+      return button!
+    }, { timeout: 3000 })
+    expect(container.querySelector('.set-save-bar-missing code')!.textContent).toBe('server.log_level')
+    expect(drop.getAttribute('aria-label')).toBe('server.log_level 변경 빼기')
+
+    drop.click()
+    await flushUi(20)
+    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+  })
+
   // A save that is still running when the screen goes and comes back forgets
   // only what it wrote: an edit made meanwhile keeps waiting.
   it('keeps an edit made while a save runs after the screen comes back', async () => {

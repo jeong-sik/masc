@@ -271,13 +271,19 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     )
   }
 
-  useEffect(() => {
+  // Another target, session or admin state starts with no preview, receipt
+  // or banner. Reset while rendering, as react.dev ("Adjusting some state
+  // when a prop changes") shows: an effect would draw the old target's banner
+  // once next to the new target's edits.
+  const [shownScope, setShownScope] = useState({ target, epoch, adminLocked })
+  if (shownScope.target !== target || shownScope.epoch !== epoch || shownScope.adminLocked !== adminLocked) {
+    setShownScope({ target, epoch, adminLocked })
     setPreview(null)
     setApplyResult(null)
     setCasConflict(null)
     setFailure(null)
     setBusy(null)
-  }, [target, epoch, adminLocked])
+  }
 
   useEffect(() => {
     if (!adminLocked && !storageSelected && !connectorsSelected) void loadSchema('mount')
@@ -291,6 +297,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   )
 
   const drafts = useMemo(() => Object.values(staged), [staged])
+  // Edits wait across visits, and the file can lose a key meanwhile, such as a
+  // binding table removed elsewhere. Every draft is made on a schema field, so
+  // such a draft has no field left to undo it on: the save bar lists it.
+  const missingDrafts = useMemo(() => {
+    if (!schemaData) return []
+    const known = new Set(categories.flatMap((category) => category.fields.map((field) => field.full_key)))
+    return Object.keys(staged).filter((fullKey) => !known.has(fullKey))
+  }, [schemaData, categories, staged])
   const hasInvalidNumber = drafts.some((draft) => draft.op === 'invalid_number')
   const stagedList = useMemo(() => drafts.filter((draft) => draft.op !== 'invalid_number'), [drafts])
   const previewChanges = useMemo(() => {
@@ -1335,6 +1349,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
         <${SettingsSaveBar}
           count=${adminLocked ? 0 : drafts.length}
+          missing=${missingDrafts}
+          onDropMissing=${unstageField}
           busy=${busy}
           blocked=${stagedCount === 0 || hasInvalidNumber || !schemaData}
           previewButtonRef=${previewButton}

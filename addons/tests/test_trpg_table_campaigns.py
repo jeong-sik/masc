@@ -237,6 +237,17 @@ class Campaigns_(unittest.TestCase):
         with self.assertRaisesRegex(LogError, "campaign 1 .* did not end, and campaign 2 follows it"):
             Campaigns(self.state).current()
 
+    def test_a_folder_opened_in_part_above_a_campaign_that_did_not_end_is_read_as_one_error(self):
+        # A write cut short opened folder 2 while campaign 1 was being played: the folders and the
+        # campaign list read it alike.
+        self.open()
+        (self.root / "2").mkdir()
+        (self.root / "2" / "log.jsonl").write_bytes(b'{"events": [')
+        for read in (lambda: Campaigns(self.state).current(), lambda: Campaigns(self.state).tallies(None)):
+            with self.subTest(read=read), self.assertRaisesRegex(
+                    LogError, "campaign 1 .* did not end, and campaign 2 follows it"):
+                read()
+
     def test_the_log_from_before_campaign_folders_is_not_read(self):
         (self.state / "trpg-table").mkdir()
         (self.state / "trpg-table" / "log.jsonl").write_text('{"events": []}\n', encoding="utf-8")

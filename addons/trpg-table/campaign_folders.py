@@ -178,6 +178,10 @@ class Campaigns:
             if campaign < last:
                 shown.append(self._closed_tally(campaign)[0])
             elif (tally := self.tally(campaign)) is not None:
+                # Under a highest folder opened in part, the last campaign ended, as current() reads it.
+                if campaign < numbers[-1] and tally.finished is None:
+                    raise LogError(f"campaign {campaign} under {self.root} did not end, and campaign "
+                                   f"{numbers[-1]} follows it")
                 shown.append(tally)
         return tuple(shown)
 

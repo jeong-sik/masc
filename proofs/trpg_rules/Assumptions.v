@@ -19,6 +19,9 @@ Print Assumptions the_round_that_meets_the_goal_ends_in_goal_met.
 Print Assumptions no_party_is_never_down.
 Print Assumptions a_campaign_opens_undecided.
 Print Assumptions failed_choices_never_heal.
+Print Assumptions a_design_keeps_every_assumption.
+Print Assumptions a_design_ends_no_later.
+Print Assumptions a_design_outside_may_break_an_assumption.
 Print Assumptions sound_keeps_every_assumption.
 Print Assumptions without_covers_a_score_has_no_modifier.
 Print Assumptions without_steady_a_higher_score_fails.

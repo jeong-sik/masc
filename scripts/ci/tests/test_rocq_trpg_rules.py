@@ -209,6 +209,52 @@ def read(name, words):
         return None
 
 
+def designs(ruleset):
+    """Designs to ask of [ruleset], as the words of a driver N line: its own
+    values and its tightest (each track one step, each range its low end
+    alone), then each of them with one value one down or one up. That
+    reaches a track of 0, a range turned upside down and each end of each
+    range one step past the ruleset's."""
+    gain, danger, hp = ruleset.option.gain, ruleset.option.danger, ruleset.scene_hp
+    own = [ruleset.tracks.goal, ruleset.tracks.danger, ruleset.tracks.idle,
+           gain.low, gain.high, danger.low, danger.high, hp.low, hp.high]
+    tight = [1, 1, 1, gain.low, gain.low, danger.low, danger.low, hp.low, hp.low]
+    for base in (own, tight):
+        yield base
+        for place in range(len(base)):
+            for step in (-1, 1):
+                yield [*base[:place], base[place] + step, *base[place + 1:]]
+
+
+def difficulty_file(ruleset, words):
+    """The difficulty a designer would send for the words of an N line. The
+    difficulty class is the ruleset's: the proof has none."""
+    goal, danger, idle, gain_low, gain_high, danger_low, danger_high, hp_low, hp_high = words
+    return {"tracks": {"goal": goal, "danger": danger, "idle": idle},
+            "dc": {"low": ruleset.dc.low, "high": ruleset.dc.high},
+            "option": {"gain": {"low": gain_low, "high": gain_high},
+                       "danger": {"low": danger_low, "high": danger_high}},
+            "scene_hp": {"low": hp_low, "high": hp_high}}
+
+
+def taken(ruleset, words):
+    """Whether the package takes the design: it reads as a difficulty, and it lies within the ruleset."""
+    try:
+        difficulty = rulesets.difficulty_of(difficulty_file(ruleset, words), "design")
+    except records.LogError:
+        return False
+    return rulesets.design_problem(difficulty, ruleset, "design") is None
+
+
+def narrowed(ruleset, words):
+    """The ruleset the package narrows [ruleset] to by the design, taken or not."""
+    goal, danger, idle, gain_low, gain_high, danger_low, danger_high, hp_low, hp_high = words
+    return rulesets.apply_design(rulesets.Difficulty(
+        rules.Tracks(goal, danger, idle), ruleset.dc,
+        rules.Stakes(rules.Range(gain_low, gain_high), rules.Range(danger_low, danger_high)),
+        rules.Range(hp_low, hp_high)), ruleset)
+
+
 class TrpgRulesComparisonTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -292,6 +338,37 @@ class TrpgRulesComparisonTest(unittest.TestCase):
         for name, reason in REFUSED_FOR.items():
             with self.subTest(ruleset=name), self.assertRaisesRegex(records.LogError, reason):
                 rulesets.ruleset_of(name, ruleset_file(fixtures[name]))
+
+
+    def test_a_design_is_taken_and_narrows_a_ruleset_as_the_proved_design(self):
+        """Every shipped ruleset, sound and a lopsided ruleset, by its own
+        values, its tightest and one value past each: the package takes a
+        design exactly when the proof's design_within does, and narrows to
+        the same ruleset. A narrowed ruleset of a taken design keeps every
+        assumption (D1), and the package's reader takes it. The shipped
+        rulesets and sound have tracks of one length and option ranges alike
+        from 1; the lopsided one tells each bound apart, so a check against
+        the wrong bound fails here."""
+        sound = rulesets.ruleset_of("sound", ruleset_file(self.fixtures()["sound"]))
+        lopsided = rulesets.ruleset_to_json(rulesets.DEFAULT)
+        lopsided["tracks"] = {"goal": 6, "danger": 4, "idle": 2}
+        lopsided["option"] = {"gain": {"low": 2, "high": 3}, "danger": {"low": 1, "high": 4}}
+        counted = {True: 0, False: 0}
+        for ruleset in (*rulesets.RULESETS.values(), sound, rulesets.ruleset_of("lopsided", lopsided)):
+            asked = list(designs(ruleset))
+            answers = self.ask([line(*numbers(ruleset)), *(line("N", *words) for words in asked)])
+            self.assertEqual(len(answers), len(asked))
+            for words, got in zip(asked, answers):
+                was = taken(ruleset, words)
+                counted[was] += 1
+                with self.subTest(ruleset=ruleset.name, design=words):
+                    self.assertEqual(got, line("N", *words, flag(was), *numbers(narrowed(ruleset, words))[1:]))
+                    if was:
+                        narrow = narrowed(ruleset, words)
+                        self.assertEqual(self.ask([line(*numbers(narrow)), "L"]),
+                                         [line("L", *[flag(True)] * ASSUMPTIONS)])
+                        self.assertEqual(rulesets.ruleset_of(ruleset.name, rulesets.ruleset_to_json(narrow)), narrow)
+        self.assertGreater(min(counted.values()), 0, counted)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ reads it back with ruleset_of, so a package that changes or drops the file
 does not change a campaign under way."""
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import re
@@ -206,6 +207,67 @@ def ruleset_to_json(ruleset: Ruleset) -> dict[str, object]:
         "tracks": {"goal": ruleset.tracks.goal, "danger": ruleset.tracks.danger, "idle": ruleset.tracks.idle},
         "option": {"gain": _range_to_json(ruleset.option.gain), "danger": _range_to_json(ruleset.option.danger)},
         "rules": list(ruleset.rules)}
+
+
+@dataclass(frozen=True, slots=True)
+class Difficulty:
+    """How a scenario designer narrows a ruleset for one campaign (RFC: the
+    TRPG game master agrees each campaign with a scenario designer, §3.2):
+    the length of each track, and the ranges of a check's difficulty, of a
+    choice's gain and danger, and of a failure's hit point change."""
+
+    tracks: Tracks
+    dc: Range
+    option: Stakes
+    scene_hp: Range
+
+
+# What a difficulty holds, field by field.
+DIFFICULTY = ("tracks", "dc", "option", "scene_hp")
+
+
+def difficulty_of(value: object, label: str) -> Difficulty:
+    """The difficulty [value] holds, every field present and no other, read
+    by the readers of a ruleset file's same fields. Any other value is an
+    error that names the field. How it sits in a ruleset is design_problem's."""
+    fields = obj(value, label)
+    keys(fields, DIFFICULTY, label)
+    return Difficulty(_tracks(fields["tracks"], f"{label}.tracks"), _range(fields["dc"], f"{label}.dc"),
+                      _stakes(fields["option"], f"{label}.option"), _range(fields["scene_hp"], f"{label}.scene_hp"))
+
+
+def design_problem(difficulty: Difficulty, ruleset: Ruleset, label: str) -> str | None:
+    """Why [difficulty] is not within [ruleset], naming the field, or None:
+    proofs/trpg_rules' design_within, and the difficulty class beside it.
+    Each track is one step at least and no longer than the ruleset's, and
+    each range stands upright within the ruleset's. difficulty_of refuses a
+    track under one step and a range upside down as it reads a file; this
+    checks a difficulty however it was made. A ruleset narrowed by one this
+    takes keeps every assumption (D1). Whether it makes the campaign easy or
+    hard is the designer's to judge. The difficulty class has no law, so its
+    check lives here only."""
+    for key, steps, most in (("goal", difficulty.tracks.goal, ruleset.tracks.goal),
+                             ("danger", difficulty.tracks.danger, ruleset.tracks.danger),
+                             ("idle", difficulty.tracks.idle, ruleset.tracks.idle)):
+        if steps < 1:
+            return f"{label}.tracks.{key} must be 1 at least"
+        if steps > most:
+            return f"{label}.tracks.{key} {steps} is longer than {ruleset.name}'s {most}"
+    for key, span, bounds in (("dc", difficulty.dc, ruleset.dc),
+                              ("option.gain", difficulty.option.gain, ruleset.option.gain),
+                              ("option.danger", difficulty.option.danger, ruleset.option.danger),
+                              ("scene_hp", difficulty.scene_hp, ruleset.scene_hp)):
+        if span.low > span.high:
+            return f"{label}.{key}.low must not be above {label}.{key}.high"
+        if not span.within(bounds):
+            return f"{label}.{key} {span} reaches past {ruleset.name}'s {bounds}"
+    return None
+
+
+def apply_design(difficulty: Difficulty, ruleset: Ruleset) -> Ruleset:
+    """[ruleset] narrowed by [difficulty]: everything else stays."""
+    return replace(ruleset, tracks=difficulty.tracks, dc=difficulty.dc, option=difficulty.option,
+                   scene_hp=difficulty.scene_hp)
 
 
 def rulesets_of(files: Mapping[str, object], index: object) -> tuple[Mapping[str, Ruleset], str]:

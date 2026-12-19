@@ -1,6 +1,7 @@
 (** One request identity belongs to one worker incarnation. A package's confirmed
     result is explicitly distinct from the host merely queuing or dispatching it. *)
-type state = Queued | Running | Confirmed | Failed_before_effect | Outcome_unknown
+type state = Lane_action_laws.state =
+  | Queued | Running | Confirmed | Failed_before_effect | Outcome_unknown
 type receipt = {
   instance_id : string;
   incarnation : string;

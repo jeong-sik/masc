@@ -20,6 +20,9 @@ exception Fleet_commit_pending of string
 exception Worker_detached
 exception Host_cycle_stopped
 exception Action_persistence_failed of string
+(* The receipt table gave no move where [perform_action] has one to make. The
+   message names the request and the place. *)
+exception Action_move_refused of string
 type tool_export = Lane_addon_tool_export.t = private
   { owner : Lane_addon_tool_export.owner; instance_id : string; tool : Mcp_protocol.Mcp_types.tool }
 type browser_service = {instance_id:string;owner:Lane_addon_tool_export.owner;
@@ -199,12 +202,16 @@ type 'a patchbay_executor = Package_at_revision of string | Host_webhook of 'a
 type patchbay_admission = Worker_unavailable | Admitted of Yojson.Safe.t
 (* A live worker holds an answer during evidence publication so cleanup
    can retain it on interruption. Only a failed publication needs repair
-   by a reader. Both can carry the same provisional outcome. *)
+   by a reader. Both can carry the same provisional outcome. [saved] is the
+   state [admit_action] saved before it queued the request, then the state
+   of the dispatch record once the worker's save of it succeeded. A
+   reader's save does not change it. The receipt beside it can be ahead of
+   that state, and the table is asked with [saved]. *)
 type current_action =
-  | Action_in_progress of Lane_addon_action.receipt
+  | Action_in_progress of { receipt : Lane_addon_action.receipt; saved : Lane_addon_action.state }
   | Action_publication_failed of Lane_addon_action.receipt
 let current_receipt = function
-  | Action_in_progress receipt | Action_publication_failed receipt -> receipt
+  | Action_in_progress { receipt; saved = _ } | Action_publication_failed receipt -> receipt
 
 type queued_action = { receipt : Lane_addon_action.receipt; host_action : patchbay_host_action option }
 type action_origin =
@@ -1258,6 +1265,16 @@ let save_action_unlocked m (receipt : Lane_addon_action.receipt) =
   offload (fun () -> write ~store:m.store ~instance_id:receipt.instance_id
     ~request_id:receipt.request_id (Lane_addon_action.to_json receipt))
 let save_action m receipt = Eio.Mutex.use_ro m.action_mutex (fun () -> save_action_unlocked m receipt)
+(* The receipt after [event], as the table extracted from proofs/lane_action
+   decides it, or [None] when the table leaves the receipt as it is. [saved]
+   is the state its caller holds as saved: the value a worker keeps for the
+   request in hand, the state of a receipt in the queue, or the state a
+   reader found in the file. It is not always [receipt.state]:
+   [perform_action] keeps provisional receipts in memory. The table sets the
+   state alone. Each caller fills detail, executor and result. *)
+let move ~saved (receipt : Lane_addon_action.receipt) event =
+  Option.map (fun state -> {receipt with Lane_addon_action.state})
+    (Lane_action_laws.next saved event)
 (* [action_mutex] protects the receipt and its outstanding repair together.
    Detach can release the entry while a write yields. Keep only the receipt
    until a writer confirms it, independently of that worker's lifetime. *)
@@ -1287,37 +1304,46 @@ let notify_action_settled m (receipt : Lane_addon_action.receipt) =
 let finalize_actions m e =
   (* The worker's lifetime owns dispatch. Cleanup never replays work against a
      replacement incarnation. Remaining queued work is known not to have run. *)
-  let terminal (receipt : Lane_addon_action.receipt) state detail =
-    let detail = match receipt.detail with None -> detail | Some previous -> previous ^ "; " ^ detail in
-    {receipt with Lane_addon_action.state; detail = Some detail} in
+  let ended ~saved (receipt : Lane_addon_action.receipt) detail =
+    Option.map (fun (moved : Lane_addon_action.receipt) ->
+        let detail = match receipt.detail with None -> detail | Some previous -> previous ^ "; " ^ detail in
+        {moved with detail = Some detail})
+      (move ~saved receipt Lane_action_laws.Owner_gone) in
+  (* A worker holds a request from its queued receipt to the save of a
+     settled one, and the queue holds queued receipts, so the table has a
+     move for each. If it has none the receipt is left as it is. *)
+  let unmoved (receipt : Lane_addon_action.receipt) =
+    Log.Misc.error "Lane action finalization: the receipt table has no move for request %s; receipt left as it is"
+      receipt.request_id in
   let finish receipt = function
     | Ok () -> notify_action_settled m receipt
     | Error message -> Log.Misc.error "Lane action finalization persistence: %s" message in
   (match e.current_action with
    | None -> ()
    | Some current ->
-       let receipt, saved = Eio.Mutex.use_ro m.action_mutex (fun () ->
+       let settled = Eio.Mutex.use_ro m.action_mutex (fun () ->
          let receipt = match current with
            | Action_publication_failed receipt ->
                (* A reader may already have completed this repair. *)
-               receipt
-           | Action_in_progress receipt ->
-               let interrupted = match receipt.state with
-                 | Lane_addon_action.Queued -> terminal receipt Lane_addon_action.Failed_before_effect
-                     "worker lifetime ended before dispatch"
+               Some receipt
+           | Action_in_progress {receipt; saved} ->
+               let detail = match saved with
+                 | Lane_addon_action.Queued -> "worker lifetime ended before dispatch"
                  | Lane_addon_action.Running | Lane_addon_action.Confirmed
                  | Lane_addon_action.Failed_before_effect | Lane_addon_action.Outcome_unknown ->
-                     terminal receipt Lane_addon_action.Outcome_unknown
-                       "worker lifetime ended before a durable action result; no automatic retry" in
-               remember_action_repair m interrupted;
-               interrupted in
-         receipt, repair_action_unlocked m ~instance_id:receipt.instance_id ~request_id:receipt.request_id) in
+                     "worker lifetime ended before a durable action result; no automatic retry" in
+               (match ended ~saved receipt detail with
+                | Some interrupted -> remember_action_repair m interrupted; Some interrupted
+                | None -> unmoved receipt; None) in
+         Option.map (fun (receipt : Lane_addon_action.receipt) ->
+           receipt, repair_action_unlocked m ~instance_id:receipt.instance_id ~request_id:receipt.request_id)
+           receipt) in
        e.current_action <- None;
-       finish receipt saved);
+       Option.iter (fun (receipt, written) -> finish receipt written) settled);
   Queue.iter (fun queued ->
-    let receipt = terminal queued.receipt Lane_addon_action.Failed_before_effect
-      "worker lifetime ended while request was queued" in
-    finish receipt (save_action m receipt)) e.action_queue;
+    match ended ~saved:queued.receipt.state queued.receipt "worker lifetime ended while request was queued" with
+    | Some receipt -> finish receipt (save_action m receipt)
+    | None -> unmoved queued.receipt) e.action_queue;
   Queue.clear e.action_queue
 type observation_writer = store:Lane_addon_store.t -> instance_id:string -> seq:int ->
   sources:Yojson.Safe.t -> output -> (unit, Lane_addon_store.observation_write_error) result
@@ -1384,18 +1410,35 @@ let commit_output m e ~sources output =
        | Ok () -> Error detail
        | Error error -> Error (detail ^ "; binding persistence: " ^ error))
 let perform_action m e (c : connection) ({receipt = queued; host_action} : queued_action) =
-  e.current_action <- Some (Action_in_progress queued);
+  let hold ~saved receipt = e.current_action <- Some (Action_in_progress {receipt; saved}) in
+  (* [admit_action] saved this receipt before it queued it. *)
+  hold ~saved:queued.state queued;
+  (* The saved state at each place below has a move for its event. A refusal
+     ends the worker before the next step, the call to the worker included,
+     and [finalize_actions] then settles the request the worker holds. *)
+  let after ~saved place event (receipt : Lane_addon_action.receipt) =
+    match move ~saved receipt event with
+    | Some receipt -> receipt
+    | None -> raise (Action_move_refused (Printf.sprintf
+        "request %s: the receipt table has no move at %s" receipt.request_id place)) in
   let executor = match host_action with None -> Some c.resource | Some _ -> None in
-  let running = {queued with state = Lane_addon_action.Running; executor} in
+  let running = {(after ~saved:queued.state "the dispatch record"
+    Lane_action_laws.Dispatch_recorded queued) with executor} in
   match save_action m running with
   | Error message ->
-      let receipt = {queued with state = Lane_addon_action.Failed_before_effect;
+      let receipt = {(after ~saved:queued.state "a failed dispatch record"
+          Lane_action_laws.Dispatch_record_failed queued) with
         detail = Some ("dispatch record could not be persisted: " ^ message)} in
       (match save_action m receipt with
        | Ok () -> e.current_action <- None; notify_action_settled m receipt
        | Error error -> raise (Action_persistence_failed error))
   | Ok () ->
-      e.current_action <- Some (Action_in_progress running);
+      hold ~saved:running.state running;
+      (* From here to the last save the file says [running.state], whatever
+         the receipt in hand says. *)
+      let hold_ahead receipt = hold ~saved:running.state receipt in
+      let unkept place receipt =
+        after ~saved:running.state place Lane_action_laws.Result_not_kept receipt in
       let result = try
         match host_action with
         | None ->
@@ -1409,15 +1452,17 @@ let perform_action m e (c : connection) ({receipt = queued; host_action} : queue
         | Eio.Cancel.Cancelled _ as exn -> raise exn
         | exn -> Error (Printexc.to_string exn) in
       let finished = match result with
-        | Error message -> {running with state = Lane_addon_action.Outcome_unknown;
+        | Error message -> {(unkept "a missing package result" running) with
             detail = Some ("dispatched action has no valid package result: " ^ message)}
         | Ok (package_result, host_detail) ->
-            let received = {running with state = Lane_addon_action.Outcome_unknown;
+            (* Held in memory only. Its state is the one to write if the
+               result is not kept. *)
+            let received = {(unkept "a received package result" running) with
               result = Some package_result.result;
               detail = Some "package result received; evidence and receipt durability not yet established"} in
             (* Filesystem publication can fail after rename. Preserve the
                received payload before either evidence or receipt writes yield. *)
-            e.current_action <- Some (Action_in_progress received);
+            hold_ahead received;
             let sources = `Assoc ["kind", `String "lane_action";
               "request", Lane_addon_action.to_json running;
               "package_status", Lane_action_wire.status_json package_result.Lane_addon_action.status] in
@@ -1427,23 +1472,24 @@ let perform_action m e (c : connection) ({receipt = queued; host_action} : queue
               | None -> commit_output m e ~sources package_result.output
               | Some _ -> Ok () in
             (match evidence with
-             | Error message -> {received with
+             | Error message -> {(unkept "uncommitted evidence" received) with
                  detail = Some ("package returned a result but its evidence was not committed: " ^ message)}
              | Ok () ->
-                 let state = match package_result.status with
-                   | Package_confirmed -> Lane_addon_action.Confirmed
-                   | Package_failed_before_effect -> Lane_addon_action.Failed_before_effect
-                   | Package_outcome_unknown -> Lane_addon_action.Outcome_unknown in
                  let detail = Option.value
                    ~default:"outcome reported by the package; interpret its result and retained evidence"
                    host_detail in
-                 {received with state; detail = Some detail}) in
-      e.current_action <- Some (Action_in_progress finished);
+                 {(after ~saved:running.state "a kept package result"
+                     (Lane_action_laws.Package_answered package_result.status) received) with
+                   detail = Some detail}) in
+      hold_ahead finished;
+      (* Asked before the save, so that a refusal cannot replace an exception
+         the save raises. *)
+      let not_kept = unkept "a failed result save" finished in
       let uncertain message =
         let detail = match finished.detail with
           | None -> "action result persistence failed: " ^ message
           | Some previous -> previous ^ "; action result persistence failed: " ^ message in
-        let receipt = {finished with state = Lane_addon_action.Outcome_unknown; detail = Some detail} in
+        let receipt = {not_kept with detail = Some detail} in
         remember_action_repair m receipt;
         e.current_action <- Some (Action_publication_failed receipt) in
       (* Publish the save outcome to readers before releasing their serializer.
@@ -5164,13 +5210,21 @@ let retained_action_unlocked m ~instance_id ~request_id =
             Option.fold ~none:false ~some:(fun action -> owns (current_receipt action)) e.current_action
               || Queue.fold (fun owned queued -> owned || owns queued.receipt) false e.action_queue
         | _ -> false in
-      let recovered = match active, receipt.state with
-        | false, Lane_addon_action.Running -> Some {receipt with state = Outcome_unknown;
-            detail = Some "original worker no longer runs; dispatched outcome is unknown and will not be replayed"}
-        | false, Lane_addon_action.Queued -> Some {receipt with state = Failed_before_effect;
-            detail = Some "original worker no longer runs; queued request was not dispatched"}
-        | (false, (Lane_addon_action.Confirmed | (Lane_addon_action.Failed_before_effect | Lane_addon_action.Outcome_unknown)))
-        | (true, _) -> None in
+      (* The table is asked with the state read from the file, and it leaves a
+         settled receipt as it is. The value a worker holds for its own
+         request is not changed here. *)
+      let* recovered = if active then Ok None else
+        match move ~saved:receipt.state receipt Lane_action_laws.Owner_gone with
+        | None -> Ok None
+        | Some moved ->
+            (match receipt.state with
+             | Lane_addon_action.Running -> Ok (Some {moved with
+                 detail = Some "original worker no longer runs; dispatched outcome is unknown and will not be replayed"})
+             | Lane_addon_action.Queued -> Ok (Some {moved with
+                 detail = Some "original worker no longer runs; queued request was not dispatched"})
+             | Lane_addon_action.Confirmed | Lane_addon_action.Failed_before_effect
+             | Lane_addon_action.Outcome_unknown ->
+                 Error "the receipt table moved a settled receipt") in
       (match recovered with None -> Ok (Some receipt)
        | Some receipt -> let* () = save_action_unlocked m receipt in Ok (Some receipt))
 let action_status m args =
@@ -5284,19 +5338,31 @@ let admit_action ?caller ~origin m args =
         (* Persistence yields. Detach and host shutdown may have completed while
            the file was written; do not queue against a retired owner. *)
         if not e.running || e.stopping then (
-          let receipt = {receipt with state = Failed_before_effect;
+          let* retired = runtime_result (Option.to_result
+            ~none:"the receipt table has no move for a request whose worker retired"
+            (move ~saved:receipt.state receipt Lane_action_laws.Owner_gone)) in
+          let receipt = {retired with
             detail = Some "worker retired before the queued request entered its dispatch loop"} in
           let* () = runtime_result (save_action_unlocked m receipt) in Ok (Admitted (Lane_addon_action.to_json receipt)))
         else (
           Queue.add {receipt; host_action} e.action_queue;
           wake ~request:Run_actions e;
           Ok (Admitted (Lane_addon_action.to_json receipt))) in
-    match previous with
-    | Some receipt ->
-        if receipt.requester <> requester then Error (Request_rejected "request identity belongs to a different authenticated caller")
-        else if receipt.input_sha256 <> input_sha256 then Error (Request_rejected "request_id already names different action input")
-        else Ok (Admitted (Lane_addon_action.to_json receipt))
-    | None ->
+    let kept, same_caller, same_input = match previous with
+      | Some receipt -> true, receipt.requester = requester, receipt.input_sha256 = input_sha256
+      | None -> false, false, false in
+    match Lane_action_laws.admission_of kept same_caller same_input, previous with
+    | Lane_action_laws.Refuse_other_caller, Some _ ->
+        Error (Request_rejected "request identity belongs to a different authenticated caller")
+    | Lane_action_laws.Refuse_other_input, Some _ ->
+        Error (Request_rejected "request_id already names different action input")
+    | Lane_action_laws.Return_kept, Some receipt -> Ok (Admitted (Lane_addon_action.to_json receipt))
+    (* The table takes a request exactly when no receipt is kept, so no
+       request reaches this arm. *)
+    | Lane_action_laws.(Refuse_other_caller | Refuse_other_input | Return_kept), None
+    | Lane_action_laws.Take_new, Some _ ->
+        Error (Runtime_failed "the admission table disagrees with the retained receipt")
+    | Lane_action_laws.Take_new, None ->
         (* Reading the retained receipt yielded. Only now, with the action
            mutex held and no prior receipt, can a lost selection be released. *)
         match origin, Hashtbl.find_opt m.entries instance_id with

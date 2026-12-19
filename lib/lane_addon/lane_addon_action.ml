@@ -1,5 +1,6 @@
 open Result.Syntax
-type state = Queued | Running | Confirmed | Failed_before_effect | Outcome_unknown
+type state = Lane_action_laws.state =
+  | Queued | Running | Confirmed | Failed_before_effect | Outcome_unknown
 type receipt = {
   instance_id : string; incarnation : string; request_id : string; requester : string;
   executor : Lane_addon_lifecycle.resource option; input_sha256 : string; action : Yojson.Safe.t;

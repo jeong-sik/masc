@@ -1,0 +1,281 @@
+"""Every reply of the trpg-table worker fits the frame its package declares,
+whatever the table holds: a write the replies could not hold is refused
+before anything is written, an answer the host delivers is kept as it is or
+as the shorter lines that stand for it, and the campaign being played can
+always end (addons/trpg-table/server.py, flow.py).
+
+The worker runs in this process at a narrow max_reply_bytes, so a table
+reaches the frame in a few writes."""
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+import random
+import shutil
+import sys
+import tempfile
+import unittest
+
+PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+sys.path.insert(0, str(PACKAGE))
+sys.path.insert(0, str(PACKAGE.parent))
+import endings  # noqa: E402
+from records import LogError  # noqa: E402
+import server  # noqa: E402
+from trpg_table_scenes import written  # noqa: E402
+import watch  # noqa: E402
+
+CONTEXT = {"instance_id": "trpg-table-1", "incarnation": "trpg-table-1"}
+SCORES = [{"ability": ability, "score": score}
+          for ability, score in {"str": 15, "dex": 12, "con": 14, "int": 10, "wis": 8, "cha": 13}.items()]
+GOAL = "감옥에서 빠져나간다"
+KEEPER, OPERATOR = "brin", "me"
+# The widest reader of trpg_table: a Keeper not at the table, under the longest name a seat takes.
+STRANGER = "k" * server.SEAT_MOST
+LIMIT = 30000
+
+
+def opening(*members: tuple[str, bool]) -> dict[str, object]:
+    return {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko",
+            "party": [{"seat": seat, "name": seat, "operator": operator, "abilities": SCORES}
+                      for seat, operator in members]}
+
+
+def scene(narration: str = "지하 감옥") -> dict[str, object]:
+    return {"status": "answered", "output": written(narration), "slot": "local.narrator"}
+
+
+def chose(ask_id: str, choice: str) -> dict[str, object]:
+    return {"status": "answered", "responder": {"name": "operator"}, "answered_at": 3.0,
+            "answers": [{"question_id": f"{ask_id}-choice", "response": {"kind": "chose", "choice_ids": [choice]}}]}
+
+
+def declared(ask_id: str, intent: str, option: str) -> dict[str, object]:
+    return {"status": "answered", "responder": {"name": "operator"}, "answered_at": 3.0,
+            "answers": [{"question_id": f"{ask_id}intent", "response": {"kind": "wrote", "text": intent}},
+                        {"question_id": f"{ask_id}option", "response": {"kind": "chose", "choice_ids": [option]}}]}
+
+
+class Table:
+    """One worker in this process, called as the host calls it."""
+
+    def __init__(self, state: Path, limit: int = LIMIT):
+        self.state, self.limit = state, limit
+        prompts = server.Prompts(server.template_of((PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")))
+        self.worker = server.Worker(state, prompts, limit, self.screen)
+
+    @staticmethod
+    def screen() -> dict[str, object]:
+        return watch.row(watch.LANE, "screen", "Screen", 1.0, {"state": "serving", "text": "http://127.0.0.1:19474/"})
+
+    def call(self, name: str, arguments: object) -> dict:
+        return server.call(self.worker, {"name": name, "arguments": arguments})
+
+    def size(self, result: dict) -> int:
+        return len((server.reply(server.WIDEST_ID, result) + "\n").encode("utf-8"))
+
+    def act(self, request_id: str, action: dict) -> dict:
+        return self.call("lane_act", {"context": CONTEXT, "request_id": request_id, "action": action})[
+            "structuredContent"]
+
+    def keeper(self, seat: str, tool: str, arguments: dict) -> dict:
+        return self.call("lane_call", {"tool": tool, "arguments": arguments, "caller": {"kind": "keeper", "name": seat}})
+
+    def requests(self) -> list[dict]:
+        listed = self.call("lane_host_requests", {})
+        assert listed["isError"] is False, listed
+        return listed["structuredContent"]["requests"]
+
+    def deliver(self, request_id: str, result: dict) -> dict:
+        return self.call("lane_host_result", {"request_id": request_id, "result": result})
+
+    def table(self) -> dict:
+        return self.keeper(STRANGER, "trpg_table", {})["structuredContent"]
+
+    def unreadable(self) -> list[str]:
+        """The replies that are errors or outgrow the frame: the rows, the
+        host's requests, and trpg_table for every seat and the widest stranger."""
+        found = []
+        observed = self.call("lane_observe", {"context": CONTEXT, "binding": {"sources": []}, "sources": []})
+        listed = self.call("lane_host_requests", {})
+        replies = {"lane_observe": observed, "lane_host_requests": listed}
+        read = self.keeper(STRANGER, "trpg_table", {})
+        replies["trpg_table"] = read
+        if not read["isError"]:
+            for member in read["structuredContent"].get("party") or []:
+                replies[f"trpg_table:{member['seat']}"] = self.keeper(member["seat"], "trpg_table", {})
+        for name, reply in replies.items():
+            if reply["isError"]:
+                found.append(f"{name} is an error: {reply['content'][0]['text'][:200]}")
+            elif self.size(reply) > self.limit:
+                found.append(f"{name} takes {self.size(reply)} bytes")
+        return found
+
+
+class Room(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def fresh(self, limit: int = LIMIT) -> Table:
+        return Table(Path(tempfile.mkdtemp(dir=self.root)), limit)
+
+    def assertReadable(self, table: Table) -> None:
+        self.assertEqual(table.unreadable(), [])
+
+    def assertEnds(self, table: Table) -> None:
+        """The campaign being played ends from here, on a copy of the state."""
+        copy = Path(tempfile.mkdtemp(dir=self.root))
+        shutil.copytree(table.state, copy, dirs_exist_ok=True)
+        other = Table(copy, table.limit)
+        self.assertIsNone(other.table()["ended"])
+        listed = other.requests()
+        decision = next((asked for asked in listed if asked["request_id"].startswith("decision-")), None)
+        if decision is not None:
+            self.assertEqual(other.deliver(decision["request_id"], chose(decision["request_id"], "end"))["isError"],
+                             False)
+        elif not any(asked["request_id"].startswith("ask-") for asked in listed):
+            self.assertEqual(other.act("end", {"kind": "end"})["status"], "confirmed")
+        self.assertReadable(other)
+
+    # -- the ends ---------------------------------------------------------------
+
+    def test_an_end_is_one_of_a_closed_set_and_a_broken_one_holds_no_words(self):
+        self.assertEqual([field.name for field in dataclasses.fields(endings.Broken)], ["cause"])
+        self.assertEqual(set(endings.ESCAPES),
+                         {endings.StoppedByOperator(), *(endings.Broken(cause) for cause in endings.Cause)})
+        with self.assertRaises(LogError):
+            endings.ending_of_json({"ending": "broken", "cause": "decision_unanswered", "detail": "why"}, (), "ended")
+
+    def test_a_decision_the_host_ends_with_long_words_ends_broken_and_the_next_campaign_opens(self):
+        # The host's words were the broken end's detail, on every tally of it after: 36000 bytes here.
+        table = self.fresh()
+        self.assertEqual(table.act("open", opening((KEEPER, False)))["status"], "confirmed")
+        narration, = table.requests()
+        self.assertEqual(table.deliver(narration["request_id"], {"status": "invalid_output"})["isError"], False)
+        decision, = table.requests()
+        self.assertEqual(table.deliver(decision["request_id"], {"status": "withdrawn", "reason": "가" * 12000})[
+            "isError"], False)
+        self.assertEqual(table.table()["ended"], {"ending": "broken", "cause": "decision_unanswered"})
+        self.assertReadable(table)
+        self.assertEqual(table.act("open-2", opening((KEEPER, False)))["status"], "confirmed")
+
+    def test_a_narration_refused_with_long_host_words_still_asks_the_operator(self):
+        table = self.fresh()
+        self.assertEqual(table.act("open", opening((KEEPER, False)))["status"], "confirmed")
+        narration, = table.requests()
+        self.assertEqual(table.deliver(narration["request_id"], {"status": "invalid_output", "detail": "가" * 12000})[
+            "isError"], False)
+        decision, = table.requests()
+        self.assertTrue(decision["request_id"].startswith("decision-"))
+        self.assertReadable(table)
+        self.assertEnds(table)
+
+    def test_a_keeper_turn_that_would_leave_the_replies_past_the_frame_is_refused_with_nothing_written(self):
+        # The intent closes the round, and the next narration request, which holds it, cannot fit: the
+        # lines end the campaign broken. They were written unmeasured and the reply said nothing was.
+        table = self.fresh()
+        self.assertEqual(table.act("open", opening((KEEPER, False)))["status"], "confirmed")
+        narration, = table.requests()
+        self.assertEqual(table.deliver(narration["request_id"], scene())["isError"], False)
+        log = table.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
+        before = log.read_bytes()
+        turned = table.keeper(KEEPER, "trpg_turn", {"round": 1, "option": 1, "intent": "가" * 12000})
+        self.assertEqual(turned["isError"], True, turned)
+        self.assertRegex(turned["structuredContent"]["message"], "would exceed max_reply_bytes.*; nothing was written$")
+        self.assertEqual(log.read_bytes(), before)
+        self.assertIsNone(table.table()["ended"])
+        self.assertReadable(table)
+        self.assertEnds(table)
+
+    def largest_scene(self, members: tuple[tuple[str, bool], ...]) -> Table:
+        """A table whose scene is the longest the replies take, by halving."""
+
+        def narrated(length: int) -> Table | None:
+            table = self.fresh()
+            assert table.act("open", opening(*members))["status"] == "confirmed"
+            narration, = table.requests()
+            assert table.deliver(narration["request_id"], scene("가" * length))["isError"] is False
+            return table if table.table()["scene"] is not None else None
+
+        low, high = 1, LIMIT
+        largest = narrated(low)
+        assert largest is not None
+        while low + 1 < high:
+            middle = (low + high) // 2
+            table = narrated(middle)
+            if table is None:
+                high = middle
+            else:
+                largest, low = table, middle
+        self.assertGreater(low, 1000)
+        return largest
+
+    def test_a_seat_held_back_for_an_answer_too_long_leaves_every_reply_readable(self):
+        # The held-back declaration stood in for the answer unmeasured: at the largest scene it took
+        # trpg_table past the frame.
+        table = self.largest_scene(((OPERATOR, True),))
+        ask, = table.requests()
+        self.assertTrue(ask["request_id"].startswith("ask-"))
+        self.assertEqual(table.deliver(ask["request_id"], declared(ask["request_id"], "가" * 12000, "1"))["isError"],
+                         False)
+        self.assertReadable(table)
+        # Held back, the round closes and the next request holds the scene: past the largest scene the
+        # replies take, so the answer ends the campaign on that line alone.
+        self.assertEqual(table.table()["ended"], {"ending": "broken", "cause": "operator_answer_unkeepable"})
+        self.assertEqual(table.act("open-2", opening((OPERATOR, True)))["status"], "confirmed")
+
+    def test_a_scene_at_the_largest_the_replies_take_still_ends(self):
+        table = self.largest_scene(((KEEPER, False), (OPERATOR, True)))
+        self.assertReadable(table)
+        self.assertEnds(table)
+
+    # -- a walk -------------------------------------------------------------------
+
+    def test_a_walk_of_long_and_short_writes_leaves_every_reply_readable_and_the_campaign_able_to_end(self):
+        lengths = (1, 40, 400, 3000, 9000)
+        for seed in range(3):
+            with self.subTest(seed=seed):
+                rng = random.Random(seed)
+                table = self.fresh()
+
+                def words() -> str:
+                    return "가" * rng.choice(lengths)
+
+                for step in range(60):
+                    read = table.table()
+                    listed = table.requests()
+                    playing = read.get("campaign") is not None and read.get("ended") is None
+                    move = rng.randrange(4)
+                    if not playing:
+                        table.keeper("trpg-gm", "trpg_open", {"premise": words(), "goal": GOAL, "language": "ko"})
+                    elif listed and move < 3:
+                        asked = rng.choice(listed)
+                        rid = asked["request_id"]
+                        if asked["kind"] != "ask":
+                            result = rng.choice([scene(words()), {"status": "invalid_output", "detail": words()},
+                                                 {"status": "withdrawn", "reason": words()}])
+                        elif rid.startswith("decision-"):
+                            result = rng.choice([chose(rid, "retry"), chose(rid, "end"),
+                                                 {"status": "withdrawn", "reason": words()}])
+                        else:
+                            result = declared(rid, words(), str(rng.randint(1, 2)))
+                        delivered = table.deliver(rid, result)
+                        self.assertEqual(delivered["isError"], False, (step, delivered))
+                        self.assertEqual(delivered["structuredContent"]["accepted"], True, step)
+                    elif move < 2:
+                        table.keeper(rng.choice(["brin", "kiri"]), "trpg_turn",
+                                     {"round": read["round"], "option": rng.randint(1, 2), "intent": words()})
+                    elif move < 3:
+                        table.act(f"sit-{step}", {"kind": "sit", "seat": OPERATOR, "name": words()[:80],
+                                                  "abilities": SCORES})
+                    else:
+                        table.act(f"end-{step}", {"kind": "end"})
+                    self.assertEqual(table.unreadable(), [], step)
+                    if table.table().get("campaign") is not None and table.table().get("ended") is None:
+                        self.assertEnds(table)
+
+
+if __name__ == "__main__":
+    unittest.main()

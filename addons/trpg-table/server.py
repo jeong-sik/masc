@@ -32,13 +32,13 @@ sys.path.insert(0, str(HERE.parent))
 from action_input import party_of_json, sit_of_json  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
 from designs import Design, DesignLogError, Designs, ProposalId, proposal_id_of, step as design_step  # noqa: E402
-from endings import StoppedByOperator, Then, ending_to_json  # noqa: E402
+from endings import ESCAPES, Then, ending_to_json  # noqa: E402
 import events as e  # noqa: E402
-from flow import Flow, Prompts, Refused, ending  # noqa: E402
+from flow import Flow, Prompts, Refused, Unfit, ending  # noqa: E402
 from frames import Frames  # noqa: E402
 from narrate import template_of  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
-from projection import campaign_rows, design_rows, rows  # noqa: E402
+from projection import WIDEST_TIME, campaign_rows, design_rows, rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
 from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Action, Tool,  # noqa: E402
                      problem_of)
@@ -48,7 +48,7 @@ from tally import Tally  # noqa: E402
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, Difficulty, difficulty_of  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
 import exports  # noqa: E402
-from watch import Watch  # noqa: E402
+from watch import WIDEST_ROW, Watch  # noqa: E402
 
 # The largest JSON-RPC id the host can send, so a measured reply is an upper bound.
 WIDEST_ID = 2 ** 53
@@ -60,22 +60,14 @@ SEAT_MOST = 128
 SEAT = re.compile(rf"[a-z0-9._-]{{1,{SEAT_MOST}}}")
 # A Keeper not seated at the table with the longest name SEAT takes: trpg_table answers it widest.
 WIDEST_UNSEATED = "-" * SEAT_MOST
-# The longest text a time takes in a reply: the shortest decimal that reads back as the float, with
-# its sign, 17 digits, the point and an exponent. A write is measured with the end that may follow
-# it, whose time is not known yet, so each time that end writes is counted this long.
-TIME_TEXT_MOST = len("-1.2345678901234567e-308")
+# The longest text a time takes in a reply. A write is measured with the ends that may follow it,
+# whose time is not known yet, so each time such an end writes is counted this long.
+TIME_TEXT_MOST = len(json.dumps(WIDEST_TIME))
 _T = TypeVar("_T")
 
 
 class Refusal(ValueError):
     """Why what a Keeper asked is refused. Nothing is written."""
-
-
-class TooLarge(Refusal):
-    """A reply would not fit the frame the package declares."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(f"{reason}; nothing was written")
 
 
 class Unkept(Exception):
@@ -88,6 +80,11 @@ def cabled(action: dict[str, object]) -> dict[str, object]:
     if problem_of(CABLED, action) is not None or action["action_id"] != Action.RESOLVE:
         raise InvalidInput(f"a cable into this table can only close the round: in.act:{Action.RESOLVE}")
     return {"kind": Action.RESOLVE.value}
+
+
+def unwritten(unfit: Unfit) -> str:
+    """Why lines were not written, as a refusal says it."""
+    return f"{unfit}; nothing was written"
 
 
 def said(message: str) -> str:
@@ -216,18 +213,18 @@ class Worker:
         self.screen = screen
 
     def shown(self, table: Table | None, tallies: tuple[Tally, ...], designs: Designs | str,
-              number: int) -> list[dict[str, object]]:
+              number: int, screen: dict[str, object]) -> list[dict[str, object]]:
         """The table's rows, a row for each campaign shown, the rows of the
-        designs for campaign [number], the next to open, and the row that
-        says where its screen is."""
-        return [*rows(table), *campaign_rows(tallies), *design_rows(designs, number), self.screen()]
+        designs for campaign [number], the next to open, and [screen], the
+        row that says where its screen is."""
+        return [*rows(table), *campaign_rows(tallies), *design_rows(designs, number), screen]
 
-    def served(self, lines: tuple[e.Event, ...],
-               designs: Designs | str) -> tuple[Table | None, list[dict[str, object]], dict[str, object]]:
+    def served(self, lines: tuple[e.Event, ...], designs: Designs | str,
+               screen: dict[str, object]) -> tuple[Table | None, list[dict[str, object]], dict[str, object]]:
         """Everything a reply serves once [lines] are written to the campaign
-        and the design log holds [designs]: the table, its rows, and what
-        trpg_table adds to the table as a Keeper sees it. No lines is the
-        table as it stands."""
+        and the design log holds [designs]: the table, its rows with the
+        screen's row [screen], and what trpg_table adds to the table as a
+        Keeper sees it. No lines is the table as it stands."""
         if lines:
             after: Table | None = self.flow.table_after(lines)
             tallies, opens = self.flow.tallies_after(lines), self.flow.opens_next_after(lines)
@@ -237,7 +234,7 @@ class Worker:
             opens, designing = self.flow.opens_next(), self.flow.designs_next()
         number = self.flow.next_after(lines)
         added = {**exports.campaigns_of(tallies, opens), "design": exports.design_of(designs, number, designing)}
-        return after, self.shown(after, tallies, designs, number), added
+        return after, self.shown(after, tallies, designs, number, screen), added
 
     def fits(self, request: dict[str, object]) -> bool:
         return self.listing_bytes([request]) <= self.max_reply_bytes
@@ -256,7 +253,7 @@ class Worker:
         """The table's rows. A log that cannot be read is an error, so the host
         shows it instead of an empty table."""
         try:
-            return {"rows": self.served((), self.flow.designs_now())[1], "coverage": []}
+            return {"rows": self.served((), self.flow.designs_now(), self.screen())[1], "coverage": []}
         except LogError as error:
             raise InvalidInput(f"the table's log cannot be read: {error}") from error
 
@@ -331,24 +328,25 @@ class Worker:
             if isinstance(outcome, Refused):
                 return self.refuse(request_id, outcome.reason)
             return self.written(request_id, outcome)
-        except TooLarge as error:
-            return self.refuse(request_id, str(error))
+        except Unfit as unfit:
+            return self.refuse(request_id, unwritten(unfit))
         except (InvalidInput, LogError, OSError) as error:
             return self.refuse(request_id, str(error))
 
     def answer(self, lines: tuple[e.Event, ...]) -> dict[str, object]:
         """An action's reply once [lines] are written: the receipt and the
         table's rows, which observe then answers too."""
-        return confirmed(lines, self.served(lines, self.flow.designs_now())[1])
+        return confirmed(lines, self.served(lines, self.flow.designs_now(), self.screen())[1])
 
     def overflow(self, lines: tuple[e.Event, ...], times: int, designs: Designs | str) -> str | None:
         """Which reply outgrows max_reply_bytes once [lines] are written and
         the design log holds [designs], or None: the action's reply with the
-        table's rows, or trpg_table as a Keeper then reads it, every seat at
-        the table and one not seated under the longest name. [times] is how
+        table's rows and the screen's row at its widest, trpg_table as a
+        Keeper then reads it, every seat at the table and one not seated under
+        the longest name, or a request the host then lists. [times] is how
         much longer than written each time of the end may be: one in each row,
         and two in each campaign's result."""
-        after, rows, added = self.served(lines, designs)
+        after, rows, added = self.served(lines, designs, dict(WIDEST_ROW))
         size = len((reply(WIDEST_ID, tool_result(confirmed(lines, rows), CONFIRMED)) + "\n").encode("utf-8"))
         if size + times * (len(rows) + 2) > self.max_reply_bytes:
             return "the table's rows"
@@ -357,67 +355,48 @@ class Worker:
             read = {**exports.view(after, caller), **added}
             if len((reply(WIDEST_ID, keeper_reply(read)) + "\n").encode("utf-8")) + times * 2 > self.max_reply_bytes:
                 return "trpg_table"
+        if any(not self.fits(request) for request in self.flow.listing_of(after)):
+            return "a host request"
         return None
 
-    def design_holds(self, designs: Designs) -> str | None:
-        """Why the replies cannot hold the design log once it holds [designs],
-        or None. It is measured as written and, while a campaign is played,
-        with the operator's end after it, as every other write is."""
-        written = self.overflow((), 0, designs)
+    def room(self, lines: tuple[e.Event, ...], designs: Designs | str) -> str | None:
+        """Why the replies cannot hold the table [lines] leave with the design
+        log holding [designs], or None. Every write is measured as written
+        and, while the campaign it leaves is played, with each end that may
+        follow it on its own (ESCAPES): the operator's, and each broken one,
+        or the end once it is decided. So whichever of them comes next fits,
+        and leaves a table the next write can be measured against."""
+        written = self.overflow(lines, 0, designs)
         if written is not None:
             return f"{written} would exceed max_reply_bytes"
-        table = self.flow.table()
-        if table is None or table.ended is not None:
+        after = self.flow.table_after(lines) if lines else self.flow.table()
+        if after is None or after.ended is not None:
             return None
-        then = self.overflow((e.Ended(ending(table, StoppedByOperator()), table.at),), TIME_TEXT_MOST, designs)
-        return None if then is None else f"{then} would exceed max_reply_bytes once the campaign ends"
+        for end in dict.fromkeys(ending(after, escape) for escape in ESCAPES):
+            then = self.overflow((*lines, e.Ended(end, after.at)), TIME_TEXT_MOST, designs)
+            if then is not None:
+                return f"{then} would exceed max_reply_bytes once the campaign ends"
+        return None
+
+    def holds(self, lines: tuple[e.Event, ...]) -> str | None:
+        """Why the replies cannot hold the table [lines] leave, or None: the
+        measure Flow.write takes before each write of the campaign."""
+        return self.room(lines, self.flow.designs_now())
 
     def designed(self, design: Design) -> None:
         """Write a proposal or a note once the replies hold it."""
-        reason = self.design_holds(design_step(self.flow.read_designs(), design))
+        reason = self.room((), design_step(self.flow.read_designs(), design))
         if reason is not None:
-            raise TooLarge(reason)
+            raise Unfit(reason)
         try:
             self.flow.write_design(design)
         except OSError as error:
             # The line may or may not be on disk.
             raise Unkept(str(error)) from error
 
-    def holds(self, lines: tuple[e.Event, ...]) -> str | None:
-        """Why the replies cannot hold the table [lines] leave, or None. Lines
-        that end the campaign being played are the way out and are never
-        refused for size. Every other write is measured as written and, unless
-        it ends what it opens, with the operator's end after it, so that end
-        always fits and leaves a table the next open can be measured against."""
-        ends = any(isinstance(line, e.Ended) for line in lines)
-        if ends and not isinstance(lines[0], e.CampaignOpened):
-            return None
-        designs = self.flow.designs_now()
-        written = self.overflow(lines, 0, designs)
-        if written is not None:
-            return f"{written} would exceed max_reply_bytes"
-        if ends:
-            return None
-        after = self.flow.table_after(lines)
-        ended = (*lines, e.Ended(ending(after, StoppedByOperator()), after.at))
-        then = self.overflow(ended, TIME_TEXT_MOST, designs)
-        return None if then is None else f"{then} would exceed max_reply_bytes once the campaign ends"
-
-    def prepared(self, lines: tuple[e.Event, ...]) -> tuple[dict[str, object], tuple[e.Event, ...]]:
-        """Measure a write's replies before anything is written. The log checks
-        every event for text it can keep before it writes any, so a failed
-        write leaves nothing behind, and the action is refused before effect.
-
-        Answers with the reply and the lines it was measured for: the caller
-        keeps them once the replies fit."""
-        reason = self.holds(lines)
-        if reason is not None:
-            raise TooLarge(reason)
-        return self.answer(lines), lines
-
     def written(self, request_id: str, lines: tuple[e.Event, ...]) -> dict[str, object]:
         """Write an action's lines and answer with the table as they leave it."""
-        answer, lines = self.prepared(lines)
+        answer = self.answer(lines)
         self.flow.write(lines)
         return answer
 
@@ -481,7 +460,7 @@ class Worker:
                                                       (), now, theme_of(fields))
             case exports.TABLE:
                 arguments_of(exports.TABLE, arguments)
-                table, _, added = self.served((), self.flow.designs_now())
+                table, _, added = self.served((), self.flow.designs_now(), self.screen())
                 return {**exports.view(table, seat), **added}
             case exports.DESIGN:
                 fields = arguments_of(exports.DESIGN, arguments)
@@ -510,9 +489,7 @@ class Worker:
                 raise Refusal(f"{other!r} is not a tool of this table")
         if isinstance(outcome, Refused):
             raise Refusal(outcome.reason)
-        # Measured before anything is written, as the operator's reply is: this reply is the table
-        # without the campaigns, which prepared measures with them.
-        self.prepared(outcome)
+        # This reply is the table without the campaigns, which the write measures with them.
         seen = exports.view(self.flow.table_after(outcome), seat)
         try:
             self.flow.write(outcome)
@@ -552,7 +529,7 @@ class Worker:
             raise InvalidInput("request_id must be a string")
         try:
             return {"accepted": self.flow.deliver(typed["request_id"], typed["result"], time.time())}
-        except (LogError, InvalidResult) as error:
+        except (LogError, InvalidResult, Unfit) as error:
             raise InvalidInput(str(error)) from error
 
 
@@ -677,6 +654,8 @@ def keeper_tool(worker: Worker, arguments: object) -> dict[str, object]:
     Keeper can act on; what the worker failed to do is one it cannot."""
     try:
         return keeper_reply(worker.keeper_call(arguments))
+    except Unfit as unfit:
+        return rejected(said(unwritten(unfit)))
     except (Refusal, InvalidInput) as error:
         return rejected(said(str(error)))
     except Unkept as error:

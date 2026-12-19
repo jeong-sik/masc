@@ -174,7 +174,7 @@ class WithoutOperator(unittest.TestCase):
             table = Harness(Path(state), KEEPERS, never)
             table.open()
             self.assertEqual((table.table().ended, table.flow.listing()),
-                             (Broken(Cause.NARRATION_REQUEST_UNFIT, "the narration request does not fit the frame"), ()))
+                             (Broken(Cause.NARRATION_REQUEST_UNFIT), ()))
 
 
 
@@ -275,7 +275,7 @@ class Refusal(unittest.TestCase):
         decision = self.table.listed("ask")["request_id"]
         assert self.table.flow.deliver(decision, {"status": "not_allowed", "reason": "lane off"}, 3.0)
         self.assertEqual((self.table.table().ended, self.table.flow.listing()),
-                         (Broken(Cause.DECISION_UNANSWERED, "the decision ended as not_allowed: lane off"), ()))
+                         (Broken(Cause.DECISION_UNANSWERED), ()))
 
     def test_a_narration_the_log_cannot_keep_goes_to_the_operator(self):
         request_id = self.table.listed("exact_output")["request_id"]
@@ -285,7 +285,7 @@ class Refusal(unittest.TestCase):
                          [e.NarrationRefused, e.DecisionAsked])
         stall = self.table.table().stall
         assert stall is not None
-        self.assertIn("the answer holds text the log cannot keep", stall.reason)
+        self.assertIn("text the log cannot keep", stall.reason)
         self.assertEqual([r["kind"] for r in self.table.flow.listing()], ["ask"])
         # The operator asks again; the second answer is kept and the table goes on.
         assert self.table.flow.deliver(f"decision-{request_id}", chose(f"decision-{request_id}", "retry"), 3.0)

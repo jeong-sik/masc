@@ -334,7 +334,7 @@ class Codec(unittest.TestCase):
                 e.Epilogue(3, "문이 열렸다", "둘은 감옥을 빠져나갔다", 11.9),
                 *(e.Ended(ending, 12.0) for ending in (
                     GoalMet(), GoalMissed(), PartyDown(), StoppedByOperator(),
-                    *(Broken(cause, "왜") for cause in Cause))),
+                    *(Broken(cause) for cause in Cause))),
                 e.DesignApplied(ProposalId(4, 2))]
 
     def test_every_fact_reads_back_as_it_was_written(self):
@@ -352,13 +352,14 @@ class Codec(unittest.TestCase):
                 e.step_of_json(not_a_line)
 
     def test_an_end_names_one_ending_and_only_a_broken_one_says_why(self):
-        self.assertEqual(ending_of_json({"ending": "broken", "cause": "decision_unanswered", "detail": "d"}, (), "x"),
-                         Broken(Cause.DECISION_UNANSWERED, "d"))
+        self.assertEqual(ending_of_json({"ending": "broken", "cause": "decision_unanswered"}, (), "x"),
+                         Broken(Cause.DECISION_UNANSWERED))
         for fields in ({"kind": "ended", "reason": "story_concluded", "at": 1.0},
                        {"kind": "ended", "ending": "story_concluded", "at": 1.0},
                        {"kind": "ended", "ending": "goal_met", "detail": "d", "at": 1.0},
                        {"kind": "ended", "ending": "broken", "at": 1.0},
-                       {"kind": "ended", "ending": "broken", "cause": "tired", "detail": "d", "at": 1.0}):
+                       {"kind": "ended", "ending": "broken", "cause": "tired", "at": 1.0},
+                       {"kind": "ended", "ending": "broken", "cause": "decision_unanswered", "detail": "d", "at": 1.0}):
             with self.subTest(fields=fields), self.assertRaises(LogError):
                 e.event_of_json(fields)
 

@@ -108,7 +108,7 @@ class Tallies(unittest.TestCase):
 
     def test_a_stop_or_a_break_opens_nothing_next(self):
         for then, ending, opens in ((Then.STOP, StoppedByOperator(), False),
-                                    (Then.NEXT, Broken(Cause.DECISION_UNANSWERED, "d"), False),
+                                    (Then.NEXT, Broken(Cause.DECISION_UNANSWERED), False),
                                     (Then.NEXT, StoppedByOperator(), True)):
             with self.subTest(then=then, ending=ending), tempfile.TemporaryDirectory() as other:
                 self.flow = Flow(Campaigns(Path(other)), PROMPTS, always, lambda _lines: None)

@@ -11,7 +11,7 @@ import sys
 import unicodedata
 from typing import Mapping
 
-from endings import Broken, Ending, Name, name_of
+from endings import Broken, Cause, Ending, Name, name_of
 from events import Chose, HeldBack, Option
 from designs import Designs
 from exports import OPEN, waits_for_a_design
@@ -72,13 +72,14 @@ class Words:
     next: str
     waiting_design: str
     note: str
-    # Each ending by its name in the log.
+    # Each ending by its name in the log, and why a broken one could not go on.
     endings: Mapping[Name, str]
+    causes: Mapping[Cause, str]
 
     def ending(self, ending: Ending) -> str:
-        """[ending] in these words. A broken campaign says why, as the log keeps it."""
+        """[ending] in these words. A broken campaign says why."""
         named = self.endings[name_of(ending)]
-        return f"{named}: {ending.detail}" if isinstance(ending, Broken) else named
+        return f"{named}: {self.causes[ending.cause]}" if isinstance(ending, Broken) else named
 
 
 KO = Words(
@@ -93,7 +94,11 @@ KO = Words(
     opens="다음 캠페인을 열 차례", stops="다음 캠페인은 열지 않음", playing="진행 중", design="제안",
     next="다음 캠페인", waiting_design="설계를 기다리는 중", note="메모",
     endings={Name.GOAL_MET: "목표를 이룸", Name.GOAL_MISSED: "목표를 놓침", Name.PARTY_DOWN: "모두 쓰러짐",
-             Name.STOPPED_BY_OPERATOR: "운영자가 끝냄", Name.BROKEN: "더 갈 수 없어 멈춤"})
+             Name.STOPPED_BY_OPERATOR: "운영자가 끝냄", Name.BROKEN: "더 갈 수 없어 멈춤"},
+    causes={Cause.OPERATOR_ANSWER_UNKEEPABLE: "운영자의 답을 담을 수 없음",
+            Cause.DECISION_UNANSWERED: "어떻게 갈지 답이 오지 않음",
+            Cause.NARRATION_REQUEST_UNFIT: "낭독 요청이 너무 김",
+            Cause.NARRATION_ANSWER_UNKEEPABLE: "낭독을 담을 수 없음"})
 EN = Words(
     title="TRPG table", round="round", situation="Situation", choices="Choices", difficulty="DC", goal="goal",
     danger="danger", party="Party",
@@ -107,7 +112,11 @@ EN = Words(
     opens="The next campaign is to be opened", stops="No campaign is to be opened next", playing="being played",
     design="proposal", next="Next campaign", waiting_design="waiting for a design", note="note",
     endings={Name.GOAL_MET: "goal met", Name.GOAL_MISSED: "goal missed", Name.PARTY_DOWN: "party down",
-             Name.STOPPED_BY_OPERATOR: "stopped by the operator", Name.BROKEN: "could not go on"})
+             Name.STOPPED_BY_OPERATOR: "stopped by the operator", Name.BROKEN: "could not go on"},
+    causes={Cause.OPERATOR_ANSWER_UNKEEPABLE: "the operator's answer could not be kept",
+            Cause.DECISION_UNANSWERED: "no answer came on how to go on",
+            Cause.NARRATION_REQUEST_UNFIT: "the narration request is too long",
+            Cause.NARRATION_ANSWER_UNKEEPABLE: "the narration could not be kept"})
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
 
 

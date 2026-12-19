@@ -13,6 +13,7 @@ type cause =
 | OperatorAnswerUnkeepable
 | DecisionUnanswered
 | NarrationRequestUnfit
+| NarrationAnswerUnkeepable
 
 type ending =
 | GoalMet

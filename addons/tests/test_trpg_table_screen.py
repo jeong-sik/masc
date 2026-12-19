@@ -224,11 +224,11 @@ class Screen(unittest.TestCase):
         flow.write(flow.resolve(6.5))
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 다음 장면을 낭독하는 중")
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", SECOND), 7.0)
-        flow.write((e.Ended(Broken(Cause.DECISION_UNANSWERED, "the decision ended as postponed"), 8.0),))
+        flow.write((e.Ended(Broken(Cause.DECISION_UNANSWERED), 8.0),))
         # The ending, then what the campaign came to: the operator's seat still stands, worth the
         # basic ruleset's 20, and a broken campaign opens nothing next.
         self.assertEqual([line["text"] for line in lines(flow.table())[-3:]],
-                         ["◆ 끝: 더 갈 수 없어 멈춤: the decision ended as postponed",
+                         ["◆ 끝: 더 갈 수 없어 멈춤: 어떻게 갈지 답이 오지 않음",
                           "  점수 20  ·  닫은 라운드 2  ·  성공한 판정 0/0  ·  버틴 캐릭터 1/1",
                           "  다음 캠페인은 열지 않음"])
 

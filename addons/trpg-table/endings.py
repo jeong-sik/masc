@@ -2,8 +2,9 @@
 
 `Ending` is the closed sum the campaign RFC §3.3 names: the goal met, the
 goal missed, the party down, stopped by the operator, or broken because the
-Add-on could not go on. A broken ending keeps a sentence beside its cause as
-evidence; nothing reads the sentence to decide."""
+Add-on could not go on. An ending holds no words: every reply that shows it
+is measured before it is written, so the ends the table may still take are a
+set the worker knows (`ESCAPES`)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from enum import StrEnum
 from typing import assert_never
 
 from records import LogError
-from strict import keys, named, text
+from strict import keys, named
 
 
 class Cause(StrEnum):
@@ -20,6 +21,7 @@ class Cause(StrEnum):
     OPERATOR_ANSWER_UNKEEPABLE = "operator_answer_unkeepable"
     DECISION_UNANSWERED = "decision_unanswered"
     NARRATION_REQUEST_UNFIT = "narration_request_unfit"
+    NARRATION_ANSWER_UNKEEPABLE = "narration_answer_unkeepable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,13 +46,15 @@ class StoppedByOperator:
 
 @dataclass(frozen=True, slots=True)
 class Broken:
-    """The Add-on could not go on. [detail] is evidence for a person."""
+    """The Add-on could not go on, for [cause]."""
 
     cause: Cause
-    detail: str
 
 
 Ending = GoalMet | GoalMissed | PartyDown | StoppedByOperator | Broken
+# The ends a campaign being played may take on a write of no other line: the operator's end, and
+# each broken one. Once the end is decided, each of them ends the campaign that way.
+ESCAPES: tuple[Ending, ...] = (StoppedByOperator(), *(Broken(cause) for cause in Cause))
 
 
 class Then(StrEnum):
@@ -91,9 +95,9 @@ def name_of(ending: Ending) -> Name:
 
 def ending_to_json(ending: Ending) -> dict[str, object]:
     """The fields an `ended` line holds for [ending]: its name, and for a
-    broken one its cause and detail."""
+    broken one its cause."""
     if isinstance(ending, Broken):
-        return {"ending": Name.BROKEN.value, "cause": ending.cause.value, "detail": ending.detail}
+        return {"ending": Name.BROKEN.value, "cause": ending.cause.value}
     return {"ending": name_of(ending).value}
 
 
@@ -115,11 +119,11 @@ def ending_of_json(fields: dict[str, object], others: tuple[str, ...], label: st
             keys(fields, (*others, "ending"), label)
             return StoppedByOperator()
         case Name.BROKEN:
-            keys(fields, (*others, "ending", "cause", "detail"), label)
+            keys(fields, (*others, "ending", "cause"), label)
             cause = named(Cause, fields["cause"])
             if cause is None:
                 raise LogError(f"{label}.cause must be one of {', '.join(Cause)}")
-            return Broken(cause, text(fields["detail"], f"{label}.detail"))
+            return Broken(cause)
         case None:
             raise LogError(f"{label}.ending must be one of {', '.join(Name)}")
         case _:
@@ -135,6 +139,6 @@ def then_of(value: object, label: str) -> Then:
 
 def said(ending: Ending) -> str:
     """A short English line for a person: the name, and a broken ending's
-    detail."""
-    return f"broken ({ending.cause.value}): {ending.detail}" if isinstance(ending, Broken) \
+    cause."""
+    return f"broken ({ending.cause.value})" if isinstance(ending, Broken) \
         else name_of(ending).value.replace("_", " ")

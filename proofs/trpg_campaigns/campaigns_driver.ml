@@ -19,8 +19,9 @@
    A state is "empty", "playing n" or "over n ending". A request is "open",
    "play" or "finish ending". An ending is "goal_met", "goal_missed",
    "party_down", "stopped_by_operator" or "broken cause", and a cause is
-   "operator_answer_unkeepable", "decision_unanswered" or
-   "narration_request_unfit". A then is "next", "design" or "stop". Rolls and standing
+   "operator_answer_unkeepable", "decision_unanswered",
+   "narration_request_unfit" or "narration_answer_unkeepable". A then is
+   "next", "design" or "stop". Rolls and standing
    are 1 for a success or a character up and 0 otherwise, possibly none. *)
 
 open Trpg_campaigns_laws
@@ -29,12 +30,14 @@ let cause_of = function
   | "operator_answer_unkeepable" -> OperatorAnswerUnkeepable
   | "decision_unanswered" -> DecisionUnanswered
   | "narration_request_unfit" -> NarrationRequestUnfit
+  | "narration_answer_unkeepable" -> NarrationAnswerUnkeepable
   | word -> failwith ("no such cause: " ^ word)
 
 let cause_words = function
   | OperatorAnswerUnkeepable -> [ "operator_answer_unkeepable" ]
   | DecisionUnanswered -> [ "decision_unanswered" ]
   | NarrationRequestUnfit -> [ "narration_request_unfit" ]
+  | NarrationAnswerUnkeepable -> [ "narration_answer_unkeepable" ]
 
 let ending_of = function
   | [ "goal_met" ] -> GoalMet

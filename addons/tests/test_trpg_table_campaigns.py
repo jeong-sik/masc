@@ -64,11 +64,11 @@ class Campaigns_(unittest.TestCase):
         self.assertEqual((self.state_now(), (first.goal, first.then)), (Playing(1), (GOAL, Then.NEXT)))
         self.assertEqual(self.flow.open("request-2", PREMISE, GOAL, Then.STOP, "ko", PARTY, 1.5),
                          Refused("campaign 1 is being played: one campaign at a time"))
-        broken = Broken(Cause.NARRATION_REQUEST_UNFIT, "d")
+        broken = Broken(Cause.NARRATION_REQUEST_UNFIT)
         self.end(broken)
         self.assertEqual(self.state_now(), Over(1, broken))
         self.assertEqual(self.flow.declare("brin", 1, "문을 찬다", 2.5),
-                         Refused("campaign 1 ended as broken (narration_request_unfit): d"))
+                         Refused("campaign 1 ended as broken (narration_request_unfit)"))
         # The same request opens another campaign: its number is in the id and the seed.
         second = self.open()
         self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["1", "2"])

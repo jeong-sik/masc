@@ -614,8 +614,7 @@ class OverStdio(unittest.TestCase):
         refused = self.worker.call("lane_act", {"context": CONTEXT, "request_id": "d-1", "action": {
             "kind": "declare", "seat": "brin", "option": 1, "intent": "문을 \ud800 찬다"}})["structuredContent"]
         self.assertEqual(refused["status"], "failed_before_effect")
-        # The reply cannot carry it either, so the refusal names the reply.
-        self.assertIn("valid UTF-8", refused["result"]["reason"])
+        self.assertIn("text the log cannot keep", refused["result"]["reason"])
         self.assertNotIn("trpg/declarations", self.worker.lanes(self.worker.observe()))
         self.assertEqual([r["request_id"] for r in self.worker.requests()], [ask_id])
         declared = self.worker.act("d-2", {"kind": "declare", "seat": "brin", "option": 1, "intent": "문을 찬다"})

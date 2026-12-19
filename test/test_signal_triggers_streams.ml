@@ -127,12 +127,21 @@ let test_ws_accept () =
     Alcotest.(check (option string)) (Printf.sprintf "%S" input) (text_opt (field "accept" v)) (S.Websocket.accept_key input))
     (items (field "accept" (fixture "websocket.json")))
 
+let encode_refusal = function
+  | S.Websocket.Lone_continuation -> "lone_continuation"
+  | Control_payload_too_long -> "control_payload_too_long"
+
 let test_ws_encode () =
   List.iter (fun v ->
     let size = int (field "size" v) and opcode = opcode_of_name (text (field "opcode" v)) in
     let payload = String.init size (fun i -> Char.chr ((i * 7 + size) land 0xFF)) in
     let mask = Option.map (fun m -> Option.get (S.Websocket.mask (hex m))) (text_opt (field "mask" v)) in
-    check_bytes (Printf.sprintf "%s %d" (opcode_name opcode) size) v (S.Websocket.encode ?mask opcode payload))
+    let what = Printf.sprintf "%s %d" (opcode_name opcode) size in
+    match S.Websocket.encode ?mask opcode payload with
+    | Ok frame ->
+      Alcotest.(check (option string)) (what ^ " refused") (text_opt (optional "refused" v)) None;
+      check_bytes what v frame
+    | Error e -> Alcotest.(check (option string)) what (text_opt (optional "refused" v)) (Some (encode_refusal e)))
     (items (field "encode" (fixture "websocket.json")))
 
 let decode_input v =
@@ -159,6 +168,15 @@ let test_ws_decode () =
         [ string_of_bool frame.fin; opcode_name frame.opcode; payload; string_of_int next ])
     (items (field "decode" (fixture "websocket.json")))
 
+let violation_name = function
+  | S.Websocket.Data_inside_message -> "data_inside_message"
+  | Continuation_without_message -> "continuation_without_message"
+  | Message_too_long -> "message_too_long"
+  | Text_not_utf8 -> "text_not_utf8"
+  | Close_body_of_one_byte -> "close_body_of_one_byte"
+  | Close_code_not_allowed _ -> "close_code_not_allowed"
+  | Close_reason_not_utf8 -> "close_reason_not_utf8"
+
 (* The listener's frame loop on one connection's bytes, with a rate limiter
    that answers from a list and then allows. *)
 let ws_listen stream answers =
@@ -171,32 +189,49 @@ let ws_listen stream answers =
       answers := rest;
       answer in
   let rec go session offset replies signals =
-    if S.Websocket.finished session || offset >= String.length stream then (replies, signals)
+    if S.Websocket.finished session || offset >= String.length stream then (replies, signals, None)
     else
       match S.Websocket.decode stream offset with
-      | S.Read.Short _ | Refused _ | Bad_offset _ -> (replies, signals)
+      | S.Read.Short _ | Refused _ | Bad_offset _ -> (replies, signals, None)
       | Read (frame, next) -> (
         let session, step = S.Websocket.step session frame in
         match step with
-        | S.Websocket.Reply_close -> (S.Websocket.encode Close "" :: replies, signals)
-        | Reply_pong payload -> if allow () then go session next (S.Websocket.encode Pong payload :: replies) signals else (replies, signals)
-        | Pong_seen -> if allow () then go session next replies signals else (replies, signals)
+        | S.Websocket.Reply_close frame -> (frame :: replies, signals, None)
+        | Reply_pong frame -> if allow () then go session next (frame :: replies) signals else (replies, signals, None)
+        | Pong_seen -> if allow () then go session next replies signals else (replies, signals, None)
         | Held -> go session next replies signals
         | Message message ->
           go session next replies (if allow () then S.Websocket.signal ~peer:"127.0.0.1:50000" message :: signals else signals)
-        | Violation -> (replies, signals)) in
-  let replies, signals = go S.Websocket.session 0 [] [] in
-  (List.rev replies, List.rev signals, !calls)
+        | Violation violation -> (replies, signals, Some violation)) in
+  let replies, signals, violation = go S.Websocket.session 0 [] [] in
+  (List.rev replies, List.rev signals, !calls, violation)
 
 let test_ws_runs () =
   List.iter (fun v ->
     let name = text (field "name" v) in
     let stream = String.concat "" (List.map (function `String raw -> hex raw | recipe -> recipe_frame recipe) (items (field "frames" v))) in
-    let replies, signals, calls = ws_listen stream (List.map bool (items (field "limiter" v))) in
+    let replies, signals, calls, violation = ws_listen stream (List.map bool (items (field "limiter" v))) in
     Alcotest.(check (list string)) (name ^ " replies") (List.map text (unpack (field "replies" v))) (List.map to_hex replies);
     Alcotest.(check int) (name ^ " limiter") (int (field "limiter_calls" v)) calls;
+    Alcotest.(check (option string)) (name ^ " violation") (text_opt (field "violation" v)) (Option.map violation_name violation);
     check_signals name (field "signals" v) signals)
-    (items (field "runs" (fixture "websocket.json")))
+    (let cases = fixture "websocket.json" in
+     items (field "runs" cases) @ items (field "run_differ" cases))
+
+(* The close code a peer may not send travels with the violation. *)
+let test_ws_close_codes () =
+  List.iter (fun (code, want) ->
+    let body = Printf.sprintf "%c%c" (Char.chr (code lsr 8)) (Char.chr (code land 0xFF)) in
+    match S.Websocket.decode (client_frame ~opcode:0x8 ~fin:true body) 0 with
+    | S.Read.Read (frame, _) ->
+      let got = match snd (S.Websocket.step S.Websocket.session frame) with
+        | Reply_close _ -> None
+        | Violation (Close_code_not_allowed code) -> Some code
+        | Reply_pong _ | Pong_seen | Held | Message _ | Violation _ -> Some (-1) in
+      Alcotest.(check (option int)) (string_of_int code) want got
+    | Short _ | Refused _ | Bad_offset _ -> Alcotest.failf "close %d" code)
+    [ (999, Some 999); (1000, None); (1003, None); (1004, Some 1004); (1006, Some 1006); (1007, None); (1014, None);
+      (1015, Some 1015); (2999, Some 2999); (3000, None); (4999, None); (5000, Some 5000); (65535, Some 65535) ]
 
 (* ---------------------------------------------------------------- MQTT *)
 
@@ -558,7 +593,8 @@ let () =
   Alcotest.run "signal_triggers streams"
     ([ ( "websocket",
          [ Alcotest.test_case "accept" `Quick test_ws_accept; Alcotest.test_case "encode" `Quick test_ws_encode;
-           Alcotest.test_case "decode" `Quick test_ws_decode; Alcotest.test_case "runs" `Quick test_ws_runs ] );
+           Alcotest.test_case "decode" `Quick test_ws_decode; Alcotest.test_case "runs" `Quick test_ws_runs;
+           Alcotest.test_case "close codes" `Quick test_ws_close_codes ] );
        ( "mqtt",
          [ Alcotest.test_case "lengths" `Quick test_mqtt_lengths; Alcotest.test_case "packets" `Quick test_mqtt_packets;
            Alcotest.test_case "offsets" `Quick test_offsets; Alcotest.test_case "topics" `Quick test_mqtt_topics;

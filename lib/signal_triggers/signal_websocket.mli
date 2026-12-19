@@ -33,13 +33,21 @@ val mask : string -> mask option
 (** [None] unless exactly four bytes. Python drew the key with
     [os.urandom(4)] inside [ws_encode_frame]; the caller draws it now. *)
 
-val encode : ?mask:mask -> opcode -> string -> string
+type encode_error =
+  | Lone_continuation
+      (** A continuation with FIN set ends a message this encoder never
+          started: it writes no frame without FIN. *)
+  | Control_payload_too_long  (** A close, ping or pong past 125 bytes (RFC 6455 5.5). *)
+
+val encode : ?mask:mask -> opcode -> string -> (string, encode_error) result
 (** [ws_encode_frame(payload, opcode=..., mask=...)]: one frame with FIN
     set. The length takes 7 bits below 126, 16 bits up to 65,535 and 64
     bits past that. With a mask the mask bit is set, the key follows the
-    length and the payload is XORed with it. Nothing checks that a control
-    frame is short: the listener replied with payloads the decoder had
-    already held to 125 bytes. *)
+    length and the payload is XORed with it.
+
+    Differs from Python on purpose: Python wrote the frames
+    {!encode_error} names, which a peer must refuse. The listener never
+    asked for them; its replies come from {!step}. *)
 
 val max_payload : int
 (** 65,536: the most bytes one frame, and one message put together from
@@ -73,8 +81,9 @@ val decode : string -> int -> (frame, error) Signal_read.t
 val max_frames : int
 (** 256: frames one connection may send ([max_frames_per_connection]). *)
 
-type message =
-  | Text_message of string  (** The bytes, not yet read as UTF-8. *)
+(* Only {!step} makes one, so a text message is always UTF-8. *)
+type message = private
+  | Text_message of string  (** UTF-8 bytes. *)
   | Binary_message of string
 
 type session
@@ -84,26 +93,40 @@ type session
 val session : session
 (** A connection before its first frame. *)
 
+type violation =
+  | Data_inside_message  (** A text or binary frame while a fragmented message is open. *)
+  | Continuation_without_message  (** A continuation when no fragmented message is open. *)
+  | Message_too_long  (** A fragmented message past {!max_payload}. *)
+  | Text_not_utf8  (** A whole text message that is not UTF-8 (RFC 6455 8.1, close code 1007). *)
+  | Close_body_of_one_byte  (** A close body holds a 2-byte code or nothing (RFC 6455 5.5.1). *)
+  | Close_code_not_allowed of int
+      (** A close code a peer may not send: below 1000, 1004 to 1006, 1015
+          to 2999, or past 4999 (RFC 6455 7.4). 1012 to 1014, which IANA
+          registered later, are allowed. *)
+  | Close_reason_not_utf8  (** The text after a close code is not UTF-8. *)
+
 type step =
-  | Reply_close  (** Reply with [encode Close ""] and end the connection. *)
+  | Reply_close of string  (** Send this frame, an empty close, and end the connection. *)
   | Reply_pong of string
       (** A ping. Ask the rate limiter: refused, end the connection;
-          allowed, reply with [encode Pong] of these bytes, the ping's
-          payload. *)
+          allowed, send this frame, a pong of the ping's payload. *)
   | Pong_seen  (** Ask the rate limiter: refused, end the connection. *)
   | Held  (** A fragment, kept until the message's last. *)
   | Message of message
       (** A whole message. Ask the rate limiter: allowed, it is a
           [websocket] signal ({!signal}); refused, it is dropped and the
           connection goes on. *)
-  | Violation
-      (** End the connection: a text or binary frame while a fragmented
-          message is open, a continuation when none is, or a fragmented
-          message past {!max_payload}. *)
+  | Violation of violation  (** End the connection without a reply. *)
 
 val step : session -> frame -> session * step
 (** The listener's handling of one decoded frame. Close, ping and pong
-    are answered even in the middle of a fragmented message. *)
+    are answered even in the middle of a fragmented message.
+
+    Differs from Python on purpose: a text message that is not UTF-8 and
+    a close frame with a one-byte body, a code a peer may not send or a
+    reason that is not UTF-8 end the connection, as RFC 6455 requires.
+    Python made a signal of the text with U+FFFD for each invalid run,
+    and answered any close with a close. *)
 
 val finished : session -> bool
 (** {!max_frames} frames handled: the listener ended the connection once
@@ -112,10 +135,9 @@ val finished : session -> bool
 val signal : peer:string -> message -> Signal_kind.t * (string * Yojson.Safe.t) list
 (** The [websocket] signal for a message from [peer], without
     [trigger_kind] and [observed_at]: [peer], then
-    - for text, the bytes read as UTF-8 with U+FFFD for invalid runs
-      ({!Signal_text.decode_replace}) and stripped of whitespace:
+    - for text, the text stripped of whitespace ({!Signal_text.strip}):
       [format: "json"] and [data] when {!Signal_json.of_string} reads
-      them, else [format: "text"] and [text];
+      it, else [format: "text"] and [text];
     - for binary, [format: "binary"], [hex] and [bytes].
 
     Differs from Python where {!Signal_json.of_string} does: text such as

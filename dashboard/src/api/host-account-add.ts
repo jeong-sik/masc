@@ -51,8 +51,12 @@ export function loadHostAccountModels(integrationId: string, signal?: AbortSigna
   )
 }
 
+/** The code on every refusal of an addition: the route refused before it
+ *  replaced runtime.toml, whatever the status. */
+const ADDITION_NOT_WRITTEN = 'runtime_config_not_written'
+
 /** Posts an addition to [path] and tells the surfaces runtime.toml changed,
- *  or may have when the answer did not come back. */
+ *  or may have when no refusal of the route came back. */
 export async function postAccountAddition(path: string, body: Readonly<Record<string, unknown>>) {
   const epoch = currentSessionEpoch()
   const result = await apiMutate<HostAccountAdded>('POST', path, body, { decode: decodeAdded })
@@ -60,9 +64,9 @@ export async function postAccountAddition(path: string, body: Readonly<Record<st
     if (isEpochCurrent(epoch)) announceRuntimeTomlCommit(result.value)
     return { ...result, outcomeUncertain: false }
   }
-  const { kind, status } = result.error
+  const { kind, status, code } = result.error
   const outcomeUncertain = kind === 'network' || kind === 'timeout' || kind === 'decode'
-    || (status !== null && status >= 500)
+    || (status !== null && status >= 500 && code !== ADDITION_NOT_WRITTEN)
   if (outcomeUncertain && isEpochCurrent(epoch)) announceRuntimeTomlWriteUncertain()
   return { ...result, outcomeUncertain }
 }

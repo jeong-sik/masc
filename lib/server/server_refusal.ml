@@ -289,6 +289,7 @@ module Code = struct
 
   type runtime_config =
     | Runtime_assignment_revision_conflict
+    | Runtime_config_not_written
   [@@deriving enumerate]
 
   type diagnostics =
@@ -624,6 +625,7 @@ module Code = struct
 
   let runtime_config_to_string = function
     | Runtime_assignment_revision_conflict -> "runtime_assignment_revision_conflict"
+    | Runtime_config_not_written -> "runtime_config_not_written"
 
   let diagnostics_to_string = function
     | Invalid_memprof_query -> "invalid_memprof_query"
@@ -932,6 +934,7 @@ module Code = struct
 
   let runtime_config_default_status : runtime_config -> Httpun.Status.t = function
     | Runtime_assignment_revision_conflict -> `Conflict
+    | Runtime_config_not_written -> `Service_unavailable
 
   let diagnostics_default_status : diagnostics -> Httpun.Status.t = function
     | Invalid_memprof_query -> `Bad_request

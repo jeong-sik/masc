@@ -325,7 +325,7 @@ let prepare_addition ~ask ~base_path ~actor body =
 let add state ~actor ~body request reqd =
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   match prepare_addition ~ask:ask_client ~base_path ~actor body with
-  | Error (status, message) -> respond ~status ~request reqd message
+  | Error (status, message) -> Server_setup_account_addition.refuse ~status ~request reqd message
   | Ok (account_home, addition) ->
     Server_setup_account_addition.commit state ~actor ~body ~account_home addition request reqd
 

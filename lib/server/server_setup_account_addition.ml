@@ -11,6 +11,16 @@ let respond ~status ~request reqd message =
   Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
     (Server_refusal.json message) reqd
 
+(* An addition is refused only before runtime.toml is replaced:
+   [Runtime.edit_config_text] fails before its rename, and a refusal raised in
+   the edit stops it before the commit. *)
+let refuse ~status ~request reqd message =
+  Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
+    (Server_refusal.json
+       ~code:(Server_refusal.Code.Runtime_config Server_refusal.Code.Runtime_config_not_written)
+       message)
+    reqd
+
 let setup_error error =
   let status = match error with
     | Setup_actions.Executable_path_unavailable (_ : Runtime_official_cli_install.path_error) ->
@@ -159,10 +169,10 @@ let commit state ~actor ~body ~account_home addition request reqd =
      | exception Refused refusal ->
        let status, message = refusal_answer refusal in
        audit_failure message;
-       respond ~status ~request reqd message
+       refuse ~status ~request reqd message
      | Error message ->
        audit_failure message;
-       respond ~status:`Bad_request ~request reqd message
+       refuse ~status:`Bad_request ~request reqd message
      | Ok receipt ->
        let observation = receipt.Runtime.observation in
        Eio.Cancel.protect (fun () ->
@@ -200,7 +210,7 @@ let add state ~actor ~body request reqd =
     Ok (account_home, addition)
   in
   match prepared with
-  | Error (status, message) -> respond ~status ~request reqd message
+  | Error (status, message) -> refuse ~status ~request reqd message
   | Ok (account_home, addition) -> commit state ~actor ~body ~account_home addition request reqd
 
 module For_testing = struct

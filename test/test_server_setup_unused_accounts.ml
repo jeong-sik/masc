@@ -310,11 +310,22 @@ let test_the_routes_answer_the_operator () =
                 environment to start it in. *)
              check bool "no environment to start a client in" true
                (Option.is_none (Eio_context.get_env_opt ()));
-             check string "checking the unused home" "503" (post check_path (home_body "unused"));
-             check string "a model the catalog does not suggest, before the client is asked" "400"
-               (post add_path (home_body ~models:[ "no-such-model" ] "unused"));
-             check string "adding the unused home" "503"
-               (post add_path (home_body ~models:[ catalog_model ] "unused"));
+             let answer path body =
+               let code, body = request router ~headers:admin_post ~method_:"POST" ~path ~body in
+               code, Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "code" |> to_string_option)
+             in
+             (* A refused addition wrote nothing, so it says so whatever its
+                status; a check writes nothing at all and says nothing. *)
+             let not_written = Some "runtime_config_not_written" in
+             check (pair string (option string)) "checking the unused home" ("503", None)
+               (answer check_path (home_body "unused"));
+             check (pair string (option string))
+               "a model the catalog does not suggest, before the client is asked" ("400", not_written)
+               (answer add_path (home_body ~models:[ "no-such-model" ] "unused"));
+             check (pair string (option string)) "adding the unused home" ("503", not_written)
+               (answer add_path (home_body ~models:[ catalog_model ] "unused"));
+             check (pair string (option string)) "a login's addition without its models" ("400", not_written)
+               (answer "/api/v1/setup/host-accounts/add" {|{"login_id":"no-such-login"}|});
              check bool "the declared home stays" true (Sys.file_exists declared);
              check bool "the unused home stays" true (Sys.file_exists unused)))))
 

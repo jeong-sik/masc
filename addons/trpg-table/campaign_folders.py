@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-from campaigns import Empty, Finish, Open, Over, Play, Playing, Request, State, next_number
+from campaigns import Empty, Finish, Open, Over, Picture, Play, Playing, Request, State, next_number
 from endings import Ending
-from events import CampaignOpened, Ended, Event
+from events import CampaignOpened, Ended, Event, PictureDrawn, PictureRefused
 from records import LogError
 from events import Step
 from table import FOLDER, Log, Table, advance
@@ -25,10 +25,13 @@ NUMBER = re.compile(r"[1-9][0-9]*")
 
 def request_of(events: tuple[Event, ...]) -> Request:
     """What a write asks of the campaigns, by the events it holds: it opens a
-    campaign, ends one, or plays one. A write that opens and ends at once is
-    two steps; open is the one asked here, and the fold takes the end."""
+    campaign, ends one, plays one, or brings the pictures of its scenes. A
+    write that opens and ends at once is two steps; open is the one asked
+    here, and the fold takes the end."""
     if events and isinstance(events[0], CampaignOpened):
         return Open()
+    if events and all(isinstance(event, PictureDrawn | PictureRefused) for event in events):
+        return Picture()
     ended = next((event for event in events if isinstance(event, Ended)), None)
     return Play() if ended is None else Finish(ended.ending)
 

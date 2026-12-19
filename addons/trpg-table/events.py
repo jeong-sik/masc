@@ -10,6 +10,7 @@ from typing import TypeAlias, assert_never
 
 from designs import ProposalId, proposal_id_of
 from endings import Ending, Then, ending_of_json, ending_to_json, then_of
+from pictures import Shape, logged_picture, picture_to_json
 from records import LogError
 from rules import Abilities, Character, Check, Ruleset
 from rulesets import ruleset_of, ruleset_to_json
@@ -203,6 +204,46 @@ class DesignApplied:
 
 
 @dataclass(frozen=True, slots=True)
+class PicturesChosen:
+    """The campaign draws a picture of each scene and of its epilogue. It is
+    written with the open, after the campaign opens and the design it opened
+    from, and nowhere else. A campaign without it draws nothing."""
+
+
+@dataclass(frozen=True, slots=True)
+class PictureRequested:
+    """The worker asked the host for the picture of the scene of `round_no`,
+    or of the epilogue told in that round. It is written with that scene."""
+
+    request_id: str
+    round_no: int
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
+class PictureDrawn:
+    """The picture asked by `request_id`, as the model drew it. It answers
+    the oldest picture still open, and may come after the campaign ended."""
+
+    request_id: str
+    round_no: int
+    shapes: tuple[Shape, ...]
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
+class PictureRefused:
+    """The picture asked by `request_id` was not drawn, and why: the host
+    could not bring one, or the worker could not keep what came. It is never
+    asked again."""
+
+    request_id: str
+    round_no: int
+    reason: str
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
 class ThenSet:
     """The operator changed what follows the campaign once it ends."""
 
@@ -235,11 +276,15 @@ class Kind(StrEnum):
     SEAT_JOINED = "seat_joined"
     THEN_SET = "then_set"
     ENDED = "ended"
+    PICTURES_CHOSEN = "pictures_chosen"
+    PICTURE_REQUESTED = "picture_requested"
+    PICTURE_DRAWN = "picture_drawn"
+    PICTURE_REFUSED = "picture_refused"
 
 
 Event = (CampaignOpened | DesignApplied | NarrationRequested | SceneNarrated | Epilogue | NarrationRefused | DecisionAsked
          | DecisionAnswered | DecisionWritten | Declared | OperatorAsked | OperatorAnswered | RoundClosed
-         | SeatJoined | ThenSet | Ended)
+         | SeatJoined | ThenSet | Ended | PicturesChosen | PictureRequested | PictureDrawn | PictureRefused)
 
 
 def check_to_json(roll: Check) -> dict[str, object]:
@@ -359,6 +404,17 @@ def event_to_json(event: Event) -> dict[str, object]:
             return {"kind": Kind.THEN_SET.value, "then": event.then.value, "at": event.at}
         case Ended():
             return {"kind": Kind.ENDED.value, **ending_to_json(event.ending), "at": event.at}
+        case PicturesChosen():
+            return {"kind": Kind.PICTURES_CHOSEN.value}
+        case PictureRequested():
+            return {"kind": Kind.PICTURE_REQUESTED.value, "request_id": event.request_id, "round_no": event.round_no,
+                    "at": event.at}
+        case PictureDrawn():
+            return {"kind": Kind.PICTURE_DRAWN.value, "request_id": event.request_id, "round_no": event.round_no,
+                    "picture": picture_to_json(event.shapes), "at": event.at}
+        case PictureRefused():
+            return {"kind": Kind.PICTURE_REFUSED.value, "request_id": event.request_id, "round_no": event.round_no,
+                    "reason": event.reason, "at": event.at}
         case _:
             assert_never(event)
 
@@ -455,6 +511,21 @@ def event_of_json(value: object) -> Event:
             return ThenSet(then_of(fields["then"], "then"), real(fields["at"], "at"))
         case Kind.ENDED:
             return Ended(ending_of_json(fields, ("kind", "at"), kind.value), real(fields["at"], "at"))
+        case Kind.PICTURES_CHOSEN:
+            keys(fields, ("kind",), kind.value)
+            return PicturesChosen()
+        case Kind.PICTURE_REQUESTED:
+            keys(fields, ("kind", "request_id", "round_no", "at"), kind.value)
+            return PictureRequested(text(fields["request_id"], "request_id"), integer(fields["round_no"], "round_no"),
+                                    real(fields["at"], "at"))
+        case Kind.PICTURE_DRAWN:
+            keys(fields, ("kind", "request_id", "round_no", "picture", "at"), kind.value)
+            return PictureDrawn(text(fields["request_id"], "request_id"), integer(fields["round_no"], "round_no"),
+                                logged_picture(fields["picture"]), real(fields["at"], "at"))
+        case Kind.PICTURE_REFUSED:
+            keys(fields, ("kind", "request_id", "round_no", "reason", "at"), kind.value)
+            return PictureRefused(text(fields["request_id"], "request_id"), integer(fields["round_no"], "round_no"),
+                                  text(fields["reason"], "reason"), real(fields["at"], "at"))
         case None:
             raise LogError(f"an event has no kind {fields.get('kind')!r}")
         case _:

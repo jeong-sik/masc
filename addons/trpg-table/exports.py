@@ -36,6 +36,9 @@ THEN: dict[str, object] = {"type": "string", "enum": list(Then),
 LANGUAGE: dict[str, object] = {**TEXT, "description": "The language every scene is written in, such as ko"}
 THEME: dict[str, object] = {"type": "string", "enum": list(THEMES),
                             "description": f"The look the screen takes. {DEFAULT_THEME} when left out"}
+PICTURES: dict[str, object] = {"type": "boolean",
+                               "description": "true draws a picture of each scene and of the epilogue beside its "
+                                              "text, with the model the operator set for pictures. false when left out"}
 # A campaign keeps the ruleset it opened with, so naming the package's rulesets here only
 # says which a new campaign may open with.
 RULESET: dict[str, object] = {"type": "string", "enum": list(RULESETS),
@@ -97,7 +100,7 @@ TOOLS = [
                 "proposal: give `design`, its id, and none of those three, which come from the proposal. Either "
                 "way `then` is what follows once the campaign ends and `theme` the look of the screen.",
           _closed({"premise": PREMISE, "goal": GOAL, "design": PROPOSAL, "then": THEN, "language": LANGUAGE,
-                   "theme": THEME, "ruleset": RULESET},
+                   "theme": THEME, "ruleset": RULESET, "pictures": PICTURES},
                   ("language",)),
           False),
     _tool(DESIGN, "Propose the premise, goal and difficulty of the campaign that opens next. The difficulty "

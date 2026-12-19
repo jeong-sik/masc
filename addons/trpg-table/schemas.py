@@ -10,7 +10,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Iterable, Mapping, cast
 
-from exports import (ABILITY, GOAL, INTENT, LANGUAGE, OPTION, PREMISE, PROPOSAL, RULESET, TEXT, THEME, THEN,
+from exports import (ABILITY, GOAL, INTENT, LANGUAGE, OPTION, PICTURES, PREMISE, PROPOSAL, RULESET, TEXT, THEME, THEN,
                      TOOLS as EXPORTED)
 from protocol import OUTPUT_SCHEMA
 
@@ -84,7 +84,7 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
                      "and the ruleset. A party that names no character leaves the seats to whoever declares first. "
                      "One operator's seat at most",
         {"premise": PREMISE, "goal": GOAL, "design": PROPOSAL, "then": THEN, "language": LANGUAGE, "theme": THEME,
-         "ruleset": RULESET, "party": {"type": "array", "items": PARTY_MEMBER}},
+         "ruleset": RULESET, "pictures": PICTURES, "party": {"type": "array", "items": PARTY_MEMBER}},
         ["language", "party"]),
     Action.DECLARE: action_kind(
         Action.DECLARE, "One seat takes one of the scene's options this round; the table rolls the dice",

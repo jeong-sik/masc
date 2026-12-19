@@ -26,7 +26,7 @@ from endings import Broken, Cause, PartyDown, StoppedByOperator  # noqa: E402
 from table import Table  # noqa: E402
 from trpg_table_scenes import DOOR, EPILOGUE, LOCK, written  # noqa: E402
 
-PROMPTS = Prompts("You are the game master.")
+PROMPTS = Prompts("You are the game master.", "Draw the scene.")
 SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)

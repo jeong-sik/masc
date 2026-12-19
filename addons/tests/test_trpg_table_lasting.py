@@ -22,6 +22,7 @@ from endings import (Broken, Cause, GoalMet, GoalMissed, PartyDown, StoppedByOpe
                      ending_of_json)
 from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
 from narrate import Fits  # noqa: E402
+from pictures import Ellipse, Line, Polygon, Polyline, Rect  # noqa: E402
 from projection import CHARACTERS, DECLARATIONS, SCENES, TABLE, rows  # noqa: E402
 from records import LogError  # noqa: E402
 from rules import Abilities, Check, Dice, Member, character  # noqa: E402
@@ -29,7 +30,7 @@ from rulesets import RULESETS  # noqa: E402
 from table import Log, Table, fold  # noqa: E402
 from trpg_table_scenes import DOOR, LOCK, scene, written  # noqa: E402
 
-PROMPTS = Prompts("You are the game master.")
+PROMPTS = Prompts("You are the game master.", "Draw the scene.")
 BASIC = RULESETS["basic"]
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
@@ -343,7 +344,14 @@ class Codec(unittest.TestCase):
                 *(e.Ended(ending, 12.0) for ending in (
                     GoalMet(), GoalMissed(), PartyDown(), StoppedByOperator(),
                     *(Broken(cause) for cause in Cause))),
-                e.DesignApplied(ProposalId(4, 2))]
+                e.DesignApplied(ProposalId(4, 2)),
+                e.PicturesChosen(),
+                e.PictureRequested("draw-c-1-1", 1, 3.0),
+                e.PictureDrawn("draw-c-1-1", 1, (Rect(0, 0, 160, 60, "#0b1a2e"), Ellipse(130, 22, 8, 8, "#f4e9b0"),
+                                                 Polygon(((20, 89), (60, 40), (100, 89)), "#3a3a46"),
+                                                 Polyline(((0, 70), (159, 75)), "#ffffff"), Line(1, 2, 3, 4, "#000000")),
+                               3.5),
+                e.PictureRefused("draw-c-1-2", 2, "the host answered timed out", 12.5)]
 
     def test_every_fact_reads_back_as_it_was_written(self):
         for fact in self.facts():

@@ -27,7 +27,7 @@ from rulesets import RULESETS  # noqa: E402
 from table import fold  # noqa: E402
 import trpg_table_scenes as scenes  # noqa: E402
 
-PROMPTS = Prompts("You are the game master.")
+PROMPTS = Prompts("You are the game master.", "Draw the scene.")
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 # Choices that cost no hit points, so no seat falls in a long campaign.

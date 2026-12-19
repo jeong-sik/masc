@@ -59,7 +59,7 @@ def ranges(ruleset_dc: Range, gain: Range, hp_delta: Range, danger: Range) -> tu
 
 def opened(state: Path) -> tuple[Flow, Table]:
     """A table of one Keeper at its first scene."""
-    flow = Flow(Campaigns(state), Prompts("You are the game master."), lambda _request: True, lambda _lines: None)
+    flow = Flow(Campaigns(state), Prompts("You are the game master.", "Draw the scene."), lambda _request: True, lambda _lines: None)
     outcome = flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (Member("brin", "브린", False, SCORES),), 1.0)
     assert not isinstance(outcome, Refused), outcome
     flow.write(outcome)
@@ -74,8 +74,8 @@ class Bounds(unittest.TestCase):
 
     def test_the_bounds_are_those_of_the_file_the_host_checks_the_answer_against(self):
         manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["world"]["exact_outputs"],
-                         {OUTPUT: {"schema": SCHEMA.relative_to(PACKAGE).as_posix(), "request_schema": True}})
+        self.assertEqual(manifest["world"]["exact_outputs"][OUTPUT],
+                         {"schema": SCHEMA.relative_to(PACKAGE).as_posix(), "request_schema": True})
         self.assertEqual(bounds_of(self.schema), BOUNDS)
         self.assertEqual([held(self.schema, *at)["title"] for at in (SCENE_AT, EPILOGUE_AT)], [SCENE, EPILOGUE])
         self.assertEqual((BOUNDS.scene, BOUNDS.epilogue), (("narration", "situation", "options"),

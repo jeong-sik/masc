@@ -31,12 +31,14 @@ sys.path.insert(0, str(HERE.parent))
 
 from action_input import party_of_json, sit_of_json  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
+import draws  # noqa: E402
 from designs import Design, DesignLogError, Designs, ProposalId, proposal_id_of, step as design_step  # noqa: E402
 from endings import ESCAPES, Then, ending_to_json  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused, Unfit, ending  # noqa: E402
 from frames import Frames  # noqa: E402
 from narrate import template_of  # noqa: E402
+from pictures import schema_file_problem  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
 from projection import WIDEST_TIME, campaign_rows, design_rows, rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
@@ -183,6 +185,15 @@ def design_of_open(fields: dict[str, object]) -> ProposalId | None:
     return None
 
 
+def pictures_of(fields: dict[str, object]) -> bool:
+    """Whether a campaign draws its scenes. One that says nothing draws none."""
+    if "pictures" not in fields:
+        return False
+    if not isinstance(fields["pictures"], bool):
+        raise InvalidInput("pictures is true or false")
+    return fields["pictures"]
+
+
 def ruleset_of(fields: dict[str, object]) -> str:
     """The ruleset a campaign is opened with. One that names none is played by
     the package's default one."""
@@ -301,10 +312,11 @@ class Worker:
                     if design is None:
                         outcome = self.flow.open(request_id, string(fields["premise"], "premise"),
                                                  string(fields["goal"], "goal"), then_of(fields), language, party,
-                                                 time.time(), theme_of(fields), ruleset_of(fields))
+                                                 time.time(), theme_of(fields), ruleset_of(fields),
+                                                 pictures_of(fields))
                     else:
                         outcome = self.flow.open_designed(request_id, design, then_of(fields), language, party,
-                                                          time.time(), theme_of(fields))
+                                                          time.time(), theme_of(fields), pictures_of(fields))
                 case Action.DECLARE:
                     outcome = self.flow.declare(string(fields["seat"], "seat"), integer(fields["option"], "option"),
                                                 string(fields["intent"], "intent"), time.time())
@@ -458,10 +470,10 @@ class Worker:
                 if design is None:
                     premise, goal = string(fields["premise"], "premise"), string(fields["goal"], "goal")
                     outcome = self.flow.open(asked(f"{premise}\n{goal}"), premise, goal, then_of(fields), language, (),
-                                             now, theme_of(fields), ruleset_of(fields))
+                                             now, theme_of(fields), ruleset_of(fields), pictures_of(fields))
                 else:
                     outcome = self.flow.open_designed(asked(f"design {design}"), design, then_of(fields), language,
-                                                      (), now, theme_of(fields))
+                                                      (), now, theme_of(fields), pictures_of(fields))
             case exports.TABLE:
                 arguments_of(exports.TABLE, arguments)
                 table, _, added = self.served((), self.flow.designs_now(), self.screen())
@@ -590,7 +602,11 @@ def main() -> None:
     frames.refresh()
     watch = Watch(frames, options.screen_port, time.time)
     watch.start()
-    prompts = Prompts(template_of((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")))
+    problem = schema_file_problem()
+    if problem is not None:
+        raise LogError(problem)
+    prompts = Prompts(template_of((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
+                      draws.prompt_of((HERE / "prompts" / "draw.md").read_text(encoding="utf-8")))
     worker = Worker(options.state_dir, prompts, cast(int, resources["max_reply_bytes"]), watch.observed)
     for line in sys.stdin.buffer:
         request_id = None

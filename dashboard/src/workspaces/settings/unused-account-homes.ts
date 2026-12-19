@@ -52,9 +52,11 @@ const stamp = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle:
 // and the folder id, shown whole in the opened row, gives way instead.
 const CLIENT_NAME_STYLE = { flex: 'none' } as const
 
-// A short answer ends the folder's line and never wraps; a failure carries
-// the server's sentence, so it takes a line of its own in the opened row.
-const badgeStyle = { fontSize: 'var(--fs-11)', whiteSpace: 'nowrap', flexShrink: 0 } as const
+// The check's answer ends the folder's line and never wraps, so a closed row
+// still says whether it was checked; a phone hides the account line, and the
+// auto margin keeps the answer at the end. A failure's sentence from the
+// server takes a line of its own in the opened row.
+const badgeStyle = { fontSize: 'var(--fs-11)', whiteSpace: 'nowrap', flexShrink: 0, marginLeft: 'auto' } as const
 
 function checkBadge(check: Check | undefined) {
   if (check === undefined) return null
@@ -64,7 +66,7 @@ function checkBadge(check: Check | undefined) {
       return check.authenticated
         ? html`<span className="mono" style=${{ ...badgeStyle, color: 'var(--ok-fg)' }}>로그인됨</span>`
         : html`<span className="mono" style=${{ ...badgeStyle, color: 'var(--fg-3)' }}>로그인 안 됨</span>`
-    case 'failed': return null
+    case 'failed': return html`<span className="mono" style=${{ ...badgeStyle, color: 'var(--err-fg)' }}>확인 실패</span>`
   }
 }
 
@@ -244,6 +246,8 @@ export function UnusedAccountHomes({ revision, pendingLoginId, onChanged }: Unus
               const key = keyOf(home)
               const busy = removing.has(key) || addition?.saving === true
               const account = formatAccountEmailEntry(home.account)
+              // Each button names its folder, as the provider rows' buttons do.
+              const named = (action: string) => `${action} · ${clientLabel(home.client)} (${home.accountId})`
               return html`
                 <li key=${key}>
                   <details className="set-provider-row" data-testid=${`unused-account-home-${key}`}>
@@ -268,16 +272,17 @@ export function UnusedAccountHomes({ revision, pendingLoginId, onChanged }: Unus
                               ${home.client === 'claude' ? '폴더만 지웁니다. Claude Code 키체인 항목은 남습니다.' : '폴더를 지웁니다.'}
                             </span>
                             <button type="button" className="btn-primary ap-danger-solid" data-testid="unused-account-home-remove-go"
-                              disabled=${busy} onClick=${() => void remove(home)}>정말 삭제</button>
-                            <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => setConfirming(null)}>취소</button>
+                              aria-label=${named('정말 삭제')} disabled=${busy} onClick=${() => void remove(home)}>정말 삭제</button>
+                            <button type="button" className="btn-ghost" aria-label=${named('삭제 취소')}
+                              disabled=${busy} onClick=${() => setConfirming(null)}>취소</button>
                           `
                           : html`
-                            <button type="button" className="btn-ghost" data-testid="unused-account-home-check"
+                            <button type="button" className="btn-ghost" data-testid="unused-account-home-check" aria-label=${named('상태 확인')}
                               disabled=${busy || checks.get(key)?.kind === 'checking'} onClick=${() => void check(home)}>상태 확인</button>
-                            <button type="button" className="btn-ghost" data-testid="unused-account-home-add"
+                            <button type="button" className="btn-ghost" data-testid="unused-account-home-add" aria-label=${named('추가')}
                               disabled=${busy || home.integrationId === null} title=${home.integrationId === null ? '이 클라이언트의 설정 행이 없습니다.' : undefined}
                               onClick=${() => startAddition(home)}>추가</button>
-                            <button type="button" className="btn-ghost" data-testid="unused-account-home-remove"
+                            <button type="button" className="btn-ghost" data-testid="unused-account-home-remove" aria-label=${named('삭제')}
                               disabled=${busy} onClick=${() => setConfirming(key)}>삭제</button>
                           `}
                       </div>

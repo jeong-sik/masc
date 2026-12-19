@@ -141,6 +141,31 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
     expect(claude.textContent).not.toContain('로그인 안 됨')
   })
 
+  it("says each folder's client, id, account and check answer on its closed line", async () => {
+    serve(() => [codexHome, claudeHome], {
+      [`${UNUSED}/check`]: () => jsonResponse({ error: 'The official client gave no answer about this home.' }, 503),
+    })
+    mount()
+    const codex = await vi.waitFor(() => {
+      const found = row(container, 'codex/codex-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    const summary = codex.querySelector('summary')!
+    expect(codex.tagName).toBe('DETAILS')
+    expect((codex as HTMLDetailsElement).open).toBe(false)
+    expect(summary.querySelector('.set-provider-name')?.textContent).toBe('Codex')
+    expect(summary.querySelector('.set-provider-id')?.textContent).toBe('codex-login-1')
+    expect(summary.querySelector('.set-provider-account')?.textContent).toBe('codex@example.com · pro')
+    expect(summary.querySelector('button')).toBeNull()
+    expect(button(codex, 'unused-account-home-remove')!.getAttribute('aria-label')).toBe('삭제 · Codex (codex-login-1)')
+
+    button(codex, 'unused-account-home-check')!.click()
+    // A failed check still marks the closed line, apart from a folder never checked.
+    await vi.waitFor(() => expect(summary.textContent).toContain('확인 실패'))
+    expect(row(container, 'claude/claude-login-1')!.querySelector('summary')!.textContent).not.toContain('확인 실패')
+  })
+
   it('adds a folder with the models chosen, then reads the list again', async () => {
     let homes: readonly unknown[] = [codexHome]
     const server = serve(() => homes, {

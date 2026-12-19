@@ -152,17 +152,20 @@ let window_first_slot ~now =
   slot_start now - ((slots_per_window - 1) * slot_seconds)
 ;;
 
-let turns_in_window ~now (pulse : pulse) =
+let count_in_window ~now count (pulse : pulse) =
   let current_slot = slot_start now in
   let window_start = window_first_slot ~now in
   List.fold_left
     (fun total (slot : slot) ->
       if slot.starts_at >= window_start && slot.starts_at <= current_slot
-      then total + slot.tally.ok + slot.tally.failed
+      then total + count slot.tally
       else total)
     0
     pulse.slots
 ;;
+
+let turns_in_window ~now pulse = count_in_window ~now (fun tally -> tally.ok + tally.failed) pulse
+let failed_in_window ~now pulse = count_in_window ~now (fun tally -> tally.failed) pulse
 
 let slot_to_json { starts_at; tally = { ok; rested; failed }; causes } =
   let { scheduled; reacted; chat; own; unknown } = causes in

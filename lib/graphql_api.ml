@@ -14934,6 +14934,7 @@ type keeper_failed_turns_answer = {
   failed_turns_rows : Keeper_failed_turns.row list;  (** Newest first. *)
   failed_turns_unreadable_rows : int;
   failed_turns_without_cause : int;
+  failed_turns_pulse_failed : int;
   failed_turns_known_since : (string * float) list;
   failed_turns_hidden_keepers : int;
 }
@@ -14972,6 +14973,10 @@ let keeper_failed_turns_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ a -> a.failed_turns_without_cause)
+      ; Schema.field "pulseFailedTurns"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ a -> a.failed_turns_pulse_failed)
       ; Schema.field "knownSince"
           ~typ:
             (Schema.non_null
@@ -14985,7 +14990,10 @@ let keeper_failed_turns_typ =
       ]
 
 (* The requested Keepers the caller may read are read; the rest are counted
-   in [hiddenKeepers], not dropped in silence. A decision log that exists but
+   in [hiddenKeepers], not dropped in silence. [pulseFailedTurns] is what the
+   live Pulse counts as failed for the same Keepers, window and [now], so the
+   rows and the counts compare with it at one moment; a Keeper with no pulse
+   adds nothing, as its chip shows nothing. A decision log that exists but
    cannot be read fails the answer and names its Keeper: its failed turns are
    unknown, and an answer without them would read as fewer failures. *)
 let read_keeper_failed_turns (live : live_ctx) keepers =
@@ -15043,6 +15051,17 @@ let read_keeper_failed_turns (live : live_ctx) keepers =
                   failed_turns_without_cause =
                     sum (fun (r : Keeper_failed_turns.reading) ->
                         r.failed_rows_without_cause);
+                  failed_turns_pulse_failed =
+                    List.fold_left
+                      (fun total (keeper_name, _) ->
+                        match
+                          Keeper_turn_pulse.get
+                            ~base_path:live.workspace_config.base_path ~keeper_name
+                        with
+                        | Some pulse ->
+                            total + Keeper_turn_pulse.failed_in_window ~now pulse
+                        | None -> total)
+                      0 read;
                   failed_turns_known_since =
                     List.map
                       (fun (keeper, (r : Keeper_failed_turns.reading)) ->

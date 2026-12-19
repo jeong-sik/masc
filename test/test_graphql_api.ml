@@ -10761,13 +10761,25 @@ let test_keeper_failed_turns_reads_causes_from_decision_logs () =
     ; row ~outcome:"error" ~cause:"timed_out" 3600.
     ];
   write (log "beta") [ row ~outcome:"error" ~cause:"network" 30. ];
+  (* The live Pulse of alpha counts two failures; gamma's, hidden from the
+     caller, is not added. *)
+  List.iter
+    (fun (keeper_name, outcome) ->
+      Masc.Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name
+        ~at:(now -. 10.) outcome)
+    [ ("alpha", Masc.Keeper_turn_pulse.Turn_failed)
+    ; ("alpha", Masc.Keeper_turn_pulse.Turn_failed)
+    ; ("alpha", Masc.Keeper_turn_pulse.Turn_ok)
+    ; ("gamma", Masc.Keeper_turn_pulse.Turn_failed)
+    ];
   let response =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~reads_keeper:(fun keeper -> keeper <> "gamma")
       ~query:
         "{ keeperFailedTurns(keepers: [\"alpha\", \"beta\", \"gamma\", \"alpha\"]) \
          { windowStart turns { keeper traceId turnId cause executedRuntimeId error } \
-         unreadableRows failedRowsWithoutCause knownSince { keeper knownSince } \
+         unreadableRows failedRowsWithoutCause pulseFailedTurns \
+         knownSince { keeper knownSince } \
          hiddenKeepers } }"
       ()
   in
@@ -10799,6 +10811,8 @@ let test_keeper_failed_turns_reads_causes_from_decision_logs () =
     (answer |> member "unreadableRows" |> to_int);
   Alcotest.(check int) "failed rows without a cause or with one this build does not know" 2
     (answer |> member "failedRowsWithoutCause" |> to_int);
+  Alcotest.(check int) "the live Pulse failures of the Keepers read, at the same moment" 2
+    (answer |> member "pulseFailedTurns" |> to_int);
   Alcotest.(check int) "gamma is counted, not left out" 1
     (answer |> member "hiddenKeepers" |> to_int);
   let window_start = answer |> member "windowStart" |> to_number in

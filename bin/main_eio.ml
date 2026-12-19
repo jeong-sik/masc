@@ -2655,6 +2655,16 @@ let keeper_lifecycle_post ~action ~base_path ~host ~port ~keeper_name
         (match action with `Up -> "up" | `Boot -> "boot")
     in
     let body = Yojson.Safe.to_string declaration in
+    (* The wait below has no fixed end, so say what it is waiting for. Setup
+       draws its own progress for the boot and gets no extra line. *)
+    (match action with
+     | `Up ->
+       prerr_endline
+         (Printf.sprintf
+            "Waiting for the server to start %s. A remote_ssh keeper waits \
+             while the server checks its endpoint."
+            keeper_name)
+     | `Boot -> ());
     let outcome =
       Eio_main.run (fun env ->
         Eio.Switch.run (fun sw ->
@@ -2662,18 +2672,18 @@ let keeper_lifecycle_post ~action ~base_path ~host ~port ~keeper_name
           Eio_context.set_switch sw;
           Eio_context.set_net (Eio.Stdenv.net env);
           Eio_context.set_clock (Eio.Stdenv.clock env);
-          (* The same deadline the TUI's own create already runs under; this
-             command does not invent a second one. *)
+          (* The server answers an up or a boot only when the work ends: once
+             the keepalive lane is running, after the sandbox preflight. A
+             remote_ssh preflight alone runs one ssh command per check, each
+             under the endpoint's own timeout, and took 13s against a live
+             endpoint. A fixed request window shorter than that work reports
+             a keeper that was created as a failure, so this request waits
+             for the answer, as the TUI's [Until_answer] posts do. A server
+             that cannot be reached still fails at connect, as before. *)
           Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
             let clock = Eio.Stdenv.clock env in
             let post_with headers =
-              Masc_http_client.post_sync
-                ~clock
-                ~timeout_sec:Masc_http_client.default_request_timeout_sec
-                ~url
-                ~headers
-                ~body
-                ()
+              Masc_http_client.post_sync ~clock ~url ~headers ~body ()
             in
             match
               Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path
@@ -2760,7 +2770,9 @@ let keeper_create_cmd =
         "Sends one create-or-update declaration to a local running server at \
          --host/--port. The keeper starts immediately: the server boots it \
          inside the same call, and a create answers only once its keepalive \
-         lane is running."
+         lane is running. This command waits for that answer: a remote_ssh \
+         keeper can take longer than a usual request while the server checks \
+         its endpoint."
     ; `P
         "--host must be a loopback address (127.0.0.1, localhost, or ::1). \
          --base-path selects the workspace whose local-operator Admin credential \

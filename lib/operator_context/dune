@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+; The operator's situation that a Keeper reads: the named places file and
+; where a reported position stands against it.
+; docs/rfc/RFC-a-keeper-reads-the-operator-situation-from-dashboard-devices.md
+(library
+ (name masc_operator_context)
+ (public_name masc.operator_context)
+ (wrapped false)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries digestif otoml masc.otoml_strings unix masc.fs_compat masc.masc_log))

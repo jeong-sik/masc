@@ -3279,6 +3279,7 @@
 (include stanzas/test_provider_rest_announce.inc)
 (include stanzas/test_runtime_alerts.inc)
 (include stanzas/test_operator_waiting.inc)
+(include stanzas/test_operator_context_places.inc)
 
 (include stanzas/test_turn_preview_announce.inc)
 (include stanzas/test_verification_request_announce.inc)

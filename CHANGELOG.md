@@ -808,6 +808,7 @@
   with a NUL, which Python wrote and then read back as other text, and
   writes `Nil` as the `N` tag, which Python refused (#60853).
 - Tests only: three cases of the Keeper identity document reader suite (`test/test_keeper_identity_resource.ml`) now expect what the reader actually returns; no behavior change (#60858).
+- Tests only: a dashboard case (`dashboard/src/workspaces/keepers/tool-result-pagination.test.ts`) checks that the chat card keeps the pages it already shows when the stored original disappears mid-read; no behavior change (#60898).
 - Operator context stage 1a: read and write `places.toml` (named places, replaced whole as a 0600 file) and judge a position inside, overlapping or outside each place; no caller yet (#60768).
 - Operator context stage 1b: typed signal values, browser spellings, and the in-memory table of open dashboard tabs with per-tab report numbers, connection and viewing; no caller yet (#60769).
 - Operator context stage 1c: `operator_context.json` keeps each registered device's last value per signal with no coordinates, and takes a report only inside the file's turn after the caller's number check; no caller yet (#60770).

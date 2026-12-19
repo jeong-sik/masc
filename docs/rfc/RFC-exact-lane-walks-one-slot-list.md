@@ -110,9 +110,8 @@ slots = [
 
 | id 가 가리키는 것 | 처리 |
 |---|---|
-| 출력 스키마를 받는 공식 클라이언트 runtime(Claude Code, Codex, Antigravity CLI) | CLI slot |
+| 공식 클라이언트 runtime(Claude Code, Codex, ACP host) | CLI slot. ACP host 는 출력 스키마를 받는 통로가 없다. 스키마 안내문을 프롬프트 끝에 붙이고 답의 JSON 을 엄격하게 읽는다(Q11) |
 | Agent Core runtime(Messages, Chat Completions, Ollama, Gemini, Vertex) | HTTP slot. 기한 설정이 빠졌으면 지금처럼 degraded 로 보인다 |
-| 출력 스키마 경로가 없는 runtime(ACP driver: Muse Code, Mistral Vibe, Kimi Code, Antigravity) | 로드 오류 |
 | 선언은 됐지만 꺼진 binding·provider | 받지 않고 `dropped` 로 보인다. 사유는 "disabled" (Q5) |
 | 아무것도 가리키지 않음, 기본 catalog | 로드 오류 (Q4) |
 | 아무것도 가리키지 않음, `AGENT_CORE_MODEL_CATALOG` 교체 catalog | HTTP target 으로 본다. publish 때 registry 가 받거나 `dropped` 로 뺀다 |
@@ -276,7 +275,7 @@ standalone lane projection 은 schema 를 `masc.standalone_llm_lanes.v3` 로 올
 - `declared_slots` 를 `{ id, kind: "http" | "cli", admitted }` 의 목록으로 바꾼다.
 - `dropped_slots` 는 남긴다. CLI slot 도 들어갈 수 있다(꺼진 binding).
 - `selected_slots`(slot 별 run 수)와 `runs_without_slot` 은 slot id 로 세므로 그대로 둔다.
-- `/api/v1/runtime/resolved` 의 `exact_slot_group`(`"slots" | "cli_slots" | null`)은 `exact_slot_kind`(`"http" | "cli" | null`)로 바꾼다. `null` 은 출력 스키마 경로가 없는 runtime 이다.
+- `/api/v1/runtime/resolved` 의 `exact_slot_group`(`"slots" | "cli_slots" | null`)은 `exact_slot_kind`(`"http" | "cli"`)로 바꾼다. 모든 runtime 이 둘 중 하나다(Q11).
 
 TUI 와 대시보드는 목록 하나를 그린다.
 - 줄마다 `[HTTP]` 또는 `[CLI]` 를 붙인다.
@@ -359,6 +358,10 @@ verifier 는 agent_core flow 가 아니라 도구 호출(`report_review_verdict`
   - 쉬는 slot 은 자리가 비어 있어도 쉬지 않는 slot 의 자리를 먼저 기다린다. 쉬지 않는 slot 이 이 걸음에 남지 않았을 때만 불러 본다. 풀렸는지 보는 시험이다.
   - 횟수 상한이나 cooldown 은 두지 않는다. provider 가 시각을 말하지 않았으니 불러 봐야 풀렸는지 안다.
   - 대가: 쉬지 않는 slot 이 모두 바쁘면 걸음이 그 자리를 기다린다. 쉬는 slot 이 그새 풀렸어도 이 걸음에서는 늦게 부른다.
+- **Q11. ACP host 를 `slots` 에 적으면?** — 정함(사용자, 2026-12-19). 지금처럼 CLI slot 으로 받는다.
+  - 09-28 판은 출력 스키마 통로가 없다는 이유로 로드 오류로 정했다. 그 뒤 코드는 ACP 를 `cli_slots` 에 받아 왔다. 스키마 안내문을 프롬프트에 붙이고 답을 엄격하게 읽는다.
+  - hard cut 은 형식만 바꾼다. 받는 규칙은 바꾸지 않는다.
+  - 대가: 스키마를 강제하지 못한다. 형식이 틀린 답은 그 slot 의 실패가 되고 다음 slot 으로 넘어간다.
 
 ## 7. 다루지 않는 것
 

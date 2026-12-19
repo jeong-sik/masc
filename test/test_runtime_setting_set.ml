@@ -466,6 +466,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "transport.rate_limit_entry_max_age_sec", "300.1234567"
         ; "transport.rate_limit_full_entry_max_age_sec", "30.1234567"
         ; "slack_socket.ping_interval_sec", "30.2234567"
+        ; "slack_files.download_deadline_sec", "40.1234567"
+        ; "slack_files.upload_timeout_sec", "50.1234567"
         ; "turn.lane_admission_wait_budget_sec", "60.1234567"
         ; "vision.candidate_backoff_base_sec", "0.1234567"
         ; "vision.candidate_backoff_max_sec", "1.1234567"
@@ -534,6 +536,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "full table bucket max age" 30.1234567
         (Env_config_runtime_services.RateLimit.full_entry_max_age_seconds ());
       exact "Slack ping interval" 30.2234567 (Env_config_slack.ping_interval_sec ());
+      exact "Slack file download deadline" 40.1234567
+        (Env_config_slack.download_deadline_sec ());
+      exact "Slack file upload time" 50.1234567 (Env_config_slack.upload_timeout_sec ());
       exact "lane admission budget" 60.1234567
         (Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec ());
       exact "vision backoff base" 0.1234567

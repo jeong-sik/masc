@@ -92,6 +92,27 @@ let ping_interval_sec () =
   get_float ~default:(Shipped_runtime_toml.float ping_interval_toml_key) ping_interval_store_name
 ;;
 
+(* Toml_only, in their own table for the reason above. A message's files
+   share one download deadline; each request of a file upload gets the
+   upload time. *)
+let download_deadline_store_name = "MASC_SLACK_FILE_DOWNLOAD_DEADLINE_SEC"
+let download_deadline_toml_key = "slack_files.download_deadline_sec"
+
+let download_deadline_sec () =
+  get_float
+    ~default:(Shipped_runtime_toml.float download_deadline_toml_key)
+    download_deadline_store_name
+;;
+
+let upload_timeout_store_name = "MASC_SLACK_FILE_UPLOAD_TIMEOUT_SEC"
+let upload_timeout_toml_key = "slack_files.upload_timeout_sec"
+
+let upload_timeout_sec () =
+  get_float
+    ~default:(Shipped_runtime_toml.float upload_timeout_toml_key)
+    upload_timeout_store_name
+;;
+
 let bot_token_opt () =
   match connector_state () with
   | Disabled | Invalid_configuration _ -> None

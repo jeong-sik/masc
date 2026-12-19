@@ -51,6 +51,7 @@ type t =
   | Official_clients
   | Slack_guests
   | Slack_socket
+  | Slack_files
   | Patch_walks
 [@@deriving enumerate]
 
@@ -107,6 +108,7 @@ let key = function
   | Official_clients -> "official_clients"
   | Slack_guests -> "slack_guests"
   | Slack_socket -> "slack_socket"
+  | Slack_files -> "slack_files"
   | Patch_walks -> "patch_walks"
 ;;
 

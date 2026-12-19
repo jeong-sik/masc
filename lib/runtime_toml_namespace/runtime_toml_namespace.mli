@@ -68,6 +68,7 @@ type t =
   | Official_clients  (** what MASC writes into an official client host's own home *)
   | Slack_guests  (** what a Slack guest walk carries and how many run at once *)
   | Slack_socket  (** how often a Slack Socket Mode connection pings to prove it is alive *)
+  | Slack_files  (** how long a Slack file may take to come in or go out *)
   | Patch_walks  (** how many patch walks run at once and how long their answers stay *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)

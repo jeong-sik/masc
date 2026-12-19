@@ -1037,6 +1037,27 @@ let all =
       ~category:Transport
       "Seconds between WebSocket Pings on each Slack Socket Mode connection; a ping interval with no frame from Slack reconnects"
   ; shipped_file_setting
+      ~range:(float_range ~min_exclusive:0.0 ())
+      ~effective:(Reader (fun () -> display_file_float (Env_config_slack.download_deadline_sec ())))
+      ~env_name:Env_config_slack.download_deadline_store_name
+      ~toml_key:Env_config_slack.download_deadline_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Server_slack_inbound_files files of an inbound Slack message" ]
+      ~category:Transport
+      "Seconds all the files of one inbound Slack message may take to be described and downloaded"
+  ; shipped_file_setting
+      ~range:(float_range ~min_exclusive:0.0 ())
+      ~effective:(Reader (fun () -> display_file_float (Env_config_slack.upload_timeout_sec ())))
+      ~env_name:Env_config_slack.upload_timeout_store_name
+      ~toml_key:Env_config_slack.upload_timeout_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Keeper_chat_slack files of a Keeper's reply"
+        ; "Keeper_tool_in_process_runtime files a Keeper posts to Slack"
+        ]
+      ~category:Transport
+      "Seconds each request of a Slack file upload may take"
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:0x7fffffff ())
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_concurrent_streams ())))
       ~env_name:"MASC_H2_MAX_CONCURRENT_STREAMS"

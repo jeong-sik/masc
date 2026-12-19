@@ -63,9 +63,10 @@ let refusal_of_answer json =
 (* Default outbound-request timeout. [Masc_http_client.post_response_sync] applies a
    deadline only when a clock {b and} [timeout_sec > 0.0] are both supplied, so
    this default takes effect once a caller threads [~clock] (the in-process
-   gateway does); clock-less callers keep the prior unbounded behavior. Matches
-   the socket client's [fetch_wss_url] default so all Slack HTTP shares one
-   ceiling. *)
+   gateway does); clock-less callers keep the prior unbounded behavior. The
+   socket client's [fetch_wss_url] uses it too. A file's download and upload
+   take their time from runtime.toml's [slack_files] instead, passed in by
+   their callers. *)
 let default_http_timeout_sec = Masc_http_client.default_request_timeout_sec
 
 let user_agent =

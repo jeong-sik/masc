@@ -66,3 +66,19 @@ val ping_interval_toml_key : string
     [slack_socket.ping_interval_sec] in runtime.toml (more than zero). A ping interval
     with no frame from Slack makes the app reconnect. *)
 val ping_interval_sec : unit -> float
+
+val download_deadline_store_name : string
+val download_deadline_toml_key : string
+
+(** Seconds all the files of one inbound Slack message may take to be
+    described and downloaded, from [slack_files.download_deadline_sec] in
+    runtime.toml (more than zero). A file still unread then is named as not
+    read. *)
+val download_deadline_sec : unit -> float
+
+val upload_timeout_store_name : string
+val upload_timeout_toml_key : string
+
+(** Seconds each request of a Slack file upload may take, from
+    [slack_files.upload_timeout_sec] in runtime.toml (more than zero). *)
+val upload_timeout_sec : unit -> float

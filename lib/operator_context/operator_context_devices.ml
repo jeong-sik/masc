@@ -4,8 +4,6 @@ open Operator_context_ids
 module Signal = Operator_context_signal
 module Fit = Operator_context_place_fit
 
-let file_name = "operator_context.json"
-
 module Account_id = struct
   type t = string
 
@@ -17,9 +15,22 @@ end
 module Device_label = struct
   type t = string
 
+  (* The label goes out in Keeper output and GraphQL: a control character
+     could start a line of its own there. *)
+  let max_bytes = 128
+
+  let has_control label =
+    String.exists (function '\000' .. '\031' | '\127' -> true | _ -> false) label
+  ;;
+
   let of_string text =
     let label = String.trim text in
-    if String.equal label "" then None else Some label
+    if String.equal label ""
+       || String.length label > max_bytes
+       || (not (String.is_valid_utf_8 label))
+       || has_control label
+    then None
+    else Some label
   ;;
 
   let to_string label = label
@@ -313,7 +324,7 @@ let decode_device index json =
   let* label =
     match Device_label.of_string label with
     | Some trimmed when String.equal trimmed label -> Ok trimmed
-    | Some (_ : Device_label.t) | None -> Error (Printf.sprintf "%s: label is blank or not trimmed" where)
+    | Some (_ : Device_label.t) | None -> Error (Printf.sprintf "%s: label is not a device label" where)
   in
   let* place = decode_state ~where:(where ^ " place") decode_judgement (field "place") in
   let* time_zone = decode_state ~where:(where ^ " time_zone") decode_time_zone (field "time_zone") in

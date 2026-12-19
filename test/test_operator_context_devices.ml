@@ -61,7 +61,7 @@ let with_store run =
       (* Fun.protect would hide the test's own failure behind this one. *)
       try remove_tree dir with
       | Sys_error detail -> prerr_endline ("test_operator_context_devices: temp dir left: " ^ detail))
-    (fun () -> run (Filename.concat dir Devices.file_name))
+    (fun () -> run (Filename.concat dir "operator_context.json"))
 ;;
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
@@ -128,7 +128,18 @@ let test_register_and_labels () =
      | Devices.Registered (_ : Devices.device) -> Alcotest.fail "a second laptop for the same account");
     ignore (registered (ok_or_fail (Devices.register ~path ~account:second_admin (label "laptop"))));
     Alcotest.(check int) "two devices" 2 (List.length (ok_or_fail (Devices.list ~path)));
-    Alcotest.(check bool) "a blank label is not a label" true (Option.is_none (Devices.Device_label.of_string "  ")))
+    Alcotest.(check bool) "a blank label is not a label" true (Option.is_none (Devices.Device_label.of_string "  "));
+    List.iter
+      (fun (what, text) ->
+        Alcotest.(check bool) (what ^ " is not a label") true
+          (Option.is_none (Devices.Device_label.of_string text)))
+      [ "a label with a line break", "lap\ntop"
+      ; "a label with a tab", "lap\ttop"
+      ; "a label that is not UTF-8", "lap\xfftop"
+      ; "a label over 128 bytes", String.make 129 'a'
+      ];
+    Alcotest.(check bool) "a 128-byte label is a label" true
+      (Option.is_some (Devices.Device_label.of_string (String.make 128 'a'))))
 ;;
 
 let test_on_report_off () =
@@ -202,6 +213,18 @@ let test_the_file_holds_no_coordinates () =
            (Devices.record ~admit:admit_all ~path ~account:operator laptop.id (Devices.Position (judged ~accuracy_m:5.0)) ~now:(at 20.0)))
     in
     Alcotest.(check string) "a new accuracy alone keeps changed_at" "10/20" (reading_times finer.place);
+    let stored_accuracy () =
+      match (List.hd (ok_or_fail (Devices.list ~path))).place with
+      | Signal.Reported { value; _ } -> value.Fit.accuracy_m
+      | Signal.Waiting | Signal.Off -> Alcotest.fail "the place has no reading"
+    in
+    Alcotest.(check (float 0.0)) "the later report's accuracy is kept" 5.0 (stored_accuracy ());
+    ignore
+      (recorded
+         (ok_or_fail
+            (Devices.record ~admit:admit_all ~path ~account:operator laptop.id
+               (Devices.Position (judged ~accuracy_m:2000.0)) ~now:(at 15.0))));
+    Alcotest.(check (float 0.0)) "an earlier report's accuracy is dropped" 5.0 (stored_accuracy ());
     let text = read_file path in
     List.iter
       (fun fragment ->

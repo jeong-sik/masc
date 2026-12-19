@@ -7,7 +7,9 @@ module Device_id : sig
   type t
 
   val generate : unit -> t
-  (** A random version 4 UUID. *)
+  (** A random version 4 UUID from a non-cryptographic generator. An id is
+      not a secret and grants nothing: who may use a device is decided by its
+      account. *)
 
   val of_string : string -> t option
   (** [None] unless a lowercase UUID: 8-4-4-4-12 hex digits. *)

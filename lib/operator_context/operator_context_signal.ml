@@ -201,11 +201,16 @@ let record ~equal state value ~now =
   | Off -> Off
   | Waiting -> Reported { value; changed_at = now; reported_at = now }
   | Reported last ->
-    if equal last.value value
+    if not (equal last.value value)
+    then Reported { value; changed_at = now; reported_at = now }
+    else if now >= last.reported_at
     then
+      (* [equal] can be coarser than the value: a position compares its fits,
+         so the later report's accuracy replaces the earlier one. *)
+      Reported { value; changed_at = last.changed_at; reported_at = now }
+    else
       (* Two reports can be applied in the other order from their [now], or the
-         clock can step back: the last report of an unchanged value is still
-         the later time. *)
-      Reported { last with reported_at = Float.max last.reported_at now }
-    else Reported { value; changed_at = now; reported_at = now }
+         clock can step back: the earlier report of an unchanged value is
+         dropped, so the later time and its value stay. *)
+      Reported last
 ;;

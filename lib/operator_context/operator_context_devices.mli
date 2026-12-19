@@ -1,5 +1,6 @@
 (** The operator's registered devices and each one's last value per signal,
-    in [operator_context.json] (0600).
+    in [operator_context.json] (0600), at
+    {!Config_dir_resolver.operator_context_json_path_for_base_path}.
 
     Each change reads the whole file in this server's turn on the path and
     replaces it with the whole list ({!Operator_context_private_file}). The file holds one value per device and signal, and no
@@ -13,9 +14,6 @@
 
 open Operator_context_ids
 module Signal = Operator_context_signal
-
-val file_name : string
-(** [operator_context.json], in the workspace's [.masc] folder. *)
 
 (** The account a device belongs to, as the auth layer names it. *)
 module Account_id : sig
@@ -33,7 +31,8 @@ module Device_label : sig
   type t
 
   val of_string : string -> t option
-  (** Trimmed; [None] when nothing is left. *)
+  (** Trimmed. [None] when nothing is left, when it is longer than 128
+      bytes, not UTF-8, or holds a control character. *)
 
   val to_string : t -> string
 end
@@ -72,7 +71,9 @@ type forgotten =
 
 val forget : path:string -> Device_id.t -> (forgotten, error) result
 (** Removes the device and all its values, whatever account it belongs to:
-    an Admin forgets the device of an account that is no longer Admin. *)
+    an Admin forgets the device of an account that is no longer Admin. This
+    function does not check who asks: its caller checks that the caller is
+    an Admin. *)
 
 type switched =
   | Switched of device

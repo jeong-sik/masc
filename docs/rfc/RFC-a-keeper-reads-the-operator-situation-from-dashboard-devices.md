@@ -417,7 +417,7 @@ and connection =
   - `PlacesRejected`: 장소 파일이 거절됐다. 위치 보고만 받는다.
 - 모두 CanAdmin 이고, 부른 계정(`Human` principal)의 기기만 다룬다. 다른 계정 기기 지우기만 예외다(§3.1). `Service` principal 은 Web Push 와 같이 거절한다.
 - observer 연결의 두 헤더는 연결을 인가한 뒤 읽는다. 인가 결과의 호출자(`authorized.caller`)가 그 기기의 계정과 같을 때만 탭을 붙인다. 지금 handler 는 그 값을 버린다(`lib/server/server_account_dashboard_bridge.ml:251`).
-- 저장은 파일 하나 `<base-path>/.masc/operator_context.json`(0600)이다. §1.5 의 길로 기기 목록 전체를 바꿔 쓴다. 기기·신호마다 마지막 값 하나만 있다. 열린 탭, 연결, 보는 중, 순서 번호는 파일에 쓰지 않는다.
+- 저장은 파일 하나 `<base-path>/.masc/operator/operator_context.json`(0600)이다. `places.toml` 과 같은 운영자 폴더라 Keeper 의 Docker 샌드박스에 꽂히지 않는다. §1.5 의 길로 기기 목록 전체를 바꿔 쓴다. 기기·신호마다 마지막 값 하나만 있다. 열린 탭, 연결, 보는 중, 순서 번호는 파일에 쓰지 않는다.
 - 시간이 지났다고 값을 지우거나 「모름」으로 바꾸지 않는다(constitution `no_wall_clock_death`). 값을 지우는 것은 운영자가 신호를 끄거나 기기를 지울 때뿐이다.
 
 ### 3.6 Keeper 도구 `keeper_operator_context`

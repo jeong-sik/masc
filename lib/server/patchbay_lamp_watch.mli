@@ -9,8 +9,9 @@
     dataset when they differ from the lamps it last announced.
 
     The heartbeat's wake flags ([fiber_wakeup], [cycle_before_turn]) also move
-    a lamp, and no input reports them yet. A lamp they turn idle stays busy
-    for readers until the next input (RFC a-notice-names-the-read-that-changed §4.6). The members are the ones routing reads
+    a lamp, and no input reports them. The worker hears their writes in the
+    process instead ({!Keeper_wake_flag.subscribe}, RFC
+    a-notice-names-the-read-that-changed §4.6, decision (가)). The members are the ones routing reads
     ({!Patchbay_runtime.load_rosters}). Routing leaves out a Keeper whose
     owner may not run it ({!Runtime_account_access.engine_keeper_admission});
     the patchbay read still shows that Keeper, and its lamp is not watched.
@@ -24,6 +25,12 @@ val can_move_a_lamp : Server_observation_input.t -> bool
     composite (a turn's start and finish) or turn, its event queue, or a
     Keeper made or removed. The [patchbay] dataset is not one, so the worker's
     own notice does not wake it. *)
+
+val follow_wake_flags :
+  sw:Eio.Switch.t -> base_path:string -> (unit -> unit) -> unit
+(** Call the function after each change to a wake flag of a Keeper in the
+    workspace [base_path], until [sw] is released. The function runs on the
+    writer's fiber and must not block or yield. *)
 
 val equal_lamps :
   Patchbay_engine.group_roster list -> Patchbay_engine.group_roster list -> bool

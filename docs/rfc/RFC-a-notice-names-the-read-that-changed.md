@@ -940,6 +940,7 @@ turn 은 반만 있다.
 - wake 가 걸리고 대기열에 쓸 줄이 있으면 램프는 BUSY 다(`patchbay_runtime.ml:131-137`).
 - turn 없이 wake 가 소비되면 입력 없이 IDLE 로 돌아간다. L6 뒤에는 다음 입력이 올 때까지 대시보드 램프가 BUSY 로 남는다.
 - 지금은 흐름 탭이 Keeper 카드마다 패치 목록을 다시 읽어 이 빈칸을 우연히 메운다(§2.2 ①).
+- (가)를 고른 뒤: 두 깃발을 추상 타입 `Keeper_wake_flag.t` 로 감쌌다. 모든 쓰기가 `set`·`take` 를 거치고, 값이 바뀐 쓰기만 구독자에게 workspace 와 Keeper 이름을 알린다. 램프 감시가 그 workspace 의 깃발을 구독한다. `current_turn_switch` 는 `run_turn` 안에서만 바뀌어(`keeper_agent_run.ml` 의 turn switch) turn 관찰이 열린 동안이므로 감싸지 않았다.
 
 램프에서 원자값을 빼는 길은 막혀 있다. 라우팅이 같은 함수로 「지금 wake 가 닿는 구성원」을 고른다(`patchbay_runtime.ml:376-385`). 램프는 라우팅이 보는 것을 그대로 보여 줘야 한다.
 

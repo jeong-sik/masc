@@ -50,6 +50,32 @@ let test_inputs_that_move_a_lamp () =
         false );
     ]
 
+(* A flag of a Keeper in this workspace wakes the worker; one in another
+   workspace does not, and the scope's end stops it. *)
+let test_follows_this_workspaces_wake_flags () =
+  let dir = Filename.temp_dir "masc-lamp-watch" "" in
+  Fun.protect
+    ~finally:(fun () -> Sys.rmdir dir)
+    (fun () ->
+      let own =
+        match Config_dir_resolver.canonical_base_path dir with
+        | Ok path -> path
+        | Error error ->
+            failwith (Config_dir_resolver.canonical_base_path_error_to_string error)
+      in
+      let signals = ref 0 in
+      let mine = Keeper_wake_flag.create ~base_path:own ~keeper:"piano" in
+      let other = Keeper_wake_flag.create ~base_path:(own ^ "-other") ~keeper:"piano" in
+      Eio_main.run (fun _ ->
+          Eio.Switch.run (fun sw ->
+              Watch.follow_wake_flags ~sw ~base_path:dir (fun () -> incr signals);
+              Keeper_wake_flag.set mine true;
+              check int "this workspace's flag wakes the worker" 1 !signals;
+              Keeper_wake_flag.set other true;
+              check int "another workspace's flag does not" 1 !signals));
+      Keeper_wake_flag.set mine false;
+      check int "the scope's end stops it" 1 !signals)
+
 (* Runs [watch] over a lamp the test sets. [announce] records how many reads
    had run when it was called, so a notice can be tied to its read. *)
 let with_watch ~announce_result f =
@@ -106,7 +132,11 @@ let () =
   run "patchbay_lamp_watch"
     [
       ( "inputs",
-        [ test_case "the inputs that move a lamp" `Quick test_inputs_that_move_a_lamp ] );
+        [
+          test_case "the inputs that move a lamp" `Quick test_inputs_that_move_a_lamp;
+          test_case "follows this workspace's wake flags" `Quick
+            test_follows_this_workspaces_wake_flags;
+        ] );
       ( "watch",
         [
           test_case "announces a lamp only when it changes" `Quick

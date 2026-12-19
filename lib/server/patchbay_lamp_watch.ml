@@ -33,6 +33,21 @@ let can_move_a_lamp : Input.t -> bool = function
   | Workspace_messages _ | Operator_judgment _ ->
       false
 
+(* A registry entry's flags carry the canonical base path the entry was
+   admitted with ([Keeper_registry_setup.register_with_state_result]). *)
+let follow_wake_flags ~sw ~base_path signal =
+  match Config_dir_resolver.canonical_base_path base_path with
+  | Error (_ : Config_dir_resolver.canonical_base_path_error) ->
+      (* The registry refuses this path ([Registry_base_path.of_input_exn]),
+         so no flag belongs to it. *)
+      ()
+  | Ok own ->
+      let remove =
+        Keeper_wake_flag.subscribe (fun ~base_path:owner ~keeper:(_ : string) ->
+            if String.equal owner own then signal ())
+      in
+      Eio.Switch.on_release sw remove
+
 let equal_member_status (a : Patchbay_engine.member_status)
     (b : Patchbay_engine.member_status) =
   match (a, b) with
@@ -88,6 +103,7 @@ let install ~state ~sw ~clock =
       Input.subscribe ~sw ~base_path
         ~observer_instance_id:(Server_observer_scope.instance_id scope)
         (fun input -> if can_move_a_lamp input then signal ());
+      follow_wake_flags ~sw ~base_path signal;
       watch ~sw ~clock ~changes
         ~read:(fun () ->
           let config_root =

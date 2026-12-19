@@ -869,7 +869,7 @@ Definition upright (r : range) : bool := low r <=? high r.
 (** A track of one step at least and no longer than the ruleset's. *)
 Definition track_within (steps most : Z) : bool := (1 <=? steps) && (steps <=? most).
 
-(** rulesets.design_within: each track is one step at least and no longer
+(** rulesets.design_problem: each track is one step at least and no longer
     than the ruleset's, and each range stands upright within the ruleset's. *)
 Definition design_within (d : design) (rs : ruleset) : bool :=
   track_within (design_goal_track d) (goal_track rs)
@@ -1098,6 +1098,15 @@ Theorem without_tracks_reach_a_campaign_opens_with_its_goal_met :
   kept_assumptions goalless = [true; true; true; true; true; true; true; true; false]
   /\ by_tracks goalless 0 0 = Some GoalMet.
 Proof. split; reflexivity. Qed.
+
+(** D1 needs [design_within]: a design outside [sound] that empties its goal
+    track narrows it to [goalless], which breaks A9 above. *)
+Theorem a_design_outside_may_break_an_assumption :
+  exists d, design_within d sound = false /\ apply_design d sound = goalless.
+Proof.
+  exists (Design 0 (danger_track sound) (idle_track sound) (option_gain sound) (option_danger sound) (scene_hp sound)).
+  split; reflexivity.
+Qed.
 
 Definition dangerless : ruleset := {| abilities := abilities sound; score := score sound;
   deal_count := deal_count sound; deal_sides := deal_sides sound; dropped := dropped sound;

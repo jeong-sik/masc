@@ -316,11 +316,11 @@ lanes = ["trpg/design-notes"]
 | D1 | `kept_assumptions rs` 가 모두 참이고 `design_within d rs` 이면, `kept_assumptions (apply_design d rs)` 도 모두 참이다. 그래서 R1~R6 이 설계한 캠페인마다 맞는다 |
 | D2 | `design_within d rs` 이면, 설계한 캠페인의 길이 상한 `goal + danger - 1`(R3)은 바탕 룰셋의 상한을 넘지 않는다 |
 
-- 새 버그 모델은 두지 않는다. `design_within` 을 어긴 설계가 만드는 룰셋은 이미 있는 버그 모델이 보인다.
-  - 목표 칸이 0 인 룰셋: `goalless`(`TrpgRulesLaws.v:990-1000`)가 A9 가 거짓임을 보인다.
-  - 장면이 HP 를 회복시키는 룰셋: `healing_scene`(`:920-930`)이 A5 가 거짓임을 보인다.
-  - 선택지 `gain` 하한이 0 인 룰셋: `free_gain`(`:946-958`)이 보인다.
-  - 셋 다 D1 의 `design_within` 전제가 빠지면 `apply_design` 이 만들 수 있는 룰셋이다. 그래서 그 전제가 필요하다는 것은 이미 보인다.
+- 새 버그 모델은 두지 않는다. `design_within` 을 어긴 설계가 만드는 룰셋은 `TrpgRulesLaws.v` 에 이미 있는 버그 모델이 보인다.
+  - 목표 칸이 0 인 룰셋: `goalless` 가 A9 가 거짓임을 보인다.
+  - 장면이 HP 를 회복시키는 룰셋: `healing_scene` 이 A5 가 거짓임을 보인다.
+  - 선택지 `gain` 하한이 0 인 룰셋: `free_gain` 이 보인다.
+  - 셋 다 D1 의 `design_within` 전제가 빠지면 `apply_design` 이 만들 수 있는 룰셋이다. 정리 `a_design_outside_may_break_an_assumption` 이 `sound` 를 `goalless` 로 좁히는 범위 밖 설계를 보인다.
 - 추출에 `design_within` 과 `apply_design` 을 더한다.
 - 대조 시험은 Python 의 「룰셋 안」 검사와 좁힌 룰셋이 추출과 같은지 본다. 대상은 패키지에 든 룰셋마다, 그리고 `sound` 에서 값 하나씩 벗어난 설계다.
 

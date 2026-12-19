@@ -341,14 +341,20 @@ class TrpgRulesComparisonTest(unittest.TestCase):
 
 
     def test_a_design_is_taken_and_narrows_a_ruleset_as_the_proved_design(self):
-        """Every shipped ruleset and sound, by its own values, its tightest
-        and one value past each: the package takes a design exactly when the
-        proof's design_within does, and narrows to the same ruleset. A
-        narrowed ruleset of a taken design keeps every assumption (D1), and
-        the package's reader takes it."""
+        """Every shipped ruleset, sound and a lopsided ruleset, by its own
+        values, its tightest and one value past each: the package takes a
+        design exactly when the proof's design_within does, and narrows to
+        the same ruleset. A narrowed ruleset of a taken design keeps every
+        assumption (D1), and the package's reader takes it. The shipped
+        rulesets and sound have tracks of one length and option ranges alike
+        from 1; the lopsided one tells each bound apart, so a check against
+        the wrong bound fails here."""
         sound = rulesets.ruleset_of("sound", ruleset_file(self.fixtures()["sound"]))
+        lopsided = rulesets.ruleset_to_json(rulesets.DEFAULT)
+        lopsided["tracks"] = {"goal": 6, "danger": 4, "idle": 2}
+        lopsided["option"] = {"gain": {"low": 2, "high": 3}, "danger": {"low": 1, "high": 4}}
         counted = {True: 0, False: 0}
-        for ruleset in (*rulesets.RULESETS.values(), sound):
+        for ruleset in (*rulesets.RULESETS.values(), sound, rulesets.ruleset_of("lopsided", lopsided)):
             asked = list(designs(ruleset))
             answers = self.ask([line(*numbers(ruleset)), *(line("D", *words) for words in asked)])
             self.assertEqual(len(answers), len(asked))

@@ -178,6 +178,7 @@ class Designs(unittest.TestCase):
             ({"tracks": {"goal": 7, "danger": 6, "idle": 1}}, "design.tracks.goal 7 is longer than basic's 6"),
             ({"tracks": {"goal": 6, "danger": 6, "idle": 2}}, "design.tracks.idle 2 is longer than basic's 1"),
             ({"dc": {"low": 4, "high": 20}}, "design.dc 4..20 reaches past basic's 5..30"),
+            ({"dc": {"low": 5, "high": 31}}, "design.dc 5..31 reaches past basic's 5..30"),
             ({"option": {"gain": {"low": 1, "high": 3}, "danger": {"low": 1, "high": 2}}},
              "design.option.gain 1..3 reaches past basic's 1..2"),
             ({"option": {"gain": {"low": 1, "high": 2}, "danger": {"low": 2, "high": 3}}},
@@ -187,6 +188,21 @@ class Designs(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(design_problem(difficulty_of(self.difficulty(**changes), "design"), DEFAULT,
                                                 "design"), message)
+
+    def test_a_difficulty_made_without_the_reader_is_checked_whole(self):
+        """design_problem alone is the proof's design_within: a track under
+        one step or a range upside down is refused however the difficulty
+        was made."""
+        own = difficulty_of(self.difficulty(), "design")
+        for difficulty, message in (
+            (dataclasses.replace(own, tracks=Tracks(0, 6, 1)), "design.tracks.goal must be 1 at least"),
+            (dataclasses.replace(own, tracks=Tracks(6, 6, 0)), "design.tracks.idle must be 1 at least"),
+            (dataclasses.replace(own, scene_hp=Range(-1, -3)), "design.scene_hp.low must not be above design.scene_hp.high"),
+            (dataclasses.replace(own, option=Stakes(Range(2, 1), own.option.danger)),
+             "design.option.gain.low must not be above design.option.gain.high"),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(design_problem(difficulty, DEFAULT, "design"), message)
 
     def test_a_narrowed_ruleset_changes_the_difficulty_only_and_reads_back_the_same(self):
         narrow = difficulty_of(self.difficulty(tracks={"goal": 3, "danger": 4, "idle": 1}, dc={"low": 8, "high": 12},

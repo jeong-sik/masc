@@ -1176,6 +1176,116 @@ let test_slack_replies_keep_their_thread () =
       (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> require |> Q.length))
 ;;
 
+(* An answered question asked in a Discord conversation, queued as the answer's
+   row. *)
+let answered_discord_ask ~base_path ~keeper_name ~ask_id ~continuation ~arrived_at =
+  let require = function Ok value -> value | Error detail -> fail detail in
+  let question = Keeper_ask.question ~question_id:"notes" ~header:"notes"
+      ~prompt:"What should happen?" ~choices:[] ~mode:Keeper_ask.Single
+      ~free_text:(Keeper_ask.Free_text_allowed {hint = None})
+    |> Result.map_error Keeper_ask.invalid_question_to_string |> require in
+  let ask = Keeper_ask.ask ~ask_id ~keeper_name ~questions:[question]
+      ~context:"routed reply" ~continuation ~discord_origin:Discord_ask_origin.Not_triggered
+      ~asked_at:1. ()
+    |> Result.map_error Keeper_ask.invalid_ask_to_string |> require in
+  Keeper_ask_store.record_ask ~base_path ask |> require;
+  let responder : Keeper_ask.responder =
+    {surface = Surface_ref.Dashboard {session_id=None};
+     actor_id=Some "operator"; display_name=None} in
+  Keeper_ask_store.answer ~admit:(fun _ -> Ok ()) ~base_path ~keeper_name ~ask_id
+    ~submissions:["notes", Keeper_ask.Wrote ask_id] ~responder ~now:arrived_at
+  |> Result.map_error Keeper_ask_store.answer_failure_to_string |> require |> ignore;
+  let answer : Q.ask_answered = {ask_id;channel=continuation} in
+  let post_id = Q.ask_answered_post_id answer in
+  enqueue_exn ~base_path keeper_name
+    Q.{post_id; urgency=Normal; arrived_at; payload=Ask_answered answer};
+  post_id
+;;
+
+let discord_route ?(channel_id = "discord-channel-1") user_id =
+  Keeper_continuation_channel.discord ~guild_id:(Some "guild") ~channel_id
+    ~parent_channel_id:None ~thread_id:None ~user_id ()
+  |> function Ok route -> route | Error detail -> fail detail
+;;
+
+(* A Discord conversation gets a turn of its own, as a Slack thread does
+   (RFC a-keeper-asks-in-discord-and-edits-its-own-post D1): rows of one
+   channel share a turn whoever wrote them, another channel and a row with no
+   channel wait for their own, and no approval joins by the fallback lookup. *)
+let test_discord_answers_keep_their_channel () =
+  with_ctx "discord-answers" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let module Batch = Keeper_heartbeat_source_batch in
+    let require = function Ok value -> value | Error detail -> fail detail in
+    let first = discord_route "100001" in
+    let second = discord_route ~channel_id:"discord-channel-2" "100002" in
+    let also_first = discord_route "100003" in
+    let add ask_id continuation arrived_at =
+      answered_discord_ask ~base_path ~keeper_name ~ask_id ~continuation ~arrived_at in
+    let a = add "first" first 2. in
+    let b = add "other" second 3. in
+    let c = add "third" also_first 4. in
+    let general = Q.{post_id="outside";urgency=Normal;arrived_at=5.;payload=Bootstrap} in
+    enqueue_exn ~base_path keeper_name general;
+    let take expected channel =
+      let batch = (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+        ~ctx ~meta_after_triage:meta ~pending_board_events:[]).source_batch in
+      let stimuli = Batch.stimuli batch in
+      check (list string) "only the selected channel enters this turn" expected
+        (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
+      let actual = Keeper_unified_turn.continuation_channel_of_wake
+        (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+      check bool "exact destination" true
+        (Option.equal Keeper_continuation_channel.same_route channel actual);
+      let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
+      let grants = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
+          ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~stimuli ~peek
+        |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
+      check bool "a Discord approval waits for its own cohort" true
+        (List.is_empty (Keeper_hitl_resolution_batch.resolutions grants));
+      List.iter (fun selection ->
+        Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+          ~base_path keeper_name ~applied_at:10. ~selection |> require |> ignore)
+        (Batch.selections batch) in
+    take [a;c] (Some also_first);
+    take [b] (Some second);
+    take [general.post_id] None;
+    take [] None;
+    check int "all three turns independently acknowledged" 0
+      (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> require |> Q.length))
+;;
+
+(* With reactions off, a Discord conversation row cannot open a turn alone, so
+   a ready schedule opens it, as it does before a fork. *)
+let test_reactive_off_takes_a_schedule_before_a_discord_row () =
+  with_ctx "discord-reactive-off" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let module Batch = Keeper_heartbeat_source_batch in
+    let discord =
+      answered_discord_ask ~base_path ~keeper_name ~ask_id:"discord-first"
+        ~continuation:(discord_route "100001") ~arrived_at:2. in
+    let schedule = { (scheduled_wake_stimulus ~occurrence:1 ~arrived_at:6.)
+                     with urgency=Q.Normal } in
+    enqueue_exn ~base_path keeper_name schedule;
+    let flag = Env_config.KeeperReactive.enabled_env in
+    Config_boot_overrides.reset_for_tests ();
+    Config_boot_overrides.declare_file_owned [flag];
+    Fun.protect ~finally:Config_boot_overrides.reset_for_tests (fun () ->
+      Config_boot_overrides.set flag "false";
+      let batch =
+        (Keeper_heartbeat_stimulus_intake.intake_for_wake
+           ~wake:Keeper_world_observation.Attention_wake ~ctx
+           ~meta_after_triage:{meta with activation_mode = Keeper_activation_mode.Autonomous}
+           ~pending_board_events:[]).source_batch in
+      check (list string) "the schedule opens the turn, the Discord row waits"
+        [schedule.post_id] (List.map (fun (s : Q.stimulus) -> s.post_id) (Batch.stimuli batch));
+      let queued =
+        match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
+        | Ok queue -> Q.to_list queue
+        | Error detail -> fail detail
+      in
+      check bool "the Discord row is still queued" true
+        (List.exists (fun (s : Q.stimulus) -> String.equal s.post_id discord) queued)))
+;;
+
 let test_unavailable_ask_survives_other_completed_work ~failure () =
   with_ctx "ask-source-retained" (fun ~base_path ~keeper_name ~meta ~ctx ->
     let module Intake = Keeper_heartbeat_stimulus_intake in
@@ -1605,6 +1715,27 @@ let approve_host_replay ~base_path ~keeper_name ~channel request =
 let hitl_id (source : Q.stimulus) = match source.payload with
   | Q.Hitl_resolved resolution -> resolution.approval_id
   | _ -> fail "expected an actual HITL queue source"
+;;
+
+(* Two approvals in one Discord channel, from two people, continue in two
+   turns: an approval's turn is its exact route, the person included. *)
+let test_discord_approvals_keep_their_sender () =
+  with_hitl_ctx "hitl-discord-senders" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let first_id, _, _ =
+      approve_host_replay ~base_path ~keeper_name ~channel:(discord_route "100001") "first request" in
+    let second_id, _, _ =
+      approve_host_replay ~base_path ~keeper_name ~channel:(discord_route "100002") "second request" in
+    let take expected =
+      let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+        ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      check (list string) "one person's approval per turn" expected
+        (List.map hitl_id (Keeper_heartbeat_source_batch.stimuli intake.source_batch));
+      List.iter (fun selection ->
+        Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+          ~base_path keeper_name ~applied_at:1000.0 ~selection |> hitl_ok |> ignore)
+        (Keeper_heartbeat_source_batch.selections intake.source_batch) in
+    take [ first_id ];
+    take [ second_id ])
 ;;
 
 let hitl_queue ~base_path ~keeper_name =
@@ -2508,6 +2639,12 @@ let () =
             test_scheduled_work_without_delivery_shares_the_ready_batch
         ; test_case "Slack answers share only their own thread" `Quick
             test_slack_replies_keep_their_thread
+        ; test_case "Discord answers share only their own channel" `Quick
+            test_discord_answers_keep_their_channel
+        ; test_case "with reactions off a schedule comes before a Discord row" `Quick
+            test_reactive_off_takes_a_schedule_before_a_discord_row
+        ; test_case "Discord approvals from two people take two turns" `Quick
+            test_discord_approvals_keep_their_sender
         ; test_case "forks keep separate turns and do not borrow approvals" `Quick
             test_fork_delivery_protects_one_source
         ; test_case "panel ownership survives ordinary redelivery" `Quick

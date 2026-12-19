@@ -340,6 +340,60 @@ let an_unknown_response_kind_is_an_error () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "an unknown response kind was accepted"
 
+(* A question asked in Discord records who may answer there (RFC
+   a-keeper-asks-in-discord-and-edits-its-own-post D3); no other question
+   carries that. *)
+let discord_channel () =
+  match
+    Keeper_continuation_channel.discord ~guild_id:(Some "guild-1") ~channel_id:"discord-channel-1"
+      ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:"400000000000000001"
+      ~user_id:"100001" ()
+  with
+  | Ok c -> c
+  | Error e -> fail_with "continuation" e
+
+let ask_from continuation ?discord_origin () =
+  ask ~ask_id:"ask-discord" ~keeper_name:"asker"
+    ~questions:[ two_choice_question ~mode:Single ~free_text:Choices_only ]
+    ~continuation ?discord_origin ~asked_at:1000.0 ()
+
+let a_discord_question_names_who_may_answer () =
+  (match ask_from (discord_channel ()) () with
+   | Error Discord_origin_missing -> ()
+   | Error other -> fail_with "expected Discord_origin_missing" (invalid_ask_to_string other)
+   | Ok _ -> Alcotest.fail "a Discord question without its origin was accepted");
+  (match ask_from (dashboard_channel "thread-1") ~discord_origin:Discord_ask_origin.Not_triggered () with
+   | Error Discord_origin_outside_discord -> ()
+   | Error other ->
+       fail_with "expected Discord_origin_outside_discord" (invalid_ask_to_string other)
+   | Ok _ -> Alcotest.fail "a dashboard question with a Discord origin was accepted");
+  List.iter
+    (fun origin ->
+      match ask_from (discord_channel ()) ~discord_origin:origin () with
+      | Error e -> fail_with "ask" (invalid_ask_to_string e)
+      | Ok a -> (
+          match event_of_json (event_to_json (Asked a)) with
+          | Error e -> fail_with "round trip failed" e
+          | Ok (Asked restored) ->
+              Alcotest.(check bool) "the origin survives the log" true
+                (Option.equal Discord_ask_origin.equal (Some origin) restored.discord_origin)
+          | Ok _ -> Alcotest.fail "round trip changed the event kind"))
+    [ Discord_ask_origin.Triggered_by "100001"; Discord_ask_origin.Not_triggered ];
+  List.iter
+    (fun (label, json) ->
+      Alcotest.(check bool) label true (Result.is_error (Discord_ask_origin.of_yojson json)))
+    [ ("an extra field is refused",
+       `Assoc [ ("kind", `String "not_triggered"); ("user_id", `String "100001") ]);
+      ("a repeated field is refused",
+       `Assoc [ ("kind", `String "not_triggered"); ("kind", `String "not_triggered") ]);
+      ("a blank caller is refused",
+       `Assoc [ ("kind", `String "triggered_by"); ("user_id", `String " ") ]) ];
+  match event_of_json (event_to_json (Asked (ok_ask ~questions:[ two_choice_question ~mode:Single ~free_text:Choices_only ]))) with
+  | Ok (Asked restored) ->
+      Alcotest.(check bool) "a dashboard question has none" true (Option.is_none restored.discord_origin)
+  | Ok _ -> Alcotest.fail "round trip changed the event kind"
+  | Error e -> fail_with "round trip failed" e
+
 let () =
   Alcotest.run "keeper_ask"
     [
@@ -388,5 +442,7 @@ let () =
             an_unknown_event_kind_is_an_error;
           Alcotest.test_case "unknown response kind is an error" `Quick
             an_unknown_response_kind_is_an_error;
+          Alcotest.test_case "a Discord question names who may answer" `Quick
+            a_discord_question_names_who_may_answer;
         ] );
     ]

@@ -2218,6 +2218,118 @@ let test_a_stopped_post_leaves_its_trace () =
        check (list string) "and the Keeper remembers those parts"
          [ content; "회의록\n1장" ] (conversation ()))
 
+(* masc's question post (RFC a-keeper-asks-in-discord-and-edits-its-own-post
+   D2). Its approved input reads back only in its own form, and goes out once
+   to the channel that asked, as a reply naming no one. A Keeper cannot write
+   that form through its own arguments. *)
+let test_a_question_post_is_masc_s_own () =
+  let module R = Masc.Keeper_connector_post_replay in
+  let ask_id = "ask0123456789abcdef" and channel_id = "discord-channel-5" in
+  let reply = "400000000000000001" and content = "질문이 있어요. 대시보드에서 답해 주세요." in
+  let input =
+    R.discord_ask_post_gate_input ~ask_id ~channel_id ~content ~reply_to_message_id:reply ()
+  in
+  let replay =
+    match R.connector_post_replay_of_gate_input input with
+    | Ok (R.Replay_discord_ask_post question as replay) ->
+      check string "the question it shows" ask_id question.ask_id;
+      check string "the channel that asked" channel_id question.channel_id;
+      check string "the text as approved" content question.content;
+      check (option string) "the message it answers" (Some reply) question.reply_to_message_id;
+      replay
+    | Ok (R.Replay_native_post _ | R.Replay_discord_post _ | R.Replay_slack_post _) ->
+      fail "a question post read back as a Keeper's post"
+    | Error detail -> fail detail
+  in
+  check (option string) "the approval says which question it posts"
+    (Some
+       (Printf.sprintf "discord %s reply to %s: %s (question %s)" channel_id reply content ask_id))
+    (R.connector_post_call_summary replay);
+  let changed name value =
+    match input with
+    | `Assoc fields ->
+      `Assoc
+        (if List.mem_assoc name fields
+         then List.map (fun (key, old) -> key, if String.equal key name then value else old) fields
+         else fields @ [ name, value ])
+    | _ -> fail "the question post input is not an object"
+  in
+  List.iter
+    (fun (label, input) ->
+       match R.connector_post_replay_of_gate_input input with
+       | Error (_ : string) -> ()
+       | Ok (_ : R.connector_post_replay) -> fail (label ^ " was read back"))
+    [ "a question post with a file", changed "attachment_ids" (`List [ `String ("att_" ^ String.make 64 'a') ])
+    ; "a question post naming someone", changed "mention_user_ids" (`List [ `String "100001" ])
+    ; "a question post with no question", changed R.ask_id_field (`String " ")
+    ];
+  let base_path = Filename.temp_dir "surface-question-post-" "" in
+  Masc_test_deps.with_workspace base_path
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+    (fun () ->
+       if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let config = Masc.Workspace.default_config base_path in
+       ignore (Masc.Workspace.init config ~agent_name:(Some "question-post-test"));
+       let meta =
+         match
+           Masc_test_deps.meta_of_json_fixture
+             (`Assoc [ "name", `String "replay-keeper"; "always_allow", `Bool true ])
+         with
+         | Ok meta -> meta
+         | Error detail -> fail detail
+       in
+       let continuation_channel =
+         Keeper_continuation_channel.discord ~guild_id:(Some "guild-42") ~channel_id
+           ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:reply ~user_id:"100001" ()
+         |> Result.get_ok
+       in
+       let sent = ref [] in
+       let result =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta ~continuation_channel
+           ~discord_send:
+             (fun ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
+                  ~on_posted:(_ : string -> unit) ->
+                sent :=
+                  (channel_id, content, reply_to_message_id, mention_user_ids, Option.is_some attachments)
+                  :: !sent;
+                Ok "discord-question-1")
+           replay
+       in
+       (match result.disposition with
+        | Tool_result.Completed () -> ()
+        | Tool_result.Deferred () | Tool_result.Failed _ ->
+          failf "the approved question post did not go out: %s" result.raw_output);
+       check
+         (list (pair (pair string string) (pair (option string) (pair (list string) bool))))
+         "one post, to that channel, as a reply naming no one, with no file"
+         [ (channel_id, content), (Some reply, ([], false)) ]
+         (List.map
+            (fun (channel, text, reply, mentions, files) -> (channel, text), (reply, (mentions, files)))
+            !sent);
+       let refused =
+         Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
+           ~continuation_channel
+           ~args:
+             (`Assoc
+                [ "surface", `String "discord"
+                ; "content", `String content
+                ; R.ask_id_field, `String ask_id
+                ])
+           ()
+       in
+       (match refused.disposition, refused.failure_effect_disposition with
+        | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+        | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+          failf "a Keeper's post carrying the question field was not refused: %s"
+            refused.raw_output);
+       check bool "and the refusal names the field" true
+         (Astring.String.is_infix ~affix:R.ask_id_field refused.raw_output);
+       check int "nothing more went out" 1 (List.length !sent))
+
 let test_blocks_args_decode () =
   check bool "absent decodes to None" true
     (SP.blocks_of_args ~surface:"slack" (`Assoc []) = Ok None);
@@ -2738,6 +2850,8 @@ let () =
             test_replay_connector_post_preserves_discord_and_slack_coordinates;
           test_case "a stopped post leaves its trace" `Quick
             test_a_stopped_post_leaves_its_trace;
+          test_case "a question post is masc's own" `Quick
+            test_a_question_post_is_masc_s_own;
           test_case "Slack post replay revalidates route after approval" `Quick
             test_slack_post_replay_revalidates_route_after_approval;
         ] );

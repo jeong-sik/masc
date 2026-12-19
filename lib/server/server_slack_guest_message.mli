@@ -96,7 +96,7 @@ type deps =
   ; walk :
       host:host -> key:Conversation.key -> guest:Conversation.turn -> walk_id:string -> walk_run
   ; send :
-      app:Slack_app.t
+      keeper_name:string
       -> channel_id:string
       -> thread_ts:string
       -> text:string
@@ -104,7 +104,7 @@ type deps =
         (** Posts to the thread for everyone in it: the [ts] of the posted
             message, or why it was not sent. *)
   ; send_ephemeral :
-      app:Slack_app.t
+      keeper_name:string
       -> channel_id:string
       -> user_id:string
       -> thread_ts:string option

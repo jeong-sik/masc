@@ -2481,8 +2481,8 @@ let connector_channel_name ~connector_id ~channel_id t =
 
 let connector_bindings (c : Wire_runtime.connector_row) =
   match c.configured_bindings with
-  | Wire_runtime.Bindings_read bindings -> bindings
-  | Wire_runtime.Bindings_unreadable _ -> []
+  | Some (Wire_runtime.Bindings_read bindings) -> bindings
+  | Some (Wire_runtime.Bindings_unreadable _) | None -> []
 
 let filtered_connectors t =
   let cs =
@@ -2504,8 +2504,7 @@ let filtered_connectors t =
                  | Wire_runtime.Channel_target channel_id ->
                      connector_channel_name ~connector_id:c.connector_id
                        ~channel_id t
-                 | Wire_runtime.Server_target _
-                 | Wire_runtime.Direct_messages_target _ -> None
+                 | Wire_runtime.Server_target _ -> None
                in
                contains_ci ~needle:q (Wire_runtime.binding_target_id b.target)
                || contains_ci ~needle:q b.keeper_name

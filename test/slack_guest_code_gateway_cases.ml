@@ -114,8 +114,8 @@ let a_linked_writer_s_code_is_a_turn () =
    workspace: the Admin, for the Operator Keeper. A writer of another
    workspace is told to ask its owner, unnamed, and a writer to a Keeper no
    one may grant on is asked nothing. A guest code is asked for only where
-   a direct message to the app reaches the Keeper: a direct message to its
-   own app, or the shared app once its direct-messages row names it. *)
+   a direct message to the app reaches the Keeper: a direct message, or a
+   channel once the Keeper's own app is open. *)
 let a_turned_away_writer_is_told_whom_to_ask () =
   Rig.with_rig @@ fun rig ->
   let told send message =
@@ -137,19 +137,22 @@ let a_turned_away_writer_is_told_whom_to_ask () =
     (told rig.submit (mention ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902" ()));
   check string "to a Keeper no one may grant on"
     (ask Slack_sender_access.No_one_grants ~by_direct_message:false)
-    (told rig.submit (mention ~channel_id:Rig.other_channel ~ts:"1710000000.000903" ()));
+    (told rig.submit_other (mention ~channel_id:Rig.other_channel ~ts:"1710000000.000903" ()));
   check string "in a direct message to the Keeper's own app"
     (ask Rig.keeper_givers ~by_direct_message:true)
     (told rig.own_app (direct ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000904"));
-  (match
-     Channel_gate_slack_state.bind_direct_messages
-       ~team_id:Rig.host_team
-       ~keeper_name:Rig.keeper
-       ~actor_name:"test"
-   with
-   | Ok (_ : Yojson.Safe.t) -> ()
-   | Error detail -> fail detail);
-  check string "in a channel, once the direct-messages row names the Keeper"
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ Rig.keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" } ];
+  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
+  @@ fun () ->
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = Rig.own_bot; team_id = Rig.host_team; bot_app_id = "AOWN"
+    ; bot_name = None; team_name = None }
+  in
+  (match Slack_apps.claim_keeper_hello ~keeper_name:Rig.keeper ~bot ~app_id:(Some "AOWN") with
+   | Ok () -> ()
+   | Error (_ : Slack_app.identity_rejection) -> fail "the Keeper's app did not open");
+  check string "in a channel, once the Keeper's own app is open"
     (ask Rig.keeper_givers ~by_direct_message:true)
     (told rig.submit (mention ~ts:"1710000000.000905" ()))
 ;;

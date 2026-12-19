@@ -59,9 +59,8 @@ val load
   -> keeper_name:string
   -> Keeper_chat_operation_payload.decoded_source
   -> loaded
-(** Downloads the source's Slack files. The token comes from
-    {!Server_slack_delivery_token.await}, so through the shared app a channel no
-    longer bound to [keeper_name] reads nothing. Every file shares one
+(** Downloads the source's Slack files with the token of [keeper_name]'s own
+    app ({!Server_slack_delivery_token.await}). Every file shares one
     deadline, so the sounds are read after the other files and the videos
     last; files of one kind keep the order they were posted in. Each failure
     is also logged as a warning, with the file's ID and declared type. *)

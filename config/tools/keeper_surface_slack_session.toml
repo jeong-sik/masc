@@ -3,8 +3,7 @@ name = "keeper_surface_slack_session"
 description = """
 Manage a Slack agent session thread (rename its recall title via \
 agents.sessions.rename or explicitly close it via agents.sessions.setStatus \
-closed). Works on a Slack channel bound to this Keeper, the direct message \
-this turn came from, or any Slack channel or DM this Keeper's own Slack app \
+closed). Works on any Slack channel or DM this Keeper's own Slack app \
 belongs to. Does not post a message and does not end the turn."""
 
 [[params]]
@@ -28,8 +27,7 @@ name = "channel_id"
 type = "string"
 description = """
 Slack channel or DM id (C..., G..., or D...) holding the session thread. \
-Omit to use the Slack channel or DM of the conversation in hand, or the only \
-bound Slack channel."""
+Omit to use the Slack channel or DM of the conversation in hand."""
 
 [[params]]
 name = "thread_ts"

@@ -87,16 +87,15 @@ let a_reply_after_the_turn_needs_no_mention ~asked_before () =
   check int "a turn after" 2 (reply_without_a_mention "1710000003.000100")
 ;;
 
-(* The shared app finds a direct message's Keeper by its workspace's row, so
-   it has to know that it is one, also when the event does not say. *)
+(* A turn from a direct message carries the app's workspace, so the answer
+   opens in the DM. The app has to know that the reaction is in one, also
+   when the event does not say. *)
 let a_reaction_in_a_direct_message_finds_its_keeper () =
   Rig.with_rig @@ fun rig ->
-  (match
-     Channel_gate_slack_state.bind_direct_messages ~team_id:Rig.team ~keeper_name:Rig.keeper
-       ~actor_name:"test"
-   with
-   | Ok (_ : Yojson.Safe.t) -> ()
-   | Error detail -> fail detail);
+  (* Known, so the app does not ask Slack for the name. *)
+  Keeper_connector_names.remember ~base_dir:(Env_config_core.base_path ())
+    ~connector:Channel_gate_slack_state.channel ~scope:Keeper_connector_names.Channel
+    ~id:"D0ADMIN1" ~name:"D0ADMIN1" ();
   let in_dm ~event_ts conversation = reaction ~channel_id:"D0ADMIN1" ~conversation ~event_ts () in
   check string "the event says so" "durable"
     (react rig (in_dm ~event_ts:"1710000001.000100" (Some Gw.Direct_message)));
@@ -116,8 +115,19 @@ let a_reaction_in_a_direct_message_finds_its_keeper () =
           | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
           | Keeper_continuation_channel.Unrouted _ -> None)
        !(rig.asked));
-  check string "an unbound channel stays unbound" "unbound_channel"
-    (react ~is_im:(Some false) rig (in_dm ~event_ts:"1710000003.000100" None))
+  check string "a channel Slack says is no DM is still the Keeper's" "durable"
+    (react ~is_im:(Some false) rig (in_dm ~event_ts:"1710000003.000100" None));
+  match !(rig.asked) with
+  | { Rig.delivery; _ } :: (_ : Rig.asked list) ->
+    check (option string) "and its turn carries no DM workspace" None
+      (match delivery.continuation_channel with
+       | Keeper_continuation_channel.Slack { direct_messages_team_id; _ } ->
+         direct_messages_team_id
+       | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+       | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+       | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+       | Keeper_continuation_channel.Unrouted _ -> fail "not a Slack answer")
+  | [] -> fail "expected a turn"
 ;;
 
 let each_reaction_is_its_own_turn_and_a_resent_one_is_not () =

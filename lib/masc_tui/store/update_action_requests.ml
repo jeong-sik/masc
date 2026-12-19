@@ -526,7 +526,7 @@ let unbind_connector ~now (m : Model.t) =
               ( conn.configured_bindings
               , Runtime_store.selected_connector_binding m.runtime )
             with
-            | Wire_runtime.Bindings_read _, Some b ->
+            | Some (Wire_runtime.Bindings_read _), Some b ->
                 let connector = conn.connector_id in
                 let target = b.target in
                 let target_id = Wire_runtime.binding_target_id target in
@@ -559,14 +559,21 @@ let unbind_connector ~now (m : Model.t) =
                     (Cmd.Post_connector_unbind
                        { connector; target; keeper_name })
                   m
-            | Wire_runtime.Bindings_read _, None ->
+            | Some (Wire_runtime.Bindings_read _), None ->
                 ( Model.with_toast ~now ~level:Model.Toast_warning
                     (Say.make
                        ~ko:("해제할 바인딩이 없습니다: " ^ conn.connector_id)
                        ~en:("No bindings to unbind: " ^ conn.connector_id))
                     m
                 , [] )
-            | Wire_runtime.Bindings_unreadable reason, (Some _ | None) ->
+            | None, (Some _ | None) ->
+                ( Model.with_toast ~now ~level:Model.Toast_warning
+                    (Say.make
+                       ~ko:("바인딩을 두지 않는 커넥터입니다: " ^ conn.connector_id)
+                       ~en:("This connector keeps no bindings: " ^ conn.connector_id))
+                    m
+                , [] )
+            | Some (Wire_runtime.Bindings_unreadable reason), (Some _ | None) ->
                 ( Model.with_toast ~now ~level:Model.Toast_warning
                     (Say.make
                        ~ko:

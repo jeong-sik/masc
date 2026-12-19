@@ -32,11 +32,6 @@ let channel_subject ~team ~channel_id =
     }
 ;;
 
-let app_label = function
-  | Slack_app.Shared -> "shared"
-  | Slack_app.Keeper_app { keeper_name } -> "app of " ^ keeper_name
-;;
-
 let thread_label = function
   | Keeper_slack_guest_conversation.Thread root -> "thread " ^ root
   | Keeper_slack_guest_conversation.Direct_message -> "direct message"
@@ -46,8 +41,7 @@ let thread_label = function
 let row_label (row : Keeper_slack_guest_inbox_line.received) =
   let key = row.conversation in
   String.concat " | "
-    [ app_label row.app
-    ; key.engine_name
+    [ key.engine_name
     ; key.team_id
     ; key.channel_id
     ; thread_label key.thread
@@ -88,7 +82,7 @@ let a_guest_s_direct_message_lands_in_the_guest_inbox () =
   rig.drain ();
   check (list string) "one row"
     [ String.concat " | "
-        [ "app of " ^ Rig.keeper; Rig.keeper; Rig.team; "D0GUEST"; "direct message"; Rig.team
+        [ Rig.keeper; Rig.team; "D0GUEST"; "direct message"; Rig.team
         ; guest; grant; "wake the keeper"; "1710000000.000201" ] ]
     (rows rig);
   check (list string) "the runner is woken" [ Rig.keeper ] !(rig.woken);
@@ -205,7 +199,7 @@ let a_guest_s_message_is_written_once () =
   rig.drain ();
   check (list string) "one row"
     [ String.concat " | "
-        [ "shared"; Rig.keeper; Rig.host_team; Rig.channel; "thread " ^ ts; Rig.team; guest
+        [ Rig.keeper; Rig.host_team; Rig.channel; "thread " ^ ts; Rig.team; guest
         ; grant; "wake the keeper"; ts ] ]
     (rows rig);
   check (list string) "each ACK wakes the runner" [ Rig.keeper; Rig.keeper; Rig.keeper ]
@@ -356,8 +350,10 @@ let an_inbox_that_does_not_load_holds_back_only_guests () =
 let token_label = function
   | Ok token -> "token " ^ token
   | Error Slack_app.Slack_disabled -> "slack disabled"
-  | Error Slack_app.Shared_token_unset -> "shared token unset"
   | Error (Slack_app.Slack_config_invalid (_ : string)) -> "config invalid"
+  | Error (Slack_app.App_unreachable Slack_app.No_app_file) -> "no app file"
+  | Error (Slack_app.App_unreachable (Slack_app.App_not_started (_ : Slack_app.refusal))) ->
+    "not started"
   | Error (Slack_app.App_unreachable Slack_app.App_verifying) -> "verifying"
   | Error (Slack_app.App_unreachable (Slack_app.App_closed Slack_app.Gateway_unavailable)) ->
     "closed, no gateway"
@@ -365,8 +361,6 @@ let token_label = function
     "closed, identity"
   | Error (Slack_app.App_unreachable (Slack_app.App_closed (Slack_app.Rejected _))) ->
     "closed, rejected"
-  | Error Slack_app.Shared_route_missing -> "shared route missing"
-  | Error (Slack_app.Shared_route_unreadable _) -> "shared route unreadable"
 ;;
 
 let with_keeper_apps entries f =
@@ -377,7 +371,6 @@ let with_keeper_apps entries f =
       f ())
 ;;
 
-let own = Slack_app.Keeper_app { keeper_name = Rig.keeper }
 let starting = [ Rig.keeper, Slack_apps.Starting { bot_token = "xoxb-own" } ]
 
 let hello ~app_id =
@@ -386,41 +379,34 @@ let hello ~app_id =
     ~app_id:(Some app_id)
 ;;
 
-(* The shared app answers with the shared token, a Keeper app with its own
-   once its [hello] opened it, and never with the other's: a Keeper app
-   that closed, or is gone, posts nothing. *)
+(* A Keeper's app answers with its own token once its [hello] opened it: an
+   app that closed, or a Keeper without an app file, posts nothing. *)
 let each_app_answers_with_its_own_token () =
   Rig.with_temp_base @@ fun () ->
-  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "xoxb-shared") @@ fun () ->
   Eio_main.run @@ fun env ->
-  let token app = token_label (G.For_testing.app_bot_token app) in
-  let posted app =
+  let token () = token_label (Slack_apps.bot_token_for ~keeper_name:Rig.keeper) in
+  let posted () =
     match
-      G.send_reply ~app ~clock:(Eio.Stdenv.clock env) ~channel_id:Rig.channel
+      G.send_reply ~keeper_name:Rig.keeper ~clock:(Eio.Stdenv.clock env) ~channel_id:Rig.channel
         ~thread_ts:"1710000000.000001" ~text:"an answer"
     with
     | Error (G.Reply_app_unreachable error) -> "unreachable: " ^ token_label (Error error)
     | Error (G.Reply_not_sent (_ : Slack_rest_client.error)) -> "sent and failed"
     | Ok (_ : string) -> "sent"
   in
-  check string "the shared app" "token xoxb-shared" (token Slack_app.Shared);
   with_keeper_apps starting (fun () ->
-    check string "a Keeper app before its hello" "verifying" (token own);
+    check string "a Keeper app before its hello" "verifying" (token ());
     (match hello ~app_id:"A0OWN" with
      | Ok () -> ()
      | Error (_ : Slack_app.identity_rejection) -> fail "the hello did not open the app");
-    check string "an open Keeper app" "token xoxb-own" (token own));
+    check string "an open Keeper app" "token xoxb-own" (token ()));
   with_keeper_apps starting (fun () ->
     (match hello ~app_id:"A0SOMEONE" with
      | Error (_ : Slack_app.identity_rejection) -> ()
      | Ok () -> fail "a hello of another app id opened the app");
-    check string "a closed Keeper app" "unreachable: closed, identity" (posted own));
+    check string "a closed Keeper app" "unreachable: closed, identity" (posted ()));
   with_keeper_apps [] (fun () ->
-    check string "a Keeper app gone" "unreachable: closed, no gateway" (posted own);
-    Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" None (fun () ->
-      check string "gone, and no shared token" "unreachable: closed, no gateway" (posted own);
-      check string "the shared app without its token" "unreachable: shared token unset"
-        (posted Slack_app.Shared)))
+    check string "a Keeper without an app file" "unreachable: no app file" (posted ()))
 ;;
 
 let cases =

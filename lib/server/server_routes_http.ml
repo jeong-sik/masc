@@ -8,10 +8,10 @@ module Http = Http_server_eio
 
 let add_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock router =
   (* Register connectors before routes are wired up *)
-  Channel_gate_connector.register (module Channel_gate_discord_state);
-  Channel_gate_connector.register (module Channel_gate_imessage_state);
+  Channel_gate_connector.register_rows (module Channel_gate_discord_state);
+  Channel_gate_connector.register_rows (module Channel_gate_imessage_state);
   Channel_gate_connector.register (module Channel_gate_slack_state);
-  Channel_gate_connector.register (module Channel_gate_telegram_state);
+  Channel_gate_connector.register_rows (module Channel_gate_telegram_state);
   router
   |> Server_routes_http_routes_frontend.add_routes
   |> Server_keeper_oauth_http.add_routes ~clock

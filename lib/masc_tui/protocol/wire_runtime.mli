@@ -856,15 +856,14 @@ type connector_connection =
   | Connector_offline
   | Connector_stale
 
-(** What a binding row covers: one channel, every channel of a Discord
-    server, or every direct message of a Slack workspace (its team id). *)
+(** What a binding row covers: one channel, or every channel of a Discord
+    server. *)
 type binding_target =
   | Channel_target of string
   | Server_target of string
-  | Direct_messages_target of string
 
 val binding_target_id : binding_target -> string
-(** The channel, server or workspace id, whichever the row covers. *)
+(** The channel or server id, whichever the row covers. *)
 
 val equal_binding_target : binding_target -> binding_target -> bool
 (** A channel and a server with the same id are different targets. *)
@@ -928,17 +927,17 @@ type connector_config_state =
   | Config_disabled
   | Config_invalid of string
 (** Whether a gateway connector's runtime configuration admits a gateway:
-    distinct from [error], which also carries binding-store, DM-file, and
-    Keeper-app faults. *)
+    distinct from [error], which also carries binding-store and Keeper-app
+    faults. *)
 
 type connector_gateway = {
   gateway_state : gateway_state;
-  bot_token_present : bool;
-  app_token_present : bool option;
-      (** Slack only: its Socket Mode connection also needs an app token. *)
+  bot_token_present : bool option;
+      (** [None] for a connector whose sockets are the Keepers' own apps
+          (Slack): each app holds its own token. *)
   config_state : connector_config_state;
   trigger_policy : string;  (** As configured, e.g. [mention_only]. *)
-  last_ready_at : string option;
+  last_ready_at : string option;  (** [None] for Slack, as for its token. *)
   server_directory : server_directory option;  (** Discord only. *)
 }
 
@@ -947,7 +946,9 @@ type connector_row = {
   display_name : string;
   connection : connector_connection;
   error : string option;
-  configured_bindings : connector_bindings;
+  configured_bindings : connector_bindings option;
+      (** [None] for a connector that keeps no binding rows (Slack: each
+          Keeper speaks through its own app). *)
   gateway : connector_gateway option;
       (** [None] for a connector without a gateway socket. *)
 }

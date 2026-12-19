@@ -37,13 +37,9 @@ type t = private
               it is not [team_id]. [None] when the event named none: such a
               message is never taken for a linked person. *)
       direct_messages_team_id : string option;
-          (** The workspace of the DM this message came from: the
-              direct-messages binding of the shared app gave it to the
-              Keeper, or the Keeper's own app received it (RFC
-              a-keeper-has-its-own-slack-app §3.8). [None] for a channel
-              message. Through the shared app a reply to [channel_id] is
-              allowed while that workspace's row still names the Keeper: a
-              person's DM with the app is never bound as a channel. *)
+          (** The workspace of the DM this message came from: the Keeper's
+              own app received it (RFC a-keeper-has-its-own-slack-app §3.8).
+              [None] for a channel message. *)
     }
   | Telegram of {
       bot_user_id : int64;
@@ -98,7 +94,7 @@ val slack :
   thread_ts:string option ->
   user_id:string ->
   (t, string) result
-(** A Slack message a channel binding gave to the Keeper. *)
+(** A Slack channel message the Keeper's own app received. *)
 
 val slack_direct_message :
   sender_team_id:string option ->
@@ -108,9 +104,8 @@ val slack_direct_message :
   thread_ts:string option ->
   user_id:string ->
   (t, string) result
-(** A Slack direct message in workspace [direct_messages_team_id]: its
-    direct-messages binding gave it to the Keeper, or the Keeper's own app
-    received it. *)
+(** A Slack direct message in workspace [direct_messages_team_id] that the
+    Keeper's own app received. *)
 
 val telegram :
   bot_user_id:int64 -> chat_id:int64 -> message_thread_id:int option -> direct_messages_topic_id:int64 option ->

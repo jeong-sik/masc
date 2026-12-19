@@ -1,16 +1,7 @@
-(** Which Slack app a gateway, a status reading or a token belongs to
-    (RFC a-keeper-has-its-own-slack-app §3.2).
-
-    [Shared] is the server-wide app: its tokens are [SLACK_APP_TOKEN] and
-    [SLACK_BOT_TOKEN], and its events reach Keepers through binding rows.
-    [Keeper_app] is one Keeper's own app; every event it receives belongs to
-    that Keeper. *)
-type t =
-  | Shared
-  | Keeper_app of { keeper_name : string }
-
-val compare : t -> t -> int
-(** Total order for map keys: [Shared] first, then Keeper apps by name. *)
+(** A Keeper's own Slack app (RFC a-keeper-has-its-own-slack-app §3.2):
+    the errors on the way to opening it, why it closed, and why a Keeper
+    cannot reach Slack through it. Every event a Keeper's app receives
+    belongs to that Keeper, so an app is named by its Keeper's name. *)
 
 (** {1 Errors on the way to opening an app}
 
@@ -62,9 +53,9 @@ val call_error_to_string : slack_call_error -> string
 type identity_rejection =
   | App_id_mismatch
       (** The app-level token and the bot token belong to different apps. *)
-  | Same_app_as of t  (** Another open app has the same app id. *)
-  | Hello_without_app_id
-      (** A Keeper app's [hello] carried no [connection_info.app_id]. *)
+  | Same_app_as of { keeper_name : string }
+      (** The app of Keeper [keeper_name] is open with the same app id. *)
+  | Hello_without_app_id  (** The [hello] carried no [connection_info.app_id]. *)
 
 type close_reason =
   | Rejected of slack_call_error
@@ -103,50 +94,37 @@ type keeper_app_state =
 type refusal =
   | Invalid_file of string  (** Unreadable, or not the expected TOML; the read error. *)
   | Missing_token of token_kind
-  | Same_token_as of t  (** Another app names the same token. *)
-  | Rows_unreadable of Channel_gate_binding_store.binding_store_error
-      (** The binding rows could not be read, so whether a row points at the
-          Keeper is unknown (§3.7). *)
+  | Same_token_as of { keeper_name : string }
+      (** The app file of Keeper [keeper_name] names the same token. *)
 
-type not_started =
-  | Rows_remain of { channels : string list; direct_messages : string list }
-      (** Shared-app binding rows still point at the Keeper (§3.7): channel
-          ids and the team ids of direct-message rows. *)
-  | Refused of refusal
-
-(** Decided for each app file when the server starts. *)
-type keeper_app_entry =
-  | Not_started of not_started  (** The Keeper stays {!Shared_rows}. *)
-  | Started of keeper_app_state  (** The Keeper is {!Own_app}. *)
-
-(** How a Keeper reaches Slack, fixed when the server starts. A Keeper with
-    no app file, or one made while the server runs, is [Shared_rows]. *)
-type keeper_route =
-  | Shared_rows  (** Through the shared app's binding rows. *)
-  | Own_app  (** Its own app's gateway runs. *)
-
-val not_started_to_string : not_started -> string
+val refusal_to_string : refusal -> string
 (** For the server log: why an app file did not start. *)
 
-(** Why a Keeper's own app cannot speak for it now (RFC
+(** Decided for each app file when the server starts, or when an operator
+    saves one. *)
+type keeper_app_entry =
+  | Not_started of refusal
+  | Started of keeper_app_state
+
+(** Why a Keeper does not reach Slack now (RFC
     a-keeper-has-its-own-slack-app §3.6). *)
 type unreachable =
+  | No_app_file  (** The Keeper has no app file, so no app of its own. *)
+  | App_not_started of refusal  (** Its app file did not start. *)
   | App_verifying
       (** Before [hello] proved the app-level token and the bot token are
           one app that no other app uses, nothing is sent in its name. *)
   | App_closed of close_reason
 
 val unreachable_to_string : unreachable -> string
-(** Operator- and Keeper-facing explanation of why an own app cannot act. *)
+(** Operator- and Keeper-facing explanation of why the Keeper cannot act on
+    Slack. *)
 
 (** Why no bot token was chosen for a Keeper (§3.8). *)
 type token_error =
   | Slack_disabled  (** runtime.toml [[slack] enabled = false]. *)
-  | Shared_token_unset  (** A {!Shared_rows} Keeper, and [SLACK_BOT_TOKEN] is unset. *)
   | Slack_config_invalid of string
       (** The [[slack]] configuration was rejected, so Slack did not open. *)
   | App_unreachable of unreachable
-  | Shared_route_missing
-  | Shared_route_unreadable of Channel_gate_binding_store.binding_store_error
 
 val token_error_to_string : token_error -> string

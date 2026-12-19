@@ -3,7 +3,7 @@
 
 type target
 val parse : string -> target option
-(** Only a connector name and, for a dedicated Slack app, its Keeper. *)
+(** Only a connector name and, for Slack, the Keeper whose own app to check. *)
 
 type clients = {
   discord : token:string -> (Yojson.Safe.t, Discord_rest_client.error) result;

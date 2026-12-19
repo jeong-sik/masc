@@ -11450,78 +11450,66 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
 let test_gate_connectors_parity_and_names_cursor_pagination () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config ->
-  let module Slack_stub : Channel_gate_connector.S = struct
+  let module Slack_stub : Channel_gate_connector.STATUS = struct
     let connector_id = "w2d-slack-stub"
     let display_name = "W2D Slack Stub"
     let channel = "slack"
-    let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
-      ignore audit_limit;
+    let snapshot () : Channel_gate_connector.snapshot =
       { available = true
       ; connected = true
       ; stale = false
       ; error = ""
-      ; binding_read = Ok []
-      ; target_rows =
-          Channel_gate_connector.Channel_and_direct_messages_rows
-            (Ok [ { Channel_gate_connector.dm_team_id = "T123"
-                  ; dm_keeper_name = "k-alpha"
-                  } ])
-      ; binding_store_path = ""
-      ; audit_path = ""
-      ; recent_audit = []
       ; updated_at = "2026-12-15T00:00:00Z"
-      ; bot_token_present = Some true
-      ; credential_source = Some Channel_gate_connector.Credential_file
-      ; workspace_id = Some "T123"
+      ; bot_token_present = None
+      ; credential_source = None
       ; imessage = None
       ; imessage_config = None
       ; runtime =
           Channel_gate_connector.Gateway
             { Channel_gate_connector.state = Channel_gate_connector.Gateway_connected
-            ; bot_token_present = true
-            ; app_token_present = Some true
             ; enabled = true
             ; config_state = Channel_gate_connector.Config_enabled
             ; trigger_policy = "mention_only"
-            ; last_ready_at = Some "2026-12-15T00:00:00Z"
-            ; directory = None
-            ; slack_apps = None
+            ; sockets =
+                Channel_gate_connector.Keeper_app_sockets
+                  { Channel_gate_connector.apps =
+                      [ { Channel_gate_connector.keeper_name = "k-alpha"
+                        ; phase = Channel_gate_connector.Slack_app_open
+                        ; connected = true
+                        ; gateway_state = Channel_gate_connector.Gateway_connected
+                        ; bot_user_id = Some "U123"
+                        ; bot_name = Some "alpha"
+                        ; workspace_id = Some "T123"
+                        ; workspace_name = None
+                        ; error = None
+                        ; granted_scopes = None
+                        } ]
+                  ; stray_files = []
+                  ; folder_error = None
+                  }
             }
       ; details = []
       ; descriptor_details = []
       }
-    let status_json ?audit_limit () =
-      Channel_gate_connector.snapshot_status_json ~channel
-        (snapshot ?audit_limit ())
-    let connector_json ?audit_limit () =
+    let status_json () =
+      Channel_gate_connector.snapshot_status_json ~channel (snapshot ())
+    let connector_json () =
       Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-        ~channel (snapshot ?audit_limit ())
-    let bind ~channel_id:_ ~keeper_name:_ ~actor_name:_ = Ok (`Assoc [])
-    let unbind ~channel_id:_ ~actor_name:_ = Ok (`Assoc [])
-    let unbind_if_keeper ~channel_id:_ ~expected_keeper_name:_ ~actor_name:_ =
-      Ok (`Assoc [])
-    let bound_channels ~keeper_name:_ = Ok []
+        ~channel (snapshot ())
     let connected () = true
   end in
-  let module Imessage_stub : Channel_gate_connector.S = struct
+  let module Imessage_stub : Channel_gate_connector.ROWS = struct
     let connector_id = "w2d-imessage-stub"
     let display_name = "W2D iMessage Stub"
     let channel = "imessage"
-    let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
-      ignore audit_limit;
+    let snapshot () : Channel_gate_connector.snapshot =
       { available = false
       ; connected = false
       ; stale = false
       ; error = "disabled"
-      ; binding_read = Ok []
-      ; target_rows = Channel_gate_connector.Channel_rows
-      ; binding_store_path = ""
-      ; audit_path = ""
-      ; recent_audit = []
       ; updated_at = "2026-12-15T00:00:00Z"
       ; bot_token_present = None
       ; credential_source = None
-      ; workspace_id = None
       ; imessage =
           Some
             { Channel_gate_connector.poll_state =
@@ -11544,12 +11532,22 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
       ; details = []
       ; descriptor_details = []
       }
-    let status_json ?audit_limit () =
-      Channel_gate_connector.snapshot_status_json ~channel
-        (snapshot ?audit_limit ())
-    let connector_json ?audit_limit () =
+    let rows ?(audit_limit = 10) () : Channel_gate_connector.rows =
+      ignore audit_limit;
+      { binding_read = Ok []
+      ; target_rows = Channel_gate_connector.Channel_rows
+      ; binding_store_path = ""
+      ; audit_path = ""
+      ; recent_audit = []
+      }
+    let read ?audit_limit () = (snapshot (), rows ?audit_limit ())
+    let status_json () =
+      let snapshot, rows = read () in
+      Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
+    let connector_json () =
+      let snapshot, rows = read () in
       Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-        ~channel (snapshot ?audit_limit ())
+        ~channel ~rows snapshot
     let bind ~channel_id:_ ~keeper_name:_ ~actor_name:_ = Ok (`Assoc [])
     let unbind ~channel_id:_ ~actor_name:_ = Ok (`Assoc [])
     let unbind_if_keeper ~channel_id:_ ~expected_keeper_name:_ ~actor_name:_ =
@@ -11558,7 +11556,7 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
     let connected () = false
   end in
   Channel_gate_connector.register (module Slack_stub);
-  Channel_gate_connector.register (module Imessage_stub);
+  Channel_gate_connector.register_rows (module Imessage_stub);
   let res =
     exec_ok ~config
       {|{
@@ -11572,16 +11570,13 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
             botTokenPresent
             credentialSource
             bindingShape
-            directMessages {
-              workspaceId
-              rows {
-                __typename
-                ... on GateConnectorDirectMessagesRead {
-                  rows { teamId keeperName }
-                }
-              }
+            bindings { __typename }
+            gateway {
+              enabled
+              botTokenPresent
+              lastReadyAt
+              slackApps { apps { keeperName phase connected workspaceId } }
             }
-            gateway { enabled }
             imessageConfig { replyMode pollIntervalSec selfChatGuidConfigured }
             imessage { pollState replyMode cursorRowid chatDbReadable }
           }
@@ -11595,18 +11590,33 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
   Alcotest.(check string) "slack channel" "slack" (slack |> member "channel" |> to_string);
   Alcotest.(check bool) "slack connected" true (slack |> member "connected" |> to_bool);
   Alcotest.(check bool) "slack enabled" true (slack |> member "enabled" |> to_bool);
-  Alcotest.(check bool) "slack botTokenPresent" true (slack |> member "botTokenPresent" |> to_bool);
-  Alcotest.(check string) "slack credentialSource" "FILE" (slack |> member "credentialSource" |> to_string);
-  Alcotest.(check string) "slack bindingShape" "CHANNEL_AND_DIRECT_MESSAGES"
-    (slack |> member "bindingShape" |> to_string);
+  let is_null field json = json |> member field = `Null in
+  Alcotest.(check bool) "slack botTokenPresent is null" true
+    (is_null "botTokenPresent" slack);
+  Alcotest.(check bool) "slack credentialSource is null" true
+    (is_null "credentialSource" slack);
+  Alcotest.(check bool) "slack keeps no bindings" true (is_null "bindings" slack);
+  Alcotest.(check bool) "slack bindingShape is null" true
+    (is_null "bindingShape" slack);
+  let gateway = slack |> member "gateway" in
   Alcotest.(check bool) "slack gateway.enabled" true
-    (slack |> member "gateway" |> member "enabled" |> to_bool);
-  let dm = slack |> member "directMessages" in
-  Alcotest.(check string) "slack dm workspaceId" "T123"
-    (dm |> member "workspaceId" |> to_string);
-  Alcotest.(check string) "slack dm union typename" "GateConnectorDirectMessagesRead"
-    (dm |> member "rows" |> member "__typename" |> to_string);
+    (gateway |> member "enabled" |> to_bool);
+  Alcotest.(check bool) "slack gateway names no one bot token" true
+    (is_null "botTokenPresent" gateway);
+  Alcotest.(check bool) "slack gateway has no one ready time" true
+    (is_null "lastReadyAt" gateway);
+  (match gateway |> member "slackApps" |> member "apps" |> to_list with
+   | [ app ] ->
+     Alcotest.(check string) "slack app keeperName" "k-alpha"
+       (app |> member "keeperName" |> to_string);
+     Alcotest.(check string) "slack app phase" "OPEN"
+       (app |> member "phase" |> to_string);
+     Alcotest.(check string) "slack app workspaceId" "T123"
+       (app |> member "workspaceId" |> to_string)
+   | apps -> Alcotest.failf "expected one Slack app row, got %d" (List.length apps));
   let imsg = find_conn "w2d-imessage-stub" in
+  Alcotest.(check string) "imessage bindings read" "GateConnectorBindingsRead"
+    (imsg |> member "bindings" |> member "__typename" |> to_string);
   Alcotest.(check string) "imessage channel" "imessage" (imsg |> member "channel" |> to_string);
   Alcotest.(check bool) "imessage enabled" false (imsg |> member "enabled" |> to_bool);
   Alcotest.(check string) "imessage bindingShape" "CHANNEL_ONLY"

@@ -130,24 +130,7 @@ let fetch_wss_url ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_
   | Ok (response : Masc_http_client.response) ->
     wss_url_of_response ~status:response.status ~body:response.body
 
-(* RFC a-keeper-has-its-own-slack-app §3.3: the shared app reconnects after
-   every failure, as before; a Keeper's own app closes on one that does not
-   pass. *)
-let retry_rule_of_app : Slack_app.t -> Slack_gateway_state.retry_rule = function
-  | Slack_app.Shared -> Slack_gateway_state.Always_retry
-  | Slack_app.Keeper_app _ -> Slack_gateway_state.Close_on_rejection
-
-type identity =
-  | Shared_identity of { bot_user_id : string option }
-  | Keeper_identity of { keeper_name : string; bot : Slack_app.bot_identity }
-
-let app_of_identity = function
-  | Shared_identity _ -> Slack_app.Shared
-  | Keeper_identity { keeper_name; _ } -> Slack_app.Keeper_app { keeper_name }
-
-let bot_user_id_of_identity = function
-  | Shared_identity { bot_user_id } -> bot_user_id
-  | Keeper_identity { bot; _ } -> Some bot.Slack_app.bot_user_id
+type identity = { keeper_name : string; bot : Slack_app.bot_identity }
 
 (* RFC a-keeper-has-its-own-slack-app §3.3 step 6: what the state machine
    steps on next. Another app's [hello] may have closed this one: asked before
@@ -237,22 +220,16 @@ let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.deli
 
 let run ~sw ~env ~identity ~app_token ~ping_every_s ~trigger_policy ~on_event ~on_ambient
     ~on_thread_message () =
-  let app = app_of_identity identity in
-  let bot_user_id = bot_user_id_of_identity identity in
-  let claim_hello ~app_id =
-    match identity with
-    | Shared_identity _ ->
-      Slack_apps.claim_shared_hello ~app_id;
-      Ok ()
-    | Keeper_identity { keeper_name; bot } -> Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id
-  in
-  let closed_by_other () = Slack_apps.closed_by_other app in
+  let { keeper_name; bot } = identity in
+  let bot_user_id = Some bot.Slack_app.bot_user_id in
+  let claim_hello ~app_id = Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id in
+  let closed_by_other () = Slack_apps.closed_by_other ~keeper_name in
   if String.equal app_token "" then
     (* No-op: a server without Slack configured must be unaffected. *)
     Log.Slack.info "slack socket mode disabled (empty app token)"
   else
     let config : Slack_gateway_state.config =
-      { trigger_policy = trigger_policy (); bot_user_id; retry_rule = retry_rule_of_app app }
+      { trigger_policy = trigger_policy (); bot_user_id }
     in
     let state = ref (Slack_gateway_state.create ~config) in
     let conn_ref : Discord_wss_connection.conn option ref = ref None in
@@ -419,7 +396,7 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~trigger_policy ~on_event ~o
         step_with_current_policy !state ~trigger_policy ~now_mono:now input
       in
       state := s';
-      Slack_apps.set_connection app (Slack_gateway_state.state s');
+      Slack_apps.set_connection ~keeper_name (Slack_gateway_state.state s');
       List.iter run_effect effects
     in
 

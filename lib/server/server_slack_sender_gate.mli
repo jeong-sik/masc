@@ -73,10 +73,9 @@ val ask_notice : asked -> string
 
 (** Whom to ask, for the Keeper [keeper_name] and a writer in the workspace
     [sender_team_id] at [place] ({!Slack_sender_access.guest_code_givers}):
-    a direct message reaches the Keeper when [place] is one, or the Keeper
-    has its own app, or the shared app's direct-messages row of the
-    channel's workspace names it. A route that cannot be read now counts as
-    none. Reads the zone and the binding store when called. *)
+    a direct message reaches the Keeper when [place] is one, or while the
+    Keeper's own app is open. Reads the zone and {!Slack_apps} when
+    called. *)
 val asked
   :  environment:Runtime_account_access.keeper_access_environment
   -> keeper_name:string

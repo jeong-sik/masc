@@ -5,7 +5,8 @@
 
     This module does not know about any specific connector (Discord,
     OpenClaw, etc.).  Concrete connectors register themselves at
-    startup via {!register}.
+    startup via {!register}, or {!register_rows} when they keep binding
+    rows.
 
     Relationship to other modules:
     - {!Channel_gate} handles message routing (inbound/outbound).
@@ -51,22 +52,15 @@ type directory = {
 }
 
 (** Slack's per-app status rows (RFC a-keeper-has-its-own-slack-app §3.9):
-    one row for the server-wide shared app, plus one row per Keeper app file. *)
-type slack_app_status_kind =
-  | Slack_app_shared
-  | Slack_app_keeper
-
+    one row per Keeper app file. *)
 type slack_app_phase =
-  | Slack_app_not_configured
   | Slack_app_verifying
   | Slack_app_open
   | Slack_app_closed
-  | Slack_app_rows_remain
   | Slack_app_refused
 
 type slack_app_row = {
-  app_kind : slack_app_status_kind;
-  keeper_name : string option;
+  keeper_name : string;
   phase : slack_app_phase;
   connected : bool;
   gateway_state : gateway_state;
@@ -75,8 +69,6 @@ type slack_app_row = {
   workspace_id : string option;
   workspace_name : string option;
   error : string option;
-  remaining_channels : string list;
-  remaining_direct_messages : string list;
   granted_scopes : string list option;
       (** The scopes Slack named for the app's bot token when it last opened;
           [None] when it has not opened or the answer had no
@@ -100,33 +92,38 @@ type config_state =
   | Config_disabled
   | Config_invalid of string
 
-(** A connector with a gateway socket (Slack, Discord). [app_token_present]
-    is [None] for a connector that has no app token. [enabled] is the
+(** The one bot socket of a connector (Discord). [last_ready_at] is [None]
+    until the transport has been ready once, and keeps its value across
+    reconnects. *)
+type bot_socket = {
+  bot_token_present : bool;
+  last_ready_at : string option;
+  directory : directory option;
+}
+
+(** Who holds the gateway's sockets: one server bot (Discord), or each
+    Keeper's own app (Slack). *)
+type sockets =
+  | Bot_socket of bot_socket
+  | Keeper_app_sockets of slack_apps_status
+
+(** A connector with a gateway socket (Slack, Discord). [enabled] is the
     operator's enable switch ([[slack] enabled], [[discord] enabled]): [false]
     when it is off or unreadable. [config_state] keeps [Disabled] apart from
     [Invalid_configuration] and gateway startup rejections, so it can be
-    [Config_invalid] while [enabled] is [true].
-    [last_ready_at] is [None] until the transport has been ready once, and
-    keeps its value across reconnects. [trigger_policy] is the connector's own
-    spelling of its policy. *)
+    [Config_invalid] while [enabled] is [true]. [trigger_policy] is the
+    connector's own spelling of its policy. *)
 type gateway = {
   state : gateway_state;
-  bot_token_present : bool;
-  app_token_present : bool option;
   enabled : bool;
   config_state : config_state;
   trigger_policy : string;
-  last_ready_at : string option;
-  directory : directory option;
-  slack_apps : slack_apps_status option;
+  sockets : sockets;
 }
 
 type target_kind =
   | Channel_target
   | Server_target
-  | Direct_messages_target
-      (** Every direct message of one workspace that no channel row names
-          (Slack). The row's id is the workspace's team id. *)
 
 type unmentioned =
   | Unmentioned_ignore
@@ -156,25 +153,14 @@ type stanced_target = {
   row_stance : stance;
 }
 
-(** Slack's workspace row: the direct messages of workspace [dm_team_id] that
-    no channel row names go to [dm_keeper_name]. *)
-type direct_messages_row = {
-  dm_team_id : string;
-  dm_keeper_name : string;
-}
-
-(** The rows a connector keeps besides, or in place of, the shared channel
-    rows of [binding_read]. *)
+(** The rows a connector keeps in place of, or as, the channel rows of
+    [binding_read]. *)
 type target_rows =
   | Channel_rows
-      (** Only the shared channel rows. *)
+      (** Only the channel rows. *)
   | Stanced_rows of stanced_target list
       (** Every row with its stance (Discord), in place of the channel rows;
           empty when the binding store cannot be read. *)
-  | Channel_and_direct_messages_rows of (direct_messages_row list, string) result
-      (** The shared channel rows, and the rows of a direct-messages file
-          (Slack). [Error] is that file's read error, worded for an operator;
-          the connector also names it in [error]. *)
 
 type bindings =
   | Bindings_read of bound_target list
@@ -225,28 +211,32 @@ type snapshot = {
   connected : bool;
   stale : bool;
   error : string;
-  binding_read : (Channel_gate_binding_store.binding list, string) result;
-  target_rows : target_rows;
-  binding_store_path : string;
-  audit_path : string;
-  recent_audit : Yojson.Safe.t list;
   updated_at : string;
   bot_token_present : bool option;
   credential_source : credential_source option;
-  workspace_id : string option;
   imessage : imessage_status option;
   imessage_config : imessage_config option;
   runtime : runtime;
   details : (string * Yojson.Safe.t) list;
   descriptor_details : (string * Yojson.Safe.t) list;
 }
-(** One immutable observation. [runtime] and [target_rows] are the typed parts
-    the wire projections read; the projections write their JSON fields from
-    them, so a connector does not repeat those fields in [details].
+(** One immutable observation of a connector's transport. [runtime] is the
+    typed part the wire projections read; the projections write its JSON
+    fields, so a connector does not repeat them in [details].
     Transport-specific fields stay in [details]; [descriptor_details] adds
     descriptor-only fields. Neither extension repeats common fields or module
-    identity. A binding read error remains explicit, even though its wire
-    projection displays an empty binding list. *)
+    identity. *)
+
+(** The binding rows of a connector that keeps them ({!ROWS}), read together
+    with its {!snapshot}. A binding read error remains explicit, even though
+    its wire projection displays an empty binding list. *)
+type rows = {
+  binding_read : (Channel_gate_binding_store.binding list, string) result;
+  target_rows : target_rows;
+  binding_store_path : string;
+  audit_path : string;
+  recent_audit : Yojson.Safe.t list;
+}
 
 val gateway : snapshot -> gateway option
 val config_state : snapshot -> config_state
@@ -266,22 +256,23 @@ val connection : available:bool -> connected:bool -> stale:bool -> connection
     is live. Otherwise a stale liveness source is [Stale], else [Connected] or
     [Disconnected]. *)
 
-val bindings : snapshot -> bindings
+val bindings : rows -> bindings
 (** The rows of one reading: Discord's stanced rows, or the channel rows
-    without a stance followed by Slack's direct-messages rows. An unreadable
-    channel store makes the reading unreadable with its error. An unreadable
-    direct-messages file leaves the channel rows, which still route; the
-    connector names that error in [error]. *)
+    without a stance. An unreadable channel store makes the reading
+    unreadable with its error. *)
 
-val snapshot_status_json : channel:string -> snapshot -> Yojson.Safe.t
+val snapshot_status_json : channel:string -> ?rows:rows -> snapshot -> Yojson.Safe.t
 val snapshot_connector_json :
-  connector_id:string -> display_name:string -> channel:string -> snapshot -> Yojson.Safe.t
+  connector_id:string -> display_name:string -> channel:string -> ?rows:rows -> snapshot ->
+  Yojson.Safe.t
 (** Pure projections. Identity comes from the registered module's constants,
-    so an included module can override its descriptor identity independently. *)
+    so an included module can override its descriptor identity independently.
+    Without [rows] the JSON has no binding fields. *)
 
-(** {1 Connector Module Type} *)
+(** {1 Connector Module Types} *)
 
-module type S = sig
+(** Every connector: its identity and its transport. *)
+module type STATUS = sig
   val connector_id : string
   (** Unique identifier for this connector (e.g. "discord", "openclaw"). *)
 
@@ -291,18 +282,28 @@ module type S = sig
   val channel : string
   (** Channel identifier used in gate message routing. *)
 
-  val snapshot : ?audit_limit:int -> unit -> snapshot
-  (** Read transport and binding observations once. Aggregate rendering and
-      active counts consume this same returned value without re-reading JSON. *)
+  val snapshot : unit -> snapshot
+  (** Read the transport observation once. *)
 
-  val status_json : ?audit_limit:int -> unit -> Yojson.Safe.t
-  (** Runtime status snapshot for this connector. *)
+  val status_json : unit -> Yojson.Safe.t
+  (** Runtime status for this connector, with its rows when it keeps them. *)
 
-  val connector_json :
-    ?audit_limit:int ->
-    unit ->
-    Yojson.Safe.t
+  val connector_json : unit -> Yojson.Safe.t
   (** Full connector descriptor for dashboard consumption. *)
+
+  val connected : unit -> bool
+  (** Whether the connector's transport is currently believed live.
+      Recomputed per call from the connector's own liveness source
+      (status file staleness, in-process gateway state). *)
+end
+
+(** A connector that routes by binding rows (Discord, Telegram, iMessage). *)
+module type ROWS = sig
+  include STATUS
+
+  val read : ?audit_limit:int -> unit -> snapshot * rows
+  (** Read transport and binding observations once. Aggregate rendering and
+      active counts consume this same returned value without re-reading. *)
 
   val bind :
     channel_id:string ->
@@ -332,33 +333,55 @@ module type S = sig
       the connector's binding store on each call (no cached state).
       Sorted by channel id. Binding-store failure is distinct from an
       unbound keeper. *)
-
-  val connected : unit -> bool
-  (** Whether the connector's transport is currently believed live.
-      Recomputed per call from the connector's own liveness source
-      (status file staleness, in-process gateway state). *)
 end
 
 (** {1 Connector status vocabulary} *)
 
 val connection_label : connection -> string
-(** The value connectors put in the [status] field of {!S.status_json}:
+(** The value connectors put in the [status] field of {!STATUS.status_json}:
     ["offline"] for [Offline] and [Connected_unavailable], ["stale"],
     ["connected"] or ["disconnected"]. *)
 
 (** {1 Registry} *)
 
-val register : (module S) -> unit
-(** Register a connector.  Replaces any existing connector with the
-    same [connector_id].  Call at server startup.
-    Registry mutation is serialized internally. *)
+val register : (module STATUS) -> unit
+(** Register a connector that keeps no binding rows. Replaces any existing
+    connector with the same [connector_id] in the status registry, and
+    removes it from the rows registry. Call at server startup. Registry
+    mutation is serialized internally. *)
 
-val find : string -> (module S) option
+val register_rows : (module ROWS) -> unit
+(** Register a connector in both registries. Replaces any existing connector
+    with the same [connector_id]. *)
+
+val find : string -> (module STATUS) option
 (** [find name] returns the connector registered under [name], if any.
     Registry lookup is serialized internally. *)
 
-val all : unit -> (module S) list
+val find_rows : string -> (module ROWS) option
+(** The connector registered under [name] when it keeps binding rows. *)
+
+val all : unit -> (module STATUS) list
 (** Snapshot of all registered connectors, in unspecified order. *)
+
+val all_rows : unit -> (module ROWS) list
+(** Snapshot of the connectors that keep binding rows, in unspecified order. *)
+
+(** One connector read once: its transport, and its rows when it keeps
+    them. *)
+type reading = {
+  connector_id : string;
+  display_name : string;
+  channel : string;
+  snapshot : snapshot;
+  rows : rows option;
+}
+
+val read_connector : ?audit_limit:int -> (module STATUS) -> reading
+(** Through the rows registry when the connector is in it. *)
+
+val reading_status_json : reading -> Yojson.Safe.t
+val reading_connector_json : reading -> Yojson.Safe.t
 
 val connectors_json : ?audit_limit:int -> unit -> Yojson.Safe.t
 (** Aggregate descriptor for all registered connectors.

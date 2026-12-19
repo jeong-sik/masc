@@ -47,10 +47,10 @@ let find db id = some (ok (S.get db ~keeper ~id))
 
 module D = Keeper_fork_dialogue
 
-let dialogue ?(speaker="A") ?(team="home") ?(uid="u") ?(app=D.Shared)
+let dialogue ?(speaker="A") ?(team="home") ?(uid="u")
     ?(discord=false) ?(channel="news") ?(root="1") message =
   let route = if discord then D.Discord {parent=None;binding=Exact}
-    else D.Slack {root;sender_team=Some team;app} in
+    else D.Slack {root;sender_team=Some team} in
   let address = D.address ~workspace:"studio" ~channel ~route ~message ~speaker ~receiver:"bot"
     |> Result.get_ok in
   let envelope = D.make address ~uid ~digest:("event-" ^ message)
@@ -581,6 +581,52 @@ let damaged_partition db _ path =
   check "independent keeper finishes" (ok (S.pending_for db ~keeper:"b") = [])
 ;;
 
+(* The statements the changelog of #60624 gives an operator, with masc
+   stopped: they delete every Slack conversation fork whose route tag is not
+   the one a Keeper's own app writes, from the three tables, and nothing
+   else. *)
+let unreadable_slack_forks = {|
+CREATE TEMP TABLE unread AS SELECT ticket FROM forks
+ WHERE json_extract(input,'$[9][0]')='dialogue'
+   AND json_extract(input,'$[9][1][0][0][0]')='slack'
+   AND json_extract(input,'$[9][1][0][0][3]') IS NOT 'dedicated';
+DELETE FROM fork_events WHERE ticket IN unread;
+DELETE FROM fork_live WHERE ticket IN unread;
+DELETE FROM forks WHERE ticket IN unread;
+|}
+
+let contains text part =
+  let n = String.length part in
+  let rec from i = i + n <= String.length text && (String.sub text i n = part || from (i + 1)) in
+  from 0
+;;
+
+(* A Slack row with a route tag no Keeper app writes stops only its own
+   Keeper's reads, and the error names the fork and the Keeper. *)
+let unreadable_slack_route db _ path =
+  let mine = create db (fst (dialogue ~root:"7" "mine")) in
+  let theirs = create db { (fst (dialogue ~root:"8" "theirs")) with keeper = "other" } in
+  let sql statements =
+    let handle = Sqlite3.db_open path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close handle : bool))
+      (fun () -> Sqlite3.Rc.check (Sqlite3.exec handle statements))
+  in
+  sql (Printf.sprintf
+         "UPDATE forks SET input=json_replace(input,'$[9][1][0][0][3]','retired') WHERE ticket=%Ld"
+         mine.ticket);
+  let ids rows = List.map (fun (r : S.row) -> r.id) rows in
+  (match S.pending_for db ~keeper with
+   | Error (S.Corrupt detail) ->
+     check "the error names the fork" (contains detail mine.id);
+     check "the error names its Keeper" (contains detail keeper)
+   | Error e -> Alcotest.fail (S.describe e)
+   | Ok (_ : S.row list) -> Alcotest.fail "a Slack route with another tag was read");
+  check "another Keeper still reads" (ids (ok (S.pending_for db ~keeper:"other")) = [ theirs.id ]);
+  sql unreadable_slack_forks;
+  check "the Keeper reads again" (ok (S.pending_for db ~keeper) = []);
+  check "the other Keeper keeps its fork" (ids (ok (S.pending_for db ~keeper:"other")) = [ theirs.id ])
+;;
+
 let transient_partition db _ path =
   let question = create db (invitation "episode" "first") in
   let other = create db (input "independent") in
@@ -1090,7 +1136,9 @@ let () =
     "conversations", [case "scope, transcript and replay" conversations;
                       case "uncertain reply leaves its channel usable" unknown_dialogue;
                       case "delayed handoff and recovery" interrupted_handoff;
-                      case "startup burst with a blocked owner mailbox" handoff_burst];
+                      case "startup burst with a blocked owner mailbox" handoff_burst;
+                      case "a Slack route no Keeper app writes stops only its Keeper"
+                        unreadable_slack_route];
     "admission", [Alcotest.test_case "due work preserves the fair queue order" `Quick intake_fairness;
                   Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry;
                   Alcotest.test_case "provider cancels an observation" `Quick interrupted_observation];

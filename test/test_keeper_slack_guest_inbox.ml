@@ -63,9 +63,8 @@ let dm_key dm_channel =
 ;;
 
 (* Message [n] in [conversation]; its own [ts] is unique per [n]. *)
-let message ?dm_thread ?(text = "hello") ?(app = Slack_app.Shared) conversation n : Line.received =
+let message ?dm_thread ?(text = "hello") conversation n : Line.received =
   { event_id = event n
-  ; app
   ; conversation
   ; grant_id = authz "grant" Authz_types.Slack_guest_grant_id.of_string "grant-1"
   ; text
@@ -189,7 +188,7 @@ let refused_stale label = function
 let every_kind_of_row =
   let id = event 1 in
   [ Line.Received (message (thread_key "1700000000.000001") 1)
-  ; Line.Received (message ~app:(Slack_app.Keeper_app { keeper_name = engine_name }) (dm_key "D0001") 1)
+  ; Line.Received (message (dm_key "D0001") 1)
   ; Line.Received (message ~dm_thread:(Line.Direct_reply (ts "1700000000.000001")) (dm_key "D0001") 2)
   ; Line.Received (message ~dm_thread:(Line.Messages_tab (ts "1700000000.000001")) (dm_key "D0001") 3)
   ; Line.Claimed { event_id = id; run_id = old_run }
@@ -223,27 +222,33 @@ let test_every_row_reads_back_as_written () =
   | Ok (_ : Line.t) -> fail "a row with an extra member was read"
 ;;
 
-(* The encoder writes any Keeper app name; the decoder takes only a Keeper
-   name. Such a row written would stop every later load of the inbox. *)
-let test_a_row_that_would_not_read_back_is_not_written () =
-  with_base_path
-  @@ fun base_path ->
-  let inbox = load base_path in
-  let bad =
-    message
-      ~app:(Slack_app.Keeper_app { keeper_name = "not a keeper name" })
-      (thread_key "1700000000.000001")
-      1
+(* A [received] row names the app that received the message: the
+   conversation's Keeper's own. A row naming another Keeper's app does not
+   read. *)
+let test_a_row_naming_another_keepers_app_does_not_read () =
+  let row = Wire.to_row (Line.Received (message (thread_key "1700000000.000001") 1)) in
+  let body = String.sub row 0 (String.length row - 1) in
+  let other_app =
+    match Yojson.Safe.from_string body with
+    | `Assoc members ->
+      `Assoc
+        (List.map
+           (fun (name, value) ->
+              if String.equal name "app"
+              then name, `Assoc [ "kind", `String "keeper_app"; "keeper_name", `String "luna" ]
+              else name, value)
+           members)
+    | other -> failf "a received row is a JSON object: %s" (Yojson.Safe.to_string other)
   in
-  (match Inbox.receive inbox bad with
-   | Error
-       (Inbox.Unwritable_row
-          { kind = Line.Received_kind; error = Wire.Invalid_value { field = "app"; _ } }) -> ()
-   | Error error -> fail (Inbox.error_to_string error)
-   | Ok (_ : Inbox.receipt) -> fail "a row the next load would refuse was written");
-  check bool "no file" false (Sys.file_exists (inbox_path base_path));
-  receive inbox (message (thread_key "1700000000.000001") 1);
-  check_same_table_after_reload "the next row loads" base_path inbox
+  (match Wire.of_row body with
+   | Ok (Line.Received received) ->
+     check string "its own Keeper's app" engine_name received.conversation.engine_name
+   | Ok (_ : Line.t) -> fail "a received row read back as another kind"
+   | Error error -> failf "the written row: %s" (Wire.decode_error_to_string error));
+  match Wire.of_row (Yojson.Safe.to_string other_app) with
+  | Error (Wire.Invalid_value { kind = Line.Received_kind; field = "app"; _ }) -> ()
+  | Error error -> failf "another Keeper's app: %s" (Wire.decode_error_to_string error)
+  | Ok (_ : Line.t) -> fail "a row naming another Keeper's app was read"
 ;;
 
 (* ---- the transition matrix ---- *)
@@ -769,6 +774,44 @@ let test_a_bad_row_stops_the_load_at_its_byte () =
     | Ok (_ : Inbox.t) -> fail "an inbox with an unknown event's row loaded")
 ;;
 
+(* A row's app is the conversation Keeper's own; a row naming any other app
+   stops the load, and the error names the file, so an operator finds the
+   inbox to delete (changelog of #60624). *)
+let test_a_row_of_another_app_stops_the_load () =
+  with_base_path
+  @@ fun base_path ->
+  let rec another_app = function
+    | `Assoc members ->
+      `Assoc
+        (List.map
+           (fun (name, value) ->
+             if String.equal name "app" then name, `Assoc [ "kind", `String "another" ]
+             else name, another_app value)
+           members)
+    | `List items -> `List (List.map another_app items)
+    | json -> json
+  in
+  let row = Wire.to_row (Line.Received (message (thread_key "1700000000.000001") 1)) in
+  append_raw
+    base_path
+    (Yojson.Safe.to_string (another_app (Yojson.Safe.from_string (String.trim row))) ^ "\n");
+  let path = inbox_path base_path in
+  match Inbox.load ~base_path ~engine_name with
+  | Error
+      (Inbox.Bad_row
+         { offset; problem = Inbox.Undecodable_row (Wire.Invalid_value { field; _ }); path = at } as
+       error) ->
+    check string "the member" "app" field;
+    check int "the first row" 0 offset;
+    check string "the file" path at;
+    let text = Inbox.error_to_string error in
+    let n = String.length path in
+    let rec names i = i + n <= String.length text && (String.sub text i n = path || names (i + 1)) in
+    check bool "the message names the file" true (names 0)
+  | Error error -> fail (Inbox.error_to_string error)
+  | Ok (_ : Inbox.t) -> fail "a row of another app loaded"
+;;
+
 (* An append past rows the table does not know writes nothing; the write
    reads the file and decides once more on what it holds. *)
 let test_rows_written_behind_the_table_are_read_and_the_write_decided_again () =
@@ -847,8 +890,8 @@ let () =
     "Keeper_slack_guest_inbox"
     [ ( "rows"
       , [ test_case "every row reads back as written" `Quick test_every_row_reads_back_as_written
-        ; test_case "a row that would not read back is not written" `Quick
-            test_a_row_that_would_not_read_back_is_not_written
+        ; test_case "a row naming another Keeper's app does not read" `Quick
+            test_a_row_naming_another_keepers_app_does_not_read
         ] )
     ; ( "matrix"
       , [ test_case "the matrix takes exactly the allowed pairs" `Quick
@@ -884,6 +927,8 @@ let () =
       , [ test_case "an inbox past 64 KiB loads whole" `Quick test_an_inbox_past_64_kib_loads_whole
         ; test_case "a bad row stops the load at its byte" `Quick
             test_a_bad_row_stops_the_load_at_its_byte
+        ; test_case "a row of another app stops the load" `Quick
+            test_a_row_of_another_app_stops_the_load
         ; test_case "rows written behind the table are read and the write decided again" `Quick
             test_rows_written_behind_the_table_are_read_and_the_write_decided_again
         ; test_case "a torn row is no row and the next write cuts it" `Quick

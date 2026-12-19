@@ -1,11 +1,10 @@
 (** Immutable envelope for one authenticated channel message. The native
     gateway owns the route, author and receiving bot. Only the existing
     connector source is persisted. Credentials never enter a branch. *)
-type app = Shared | Dedicated
 type discord_binding = Exact | Parent | Server
 
 type route =
-  | Slack of { root : string; sender_team : string option; app : app }
+  | Slack of { root : string; sender_team : string option }
   | Discord of { parent : string option; binding : discord_binding }
 
 type address = private

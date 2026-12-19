@@ -6,6 +6,9 @@ val max_string : int
 (** 65,535: the longest MQTT UTF-8 string (1.5.3), a filter or topic name
     included. *)
 
+val nul : char
+(** U+0000, which no MQTT UTF-8 string holds (MQTT-1.5.3-2). *)
+
 type filter
 (** A filter split into its levels: a name, [+] or a last [#]. *)
 

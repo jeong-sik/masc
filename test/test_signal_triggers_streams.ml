@@ -292,19 +292,17 @@ let connack_reason = function
   | Connection_refused _ -> "connection_refused"
   | Session_present -> "session_present"
 
-let packet_type_name = function
-  | S.Mqtt.Reserved_0 -> "reserved_0" | Connect -> "connect" | Connack -> "connack" | Publish -> "publish"
-  | Puback -> "puback" | Pubrec -> "pubrec" | Pubrel -> "pubrel" | Pubcomp -> "pubcomp" | Subscribe -> "subscribe"
-  | Suback -> "suback" | Unsubscribe -> "unsubscribe" | Unsuback -> "unsuback" | Pingreq -> "pingreq"
-  | Pingresp -> "pingresp" | Disconnect -> "disconnect" | Reserved_15 -> "reserved_15"
+let reply_name = function
+  | S.Mqtt.Connack -> "connack" | Puback -> "puback" | Pubrec -> "pubrec" | Pubrel -> "pubrel" | Pubcomp -> "pubcomp"
+  | Suback -> "suback" | Unsuback -> "unsuback" | Pingresp -> "pingresp"
 
 (* A header fault names the type, as Python's "Invalid MQTT SUBACK flags"
    did for the one type it checked. *)
 let receive_reason = function
   | S.Mqtt.Reserved_type _ -> "reserved_type"
   | Client_type _ -> "client_type"
-  | Bad_flags (packet_type, _) -> packet_type_name packet_type ^ "_flags"
-  | Bad_length (packet_type, _) -> packet_type_name packet_type ^ "_length"
+  | Bad_flags (reply, _) -> reply_name reply ^ "_flags"
+  | Bad_length (reply, _) -> reply_name reply ^ "_length"
   | Bad_publish e -> publish_reason e
   | Qos_above_granted _ -> "qos_above_granted"
   | Bad_suback e -> suback_reason e
@@ -354,9 +352,10 @@ let test_mqtt_lengths () =
     (items (field "remaining_length_decode" cases))
 
 let packet_type_code = function
-  | S.Mqtt.Reserved_0 -> 0 | Connect -> 1 | Connack -> 2 | Publish -> 3 | Puback -> 4 | Pubrec -> 5 | Pubrel -> 6
-  | Pubcomp -> 7 | Subscribe -> 8 | Suback -> 9 | Unsubscribe -> 10 | Unsuback -> 11 | Pingreq -> 12 | Pingresp -> 13
-  | Disconnect -> 14 | Reserved_15 -> 15
+  | S.Mqtt.Reserved Reserved_0 -> 0 | Client Connect -> 1 | Reply Connack -> 2 | Publish -> 3 | Reply Puback -> 4
+  | Reply Pubrec -> 5 | Reply Pubrel -> 6 | Reply Pubcomp -> 7 | Client Subscribe -> 8 | Reply Suback -> 9
+  | Client Unsubscribe -> 10 | Reply Unsuback -> 11 | Client Pingreq -> 12 | Reply Pingresp -> 13
+  | Client Disconnect -> 14 | Reserved Reserved_15 -> 15
 
 (* A decoder's answer as JSON, the offset it returns counted from where it
    started. *)
@@ -491,9 +490,36 @@ let test_mqtt_publish_decode () =
     match S.Mqtt.receive subscription (publish_packet flags body) with
     | Ok (S.Mqtt.Publish_received publish) ->
       Alcotest.(check (option string)) what (text_opt (optional "fields" v)) (Some (dumps (`Assoc (S.Mqtt.fields publish))))
-    | Ok (Suback_received | Pingresp_received | Ignored _) -> Alcotest.failf "%s: not a publish" what
+    | Ok (Reply_received _) -> Alcotest.failf "%s: not a publish" what
     | Error e -> Alcotest.(check (option string)) what (text_opt (optional "reason" v)) (Some (receive_reason e)))
     (items (field "publish_decode" (fixture "mqtt.json")))
+
+(* Each reply's header against its type's, with the numbers the errors
+   carry. *)
+let test_mqtt_headers () =
+  let subscription = subscription_of [ "#" ] in
+  let read = function
+    | Ok (S.Mqtt.Publish_received _) -> "publish"
+    | Ok (Reply_received reply) -> reply_name reply
+    | Error (S.Mqtt.Bad_flags (reply, flags)) -> Printf.sprintf "%s flags %d" (reply_name reply) flags
+    | Error (Bad_length (reply, length)) -> Printf.sprintf "%s length %d" (reply_name reply) length
+    | Error (Bad_suback (Suback_packet_id id)) -> Printf.sprintf "suback packet id %d" id
+    | Error (Bad_suback (Granted_above_request qos)) -> Printf.sprintf "granted %d" qos
+    | Error (Reserved_type Reserved_0) -> "reserved 0"
+    | Error (Reserved_type Reserved_15) -> "reserved 15"
+    | Error e -> receive_reason e in
+  List.iter (fun (raw, want) -> Alcotest.(check string) raw want (read (S.Mqtt.receive subscription (packet_exn (hex raw)))))
+    [ ("20020000", "connack"); ("21020000", "connack flags 1"); ("2003000000", "connack length 3");
+      ("40020005", "puback"); ("4f020005", "puback flags 15"); ("400100", "puback length 1");
+      ("50020005", "pubrec"); ("52020005", "pubrec flags 2"); ("5003000500", "pubrec length 3");
+      ("62020005", "pubrel"); ("60020005", "pubrel flags 0"); ("63020005", "pubrel flags 3");
+      ("6200", "pubrel length 0"); ("70020005", "pubcomp"); ("74020005", "pubcomp flags 4");
+      ("7003000500", "pubcomp length 3"); ("b0020001", "unsuback"); ("b8020001", "unsuback flags 8");
+      ("b0040001ffff", "unsuback length 4"); ("d000", "pingresp"); ("d100", "pingresp flags 1");
+      ("d003616263", "pingresp length 3"); ("9003000100", "suback"); ("9203000100", "suback flags 2");
+      ("900400010000", "suback length 4"); ("90020001", "suback length 2"); ("9003000700", "suback packet id 7");
+      ("9003000102", "granted 2"); ("0000", "reserved 0"); ("f000", "reserved 15"); ("c000", "client_type");
+      ("30020000", "bad_topic_name") ]
 
 (* run_mqtt_subscriber on one connection's bytes: what it sent, emitted and
    ended on. *)
@@ -513,7 +539,7 @@ let mqtt_subscribe ~broker ~topics ~login script =
       | Ok (S.Mqtt.Publish_received publish) ->
         let signals = match S.Mqtt.signal ~broker subscription publish with Some s -> s :: signals | None -> signals in
         packets next sent signals
-      | Ok (Suback_received | Pingresp_received | Ignored _) -> packets next sent signals) in
+      | Ok (Reply_received _) -> packets next sent signals) in
   let sent, signals, error =
     match S.Mqtt.read_connack script 0 with
     | S.Read.Short _ -> ([ connect ], [], Some "short")
@@ -671,7 +697,7 @@ let () =
          [ Alcotest.test_case "lengths" `Quick test_mqtt_lengths; Alcotest.test_case "packets" `Quick test_mqtt_packets;
            Alcotest.test_case "offsets" `Quick test_offsets;
            Alcotest.test_case "encode" `Quick test_mqtt_encode; Alcotest.test_case "publish decode" `Quick test_mqtt_publish_decode;
-           Alcotest.test_case "runs" `Quick test_mqtt_runs ] );
+           Alcotest.test_case "headers" `Quick test_mqtt_headers; Alcotest.test_case "runs" `Quick test_mqtt_runs ] );
        ("mqtt topic", [ Alcotest.test_case "filters and matches" `Quick test_mqtt_topics ]);
        ( "sse",
          [ Alcotest.test_case "lines" `Quick test_sse_lines; Alcotest.test_case "chunks" `Quick test_sse_chunks;

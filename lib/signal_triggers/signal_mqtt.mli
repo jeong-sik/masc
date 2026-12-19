@@ -24,23 +24,17 @@ val decode_remaining_length : string -> int -> (int, length_error) Signal_read.t
 (** [mqtt_decode_remaining_length(read_exact)] as the subscriber called
     it, on the bytes from the offset. *)
 
-type packet_type =
-  | Reserved_0
-  | Connect
-  | Connack
-  | Publish
-  | Puback
-  | Pubrec
-  | Pubrel
-  | Pubcomp
-  | Subscribe
-  | Suback
-  | Unsubscribe
-  | Unsuback
-  | Pingreq
-  | Pingresp
-  | Disconnect
-  | Reserved_15  (** In the first byte's high four bits, 0 for {!Reserved_0} to 15 for this. *)
+type reserved = Reserved_0 | Reserved_15
+
+(** Packets only a client sends. *)
+type client_packet = Connect | Subscribe | Unsubscribe | Pingreq | Disconnect
+
+(** Packets a broker sends, PUBLISH aside. *)
+type reply = Connack | Puback | Pubrec | Pubrel | Pubcomp | Suback | Unsuback | Pingresp
+
+type packet_type = Reserved of reserved | Client of client_packet | Publish | Reply of reply
+(** The first byte's high four bits, 0 for {!Reserved_0} to 15 for
+    {!Reserved_15}, grouped by who may send the packet. *)
 
 (* Only {!read_packet} makes a packet: flags are 0 to 15 and the body is
    at most 262,144 bytes. *)
@@ -164,21 +158,20 @@ val fields : publish -> (string * Yojson.Safe.t) list
 
 type received =
   | Publish_received of publish  (** {!signal} says whether it makes a signal. *)
-  | Suback_received  (** Checked against the subscription. *)
-  | Pingresp_received
-  | Ignored of packet_type
-      (** CONNACK, PUBACK, PUBREC, PUBREL, PUBCOMP or UNSUBACK with a
-          right header: answers to packets the subscriber never sent,
-          ignored as Python did. *)
+  | Reply_received of reply
+      (** A reply with its type's header. A SUBACK was checked against the
+          subscription. CONNACK, PUBACK, PUBREC, PUBREL, PUBCOMP and
+          UNSUBACK answer packets the subscriber never sent; it ignores
+          them, as Python did. *)
 
 type receive_error =
-  | Reserved_type of packet_type  (** Type 0 or 15. *)
-  | Client_type of packet_type  (** CONNECT, SUBSCRIBE, UNSUBSCRIBE, PINGREQ or DISCONNECT: a client sends them. *)
-  | Bad_flags of packet_type * int
-      (** Fixed-header flags other than the type's: 0010 for PUBREL, 0000
-          for the others a broker sends, PUBLISH aside (MQTT-2.2.2-2). *)
-  | Bad_length of packet_type * int
-      (** A body length other than the type's: 2 for CONNACK, PUBACK,
+  | Reserved_type of reserved
+  | Client_type of client_packet
+  | Bad_flags of reply * int
+      (** The first byte's low four bits, other than the type's: 0010 for
+          PUBREL, 0000 for the others (MQTT-2.2.2-2). *)
+  | Bad_length of reply * int
+      (** The body's length, other than the type's: 2 for CONNACK, PUBACK,
           PUBREC, PUBREL, PUBCOMP and UNSUBACK, 0 for PINGRESP, 2 and one a
           filter for SUBACK. *)
   | Bad_publish of publish_error

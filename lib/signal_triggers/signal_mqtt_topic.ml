@@ -3,6 +3,11 @@ let max_string = 0xFFFF
 let nul = '\000'
 let level_separator = '/'
 
+(* The wildcards a filter may hold and a topic name may not (4.7.1). *)
+let multi_level = '#'
+let single_level = '+'
+let is_only wildcard word = String.length word = 1 && Char.equal word.[0] wildcard
+
 (* Topics that start with it are the broker's own ($SYS): a filter that
    starts with a wildcard does not match them (4.7.2). *)
 let system_prefix = "$"
@@ -18,10 +23,10 @@ let levels_of text =
   let rec go index levels = function
     | [] -> Ok (List.rev levels)
     | word :: rest ->
-      if String.contains word '#' then
-        if String.equal word "#" && index = last then go (index + 1) (Hash :: levels) rest else Error Bad_hash
-      else if String.contains word '+' then
-        if String.equal word "+" then go (index + 1) (Plus :: levels) rest else Error Bad_plus
+      if String.contains word multi_level then
+        if is_only multi_level word && index = last then go (index + 1) (Hash :: levels) rest else Error Bad_hash
+      else if String.contains word single_level then
+        if is_only single_level word then go (index + 1) (Plus :: levels) rest else Error Bad_plus
       else go (index + 1) (Exact word :: levels) rest in
   go 0 [] words
 
@@ -36,7 +41,8 @@ let filter text =
 let text filter = filter.text
 
 let is_name topic =
-  String.length topic > 0 && not (String.contains topic nul || String.contains topic '+' || String.contains topic '#')
+  String.length topic > 0
+  && not (String.contains topic nul || String.contains topic single_level || String.contains topic multi_level)
 
 let starts_with_wildcard filter = match filter.levels with (Plus | Hash) :: _ -> true | Exact _ :: _ | [] -> false
 

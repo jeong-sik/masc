@@ -44,46 +44,34 @@ let decode_remaining_length raw offset : (int, length_error) Signal_read.t =
   | Length_short need -> Short need
   | Length_refused error -> Refused error
 
-type packet_type =
-  | Reserved_0
-  | Connect
-  | Connack
-  | Publish
-  | Puback
-  | Pubrec
-  | Pubrel
-  | Pubcomp
-  | Subscribe
-  | Suback
-  | Unsubscribe
-  | Unsuback
-  | Pingreq
-  | Pingresp
-  | Disconnect
-  | Reserved_15
+type reserved = Reserved_0 | Reserved_15
+type client_packet = Connect | Subscribe | Unsubscribe | Pingreq | Disconnect
+type reply = Connack | Puback | Pubrec | Pubrel | Pubcomp | Suback | Unsuback | Pingresp
+type packet_type = Reserved of reserved | Client of client_packet | Publish | Reply of reply
 
 let packet_type_code = function
-  | Reserved_0 -> 0
-  | Connect -> 1
-  | Connack -> 2
+  | Reserved Reserved_0 -> 0
+  | Client Connect -> 1
+  | Reply Connack -> 2
   | Publish -> 3
-  | Puback -> 4
-  | Pubrec -> 5
-  | Pubrel -> 6
-  | Pubcomp -> 7
-  | Subscribe -> 8
-  | Suback -> 9
-  | Unsubscribe -> 10
-  | Unsuback -> 11
-  | Pingreq -> 12
-  | Pingresp -> 13
-  | Disconnect -> 14
-  | Reserved_15 -> 15
+  | Reply Puback -> 4
+  | Reply Pubrec -> 5
+  | Reply Pubrel -> 6
+  | Reply Pubcomp -> 7
+  | Client Subscribe -> 8
+  | Reply Suback -> 9
+  | Client Unsubscribe -> 10
+  | Reply Unsuback -> 11
+  | Client Pingreq -> 12
+  | Reply Pingresp -> 13
+  | Client Disconnect -> 14
+  | Reserved Reserved_15 -> 15
 
 (* Indexed by the first byte's high four bits. *)
 let packet_types =
-  [| Reserved_0; Connect; Connack; Publish; Puback; Pubrec; Pubrel; Pubcomp; Subscribe; Suback; Unsubscribe; Unsuback;
-     Pingreq; Pingresp; Disconnect; Reserved_15 |]
+  [| Reserved Reserved_0; Client Connect; Reply Connack; Publish; Reply Puback; Reply Pubrec; Reply Pubrel;
+     Reply Pubcomp; Client Subscribe; Reply Suback; Client Unsubscribe; Reply Unsuback; Client Pingreq;
+     Reply Pingresp; Client Disconnect; Reserved Reserved_15 |]
 
 (* The first byte: the packet type in the high four bits, flags in the low. *)
 let type_shift = 4
@@ -134,7 +122,7 @@ let subscription first rest =
       (uint16 subscribe_packet_id
       :: List.map (fun filter -> let text = Signal_mqtt_topic.text filter in uint16 (String.length text) ^ text ^ String.make 1 requested_qos) filters)
   in
-  Option.map (fun length -> { filters; subscribe = first_byte Subscribe subscribe_flags ^ length ^ body })
+  Option.map (fun length -> { filters; subscribe = first_byte (Client Subscribe) subscribe_flags ^ length ^ body })
     (encode_remaining_length (String.length body))
 
 let encode_subscribe subscription = subscription.subscribe
@@ -148,11 +136,9 @@ let encoded_string text =
   else Ok (uint16 (String.length text) ^ text)
 
 (* A UTF-8 string holds no U+0000 (MQTT-1.5.3-2). *)
-let nul = '\000'
-
 let mqtt_string text =
   let* encoded = encoded_string text in
-  if String.contains text nul then Error Holds_nul else Ok encoded
+  if String.contains text Signal_mqtt_topic.nul then Error Holds_nul else Ok encoded
 
 let packet_of packet_type flags body =
   match encode_remaining_length (String.length body) with
@@ -187,7 +173,7 @@ let encode_connect ~client_id ~keepalive login =
       let* password = encoded_string password in
       Ok (clean_session lor user_flag lor password_flag, user ^ password) in
   let keepalive = max min_keepalive (min max_keepalive keepalive) in
-  packet_of Connect 0 (protocol ^ String.make 1 (Char.chr flags) ^ uint16 keepalive ^ id ^ credentials)
+  packet_of (Client Connect) 0 (protocol ^ String.make 1 (Char.chr flags) ^ uint16 keepalive ^ id ^ credentials)
 
 (* PUBLISH flags: DUP, then two QoS bits, then RETAIN. *)
 let retain_flag = 0x01
@@ -205,8 +191,8 @@ let encode_publish ?(retain = false) ~topic payload =
     packet_of Publish (if retain then retain_flag else 0) (name ^ payload)
 
 let zero_length = "\000"
-let pingreq = first_byte Pingreq 0 ^ zero_length
-let disconnect = first_byte Disconnect 0 ^ zero_length
+let pingreq = first_byte (Client Pingreq) 0 ^ zero_length
+let disconnect = first_byte (Client Disconnect) 0 ^ zero_length
 
 type connack_error =
   | Not_connack
@@ -231,7 +217,7 @@ let read_connack raw offset : (unit, connack_error) Signal_read.t =
   if available < connack_header then Short connack_header
   else begin
     let first = Char.code raw.[offset] in
-    if first lsr type_shift <> packet_type_code Connack || Char.code raw.[offset + 1] <> connack_remaining then
+    if first lsr type_shift <> packet_type_code (Reply Connack) || Char.code raw.[offset + 1] <> connack_remaining then
       Refused Not_connack
     else if first land flag_bits <> 0 then Refused (Connack_flags (first land flag_bits))
     else if available < connack_length then Short connack_length
@@ -249,11 +235,9 @@ type suback_error = Suback_packet_id of int | Subscription_refused | Bad_return_
 let refused_code = '\x80'
 let is_return_code code = Char.equal code refused_code || Char.code code <= max_qos
 
-(* The body after its length was checked: the packet id, then a return
-   code for each filter. *)
-let check_suback body =
-  let id = String.get_uint16_be body 0 and codes = String.sub body uint16_length (String.length body - uint16_length) in
-  if id <> subscribe_packet_id then Error (Suback_packet_id id)
+(* The packet id, then a return code for each filter. *)
+let check_suback ~packet_id codes =
+  if packet_id <> subscribe_packet_id then Error (Suback_packet_id packet_id)
   else if String.contains codes refused_code then Error Subscription_refused
   else if not (String.for_all is_return_code codes) then Error Bad_return_code
   else
@@ -265,13 +249,13 @@ type payload = Json of Yojson.Safe.t | Text of string | Binary of string
 type publish = { topic : string; retain : bool; payload : payload; bytes : int }
 type publish_error = Truncated_topic_length | Truncated_topic | Topic_not_utf8 | Bad_topic_name | Bad_qos | Dup_at_qos_0
 
-type received = Publish_received of publish | Suback_received | Pingresp_received | Ignored of packet_type
+type received = Publish_received of publish | Reply_received of reply
 
 type receive_error =
-  | Reserved_type of packet_type
-  | Client_type of packet_type
-  | Bad_flags of packet_type * int
-  | Bad_length of packet_type * int
+  | Reserved_type of reserved
+  | Client_type of client_packet
+  | Bad_flags of reply * int
+  | Bad_length of reply * int
   | Bad_publish of publish_error
   | Qos_above_granted of int
   | Bad_suback of suback_error
@@ -331,28 +315,36 @@ let pubrel_flags = 0x02
 let ack_length = uint16_length
 let pingresp_length = 0
 
-let check_header packet ~flags ~length =
-  if packet.flags <> flags then Error (Bad_flags (packet.packet_type, packet.flags))
-  else if String.length packet.body <> length then Error (Bad_length (packet.packet_type, String.length packet.body))
+let reply_flags = function
+  | Pubrel -> pubrel_flags
+  | Connack | Puback | Pubrec | Pubcomp | Suback | Unsuback | Pingresp -> 0
+
+let reply_length subscription = function
+  | Connack | Puback | Pubrec | Pubrel | Pubcomp | Unsuback -> ack_length
+  | Suback -> uint16_length + List.length subscription.filters
+  | Pingresp -> pingresp_length
+
+let check_header subscription packet reply =
+  let length = String.length packet.body in
+  if packet.flags <> reply_flags reply then Error (Bad_flags (reply, packet.flags))
+  else if length <> reply_length subscription reply then Error (Bad_length (reply, length))
   else Ok ()
 
 let receive subscription packet =
   match packet.packet_type with
-  | Reserved_0 | Reserved_15 -> Error (Reserved_type packet.packet_type)
-  | Connect | Subscribe | Unsubscribe | Pingreq | Disconnect -> Error (Client_type packet.packet_type)
+  | Reserved reserved -> Error (Reserved_type reserved)
+  | Client client -> Error (Client_type client)
   | Publish -> Result.map (fun publish -> Publish_received publish) (read_publish packet)
-  | Suback ->
-    let* () = check_header packet ~flags:0 ~length:(uint16_length + List.length subscription.filters) in
-    Result.map_error (fun error -> Bad_suback error) (check_suback packet.body) |> Result.map (fun () -> Suback_received)
-  | Pingresp ->
-    let* () = check_header packet ~flags:0 ~length:pingresp_length in
-    Ok Pingresp_received
-  | Pubrel ->
-    let* () = check_header packet ~flags:pubrel_flags ~length:ack_length in
-    Ok (Ignored Pubrel)
-  | Connack | Puback | Pubrec | Pubcomp | Unsuback ->
-    let* () = check_header packet ~flags:0 ~length:ack_length in
-    Ok (Ignored packet.packet_type)
+  | Reply reply -> (
+    let* () = check_header subscription packet reply in
+    match reply with
+    | Suback ->
+      (* check_header held the body to a packet id and a code a filter. *)
+      let body = packet.body in
+      let codes = String.sub body uint16_length (String.length body - uint16_length) in
+      Result.map_error (fun error -> Bad_suback error) (check_suback ~packet_id:(String.get_uint16_be body 0) codes)
+      |> Result.map (fun () -> Reply_received Suback)
+    | Connack | Puback | Pubrec | Pubrel | Pubcomp | Unsuback | Pingresp -> Ok (Reply_received reply))
 
 let signal ~broker subscription publish =
   if List.exists (fun filter -> Signal_mqtt_topic.matches filter publish.topic) subscription.filters then

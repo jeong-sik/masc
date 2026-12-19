@@ -93,6 +93,8 @@ type projection =
 
 type persistence_intent =
   | No_persistence
+  | Create_snapshot of Keeper_meta_contract.keeper_meta
+      (** The Keeper had no meta; this write makes it. *)
   | Replace_snapshot of Keeper_meta_contract.keeper_meta
   | Remove_snapshot of Keeper_meta_contract.keeper_meta
 

@@ -19,7 +19,8 @@
     Owner's projection is updated. It also sends it after a write that raised,
     and after the write failure that fences the Owner's metadata store, because
     a failed durable write can still have changed the file. A transition that
-    persists nothing sends nothing.
+    persists nothing sends nothing. When the write it sends this for creates
+    or removes the meta, the Owner sends {!roster_changed} as well.
 
     Every caller sends it after its write has committed (the Owner on its own
     fiber, the registry inside its lifecycle key lock), so the send must not
@@ -36,5 +37,9 @@ val roster_changed_event : string
 val roster_changed : unit -> unit
 (** [{"type":"keeper_roster_changed","ts_unix":...}]: a value every roster row
     reads changed, so a reader rereads the whole roster with [fresh=true]. {!Server_runtime_assignment_broadcast} sends it on
-    each runtime catalogue publication. It goes to the same observers as
-    {!changed} and fails the same way. *)
+    each runtime catalogue publication. The stored metas name the Keepers that
+    {!Keeper_meta_store.persisted_keeper_names_result} lists, so it is also
+    sent when that set changes: by {!Keeper_owner} when a metadata write creates
+    or removes the Keeper's meta, and when an unreadable meta is moved aside
+    ({!Keeper_runtime}, {!Keeper_store_boot_reconcile}). It goes to the same
+    observers as {!changed} and fails the same way. *)

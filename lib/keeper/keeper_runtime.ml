@@ -686,6 +686,9 @@ let park_unreadable_meta_before_rematerialization ?(now = Unix.time ()) config n
        | exception (Sys_error _ as error) ->
          (try Sys.remove parked with Sys_error _ -> ());
          raise error);
+      (* The Keeper left the stored metas, which name the Keepers the runtime
+         document lists. A re-materialisation that fails leaves it out. *)
+      Keeper_row_broadcast.roster_changed ();
       Log.Keeper.warn
         "parked unreadable keeper meta %s -> %s (counters preserved for operator recovery)"
         path

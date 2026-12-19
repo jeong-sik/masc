@@ -91,6 +91,7 @@ type projection =
 
 type persistence_intent =
   | No_persistence
+  | Create_snapshot of Keeper_meta_contract.keeper_meta
   | Replace_snapshot of Keeper_meta_contract.keeper_meta
   | Remove_snapshot of Keeper_meta_contract.keeper_meta
 
@@ -445,7 +446,8 @@ let apply_meta (state : state) command =
   else
     match state.meta, command with
     | None, Create meta when String.equal state.keeper_name meta.name ->
-      Ok (with_meta state meta)
+      let state = { state with meta = Some meta } in
+      Ok (publish_transition state (Create_snapshot meta))
     | None, Create meta ->
       Error
         (Keeper_identity_mismatch

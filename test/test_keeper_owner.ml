@@ -1612,6 +1612,56 @@ let test_raised_metadata_write_announces_the_keeper_row () =
       [ initial.name; initial.name ] !heard))
 ;;
 
+(* The stored metas name the Keepers that the runtime document lists, so a
+   commit that creates or removes the meta tells the roster readers. A write
+   that only changes the meta does not. *)
+let test_creating_or_removing_the_meta_announces_the_roster () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let heard = ref 0 in
+  let id = Printf.sprintf "keeper-owner-roster-changed-%d" (Unix.getpid ()) in
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+    ~callback:(fun (event : Sse.external_event) ->
+      match Json_util.assoc_string_opt "type" event.ext_payload with
+      | Some kind when String.equal kind Keeper_row_broadcast.roster_changed_event -> incr heard
+      | Some _ | None -> ())
+    ();
+  Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
+    let accepting = { Owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
+    let meta = make_meta "roster-announce" in
+    let owner =
+      owner_ok (start_owner ~sw ~store:accepting ~keeper_name:meta.name ~initial_meta:None) in
+    ignore (owner_ok (Owner.apply_meta owner (Reducer.Create meta)));
+    check int "creating the meta announces the roster" 1 !heard;
+    ignore (owner_ok (Owner.apply_meta owner (operator_pause "roster-pause")));
+    check int "changing the meta does not" 1 !heard;
+    let stored = match (Owner.projection owner).meta with
+      | Some stored -> stored | None -> fail "the created meta is gone" in
+    let digest = Keeper_meta_json.Snapshot_digest.of_meta stored in
+    ignore (owner_ok (Owner.apply_meta owner (Reducer.Delete_if_snapshot digest)));
+    check int "removing the meta announces the roster" 2 !heard;
+    let state = match Reducer.create ~keeper_name:meta.name None with
+      | Ok state -> state | Error error -> fail (Reducer.error_to_string error) in
+    let create = match Reducer.apply_meta state (Reducer.Create meta) with
+      | Ok transition -> transition | Error error -> fail (Reducer.error_to_string error) in
+    let raised = Failure "create outcome unknown" in
+    let store : Owner.store =
+      { replace = (fun _ -> raise raised); remove = (fun _ -> fail "unexpected remove") } in
+    (match Owner.For_testing.commit_metadata_transition
+       ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:meta.name store create with
+     | _ -> fail "the create exception did not propagate"
+     | exception exn when exn == raised -> ());
+    check int "a create that raised announces the roster, since the file may exist" 3 !heard;
+    let refused = make_meta "roster-announce-fenced" in
+    let fenced = owner_ok (start_owner ~sw
+      ~store:{ replace = (fun _ -> Error "unconfirmed"); remove = (fun _ -> Ok ()) }
+      ~keeper_name:refused.name ~initial_meta:None) in
+    (match Owner.apply_meta fenced (Reducer.Create refused) with
+     | Error (Owner.Store_unavailable _) -> ()
+     | _ -> fail "a refused create was accepted");
+    check int "the failure that fences a create announces the roster" 4 !heard)
+;;
+
 let test_health_observer_callback_cancellation_is_isolated () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -9236,6 +9286,10 @@ let () =
             "a raised metadata write announces the Keeper row"
             `Quick
             test_raised_metadata_write_announces_the_keeper_row
+        ; test_case
+            "creating or removing the meta announces the roster"
+            `Quick
+            test_creating_or_removing_the_meta_announces_the_roster
         ; test_case
             "health observer isolates callback cancellation"
             `Quick

@@ -494,7 +494,11 @@ let move_aside ~now ~base_path ~keepers_dir (u : undecodable) =
   | D.Refusing.Keeper_meta ->
     let rejected_path = unused_rejected_path ~path:u.path ~now in
     (match Sys.rename u.path rejected_path with
-     | () -> Ok (u.path, rejected_path, None)
+     | () ->
+       (* The Keeper left the stored metas, which name the Keepers the runtime
+          document lists. *)
+       Keeper_row_broadcast.roster_changed ();
+       Ok (u.path, rejected_path, None)
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
      | exception exn ->
        Error (Printexc.to_string exn ^ " (rejected: " ^ u.rejection ^ ")"))

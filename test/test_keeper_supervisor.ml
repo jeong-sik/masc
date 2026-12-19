@@ -537,12 +537,26 @@ let test_unreadable_meta_parking_preserves_same_time_copies () =
   let path = Keeper_types_profile.keeper_meta_path config name in
   Fs_compat.mkdir_p (Filename.dirname path);
   let copies = [ "first unreadable counters"; "second unreadable counters" ] in
-  List.iter
-    (fun bytes ->
-      Fs_compat.save_file path bytes;
-      KR.For_testing.park_unreadable_meta_before_rematerialization
-        ~now:12345. config name)
-    copies;
+  let roster_heard = ref 0 in
+  let id = "unreadable-meta-parking-roster" in
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+    ~callback:(fun (event : Masc.Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields
+        when List.assoc_opt "type" fields
+             = Some (`String Masc.Keeper_row_broadcast.roster_changed_event) ->
+        incr roster_heard
+      | _ -> ())
+    ();
+  Fun.protect ~finally:(fun () -> Masc.Sse.unsubscribe_external id) (fun () ->
+    List.iter
+      (fun bytes ->
+        Fs_compat.save_file path bytes;
+        KR.For_testing.park_unreadable_meta_before_rematerialization
+          ~now:12345. config name)
+      copies);
+  (* A parked meta leaves the Keepers that the runtime document lists. *)
+  check int "each parked meta announces the roster" 2 !roster_heard;
   let parked =
     Sys.readdir (Filename.dirname path)
     |> Array.to_list

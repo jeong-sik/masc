@@ -607,6 +607,29 @@ describe('A stored reference in the chat tool card', () => {
     expect(sentPaths(routes)).toEqual([recordedRoute, artifactRoute, recordedRoute, artifactRoute])
   })
 
+  it('keeps the pages it has and says so when the original disappears during a continuation', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const head = 'the first page of the stored original'
+    const totalBytes = head.length + 20
+    const routes = server((offset) => offset === null
+      ? jsonResponse(artifactPage(0, totalBytes, false, head))
+      : jsonResponse({ keeper, execution_id: executionId, state: 'unavailable', reason: 'original_not_retained' }))
+    const { view: chat, card } = await openChat()
+    await waitFor(() => expect(shownText(card)).toBe(head))
+    fireEvent.click(chat.getByRole('button', { name: '더 불러오기 (+16KB)' }))
+    await waitFor(() => expect(chat.getByTestId('tool-result-load-more-error').textContent)
+      .toContain('저장소에 이 원본이 더 이상 없습니다.'))
+    // The page that was read stays, under the reference's label.
+    expect(shownText(card)).toBe(head)
+    expect(chat.getByText('저장 참조 · 80.0 KB · 일부 표시')).toBeTruthy()
+    // The continuation was asked on the artifact route, from the offset and the source the first page named.
+    expect(routes.map(request)).toEqual([
+      { path: recordedRoute, params: { execution_id: executionId, max_bytes: '16384' } },
+      { path: artifactRoute, params: { execution_id: executionId, max_bytes: '16384' } },
+      { path: artifactRoute, params: { execution_id: executionId, max_bytes: '16384', offset: String(head.length), source_id: digest } },
+    ])
+  })
+
   it('asks only the recorded route without the permission to read the artifact', async () => {
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-owner' })
     const routes = server(() => jsonResponse(artifactPage(0, 81920, false, '{"threads":[}')))

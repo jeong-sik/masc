@@ -1,0 +1,217 @@
+(** See keeper_identity_rest.mli. *)
+
+module Answer = Keeper_rest_answer
+module Call = Keeper_identity_rest_call
+module Surface = Keeper_rest_surface
+module Tools = Keeper_identity_tools
+
+(* What the key is replaced by wherever the service's answer repeats it. *)
+let scrubbed = "[REDACTED]"
+
+type transport =
+  url:string ->
+  headers:(string * string) list ->
+  timeout_sec:float ->
+  (Masc_http_client.response, Masc_http_client.failure) result
+
+type 'clock http_request =
+  ?clock:([> float Eio.Time.clock_ty ] as 'clock) Eio.Resource.t ->
+  ?timeout_sec:float ->
+  ?max_body_bytes:int ->
+  ?resolved_addresses:Eio.Net.Ipaddr.v4v6 list ->
+  ?path_encoding:[ `Default | `Unreserved ] ->
+  method_:Masc_http_client.Pool.http_method ->
+  url:string ->
+  headers:(string * string) list ->
+  ?body:string ->
+  unit ->
+  (Masc_http_client.response, Masc_http_client.failure) result
+
+let production ~(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t) ~(request : 'clock http_request) () =
+  fun ~url ~headers ~timeout_sec ->
+    request ~clock ~timeout_sec ~max_body_bytes:Tool_blob_store.max_served_bytes
+      ~path_encoding:`Unreserved ~method_:`GET ~url ~headers ()
+;;
+
+(* The read's way to the service. An injected transport is a test's. One is
+   built on a clock, the one given or the process's: a process with no clock
+   cannot bound a request and makes none. *)
+let resolved ?transport ?clock () =
+  match transport with
+  | Some transport -> Ok transport
+  | None ->
+    (match
+       (match clock with Some clock -> Some clock | None -> Eio_context.get_clock_opt ())
+     with
+     | Some clock -> Ok (production ~clock ~request:Masc_http_client.request ())
+     | None -> Error "this process has no clock to bound the read with; nothing was sent")
+;;
+
+(* A call this Keeper cannot make as it stands. Nothing was sent. *)
+let refused message =
+  Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect message
+;;
+
+(* An exception a library or the store raised inside the handler. Nothing
+   was changed, and it is recorded where a failure of the read is. *)
+let recorded_exception text =
+  Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
+    ~effect_disposition:Tool_result.Proven_pre_effect text
+;;
+
+(* How a failure of a read reaches the model: what it says, and whether the
+   same read may answer later. [later] is the model's [recoverable], and
+   decides the class the model is told. *)
+type failure = { message : string; later : bool }
+
+let describe_failure (tools : Tools.failure_tools) { message; later } =
+  tools.failed ~recoverable:later
+    ~error_class:(Some (if later then Agent_core.Types.Transient else Agent_core.Types.Deterministic))
+    message
+;;
+
+let failure_of (failure : Answer.failure) ~shown =
+  let message, later = Answer.failure_text failure ~shown in
+  { message; later }
+;;
+
+let describe_retained_failure (tools : Tools.failure_tools) detail =
+  tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
+    ( "the service answered, but its answer could not be kept or read: " ^ detail
+    ^ "; nothing was changed on the service" )
+;;
+
+let execution ~retained (projection : Tools.call_projection) =
+  let person text = Keeper_mcp_view.observed_text ~recorded:text projection.Tools.shared_view in
+  let execution =
+    match projection.Tools.tool_result with
+    | Ok output ->
+      Keeper_tool_execution.success_with_blocks
+        ~content_blocks:output.Agent_core.Types.content_blocks
+        (person output.Agent_core.Types.content)
+    | Error error ->
+      Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
+        ~effect_disposition:Tool_result.Proven_pre_effect (person error.Agent_core.Types.message)
+  in
+  let execution =
+    match projection.Tools.model_artifact with
+    | None -> execution
+    | Some reference -> Keeper_tool_execution.with_model_artifact reference execution
+  in
+  Keeper_tool_execution.with_retained_artifacts retained execution
+;;
+
+let text_answer text : Mcp_client.tool_result =
+  { Mcp_client.is_error = false
+  ; text = ""
+  ; contract = Mcp_output_contract.empty
+  ; content = `List [ `Assoc [ "type", `String "text"; "text", `String text ] ]
+  ; structured_content = None
+  }
+;;
+
+(* One read as [list] tells it. The base address is left out: the address is
+   the declaration's and is never the model's to choose. *)
+let listed (read : Surface.read) =
+  let param (param : Surface.param) =
+    `Assoc
+      ( [ "name", `String param.name
+        ; "in", `String (match param.in_ with Surface.Path -> "path" | Surface.Query -> "query")
+        ; "required", `Bool param.required
+        ]
+      @
+      match param.description with
+      | "" -> []
+      | description -> [ "description", `String description ] )
+  in
+  `Assoc
+    [ "name", `String read.name
+    ; "description", `String read.description
+    ; "path", `String read.path
+    ; "params", `List (List.map param read.params)
+    ]
+;;
+
+(* The words of an exception the handler caught, redacted and cut as a
+   failure's body is. Redaction is built never to raise. Should it raise
+   anyway, the exception is named and its words left out: they may hold the
+   key, and a second exception must not leave [handle]. *)
+let exception_words ~redacted exn =
+  let words () = Ok (Answer.failure_body (redacted (Printexc.to_string exn))) in
+  match Cancel_safe.protect ~on_exn:(fun _ -> Error ()) words with
+  | Ok text -> text
+  | Error () ->
+      Printf.sprintf
+        "%s inside masc: its words are left out, and nothing was changed on the service"
+        (Printexc.exn_slot_name exn)
+;;
+
+let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_ceiling_bytes ~args () =
+  let base_path = config.Workspace.base_path in
+  let key = ref None in
+  let secrets = lazy (Keeper_secret_redaction.snapshot ~base_path ~keeper_name) in
+  (* Redaction, in the order the design fixes (section 2.5): the key first,
+     over the whole text, then the Keeper's other secrets. A caller cuts or
+     splits only what came back from here. *)
+  let redacted text =
+    let without_key =
+      match !key with
+      | None -> text
+      | Some key -> String_util.replace_substring ~needle:key ~by:scrubbed text
+    in
+    Keeper_secret_redaction.redact_text (Lazy.force secrets) without_key
+  in
+  let retained = ref [] in
+  let shown answer =
+    let projection =
+      Tools.project ~base_path ~inline_ceiling_bytes:(inline_ceiling_bytes ())
+        ~accepts_image_input:false
+        ~retain_artifacts:(fun roots -> retained := roots)
+        ~describe_failure ~describe_retained_failure answer
+    in
+    execution ~retained:!retained projection
+  in
+  (* A failure's words. The service's own body is redacted whole and only
+     then cut, so what the cut leaves is never a fragment of the key. *)
+  let failed (failure : Answer.failure) =
+    let shown =
+      match failure with
+      | Answer.Status { body; _ } ->
+        (match Answer.failure_body (redacted body) with "" -> None | text -> Some text)
+      | Answer.Way _ -> None
+    in
+    let failure = failure_of failure ~shown in
+    Error { failure with message = redacted failure.message }
+  in
+  let send ~(rest : Surface.t) ~name ~url ~token =
+    match resolved ?transport ?clock () with
+    | Error message -> refused message
+    | Ok transport ->
+      key := Some token;
+      let headers = [ (rest.token_header, rest.token_prefix ^ token) ] in
+      let timeout_sec = Env_config_runtime.Keeper_oauth.request_timeout_sec.read () in
+      (match Answer.outcome_of (transport ~url ~headers ~timeout_sec) with
+       | Answer.Answered (Answer.Text body) -> shown (Ok (text_answer (redacted body)))
+       | Answer.Answered (Answer.Bytes { content_type; bytes }) ->
+         (* Bytes the model cannot read as text are kept as a byte artifact
+            it reads by address, as an attached service's image document is. *)
+         shown
+           (Ok
+              (Keeper_identity_tools.read_answer_of_contents
+                 [ Mcp_client_offer.Blob
+                     { uri = name; mime_type = Some content_type
+                     ; base64 = Base64.encode_string (redacted bytes); annotations = None
+                     }
+                 ]))
+       | Answer.Failed failure -> shown (failed failure))
+  in
+  Cancel_safe.protect
+    ~on_exn:(fun exn -> recorded_exception (exception_words ~redacted exn))
+    @@ fun () ->
+  match Call.admit ~base_path ~keeper_name args with
+  | Error message -> refused message
+  | Ok (Call.Listing rest) ->
+    shown (Ok (text_answer (Yojson.Safe.to_string (`List (List.map listed rest.reads)))))
+  | Ok (Call.Reading { rest; name; url; key = token }) -> send ~rest ~name ~url ~token
+;;

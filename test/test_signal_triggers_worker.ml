@@ -39,10 +39,13 @@ let call client name arguments =
 let refused client name arguments =
   Alcotest.(check (option bool)) (name ^ " is refused") (Some true) (fst (call client name arguments))
 
+(* The host shows each description to the operator as the port's purpose. *)
 let ports () = with_worker (fun client ->
   let tools = ok (Client.list_tools client) in
-  Alcotest.(check (list string)) "observe, then the act port" [ "lane_observe"; "send" ]
-    (List.map (fun (tool : Mcp_protocol.Mcp_types.tool) -> tool.name) tools))
+  Alcotest.(check (list (pair string (option string)))) "observe, then the act port"
+    [ "lane_observe", Some "Report host-owned signal-trigger coverage";
+      "send", Some "Host-bound outbound signal port; direct calls fail before effect" ]
+    (List.map (fun (tool : Mcp_protocol.Mcp_types.tool) -> tool.name, tool.description) tools))
 
 let a_direct_send_fails_before_effect () = with_worker (fun client ->
   let is_error, answer = call client "send" (`Assoc [
@@ -80,7 +83,10 @@ let the_host_admits_the_signals () = with_worker (fun client ->
       (to_string (member "source_id" coverage));
     Alcotest.(check string) "for this incarnation" "fixture-1" (to_string (member "incarnation" coverage));
     Alcotest.(check bool) "no cursor" true (member "cursor" coverage = `Null);
-    Alcotest.(check bool) "never complete" false (Yojson.Safe.Util.to_bool (member "complete" coverage))
+    Alcotest.(check bool) "never complete" false (Yojson.Safe.Util.to_bool (member "complete" coverage));
+    Alcotest.(check string) "and says where the signals enter"
+      "UDP/OSC/TCP/Unix/Audio/Bluetooth/Thunderbolt/FS/Call signals are admitted by the authenticated MASC host ingress"
+      (to_string (member "detail" coverage))
   | [] | _ :: _ :: _ -> Alcotest.fail "one coverage entry")
 
 let a_signal_from_anywhere_else_is_refused () = with_worker (fun client ->

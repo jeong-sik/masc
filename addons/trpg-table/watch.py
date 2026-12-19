@@ -35,7 +35,6 @@ from designs import Designs, ProposalId
 from frames import UNOPENED, Frames, Listed, Missing, Page, Readable, Unreadable
 from projection import WIDEST_TIME, row
 from screen import layout, next_designs, opened_from, picked
-from tally import tally_to_json
 
 HOST = "127.0.0.1"
 # The largest TCP port, and so the longest a port is in the screen's row.
@@ -55,6 +54,7 @@ POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 
 PAGE_LIMIT = 100
 # The query that names a campaign by its number, on the page and its frames.
 CAMPAIGN = "campaign"
+AFTER, BEFORE, LIMIT = "after", "before", "limit"
 # Seconds between the comments that keep a quiet stream open.
 KEEPALIVE_SECONDS = 15.0
 # Seconds a worker waits before it tries a port it could not take again.
@@ -344,31 +344,34 @@ class _Handler(BaseHTTPRequestHandler):
             body, mime = self.site.files[split.path]
             return self.send(200, body, mime)
         if split.path == "/api/campaigns":
-            query = _numbers(split.query, frozenset({"after", "limit"}))
-            if query is None or not 1 <= query["limit"] <= PAGE_LIMIT:
-                return self.answer(400, {"problem": f"after is a count, and limit is 1 to {PAGE_LIMIT}"})
-            match self.watch.frames.listed(query["after"], query["limit"]):
-                case Listed(total, current, tallies, designs, opens, designs_next, language):
-                    # The page shows what the package words, as it shows each campaign's label.
+            query = (_numbers(split.query, frozenset({LIMIT}))
+                     or _numbers(split.query, frozenset({BEFORE, LIMIT})))
+            if query is None or not 1 <= query[LIMIT] <= PAGE_LIMIT or query.get(BEFORE, 1) < 1:
+                return self.answer(400, {"problem": f"before is a campaign's number, and limit is 1 to {PAGE_LIMIT}"})
+            match self.watch.frames.listed(query.get(BEFORE), query[LIMIT]):
+                case Listed(total, current, tallies, designs, opens, designs_next, language, listed):
+                    # The page shows what the package words, as it shows each campaign's label. The
+                    # tallies themselves are trpg_table's: the picker needs no more than the number.
                     return self.answer(200, {"total": total, "current": current,
-                                             "campaigns": [{**tally_to_json(tally), "label": picked(tally),
+                                             "campaigns": [{"number": tally.number, "label": picked(tally),
                                                             "opened": opened_from(tally, _reason(designs, tally.design))}
                                                            for tally in tallies],
-                                             "designs": next_designs(designs, opens, designs_next, language)})
+                                             "designs": next_designs(designs, opens, designs_next, language),
+                                             "listed": listed})
                 case Unreadable(reason):
                     return self.answer(500, {"problem": reason})
         if split.path == "/api/layout" and not split.query:
             return self.answer(200, dict(self.site.layout))
         if split.path == "/api/frames":
-            query = (_numbers(split.query, frozenset({"after", "limit"}))
-                     or _numbers(split.query, frozenset({"after", "limit", CAMPAIGN})))
-            if query is None or not 1 <= query["limit"] <= PAGE_LIMIT or not _campaign(query):
+            query = (_numbers(split.query, frozenset({AFTER, LIMIT}))
+                     or _numbers(split.query, frozenset({AFTER, LIMIT, CAMPAIGN})))
+            if query is None or not 1 <= query[LIMIT] <= PAGE_LIMIT or not _campaign(query):
                 return self.answer(400, {"problem": f"after is a count, limit is 1 to {PAGE_LIMIT}, and a campaign "
                                                     "is a number from 1"})
             # The last campaign opened is the default.
             campaign = query.get(CAMPAIGN)
-            served = (self.watch.frames.page(query["after"], query["limit"]) if campaign is None
-                      else self.watch.frames.of(campaign, query["after"], query["limit"]))
+            served = (self.watch.frames.page(query[AFTER], query[LIMIT]) if campaign is None
+                      else self.watch.frames.of(campaign, query[AFTER], query[LIMIT]))
             match served:
                 case Page(edition, total, frames):
                     return self.answer(200, {"edition": edition, "total": total, "frames": list(frames),
@@ -378,13 +381,13 @@ class _Handler(BaseHTTPRequestHandler):
                 case Missing(number):
                     return self.answer(404, {"problem": f"no campaign {number} ended before the last one opened"})
         if split.path == "/api/live":
-            query = _numbers(split.query, frozenset({"after"}))
+            query = _numbers(split.query, frozenset({AFTER}))
             # The browser names the last frame it had when it connects again.
             header = self.headers.get("Last-Event-ID")
             resumed = 0 if header is None else _count(header)
             if query is None or resumed is None:
                 return self.answer(400, {"problem": "after is a count"})
-            return self.stream(max(query["after"], resumed))
+            return self.stream(max(query[AFTER], resumed))
         return self.answer(404, {"problem": "no such page"})
 
     def event(self, name: str, seq: int | None, data: object) -> None:
@@ -406,8 +409,8 @@ class _Handler(BaseHTTPRequestHandler):
         # What the page was last told: the edition of its frames, and the problem it shows.
         edition: str | None = None
         problem: str | None = None
-        # How many times the design slot changed, as the page was last told.
-        designed: int | None = None
+        # How many times the list changed, as the page was last told.
+        listed: int | None = None
         try:
             self.headed(200, "text/event-stream; charset=utf-8")
             self.end_headers()
@@ -423,16 +426,17 @@ class _Handler(BaseHTTPRequestHandler):
                             # The page reads the list again when the edition or the count is not the one it
                             # read the list for: a stream that starts again names both.
                             self.event("table", None, {"edition": now, "total": total, "page": self.site.name,
-                                                       "designed": changes})
+                                                       "listed": changes})
                             # A page told of another edition drops its frames and reads the ones it shows: the
                             # stream sends only what comes after. A page that names more lines than the log
                             # holds followed another log.
                             sent = total if edition is not None and now != edition else min(sent, total)
                             edition, problem = now, None
-                        elif changes != designed:
-                            # The proposals, the notes, or whether the next campaign waits for one changed.
-                            self.event("design", None, {"designed": changes})
-                        designed = changes
+                        elif changes != listed:
+                            # A campaign's label, the proposals, the notes, or whether the next campaign
+                            # waits for one changed.
+                            self.event("list", None, {"listed": changes})
+                        listed = changes
                         if total > sent:
                             start = sent + 1 if total - sent <= behind else total
                             page = frames.page(start - 1, total - start + 1)

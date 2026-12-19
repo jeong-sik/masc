@@ -38,7 +38,7 @@ from campaigns import designs_next
 from designs import FOLDER as DESIGNS, NONE, DesignLog, Designs
 from events import Step
 from records import LogError
-from screen import Line, dice, lines
+from screen import Line, dice, lines, picked
 from table import Log, Table, advance
 from tally import Tally
 
@@ -67,11 +67,12 @@ class Page:
 @dataclass(frozen=True, slots=True)
 class Readable:
     """The edition of the frames served, how many lines the log holds, and
-    how many times the design lines changed: a proposal or a note written, or
-    whether the next campaign opens from a design."""
+    how many times the list of campaigns changed: a campaign's label (one
+    opened, or one that ended), a proposal or a note written, or whether the
+    next campaign opens from a design."""
     edition: str
     total: int
-    designed: int
+    listed: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,11 +101,12 @@ class Archive:
 
 @dataclass(frozen=True, slots=True)
 class Listed:
-    """Tallies [after + 1] onwards, the last campaign first, how many
+    """Tallies of the campaigns asked for, the last campaign first, how many
     campaigns there are, and the number of the last, None before the first.
     Then the proposals and notes, or why they cannot be read, the number the
     next campaign opens with, whether it opens from a design, and the last
-    campaign's language, None before the first."""
+    campaign's language, None before the first. Last, how many times the list
+    had changed when it was read, as the stream counts it."""
     total: int
     current: int | None
     tallies: tuple[Tally, ...]
@@ -112,6 +114,7 @@ class Listed:
     opens: int
     designs_next: bool
     language: str | None
+    listed: int
 
 
 def _marked(read: list[Step] | tuple[Step, ...], start: int, last: Table | None) -> tuple[Table | None, list[Table]]:
@@ -172,14 +175,15 @@ class Frames:
         self._tallies: tuple[Tally, ...] = ()
         # The number the next campaign opens with.
         self._opens = 1
-        # The proposals and notes, or why the design log cannot be read, and how many times the design
-        # slot changed: those, or whether the next campaign opens from a design. The design log is read
-        # on its own: one that cannot be read stops the designs alone (designer RFC §5.1), so the frames
-        # go on.
+        # The proposals and notes, or why the design log cannot be read, and whether the next campaign
+        # opens from a design. The design log is read on its own: one that cannot be read stops the
+        # designs alone (designer RFC §5.1), so the frames go on.
         self._design_log = DesignLog(self._campaigns.folder / DESIGNS)
         self._designs: Designs | str = NONE
         self._designs_next = False
-        self._designed = 0
+        # What the page lists, and how many times it changed: each campaign's label, and the designs.
+        self._labels: tuple[str, ...] = ()
+        self._listed = 0
 
     def _edition(self) -> str:
         return f"{self._reader}.{self._replaced}"
@@ -228,8 +232,10 @@ class Frames:
             # A campaign that ends asking for a design changes the slot with no line of the design log.
             last = self._tallies[0].finished if self._tallies else None
             next_designed = last is not None and designs_next(self._tallies[0].then, last.ending)
-            if (designs, next_designed) != (self._designs, self._designs_next):
-                self._designs, self._designs_next, self._designed = designs, next_designed, self._designed + 1
+            labels = tuple(picked(tally) for tally in self._tallies)
+            if (labels, designs, next_designed) != (self._labels, self._designs, self._designs_next):
+                self._labels, self._designs, self._designs_next = labels, designs, next_designed
+                self._listed += 1
                 changed = True
             if changed or problem != self._problem:
                 self._problem = problem
@@ -254,15 +260,20 @@ class Frames:
         are taken under, so a campaign that opens in between changes neither.
         An ended campaign's log is read by the screen's thread with a reader
         of its own. It never changes, so the campaign read last is kept: a
-        replay reads one campaign page by page."""
+        replay reads one campaign page by page. A campaign this reader saw end
+        is read from its own log, so a problem with the last one's leaves it
+        be."""
         with self._changed:
-            if self._problem is not None:
-                return Unreadable(self._problem)
             if campaign == self._number:
+                if self._problem is not None:
+                    return Unreadable(self._problem)
                 edition, read, marks = self._edition(), self._lines, tuple(self._marks)
                 return Page(edition, len(read), _folded(read, marks, after, limit))
             if self._number is None or not 1 <= campaign < self._number:
-                return Missing(campaign)
+                # Which campaigns ended is known from a read of the folders that held. While they
+                # cannot be read, one this reader has not seen end is not known to be missing:
+                # the page is told why.
+                return Missing(campaign) if self._problem is None else Unreadable(self._problem)
             archive = self._archive[1] if self._archive is not None and self._archive[0] == campaign else None
         if archive is None:
             try:
@@ -278,14 +289,18 @@ class Frames:
         return Page(f"{self._reader}.c{campaign}", len(archive.lines),
                     _folded(archive.lines, archive.marks, after, limit))
 
-    def listed(self, after: int, limit: int) -> Listed | Unreadable:
-        """The tallies of campaigns [after + 1] to [after + limit], counted
-        from the last, as of the last refresh."""
+    def listed(self, before: int | None, limit: int) -> Listed | Unreadable:
+        """The tallies of [limit] campaigns, the last first, of those numbered
+        below [before], or of all when it is None, as of the last refresh. A
+        page names where it stops by a campaign's number, so a campaign that
+        opens between two pages moves no campaign from one to the other."""
         with self._changed:
             if self._problem is not None:
                 return Unreadable(self._problem)
-            return Listed(len(self._tallies), self._number, self._tallies[after:after + limit], self._designs,
-                          self._opens, self._designs_next, self._tallies[0].language if self._tallies else None)
+            below = tuple(tally for tally in self._tallies if before is None or tally.number < before)
+            return Listed(len(self._tallies), self._number, below[:limit], self._designs,
+                          self._opens, self._designs_next, self._tallies[0].language if self._tallies else None,
+                          self._listed)
 
     def watch(self, version: int, timeout: float) -> tuple[int, Served]:
         """Waits up to [timeout] seconds for a change after [version]. Returns
@@ -295,4 +310,4 @@ class Frames:
             self._changed.wait_for(lambda: self._version != version, timeout)
             if self._problem is not None:
                 return self._version, Unreadable(self._problem)
-            return self._version, Readable(self._edition(), len(self._lines), self._designed)
+            return self._version, Readable(self._edition(), len(self._lines), self._listed)

@@ -298,7 +298,14 @@ let admission (cfg : config) = function
           (* A bot's thread post: the host's loop guard drops it, as before. *)
           Turn
         | false, None, (Some _ | None) -> Not_a_turn))
-  | App_mention _ -> Turn  (* An app_mention is, by definition, a mention. *)
+  | App_mention m -> (
+      (* An app_mention is, by definition, a mention, so every policy that
+         answers mentions takes it. [User_only] names who may start a turn
+         at all: a channel mention also arrives as a message, which that
+         policy already holds to the one person, and this copy follows it. *)
+      match cfg.trigger_policy with
+      | User_only id -> turn_if (String.equal m.user_id id)
+      | All | Mention_only | Mention_or_thread -> Turn)
   | Reaction_added { message_author_id; user_id; _ } ->
     (* A reaction on this app's own message is said to the Keeper (RFC
        a-keeper-uses-slack-to-the-full §3.3). [User_only] narrows it to

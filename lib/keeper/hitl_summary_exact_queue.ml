@@ -97,6 +97,19 @@ let exact_identity_of_binding (binding : exact_attempt_binding) =
   }
 ;;
 
+let exact_identity_of_cli_visit ~runtime_id ~call_id ~prompt_sha256 =
+  { slot_id = runtime_id
+  ; call_id
+  ; plan_fingerprint = "cli-oneshot:" ^ prompt_sha256
+  ; request_body_sha256 = prompt_sha256
+  }
+;;
+
+type walk_binding =
+  | Nothing_bound
+  | Bound of exact_identity
+  | Released of exact_identity
+
 let with_exact_identity
       (entry : pending_approval)
       (identity : exact_identity)
@@ -187,32 +200,23 @@ let flow_callback_rejection = function
     None
 ;;
 
-let before_dispatch ~queue_ops (entry : pending_approval) candidate =
-  let identity = exact_identity_of_candidate candidate in
+(* The durable side of one visit of the walk: bind the identity before the
+   slot is called, release it when the walk moves past the slot. A failure
+   is masc's own record failure, which stops the walk. *)
+let bind_visit ~queue_ops (entry : pending_approval) identity =
   match bind_exact_attempt queue_ops entry identity with
   | Ok { write_outcome = Fsync_completed; _ } -> Ok ()
   | Ok { write_outcome = Visible_sync_unconfirmed detail; _ } ->
     Error (Exact_bind_sync_unconfirmed detail)
-  | Error error ->
-    Error (Exact_bind_failed error)
+  | Error error -> Error (Exact_bind_failed error)
 ;;
 
-let before_advance
-      ~queue_ops
-      (entry : pending_approval)
-      ~failed
-      ~next:_
-  =
-  match failed with
-  | Exact_output.Flow_candidate_rejected _ -> Ok ()
-  | Exact_output.Flow_candidate_execution_failed { candidate; cause = _ } ->
-    let identity = exact_identity_of_candidate candidate in
-    (match release_exact_attempt queue_ops entry identity with
-     | Ok { write_outcome = Fsync_completed; _ } -> Ok ()
-     | Ok { write_outcome = Visible_sync_unconfirmed detail; _ } ->
-       Error (Exact_release_sync_unconfirmed detail)
-     | Error error ->
-       Error (Exact_release_failed error))
+let release_visit ~queue_ops (entry : pending_approval) identity =
+  match release_exact_attempt queue_ops entry identity with
+  | Ok { write_outcome = Fsync_completed; _ } -> Ok ()
+  | Ok { write_outcome = Visible_sync_unconfirmed detail; _ } ->
+    Error (Exact_release_sync_unconfirmed detail)
+  | Error error -> Error (Exact_release_failed error)
 ;;
 
 let log_exact_error (entry : pending_approval) operation detail =
@@ -238,4 +242,12 @@ let exact_attempt_source_resolved (entry : pending_approval) = function
       | Exact_attempt_status_conflict _
       | Exact_attempt_provenance_mismatch _
       | Exact_attempt_content_conflict _ ) -> false
+;;
+
+(* A bind or release the queue refused because the approval is no longer
+   there: a person or another path resolved it while the walk ran. *)
+let flow_callback_source_resolved (entry : pending_approval) = function
+  | Exact_bind_failed error | Exact_release_failed error ->
+    exact_attempt_source_resolved entry error
+  | Exact_bind_sync_unconfirmed _ | Exact_release_sync_unconfirmed _ -> false
 ;;

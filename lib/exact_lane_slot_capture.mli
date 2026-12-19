@@ -31,21 +31,15 @@ val walk_cli_gated :
   (string * 'a, 'stop Keeper_lane_cli_oneshot.walk_end) result
 (** {!walk_cli} over {!Keeper_lane_cli_oneshot.walk_gated}. A slot the gate
     stopped before its dispatch leaves no visit. *)
-val run_cli :
-  ?runner:Keeper_lane_cli_oneshot.runner ->
-  ?observe:(Keeper_lane_cli_oneshot.attempt_observation -> unit) ->
-  base_dir:string -> runtime_id:string -> system_prompt:string ->
-  requirement:Agent_core.Exact_output.output_requirement -> prompt:string -> unit ->
-  (Yojson.Safe.t, Keeper_lane_cli_oneshot.failure) result
-(** [run_cli]'s parsed JSON is still [Unresolved] until its caller supplies
-    the domain verdict with {!cli_outcome}. Times describe client invocation,
-    never an unobserved remote provider dispatch or endpoint. *)
 val run_selected_cli :
   ?runner:Keeper_lane_cli_oneshot.runner ->
   base_dir:string -> runtime:Runtime_instance.t -> system_prompt:string ->
   requirement:Agent_core.Exact_output.output_requirement -> prompt:string -> unit ->
   (Yojson.Safe.t, Keeper_lane_cli_oneshot.failure) result
-(** The same capture for a runtime already selected by the walk. *)
+(** Run the client of a runtime the walk selected, and capture the visit. The
+    parsed JSON is still [Unresolved] until its caller supplies the domain
+    verdict with {!cli_outcome}. Times describe client invocation, never an
+    unobserved remote provider dispatch or endpoint. *)
 val cli_outcome : slot_id:string -> Exact_lane_slot_observation.outcome -> unit
 val http_not_sent : slot_id:string -> Keeper_exact_walk_failure.local_rejection -> unit
 (** Record an HTTP slot a walk passed before any flow named it

@@ -26,7 +26,6 @@
   hitl_summary_exact_queue
   hitl_summary_exact_settlement
   hitl_summary_flow_terminalization
-  hitl_summary_cli_walk
   keeper_attempt_request_evidence
   keeper_official_client_context_projection
   keeper_board_attention_worker_disposition

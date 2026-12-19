@@ -106,19 +106,29 @@ let validate_success (prepared : prepared_flow) flow_success =
     | Ok summary -> Exact_output.Accept summary
 ;;
 
-let handle_validated_success
+let validate_cli_answer (prepared : prepared_flow) ~call_id json =
+  Hitl_summary_request.parse_summary
+    ~generated_at:prepared.generated_at
+    ~model_run_id:call_id
+    json
+  |> Result.map_error (fun detail -> Semantic_domain_invalid detail)
+;;
+
+let commit_summary
       ~queue_ops
       (prepared : prepared_flow)
       ~on_summary
-      (flow_success : Exact_output.flow_success)
+      ~(answered_by : Exact_lane_walk.kind)
+      identity
       summary
   =
   let entry = prepared.entry in
-  let candidate = Exact_output.flow_success_candidate flow_success in
-  let identity = exact_identity_of_candidate candidate in
   match complete_exact_attempt queue_ops entry identity summary with
   | Ok { write_outcome = Fsync_completed; _ } ->
-    record_outcome Ok_summary;
+    record_outcome
+      (match answered_by with
+       | Exact_lane_walk.Http -> Ok_summary
+       | Exact_lane_walk.Cli -> Ok_summary_cli);
     on_summary summary
   | Ok { write_outcome = Visible_sync_unconfirmed detail; _ } ->
     record_outcome Terminal_sync_unconfirmed;
@@ -141,6 +151,22 @@ let handle_validated_success
       entry
       identity
       Exact_terminal_persistence_failure
+;;
+
+let handle_validated_success
+      ~queue_ops
+      prepared
+      ~on_summary
+      (flow_success : Exact_output.flow_success)
+      summary
+  =
+  commit_summary
+    ~queue_ops
+    prepared
+    ~on_summary
+    ~answered_by:Exact_lane_walk.Http
+    (exact_identity_of_candidate (Exact_output.flow_success_candidate flow_success))
+    summary
 ;;
 
 let last_semantic_rejection
@@ -172,6 +198,27 @@ let handle_semantic_exhaustion ~queue_ops (prepared : prepared_flow) trace =
       prepared.entry
       candidate
       Exact_domain_invalid_output
+;;
+
+(* A record of masc's own failed. An approval that left the queue is a
+   resolved source, as completion and quarantine read it: nothing is left to
+   settle, and the owner's later work may drain. Any other typed queue
+   rejection is deterministic and blocks the entry; any other failure leaves
+   the durable state uncertain and settles it as a terminal persistence
+   failure. *)
+let settle_callback_failure ~queue_ops (prepared : prepared_flow) outcome cause =
+  if flow_callback_source_resolved prepared.entry cause
+  then record_outcome Source_resolved
+  else (
+    record_outcome outcome;
+    match flow_callback_rejection cause with
+    | Some rejection -> raise (Exact_terminalization_rejected rejection)
+    | None ->
+      settle_current_or_signal
+        ~queue_ops
+        prepared.entry
+        ~reason:(flow_callback_error_to_string cause)
+        ~cause:Exact_terminal_persistence_failure)
 ;;
 
 (* Five distinct outcomes settle as the same [Exact_flow_execution_failed]
@@ -245,35 +292,11 @@ let handle_flow_error ~queue_ops (prepared : prepared_flow) = function
       { cause; _ }
   | Exact_output.Flow_measurement_terminal_callback_failed
       { cause; _ } ->
-    record_outcome Measurement_callback_failed;
-    (match flow_callback_rejection cause with
-     | Some rejection -> raise (Exact_terminalization_rejected rejection)
-     | None ->
-       settle_current_or_signal
-         ~queue_ops
-         prepared.entry
-         ~reason:(flow_callback_error_to_string cause)
-         ~cause:Exact_terminal_persistence_failure)
+    settle_callback_failure ~queue_ops prepared Measurement_callback_failed cause
   | Exact_output.Flow_before_dispatch_callback_failed { cause; _ } ->
-    record_outcome Bind_failed;
-    (match flow_callback_rejection cause with
-     | Some rejection -> raise (Exact_terminalization_rejected rejection)
-     | None ->
-       settle_current_or_signal
-         ~queue_ops
-         prepared.entry
-         ~reason:(flow_callback_error_to_string cause)
-         ~cause:Exact_terminal_persistence_failure)
+    settle_callback_failure ~queue_ops prepared Bind_failed cause
   | Exact_output.Flow_before_advance_callback_failed { cause; _ } ->
-    record_outcome Release_failed;
-    (match flow_callback_rejection cause with
-     | Some rejection -> raise (Exact_terminalization_rejected rejection)
-     | None ->
-       settle_current_or_signal
-         ~queue_ops
-         prepared.entry
-         ~reason:(flow_callback_error_to_string cause)
-         ~cause:Exact_terminal_persistence_failure)
+    settle_callback_failure ~queue_ops prepared Release_failed cause
   | Exact_output.Flow_exact_execution_failed { candidate; cause = _; evidence = _ }
     as error ->
     record_outcome Execution_failed;
@@ -289,4 +312,225 @@ let handle_flow_error ~queue_ops (prepared : prepared_flow) = function
       prepared.entry
       candidate
       Exact_flow_execution_failed
+;;
+
+(* ── Where the walk ended ─────────────────────────────────────────────
+   The walk visits one slot per step and binds each visit before the slot is
+   called (RFC exact-lane-walks-one-slot-list 3.3, 3.4). When no slot
+   answers, the entry settles as the last slot the walk called left it: under
+   that slot's identity when it bound one, under the released identity of an
+   earlier slot when it bound none, and under a held slot's identity when no
+   slot bound anything (RFC-exact-lane-waits-for-a-stated-reset R5). *)
+
+type walk_failure = (semantic_rejection, flow_callback_error) Exact_lane_slots.failure
+
+let note_slots_held (entry : pending_approval) ~slot_id ~until =
+  record_outcome Slots_held;
+  Log.Keeper.warn
+    ~keeper_name:entry.keeper_name
+    "HITL exact-output approval_id=%s: every slot the walk passed rests for its \
+     account (earliest held %s until %s); settled without a call"
+    entry.id
+    slot_id
+    (Runtime_candidate_standing.provider_hold_until_text until)
+;;
+
+(* A held slot is a slot refused for its account's rest, minus the call. A
+   quarantine needs an identity and nothing is bound, so the held slot binds
+   one that never dispatched: the [held:] fingerprint and [held-hitl-] call id
+   keep it apart from an identity that did. *)
+let settle_held_slot ~queue_ops (prepared : prepared_flow) ~slot_id ~until =
+  let entry = prepared.entry in
+  note_slots_held entry ~slot_id ~until;
+  let prompt_sha =
+    Agent_core_sha256.(
+      digest_string (cli_prompt ~context_bundle:prepared.context_bundle) |> to_hex)
+  in
+  let identity : exact_identity =
+    { slot_id
+    ; call_id = Random_id.prefixed ~prefix:"held-hitl-" ~bytes:16
+    ; plan_fingerprint = "held:" ^ prompt_sha
+    ; request_body_sha256 = prompt_sha
+    }
+  in
+  let settle_unbound detail =
+    log_exact_error entry "held slot bind" detail;
+    settle_current_or_signal
+      ~queue_ops
+      entry
+      ~reason:"HITL held slot could not bind its identity"
+      ~cause:Exact_flow_execution_failed
+  in
+  match bind_exact_attempt queue_ops entry identity with
+  | Ok { write_outcome = Fsync_completed; _ } ->
+    quarantine_identity ~queue_ops entry identity Exact_flow_execution_failed
+  | Ok { write_outcome = Visible_sync_unconfirmed detail; _ } -> settle_unbound detail
+  | Error error ->
+    settle_unbound (Keeper_approval_queue_result.exact_attempt_error_to_string error)
+;;
+
+let earliest_held passed =
+  List.fold_left
+    (fun earliest -> function
+       | Exact_lane_walk.Held { slot; until } ->
+         (match earliest with
+          | Some (_, earliest_until) when earliest_until <= until -> earliest
+          | Some _ | None -> Some (Exact_lane_slots.id slot, until))
+       | Exact_lane_walk.Seats_full (_ : Exact_lane_slots.t)
+       | Exact_lane_walk.Failed { slot = _; failure = (_ : walk_failure) } -> earliest)
+    None
+    passed
+;;
+
+(* The last slot the walk called bound no identity of its own. A held slot
+   stands in for it only when every slot the walk passed rested for its
+   account (R5); otherwise the walk ended on another failure, and that
+   failure settles the entry as it would alone. *)
+let settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed settle =
+  match binding, standing with
+  | Nothing_bound, Exact_lane_walk.Every_slot_resting ->
+    (match earliest_held passed with
+     | Some (slot_id, until) -> settle_held_slot ~queue_ops prepared ~slot_id ~until
+     | None -> settle ())
+  | Nothing_bound, Exact_lane_walk.Not_every_slot_resting
+  | (Bound _ | Released _), (Exact_lane_walk.Every_slot_resting | Exact_lane_walk.Not_every_slot_resting) ->
+    settle ()
+;;
+
+let cli_quarantine_cause = function
+  | Keeper_lane_cli_oneshot.Invalid_json_output _
+  | Keeper_lane_cli_oneshot.Invalid_domain_output _ -> Exact_domain_invalid_output
+  | Keeper_lane_cli_oneshot.Unknown_runtime _
+  | Keeper_lane_cli_oneshot.Not_an_official_client _
+  | Keeper_lane_cli_oneshot.Execution_failed _
+  | Keeper_lane_cli_oneshot.Held _ -> Exact_flow_execution_failed
+;;
+
+(* The walk ended on a CLI slot. [Bound] is that slot's own identity: the
+   walk releases every identity before it calls the next slot. *)
+let settle_cli_slot ~queue_ops (prepared : prepared_flow) ~binding ~standing ~passed ~runtime_id ~detail cause =
+  let entry = prepared.entry in
+  record_outcome Cli_slots_exhausted;
+  Log.Keeper.warn
+    ~keeper_name:entry.keeper_name
+    "HITL exact-output walk ended on cli slot approval_id=%s slot=%s: %s"
+    entry.id
+    runtime_id
+    detail;
+  match binding with
+  | Bound identity -> quarantine_identity ~queue_ops entry identity cause
+  | Nothing_bound | Released _ ->
+    settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed (fun () ->
+      settle_current_or_signal
+        ~queue_ops
+        entry
+        ~reason:"HITL exact-output walk ended on a cli slot that ran no client"
+        ~cause:Exact_flow_execution_failed)
+;;
+
+let settle_last_failure ~queue_ops prepared ~binding ~standing ~passed : walk_failure -> unit = function
+  | Exact_lane_slots.Http_failed
+      { slot_id = _; error = Exact_output.Flow_semantic_candidates_exhausted { rejections; _ } } ->
+    handle_semantic_exhaustion ~queue_ops prepared rejections
+  | Exact_lane_slots.Http_failed
+      { slot_id = _
+      ; error =
+          Exact_output.Flow_execution_terminal
+            { cause = Exact_output.Flow_candidates_exhausted _ as cause; _ }
+      } ->
+    settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed (fun () ->
+      handle_flow_error ~queue_ops prepared cause)
+  | Exact_lane_slots.Http_failed
+      { slot_id = _
+      ; error =
+          Exact_output.Flow_execution_terminal
+            { cause =
+                ( Exact_output.Flow_attempt_already_started _
+                | Exact_output.Flow_attempt_start_failed _
+                | Exact_output.Flow_measurement_start_failed _
+                | Exact_output.Flow_before_measurement_dispatch_callback_failed _
+                | Exact_output.Flow_measurement_terminal_callback_failed _
+                | Exact_output.Flow_before_dispatch_callback_failed _
+                | Exact_output.Flow_before_advance_callback_failed _
+                | Exact_output.Flow_exact_execution_failed _ ) as cause
+            ; _
+            }
+      } -> handle_flow_error ~queue_ops prepared cause
+  | Exact_lane_slots.Http_unfit { slot_id; reason } ->
+    settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed (fun () ->
+      record_outcome Candidates_exhausted;
+      log_exact_error prepared.entry "slot declaration" (slot_id ^ ": " ^ reason);
+      settle_current_or_signal
+        ~queue_ops
+        prepared.entry
+        ~reason:"HITL exact-output walk ended on a slot that is not a candidate"
+        ~cause:Exact_flow_execution_failed)
+  | Exact_lane_slots.Cli_failed { runtime_id; failure } ->
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id
+      ~detail:(Keeper_lane_cli_oneshot.failure_to_string failure)
+      (cli_quarantine_cause failure)
+  | Exact_lane_slots.Cli_rejected { runtime_id; rejection = Semantic_domain_invalid detail } ->
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id ~detail
+      Exact_domain_invalid_output
+  | Exact_lane_slots.Cli_rejected { runtime_id; rejection = Semantic_provenance_mismatch } ->
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id
+      ~detail:"the answer came without a bound identity"
+      Exact_flow_execution_failed
+  | Exact_lane_slots.Cli_unfit { runtime_id } ->
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id
+      ~detail:"the request cannot be one prompt"
+      Exact_flow_execution_failed
+  | Exact_lane_slots.Cli_seats_unpublished { runtime_id; provider_id } ->
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id
+      ~detail:("the client account published no seats: " ^ provider_id)
+      Exact_flow_execution_failed
+;;
+
+let rec last_failure = function
+  | [] -> None
+  | Exact_lane_walk.Failed { slot = (_ : Exact_lane_slots.t); failure } :: _ -> Some failure
+  | (Exact_lane_walk.Held _ | Exact_lane_walk.Seats_full _) :: earlier -> last_failure earlier
+;;
+
+let handle_exhausted ~queue_ops prepared ~binding ~standing passed =
+  match last_failure (List.rev passed) with
+  | Some failure -> settle_last_failure ~queue_ops prepared ~binding ~standing ~passed failure
+  | None ->
+    settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed (fun () ->
+      record_outcome Candidates_exhausted;
+      settle_current_or_signal
+        ~queue_ops
+        prepared.entry
+        ~reason:"HITL exact-output walk called no slot"
+        ~cause:Exact_flow_execution_failed)
+;;
+
+let handle_record_failure ~queue_ops prepared cause =
+  settle_callback_failure
+    ~queue_ops
+    prepared
+    (match cause with
+     | Exact_bind_failed _ | Exact_bind_sync_unconfirmed _ -> Bind_failed
+     | Exact_release_failed _ | Exact_release_sync_unconfirmed _ -> Release_failed)
+    cause
+;;
+
+let handle_stopped ~queue_ops prepared
+  : (semantic_rejection, flow_callback_error) Exact_lane_slots.stop -> unit
+  = function
+  | Exact_lane_slots.Http_stopped
+      { slot_id = _; error = Exact_output.Flow_execution_terminal { cause; _ } } ->
+    handle_flow_error ~queue_ops prepared cause
+  | Exact_lane_slots.Http_stopped
+      { slot_id = _; error = Exact_output.Flow_semantic_candidates_exhausted { rejections; _ } } ->
+    handle_semantic_exhaustion ~queue_ops prepared rejections
+  | Exact_lane_slots.Http_unstartable { slot_id; reason } ->
+    record_outcome Attempt_start_failed;
+    log_exact_error prepared.entry "flow identity allocation" (slot_id ^ ": " ^ reason);
+    settle_current_or_signal
+      ~queue_ops
+      prepared.entry
+      ~reason:"HITL exact-output flow identity allocation failed"
+      ~cause:Exact_flow_execution_failed
+  | Exact_lane_slots.Record_failed cause -> handle_record_failure ~queue_ops prepared cause
 ;;

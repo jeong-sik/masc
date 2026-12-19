@@ -304,15 +304,6 @@ let prompt_for_execution ~(execution : Runtime_execution.t) ~requirement ~prompt
   | Runtime_execution.Agent_core _ -> prompt_with_schema ~requirement ~prompt
 ;;
 
-(* A gate refusal is not a slot failure: nothing was sent, so the walk ends
-   there instead of advancing to another client. *)
-type 'stop gated_failure = Slot_failed of failure | Stopped of 'stop
-
-(* The stop of a walk that has no gate. It has no value, so that walk cannot
-   end with a stop. *)
-type no_stop = |
-let never_stops () : (unit, no_stop) result = Ok ()
-
 (* [Unknown_runtime] and [Not_an_official_client] used to be one case
    ([Fusion_official_client.is_official_client] answers [false] for both: no
    such runtime, and a runtime that is not an official client), so every
@@ -324,13 +315,12 @@ let never_stops () : (unit, no_stop) result = Ok ()
    config; it stays a distinct, correctly-labeled case rather than folding
    back into [Not_an_official_client] for a caller that dispatches a
    [runtime_id] the loader never validated (e.g. a test-injected value). *)
-let run_gated ?runner ?observe ~before_dispatch ~base_dir ~runtime_id ~selected ~system_prompt
-      ~requirement ~prompt () =
+let run_once ?runner ?observe ~base_dir ~runtime_id ~selected ~system_prompt ~requirement ~prompt () =
   match selected with
-  | None -> Error (Slot_failed (Unknown_runtime { runtime_id }))
+  | None -> Error (Unknown_runtime { runtime_id })
   | Some runtime ->
     (match Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution with
-     | Runtime_execution.Masc_agent_core -> Error (Slot_failed (Not_an_official_client { runtime_id }))
+     | Runtime_execution.Masc_agent_core -> Error (Not_an_official_client { runtime_id })
      | Runtime_execution.Official_client ->
        let runner =
          match runner with
@@ -347,36 +337,22 @@ let run_gated ?runner ?observe ~before_dispatch ~base_dir ~runtime_id ~selected 
        let prompt =
          prompt_for_execution ~execution:runtime.Runtime_instance.execution ~requirement ~prompt
        in
-       (match before_dispatch () with
-        | Error stop -> Error (Stopped stop)
-        | Ok () ->
-          Option.iter (fun f -> f (Dispatching {runtime_id})) observe;
-          (match
-             runner
-               ~runtime
-               ~system_prompt
-               ~output_schema:(Exact_output.domain_schema requirement)
-               ~prompt
-           with
-           | Error cause -> Error (Slot_failed (Execution_failed { runtime_id; cause }))
-           | Ok answer ->
-             Option.iter (fun f -> f (Raw_response {runtime_id; text=answer})) observe;
-             (* Strict on purpose: Agent Core parses a [Json_syntax_only] HTTP body
-                with exactly [Yojson.Safe.from_string] and no repair, and a lane
-                slot changes transport, not contract. *)
-             (try Ok (Yojson.Safe.from_string answer) with
-              | Yojson.Json_error detail ->
-                Error (Slot_failed (Invalid_json_output { runtime_id; detail }))))))
-;;
-
-let run_once ?runner ?observe ~base_dir ~runtime_id ~selected ~system_prompt ~requirement ~prompt () =
-  match
-    run_gated ?runner ?observe ~before_dispatch:never_stops ~base_dir ~runtime_id ~selected ~system_prompt
-      ~requirement ~prompt ()
-  with
-  | Ok value -> Ok value
-  | Error (Slot_failed failure) -> Error failure
-  | Error (Stopped _) -> .
+       Option.iter (fun f -> f (Dispatching {runtime_id})) observe;
+       (match
+          runner
+            ~runtime
+            ~system_prompt
+            ~output_schema:(Exact_output.domain_schema requirement)
+            ~prompt
+        with
+        | Error cause -> Error (Execution_failed { runtime_id; cause })
+        | Ok answer ->
+          Option.iter (fun f -> f (Raw_response {runtime_id; text=answer})) observe;
+          (* Strict on purpose: Agent Core parses a [Json_syntax_only] HTTP body
+             with exactly [Yojson.Safe.from_string] and no repair, and a lane
+             slot changes transport, not contract. *)
+          (try Ok (Yojson.Safe.from_string answer) with
+           | Yojson.Json_error detail -> Error (Invalid_json_output { runtime_id; detail }))))
 ;;
 
 let run ?runner ?observe ~base_dir ~runtime_id ~system_prompt ~requirement ~prompt () =
@@ -405,56 +381,6 @@ let order_slots_at ~now slots =
       List.map (fun ((runtime_id, _), until) -> runtime_id, until)
         split.Runtime_candidate_standing.held
   }
-;;
-
-let order_slots slots = order_slots_at ~now:(Time_compat.now ()) slots
-
-type 'stop walk_end =
-  | Slots_exhausted of failure list
-  | Stopped_before_dispatch of { runtime_id : string; failures : failure list; stop : 'stop }
-
-let walk_gated ?runner ?observe ~before_dispatch ~base_dir ~cli_slots ~system_prompt ~requirement ~prompt ~validate ~on_failure () =
-  let note failures failure =
-    on_failure failure;
-    failure :: failures
-  in
-  let rec loop failures slots =
-    let { Runtime_candidate_standing.walk = callable; held } = order_slots slots in
-    (* A held slot is reported once, where this read sets it aside, and
-       leaves the slots the next read orders: it is never called. *)
-    let failures =
-      List.fold_left
-        (fun failures (runtime_id, until) -> note failures (Held { runtime_id; until }))
-        failures held
-    in
-    match callable with
-    | [] -> Error (Slots_exhausted (List.rev failures))
-    | runtime_id :: rest ->
-      (match
-         run_gated ?runner ?observe ~before_dispatch ~base_dir ~runtime_id
-           ~selected:(Runtime.get_runtime_by_id runtime_id) ~system_prompt
-           ~requirement ~prompt ()
-       with
-       | Ok value ->
-         (match validate value with
-          | Ok accepted -> Ok (runtime_id, accepted)
-          | Error detail ->
-            loop (note failures (Invalid_domain_output { runtime_id; detail })) rest)
-       | Error (Slot_failed failure) -> loop (note failures failure) rest
-       | Error (Stopped stop) ->
-         Error (Stopped_before_dispatch { runtime_id; failures = List.rev failures; stop }))
-  in
-  loop [] cli_slots
-;;
-
-let walk ?runner ?observe ~base_dir ~cli_slots ~system_prompt ~requirement ~prompt ~validate ~on_failure () =
-  match
-    walk_gated ?runner ?observe ~before_dispatch:never_stops ~base_dir ~cli_slots ~system_prompt
-      ~requirement ~prompt ~validate ~on_failure ()
-  with
-  | Ok accepted -> Ok accepted
-  | Error (Slots_exhausted failures) -> Error failures
-  | Error (Stopped_before_dispatch { stop = _; _ }) -> .
 ;;
 
 type input_capacity =

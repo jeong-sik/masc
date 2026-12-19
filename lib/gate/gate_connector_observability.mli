@@ -34,8 +34,6 @@ type inbound_outcome =
   | Turn_state_reaction_error
       (** Slack refused a reaction that shows a turn's state, or no token
           could send it. *)
-  | Dropped_keeper_has_own_app
-      (** A shared-app row named a Keeper whose own app receives instead. *)
 
 type ambient_outcome =
   | Ambient_recorded

@@ -9,27 +9,20 @@ import { type KeyboardEvent, type SyntheticEvent, useId } from 'react'
 import type { ConfigFieldKind, ConfigNumberUnit } from '../../api/config-schema'
 import { html } from '../../lib/html'
 import {
-  formatNumberInUnit, formatSeconds, readsLarger, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, unitWord,
+  formatNumberInUnit, formatSeconds, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, unitWord,
 } from './settings-number-format'
 import './settings-number-units.css'
 
-/** Beside a number box: its unit, and the value read in a larger unit when
- *  that says more (300 초 · 5분). The box names this by `id` in
- *  aria-describedby, so a screen reader reads the unit with the number. */
-export function NumberUnitSuffix({ id, value, unit }: {
+/** Beside a number box whose unit has no larger one to pick: the unit (토큰,
+ *  px). The box names this by `id` in aria-describedby, so a screen reader
+ *  reads the unit with the number. */
+export function NumberUnitSuffix({ id, unit }: {
   readonly id: string
-  readonly value: number | null
   readonly unit: ConfigNumberUnit
 }) {
   const word = unitWord(unit)
   if (word === null) return null
-  return html`
-    <span id=${id} className="set-unit" data-testid="settings-number-unit">
-      ${word}${value !== null && readsLarger(value, unit) && html`
-        <span className="set-unit-read"> · ${formatNumberInUnit(value, unit)}</span>
-      `}
-    </span>
-  `
+  return html`<span id=${id} className="set-unit" data-testid="settings-number-unit">${word}</span>`
 }
 
 // A strip shows at most this many ticks; denser runs draw as a filled band.

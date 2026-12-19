@@ -150,11 +150,16 @@ type dataset =
           on every write that invalidates the Keeper declaration snapshots
           [Query.patchbay] reads: a Keeper's settings, its group seat, its
           creation or removal, or a group file the config editor writes. The
-          event names no patch, group or Keeper. Not sent for a file edited
-          outside the server (the TUI's Keeper file editor included), a
+          event names no patch, group or Keeper. Not sent for a Keeper file
+          edited outside the server (the TUI's Keeper file editor included), a
           server write that skips the invalidation (a prompt preset
           restoring instructions), a member turning busy or idle, a Goal
-          change, or a change in the tools and add-ons the rack offers. *)
+          change, or a change in the server's own tools the rack offers.
+          The Add-on declaration reconcile
+          ({!Lane_addon_runtime.reconcile_configuration}) sends it when a
+          package's declarations, the files the load refused, or the load's
+          completeness changed. A save through the server wakes the
+          reconcile; a hand edit waits for the next maintenance beat. *)
 
 val event_type : string
 

@@ -37,8 +37,9 @@ val writable : Yojson.Safe.t -> (unit, unwritable) result
 
 val digest : Yojson.Safe.t -> (string, unwritable) result
 (** The lowercase SHA-256 of [dumps ~sort_keys:true ~separators:Compact
-    ~allow_nan:false], which is [records.digest] of Python. Floats are
-    digested: a page's records carry the host's float times. *)
+    ~allow_nan:false], the digest the 0.6.x Python quiz worker gave a
+    body. Floats are digested: a page's records carry the host's float
+    times. *)
 
 val float_repr : float -> string
 (** Python's [repr] of a finite float: the shortest digits that read back

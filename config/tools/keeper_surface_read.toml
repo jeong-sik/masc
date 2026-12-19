@@ -77,8 +77,9 @@ name = "channel_id"
 type = "string"
 description = """
 Bound Discord channel snowflake, or the Slack channel or DM id for \
-mode='thread' and for mode='messages' with surface='slack'. Optional when this keeper has one bound channel; required when \
-it has multiple, and always required for a keeper with its own Slack app."""
+mode='thread' and for mode='messages' with surface='slack'. On Discord it is \
+optional when this keeper has one bound channel and required when it has \
+multiple. On Slack it is always required."""
 
 [[params]]
 name = "user_id"

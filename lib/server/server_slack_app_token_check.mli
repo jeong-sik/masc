@@ -1,10 +1,9 @@
 (** Asking Slack about an app's two tokens before they are saved.
 
-    Saving a Keeper's own Slack app removes that Keeper's rows from the shared
-    app and replaces its app file; saving the shared app's tokens stops the
-    running shared connection and starts one with the new pair. A token Slack
-    does not accept leaves those Keepers unable to answer, so both save routes
-    ask Slack first and change nothing unless both tokens are accepted.
+    Saving a Keeper's own Slack app replaces its app file and starts the app
+    again with the new pair. A token Slack does not accept leaves the Keeper
+    unable to answer, so the save route asks Slack first and changes nothing
+    unless both tokens are accepted.
 
     Each token is asked once, with the call the app itself makes first when it
     starts: [auth.test] for the bot token, then [apps.connections.open] for

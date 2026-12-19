@@ -13,9 +13,19 @@
 import { signal } from '@preact/signals-react'
 import type { ConfigPatchChange } from '../../api/config-schema'
 import { sessionEpoch } from '../../core/auth'
+import type { UnitScale } from './settings-number-format'
+
+/** Number text that makes no number the field takes, and the unit the box
+ *  counted it in: 0.3 typed in GiB stays 0.3 GiB when the box comes back. A
+ *  box that counts only in the field's own unit has none. */
+export interface InvalidNumberDraft {
+  readonly op: 'invalid_number'
+  readonly value: string
+  readonly scale: UnitScale | null
+}
 
 /** One field's unsaved edit: a change to send, or number text that does not read yet. */
-export type FieldDraft = ConfigPatchChange | { readonly op: 'invalid_number'; readonly value: string }
+export type FieldDraft = ConfigPatchChange | InvalidNumberDraft
 
 /** A target's unsaved edits, by full key. */
 export type SettingsDrafts = Readonly<Record<string, FieldDraft>>

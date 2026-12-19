@@ -1,7 +1,7 @@
-(* masc.operator_quiz, the OCaml form of addons/operator-quiz/quiz_log.py
-   (test_operator_quiz_log.py): events read back as written and are written
-   byte for byte as the Python worker wrote them, strict lines, and the
-   session fold. *)
+(* masc.operator_quiz's log: events read back as written and are written
+   byte for byte as the 0.6.x Python worker wrote them, strict lines, and
+   the session fold. The cases are those of the Python worker's log tests
+   at 8b99be90f7c. *)
 
 module Q = Operator_quiz
 module E = Q.Event
@@ -114,7 +114,8 @@ let every_event_reads_back_as_written dir =
   Alcotest.(check (list event)) "read back" every_event (ok "read" (Q.Log.read log));
   Alcotest.(check int) "sessions" 5 (List.length (ok "fold" (Session.fold every_event)))
 
-(* What python3 wrote with quiz_log.Log.append for the same events. *)
+(* What the Python worker at 8b99be90f7c wrote (quiz_log.Log.append) for the
+   same events. *)
 let python_lines =
   [
     {|{"event":"session_opened","session_id":"s1","action_request_id":"act-1","questions":3,"grants":[{"source_id":"board","kind":"board","paths":[]},{"source_id":"masc","kind":"repository","paths":["changelog.d/"]}],"language":"ko","opened_at":1760000000.123456}|};
@@ -211,8 +212,9 @@ let an_unknown_field_or_event_names_its_line dir =
   let problem = refused "unknown event" (Q.Log.read (Q.Log.create dir)) in
   Alcotest.(check bool) problem true (contains problem "line 1" && contains problem "judged_by_vibes")
 
-(* The lesson events of an older worker are gone with operator-lesson: no
-   reader takes them, so a log that holds one does not read. *)
+(* The 0.6.x Python worker wrote lesson events when a quiz followed a
+   lesson. No reader takes them now, so a log that holds one does not
+   read. *)
 let a_lesson_event_is_an_unknown_event () =
   List.iter (fun line ->
     let problem = refused line (Q.Event_reader.of_json (json line)) in

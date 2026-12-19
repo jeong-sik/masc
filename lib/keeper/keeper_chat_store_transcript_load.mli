@@ -65,6 +65,8 @@ val load_result :
   base_dir:string -> keeper_name:string ->
   (chat_message list, Keeper_chat_history_page.error) result
 
+val is_unaddressed_broadcast : chat_message -> bool
+
 val load_history_page_result :
   base_dir:string -> keeper_name:string ->
   ?cursor:Keeper_chat_history_page.cursor -> ?max_total:int -> unit ->

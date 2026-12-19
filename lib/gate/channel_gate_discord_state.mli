@@ -1,12 +1,12 @@
 (** Channel_gate_discord_state — Discord connector state.
 
-    Implements the {!Channel_gate_connector.S} module signature so it
+    Implements the {!Channel_gate_connector.ROWS} module signature so it
     can be registered at server startup via
-    [Channel_gate_connector.register (module Channel_gate_discord_state)].
+    [Channel_gate_connector.register_rows (module Channel_gate_discord_state)].
 
     Internal helpers (the [U] / [Store] aliases, the [binding] record,
     the [default_*_path] resolvers, the shared binding-store wrappers, and
-    binding transaction helpers) are hidden — only the {!Channel_gate_connector.S} surface
+    binding transaction helpers) are hidden — only the {!Channel_gate_connector.ROWS} surface
     is public.  The status label comes from
     {!Channel_gate_connector.connector_state_label}. *)
 
@@ -23,21 +23,22 @@ val channel : string
 
 (** {1 Connector status} *)
 
-val snapshot : ?audit_limit:int -> unit -> Channel_gate_connector.snapshot
+val read :
+  ?audit_limit:int -> unit -> Channel_gate_connector.snapshot * Channel_gate_connector.rows
 (** Read gateway liveness, bindings, and recent audit events into one immutable
-    observation for status and descriptor projections. *)
+    observation for status and descriptor projections. [audit_limit] caps the
+    audit-history slice (default [10]). *)
 
-val status_json : ?audit_limit:int -> unit -> Yojson.Safe.t
+val snapshot : unit -> Channel_gate_connector.snapshot
+(** The transport half of {!read}. *)
+
+val status_json : unit -> Yojson.Safe.t
 (** Runtime status snapshot — bindings, recent audit events, and
-    connector liveness from the gateway state machine. [audit_limit]
-    caps the audit-history slice (default [10]). Captures the effective
-    runtime trigger policy on each read, including while disconnected;
-    transport lifecycle is reported independently. *)
+    connector liveness from the gateway state machine. Captures the
+    effective runtime trigger policy on each read, including while
+    disconnected; transport lifecycle is reported independently. *)
 
-val connector_json :
-  ?audit_limit:int ->
-  unit ->
-  Yojson.Safe.t
+val connector_json : unit -> Yojson.Safe.t
 (** Full connector descriptor for the dashboard. *)
 
 (** {1 Binding lifecycle} *)

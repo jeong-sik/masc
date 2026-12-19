@@ -32,9 +32,10 @@ type t = private {
 
 val fold : Event.t list -> (t list, [> Addon_records.Errors.log_error ]) result
 (** Sessions in the order they were opened. History that contradicts
-    itself, an event for a session that cannot take it, is refused with
-    [quiz_log.py]'s words: the package wrote it, so a reader that skipped it
-    would hide a fault. Opening a session supersedes the one still writing.
+    itself, an event for a session that cannot take it, is refused in the
+    0.6.x Python worker's words: the package wrote it, so a reader that
+    skipped it would hide a fault. Opening a session supersedes the one
+    still writing.
     A choice answer to a question asked with a rubric is refused. *)
 
 val state_name : state -> string

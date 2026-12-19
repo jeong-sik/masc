@@ -1,9 +1,9 @@
 (** What add-on workers that read the workspace's records share: the grants
     a session reads, the pin of each record it can cite, the reads put back
     together, where reading goes next, and the append-only log and kept
-    bodies on the package's persistent volume. The OCaml form of
-    [addons/records.py]; its log lines, body files and digests are byte for
-    byte what the Python worker wrote. A package keeps its own events,
+    bodies in the package's state folder. Its log lines, body files and
+    digests keep the byte form the 0.6.x Python quiz worker wrote. A package
+    keeps its own events,
     sessions and rows. *)
 
 module Errors = Addon_records_errors

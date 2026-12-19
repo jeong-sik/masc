@@ -1325,6 +1325,24 @@ let test_exact_output_lane_rejects_unknown_key () =
          errors)
   | Ok _ -> fail "unknown exact-output lane key must fail config parsing"
 
+(* The Slack poll lane is gone (#60624). An operator's runtime.toml that still
+   has its two keys loads, as the Slack Keeper app guide tells them. *)
+let test_a_runtime_toml_with_the_slack_poll_keys_loads () =
+  let config =
+    "[slack]\n\
+     enabled = true\n\
+     trigger_policy = \"mention_or_thread\"\n\
+     poll_enabled = false\n\
+     poll_interval_sec = 900\n"
+  in
+  match Runtime_toml.parse_string config with
+  | Ok _ -> ()
+  | Error errors ->
+    fail
+      (String.concat
+         ", "
+         (List.map (fun (error : Runtime_toml.parse_error) -> error.path) errors))
+
 (* The standalone-lane projection draws one row per [Standalone_lane.t], so a
    table under any other name published and then showed nowhere. *)
 let test_exact_output_lane_rejects_unknown_lane_id () =
@@ -7999,6 +8017,8 @@ let () =
             test_exact_output_lane_rejects_unknown_key;
           test_case "exact-output lane rejects unknown lane ids" `Quick
             test_exact_output_lane_rejects_unknown_lane_id;
+          test_case "a runtime.toml with the Slack poll keys loads" `Quick
+            test_a_runtime_toml_with_the_slack_poll_keys_loads;
           test_case "add-on exact-output lanes load with built-in rules" `Quick
             test_addon_exact_output_lanes_load_with_builtin_rules;
           test_case "Curator models use the actual Addon installation" `Quick

@@ -254,21 +254,20 @@ let test_invalid_runtime_toml_policy_is_error () =
 ;;
 
 let test_startup_error_is_operator_visible () =
-  with_env "SLACK_APP_TOKEN" "xapp-test" (fun () ->
-    with_temp_base (fun () ->
-      State.record_startup_error "invalid Slack trigger policy";
-      Fun.protect
-        ~finally:State.clear_startup_error
-        (fun () ->
-           let status = State.status_json () in
-           check bool "not available despite app token" false
-             Yojson.Safe.Util.(status |> member "available" |> to_bool);
-           check bool "not connected" false
-             Yojson.Safe.Util.(status |> member "connected" |> to_bool);
-           check string "status uses connector vocabulary" "offline"
-             Yojson.Safe.Util.(status |> member "status" |> to_string);
-           check string "error" "invalid Slack trigger policy"
-             Yojson.Safe.Util.(status |> member "error" |> to_string))))
+  with_temp_base (fun () ->
+    State.record_startup_error "invalid Slack trigger policy";
+    Fun.protect
+      ~finally:State.clear_startup_error
+      (fun () ->
+         let status = State.status_json () in
+         check bool "not available" false
+           Yojson.Safe.Util.(status |> member "available" |> to_bool);
+         check bool "not connected" false
+           Yojson.Safe.Util.(status |> member "connected" |> to_bool);
+         check string "status uses connector vocabulary" "offline"
+           Yojson.Safe.Util.(status |> member "status" |> to_string);
+         check string "error" "invalid Slack trigger policy"
+           Yojson.Safe.Util.(status |> member "error" |> to_string)))
 ;;
 
 let slack_message ?(user_name = Some "operator") ?(conversation = None) ?(files = []) ~ts () =
@@ -313,13 +312,26 @@ let queued_receipt ~channel ~keeper_name ~idempotency_key =
       destination_id=keeper_name; channel; actor_id=Some "U123"; status=Gate_protocol.Queued;
       modalities=["text"]; transport=Some channel; metadata=[]} }
 
+(* luna's own Slack app: every event it receives is luna's. *)
+let luna_app : G.gateway_app = { G.keeper_name = "luna"; team_id = "T123"; bot_token = "xoxb-test" }
+
+(* The names of the conversations these tests write in. The gateway asks
+   Slack for a channel's name only when none is written down, so with these
+   written down no test reaches Slack. Each name differs from its id, so a
+   label read back shows the name and not the address. *)
+let test_channel_names =
+  [ ("C123", "general"); ("C111", "ops"); ("C222", "design"); ("C333", "random")
+  ; ("C999", "lobby"); ("D777", "dm-operator"); ("D888", "dm-guest") ]
+
+let remember_test_channels ~base_dir =
+  Keeper_connector_names.remember_many ~base_dir ~connector:State.channel
+    ~scope:Keeper_connector_names.Channel test_channel_names
+
 let test_a_name_seen_once_is_remembered () =
   with_temp_base (fun () ->
-    match State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test" with
-    | Error detail -> fail detail
-    | Ok _ ->
       Eio_main.run @@ fun env ->
       Eio.Switch.run @@ fun sw ->
+      remember_test_channels ~base_dir:(Env_config_core.base_path ());
       let ingress =
         Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) ()
       in
@@ -329,7 +341,7 @@ let test_a_name_seen_once_is_remembered () =
         queued_receipt ~channel ~keeper_name ~idempotency_key
       in
       let submit ~user_name ~ts =
-        G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:"T123" ~deliver:(fun () -> ())
+        G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
           ingress ~dispatch_for_delivery:(fun _ -> dispatch)
           ~clock:(Eio.Stdenv.clock env)
           ~base_dir:(Env_config_core.base_path ())
@@ -356,11 +368,9 @@ let test_a_name_seen_once_is_remembered () =
 
 let test_a_missing_author_name_is_not_replaced_by_the_id () =
   with_temp_base (fun () ->
-    match State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test" with
-    | Error detail -> fail detail
-    | Ok _ ->
       Eio_main.run @@ fun env ->
       Eio.Switch.run @@ fun sw ->
+      remember_test_channels ~base_dir:(Env_config_core.base_path ());
       let ingress =
         Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) ()
       in
@@ -369,7 +379,7 @@ let test_a_missing_author_name_is_not_replaced_by_the_id () =
           ~metadata:_ ~content:_ =
         queued_receipt ~channel ~keeper_name ~idempotency_key
       in
-      G.For_testing.submit_event ~app:G.Shared_gateway
+      G.For_testing.submit_event ~app:luna_app
         ~team_id:"T123"
         ~deliver:(fun () -> ())
         ingress
@@ -384,7 +394,7 @@ let test_a_missing_author_name_is_not_replaced_by_the_id () =
         |> List.filter_map (function
              | Keeper_external_attention.Recorded item -> Some item)
       with
-      | [] -> fail "no attention recorded for a bound channel"
+      | [] -> fail "no attention recorded for the app's message"
       | item :: _ ->
         check (option string) "the id is not offered as a name" None
           item.Keeper_external_attention.actor
@@ -396,16 +406,12 @@ let test_a_missing_author_name_is_not_replaced_by_the_id () =
             .Keeper_external_attention.actor_id)
 ;;
 
-let test_bound_message_queues_exact_slack_ts () =
+let test_an_app_message_queues_exact_slack_ts () =
   try
     with_temp_base (fun () ->
-    match
-      State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test"
-    with
-    | Error detail -> fail detail
-    | Ok _ ->
       Eio_main.run @@ fun env ->
       Eio.Switch.run @@ fun sw ->
+      remember_test_channels ~base_dir:(Env_config_core.base_path ());
       let observed, resolve_observed = Eio.Promise.create () in
       let ingress =
         Connector_ingress_lane.create ~sw
@@ -425,7 +431,7 @@ let test_bound_message_queues_exact_slack_ts () =
         observed_delivery := Some delivery;
         dispatch
       in
-      G.For_testing.submit_event ~app:G.Shared_gateway
+      G.For_testing.submit_event ~app:luna_app
         ~team_id:"T123" ~bot_user_id:"B123"
         ~deliver:(fun () ->
           if not !accepted_before_delivery then
@@ -477,10 +483,9 @@ let test_bound_message_queues_exact_slack_ts () =
             check string "Slack fork receiver" "B123" address.receiver;
             check string "Slack fork message" "1710000000.123456" address.message;
             (match address.route with
-             | Keeper_fork_dialogue.Slack { root; sender_team; app = Keeper_fork_dialogue.Shared } ->
+             | Keeper_fork_dialogue.Slack { root; sender_team } ->
                check string "Slack fork thread root" "1710000000.123456" root;
                check (option string) "Slack fork sender team" None sender_team
-             | Keeper_fork_dialogue.Slack _
              | Keeper_fork_dialogue.Discord _ ->
                fail "Slack leaf emitted the wrong fork route")
           | None -> fail "Slack leaf did not supply its authenticated fork candidate")
@@ -494,50 +499,6 @@ let test_bound_message_queues_exact_slack_ts () =
       let (Connector_ingress_lane.Keeper_lane keeper_name) = failure.lane in
       check string "resolved Keeper lane" "luna" keeper_name;
       Eio.Switch.fail sw Exit)
-  with Exit -> ()
-;;
-
-let test_binding_store_failure_does_not_enqueue () =
-  try
-    with_temp_base (fun () ->
-    let binding_path =
-      Filename.concat
-        (Common.connector_state_dir_of_base
-           ~base_path:(Env_config_core.base_path ()) Common.Connector_slack)
-        Common.connector_bindings_filename
-    in
-    Fs_compat.mkdir_p (Filename.dirname binding_path);
-    let out = open_out_bin binding_path in
-    Fun.protect
-      ~finally:(fun () -> close_out_noerr out)
-      (fun () -> output_string out "{not-json");
-    Eio_main.run @@ fun env ->
-    Eio.Switch.run @@ fun sw ->
-    let dispatch_called = ref false in
-    let ingress =
-      Connector_ingress_lane.create ~sw
-        ~on_failure:(fun _ -> fail "binding failure must not enqueue")
-        ()
-    in
-    let dispatch ~channel:_ ~channel_user_id:_ ~channel_user_name:_
-        ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_
-        ~content:_ =
-      dispatch_called := true;
-      Gate_protocol.Unavailable_result
-    in
-    let dispatch_for_delivery _delivery = dispatch in
-    let receipt = G.For_testing.submit_event ~app:G.Shared_gateway
-      ~deliver:(fun () -> fail "binding failure must not schedule delivery")
-      ingress ~dispatch_for_delivery
-      ~clock:(Eio.Stdenv.clock env)
-      ~base_dir:(Env_config_core.base_path ())
-      (slack_message ~ts:"1710000000.654321" ()) in
-    (match receipt with
-     | Error (Slack_gateway_state.Retryable_refusal _) -> ()
-     | Ok _ -> fail "binding store corruption must refuse transport ACK");
-    Eio.Fiber.yield ();
-    check bool "no volatile job accepted" false !dispatch_called;
-    Eio.Switch.fail sw Exit)
   with Exit -> ()
 ;;
 
@@ -569,8 +530,6 @@ let test_start_without_transport_publishes_configured_policy () =
   with_temp_dir @@ fun base_path ->
   write_policy base_path "all";
   Masc_test_deps.with_workspace base_path @@ fun () ->
-  with_env "SLACK_APP_TOKEN" "" @@ fun () ->
-  with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
   with_clean_override @@ fun () ->
   let previous_connector = Env_config_slack.connector_state () in
   Fun.protect
@@ -607,7 +566,6 @@ let test_start_without_token_preserves_policy_error () =
   with_temp_dir @@ fun base_path ->
   write_policy base_path "mention_ony";
   Masc_test_deps.with_workspace base_path @@ fun () ->
-  with_env "SLACK_APP_TOKEN" "" @@ fun () ->
   with_clean_override @@ fun () ->
   let previous_connector = Env_config_slack.connector_state () in
   Fun.protect
@@ -721,9 +679,6 @@ let test_status_follows_param_set_clear_and_failed_audit () =
 ;;
 
 let expect_value = function Ok value -> value | Error detail -> fail detail
-let expect_store = function
-  | Ok value -> value
-  | Error error -> fail (Channel_gate_binding_store.binding_store_error_to_string error)
 
 let test_transport_refusal_and_exception_withhold_ack () =
   let delivery : Gw.delivery = {envelope_id=Some "original-envelope";
@@ -803,16 +758,19 @@ let test_a_reactions_failed_ack_leaves_the_gateway_running () =
   check int "the failure is told" 1 !refused;
   check (list string) "the next event is taken" [ "message" ] !acks
 
-let with_bound_slack f =
+(* A fresh workspace whose conversations have names written down; the
+   events these tests submit arrive through luna's own app. *)
+let with_luna_app f =
   with_temp_base @@ fun () ->
-  with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
-  match State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test" with
-  | Error detail -> fail detail
-  | Ok _ -> Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw -> f env sw (Env_config_core.base_path ())
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let base = Env_config_core.base_path () in
+  remember_test_channels ~base_dir:base;
+  f env sw base
 
 let ambient_admit env sw base =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  fun ?team_id event -> G.For_testing.submit_ambient_event ~app:G.Shared_gateway ?team_id ingress
+  fun ?team_id event -> G.For_testing.submit_ambient_event ~app:luna_app ?team_id ingress
     ~dispatch_for_delivery:(fun _delivery -> fun ~channel:_ ~channel_user_id:_ ~channel_user_name:_
       ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
       fail "original ambient work must not become a triggered operation")
@@ -826,7 +784,7 @@ let pending_queue base =
   |> Keeper_event_queue.to_list
 
 let test_ambient_original_survives_lost_ack_and_consumption () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let ambient = ambient_admit env sw base in
   let delivery = ambient_delivery "1710000002.000001" in
   let admit = ambient ~team_id:"T123" in
@@ -858,7 +816,7 @@ let test_ambient_original_survives_lost_ack_and_consumption () =
   check int "late producer retry does not append chat" 1 (List.length (chat ()))
 
 let test_partial_ambient_failure_retains_original_without_ack () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let ambient = ambient_admit env sw base in
   let path = Keeper_chat_store.chat_path ~base_dir:base ~keeper_name:"luna" in
   Fs_compat.mkdir_p path;
@@ -892,21 +850,21 @@ let test_partial_ambient_failure_retains_original_without_ack () =
   check (list string) "workspace mismatch adds no ACK" before !acks
 
 let test_triggered_unproven_dispatch_withholds_ack () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
     ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ =
     Gate_protocol.Reply {content="looks successful";structured=None;stats=None;message_request=None} in
   let acks = ref [] in
   let delivery = ambient_delivery "1710000004.000001" in
-  let admit = G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:"T123" ~deliver:(fun () -> fail "no notice before durable proof")
+  let admit = G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> fail "no notice before durable proof")
     ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   (match Slack_socket_client.For_testing.deliver ~admit ~send_ack:(fun id -> acks:=id :: !acks) delivery with
    | Error (Gw.Retryable_refusal _) -> () | Ok _ -> fail "unproven reply authorized ACK");
   check (list string) "no ACK for a success-shaped reply" [] !acks
 
 let test_policy_changed_retry_preserves_original_ambient () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let delivery = ambient_delivery "1710000005.000001" in
   let ambient = ambient_admit env sw base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:(ambient ~team_id:"T123") ~send_ack:(fun _ -> ()) delivery);
@@ -927,14 +885,14 @@ let test_policy_changed_retry_preserves_original_ambient () =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
     ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ = fail "policy change minted a new triggered operation" in
-  let triggered = G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:"T123" ingress
+  let triggered = G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> ()) delivery);
   check int "consumed ambient source stays consumed after policy change" 0 (List.length (pending_queue base));
   check int "no second chat producer" 1 (List.length (Keeper_chat_store.load_all ~base_dir:base ~keeper_name:"luna"))
 
 let test_policy_changed_retry_preserves_original_operation () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let module Store = Keeper_chat_operation_store in
   let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
   let store = Store.open_or_create ~path:(Filename.concat base "original-operation.sqlite") |> store_ok in
@@ -947,11 +905,11 @@ let test_policy_changed_retry_preserves_original_operation () =
     let _ = Store.submit store ~now:(Unix.gettimeofday ()) ~operation_id ~source ~input:(`String content) |> store_ok in
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let delivery = ambient_delivery "1710000006.000001" in
-  let triggered = G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+  let triggered = G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   (match Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> raise Exit) delivery with
    | exception Exit -> () | Ok _ | Error _ -> fail "lost ACK not exercised");
-  let ambient = G.For_testing.submit_ambient_event ~app:G.Shared_gateway ~team_id:"T123" ingress
+  let ambient = G.For_testing.submit_ambient_event ~app:luna_app ~team_id:"T123" ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
   let inventory = Store.inventory store |> store_ok in
@@ -960,7 +918,7 @@ let test_policy_changed_retry_preserves_original_operation () =
   check int "no extra ambient transcript writer" 0 (List.length (Keeper_chat_store.load_all ~base_dir:base ~keeper_name:"luna"))
 
 let test_unknown_original_route_refuses_ack () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let original = G.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
     ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
     ~ts:"1710000007.000001" ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
@@ -977,7 +935,7 @@ let test_unknown_original_route_refuses_ack () =
      | [Keeper_external_attention.Recorded item] -> item.event_id | _ -> fail "original lost")
 
 let test_unreadable_original_history_is_not_absence () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let _ = G.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
     ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
     ~ts:"1710000008.000001" ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
@@ -993,7 +951,7 @@ let test_unreadable_original_history_is_not_absence () =
   check int "no admission from malformed original history" 0 (List.length (pending_queue base))
 
 (* RFC a-keeper-has-its-own-slack-app §3.3: a boot-time blip no longer leaves
-   the shared app without its bot identity until restart. The call is tried
+   an app without its bot identity until restart. The call is tried
    again with the reconnect backoff while the failure may pass, and a
    rejected token stops at once. *)
 let test_an_opening_call_retries_only_what_may_pass () =
@@ -1026,11 +984,10 @@ let test_an_opening_call_retries_only_what_may_pass () =
   check (list (float 0.)) "no wait before giving up" [] !sleeps
 
 (* RFC a-keeper-has-its-own-slack-app §3.4, §3.8: a Keeper's own app gives
-   its events to that Keeper with no binding row, and its DM carries the DM
-   field so the reply stream opens in the DM. *)
-let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
+   every event it receives to that Keeper, whatever the channel, and its DM
+   carries the DM field so the reply stream opens in the DM. *)
+let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   with_temp_base @@ fun () ->
-  with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let base = Env_config_core.base_path () in
@@ -1055,7 +1012,7 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
     candidates := delivery.fork_candidate :: !candidates;
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
-  let app = G.Keeper_gateway { keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
+  let app : G.gateway_app = { G.keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
   let submit ~channel_id ~conversation ~ts =
     G.For_testing.submit_event ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base
@@ -1079,7 +1036,6 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
    which Slack never sends for a DM, is a channel. *)
 let test_only_a_channel_message_is_a_slack_fork_candidate () =
   with_temp_base @@ fun () ->
-  with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let base = Env_config_core.base_path () in
@@ -1104,7 +1060,7 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
     candidates := (channel_id, Option.is_some delivery.fork_candidate) :: !candidates;
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
-  let app = G.Keeper_gateway { keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
+  let app : G.gateway_app = { G.keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
   let submit event =
     G.For_testing.submit_event ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base event
@@ -1137,45 +1093,15 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
     ; ("C915", false); ("C916", true) ]
     (List.rev !candidates)
 
-(* RFC a-keeper-has-its-own-slack-app §3.4: a shared-app row an operator
-   wrote by hand for a Keeper that has its own app is ACKed and dropped, on
-   the triggered lane and the ambient lane alike. *)
-let test_a_shared_row_for_an_own_app_keeper_is_dropped () =
-  with_bound_slack @@ fun env sw base ->
-  Slack_apps.set_keeper_apps ~folder_problems:[] [ ("luna", Slack_apps.Starting { bot_token = "xoxb-luna" }) ];
-  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
-  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  let dispatch ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
-      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ =
-    fail "the shared app gave the Keeper an event its own app receives"
-  in
-  let dropped = function
-    | Ok (Gw.Intentionally_ignored Gw.Keeper_has_own_app) -> true
-    | Ok (Gw.Durable_accepted | Gw.Intentionally_ignored _) | Error _ -> false
-  in
-  check bool "a mention is dropped" true
-    (dropped
-       (G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:"T123" ingress
-          ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base
-          (slack_message ~ts:"1710000901.000001" ())));
-  check bool "an ambient message is dropped" true
-    (dropped
-       (G.For_testing.submit_ambient_event ~app:G.Shared_gateway ~team_id:"T123" ingress
-          ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base
-          (slack_message ~ts:"1710000901.000002" ())));
-  check int "nothing was queued for the Keeper" 0 (List.length (pending_queue base))
-
 let test_stdio_discovery_settles_without_a_socket () =
   with_temp_dir @@ fun base_path ->
   Masc_test_deps.with_workspace base_path @@ fun () ->
-  with_env "SLACK_APP_TOKEN" "" @@ fun () ->
-  with_env "SLACK_BOT_TOKEN" "shared-test" @@ fun () ->
   let previous = Env_config_slack.connector_state () in
   let keeper_name = "resuming" in
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name }) Gw.Disconnected;
+      Slack_apps.set_connection ~keeper_name Gw.Disconnected;
       Env_config_slack.configure_connector previous)
   @@ fun () ->
   Env_config_slack.configure_connector Env_config_slack.Enabled;
@@ -1192,36 +1118,33 @@ let test_stdio_discovery_settles_without_a_socket () =
   Slack_apps.begin_keeper_app_load ();
   G.prepare_without_gateway ~state;
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. @@ fun () ->
-  let shared_target () = Ok (Some "shared") in
-  check bool "stdio cannot verify an app and does not reply as the shared one" true
-    (Slack_apps.await_delivery_token ~keeper_name ~shared_target =
+  check bool "stdio cannot verify an app, so the Keeper writes nothing" true
+    (Slack_apps.await_delivery_token ~keeper_name =
      Error (Slack_app.App_unreachable (Slack_app.App_closed Slack_app.Gateway_unavailable)));
-  check bool "stdio retains the shared route for a Keeper without an app" true
-    (Slack_apps.await_delivery_token ~keeper_name:"shared" ~shared_target = Ok "shared-test")
+  check bool "a Keeper without an app file settles at once" true
+    (Slack_apps.await_delivery_token ~keeper_name:"nobody" =
+     Error (Slack_app.App_unreachable Slack_app.No_app_file))
 
 (* A queued Slack reply may resume before the gateway has even read the
-   app files. Neither the shared app nor a failed delivery wins this race. *)
+   app files. It waits until the Keeper's own app opens, closes, or turns
+   out to be missing; a failed delivery does not win this race. *)
 let test_resumed_slack_reply_waits_for_its_app () =
   let keeper_name = "resuming" in
-  let app = Slack_app.Keeper_app { keeper_name } in
   let bot = { Slack_app.bot_user_id = "UTEST"; team_id = "T1"; bot_app_id = "ATEST"; bot_name = None; team_name = None } in
   let previous = Env_config_slack.connector_state () in
-  with_env "SLACK_BOT_TOKEN" "shared-test" @@ fun () ->
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      Slack_apps.set_startup_error Slack_app.Shared None;
-      Slack_apps.set_connection app Slack_gateway_state.Disconnected;
+      Slack_apps.set_startup_error None;
+      Slack_apps.set_connection ~keeper_name Slack_gateway_state.Disconnected;
       Env_config_slack.configure_connector previous)
   @@ fun () ->
   Env_config_slack.configure_connector Env_config_slack.Enabled;
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. @@ fun () ->
   Eio.Switch.run @@ fun sw ->
-  let shared = ref None in
-  let shared_target () = Ok !shared in
   let resume () =
-    Eio.Fiber.fork_promise ~sw (fun () -> Slack_apps.await_delivery_token ~keeper_name ~shared_target)
+    Eio.Fiber.fork_promise ~sw (fun () -> Slack_apps.await_delivery_token ~keeper_name)
   in
   let check_pending reason result =
     Eio.Fiber.yield ();
@@ -1231,19 +1154,16 @@ let test_resumed_slack_reply_waits_for_its_app () =
     Slack_apps.set_keeper_apps ~folder_problems:[]
       [ keeper_name, Slack_apps.Starting { bot_token = "own-test" } ]
   in
+  let no_app_file = Error (Slack_app.App_unreachable Slack_app.No_app_file) in
   Slack_apps.begin_keeper_app_load ();
   check bool "discovery is pending while loading" true (Slack_apps.discovery_pending ());
-  check bool "keeper_route_status reports Discovery_pending while loading" true
-    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Discovery_pending);
   let first = resume () in
-  check_pending "the app inventory is unknown, so no shared reply" first;
+  check_pending "the app inventory is unknown, so the reply waits" first;
   start ();
   check bool "discovery settles after set_keeper_apps" false (Slack_apps.discovery_pending ());
-  check bool "keeper_route_status reports Route Own_app after load" true
-    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Route Slack_app.Own_app);
   check_pending "a verifying app has no terminal reply yet" first;
-  Slack_apps.set_connection app Slack_gateway_state.Awaiting_hello;
-  check_pending "a socket alone does not select an app" first;
+  Slack_apps.set_connection ~keeper_name Slack_gateway_state.Awaiting_hello;
+  check_pending "a socket alone does not open the app" first;
   (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
    | Ok () -> ()
    | Error _ -> fail "test app did not open");
@@ -1252,56 +1172,46 @@ let test_resumed_slack_reply_waits_for_its_app () =
   start ();
   let stopped = resume () in
   check_pending "a later run waits too" stopped;
-  Slack_apps.set_connection app (Slack_gateway_state.Failed Slack_app.Gateway_unavailable);
-  check bool "an exited gateway releases its waiter without switching apps" true
+  Slack_apps.set_connection ~keeper_name (Slack_gateway_state.Failed Slack_app.Gateway_unavailable);
+  check bool "an exited gateway releases its waiter" true
     (Eio.Promise.await_exn stopped =
      Error (Slack_app.App_unreachable (Slack_app.App_closed Slack_app.Gateway_unavailable)));
   Slack_apps.begin_keeper_app_load ();
   let failed = resume () in
-  Slack_apps.set_startup_error Slack_app.Shared (Some "test startup error");
+  Slack_apps.set_startup_error (Some "test startup error");
   check bool "startup error settles discovery_pending" false (Slack_apps.discovery_pending ());
-  check bool "startup error settles keeper_route_status" true
-    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Route Slack_app.Shared_rows);
   check bool "startup failure is terminal" true
     (Eio.Promise.await_exn failed = Error (Slack_app.Slack_config_invalid "Slack gateway startup failed"));
   Slack_apps.begin_keeper_app_load ();
   let unread = resume () in
   Slack_apps.set_keeper_apps ~folder_problems:[ Slack_apps.Folder_unread "test read failed" ] [];
-  check bool "unread inventory alone does not permit shared delivery" true
-    (Eio.Promise.await_exn unread = Error Slack_app.Shared_route_missing);
-  shared := Some keeper_name;
-  check bool "a confirmed shared binding still works" true
-    (Eio.Promise.await_exn (resume ()) = Ok "shared-test");
-  shared := Some "another";
-  check bool "a reassigned binding cannot carry a resumed reply" true
-    (Eio.Promise.await_exn (resume ()) = Error Slack_app.Shared_route_missing);
+  check bool "an unread app folder leaves the Keeper with no app file" true
+    (Eio.Promise.await_exn unread = no_app_file);
   Slack_apps.begin_keeper_app_load ();
   let cancelled = Eio.Fiber.first
-    (fun () -> ignore (Slack_apps.await_delivery_token ~keeper_name ~shared_target); false)
+    (fun () -> ignore (Slack_apps.await_delivery_token ~keeper_name); false)
     (fun () -> Eio.Fiber.yield (); true)
   in
   check bool "the wait can be cancelled without a connection event" true cancelled;
   Slack_apps.begin_keeper_app_load ();
   let waiting = resume () in
-  shared := Some keeper_name;
   Slack_apps.set_keeper_apps ~folder_problems:[] [];
-  check bool "a completed empty inventory and current binding permit delivery" true
-    (Eio.Promise.await_exn waiting = Ok "shared-test")
+  check bool "a completed inventory without the Keeper settles as no app file" true
+    (Eio.Promise.await_exn waiting = no_app_file)
 
 (* RFC a-keeper-has-its-own-slack-app §3.8: one function picks the bot token
-   a Keeper writes with. Its own app's token only once [hello] opened the
-   app; the shared token for every Keeper without a started app. *)
+   a Keeper writes with: its own app's token, once [hello] opened the app.
+   A Keeper whose app did not start, or that has no app file, writes
+   nothing. *)
 let test_a_keeper_writes_with_its_own_apps_token () =
-  with_env "SLACK_BOT_TOKEN" "xoxb-shared" @@ fun () ->
   Slack_apps.set_keeper_apps ~folder_problems:[]
     [ ("terra", Slack_apps.Starting { bot_token = "xoxb-terra" })
-    ; ("luna", Slack_apps.Not_starting (Slack_app.Rows_remain { channels = [ "C1" ]; direct_messages = [] }))
+    ; ("luna", Slack_apps.Not_starting (Slack_app.Missing_token Slack_app.Bot_token))
     ];
-  let terra_app = Slack_app.Keeper_app { keeper_name = "terra" } in
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      Slack_apps.set_connection terra_app Slack_gateway_state.Disconnected)
+      Slack_apps.set_connection ~keeper_name:"terra" Slack_gateway_state.Disconnected)
   @@ fun () ->
   let token keeper_name =
     match Slack_apps.bot_token_for ~keeper_name with
@@ -1315,14 +1225,14 @@ let test_a_keeper_writes_with_its_own_apps_token () =
    | Ok () -> ()
    | Error _ -> fail "the app did not open");
   check string "an open app writes with its own token" "xoxb-terra" (token "terra");
-  check string "a Keeper whose rows remain writes with the shared token" "xoxb-shared" (token "luna");
-  check string "so does a Keeper with no app file" "xoxb-shared" (token "nobody");
-  Slack_apps.set_connection terra_app
+  check string "a Keeper whose app did not start writes nothing"
+    "error: the Keeper's Slack app did not start: the app file has no bot_token" (token "luna");
+  check string "nor does a Keeper with no app file"
+    "error: the Keeper has no Slack app of its own" (token "nobody");
+  Slack_apps.set_connection ~keeper_name:"terra"
     (Slack_gateway_state.Failed (Slack_app.Rejected (Slack_app.Network "down")));
   check string "a closed app writes nothing"
-    "error: the Keeper's Slack app is closed: refused: network: down" (token "terra");
-  with_env "SLACK_BOT_TOKEN" "" (fun () ->
-    check string "no shared token" "error: SLACK_BOT_TOKEN is unset or empty" (token "nobody"))
+    "error: the Keeper's Slack app is closed: refused: network: down" (token "terra")
 
 (* RFC a-keeper-has-its-own-slack-app §3.1: an app file holds both tokens
    as non-empty TOML strings. *)
@@ -1335,7 +1245,7 @@ let test_an_app_file_needs_both_tokens () =
       | Error (Slack_app.Missing_token Slack_app.App_token) -> "missing app_token"
       | Error (Slack_app.Missing_token Slack_app.Bot_token) -> "missing bot_token"
       | Error (Slack_app.Invalid_file _) -> "invalid"
-      | Error (Slack_app.Same_token_as _ | Slack_app.Rows_unreadable _) -> "unexpected")
+      | Error (Slack_app.Same_token_as _) -> "unexpected")
   in
   check string "both tokens" "read"
     (refusal_of "app_token = \"xapp-1\"\nbot_token = \"xoxb-1\"\n");
@@ -1347,7 +1257,7 @@ let test_an_app_file_needs_both_tokens () =
     (refusal_of "app_token = 99999999999999999999999\nbot_token = \"xoxb-1\"\n");
   check string "a blank app token" "missing app_token"
     (refusal_of "app_token = \"  \"\nbot_token = \"xoxb-1\"\n");
-  check (option string) "a token is trimmed like the shared tokens" (Some "xoxb-1")
+  check (option string) "a token is trimmed" (Some "xoxb-1")
     (with_temp_toml "app_token = \"xapp-1\"\nbot_token = \" xoxb-1 \"\n" (fun path ->
        match K.read_app_file path with
        | Ok { K.bot_token; _ } -> Some bot_token
@@ -1357,9 +1267,7 @@ let test_an_app_file_needs_both_tokens () =
     with_temp_toml "xoxb-pasted\n" (fun path ->
       match K.read_app_file path with
       | Error (Slack_app.Invalid_file detail) -> detail
-      | Ok _ | Error (Slack_app.Missing_token _ | Slack_app.Same_token_as _ | Slack_app.Rows_unreadable _)
-        ->
-        "unexpected")
+      | Ok _ | Error (Slack_app.Missing_token _ | Slack_app.Same_token_as _) -> "unexpected")
   in
   let quotes_the_token =
     List.exists
@@ -1369,51 +1277,36 @@ let test_an_app_file_needs_both_tokens () =
   check bool "a token alone on a line is not quoted back" false quotes_the_token;
   check bool "the refusal still says where" true (not (String.equal detail "unexpected"))
 
-(* RFC a-keeper-has-its-own-slack-app §3.3 step 1 and §3.7: rows come first,
-   then the file, then the tokens against the shared app and each other. *)
+(* RFC a-keeper-has-its-own-slack-app §3.3 step 1 and §3.7: a file that
+   could not be read keeps its refusal, and two files that share either
+   token are both refused, each naming the other. *)
 let test_app_files_decide_which_apps_start () =
   let module K = Server_slack_keeper_apps in
   let tokens app bot = Ok { K.app_token = app; bot_token = bot } in
-  let no_rows = Ok { K.channels = []; direct_messages = [] } in
-  let rows_for = function
-    | "unreadable" ->
-      Error (Channel_gate_binding_store.Binding_store_io_failed "disk")
-    | "bound" -> Ok { K.channels = [ "C1" ]; direct_messages = [] }
-    | _ -> no_rows
-  in
   let decisions =
     K.decide
-      ~shared:{ K.shared_app_token = Some "xapp-shared"; shared_bot_token = Some "xoxb-shared" }
-      ~rows_for
-      [ ("unreadable", tokens "xapp-u" "xoxb-u")
-      ; ("bound", tokens "xapp-b" "xoxb-b")
-      ; ("broken", Error (Slack_app.Missing_token Slack_app.Bot_token))
-      ; ("borrower", tokens "xapp-own" "xoxb-shared")
+      [ ("broken", Error (Slack_app.Missing_token Slack_app.Bot_token))
+      ; ("garbled", Error (Slack_app.Invalid_file "not TOML"))
       ; ("twin-a", tokens "xapp-twin-a" "xoxb-twin")
       ; ("twin-b", tokens "xapp-twin-b" "xoxb-twin")
+      ; ("pair-a", tokens "xapp-pair" "xoxb-pair-a")
+      ; ("pair-b", tokens "xapp-pair" "xoxb-pair-b")
       ; ("terra", tokens "xapp-terra" "xoxb-terra")
       ]
   in
   let label = function
-    | K.Starts { bot_token; _ } -> "starts with " ^ bot_token
-    | K.Stays_shared (Slack_app.Rows_remain { channels; _ }) ->
-      "rows remain: " ^ String.concat "," channels
-    | K.Stays_shared (Slack_app.Refused (Slack_app.Rows_unreadable _)) -> "rows unreadable"
-    | K.Stays_shared (Slack_app.Refused (Slack_app.Missing_token _)) -> "missing token"
-    | K.Stays_shared (Slack_app.Refused (Slack_app.Invalid_file _)) -> "invalid file"
-    | K.Stays_shared (Slack_app.Refused (Slack_app.Same_token_as Slack_app.Shared)) ->
-      "same token as the shared app"
-    | K.Stays_shared
-        (Slack_app.Refused (Slack_app.Same_token_as (Slack_app.Keeper_app { keeper_name }))) ->
-      "same token as " ^ keeper_name
+    | K.Starts { K.bot_token; _ } -> "starts with " ^ bot_token
+    | K.Refused (Slack_app.Missing_token _) -> "missing token"
+    | K.Refused (Slack_app.Invalid_file _) -> "invalid file"
+    | K.Refused (Slack_app.Same_token_as { keeper_name }) -> "same token as " ^ keeper_name
   in
   check (list (pair string string)) "each file's entry"
-    [ ("unreadable", "rows unreadable")
-    ; ("bound", "rows remain: C1")
-    ; ("broken", "missing token")
-    ; ("borrower", "same token as the shared app")
+    [ ("broken", "missing token")
+    ; ("garbled", "invalid file")
     ; ("twin-a", "same token as twin-b")
     ; ("twin-b", "same token as twin-a")
+    ; ("pair-a", "same token as pair-b")
+    ; ("pair-b", "same token as pair-a")
     ; ("terra", "starts with xoxb-terra")
     ]
     (List.map (fun (name, decision) -> (name, label decision)) decisions)
@@ -1436,16 +1329,16 @@ let thread_lanes env sw base ~dispatched =
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let clock = Eio.Stdenv.clock env in
   let reply event =
-    G.For_testing.submit_thread_message ~app:G.Shared_gateway ~deliver:(fun () -> ()) ~team_id:"T123"
+    G.For_testing.submit_thread_message ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123"
       ~bot_user_id:"UBOT" ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock
       ~base_dir:base event in
   let mention event =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ()) ~team_id:"T123" ~bot_user_id:"UBOT"
+    G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123" ~bot_user_id:"UBOT"
       ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event in
   reply, mention
 
 let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let dispatched = ref 0 in
   let reply, mention = thread_lanes env sw base ~dispatched in
   expect_ingress (reply (thread_reply ~thread_ts:"1710000300.000001" "1710000300.000002"));
@@ -1463,7 +1356,7 @@ let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
    reply that mentions another open app's bot is for that app's Keeper; for
    this one it is ambient. *)
 let test_a_reply_to_another_apps_bot_is_ambient () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   Slack_apps.set_keeper_apps ~folder_problems:[] [ ("terra", Slack_apps.Starting { bot_token = "xoxb-terra" }) ];
   Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
   let other_bot = { Slack_app.bot_user_id = "UTERRA"; team_id = "T123"; bot_app_id = "ATERRA"; bot_name = None; team_name = None } in
@@ -1488,7 +1381,7 @@ let test_a_reply_to_another_apps_bot_is_ambient () =
 (* A mention the gate drops as too long still leaves its triggered row, so the
    thread is joined in this process as it would be after a restart. *)
 let test_a_dropped_mention_still_joins_its_thread () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let dispatched = ref 0 in
   let reply, mention = thread_lanes env sw base ~dispatched in
   (* Loads the table, so the last answer comes from it and not the log. *)
@@ -1507,7 +1400,7 @@ let test_a_dropped_mention_still_joins_its_thread () =
   check int "its thread is joined all the same" 1 !dispatched
 
 let test_a_joined_thread_is_read_back_from_the_attention_log () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let record ?thread_ts ~route ~urgency ts =
     G.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
       ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts ~ts
@@ -1530,7 +1423,7 @@ let test_a_joined_thread_is_read_back_from_the_attention_log () =
   check int "a mention inside a thread joins that thread" 2 !dispatched
 
 let test_an_unreadable_attention_log_withholds_the_thread_ack () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let _ = G.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
     ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
     ~ts:"1710000500.000001" ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
@@ -1554,13 +1447,13 @@ let test_an_unreadable_attention_log_withholds_the_thread_ack () =
   check string "the log is left as it was" log_before (Fs_compat.load_file path);
   check int "no ambient admission" 0 (List.length (pending_queue base))
 
-(* #28401: the workspace calls the bot "KinoBot", the channel is bound to
-   "luna". A Keeper that read "@KinoBot 듄" took it for another bot and
-   refused the turn. The bot's own mention -- bare or with Slack's label --
-   reads as the bound Keeper on both lanes; other people keep their names,
-   and without a known bot id every mention renders as before. *)
-let test_own_bot_mention_reads_as_the_bound_keeper () =
-  with_bound_slack @@ fun env sw base ->
+(* #28401: the workspace calls the bot "KinoBot", and the app is luna's. A
+   Keeper that read "@KinoBot 듄" took it for another bot and refused the
+   turn. The bot's own mention -- bare or with Slack's label -- reads as the
+   app's Keeper on both lanes; other people keep their names, and without a
+   known bot id every mention renders as before. *)
+let test_own_bot_mention_reads_as_its_keeper () =
+  with_luna_app @@ fun env sw base ->
   let directory =
     Slack_user_directory.create
       ~fetch:(fun ~user_id ->
@@ -1581,7 +1474,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let clock = Eio.Stdenv.clock env in
   let triggered ?bot_user_id event =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:"T123" ~deliver:(fun () -> ())
+    G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
       ~user_directory:directory ?bot_user_id ingress
       ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event
     |> expect_ingress in
@@ -1601,7 +1494,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
     ; "@KinoBot 듄 @KinoBot @Vincent" ]
     (List.rev !delivered);
   expect_ingress
-    (G.For_testing.submit_ambient_event ~app:G.Shared_gateway ~team_id:"T123" ~user_directory:directory
+    (G.For_testing.submit_ambient_event ~app:luna_app ~team_id:"T123" ~user_directory:directory
        ~bot_user_id:"UBOT" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock ~base_dir:base (message "1710000010.000004"));
@@ -1617,12 +1510,12 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
     [ "@luna 듄 @luna @Vincent" ] ambient
 
 (* RFC a-slack-app-is-one-keepers-agent §3.1-3.2: every person's DM with the
-   app is its own channel, so no channel row names it. The workspace's
-   direct-messages row gives all of them to one Keeper, the message starts a
-   turn without a mention, and its attention row says it was addressed to the
-   Keeper. Driven through [submit_event], the handler that resolves the row
-   and picks the urgency. The workspace is the one the event's own wrapper
-   names; no [auth.test] team is passed, as after a failed startup call. *)
+   app is its own channel. The app is one Keeper's, so every DM with it is
+   that Keeper's: the message starts a turn without a mention, and its
+   attention row says it was addressed to the Keeper. Driven through
+   [submit_event], the handler that picks the urgency. The workspace is the
+   one the event's own wrapper names; no [auth.test] team is passed, as
+   after a failed startup call. *)
 let direct_message ?(conversation = Gw.Direct_message) ~team_id ~channel_id ~ts ()
   : Gw.slack_event =
   Gw.Message_create { channel_id; thread_ts = None; user_id = "U123"
@@ -1644,7 +1537,7 @@ let submit_direct_message ?conversation env sw base ~team_id ~channel_id ~ts =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch, dispatched = recording_dispatch () in
   let receipt =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ()) ingress
+    G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env)
       ~base_dir:base (direct_message ?conversation ~team_id ~channel_id ~ts ()) in
   receipt, dispatched ()
@@ -1655,11 +1548,7 @@ let attention_urgencies base ~keeper_name =
        Keeper_external_attention.urgency_to_string
          item.Keeper_external_attention.urgency)
 
-let bind_direct_messages ~team_id ~keeper_name =
-  State.bind_direct_messages ~team_id ~keeper_name ~actor_name:"test"
-  |> expect_value |> ignore
-
-let check_activity_team ~base_path ~keeper ~team_id =
+let check_activity_team ~base_path ~keeper ~team_id ~room =
   let readers = Option.to_list (External_activity.keeper keeper) in
   match External_activity.page ~base_path ~readers ~before:None with
   | Error _ -> fail "could not read Slack activity"
@@ -1673,13 +1562,15 @@ let check_activity_team ~base_path ~keeper ~team_id =
             ("operator", "오늘 일정 알려줘")
             (message |> member "author" |> to_string, message |> member "text" |> to_string);
           check bool "no DM or channel address in activity" true
-            (member "channel_id" row = `Null && member "label" row = `Null)
+            (member "channel_id" row = `Null);
+          check (option string) "the conversation shows by its written-down name" (Some room)
+            (row |> member "label" |> to_string_option)
       | _ -> fail "expected a single Slack receipt"
 
 (* The Keeper reads a "[file]" line per file. The timeline shows the files
    themselves, so both lanes also record what was written without those lines. *)
 let test_both_lanes_record_the_files_of_a_message () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
   let message ts =
@@ -1693,11 +1584,11 @@ let test_both_lanes_record_the_files_of_a_message () =
   in
   let dispatch, _ = recording_dispatch () in
   expect_ingress
-    (G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:"T123" ~deliver:(fun () -> ())
+    (G.For_testing.submit_event ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
        ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base
        (message "1710000020.000001"));
   expect_ingress
-    (G.For_testing.submit_ambient_event ~app:G.Shared_gateway ~team_id:"T123" ingress
+    (G.For_testing.submit_ambient_event ~app:luna_app ~team_id:"T123" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock ~base_dir:base (message "1710000020.000002"));
   let recorded =
@@ -1716,73 +1607,36 @@ let test_both_lanes_record_the_files_of_a_message () =
     [ written; written ] recorded
 
 let test_ambient_workspace_does_not_rewrite_attention () =
-  with_bound_slack @@ fun env sw base ->
+  with_luna_app @@ fun env sw base ->
   let event = direct_message ~conversation:Gw.Public_channel ~channel_id:"C123"
     ~team_id:"T111" ~ts:"1710000099.000001" () in
   expect_ingress (ambient_admit env sw base ~team_id:"T222" event);
-  check_activity_team ~base_path:base ~keeper:"luna" ~team_id:"T111";
+  check_activity_team ~base_path:base ~keeper:"luna" ~team_id:"T111" ~room:"general";
   match Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna" with
   | [Keeper_external_attention.Recorded
        {conversation = {surface = Slack {team_id; _}; _}; _}] ->
       check (option string) "durable gateway identity is unchanged" (Some "T222") team_id
   | _ -> fail "expected one stored Slack item"
 
-let test_a_direct_message_reaches_the_workspace_keeper () =
-  with_bound_slack @@ fun env sw base ->
-  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+let test_a_direct_message_reaches_the_apps_keeper () =
+  with_luna_app @@ fun env sw base ->
   let receipt, dispatched =
     submit_direct_message env sw base ~team_id:"T123" ~channel_id:"D777"
       ~ts:"1710000020.000001" in
   expect_ingress receipt;
-  check (list string) "the direct-messages row's Keeper takes the turn"
-    [ "sol" ] dispatched;
+  check (list string) "the app's Keeper takes the turn" [ "luna" ] dispatched;
   check (list string) "a DM without a mention is direct attention"
-    [ "direct_message" ] (attention_urgencies base ~keeper_name:"sol");
-  check_activity_team ~base_path:base ~keeper:"sol" ~team_id:"T123"
-
-let test_another_workspaces_row_does_not_answer () =
-  with_bound_slack @@ fun env sw base ->
-  bind_direct_messages ~team_id:"T999" ~keeper_name:"sol";
-  let receipt, dispatched =
-    submit_direct_message env sw base ~team_id:"T123" ~channel_id:"D777"
-      ~ts:"1710000020.000002" in
-  (match receipt with
-   | Ok (Gw.Intentionally_ignored Gw.Unbound_channel) -> ()
-   | Ok _ | Error _ -> fail "a DM in an unbound workspace must be ignored as unbound");
-  check (list string) "nothing is dispatched" [] dispatched
-
-(* The workspace row answers direct messages only: a message in a channel no
-   row names stays unbound even when the same workspace has a DM Keeper. *)
-let test_an_unbound_channel_does_not_fall_to_the_dm_row () =
-  with_bound_slack @@ fun env sw base ->
-  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
-  let receipt, dispatched =
-    submit_direct_message ~conversation:Gw.Public_channel env sw base
-      ~team_id:"T123" ~channel_id:"C999" ~ts:"1710000020.000005" in
-  (match receipt with
-   | Ok (Gw.Intentionally_ignored Gw.Unbound_channel) -> ()
-   | Ok _ | Error _ -> fail "an unbound channel must be ignored as unbound");
-  check (list string) "nothing is dispatched" [] dispatched
-
-let test_a_channel_row_wins_over_the_direct_messages_row () =
-  with_bound_slack @@ fun env sw base ->
-  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
-  let receipt, dispatched =
-    submit_direct_message env sw base ~team_id:"T123" ~channel_id:"C123"
-      ~ts:"1710000020.000003" in
-  expect_ingress receipt;
-  check (list string) "the channel's own row answers first" [ "luna" ] dispatched
+    [ "direct_message" ] (attention_urgencies base ~keeper_name:"luna");
+  check_activity_team ~base_path:base ~keeper:"luna" ~team_id:"T123" ~room:"dm-operator"
 
 (* Review on #58372 (P2), RFC §3.1-3.2: a DM whose ACK was lost comes back
    through the ambient lane, and [recover_triggered] rebuilds the event. The
    stored surface names only the channel, so the rebuilt event takes the
-   redelivery's [channel_type] and workspace. The DM is found again by its
-   workspace row, dispatched under its original operation to the same Keeper,
-   never becomes ambient work, and its attention stays direct. No [auth.test]
-   team is passed. *)
+   redelivery's [channel_type] and workspace. The DM is dispatched under its
+   original operation to the app's Keeper, never becomes ambient work, and
+   its attention stays direct. No [auth.test] team is passed. *)
 let test_a_recovered_direct_message_stays_a_direct_message () =
-  with_bound_slack @@ fun env sw base ->
-  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  with_luna_app @@ fun env sw base ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let operations = ref [] in
   let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
@@ -1794,41 +1648,36 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
   let delivery : Gw.delivery =
     { envelope_id = Some ("envelope-" ^ ts)
     ; event = direct_message ~team_id:"T123" ~channel_id:"D777" ~ts () } in
-  let triggered = G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ()) ingress
+  let triggered = G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base in
   (match Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> raise Exit) delivery with
    | exception Exit -> ()
    | Ok _ | Error _ -> fail "lost ACK not exercised");
-  let ambient = G.For_testing.submit_ambient_event ~app:G.Shared_gateway ingress
+  let ambient = G.For_testing.submit_ambient_event ~app:luna_app ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
-  let sol_queue =
-    Keeper_registry_event_queue.snapshot_result ~base_path:base "sol" |> expect_value
-    |> Keeper_event_queue.to_list in
-  check int "the recovered DM is not ambient work" 0 (List.length sol_queue);
-  check bool "every dispatch is the original operation of the workspace's Keeper" true
+  check int "the recovered DM is not ambient work" 0 (List.length (pending_queue base));
+  check bool "every dispatch is the original operation of the app's Keeper" true
     (match !operations with
      | [] -> false
      | ((keeper, _) as first) :: rest ->
-       String.equal keeper "sol" && List.for_all (( = ) first) rest);
+       String.equal keeper "luna" && List.for_all (( = ) first) rest);
   check (list string) "the recovered DM is still direct attention" [ "direct_message" ]
-    (attention_urgencies base ~keeper_name:"sol")
+    (attention_urgencies base ~keeper_name:"luna")
 
-(* RFC a-slack-app-is-one-keepers-agent §3.1 (layer 2b): a turn the
-   workspace's DM row started can post back into that DM with
-   [keeper_surface_post], while the row still names the Keeper. Driven from
-   [submit_event]: the delivery's continuation is what the turn carries to the
-   post, and the bindings are read the way the tool reads them. A channel
-   row's turn carries no workspace, so the DM row never opens a channel. *)
-let test_a_dm_rows_turn_posts_back_into_its_dm () =
-  with_bound_slack @@ fun env sw base ->
-  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+(* RFC a-slack-app-is-one-keepers-agent §3.1 (layer 2b): a turn a DM
+   started posts back into that DM with [keeper_surface_post]. Driven from
+   [submit_event]: the delivery's continuation is what the turn carries to
+   the post. A channel's turn posts back into its channel, and a Keeper
+   whose app is closed posts nowhere. *)
+let test_a_dms_turn_posts_back_into_its_dm () =
+  with_luna_app @@ fun env sw base ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch, _ = recording_dispatch () in
   let continuations = ref [] in
   let submit event =
     expect_ingress
-      (G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ()) ingress
+      (G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ()) ingress
          ~dispatch_for_delivery:(fun (delivery : Gate_keeper_backend.connector_delivery) ->
            continuations := delivery.continuation_channel :: !continuations;
            dispatch)
@@ -1843,14 +1692,11 @@ let test_a_dm_rows_turn_posts_back_into_its_dm () =
     | [ dm_turn; channel_turn ] -> dm_turn, channel_turn
     | _ -> fail "expected one delivery per message"
   in
-  let post_target ?channel_id ~keeper_name continuation_channel =
+  let open_app = Channel_gate_slack_state.Through_own_app { team_id = "T123" } in
+  let post_target ?(slack_reach = open_app) continuation_channel =
     match
-      Keeper_surface_post.resolve_target ~surface:"slack" ~channel_id
-        ~continuation_channel
-        ~bound_slack_channels:(State.bound_channels ~keeper_name |> expect_store)
-        ~bound_slack_direct_messages:
-          (State.bound_direct_messages ~keeper_name |> expect_store)
-        ()
+      Keeper_surface_post.resolve_target ~surface:"slack" ~channel_id:None
+        ~continuation_channel ~slack_reach ()
     with
     | Ok (Keeper_surface_post.To_slack { channel_id; _ }) -> Ok channel_id
     | Ok Keeper_surface_post.(To_native _ | To_dashboard | To_discord _) ->
@@ -1858,18 +1704,16 @@ let test_a_dm_rows_turn_posts_back_into_its_dm () =
     | Error message -> Error message
   in
   check (result string string) "the DM's turn posts back into the DM" (Ok "D777")
-    (post_target ~keeper_name:"sol" dm_turn);
-  check bool "another person's DM cannot be named" true
-    (Result.is_error (post_target ~channel_id:"D888" ~keeper_name:"sol" dm_turn));
-  check (result string string) "the channel row's turn keeps its channel" (Ok "C123")
-    (post_target ~keeper_name:"luna" channel_turn);
-  check bool "the DM row does not open a channel turn" true
-    (Result.is_error (post_target ~keeper_name:"sol" channel_turn));
-  State.unbind_direct_messages ~expected_keeper_name:"sol" ~team_id:"T123"
-    ~actor_name:"test" ()
-  |> expect_value |> ignore;
-  check bool "once the row is gone the DM is closed" true
-    (Result.is_error (post_target ~keeper_name:"sol" dm_turn))
+    (post_target dm_turn);
+  check (result string string) "the channel's turn posts back into its channel" (Ok "C123")
+    (post_target channel_turn);
+  check bool "a closed app posts nowhere" true
+    (Result.is_error
+       (post_target
+          ~slack_reach:
+            (Channel_gate_slack_state.Unreachable
+               (Slack_app.App_closed Slack_app.Gateway_unavailable))
+          dm_turn))
 
 (* RFC a-keeper-has-its-own-slack-app §3.6: a Keeper with its own open Slack
    app posts to any channel or past DM by id, refuses channel names, and
@@ -1901,9 +1745,12 @@ let test_own_app_keeper_posts_by_id_and_refuses_names () =
        (post ~channel_id:"D888"
           (Channel_gate_slack_state.Unreachable Slack_app.App_verifying)))
 
+(* The Messages tab's starters, sent nowhere: these tests read the context
+   the tab carries, not the starters. *)
+let no_suggested_prompts ~token:_ ~channel_id:_ ~title:_ ~prompts:_ = Ok ()
+
 let test_viewing_context_metadata_and_observational_agent_events () =
-  with_bound_slack @@ fun env sw base ->
-  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  with_luna_app @@ fun env sw base ->
   let context_cache = Slack_context_cache.create () in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let seen_metadata = ref [] in
@@ -1913,8 +1760,8 @@ let test_viewing_context_metadata_and_observational_agent_events () =
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
   let submit ev =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
-      ~context_cache ingress
+    G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ())
+      ~context_cache ~set_suggested_prompts:no_suggested_prompts ingress
       ~dispatch_for_delivery:(fun _ -> dispatch)
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
   in
@@ -1977,8 +1824,7 @@ let test_viewing_context_metadata_and_observational_agent_events () =
     ]
 
 let test_viewing_context_cache_populated_and_consulted_on_inbound () =
-  with_bound_slack @@ fun env sw base ->
-  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  with_luna_app @@ fun env sw base ->
   let context_cache = Slack_context_cache.create () in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let latest_metadata = ref None in
@@ -1988,8 +1834,8 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
   let submit ev =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
-      ~context_cache ingress
+    G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ())
+      ~context_cache ~set_suggested_prompts:no_suggested_prompts ingress
       ~dispatch_for_delivery:(fun _ -> dispatch)
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
   in
@@ -2112,7 +1958,6 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
        (has_substring ~needle:"release" p4.Slack_chat_stream.title)
    | _ -> fail "expected 4 suggested prompts");
   with_temp_base @@ fun () ->
-  with_env "SLACK_BOT_TOKEN" ("xoxb-" ^ "shared-prompts") @@ fun () ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
@@ -2123,7 +1968,9 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
   let config = Workspace_core.default_config requested in
   ignore (Workspace_core.init config ~agent_name:(Some "test"));
   let base = config.Workspace_utils_backend_setup.base_path in
-  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  let sol_app : G.gateway_app =
+    { G.keeper_name = "sol"; team_id = "T123"; bot_token = "xoxb-sol-prompts" }
+  in
   let sol_meta =
     match
       Masc_test_deps.meta_of_json_fixture
@@ -2144,13 +1991,13 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
   in
   let context_cache = Slack_context_cache.create () in
   let home_called = ref false in
-  let shared_done, resolve_shared = Eio.Promise.create () in
+  let prompts_sent, resolve_prompts = Eio.Promise.create () in
   let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
       ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
   (match
-     G.For_testing.submit_event ~app:G.Shared_gateway ~context_cache
+     G.For_testing.submit_event ~app:sol_app ~context_cache
        ~set_suggested_prompts:(fun ~token:_ ~channel_id:_ ~title:_ ~prompts:_ ->
          home_called := true;
          Ok ())
@@ -2165,9 +2012,9 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
    | Ok _ | Error _ -> fail "tab=home must ACK as Observational_event");
   check bool "tab=home does not set suggested prompts" false !home_called;
   (match
-     G.For_testing.submit_event ~app:G.Shared_gateway ~context_cache
+     G.For_testing.submit_event ~app:sol_app ~context_cache
        ~set_suggested_prompts:(fun ~token ~channel_id ~title ~prompts ->
-         Eio.Promise.resolve resolve_shared (token, channel_id, title, prompts);
+         Eio.Promise.resolve resolve_prompts (token, channel_id, title, prompts);
          Ok ())
        ingress ~dispatch_for_delivery:(fun _ -> dispatch)
        ~clock:(Eio.Stdenv.clock env) ~base_dir:base
@@ -2179,8 +2026,8 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
    with
    | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
    | Ok _ | Error _ -> fail "tab=messages must ACK as Observational_event");
-  let token, channel_id, title, prompts = Eio.Promise.await shared_done in
-  check string "shared app bot token used" ("xoxb-" ^ "shared-prompts") token;
+  let token, channel_id, title, prompts = Eio.Promise.await prompts_sent in
+  check string "the Keeper's own app's bot token is used" "xoxb-sol-prompts" token;
   check string "DM channel_id passed" "D777" channel_id;
   check bool "title names sol" true
     (match title with Some t -> has_substring ~needle:"sol" t | None -> false);
@@ -2190,9 +2037,8 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
   (* Best-effort error tolerance on Keeper's own app: Slack rejection never
      blocks ACK or fails the ingress lane. *)
   let own_done, resolve_own = Eio.Promise.create () in
-  let own_app =
-    G.Keeper_gateway
-      { keeper_name = "luna"; team_id = "T999"; bot_token = "xoxb-luna-own" }
+  let own_app : G.gateway_app =
+    { G.keeper_name = "luna"; team_id = "T999"; bot_token = "xoxb-luna-own" }
   in
   (match
      G.For_testing.submit_event ~app:own_app ~context_cache
@@ -2207,7 +2053,7 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
           })
    with
    | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
-   | Ok _ | Error _ -> fail "Own_app app_home_opened must ACK even when prompts fail");
+   | Ok _ | Error _ -> fail "app_home_opened must ACK even when prompts fail");
   let own_token, own_channel = Eio.Promise.await own_done in
   check string "own app bot token used" "xoxb-luna-own" own_token;
   check string "own app DM channel passed" "D888" own_channel;
@@ -2217,12 +2063,13 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
 (* RFC a-slack-app-is-one-keepers-agent §3.3: the stop button of an agent
    session stops that thread's work and nothing else. Driven through
    [submit_event] with the event Slack sends, against real Owners whose
-   queues hold the work: [sol] answers the workspace's DMs, [luna] the
-   channel C123. Nothing runs ([operation_runner:None]), so the work stays
-   queued and the stop cancels it. *)
+   queues hold the work: [sol]'s app receives a DM, [luna]'s the channel
+   C123. Nothing runs ([operation_runner:None]), so the work stays queued
+   and the stop cancels it. *)
+let sol_app : G.gateway_app = { G.keeper_name = "sol"; team_id = "T123"; bot_token = "xoxb-sol" }
+
 let with_slack_owners f =
   with_temp_base @@ fun () ->
-  with_env "SLACK_BOT_TOKEN" "" @@ fun () ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
@@ -2231,7 +2078,7 @@ let with_slack_owners f =
   Fs_compat.mkdir_p requested;
   Eio.Switch.on_release sw (fun () -> rm_rf requested);
   (* [default_config] moves the base-path variable to the resolved path, so
-     the bindings are written after it, where the gateway reads them. *)
+     the channel names are written after it, where the gateway reads them. *)
   let config = Workspace_core.default_config requested in
   ignore (Workspace_core.init config ~agent_name:(Some "test"));
   (match Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
@@ -2247,9 +2094,7 @@ let with_slack_owners f =
          |> Result.map_error Keeper_owner_registry.command_error_to_string
          |> expect_value |> ignore)
     [ "sol"; "luna" ];
-  State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test"
-  |> expect_value |> ignore;
-  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  remember_test_channels ~base_dir:base;
   f env sw base
 
 (* The continuation and the surface name the same channel and thread: the
@@ -2315,8 +2160,8 @@ let test_the_stop_button_stops_only_its_threads_work () =
        |> expect_value)
     ~posted_at:channel_thread;
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  let stop ~channel_id ~thread_ts ~team_id =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> fail "a stop delivers nothing")
+  let stop ~app ~channel_id ~thread_ts ~team_id =
+    G.For_testing.submit_event ~app ~deliver:(fun () -> fail "a stop delivers nothing")
       ingress
       ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
         ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
@@ -2324,23 +2169,24 @@ let test_the_stop_button_stops_only_its_threads_work () =
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
       (Gw.Agent_session_stopped { channel_id; thread_ts; event_ts = pressed; team_id })
   in
-  expect_ingress (stop ~channel_id:"D777" ~thread_ts:dm_thread ~team_id:(Some "T123"));
+  expect_ingress (stop ~app:sol_app ~channel_id:"D777" ~thread_ts:dm_thread ~team_id:(Some "T123"));
   check (list string) "the DM thread's earlier work is cancelled; the rest stays"
     [ "kmsg-another-thread"; "kmsg-asked-after-stop" ]
     (queued_ids base ~keeper_name:"sol");
   check (list string) "the channel Keeper's work is untouched"
     [ "kmsg-channel-thread" ] (queued_ids base ~keeper_name:"luna");
-  expect_ingress (stop ~channel_id:"C123" ~thread_ts:channel_thread ~team_id:(Some "T123"));
-  check (list string) "a channel thread stops through its channel row" []
+  expect_ingress (stop ~app:luna_app ~channel_id:"C123" ~thread_ts:channel_thread ~team_id:(Some "T123"));
+  check (list string) "a channel thread stops through the app that received the press" []
     (queued_ids base ~keeper_name:"luna");
-  (match stop ~channel_id:"C999" ~thread_ts:channel_thread ~team_id:None with
-   | Ok (Gw.Intentionally_ignored Gw.Unbound_channel) -> ()
-   | Ok _ | Error _ -> fail "a stop in an unbound channel is acknowledged and ignored")
+  expect_ingress (stop ~app:luna_app ~channel_id:"D777" ~thread_ts:dm_thread ~team_id:(Some "T123"));
+  check (list string) "another Keeper's app does not stop sol's DM"
+    [ "kmsg-another-thread"; "kmsg-asked-after-stop" ]
+    (queued_ids base ~keeper_name:"sol")
 
 (* RFC a-slack-app-is-one-keepers-agent §3.5: a feedback click is counted
    under the Keeper that answered and its rating. It starts no turn and
-   delivers nothing. A click naming a Keeper the channel does not belong to
-   is not counted. *)
+   delivers nothing. A click naming a Keeper other than the one whose app
+   received it is not counted. *)
 let test_a_feedback_click_is_counted () =
   with_slack_owners @@ fun env sw base ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
@@ -2352,7 +2198,7 @@ let test_a_feedback_click_is_counted () =
       ()
   in
   let click ?(keeper_name = "sol") rating =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> fail "a rating delivers nothing")
+    G.For_testing.submit_event ~app:sol_app ~deliver:(fun () -> fail "a rating delivers nothing")
       ingress
       ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
         ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
@@ -2375,7 +2221,7 @@ let test_a_feedback_click_is_counted () =
   (match click ~keeper_name:"luna" Slack_feedback.Good with
    | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
    | Ok _ | Error _ -> fail "a click for another Keeper is acknowledged");
-  check (float 0.) "sol's DM does not rate luna" luna
+  check (float 0.) "sol's app does not rate luna" luna
     (count ~keeper_name:"luna" Slack_feedback.Good)
 
 let test_slack_file_payload_roundtrip () =
@@ -2467,7 +2313,6 @@ let test_slack_file_payload_roundtrip () =
 
 let test_inbound_slack_files_ride_the_operation () =
   with_slack_owners @@ fun env sw base ->
-  with_env "SLACK_BOT_TOKEN" ("xoxb-" ^ "shared-test") @@ fun () ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
   let download_url = "https://files.slack.com/files-pri/T123-F0123ABCD/download/shot.png" in
@@ -2511,7 +2356,7 @@ let test_inbound_slack_files_ride_the_operation () =
   let observed = ref None in
   let fork_candidate = ref None in
   let receipt =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
+    G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ())
       ~team_id:"T123" ~bot_user_id:"B123" ingress
       ~dispatch_for_delivery:(fun (delivery : Gate_keeper_backend.connector_delivery)
           ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
@@ -2595,7 +2440,7 @@ let test_tool_approval_authorized_approve_and_deny () =
       ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
       (fun () ->
          let click () =
-           G.For_testing.submit_event ~app:G.Shared_gateway
+           G.For_testing.submit_event ~app:luna_app
              ~deliver:(fun () -> fail "tool approval delivers no reply")
              ~approval_registry:registry ~approval_late_store:late
              ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
@@ -2677,7 +2522,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
        let click ~policy ~operator_keeper_authorized ~user_id decision =
-         G.For_testing.submit_event ~app:G.Shared_gateway
+         G.For_testing.submit_event ~app:luna_app
            ~deliver:(fun () -> fail "tool approval delivers no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_trigger_policy:policy
@@ -2725,7 +2570,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
        drain_keeper_lane ingress ~keeper_name:"luna";
        check int "wait remains pending after all unauthorized clicks" 1
          (List.length (Keeper_tool_approval_registry.pending ~base_path:base registry));
-       check int "shared prompt message not mutated on unauthorized refusals" 0
+       check int "the prompt message is not changed on unauthorized refusals" 0
          (List.length !edits);
        check int "ephemeral refusal sent to each unauthorized clicker" 3
          (List.length !ephemerals);
@@ -2770,7 +2615,7 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
        let click ~policy ?(operator_keeper_authorized = true) ~user_id () =
-         G.For_testing.submit_event ~app:G.Shared_gateway
+         G.For_testing.submit_event ~app:luna_app
            ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_trigger_policy:policy
@@ -2848,11 +2693,9 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
     ~keeper_name:"sol" ~tool_call_name:"keeper_shell" ~channel_id:"D777"
     ~message_ts:"1765400020.000400" ();
   Fun.protect
-    ~finally:(fun () ->
-      Slack_tool_approval.remove_prompt ~approval_id;
-      Slack_apps.set_keeper_apps ~folder_problems:[] [])
+    ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
-       let send ?(app = G.Shared_gateway) ~channel_id ~message_ts ~keeper_name
+       let send ?(app = sol_app) ~channel_id ~message_ts ~keeper_name
            ~approval_id ~user_id () =
          G.For_testing.submit_event ~app ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
@@ -2877,7 +2720,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
               ; team_id = Some "T123"; user_team_id = None
               })
        in
-       (* Wrong channel bound to luna naming sol -> rejected. *)
+       (* A click naming sol from another channel -> rejected. *)
        (match
           send ~channel_id:"C123" ~message_ts:"1765400020.000400"
             ~keeper_name:"sol" ~approval_id ~user_id:"U0OPERATOR" ()
@@ -2903,37 +2746,31 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
          (List.length !edits);
        check int "ephemeral sent for unknown/expired approval_id" 1
          (List.length !ephemerals);
-       (* When sol has its own Slack app, Shared_gateway drops the click, and
-          only sol's Keeper_gateway settles it (while rejecting clicks for luna). *)
-       Slack_apps.set_keeper_apps ~folder_problems:[]
-         [ ("sol", Slack_apps.Starting { bot_token = "xoxb-sol" }) ];
+       (* Only sol's app settles sol's prompt: another Keeper's app is
+          refused, and so is a click naming another Keeper. *)
        (match
-          send ~app:G.Shared_gateway ~channel_id:"D777"
+          send ~app:luna_app ~channel_id:"D777"
             ~message_ts:"1765400020.000400" ~keeper_name:"sol" ~approval_id
             ~user_id:"U0OPERATOR" ()
         with
-        | Ok (Gw.Intentionally_ignored Gw.Keeper_has_own_app) -> ()
-        | Ok _ | Error _ -> fail "shared app must not settle an Own_app keeper");
-       let sol_app =
-         G.Keeper_gateway
-           { keeper_name = "sol"; team_id = "T123"; bot_token = "xoxb-sol" }
-       in
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "another Keeper's app must not settle sol's prompt");
        (match
-          send ~app:sol_app ~channel_id:"D777"
+          send ~channel_id:"D777"
             ~message_ts:"1765400020.000400" ~keeper_name:"luna" ~approval_id
             ~user_id:"U0OPERATOR" ()
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
-        | Ok _ | Error _ -> fail "dedicated app must reject another keeper name");
+        | Ok _ | Error _ -> fail "an app must reject another keeper name");
        expect_ingress
-         (send ~app:sol_app ~channel_id:"D777" ~message_ts:"1765400020.000400"
+         (send ~channel_id:"D777" ~message_ts:"1765400020.000400"
             ~keeper_name:"sol" ~approval_id ~user_id:"U0OPERATOR" ());
-       check bool "dedicated app settles its own keeper's wait" true
+       check bool "the Keeper's app settles its own wait" true
          (Eio.Promise.await outcome_p
           = Keeper_tool_approval_registry.Answered
               Keeper_tool_approval_registry.Approve);
        drain_keeper_lane ingress ~keeper_name:"sol";
-       check int "chat.update ran once via dedicated app" 1 (List.length !edits))
+       check int "chat.update ran once via the Keeper's app" 1 (List.length !edits))
 
 let test_tool_approval_late_answer_remembered () =
   with_slack_owners @@ fun env sw base ->
@@ -2960,7 +2797,7 @@ let test_tool_approval_late_answer_remembered () =
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
        let send_click () =
-         G.For_testing.submit_event ~app:G.Shared_gateway
+         G.For_testing.submit_event ~app:luna_app
            ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
@@ -3037,12 +2874,10 @@ let () =
         ; test_case "unknown original route refuses ACK" `Quick test_unknown_original_route_refuses_ack
         ; test_case "an opening call retries only what may pass" `Quick
             test_an_opening_call_retries_only_what_may_pass
-        ; test_case "a Keeper app event reaches its Keeper without rows" `Quick
-            test_a_keeper_app_event_reaches_its_keeper_without_rows
+        ; test_case "a Keeper app's event reaches its Keeper from any channel" `Quick
+            test_a_keeper_app_event_reaches_its_keeper_from_any_channel
         ; test_case "only a channel message is a Slack fork candidate" `Quick
             test_only_a_channel_message_is_a_slack_fork_candidate
-        ; test_case "a shared row for an own-app Keeper is dropped" `Quick
-            test_a_shared_row_for_an_own_app_keeper_is_dropped
         ; test_case "stdio settles discovery without a socket" `Quick
             test_stdio_discovery_settles_without_a_socket
         ; test_case "a restored reply waits for app discovery and verification" `Quick
@@ -3068,33 +2903,25 @@ let () =
         ; test_case "ambient original survives lost ACK and consumption" `Quick test_ambient_original_survives_lost_ack_and_consumption
         ; test_case "partial ambient failure keeps original without ACK" `Quick test_partial_ambient_failure_retains_original_without_ack
         ; test_case "triggered unproven reply withholds ACK" `Quick test_triggered_unproven_dispatch_withholds_ack
-        ; test_case "bound message retains exact Slack ts" `Quick
-            test_bound_message_queues_exact_slack_ts
+        ; test_case "an app's message retains exact Slack ts" `Quick
+            test_an_app_message_queues_exact_slack_ts
         ; test_case "a missing author name is not replaced by the id" `Quick
             test_a_missing_author_name_is_not_replaced_by_the_id
         ; test_case "a name seen once is remembered" `Quick
             test_a_name_seen_once_is_remembered
-        ; test_case "binding store failure does not enqueue" `Quick
-            test_binding_store_failure_does_not_enqueue
-        ; test_case "own bot mention reads as the bound Keeper" `Quick
-            test_own_bot_mention_reads_as_the_bound_keeper
+        ; test_case "own bot mention reads as its Keeper" `Quick
+            test_own_bot_mention_reads_as_its_keeper
         ; test_case "ambient receipt uses the event workspace without changing the route" `Quick
             test_ambient_workspace_does_not_rewrite_attention
         ; test_case "both lanes record a message's files" `Quick
             test_both_lanes_record_the_files_of_a_message
-        ; test_case "a DM reaches the workspace's Keeper" `Quick
-            test_a_direct_message_reaches_the_workspace_keeper
-        ; test_case "another workspace's DM row does not answer" `Quick
-            test_another_workspaces_row_does_not_answer
-        ; test_case "an unbound channel does not fall to the DM row" `Quick
-            test_an_unbound_channel_does_not_fall_to_the_dm_row
-        ; test_case "a channel row wins over the DM row" `Quick
-            test_a_channel_row_wins_over_the_direct_messages_row
+        ; test_case "a DM reaches the app's Keeper" `Quick
+            test_a_direct_message_reaches_the_apps_keeper
         ; test_case "a DM recovered from the ambient lane stays a DM" `Quick
             test_a_recovered_direct_message_stays_a_direct_message
-        ; test_case "a DM row's turn posts back into its DM" `Quick
-            test_a_dm_rows_turn_posts_back_into_its_dm
-        ; test_case "an Own_app Keeper posts by id and refuses names" `Quick
+        ; test_case "a DM's turn posts back into its DM" `Quick
+            test_a_dms_turn_posts_back_into_its_dm
+        ; test_case "a Keeper's own app posts by id and refuses names" `Quick
             test_own_app_keeper_posts_by_id_and_refuses_names
         ; test_case "viewing context metadata and observational agent_view events" `Quick
             test_viewing_context_metadata_and_observational_agent_events
@@ -3105,7 +2932,7 @@ let () =
         ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
         ; test_case "authorized Slack click settles Approve and Deny" `Quick
             test_tool_approval_authorized_approve_and_deny
-        ; test_case "unauthorized bystander in shared channel cannot settle" `Quick
+        ; test_case "unauthorized bystander in a channel cannot settle" `Quick
             test_tool_approval_bystander_refused_and_requester_still_settles
         ; test_case "User_only operator and fail-closed unattributed approval" `Quick
             test_tool_approval_user_only_and_fail_closed_unattributed

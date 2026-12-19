@@ -68,6 +68,33 @@ let test_codec_roundtrip () =
      |> Result.get_ok);
   roundtrip (unrouted "connector not captured at submission")
 
+(* RFC slack-reaches-a-keeper-only-through-its-own-app §6: a DM the Keeper's
+   own app received is stored with its workspace in
+   [direct_messages_team_id]. A continuation stored in that shape reads back
+   as the same DM, and writing it again keeps the field. *)
+let test_persisted_own_app_direct_message_decodes () =
+  let persisted =
+    `Assoc
+      [ ("kind", `String "slack")
+      ; ("channel_id", `String "D0ALPHA1")
+      ; ("user_id", `String "U1")
+      ; ("team_id", `String "T1")
+      ; ("thread_ts", `String "1765960000.000100")
+      ; ("direct_messages_team_id", `String "T1")
+      ]
+  in
+  let expected =
+    slack_direct_message ~sender_team_id:None ~direct_messages_team_id:"T1"
+      ~team_id:(Some "T1") ~channel_id:"D0ALPHA1"
+      ~thread_ts:(Some "1765960000.000100") ~user_id:"U1"
+    |> Result.get_ok
+  in
+  (match of_yojson persisted with
+   | Ok decoded -> assert (decoded = expected)
+   | Error e -> failwith ("a stored own-app DM continuation did not decode: " ^ e));
+  assert (to_yojson expected = persisted);
+  roundtrip expected
+
 let expect_error label json =
   match of_yojson json with
   | Error _ -> ()
@@ -538,6 +565,7 @@ let test_gate_roundtrip_and_contract () =
 
 let () =
   test_codec_roundtrip ();
+  test_persisted_own_app_direct_message_decodes ();
   test_imessage_roundtrip_and_contract ();
   test_gate_roundtrip_and_contract ();
   test_unknown_kind_is_error ();

@@ -520,6 +520,81 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-testid="settings-dry-run-panel"]')).toBeNull()
   })
 
+  it('stores a byte count typed in MiB in bytes and keeps an oversized count out of the patch', async () => {
+    const patchBodies: Record<string, unknown>[] = []
+    const mib = 1_048_576
+    const bytesField = {
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+      table: 'wire_capture',
+      key: 'max_bytes',
+      full_key: 'wire_capture.max_bytes',
+      label: 'Max Bytes',
+      type: 'integer',
+      unit: 'bytes',
+      range: { kind: 'integer', min_inclusive: 1, max_inclusive: null },
+      current_value: 256 * mib,
+      default_value: 256 * mib,
+      enum_values: undefined,
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1 }
+      if (url.startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          ...envelope,
+          data: { ...SAMPLE_SCHEMA, categories: [{ id: 'general', title: 'General', fields: [bytesField] }] },
+        })
+      }
+      if (url === '/api/v1/config/patch') {
+        patchBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return jsonResponse({ ...envelope, data: {} })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="runtime" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const row = () => container.querySelector('[data-field-key="wire_capture.max_bytes"]')!
+    const input = await vi.waitFor(() => {
+      const field = row()?.querySelector<HTMLInputElement>('input')
+      expect(field).toBeTruthy()
+      return field!
+    })
+    const select = row().querySelector<HTMLSelectElement>('[data-testid="settings-number-scale"]')!
+    expect([input.value, select.value]).toEqual(['256', 'MiB'])
+    const described = (input.getAttribute('aria-describedby') ?? '').split(' ').map((id) => container.querySelector(`[id="${id}"]`)?.textContent)
+    expect(described).toContain('MiB')
+
+    select.value = 'TiB'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    input.value = '10000'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'))
+    expect(input.value).toBe('10000')
+    const preview = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button')]
+      .find((b) => b.textContent?.includes('바뀌는 것 보기'))!
+    expect(preview.disabled).toBe(true)
+
+    select.value = 'MiB'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    input.value = '128'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(preview.disabled).toBe(false))
+    preview.click()
+    await vi.waitFor(() => expect(patchBodies).toHaveLength(1))
+    expect(patchBodies[0]?.changes).toEqual([
+      { op: 'set_int', table: 'wire_capture', key: 'max_bytes', full_key: 'wire_capture.max_bytes', value: 128 * mib },
+    ])
+
+    // A removal draws no number box, so no default reads as the value the
+    // server will use after the save.
+    const restore = [...row().querySelectorAll<HTMLButtonElement>('.set-field-btn')]
+      .find((button) => button.textContent?.includes('기본값 복원'))!
+    restore.click()
+    await vi.waitFor(() => expect(row().querySelector('.set-field-removed')).not.toBeNull())
+    expect(row().querySelector('input')).toBeNull()
+    expect(row().querySelector('[data-testid="settings-number-scale"]')).toBeNull()
+  })
+
   it('handles HTTP 409 conflict_cas with explicit reload recovery', async () => {
     let schemaFetches = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -737,13 +812,17 @@ describe('workspaces/settings', () => {
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
           default_route: 'coding',
+          spare_lane: 'backup',
           lanes: [
             { id: 'coding', declared: true, runtime_ids: ['zai.glm', 'openai.gpt'] },
             { id: 'review', declared: true, runtime_ids: ['anthropic.claude', 'zai.glm'], order: 'spread_by_keeper' },
+            { id: 'nightly', declared: true, runtime_ids: ['openai.gpt'] },
+            { id: 'backup', declared: true, runtime_ids: ['zai.glm'] },
           ],
           assignments: [
             { keeper: 'a', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'coding' } },
             { keeper: 'b', assignment_source: 'default', resolved: { kind: 'lane', id: 'coding' } },
+            { keeper: 'c', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'nightly' } },
           ],
         }))
       }
@@ -774,11 +853,19 @@ describe('workspaces/settings', () => {
       expect(list).not.toBeNull()
       return list!
     }, { timeout: 3000 })
+    // Every lane has a line; only the default route starts open.
+    const fold = (id: string) => lanes.querySelector<HTMLDetailsElement>(`[data-lane="${id}"] details`)!
+    expect([...lanes.querySelectorAll('[data-lane]')].map((node) => node.getAttribute('data-lane')))
+      .toEqual(['coding', 'review', 'nightly', 'backup'])
+    expect(['coding', 'review', 'nightly', 'backup'].map((id) => fold(id).open)).toEqual([true, false, false, false])
     const coding = lanes.querySelector('[data-lane="coding"]')!
     expect(coding.textContent).toContain('기본')
     expect(coding.textContent).toContain('Keeper 2')
     expect([...coding.querySelectorAll('ol .set-route-runtime')].map((node) => node.textContent))
       .toEqual(['zai.glm', 'openai.gpt'])
+    expect(fold('nightly').querySelector('summary')?.textContent).toContain('Keeper 1')
+    expect(fold('backup').querySelector('summary')?.textContent).toContain('예비')
+    expect(fold('backup').querySelector('summary')?.textContent).not.toContain('Keeper')
     // A spread lane starts each Keeper elsewhere, so it is a set, not a chain.
     const review = lanes.querySelector('[data-lane="review"]')!
     expect(review.querySelector('ol')).toBeNull()

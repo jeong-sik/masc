@@ -266,6 +266,7 @@ let sample_of_row ~schedule_of_turn json =
       (match Keeper_decision_outcome.of_string label with
        | Some (Success | Checkpoint | Input_required) -> Some Turn_ok
        | Some Failed -> Some Turn_failed
+       | Some Rested -> Some Turn_rested
        | None -> None)
     | None -> None
   in

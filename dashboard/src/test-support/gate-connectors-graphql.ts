@@ -78,44 +78,24 @@ function mapEnumUpper(v: unknown, fallback: string): string {
   return typeof v === 'string' && v.trim() ? v.trim().toUpperCase().replace(/-/g, '_') : fallback
 }
 
-/**
- * Converts a legacy REST connector fixture object into the exact GraphQL
- * `GateConnector` wire shape returned by `Query.gateConnectors`.
- */
-export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<string, unknown> {
-  const connected = raw.connected === true
-  const status = raw.status
-  const hasTargets = Array.isArray(raw.configured_targets)
-  const hasDirectMessages = 'configured_direct_messages' in raw || 'direct_messages_error' in raw
-  const bindingShape = hasTargets
-    ? 'STANCED_TARGETS'
-    : hasDirectMessages
-      ? 'CHANNEL_AND_DIRECT_MESSAGES'
-      : 'CHANNEL_ONLY'
-
-  const readOk = raw.binding_store_read_ok !== false
-  let bindings: Record<string, unknown>
-  if (!readOk) {
-    bindings = {
+function bindingsFromRest(raw: Record<string, unknown>): Record<string, unknown> {
+  if (raw.binding_store_read_ok === false) {
+    return {
       __typename: 'GateConnectorBindingsUnreadable',
       reason: nonBlankOrNull(raw.binding_store_error) ?? 'unavailable',
     }
-  } else if (hasTargets) {
-    const targets = (raw.configured_targets as readonly Record<string, unknown>[]).map((t) => ({
-      kind: mapEnumUpper(t.target_kind, 'CHANNEL'),
-      targetId: String(t.target_id ?? ''),
-      keeperName: String(t.keeper_name ?? ''),
-      stance: {
-        trigger: nonBlankOrNull(t.trigger),
-        unmentioned: mapEnumUpper(t.unmentioned, 'PASSIVE'),
-      },
-    }))
-    bindings = {
-      __typename: 'GateConnectorBindingsRead',
-      targets,
-    }
-  } else {
-    const channelRows = Array.isArray(raw.configured_bindings)
+  }
+  const targets = Array.isArray(raw.configured_targets)
+    ? (raw.configured_targets as readonly Record<string, unknown>[]).map((t) => ({
+        kind: mapEnumUpper(t.target_kind, 'CHANNEL'),
+        targetId: String(t.target_id ?? ''),
+        keeperName: String(t.keeper_name ?? ''),
+        stance: {
+          trigger: nonBlankOrNull(t.trigger),
+          unmentioned: mapEnumUpper(t.unmentioned, 'PASSIVE'),
+        },
+      }))
+    : Array.isArray(raw.configured_bindings)
       ? (raw.configured_bindings as readonly Record<string, unknown>[]).map((b) => ({
           kind: 'CHANNEL',
           targetId: String(b.channel_id ?? ''),
@@ -123,46 +103,29 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
           stance: null,
         }))
       : []
-    const dmRows = Array.isArray(raw.configured_direct_messages)
-      ? (raw.configured_direct_messages as readonly Record<string, unknown>[]).map((d) => ({
-          kind: 'DIRECT_MESSAGES',
-          targetId: String(d.team_id ?? ''),
-          keeperName: String(d.keeper_name ?? ''),
-          stance: null,
-        }))
-      : []
-    bindings = {
-      __typename: 'GateConnectorBindingsRead',
-      targets: [...channelRows, ...dmRows],
-    }
-  }
+  return { __typename: 'GateConnectorBindingsRead', targets }
+}
 
-  let directMessages: Record<string, unknown> | null = null
-  if (hasDirectMessages) {
-    const hasErr = typeof raw.direct_messages_error === 'string' && raw.direct_messages_error.trim() !== ''
-    directMessages = {
-      workspaceId: nonBlankOrNull(raw.workspace_id),
-      rows: hasErr
-        ? {
-            __typename: 'GateConnectorDirectMessagesUnreadable',
-            reason: raw.direct_messages_error,
-          }
-        : {
-            __typename: 'GateConnectorDirectMessagesRead',
-            rows: Array.isArray(raw.configured_direct_messages)
-              ? (raw.configured_direct_messages as readonly Record<string, unknown>[]).map((d) => ({
-                  teamId: String(d.team_id ?? ''),
-                  keeperName: String(d.keeper_name ?? ''),
-                }))
-              : [],
-          },
-    }
-  }
+/**
+ * Converts a REST connector fixture object into the exact GraphQL
+ * `GateConnector` wire shape returned by `Query.gateConnectors`. A fixture
+ * with `slack_apps` is the Slack connector: it keeps no binding rows and no
+ * bot socket of its own, so its bindings, shape and bot token are null.
+ */
+export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<string, unknown> {
+  const connected = raw.connected === true
+  const status = raw.status
+  const rawSlackApps = isRecord(raw.slack_apps) ? raw.slack_apps : null
+  const keepsRows = rawSlackApps === null
+  const bindingShape = !keepsRows
+    ? null
+    : Array.isArray(raw.configured_targets) ? 'STANCED_TARGETS' : 'CHANNEL_ONLY'
+  const bindings = keepsRows ? bindingsFromRest(raw) : null
 
   const cs = isRecord(raw.config_state) ? raw.config_state : { state: raw.enabled === false ? 'disabled' : 'enabled' }
   let gateway: Record<string, unknown> | null = null
   if (typeof raw.gateway_state === 'string') {
-    const directory = typeof raw.directory_state === 'string'
+    const directory = keepsRows && typeof raw.directory_state === 'string'
       ? {
           phase: mapEnumUpper(raw.directory_state, 'NOT_STARTED'),
           botUserName: nonBlankOrNull(raw.bot_user_name),
@@ -176,14 +139,12 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
           errors: Array.isArray(raw.directory_errors) ? raw.directory_errors : [],
         }
       : null
-    const rawSlackApps = isRecord(raw.slack_apps) ? raw.slack_apps : null
     const slackApps = rawSlackApps
       ? {
           apps: Array.isArray(rawSlackApps.apps)
             ? (rawSlackApps.apps as readonly Record<string, unknown>[]).map((a) => ({
-                kind: mapEnumUpper(a.kind, 'SHARED'),
-                keeperName: nonBlankOrNull(a.keeper_name),
-                phase: mapEnumUpper(a.phase, 'NOT_CONFIGURED'),
+                keeperName: String(a.keeper_name ?? ''),
+                phase: mapEnumUpper(a.phase, 'VERIFYING'),
                 connected: a.connected === true,
                 gatewayState: mapEnumUpper(a.gateway_state, 'DISCONNECTED'),
                 botUserId: nonBlankOrNull(a.bot_user_id),
@@ -191,10 +152,6 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
                 workspaceId: nonBlankOrNull(a.workspace_id),
                 workspaceName: nonBlankOrNull(a.workspace_name),
                 error: nonBlankOrNull(a.error),
-                remainingChannels: Array.isArray(a.remaining_channels) ? a.remaining_channels : [],
-                remainingDirectMessages: Array.isArray(a.remaining_direct_messages)
-                  ? a.remaining_direct_messages
-                  : [],
                 grantedScopes: Array.isArray(a.granted_scopes) ? a.granted_scopes : null,
               }))
             : [],
@@ -205,10 +162,9 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
     gateway = {
       enabled: raw.enabled !== false,
       state: mapEnumUpper(raw.gateway_state, 'DISCONNECTED'),
-      botTokenPresent: raw.bot_token_present === true,
-      appTokenPresent: typeof raw.app_token_present === 'boolean' ? raw.app_token_present : null,
+      botTokenPresent: keepsRows ? raw.bot_token_present === true : null,
       triggerPolicy: typeof raw.trigger_policy === 'string' ? raw.trigger_policy : 'mention_or_thread',
-      lastReadyAt: nonBlankOrNull(raw.last_ready_at),
+      lastReadyAt: keepsRows ? nonBlankOrNull(raw.last_ready_at) : null,
       directory,
       slackApps,
     }
@@ -256,7 +212,6 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
       : null,
     bindingShape,
     bindings,
-    directMessages,
     gateway,
     imessageConfig,
     imessage,

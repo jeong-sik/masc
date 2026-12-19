@@ -10,12 +10,6 @@ let telegram_credentials_file ~base_path =
     "credentials.toml"
 ;;
 
-let slack_shared_credentials_file ~base_path =
-  Filename.concat
-    (Common.connector_state_dir_of_base ~base_path Common.Connector_slack)
-    "shared_credentials.toml"
-;;
-
 type write_error =
   | Write_before_rename of string
   | Write_after_rename of string
@@ -23,11 +17,6 @@ type write_error =
 let write_error_to_string = function
   | Write_before_rename detail | Write_after_rename detail -> detail
 ;;
-
-type slack_shared_tokens = {
-  app_token : string;
-  bot_token : string;
-}
 
 (* Otoml's parse error messages quote the offending input line, which may be a
    raw bot token. Keep only line/column positions so secrets never leak. *)
@@ -169,14 +158,6 @@ let format_bot_token_toml ~bot_token =
     (Otoml.TomlTable [ "bot_token", Otoml.TomlString bot_token ])
 ;;
 
-let format_slack_shared_toml ~app_token ~bot_token =
-  Otoml.Printer.to_string
-    (Otoml.TomlTable
-       [ "app_token", Otoml.TomlString app_token
-       ; "bot_token", Otoml.TomlString bot_token
-       ])
-;;
-
 let read_discord_bot_token ~base_path =
   read_optional_secret_toml
     ~path:(discord_credentials_file ~base_path)
@@ -225,37 +206,6 @@ let delete_telegram_bot_token ~base_path =
   delete_secret_file
     ~path:(telegram_credentials_file ~base_path)
     ~on_deleted:(fun () -> Env_config_telegram.configure_file_token None)
-;;
-
-let read_slack_shared_tokens ~base_path =
-  read_optional_secret_toml
-    ~path:(slack_shared_credentials_file ~base_path)
-    ~decode:(fun toml ->
-      let open Result.Syntax in
-      let* app_token = read_required_secret_string toml ~key:"app_token" in
-      let* bot_token = read_required_secret_string toml ~key:"bot_token" in
-      Ok { app_token; bot_token })
-;;
-
-let write_slack_shared_tokens ~base_path ~app_token ~bot_token =
-  let app_token = String.trim app_token in
-  let bot_token = String.trim bot_token in
-  if String.equal app_token "" || String.equal bot_token ""
-  then Error (Write_before_rename "app_token and bot_token must not be empty")
-  else
-    write_secret_toml
-      ~base_path
-      ~connector:Common.Connector_slack
-      ~path:(slack_shared_credentials_file ~base_path)
-      ~content:(format_slack_shared_toml ~app_token ~bot_token)
-      ~on_published:(fun () ->
-        Env_config_slack.configure_shared_file_tokens (Some (app_token, bot_token)))
-;;
-
-let delete_slack_shared_tokens ~base_path =
-  delete_secret_file
-    ~path:(slack_shared_credentials_file ~base_path)
-    ~on_deleted:(fun () -> Env_config_slack.configure_shared_file_tokens None)
 ;;
 
 (* ---- Runtime TOML connector policy & iMessage config loaders ---- *)
@@ -431,13 +381,6 @@ let configure_all ~base_path ~config_root =
    | Error detail ->
      Env_config_telegram.configure_file_token None;
      Log.Server.error "Telegram credentials file ignored (%s)" detail);
-  (match read_slack_shared_tokens ~base_path with
-   | Ok (Some { app_token; bot_token }) ->
-     Env_config_slack.configure_shared_file_tokens (Some (app_token, bot_token))
-   | Ok None -> Env_config_slack.configure_shared_file_tokens None
-   | Error detail ->
-     Env_config_slack.configure_shared_file_tokens None;
-     Log.Server.error "Slack shared credentials file ignored (%s)" detail);
   (* 2. Load [discord], [telegram], and [imessage] policies from runtime.toml. *)
   let runtime_path = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
   let discord_state =

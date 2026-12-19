@@ -3,7 +3,7 @@ rfc: "a-keeper-answers-slack-with-rich-blocks-and-files"
 title: "Keeper 가 Slack 에 표·차트·카드와 파일로 답하고, 받은 파일을 읽는다"
 status: Draft
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-18
 author: claude
 related: ["a-slack-app-is-one-keepers-agent", "a-keeper-has-its-own-slack-app", "workspace-documents-arrive-as-pages-and-text"]
 ---
@@ -32,7 +32,7 @@ Slack 이 블록을 거절하면 Keeper 는 `invalid_blocks` 한 낱말만 받�
 - **[사실]** 받은 파일 중 이미지가 아닌 것은 `[file] 이름 · 크기 · 종류 링크` 한 줄이다(`lib/gate/slack_gateway_state.ml:529-559`).
 - **[사실]** Keeper 블록의 버튼을 누르면 ack 만 하고 버린다(`slack_gateway_state.ml:828`).
 - **[결정]** 템플릿은 Slack 공식 Block Kit 템플릿의 분류를 본뜬다(사용자, 12-14).
-- **[결정]** 공유 앱·Discord 토큰을 TOML 로 옮기는 일은 #59126 이 했다(병합). 이 RFC 에 넣지 않는다.
+- **[결정]** Discord 토큰을 TOML 로 옮기는 일은 #59126 이 했다(병합). 이 RFC 에 넣지 않는다.
 - **[결정]** 받은 파일 길(층 5b)은 옛 이미지 항목을 읽지 않고 한 번에 바꾼다(hard cut, 사용자 12-14). 업그레이드 때 큐에 남은 Slack 작업은 거절된다.
 - **[제안]** 여섯 가지를 한다.
   1. Slack 이 거절한 이유를 Keeper 에게 그대로 돌려준다(§3.1).
@@ -326,8 +326,7 @@ Keeper에게 충족되지 않은 설정과 게시하지 않았다는 사실을 �
 - Keeper 가 직접 쓴 `blocks` 도 `masc.keeper:`·`masc.link:` 모양을 쓸 수 있다(`masc.keeper_approval:` 도 아래 운영자 인가를 그대로 적용한다).
 - `decode_interactive` 가 `masc.keeper:`·`masc.keeper_approval:` 버튼을 새 사건으로 읽는다. 누른 사람(`user.id`·`user.team_id`), 워크스페이스(`team.id`), 채널(`channel.id`·`is_im`), 메시지 ts, 스레드, 버튼 `label`, `value`, `block_id`, `action_ts` 를 싣는다.
 - **받는 Keeper 와 워크스페이스·DM 경계 확인**:
-  - `Own_app`(`Keeper_gateway`)이면 그 앱의 Keeper 여야 하고, `payload.team.id` 와 클릭한 사용자의 `payload.user.team_id` 가 모두 앱이 `auth.test` 로 확정한 `app_team_id` 와 일치해야 한다(`server_slack_in_process_gateway.ml:206-218` 보강). 또한 `channel.is_im` 으로 DM 과 일반 채널을 구분해 처리한다.
-  - 공유 앱(`Shared_gateway`)이면 그 채널에 연결된 Keeper 여야 하며, DM 바인딩(`Direct_messages_binding`) 폴백은 실제 DM(`channel.is_im = true`)에서만 허용한다(`channel_gate_slack_state.ml:566-583` 의 `resolve_keeper_result` 와 같은 구분). 바인딩되지 않은 일반 채널 클릭이 DM 바인딩 Keeper 로 흘러들어가지 않게 한다.
+  - 받은 앱의 Keeper 여야 하고, `payload.team.id` 와 클릭한 사용자의 `payload.user.team_id` 가 모두 앱이 `auth.test` 로 확정한 `app_team_id` 와 일치해야 한다(`server_slack_in_process_gateway.ml:206-218` 보강). 또한 `channel.is_im` 으로 DM 과 일반 채널을 구분해 처리한다.
   - **Slack Connect** 외부 워크스페이스 사용자(`user.team_id` 가 앱·바인딩의 `team_id` 와 다르거나 외부 공유 채널 게스트인 경우)의 클릭은 거절하고 그 사람에게만 보이는 안내(ephemeral)를 보낸다. 다른 Keeper 이름을 적은 버튼도 여기서 걸러진다.
 - **승인 버튼(`approval`)과 일반 대화 버튼의 인가 분리**:
   - **일반 대화 버튼(`masc.keeper:`)**: 같은 워크스페이스 안에서 그 채널의 `trigger_policy` 로 그 Keeper 를 부를 수 있는 사람이어야 한다. 아니면 그 사람에게만 보이는 안내(ephemeral)를 보낸다. 이 클릭은 일반 대화 상호작용이며 도구 실행이나 권한 승인을 대신하지 않는다.
@@ -360,9 +359,9 @@ Keeper 가 같은 `action_id` 로 버튼을 만들어도 승인이 되지 않는
 - 버튼을 누른 뒤 Keeper 가 원래 메시지를 고치는 도구는 만들지 않는다. `once` 처리만 masc 가 한다.
 - 버튼마다 특정인을 지정하는 빈칸(`approver`)은 두지 않는다. `approval`에는 §3.6의 Operator Keeper와 `user_only` 조건을 적용한다.
 - Discord·Telegram 템플릿은 다음 일이다.
-- 주변 메시지는 파일 정보를 한 줄씩 덧붙인다(`server_slack_in_process_gateway.ml:1707`). 기록 조회는 파일 필드를 읽지 않고 메시지 본문만 전달한다(`slack_rest_client.ml:415-422`, `server_slack_poll_lane.ml:339-341`). 두 경로의 파일 다운로드는 다음 일이다.
+- 주변 메시지는 파일 정보를 한 줄씩 덧붙인다(`server_slack_in_process_gateway.ml:1707`). 기록 조회는 파일 필드를 읽지 않고 메시지 본문만 전달한다(`slack_rest_client.ml:415-422`). 두 경로의 파일 다운로드는 다음 일이다.
 - 워크스페이스가 자기 템플릿을 더하는 폴더는 만들지 않는다(§8).
-- 공유 앱·Discord 토큰을 TOML 로 옮기는 일은 #59126 이 했다(병합).
+- Discord 토큰을 TOML 로 옮기는 일은 #59126 이 했다(병합).
 
 ## 5. 순서
 

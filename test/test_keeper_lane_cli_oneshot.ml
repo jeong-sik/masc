@@ -9,10 +9,14 @@ open Alcotest
 
    The runtime fixture is the fusion panel one: a stub HTTP binding and a
    claude-code binding whose CLI is /usr/bin/true, enough to classify ids
-   without executing a client. *)
+   without executing a client. Each official-client binding declares
+   [max-concurrent], as a binding in an exact lane must, so a walk over
+   {!Masc.Exact_lane_slots} takes a seat and runs the client. *)
 
 module Exact_output = Agent_core.Exact_output
 module Cli_oneshot = Masc.Keeper_lane_cli_oneshot
+module Slots = Masc.Exact_lane_slots
+module Walk = Masc.Exact_lane_walk
 
 let fixture ?(claude_cli = "/usr/bin/true") () =
   Printf.sprintf {|
@@ -44,6 +48,7 @@ tools-support = true
 streaming = true
 
 [claude_code."claude-sonnet-5"]
+max-concurrent = 1
 |} claude_cli
 ;;
 
@@ -94,6 +99,56 @@ let unreachable_runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_promp
   failf "the runner must not run for %s" runtime_id
 ;;
 
+(* [runtime_ids] as the CLI slots of one exact lane, walked by
+   {!Masc.Exact_lane_slots.walk} with every parsed answer accepted. Each slot
+   the walk passed is read back as the one-shot's own failure, in walk
+   order: a held slot as [Held], a failed visit as the client's failure.
+   The fixtures' accounts publish seats and no answer is rejected, so a slot
+   passed any other way fails the test. *)
+let walk_slots ?runner ~env ~base_dir runtime_ids =
+  let proceed _ : (unit, string) result = Ok () in
+  let as_failure = function
+    | Walk.Held { slot; until } -> Cli_oneshot.Held { runtime_id = Slots.id slot; until }
+    | Walk.Failed { slot = _; failure = Slots.Cli_failed { runtime_id = _; failure } } -> failure
+    | Walk.Failed
+        { slot
+        ; failure =
+            ( Slots.Http_failed _ | Slots.Cli_rejected _ | Slots.Cli_unfit _
+            | Slots.Cli_seats_unpublished _ | Slots.Http_unfit _ )
+        } -> failf "%s was passed without a client failure" (Slots.id slot)
+    | Walk.Seats_full slot -> failf "%s was passed for its seats" (Slots.id slot)
+  in
+  match
+    Slots.walk ?runner ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_dir
+      ~admission_class:Llm_provider.Admission_class.Standard ~messages:[] ~requirement
+      ~cli_request:(Some { Slots.system_prompt = ""; prompt = "Judge this." })
+      ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
+      ~before_dispatch:proceed
+      ~validate_http:(fun (_ : Exact_output.flow_success) ->
+        Exact_output.Reject_and_advance "the lane declares no HTTP slot")
+      ~validate_cli:(fun json -> Ok json)
+      ~before_cli_visit:(fun ~runtime_id:_ -> Ok ())
+      ~on_advance:(fun ~failed:_ ~next:_ -> Ok ())
+      (List.map
+         (fun runtime_id ->
+            Slots.Cli_slot { runtime_id; runtime = Runtime.get_runtime_by_id runtime_id })
+         runtime_ids)
+  with
+  | Walk.Answered { slot = _; value = Slots.Cli_answered { runtime_id; accepted }; passed } ->
+    Some (runtime_id, accepted), List.map as_failure passed
+  | Walk.Answered { slot; value = Slots.Http_answered _; passed = _ } ->
+    failf "%s answered as an HTTP slot" (Slots.id slot)
+  | Walk.Exhausted { passed; standing = _ } -> None, List.map as_failure passed
+  | Walk.Stopped { slot; stop = _; passed = _ } -> failf "the walk stopped at %s" (Slots.id slot)
+;;
+
+(* The answer, or every slot's failure when none answered. *)
+let walk ?runner ~env ~base_dir runtime_ids =
+  match walk_slots ?runner ~env ~base_dir runtime_ids with
+  | Some answer, (_ : Cli_oneshot.failure list) -> Ok answer
+  | None, failures -> Error failures
+;;
+
 let test_non_official_ids_are_refused_before_the_runner () =
   with_runtime (fun () ->
     (* An id no runtime.toml binding declares at all: [Runtime.get_runtime_by_id]
@@ -119,6 +174,7 @@ let test_non_official_ids_are_refused_before_the_runner () =
    minutes on 2026-11-09). [unreachable_runner] fails the test if called. *)
 let test_a_held_only_slot_calls_no_runner () =
   with_runtime (fun () ->
+    Eio_main.run @@ fun env ->
     Runtime_quota_window.reset_for_testing ();
     Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
       let runtime =
@@ -129,17 +185,12 @@ let test_a_held_only_slot_calls_no_runner () =
       let resets_at = Time_compat.now () +. 3600.0 in
       Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
         ~scope:(Runtime_instance.quota_scope_of_runtime runtime) ~resets_at;
-      let observed = ref [] in
       match
-        Cli_oneshot.walk ~runner:unreachable_runner ~base_dir:"/tmp"
-          ~cli_slots:[ official_client_runtime ] ~system_prompt:"You judge."
-          ~requirement ~prompt:"Judge this." ~validate:Result.ok
-          ~on_failure:(fun failure -> observed := failure :: !observed) ()
+        walk ~runner:unreachable_runner ~env ~base_dir:"/tmp" [ official_client_runtime ]
       with
       | Error [ (Cli_oneshot.Held { runtime_id; until } as held) ] ->
         check string "the held slot is named" official_client_runtime runtime_id;
         check (float 0.0) "it waits for the reset the provider stated" resets_at until;
-        check int "on_failure observes it once" 1 (List.length !observed);
         check bool "a held slot reads as the account's rest" true
           (Cli_oneshot.refused_for_binding_rest held);
         check bool "and never as an oversized input" false
@@ -244,10 +295,11 @@ let test_observer_retains_rejected_raw_output () =
     List.iter (fun text ->
       let seen = ref [] in
       let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ = Ok text in
-      let result = Cli_oneshot.walk ~runner ~observe:(fun event -> seen := event :: !seen)
-        ~base_dir:"/tmp" ~cli_slots:[official_client_runtime] ~system_prompt:"" ~requirement
-        ~prompt:"Judge this." ~validate:(fun _ -> Error "rejected by domain") ~on_failure:(fun _ -> ()) () in
-      check bool "response is still rejected" true (Result.is_error result);
+      let (_ : (Yojson.Safe.t, Cli_oneshot.failure) result) =
+        Cli_oneshot.run ~runner ~observe:(fun event -> seen := event :: !seen)
+          ~base_dir:"/tmp" ~runtime_id:official_client_runtime ~system_prompt:"" ~requirement
+          ~prompt:"Judge this." ()
+      in
       match List.rev !seen with
       | [Cli_oneshot.Dispatching dispatch; Cli_oneshot.Raw_response response] ->
         check string "only admitted runtime dispatched" official_client_runtime dispatch.runtime_id;
@@ -266,23 +318,16 @@ let test_walk_advances_and_keeps_every_failure_in_order () =
     in
     (* Both ids classify as official clients only when configured; the walk
        still records the refusal of the unknown one and advances. *)
-    let observed = ref [] in
+    Eio_main.run @@ fun env ->
     match
-      Cli_oneshot.walk ~validate:Result.ok ~on_failure:(fun failure -> observed := !observed @ [failure])
-        ~runner
-        ~base_dir:"/tmp"
-        ~cli_slots:[ "nope.not-configured"; official_client_runtime ]
-        ~system_prompt:""
-        ~requirement
-        ~prompt:"Judge this."
-        ()
+      walk_slots ~runner ~env ~base_dir:"/tmp" [ "nope.not-configured"; official_client_runtime ]
     with
-    | Error failures ->
+    | None, failures ->
       failf
         "the walk must land on the second slot: %s"
         (String.concat "; " (List.map Cli_oneshot.failure_to_string failures))
-    | Ok (runtime_id, value) ->
-      (match !observed with
+    | Some (runtime_id, value), observed ->
+      (match observed with
        | [Cli_oneshot.Unknown_runtime { runtime_id = rejected_id }] ->
          check string "prior rejection is observed before success" "nope.not-configured" rejected_id
        | _ -> fail "success must retain one prior refusal observation");
@@ -293,16 +338,8 @@ let test_walk_advances_and_keeps_every_failure_in_order () =
 let test_walk_exhaustion_returns_every_failure () =
   with_runtime (fun () ->
     let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ = Error (Masc.Fusion_official_client.Setup_failure "quota") in
-    match
-      Cli_oneshot.walk ~validate:Result.ok ~on_failure:ignore
-        ~runner
-        ~base_dir:"/tmp"
-        ~cli_slots:[ official_client_runtime; "nope.not-configured" ]
-        ~system_prompt:""
-        ~requirement
-        ~prompt:"Judge this."
-        ()
-    with
+    Eio_main.run @@ fun env ->
+    match walk ~runner ~env ~base_dir:"/tmp" [ official_client_runtime; "nope.not-configured" ] with
     | Ok _ -> fail "every slot must fail"
     | Error [ first; second ] ->
       (match first, second with
@@ -316,56 +353,10 @@ let test_walk_exhaustion_returns_every_failure () =
     | Error failures -> failf "expected two failures, got %d" (List.length failures))
 ;;
 
-let test_a_gate_refusal_stops_the_walk_before_the_runner () =
-  with_runtime (fun () ->
-    let runs = ref 0 and gates = ref 0 and dispatching = ref 0 and observed = ref [] in
-    let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
-      incr runs;
-      Ok {|{"verdict":"pass"}|}
-    in
-    match
-      Cli_oneshot.walk_gated ~validate:Result.ok
-        ~on_failure:(fun failure -> observed := !observed @ [failure])
-        ~observe:(function
-          | Cli_oneshot.Dispatching _ -> incr dispatching
-          | Cli_oneshot.Raw_response _ -> ())
-        ~before_dispatch:(fun () -> incr gates; Error "the gate refused")
-        ~runner
-        ~base_dir:"/tmp"
-        ~cli_slots:[ "nope.not-configured"; official_client_runtime; "later.not-configured" ]
-        ~system_prompt:""
-        ~requirement
-        ~prompt:"Judge this."
-        ()
-    with
-    | Ok _ -> fail "a refused gate must not answer"
-    | Error (Cli_oneshot.Slots_exhausted _) -> fail "a gate refusal is not exhaustion"
-    | Error (Cli_oneshot.Stopped_before_dispatch { runtime_id; failures; stop }) ->
-      check string "the walk stops at the admitted slot" official_client_runtime runtime_id;
-      check string "the gate's own refusal is returned" "the gate refused" stop;
-      (match failures, !observed with
-       | ( [ Cli_oneshot.Unknown_runtime { runtime_id = returned_id } ]
-         , [ Cli_oneshot.Unknown_runtime { runtime_id = observed_id } ] ) ->
-         check string "the earlier failure is returned" "nope.not-configured" returned_id;
-         check string "the earlier failure was observed" "nope.not-configured" observed_id
-       | _ -> fail "only the failure before the stop is kept, and the stop is not a failure");
-      check int "the gate runs once, for the admitted slot" 1 !gates;
-      check int "no dispatch is observed" 0 !dispatching;
-      check int "the runner is not called" 0 !runs)
-;;
-
 let test_an_empty_walk_is_an_empty_error () =
   with_runtime (fun () ->
-    match
-      Cli_oneshot.walk ~validate:Result.ok ~on_failure:ignore
-        ~runner:unreachable_runner
-        ~base_dir:"/tmp"
-        ~cli_slots:[]
-        ~system_prompt:""
-        ~requirement
-        ~prompt:"Judge this."
-        ()
-    with
+    Eio_main.run @@ fun env ->
+    match walk ~runner:unreachable_runner ~env ~base_dir:"/tmp" [] with
     | Error [] -> ()
     | Ok _ | Error _ -> fail "no declared slots means an empty exhaustion")
 ;;
@@ -389,6 +380,7 @@ let quota_fixture ~claude_cli ~agy_cli ~codex_cli ~oauth_source =
 api-name = "claude-opus-5-5"
 max-context = 1000000
 [claude_code."claude-opus-5-5"]
+max-concurrent = 1
 [providers.agy]
 protocol = "acp"
 driver = "antigravity"
@@ -399,6 +391,7 @@ credentials = { type = "file", path = %S }
 api-name = "gemini-fixture"
 max-context = 128000
 [agy.gemini]
+max-concurrent = 1
 [providers.codex]
 protocol = "codex-app-server"
 command = %S
@@ -630,10 +623,7 @@ let calls marker =
     in read [])
 ;;
 
-let walk_real ~dir slots =
-  Cli_oneshot.walk ~validate:Result.ok ~on_failure:ignore ~base_dir:dir ~cli_slots:slots ~system_prompt:""
-    ~requirement ~prompt:"Judge this." ()
-;;
+let walk_real ~env ~dir slots = walk ~env ~base_dir:dir slots
 
 (* Claude Code, Codex and an ACP host all return what the model writes, so
    every official slot is told the Agent Core sentence. *)
@@ -661,19 +651,19 @@ let test_every_official_slot_keeps_the_agent_core_sentence () =
 ;;
 
 let test_real_quota_reorders_siblings_and_next_walk () =
-  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli:_ ~load_config:_ ~env:_ ->
+  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli:_ ~load_config:_ ~env ->
     let require_b = function
       | Ok (runtime_id, _) -> check string "other account answered" b runtime_id
       | Error failures -> failf "walk failed: %s"
           (String.concat "; " (List.map Cli_oneshot.failure_to_string failures))
     in
-    walk_real ~dir [a1; a2; b] |> require_b;
+    walk_real ~env ~dir [a1; a2; b] |> require_b;
     check (list string) "new rejection advances to B before sibling" ["A:claude-sonnet-5"; "B"] (calls marker);
     check bool "sibling shares observed quota" true
       (Runtime_quota_window.is_exhausted ~scope:(scope a2) ~now:(Time_compat.now ()));
-    walk_real ~dir [a1; a2; b] |> require_b;
+    walk_real ~env ~dir [a1; a2; b] |> require_b;
     check (list string) "next request begins with B" ["A:claude-sonnet-5"; "B"; "B"] (calls marker);
-    match walk_real ~dir [a1; a2] with
+    match walk_real ~env ~dir [a1; a2] with
     | Ok _ -> fail "both exhausted siblings must fail"
     | Error failures ->
       check int "exhausted candidates remain eligible" 2 (List.length failures);
@@ -681,7 +671,7 @@ let test_real_quota_reorders_siblings_and_next_walk () =
         ["A:claude-sonnet-5"; "B"; "B"; "A:claude-sonnet-5"; "A:claude-opus-5-5"] (calls marker);
       Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope:(scope b);
       write_file ~path:marker ~perm:0o600 "";
-      walk_real ~dir [a1; a2; b] |> require_b;
+      walk_real ~env ~dir [a1; a2; b] |> require_b;
       check (list string) "all scopes exhausted still try every declared candidate"
         ["A:claude-sonnet-5"; "A:claude-opus-5-5"; "B"] (calls marker);
       check bool "separate adapter success clears its observation" false
@@ -689,26 +679,26 @@ let test_real_quota_reorders_siblings_and_next_walk () =
 ;;
 
 let test_provider_reset_and_success_before_json_validation () =
-  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env:_ ->
+  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env ->
     let account = scope a1 in
     write_file ~path:claude_cli ~perm:0o700
       (claude_script ~marker ~body:("emit " ^ shell_quote
         {|{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"__SESSION__","uuid":"execution-error-result","result":"quota diagnostic words without a typed quota"}|}));
-    ignore (walk_real ~dir [a1]);
+    ignore (walk_real ~env ~dir [a1]);
     check bool "ordinary execution errors do not invent quota evidence" false
       (Runtime_quota_window.is_exhausted ~scope:account ~now:(Time_compat.now ()));
     (* Absolute reset, deliberately beyond the fixture's execution time. *)
     let resets_at = int_of_float (Time_compat.now ()) + 3600 in
     write_file ~path:claude_cli ~perm:0o700
       (claude_script ~marker ~body:(rejection ~resets_at ()));
-    ignore (walk_real ~dir [a1]);
+    ignore (walk_real ~env ~dir [a1]);
     check (option (float 0.0)) "provider absolute reset retained"
       (Some (float_of_int resets_at))
       (Runtime_quota_window.active_until ~scope:account ~now:(Time_compat.now ()));
     write_file ~path:claude_cli ~perm:0o700
       (claude_script ~marker ~body:(claude_answer "not JSON"));
     let calls_before = calls marker in
-    (match walk_real ~dir [a1] with
+    (match walk_real ~env ~dir [a1] with
      | Error [Cli_oneshot.Held { runtime_id; until }] ->
        check string "the slot inside the stated reset is held" a1 runtime_id;
        check (float 0.0) "until the reset the refusal stated" (float_of_int resets_at) until
@@ -726,7 +716,7 @@ let test_provider_reset_and_success_before_json_validation () =
       (Runtime_quota_window.is_exhausted ~scope:account ~now:(Time_compat.now ()));
     Runtime_quota_window.reset_for_testing ();
     Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope:account;
-    (match walk_real ~dir [a1] with
+    (match walk_real ~env ~dir [a1] with
      | Error [Cli_oneshot.Invalid_json_output _] -> ()
      | _ -> fail "transport success must still fail strict domain JSON parsing");
     check bool "transport success clears observation despite invalid JSON" false
@@ -738,11 +728,11 @@ let test_provider_reset_and_success_before_json_validation () =
    sibling is called. With a refusal that states no reset the sibling is still
    called (test_real_quota_reorders_siblings_and_next_walk). *)
 let test_a_stated_reset_holds_the_sibling_before_its_dispatch () =
-  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env:_ ->
+  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env ->
     let resets_at = int_of_float (Time_compat.now ()) + 3600 in
     write_file ~path:claude_cli ~perm:0o700
       (claude_script ~marker ~body:(rejection ~resets_at ()));
-    match walk_real ~dir [a1; a2] with
+    match walk_real ~env ~dir [a1; a2] with
     | Error [Cli_oneshot.Execution_failed {runtime_id = first; _};
              Cli_oneshot.Held {runtime_id = second; until}] ->
       check string "the first slot was called" a1 first;
@@ -760,7 +750,7 @@ let test_a_stated_reset_holds_the_sibling_before_its_dispatch () =
    the account was not exhausted after the refusal, and the second walk
    began with C again. *)
 let test_codex_usage_limit_is_read_by_the_next_walk () =
-  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli:_ ~load_config:_ ~env:_ ->
+  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli:_ ~load_config:_ ~env ->
     let codex_cli = path "codex" in
     let account = scope c in
     let require_b = function
@@ -770,7 +760,7 @@ let test_codex_usage_limit_is_read_by_the_next_walk () =
     in
     write_file ~path:codex_cli ~perm:0o700
       (codex_script ~marker ~terminal:codex_turn_failed);
-    (match walk_real ~dir [c] with
+    (match walk_real ~env ~dir [c] with
      | Error [Cli_oneshot.Execution_failed { runtime_id; _ }] ->
        check string "the Codex slot failed" c runtime_id
      | Ok _ | Error _ -> fail "a failed Codex turn must fail its only slot");
@@ -779,14 +769,14 @@ let test_codex_usage_limit_is_read_by_the_next_walk () =
     write_file ~path:codex_cli ~perm:0o700
       (codex_script ~marker ~terminal:codex_usage_limit);
     write_file ~path:marker ~perm:0o600 "";
-    walk_real ~dir [c; b] |> require_b;
+    walk_real ~env ~dir [c; b] |> require_b;
     check (list string) "the spent account was asked, then the next slot" ["C"; "B"]
       (calls marker);
     check bool "the usage-limit refusal is recorded for the Codex account" true
       (Runtime_quota_window.is_exhausted ~scope:account ~now:(Time_compat.now ()));
     check (option (float 0.0)) "the refusal states no typed reset, so none is invented" None
       (Runtime_quota_window.active_until ~scope:account ~now:(Time_compat.now ()));
-    walk_real ~dir [c; b] |> require_b;
+    walk_real ~env ~dir [c; b] |> require_b;
     check (list string) "the next walk begins with the account that can answer"
       ["C"; "B"; "B"] (calls marker))
 ;;
@@ -833,7 +823,6 @@ let codex_error_terminal info =
 
 let test_official_client_is_the_only_standing_writer () =
   with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli:_ ~load_config:_ ~env ->
-    let module Slots = Masc.Exact_lane_slots in
     let runtime = runtime_exn c in
     let proceed _ = Ok () in
     ignore (Slots.walk
@@ -877,24 +866,29 @@ let test_acp_final_usage_sees_the_answer_once () =
 ;;
 
 let test_preseeded_rate_dispatches_other_cli_candidate () =
-  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli:_ ~load_config:_ ~env:_ ->
+  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli:_ ~load_config:_ ~env ->
     let original = runtime_exn a1 in
     Runtime_candidate_backpressure.note_rate_limit
       ~candidate:original.candidate_backpressure ~retry_after:(Some 3600.);
-    (match walk_real ~dir [a1; b] with
+    (match walk_real ~env ~dir [a1; b] with
      | Ok (id, _) -> check string "unrested actual adapter dispatched first" b id
      | Error _ -> fail "unrested adapter must answer");
     check (list string) "A never dispatched" ["B"] (calls marker);
     check bool "B answer does not clear A" true (Option.is_some (candidate_state original));
-    let split = Cli_oneshot.order_slots [a1; "missing.runtime"; b] in
-    check (list string) "unknown declared identity survives ordering and is never held"
-      ["missing.runtime"; b] split.Runtime_candidate_standing.walk;
-    check (list string) "the slot inside its provider's Retry-After is held"
-      [a1] (List.map fst split.Runtime_candidate_standing.held))
+    match walk_slots ~env ~base_dir:dir [a1; "missing.runtime"; b] with
+    | Some (id, _), [ Cli_oneshot.Held { runtime_id = held; until = _ };
+                      Cli_oneshot.Unknown_runtime { runtime_id = unknown } ] ->
+      check string "the unrested slot answered" b id;
+      check string "the slot inside its provider's Retry-After is held" a1 held;
+      check string "an unknown declared identity is called and never held" "missing.runtime"
+        unknown;
+      check (list string) "A is still never dispatched" ["B"; "B"] (calls marker)
+    | Some _, _ | None, _ ->
+      fail "the held slot must be passed and the unknown one called before B answers")
 ;;
 
 let test_real_rate_is_candidate_only_across_walks () =
-  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli:_ ~load_config:_ ~env:_ ->
+  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli:_ ~load_config:_ ~env ->
     let runtime = runtime_exn c in
     let codex_cli = path "codex" in
     write_file ~path:codex_cli ~perm:0o700
@@ -902,24 +896,24 @@ let test_real_rate_is_candidate_only_across_walks () =
     let require_b = function
       | Ok (id, _) -> check string "other candidate answered" b id
       | Error _ -> fail "other candidate must answer" in
-    walk_real ~dir [c; b] |> require_b;
+    walk_real ~env ~dir [c; b] |> require_b;
     (match candidate_state runtime with
      | Some {Runtime_candidate_backpressure.rate_limit=Some _; failed_attempt=None} -> ()
      | Some _ | None -> fail "typed rate must record candidate rate only");
     check bool "coarse rate does not exhaust shared account" false
       (Runtime_quota_window.is_exhausted ~scope:(scope c) ~now:(Time_compat.now ()));
-    walk_real ~dir [c; b] |> require_b;
+    walk_real ~env ~dir [c; b] |> require_b;
     check (list string) "a separate walk sees actual adapter refusal" ["C"; "B"; "B"] (calls marker);
     Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:runtime.candidate_backpressure;
     write_file ~path:codex_cli ~perm:0o700
       (codex_script ~marker ~terminal:(codex_error_terminal "serverOverloaded"));
-    ignore (walk_real ~dir [c]);
+    ignore (walk_real ~env ~dir [c]);
     check bool "overload creates no ownerless failure or rate" true
       (Option.is_none (candidate_state runtime));
     let recorder = Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"existing-walk" in
     Runtime_candidate_backpressure.note_failed_attempt ~candidate:runtime.candidate_backpressure
       ~failure:Runtime_candidate_backpressure.Network_transient ~recorded_by:recorder;
-    ignore (walk_real ~dir [c]);
+    ignore (walk_real ~env ~dir [c]);
     match candidate_state runtime with
     | Some {Runtime_candidate_backpressure.rate_limit=None;
             failed_attempt=Some (Runtime_candidate_backpressure.Failed_attempt {recorded_by; _})} ->
@@ -985,10 +979,10 @@ let seed_claude_answer ~claude_cli ~marker original =
 ;;
 
 let test_success_observation_precedes_json () =
-  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env:_ ->
+  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env ->
     let original = runtime_exn a1 in
     seed_claude_answer ~claude_cli ~marker original;
-    (match walk_real ~dir [a1] with
+    (match walk_real ~env ~dir [a1] with
      | Error [Cli_oneshot.Invalid_json_output _] -> ()
      | Ok _ | Error _ -> fail "actual answer must reach strict JSON rejection");
     check bool "transport answer clears candidate despite JSON rejection" true
@@ -1003,7 +997,7 @@ let mark_at_eof ~finished script =
 ;;
 
 let test_codex_refusal_before_reap () =
-  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli:_ ~load_config:_ ~env:_ ->
+  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli:_ ~load_config:_ ~env ->
     let finished = path "codex-closed" in
     let observed = ref [] in
     write_file ~path:(path "codex") ~perm:0o700
@@ -1013,7 +1007,7 @@ let test_codex_refusal_before_reap () =
     Fun.protect ~finally:(fun () -> Pressure.install_rest_observer ignore) (fun () ->
       Pressure.install_rest_observer (fun () ->
         observed := Sys.file_exists finished :: !observed);
-      (match walk_real ~dir [c] with
+      (match walk_real ~env ~dir [c] with
        | Error [Cli_oneshot.Execution_failed _] -> ()
        | _ -> fail "the only candidate refused"));
     check bool "Codex reached EOF" true (Sys.file_exists finished);
@@ -1111,7 +1105,7 @@ let test_catalog_reload_does_not_move_inflight_quota () =
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () ->
       Eio.Fiber.both
         (fun () ->
-          match walk_real ~dir [a1] with
+          match walk_real ~env ~dir [a1] with
           | Error [Cli_oneshot.Execution_failed _] -> ()
           | _ -> fail "in-flight adapter must report its quota rejection")
         (fun () ->
@@ -1220,21 +1214,13 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
        (Masc.Fusion_official_client.For_testing.acp_standing_of_error ~now
           (Runtime_acp_client.Message_over_client_limit over)));
   with_runtime (fun () ->
+    Eio_main.run @@ fun env ->
     let calls = ref 0 in
     let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
       incr calls;
       Error acp_over
     in
-    match
-      Cli_oneshot.walk ~validate:Result.ok ~on_failure:ignore
-        ~runner
-        ~base_dir:"/tmp"
-        ~cli_slots:[ official_client_runtime; "nope.not-configured" ]
-        ~system_prompt:""
-        ~requirement
-        ~prompt:"Judge this."
-        ()
-    with
+    match walk ~runner ~env ~base_dir:"/tmp" [ official_client_runtime; "nope.not-configured" ] with
     | Ok _ -> fail "a refused message produced an answer"
     | Error
         [ Cli_oneshot.Execution_failed { runtime_id; cause }
@@ -1407,10 +1393,6 @@ let () =
             "walk exhaustion returns every failure"
             `Quick
             test_walk_exhaustion_returns_every_failure
-        ; test_case
-            "a gate refusal stops the walk before the runner"
-            `Quick
-            test_a_gate_refusal_stops_the_walk_before_the_runner
         ; test_case
             "an empty walk is an empty error"
             `Quick

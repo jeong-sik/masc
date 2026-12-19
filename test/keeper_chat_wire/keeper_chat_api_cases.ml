@@ -70,6 +70,7 @@ let history_pages config attachment =
   write_rows keeper_name rows;
   let page ?max_total name cursor =
     Server_dashboard_http_keeper_chat_history.keeper_chat_history_page_json
+      ~broadcasts:Server_dashboard_http_keeper_chat_history.Broadcasts_shown
       ?max_total config name ~cursor
     |> Result.map_error Keeper_chat_history_page.error_to_string
     |> or_fail

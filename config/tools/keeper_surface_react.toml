@@ -6,9 +6,9 @@ alongside a written answer. Reacting leaves the turn open. MASC tries to \
 mark queued messages with 👀. If the same bot already added 👀, use another \
 emoji for a visible response. On Discord, use a channel bound to this \
 Keeper or a thread under one. The bot needs Read Message History and, for \
-the first use of an emoji on that message, Add Reactions. On Slack, use a \
-bound channel, the DM this turn came from, or any channel or DM this \
-Keeper's Slack app belongs to by ID. The app needs reactions:write. A \
+the first use of an emoji on that message, Add Reactions. On Slack, use any \
+channel or DM this Keeper's own Slack app belongs to, by ID. The app needs \
+reactions:write. A \
 reaction the app already added counts as done."""
 
 [[params]]

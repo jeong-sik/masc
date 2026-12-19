@@ -3,7 +3,7 @@
  *
  * Manages:
  * - Collapsible 6-trunk rail preference (`[b]`, 208px ↔ 56px, auto-collapsing at <=1440px when Drawer opens)
- * - Viewport breakpoints (`<768px` mobile, `<=1440px` compact desktop)
+ * - Viewport breakpoints (the phone layout, `<=1440px` compact desktop)
  * - Single Read-Only `QuickPeekDrawer` overlay host (`inspect | queue_context | incidents`)
  * - Lazy Command Palette open/requested state (`⌘K`)
  * - Channel 1 Fast-Path Pending Tool Approvals & Keeper Asks (capability-gated!)
@@ -217,6 +217,15 @@ function readViewportWidth(): number {
   return typeof window === 'undefined' ? 1440 : window.innerWidth
 }
 
+// The screen's short side does not turn with the phone, and an on-screen keyboard
+// or a short window does not change it. A browser that reports no screen size (0,
+// as jsdom and some embedded views do) gives null: unknown, so the width decides.
+function readScreenShortSide(): number | null {
+  if (typeof window === 'undefined') return null
+  const short = Math.min(window.screen.width, window.screen.height)
+  return Number.isFinite(short) && short > 0 ? short : null
+}
+
 function readInitialRailExpanded(): boolean {
   if (typeof window === 'undefined') return true
   try {
@@ -228,7 +237,15 @@ function readInitialRailExpanded(): boolean {
 }
 
 export const viewportWidth = signal<number>(readViewportWidth())
-export const isMobileViewport = computed<boolean>(() => viewportWidth.value < 768)
+export const screenShortSide = signal<number | null>(readScreenShortSide())
+// The phone layout: a window narrower than a tablet, or a phone's screen held either
+// way (an iPhone on its side is 926×428; a tablet's short side is 744 or more). A page
+// zoomed so far that the screen's short side counts 500 CSS px or less gets it too. The
+// shell marks it as data-mobile, and phone CSS reads that mark, not a width of its own.
+export const isMobileViewport = computed<boolean>(() => {
+  const short = screenShortSide.value
+  return viewportWidth.value < 768 || (short !== null && short <= 500)
+})
 export const isCompactDesktop = computed<boolean>(() => viewportWidth.value <= 1440)
 
 export const railPreferredExpanded = signal<boolean>(readInitialRailExpanded())
@@ -328,7 +345,11 @@ export function toggleCommandPalette(): void {
 export function installViewportListener(): () => void {
   if (typeof window === 'undefined') return () => {}
   const onResize = () => {
-    viewportWidth.value = window.innerWidth
+    batch(() => {
+      viewportWidth.value = window.innerWidth
+      // A window moved to another display takes that display's screen.
+      screenShortSide.value = readScreenShortSide()
+    })
   }
   onResize()
   window.addEventListener('resize', onResize, { passive: true })
@@ -1875,6 +1896,7 @@ export function resetShellStateForTests(): void {
   }
   batch(() => {
     viewportWidth.value = 1440
+    screenShortSide.value = null
     railPreferredExpanded.value = true
     activeOverlay.value = null
     commandPaletteOpen.value = false

@@ -59,7 +59,7 @@ val classify_runtime_key_reload_scope :
     [Target_runtime] patch commit ([slack.enabled], [slack.trigger_policy],
     [discord.trigger_policy]), and {!Restart_required} otherwise (including
     process-lifetime bind/port/storage/pool/TLS settings and non-reloaded
-    sections such as [sandbox.*], [exec.ssh.*], [slack.poll_*], [voice.*],
+    sections such as [sandbox.*], [exec.ssh.*], [voice.*],
     [turn.*], [memory.*], and [board.*]). *)
 
 val is_secret_key : string -> bool

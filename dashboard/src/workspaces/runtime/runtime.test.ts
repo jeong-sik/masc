@@ -1666,6 +1666,60 @@ describe('workspaces/runtime', () => {
     }
   })
 
+  it('offers binding rows and a bind button only to connectors that keep rows, never to Slack', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorsEnvelope([
+            {
+              connector_id: 'slack', display_name: 'Slack', channel: 'slack',
+              status: 'connected', connected: true, error: '', enabled: true,
+              config_state: { state: 'enabled' }, gateway_state: 'connected', trigger_policy: 'mention_or_thread',
+              slack_apps: {
+                apps: [{
+                  keeper_name: 'luna', phase: 'open', connected: true, gateway_state: 'connected',
+                  bot_user_id: 'ULUNA', bot_name: null, workspace_id: 'T1', workspace_name: null,
+                  error: null, granted_scopes: null,
+                }],
+                stray_files: [],
+                folder_error: null,
+              },
+            },
+            {
+              connector_id: 'telegram', display_name: 'Telegram', channel: 'telegram',
+              status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
+              configured_bindings: [{ channel_id: '-100', keeper_name: 'luna' }],
+            },
+          ]),
+        )
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const connectors = await vi.waitFor(() => {
+      const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Gate 커넥터')
+      expect(button).toBeDefined()
+      return button!
+    })
+    await act(() => connectors.click())
+    const card = (name: string) => Array.from(container.querySelectorAll('article'))
+      .find((article) => article.querySelector('h3')?.textContent?.startsWith(name))
+    await vi.waitFor(() => {
+      expect(card('Slack')).toBeDefined()
+      expect(card('Telegram')).toBeDefined()
+    })
+    const buttons = (name: string) => Array.from(card(name)?.querySelectorAll('button') ?? []).map((b) => b.textContent?.trim())
+    const bindingButtons = (name: string) => buttons(name).filter((label) => label === 'Unbind' || label?.includes('바인딩'))
+    expect(bindingButtons('Telegram')).toEqual(['Unbind', '+ 채널 바인딩'])
+    expect(bindingButtons('Slack')).toEqual([])
+    expect(card('Slack')?.querySelectorAll('[data-testid="slack-app-row"]')).toHaveLength(1)
+  })
+
   it('aborts the outstanding target page when the binding scope changes', async () => {
     const nameReads: Array<{ readonly connector: string; readonly scope: string; readonly afterId: string | null }> = []
     let finishChannelPage = () => {}

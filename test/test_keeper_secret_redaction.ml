@@ -183,6 +183,23 @@ let test_snapshot_redacts_every_slack_app_file () =
   not_contains "bot token hidden" redacted bot_token;
   not_contains "a refused file's token hidden" redacted broken_token
 
+(* No code reads this file, but a server that ran a shared Slack app still
+   has it on disk with live tokens. *)
+let test_snapshot_redacts_a_left_shared_slack_token_file () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let app_token = "xapp-1-A0LEFT-1234567890" in
+  let bot_token = "xoxb-left-behind" in
+  write_file
+    (Filename.concat
+       (Common.connector_state_dir_of_base ~base_path:base Common.Connector_slack)
+       "shared_credentials.toml")
+    (Printf.sprintf "app_token = \"%s\"\nbot_token = \"%s\"\n" app_token bot_token);
+  let redaction = R.snapshot ~base_path:base ~keeper_name:"any-keeper" in
+  let redacted = R.redact_text redaction (app_token ^ " " ^ bot_token) in
+  not_contains "app-level token hidden" redacted app_token;
+  not_contains "bot token hidden" redacted bot_token
+
 let test_snapshot_redacts_remote_token_without_projecting_it () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -1450,6 +1467,8 @@ let () =
     [ ("thinking replacement",[Alcotest.test_case "split secret" `Quick test_thinking_snapshot_keeps_split_secret_private]); ( "snapshot",
         [ Alcotest.test_case "redacts every Slack app file" `Quick
             test_snapshot_redacts_every_slack_app_file;
+          Alcotest.test_case "a shared Slack token file left on disk is masked" `Quick
+            test_snapshot_redacts_a_left_shared_slack_token_file;
           Alcotest.test_case "redacts env and file exact values" `Quick
             test_snapshot_redacts_env_and_file_values;
           Alcotest.test_case "masks the value projection delivers" `Quick

@@ -39,7 +39,7 @@ val output_to_json : output -> Yojson.Safe.t
 val observation :
   scopes:(string -> Operator_quiz_parts.History_scope.t option) -> zone:Iana_zone.t -> now:float -> ?export:export ->
   Session.t list -> (output, [> error ]) result
-(** The rows of one observation, in [quiz_projection.py]'s order: sessions,
+(** The rows of one observation, in the 0.6.x Python worker's order: sessions,
     questions, topics, items, scorecard, review and last the
     [quiz/measures] row. [scopes] gives each session's history scope by its
     id. Items and topics come from answered sessions only: a question still

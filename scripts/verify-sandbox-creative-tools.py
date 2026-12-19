@@ -42,6 +42,21 @@ cairosvg.svg2png(bytestring=svg.encode(), write_to=str(out / "diagram.png"))
 with Image.open(out / "diagram.png") as im:
     im.load()
     assert im.size == (640, 360)
+
+
+def identify(name):
+    return run("identify", "-format", "%m %wx%h", str(out / name)).strip()
+
+
+# ImageMagick reads the SVG through rsvg-convert, then moves the card between
+# the raster formats a Keeper attaches to a chat post or uploads to a design
+# service.
+run("convert", str(out / "diagram.svg"), str(out / "diagram-im.png"))
+assert identify("diagram-im.png") == "PNG 640x360"
+run("convert", str(out / "card.png"), "-quality", "80", str(out / "card.webp"))
+assert identify("card.webp") == "WEBP 640x360"
+run("convert", str(out / "card.webp"), "-resize", "320x180", str(out / "card-small.jpg"))
+assert identify("card-small.jpg") == "JPEG 320x180"
 pdfmetrics.registerFont(TTFont("Korean", font_path))
 pdf = canvas.Canvas(str(out / "guide.pdf"))
 pdf.setFont("Korean", 24)

@@ -39,7 +39,8 @@ type reads =
   { channel :
       channel_id:string -> (Slack_rest_client.conversation_info_ok, string) result
       (** Asked only when the event does not say what kind of conversation
-          it is in: the shared app finds a direct message's Keeper by that. *)
+          it is in: a reaction in a direct message is answered there as a
+          direct message. *)
   ; message :
       channel_id:string ->
       ts:string ->
@@ -47,5 +48,6 @@ type reads =
   }
 
 val read_deadline_sec : float
-(** For everything read from Slack for one reaction. It comes before the
-    acknowledgement, which Slack waits 3 seconds for. *)
+(** For each read from Slack made before an event is acknowledged: a
+    reaction's reads, a writer's workspace, a channel's name. Slack waits 3
+    seconds for the acknowledgement. *)

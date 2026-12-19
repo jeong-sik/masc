@@ -392,8 +392,9 @@ val parse_users_info_response :
 (** Classifies a [users.info] response. Non-2xx HTTP status is
     [Http_status]; 2xx Slack [ok=false] is [Slack_api]. *)
 
-(** One message from [conversations.history]. The fields the slack-lane poll
-    fiber filters on are typed; text carries the body as Slack rendered it. *)
+(** One message from [conversations.history] or [conversations.replies]. Who
+    wrote it and where it sits are typed; text carries the body as Slack
+    rendered it. *)
 type history_message = {
   ts : string;
   user_id : string option;   (** Absent when the author is an app/bot. *)
@@ -415,43 +416,15 @@ type 'message messages_page = {
   next_cursor : string option;      (** [response_metadata.next_cursor]. *)
 }
 
-type conversations_history_ok = history_message messages_page
-
-val conversations_history :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  token:string ->
-  channel_id:string ->
-  ?oldest:string ->
-  ?latest:string ->
-  ?limit:int ->
-  ?cursor:string ->
-  unit ->
-  (conversations_history_ok, error) result
-(** [conversations.history] for one channel after [oldest] and before
-    [latest] (both exclusive message timestamps). Needs [channels:history] (public) or [groups:history]
-    (private) on the token; a missing scope surfaces as [Slack_api], not a
-    crash. One page per call. Pagination belongs to the caller, using
-    [next_cursor] or the final message timestamp as the next [latest]. *)
-
 val build_conversations_history_request :
   token:string ->
   channel_id:string ->
-  ?oldest:string ->
-  ?latest:string ->
   ?limit:int ->
   ?cursor:string ->
   unit ->
   string * (string * string) list * string
 (** Pure request builder for [conversations.history], exposed for unit
     tests. *)
-
-val parse_conversations_history_response :
-  status:int -> body:string -> (conversations_history_ok, error) result
-(** Classifies a [conversations.history] response. Non-2xx HTTP status is
-    [Http_status]; 2xx Slack [ok=false] is [Slack_api]; a message entry
-    without [ts] is [Other] — Slack keys messages by [ts], so its absence is
-    a broken page, not a skippable entry. *)
 
 (** {1 conversations.replies}
 
@@ -493,10 +466,12 @@ val build_conversations_replies_request :
 
 val parse_conversations_replies_response :
   status:int -> body:string -> (conversations_replies_ok, error) result
-(** Classifies a [conversations.replies] response like
-    {!parse_conversations_history_response}. A 2xx [ok=false] is [Slack_api]
-    carrying Slack's own error code, such as [thread_not_found] or
-    [not_in_channel]. *)
+(** Classifies a [conversations.replies] response. Non-2xx HTTP status is
+    [Http_status]. A 2xx [ok=false] is [Slack_api] carrying Slack's own error
+    code, such as [thread_not_found] or [not_in_channel]. A page without a
+    boolean [ok], a message without [ts] or a continuation that is not a
+    usable cursor is [Other]: Slack keys messages by [ts], so a missing one is
+    a broken page, not a skippable entry. *)
 
 val conversations_replies :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -513,13 +488,13 @@ val conversations_replies :
 
 (** {1 A channel read for a Keeper}
 
-    [conversations.history] again, read when a Keeper asks for a channel's
+    [conversations.history], read when a Keeper asks for a channel's
     recent messages: newest first, each message with its files and
     reactions as {!conversations_replies} gives them. Slack leaves a
     thread's replies out of the channel's history, except one also sent to
     the channel; a message whose [thread_ts] is its own [ts] opens a thread.
     The page continues only by [next_cursor], read strictly as a thread's
-    is, and the poller's time window is not used. *)
+    is. *)
 
 type channel_messages_ok = thread_message messages_page
 

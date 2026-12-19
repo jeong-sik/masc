@@ -2,9 +2,9 @@
 
     Decision layer behind the [keeper_surface_post] tool: resolve which
     lane a post goes to, purely from the requested surface label, the
-    optional channel id, the typed continuation channel, and the keeper's
-    current Discord/Slack bindings.
-    Posting to a surface the keeper is not bound to is an error, not a
+    optional channel id, the typed continuation channel, the keeper's
+    current Discord bindings, and whether its own Slack app is open.
+    Posting to a surface the keeper cannot reach is an error, not a
     no-op. All transport I/O stays in the runtime
     handler. *)
 
@@ -22,7 +22,8 @@ type post_target =
       ; thread_ts : string option
       ; blocks : rich_block list option
       }
-      (** Post to a bound Slack channel. [thread_ts] carries the explicit
+      (** Post to a Slack channel or DM through the Keeper's own app.
+          [thread_ts] carries the explicit
           thread requested by the tool call, else the continuation thread
           coordinate when the post lands on the continuation's own channel,
           so a threaded question is answered in its thread instead of the
@@ -31,18 +32,6 @@ type post_target =
 
 val discord_label : string
 val slack_label : string
-
-val slack_direct_messages_turn : Keeper_continuation_channel.t option -> bool
-(** Whether a workspace's direct-messages row routed this turn: only such a
-    turn needs the direct-messages rows read. *)
-
-val slack_turn_direct_message :
-  bound_slack_direct_messages:string list ->
-  Keeper_continuation_channel.t option ->
-  string option
-(** The DM this turn came from, while one of [bound_slack_direct_messages]
-    (the workspaces whose direct-messages row names the Keeper) is the
-    workspace that routed it. RFC a-slack-app-is-one-keepers-agent §3.1. *)
 
 val valid_slack_channel_id : string -> bool
 (** Whether a trimmed string has Slack's conversation-id shape ([C…], [D…],
@@ -208,9 +197,7 @@ val resolve_target :
   ?discord_thread_parent:(string -> string option) ->
   ?discord_server_covers:(string -> bool) ->
   ?bound_discord_channels:string list ->
-  ?bound_slack_channels:string list ->
-  ?bound_slack_direct_messages:string list ->
-  ?slack_reach:Channel_gate_slack_state.reach ->
+  slack_reach:Channel_gate_slack_state.reach ->
   unit ->
   (post_target, string) result
 (** Deterministic lane resolution:
@@ -228,16 +215,14 @@ val resolve_target :
       says whether a channel is in that server. Such a channel is accepted like
       a bound one, but a server names no default target: without [channel_id]
       and a continuation the post is refused.
-    - ["slack"] → same semantics against [bound_slack_channels]. An explicit
-      [requested_thread_ts] wins and travels with any bound channel. Otherwise
-      a typed Slack continuation supplies its [thread_ts], which travels with
-      the target only when the post lands on the continuation's own channel.
-      A continuation for another connector never supplies an id.
-      [bound_slack_direct_messages] are the workspaces whose direct-messages
-      row names the Keeper. A Slack continuation from a DM
-      ([direct_messages_team_id]) makes its own DM a target too while that
-      workspace's row names the Keeper. No other DM
-      is reachable: a person's DM is never named by id here.
+    - ["slack"] → through the Keeper's own app ([slack_reach]), the given
+      [channel_id], else the typed Slack continuation's channel or DM. The
+      id must have Slack's conversation-id shape; a name is refused. A
+      Keeper that does not reach Slack is refused with the reason. An
+      explicit [requested_thread_ts] wins. Otherwise a typed Slack
+      continuation supplies its [thread_ts], which travels with the target
+      only when the post lands on the continuation's own channel. A
+      continuation for another connector never supplies an id.
     - Telegram/iMessage require [native_reply] resolved from the original
       continuation and freshly authorized binding. Explicit channel IDs may
       only repeat that origin. Other labels are rejected. *)

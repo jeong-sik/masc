@@ -68,7 +68,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-1) var(--sp-3);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-sm);
 }
@@ -133,4 +133,38 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
+}
+
+/* A lane is one line until opened: a deployment declares dozens. */
+.set-route-lane-fold > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.set-route-lane-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.set-route-chevron {
+  flex: none;
+  color: var(--fg-3);
+  transition: transform var(--t-fast) var(--ease);
+}
+
+.set-route-lane-fold[open] > summary {
+  margin-bottom: var(--sp-1);
+}
+
+.set-route-lane-fold[open] .set-route-chevron {
+  transform: rotate(90deg);
+}
+
+/* A long value (a credential file path) stays on one line in the summary;
+   the full text is its title and the field's own page. */
+.set-summary .set-change-values > .mono {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

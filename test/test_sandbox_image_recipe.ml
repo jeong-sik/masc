@@ -41,6 +41,13 @@ let test_recipe_installs_gh () = assert_installs "gh"
    read the workspace back. Without it the probe exits 127. *)
 let test_recipe_installs_python3 () = assert_installs "python3"
 
+(* A Keeper converts an image with `convert`, and attaches it to a chat post
+   only after an SVG has become a raster. On Debian bookworm ImageMagick reads
+   an SVG only when rsvg-convert is installed. *)
+let test_recipe_installs_imagemagick () = assert_installs "imagemagick"
+
+let test_recipe_installs_librsvg2_bin () = assert_installs "librsvg2-bin"
+
 (* The container runs as the host operator's uid, which the image has no entry
    for. Without a writable HOME a login shell and git both land nowhere. *)
 let test_recipe_gives_an_arbitrary_uid_a_home () =
@@ -98,6 +105,8 @@ let () =
         ; test_case "installs git" `Quick test_recipe_installs_git
         ; test_case "installs gh" `Quick test_recipe_installs_gh
         ; test_case "installs python3" `Quick test_recipe_installs_python3
+        ; test_case "installs imagemagick" `Quick test_recipe_installs_imagemagick
+        ; test_case "installs librsvg2-bin" `Quick test_recipe_installs_librsvg2_bin
         ; test_case "gives an arbitrary uid a home" `Quick
             test_recipe_gives_an_arbitrary_uid_a_home
         ; test_case "needs no build context" `Quick test_recipe_needs_no_build_context

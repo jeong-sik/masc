@@ -72,7 +72,8 @@ let connector_picker_selection (m : Model.t) =
         let known =
           Observed.to_option m.runtime.connectors
           |> Option.fold ~none:false ~some:(List.exists (fun (row : Wire_runtime.connector_row) ->
-                 String.equal row.connector_id connector))
+                 String.equal row.connector_id connector
+                 && Runtime_store.keeps_binding_rows row))
         in
         if known then
           Option.map (fun scope -> connector, scope) (Model.connector_form_names_scope modal)

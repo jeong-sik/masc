@@ -479,9 +479,9 @@ let open_harness_overrule_for_selected ~verdict ~now (m : Model.t) =
 let open_connector_form_populated (m : Model.t) =
   let connector_default =
     match Runtime_store.selected_connector m.runtime with
-    | Some c -> c.connector_id
-    | None -> (
-        match Runtime_store.filtered_connectors m.runtime with
+    | Some c when Runtime_store.keeps_binding_rows c -> c.connector_id
+    | Some _ | None -> (
+        match Runtime_store.bindable_connectors m.runtime with
         | c :: _ -> c.connector_id
         | [] -> "")
   in

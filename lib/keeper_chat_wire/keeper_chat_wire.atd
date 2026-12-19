@@ -410,12 +410,16 @@ type keeper_chat_history_row = {
 }
 
 (* schema is "masc.keeper_chat_history.page.v2". A terminal page writes
-   next_cursor explicitly as null. A continuation is opaque to clients. *)
+   next_cursor explicitly as null. A continuation is opaque to clients.
+   omitted_broadcasts is present only when the request asked for
+   broadcasts=hidden: the fleet broadcasts naming no Keeper that the page
+   left out. *)
 type keeper_chat_history_page = {
   schema : string;
   messages : keeper_chat_history_row list;
   has_more : bool;
   next_cursor : string nullable;
+  ?omitted_broadcasts : int option;
 }
 
 (* When present, kind is "interactive". The two target keys are required

@@ -21,7 +21,7 @@ import { ShellIcon } from '../../shell/icons'
 import { pushShellToast } from '../../shell/shell-state'
 import { ScheduleActionDialog, scheduleDialogTrigger, useScheduleReturnFocus, type ScheduleDialog } from './schedule-editor'
 import {
-  loadSchedulePage, schedulePageKey, scheduleReadTopics, SCHEDULE_READ_TTL_MS,
+  loadSchedulePage, schedulePageKey, scheduleReadTopics, SCHEDULE_READ_TTL_MS, SCHEDULE_READS,
 } from './schedule-read'
 import { scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule } from './schedule-write'
 import {
@@ -171,7 +171,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     void loadScheduleDetail('mount')
   }, [loadScheduleDetail, epoch, canReadMember, lateWrite])
 
-  useWorkRefresh(scheduleReadTopics, () => {
+  useWorkRefresh(SCHEDULE_READS, () => {
     void loadSchedules('sse')
     void loadScheduleDetail('sse')
   })

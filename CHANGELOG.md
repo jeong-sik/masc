@@ -1,5 +1,366 @@
 ## [Unreleased]
 
+## [0.87.0] - 2026-12-19
+
+### Upgrade notes
+
+- `keeper-forks.toml` is no longer read. Every active operator Keeper
+  whose model can run isolated work now forks while busy, on every
+  connected channel and every station output that gives it radio tools.
+  A Keeper that was left out of the file or set to `slots = 0` forks too.
+  To stop one Keeper's thought forks, set `[tools] deny = ["keeper_fork"]`
+  in its Keeper TOML. Delete `keeper-forks.toml` once forks run; an older
+  build reads it again after a rollback (#60619).
+- A dashboard tab opened before the upgrade cannot read the Fork card.
+  Reload it (#60619).
+- A declaration with `package = "hitl-auto-judge"` is now refused when the
+  declarations load, with the list of packages this server carries. Remove
+  that declaration or point it at a manifest with `manifest_path` before
+  upgrading (#60682).
+- The webhook Add-on now runs on `masc-addon-worker`. A declaration that
+  points `manifest_path` at a copied Python webhook package keeps running
+  that copy. To move to the OCaml worker, replace that line with
+  `package = "webhook"` and run `masc carried-addon-setup --declared`; to go
+  back, restore the old line (#60695).
+- The camera Add-on now runs on `masc-addon-worker`. A declaration that
+  points `manifest_path` at a copied Python camera package keeps running that
+  copy. On the default port without signed reports, replace that line with
+  `package = "camera"` and run `masc carried-addon-setup --declared`. With
+  another port or signed reports, copy `addons/camera/lane.toml` and set the
+  first word of its `command` to the absolute path of `masc-addon-worker`
+  (see `addons/camera/README.md`). To go back, restore the old line (#60705).
+- Reload dashboard tabs and update the TUI. A client built before this
+  release does not know the new `shell` notice. On each one it reads every
+  read it follows again, and the TUI also lists the name once among its
+  incidents (#60748).
+
+### Known issues
+
+- #49684 (owner stop exceeding 3 seconds at server shutdown), #57004 (pool
+  stalling about 200 seconds right after a restart) and #57721 (GitHub reads
+  tied to the Keeper login) were closed on the merged code fixes alone. No
+  production measurement or `runtime.toml` change confirmed them before this
+  release.
+- Fourteen verification requests submitted between 12-13 and 12-17 were still
+  waiting for a verdict at the cut; newer submissions are judged again. They
+  and four verifier-queue improvements are tracked in #60719.
+
+### Fresh state required
+
+- The `trpg-table` Add-on's ruleset now holds `tracks` and `option`, and its
+  reader refuses a ruleset without them. A campaign log
+  `<state>/trpg-table/log.jsonl` written by an earlier package, and an
+  operator ruleset file under the package's `rulesets/` without those two
+  tables, no longer load: end and delete the campaign log, and add `tracks`
+  and `option` to the ruleset file. The package is not meant to be installed
+  until the later layers of the choices RFC land (#60649).
+- The `trpg-table` Add-on keeps each campaign in its own folder,
+  `<state>/trpg-table/campaigns/<n>/log.jsonl`, and no longer reads the single
+  `<state>/trpg-table/log.jsonl` of earlier packages. An upgraded Add-on starts
+  with no campaign; the old log stays where it was. The package revision is
+  0.6.0 (#60686).
+
+### Added
+
+- A Keeper answering in Slack now reads the sounds and videos people post there: a sound reaches the model as audio, or as its speech-to-text reading when the model takes no audio, and a video is kept as an attachment the turn can refer to. A HEIC or HEIF picture from a phone is read through Slack's own preview image. A MIDI file is still not read, and a HEIC picture Slack made no preview of is named as such in the turn. (#60622)
+- runtime.toml gains a `[slack_files]` table. `download_deadline_sec` is the time all the files of one message sent to a Keeper on Slack share to be described and downloaded, and `upload_timeout_sec` is the time each request of a file upload to Slack may take. Both ship as 10.0, the values masc used before, so nothing changes until an operator writes a larger one for large videos; a value that is not more than 0 is refused. (#60635)
+- `proofs/keeper_fork_effects`, a Rocq suite for the Keeper branch machine that lets a fork call tools: an effect runs at most once and never reruns after it began, a stop request is not lost, recovery marks an effect in flight as unknown, and a settled outcome does not change. `branch_step` is extracted to `lib/keeper_scheduling_laws`; nothing calls it yet (#60652).
+- The fork effects suite proves the claim arbiter that branches and main turns share: granted claims never conflict, a branch is refused instead of waiting, one main turn at a time waits and only for a held conflicting claim, and a new lifetime takes over so requests of an old one get nothing. `arbiter_step` and `conflict` are extracted (#60653).
+- The fork effects suite proves branch rows and the claim arbiter together: a branch holds a claim only while its row is live, every effect a row intends runs under a claim that covers it, and no other holder has a conflicting claim. Bug models show per-call claims and unclaimed replies interleaving (#60654).
+- The fork effects suite proves that room-order waits and claim waits never form a cycle. A bug model where branches queue for claims deadlocks a branch with its main turn (#60655).
+- The fork effects suite proves the join: each channel branch that reached joined wrote exactly one entry, the confirmed answer, the unconfirmed answer or the hand-back its reply receipts choose, before it was marked joined; the turn log grows only by that write, at its end. `after_join` is extracted (#60656).
+- A ```chart fence in a Keeper's Slack answer is drawn by Slack as a
+  `data_visualization` block at the end of the answer, instead of showing as
+  JSON code. A chart that breaks one of Slack's documented rules (an empty or
+  overlong name, more than 12 series, 20 points or 12 slices, a third chart in
+  one message) stays code with one line saying which rule. The stream never
+  carries an unfinished chart fence, and Slack notifications show the text
+  without the chart's JSON (#60665).
+- The config schema gives every field a value state against the `config/runtime.toml` built into this masc: unset optional, inherited, written as shipped, written unlike shipped, or written but not shipped. REST sends `value_state`, GraphQL `valueState` (#60674).
+- Settings keep a save bar at the bottom while edits are pending, and 「바뀌는 것 보기」 shows a before → after card per field with when it applies; a field whose environment variable wins over the file says the save changes only the file. The config schema sends the variable's precedence as `env_precedence` (REST) and `envPrecedence` (GraphQL), and fields that never read an environment variable no longer name one (#60677).
+- Workspace settings open on a summary: the values that differ from the defaults, each lane's runtime candidates with its Keeper count (a chain in the order tried, or a set for a lane that starts each Keeper at a different candidate), and when a saved value applies. GraphQL `RuntimeResolvedLane` gains `order: RuntimeLaneOrder!` (`FIXED`, `SPREAD_BY_KEEPER`) (#60678).
+- The `trpg-table` Add-on plays campaign after campaign: once a campaign ends,
+  the next open starts the next one, and one campaign is played at a time.
+  `trpg_open` takes a goal and a `then` that says what follows the campaign,
+  and the operator's `end` action ends the campaign being played (#60686).
+- A reply from an attached MCP service that is too large to show whole now gives the model its first 4,096 bytes as a text block of its own, ahead of the marker. The marker and what a person reads stay as they were. Before, the model saw only the marker and read the reply page by page (#60732).
+- Releases ship `masc-addon-worker` for Linux and macOS, and both installers
+  put it beside masc. It is the worker of the Lane Add-on packages the server
+  carries in OCaml; uninstall removes it with the other companions (#60694).
+- A runtime names the `[models.<key>]` table its model comes from, also after `efforts` expands it: `Runtime_schema.model_spec.table_id`, REST `model_table_id`, GraphQL `RuntimeResolvedRuntime.modelTableId: String!`. A binding field's `entity` names the table of the models its bindings serve as `model_table`, so `[zai.glm-5-low]` stands with `glm-5`; `Runtime_schema.binding.table_key` keeps the table each binding was read from (#60708).
+- Every numeric setting names what it measures (`Shared_types.Number_unit`: count, tokens, pixels, bytes, KiB, seconds, seconds between runs, days, per second, multiple, percent, plain). All 99 numeric registry rows declare one. REST sends `unit`, GraphQL `numberUnit: ConfigNumberUnit`. A key only the file holds has none (#60709).
+- Numeric settings read in their unit beside the box (300 → 「5분」, 52428800 → 「50 MiB」). A value that rounds to a whole larger unit reads in it (59.999 seconds → 「1분」, 1048575 bytes → 「1 MiB」). An interval draws how often it runs now and after the edit, in the widest of one minute, one hour or one day that keeps at most 60 ticks, from what the server will use after the save. When removing a key hands the field to an environment variable whose value the dashboard cannot see, only the current rate is drawn and the variable is named, on the field and on the save preview card. A number gets a slider with the default marked when it holds a value, both bounds are closed, its unit is not bytes, KiB or a plain number such as a port, and the range is at most 1000 times its default (or its value when it has no default). A drag snaps to a power-of-ten grid, a move that lands on the value already there stages nothing, and the thumb stands at the value the field holds. The dashboard rejects a number unit or range it cannot read instead of treating the range as open; such a schema fails to load, and the settings screen shows the load error instead of its fields (#60710).
+- Operators add a Codex or Claude Code account they just signed in to through a client row: `GET /api/v1/setup/host-accounts/models/<integration>` lists the client's catalog models, and `POST /api/v1/setup/host-accounts/add` with `{login_id, models}` appends one provider and one runtime per chosen model to runtime.toml, the first model as that provider's wizard default. Only a finished, authenticated login of the caller with a registered account folder is accepted. Lanes, the default runtime and Keeper assignments stay as they were. An account folder runtime.toml already declares, or model tables a removed account left behind, answer 409 (#60727).
+- Settings → Providers & Models has "+ Claude Code 계정" and "+ Codex 계정" buttons. One press signs a new account in, then lists the client's catalog models as checkboxes; "추가" adds the account to runtime.toml with the chosen models and reloads the list. A client row's login button now reads "계정 추가". A failed model read keeps the picker open with "다시 읽기", no other login starts while the picker is open, and a receipt refresh that finds the login complete after the stream dropped opens the picker too (#60729).
+
+### Changed
+
+- A Keeper fork on a Claude Code or ACP runtime takes a seat of its
+  account's `max-concurrent`, the seat an exact lane takes. A fork with a
+  fallback candidate rotates when every seat is taken. A last candidate
+  waits at Standard admission for the Keeper lane admission budget, then
+  fails as account-busy. An account without `max-concurrent` is not
+  limited (#60617).
+- The fork runner no longer counts forks per Keeper. Forks wait only for
+  an earlier fork with the same room, conversation or ordering key, and
+  for the runtime's own limit. The grace for a panel question that lost
+  its slot is gone (#60618).
+- The fork report schemas are now `masc.keeper-forks.v2` and
+  `masc.keeper-forks.dashboard.v2`. `masc inspect-forks` and the dashboard
+  Fork card drop `enrollment` and `configured_slots`, and the card counts
+  running forks (#60619).
+- A station panel invitation forks only while the Keeper is busy. An idle
+  Keeper, or one that cannot fork, answers it in its own queue (#60619).
+- Every Slack Web API call masc makes, the Keeper's own messages and deletes included, now waits out one HTTP 429 rate limit when Slack names the wait and enough of the call's time is left, then sends the same call again within the caller's deadline. Before, only reactions, `users.conversations` and the chat stream waited, so a message or file upload failed where a short wait would have carried it. The Socket Mode URL fetch, stream calls that must finish soon, and the upload of file bytes still hand the 429 back at once. (#60631)
+- Slack's own limits that masc wrote in two places each, the 12,000-character `markdown_text` of a message, the 3,000-character `section` block text and the 2,000-character button `value`, now live once in `Slack_limits`, with the Slack page that sets each. Nothing a Keeper sends changes. (#60634)
+- A Keeper whose profile sets `[keeper.skills] names` can now read a
+  workspace Instruction Skill that is not in its Available list by passing
+  the Skill's exact name to `keeper_skill`. The list still shows only the
+  selected Skills, and a name no Skill holds is still refused (#60637).
+- When a call names a Skill outside the Keeper's Available list and a field
+  it wrote does not match, `keeper_skill` now says the Skill is readable by
+  its exact name but not in the list, instead of calling it carried (#60644).
+- Keeper chat history rows carry `mentions`, and the Keeper chat hides fleet broadcasts that name no Keeper by default, behind a 「방송」 toggle in the display menu. A broadcast that names the Keeper stays in view (#60661).
+- The Pulse Attention Queue folds rows that share a cause, such as verifications stopped for the same reason, into one line with a count that opens to the rows. The Keeper roster no longer prints 「그룹 없음」 and sorts Keepers without a group last, and the Tasks list drops its 「Unlinked」 badge (#60662).
+- Dashboard copy uses one short Korean vocabulary: English labels such as 「+ Create Keeper」, Companies/Attention/24h Wall and Queue/Steer read 「+ Keeper 만들기」, 그룹/주의/24시간 and 보내기/끼어들기; Keeper health, Task states and turn activity read the same words on every screen; long notices are cut to a few words that keep the reason a person acts on (#60664).
+- Dashboard Pulse card titles read in Korean (그룹별 24시간 활동, Keeper 인계, 주의할 일, 진행 중인 Goal), and the Candle card's numbers use the Candle tab's words (#60670).
+- The settings sidebar counts the values that differ from the defaults instead of every field, and a category opens on those values with untouched and empty optional fields folded. The per-field English badges are replaced by a 「기본값과 다름」 or 「환경변수」 mark and the reload timing in Korean (#60676).
+- On a phone, opening a Keeper fills the screen like a message thread: the top bar and tab bar give way to a back button, the Keeper's name and its screen picker. The chat keeps a one-row status header, the history starts with the display options and loads earlier messages from there, and the composer is one row (attach, a growing field, send; steer only while a turn runs). At 428x926 the message list is 725px tall instead of 237px. Text fields on a phone are at least 16px so iOS Safari no longer zooms on focus, and the phone approval strip shows only tool approvals, asks and gates; the Work tab opens Inbox (#60680).
+- A `trpg-table` campaign ends as one typed ending: goal met, goal missed,
+  party down, stopped by the operator, or broken with its cause. The narration
+  model no longer ends a campaign. The screen and the worker read each
+  campaign's log once and step only the lines it gains (#60686).
+- On a phone, Keeper chat tool results are tappable and read in one scroll: tool rows, section buttons, folded previews, the waiting strip row and the jump-to-bottom button are at least 44px; an opened section has no inner scroll box, long sections start folded even after their pages load, and an opened section's size/copy/fold bar stays at the top of the history while it is read. The tree toggle and the "전체 높이" button stay on wider screens (#60687).
+- On a phone, the Keeper list is just the list: the group bar (group filter, group assignment, connector timeline button) and the deletion records stay on wider screens, no group filter applies, and the list is the one scroll region (579px tall at 428x926 instead of 476px). "+ Keeper 만들기" is a 44px plus icon, and the top bar's icon-only pills keep a 44px-wide target. Group settings and the retry of a deleted Keeper's leftover cleanup are done on a wider screen (#60689).
+- On a phone, list-and-detail screens open like a message thread: the list shows no pane switch when its rows open the detail, and the detail keeps one 44px "‹ <list name>" way back that returns the focus to the list. The Add-on rack keeps its switch, since its whole-rack detail has no row. Inbox drops the fast approval strip, whose approvals, asks and gates Inbox lists itself. Work toolbar filters sit on one sideways-swiping row beside Refresh, and every Work and Knowledge chip and text field reaches the 44px touch floor, Board's filters included (#60692).
+- On a phone, the last controls under the 44px touch floor reach it: the Lanes view buttons and problem pills, the Memory period toggles and row links, the Knowledge compact buttons, the copy buttons beside ids (a real 44x44 box, so stacked id lines never take each other's tap) and the Account advanced-details line. A tool card's args and result bars no longer stick on top of each other while a long result is read: each section bar sticks only within its own section (#60697).
+- On a phone, the Board list opens under one search field and one row of filters: the signal chips, the sort and a single Hearth list that names every Hearth ("전체 Hearth" for none), in place of three rows with a Hearth chip strip. The filters take 113px instead of 165px at 428px and 390px widths. A picked Hearth that drops out of the list (its last post deleted or expired) keeps its entry, so the list never reads "전체 Hearth" over a filtered feed (#60698).
+- On a phone, every toggle button in the Keeper chat list has a 44px touch target, including "실행 결과 불러오기" in a tool result's status line, which was 24px tall (#60699).
+- Dashboard on a phone: the Keeper Files rows and Storage link are 44px rows, an opened Prompt block reads in the tab's one scroll with its title held at the top, the Fork shortcut pill is gone (the tab picker reaches it), and the list's way back in a detail is a plain button to a screen reader (#60700)
+- Dashboard on a phone: the pages the More sheet opens (Observability, Settings, Account) take 44px taps, including every text field, checkbox labels, running Keepers in Quotas, repository links and connector links (#60702)
+- Dashboard on a phone: the Queue & Context and Incidents drawer fills the screen and keeps only its 44px close button; the widen toggle and drag handle are gone there (#60704)
+- Dashboard on a phone: the connector timeline opens with its filters folded unless a link or a saved filter picked something, and the controls above the feed are 44px targets (#60706)
+- Dashboard on a phone: the 44px touch floor reaches dialogs portaled to body, and every button and select in a modal dialog is a 44px target (#60714)
+- Dashboard on a phone: every control in a connector timeline row is a 44px target, including decision answers and result buttons (#60715)
+- Dashboard on a phone: the three smallest text sizes stay at 11px or more, following a larger UI scale and keeping their order under a smaller one (#60720)
+- Dashboard: small text written as a literal size takes the `--fs` token, so the UI scale and the phone 11px floor reach it; `pnpm check:text-sizes` runs in PR type-check and fails on a literal text size under 11px (#60722)
+- A Slack message `ts` is read by one rule, `Slack_ts`: digits without a leading zero, a dot and six digits. The thread read tool, Slack session stop, the Slack poll lane and the Slack guest inbox each had their own rule before, and some took values such as `+1.000001` or `1.2` that Slack never sends. A Keeper that asks for a thread with another shape gets an error naming `thread_ts`, the value and an example. (#60641)
+- The server carries the `webhook` package. `masc carried-addon-setup` writes
+  it without `--host-packages`, because every install puts its worker beside
+  masc; `scripts/install-local-build.sh` now installs `masc-addon-worker` with
+  `--no-browser-addon` too. The Patchbay webhook form writes
+  `package = "webhook"` instead of asking for a package path (#60695).
+- The server carries the `camera` package, written without
+  `--host-packages`. The local controls page answers one request per
+  connection, as the Python worker did (#60705).
+- A settings field names what it belongs to with a closed `entity` (`provider`, `model`, `binding` with its provider and model, `lane`, `exact_lane`, `addon_lane`, `ssh_pool`, `section`) instead of a string prefix such as `provider:zai`. The TUI and the dashboard reject an unknown kind and a title without an entity. GraphQL drops the unused `entityGroup`. An id that `efforts` expands no longer gets optional slots, since saving one would write a table the file never had (#60707).
+- Settings → Providers & models lists one row per model and per provider and edits a row in a side drawer. A model row shows its providers, largest context, image input and output, default runtime, the lanes that use it, and how many of its values differ or are unsaved. A filter shows used or changed models, counting routing and Exact lanes, the default runtime and the media readers; without the runtime document or its Exact lanes every model shows, with the reason (#60708).
+- A registry setting's `default_value` is typed like its current value (a number, a boolean, or `null` for an unset display) instead of display text. The three turn budgets that declared "(failsafe N)" declare N. A provider or model `explicit-context-cache-ttl-s` the file writes keeps the seconds unit and minimum of its unset slot (#60709).
+- Unsaved Settings edits wait for the session per target (the workspace's runtime.toml, or one Keeper's file), so leaving the screen and coming back finds them in the save bar. A reload or a closed tab asks first while one is held. A save forgets only the edits it sent, and a person without admin sees no save bar. A waiting edit whose setting the file has lost is listed in the save bar with a button that drops it (#60717).
+- Dashboard charts (line, bar, area) draw at the width they take, so their labels stay at the 11px text token on a phone and on a desktop, and x labels never touch (#60747)
+- The dashboard Shell worker sends the new `shell` notice only when the Shell
+  says something new. Two builds that differ only in `generated_at` and the
+  projection diagnostics send nothing. A notice that fails to go out is sent
+  with the next build (#60748).
+- The Shell worker no longer sends `runtime_resolved` after each build. The
+  Quotas tab, the failover view of the Lanes tab, the Keeper runtime picker,
+  runtime selects and Pulse no longer read the runtime document again each
+  time a Keeper turn rebuilds the Shell. They read it when a runtime input or
+  the Keeper roster changes (#60748).
+- The provider account list reads again on `provider_accounts` and
+  `runtime_resolved`, and no longer on each Shell build. Pulse reads the
+  Shell again on `shell`, and no longer on each Keeper, task or goal event.
+  The TUI reads the Shell again on `shell` (#60748).
+
+### Fixed
+
+- A person Keeper's owner can talk to it from the dashboard chat and over
+  AG-UI. The routes queued such a message without the caller a person
+  Keeper's turn needs, so the turn was refused (`invocation_not_allowed`)
+  when it opened. The routes now admit the signed-in person as that Keeper's
+  caller before anything is queued, with the scope of the PAT they came
+  with, and the turn works for its owner. A person who is not the owner, or
+  an owner who may not run the Keeper now, is refused at submit with
+  `operation_forbidden`. The message's chat row names the owner as its
+  writer. (#60639)
+- A stored tool result's marker writes its preview with its valid UTF-8 as it is, so Korean and other non-ASCII text in a preview no longer reaches a model as decimal escapes. Markers written before keep reading (#60643).
+- When the dashboard chat or AG-UI refuses a person Keeper's owner before
+  queueing a message, the `RUN_ERROR` now says why. It used to be
+  `operation_forbidden` ("The operation belongs to another actor."), which
+  does not fit the owner, who is the only person the route lets through.
+  Three new codes replace it there, and each says the message was not
+  accepted: `keeper_no_runtime` when the Keeper has no Runtime yet,
+  `turn_not_allowed` when the owner's access does not allow the turn now,
+  and `access_unreadable` when the access record could not be read (#60645).
+- Sending a chat/stream request id again reads back the operation the store
+  already holds, with the person it was admitted with, even if the owner's
+  access changed since. It used to be refused when the caller could no
+  longer be admitted (#60645).
+- A Keeper Owner now sends `keeper_roster_changed` when a metadata write
+  creates or deletes the Keeper's meta, and so does moving an unreadable meta
+  aside. A Keeper made by `/up` without a runtime now reaches the readers of the
+  Keeper roster and the runtime document (#60646).
+- The sound button on the DOS and MSX viewers, in the dashboard and on
+  `/play`, now reads 「소리 끄기」 while sound is on. It used to keep
+  「소리 켜기」 with only a pressed state, so a second click turned the sound
+  off again (#60650).
+- Quotas and the Keeper chat read a running turn's activity from a snapshot again. The GraphQL activity enum was turned into a spelling no reader knew, so every snapshot turn showed as 「활동 모름」 (#60659).
+- On a phone the Keeper chat composer stays above the bottom tab bar, the newest message is no longer hidden under it, and the bottom space includes the home-indicator inset. The ASK banner shows its question on two lines instead of one (#60660).
+- A disabled Slack, Discord, Telegram or iMessage connector now counts as differing from the defaults on the settings screen: their `enabled`, Slack and Discord `trigger_policy` and the Slack polling defaults are read from the shipped `config/runtime.toml` instead of code constants, at boot and on dashboard hot reload alike. The values are unchanged (#60675).
+- Dashboard on a phone: a log row shows its module and message on its own lines; a fixed desktop row height had cut them away (#60702)
+- An open patchbay now reads its cable line counts and oldest passage time
+  again when the retention pass removes passage day files; before, it kept
+  the old values until the next routing notice (#60724).
+- The MCP client connects to a server that names protocol version
+  `2024-11-05` in its initialize answer, such as z.ai's web search server, so
+  the `zai` web search provider returns results instead of "provider returned
+  an unreadable MCP answer". masc's own MCP server still neither offers nor
+  accepts `2024-11-05` (#60733).
+- An add-on act whose Lane instance records were removed is no longer
+  recorded as never having reached a worker. The patchbay ledger read a
+  missing Lane receipt as "the worker holds no such request" even when the
+  Lane had removed that instance's binding and receipts after the worker ran
+  the request. The Lane now tells three cases apart (a receipt, no receipt
+  under an instance whose binding is on disk, no record of the instance), and
+  a ledger still preparing when its instance's records are gone closes as
+  `outcome_unknown:the instance's records were removed`. A binding that
+  cannot be read fails the read and leaves the ledger open. The Lane also
+  keeps an instance's receipts for a pass in which it could not remove that
+  instance's binding. (#60734)
+- The fork effects suite now pins every cell a one-change sweep could alter: an old lifetime never becomes current again, `Settle` records the receipt it got, a stop waits for the tool's receipt, or for recovery after the process is gone, before the row lets go of its claim, a row runs only after `Start` from the room-order wait, each arbiter answer names when it is given, a row that has not started begins no effect, an outcome names the event that ended it, and only off-channel branches go to the parent queue. The README lists five more caller duties (#60703).
+- A provider row in Settings → Providers & models no longer counts a binding table the file turns off with `enabled = false`. A number outside its range gets no slider. The three turn budgets show their fail-safe floor with the digits that keep its value (#60713).
+- Signing in from a provider row ("CLI OAuth" in Settings → Providers & Models, or the TUI quota re-login) signs in to the account home that row declares in runtime.toml, instead of making a new account folder nothing uses on every login. A provider row that declares no `account-home` is refused with 400, since it runs on the server user's own login; a declared home missing on disk answers 503. A client row (`claude-code`, `codex`) still makes a new account. The login start request takes only `integration_id` and `terminal_size` (#60725).
+- An open patchbay now reads its add-ons again when the Add-on declaration
+  reconcile finds a changed declaration, or a declaration file that newly
+  fails or stops failing to load; before, it kept showing the old add-ons
+  until another patchbay notice (#60726).
+
+### Documentation
+
+- RFC: the TRPG game master settles the next campaign and its difficulty with
+  the scenario designer (#60672).
+- RFC: a TRPG scene offers two to four choices with their ability, difficulty and stakes, the trpg-table Add-on computes each round's result, and goal and danger tracks decide how a campaign ends; the campaign results RFC now leaves the ending to those tracks (#60613)
+- The Keeper fork guides describe admission from facts, the per-Keeper
+  `tools.deny` stop and the server-wide reactive switch, and the example
+  `docs/examples/keeper-forks.toml` is removed (#60620).
+- A new guide, `docs/guides/runner-desk.md`, walks an operator through one remote SSH box and one dedicated Keeper that runs an outside runner under the operator's token: the setup order, where the runner and its browser live, the token, the Gate settings this Keeper must not use, and the start, wait and status commands. The runner desk RFC now records its stage 0 check: a dependency install and a headless browser ran inside the Effect box. (#60642)
+- `keeper_skill_update` now says, and a test checks, that
+  `[keeper.skills] names` does not limit editing: a Skill outside the
+  selection is updated when its revision matches, and the previous body is
+  kept in `.masc/skill-history/` (#60648).
+- RFC: the claim arbiter tells a main turn by its turn id, each arbiter rule has its own theorem, and the RFC states when a lifetime change is written and which rows the join proof counts (#60651).
+- RFC: a failed Keeper turn writes a closed failure cause on the decision row the Pulse fail chip counts, rests are recorded as `rested`, and the chip opens the list of failed turns (#60658).
+- RFC for the settings screen: a measured workspace has 3,708 settings fields but 14 runtime.toml values that differ from the defaults outside models and providers, so the screen shows changed values first, folds the rest and draws what a save changes before it is saved (#60673).
+
+### Internal
+
+- An RFC proposes deleting `keeper-forks.toml`: a fork branches off a busy
+  Keeper turn from facts the code already checks, and the runtime execution
+  limit bounds how many run, so no per-Keeper enrollment, channel list or
+  slot count is needed (#60593).
+- The Codex app-server client can be started with a pre-tool hook under the native none posture in a private home prepared to ask first. Before `thread/start` it reads `hooks/list` and opens no thread unless Codex lists that hook alone, as given and trusted; otherwise the turn ends with the new typed error `Pre_tool_hook_not_in_force`. No caller passes a hook yet, so running Keepers are unchanged (#60616).
+- The required `changes` check of a pull request now runs
+  `addons/tests/test_radio_web.py` when the pull request touches the radio
+  add-on, its installer or operator CLI, the shared `addons/protocol.py`, the
+  test or its Node fixtures; before this, only `lane-addon-images.yml` ran
+  those tests, so pull request CI and the full Test never did (#60632).
+- New Rocq suite `proofs/trpg_campaigns`: the trpg-table Add-on opens one campaign at a time with a fresh number, an ended campaign keeps its ending, the next campaign opens only after an unbroken campaign that asked for it, and the points of a tally favour meeting the goal and stay under their ceiling (#60638)
+- `proofs/trpg_rules` models a round of scene choices and proves how it moves
+  the goal and danger tracks, that the order of declarations moves neither,
+  that the round filling the goal ends in GoalMet and that a campaign opens
+  undecided; A7 to A9 each have a ruleset that breaks only them (#60649).
+- The outcome names of an add-on act (`confirmed`, `failed_before_effect`,
+  `outcome_unknown`) now come from one codec over the type extracted from
+  the Rocq proof. The host reads a worker's answer and writes its evidence
+  with it; accepted values and the refusal message are unchanged. The
+  extracted `lane_action` laws move to their own small library so add-on
+  workers can link them without the server (#60663).
+- Every Keeper tool call can now say what it does and whose text its result brings into the session (prompt-injection RFC layer 1e): `Keeper_tool_effect.of_call` matches the handler, the closed vocabulary of the name a dispatch handler receives, and typed inputs. A name outside the vocabulary is `Unresolved`. A command's output counts as workspace text only when the sandbox has no network. Nothing reads the answer yet; the session record (layer 2) is next (#60666).
+- `campaigns.py` is the campaign state model, compared with the proved
+  `proofs/trpg_campaigns` step by `scripts/ci/tests/test_rocq_trpg_campaigns.py`
+  (#60686).
+- TRPG 규칙 증명에 「설계」가 생겼어요. 시나리오 설계자가 룰셋 안에서 칸 길이와 범위를 좁히면 가정 9개가 그대로 맞고(D1), 캠페인이 바탕 룰셋보다 늦게 끝나지 않아요(D2). 룰셋 밖의 설계는 `goalless` 처럼 가정을 깰 수 있다는 것도 정리로 둬요. `rulesets.py` 의 `difficulty_of`·`design_problem`·`apply_design` 은 대조 시험으로 추출과 견줘요. 아직 아무도 부르지 않아요. (#60716)
+- An RFC proposes moving the Python add-on workers that are in use to
+  OCaml, one layer per pull request, and deleting the eleven that no
+  operator declares. The TRPG and radio workers call the functions
+  extracted from the Rocq proofs instead of restating their rules, and
+  act workers share the host's answer codec. Radio follows its own RFC's
+  layers; only its speech synthesis stays a Python child (#60623).
+- Add-on workers written in OCaml share one library, `masc.addon_worker`. It
+  reads the host's sources by the same rules as `addons/protocol.py`, builds
+  rows with byte-identical ids, reads each host line whole and leaves model
+  call cancellation to the host. The release Docker probe now runs a
+  test-only OCaml worker on it instead of the Fusion packages, and checks
+  that the worker bytes in the container match the build (#60681).
+- `Runtime_codex_asks_first.admit` judges, from one recorded observation,
+  whether a Codex candidate (executable and model) asks its pre-tool hook
+  before every tool. The recorded globals of `exec` are an argument. Nothing in
+  the server calls it yet (#60688).
+- A test harness starts a real Codex CLI through `Runtime_codex_app_server`
+  against a stand-in provider on loopback and judges whether it asks its
+  pre-tool hook before every tool. A `test.yml` run that selects
+  `test/codex_asks_first/test_codex_asks_first` installs codex-cli 0.179.0;
+  every other run skips the two tests. The client reports how each hook run
+  ended as a `Pre_tool_hook_run_finished` stream event (#60690).
+- `masc.addon_worker` serves the act port: a package's action tool with the
+  context, request id and action the host sends, answered in the three act
+  statuses. The webhook worker is the first on it, run as
+  `masc-addon-worker webhook`, a new executable that picks the add-on by its
+  first argument. Nothing ships or runs it yet (#60693).
+- `masc.addon_worker` serves `lane_host_requests` and `lane_host_result` for
+  a package that waits on the host. The end-to-end shared storage test runs a
+  test-only OCaml worker on it (#60696).
+- `masc.iana_zone` reads IANA time zones from the system's TZif files and
+  answers the UTC offset and the local day at an instant, for the add-on
+  workers that leave Python's `zoneinfo` (#60712).
+- `masc.addon_records` is `addons/records.py` in OCaml: grants, record pins,
+  host read results put back together, the next read, and the append-only
+  log and kept bodies, written byte for byte as the Python worker wrote them.
+  JSON text is read as strictly as `json.loads`. Nothing calls it yet
+  (#60718).
+- `masc.operator_quiz` holds the operator quiz's log, grading and
+  observation rows in OCaml, the parts of `quiz_log.py`, `quiz_grading.py`
+  and `quiz_projection.py` that do not follow a lesson. Log lines are the
+  Python worker's bytes and rows equal its rows. Nothing calls it yet
+  (#60721).
+- `masc-addon-worker operator-quiz --state-dir DIR` serves the operator
+  quiz in OCaml (`masc.operator_quiz_worker` over the flow modules of
+  `masc.operator_quiz`), the counterpart of `quiz_flow.py` and `server.py`
+  without lessons. Its answers and state files match the Python worker's.
+  No manifest runs it yet (#60745).
+- `Runtime_execution.supports_native_none` is now `own_tools`, a closed sum
+  (`Closed_by_kind`, `Closed_by_measurement`, `Not_closed`) that takes the
+  judgement which admitted a Codex client, and `own_tools_closed`, which asks
+  the Rocq-extracted `admits_walk`. `walk_hook` is extracted with it. Every
+  caller passes no judgement yet, so no runtime answers differently (#60750).
+
+### Removed
+
+- The server no longer carries the `hitl-auto-judge` Add-on package.
+  `masc carried-addon-setup` stops writing its folder and the dashboard's
+  new-declaration form stops offering it. The host lane `hitl_auto_judge` is
+  a different thing and is unchanged (#60682).
+- The `fusion-compute`, `fusion-report` and `fusion-results` Add-on
+  packages, their example declarations and the `export_snapshot.py` CLI are
+  gone. A declaration whose `manifest_path` points at one of their manifests
+  in this repository no longer loads. Host Fusion is the Patchbay template
+  and the `fusion_run` source kind, which stay as they are (#60683).
+- The `frame-progress`, `web-project`, `value-difference`,
+  `output-statistics` and `msx-observer` Add-on packages and their example
+  declarations are gone. A declaration whose `manifest_path` points at one
+  of their manifests in this repository no longer loads. The first Add-on
+  guide now builds its consumer, `count-rows`, from the first worker
+  (#60684).
+- The Python webhook worker (`addons/webhook/server.py`) and its test are
+  gone (#60695).
+- The `shared-folders` example Add-on package, its example declaration and
+  its Python test are gone. A declaration that points `manifest_path` at a
+  copy keeps running that copy; the host's shared storage requests are
+  unchanged (#60696).
+- The Python camera worker (`addons/camera/{server,preview,local,changes}.py`)
+  and `addons/tests/test_camera.py` are gone; `test_camera_worker` covers
+  their cases (#60705).
+
 ## [0.86.0] - 2026-12-18
 
 ### Upgrade notes

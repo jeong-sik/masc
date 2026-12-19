@@ -17,9 +17,12 @@
 type scope =
   | Every_carried
   | Declared
-      (** Only the packages the workspace's Lane declarations name with
-          [package] ({!Lane_addon_config.declared_carried}). A workspace
-          without a config root declares none. *)
+      (** The packages the workspace's Lane declarations name with
+          [package] ({!Lane_addon_config.declared_carried}), and the packages
+          [masc-addon-worker] runs (webhook, camera, operator-quiz,
+          signal-triggers), which every install writes so that a module made
+          in the Dashboard finds its folder. A workspace without a config
+          root declares none and still gets those four. *)
 
 type host_packages =
   | Write_host_packages

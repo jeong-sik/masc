@@ -206,33 +206,31 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
     }
   })
 
-  it('invalidates cached schedule pages and details on a replay gap with no ledger reader mounted', async () => {
-    const raf = installManualRaf()
-    let events!: ReadableStreamDefaultController<Uint8Array>
-    const stream = new ReadableStream<Uint8Array>({ start(controller) { events = controller } })
+  it('marks what a closed screen read stale when the stream comes back after a gap', async () => {
+    // A first stream leaves a position to resume from.
+    await startObserverStream({
+      fetchImpl: async () => new Response('id: 10\nevent: message\ndata: {"type":"board_changed"}\n\n', { headers: observerHeaders }),
+      autoReconnect: false,
+    })
+    // Read after the drop, by a screen that is closed again.
+    const load = vi.fn(async () => ok('ledger'))
+    await resourceCache.fetch('schedule-page', load, { topics: ['schedules'], reason: 'mount' })
+    expect(resourceCache.peek('schedule-page')).toMatchObject({ kind: 'value', stale: false })
     const running = startObserverStream({
-      fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+      fetchImpl: async () => new Response(new ReadableStream<Uint8Array>(), {
+        headers: { ...observerHeaders, 'x-masc-sse-replay': 'resumed-after-gap', 'x-masc-sse-replay-missed-through': '12' },
+      }),
       autoReconnect: false,
     })
     try {
-      // Prime after the initial handshake, which invalidates every cache entry.
       await flushMicrotasks()
-      const load = vi.fn(async () => ok('ledger'))
-      const read = (key: string) => resourceCache.fetch(key, load, { topics: ['schedules'], reason: 'mount' })
-      await read('schedule-page')
-      await read('schedule-detail')
-      events.enqueue(new TextEncoder().encode('event: observer_resync_required\ndata: {"reason":"replay_gap"}\n\n'))
-      await flushMicrotasks()
-      raf.runAllFrames()
+      // The handshake says the stream may be behind: the next open reads again.
       expect(resourceCache.peek('schedule-page')).toMatchObject({ kind: 'value', stale: true })
-      expect(resourceCache.peek('schedule-detail')).toMatchObject({ kind: 'value', stale: true })
+      await resourceCache.fetch('schedule-page', load, { topics: ['schedules'], reason: 'mount' })
       expect(load).toHaveBeenCalledTimes(2)
-      await read('schedule-page')
-      expect(load).toHaveBeenCalledTimes(3)
     } finally {
       stopObserverStream()
       await running
-      raf.restore()
     }
   })
 

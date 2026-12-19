@@ -452,6 +452,39 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
       vi.stubGlobal('fetch', previousFetch)
     }
   })
+
+  it('asks the server to leave out unaddressed broadcasts and reads how many it left out', async () => {
+    const urls: string[] = []
+    const pageBody = (omitted: unknown) => JSON.stringify({
+      messages: [{ id: 'msg-1', role: 'user', content: 'hello', ts: 1 }],
+      has_more: true,
+      next_cursor: 'c-1',
+      ...(omitted === undefined ? {} : { omitted_broadcasts: omitted }),
+    })
+    let omitted: unknown = 37
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input))
+      return new Response(pageBody(omitted), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const previousFetch = globalThis.fetch
+    vi.stubGlobal('fetch', mockFetch)
+    try {
+      const hidden = await fetchKeeperChatHistoryPageApi('history-reader', undefined, 40, undefined, 'hidden')
+      expect(new URL(urls[0]!, 'http://x').searchParams.get('broadcasts')).toBe('hidden')
+      expect(hidden.ok && hidden.value.omittedBroadcasts).toBe(37)
+
+      omitted = undefined
+      const shown = await fetchKeeperChatHistoryPageApi('history-reader', undefined, 40, undefined, 'shown')
+      expect(new URL(urls[1]!, 'http://x').searchParams.has('broadcasts')).toBe(false)
+      expect(shown.ok && shown.value.omittedBroadcasts).toBe(0)
+
+      omitted = 'many'
+      const malformed = await fetchKeeperChatHistoryPageApi('history-reader', undefined, 40, undefined, 'hidden')
+      expect(malformed.ok).toBe(false)
+    } finally {
+      vi.stubGlobal('fetch', previousFetch)
+    }
+  })
 })
 
 describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {

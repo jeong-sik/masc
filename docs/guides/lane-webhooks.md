@@ -56,7 +56,8 @@ sources = []
 ```
 
 Then write the package folder. This writes the packages the declarations
-name; the release installer runs it too, unless it is run with `--no-seed`:
+name and the four packages `masc-addon-worker` runs, `webhook` among them;
+the release installer runs it too, unless it is run with `--no-seed`:
 
 ```sh
 masc carried-addon-setup --declared

@@ -1,7 +1,6 @@
 type t =
   | Dashboard
   | Discord of { workspace_id : string option; channel_id : string option }
-  | Slack of { workspace_id : string option; channel_id : string option }
   | Slack_app of { workspace_id : string }
   | Gate of { channel : string; channel_id : string option }
 
@@ -12,7 +11,7 @@ let slack_label = "slack"
 let label = function
   | Dashboard -> dashboard_label
   | Discord _ -> discord_label
-  | Slack _ | Slack_app _ -> slack_label
+  | Slack_app _ -> slack_label
   | Gate { channel; _ } -> channel
 
 type surface_presence = { surface : t; alive : bool }
@@ -31,25 +30,18 @@ let surface_of_connector ~channel ~channel_id =
   if String.equal channel dashboard_label then Dashboard
   else if String.equal channel discord_label then
     Discord { workspace_id = None; channel_id = Some channel_id }
-  else if String.equal channel slack_label then
-    Slack { workspace_id = None; channel_id = Some channel_id }
   else Gate { channel; channel_id = Some channel_id }
 
 let compare_surface (a : t) (b : t) =
   match a, b with
   | Dashboard, Dashboard -> 0
-  | Dashboard, (Discord _ | Slack _ | Slack_app _ | Gate _) -> -1
-  | (Discord _ | Slack _ | Slack_app _ | Gate _), Dashboard -> 1
+  | Dashboard, (Discord _ | Slack_app _ | Gate _) -> -1
+  | (Discord _ | Slack_app _ | Gate _), Dashboard -> 1
   | Discord a, Discord b ->
     let c = Option.compare String.compare a.workspace_id b.workspace_id in
     if c <> 0 then c else Option.compare String.compare a.channel_id b.channel_id
-  | Discord _, (Slack _ | Slack_app _ | Gate _) -> -1
-  | (Slack _ | Slack_app _ | Gate _), Discord _ -> 1
-  | Slack a, Slack b ->
-    let c = Option.compare String.compare a.workspace_id b.workspace_id in
-    if c <> 0 then c else Option.compare String.compare a.channel_id b.channel_id
-  | Slack _, (Slack_app _ | Gate _) -> -1
-  | (Slack_app _ | Gate _), Slack _ -> 1
+  | Discord _, (Slack_app _ | Gate _) -> -1
+  | (Slack_app _ | Gate _), Discord _ -> 1
   | Slack_app a, Slack_app b -> String.compare a.workspace_id b.workspace_id
   | Slack_app _, Gate _ -> -1
   | Gate _, Slack_app _ -> 1
@@ -132,77 +124,41 @@ let discord_server_surfaces ~keeper_name =
            servers
        , [] ))
 
-(* RFC a-slack-app-is-one-keepers-agent §3.1 and RFC
-   a-keeper-has-its-own-slack-app §3.6: all Slack surfaces come from one
-   {!Channel_gate_slack_state.of_keeper} reading, with [alive] read from the
-   app this Keeper actually reaches (its own app or the shared app, never
-   connector-wide [connected]). On [Through_rows], direct messages are read
-   separately so a corrupt [direct_messages.json] preserves healthy channel
-   surfaces alongside the failure notice. *)
+(* RFC a-keeper-has-its-own-slack-app §3.6: a Keeper's Slack surface is its
+   own app, with [alive] read from that app's socket, never connector-wide
+   [connected]. *)
 let slack_surfaces ~keeper_name =
   match Channel_gate_connector.find Channel_gate_slack_state.connector_id with
-  | None -> [], []
+  | None -> []
   | Some _ ->
-    (match
-       Channel_gate_slack_state.of_keeper ~read_direct_messages:false
-         ~keeper_name ()
-     with
-     | Error error ->
-       [], [ { connector_id = Channel_gate_slack_state.connector_id; error } ]
-     | Ok (Channel_gate_slack_state.Through_own_app { team_id }) ->
+    (match Channel_gate_slack_state.of_keeper ~keeper_name with
+     | Channel_gate_slack_state.Through_own_app { team_id } ->
        let alive = Slack_apps.connected_for_keeper ~keeper_name in
-       [ { surface = Slack_app { workspace_id = team_id }; alive } ], []
-     | Ok (Channel_gate_slack_state.Unreachable _) -> [], []
-     | Ok (Channel_gate_slack_state.Through_rows { channels; _ }) ->
-       let alive = Slack_apps.connected_for_keeper ~keeper_name in
-       let dm_surfaces, dm_failures =
-         match Channel_gate_slack_state.bound_direct_messages ~keeper_name with
-         | Error error ->
-           [], [ { connector_id = Channel_gate_slack_state.connector_id; error } ]
-         | Ok direct_messages ->
-           ( List.map
-               (fun team_id ->
-                  { surface = Slack { workspace_id = Some team_id; channel_id = None }
-                  ; alive
-                  })
-               direct_messages
-           , [] )
-       in
-       let channel_surfaces =
-         List.map
-           (fun channel_id ->
-              { surface = Slack { workspace_id = None; channel_id = Some channel_id }
-              ; alive
-              })
-           channels
-       in
-       dm_surfaces @ channel_surfaces, dm_failures)
+       [ { surface = Slack_app { workspace_id = team_id }; alive } ]
+     | Channel_gate_slack_state.Unreachable (_ : Slack_app.unreachable) -> [])
 
 let connected_surfaces_for_keeper ~keeper_name =
   let server_surfaces, server_failures = discord_server_surfaces ~keeper_name in
-  let slack_surfaces, slack_failures = slack_surfaces ~keeper_name in
+  let slack_surfaces = slack_surfaces ~keeper_name in
   let connector_surfaces, failures =
-    Channel_gate_connector.all ()
+    Channel_gate_connector.all_rows ()
     |> List.fold_left
-         (fun (surfaces, failures) (module C : Channel_gate_connector.S) ->
-            if String.equal C.connector_id Channel_gate_slack_state.connector_id then
-              surfaces, failures
-            else
-              match C.bound_channels ~keeper_name with
-              | Error error ->
-                surfaces, { connector_id = C.connector_id; error } :: failures
-              | Ok channel_ids ->
-                let alive = C.connected () in
-                let connector_surfaces =
-                  List.map
-                    (fun channel_id ->
-                      { surface =
-                          surface_of_connector ~channel:C.channel ~channel_id
-                      ; alive
-                      })
-                    channel_ids
-                in
-                List.rev_append connector_surfaces surfaces, failures)
+         (fun (surfaces, failures) (module C : Channel_gate_connector.ROWS) ->
+            match C.bound_channels ~keeper_name with
+            | Error error ->
+              surfaces, { connector_id = C.connector_id; error } :: failures
+            | Ok channel_ids ->
+              let alive = C.connected () in
+              let connector_surfaces =
+                List.map
+                  (fun channel_id ->
+                    { surface =
+                        surface_of_connector ~channel:C.channel ~channel_id
+                    ; alive
+                    })
+                  channel_ids
+              in
+              List.rev_append connector_surfaces surfaces, failures)
          ([], [])
   in
   let surfaces =
@@ -215,6 +171,5 @@ let connected_surfaces_for_keeper ~keeper_name =
     (* The channel read and the server read can fail on the same file; one
        line says so. *)
   ; failures =
-      List.sort_uniq compare_presence_failure
-        (server_failures @ slack_failures @ failures)
+      List.sort_uniq compare_presence_failure (server_failures @ failures)
   }

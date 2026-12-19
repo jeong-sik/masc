@@ -428,10 +428,10 @@ let emit_resolved_cost_event
     ()
 ;;
 
-let decision_outcome_of_terminal_outcome = function
-  | Terminal_done -> Keeper_decision_outcome.Success
-  | Terminal_checkpoint -> Keeper_decision_outcome.Checkpoint
-  | Terminal_input_required -> Keeper_decision_outcome.Input_required
+let turn_end_of_terminal_outcome = function
+  | Terminal_done -> Keeper_unified_metrics_decision.Ended_success
+  | Terminal_checkpoint -> Keeper_unified_metrics_decision.Ended_checkpoint
+  | Terminal_input_required -> Keeper_unified_metrics_decision.Ended_input_required
 
 let terminal_reason_of_result (result : Keeper_agent_run.run_result) =
   match Keeper_execution_receipt.disposition_of_stop_reason result.stop_reason with
@@ -673,7 +673,7 @@ let handle
       ~turn_ctx_cell
       ~observation
       ~latency_ms
-      ~outcome:(decision_outcome_of_terminal_outcome terminal_outcome)
+      ~turn_end:(turn_end_of_terminal_outcome terminal_outcome)
       ~lane:(Keeper_execution_outcome.lane execution_outcome)
       ~degraded_retry_applied
       ~degraded_retry_deferred

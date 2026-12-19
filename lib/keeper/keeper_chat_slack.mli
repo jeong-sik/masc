@@ -98,8 +98,8 @@ val stream_recipient :
   user_id:string ->
   Slack_chat_stream.recipient option
 (** Who the reply stream answers, from the Slack continuation. A message
-    from a DM ([direct_messages_team_id]), through the shared app's
-    direct-messages row or a Keeper's own app, names nobody. A
+    from a DM ([direct_messages_team_id]), which the Keeper's own app
+    received, names nobody. A
     channel message names its sender and workspace; with either missing
     there is no stream. *)
 

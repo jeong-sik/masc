@@ -1903,58 +1903,26 @@ let replay_connector_post_with_senders
     @@ fun () ->
     let observe =
       post (External_activity_capture.post_channel `Slack ~channel_id continuation_channel) in
-    (* Re-validate the Slack route and channel after approval: a Keeper whose
-       route switched (e.g. Own_app -> Shared_rows) or whose channel/DM row
-       was unbound while approval waited must not post to an unauthorized
-       channel, and the token selected must belong to the validated route. *)
-    let read_direct_messages =
-      Keeper_surface_post.slack_direct_messages_turn continuation_channel
-    in
+    (* Re-validate the Slack target after approval: a Keeper whose own app
+       closed, or whose app file went away, while approval waited does not
+       post, and the token is the Keeper's own app's. *)
+    let slack_reach = Channel_gate_slack_state.of_keeper ~keeper_name:meta.name in
     (match
-       Channel_gate_slack_state.of_keeper ~read_direct_messages
-         ~keeper_name:meta.name ()
+       Keeper_surface_post.resolve_target
+         ~surface:Keeper_surface_post.slack_label
+         ~channel_id:(Some channel_id)
+         ?continuation_channel
+         ?requested_thread_ts:thread_ts
+         ~slack_reach
+         ()
      with
-     | Error detail ->
+     | Error message ->
        observe Not_sent;
        Keeper_tool_execution.failure
-         ~class_:Tool_result.Runtime_failure
+         ~class_:Tool_result.Workflow_rejection
          ~effect_disposition:Tool_result.Proven_pre_effect
-         (Keeper_surface_post.error_json
-            (Channel_gate_binding_store.binding_store_error_to_string detail))
-     | Ok slack_reach ->
-       let validated_route =
-         match slack_reach with
-         | Channel_gate_slack_state.Unreachable reason ->
-           Error (Slack_app.unreachable_to_string reason)
-         | Channel_gate_slack_state.Through_own_app _ ->
-           Result.map
-             (fun (_ : Keeper_surface_post.post_target) -> Slack_app.Own_app)
-             (Keeper_surface_post.resolve_target
-                ~surface:Keeper_surface_post.slack_label
-                ~channel_id:(Some channel_id)
-                ?continuation_channel
-                ?requested_thread_ts:thread_ts
-                ~slack_reach
-                ())
-         | Channel_gate_slack_state.Through_rows _ ->
-           Result.map
-             (fun (_ : Keeper_surface_post.post_target) -> Slack_app.Shared_rows)
-             (Keeper_surface_post.resolve_target
-                ~surface:Keeper_surface_post.slack_label
-                ~channel_id:(Some channel_id)
-                ?continuation_channel
-                ?requested_thread_ts:thread_ts
-                ~slack_reach
-                ())
-       in
-       (match validated_route with
-        | Error message ->
-          observe Not_sent;
-          Keeper_tool_execution.failure
-            ~class_:Tool_result.Workflow_rejection
-            ~effect_disposition:Tool_result.Proven_pre_effect
-            (Keeper_surface_post.error_json message)
-        | Ok expected_route ->
+         (Keeper_surface_post.error_json message)
+     | Ok (_ : Keeper_surface_post.post_target) ->
           (match slack_files_prepare ~base_path:config.Workspace.base_path files with
            | Error detail ->
              observe Not_sent;
@@ -1962,9 +1930,8 @@ let replay_connector_post_with_senders
                ~effect_disposition:Tool_result.Proven_pre_effect detail
            | Ok prepared_files ->
              let validated_token () =
-               Result.map_error Slack_apps.chosen_route_error_to_string
-                 (Slack_apps.token_for_chosen_route ~keeper_name:meta.name
-                    ~chosen:expected_route)
+               Result.map_error Slack_app.token_error_to_string
+                 (Slack_apps.bot_token_for ~keeper_name:meta.name)
              in
              let send_result =
                sending ~stopped:(fun () -> observe Unconfirmed) @@ fun () ->
@@ -2068,7 +2035,7 @@ let replay_connector_post_with_senders
                    fail_after_effect
                      Keeper_surface_post.slack_label
                      ("message sent, but local chat persistence failed: " ^ detail)
-                 | Ok () -> succeed Keeper_surface_post.slack_label ?message_id ())))))
+                 | Ok () -> succeed Keeper_surface_post.slack_label ?message_id ()))))
 ;;
 
 let replay_connector_post_with_outcome
@@ -2117,19 +2084,11 @@ let discord_reaction_channel ~meta ?continuation_channel requested =
   discord_bound_channel_of ?conversation ~meta requested
 ;;
 
-let app_not_started_suffix = function
-  | None -> ""
-  | Some reason ->
-    "; its own Slack app did not start: " ^ Slack_app.not_started_to_string reason
-;;
-
 (* The Slack channel a reaction goes to: the one asked for, else the channel
-   of the Slack conversation in hand, else the only bound channel. A Keeper
-   with its own Slack app reaches any channel or DM id its app belongs to
-   (Slack enforces membership); a shared-rows Keeper reaches bound channels
-   and the DM this turn came from (RFC a-slack-app-is-one-keepers-agent §3.1,
-   RFC a-keeper-has-its-own-slack-app §3.6). *)
-let slack_reaction_channel_with_route ~(meta : keeper_meta) ?continuation_channel requested =
+   of the Slack conversation in hand. The Keeper reaches any channel or DM id
+   its own app belongs to, and Slack enforces membership (RFC
+   a-keeper-has-its-own-slack-app §3.6). *)
+let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested =
   let conversation_channel =
     match continuation_channel with
     | Some (Keeper_continuation_channel.Slack { channel_id; _ }) -> Some channel_id
@@ -2143,20 +2102,10 @@ let slack_reaction_channel_with_route ~(meta : keeper_meta) ?continuation_channe
         | Keeper_continuation_channel.Unrouted _ )
     | None -> None
   in
-  let read_direct_messages =
-    Keeper_surface_post.slack_direct_messages_turn continuation_channel
-  in
-  match
-    Channel_gate_slack_state.of_keeper ~read_direct_messages
-      ~keeper_name:meta.name ()
-  with
-  | Error detail ->
-    Error
-      (Binding_lookup_failed
-         (Channel_gate_binding_store.binding_store_error_to_string detail))
-  | Ok (Channel_gate_slack_state.Unreachable reason) ->
+  match Channel_gate_slack_state.of_keeper ~keeper_name:meta.name with
+  | Channel_gate_slack_state.Unreachable reason ->
     Error (No_channel_binding (Slack_app.unreachable_to_string reason))
-  | Ok (Channel_gate_slack_state.Through_own_app _) ->
+  | Channel_gate_slack_state.Through_own_app _ ->
     let requested =
       match requested with
       | Some _ -> requested
@@ -2170,8 +2119,7 @@ let slack_reaction_channel_with_route ~(meta : keeper_meta) ?continuation_channe
      | Some "" -> Error (Invalid_channel_request "channel_id must not be empty")
      | Some channel_id ->
        let channel_id = String.trim channel_id in
-       if Keeper_surface_post.valid_slack_channel_id channel_id then
-         Ok (Slack_app.Own_app, channel_id)
+       if Keeper_surface_post.valid_slack_channel_id channel_id then Ok channel_id
        else
          Error
            (Invalid_channel_request
@@ -2179,62 +2127,14 @@ let slack_reaction_channel_with_route ~(meta : keeper_meta) ?continuation_channe
                  "channel_id %S is not a Slack channel or DM id; pass an id \
                   (C…, G…, or D…) from this turn's context or keeper_surface_read"
                  channel_id)))
-  | Ok
-      (Channel_gate_slack_state.Through_rows
-         { channels = bound_channels
-         ; direct_messages = bound_slack_direct_messages
-         ; app_not_started
-         }) ->
-    let app_not_started_suffix = app_not_started_suffix app_not_started in
-    let turn_direct_message =
-      Keeper_surface_post.slack_turn_direct_message ~bound_slack_direct_messages
-        continuation_channel
-    in
-    let allowed channel_id =
-      List.mem channel_id bound_channels
-      || Option.equal String.equal turn_direct_message (Some channel_id)
-    in
-    let requested =
-      match requested with
-      | Some _ -> requested
-      | None -> conversation_channel
-    in
-    (match requested with
-     | Some "" -> Error (Invalid_channel_request "channel_id must not be empty")
-     | Some channel_id when allowed channel_id ->
-       Ok (Slack_app.Shared_rows, channel_id)
-     | Some channel_id ->
-       Error
-         (Invalid_channel_request
-            (Printf.sprintf "channel_id %S is not bound to keeper %s%s" channel_id
-               meta.name app_not_started_suffix))
-     | None ->
-       (match bound_channels with
-        | [ channel_id ] -> Ok (Slack_app.Shared_rows, channel_id)
-        | [] ->
-          Error
-            (No_channel_binding
-               ("this keeper has no bound Slack channel" ^ app_not_started_suffix))
-        | channels ->
-          Error
-            (Invalid_channel_request
-               (Printf.sprintf
-                  "channel_id is required; this keeper has %d bound Slack channels: %s"
-                  (List.length channels)
-                  (String.concat ", " channels)))))
-;;
-
-let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested =
-  Result.map snd
-    (slack_reaction_channel_with_route ~meta ?continuation_channel requested)
 ;;
 
 (* [keeper_surface_read] with mode "thread": one Slack thread, read from Slack
    when the Keeper asks (RFC a-keeper-reads-a-slack-thread-from-slack). The
-   channel is chosen as for a reaction: a Keeper with its own Slack app names
-   any channel or DM id its app belongs to and Slack enforces membership; a
-   Keeper on shared rows reaches its bound channels. Slack's own error text
-   reaches the Keeper unchanged, and no Slack error code decides anything here. *)
+   channel is chosen as for a reaction: the Keeper names any channel or DM id
+   its own app belongs to and Slack enforces membership. Slack's own error
+   text reaches the Keeper unchanged, and no Slack error code decides anything
+   here. *)
 let slack_read_error ~what (error : Slack_rest_client.error) =
   discord_tool_error
     ~code:(Keeper_slack_thread_read.error_code_of_rest_error error)
@@ -2289,40 +2189,24 @@ let slack_writer_team_lookup ~token =
 ;;
 
 (* One page of Slack messages for a Keeper: the channel chosen as for a
-   reaction, the bot token of the app it was chosen through, the writers'
-   workspaces filled in,
+   reaction, the bot token of the Keeper's own app, the writers' workspaces
+   filled in,
    each writer's standing to the turn's [principal], and [fields] of the page.
    [what] names the read in the log and in the error; [scope] adds what the
    log line needs beyond the channel. *)
 let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_channel
     ~limit ~fetch ~fields =
-  match slack_reaction_channel_with_route ~meta requested_channel with
+  match slack_reaction_channel ~meta requested_channel with
   | Error selection_error -> channel_selection_failure selection_error
-  | Ok (route, channel_id) ->
-    (* The page is read with the token of the app the channel was chosen
-       through, so mentions read by that app's channel names, as this Keeper
-       may read them. *)
-    (match Slack_apps.token_for_chosen_route ~keeper_name:meta.name ~chosen:route with
-     | Error (Slack_apps.Token_unavailable token_error) ->
+  | Ok channel_id ->
+    (* The page is read with the Keeper's own app's token, so mentions read
+       by that app's channel names. *)
+    (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+     | Error token_error ->
        discord_tool_error
          ~code:Tool_args.Auth_required
          ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
-     | Error Slack_apps.Route_changed ->
-       discord_tool_error
-         ~code:Tool_args.Conflict
-         (Slack_apps.chosen_route_error_to_string Slack_apps.Route_changed)
      | Ok token ->
-       (* The reader of the page's channel mentions: this Keeper's own app,
-          or this Keeper through the shared app, which names only this
-          Keeper's channels (RFC
-          the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
-          D3). *)
-       let name_reader =
-         match route with
-         | Slack_app.Own_app -> Keeper_slack_channel_names.Own_app { keeper_name = meta.name }
-         | Slack_app.Shared_rows ->
-           Keeper_slack_channel_names.Shared_app_keeper { keeper_name = meta.name }
-       in
        let limit =
          Keeper_surface_read.normalize_limit
            (Option.value limit ~default:Keeper_surface_read.default_limit)
@@ -2386,7 +2270,7 @@ let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_cha
                      ~channel_id
                      ~writer
                      ~channel:(fun ~channel_id ->
-                       Keeper_slack_channel_names.recall ~reader:name_reader ~channel_id)
+                       Keeper_slack_channel_names.recall ~keeper_name:meta.name ~channel_id)
                      page)))))
 ;;
 
@@ -2473,37 +2357,12 @@ let handle_slack_channel_read ~(meta : keeper_meta) ~principal ~args =
 ;;
 
 (* The emoji are the workspace's, so no channel is chosen: a Keeper reads
-   them when it reaches Slack at all. The direct-message rows are read only
-   when there is no channel row, so a damaged file of them stops no Keeper
-   that has one. *)
+   them when it reaches Slack at all. *)
 let slack_reached ~(meta : keeper_meta) =
-  let rec reached ~read_direct_messages =
-    match
-      Channel_gate_slack_state.of_keeper ~read_direct_messages ~keeper_name:meta.name ()
-    with
-    | Error detail ->
-      Error
-        (Binding_lookup_failed
-           (Channel_gate_binding_store.binding_store_error_to_string detail))
-    | Ok (Channel_gate_slack_state.Unreachable reason) ->
-      Error (No_channel_binding (Slack_app.unreachable_to_string reason))
-    | Ok (Channel_gate_slack_state.Through_own_app { team_id = _ }) -> Ok ()
-    | Ok
-        (Channel_gate_slack_state.Through_rows
-           { channels = []; direct_messages = []; app_not_started }) ->
-      if read_direct_messages
-      then
-        Error
-          (No_channel_binding
-             ("this keeper has no bound Slack channel or direct message"
-              ^ app_not_started_suffix app_not_started))
-      else reached ~read_direct_messages:true
-    | Ok
-        (Channel_gate_slack_state.Through_rows
-           { channels = _; direct_messages = _; app_not_started = _ }) ->
-      Ok ()
-  in
-  reached ~read_direct_messages:false
+  match Channel_gate_slack_state.of_keeper ~keeper_name:meta.name with
+  | Channel_gate_slack_state.Unreachable reason ->
+    Error (No_channel_binding (Slack_app.unreachable_to_string reason))
+  | Channel_gate_slack_state.Through_own_app { team_id = _ } -> Ok ()
 ;;
 
 let handle_slack_emoji_read ~(meta : keeper_meta) ~args =
@@ -2617,24 +2476,11 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~principal ~a
              | Error _ -> None
              | Ok { Channel_gate_discord_state.channels = bound_discord_channels
                   ; servers = bound_discord_servers } ->
-               (* The direct-messages file is read only for a "slack" read,
-                  so a broken file never loosens the checks on other labels.
-                  For a Keeper with its own Slack app, neither binding file
-                  is read (RFC a-keeper-has-its-own-slack-app §3.6). *)
-               let read_direct_messages =
-                 Keeper_continuation_channel.kind_of_channel_word surface
-                 = Keeper_continuation_channel.Kind_slack
-               in
-               (match
-                  Channel_gate_slack_state.of_keeper ~read_direct_messages
-                    ~keeper_name:meta.name ()
-                with
-                | Error _ -> None
-                | Ok slack_reach ->
-                  Some
-                    { Keeper_surface_read.slack = slack_reach;
-                      discord = bound_discord_channels;
-                      discord_servers = bound_discord_servers })
+               Some
+                 { Keeper_surface_read.slack =
+                     Channel_gate_slack_state.of_keeper ~keeper_name:meta.name;
+                   discord = bound_discord_channels;
+                   discord_servers = bound_discord_servers }
            in
            (* The zone is read once for the page. Each Slack line is then
               asked in its own channel ([Keeper_surface_read.row_writer]);
@@ -2729,24 +2575,16 @@ let replay_connector_reaction_with_outcome
             ~effect_disposition:(discord_single_request_disposition send_error)
             ("discord reaction failed: " ^ detail)))
   | Keeper_surface_reaction.Slack { channel_id; message_ts; emoji } ->
-    (match
-       slack_reaction_channel_with_route ~meta ?continuation_channel (Some channel_id)
-     with
+    (match slack_reaction_channel ~meta ?continuation_channel (Some channel_id) with
      | Error selection_error -> channel_selection_refusal selection_error
-     | Ok (route, (_ : string)) ->
-       (match Slack_apps.token_for_chosen_route ~keeper_name:meta.name ~chosen:route with
-        | Error (Slack_apps.Token_unavailable token_error) ->
+     | Ok (_ : string) ->
+       (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+        | Error token_error ->
           fail
             ~class_:Tool_result.Runtime_failure
             ~effect_disposition:Tool_result.Proven_pre_effect
             ("slack reaction failed: no Slack bot token: "
              ^ Slack_app.token_error_to_string token_error)
-        | Error Slack_apps.Route_changed ->
-          fail
-            ~class_:Tool_result.Runtime_failure
-            ~effect_disposition:Tool_result.Proven_pre_effect
-            ("slack reaction failed: "
-             ^ Slack_apps.chosen_route_error_to_string Slack_apps.Route_changed)
         | Ok token ->
           (match
              Slack_rest_client.add_reaction
@@ -3029,27 +2867,20 @@ let replay_connector_slack_session_impl
     ~input:(Keeper_surface_slack_session.gate_input control)
     ~call_summary:(Some (Keeper_surface_slack_session.call_summary control))
   @@ fun () ->
-  (* Re-check channel reachability after Gate approval so a channel or DM
-     unbound while approval waited gets no Slack session mutation. *)
+  (* Re-check reachability after Gate approval so a Keeper whose own app
+     closed while approval waited makes no Slack session change. *)
   match
-    slack_reaction_channel_with_route ~meta ?continuation_channel
-      (Some control.channel_id)
+    slack_reaction_channel ~meta ?continuation_channel (Some control.channel_id)
   with
   | Error selection_error -> channel_selection_refusal selection_error
-  | Ok (expected_route, (_ : string)) ->
-    (match Slack_apps.token_for_chosen_route ~keeper_name:meta.name ~chosen:expected_route with
-     | Error (Slack_apps.Token_unavailable token_error) ->
+  | Ok (_ : string) ->
+    (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+     | Error token_error ->
        fail
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
          ("slack session control failed: no Slack bot token: "
           ^ Slack_app.token_error_to_string token_error)
-     | Error Slack_apps.Route_changed ->
-       fail
-         ~class_:Tool_result.Runtime_failure
-         ~effect_disposition:Tool_result.Proven_pre_effect
-         ("slack session control failed: "
-          ^ Slack_apps.chosen_route_error_to_string Slack_apps.Route_changed)
      | Ok token ->
        (match exec ~token control with
         | Ok () ->
@@ -3281,86 +3112,46 @@ let handle_surface_post_with_outcome
             (fun channel_id ->
               Channel_gate_discord_state.server_covers ~servers ~channel_id)
       in
-      (* The direct-messages file is read only for a turn a direct-messages
-         row started, so a broken file never refuses a channel post. For a
-         Keeper with its own Slack app, neither binding file is read (RFC
-         a-keeper-has-its-own-slack-app §3.6). *)
-      let slack_direct_messages_turn =
-        Keeper_surface_post.slack_direct_messages_turn continuation_channel
-      in
-      (match
-         if Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack
-         then
-           Channel_gate_slack_state.of_keeper
-             ~read_direct_messages:slack_direct_messages_turn
-             ~keeper_name:meta.name ()
-         else
-           Ok
-             (Channel_gate_slack_state.Through_rows
-                { channels = []; direct_messages = []; app_not_started = None })
-       with
-       | Error detail ->
-         fail
-           ~class_:Tool_result.Runtime_failure
-           ~effect_disposition:Tool_result.Proven_pre_effect
-           (Keeper_surface_post.error_json
-              (Channel_gate_binding_store.binding_store_error_to_string detail))
-       | Ok slack_reach ->
-       (* A channel reference may arrive as the bound channel's name instead
-          of its id. Resolve it here, before target resolution and before
-          the gate input is built, so the approved effect and its replay
-          both pin the resolved id. Names come from the connector_names
-          projection; a keeper's bound channel is in it once its first
-          inbound event has arrived. A Keeper with its own Slack app posts
-          by channel id only (RFC a-keeper-has-its-own-slack-app §3.6), so
-          name resolution runs only for shared Slack rows and Discord. *)
+      let slack_reach = Channel_gate_slack_state.of_keeper ~keeper_name:meta.name in
+      (* A Discord channel reference may arrive as the bound channel's name
+          instead of its id. Resolve it here, before target resolution and
+          before the gate input is built, so the approved effect and its
+          replay both pin the resolved id. Names come from the
+          connector_names projection; a keeper's bound channel is in it once
+          its first inbound event has arrived. A Keeper posts to Slack
+          through its own app by channel id only (RFC
+          a-keeper-has-its-own-slack-app §3.6), so a Slack name is not
+          resolved. *)
        let channel_id =
          match channel_id with
          | Some requested
-           when (match
-                   Keeper_continuation_channel.kind_of_channel_word surface, slack_reach
-                 with
-                 | Keeper_continuation_channel.Kind_discord, _ -> true
-                 | Keeper_continuation_channel.Kind_slack, Channel_gate_slack_state.Through_rows _ -> true
-                 | Keeper_continuation_channel.Kind_slack, (Channel_gate_slack_state.Through_own_app _ | Channel_gate_slack_state.Unreachable _)
-                 | ( Keeper_continuation_channel.Kind_dashboard
-                   | Keeper_continuation_channel.Kind_telegram
-                   | Keeper_continuation_channel.Kind_imessage
-                   | Keeper_continuation_channel.Kind_keeper
-                   | Keeper_continuation_channel.Kind_gate_label _
-                   | Keeper_continuation_channel.Kind_blank ), _ -> false) ->
+           when (match Keeper_continuation_channel.kind_of_channel_word surface with
+                 | Keeper_continuation_channel.Kind_discord -> true
+                 | Keeper_continuation_channel.Kind_slack
+                 | Keeper_continuation_channel.Kind_dashboard
+                 | Keeper_continuation_channel.Kind_telegram
+                 | Keeper_continuation_channel.Kind_imessage
+                 | Keeper_continuation_channel.Kind_keeper
+                 | Keeper_continuation_channel.Kind_gate_label _
+                 | Keeper_continuation_channel.Kind_blank -> false) ->
            let names =
              Keeper_connector_names.entries
                ~base_dir:config.Workspace.base_path
                ~connector:surface
                ~scope:Keeper_connector_names.Channel
            in
+           (* A named channel of a bound server resolves too. *)
            let bound =
-             match
-               Keeper_continuation_channel.kind_of_channel_word surface, slack_reach
-             with
-             | Keeper_continuation_channel.Kind_slack, Channel_gate_slack_state.Through_rows { channels; _ } ->
-               channels
-             | Keeper_continuation_channel.Kind_slack, (Channel_gate_slack_state.Through_own_app _ | Channel_gate_slack_state.Unreachable _) ->
-               []
-             | ( Keeper_continuation_channel.Kind_discord
-               | Keeper_continuation_channel.Kind_dashboard
-               | Keeper_continuation_channel.Kind_telegram
-               | Keeper_continuation_channel.Kind_imessage
-               | Keeper_continuation_channel.Kind_keeper
-               | Keeper_continuation_channel.Kind_gate_label _
-               | Keeper_continuation_channel.Kind_blank ), _ ->
-               (* A named channel of a bound server resolves too. *)
-               match discord_server_covers with
-               | None -> bound_discord_channels
-               | Some covers ->
-                 bound_discord_channels
-                 @ List.filter_map
-                     (fun (id, _name) ->
-                        if List.mem id bound_discord_channels || not (covers id)
-                        then None
-                        else Some id)
-                     names
+             match discord_server_covers with
+             | None -> bound_discord_channels
+             | Some covers ->
+               bound_discord_channels
+               @ List.filter_map
+                   (fun (id, _name) ->
+                      if List.mem id bound_discord_channels || not (covers id)
+                      then None
+                      else Some id)
+                   names
            in
            (match
               Keeper_surface_post.resolve_bound_channel_reference
@@ -3539,7 +3330,7 @@ let handle_surface_post_with_outcome
               ; mention_user_ids
               ; files = slack_files
               })
-         |> Keeper_tool_execution.with_surface_post_receipt target)))
+         |> Keeper_tool_execution.with_surface_post_receipt target))
 ;;
 
 let handle_voice_with_outcome

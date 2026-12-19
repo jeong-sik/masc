@@ -17,8 +17,7 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | [dos-machine](dos-machine/README.md) | Owns DOS tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
 | [candle-appraiser](candle-appraiser/README.md) | Produces Grade, Relation and Weights judgments through the host's Exact runner. | The worker retains judgment requests and results. The host validates them and settles the Candle ledger. |
 | [dos-world](dos-world/README.md) | Runs a homebrew DOS counter, accepts an optional action and emits guest-state and screen artifacts. | Owns its DOS/WASM machine inside its worker; replacement starts a new machine. |
-| [operator-quiz](operator-quiz/README.md) | Asks the operator multiple-choice questions written from granted Board and repository records, and grades each answer by its key. | Keeps sessions, keys and attempts in a log on its persistent volume; the host retains the read pages, exact outputs, questions and answers. |
-| [operator-lesson](operator-lesson/README.md) | Writes short lesson scenes from granted Board, repository, wiki and pull-request records, each paragraph quoting its record. | Keeps sessions, outline entries and scenes in a log on its persistent volume; the host retains the read pages and exact outputs. |
+| [operator-quiz](operator-quiz/README.md) | Asks the operator multiple-choice and written questions from granted Board and repository records. A chosen answer is graded by its key, a written one by the `grade` output. | Keeps sessions, keys and attempts in a log in its state folder; the host retains the read pages, exact outputs, questions and answers. |
 | [camera](camera/README.md) | Offers a local preview for built-in and external cameras. | The browser owns the video. Patchbay carries preview requests and connection state. |
 | [webhook](webhook/README.md) | Exposes signed incoming events and a bound outbound HTTP action to Patchbay. | The host manages keys, signed receipts and HTTP delivery. Direct worker sends fail before effect. |
 
@@ -33,13 +32,15 @@ envelope and optional `world` connections. A separate workspace declaration
 selects the package with `id`, `run_id`, `manifest_path` and `[binding]`.
 The masc server carries one Exact worker package (`candle-appraiser`),
 the host variants of the DOS and MSX machines
-(`dos-machine-host`, `msx-machine-host`), `webhook` and `camera`. A declaration
+(`dos-machine-host`, `msx-machine-host`), `webhook`, `camera`,
+`operator-quiz` and `signal-triggers`. A declaration
 selects one of them with `package = "<name>"` instead of `manifest_path`,
 and `masc carried-addon-setup` writes its folder and builds the image of a
 container package. It writes the DOS and MSX packages only with
 `--host-packages`, which an install passes when it put their workers beside
-masc. `webhook` and `camera` run on `masc-addon-worker`, which every install
-puts beside masc, so they are written without the flag
+masc. `webhook`, `camera`, `operator-quiz` and `signal-triggers` run on
+`masc-addon-worker`, which every install puts beside masc, so they are
+written without the flag
 ([TOML installation](../docs/guides/lane-addon-toml.md)).
 
 For a container package, load the image into the runtime selected by its

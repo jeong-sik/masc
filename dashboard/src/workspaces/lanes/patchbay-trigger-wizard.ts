@@ -41,7 +41,6 @@ import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/au
 import { isImeComposing } from '../../lib/keyboard'
 import { inJack, moduleAddrKey, outJack, splitInJack, splitOutJack } from './patchbay-address'
 import { pushShellToast } from '../../shell/shell-state'
-import { expectWireRecord } from '../../lib/wire-decode'
 import {
   decodeDeclarationDocument,
   decodeDeclarationReceipt,
@@ -65,7 +64,6 @@ import {
   fullEndpointUrl,
   generateBridgeToken,
   generateWebhookKey,
-  isDynamicWebhookPackage,
   isLocalhostUrl,
   isSafeWebhookComponent,
   pokeInboundWebhook,
@@ -106,7 +104,6 @@ import { fetchWebhookReceipt, type WebhookReceiptEvidence } from '../keepers/ext
 import { WebhookOutput } from '../keepers/connector-webhook-output'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
-const CATALOG_PATH = '/api/v1/lane-addons/package-catalog'
 const CREATE_NEW_INSTALLATION = '__create_new__'
 
 export type WizardCategory =
@@ -501,15 +498,17 @@ function remoteCredKeyOf(cred: RemoteWebhookCredentialOption): string {
   return cred.kind === 'repositories_token' ? 'repositories_token' : `keeper:${cred.keeper ?? ''}`
 }
 
+// The server carries both packages, so a new installation names one and
+// never a folder.
 function buildFreshDeclarationToml(input: {
   readonly id: string
   readonly runId: string
-  readonly manifestPath: string
+  readonly packageName: 'webhook' | 'signal-triggers'
 }): string {
   return [
     `id = ${tomlBasicString(input.id.trim())}`,
     `run_id = ${tomlBasicString(input.runId.trim() || 'default')}`,
-    `manifest_path = ${tomlBasicString(input.manifestPath.trim())}`,
+    `package = ${tomlBasicString(input.packageName)}`,
     'enabled = true',
     'operator_authority = true',
     '',
@@ -517,21 +516,6 @@ function buildFreshDeclarationToml(input: {
     'sources = []',
     '',
   ].join('\n')
-}
-
-function extractCatalogManifests(raw: unknown): { readonly webhook: string | null; readonly signalTriggers: string | null } {
-  let webhook: string | null = null
-  let signalTriggers: string | null = null
-  const rec = expectWireRecord(raw, `GET ${CATALOG_PATH}`)
-  if (!Array.isArray(rec.entries)) return { webhook, signalTriggers }
-  for (const entry of rec.entries) {
-    if (typeof entry !== 'object' || entry === null) continue
-    const item = entry as Record<string, unknown>
-    if (item.kind !== 'package' || typeof item.manifest_path !== 'string') continue
-    if (item.id === 'webhook' && webhook === null) webhook = item.manifest_path
-    if (item.id === 'signal-triggers' && signalTriggers === null) signalTriggers = item.manifest_path
-  }
-  return { webhook, signalTriggers }
 }
 
 function uniqueId(base: string, existing: ReadonlySet<string>): string {
@@ -1613,45 +1597,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       let runId: string
 
       if (targetDecl === null) {
-        // Discover package manifest_path cleanly: prefer exact package match from
-        // existing declarations, then server catalog for preferredPkg, then fallback.
-        const preferredPkg = params.choice.source === 'signal' ? 'signal-triggers' : 'webhook'
-        const exactExisting =
-          declarations.find((d) => d.packageId === preferredPkg && d.manifestPath !== null)?.manifestPath ?? null
-        const fallbackExisting =
-          declarations.find((d) => isDynamicWebhookPackage(d.packageId) && d.manifestPath !== null)?.manifestPath ?? null
-        let manifestPath: string | null = exactExisting
-
-        if (manifestPath === null) {
-          const catRes = await apiGet<{ readonly webhook: string | null; readonly signalTriggers: string | null }>(
-            CATALOG_PATH,
-            { decode: extractCatalogManifests },
-          )
-          if (!stillActive()) return
-          if (catRes.ok) {
-            manifestPath = params.choice.source === 'signal'
-              ? (catRes.value.signalTriggers ?? fallbackExisting ?? catRes.value.webhook)
-              : (catRes.value.webhook ?? fallbackExisting ?? catRes.value.signalTriggers)
-          } else {
-            if (catRes.error.kind === 'aborted' || catRes.error.kind === 'epoch_stale') return
-            if (fallbackExisting !== null) {
-              manifestPath = fallbackExisting
-            } else {
-              failWith(`패키지 카탈로그 조회 실패: ${catRes.error.message}`)
-              return
-            }
-          }
-        }
-        if (manifestPath === null) {
-          failWith('webhook 또는 signal-triggers 패키지를 찾지 못했습니다. 상단 상세 탭의 "+ 새 Webhook / 트리거 설치"에서 manifest_path를 직접 지정해 주세요.')
-          return
-        }
-
         installId = nextPlannedInstallId
         runId = 'default'
         // Stateless text transform first, then single atomic `mode: 'create'` write so no empty orphan file can be left on failure.
         setBusyStage('2/4 트리거 잭 선언 생성 중...')
-        const baseToml = buildFreshDeclarationToml({ id: installId, runId, manifestPath })
+        const packageName = params.choice.source === 'signal' ? 'signal-triggers' : 'webhook'
+        const baseToml = buildFreshDeclarationToml({ id: installId, runId, packageName })
         const edited = await requestEditedText(baseToml, {
           kind: 'add_webhook',
           webhookId: draftCheck.value.webhookId,

@@ -106,7 +106,8 @@ let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_pat
     (List.map Carried.name on_request);
   let with_masc = List.filter (fun id ->
       Carried.runs_on_host id = Ok true && not (Carried.needs_host_packages id)) Carried.all in
-  check (list string) "masc-addon-worker runs these on the host" ["webhook"; "camera"]
+  check (list string) "masc-addon-worker runs these on the host"
+    ["webhook"; "camera"; "operator-quiz"; "signal-triggers"]
     (List.map Carried.name with_masc);
   (match Setup.run ~base_path ~docker ~scope:Setup.Every_carried ~host_packages:Setup.Skip_host_packages with
    | Error error -> fail (Setup.error_message error)
@@ -156,7 +157,8 @@ let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ~docke
           check string "the difference is named" "server.py has other bytes" detail
       | Carried.Candle_appraiser, (Ok _ | Error _) -> fail (Setup.report_line report)
       (* A changed folder stops only its own package. *)
-      | (Carried.Dos_machine_host | Carried.Msx_machine_host | Carried.Webhook | Carried.Camera), _ ->
+      | ( Carried.Dos_machine_host | Carried.Msx_machine_host | Carried.Webhook | Carried.Camera
+        | Carried.Operator_quiz | Carried.Signal_triggers ), _ ->
           ignore (installed report))
     (reports ~host_packages:Setup.Write_host_packages ~base_path ~docker ());
   check string "the folder is not rewritten" changed (read server))
@@ -175,7 +177,10 @@ let without_docker_the_folders_are_still_written () = with_workspace (fun ~base_
         (Result.is_ok (Carried.installed_manifest ~packages report.package)))
     (reports ~base_path ~docker:(Filename.concat base_path "no-docker-here") ()))
 
-let declared_installs_only_what_the_declarations_name () =
+(* The packages masc-addon-worker runs, which every install writes. *)
+let every_install = ["webhook"; "camera"; "operator-quiz"; "signal-triggers"]
+
+let declared_installs_what_the_declarations_name () =
   with_workspace (fun ~base_path ~docker ~state:_ ->
   let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
   let directory = Lane_addon_config.directory ~config_root in
@@ -192,13 +197,41 @@ let declared_installs_only_what_the_declarations_name () =
   match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
   | Error error -> fail (Setup.error_message error)
   | Ok { Setup.reports; unread; not_requested = _ } ->
-      check (list string) "only the carried package a declaration names"
-        [Carried.name Carried.Candle_appraiser]
+      check (list string) "the container package a declaration names, and the four every install writes"
+        (Carried.name Carried.Candle_appraiser :: every_install)
         (List.map (fun (report : Setup.report) -> Carried.name report.package) reports);
       List.iter (fun report -> ignore (installed report)) reports;
       check (list string) "a declaration whose package choice does not read is named"
         [Filename.concat directory "broken.toml"]
         (List.map (fun (issue : Lane_addon_config.issue) -> issue.source_path) unread))
+
+(* A release install runs --declared before any module exists. The
+   Dashboard's first webhook or signal module names a carried package, so its
+   folder is written already; the container and DOS/MSX packages are not. *)
+let declared_writes_the_worker_packages_with_no_declaration () =
+  with_workspace (fun ~base_path ~docker ~state ->
+  let packages = Config_dir_resolver.packages_dir ~base_path in
+  let written () =
+    match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
+    | Error error -> fail (Setup.error_message error)
+    | Ok { Setup.reports; unread; not_requested } ->
+        check int "nothing is unread" 0 (List.length unread);
+        check (list string) "no DOS or MSX package is selected" [] (List.map Carried.name not_requested);
+        List.iter (fun report -> ignore (installed report)) reports;
+        List.map (fun (report : Setup.report) -> Carried.name report.package) reports in
+  (* No config root at all. *)
+  check (list string) "the four are written without a config root" every_install (written ());
+  (* A config root whose declarations folder is empty. *)
+  Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  Fs_compat.mkdir_p
+    (Lane_addon_config.directory
+       ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path));
+  check (list string) "and with an empty declarations folder" every_install (written ());
+  List.iter (fun id ->
+      check bool (Carried.name id ^ " is found where a declaration looks") true
+        (Result.is_ok (Carried.installed_manifest ~packages id)))
+    (List.filter (fun id -> List.mem (Carried.name id) every_install) Carried.all);
+  check bool "no image is built" false (Sys.file_exists (Filename.concat state "calls")))
 
 let a_relative_base_path_is_refused () =
   match Setup.run ~base_path:"relative/workspace" ~docker:"docker" ~scope:Setup.Every_carried
@@ -215,6 +248,8 @@ let () =
           test_case "a changed folder is left as it is" `Quick a_changed_folder_is_left_as_it_is;
           test_case "without docker the folders are still written" `Quick
             without_docker_the_folders_are_still_written;
-          test_case "declared installs only what the declarations name" `Quick
-            declared_installs_only_what_the_declarations_name;
+          test_case "declared installs what the declarations name" `Quick
+            declared_installs_what_the_declarations_name;
+          test_case "declared writes the worker packages with no declaration" `Quick
+            declared_writes_the_worker_packages_with_no_declaration;
           test_case "a relative base path is refused" `Quick a_relative_base_path_is_refused ] ) ]

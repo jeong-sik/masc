@@ -1706,7 +1706,7 @@ max-concurrent = 1
       let allocated_turn_id = meta.runtime.last_turn_id + 1 in
       Masc.Keeper_unified_metrics_decision.append_decision_record
         ~config ~meta ~keeper_turn_id:allocated_turn_id ~observation ~latency_ms:3
-        ~outcome:Keeper_decision_outcome.Success
+        ~turn_end:Masc.Keeper_unified_metrics_decision.Ended_success
         ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
         ~lane:scheduled_lane
         ~degraded_retry_applied:settlement.degraded_retry_applied
@@ -3368,9 +3368,9 @@ max-concurrent = 1
     Masc.Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
   in
   let log_path = Masc.Keeper_types_support.keeper_decision_log_path config meta.name in
-  let append_and_read ~outcome ~result ?executed_runtime_id () =
+  let append_and_read ~turn_end ~result ?executed_runtime_id () =
     Masc.Keeper_unified_metrics_decision.append_decision_record
-      ~config ~meta ~keeper_turn_id:1 ~observation:world ~latency_ms:3 ~outcome
+      ~config ~meta ~keeper_turn_id:1 ~observation:world ~latency_ms:3 ~turn_end
       ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
       ~lane:scheduled_lane
       ~degraded_retry_applied:None ~degraded_retry_deferred:None
@@ -3383,8 +3383,11 @@ max-concurrent = 1
     Yojson.Safe.Util.(row |> member outer |> member inner)
   in
   let answered =
-    append_and_read ~outcome:Keeper_decision_outcome.Success ~result:(Some answered_result) ()
+    append_and_read ~turn_end:Masc.Keeper_unified_metrics_decision.Ended_success
+      ~result:(Some answered_result) ()
   in
+  check "a success row carries no failure cause"
+    (Yojson.Safe.Util.member "failure_cause" answered = `Null);
   check "an observed success row keeps the lane in provider_context.runtime_id"
     (member_at answered "provider_context" "runtime_id" = `String lane);
   check "an observed success row names the answerer in provider_context.executed_runtime_id"
@@ -3404,8 +3407,15 @@ max-concurrent = 1
   (* No run result: the turn failed and only the runtime walk's own report
      names who was dispatched. *)
   let failed =
-    append_and_read ~outcome:Keeper_decision_outcome.Failed ~result:None ~executed_runtime_id:head_runtime ()
+    append_and_read
+      ~turn_end:
+        (Masc.Keeper_unified_metrics_decision.Ended_failed
+           Keeper_turn_failure_cause.Rate_limited)
+      ~result:None ~executed_runtime_id:head_runtime ()
   in
+  check "a failed row writes outcome error and the cause chosen where it ended"
+    (Yojson.Safe.Util.member "outcome" failed = `String "error"
+     && Yojson.Safe.Util.member "failure_cause" failed = `String "rate_limited");
   check "a failed row without a run result keeps the lane in provider_context.runtime_id"
     (member_at failed "provider_context" "runtime_id" = `String lane);
   check "a failed row names the dispatched candidate in provider_context.executed_runtime_id"
@@ -3424,7 +3434,94 @@ max-concurrent = 1
     (List.exists
        (fun (stats : Model_inference_metrics.model_stats) ->
           String.equal stats.model_id (head_runtime ^ " (runtime)"))
+       aggregate.models);
+  (* A rest is written as its own outcome with its cause, and the model
+     metrics count it as neither an error nor a success. *)
+  let rested_runtime = "rested-runtime" in
+  let rested =
+    append_and_read
+      ~turn_end:
+        (Masc.Keeper_unified_metrics_decision.Ended_rested
+           Keeper_turn_failure_cause.Account_busy)
+      ~result:None ~executed_runtime_id:rested_runtime ()
+  in
+  check "a rested row writes outcome rested and its cause"
+    (Yojson.Safe.Util.member "outcome" rested = `String "rested"
+     && Yojson.Safe.Util.member "failure_cause" rested = `String "account_busy");
+  check "a rested row records the rest as its telemetry outcome"
+    (member_at rested "telemetry" "outcome" = `String "rested"
+     && member_at rested "telemetry" "coverage_reason" = `String "rested_turn");
+  let aggregate =
+    compute_model_metrics ~base_path:workspace_dir ~window_minutes:60
+  in
+  check "model metrics count a rest as neither an error nor a success"
+    (List.exists
+       (fun (stats : Model_inference_metrics.model_stats) ->
+          String.equal stats.model_id (rested_runtime ^ " (runtime)")
+          && stats.error_count = 0
+          && stats.success_count = 0
+          && stats.coverage_status = Model_inference_metrics.Coverage_none)
        aggregate.models)
+;;
+
+(* The cause is chosen from the typed error where the turn ends. The three
+   causes seen on 2026-12-18 land in their own groups, and the written label
+   reads back only as itself. *)
+let () =
+  let cause = Keeper_turn_failure_cause.of_core_error in
+  check "a subscription refusal (403) is an authorization refusal"
+    (cause
+       (Agent_core.Error.Provider
+          (Llm_provider.Error.AuthorizationError
+             { provider = "claude_code"; detail = "plan has ended" }))
+     = Keeper_turn_failure_cause.Authorization_refused);
+  check "a credit refusal (400) is an invalid request"
+    (cause
+       (Agent_core.Error.Api
+          (Agent_core.Retry.InvalidRequest
+             { message = "credit balance is too low"
+             ; reason = Agent_core.Retry.Unknown_invalid_request
+             }))
+     = Keeper_turn_failure_cause.Invalid_request);
+  check "a stream the parser could not read is an unreadable response"
+    (cause (Agent_core.Error.Provider (Llm_provider.Error.ParseError { detail = "undeclared_reasoning_member" }))
+     = Keeper_turn_failure_cause.Response_unreadable);
+  check "a context overflow is its own cause"
+    (cause (Agent_core.Error.Api (Agent_core.Retry.ContextOverflow { message = "485k > 400k"; limit = Some 400_000 }))
+     = Keeper_turn_failure_cause.Context_overflow);
+  check "a plain internal message is an opaque internal cause"
+    (cause (Agent_core.Error.Internal "boom") = Keeper_turn_failure_cause.Opaque_internal);
+  check "a network error that timed out is a timeout, as the Keeper reads timeouts"
+    (cause
+       (Agent_core.Error.Provider
+          (Llm_provider.Error.NetworkError
+             { provider = "p"
+             ; kind = Llm_provider.Http_client.Connection_reset
+             ; timeout_phase = Some Llm_provider.Http_client.First_token
+             ; detail = "first byte"
+             }))
+     = Keeper_turn_failure_cause.Timed_out);
+  check "running out of local sockets is masc's own limit"
+    (cause
+       (Agent_core.Error.Api
+          (Agent_core.Retry.NetworkError
+             { message = "EMFILE"; kind = Llm_provider.Http_client.Local_resource_exhaustion }))
+     = Keeper_turn_failure_cause.Internal);
+  check "a stop reason the agent could not read is an unreadable response"
+    (cause (Agent_core.Error.Agent (Agent_core.Error.UnrecognizedStopReason { reason = "pause" }))
+     = Keeper_turn_failure_cause.Response_unreadable);
+  check "every cause reads back from its own label"
+    (List.for_all
+       (fun c ->
+          Keeper_turn_failure_cause.of_wire (Keeper_turn_failure_cause.to_wire c) = Some c)
+       Keeper_turn_failure_cause.all);
+  check "every cause has its own label"
+    (List.length (List.sort_uniq String.compare (List.map Keeper_turn_failure_cause.to_wire Keeper_turn_failure_cause.all))
+     = List.length Keeper_turn_failure_cause.all);
+  check "an unknown, padded or empty label is refused"
+    (List.for_all
+       (fun label -> Keeper_turn_failure_cause.of_wire label = None)
+       [ "rate-limited"; " rate_limited"; ""; "Rate_limited" ])
 ;;
 
 (* A fence's raw error is a JSON envelope with the cause last. The status

@@ -112,10 +112,9 @@ let test_a_slack_source_names_its_message () =
    | Error detail -> fail detail
    | Ok source ->
      (match Reactions.target_of_source source with
-      | Some { Reactions.channel_id; message_ts; direct_messages_team_id } ->
+      | Some { Reactions.channel_id; message_ts } ->
         check string "channel" "D777" channel_id;
-        check string "the message's ts" "1712345678.000100" message_ts;
-        check (option string) "direct-message workspace" (Some "T123") direct_messages_team_id
+        check string "the message's ts" "1712345678.000100" message_ts
       | None -> fail "a Slack source with its ts has a target"));
   (match slack_source ~external_message_id:None with
    | Error detail -> fail detail

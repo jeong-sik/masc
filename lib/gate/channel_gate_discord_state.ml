@@ -419,46 +419,49 @@ let credential_source_of :
   | `Env -> Credential_env
   | `None -> Credential_none
 
+let rows_of_status (status : status) : Channel_gate_connector.rows =
+  { binding_read = status.binding_read
+  ; target_rows = Channel_gate_connector.Stanced_rows (targets_of_rows status.binding_rows)
+  ; binding_store_path = status.binding_store_path
+  ; audit_path = status.audit_path
+  ; recent_audit = status.recent_audit
+  }
+
 let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
   ; connected = status_connected status
   ; stale = false
   ; error = status.error
-  ; binding_read = status.binding_read
-  ; target_rows = Channel_gate_connector.Stanced_rows (targets_of_rows status.binding_rows)
-  ; binding_store_path = status.binding_store_path
-  ; audit_path = status.audit_path
-  ; recent_audit = status.recent_audit
   ; updated_at = status.updated_at
   ; bot_token_present = Some status.token_present
   ; credential_source = Some (credential_source_of status.credential_source)
-  ; workspace_id = None
   ; imessage = None
   ; imessage_config = None
   ; runtime =
       Channel_gate_connector.Gateway
         { state = gateway_state_of status.gateway_state
-        ; bot_token_present = status.token_present
-        ; app_token_present = None
         ; enabled = status.enabled
         ; config_state = status.config_state
         ; trigger_policy =
             Discord_gateway_state.trigger_policy_to_string status.trigger_policy
-        ; last_ready_at = last_ready_at status
-        ; directory =
-            Some
-              { phase = status.directory.phase
-              ; bot_user_name = status.bot_user_name
-              ; guild_count = status.guild_count
-              ; server_count = status.directory.server_count
-              ; channel_count = status.directory.channel_count
-              ; person_count = status.directory.person_count
-              ; authentication_failed = status.directory.authentication_failed
-              ; permission_denied = status.directory.permission_denied
-              ; errors = status.directory.errors
-              ; updated_at = status.directory.updated_at
+        ; sockets =
+            Channel_gate_connector.Bot_socket
+              { bot_token_present = status.token_present
+              ; last_ready_at = last_ready_at status
+              ; directory =
+                  Some
+                    { phase = status.directory.phase
+                    ; bot_user_name = status.bot_user_name
+                    ; guild_count = status.guild_count
+                    ; server_count = status.directory.server_count
+                    ; channel_count = status.directory.channel_count
+                    ; person_count = status.directory.person_count
+                    ; authentication_failed = status.directory.authentication_failed
+                    ; permission_denied = status.directory.permission_denied
+                    ; errors = status.directory.errors
+                    ; updated_at = status.directory.updated_at
+                    }
               }
-        ; slack_apps = None
         }
   ; details =
       [ "status_source", `String "in_process_gateway"
@@ -471,15 +474,20 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; descriptor_details = [ "capabilities", Channel_gate_connector_capability.all_json ]
   }
 
-let snapshot ?(audit_limit = 10) () =
-  snapshot_of_status (read_status ~audit_limit)
+let read ?(audit_limit = 10) () =
+  let status = read_status ~audit_limit in
+  snapshot_of_status status, rows_of_status status
 
-let status_json ?audit_limit () =
-  Channel_gate_connector.snapshot_status_json ~channel (snapshot ?audit_limit ())
+let snapshot () = fst (read ())
 
-let connector_json ?audit_limit () =
-  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel
-    (snapshot ?audit_limit ())
+let status_json () =
+  let snapshot, rows = read () in
+  Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
+
+let connector_json () =
+  let snapshot, rows = read () in
+  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel ~rows
+    snapshot
 
 let bind_target ~target ~keeper_name ~stance ~actor_name =
   Discord_binding.bind binding_store ~target ~keeper_name ~stance ~actor_name

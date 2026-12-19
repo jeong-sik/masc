@@ -1,8 +1,8 @@
 (include_subdirs no)
 
 ;; The operator quiz Lane Add-on worker (add-on OCaml RFC #60623), run as
-;; `masc-addon-worker operator-quiz --state-dir DIR`. It replaces
-;; addons/operator-quiz/server.py; the quiz itself is masc.operator_quiz. The
+;; `masc-addon-worker operator-quiz --state-dir DIR`. It speaks MCP to the
+;; host on stdio; the quiz itself is masc.operator_quiz. The
 ;; manifest and the two prompts are written into the worker, so its revision,
 ;; reply frame and prompts are the package's own.
 

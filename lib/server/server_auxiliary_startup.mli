@@ -11,7 +11,6 @@ type component =
   | Discord_gateway
   | Slack_guest_runner
   | Slack_gateway
-  | Slack_poll
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
@@ -31,7 +30,6 @@ type starts =
   ; discord_gateway : unit -> unit
   ; slack_guest_runner : unit -> unit
   ; slack_gateway : unit -> unit
-  ; slack_poll : unit -> unit
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit

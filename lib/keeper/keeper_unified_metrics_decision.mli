@@ -21,6 +21,19 @@ val execution_path_to_string : execution_path -> string
 val execution_path_of_string : string -> execution_path option
 (** The inverse of {!execution_path_to_string}; [None] for any other label. *)
 
+(** How a turn ended, as its decision row records it. A failed or rested turn
+    carries the cause chosen where it ended, so a row whose [outcome] is
+    ["error"] or ["rested"] always has [failure_cause], and no other row has
+    one. *)
+type turn_end =
+  | Ended_success
+  | Ended_checkpoint
+  | Ended_input_required
+  | Ended_failed of Keeper_turn_failure_cause.t
+  | Ended_rested of Keeper_turn_failure_cause.t
+
+val outcome_of_turn_end : turn_end -> Keeper_decision_outcome.t
+
 val append_decision_record :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
@@ -28,7 +41,7 @@ val append_decision_record :
   turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell ->
   observation:Keeper_world_observation.world_observation ->
   latency_ms:int ->
-  outcome:Keeper_decision_outcome.t ->
+  turn_end:turn_end ->
   lane:Keeper_execution_outcome.lane ->
   degraded_retry_applied:Keeper_error_classify.degraded_retry option ->
   degraded_retry_deferred:Keeper_error_classify.degraded_retry option ->

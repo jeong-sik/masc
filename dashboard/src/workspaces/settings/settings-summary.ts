@@ -5,7 +5,7 @@
  * editor.
  */
 
-import { ArrowRight, Shuffle } from 'lucide-react'
+import { ArrowRight, ChevronRight, Shuffle } from 'lucide-react'
 import { CONFIG_RELOAD_SCOPES, type ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -38,7 +38,10 @@ function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
   }
   return html`
     <ul className="set-change-cards" data-testid="settings-summary-changed">
-      ${rows.map(({ category, field }) => html`
+      ${rows.map(({ category, field }) => {
+        const before = changeValueText(field, field.default_value)
+        const now = changeValueText(field, field.current_value)
+        return html`
         <li key=${field.full_key} className="set-change-card" data-change-key=${field.full_key}>
           <button type="button" className="set-change-name set-summary-open"
             onClick=${() => onOpenField(category.id, field.full_key)}>
@@ -47,12 +50,13 @@ function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
           </button>
           ${field.provenance === 'env_override' && html`<span className="set-pill set-pill--env">환경변수</span>`}
           <div className="set-change-values">
-            <span className="mono set-change-before"><span className="sr-only">기본값 </span>${changeValueText(field, field.default_value)}</span>
+            <span className="mono set-change-before" title=${before}><span className="sr-only">기본값 </span>${before}</span>
             <${ArrowRight} size=${14} role="img" aria-label="지금 값" />
-            <span className="mono set-change-after">${changeValueText(field, field.current_value)}</span>
+            <span className="mono set-change-after" title=${now}>${now}</span>
           </div>
         </li>
-      `)}
+      `
+      })}
     </ul>
   `
 }
@@ -93,7 +97,35 @@ function LaneCandidates({ lane }: { readonly lane: RuntimeLaneSnapshot }) {
   }
 }
 
-/** Each lane, its Keepers and its candidates. */
+interface LaneRow {
+  readonly lane: RuntimeLaneSnapshot
+  readonly keepers: number
+  readonly isDefault: boolean
+  readonly isSpare: boolean
+}
+
+/** One line per lane: its name, what names it, and how many candidates it
+ *  has. The candidates open under it; the default route starts open. */
+function LaneItem({ lane, keepers, isDefault, isSpare }: LaneRow) {
+  return html`
+    <li className="set-route-lane" data-lane=${lane.id}>
+      <details className="set-route-lane-fold" open=${isDefault}>
+        <summary className="set-route-lane-head">
+          <${ChevronRight} size=${12} className="set-route-chevron" aria-hidden="true" />
+          <span className="mono">${lane.id}</span>
+          ${isDefault && html`<span className="set-pill">기본</span>`}
+          ${isSpare && html`<span className="set-pill">예비</span>`}
+          ${keepers > 0 && html`<span className="set-route-keepers">Keeper ${keepers}</span>`}
+          <span className="set-route-keepers">후보 ${lane.runtime_ids.length}개</span>
+        </summary>
+        <${LaneCandidates} lane=${lane} />
+      </details>
+    </li>
+  `
+}
+
+/** Each lane, its Keepers and its candidates. A deployment declares dozens
+ *  of lanes, so each is one line until it is opened. */
 function RequestPath() {
   const resolved = useRuntimeResolved()
   switch (resolved.kind) {
@@ -107,24 +139,20 @@ function RequestPath() {
     case 'value':
       break
   }
-  const { lanes, default_route: defaultRoute, assignments } = resolved.data
+  const { lanes, default_route: defaultRoute, spare_lane: spareLane, assignments } = resolved.data
   if (lanes.length === 0) return html`<p className="set-summary-note">정의된 lane 이 없습니다.</p>`
   return html`
     ${resolved.refreshError && html`<p className="set-summary-note">${RETAINED_VALUE_NOTE}</p>`}
     <ul className="set-route-lanes" data-testid="settings-summary-lanes">
-      ${lanes.map((lane) => {
-        const keepers = keepersOn(lane, assignments)
-        return html`
-          <li key=${lane.id} className="set-route-lane" data-lane=${lane.id}>
-            <div className="set-route-lane-head">
-              <span className="mono">${lane.id}</span>
-              ${lane.id === defaultRoute && html`<span className="set-pill">기본</span>`}
-              ${keepers > 0 && html`<span className="set-route-keepers">Keeper ${keepers}</span>`}
-            </div>
-            <${LaneCandidates} lane=${lane} />
-          </li>
-        `
-      })}
+      ${lanes.map((lane) => html`
+        <${LaneItem}
+          key=${lane.id}
+          lane=${lane}
+          keepers=${keepersOn(lane, assignments)}
+          isDefault=${lane.id === defaultRoute}
+          isSpare=${lane.id === spareLane}
+        />
+      `)}
     </ul>
   `
 }

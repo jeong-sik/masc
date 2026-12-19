@@ -63,7 +63,6 @@
   masc.agent_observation
   masc.machine_configuration
   masc.browser_lane
-  masc.slack_lane
   masc.machine_live_publication
   ;; GET /api/v1/lane-addons/live/sound.wav reads machine_live.sound with
   ;; Machine_observation_packet.Sound_reference. dune does not re-export it

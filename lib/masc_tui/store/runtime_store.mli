@@ -582,6 +582,15 @@ val grouped_tools_catalog : t -> tool_domain_group list
 val tools_catalog_display_entries : t -> Wire_runtime.tool_catalog_entry list
 val selected_tool_catalog_entry : t -> Wire_runtime.tool_catalog_entry option
 val filtered_connectors : t -> Wire_runtime.connector_row list
+
+val keeps_binding_rows : Wire_runtime.connector_row -> bool
+(** Whether the connector keeps binding rows. Slack reports none ([None]):
+    each Keeper answers through its own app, so there is nothing to bind. *)
+
+val bindable_connectors : t -> Wire_runtime.connector_row list
+(** {!filtered_connectors} that keep binding rows: the connectors a bind
+    form may name. *)
+
 val filtered_mcp_clients : t -> Wire_runtime.mcp_client_row list
 val mcp_client_read_failures : t -> string list
 val filtered_addon_instances : t -> Wire_runtime.addon_instance list

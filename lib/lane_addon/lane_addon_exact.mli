@@ -262,7 +262,7 @@ type runner = before_dispatch:(dispatch -> (unit, string) result) ->
     the package baseline independently. [size_refused] names the HTTP slots
     whose provider refused this request for its size while sending [schema],
     as {!run} read them from the request's retained proofs; the runner sends
-    such a slot this request again only when no HTTP slot is held
+    such a slot this request again only when no slot is held
     (RFC-exact-request-skips-a-slot-that-refused-its-input 3.2).
     [admission_class] comes only from the
     trusted host authority for this original request and is retained by the

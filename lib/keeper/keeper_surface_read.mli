@@ -24,13 +24,13 @@ val normalize_limit : int -> int
 (** Apply the existing local page limit before loading the store page. The
     limit bounds physical rows; a lane-filtered page can contain fewer rows. *)
 
-(** Binding knowledge the runtime can prove (task-1596): the keeper's
-    bound channel ids/names per connector lane. When [respond] receives
+(** Binding knowledge the runtime can prove (task-1596): how the Keeper
+    reaches Slack and its bound Discord channels. When [respond] receives
     it, labels the runtime can prove wrong are refused with the same
     error shape as [Keeper_surface_post] ([{"error": …}]) instead of a
-    silent zero-row page: "slack"/"discord" when the keeper has no
-    bound channels (nor, for slack, a direct-messages row; for discord, bound
-    servers) there (post's doctrine, mirrored on the read side),
+    silent zero-row page: "slack" when the Keeper does not reach Slack,
+    "discord" when it has no bound channels nor bound servers there
+    (post's doctrine, mirrored on the read side),
     and any other non-core label absent from the loaded page's lane
     labels when that page is the whole history (no requested [cursor] and
     no [next_cursor]) — the refusal names the labels the page does carry.
@@ -40,7 +40,7 @@ val normalize_limit : int -> int
 type connector_bindings =
   { slack : Channel_gate_slack_state.reach
         (** How the Keeper reaches Slack ({!Channel_gate_slack_state.of_keeper}):
-            shared channel/DM rows, its own Slack app, or an unreachable own app. *)
+            through its own app, or not at all, with the reason. *)
   ; discord : string list
   ; discord_servers : string list
         (** Server rows: a Keeper bound only to a server still has Discord

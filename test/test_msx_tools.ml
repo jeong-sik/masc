@@ -953,12 +953,31 @@ let test_restore_without_a_slot_lists_and_restores_nothing () =
     (is_completed (call "masc_msx_save" ["slot", `String "campaign"]));
   let stepped = frame_of (call "masc_msx_step" ["frames", `Int 13]) in
   let history = incarnation () in
+  (* Times set so the newest-first order is the test's, not the clock's. *)
+  let saves = Filename.concat (Filename.concat base_path ".masc/msx") "saves" in
+  List.iter
+    (fun (name, t) -> Unix.utimes (Filename.concat saves (name ^ ".json")) t t)
+    [ ("campaign", 100.); ("quick", 200.) ];
   let listing = call "masc_msx_restore" [] in
   check bool "the listing completes" true (is_completed listing);
-  check (list string) "both saved slots, sorted" [ "campaign"; "quick" ]
+  check (list string) "both saved slots, newest first, not by name" [ "quick"; "campaign" ]
     (listed_slots listing);
-  check (list string) "a prefix lists only the slots that start with it" [ "campaign" ]
-    (listed_slots (call "masc_msx_restore" [ "prefix", `String "camp" ]));
+  let next_cursor result =
+    match member "next_cursor" (Tool_result.data result) with
+    | Some (`String cursor) -> Some cursor
+    | None -> None
+    | Some _ -> fail "next_cursor is not a string"
+  in
+  check bool "one page holds them all" true (next_cursor listing = None);
+  let first = call "masc_msx_restore" [ "limit", `Int 1 ] in
+  check (list string) "a page of one" [ "quick" ] (listed_slots first);
+  let rest =
+    match next_cursor first with
+    | Some cursor -> call "masc_msx_restore" [ "limit", `Int 1; "cursor", `String cursor ]
+    | None -> fail "a slot remains"
+  in
+  check (list string) "the cursor resumes after it" [ "campaign" ] (listed_slots rest);
+  check bool "and the last page has no cursor" true (next_cursor rest = None);
   check int "the machine stays where it was" stepped
     (frame_of (call "masc_msx_screen" []));
   check bool "the machine keeps its history" true (incarnation () = history);
@@ -999,8 +1018,10 @@ let test_restore_refuses_arguments_that_are_not_one_slot () =
     ; "a null slot", [ "slot", `Null ]
     ; "an unknown field instead of a slot", [ "frames", `Int 1 ]
     ; "a slot with a path", [ "slot", `String "../escape" ]
-    ; "a prefix beside a slot", [ "slot", `String "quick"; "prefix", `String "q" ]
-    ; "a prefix that is not a slot name", [ "prefix", `String "../" ]
+    ; "a cursor beside a slot", [ "slot", `String "quick"; "cursor", `String "abc" ]
+    ; "a limit beside a slot", [ "slot", `String "quick"; "limit", `Int 1 ]
+    ; "a cursor this tool did not issue", [ "cursor", `String "abc" ]
+    ; "a limit of 0", [ "limit", `Int 0 ]
     ]
 ;;
 

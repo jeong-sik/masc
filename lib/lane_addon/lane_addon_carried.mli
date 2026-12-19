@@ -1,9 +1,9 @@
 (** The Lane Add-on packages this server carries: the Exact worker packages
     (RFC server-carries-its-exact-worker-packages 3.1 and 3.2), the DOS and
     MSX packages that run on the host (RFC
-    server-carries-its-machine-addon-packages 3.1) and the webhook and camera
-    packages, whose worker is [masc-addon-worker] (add-on OCaml RFC #60623
-    §3).
+    server-carries-its-machine-addon-packages 3.1) and the webhook, camera,
+    operator-quiz and signal-triggers packages, whose worker is
+    [masc-addon-worker] (add-on OCaml RFC #60623 §3).
 
     A declaration names one with [package = "<name>"]. The server resolves it
     to the folder {!folder}, and attaches it only when that folder holds
@@ -11,7 +11,9 @@
     carries come from one commit, so they speak the same protocol as its
     workers. *)
 
-type id = Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera
+type id =
+  | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
+  | Signal_triggers
 
 val all : id list
 
@@ -31,7 +33,9 @@ val package_files : id -> file list
 (** The carried package in path order. An Exact package carries every
     [.toml], [.json] and [.py] file under it and its [Dockerfile]. The DOS and
     MSX packages carry [lane.host.toml] and the [.md] files under [skills].
-    The webhook and camera packages carry their [lane.toml] alone. *)
+    The webhook, camera and signal-triggers packages carry their
+    [lane.toml] alone; the operator-quiz package carries its [lane.toml] and
+    the two exact-output schemas under [schemas], which the manifest names. *)
 
 val manifest_name : id -> string
 (** The manifest file in the package: [lane.toml] for an Exact package and
@@ -61,9 +65,9 @@ val runs_on_host : id -> (bool, string) result
 val needs_host_packages : id -> bool
 (** Whether [masc carried-addon-setup] writes the package only with
     [--host-packages]: the DOS and MSX host packages, whose workers are
-    installed only on request. The webhook and camera packages run on
-    [masc-addon-worker], which every install puts beside masc from the same
-    build, so they need no request. *)
+    installed only on request. The webhook, camera, operator-quiz and
+    signal-triggers packages run on [masc-addon-worker], which every install
+    puts beside masc from the same build, so they need no request. *)
 
 val folder : packages:string -> id -> (string, string) result
 (** [<packages>/<name>-<revision>-<digest>], where [digest] is the first 12

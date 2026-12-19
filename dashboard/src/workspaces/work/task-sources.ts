@@ -2,12 +2,7 @@ import { useLayoutEffect } from 'react'
 import { graphql, readInlineData } from 'relay-runtime'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import {
-  extractObserverTopics,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
-} from '../../core/observer'
+import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
@@ -20,7 +15,7 @@ import type { TaskSourcesPlanningQuery } from '../../__generated__/TaskSourcesPl
 import type { TaskSourcesTask_task$data, TaskSourcesTask_task$key } from '../../__generated__/TaskSourcesTask_task.graphql'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from './planning-relay'
 import {
-  asNonEmptyString, asSafeInt, isRecord,
+  asNonEmptyString, asSafeInt,
   type CompletionAuthorityKind, type GoalItem, type RejectionDelivery, type TaskFlaw, type TaskFlawProgress,
   type TaskFlawRejection, type TaskFlawRejections, type TaskItem, type TaskStatus, type UnansweredRejection,
 } from './types'
@@ -178,10 +173,12 @@ export interface ExecutionTasks {
 
 export const planningKey = 'work:tasks:planning'
 export const executionKey = 'work:tasks:execution'
-export const taskTopics = [
-  'task', 'tasks', 'task_updated', 'planning', 'backlog',
-  'verification', 'verification_requests', 'goal_projection_changed',
-]
+/** `Query.planning` is the Goal projection: its Tasks are the Goals' links. */
+const PLANNING_READS: readonly ServerRead[] = ['goals']
+const TASK_READS: readonly ServerRead[] = ['tasks']
+/** A Task read's cache topics: the notices that name it, and `tasks`, which this dashboard's Task writes invalidate. */
+export const taskTopics: readonly string[] = ['tasks', ...noticeNamesFor(TASK_READS)]
+const planningTopics: readonly string[] = ['tasks', ...noticeNamesFor(PLANNING_READS)]
 
 function mapRelayTaskLifecycle(lifecycle: RelayTask['lifecycle']): {
   readonly status: TaskStatus
@@ -492,17 +489,20 @@ async function fetchExecutionTasks(signal: AbortSignal): Promise<Result<Executio
 
 export function loadTaskSources(reason: FetchReason, selection: 'all' | 'retryable-failures' = 'all') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve([])
-  const options = { ttlMs: 10_000, topics: taskTopics, reason }
-  function read<T>(key: string, loader: (signal: AbortSignal) => Promise<Result<T, ApiError>>) {
+  function read<T>(
+    key: string,
+    topics: readonly string[],
+    loader: (signal: AbortSignal) => Promise<Result<T, ApiError>>,
+  ) {
     if (selection === 'retryable-failures') {
       const previous = resourceCache.peek<T>(key)
       if (previous?.kind !== 'failed' || !previous.retryable) return
     }
-    return resourceCache.fetch(key, loader, options)
+    return resourceCache.fetch(key, loader, { ttlMs: 10_000, topics, reason })
   }
   return Promise.all([
-    read(planningKey, fetchPlanningTasks),
-    read(executionKey, fetchExecutionTasks),
+    read(planningKey, planningTopics, fetchPlanningTasks),
+    read(executionKey, taskTopics, fetchExecutionTasks),
   ])
 }
 
@@ -520,26 +520,16 @@ export function useWorkTaskSources(active: boolean): void {
         if (isEpochCurrent(epoch)) void loadTaskSources('sse')
       }, WORK_READ_COALESCE_MS)
     }
-    const unsubFrame = subscribeObserverFrames(frame => {
-      if (!isEpochCurrent(epoch)) return
-      const topics = extractObserverTopics(frame)
-      const data = isRecord(frame.data) ? frame.data : null
-      const payload = isRecord(data?.payload) ? data.payload : data
-      const invalidated = topics.includes('execution_snapshot') && payload?.execution_invalidated === true
-      if (invalidated) resourceCache.invalidateTopic('tasks')
-      if (invalidated || topics.some(topic => taskTopics.includes(topic))) refresh()
+    // A notice this build knows has already marked the answers it names
+    // stale, and a stream that may be behind has marked every answer stale.
+    // A name it does not know marks no cached answer, so that read can be
+    // answered from the cache until its fresh time passes.
+    const stopFollowing = followReads([...PLANNING_READS, ...TASK_READS], () => {
+      if (isEpochCurrent(epoch)) refresh()
     })
-    const unsubResync = subscribeObserverResync(reason => {
-      if (!isEpochCurrent(epoch)) return
-      resourceCache.invalidateTopic('tasks')
-      if (reason === 'observer_resync_required') refresh()
-    })
-    const unsubReconnect = subscribeObserverReconnect(refresh)
     void loadTaskSources('mount')
     return () => {
-      unsubFrame()
-      unsubResync()
-      unsubReconnect()
+      stopFollowing()
       if (timer !== null) clearTimeout(timer)
     }
   }, [active, allowed, epoch])

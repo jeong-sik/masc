@@ -13,7 +13,6 @@ let starts run : Aux.starts =
   ; discord_gateway = (fun () -> run Aux.Discord_gateway)
   ; slack_guest_runner = (fun () -> run Aux.Slack_guest_runner)
   ; slack_gateway = (fun () -> run Aux.Slack_gateway)
-  ; slack_poll = (fun () -> run Aux.Slack_poll)
   ; imessage_gateway = (fun () -> run Aux.Imessage_gateway)
   ; telegram_gateway = (fun () -> run Aux.Telegram_gateway)
   ; startup_banner = (fun () -> run Aux.Startup_banner)
@@ -119,7 +118,7 @@ let test_inflight_and_multiple_failure_evidence () =
           probe ()
       | Shell_prewarm -> raise last
       | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
-      | Slack_guest_runner | Slack_gateway | Slack_poll | Imessage_gateway | Telegram_gateway | Startup_banner
+      | Slack_guest_runner | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
       | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
       | Operator_snapshot_refresh | Operator_digest_refresh -> probe ()))) in
   Eio.Promise.await entered;
@@ -166,7 +165,7 @@ let test_actual_cancellation_preserves_provenance_and_stops_new_starts () =
                      inside := Some (exn, Printexc.raw_backtrace_to_string backtrace);
                      Printexc.raise_with_backtrace exn backtrace)
             | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
-            | Slack_guest_runner | Slack_gateway | Slack_poll | Imessage_gateway | Telegram_gateway | Startup_banner
+            | Slack_guest_runner | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
             | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
             | Operator_snapshot_refresh | Operator_digest_refresh
             | Shell_prewarm -> Alcotest.fail "cancelled sequence started later work"))));
@@ -252,7 +251,7 @@ let test_public_health_projection_and_rollup () =
   let failures = Aux.run_all registry (starts (function
     | Aux.Discord_gateway -> failwith private_detail
     | Ready_notification | Scheduler_probe | Full_health_refresh | Heap_roots
-    | Owner_lanes | Slack_guest_runner | Slack_gateway | Slack_poll | Imessage_gateway | Telegram_gateway | Startup_banner
+    | Owner_lanes | Slack_guest_runner | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
     | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
     | Operator_snapshot_refresh | Operator_digest_refresh
     | Shell_prewarm -> ())) in

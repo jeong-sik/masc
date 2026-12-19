@@ -25,27 +25,21 @@ vi.mock(import('../../api/gate-connectors-read'), async (importOriginal) => ({
 }))
 
 type TargetRow = { readonly kind: string; readonly keeperName: string }
-type SlackAppRow = {
-  readonly kind: string
-  readonly keeperName: string | null
-  readonly phase: string
-  readonly connected: boolean
-}
+type SlackAppRow = { readonly keeperName: string; readonly phase: string; readonly connected: boolean }
 
-function connector(
-  connectorId: string,
-  displayName: string,
-  connection: string,
-  targets: readonly TargetRow[],
-  slackApps?: readonly SlackAppRow[],
-) {
+function connector(connectorId: string, displayName: string, connection: string, targets: readonly TargetRow[]) {
   return {
     connectorId,
     displayName,
     connection,
     bindings: { __typename: 'GateConnectorBindingsRead', targets },
-    gateway: slackApps ? { slackApps: { apps: slackApps } } : null,
+    gateway: null,
   }
+}
+
+/** Slack as the server answers it: no binding rows, one app per Keeper. */
+function slackConnector(connection: string, apps: readonly SlackAppRow[]) {
+  return { connectorId: 'slack', displayName: 'Slack', connection, bindings: null, gateway: { slackApps: { apps } } }
 }
 
 function unreadableConnector(connectorId: string, displayName: string, reason: string) {
@@ -87,17 +81,14 @@ describe('KeeperMessengerCard', () => {
 
   it('renders connected Slack own-app and channel summaries with exact connector deep links', async () => {
     answerConnectors([
-      connector('slack', 'Slack', 'CONNECTED', [], [
-        { kind: 'SHARED', keeperName: null, phase: 'NOT_CONFIGURED', connected: false },
-        { kind: 'KEEPER', keeperName: 'sangsu', phase: 'OPEN', connected: true },
-      ]),
+      slackConnector('CONNECTED', [{ keeperName: 'sangsu', phase: 'OPEN', connected: true }]),
       connector('discord', 'Discord', 'CONNECTED', [
         { kind: 'CHANNEL', keeperName: 'sangsu' },
         { kind: 'CHANNEL', keeperName: 'sangsu' },
         { kind: 'SERVER', keeperName: 'sangsu' },
       ]),
       connector('telegram', 'Telegram', 'DISCONNECTED', [
-        { kind: 'DIRECT_MESSAGES', keeperName: 'sangsu' },
+        { kind: 'CHANNEL', keeperName: 'sangsu' },
       ]),
       connector('imessage', 'iMessage', 'OFFLINE', [
         { kind: 'CHANNEL', keeperName: 'sangsu' },
@@ -127,7 +118,7 @@ describe('KeeperMessengerCard', () => {
 
     const telegramRow = within(card).getByRole('group', { name: 'Telegram' })
     expect(within(telegramRow).getByText('확인 필요').getAttribute('data-tone')).toBe('warn')
-    expect(telegramRow.textContent).toContain('워크스페이스 DM 연결')
+    expect(telegramRow.textContent).toContain('채널 1곳')
     expect(within(telegramRow).getByRole('link', { name: '관리 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=telegram&keeper=sangsu')
 
@@ -177,9 +168,7 @@ describe('KeeperMessengerCard', () => {
   it('updates summary when keeperName prop changes and allows read-only worker sessions', async () => {
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
     answerConnectors([
-      connector('slack', 'Slack', 'CONNECTED', [], [
-        { kind: 'KEEPER', keeperName: 'sangsu', phase: 'OPEN', connected: true },
-      ]),
+      slackConnector('CONNECTED', [{ keeperName: 'sangsu', phase: 'OPEN', connected: true }]),
       connector('discord', 'Discord', 'CONNECTED', [{ kind: 'CHANNEL', keeperName: 'luna' }]),
     ])
 
@@ -323,9 +312,7 @@ describe('KeeperMessengerCard', () => {
 
   it('renders KeeperMessengerCard beside OAuth 연결 in KeeperConfigTab with clear distinction', async () => {
     answerConnectors([
-      connector('slack', 'Slack', 'CONNECTED', [], [
-        { kind: 'KEEPER', keeperName: 'sangsu', phase: 'OPEN', connected: true },
-      ]),
+      slackConnector('CONNECTED', [{ keeperName: 'sangsu', phase: 'OPEN', connected: true }]),
     ])
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

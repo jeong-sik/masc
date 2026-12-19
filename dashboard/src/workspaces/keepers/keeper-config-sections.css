@@ -238,12 +238,6 @@
   color: var(--fg-3);
 }
 
-.kp-slack-bot-check {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-}
-
 .kp-config-connections :is(.ap-disclosure-trigger, .ap-disclosure-body) {
   padding-inline: var(--sp-2);
 }

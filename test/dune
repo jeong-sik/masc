@@ -2799,7 +2799,6 @@
 
 (include stanzas/test_slack_gateway_state.inc)
 
-(include stanzas/test_slack_poll_lane.inc)
 
 (include stanzas/test_slack_connector_config.inc)
 
@@ -5196,19 +5195,15 @@
  ; Shipped manifests and their checked-in declarations are read as files;
  ; the relative manifest_path in each example resolves inside _build.
  (deps ../docs/examples/lane-addons/webhook.toml ../docs/examples/lane-addons/camera.toml
-       ../addons/signal-triggers/lane.toml ../docs/examples/lane-addons/signal-triggers.toml
+       ../docs/examples/lane-addons/signal-triggers.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ; The DOS and MSX host manifests are compared with their lane.toml.
        ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml
        ../addons/msx-machine/lane.toml ../addons/msx-machine/lane.host.toml
-       ; The operator quiz case loads its declaration and runs its worker.
-       ../docs/examples/lane-addons/operator-quiz.toml ../addons/protocol.py ../addons/records.py
-       (glob_files ../addons/operator-quiz/*.py) ../addons/operator-quiz/lane.toml
-       (glob_files ../addons/operator-quiz/schemas/*.json)
-       (glob_files ../addons/operator-quiz/prompts/*.md)
-       ; The operator lesson case loads its declaration.
-       ../docs/examples/lane-addons/operator-lesson.toml ../addons/operator-lesson/lane.toml
-       (glob_files ../addons/operator-lesson/schemas/*.json))
+       ; The operator quiz case loads its declaration and runs its worker:
+       ; the built masc-addon-worker, which the rule after
+       ; test_lane_addon_native_runtime copies beside the test.
+       ../docs/examples/lane-addons/operator-quiz.toml masc-addon-worker)
  (libraries alcotest masc masc.browser_lane masc.fs_compat masc.masc_log masc.otel_spans masc.patchbay_stage mcp_protocol yojson unix))
 
 (test
@@ -5224,9 +5219,6 @@
        ../addons/tests/stdio_fixture.py)
  (libraries masc.machine_configuration masc_test_deps masc.fusion_core masc.msx_lane masc.msx_worker
   mcp_protocol mcp_protocol.eio eio eio.unix eio_main yojson unix))
-
-(include stanzas/test_operator_quiz_package.inc)
-(include stanzas/test_operator_lesson_package.inc)
 
 (test
  (name test_lane_addon_reconcile)
@@ -5907,9 +5899,7 @@
 
 (rule
  (alias runtest-test_signal_triggers)
- (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py
-       ../addons/signal-triggers/server.py ../addons/signal-triggers/detectors.py
-       ../addons/signal-triggers/bridge.py)
+ (deps ../addons/signal-triggers/detectors.py ../addons/signal-triggers/bridge.py)
  (action (run python3 %{dep:../addons/tests/test_signal_triggers.py})))
 
 (rule
@@ -5948,6 +5938,7 @@
 (include stanzas/test_addon_worker.inc)
 (include stanzas/test_webhook_worker.inc)
 (include stanzas/test_camera_worker.inc)
+(include stanzas/test_signal_triggers_worker.inc)
 (include stanzas/test_iana_zone.inc)
 (include stanzas/test_addon_records.inc)
 (include stanzas/test_operator_quiz_log.inc)

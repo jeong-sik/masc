@@ -5,7 +5,7 @@
  * - Wraps every approve/deny mutation in `TargetLockedAction` displaying immutable
  *   `(workspace_id, keeper, request_id, revision)` and auto-locking on revision or epoch drift.
  * - Supports `[Y]` Approve, `[N]` Deny, `[J]` Jump to Inbox (`Alt+Y` / `Alt+N` while typing).
- * - Adapts cleanly to `<768px` mobile as a 1-line compact triage banner (`<=2` taps).
+ * - Adapts cleanly to the phone layout as a 1-line compact triage banner (`<=2` taps).
  */
 
 import { html } from '../lib/html'

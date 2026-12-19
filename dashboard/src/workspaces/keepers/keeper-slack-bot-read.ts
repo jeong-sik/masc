@@ -65,7 +65,5 @@ export function slackConnectorChanged(): void {
 
 /** This Keeper's own app in the read, or `null` when the connector lists none for it. */
 export function keeperSlackApp(row: GateConnectorRow, keeperName: string): SlackAppRow | null {
-  return row.gateway?.slackApps?.apps.find(
-    (app) => app.kind === 'keeper' && app.keeper_name === keeperName,
-  ) ?? null
+  return row.gateway?.slackApps?.apps.find((app) => app.keeper_name === keeperName) ?? null
 }

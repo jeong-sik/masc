@@ -269,7 +269,7 @@ type envelope =
         Awaiting_hello --[hello envelope]--> Connected
         Connected --[disconnect/reconnect/wss_closed]--> Reconnect_pending
         Reconnect_pending --[backoff_elapsed]--> Awaiting_hello
-        Awaiting_hello --[apps.connections.open refused, Close_on_rejection]--> Failed
+        Awaiting_hello --[apps.connections.open refused for good]--> Failed
         Awaiting_hello | Connected | Reconnect_pending --[identity_rejected]--> Failed
     v}
 
@@ -298,8 +298,10 @@ type input =
   | Apps_connections_open_succeeded of { url : string }
       (** [POST apps.connections.open] returned a fresh WSS URL — open it. *)
   | Apps_connections_open_failed of { error : Slack_app.slack_call_error }
-      (** The URL-fetch call failed. Under {!Close_on_rejection} a failure
-          that does not pass ({!Slack_app.retryable}) closes the app. *)
+      (** The URL-fetch call failed. A failure that may pass
+          ({!Slack_app.retryable}) reconnects with backoff; any other closes
+          the app (RFC a-keeper-has-its-own-slack-app §3.3), so a wrong or
+          revoked app-level token is not retried forever. *)
   | Envelope_received of envelope
   | Envelope_parse_error of string
       (** Decoded JSON, failed schema — log and continue, do not crash the reader. *)
@@ -315,14 +317,10 @@ type input =
     only after this receipt. Refusal is retryable by the platform and never
     enters a process-local seen set. *)
 type ignored_reason =
-  | Unbound_channel
   | Bot_echo
   | Observational_event
   | Empty_message
   | Oversized_message
-  | Keeper_has_own_app
-      (** A shared-app row names a Keeper whose own app receives instead
-          (RFC a-keeper-has-its-own-slack-app §3.4). *)
   | Sender_not_linked
       (** Accounts are in force and no live link names the writer's Slack
           account, which is no guest of the Keeper: the writer was told
@@ -406,19 +404,9 @@ val parse_trigger_policy : string -> (trigger_policy, string) result
 
 val trigger_policy_to_string : trigger_policy -> string
 
-(** What a refused [apps.connections.open] does (RFC
-    a-keeper-has-its-own-slack-app §3.3). The state machine does not know
-    which app it runs; the I/O layer picks the rule from the app. *)
-type retry_rule =
-  | Always_retry  (** The shared app: every failure reconnects with backoff. *)
-  | Close_on_rejection
-      (** A Keeper's own app: a failure that does not pass closes the app, so
-          a wrong or revoked app-level token is not retried forever. *)
-
 type config =
   { trigger_policy : trigger_policy
   ; bot_user_id : string option   (** The bot's own Slack user id, for [mentions_bot]. *)
-  ; retry_rule : retry_rule
   }
 
 (** {1 The state machine itself} *)

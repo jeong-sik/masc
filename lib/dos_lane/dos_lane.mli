@@ -647,11 +647,10 @@ val restore :
     machine's lock, as {!load}'s does. *)
 
 val checkpoints :
-  prefix:Machine_checkpoint.slot_prefix option ->
+  Machine_checkpoint.listing ->
   dir:string ->
-  (Machine_checkpoint.listed list, error) result
-(** {!Machine_checkpoint.list}: every checkpoint, or only the slots that start
-    with [prefix]. *)
+  (Machine_checkpoint.listed Machine_checkpoint.page, error) result
+(** {!Machine_checkpoint.list}: one page of the checkpoints, newest first. *)
 
 (** {2 Autosave}
 

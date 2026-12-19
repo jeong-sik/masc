@@ -8,50 +8,33 @@ module Registry_test_connector_a = struct
   let connector_id = "registry-test-connector"
   let display_name = "Registry Test A"
   let channel = "registry-test"
-  let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
-    ignore audit_limit;
+  let snapshot () : Channel_gate_connector.snapshot =
     { available = false
     ; connected = false
     ; stale = false
     ; error = ""
-    ; binding_read = Ok []
-    ; target_rows = Channel_gate_connector.Channel_rows
-    ; binding_store_path = "registry-test-bindings"
-    ; audit_path = "registry-test-audit"
-    ; recent_audit = []
     ; updated_at = "registry-test-observation"
     ; bot_token_present = None
     ; credential_source = None
-    ; workspace_id = None
     ; imessage = None
     ; imessage_config = None
     ; runtime = Channel_gate_connector.Polling Config_disabled
     ; details = []
     ; descriptor_details = []
     }
-  let status_json ?(audit_limit = 10) () =
-    Channel_gate_connector.snapshot_status_json ~channel (snapshot ~audit_limit ())
-  let connector_json ?(audit_limit = 10) () =
+  let status_json () = Channel_gate_connector.snapshot_status_json ~channel (snapshot ())
+  let connector_json () =
     Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-      ~channel (snapshot ~audit_limit ())
-  let bind ~channel_id:_ ~keeper_name:_ ~actor_name:_ =
-    Ok (`Assoc [ "variant", `String "a" ])
-  let unbind ~channel_id:_ ~actor_name:_ =
-    Ok (`Assoc [ "variant", `String "a" ])
-  let unbind_if_keeper ~channel_id:_ ~expected_keeper_name:_ ~actor_name:_ =
-    Ok (`Assoc [ "variant", `String "a" ])
-  let bound_channels ~keeper_name:_ = Ok []
+      ~channel (snapshot ())
   let connected () = false
 end
 module Registry_test_connector_b = struct
   include Registry_test_connector_a
 
   let display_name = "Registry Test B"
-  let connector_json ?(audit_limit = 10) () =
+  let connector_json () =
     Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-      ~channel (snapshot ~audit_limit ())
-  let bind ~channel_id:_ ~keeper_name:_ ~actor_name:_ =
-    Ok (`Assoc [ "variant", `String "b" ])
+      ~channel (snapshot ())
 end
 let with_env name value f =
   let previous = Sys.getenv_opt name in
@@ -313,7 +296,7 @@ let test_connectors_json_advertises_gate_connector_descriptor () =
     ignore
       (Discord_state.bind ~channel_id:"1234567890" ~keeper_name:"luna"
          ~actor_name:"dashboard");
-    Channel_gate_connector.register (module Discord_state);
+    Channel_gate_connector.register_rows (module Discord_state);
     let json = Channel_gate_connector.connectors_json () in
     let connectors = json |> U.member "connectors" |> U.to_list in
     check int "one connector" 1 (List.length connectors);
@@ -344,21 +327,21 @@ let test_registry_register_replaces_and_all_snapshots () =
   Channel_gate_connector.register (module Registry_test_connector_a);
   (match Channel_gate_connector.find Registry_test_connector_a.connector_id with
    | None -> fail "expected initial registry test connector"
-   | Some (module C : Channel_gate_connector.S) ->
+   | Some (module C : Channel_gate_connector.STATUS) ->
      check string "initial connector" "Registry Test A" C.display_name);
   Channel_gate_connector.register (module Registry_test_connector_b);
   (match Channel_gate_connector.find Registry_test_connector_a.connector_id with
    | None -> fail "expected replacement registry test connector"
-   | Some (module C : Channel_gate_connector.S) ->
+   | Some (module C : Channel_gate_connector.STATUS) ->
      check string "replacement connector" "Registry Test B" C.display_name);
   let registered =
     Channel_gate_connector.all ()
-    |> List.filter (fun (module C : Channel_gate_connector.S) ->
+    |> List.filter (fun (module C : Channel_gate_connector.STATUS) ->
       String.equal C.connector_id Registry_test_connector_a.connector_id)
   in
   check int "single connector id after replace" 1 (List.length registered);
   match registered with
-  | [ (module C : Channel_gate_connector.S) ] ->
+  | [ (module C : Channel_gate_connector.STATUS) ] ->
     check string "snapshot sees replacement" "Registry Test B" C.display_name
   | _ -> fail "unexpected registry snapshot"
 
@@ -369,9 +352,9 @@ let test_connectors_json_uses_one_typed_observation () =
 
     let display_name = "Single-read connector"
     let channel = "single-read-channel"
-    let snapshot ?(audit_limit = 10) () =
+    let snapshot () =
       incr reads;
-      { (Registry_test_connector_a.snapshot ~audit_limit ()) with
+      { (Registry_test_connector_a.snapshot ()) with
         available = !reads mod 2 = 1
       }
     (* The inherited connector_json closes over A's identity and snapshot.

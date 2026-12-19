@@ -7,9 +7,12 @@ type t =
   | Checkpoint  (** The turn stopped at a checkpoint to resume later. *)
   | Input_required  (** The turn stopped waiting for input. *)
   | Failed  (** The turn failed. Written as ["error"]. *)
+  | Rested
+  (** The turn ended because its provider asked it to rest. It is neither a
+      success nor a failure. Written as ["rested"]. *)
 
 val to_string : t -> string
-(** ["success"], ["checkpoint"], ["input_required"], ["error"]. *)
+(** ["success"], ["checkpoint"], ["input_required"], ["error"], ["rested"]. *)
 
 val of_string : string -> t option
 (** Exact match on {!to_string}. [None] for anything else, including padded

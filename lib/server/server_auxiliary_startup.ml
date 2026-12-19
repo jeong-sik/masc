@@ -7,7 +7,6 @@ type component =
   | Discord_gateway
   | Slack_guest_runner
   | Slack_gateway
-  | Slack_poll
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
@@ -27,7 +26,6 @@ type starts =
   ; discord_gateway : unit -> unit
   ; slack_guest_runner : unit -> unit
   ; slack_gateway : unit -> unit
-  ; slack_poll : unit -> unit
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
@@ -57,16 +55,15 @@ module Components = Map.Make (struct
     | Discord_gateway -> 5
     | Slack_guest_runner -> 6
     | Slack_gateway -> 7
-    | Slack_poll -> 8
-    | Imessage_gateway -> 9
-    | Telegram_gateway -> 10
-    | Startup_banner -> 11
-    | Execution_refresh -> 12
-    | Transport_health_refresh -> 13
-    | Execution_trust_refresh -> 14
-    | Operator_snapshot_refresh -> 15
-    | Operator_digest_refresh -> 16
-    | Shell_prewarm -> 17
+    | Imessage_gateway -> 8
+    | Telegram_gateway -> 9
+    | Startup_banner -> 10
+    | Execution_refresh -> 11
+    | Transport_health_refresh -> 12
+    | Execution_trust_refresh -> 13
+    | Operator_snapshot_refresh -> 14
+    | Operator_digest_refresh -> 15
+    | Shell_prewarm -> 16
   let compare a b = Int.compare (component_rank a) (component_rank b)
 end)
 
@@ -83,7 +80,6 @@ let component_name = function
   | Discord_gateway -> "discord_gateway"
   | Slack_guest_runner -> "slack_guest_runner"
   | Slack_gateway -> "slack_gateway"
-  | Slack_poll -> "slack_poll"
   | Imessage_gateway -> "imessage_gateway"
   | Telegram_gateway -> "telegram_gateway"
   | Startup_banner -> "startup_banner"
@@ -103,7 +99,6 @@ let bindings starts =
   ; Discord_gateway, starts.discord_gateway
   ; Slack_guest_runner, starts.slack_guest_runner
   ; Slack_gateway, starts.slack_gateway
-  ; Slack_poll, starts.slack_poll
   ; Imessage_gateway, starts.imessage_gateway
   ; Telegram_gateway, starts.telegram_gateway
   ; Startup_banner, starts.startup_banner

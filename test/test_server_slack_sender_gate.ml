@@ -115,16 +115,6 @@ let a_mention_a_bot_wrote_starts_no_turn () =
   check int "one turn" 1 !(rig.turns)
 ;;
 
-(* A channel bound to no Keeper drops the event unread, so nobody's name is
-   looked up for it. *)
-let an_event_dropped_unread_names_nobody () =
-  Rig.with_rig @@ fun rig ->
-  check string "dropped" "unbound_channel"
-    (Rig.receipt_label
-       (rig.submit (Rig.message ~channel_id:"C999" ~user_id:"U0STRANGER" ~ts:"1710000000.000011" ())));
-  nothing_kept_of rig "U0STRANGER"
-;;
-
 (* In a Slack Connect channel [team] and the wrapper name the host; the
    writer's own workspace is [user_team], and the link holds that one. A
    gateway that judged by the wrapper's team would find no link here. *)
@@ -230,9 +220,9 @@ let refusal_notices =
 
 let a_presser_is_judged_by_their_link () =
   Rig.with_rig @@ fun rig ->
-  let notice click =
+  let notice ?(send = rig.submit) click =
     rig.ephemerals := [];
-    check string "acknowledged" "observational" (Rig.receipt_label (rig.submit click));
+    check string "acknowledged" "observational" (Rig.receipt_label (send click));
     rig.drain ();
     match !(rig.ephemerals) with
     | [ text ] -> text
@@ -245,7 +235,7 @@ let a_presser_is_judged_by_their_link () =
     (notice (approval_click ~user_team_id:None ()));
   check string "a Keeper that is no Operator Keeper is refused for the Keeper"
     (Gate.approval_refusal_notice A.Not_an_operator_keeper)
-    (notice
+    (notice ~send:rig.submit_other
        (approval_click ~channel_id:Rig.other_channel ~keeper_name:Rig.other_keeper
           ~user_team_id:(Some Rig.team) ()))
 ;;
@@ -283,7 +273,6 @@ let () =
         ; test_case "the writer's own workspace" `Quick
             a_mention_is_judged_by_the_writers_own_workspace
         ; test_case "a mention a bot wrote" `Quick a_mention_a_bot_wrote_starts_no_turn
-        ; test_case "an event dropped unread" `Quick an_event_dropped_unread_names_nobody
         ] )
     ; "reaction", Slack_reaction_turn_cases.cases
     ; "guest", Slack_guest_gateway_cases.cases

@@ -1553,7 +1553,7 @@ type GateConnector {
   displayName: String!
   connection: GateConnectorConnection!
   error: String
-  bindings: GateConnectorBindings!
+  bindings: GateConnectorBindings
   gateway: GateConnectorGateway
   channel: String!
   connected: Boolean!
@@ -1561,8 +1561,7 @@ type GateConnector {
   configState: GateConnectorConfigState!
   botTokenPresent: Boolean
   credentialSource: GateConnectorCredentialSource
-  bindingShape: GateConnectorBindingShape!
-  directMessages: GateConnectorDirectMessages
+  bindingShape: GateConnectorBindingShape
   imessageConfig: GateConnectorImessageConfig
   imessage: GateConnectorImessageStatus
 }
@@ -1570,7 +1569,6 @@ type GateConnector {
 enum GateConnectorBindingShape {
   CHANNEL_ONLY
   STANCED_TARGETS
-  CHANNEL_AND_DIRECT_MESSAGES
 }
 
 union GateConnectorBindings = GateConnectorBindingsRead | GateConnectorBindingsUnreadable
@@ -1608,26 +1606,6 @@ enum GateConnectorCredentialSource {
   NONE
 }
 
-type GateConnectorDirectMessages {
-  workspaceId: String
-  rows: GateConnectorDirectMessagesRows!
-}
-
-type GateConnectorDirectMessagesRead {
-  rows: [GateConnectorDirectMessagesRow!]!
-}
-
-type GateConnectorDirectMessagesRow {
-  teamId: String!
-  keeperName: String!
-}
-
-union GateConnectorDirectMessagesRows = GateConnectorDirectMessagesRead | GateConnectorDirectMessagesUnreadable
-
-type GateConnectorDirectMessagesUnreadable {
-  reason: String!
-}
-
 type GateConnectorDirectory {
   phase: GateConnectorDirectoryPhase!
   botUserName: String
@@ -1646,8 +1624,7 @@ enum GateConnectorDirectoryPhase {
 
 type GateConnectorGateway {
   state: GateConnectorGatewayState!
-  botTokenPresent: Boolean!
-  appTokenPresent: Boolean
+  botTokenPresent: Boolean
   configState: GateConnectorConfigState!
   triggerPolicy: String!
   lastReadyAt: String
@@ -1716,8 +1693,7 @@ type GateConnectorNames {
 }
 
 type GateConnectorSlackApp {
-  kind: GateConnectorSlackAppKind!
-  keeperName: String
+  keeperName: String!
   phase: GateConnectorSlackAppPhase!
   connected: Boolean!
   gatewayState: GateConnectorGatewayState!
@@ -1726,22 +1702,13 @@ type GateConnectorSlackApp {
   workspaceId: String
   workspaceName: String
   error: String
-  remainingChannels: [String!]!
-  remainingDirectMessages: [String!]!
   grantedScopes: [String!]
 }
 
-enum GateConnectorSlackAppKind {
-  SHARED
-  KEEPER
-}
-
 enum GateConnectorSlackAppPhase {
-  NOT_CONFIGURED
   VERIFYING
   OPEN
   CLOSED
-  ROWS_REMAIN
   REFUSED
 }
 
@@ -1766,7 +1733,6 @@ type GateConnectorTarget {
 enum GateConnectorTargetKind {
   CHANNEL
   SERVER
-  DIRECT_MESSAGES
 }
 
 enum GateConnectorUnmentioned {

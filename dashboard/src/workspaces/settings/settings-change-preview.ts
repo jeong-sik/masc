@@ -128,12 +128,21 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
         const reload = reloadScopeNotice(field.reload_scope)
         const ReloadIcon = reloadScopeIcon(field.reload_scope)
         const variable = variableAfterSave(field, removed)
+        // The reload badge follows the name, so it takes the first row's auto
+        // column at its own width. After the full-width rows it fell into the
+        // wide column and stretched across the card.
         return html`
           <li key=${field.full_key} className="set-change-card" data-change-key=${field.full_key}>
             <div className="set-change-name">
               <strong>${field.label || field.key}</strong>
               <span className="mono set-change-key">${field.full_key}</span>
             </div>
+            <span
+              className=${`set-pill set-pill--reload ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
+              title=${reload.detail}
+            >
+              <${ReloadIcon} size=${12} aria-hidden="true" />${reload.label}
+            </span>
             <div className="set-change-values">
               <span className="mono set-change-before">${changeValueText(field, field.current_value)}</span>
               <${ArrowRight} size=${14} role="img" aria-label="바뀐 뒤" />
@@ -152,12 +161,6 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
                 환경변수 <span className="mono">${variable.env.name}</span> 가 설정돼 있으면 서버는 기본값 대신 그 값을 씁니다.
               </p>
             `}
-            <span
-              className=${`set-pill set-pill--reload ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
-              title=${reload.detail}
-            >
-              <${ReloadIcon} size=${12} aria-hidden="true" />${reload.label}
-            </span>
           </li>
         `
       })}

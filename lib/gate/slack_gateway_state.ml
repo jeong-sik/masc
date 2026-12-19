@@ -180,14 +180,10 @@ type input =
   | Identity_rejected of Slack_app.identity_rejection
 
 type ignored_reason =
-  | Unbound_channel
   | Bot_echo
   | Observational_event
   | Empty_message
   | Oversized_message
-  | Keeper_has_own_app
-      (** A shared-app row names a Keeper whose own app receives instead
-          (RFC a-keeper-has-its-own-slack-app §3.4). *)
   | Sender_not_linked
   | Sender_not_allowed
   | Sender_unjudged
@@ -235,12 +231,9 @@ let parse_trigger_policy raw =
   | other -> Error (Printf.sprintf "unknown trigger_policy: %S" other)
 ;;
 
-type retry_rule = Always_retry | Close_on_rejection
-
 type config =
   { trigger_policy : trigger_policy
   ; bot_user_id : string option
-  ; retry_rule : retry_rule
   }
 
 type t =
@@ -305,7 +298,14 @@ let admission (cfg : config) = function
           (* A bot's thread post: the host's loop guard drops it, as before. *)
           Turn
         | false, None, (Some _ | None) -> Not_a_turn))
-  | App_mention _ -> Turn  (* An app_mention is, by definition, a mention. *)
+  | App_mention m -> (
+      (* An app_mention is, by definition, a mention, so every policy that
+         answers mentions takes it. [User_only] names who may start a turn
+         at all: a channel mention also arrives as a message, which that
+         policy already holds to the one person, and this copy follows it. *)
+      match cfg.trigger_policy with
+      | User_only id -> turn_if (String.equal m.user_id id)
+      | All | Mention_only | Mention_or_thread -> Turn)
   | Reaction_added { message_author_id; user_id; _ } ->
     (* A reaction on this app's own message is said to the Keeper (RFC
        a-keeper-uses-slack-to-the-full §3.3). [User_only] narrows it to
@@ -364,11 +364,11 @@ let step t ~now_mono input =
     (t, [ Open_wss { url } ])
   | Awaiting_hello, Apps_connections_open_failed { error } -> (
     let detail = Slack_app.call_error_to_string error in
-    match t.config.retry_rule, Slack_app.retryable error with
-    | Always_retry, (true | false) | Close_on_rejection, true ->
+    match Slack_app.retryable error with
+    | true ->
       let t, delay = enter_reconnect_pending t ~now_mono ~reason:detail in
       (t, Schedule_backoff { delay_ms = delay } :: log `Warn ("apps.connections.open failed: " ^ detail))
-    | Close_on_rejection, false ->
+    | false ->
       (* RFC a-keeper-has-its-own-slack-app §3.3: a wrong or revoked
          app-level token is not retried forever. [Close_wss] closes a socket
          a reconnect left behind. *)

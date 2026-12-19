@@ -202,7 +202,7 @@ let prompt_lane_line (index : int) (stats : model_stats) =
   let lane = public_runtime_lane_label stats.model_id in
   let error_rate = pct stats.error_count stats.entry_count in
   Printf.sprintf
-    "- lane %d %s: turns=%d success=%d errors=%d error_rate=%.1f%% \
+    "- lane %d %s: turns=%d success=%d errors=%d rested=%d error_rate=%.1f%% \
      p95_latency_ms=%s avg_tok_per_sec=%s input_tokens=%s output_tokens=%s \
      coverage=%s"
     index
@@ -210,6 +210,8 @@ let prompt_lane_line (index : int) (stats : model_stats) =
     stats.entry_count
     stats.success_count
     stats.error_count
+    (* A turn that neither succeeded nor failed rested. *)
+    (stats.entry_count - stats.success_count - stats.error_count)
     error_rate
     (float_field stats.p95_latency_ms)
     (float_field stats.avg_tok_per_sec)
@@ -259,7 +261,7 @@ let compute_cost_latency_json ~base_path ~window_minutes =
   let samples_by_model = List.fold_left
     (fun samples (entry : raw_entry) ->
        match entry.outcome with
-       | Keeper_decision_outcome.Failed -> samples
+       | Keeper_decision_outcome.(Failed | Rested) -> samples
        | Keeper_decision_outcome.(Success | Checkpoint | Input_required) ->
          StringMap.update entry.model
            (fun previous -> Some (entry :: Option.value ~default:[] previous)) samples)

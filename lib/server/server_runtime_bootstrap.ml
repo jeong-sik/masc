@@ -1981,10 +1981,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
           boot_stage "slack_gateway.begin";
           Server_slack_in_process_gateway.start ~sw ~env ~state;
           boot_stage "slack_gateway.end")
-      ; slack_poll = (fun () ->
-          boot_stage "slack_poll.begin";
-          Server_slack_poll_lane.start ~sw ~env ~state;
-          boot_stage "slack_poll.end")
       ; imessage_gateway = (fun () ->
           boot_stage "imessage_gateway.begin";
           Server_imessage_in_process_gateway.start ~sw ~env ~state;

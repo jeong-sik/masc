@@ -14,6 +14,7 @@
   keeper_account_refusal
   keeper_provider_refusal
   keeper_terminal_reason
+  keeper_turn_failure_cause
   keeper_runtime_config
   keeper_disk_pressure
   keeper_fd_pressure

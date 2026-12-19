@@ -31,18 +31,21 @@ const discordRow = {
   directory_errors: [],
 }
 
+// Slack keeps no binding rows and no bot socket: its gateway block names its
+// Keeper apps.
 const slackRow = {
-  ...baseRow,
   connector_id: 'slack',
   display_name: 'Slack',
   channel: 'slack',
+  status: 'connected',
+  available: true,
+  connected: true,
+  error: '',
   enabled: true,
   config_state: { state: 'enabled' },
   gateway_state: 'connected',
-  bot_token_present: true,
-  app_token_present: false,
   trigger_policy: 'all',
-  last_ready_at: '2026-11-30T01:00:00Z',
+  slack_apps: { apps: [], stray_files: [], folder_error: null },
 }
 
 const telegramRow = { ...baseRow, connector_id: 'telegram', display_name: 'Telegram', channel: 'telegram' }
@@ -64,10 +67,12 @@ describe('parseGateConnectorsResponse', () => {
     const { connectors } = parseGateConnectorsResponse({ connectors: [discordRow, slackRow, telegramRow] })
     expect(connectors[0]?.gateway?.gateway_state).toBe('resuming')
     expect(connectors[0]?.gateway?.directory?.directory_permission_denied).toEqual(['channels'])
+    expect(connectors[0]?.gateway?.bot_token_present).toBe(true)
+    expect(connectors[0]?.gateway?.slackApps).toBeNull()
     expect(connectors[1]?.gateway?.directory).toBeNull()
-    expect(connectors[1]?.gateway?.slackApps).toBeNull()
-    expect(connectors[1]?.gateway?.app_token_present).toBe(false)
-    expect(connectors[0]?.gateway?.app_token_present).toBeUndefined()
+    expect(connectors[1]?.gateway?.bot_token_present).toBeNull()
+    expect(connectors[1]?.gateway?.slackApps).toEqual({ apps: [], stray_files: [], folder_error: null })
+    expect(connectors[1]?.bindings).toBeNull()
     expect(connectors[2]?.gateway).toBeNull()
     expect(connectors[2]?.bindings).toEqual({ kind: 'read', rows: [{ channel_id: '1001', keeper_name: 'alpha' }] })
   })
@@ -76,9 +81,8 @@ describe('parseGateConnectorsResponse', () => {
     const slackApps = {
       apps: [
         {
-          kind: 'shared',
-          keeper_name: null,
-          phase: 'not_configured',
+          keeper_name: 'luna',
+          phase: 'verifying',
           connected: false,
           gateway_state: 'disconnected',
           bot_user_id: null,
@@ -86,12 +90,9 @@ describe('parseGateConnectorsResponse', () => {
           workspace_id: null,
           workspace_name: null,
           error: null,
-          remaining_channels: [],
-          remaining_direct_messages: [],
           granted_scopes: null,
         },
         {
-          kind: 'keeper',
           keeper_name: 'sangsu',
           phase: 'open',
           connected: true,
@@ -101,8 +102,6 @@ describe('parseGateConnectorsResponse', () => {
           workspace_id: 'T1',
           workspace_name: null,
           error: null,
-          remaining_channels: [],
-          remaining_direct_messages: [],
           granted_scopes: null,
         },
       ],
@@ -121,29 +120,13 @@ describe('parseGateConnectorsResponse', () => {
         }],
       }),
     ).toThrow(GateConnectorsSchemaDriftError)
-  })
-
-  // RFC a-slack-app-is-one-keepers-agent §3.1: Slack lists its direct-messages
-  // rows beside its channel rows, or names that file's read error.
-  it('reads Slack direct-messages rows and the workspace, and none for other connectors', () => {
-    const { connectors } = parseGateConnectorsResponse({
-      connectors: [
-        { ...slackRow, workspace_id: 'T1', configured_direct_messages: [{ team_id: 'T1', keeper_name: 'sol' }] },
-        { ...slackRow, workspace_id: null, direct_messages_error: 'direct messages: bad json' },
-        telegramRow,
-      ],
-    })
-    expect(connectors[0]?.directMessages).toEqual({
-      workspaceId: 'T1',
-      rows: { kind: 'read', rows: [{ team_id: 'T1', keeper_name: 'sol' }] },
-    })
-    expect(connectors[1]?.directMessages).toEqual({
-      workspaceId: null,
-      rows: { kind: 'unreadable', error: 'direct messages: bad json' },
-    })
-    expect(connectors[2]?.directMessages).toBeNull()
     expect(() =>
-      parseGateConnectorsResponse({ connectors: [{ ...slackRow, workspace_id: 'T1', configured_direct_messages: [{ team_id: '' }] }] }),
+      parseGateConnectorsResponse({
+        connectors: [{
+          ...slackRow,
+          slack_apps: { ...slackApps, apps: [{ ...slackApps.apps[1], keeper_name: '' }] },
+        }],
+      }),
     ).toThrow(GateConnectorsSchemaDriftError)
   })
 
@@ -291,7 +274,7 @@ describe('parseGateConnectorsResponse', () => {
   })
   it.each([
     ['an unknown gateway_state', { ...discordRow, gateway_state: 'sleeping' }],
-    ['a gateway block without bot_token_present', { ...slackRow, bot_token_present: undefined }],
+    ['a bot socket without bot_token_present', { ...discordRow, bot_token_present: undefined }],
     ['a gateway block without its enable switch', { ...slackRow, enabled: undefined }],
     ['a row without its enable switch', { ...telegramRow, enabled: undefined }],
     ['a gateway block without its config state', { ...discordRow, config_state: undefined }],

@@ -815,24 +815,25 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
   let connectors : Wire_runtime.connector_row list =
     [
       {
-        connector_id = "slack-eng";
-        display_name = "Slack #eng";
+        connector_id = "telegram-eng";
+        display_name = "Telegram #eng";
         connection = Wire_runtime.Connector_connected;
         error = None;
         configured_bindings =
-          Wire_runtime.Bindings_read
-            [
-              {
-                target = Wire_runtime.Channel_target "C01ENG";
-                keeper_name = "alpha";
-                stance = None;
-              };
-              {
-                target = Wire_runtime.Channel_target "C02OPS";
-                keeper_name = "gamma";
-                stance = None;
-              };
-            ];
+          Some
+            (Wire_runtime.Bindings_read
+               [
+                 {
+                   target = Wire_runtime.Channel_target "C01ENG";
+                   keeper_name = "alpha";
+                   stance = None;
+                 };
+                 {
+                   target = Wire_runtime.Channel_target "C02OPS";
+                   keeper_name = "gamma";
+                   stance = None;
+                 };
+               ]);
         gateway = None;
       };
       {
@@ -841,29 +842,30 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         connection = Wire_runtime.Connector_connected;
         error = None;
         configured_bindings =
-          Wire_runtime.Bindings_read
-            [
-              {
-                target = Wire_runtime.Channel_target "998877";
-                keeper_name = "beta";
-                stance =
-                  Some
-                    {
-                      Wire_runtime.trigger = None;
-                      unmentioned = Wire_runtime.Unmentioned_wake;
-                    };
-              };
-              {
-                target = Wire_runtime.Server_target "5544";
-                keeper_name = "alpha";
-                stance =
-                  Some
-                    {
-                      Wire_runtime.trigger = Some "all";
-                      unmentioned = Wire_runtime.Unmentioned_ignore;
-                    };
-              };
-            ];
+          Some
+            (Wire_runtime.Bindings_read
+               [
+                 {
+                   target = Wire_runtime.Channel_target "998877";
+                   keeper_name = "beta";
+                   stance =
+                     Some
+                       {
+                         Wire_runtime.trigger = None;
+                         unmentioned = Wire_runtime.Unmentioned_wake;
+                       };
+                 };
+                 {
+                   target = Wire_runtime.Server_target "5544";
+                   keeper_name = "alpha";
+                   stance =
+                     Some
+                       {
+                         Wire_runtime.trigger = Some "all";
+                         unmentioned = Wire_runtime.Unmentioned_ignore;
+                       };
+                 };
+               ]);
         gateway = None;
       };
       {
@@ -872,7 +874,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         connection = Wire_runtime.Connector_stale;
         error = Some "slow poll";
         configured_bindings =
-          Wire_runtime.Bindings_unreadable "binding store read failed";
+          Some (Wire_runtime.Bindings_unreadable "binding store read failed");
         gateway = None;
       };
     ]
@@ -6374,7 +6376,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
                req =
                  Cmd.Post_connector_unbind
                    {
-                     connector = "slack-eng";
+                     connector = "telegram-eng";
                      target = Wire_runtime.Channel_target "C01ENG";
                      _;
                    };
@@ -6405,7 +6407,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
               req =
                 Cmd.Post_connector_unbind
                   {
-                    connector = "slack-eng";
+                    connector = "telegram-eng";
                     target = Wire_runtime.Channel_target "C01ENG";
                     keeper_name = sent;
                   };
@@ -6419,18 +6421,19 @@ let test_wave2_100pct_menu_reachability_matrix () =
     let rows =
       List.map
         (fun (row : Wire_runtime.connector_row) ->
-          if String.equal row.Wire_runtime.connector_id "slack-eng" then
+          if String.equal row.Wire_runtime.connector_id "telegram-eng" then
             {
               row with
               Wire_runtime.configured_bindings =
-                Wire_runtime.Bindings_read
-                  [
-                    {
-                      Wire_runtime.target = Wire_runtime.Channel_target "C01ENG";
-                      keeper_name;
-                      stance = None;
-                    };
-                  ];
+                Some
+                  (Wire_runtime.Bindings_read
+                     [
+                       {
+                         Wire_runtime.target = Wire_runtime.Channel_target "C01ENG";
+                         keeper_name;
+                         stance = None;
+                       };
+                     ]);
             }
           else row)
         (Runtime_store.filtered_connectors m.Model.runtime)
@@ -6486,7 +6489,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
                req =
                  Cmd.Post_connector_unbind
                    {
-                     connector = "slack-eng";
+                     connector = "telegram-eng";
                      target = Wire_runtime.Channel_target "C02OPS";
                      keeper_name = "gamma";
                    };
@@ -7277,7 +7280,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     |> Option.value ~default:[]
     |> List.map (fun (row : Wire_runtime.connector_row) ->
            match row.connector_id with
-           | "slack-eng" -> { row with connector_id = "slack" }
+           | "telegram-eng" -> { row with connector_id = "telegram" }
            | "discord-ops" -> { row with connector_id = "discord" }
            | _ -> row)
   in
@@ -7288,7 +7291,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       runtime =
         Runtime_store.set_tab Nav.Runtime_connectors base.runtime
         |> Runtime_store.apply_connectors ~observed_at:t0 picker_connectors
-        |> seed_channel_names "slack"
+        |> seed_channel_names "telegram"
              [
                { id = "C01ENG"; name = "engineering" };
                { id = "C02OPS"; name = "ops" };
@@ -7330,13 +7333,13 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     | None -> "<closed>"
   in
   let after arrow m = fst (step m (mk_key arrow)) in
-  Alcotest.(check string) "Slack offers a channel target" "channel"
+  Alcotest.(check string) "Telegram offers a channel target" "channel"
     (modal_value "kind" (after Keymap.Input.Right m_bind_kind));
   let _, rejected = step
       (with_modal_fields [ ("kind", "server"); ("channel", "G01OPS");
                            ("keeper", "alpha") ] m_bind_ch)
       (mk_key Keymap.Input.Enter) in
-  Alcotest.(check bool) "a manually entered Slack server sends no binding" false
+  Alcotest.(check bool) "a manually entered Telegram server sends no binding" false
     (has_cmd (function Cmd.Http_post { req = Cmd.Post_connector_bind _; _ } -> true
                      | _ -> false) rejected);
   let m_discord_kind =
@@ -7415,7 +7418,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   let switched values =
     after Keymap.Input.Right
-      (with_modal_fields (("connector", "slack") :: values) m_two_lists)
+      (with_modal_fields (("connector", "telegram") :: values) m_two_lists)
   in
   Alcotest.(check string) "the arrow moved to the next connector" "discord"
     (modal_value "connector" (switched [ ("channel", "C01ENG") ]));
@@ -7428,12 +7431,80 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check string) "switching to an unread list clears the old picker ID" ""
     (modal_value "channel"
        (after Keymap.Input.Right (with_modal_fields
-         [ ("connector", "slack"); ("channel", "C01ENG") ] without_next_page)));
+         [ ("connector", "telegram"); ("channel", "C01ENG") ] without_next_page)));
   Alcotest.(check string) "switching keeps a server id" "5544"
     (modal_value "channel"
        (switched [ ("channel", "5544"); ("kind", "server") ]));
   Alcotest.(check string) "switching keeps an unlisted id" "999"
     (modal_value "channel" (switched [ ("channel", "999") ]));
+
+  (* Slack keeps no binding rows ([configured_bindings = None]): each Keeper
+     answers through its own app. Selected or not, the bind form never names
+     it. *)
+  let slack_row : Wire_runtime.connector_row =
+    {
+      connector_id = "slack";
+      display_name = "Slack";
+      connection = Wire_runtime.Connector_connected;
+      error = None;
+      configured_bindings = None;
+      gateway = None;
+    }
+  in
+  let m_slack_selected =
+    {
+      m_conn with
+      runtime =
+        {
+          (Runtime_store.apply_connectors ~observed_at:t0
+             (slack_row :: picker_connectors) m_conn.runtime)
+          with
+          connector_selected_index = 0;
+        };
+    }
+  in
+  Alcotest.(check (option string)) "the selected connector is Slack" (Some "slack")
+    (Option.map
+       (fun (c : Wire_runtime.connector_row) -> c.connector_id)
+       (Runtime_store.selected_connector m_slack_selected.runtime));
+  let m_slack_bind, _ = step m_slack_selected (char_key "n") in
+  let rec cycled_connectors count m seen =
+    if count <= 0 then seen
+    else
+      let next = after Keymap.Input.Right m in
+      cycled_connectors (count - 1) next (modal_value "connector" next :: seen)
+  in
+  let offered =
+    cycled_connectors (List.length picker_connectors + 1) m_slack_bind
+      [ modal_value "connector" m_slack_bind ]
+  in
+  let rows_connector_ids =
+    List.map
+      (fun (c : Wire_runtime.connector_row) -> c.connector_id)
+      picker_connectors
+  in
+  Alcotest.(check (list string))
+    "the bind form offers exactly the connectors with binding rows"
+    (List.sort_uniq String.compare rows_connector_ids)
+    (List.sort_uniq String.compare offered);
+  let _, slack_bind_cmds =
+    step
+      (with_modal_fields [ ("channel", "C01ENG"); ("keeper", "alpha") ] m_slack_bind)
+      (mk_key Keymap.Input.Enter)
+  in
+  Alcotest.(check bool)
+    "the bind form opened on Slack posts one binding, to a connector with rows"
+    true
+    (match
+       List.filter_map
+         (function
+           | Cmd.Http_post { req = Cmd.Post_connector_bind { connector; _ }; _ } ->
+               Some connector
+           | _ -> None)
+         slack_bind_cmds
+     with
+     | [ connector ] -> List.mem connector rows_connector_ids
+     | _ -> false);
 
   (* 6. Wave 3 adversarial review regressions (#416 & #417) *)
   (* 6b. Activity backfill deduplicates by seq and orders newest-first *)

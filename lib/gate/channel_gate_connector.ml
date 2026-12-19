@@ -35,21 +35,14 @@ type directory = {
   updated_at : string option;
 }
 
-type slack_app_status_kind =
-  | Slack_app_shared
-  | Slack_app_keeper
-
 type slack_app_phase =
-  | Slack_app_not_configured
   | Slack_app_verifying
   | Slack_app_open
   | Slack_app_closed
-  | Slack_app_rows_remain
   | Slack_app_refused
 
 type slack_app_row = {
-  app_kind : slack_app_status_kind;
-  keeper_name : string option;
+  keeper_name : string;
   phase : slack_app_phase;
   connected : bool;
   gateway_state : gateway_state;
@@ -58,8 +51,6 @@ type slack_app_row = {
   workspace_id : string option;
   workspace_name : string option;
   error : string option;
-  remaining_channels : string list;
-  remaining_direct_messages : string list;
   granted_scopes : string list option;
 }
 
@@ -74,22 +65,27 @@ type config_state =
   | Config_disabled
   | Config_invalid of string
 
+type bot_socket = {
+  bot_token_present : bool;
+  last_ready_at : string option;
+  directory : directory option;
+}
+
+type sockets =
+  | Bot_socket of bot_socket
+  | Keeper_app_sockets of slack_apps_status
+
 type gateway = {
   state : gateway_state;
-  bot_token_present : bool;
-  app_token_present : bool option;
   enabled : bool;
   config_state : config_state;
   trigger_policy : string;
-  last_ready_at : string option;
-  directory : directory option;
-  slack_apps : slack_apps_status option;
+  sockets : sockets;
 }
 
 type target_kind =
   | Channel_target
   | Server_target
-  | Direct_messages_target
 
 type unmentioned =
   | Unmentioned_ignore
@@ -116,15 +112,9 @@ type stanced_target = {
   row_stance : stance;
 }
 
-type direct_messages_row = {
-  dm_team_id : string;
-  dm_keeper_name : string;
-}
-
 type target_rows =
   | Channel_rows
   | Stanced_rows of stanced_target list
-  | Channel_and_direct_messages_rows of (direct_messages_row list, string) result
 
 type bindings =
   | Bindings_read of bound_target list
@@ -170,20 +160,22 @@ type snapshot = {
   connected : bool;
   stale : bool;
   error : string;
-  binding_read : (Channel_gate_binding_store.binding list, string) result;
-  target_rows : target_rows;
-  binding_store_path : string;
-  audit_path : string;
-  recent_audit : Yojson.Safe.t list;
   updated_at : string;
   bot_token_present : bool option;
   credential_source : credential_source option;
-  workspace_id : string option;
   imessage : imessage_status option;
   imessage_config : imessage_config option;
   runtime : runtime;
   details : (string * Yojson.Safe.t) list;
   descriptor_details : (string * Yojson.Safe.t) list;
+}
+
+type rows = {
+  binding_read : (Channel_gate_binding_store.binding list, string) result;
+  target_rows : target_rows;
+  binding_store_path : string;
+  audit_path : string;
+  recent_audit : Yojson.Safe.t list;
 }
 
 let gateway snapshot =
@@ -198,16 +190,19 @@ let enabled snapshot =
   | Polling Config_enabled -> true
   | Polling (Config_disabled | Config_invalid _) -> false
 
-module type S = sig
+module type STATUS = sig
   val connector_id : string
   val display_name : string
   val channel : string
-  val snapshot : ?audit_limit:int -> unit -> snapshot
-  val status_json : ?audit_limit:int -> unit -> Yojson.Safe.t
-  val connector_json :
-    ?audit_limit:int ->
-    unit ->
-    Yojson.Safe.t
+  val snapshot : unit -> snapshot
+  val status_json : unit -> Yojson.Safe.t
+  val connector_json : unit -> Yojson.Safe.t
+  val connected : unit -> bool
+end
+
+module type ROWS = sig
+  include STATUS
+  val read : ?audit_limit:int -> unit -> snapshot * rows
   val bind :
     channel_id:string ->
     keeper_name:string ->
@@ -226,7 +221,6 @@ module type S = sig
   val bound_channels :
     keeper_name:string ->
     (string list, Channel_gate_binding_store.binding_store_error) result
-  val connected : unit -> bool
 end
 
 type connection =
@@ -269,15 +263,14 @@ let directory_phase_label = function
 let target_kind_label = function
   | Channel_target -> "channel"
   | Server_target -> "server"
-  | Direct_messages_target -> "direct_messages"
 
 let unmentioned_label = function
   | Unmentioned_ignore -> "ignore"
   | Unmentioned_passive -> "passive"
   | Unmentioned_wake -> "wake"
 
-let bindings snapshot =
-  match snapshot.binding_read with
+let bindings rows =
+  match rows.binding_read with
   | Error reason -> Bindings_unreadable reason
   | Ok channel_rows ->
     let channel_targets =
@@ -290,7 +283,7 @@ let bindings snapshot =
           })
         channel_rows
     in
-    (match snapshot.target_rows with
+    (match rows.target_rows with
      | Channel_rows -> Bindings_read channel_targets
      | Stanced_rows targets ->
        Bindings_read
@@ -301,21 +294,7 @@ let bindings snapshot =
               ; keeper_name = target.row_keeper_name
               ; stance = Some target.row_stance
               })
-            targets)
-     (* The direct-messages file's error is in the connector's [error]; the
-        channel rows still route, so they stay listed and unbindable. *)
-     | Channel_and_direct_messages_rows (Error _) -> Bindings_read channel_targets
-     | Channel_and_direct_messages_rows (Ok rows) ->
-       Bindings_read
-         (channel_targets
-          @ List.map
-              (fun (row : direct_messages_row) ->
-                { kind = Direct_messages_target
-                ; id = row.dm_team_id
-                ; keeper_name = row.dm_keeper_name
-                ; stance = None
-                })
-              rows))
+            targets))
 
 let strings values = `List (List.map (fun value -> `String value) values)
 
@@ -332,16 +311,10 @@ let directory_fields (directory : directory) =
   ; "directory_updated_at", `String (Option.value ~default:"" directory.updated_at)
   ]
 
-let slack_app_kind_label = function
-  | Slack_app_shared -> "shared"
-  | Slack_app_keeper -> "keeper"
-
 let slack_app_phase_label = function
-  | Slack_app_not_configured -> "not_configured"
   | Slack_app_verifying -> "verifying"
   | Slack_app_open -> "open"
   | Slack_app_closed -> "closed"
-  | Slack_app_rows_remain -> "rows_remain"
   | Slack_app_refused -> "refused"
 
 let opt_string_json = function
@@ -352,8 +325,7 @@ let opt_string_json = function
 
 let slack_app_row_json (row : slack_app_row) =
   `Assoc
-    [ "kind", `String (slack_app_kind_label row.app_kind)
-    ; "keeper_name", opt_string_json row.keeper_name
+    [ "keeper_name", `String row.keeper_name
     ; "phase", `String (slack_app_phase_label row.phase)
     ; "connected", `Bool row.connected
     ; "gateway_state", `String (gateway_state_label row.gateway_state)
@@ -362,8 +334,6 @@ let slack_app_row_json (row : slack_app_row) =
     ; "workspace_id", opt_string_json row.workspace_id
     ; "workspace_name", opt_string_json row.workspace_name
     ; "error", opt_string_json row.error
-    ; "remaining_channels", strings row.remaining_channels
-    ; "remaining_direct_messages", strings row.remaining_direct_messages
     ; ( "granted_scopes"
       , match row.granted_scopes with
         | None -> `Null
@@ -422,22 +392,21 @@ let imessage_status_fields (im : imessage_status) =
   ; "chat_db_readable", `Bool im.chat_db_readable
   ]
 
+let sockets_fields = function
+  | Bot_socket socket ->
+    [ "bot_token_present", `Bool socket.bot_token_present
+    ; "last_ready_at", `String (Option.value ~default:"" socket.last_ready_at)
+    ]
+    @ (match socket.directory with
+       | None -> []
+       | Some directory -> directory_fields directory)
+  | Keeper_app_sockets slack_apps -> slack_apps_fields slack_apps
+
 let gateway_fields (gateway : gateway) =
   [ "gateway_state", `String (gateway_state_label gateway.state)
-  ; "bot_token_present", `Bool gateway.bot_token_present
+  ; "trigger_policy", `String gateway.trigger_policy
   ]
-  @ (match gateway.app_token_present with
-     | None -> []
-     | Some present -> [ "app_token_present", `Bool present ])
-  @ [ "trigger_policy", `String gateway.trigger_policy
-    ; "last_ready_at", `String (Option.value ~default:"" gateway.last_ready_at)
-    ]
-  @ (match gateway.directory with
-     | None -> []
-     | Some directory -> directory_fields directory)
-  @ (match gateway.slack_apps with
-     | None -> []
-     | Some slack_apps -> slack_apps_fields slack_apps)
+  @ sockets_fields gateway.sockets
 
 (* The status projection is flat: a client reads [target_kind] and
    [target_id] without opening the file's nested [target]. [trigger] is [null]
@@ -454,19 +423,27 @@ let target_json (target : stanced_target) =
     ; "unmentioned", `String (unmentioned_label target.row_stance.unmentioned)
     ]
 
-(* The row as the direct-messages file keeps it. *)
-let direct_messages_json (row : direct_messages_row) =
-  `Assoc
-    [ "team_id", `String row.dm_team_id
-    ; "keeper_name", `String row.dm_keeper_name
-    ]
-
-let snapshot_fields snapshot =
+let rows_fields rows =
   let channel_rows, binding_store_read_ok, binding_store_error =
-    match snapshot.binding_read with
+    match rows.binding_read with
     | Ok rows -> rows, true, ""
     | Error error -> [], false, error
   in
+  [ "binding_store_path", `String rows.binding_store_path
+  ; "audit_path", `String rows.audit_path
+  ; "binding_source", `String "persisted"
+  ; "binding_store_read_ok", `Bool binding_store_read_ok
+  ; "binding_store_error", `String binding_store_error
+  ; "runtime_bindings_count", `Int (List.length channel_rows)
+  ; "configured_bindings", `List (List.map Channel_gate_binding_store.binding_json channel_rows)
+  ; "recent_audit", `List rows.recent_audit
+  ]
+  @
+  match rows.target_rows with
+  | Channel_rows -> []
+  | Stanced_rows targets -> [ "configured_targets", `List (List.map target_json targets) ]
+
+let snapshot_fields ?rows snapshot =
   [ "available", `Bool snapshot.available
   ; "connected", `Bool snapshot.connected
   ; "status", `String (connection_label (connection ~available:snapshot.available
@@ -474,39 +451,17 @@ let snapshot_fields snapshot =
   ; "enabled", `Bool (enabled snapshot)
   ; "config_state", config_state_json (config_state snapshot)
   ; "error", `String snapshot.error
-  ; "binding_store_path", `String snapshot.binding_store_path
-  ; "audit_path", `String snapshot.audit_path
-  ; "binding_source", `String "persisted"
-  ; "binding_store_read_ok", `Bool binding_store_read_ok
-  ; "binding_store_error", `String binding_store_error
-  ; "runtime_bindings_count", `Int (List.length channel_rows)
-  ; "configured_bindings", `List (List.map Channel_gate_binding_store.binding_json channel_rows)
-  ; "recent_audit", `List snapshot.recent_audit
-  ; "updated_at", `String snapshot.updated_at
   ]
+  @ (match rows with
+     | None -> []
+     | Some rows -> rows_fields rows)
+  @ [ "updated_at", `String snapshot.updated_at ]
   @ (match gateway snapshot, snapshot.bot_token_present with
      | None, Some present -> [ "bot_token_present", `Bool present ]
      | Some _, (Some _ | None) | None, None -> [])
   @ (match snapshot.credential_source with
      | None -> []
      | Some src -> [ "credential_source", `String (credential_source_label src) ])
-  @ (match snapshot.target_rows with
-     | Channel_rows -> []
-     | Stanced_rows targets -> [ "configured_targets", `List (List.map target_json targets) ]
-     | Channel_and_direct_messages_rows (Ok rows) ->
-       [ "configured_direct_messages", `List (List.map direct_messages_json rows)
-       ; ( "workspace_id"
-         , match snapshot.workspace_id with
-           | Some id -> `String id
-           | None -> `Null )
-       ]
-     | Channel_and_direct_messages_rows (Error error) ->
-       [ "direct_messages_error", `String error
-       ; ( "workspace_id"
-         , match snapshot.workspace_id with
-           | Some id -> `String id
-           | None -> `Null )
-       ])
   @ (match snapshot.imessage with
      | None -> []
      | Some im -> imessage_status_fields im)
@@ -518,58 +473,96 @@ let snapshot_fields snapshot =
      | Some gateway -> gateway_fields gateway)
   @ snapshot.details
 
-let snapshot_status_json ~channel snapshot =
-  `Assoc (("channel", `String channel) :: snapshot_fields snapshot)
+let snapshot_status_json ~channel ?rows snapshot =
+  `Assoc (("channel", `String channel) :: snapshot_fields ?rows snapshot)
 
-let snapshot_connector_json ~connector_id ~display_name ~channel snapshot =
+let snapshot_connector_json ~connector_id ~display_name ~channel ?rows snapshot =
   `Assoc
     ([ "connector_id", `String connector_id
      ; "display_name", `String display_name
      ; "channel", `String channel
-     ] @ snapshot.descriptor_details @ snapshot_fields snapshot)
+     ] @ snapshot.descriptor_details @ snapshot_fields ?rows snapshot)
 
-(* Module-level registry: [register] runs during startup while [find]/[all]
+(* Module-level registries: [register] runs during startup while [find]/[all]
    are also reachable from HTTP handlers and tests. Use Stdlib.Mutex because
    callers do not always have an Eio context, and keep the critical sections
-   limited to Hashtbl access. *)
-let registry : (string, (module S)) Hashtbl.t = Hashtbl.create 4
+   limited to Hashtbl access. A connector in [rows_registry] is also in
+   [registry]; one lock covers both, so a reader never sees one without the
+   other. *)
+let registry : (string, (module STATUS)) Hashtbl.t = Hashtbl.create 4
+let rows_registry : (string, (module ROWS)) Hashtbl.t = Hashtbl.create 4
 let registry_mu = Stdlib.Mutex.create ()
 
 let with_registry_lock f = Stdlib.Mutex.protect registry_mu f
 
-let register (module C : S) =
-  let connector_id = C.connector_id in
-  let connector = (module C : S) in
-  with_registry_lock (fun () -> Hashtbl.replace registry connector_id connector)
+let register (module C : STATUS) =
+  let connector = (module C : STATUS) in
+  with_registry_lock (fun () ->
+    Hashtbl.replace registry C.connector_id connector;
+    Hashtbl.remove rows_registry C.connector_id)
+
+let register_rows (module R : ROWS) =
+  let status = (module R : STATUS) in
+  let rows = (module R : ROWS) in
+  with_registry_lock (fun () ->
+    Hashtbl.replace registry R.connector_id status;
+    Hashtbl.replace rows_registry R.connector_id rows)
 
 let find name =
   with_registry_lock (fun () -> Hashtbl.find_opt registry name)
+
+let find_rows name =
+  with_registry_lock (fun () -> Hashtbl.find_opt rows_registry name)
 
 let all () =
   with_registry_lock (fun () ->
     Hashtbl.fold (fun _k v acc -> v :: acc) registry [])
 
-let connectors_json ?(audit_limit = 10) () =
-  let connectors = all () in
-  let observations =
-    List.map
-      (fun (module C : S) ->
-        let snapshot = C.snapshot ~audit_limit () in
-        snapshot,
-        snapshot_connector_json ~connector_id:C.connector_id
-          ~display_name:C.display_name ~channel:C.channel snapshot)
-      connectors
+let all_rows () =
+  with_registry_lock (fun () ->
+    Hashtbl.fold (fun _k v acc -> v :: acc) rows_registry [])
+
+type reading = {
+  connector_id : string;
+  display_name : string;
+  channel : string;
+  snapshot : snapshot;
+  rows : rows option;
+}
+
+let read_connector ?audit_limit (module C : STATUS) =
+  let snapshot, rows =
+    match find_rows C.connector_id with
+    | Some (module R : ROWS) ->
+      let snapshot, rows = R.read ?audit_limit () in
+      snapshot, Some rows
+    | None -> C.snapshot (), None
   in
-  let connector_jsons = List.map snd observations in
+  { connector_id = C.connector_id
+  ; display_name = C.display_name
+  ; channel = C.channel
+  ; snapshot
+  ; rows
+  }
+
+let reading_status_json (r : reading) =
+  snapshot_status_json ~channel:r.channel ?rows:r.rows r.snapshot
+
+let reading_connector_json (r : reading) =
+  snapshot_connector_json ~connector_id:r.connector_id ~display_name:r.display_name
+    ~channel:r.channel ?rows:r.rows r.snapshot
+
+let connectors_json ?(audit_limit = 10) () =
+  let readings = List.map (read_connector ~audit_limit) (all ()) in
   let active_count =
     List.fold_left
-      (fun count (snapshot, _) -> if snapshot.available then count + 1 else count)
-      0 observations
+      (fun count (r : reading) -> if r.snapshot.available then count + 1 else count)
+      0 readings
   in
   `Assoc
     [
-      ("connectors", `List connector_jsons);
-      ("total", `Int (List.length connectors));
+      ("connectors", `List (List.map reading_connector_json readings));
+      ("total", `Int (List.length readings));
       ("active_count", `Int active_count);
       ("generated_at",
        `String (Gate_time_util.iso8601_of_unix (Unix.gettimeofday ())));

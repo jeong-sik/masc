@@ -89,3 +89,24 @@
   fill: var(--brass-1);
   opacity: 0.35;
 }
+
+/* The box takes the row's free width; its unit and the field's buttons keep
+   their own width beside it instead of running into each other. */
+.set-field-controls > .set-number {
+  flex: 1 1 260px;
+  min-width: min(100%, 260px);
+  gap: var(--sp-2);
+}
+
+.set-number > .set-field-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.set-number > :is(.set-unit, .set-unit-select) {
+  flex: none;
+}
+
+.set-unit-select {
+  width: auto;
+}

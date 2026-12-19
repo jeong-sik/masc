@@ -91,7 +91,9 @@ type usage_report =
     an execution owner brings itself, and where MASC knows it from. A tool
     that stays inside the session of the run is not counted and remains
     under every answer: Claude Code's [ToolSearch], an ACP client's session
-    tools, Codex's [exec] and [wait].
+    tools, Codex's [exec] and [wait]. Claude Code also keeps
+    [ReadMcpResourceTool] when the run has MCP servers; it reads a declared
+    server's resource and changes nothing.
 
     - [Closed_by_kind]: the execution kind closes them itself, and MASC
       reads that from the kind and measures nothing. Agent Core has none.
@@ -119,8 +121,9 @@ val own_tools : measured:Runtime_codex_asks_first.admitted option -> t -> own_to
 val own_tools_closed : own_tools -> bool
 (** Whether a run that takes every tool from MASC may run on that owner: a
     guest's turn, a fork, a patch walk, a task completion review. A turn
-    whose Keeper declares [native = "none"] is kept there too, on every
-    owner but Codex, which runs such a turn at [read] whatever this says.
+    whose Keeper declares [native = "none"] has its [none] kept there too,
+    on every owner but Codex, which runs such a turn at [read] whatever this
+    says.
     It is [Patch_walk_laws.admits_walk] over one entry that stands for
     every tool of the owner's own but its session tools. *)
 

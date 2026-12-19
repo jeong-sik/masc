@@ -14,7 +14,7 @@
 
 
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .kp-root {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -99,6 +99,24 @@
   flex: none;
   display: inline-flex;
   align-items: center;
+}
+
+/* A phone's roster head: search, sort and create in one row. */
+.kp-roster-find {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-roster-find > .kp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kp-roster-find > .kp-roster-sort {
+  flex: none;
+  width: auto;
 }
 
 .kp-roster-note {
@@ -230,7 +248,7 @@
 /* In landscape the header, group bar and deletion history can exceed the
    visible height. Let the page move past them while the virtual list keeps
    its own viewport for measuring rows. */
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .kp-workspace-shell[data-keeper-pane="list"] {
     overflow-y: auto;
   }
@@ -247,6 +265,11 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
+  }
+
+  /* Without the scope row beside it, the phone's one row takes the whole width. */
+  .kp-roster-head:not(:has(> .kp-scope-modes)) > .kp-roster-find {
+    grid-column: 1 / -1;
   }
 }
 
@@ -540,10 +563,8 @@
   min-width: 0;
 }
 
-@media (min-width: 768px) {
-  .kp-hero {
-    padding-bottom: var(--sp-3);
-  }
+:where(.ap-shell:not([data-mobile="true"])) .kp-hero {
+  padding-bottom: var(--sp-3);
 }
 
 .kp-hero-top {
@@ -2984,7 +3005,7 @@ details[open] > .kp-sub-summary::before {
   min-width: 0;
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .kp-field-row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3747,7 +3768,7 @@ details[open] > .kp-sub-summary::before {
 .kp-wire-jump input { width: 5.4em; margin-inline-start: var(--sp-1); }
 .kp-wire-order .btn-ghost { min-block-size: 2rem; padding-inline: var(--sp-1); }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .kp-reply-evidence .kp-companion-body {
     gap: var(--sp-2);
     padding-block: var(--sp-2);

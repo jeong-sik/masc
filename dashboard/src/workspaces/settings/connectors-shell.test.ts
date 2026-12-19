@@ -55,21 +55,13 @@ const SAMPLE_CONNECTORS = [
     status: 'connected',
     connected: true,
     error: '',
-    binding_store_read_ok: true,
-    configured_bindings: [{ channel_id: 'C045OPS99', keeper_name: 'luna' }],
-    workspace_id: 'T0123ABC',
-    configured_direct_messages: [],
     enabled: true,
     config_state: { state: 'enabled' },
     gateway_state: 'connected',
-    bot_token_present: true,
-    app_token_present: true,
     trigger_policy: 'mention_or_thread',
-    last_ready_at: '2026-12-13T10:00:00Z',
     slack_apps: {
       apps: [
         {
-          kind: 'keeper',
           keeper_name: 'sangsu',
           phase: 'open',
           connected: true,
@@ -79,14 +71,11 @@ const SAMPLE_CONNECTORS = [
           workspace_id: 'T0123ABC',
           workspace_name: null,
           error: null,
-          remaining_channels: [],
-          remaining_direct_messages: [],
           granted_scopes: null,
         },
         {
-          kind: 'keeper',
           keeper_name: 'luna',
-          phase: 'rows_remain',
+          phase: 'closed',
           connected: false,
           gateway_state: 'disconnected',
           bot_user_id: null,
@@ -94,8 +83,6 @@ const SAMPLE_CONNECTORS = [
           workspace_id: 'T0123ABC',
           workspace_name: null,
           error: null,
-          remaining_channels: ['C045OPS99'],
-          remaining_direct_messages: [],
           granted_scopes: null,
         },
       ],
@@ -273,55 +260,49 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(view.queryByTestId('connector-check')).toBeNull()
   })
 
-  it('keeps the chosen Slack app on refresh and never substitutes a deleted app with the shared one', async () => {
+  it('keeps the chosen Slack app on refresh and offers no Slack check once no Keeper app is left', async () => {
     authSession.value = makeSignedInSession()
     const slack = SAMPLE_CONNECTORS[0]!
     let removed = false
     const connectors = () => jsonResponse(gqlGateConnectorsEnvelope(removed
       ? [{ ...slack, slack_apps: { ...slack.slack_apps, apps: [] } }]
       : SAMPLE_CONNECTORS))
-    const check = vi.fn(async () => jsonResponse({ ...checkReply, keeper: null }))
+    const check = vi.fn(async () => jsonResponse(checkReply))
     wireChecks(check, () => latest([]), connectors)
     const view = render(html`<${ConnectorsPanel} keeper="sangsu" />`)
     const select = () => view.getByRole('combobox', { name: '점검할 Slack 앱' }) as HTMLSelectElement
     const refresh = () => fireEvent.click(view.getByRole('button', { name: /^새로고침/ }))
     await view.findByRole('button', { name: 'Slack 봇 계정 점검' })
-    fireEvent.change(select(), { target: { value: '' } })
+    expect(select().value).toBe('sangsu')
     refresh()
-    const start = await view.findByRole('button', { name: 'Slack 봇 계정 점검' })
-    expect(select().value).toBe('')
-    fireEvent.click(start)
-    await waitFor(() => expect(check).toHaveBeenCalledWith({ name: 'slack' }))
-    fireEvent.change(select(), { target: { value: 'sangsu' } })
+    fireEvent.click(await view.findByRole('button', { name: 'Slack 봇 계정 점검' }))
+    await waitFor(() => expect(check).toHaveBeenCalledWith({ name: 'slack', keeper: 'sangsu' }))
+    expect(select().value).toBe('sangsu')
     removed = true
     refresh()
-    await view.findByRole('option', { name: '앱을 다시 선택하세요' })
+    await waitFor(() => expect(view.queryByRole('combobox', { name: '점검할 Slack 앱' })).toBeNull())
     expect(view.queryByRole('button', { name: 'Slack 봇 계정 점검' })).toBeNull()
-    fireEvent.change(select(), { target: { value: '' } })
-    expect(view.getByRole('button', { name: 'Slack 봇 계정 점검' })).toBeTruthy()
     expect(check).toHaveBeenCalledTimes(1)
   })
 
-  it('never defaults a scoped Slack check to a different Keeper’s app', async () => {
+  it('never checks Slack without naming a Keeper app, nor defaults to another Keeper’s app', async () => {
     authSession.value = makeSignedInSession()
     const check = vi.fn(async (body: unknown) => jsonResponse({ ...checkReply, keeper: (body as { keeper?: string }).keeper ?? null }))
     wireChecks(check, () => latest([]))
     const view = render(html`<${ConnectorsPanel} keeper="sol" />`)
     const select = await view.findByRole('combobox', { name: '점검할 Slack 앱' })
-    const start = () => fireEvent.click(view.getByRole('button', { name: 'Slack 봇 계정 점검' }))
-    start()
-    await waitFor(() => expect(check).toHaveBeenCalledExactlyOnceWith({ name: 'slack' }))
+    expect(view.queryByRole('button', { name: 'Slack 봇 계정 점검' })).toBeNull()
     fireEvent.change(select, { target: { value: 'sangsu' } })
-    start()
-    await waitFor(() => expect(check).toHaveBeenLastCalledWith({ name: 'slack', keeper: 'sangsu' }))
+    fireEvent.click(view.getByRole('button', { name: 'Slack 봇 계정 점검' }))
+    await waitFor(() => expect(check).toHaveBeenCalledExactlyOnceWith({ name: 'slack', keeper: 'sangsu' }))
   })
 
   it('checks only the chosen Slack app on demand and discards a late answer after a selection change', async () => {
     authSession.value = makeSignedInSession()
     let finish!: (response: Response) => void
     const check = vi.fn(async (body: unknown) => {
-      if ((body as { keeper?: string }).keeper) return new Promise<Response>(resolve => { finish = resolve })
-      return jsonResponse({ ...checkReply, keeper: null, status: 'unauthorized', error: 'private upstream detail' })
+      if ((body as { keeper?: string }).keeper === 'sangsu') return new Promise<Response>(resolve => { finish = resolve })
+      return jsonResponse({ ...checkReply, keeper: 'luna', status: 'unauthorized', error: 'private upstream detail' })
     })
     wireChecks(check, () => latest([]))
     const view = render(html`<${ConnectorsPanel} keeper="sangsu" />`)
@@ -329,9 +310,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const start = () => fireEvent.click(view.getByRole('button', { name: 'Slack 봇 계정 점검' }))
     start()
     await waitFor(() => expect(check).toHaveBeenCalledWith({ name: 'slack', keeper: 'sangsu' }))
-    fireEvent.change(select, { target: { value: '' } })
+    fireEvent.change(select, { target: { value: 'luna' } })
     start()
-    await waitFor(() => expect(check).toHaveBeenCalledWith({ name: 'slack' }))
+    await waitFor(() => expect(check).toHaveBeenCalledWith({ name: 'slack', keeper: 'luna' }))
     await view.findByText(/서비스에서 인증을 거부했습니다/)
     await act(async () => { finish(jsonResponse(checkReply)) })
     expect(view.queryByText(/봇 계정을 확인했습니다/)).toBeNull()
@@ -576,7 +557,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const imessageTab = tablist.getByRole('tab', { name: /iMessage/ })
 
     expect(slackTab.getAttribute('aria-selected')).toBe('true')
-    expect(slackTab.textContent).toContain('전용 봇 2 · 공용 연결 1')
+    expect(slackTab.textContent).toContain('전용 봇 2개')
     expect(discordTab.textContent).toContain('서버 2곳 · 연결 2개')
     expect(telegramTab.textContent).toContain('봇 토큰 미설정')
     expect(imessageTab.textContent).toContain('macOS 전용 · 오프라인')
@@ -629,12 +610,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         error: reason,
         enabled: false,
         config_state: { state: 'invalid', reason },
-        configured_bindings: [],
-        configured_direct_messages: [],
         gateway_state: 'disconnected',
-        bot_token_present: false,
-        app_token_present: false,
-        last_ready_at: '',
         slack_apps: { apps: [], stray_files: [], folder_error: null },
       },
       ...SAMPLE_CONNECTORS.slice(1),
@@ -692,9 +668,6 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         enabled: false,
         config_state: { state: 'disabled' },
         gateway_state: 'disconnected',
-        bot_token_present: false,
-        app_token_present: false,
-        last_ready_at: '',
         slack_apps: { apps: [], stray_files: [], folder_error: null },
       },
       ...SAMPLE_CONNECTORS.slice(1),
@@ -751,9 +724,6 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         enabled: false,
         config_state: { state: 'disabled' },
         gateway_state: 'disconnected',
-        bot_token_present: false,
-        app_token_present: false,
-        last_ready_at: '',
         slack_apps: { apps: [], stray_files: [], folder_error: null },
       },
       {
@@ -1126,15 +1096,15 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
               status: 'offline',
               connected: true,
               error: '',
-              binding_store_read_ok: true,
-              configured_bindings: [],
               enabled: true,
               config_state: { state: 'enabled' },
               gateway_state: 'connected',
-              bot_token_present: true,
-              app_token_present: true,
               trigger_policy: 'mention_or_thread',
-              last_ready_at: '',
+              slack_apps: {
+                apps: [{ ...SAMPLE_CONNECTORS[0]!.slack_apps!.apps[0]!, connected: false, gateway_state: 'disconnected' }],
+                stray_files: [],
+                folder_error: null,
+              },
             },
             {
               connector_id: 'telegram',
@@ -1180,7 +1150,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const imessageTab = tablist.getByRole('tab', { name: /iMessage/ })
 
     expect(slackTab.querySelector('.conn-dot.warn')).not.toBeNull()
-    expect(slackTab.textContent).toContain('연결 확인 필요')
+    expect(slackTab.textContent).toContain('재연결 중')
     expect(telegramTab.querySelector('.conn-dot.warn')).not.toBeNull()
     expect(telegramTab.textContent).toContain('끊김')
     expect(imessageTab.querySelector('.conn-dot.warn')).not.toBeNull()

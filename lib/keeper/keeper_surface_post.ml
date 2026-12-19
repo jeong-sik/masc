@@ -13,44 +13,6 @@ type post_target =
 let discord_label = "discord"
 let slack_label = "slack"
 
-let slack_direct_messages_turn = function
-  | Some
-      (Keeper_continuation_channel.Slack { direct_messages_team_id = Some _; _ }) ->
-    true
-  | Some
-      ( Keeper_continuation_channel.Slack _
-      | Keeper_continuation_channel.Dashboard _
-      | Keeper_continuation_channel.Discord _
-      | Keeper_continuation_channel.Telegram _
-      | Keeper_continuation_channel.Imessage _
-      | Keeper_continuation_channel.Gate _
-      | Keeper_continuation_channel.Keeper _
-      | Keeper_continuation_channel.Unrouted _ )
-  | None ->
-    false
-;;
-
-(* RFC a-slack-app-is-one-keepers-agent §3.1: the DM this turn came from,
-   while the workspace row that routed it still names the Keeper. *)
-let slack_turn_direct_message ~bound_slack_direct_messages = function
-  | Some
-      (Keeper_continuation_channel.Slack
-         { channel_id; direct_messages_team_id = Some team_id; _ })
-    when List.exists (String.equal team_id) bound_slack_direct_messages ->
-    Some channel_id
-  | Some
-      ( Keeper_continuation_channel.Slack _
-      | Keeper_continuation_channel.Dashboard _
-      | Keeper_continuation_channel.Discord _
-      | Keeper_continuation_channel.Telegram _
-      | Keeper_continuation_channel.Imessage _
-      | Keeper_continuation_channel.Gate _
-      | Keeper_continuation_channel.Keeper _
-      | Keeper_continuation_channel.Unrouted _ )
-  | None ->
-    None
-;;
-
 (* A channel reference from the model is either a bound channel id itself or
    the channel's name, optionally "#" prefixed. Names resolve against the
    (id, name) projection the caller supplies — the connector_names store,
@@ -564,9 +526,7 @@ let resolve_target ~surface ~channel_id ?continuation_channel
     ?(discord_thread_parent = fun (_ : string) -> None)
     ?discord_server_covers
     ?(bound_discord_channels = [])
-    ?(bound_slack_channels = [])
-    ?(bound_slack_direct_messages = [])
-    ?slack_reach () : (post_target, string) result =
+    ~slack_reach () : (post_target, string) result =
   let surface = String.trim surface in
   let surface_kind = Keeper_continuation_channel.kind_of_channel_word surface in
   let ( continuation_channel_id
@@ -682,16 +642,6 @@ let resolve_target ~surface ~channel_id ?continuation_channel
                    Discord has named its guild"
                 | None -> ""))
   else if surface_kind = Keeper_continuation_channel.Kind_slack then
-    let slack_reach =
-      match slack_reach with
-      | Some reach -> reach
-      | None ->
-        Channel_gate_slack_state.Through_rows
-          { channels = bound_slack_channels
-          ; direct_messages = bound_slack_direct_messages
-          ; app_not_started = None
-          }
-    in
     let to_slack channel_id =
       Ok
         (To_slack
@@ -700,7 +650,7 @@ let resolve_target ~surface ~channel_id ?continuation_channel
            ; blocks = None
            })
     in
-    match slack_reach with
+    match (slack_reach : Channel_gate_slack_state.reach) with
     | Channel_gate_slack_state.Unreachable reason ->
       Error (Slack_app.unreachable_to_string reason)
     | Channel_gate_slack_state.Through_own_app _ ->
@@ -719,67 +669,6 @@ let resolve_target ~surface ~channel_id ?continuation_channel
                  its own Slack app must pass an id (C…, G…, or D…) from this \
                  turn's context or keeper_surface_read rather than a channel name"
                 requested))
-    | Channel_gate_slack_state.Through_rows
-        { channels; direct_messages; app_not_started } ->
-      let bound = List.map String.trim channels in
-      let continuation_direct_message =
-        slack_turn_direct_message ~bound_slack_direct_messages:direct_messages
-          continuation_channel
-      in
-      let app_not_started_suffix =
-        match app_not_started with
-        | None -> ""
-        | Some reason ->
-          "; its own Slack app did not start: "
-          ^ Slack_app.not_started_to_string reason
-      in
-      let is_this_turns_direct_message requested =
-        match continuation_direct_message with
-        | Some direct_message -> String.equal requested direct_message
-        | None -> false
-      in
-      (match (channel_id, bound, continuation_direct_message) with
-       | _, [], None ->
-         (match direct_messages with
-          | [] ->
-            Error
-              ("this keeper has no Slack channel binding; bind a channel first \
-                (posting to an unbound surface is an error, not a no-op)"
-               ^ app_not_started_suffix)
-          | _ :: _ ->
-            Error
-              ("this keeper has no Slack channel binding; its direct-messages \
-                binding reaches only a direct message that binding gave this \
-                turn, and it gave none"
-               ^ app_not_started_suffix))
-       | None, [ only ], _ -> to_slack only
-       (* Not reached while a Slack continuation also fills [channel_id]; the
-          turn's DM is still the only target the types leave here. *)
-       | None, [], Some direct_message -> to_slack direct_message
-       | None, _ :: _ :: _, _ ->
-         Error
-           (Printf.sprintf
-              "multiple Slack channels are bound (%s); pass channel_id to \
-               pick one"
-              (String.concat ", " bound))
-       | Some requested, bound, _ ->
-         let requested = String.trim requested in
-         if List.exists (String.equal requested) bound
-            || is_this_turns_direct_message requested
-         then to_slack requested
-         else
-           Error
-             (Printf.sprintf
-                "channel_id %s is not bound to this keeper (bound: %s%s)%s"
-                requested
-                (match bound with
-                 | [] -> "no channel"
-                 | _ :: _ -> String.concat ", " bound)
-                (match continuation_direct_message with
-                 | Some direct_message ->
-                   Printf.sprintf "; this turn's direct message is %s" direct_message
-                 | None -> "")
-                app_not_started_suffix))
   else if
     (match surface_kind with
      | Keeper_continuation_channel.Kind_telegram

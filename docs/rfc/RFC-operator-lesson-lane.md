@@ -1,10 +1,11 @@
 ---
 rfc: "operator-lesson-lane"
 title: "운영자 수업: Lane Add-on 이 워크스페이스 기록에서 짧은 수업을 쓴다"
-status: Draft
+status: Superseded
 created: 2026-11-13
-updated: 2026-11-13
+updated: 2026-12-19
 author: claude
+superseded_by: "every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs"
 related: ["operator-quiz-lane"]
 ---
 

@@ -464,7 +464,7 @@
   grid-column: 1 / -1;
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .rp-form {
     grid-template-columns: minmax(0, 1fr);
   }

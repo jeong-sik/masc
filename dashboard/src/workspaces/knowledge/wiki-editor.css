@@ -784,7 +784,7 @@
   }
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .kn-doc-tab-btn,
   .kn-doc-tab-close,
   .kn-check-btn,

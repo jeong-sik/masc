@@ -1,6 +1,6 @@
-(* masc.operator_quiz_worker, the OCaml form of addons/operator-quiz/server.py
-   (test_operator_quiz_worker.py): the four tools as the host calls them,
-   their refusals, and state that outlives the worker. The calls go through
+(* masc.operator_quiz_worker: the four tools as the host calls them, their
+   refusals, and state that outlives the worker. The cases are those of the
+   Python worker's tests at 8b99be90f7c. The calls go through
    Operator_quiz_worker.call, the handler the stdio server runs; the reply
    frame is test_operator_quiz_worker_frame.ml. *)
 
@@ -28,9 +28,9 @@ let tools_list state =
       Memory.close client);
   items (get "tools" !listed)
 
-(* The digests are server.py's, records.digest of each TOOLS entry's field.
-   lane_observe's description drops server.py's sentence about lessons,
-   which this package does not follow. *)
+(* The digests are those of the Python worker at 8b99be90f7c: the digest of
+   each field of its tool entries. lane_observe's description drops that
+   worker's sentence about lessons, which this package does not follow. *)
 let tools_list_sends_the_four_tools_with_server_py_schemas_and_annotations state =
   let digest value = match Addon_records.Json.digest value with Ok digest -> digest | Error _ -> Alcotest.fail "digest" in
   let field tool key = match get key tool with `Null -> "-" | value -> digest value in
@@ -188,7 +188,7 @@ let a_result_for_no_listed_request_is_not_accepted_and_a_malformed_one_is_an_err
   check_strings "listed again" [ Yojson.Safe.to_string request ] (List.map Yojson.Safe.to_string (requests worker))
 
 (* json.loads keeps the last value of a key named twice, at the place the
-   key first came; server.py read the arguments so. *)
+   key first came; the 0.6.x Python worker read the arguments so. *)
 let a_key_named_twice_in_a_result_takes_its_last_value state =
   let worker = start state in
   let host = host_with_posts () in
@@ -237,7 +237,8 @@ let an_unreadable_log_refuses_a_compose_and_an_export state =
 
 (* An answer given at a time no Python datetime holds is kept, but no
    observation can show it. A dispute is written all the same, so it is
-   confirmed with no rows (server.py answered failed_before_effect there).
+   confirmed with no rows (the 0.6.x Python worker answered
+   failed_before_effect there).
    An export writes nothing and its artifact rides on the observation, so
    it is refused, not confirmed without the artifact. *)
 let an_observation_that_cannot_be_read_confirms_a_dispute_and_refuses_an_export state =

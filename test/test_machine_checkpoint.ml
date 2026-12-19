@@ -5,7 +5,8 @@
    is carried and not compared; a flipped byte, a truncation or garbage is
    refused as corrupt; a replace is atomic (no temporary file stays, and a
    failed write leaves the old checkpoint); and a listing names every slot,
-   including one whose header does not read. *)
+   including one whose header does not read, newest first, one page at a
+   time, with a cursor that resumes exactly where a page stopped. *)
 
 open Alcotest
 module C = Machine_checkpoint
@@ -122,42 +123,133 @@ let test_replace_is_atomic () =
       (Array.to_list (Sys.readdir blocked)))
 ;;
 
+let first_page = { C.after = None; limit = C.default_limit }
+
+let page_of listing dir =
+  match C.list listing ~dir with
+  | Ok page -> page
+  | Error message -> fail message
+;;
+
+let slots_of (page : C.listed C.page) =
+  List.map (fun (l : C.listed) -> C.slot_to_string l.slot) page.rows
+;;
+
+let set_mtime dir name t = Unix.utimes (Filename.concat dir name) t t
+
 let test_list () =
   with_dir (fun dir ->
     check int "a missing directory lists nothing" 0
-      (match C.list ~prefix:None ~dir:(Filename.concat dir "missing") with
-       | Ok l -> List.length l
-       | Error message -> fail message);
+      (List.length (page_of first_page (Filename.concat dir "missing")).rows);
     write_ok dir "b" (header ());
     write_ok dir "a" (header ~machine:C.Msx ~format:3 ());
     write_file (file dir "broken") "garbage";
     write_file (Filename.concat dir "notes.txt") "not a checkpoint name";
-    (match C.list ~prefix:None ~dir with
-    | Error message -> fail message
-    | Ok listed ->
-      check (list string) "every slot, by name" [ "a"; "b"; "broken" ]
-        (List.map (fun (l : C.listed) -> C.slot_to_string l.slot) listed);
-      (match listed with
-       | [ a; b; broken ] ->
-         check bool "a header reads" true
-           (match a.header with Ok { C.machine = C.Msx; format = 3; _ } -> true | _ -> false);
-         check bool "b's too" true (Result.is_ok b.header);
-         check bool "a broken one is listed with why" true (Result.is_error broken.header);
-         check bool "sizes are the files'" true (b.size > 0)
-       | _ -> fail "three rows"));
-    (* A prefix names the start of a slot, not any part of it. *)
-    let starting_with p =
-      match C.slot_prefix_of_string p with
+    set_mtime dir "a.ckpt" 300.;
+    set_mtime dir "b.ckpt" 200.;
+    set_mtime dir "broken.ckpt" 100.;
+    let listed = page_of first_page dir in
+    check (list string) "every slot, newest first" [ "a"; "b"; "broken" ] (slots_of listed);
+    check bool "one page holds them all" true (Option.is_none listed.next);
+    match listed.rows with
+    | [ a; b; broken ] ->
+      check bool "a header reads" true
+        (match a.header with Ok { C.machine = C.Msx; format = 3; _ } -> true | _ -> false);
+      check bool "b's too" true (Result.is_ok b.header);
+      check bool "a broken one is listed with why" true (Result.is_error broken.header);
+      check bool "sizes are the files'" true (b.size > 0)
+    | _ -> fail "three rows")
+;;
+
+(* Pages follow one total order, newest first and by name within one
+   instant, so a cursor resumes after exactly the row a page stopped at and
+   no row shows twice or never. *)
+let test_list_pages () =
+  with_dir (fun dir ->
+    List.iter
+      (fun (name, t) ->
+        write_file (file dir name) "x";
+        set_mtime dir (name ^ ".ckpt") t)
+      [ ("a", 100.); ("b", 300.); ("c", 200.); ("d", 300.); ("e", 400.) ];
+    let limit n =
+      match C.limit_of_int n with
+      | Ok limit -> limit
       | Error message -> fail message
-      | Ok prefix ->
-        (match C.list ~prefix:(Some prefix) ~dir with
-         | Ok listed -> List.map (fun (l : C.listed) -> C.slot_to_string l.slot) listed
+    in
+    let resume (page : C.listed C.page) =
+      match page.next with
+      | None -> fail "rows remain"
+      | Some position ->
+        (match C.position_of_cursor ~machine:C.Dos (C.cursor_of_position ~machine:C.Dos position) with
+         | Ok position -> Some position
          | Error message -> fail message)
     in
-    check (list string) "a prefix lists the slots that start with it" [ "b"; "broken" ]
-      (starting_with "b");
-    check (list string) "the middle of a name is not its start" [] (starting_with "roken");
-    check bool "an empty prefix is refused" true (Result.is_error (C.slot_prefix_of_string "")))
+    let p1 = page_of { C.after = None; limit = limit 2 } dir in
+    check (list string) "newest first, by name within one instant" [ "e"; "b" ] (slots_of p1);
+    let p2 = page_of { C.after = resume p1; limit = limit 2 } dir in
+    check (list string) "the cursor resumes after the last row shown" [ "d"; "c" ] (slots_of p2);
+    let p3 = page_of { C.after = resume p2; limit = limit 2 } dir in
+    check (list string) "the last page" [ "a" ] (slots_of p3);
+    check bool "and it has no cursor" true (Option.is_none p3.next);
+    check bool "a page that ends on the last row has no cursor" true
+      (Option.is_none (page_of { C.after = None; limit = limit 5 } dir).next);
+    let cursor =
+      match p1.next with
+      | Some position -> C.cursor_of_position ~machine:C.Dos position
+      | None -> fail "rows remain"
+    in
+    check bool "a cursor of the other machine is refused" true
+      (Result.is_error (C.position_of_cursor ~machine:C.Msx cursor));
+    check bool "a cursor this module did not issue is refused" true
+      (Result.is_error (C.position_of_cursor ~machine:C.Dos "abc"));
+    check bool "limit 0 is refused" true (Result.is_error (C.limit_of_int 0));
+    check bool "a limit past the ceiling is refused" true
+      (Result.is_error (C.limit_of_int (C.max_limit + 1))))
+;;
+
+(* A file the listing cannot stat has no time to be placed by, so the
+   listing names it and fails instead of paging around a hole. *)
+let test_list_names_a_file_it_cannot_stat () =
+  with_dir (fun dir ->
+    write_ok dir "kept" (header ());
+    Unix.symlink "loop.ckpt" (file dir "loop");
+    match C.list first_page ~dir with
+    | Ok _ -> fail "a symlink loop listed"
+    | Error message ->
+      check bool "the error names the file" true
+        (String.length message >= 9 && String.sub message 0 9 = "loop.ckpt"))
+;;
+
+(* One reading of a restore's arguments for every machine: a slot restores
+   and takes only the restore's own fields; no slot lists and takes only
+   cursor and limit; anything else is named, never dropped. *)
+let test_restore_call_of_arguments () =
+  let call fields =
+    C.restore_call_of_arguments ~machine:C.Dos ~restore_only:[ "discard" ] (`Assoc fields)
+  in
+  let refused label fields = check bool label true (Result.is_error (call fields)) in
+  check bool "no field lists the first page" true
+    (match call [] with
+     | Ok (C.List_slots { after = None; limit }) -> (limit :> int) = (C.default_limit :> int)
+     | Ok (C.List_slots _ | C.Restore _) | Error _ -> false);
+  check bool "a slot restores, with the restore's own field" true
+    (match call [ ("slot", `String "quick"); ("discard", `Bool true) ] with
+     | Ok (C.Restore slot) -> C.slot_to_string slot = "quick"
+     | Ok (C.List_slots _) | Error _ -> false);
+  check bool "a limit pages" true
+    (match call [ ("limit", `Int 3) ] with
+     | Ok (C.List_slots { limit; _ }) -> (limit :> int) = 3
+     | Ok (C.Restore _) | Error _ -> false);
+  refused "a cursor beside a slot" [ ("slot", `String "quick"); ("cursor", `String "x") ];
+  refused "a limit beside a slot" [ ("slot", `String "quick"); ("limit", `Int 1) ];
+  refused "a restore field without a slot" [ ("discard", `Bool true) ];
+  refused "an unknown field with a slot" [ ("slot", `String "quick"); ("frames", `Int 1) ];
+  refused "an unknown field without one" [ ("frames", `Int 1) ];
+  refused "an empty slot" [ ("slot", `String "") ];
+  refused "a slot that is not a string" [ ("slot", `Int 1) ];
+  refused "a limit that is not an integer" [ ("limit", `String "3") ];
+  check bool "arguments that are not an object" true
+    (Result.is_error (C.restore_call_of_arguments ~machine:C.Dos ~restore_only:[] (`List [])))
 ;;
 
 (* Bytes the listing allocates are the proof it read the front of the file and
@@ -173,8 +265,10 @@ let test_list_reads_only_the_header () =
     Out_channel.with_open_bin big (fun oc -> output_string oc encoded);
     let fd = Unix.openfile big [ Unix.O_WRONLY ] 0 in
     Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.ftruncate fd body_bytes);
+    set_mtime dir "small.ckpt" 100.;
+    set_mtime dir "big.ckpt" 200.;
     let allocated_before = Gc.allocated_bytes () in
-    let listed = match C.list ~prefix:None ~dir with Ok l -> l | Error message -> fail message in
+    let listed = (page_of first_page dir).rows in
     let allocated = Gc.allocated_bytes () -. allocated_before in
     check bool "the listing allocated far less than the body" true
       (allocated < float_of_int (1024 * 1024));
@@ -199,7 +293,7 @@ let test_list_refuses_a_header_that_outgrows_its_file () =
     write_file (file dir "liar")
       ("MASC-MACHINE-CHECKPOINT\000" ^ int64_bytes (1 lsl 40) ^ "dos");
     let allocated_before = Gc.allocated_bytes () in
-    let listed = match C.list ~prefix:None ~dir with Ok l -> l | Error message -> fail message in
+    let listed = (page_of first_page dir).rows in
     check bool "nothing near the claimed length was allocated" true
       (Gc.allocated_bytes () -. allocated_before < float_of_int (1024 * 1024));
     match listed with
@@ -324,6 +418,10 @@ let () =
         ; test_case "copy" `Quick test_copy
         ; test_case "a failed copy leaves the target" `Quick test_copy_failures_leave_the_target
         ; test_case "list" `Quick test_list
+        ; test_case "list pages" `Quick test_list_pages
+        ; test_case "list names a file it cannot stat" `Quick
+            test_list_names_a_file_it_cannot_stat
+        ; test_case "restore call of arguments" `Quick test_restore_call_of_arguments
         ; test_case "list reads only the header" `Quick test_list_reads_only_the_header
         ; test_case "list refuses a header that outgrows its file" `Quick
             test_list_refuses_a_header_that_outgrows_its_file

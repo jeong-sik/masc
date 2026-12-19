@@ -5689,13 +5689,8 @@ let connector_status_display ~lang = function
 
 let server_word ~lang = Say.resolve lang (Say.make ~ko:"서버" ~en:"server")
 
-(* Slack's row for every direct message of one workspace. *)
-let direct_messages_word ~lang =
-  Say.resolve lang (Say.make ~ko:"DM 전체" ~en:"all DMs")
-
 (* A channel shows its name when one has been seen, else its id; a server shows
-   the word "server" and its id; a workspace's DM row shows "all DMs" and the
-   workspace's team id. *)
+   the word "server" and its id. *)
 let bound_target_label ~lang ~rt ~connector_id
     (b : Wire_runtime.connector_binding) =
   match b.target with
@@ -5707,8 +5702,6 @@ let bound_target_label ~lang ~rt ~connector_id
       | None -> channel_id)
   | Wire_runtime.Server_target server_id ->
       Printf.sprintf "%s %s" (server_word ~lang) server_id
-  | Wire_runtime.Direct_messages_target team_id ->
-      Printf.sprintf "%s %s" (direct_messages_word ~lang) team_id
 
 (* What the row does with messages that do not start a turn, then which
    messages start one. The first part is the short one, so a cell that clips the
@@ -5785,24 +5778,18 @@ let connector_status_lines ~lang ~(theme : Theme.t)
         let state_tone, state =
           gateway_state_display ~lang gateway.gateway_state
         in
-        (* Slack names its app token ([Some _]); Discord has none ([None]).
-           With [Config_enabled] and neither Slack shared token, the shared
-           app is not in use, which is a state, not a fault. Binding-store,
-           DM-file, and Keeper-app errors stay in the connector error text
-           without turning this line into a shared-app fault. *)
+        (* Discord says whether its one bot token is set. Slack's sockets
+           are the Keepers' own apps, each with its own token, so it names
+           none ([None]); a Keeper app's fault stays in the connector error
+           text. *)
         let token_tone, token =
-          match gateway.bot_token_present, gateway.app_token_present with
-          | false, Some false ->
-              ( Some Theme.Status_historical
-              , Say.make ~ko:"공유 앱 미설정" ~en:"shared app not set up" )
-          | false, (Some true | None) ->
+          match gateway.bot_token_present with
+          | Some false ->
               ( Some Theme.Status_critical
               , Say.make ~ko:"봇 토큰 없음" ~en:"no bot token" )
-          | true, Some false ->
-              ( Some Theme.Status_critical
-              , Say.make ~ko:"앱 토큰 없음" ~en:"no app token" )
-          | true, (Some true | None) ->
-              (None, Say.make ~ko:"토큰 있음" ~en:"token set")
+          | Some true -> (None, Say.make ~ko:"토큰 있음" ~en:"token set")
+          | None ->
+              (None, Say.make ~ko:"키퍼 앱마다 토큰" ~en:"a token per Keeper app")
         in
         ( Option.value token_tone ~default:state_tone
         , state
@@ -5878,7 +5865,6 @@ let connector_binding_detail_lines ~lang (b : Wire_runtime.connector_binding) =
     | Wire_runtime.Channel_target _ ->
         Say.resolve lang (Say.make ~ko:"채널" ~en:"channel")
     | Wire_runtime.Server_target _ -> server_word ~lang
-    | Wire_runtime.Direct_messages_target _ -> direct_messages_word ~lang
   in
   let stance =
     match b.stance with
@@ -5940,13 +5926,22 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
           draw_connector_status ~lang ~theme ~grid ~rect:inner c.gateway
         in
         match c.configured_bindings with
-        | Wire_runtime.Bindings_unreadable reason ->
+        | None ->
+            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
+              ~hint:
+                (Say.resolve lang
+                   (Say.make ~ko:"키퍼마다 자기 앱으로 받아요"
+                      ~en:"Each Keeper answers through its own app"))
+              (Say.resolve lang
+                 (Say.make ~ko:"바인딩을 두지 않는 커넥터"
+                    ~en:"This connector keeps no bindings"))
+        | Some (Wire_runtime.Bindings_unreadable reason) ->
             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
               ~hint:reason
               (Say.resolve lang
                  (Say.make ~ko:"바인딩 저장소를 읽지 못함"
                     ~en:"Binding store unreadable"))
-        | Wire_runtime.Bindings_read [] ->
+        | Some (Wire_runtime.Bindings_read []) ->
             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
               ~hint:
                 (Say.resolve lang
@@ -5954,7 +5949,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ~en:"Press [n] to bind a channel"))
               (Say.resolve lang
                  (Say.make ~ko:"바인딩 없음" ~en:"No bound channels"))
-        | Wire_runtime.Bindings_read bindings ->
+        | Some (Wire_runtime.Bindings_read bindings) ->
             let columns : Table.column list =
               [
                 {
@@ -6010,9 +6005,6 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                         , "channel:" ^ channel_id )
                     | Wire_runtime.Server_target server_id ->
                         (server_word ~lang, "server:" ^ server_id)
-                    | Wire_runtime.Direct_messages_target team_id ->
-                        ( direct_messages_word ~lang
-                        , "direct_messages:" ^ team_id )
                   in
                   let stance =
                     match b.stance with
@@ -6176,12 +6168,15 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
               let g, tone, st = connector_status_display ~lang c.connection in
               let ch, bind_count =
                 match c.configured_bindings with
-                | Wire_runtime.Bindings_unreadable _ ->
+                | None ->
+                    let not_kept = Glyph.to_utf8 Glyph.Missing_absent in
+                    (not_kept, not_kept)
+                | Some (Wire_runtime.Bindings_unreadable _) ->
                     let unread = Glyph.to_utf8 Glyph.Missing_unreported in
                     (unread, unread)
-                | Wire_runtime.Bindings_read [] ->
+                | Some (Wire_runtime.Bindings_read []) ->
                     (Glyph.to_utf8 Glyph.Missing_absent, "0")
-                | Wire_runtime.Bindings_read (first :: rest) ->
+                | Some (Wire_runtime.Bindings_read (first :: rest)) ->
                     let label =
                       bound_target_label ~lang ~rt ~connector_id:c.connector_id
                         first

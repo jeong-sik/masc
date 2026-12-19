@@ -40,8 +40,8 @@ val order : Runtime_exact_output_registry.resolved_lane -> ordered
     Retry-After -- goes behind the slots nothing rests, keeping declaration
     (or operator preference) order inside each group. A slot id that names
     no runtime carries no evidence: it stays in place and is never held. CLI
-    slots are not split here: [Keeper_lane_cli_oneshot.walk] reads the same
-    standing before each dispatch. *)
+    slots are not split here: [Keeper_lane_cli_oneshot.order_slots_at]
+    reads the same standing for them. *)
 
 val order_at :
   now:float ->

@@ -1,7 +1,8 @@
-(* masc.operator_quiz Flow against values the Python flow gave for the same
-   steps: the log lines, ids and listing order quiz_flow.py writes. The
-   golden values come from running these steps through quiz_flow.py with
-   the FakeHost of test_operator_quiz_flow.py; the logs of the two are byte
+(* masc.operator_quiz Flow against values the Python worker gave for the
+   same steps: the log lines, ids and listing order it writes. The golden
+   values come from running these steps through the Python worker at
+   8b99be90f7c (addons/operator-quiz/quiz_flow.py with the FakeHost of
+   addons/tests/test_operator_quiz_flow.py); the logs of the two are byte
    for byte the same, so each line is asserted whole. *)
 
 open Operator_quiz_fake_host

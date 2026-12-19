@@ -46,8 +46,8 @@ let policy_equal a b =
   | S.User_only x, S.User_only y -> String.equal x y
   | _ -> false
 
-let cfg ?(policy = S.All) ?bot_user_id ?(retry_rule = S.Always_retry) () : S.config =
-  { trigger_policy = policy; bot_user_id; retry_rule }
+let cfg ?(policy = S.All) ?bot_user_id () : S.config =
+  { trigger_policy = policy; bot_user_id }
 
 let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ?(user = "U1") ?(text = "hi") ?thread_ts ?(mentions = false) () =
@@ -197,7 +197,7 @@ let test_mention_only_suppresses_non_mention () =
   check bool "ambient admission precedes ACK" false (List.mem "send_ack" effects);
   check bool "no emit (not a mention)" false (List.mem "emit_event" effects)
 
-let test_app_mention_always_emits () =
+let test_app_mention_is_a_mention () =
   let t =
     S.create
       ~config:(cfg ~policy:S.Mention_only ~bot_user_id:"UBOT" ())
@@ -222,6 +222,25 @@ let test_app_mention_always_emits () =
   let effects = effects_of t (S.Envelope_received env) in
   check bool "emit (app_mention is a mention)" true
     (List.mem "emit_event" effects)
+
+(* A channel mention arrives twice: as a message that mentions the app and as
+   an app_mention. [User_only] names the one person whose words start a turn,
+   so the app_mention copy follows it just as the message copy does. *)
+let test_user_only_narrows_an_app_mention () =
+  let effects ~policy ~user =
+    let t = full_connect_config (cfg ~policy ~bot_user_id:"UBOT" ()) in
+    effects_of t
+      (S.Envelope_received
+         (env_events_api ~envelope_id:"E4"
+            (S.App_mention
+               { channel_id = "C1"; thread_ts = None; user_id = user; text = "<@UBOT> hi"
+               ; ts = "1"; bot_id = None; files = []; team_id = None; sender_team_id = None
+               })))
+  in
+  check (list string) "another person's mention is only acknowledged" [ "send_ack" ]
+    (effects ~policy:(S.User_only "UOWNER") ~user:"U9");
+  check bool "the named person's mention starts a turn" true
+    (List.mem "emit_event" (effects ~policy:(S.User_only "UOWNER") ~user:"UOWNER"))
 
 (* The writer's own workspace, which a Slack link is found by: [user_team]
    in a Slack Connect channel, where [team] and the wrapper name the host;
@@ -395,15 +414,13 @@ let test_wss_closed_in_awaiting_hello_reconnects () =
   check bool "schedules backoff" true (List.mem "schedule_backoff" effects)
 
 (* RFC a-keeper-has-its-own-slack-app §3.3: a Keeper's own app does not
-   retry a refusal forever; the shared app still does. *)
-let test_refused_open_closes_only_under_close_on_rejection () =
-  let opening retry_rule =
-    let t = S.create ~config:(cfg ~retry_rule ()) in
-    fst (S.step t ~now_mono:0.0 S.Connect_requested)
+   retry a refusal forever. *)
+let test_refused_open_closes_the_app () =
+  let keeper_app =
+    fst (S.step (S.create ~config:(cfg ())) ~now_mono:0.0 S.Connect_requested)
   in
   let refused error = S.Apps_connections_open_failed { error } in
   let revoked = Slack_app.Slack_api (Slack_app.slack_api_error_of_string "token_revoked") in
-  let keeper_app = opening S.Close_on_rejection in
   check string "a revoked token closes a Keeper's app" "failed"
     (state_of keeper_app (refused revoked));
   check (list string) "and drops any connect in flight, without a backoff"
@@ -411,11 +428,7 @@ let test_refused_open_closes_only_under_close_on_rejection () =
   check string "an unknown status closes it too" "failed"
     (state_of keeper_app (refused (Slack_app.Http_status { code = 404; body = "" })));
   check string "a rate limit still retries" "reconnect_pending"
-    (state_of keeper_app (refused Slack_app.Rate_limited));
-  check string "the shared app retries a revoked token" "reconnect_pending"
-    (state_of (opening S.Always_retry) (refused revoked));
-  check (list string) "with a backoff and one warning, as before"
-    [ "schedule_backoff"; "log" ] (effects_of (opening S.Always_retry) (refused revoked))
+    (state_of keeper_app (refused Slack_app.Rate_limited))
 
 (* RFC a-keeper-has-its-own-slack-app §3.3: a wrong app id closes the app
    from any live phase, and what is still queued is neither delivered nor
@@ -453,8 +466,8 @@ let test_the_loop_closes_on_another_apps_hello () =
   let not_closed () = None in
   let label = function
     | S.Identity_rejected Slack_app.App_id_mismatch -> "rejected: app id mismatch"
-    | S.Identity_rejected (Slack_app.Same_app_as Slack_app.Shared) -> "rejected: same as shared"
-    | S.Identity_rejected (Slack_app.Same_app_as (Slack_app.Keeper_app _))
+    | S.Identity_rejected (Slack_app.Same_app_as { keeper_name }) ->
+      "rejected: same as " ^ keeper_name
     | S.Identity_rejected Slack_app.Hello_without_app_id -> "rejected: other"
     | S.Envelope_received _ -> "envelope"
     | S.Backoff_elapsed -> "backoff"
@@ -466,17 +479,17 @@ let test_the_loop_closes_on_another_apps_hello () =
   let connected = full_connect () in
   check string "an open app takes its input" "envelope"
     (label (to_step ~closed_by_other:not_closed ~claim_hello:no_claim connected queued));
-  let closed_by_shared () = Some (Slack_app.Same_app_as Slack_app.Shared) in
-  let rejected = to_step ~closed_by_other:closed_by_shared ~claim_hello:no_claim connected queued in
-  check string "another app's hello replaces the input" "rejected: same as shared" (label rejected);
+  let closed_by_other () = Some (Slack_app.Same_app_as { keeper_name = "other" }) in
+  let rejected = to_step ~closed_by_other ~claim_hello:no_claim connected queued in
+  check string "another app's hello replaces the input" "rejected: same as other" (label rejected);
   let closed, effects = S.step connected ~now_mono:0.0 rejected in
   check (list string) "and closes the socket" [ "close_wss"; "log" ] (List.map effect_summary effects);
-  let next = to_step ~closed_by_other:closed_by_shared ~claim_hello:no_claim closed queued in
+  let next = to_step ~closed_by_other ~claim_hello:no_claim closed queued in
   check string "a closed app takes its input" "envelope" (label next);
   check (list string) "which is only logged: not ACKed, not delivered" [ "log" ] (effects_of closed next);
   let pending, _ = S.step connected ~now_mono:0.0 (S.Wss_closed { reason = "refresh" }) in
-  check string "a reconnecting app closes too" "rejected: same as shared"
-    (label (to_step ~closed_by_other:closed_by_shared ~claim_hello:no_claim pending S.Backoff_elapsed));
+  check string "a reconnecting app closes too" "rejected: same as other"
+    (label (to_step ~closed_by_other ~claim_hello:no_claim pending S.Backoff_elapsed));
   let awaiting, _ = S.step (S.create ~config:(cfg ())) ~now_mono:0.0 S.Connect_requested in
   let hello app_id = S.Envelope_received { S.kind = S.Hello_env { app_id }; envelope_id = None; event = None } in
   let claims = ref [] in
@@ -503,7 +516,7 @@ let test_the_loop_closes_on_another_apps_hello () =
 
 module Apps = Slack_apps
 
-let keeper name = Slack_app.Keeper_app { keeper_name = name }
+let same_as name = Slack_app.Same_app_as { keeper_name = name }
 let bot app_id = { Slack_app.bot_user_id = "UBOT"; team_id = "T1"; bot_app_id = app_id; bot_name = None; team_name = None }
 
 let entry_label name =
@@ -522,8 +535,7 @@ let verdict_label = function
 
 let fresh_table names =
   Apps.set_keeper_apps ~folder_problems:[]
-    (List.map (fun name -> (name, Apps.Starting { bot_token = "xoxb-" ^ name })) names);
-  Apps.claim_shared_hello ~app_id:None
+    (List.map (fun name -> (name, Apps.Starting { bot_token = "xoxb-" ^ name })) names)
 
 let test_hello_checks_run_in_order () =
   fresh_table [ "nameless"; "crossed"; "holder" ];
@@ -547,52 +559,32 @@ let test_two_keeper_apps_on_one_app_both_close () =
   check string "the first hello opens" "open"
     (verdict_label (Apps.claim_keeper_hello ~keeper_name:"first" ~bot:(bot "A1") ~app_id:(Some "A1")));
   check string "the second names the first"
-    (verdict_label (Error (Slack_app.Same_app_as (keeper "first"))))
+    (verdict_label (Error (same_as "first")))
     (verdict_label
        (Apps.claim_keeper_hello ~keeper_name:"second" ~bot:(bot "A1") ~app_id:(Some "A1")));
   check string "and closes the first too"
-    (verdict_label (Error (Slack_app.Same_app_as (keeper "second"))))
+    (verdict_label (Error (same_as "second")))
     (entry_label "first");
   check bool "the first learns it on its next input" true
-    (Option.is_some (Apps.closed_by_other (keeper "first")));
+    (Option.is_some (Apps.closed_by_other ~keeper_name:"first"));
   check string "a later hello of the first stays closed"
-    (verdict_label (Error (Slack_app.Same_app_as (keeper "second"))))
+    (verdict_label (Error (same_as "second")))
     (verdict_label (Apps.claim_keeper_hello ~keeper_name:"first" ~bot:(bot "A1") ~app_id:(Some "A1")))
-
-let test_a_keeper_app_on_the_shared_app_closes_alone () =
-  fresh_table [ "early"; "late" ];
-  Apps.claim_shared_hello ~app_id:(Some "S1");
-  check string "a Keeper app after the shared hello closes"
-    (verdict_label (Error (Slack_app.Same_app_as Slack_app.Shared)))
-    (verdict_label (Apps.claim_keeper_hello ~keeper_name:"late" ~bot:(bot "S1") ~app_id:(Some "S1")));
-  Apps.claim_shared_hello ~app_id:None;
-  check string "an app on another app id opens" "open"
-    (verdict_label (Apps.claim_keeper_hello ~keeper_name:"early" ~bot:(bot "E1") ~app_id:(Some "E1")));
-  Apps.claim_shared_hello ~app_id:(Some "E1");
-  check string "a later shared hello on the same app closes the Keeper app"
-    (verdict_label (Error (Slack_app.Same_app_as Slack_app.Shared)))
-    (entry_label "early");
-  check bool "the shared app is never closed by another" true
-    (Option.is_none (Apps.closed_by_other Slack_app.Shared))
 
 let test_a_keeper_app_follows_its_connection () =
   fresh_table [ "follower" ];
-  let app = keeper "follower" in
-  check bool "a started app is the Keeper's own route" true
-    (Apps.keeper_route ~keeper_name:"follower" = Slack_app.Own_app);
-  check bool "a Keeper with no app file uses the shared rows" true
-    (Apps.keeper_route ~keeper_name:"nobody" = Slack_app.Shared_rows);
+  let set_connection = Apps.set_connection ~keeper_name:"follower" in
   ignore (Apps.claim_keeper_hello ~keeper_name:"follower" ~bot:(bot "F1") ~app_id:(Some "F1"));
-  Apps.set_connection app S.Connected;
+  set_connection S.Connected;
   check string "open after hello" "open" (entry_label "follower");
-  Apps.set_connection app (S.Reconnect_pending { backoff_until_mono = 1.0; reason = "refresh" });
+  set_connection (S.Reconnect_pending { backoff_until_mono = 1.0; reason = "refresh" });
   check string "stays open while reconnecting" "open, disconnected" (entry_label "follower");
   let refused = Slack_app.Rejected (Slack_app.Http_status { code = 404; body = "" }) in
-  Apps.set_connection app (S.Failed refused);
+  set_connection (S.Failed refused);
   check string "a failed connection closes it"
     ("closed: " ^ Slack_app.close_reason_to_string refused)
     (entry_label "follower");
-  Apps.set_connection app S.Connected;
+  set_connection S.Connected;
   check string "nothing reopens a closed app"
     ("closed: " ^ Slack_app.close_reason_to_string refused)
     (entry_label "follower")
@@ -1054,6 +1046,13 @@ let test_user_only_still_narrows_a_direct_message () =
   check (list string) "another person's DM is recorded, not answered"
     [ "emit_ambient" ] effects
 
+(* The message copy of a channel mention carries what the app_mention copy
+   leaves out under [User_only]: another person's mention is recorded. *)
+let test_user_only_records_another_persons_mention () =
+  check (list string) "the message copy is ambient" [ "emit_ambient" ]
+    (step_wire ~policy:(S.User_only "UOWNER")
+       (wire_message ~channel_type:"channel" ~user:"U9" ~text:"<@UBOT> hi" ()))
+
 let test_channel_message_still_needs_a_mention () =
   let effects =
     step_wire ~policy:S.Mention_or_thread
@@ -1278,16 +1277,16 @@ let test_same_phase_ignores_retry_details () =
    start, or closed, is named in the connector's error, one line each. *)
 let test_keeper_app_problems_name_each_keeper () =
   Apps.set_keeper_apps ~folder_problems:[ Apps.Stray_file "Terra.toml" ]
-    [ ("bound", Apps.Not_starting (Slack_app.Rows_remain { channels = [ "C1" ]; direct_messages = [] }))
+    [ ("tokenless", Apps.Not_starting (Slack_app.Missing_token Slack_app.Bot_token))
     ; ("closing", Apps.Starting { bot_token = "xoxb-closing" })
     ; ("verifying", Apps.Starting { bot_token = "xoxb-verifying" })
     ];
-  Apps.set_connection (Slack_app.Keeper_app { keeper_name = "closing" })
+  Apps.set_connection ~keeper_name:"closing"
     (S.Failed (Slack_app.Rejected (Slack_app.Network "down")));
   check (list string) "the folder's problems, then one line for each Keeper app that is not running"
     [ "Slack app file Terra.toml names no Keeper; it is not opened"
-    ; "Slack app of bound: shared-app binding rows still name this Keeper (channels C1)"
     ; "Slack app of closing: closed: refused: network: down"
+    ; "Slack app of tokenless: the app file has no bot_token"
     ]
     (Apps.keeper_app_problems ());
   Apps.set_keeper_apps ~folder_problems:[ Apps.Folder_unread "Keeper names unread: disk" ] [];
@@ -1295,7 +1294,7 @@ let test_keeper_app_problems_name_each_keeper () =
     [ "Slack app files unread, so no Keeper app starts: Keeper names unread: disk" ]
     (Apps.keeper_app_problems ());
   Apps.set_keeper_apps ~folder_problems:[] [];
-  Apps.set_connection (Slack_app.Keeper_app { keeper_name = "closing" }) S.Disconnected
+  Apps.set_connection ~keeper_name:"closing" S.Disconnected
 
 let test_decode_agent_view_events_and_context_entities () =
   let payload_context =
@@ -1456,33 +1455,30 @@ let test_context_cache_user_and_fallback_keys () =
   let ch id = S.Channel_context { channel_id = id; team_id = Some "T1" } in
   let fmt entities = List.map S.format_app_context_entity entities in
   check (list string) "empty cache returns []" []
-    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
-  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") [ ch "C_TEAM" ];
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") [ ch "C_TEAM" ];
   check (list string) "team fallback serves U1" [ "channel:C_TEAM(team:T1)" ]
-    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
   check (list string) "team fallback serves U2" [ "channel:C_TEAM(team:T1)" ]
-    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U2"));
-  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1" [ ch "C_U1" ];
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2"));
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1" [ ch "C_U1" ];
   check (list string) "exact user key overrides team fallback" [ "channel:C_U1(team:T1)" ]
-    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
   check (list string) "other user still uses team fallback" [ "channel:C_TEAM(team:T1)" ]
-    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U2"));
-  check (list string) "other app does not share entries" []
-    (fmt
-       (Slack_context_cache.lookup cache
-          ~app:(Slack_app.Keeper_app { keeper_name = "sol" })
-          ~team_id:(Some "T1") ~user_id:"U1"));
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2"));
+  check (list string) "another Keeper's app does not share entries" []
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"terra" ~team_id:(Some "T1") ~user_id:"U1"));
   check (list string) "other team does not share entries" []
-    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T2") ~user_id:"U1"));
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T2") ~user_id:"U1"));
   check int "two slots stored" 2 (Slack_context_cache.length cache);
-  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1" [];
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1" [];
   check int "clearing user slot removes it" 1 (Slack_context_cache.length cache);
   check (list string) "cleared user falls back to team slot" [ "channel:C_TEAM(team:T1)" ]
-    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
-  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"   " [];
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"   " [];
   check int "blank user clears team fallback slot" 0 (Slack_context_cache.length cache);
   check (list string) "cleared fallback returns []" []
-    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"))
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"))
 
 let test_context_cache_lru_eviction_and_bounds () =
   let check_invalid max_entries =
@@ -1496,25 +1492,25 @@ let test_context_cache_lru_eviction_and_bounds () =
   check int "configured bound" 2 (Slack_context_cache.max_entries cache);
   let ch id = S.Channel_context { channel_id = id; team_id = None } in
   let fmt entities = List.map S.format_app_context_entity entities in
-  let app = Slack_app.Keeper_app { keeper_name = "sol" } in
-  Slack_context_cache.update cache ~app ~team_id:(Some "T1") ~user_id:"U1" [ ch "C1" ];
-  Slack_context_cache.update cache ~app ~team_id:(Some "T1") ~user_id:"U2" [ ch "C2" ];
+  let keeper_name = "sol" in
+  Slack_context_cache.update cache ~keeper_name ~team_id:(Some "T1") ~user_id:"U1" [ ch "C1" ];
+  Slack_context_cache.update cache ~keeper_name ~team_id:(Some "T1") ~user_id:"U2" [ ch "C2" ];
   check int "at capacity" 2 (Slack_context_cache.length cache);
   (* Looking up U1 refreshes its recency, so U2 is evicted when U3 enters. *)
   check (list string) "lookup refreshes U1" [ "channel:C1" ]
-    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"));
-  Slack_context_cache.update cache ~app ~team_id:(Some "T1") ~user_id:"U3" [ ch "C3" ];
+    (fmt (Slack_context_cache.lookup cache ~keeper_name ~team_id:(Some "T1") ~user_id:"U1"));
+  Slack_context_cache.update cache ~keeper_name ~team_id:(Some "T1") ~user_id:"U3" [ ch "C3" ];
   check int "eviction keeps length bounded" 2 (Slack_context_cache.length cache);
   check (list string) "U2 evicted as LRU" []
-    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U2"));
+    (fmt (Slack_context_cache.lookup cache ~keeper_name ~team_id:(Some "T1") ~user_id:"U2"));
   check (list string) "U1 retained" [ "channel:C1" ]
-    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"));
+    (fmt (Slack_context_cache.lookup cache ~keeper_name ~team_id:(Some "T1") ~user_id:"U1"));
   check (list string) "U3 retained" [ "channel:C3" ]
-    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U3"));
+    (fmt (Slack_context_cache.lookup cache ~keeper_name ~team_id:(Some "T1") ~user_id:"U3"));
   Slack_context_cache.clear cache;
   check int "clear empties cache" 0 (Slack_context_cache.length cache);
   check (list string) "cleared cache returns []" []
-    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"))
+    (fmt (Slack_context_cache.lookup cache ~keeper_name ~team_id:(Some "T1") ~user_id:"U1"))
 
 let test_slack_tool_approval_codec_and_blocks () =
   let module A = Slack_tool_approval in
@@ -1881,7 +1877,8 @@ let () =
             test_events_api_no_ack_without_envelope_id
         ; test_case "mention_only suppresses non-mention" `Quick
             test_mention_only_suppresses_non_mention
-        ; test_case "app_mention always emits" `Quick test_app_mention_always_emits
+        ; test_case "app_mention is a mention" `Quick test_app_mention_is_a_mention
+        ; test_case "user_only narrows an app_mention" `Quick test_user_only_narrows_an_app_mention
         ; test_case "the sender's own workspace" `Quick
             test_events_carry_the_senders_own_workspace
         ]
@@ -1903,6 +1900,8 @@ let () =
             test_direct_message_starts_a_turn_without_a_mention
         ; test_case "user_only still narrows a DM" `Quick
             test_user_only_still_narrows_a_direct_message
+        ; test_case "user_only records another person's mention" `Quick
+            test_user_only_records_another_persons_mention
         ; test_case "a channel message still needs a mention" `Quick
             test_channel_message_still_needs_a_mention
         ; test_case "a thread reply is the host's call under mention_or_thread" `Quick
@@ -1931,8 +1930,8 @@ let () =
             test_backoff_elapsed_reopens_url
         ; test_case "wss_closed in Awaiting_hello reconnects" `Quick
             test_wss_closed_in_awaiting_hello_reconnects
-        ; test_case "a refused open closes only under Close_on_rejection" `Quick
-            test_refused_open_closes_only_under_close_on_rejection
+        ; test_case "a refused open closes the app" `Quick
+            test_refused_open_closes_the_app
         ; test_case "an identity rejection closes and drops the rest" `Quick
             test_identity_rejection_closes_and_drops_the_rest
         ]
@@ -2002,8 +2001,6 @@ let () =
       , [ test_case "hello checks run in order" `Quick test_hello_checks_run_in_order
         ; test_case "two Keeper apps on one app both close" `Quick
             test_two_keeper_apps_on_one_app_both_close
-        ; test_case "a Keeper app on the shared app closes alone" `Quick
-            test_a_keeper_app_on_the_shared_app_closes_alone
         ; test_case "a Keeper app follows its connection" `Quick
             test_a_keeper_app_follows_its_connection
         ; test_case "the loop closes on another app's hello" `Quick

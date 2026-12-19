@@ -1092,19 +1092,20 @@ let make_rich_model ~lang ~cols ~rows =
     |> Runtime_store.apply_connectors ~observed_at:now_mono
          [
            {
-             connector_id = "slack-ops";
-             display_name = "Slack #masc-ops";
+             connector_id = "telegram-ops";
+             display_name = "Telegram #masc-ops";
              connection = Wire_runtime.Connector_connected;
              error = None;
              configured_bindings =
-               Wire_runtime.Bindings_read
-                 [
-                   {
-                     target = Wire_runtime.Channel_target "C0OPS";
-                     keeper_name = "alpha";
-                     stance = None;
-                   };
-                 ];
+               Some
+                 (Wire_runtime.Bindings_read
+                    [
+                      {
+                        target = Wire_runtime.Channel_target "C0OPS";
+                        keeper_name = "alpha";
+                        stance = None;
+                      };
+                    ]);
              gateway = None;
            };
          ]
@@ -3252,7 +3253,7 @@ let test_screen_file_peek_classify_modes () =
   Alcotest.(check bool) "wrapped single-line Markdown has positive max_scroll"
     true (md_max > 0)
 
-let test_runtime_connectors_slack_config_state_verdicts () =
+let test_runtime_connectors_slack_config_state () =
   let render_slack ~error ~(gateway : Wire_runtime.connector_gateway) =
     let m0 = make_rich_model ~lang:Say.Lang_ko ~cols:160 ~rows:40 in
     let rt =
@@ -3265,7 +3266,7 @@ let test_runtime_connectors_slack_config_state_verdicts () =
                display_name = "Slack";
                connection = Wire_runtime.Connector_offline;
                error;
-               configured_bindings = Wire_runtime.Bindings_read [];
+               configured_bindings = None;
                gateway = Some gateway;
              };
            ]
@@ -3280,25 +3281,13 @@ let test_runtime_connectors_slack_config_state_verdicts () =
   let base_gateway : Wire_runtime.connector_gateway =
     {
       gateway_state = Wire_runtime.Gateway_disconnected;
-      bot_token_present = false;
-      app_token_present = Some false;
+      bot_token_present = None;
       config_state = Wire_runtime.Config_enabled;
       trigger_policy = "mention_or_thread";
       last_ready_at = None;
       server_directory = None;
     }
   in
-  (* Enabled with neither shared token stays "공유 앱 미설정" even when the
-     connector carries an unrelated error (stray file, DM file, or binding). *)
-  let unused_text =
-    render_slack ~error:(Some "stray file ghost.toml") ~gateway:base_gateway
-  in
-  Alcotest.(check bool) "unused shared app stays not-set-up despite connector error" true
-    (contains_sub ~needle:"게이트웨이 끊김 · 공유 앱 미설정" ~haystack:unused_text);
-  Alcotest.(check bool) "unused shared app does not report missing bot token" false
-    (contains_sub ~needle:"봇 토큰 없음" ~haystack:unused_text);
-  Alcotest.(check bool) "unused shared app does not report generic connector error" false
-    (contains_sub ~needle:"커넥터 오류" ~haystack:unused_text);
   (* Operator-disabled connector shows grey "꺼짐 · 커넥터 꺼짐". *)
   let disabled_text =
     render_slack
@@ -3307,8 +3296,6 @@ let test_runtime_connectors_slack_config_state_verdicts () =
   in
   Alcotest.(check bool) "disabled connector shows off and connector disabled" true
     (contains_sub ~needle:"게이트웨이 꺼짐 · 커넥터 꺼짐" ~haystack:disabled_text);
-  Alcotest.(check bool) "disabled connector does not show unused shared app" false
-    (contains_sub ~needle:"공유 앱 미설정" ~haystack:disabled_text);
   (* Invalid configuration / trigger-policy rejection shows "설정 오류" + reason. *)
   let invalid_text =
     render_slack
@@ -3326,14 +3313,7 @@ let test_runtime_connectors_slack_config_state_verdicts () =
   Alcotest.(check bool) "invalid config does not show off" false
     (contains_sub ~needle:"게이트웨이 꺼짐" ~haystack:invalid_text);
   Alcotest.(check bool) "invalid config does not show missing bot token" false
-    (contains_sub ~needle:"봇 토큰 없음" ~haystack:invalid_text);
-  (* Enabled with only bot token still names the missing app token. *)
-  let missing_app_text =
-    render_slack ~error:None
-      ~gateway:{ base_gateway with bot_token_present = true; app_token_present = Some false }
-  in
-  Alcotest.(check bool) "bot-only shared config names missing app token" true
-    (contains_sub ~needle:"앱 토큰 없음" ~haystack:missing_app_text)
+    (contains_sub ~needle:"봇 토큰 없음" ~haystack:invalid_text)
 
 let () =
   Alcotest.run "masc_tui_screens_domain"
@@ -3354,8 +3334,8 @@ let () =
             "PR 2: #54848 P3 UTF-8 disambiguator"
             `Quick test_pr2_runtime_p3_invariants;
           Alcotest.test_case
-            "Runtime Connectors Slack config_state distinguishes off, invalid, and unused shared app"
-            `Quick test_runtime_connectors_slack_config_state_verdicts;
+            "Runtime Connectors Slack config_state distinguishes off and invalid"
+            `Quick test_runtime_connectors_slack_config_state;
         ] );
       ( "infra"
       , [

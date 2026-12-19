@@ -222,7 +222,6 @@ function sampleDiscordRow(overrides: Partial<GateConnectorRow> = {}): GateConnec
     status: 'connected',
     connected: true,
     error: '',
-    binding_store_read_ok: true,
     enabled: true,
     bindings: {
       kind: 'read',
@@ -251,7 +250,6 @@ function sampleDiscordRow(overrides: Partial<GateConnectorRow> = {}): GateConnec
         unmentioned: 'ignore',
       },
     ],
-    directMessages: null,
     gateway: {
       enabled: true,
       config_state: { state: 'enabled' },
@@ -281,14 +279,12 @@ function sampleTelegramRow(overrides: Partial<GateConnectorRow> = {}): GateConne
     status: 'offline',
     connected: false,
     error: 'TELEGRAM_BOT_TOKEN is not configured',
-    binding_store_read_ok: true,
     enabled: true,
     bindings: {
       kind: 'read',
       rows: [{ channel_id: '-100999888', keeper_name: 'sangsu' }],
     },
     targets: null,
-    directMessages: null,
     gateway: null,
     ...overrides,
   }
@@ -302,14 +298,12 @@ function sampleIMessageRow(overrides: Partial<GateConnectorRow> = {}): GateConne
     status: 'offline',
     connected: false,
     error: '',
-    binding_store_read_ok: true,
     enabled: true,
     bindings: {
       kind: 'read',
       rows: [{ channel_id: '+821012345678', keeper_name: 'luna' }],
     },
     targets: null,
-    directMessages: null,
     gateway: null,
     imessage: null,
     ...overrides,
@@ -1095,7 +1089,6 @@ describe('SimpleConnectorSection', () => {
           row=${sampleTelegramRow({
             status: 'offline',
             connected: false,
-            binding_store_read_ok: false,
             error: 'bindings.json permission denied',
             bindings: { kind: 'unreadable', error: 'bindings.json permission denied' },
           })}
@@ -1229,11 +1222,9 @@ describe('SimpleConnectorSection', () => {
       status: 'disconnected',
       connected: false,
       error: '',
-      binding_store_read_ok: true,
       enabled: true,
       bindings: { kind: 'read', rows: [] },
       targets: null,
-      directMessages: null,
       gateway: null,
     }
 

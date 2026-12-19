@@ -95,7 +95,8 @@ import {
 import { SettingsSaveBar } from './settings-save-bar'
 import { SettingsSummary } from './settings-summary'
 import { catalogKeyOf, type CatalogKey, SettingsCatalog } from './settings-catalog'
-import { unitWord } from './settings-number-format'
+import { scalesOf, unitWord } from './settings-number-format'
+import { invalidNumberText, NumberInScale, type TypedNumber } from './settings-number-input'
 import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
@@ -414,11 +415,21 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
   }
 
-  const stageFieldChange = (field: ConfigField, nextValue: unknown, remove = false) => {
-    const draft: FieldDraft = patchOpForField(field, nextValue, remove)
-      ?? { op: 'invalid_number', value: String(nextValue ?? '') }
+  const stageDraft = (field: ConfigField, draft: FieldDraft) => {
     updateSettingsDrafts(target, (prev) => ({ ...prev, [field.full_key]: draft }))
     setPreview(null)
+  }
+
+  const stageFieldChange = (field: ConfigField, nextValue: unknown, remove = false) => {
+    stageDraft(field, patchOpForField(field, nextValue, remove)
+      ?? { op: 'invalid_number', value: String(nextValue ?? ''), scale: null })
+  }
+
+  // A number typed in a picked unit passes the same check as any other. Text
+  // it makes no number from keeps the unit it was typed in.
+  const stageTypedNumber = (field: ConfigField, typed: TypedNumber) => {
+    const change = typed.stored === null ? null : patchOpForField(field, typed.stored)
+    stageDraft(field, change ?? { op: 'invalid_number', value: typed.text, scale: typed.scale })
   }
 
   // A draft whose setting is gone has no control to take focus back. The
@@ -755,6 +766,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
     const kind = field.kind
     const isInt = kind.type === 'integer'
+    // A byte or second count the person may type in a larger unit (MiB, 분).
+    const numberUnit = kind.type === 'integer' || kind.type === 'float' ? kind.unit : null
+    const scales = numberUnit === null ? null : scalesOf(numberUnit)
     const asNumber = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
     const currentNumber = asNumber(field.current_value)
     const defaultNumber = asNumber(field.default_value)
@@ -845,8 +859,25 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         case 'float':
           return html`
             <span className="set-number">
-              ${renderInput(kind.type === 'integer' ? 1 : 'any')}
-              ${unitId !== undefined && kind.unit !== null && html`<${NumberUnitSuffix} id=${unitId} value=${writtenNumber} unit=${kind.unit} />`}
+              ${scales !== null && numberUnit !== null && unitId !== undefined
+                ? html`<${NumberInScale}
+                    unit=${numberUnit}
+                    scales=${scales}
+                    integer=${isInt}
+                    written=${writtenNumber}
+                    invalid=${stagedOp?.op === 'invalid_number' ? stagedOp : null}
+                    defaultNumber=${defaultNumber}
+                    emptyLabel=${tCommon('empty')}
+                    control=${control}
+                    unitId=${unitId}
+                    unitLabel=${`${field.label || field.key} 단위`}
+                    disabled=${disabled}
+                    onStage=${(typed: TypedNumber) => stageTypedNumber(field, typed)}
+                  />`
+                : html`
+                  ${renderInput(isInt ? 1 : 'any')}
+                  ${unitId !== undefined && kind.unit !== null && html`<${NumberUnitSuffix} id=${unitId} unit=${kind.unit} />`}
+                `}
             </span>
           `
         case 'string':
@@ -873,9 +904,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             `
           : renderEditor()}
 
-        ${invalidNumber && html`
+        ${stagedOp?.op === 'invalid_number' && html`
           <span id=${errId} className="ap-field-error" role="alert">
-            ${isInt ? '정수를 입력하세요.' : '숫자를 입력하세요.'}
+            ${invalidNumberText(stagedOp, isInt, numberUnit)}
           </span>
         `}
         ${field.writable && field.table && html`

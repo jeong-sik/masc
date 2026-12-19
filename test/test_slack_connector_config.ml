@@ -3,12 +3,21 @@ module Config = Server_slack_connector_config
 module Env = Env_config_slack
 module State = Channel_gate_slack_state
 
-let with_env name value f =
-  let previous = Sys.getenv_opt name in
+(* One open Keeper app, so the connector switch alone decides whether its
+   bot token is handed out. *)
+let with_open_keeper_app f =
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ "sol", Slack_apps.Starting { bot_token = "xoxb-test-disabled" } ];
   Fun.protect
-    ~finally:(fun () -> Unix.putenv name (Option.value previous ~default:""))
+    ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
     (fun () ->
-       Unix.putenv name value;
+       let bot : Slack_app.bot_identity =
+         { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL"
+         ; bot_name = None; team_name = None }
+       in
+       (match Slack_apps.claim_keeper_hello ~keeper_name:"sol" ~bot ~app_id:(Some "ASOL") with
+        | Ok () -> ()
+        | Error _ -> fail "expected sol's hello to open its app");
        f ())
 ;;
 
@@ -31,13 +40,12 @@ let with_config contents f =
               ~finally:(fun () -> close_out channel)
               (fun () -> output_string channel text))
          contents;
-       with_env "SLACK_APP_TOKEN" "xapp-test-disabled" (fun () ->
-         with_env "SLACK_BOT_TOKEN" "xoxb-test-disabled" (fun () -> f ~config_root ~path)))
+       with_open_keeper_app (fun () -> f ~config_root ~path))
 ;;
 
 let check_tokens expected =
-  check bool "app token access" expected (Option.is_some (Env.app_token_opt ()));
-  check bool "bot token access" expected (Option.is_some (Env.bot_token_opt ()))
+  check bool "Keeper app bot token access" expected
+    (Result.is_ok (Slack_apps.bot_token_for ~keeper_name:"sol"))
 ;;
 
 let test_default_enabled () =
@@ -47,12 +55,12 @@ let test_default_enabled () =
          Config.configure ~config_root;
          check bool "enabled" true (Env.connector_state () = Env.Enabled);
          check_tokens true))
-    [ None; Some "[slack]\npoll_enabled = false\n" ]
+    [ None; Some "[slack]\ntrigger_policy = \"all\"\n" ]
 ;;
 
 let test_disabled_blocks_outbound () =
   with_config
-    (Some "[slack]\nenabled = false\npoll_enabled = true\n")
+    (Some "[slack]\nenabled = false\ntrigger_policy = \"all\"\n")
     (fun ~config_root ~path:_ ->
        Config.configure ~config_root;
        check bool "disabled" true (Env.connector_state () = Env.Disabled);

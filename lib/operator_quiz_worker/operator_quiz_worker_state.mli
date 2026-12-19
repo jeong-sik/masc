@@ -1,8 +1,8 @@
-(** The worker behind the four tools, the OCaml form of [server.py]'s
-    [Worker]. The binding comes with each observation and is held in
+(** The worker behind the four tools. The binding comes with each
+    observation and is held in
     memory; a compose before the first observation fails before effect.
     Every fact is in the log under the state directory, so a restarted
-    worker on the same volume carries on where the last one stopped.
+    worker on the same state folder carries on where the last one stopped.
 
     Arguments are read as Python's [json.loads] read them: an object that
     names a key twice keeps the last value. *)
@@ -31,11 +31,11 @@ val act : t -> Yojson.Safe.t -> Yojson.Safe.t
     The observation that comes with the answer is read after the action.
     A compose or a dispute is written by then, so when that observation
     cannot be read the answer is still [confirmed], with no rows. For a
-    dispute this differs from [server.py], which answered
+    dispute this differs from the 0.6.x Python worker, which answered
     [failed_before_effect] for a dispute it had already written. An
     export writes nothing and its artifact rides on the observation, so
     an export whose observation cannot be read is [failed_before_effect],
-    as in [server.py]. *)
+    as it was in the Python worker. *)
 
 val host_requests : t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result
 (** [lane_host_requests]: the requests to list, each one kept when the

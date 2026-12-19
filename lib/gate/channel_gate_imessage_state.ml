@@ -72,7 +72,7 @@ let configured_reply_mode () =
 (* ---- Liveness ----
 
    The poll is the transport, so the poll is the liveness. One definition,
-   read both by [status_json] and by the [Channel_gate_connector.S] export
+   read both by [status_json] and by the [Channel_gate_connector.STATUS] export
    [connected]. *)
 
 type poll_state =
@@ -306,15 +306,9 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; connected = status.enabled && poll_state_connected status.poll_state
   ; stale = false
   ; error = status.error
-  ; binding_read = status.binding_read
-  ; target_rows = Channel_gate_connector.Channel_rows
-  ; binding_store_path = status.binding_store_path
-  ; audit_path = status.audit_path
-  ; recent_audit = status.recent_audit
   ; updated_at = status.updated_at
   ; bot_token_present = None
   ; credential_source = None
-  ; workspace_id = None
   ; imessage =
       Some
         { Channel_gate_connector.poll_state = imessage_poll_state_of status.poll_state
@@ -333,15 +327,28 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; descriptor_details = []
   }
 
-let snapshot ?(audit_limit = 10) () =
-  snapshot_of_status (read_status ~audit_limit)
+let rows_of_status (status : status) : Channel_gate_connector.rows =
+  { binding_read = status.binding_read
+  ; target_rows = Channel_gate_connector.Channel_rows
+  ; binding_store_path = status.binding_store_path
+  ; audit_path = status.audit_path
+  ; recent_audit = status.recent_audit
+  }
 
-let status_json ?audit_limit () =
-  Channel_gate_connector.snapshot_status_json ~channel (snapshot ?audit_limit ())
+let read ?(audit_limit = 10) () =
+  let status = read_status ~audit_limit in
+  snapshot_of_status status, rows_of_status status
 
-let connector_json ?audit_limit () =
-  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel
-    (snapshot ?audit_limit ())
+let snapshot () = fst (read ())
+
+let status_json () =
+  let snapshot, rows = read () in
+  Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
+
+let connector_json () =
+  let snapshot, rows = read () in
+  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel ~rows
+    snapshot
 
 let bind ~channel_id ~keeper_name ~actor_name =
   Store.bind binding_store ~channel_id ~keeper_name ~actor_name

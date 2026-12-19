@@ -1,8 +1,8 @@
 (** Channel_gate_imessage_state — iMessage in-process connector state.
 
-    Implements {!Channel_gate_connector.S} so it can be registered at server
+    Implements {!Channel_gate_connector.ROWS} so it can be registered at server
     startup via
-    [Channel_gate_connector.register (module Channel_gate_imessage_state)].
+    [Channel_gate_connector.register_rows (module Channel_gate_imessage_state)].
 
     The in-process gateway ({!Server_imessage_in_process_gateway}) is the only
     iMessage transport. It reads Messages.app's SQLite store through
@@ -12,7 +12,7 @@
     cannot sit at a path nobody reads, and cannot outlive the process that set
     it. *)
 
-include Channel_gate_connector.S
+include Channel_gate_connector.ROWS
 
 (** {1 Reply routing} *)
 

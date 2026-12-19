@@ -1,4 +1,5 @@
-// Operator status of a connector with a gateway socket (Discord, Slack).
+// Operator status of a connector with a gateway: Discord's one bot socket, or
+// Slack's Keeper apps.
 
 import { useEffect, useRef, useState } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
@@ -34,11 +35,9 @@ const DIRECTORY_STATE_LABEL: Record<DirectoryState, string> = {
 }
 
 const SLACK_APP_PHASE_DISPLAY: Record<SlackAppPhase, { readonly label: string; readonly color: string }> = {
-  not_configured: { label: '미설정', color: 'var(--fg-3)' },
   verifying: { label: '확인 중', color: 'var(--warn-fg)' },
   open: { label: '열림', color: 'var(--ok-fg)' },
   closed: { label: '닫힘', color: 'var(--err-fg)' },
-  rows_remain: { label: '공유 행 남음', color: 'var(--warn-fg)' },
   refused: { label: '거절됨', color: 'var(--err-fg)' },
 }
 
@@ -93,26 +92,19 @@ function SlackAppsList({ slackApps, canAdmin }: { readonly slackApps: SlackAppsS
         <div role="alert" style=${{ color: 'var(--err-fg)' }}>앱 폴더 읽기 실패: ${slackApps.folder_error}</div>
       `}
       ${slackApps.apps.map((app) => {
-        const key = app.kind === 'shared' ? 'shared' : `keeper:${app.keeper_name ?? ''}`
-        const title = app.kind === 'shared' ? '공유 앱 (env)' : `전용 앱 · ${app.keeper_name ?? '(unknown)'}`
         const view = slackAppPhaseView(app)
         const meta = slackAppMeta(app)
-        const remainingParts = [
-          app.remaining_channels.length > 0 ? `채널 ${app.remaining_channels.join(', ')}` : null,
-          app.remaining_direct_messages.length > 0 ? `DM ${app.remaining_direct_messages.join(', ')}` : null,
-        ].filter((part): part is string => part !== null)
-        const rowKeeper = app.kind === 'keeper' ? app.keeper_name : null
         return html`
-          <div key=${key} data-testid="slack-app-row" data-app-kind=${app.kind} data-app-phase=${app.phase} style=${{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <div key=${app.keeper_name} data-testid="slack-app-row" data-app-phase=${app.phase} style=${{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
             <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-              <span className="mono">${title}</span>
+              <span className="mono">전용 앱 · ${app.keeper_name}</span>
               <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
                 <span style=${{ color: view.color }}>${view.label}</span>
-                ${canAdmin && rowKeeper !== null && html`
+                ${canAdmin && html`
                   <a
                     className="btn-ghost"
                     data-testid="slack-app-keeper-link"
-                    href=${`#${keeperSlackBotPath(rowKeeper)}`}
+                    href=${`#${keeperSlackBotPath(app.keeper_name)}`}
                     style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)' }}
                   >
                     Keeper 설정 →
@@ -121,8 +113,7 @@ function SlackAppsList({ slackApps, canAdmin }: { readonly slackApps: SlackAppsS
               </div>
             </div>
             ${meta.length > 0 && html`<div style=${{ color: 'var(--fg-3)' }} data-testid="slack-app-meta">${meta}</div>`}
-            ${remainingParts.length > 0 && html`<div style=${{ color: 'var(--warn-fg)' }}>공유 바인딩 제거 필요: ${remainingParts.join(' / ')}</div>`}
-            ${app.error && html`<div style=${{ color: app.phase === 'not_configured' ? 'var(--fg-3)' : 'var(--err-fg)' }}>${app.error}</div>`}
+            ${app.error && html`<div style=${{ color: 'var(--err-fg)' }}>${app.error}</div>`}
             ${slackAppMissingScopesNote(app)}
           </div>
         `
@@ -133,8 +124,7 @@ function SlackAppsList({ slackApps, canAdmin }: { readonly slackApps: SlackAppsS
       <details data-testid="slack-agent-setup-guide" style=${{ marginTop: 'var(--sp-1)' }}>
         <summary style=${{ cursor: 'pointer', color: 'var(--fg-3)' }}>Agent-Bot 설정 안내 (Slack agent_view)</summary>
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', marginTop: 'var(--sp-1)', color: 'var(--fg-3)' }}>
-          <div>1. <span className="mono">공유 앱</span>: 서버 환경에 <span className="mono">SLACK_APP_TOKEN</span>·<span className="mono">SLACK_BOT_TOKEN</span> 설정 후 아래에서 <strong>DM 전체</strong> 또는 <strong>채널</strong> 바인딩</div>
-          <div>2. <span className="mono">Keeper 전용 앱</span>: 각 Keeper 설정 탭의 Slack 전용 봇 칸에서 등록·교체하면 <span className="mono">${'.masc/connectors/slack/apps/<keeper>.toml'}</span> 에 <span className="mono">0600</span> 권한으로 저장되고 서버 재시작 없이 즉시 핫리로드됩니다</div>
+          <div>Keeper마다 Slack 앱을 하나씩 만듭니다. 각 Keeper 설정 탭의 Slack 전용 봇 칸에서 등록·교체하면 <span className="mono">${'.masc/connectors/slack/apps/<keeper>.toml'}</span> 에 <span className="mono">0600</span> 권한으로 저장되고 서버 재시작 없이 바로 연결됩니다</div>
           <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
             <span>Slack App Manifest (<span className="mono">features.agent_view</span>)</span>
             <button type="button" className="btn-ghost" style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${copyManifest}>
@@ -151,6 +141,34 @@ function SlackAppsList({ slackApps, canAdmin }: { readonly slackApps: SlackAppsS
   `
 }
 
+type ConnectorVerdict =
+  | { readonly kind: 'off' }
+  | { readonly kind: 'misconfigured'; readonly reason: string }
+  | { readonly kind: 'keeper_apps'; readonly slackApps: SlackAppsStatus }
+  | { readonly kind: 'bot_socket'; readonly botTokenPresent: boolean | null }
+
+// The server's `config_state` closed sum separates operator-disabled from
+// invalid configuration (including trigger-policy and bootstrap rejections).
+// An enabled connector is judged by its sockets: Slack's Keeper apps, or the
+// one bot socket and its token.
+function connectorVerdict(gateway: GateConnectorGateway): ConnectorVerdict {
+  const configState = gateway.config_state
+  if (configState.state === 'disabled') return { kind: 'off' }
+  if (configState.state === 'invalid') return { kind: 'misconfigured', reason: configState.reason }
+  if (gateway.slackApps !== null) return { kind: 'keeper_apps', slackApps: gateway.slackApps }
+  return { kind: 'bot_socket', botTokenPresent: gateway.bot_token_present }
+}
+
+const MUTED = 'var(--fg-3)'
+
+function keeperAppsState(apps: readonly SlackAppRow[]): { readonly label: string; readonly color: string } {
+  if (apps.some((app) => app.phase === 'open' && app.connected)) return { label: '연결됨', color: 'var(--ok-fg)' }
+  if (apps.some((app) => app.phase === 'open')) return { label: '재연결 중', color: 'var(--warn-fg)' }
+  if (apps.some((app) => app.phase === 'verifying')) return { label: '확인 중', color: 'var(--warn-fg)' }
+  if (apps.length > 0) return { label: '비활성', color: MUTED }
+  return { label: '미설정', color: MUTED }
+}
+
 export function GateConnectorStatus({
   gateway,
   canAdmin = false,
@@ -159,55 +177,35 @@ export function GateConnectorStatus({
   readonly canAdmin?: boolean
 }) {
   const directory = gateway.directory
-  const slackApps = gateway.slackApps
-  // The server's `config_state` closed sum separates operator-disabled from
-  // invalid configuration (including trigger-policy and bootstrap rejections),
-  // regardless of whether the shared app row is `not_configured` (stdio) or
-  // `closed` (startup). Only an enabled connector falls through to the shared
-  // app row (`not_configured` with no error = unused) or token flags.
-  const configState = gateway.config_state
-  const sharedRow = slackApps?.apps.find((app) => app.kind === 'shared') ?? null
-  type ConnectorVerdict =
-    | { readonly kind: 'off' }
-    | { readonly kind: 'misconfigured'; readonly reason: string }
-    | { readonly kind: 'unused' }
-    | { readonly kind: 'judged_by_tokens' }
-  const verdict: ConnectorVerdict =
-    configState.state === 'disabled'
-      ? { kind: 'off' }
-      : configState.state === 'invalid'
-        ? { kind: 'misconfigured', reason: configState.reason }
-        : slackApps === null
-          ? { kind: 'judged_by_tokens' }
-          : sharedRow !== null && sharedRow.phase === 'not_configured' && sharedRow.error === null
-            ? { kind: 'unused' }
-            : { kind: 'judged_by_tokens' }
-  const sharedUnused = verdict.kind === 'unused'
-  const keeperApps = slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
-  const openKeeperApps = keeperApps.filter((app) => app.phase === 'open')
-  const keeperOnly = sharedUnused && keeperApps.length > 0
-  const state = verdict.kind === 'off'
-    ? { label: '꺼짐', color: 'var(--fg-3)' }
-    : verdict.kind === 'misconfigured'
-      ? { label: '설정 오류', color: 'var(--err-fg)' }
-      : keeperOnly
-        ? openKeeperApps.length > 0
-          ? openKeeperApps.some((app) => app.connected)
-            ? { label: '연결됨', color: 'var(--ok-fg)' }
-            : { label: '재연결 중', color: 'var(--warn-fg)' }
-          : keeperApps.some((app) => app.phase === 'verifying')
-            ? { label: '확인 중', color: 'var(--warn-fg)' }
-            : { label: '비활성', color: 'var(--fg-3)' }
-        : sharedUnused
-          ? { label: '미설정', color: 'var(--fg-3)' }
-          : GATEWAY_STATE_DISPLAY[gateway.gateway_state]
-  const missingToken = verdict.kind !== 'judged_by_tokens'
-    ? null
-    : !gateway.bot_token_present
-      ? '봇 토큰 없음'
-      : gateway.app_token_present === false
-        ? '앱 토큰 없음'
-        : null
+  const verdict = connectorVerdict(gateway)
+  const state = (() => {
+    switch (verdict.kind) {
+      case 'off':
+        return { label: '꺼짐', color: MUTED }
+      case 'misconfigured':
+        return { label: '설정 오류', color: 'var(--err-fg)' }
+      case 'keeper_apps':
+        return keeperAppsState(verdict.slackApps.apps)
+      case 'bot_socket':
+        return GATEWAY_STATE_DISPLAY[gateway.gateway_state]
+    }
+  })()
+  const detail = (() => {
+    switch (verdict.kind) {
+      case 'off':
+        return html`<span style=${{ color: MUTED }}>커넥터 꺼짐</span>`
+      case 'misconfigured':
+        return html`<span style=${{ color: 'var(--err-fg)' }}>${verdict.reason}</span>`
+      case 'keeper_apps':
+        return verdict.slackApps.apps.some((app) => app.phase === 'open')
+          ? '전용 앱 활성'
+          : html`<span style=${{ color: MUTED }}>열린 전용 앱 없음</span>`
+      case 'bot_socket':
+        return verdict.botTokenPresent === true
+          ? '토큰 있음'
+          : html`<span style=${{ color: 'var(--err-fg)' }}>봇 토큰 없음</span>`
+    }
+  })()
   const failures: readonly (readonly [string, readonly string[]])[] = directory
     ? [
         ['권한 거부', directory.directory_permission_denied],
@@ -219,20 +217,8 @@ export function GateConnectorStatus({
     <div data-testid="gate-connector-status" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', fontSize: 'var(--fs-11)' }}>
       <div>
         게이트웨이 <span style=${{ color: state.color }}>${state.label}</span>
-        ${' · '}${missingToken
-          ? html`<span style=${{ color: 'var(--err-fg)' }}>${missingToken}</span>`
-          : keeperOnly
-            ? openKeeperApps.length > 0
-              ? '전용 앱 활성'
-              : html`<span style=${{ color: 'var(--fg-3)' }}>공유 앱 미설정</span>`
-            : sharedUnused
-              ? html`<span style=${{ color: 'var(--fg-3)' }}>공유 앱 미설정</span>`
-              : verdict.kind === 'off'
-                ? html`<span style=${{ color: 'var(--fg-3)' }}>커넥터 꺼짐</span>`
-                : verdict.kind === 'misconfigured'
-                  ? html`<span style=${{ color: 'var(--err-fg)' }}>${verdict.reason}</span>`
-                  : '토큰 있음'}
-        ${(verdict.kind === 'judged_by_tokens' || gateway.last_ready_at !== '') && html`${' · '}READY ${formatIsoTime(gateway.last_ready_at)}`}
+        ${' · '}${detail}
+        ${(verdict.kind === 'bot_socket' || gateway.last_ready_at !== '') && html`${' · '}READY ${formatIsoTime(gateway.last_ready_at)}`}
       </div>
       <div>
         트리거 <span className="mono">${gateway.trigger_policy}</span>
@@ -242,8 +228,8 @@ export function GateConnectorStatus({
       ${failures
         .filter(([, scopes]) => scopes.length > 0)
         .map(([label, scopes]) => html`<div key=${label} style=${{ color: 'var(--warn-fg)' }}>${label}: ${scopes.join(', ')}</div>`)}
-      ${slackApps && html`
-        <${SlackAppsList} slackApps=${slackApps} canAdmin=${canAdmin} />
+      ${gateway.slackApps && html`
+        <${SlackAppsList} slackApps=${gateway.slackApps} canAdmin=${canAdmin} />
       `}
     </div>
   `

@@ -37,12 +37,12 @@ val account_scheduler : Runtime_instance.t -> Llm_provider.Slot_scheduler.t opti
 val seats : admission_class:Llm_provider.Admission_class.t -> t -> Exact_lane_walk.seats
 (** An HTTP slot takes a seat of its endpoint
     ({!Agent_core.Exact_output.target_seats}). A target whose credential
-    failed is [Seatless]: its flow rejects the candidate with that
+    failed is [Refused_before_seat]: its flow rejects the candidate with that
     credential outcome before any request, so the failure names it. A CLI
     slot takes a seat of its account ({!Runtime_official_client_seats}). A
     CLI slot with no runtime, a runtime that is not an official client, or
-    an account that published no seats is [Seatless], and its visit fails
-    without running a client. A wait for a seat queues as
+    an account that published no seats is [Refused_before_seat], and its
+    visit fails without running a client. A wait for a seat queues as
     [admission_class]. *)
 
 (** What a CLI slot is asked: the lane's request written as one prompt. *)
@@ -144,8 +144,10 @@ type ('accepted, 'rejection, 'record_error) walk_result =
     on masc's own failure stops the walk. A slot that could not become a
     flow candidate at all is [Http_unfit] and the walk moves on.
 
-    {b CLI visit.} Without [cli_request] the slot is [Cli_unfit]. Otherwise
-    [before_cli_visit] records the visit. The runtime selected for the seat
+    {b CLI visit.} Without [cli_request] no CLI slot is visited: the CLI
+    slots take no seat and the HTTP slots wait for theirs in line. A walk no
+    HTTP slot answered then passes each CLI slot as [Cli_unfit], after the
+    HTTP slots. Otherwise [before_cli_visit] records the visit. The runtime selected for the seat
     stays the dispatch target even across a reload. It runs once and
     [validate_cli] reads its JSON value. The official client publishes the
     original typed result before returning. The walk records a refusal

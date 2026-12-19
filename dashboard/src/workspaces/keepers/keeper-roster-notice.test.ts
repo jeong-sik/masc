@@ -69,7 +69,7 @@ describe('Keeper roster recovery in the visible pane', () => {
     await advance(READ_LATE_AFTER_MS)
     const retry = within(pane).getByRole('button', { name: '목록 다시 불러오기' })
     expect(view.queryByText('일치하는 Keeper 없음')).toBeNull()
-    expect(view.container.querySelector('.kp-roster-title .tnum')).toBeNull()
+    expect(view.getByRole('heading', { name: 'Keepers' })).toBeTruthy()
     expect(view.getAllByRole('button', { name: '목록 다시 불러오기' })).toHaveLength(1)
     retry.focus()
     fireEvent.click(retry)
@@ -78,7 +78,9 @@ describe('Keeper roster recovery in the visible pane', () => {
     expect(turns).toBe(1)
     expect(retry.isConnected).toBe(false)
     expect(document.activeElement).toBe(pane)
-    expect(view.container.querySelector('.kp-roster-title .tnum')?.textContent).toContain('0')
+    // A phone keeps the count in the heading for screen readers and in the search field.
+    expect(view.getByRole('heading', { name: 'Keepers (0)' })).toBeTruthy()
+    expect(view.getByRole('searchbox', { name: 'Keeper 검색' }).getAttribute('placeholder')).toBe('Keeper 0개 검색')
   })
 
   it.each(['timeout', 'server'] as const)('keeps focus on an immediate observer retry after a %s error', async kind => {

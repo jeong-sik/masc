@@ -48,25 +48,14 @@ let ask_notice { givers; by_direct_message } =
 ;;
 
 (* A direct message already reached the Keeper. From a channel, a Keeper's
-   own app takes every direct message to it, while the shared app gives a
-   workspace's direct messages to the Keeper its direct-messages row names,
-   which may be another or none. A route that cannot be read now counts as
-   none, as does the shared app's while the Keeper apps are still loading at
-   start. The writer's own direct-message channel is not known here, so a
-   channel row that names that channel, which the route reads before the
-   workspace's row, is not looked at. *)
+   own app takes every direct message to it while that app is open. *)
 let direct_messages_reach ~keeper_name ~place =
   match (place : Access.place) with
   | Access.Direct_message -> true
-  | Access.Channel { team_id; channel_id = _ } ->
-    (match Channel_gate_slack_state.of_keeper ~keeper_name () with
-     | Ok (Channel_gate_slack_state.Through_own_app { team_id = _ }) -> true
-     | Ok (Channel_gate_slack_state.Through_rows { direct_messages; channels = _; app_not_started = _ }) ->
-       (match team_id with
-        | Some team -> List.exists (String.equal team) direct_messages
-        | None -> false)
-     | Ok (Channel_gate_slack_state.Unreachable (_ : Slack_app.unreachable))
-     | Error (_ : Channel_gate_binding_store.binding_store_error) -> false)
+  | Access.Channel { team_id = _; channel_id = _ } ->
+    (match Channel_gate_slack_state.of_keeper ~keeper_name with
+     | Channel_gate_slack_state.Through_own_app { team_id = _ } -> true
+     | Channel_gate_slack_state.Unreachable (_ : Slack_app.unreachable) -> false)
 ;;
 
 let asked ~environment ~keeper_name ~sender_team_id ~place () =

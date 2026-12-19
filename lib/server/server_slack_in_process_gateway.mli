@@ -2,19 +2,17 @@
     The Slack mirror of {!Server_discord_in_process_gateway}.
 
     Spawned once during server bootstrap. Forks one long-running fiber per
-    Slack app (the shared app, and each Keeper's own app) on the server-wide
-    [Eio.Switch.t] that:
+    Keeper's own Slack app on the server-wide [Eio.Switch.t] that:
 
-    1. Resolves the bot identity via [auth.test] (non-fatal for the shared
-       app; a Keeper's app also needs [bots.info]) and connects to Slack
-       Socket Mode ({!Slack_socket_client.run}).
-    2. For each triggered [Message_create] / [App_mention] event, looks up the
-       channel→keeper binding and durably accepts the exact source event before
-       the socket callback returns. The socket sends its envelope ACK only after a typed durable receipt;
+    1. Resolves the bot identity via [auth.test] and [bots.info] and connects
+       to Slack Socket Mode ({!Slack_socket_client.run}).
+    2. For each triggered [Message_create] / [App_mention] event, gives the
+       turn to the app's Keeper and durably accepts the exact source event
+       before the socket callback returns. The socket sends its envelope ACK only after a typed durable receipt;
        the Keeper-scoped connector lane marks the source message with a receipt reaction; the Keeper Owner operation owns the
        eventual turn and connector reply.
-       Before it keeps anything, the writer passes the sender gate once the
-       Keeper is known ({!Server_slack_sender_gate}). A guest of the Keeper
+       Before it keeps anything, the writer passes the sender gate
+       ({!Server_slack_sender_gate}). A guest of the Keeper
        (RFC a-keeper-answers-its-slack-guests §3.1, §3.2) is not a turn:
        the message is written to the Keeper's guest inbox
        ({!Keeper_slack_guest_inbox}) before the ACK, and the
@@ -26,7 +24,7 @@
     Ambient parity with the Discord gateway: a human message that
     fails the trigger policy is persisted as durable external attention plus a
     single chat-store user line, committed as a durable [Connector_attention]
-    stimulus, and followed by a best-effort wake hint for the bound keeper,
+    stimulus, and followed by a best-effort wake hint for the app's Keeper,
     once its writer passes the same sender gate.
 
     A person's reaction on a message the app's bot wrote is a turn, answered
@@ -36,12 +34,10 @@
     reaction on any other message, or any reaction under [mention_only], is
     only counted.
 
-    Off by default: with neither shared token the shared app does not start
-    and logs that at info level; with only [SLACK_BOT_TOKEN] it warns that
-    [SLACK_APP_TOKEN] is missing. Keeper app files start either way, and the
-    server still boots normally. A message
-    arriving while the keeper is in flight is enqueued with the leaf-owned
-    Slack delivery source for deferred delivery, not dropped. *)
+    Without a Keeper app file no gateway starts, and the server still boots
+    normally. A message arriving while the keeper is in flight is enqueued
+    with the leaf-owned Slack delivery source for deferred delivery, not
+    dropped. *)
 
 val default_trigger_policy : unit -> Slack_gateway_state.trigger_policy
 (** Policy used when none is configured (empty/unset): the value this build's
@@ -88,17 +84,11 @@ val apply_trigger_policy :
     and [commit_order] fence so concurrent [config/patch] and hot-enable
     transitions never revert a newer committed policy. *)
 
-(** The app a gateway serves (RFC a-keeper-has-its-own-slack-app §3.3,
-    §3.4). The shared app finds the Keeper by its binding rows and drops an
-    event whose row names a Keeper with its own app. A Keeper's own app
-    always picks that Keeper. Each calls Slack with its own bot token. *)
-type gateway_app =
-  | Shared_gateway
-  | Keeper_gateway of { keeper_name : string; team_id : string; bot_token : string }
-
-type chosen_keeper
-(** The Keeper a thread reply already resolved, handed on so both lanes use
-    it. *)
+(** The app a gateway serves: a Keeper's own app (RFC
+    a-keeper-has-its-own-slack-app §3.3, §3.4). Every event it receives is
+    that Keeper's, and it calls Slack with its own bot token. [team_id] is
+    the workspace its [auth.test] named at start. *)
+type gateway_app = { keeper_name : string; team_id : string; bot_token : string }
 
 (** Whether a guest walk runner answers the guest inboxes of this process. *)
 type guest_runner =
@@ -123,16 +113,16 @@ val guest_runner : guest_runner Atomic.t
 (** Why {!send_reply} did not send. *)
 type reply_failure =
   | Reply_app_unreachable of Slack_app.token_error
-      (** No bot token of that app now; nothing was sent. Only
+      (** No bot token of the Keeper's app now; nothing was sent. Only
           [App_unreachable App_verifying] passes by itself: the app's
           [hello] has not come yet after a start or a reload, or the server
           is still reading the app files. Every other error stays until an
           operator acts: [Slack_disabled], [Slack_config_invalid] (including
-          a gateway that failed to start), [Shared_token_unset] for the
-          shared app, and [App_unreachable (App_closed _)] for a Keeper app
-          that closed, that is gone, or that the shared app now speaks for
-          ([Gateway_unavailable]); a closed app stays closed while the
-          server runs. *)
+          a gateway that failed to start), [App_unreachable No_app_file] and
+          [App_unreachable (App_not_started _)] for a Keeper without an app
+          that started, and [App_unreachable (App_closed _)] for a Keeper
+          app that closed; a closed app stays closed while the server
+          runs. *)
   | Reply_not_sent of Slack_rest_client.error
       (** [chat.postMessage] or [chat.postEphemeral] failed. The message may
           still have arrived. *)
@@ -140,21 +130,19 @@ type reply_failure =
 val reply_failure_to_string : reply_failure -> string
 
 val send_reply :
-  app:Slack_app.t ->
+  keeper_name:string ->
   clock:_ Eio.Time.clock ->
   channel_id:string ->
   thread_ts:string ->
   text:string ->
   (string, reply_failure) result
 (** Posts [text] once to the thread [thread_ts] of [channel_id] with the bot
-    token of [app], and gives the [ts] of the posted message. For a guest's
-    answer (RFC a-keeper-answers-its-slack-guests §3.6) [app] is the app the
-    inbox's [received] row names: the one that received the message, which
-    is a member of that channel. Only that app's token is used; the shared
-    app does not answer for a Keeper app, nor the other way round. *)
+    token of [keeper_name]'s own app, and gives the [ts] of the posted
+    message. For a guest's answer (RFC a-keeper-answers-its-slack-guests
+    §3.6) that app received the message and is a member of that channel. *)
 
 val send_ephemeral :
-  app:Slack_app.t ->
+  keeper_name:string ->
   clock:_ Eio.Time.clock ->
   channel_id:string ->
   user_id:string ->
@@ -166,9 +154,7 @@ val send_ephemeral :
     gate tells a writer it turns away. Slack shows an ephemeral in a thread
     only once the thread has a reply, so a notice about the message that
     starts a thread goes without [thread_ts], as the gate's does. Like
-    {!send_reply}, only the bot token of [app] is used: for a guest's
-    notice (RFC a-keeper-answers-its-slack-guests §3.6) the app the inbox's
-    [received] row names. *)
+    {!send_reply}, only the bot token of [keeper_name]'s own app is used. *)
 
 module For_testing : sig
   val with_sender_team :
@@ -185,7 +171,6 @@ module For_testing : sig
   val submit_event :
     app:gateway_app ->
     ?deliver:(unit -> unit) ->
-    ?binding:chosen_keeper ->
     ?team_id:string ->
     ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
@@ -224,7 +209,6 @@ module For_testing : sig
 
   val submit_ambient_event :
     app:gateway_app ->
-    ?binding:chosen_keeper ->
     ?team_id:string -> ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
     ?context_cache:Slack_context_cache.t ->
@@ -232,8 +216,7 @@ module For_testing : sig
     dispatch_for_delivery:(Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
-  (** Same synchronous durable ambient boundary as production. [binding] is
-      the Keeper a caller already resolved; without it the rows decide. *)
+  (** Same synchronous durable ambient boundary as production. *)
 
   val submit_thread_message :
     app:gateway_app ->
@@ -257,9 +240,6 @@ module For_testing : sig
       thread a guest called; ambient otherwise. [post_ephemeral] catches
       what the writer is told, as in {!submit_event}. *)
 
-  val app_bot_token : Slack_app.t -> (string, Slack_app.token_error) result
-  (** The bot token {!send_reply} would post with for that app. *)
-
   val suggested_prompts_for_keeper :
     keeper_name:string ->
     context_entities:Slack_gateway_state.app_context_entity list ->
@@ -274,10 +254,9 @@ module For_testing : sig
     Slack_socket_client.slack_event ->
     Slack_socket_client.slack_event
   (** Inbound identity rendering (issue #28376): the author display label,
-      applied by both submit lanes before the channel binding is read.
-      [<@U…>] mentions are rendered after the binding, where the bot's own
-      mention can be named as the bound Keeper (issue #28401). Exposed so
-      tests can pin the mapping without a live socket. *)
+      applied by both submit lanes. [<@U…>] mentions are rendered later,
+      where the bot's own mention is named as the app's Keeper (issue
+      #28401). Exposed so tests can pin the mapping without a live socket. *)
 
   val record_external_attention :
     base_dir:string ->
@@ -300,20 +279,19 @@ end
 
 val prepare_without_gateway : state:Mcp_server.server_state -> unit
 (** Resolve app discovery for the stdio owner, which starts no gateway.
-    Keep shared routes available and refuse unverified app-specific replies. *)
+    Every Keeper app is closed, so replies through it are refused. *)
 
 val start :
   sw:Eio.Switch.t ->
   env:Eio_unix.Stdenv.base ->
   state:Mcp_server.server_state ->
   unit
-(** Fork one gateway fiber for the shared app when its app-level token is
-    set, and one for each Keeper app file that starts (RFC
+(** Fork one gateway fiber for each Keeper app file that starts (RFC
     a-keeper-has-its-own-slack-app §3.3, §3.7). Returns immediately. Warnings and the eventual
     gateway crash (if any) are emitted via [Log.Server]. Cancellation
     propagates through [~sw]. Resolves and publishes the configured trigger
     policy before disabled/credential admission. Invalid policy is retained
-    as the startup error even when no app token is configured. *)
+    as the startup error even when no app file is present. *)
 
 val reload_keeper_app :
   state:Mcp_server.server_state ->
@@ -332,23 +310,6 @@ val stop_keeper_app : keeper_name:string -> unit
 (** Cancel any running dedicated Slack app fiber for [keeper_name] and remove
     its entry via {!Slack_apps.remove_keeper_app}. *)
 
-val reconcile_rows_remain_keeper_apps : state:Mcp_server.server_state -> unit
-(** Re-evaluate Keeper apps paused in {!Slack_app.Rows_remain} or by a
-    previous {!Slack_app.Rows_unreadable} error.
-    Intended to run after a Slack shared-binding unbind or ownership-transfer
-    bind while holding the Slack apps CRUD mutex: skips when discovery is
-    pending, the shared gateway has a startup error, or Slack is unavailable;
-    drops stale entries for undeclared Keepers; refreshes remaining channel/DM
-    lists when rows still exist; and automatically validates and hot-reloads
-    the saved [.toml] file via {!reload_keeper_app} as soon as a declared
-    Keeper has zero remaining shared rows. Other refusals are left alone. *)
-
-val reload_shared_credentials : unit -> (unit, string) result
-(** Live hot-reload for the server-wide shared Slack app credentials: stops any
-    running shared gateway controller, resets shared connection/workspace state,
-    and restarts ONLY the supervised shared gateway when the Slack connector is
-    enabled and a shared app token is configured. Running dedicated Keeper apps
-    are never disturbed. *)
 val set_enabled :
   ?commit_order:Runtime.config_commit_order ->
   enabled:bool ->
@@ -360,9 +321,8 @@ val set_enabled :
     an already-applied [runtime.toml] commit is treated as superseded and
     returns [Ok ()] without overwriting newer live state.
     - When [enabled = true]: installs {!Env_config_slack.Enabled}, validates
-      {!resolved_trigger_policy}, and starts the shared and per-Keeper Socket
-      Mode gateway fibers on the captured host switch when not already running.
+      {!resolved_trigger_policy}, and starts the per-Keeper Socket Mode
+      gateway fibers on the captured host switch when not already running.
     - When [enabled = false]: installs {!Env_config_slack.Disabled}, cancels
-      and awaits all running shared and per-Keeper gateway fibers, clears
-      in-memory Keeper app state and shared gateway connection state, and
-      announces the connector change. *)
+      and awaits all running per-Keeper gateway fibers, clears in-memory
+      Keeper app state, and announces the connector change. *)

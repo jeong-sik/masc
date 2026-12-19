@@ -37,7 +37,7 @@ class Campaigns_(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name)
         self.root = self.state / "trpg-table" / "campaigns"
-        self.flow = Flow(Campaigns(self.state), PROMPTS, always)
+        self.flow = Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)
 
     def open(self, request_id: str = "request-1", then: Then = Then.NEXT) -> e.CampaignOpened:
         outcome = self.flow.open(request_id, PREMISE, GOAL, then, "ko", PARTY, 1.0)
@@ -102,6 +102,18 @@ class Campaigns_(unittest.TestCase):
         self.assertEqual(self.state_now(), Playing(2))
         self.assertEqual(len((torn / "log.jsonl").read_bytes().splitlines()), 1)
 
+    def test_a_folder_opened_in_part_keeps_only_the_campaign_below_it_read(self):
+        for number in (1, 2):
+            self.open(f"request-{number}")
+            self.end()
+        (self.root / "3").mkdir()
+        campaigns = Campaigns(self.state)
+        for _ in range(2):
+            self.assertEqual(campaigns.current().state, Over(2, StoppedByOperator()))
+            self.assertEqual([tally.number for tally in campaigns.tallies(5)], [2, 1])
+        # Campaign 1 is read once and let go; campaign 2 is the table the Add-on shows.
+        self.assertEqual((sorted(campaigns._logs), sorted(campaigns._closed)), ([2, 3], [1]))
+
     def test_a_first_folder_without_a_complete_line_is_an_add_on_that_opened_nothing(self):
         (self.root / "1").mkdir(parents=True)
         self.assertEqual((self.state_now(), Campaigns(self.state).current().opens), (Empty(), 1))
@@ -117,7 +129,7 @@ class Campaigns_(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as other:
                     self.state = Path(other)
                     self.root = self.state / "trpg-table" / "campaigns"
-                    self.flow = Flow(Campaigns(self.state), PROMPTS, always)
+                    self.flow = Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)
                     self.open()
                     self.end()
                     make()
@@ -152,7 +164,7 @@ class Campaigns_(unittest.TestCase):
                          Refused("the table asks how to go on: answer that question, or end through it"))
 
     def test_an_end_waits_for_the_operator_seat_to_answer(self):
-        self.flow = Flow(Campaigns(self.state), PROMPTS, always)
+        self.flow = Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)
         outcome = self.flow.open("request-1", PREMISE, GOAL, Then.NEXT, "ko",
                                  (Member("me", "나", True, SCORES),), 1.0)
         assert not isinstance(outcome, Refused), outcome

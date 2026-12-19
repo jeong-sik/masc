@@ -2,7 +2,8 @@
 ; NAMES, Linux and macOS build targets, release job packaging and assets,
 ; installer, install smoke, bundle helper, publication gate, receipt parser,
 ; packager probe runs) must agree, and must hold every program the browser
-; Add-on runs (Native_addon_program names, carried browser package commands).
+; Add-on runs (Native_addon_program names, carried browser package commands)
+; and every program a walk on Codex runs (Runtime_codex_walk_program names).
 ; The deps are the watched sources, so any PR touching one of them re-runs this
 ; suite in the pull-request gate.
 (rule
@@ -19,6 +20,7 @@
   ../scripts/release-dashboard-bundle.py
   ../.github/workflows/linux-x64-probe.yml
   ../lib/lane_addon/native_addon_program.ml
+  ../lib/runtime/runtime_codex_walk_program.ml
   (source_tree ../addons/browser))
  (action
   (run python3 -B %{dep:test_release_companion_consistency.py}
@@ -32,7 +34,8 @@
    --bundle %{dep:../scripts/release-dashboard-bundle.py}
    --runtime-probe %{dep:../.github/workflows/linux-x64-probe.yml}
    --native-programs %{dep:../lib/lane_addon/native_addon_program.ml}
-   --browser-packages ../addons/browser)))
+   --browser-packages ../addons/browser
+   --codex-walk-programs %{dep:../lib/runtime/runtime_codex_walk_program.ml})))
 
 (alias
  (name runtest)

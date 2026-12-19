@@ -33,8 +33,11 @@ stages and republishes as ``<name>-<platform>``.
 Agreement alone missed #45119: every copy lacked the browser Add-on programs
 at once.  So the reference must also hold what the product looks for beside
 masc or on PATH at run time: each ``Native_addon_program`` name
-(lib/lane_addon/native_addon_program.ml) and the worker command of each
-browser package masc carries (addons/browser/<source>/lane.toml).
+(lib/lane_addon/native_addon_program.ml), the worker command of each
+browser package masc carries (addons/browser/<source>/lane.toml), and each
+``Runtime_codex_walk_program`` name
+(lib/runtime/runtime_codex_walk_program.ml): masc looks for the Codex walk
+hook and probe beside itself only, and carries no walk on Codex without them.
 
 The primary ``masc`` binary ships as ``binary_asset``, so every companion list
 is the reference minus ``masc``.  ``masc-check-runtime-deployment-preflight``
@@ -72,6 +75,7 @@ BUNDLE_COMPANIONS = set()
 PROBES = {}
 NATIVE_PROGRAMS = []
 BROWSER_WORKERS = {}
+CODEX_WALK_PROGRAMS = []
 
 
 def _checked(path, label, names):
@@ -275,13 +279,17 @@ def read_bundle_companions(path):
     return _checked(path, 'COMPANIONS', sorted(ast.literal_eval('{' + match.group(1) + '}')))
 
 
-def read_native_programs(path):
-    """lib/lane_addon/native_addon_program.ml `let name = function` cases."""
+def read_program_names(path, label):
+    """The `let name = function` cases of a module that names programs masc runs.
+
+    lib/lane_addon/native_addon_program.ml and
+    lib/runtime/runtime_codex_walk_program.ml are written this way.
+    """
     text = path.read_text()
     match = re.search(r'^let name = function\n((?:[ \t]*\|.*\n)+)', text, re.M)
     if match is None:
         raise AssertionError(f'{path}: no `let name = function` cases found')
-    return _checked(path, 'Native_addon_program names',
+    return _checked(path, label,
                     re.findall(r'\|\s*\w+\s*->\s*"([^"]+)"', match.group(1)))
 
 
@@ -402,6 +410,16 @@ class CompanionListConsistency(unittest.TestCase):
             'a release installation lacks programs the browser Add-on runs; add them to '
             'package-macos-runtime.py NAMES and every list this suite reads')
 
+    def test_release_ships_every_program_a_codex_walk_runs(self):
+        companions = self.companions()
+        unshipped = sorted(name for name in CODEX_WALK_PROGRAMS if name not in companions)
+        self.assertEqual(
+            [],
+            unshipped,
+            'a release installation lacks programs masc looks for beside itself to carry a '
+            'walk on Codex; add them to package-macos-runtime.py NAMES and every list this '
+            'suite reads')
+
     def test_probe_runs_stage_every_packager_name_they_build(self):
         for probe, (targets, staged) in PROBES.items():
             with self.subTest(probe=probe):
@@ -437,13 +455,15 @@ def main():
                         help='lib/lane_addon/native_addon_program.ml')
     parser.add_argument('--browser-packages', type=Path, required=True,
                         help='addons/browser')
+    parser.add_argument('--codex-walk-programs', type=Path, required=True,
+                        help='lib/runtime/runtime_codex_walk_program.ml')
     args = parser.parse_args()
 
     global PACKAGER_NAMES, SMOKE_EXECUTABLES, SMOKE_ASSETS, GATE_PLATFORMS
     global GATE_EXPECTED, PARSER_ALLOWLIST, LINUX_BUILD_TARGETS, MACOS_BUILD_TARGETS
     global PACKAGED, PACKAGED_CHMOD, GLIBC_CHECKED, WORKFLOW_COMPANIONS, ADVERTISED
     global INSTALLER_UNINSTALL, INSTALLER_COMPANIONS, BUNDLE_COMPANIONS, PROBES
-    global NATIVE_PROGRAMS, BROWSER_WORKERS
+    global NATIVE_PROGRAMS, BROWSER_WORKERS, CODEX_WALK_PROGRAMS
     PACKAGER_NAMES = read_packager_names(args.packager)
     SMOKE_EXECUTABLES = read_smoke_executables(args.smoke)
     GATE_PLATFORMS, GATE_EXPECTED = read_gate_expectations(args.gate)
@@ -461,8 +481,10 @@ def main():
             args.runtime_probe, 'Build runtime companions',
             'Bundle relocatable runtime with release filenames', '$PROBE_OUT'),
     }
-    NATIVE_PROGRAMS = read_native_programs(args.native_programs)
+    NATIVE_PROGRAMS = read_program_names(args.native_programs, 'Native_addon_program names')
     BROWSER_WORKERS = read_browser_workers(args.browser_packages)
+    CODEX_WALK_PROGRAMS = read_program_names(args.codex_walk_programs,
+                                             'Runtime_codex_walk_program names')
 
     suite = unittest.TestLoader().loadTestsFromTestCase(CompanionListConsistency)
     result = unittest.TextTestRunner(verbosity=2).run(suite)

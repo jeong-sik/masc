@@ -5,7 +5,7 @@
     connection. The answer is read from what a measuring run saw
     ({!type:observation}), never from a version string or a document.
     [docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md] §4.4 names the
-    conditions. {!val:admit} judges the first nine and returns every one the
+    conditions. {!val:admit} judges them and returns every one the
     observation breaks.
 
     This module only judges. It starts no process and reads no file: the

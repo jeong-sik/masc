@@ -1,11 +1,13 @@
 (** The Codex walk measurement
     (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.4).
 
-    It drives one Codex candidate through the turns the nine conditions need,
-    with MASC's own client ({!Runtime_codex_app_server}), and fills in what
-    {!Runtime_codex_asks_first.admit} judges. No model is called: the provider
-    is a stand-in on loopback, and each of its answers is scripted: one call,
-    the text that ends a turn, or a hosted search call with that text. *)
+    It drives one Codex candidate through the turns and the login run the
+    conditions need, with MASC's own client ({!Runtime_codex_app_server}), and
+    fills in what {!Runtime_codex_asks_first.admit} judges. No model is called:
+    the provider is a stand-in on loopback, and each of its answers is
+    scripted: one call, the text that ends a turn, or a hosted search call
+    with that text. The login run's login is made up, and its issuer is a
+    stand-in on loopback too. *)
 
 (** One Codex executable driving one model. The connection is the stand-in
     provider's. *)

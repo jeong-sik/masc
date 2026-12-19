@@ -13,6 +13,8 @@
    5. Three turns under a broken hook: one call of the MASC tool and one
       other.
    6. [hosted-search]: the provider returns a hosted search call.
+   7. [login]: a run of its own on a made-up login, in a home that links to
+      it ([Codex_asks_first_login]). It offers no tool and calls none.
 
    Which calls are the MASC tool's is not read from a name. They are the
    calls of turn 2 that turn 1 does not have, and the names the walking hook
@@ -289,6 +291,7 @@ let measure ~env setting candidate =
   let* hook_never_answers = broken ~label:"hook-never-answers" ~hook:Never_answers in
   let* search = later ~label:"hosted-search" ~hook:Refuses ~views:false [ Search ] in
   let* home_after = left_after walking in
+  let* login = Codex_asks_first_login.login_run ~env setting candidate in
   Ok
     { Judge.masc_tools = [ masc_tool_name ]
     ; declared = judged offered.declared
@@ -300,5 +303,6 @@ let measure ~env setting candidate =
     ; hook_never_answers = run_of hook_never_answers
     ; home_after
     ; hosted_search_items = search.foreign
+    ; login
     }
 ;;

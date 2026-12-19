@@ -6,6 +6,7 @@ import { parseUniqueJson } from '../../lib/json-unique'
 import { isSecretJsonValue, redactJsonValue } from '../../components/primitives/structured-payload'
 import { hasError, isSheetCell, secretDescriptor, type Row, type SheetCell } from './connector-model'
 import { projectionAudience, publicToolOutput } from './connector-mcp'
+import { Clamped } from './connector-clamp'
 import './connector-structured-preview.css'
 
 // A result with no registered service schema can still show its literal
@@ -73,7 +74,7 @@ export function structuredPreview(content: string) {
 function cell(value: unknown) {
   if (value === null) return html`<i>null</i>`
   if (value === '') return html`<i>""</i>`
-  return html`<bdi>${String(value)}</bdi>`
+  return html`<${Clamped} className="ct-cell-text"><bdi>${String(value)}</bdi><//>`
 }
 
 export function StructuredPreview({ content }: { content: string }) {

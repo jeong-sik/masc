@@ -16,7 +16,8 @@
 .ct-message strong { margin-inline-end: var(--sp-1); font-weight: 600; }
 .ct-message[data-empty="true"] { color: var(--ct-muted); font-size: var(--fs-13); }
 .ct-row:has(> .ct-files) .ct-line { padding-block-end: var(--sp-1); }
-.ct-message:has(+ .ct-files) { margin-block-end: var(--sp-1); }
+.ct-message:has(+ .ct-files),
+.ct-message + .ct-clamp-toggle:has(+ .ct-files) { margin-block-end: var(--sp-1); }
 .ct-files {
   grid-column: 2;
   display: flex;
@@ -43,3 +44,15 @@
 .ct-file svg { flex: none; color: var(--ct-muted); }
 .ct-file[data-more="true"] { color: var(--ct-muted); }
 .ct-view[data-compact="true"] .ct-message { -webkit-line-clamp: 1; margin-block-end: var(--sp-2); }
+/* A clipped line opens in place. The toggle sits under the text it opens. */
+.ct-message[data-open="true"],
+.ct-view[data-compact="true"] .ct-message[data-open="true"] { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.ct-message + .ct-clamp-toggle {
+  grid-column: 2;
+  justify-self: start;
+  margin: calc(-1 * var(--sp-2)) 0 var(--sp-3);
+  padding: 0;
+  color: var(--info-fg);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}

@@ -20,7 +20,9 @@
 .ct-structured dl > div { padding: 7px 10px; min-width: 0; }
 .ct-structured :is(dt,th,i) { color: var(--ct-muted); font-size: var(--fs-12); font-weight: 510; }
 .ct-structured dd { margin: 0; font-weight: 580; }
-.ct-structured bdi { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ct-structured .ct-cell-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ct-structured .ct-cell-text[data-open="true"] { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.ct-structured .ct-clamp-toggle { margin-inline-start: 0; padding: 0; font-size: var(--fs-12); font-weight: 400; }
 .ct-structured .ct-table-scroll { overflow: auto; max-height: 22rem; }
 .ct-structured table { border-collapse: collapse; text-align: start; width: 100%; }
 .ct-structured :is(td,th) { padding: 6px 10px; border-top: 1px solid var(--line-1); text-align: start; min-width: 5.5rem; max-width: 24rem; }

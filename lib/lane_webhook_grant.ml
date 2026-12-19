@@ -16,26 +16,7 @@ type grant_status =
   | Grant_identity_unavailable
   | Grant_storage_unavailable
 let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string (Yojson.Safe.sort json))))
-(* Standard Webhooks 1.0 symmetric keys: 192–512 bits. *)
-let decode_key protocol key = match protocol with
-  | C.Masc_v1 -> if key="" then Error "empty webhook key" else Ok key
-  | Standard_v1 ->
-      (match String.split_on_char '_' (Keeper_secret_projection.strip_one_final_newline key) with
-       | ["whsec";encoded] ->
-           (match Base64.decode encoded with
-            | Ok bytes when String.length bytes >= 24 && String.length bytes <= 64
-                && String.equal encoded (Base64.encode_string bytes) -> Ok bytes
-            | Ok _ | Error _ -> Error "invalid Standard Webhooks symmetric key")
-       | _ -> Error "invalid Standard Webhooks key serialization")
-  | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 ->
-      let stripped = Keeper_secret_projection.strip_one_final_newline key in
-      if stripped="" then Error "empty webhook key" else Ok stripped
-  | Bearer_v1 | Cloudevents_v1 ->
-      let stripped = Keeper_secret_projection.strip_one_final_newline key in
-      if stripped="" then Error "empty webhook key"
-      else if not (String.for_all (fun c -> c >= '!' && c <= '~') stripped) then
-        Error (C.protocol_to_string protocol ^ " token must contain visible ASCII characters without whitespace or control characters")
-      else Ok stripped
+let decode_key = Webhook_protocol.decode_key
 let approval_revision (d:Lane_addon_config.declaration) connection =
   digest (`Assoc ["installation_id",`String d.id;"run_id",`String d.run_id;
       "configuration_revision",`String d.revision;"connection",C.to_json connection])

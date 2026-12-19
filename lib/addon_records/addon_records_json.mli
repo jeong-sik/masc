@@ -1,7 +1,8 @@
-(** JSON text as Python's [json.dumps] writes it, with [ensure_ascii=False],
-    so the log lines, kept bodies and digests of a package stay byte for
-    byte what its Python worker wrote. Also the few Python string rules the
-    records read by: what [str.strip] removes, and [repr] for refusals. *)
+(** JSON text as Python's [json.dumps] writes it, with [ensure_ascii=False]
+    unless asked otherwise, so the log lines, kept bodies and digests of a
+    package stay byte for byte what its Python worker wrote. Also the few
+    Python string rules the records read by: what [str.strip] removes, and
+    [repr] for refusals. *)
 
 type unwritable =
   | Not_finite of float  (** NaN or an infinity, with [allow_nan=False]. *)
@@ -20,11 +21,16 @@ type separators =
   | Spaced  (** Python's default [(", ", ": ")] *)
 
 val dumps :
-  sort_keys:bool -> separators:separators -> allow_nan:bool -> Yojson.Safe.t -> (string, unwritable) result
+  ?ensure_ascii:bool -> sort_keys:bool -> separators:separators -> allow_nan:bool -> Yojson.Safe.t ->
+  (string, unwritable) result
 (** The text [json.dumps] writes: strings escape only the double quote, the
     backslash and the control characters below U+0020 (newline, return,
     tab, backspace and form feed by name, the rest as a [u00XX] escape) and
-    keep every other character as UTF-8. Floats
+    keep every other character as UTF-8. With [~ensure_ascii:true] (Python's
+    default; [false] when left out, as the records write) every character
+    outside U+0020 to U+007E is escaped instead: the named ones as before,
+    the rest as a lowercase [uXXXX] escape, a character past U+FFFF as its
+    UTF-16 surrogate pair. Floats
     are written as Python's [repr] ({!float_repr}); [`Intlit] digits as they
     are. With [allow_nan] a non-finite float is [NaN], [Infinity] or
     [-Infinity]. With [sort_keys] the keys of each object are in code point

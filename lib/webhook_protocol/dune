@@ -1,0 +1,13 @@
+(include_subdirs no)
+
+;; The webhook protocols masc speaks, by the name a declaration gives them,
+;; and how each one's key is read from the text its owner saved. The server
+;; checks deliveries with it and lib/signal_triggers signs with it, so the
+;; two read a key one way.
+
+(library
+ (name webhook_protocol)
+ (public_name masc.webhook_protocol)
+ (libraries base64 masc.secret_text)
+ (preprocess
+  (pps ppx_enumerate)))

@@ -94,13 +94,42 @@ let add_string buffer text =
     | c -> Buffer.add_char buffer c) text;
   Buffer.add_char buffer '"'
 
-let dumps ~sort_keys ~separators ~allow_nan value =
+(* A string as ensure_ascii=True writes it: what is not printable ASCII
+   becomes a lowercase [\uXXXX] escape, a character past U+FFFF its UTF-16
+   surrogate pair. Text that is not UTF-8 is refused after writing, so what
+   this writes for it does not matter. *)
+let add_ascii_string buffer text =
+  let escape code = Printf.bprintf buffer "\\u%04x" code in
+  let rec go index =
+    if index < String.length text then begin
+      let decoded = String.get_utf_8_uchar text index in
+      (match Uchar.to_int (Uchar.utf_decode_uchar decoded) with
+       | 0x22 -> Buffer.add_string buffer "\\\""
+       | 0x5c -> Buffer.add_string buffer "\\\\"
+       | 0x0a -> Buffer.add_string buffer "\\n"
+       | 0x0d -> Buffer.add_string buffer "\\r"
+       | 0x09 -> Buffer.add_string buffer "\\t"
+       | 0x08 -> Buffer.add_string buffer "\\b"
+       | 0x0c -> Buffer.add_string buffer "\\f"
+       | code when code >= 0x20 && code <= 0x7e -> Buffer.add_char buffer (Char.chr code)
+       | code when code > 0xffff ->
+         let offset = code - 0x10000 in
+         escape (0xd800 lor (offset lsr 10));
+         escape (0xdc00 lor (offset land 0x3ff))
+       | code -> escape code);
+      go (index + Uchar.utf_decode_length decoded)
+    end in
+  Buffer.add_char buffer '"';
+  go 0;
+  Buffer.add_char buffer '"'
+
+let dumps ?(ensure_ascii = false) ~sort_keys ~separators ~allow_nan value =
   let buffer = Buffer.create 256 in
   let utf8 = ref true in
   let item, colon = match separators with Compact -> (",", ":") | Spaced -> (", ", ": ") in
   let text value =
     if not (String.is_valid_utf_8 value) then utf8 := false;
-    add_string buffer value in
+    (if ensure_ascii then add_ascii_string else add_string) buffer value in
   let rec items write = function
     | [] -> Ok ()
     | [ last ] -> write last

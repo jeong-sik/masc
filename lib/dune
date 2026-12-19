@@ -186,6 +186,11 @@
   masc.keeper_sandbox_image
   masc.build_commit
   masc.web_push
+  ; Webhook keys and Keeper secrets are cut to their value by one rule.
+  masc.secret_text
+  ; Lane_webhook_config's protocols and the key each reads; the
+  ; signal-triggers bridge signs with the same definitions.
+  masc.webhook_protocol
   mirage-crypto-pk
   digestif
   eqaf

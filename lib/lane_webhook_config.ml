@@ -1,6 +1,6 @@
 open Result.Syntax
 
-type protocol =
+type protocol = Webhook_protocol.t =
   | Masc_v1
   | Standard_v1
   | Github_v1
@@ -13,30 +13,15 @@ type protocol =
   | Bearer_v1
   | Cloudevents_v1
   | Cloudevents_hmac_v1
-[@@deriving enumerate]
 
-let protocol_to_string = function
-  | Masc_v1 -> "masc_v1"
-  | Standard_v1 -> "standard_v1"
-  | Github_v1 -> "github_v1"
-  | Stripe_v1 -> "stripe_v1"
-  | Slack_v1 -> "slack_v1"
-  | Discord_v1 -> "discord_v1"
-  | Linear_v1 -> "linear_v1"
-  | Hmac_sha256_v1 -> "hmac_sha256_v1"
-  | Vercel_v1 -> "vercel_v1"
-  | Bearer_v1 -> "bearer_v1"
-  | Cloudevents_v1 -> "cloudevents_v1"
-  | Cloudevents_hmac_v1 -> "cloudevents_hmac_v1"
+let protocol_to_string = Webhook_protocol.to_string
 
 let inbound_only = function
   | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 -> true
   | Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
   | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 -> false
 
-let protocol_of_string raw =
-  List.find_opt (fun protocol -> String.equal (protocol_to_string protocol) raw) all_of_protocol
-  |> Option.to_result ~none:"unknown webhook protocol"
+let protocol_of_string = Webhook_protocol.of_string
 
 let is_dynamic_port_package id =
   String.equal id "webhook" || String.equal id "signal-triggers"

@@ -94,6 +94,33 @@ val recent_rows :
     with a fresh listing. A second move or an unavailable continuity proof
     returns [Error] without deleting the index. *)
 
+type window =
+  { entries : Yojson.Safe.t list  (** Oldest first, each read back from the ledger. *)
+  ; truncated : bool  (** More rows fell in the window than [limit]; the oldest were left out. *)
+  ; ledger_from : float option
+  (** The [ts] of the oldest row the index holds for any Keeper, [None] when
+      it holds none. Later than [from] means the ledger holds no row before
+      it: retention removed the older day files, or no row was written yet.
+      Retention removes whole days, so inside the oldest kept day the time
+      between its start and this row is held, and empty. *)
+  }
+
+val rows_between :
+  store:Dated_jsonl.t ->
+  ?keeper_name:string ->
+  from:float ->
+  until:float ->
+  limit:int ->
+  unit ->
+  (window, string) result
+(** The rows whose [ts] is in [[from, until)], optionally only one keeper's,
+    chosen by the [(keeper_name, ts)] or [(ts)] index rather than by reading
+    day files. At most [limit] rows come back: the newest ones, oldest first.
+    An empty window ([until = from]) is [Ok] with no rows and still names
+    [ledger_from]. A window that ends before it starts, a non-positive
+    [limit] or a bound that is not finite is [Error]. Reads take turns and advance
+    the index exactly as {!recent_rows} does. *)
+
 val by_execution_ids :
   store:Dated_jsonl.t ->
   keeper_name:string ->

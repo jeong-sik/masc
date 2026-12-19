@@ -593,7 +593,7 @@ let model_keys =
   ; "thinking-support"
   ; "preserve-thinking"
   ; "streaming"
-  ; "capabilities"
+  ; Runtime_number_key.capabilities_table
   ; Runtime_number_key.(name Temperature)
   ; Runtime_number_key.(name Top_p)
   ; Runtime_number_key.(name Top_k)
@@ -677,10 +677,12 @@ let parse_model (id : string) (tbl : Otoml.t)
       typed_find_or "a boolean" path tbl "streaming" Otoml.get_boolean ~default:true
     in
     let capabilities_result =
-      match Otoml.find_opt tbl Fun.id [ "capabilities" ] with
+      match Otoml.find_opt tbl Fun.id [ Runtime_number_key.capabilities_table ] with
       | None -> Ok None
       | Some t ->
-        Result.map Option.some (parse_model_capabilities ~path:(path ^ ".capabilities") t)
+        Result.map Option.some (parse_model_capabilities
+             ~path:(path ^ "." ^ Runtime_number_key.capabilities_table)
+             t)
     in
     let temperature_result = temperature_opt_field ~path tbl in
     let top_p_result = probability_opt_field ~path ~key:Runtime_number_key.(name Top_p) tbl in

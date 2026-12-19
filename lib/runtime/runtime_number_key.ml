@@ -3,6 +3,7 @@ module Number_unit = Shared_types.Number_unit
 
 let usage_read_table = "usage-read"
 let shared_dispatch_table = "shared-dispatch"
+let capabilities_table = "capabilities"
 
 type table =
   | Provider

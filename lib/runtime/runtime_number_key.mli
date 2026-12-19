@@ -1,8 +1,8 @@
 (** A number a provider, model or binding table of runtime.toml holds: its
     TOML key, the tables it belongs to, and what it measures. The runtime
     parsers read each key by {!name}, and the settings projection gives a
-    written or unset one the kind from {!kind}, so a key is spelled once and
-    a settings screen can say 「100만 토큰」 instead of 1048576. *)
+    written one the kind from {!kind}, so a settings screen shows its unit
+    (「1,048,576 토큰」) instead of a bare 1048576. *)
 
 val usage_read_table : string
 (** ["usage-read"], the table under a provider that says how to read its
@@ -11,6 +11,9 @@ val usage_read_table : string
 val shared_dispatch_table : string
 (** ["shared-dispatch"], the table under a provider that sends its calls
     through a shared dispatcher. *)
+
+val capabilities_table : string
+(** ["capabilities"], the table under a model that states what it can do. *)
 
 (** Where a key sits. *)
 type table =

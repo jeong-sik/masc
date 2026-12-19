@@ -596,7 +596,8 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
        max-output-tokens = 8192\n\
        [p.m]\n\
        max-tokens = 4096\n\
-       price-input = 0.5\n";
+       price-input = 0.5\n\
+       max-concurrent = 2.0\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -637,7 +638,24 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
     Alcotest.(check (option string))
       "a connect timeout is above zero"
       (Some "0.0")
-      (bound "min_exclusive" "providers.p.connect-timeout-s"))
+      (bound "min_exclusive" "providers.p.connect-timeout-s");
+    (* The word match takes any key with "token" in it for a secret; a
+       declared number is a count of tokens, shown as it is. *)
+    let member_of name full_key =
+      Option.map (fun field -> field |> member name |> Yojson.Safe.to_string) (field full_key)
+    in
+    Alcotest.(check (option string)) "max-tokens is not a secret" (Some "false")
+      (member_of "secret" "p.m.max-tokens");
+    Alcotest.(check (option string)) "max-tokens shows its value" (Some "4096")
+      (member_of "current_value" "p.m.max-tokens");
+    Alcotest.(check (option string)) "max-output-tokens is not a secret" (Some "false")
+      (member_of "secret" "models.m.capabilities.max-output-tokens");
+    (* A value that does not fit its declared kind is shown as written, so
+       the settings screens can load it and fix it. *)
+    Alcotest.(check (option string)) "a fractional max-concurrent keeps the value's type"
+      (Some "\"float\"") (member_of "type" "p.m.max-concurrent");
+    Alcotest.(check (option (option string))) "and carries no unit" (Some None)
+      (unit_of "p.m.max-concurrent"))
 ;;
 
 (* A numeric row's default reaches the settings screen as a number, so the

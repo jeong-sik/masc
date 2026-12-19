@@ -1281,7 +1281,8 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          | [ "providers"; _; sub ] when String.equal sub Runtime_number_key.shared_dispatch_table
            -> Some Provider_shared_dispatch
          | [ "models"; _ ] -> Some Model
-         | [ "models"; _; "capabilities" ] -> Some Model_capabilities
+         | [ "models"; _; sub ] when String.equal sub Runtime_number_key.capabilities_table ->
+           Some Model_capabilities
          | [ pid; _ ] when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
            Some Binding
          | _ -> None
@@ -1307,7 +1308,45 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
             then (
               Hashtbl.replace known_keys full_key ();
               let table, key = split_table_key full_key in
-              let sec = is_secret_key full_key in
+              (* A number the runtime parser reads is never a secret: the
+                 typed declaration wins over the word match, which would take
+                 max-tokens for a token. *)
+              let declared_number = descriptor_kind ~table ~key in
+              let sec = Option.is_none declared_number && is_secret_key full_key in
+              (* The declared kind applies when the written value fits it. A
+                 value that does not (max-tokens = 4096.0) is refused when the
+                 runtime loads; the screen shows it as written so it can be
+                 fixed there. *)
+              let declared_kind =
+                Option.bind declared_number (fun kind ->
+                  let whole, fractional =
+                    match toml_v with
+                    | Keeper_toml_loader.Toml_int _ -> true, true
+                    | Keeper_toml_loader.Toml_float _ -> false, true
+                    | Keeper_toml_loader.Toml_bool _
+                    | Keeper_toml_loader.Toml_string _
+                    | Keeper_toml_loader.Toml_string_array _
+                    | Keeper_toml_loader.Toml_array _
+                    | Keeper_toml_loader.Toml_table _
+                    | Keeper_toml_loader.Toml_inline_table _
+                    | Keeper_toml_loader.Toml_table_array _
+                    | Keeper_toml_loader.Toml_offset_datetime _
+                    | Keeper_toml_loader.Toml_local_datetime _
+                    | Keeper_toml_loader.Toml_local_date _
+                    | Keeper_toml_loader.Toml_local_time _ -> false, false
+                  in
+                  match kind with
+                  | Config_field_kind.Integer _ -> if whole then Some kind else None
+                  | Config_field_kind.Float _ -> if fractional then Some kind else None
+                  | Config_field_kind.Boolean
+                  | Config_field_kind.Line
+                  | Config_field_kind.Text
+                  | Config_field_kind.Enum _
+                  | Config_field_kind.Runtime_target _
+                  | Config_field_kind.String_list
+                  | Config_field_kind.Structured
+                  | Config_field_kind.Secret -> None)
+              in
               let cat =
                 if is_routing_failover_key full_key
                 then Cat_routing_failover
@@ -1347,7 +1386,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                 else if is_cache_retention
                 then cache_retention_kind
                 else (
-                  match descriptor_kind ~table ~key with
+                  match declared_kind with
                   | Some kind -> kind
                   | None -> (
                   match toml_v with

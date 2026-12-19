@@ -87,6 +87,11 @@ class Agreed(unittest.TestCase):
         self.assertEqual([event["kind"] for event in line["events"]][:3],
                          ["campaign_opened", "design_applied", "narration_requested"])
         self.assertEqual(line["events"][1]["proposal"], "2-2")
+        # Campaign 2's tally names the proposal its ruleset is narrowed by; campaign 1 opened directly.
+        self.assertEqual([(c["number"], c["design"]) for c in self.seen(GM, "trpg_table", {})["campaigns"]],
+                         [(2, "2-2"), (1, None)])
+        self.assertEqual({row["fields"]["number"]: row["fields"]["design"] for row in self.rows()["trpg/campaigns"]},
+                         {2: "2-2", 1: None})
         # The next number is 3 now: campaign 2's proposals and notes leave the rows.
         self.assertEqual(self.design()["next"], 3)
         self.assertEqual({lane for lane in self.rows() if lane.startswith("trpg/design")}, set())

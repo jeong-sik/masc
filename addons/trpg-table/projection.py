@@ -98,6 +98,7 @@ def campaign_rows(tallies: tuple[Tally, ...]) -> list[dict[str, object]]:
         if tally.finished is None:
             fields: dict[str, object] = {"number": tally.number, "campaign": tally.campaign_id,
                                          "premise": tally.premise, "goal": tally.goal, "ruleset": tally.ruleset,
+                                         "design": None if tally.design is None else str(tally.design),
                                          "then": tally.then.value, "rounds": None, "result": None}
             at = tally.opened_at
         else:

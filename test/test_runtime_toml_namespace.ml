@@ -273,14 +273,16 @@ models = ["sol"]
 [second.sol]
 max-concurrent = 2
 |}) in
-  let table_of provider =
-    (List.find (fun (b : Runtime_schema.binding) -> b.provider_id = provider)
-       config.bindings).table_key
+  let binding_of provider =
+    List.find (fun (b : Runtime_schema.binding) -> b.provider_id = provider) config.bindings
   in
+  let second = binding_of "second" in
   Alcotest.(check (option string)) "an explicit table names its key" (Some "sol")
-    (table_of "second");
+    second.table_key;
   Alcotest.(check (option string)) "a model set binding has no table" None
-    (table_of "first")
+    (binding_of "first").table_key;
+  Alcotest.(check bool) "where a binding is written is not what it does" true
+    (Runtime_schema.equal_binding second { second with table_key = None })
 
 let test_invalid_model_sets_are_refused () =
   List.iter

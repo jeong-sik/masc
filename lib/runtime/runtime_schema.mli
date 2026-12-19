@@ -428,9 +428,13 @@ type binding =
   { provider_id : string
   ; model_id : string
   ; table_key : string option
+       [@equal fun _ _ -> true]
     (** The [[<provider>.<table_key>]] table this binding was read from.
         [efforts] there expand [model_id] ([wide] into [wide-low]); the key
-        stays. [None] for a binding a model set made, which has no table. *)
+        stays. [None] for a binding a model set made, which has no table.
+        It says where the binding is written, not what it does, so equality
+        leaves it out: a reload that moves a binding into its own table
+        keeps the runtime's backpressure. *)
   ; enabled : bool
     (** Whether this provider x model binding may be materialized. Omitted
         [enabled] in TOML defaults to [true]. *)

@@ -112,6 +112,7 @@ let file_owned_keys =
   ; "slack_socket.ping_interval_sec"
   ; "slack_files.download_deadline_sec"
   ; "slack_files.upload_timeout_sec"
+  ; "slack_events.read_before_ack_sec"
   ; "transport.h2_max_concurrent_streams"
   ; "transport.h2_max_pending_response_bytes"
   ; "transport.h2_initial_window_size"

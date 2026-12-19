@@ -250,7 +250,7 @@ let resolve_channel_name ~clock ~base_dir ~(app : gateway_app) ~channel_id =
          deadline as the other reads made before the acknowledgement. *)
       match
         Slack_rest_client.conversations_info ~clock
-          ~timeout_sec:Server_slack_reaction_turn.read_deadline_sec ~token:app.bot_token
+          ~timeout_sec:(Env_config_slack.read_before_ack_sec ()) ~token:app.bot_token
           ~channel_id ()
       with
       | Error _ ->
@@ -1747,7 +1747,7 @@ let submit_reaction ~(app : gateway_app) ~team_id ~user_directory ~bot_user_id ~
   else
     let* judged =
       match
-        Eio.Time.with_timeout clock Server_slack_reaction_turn.read_deadline_sec (fun () ->
+        Eio.Time.with_timeout clock (Env_config_slack.read_before_ack_sec ()) (fun () ->
           Ok
             (judge_reaction ~app ~team_id ~user_directory ~bot_user_id ~clock ~base_dir ~conversation
                ~event_team_id ~reads reaction))
@@ -1783,7 +1783,7 @@ let with_sender_team ~clock ?user_directory (ev : Gw.slack_event) =
           (Printf.sprintf "message channel=%s user=%s: users.info: %s" channel_id user_id detail)
       in
       (match
-         Eio.Time.with_timeout clock Server_slack_reaction_turn.read_deadline_sec (fun () ->
+         Eio.Time.with_timeout clock (Env_config_slack.read_before_ack_sec ()) (fun () ->
            Ok (Slack_user_directory.user_info directory ~user_id))
        with
        | Error `Timeout -> refused "Slack did not answer in time"

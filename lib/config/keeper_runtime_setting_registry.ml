@@ -1056,6 +1056,18 @@ let all =
       ~category:Transport
       "Seconds each request of a Slack file upload may take"
   ; shipped_file_setting
+      (* Slack sends an event again when no acknowledgement comes in 3 s. *)
+      ~range:(float_range ~min_exclusive:0.0 ~max:3.0 ())
+      ~effective:(Reader (fun () -> display_file_float (Env_config_slack.read_before_ack_sec ())))
+      ~env_name:Env_config_slack.read_before_ack_store_name
+      ~toml_key:Env_config_slack.read_before_ack_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:
+        [ "Server_slack_in_process_gateway reaction reads, a writer's workspace and a channel's name"
+        ]
+      ~category:Transport
+      "Seconds Slack reads may take before the event they are for is acknowledged; a reaction's reads share it, a message's two reads each get it"
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:0x7fffffff ())
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_concurrent_streams ())))
       ~env_name:"MASC_H2_MAX_CONCURRENT_STREAMS"

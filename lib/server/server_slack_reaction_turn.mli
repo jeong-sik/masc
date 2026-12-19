@@ -46,8 +46,3 @@ type reads =
       ts:string ->
       (Slack_rest_client.conversations_replies_ok, string) result
   }
-
-val read_deadline_sec : float
-(** For each read from Slack made before an event is acknowledged: a
-    reaction's reads, a writer's workspace, a channel's name. Slack waits 3
-    seconds for the acknowledgement. *)

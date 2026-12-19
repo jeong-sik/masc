@@ -69,6 +69,7 @@ type t =
   | Slack_guests  (** what a Slack guest walk carries and how many run at once *)
   | Slack_socket  (** how often a Slack Socket Mode connection pings to prove it is alive *)
   | Slack_files  (** how long a Slack file may take to come in or go out *)
+  | Slack_events  (** how long a read from Slack may take before an event is acknowledged *)
   | Patch_walks  (** how many patch walks run at once and how long their answers stay *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)

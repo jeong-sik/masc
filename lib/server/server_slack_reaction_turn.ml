@@ -56,5 +56,3 @@ type reads =
       ts:string ->
       (Slack_rest_client.conversations_replies_ok, string) result
   }
-
-let read_deadline_sec = 2.0

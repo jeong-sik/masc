@@ -28,7 +28,7 @@ import {
 import {
   loadRuntimeResolved,
   RUNTIME_RESOLVED_KEY,
-  RUNTIME_RESOLVED_TOPICS,
+  RUNTIME_RESOLVED_NOTICES,
   RUNTIME_RESOLVED_TTL_MS,
   type RuntimeResolvedPayload,
 } from './types'
@@ -75,7 +75,7 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
   useEffect(() => {
     void resourceCache.fetch<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY, loadRuntimeResolved, {
       ttlMs: RUNTIME_RESOLVED_TTL_MS,
-      topics: RUNTIME_RESOLVED_TOPICS,
+      topics: RUNTIME_RESOLVED_NOTICES,
       reason: 'mount',
     })
   }, [epoch, heldIsStale])

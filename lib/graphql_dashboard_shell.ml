@@ -8,7 +8,7 @@ module Arg = Schema.Arg
 type shell_source =
   | Source_snapshot
   | Source_live_fallback
-[@@deriving enumerate]
+[@@deriving enumerate, eq]
 
 let shell_source_name = function
   | Source_snapshot -> "SNAPSHOT"
@@ -17,7 +17,7 @@ let shell_source_name = function
 type config_source =
   | Cs_local_masc
   | Cs_missing
-[@@deriving enumerate]
+[@@deriving enumerate, eq]
 
 let config_source_name = function
   | Cs_local_masc -> "LOCAL_MASC"
@@ -36,7 +36,7 @@ type config_status =
   | Cst_ready
   | Cst_warn
   | Cst_missing
-[@@deriving enumerate]
+[@@deriving enumerate, eq]
 
 let config_status_name = function
   | Cst_ready -> "READY"
@@ -133,6 +133,7 @@ type shell_status =
   ; st_tempo_interval_s : float option
   ; st_version : string option
   }
+[@@deriving eq]
 
 type shell_paths =
   { sp_process_cwd : string
@@ -149,6 +150,7 @@ type shell_paths =
   ; sp_startup_abort_eligible : bool
   ; sp_warning : string option
   }
+[@@deriving eq]
 
 type shell_counts =
   { sc_agents : int
@@ -159,6 +161,7 @@ type shell_counts =
   ; sc_configured_keepers : int
   ; sc_total_runtimes : int
   }
+[@@deriving eq]
 
 type shell_scorecard =
   { sr_tasks_done_24h : int
@@ -177,18 +180,21 @@ type shell_scorecard =
   ; sr_cost_24h_usd : float option
   ; sr_goals_completed_24h : int option
   }
+[@@deriving eq]
 
 type shell_group =
   { sg_group : string option
   ; sg_keeper_count : int
   ; sg_keepers : string list
   }
+[@@deriving eq]
 
 type config_path_item =
   { cpi_path : string
   ; cpi_exists : bool
   ; cpi_source : config_source
   }
+[@@deriving eq]
 
 type config_resolution =
   { cr_status : config_status
@@ -197,6 +203,7 @@ type config_resolution =
   ; cr_prompts : config_path_item
   ; cr_keepers : config_path_item
   }
+[@@deriving eq]
 
 type disk_filesystem_measured =
   { dfm_path : string
@@ -237,6 +244,7 @@ type snapshot =
   ; ds_capabilities : string list
   ; ds_config_resolution : config_resolution option
   }
+[@@deriving eq]
 
 (* ------------------------------------------------------------------------- *)
 (* Typed decoding of published Dashboard_snapshot JSON                       *)
@@ -604,6 +612,21 @@ let decode_snapshot_json ~(config : Workspace.config) ~light json =
         }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       None
+
+(* The time a build stamps is no part of what a publication says. *)
+type answers =
+  { full : snapshot option
+  ; light : snapshot option
+  }
+[@@deriving eq]
+
+let answers ~config ~shell ~shell_light =
+  let answer ~light json =
+    Option.map
+      (fun snapshot -> { snapshot with ds_generated_at = "" })
+      (decode_snapshot_json ~config ~light json)
+  in
+  { full = answer ~light:false shell; light = answer ~light:true shell_light }
 
 (* ------------------------------------------------------------------------- *)
 (* Physical-identity cache for decoded Dashboard_snapshot values             *)

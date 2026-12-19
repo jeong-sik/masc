@@ -64,7 +64,7 @@ import type {
 } from '../runtime/quota-scope-view'
 import {
   loadRuntimeResolved,
-  RUNTIME_RESOLVED_TOPICS,
+  RUNTIME_RESOLVED_NOTICES,
   type RuntimeAccountsPayload,
   type RuntimeResolvedPayload,
 } from '../runtime/types'
@@ -1307,10 +1307,20 @@ export function readPulseBundle(): PulseLoadBundle {
 export const PULSE_KEEPER_READS: readonly ServerRead[] = ['pulse_keepers']
 const PULSE_KEEPER_NOTICES = noticeNamesFor(PULSE_KEEPER_READS)
 
+/**
+ * The Shell and the runtime document follow their own notices too (RFC §3.7), filed under the notice
+ * names like the Keeper rows.
+ */
+export const PULSE_SOURCE_READS = ['shell', 'runtime_resolved'] as const satisfies readonly ServerRead[]
+export type PulseSourceRead = (typeof PULSE_SOURCE_READS)[number]
+export const PULSE_SOURCE_KEYS: Readonly<Record<PulseSourceRead, string>> = {
+  shell: PULSE_CACHE_KEYS.shell,
+  runtime_resolved: PULSE_CACHE_KEYS.runtimeResolved,
+}
+const PULSE_SHELL_NOTICES = noticeNamesFor(['shell'])
+
 const PULSE_RESOURCE_TOPICS = {
-  shell: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'task', 'goal', 'goal_projection_changed', 'shell', 'runtime_resolved'],
   costs: ['keeper_turn', 'keeper_turn_complete', 'cost'],
-  runtimeResolved: RUNTIME_RESOLVED_TOPICS,
   runtimeAccounts: RUNTIME_ACCOUNTS_TOPICS,
   runtimeMetrics24h: ['runtime_metrics', 'model_metrics', 'telemetry'],
   goals: ['goal', 'goals', 'goal_projection_changed', 'verification_requests', 'task'],
@@ -1325,9 +1335,7 @@ export const PULSE_TASK_LOOP_TOPICS: ReadonlySet<string> = new Set<string>(
 )
 
 export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
-  ...PULSE_RESOURCE_TOPICS.shell,
   ...PULSE_RESOURCE_TOPICS.costs,
-  ...PULSE_RESOURCE_TOPICS.runtimeResolved,
   ...PULSE_RESOURCE_TOPICS.runtimeAccounts,
   ...PULSE_RESOURCE_TOPICS.runtimeMetrics24h,
   ...PULSE_RESOURCE_TOPICS.goals,
@@ -1351,7 +1359,7 @@ function readPulseSources(reason: FetchReason, canReadOperatorReads: boolean): P
     resourceCache.fetch<PulseShellSnapshot>(
       PULSE_CACHE_KEYS.shell,
       (signal) => wrapResult(fetchPulseShell(signal)),
-      { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.shell, reason },
+      { ttlMs: 15_000, topics: PULSE_SHELL_NOTICES, reason },
     ),
     resourceCache.fetch<readonly PulseKeeperCostRow[]>(
       PULSE_CACHE_KEYS.costs,
@@ -1362,7 +1370,7 @@ function readPulseSources(reason: FetchReason, canReadOperatorReads: boolean): P
       ? resourceCache.fetch<RuntimeResolvedPayload>(
           PULSE_CACHE_KEYS.runtimeResolved,
           (signal) => wrapResult(loadRuntimeResolved(signal)),
-          { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.runtimeResolved, reason, retainOnRetryableError: true },
+          { ttlMs: 15_000, topics: RUNTIME_RESOLVED_NOTICES, reason, retainOnRetryableError: true },
         )
       : Promise.resolve(observedAbsent<RuntimeResolvedPayload>('admin_locked')),
     loadRuntimeAccounts(reason),

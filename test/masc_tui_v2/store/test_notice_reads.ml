@@ -1156,6 +1156,19 @@ let test_provider_accounts_notice_reads_where_the_list_is_drawn () =
   Alcotest.(check int) "opening the Account overlay reads the list" 1
     (get_count is_provider_accounts (View_fetches.fetches_for_current_view opened))
 
+(* The server announces [shell] after it publishes a Shell that says
+   something new (RFC a-notice-names-the-read-that-changed §3.7), and no
+   longer sends [runtime_resolved] for it. Every workspace draws the Shell. *)
+let test_shell_notice_reads_the_shell () =
+  List.iter
+    (fun ws ->
+      let _, cmds = observe `Shell (on_workspace ws) in
+      Alcotest.(check int)
+        ("the Shell is read once on " ^ workspace_name ws)
+        1
+        (get_count (function Cmd.Get_dashboard_shell -> true | _ -> false) cmds))
+    Nav.all_workspaces
+
 let repository_detail : Wire_infra.repository_observation =
   { repo_id = "repo-1"; git_status = None; sync_currency = None }
 
@@ -1734,7 +1747,9 @@ let () =
           Alcotest.test_case "notices that start no read here" `Quick
             test_notices_that_start_no_read_here;
           Alcotest.test_case "the account list notice reads where the list is drawn" `Quick
-            test_provider_accounts_notice_reads_where_the_list_is_drawn ] );
+            test_provider_accounts_notice_reads_where_the_list_is_drawn;
+          Alcotest.test_case "the shell notice reads the Shell" `Quick
+            test_shell_notice_reads_the_shell ] );
       ( "Rocq",
         [ Alcotest.test_case "defer hidden reads and honor access" `Quick test_rocq_visibility;
           Alcotest.test_case "replacement notice owns the result" `Quick test_rocq_replacement;

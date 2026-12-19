@@ -10,6 +10,8 @@ import {
   resetObserverStateForTests,
   resourceCache,
 } from '../../core'
+import { startObserverStream } from '../../core/observer'
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { AccountWorkspace } from './index'
@@ -387,6 +389,63 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     const labels = (provider: string) => buttons(rowOf(provider)).map((b) => b.textContent?.trim())
     expect(labels('openai')).toEqual(['검증', 'Re-auth'])
     expect(labels('anthropic')).toEqual(['검증', '제거'])
+  })
+
+  it('reads the list again for its own notice and not for a Shell notice', async () => {
+    authSession.value = makeSignedInSession({
+      accountId: 'acc-n1',
+      email: 'ops@example.com',
+      displayName: 'Ops',
+      role: 'worker',
+      csrfToken: 'csrf-n1',
+    })
+    const encoder = new TextEncoder()
+    let sseController!: ReadableStreamDefaultController<Uint8Array>
+    const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
+    let listReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+        listReads += 1
+        return jsonResponse({
+          data: {
+            providerAccounts: {
+              accounts: [{ providerAccountId: 'pa-key', integrationId: 'anthropic', kind: 'KEY_READABLE', blocked: null }],
+              runtimes: [],
+            },
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ProviderAccountsTab} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1)
+    })
+    expect(listReads).toBe(1)
+    // A fresh stream may have missed a notice, so the list is read once when it connects.
+    const streamPromise = startObserverStream({ autoReconnect: false })
+    await vi.waitFor(() => expect(listReads).toBe(2))
+    const notice = (topic: string) => {
+      sseController.enqueue(encoder.encode(
+        `data: ${JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: 'workspace' })}\n\n`,
+      ))
+    }
+
+    notice('shell')
+    // Past the 450 ms delay a read would have started.
+    await flushUi(600)
+    expect(listReads).toBe(2)
+
+    notice('provider_accounts')
+    await vi.waitFor(() => expect(listReads).toBe(3))
+    await flushUi(600)
+    expect(listReads).toBe(3)
+
+    try { sseController.close() } catch { /* stream closed */ }
+    await streamPromise.catch(() => {})
   })
 
   it('sends no check without a model: a provider that lists none asks for one, and a finished login is not checked', async () => {

@@ -106,7 +106,7 @@
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k1"},
         {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
         {"kind": "notice", "topic": "ide_presence"},
-        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "shell", "via": "shell"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
       ],
       "reads": {"patchbay": "declared", "pulse_keepers": "computed"},
@@ -131,7 +131,7 @@
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k1"},
         {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
         {"kind": "notice", "topic": "ide_presence"},
-        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "shell", "via": "shell"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
       ],
       "reads": {"patchbay": "declared", "pulse_keepers": "computed"},
@@ -184,7 +184,7 @@
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "telemetry"},
         {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
-        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "shell", "via": "shell"},
         {"kind": "notice", "topic": "tools", "via": "tools"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
       ],
@@ -248,7 +248,7 @@
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k3"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "shell", "via": "shell"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
       ],
       "reads": {"pulse_keepers": "computed"},
@@ -276,7 +276,7 @@
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k3"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "shell", "via": "shell"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
       ],
       "reads": {"pulse_keepers": "computed"},
@@ -304,7 +304,7 @@
         {"kind": "notice", "topic": "keeper_sandbox", "keeper": "k3"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"},
+        {"kind": "notice", "topic": "shell", "via": "shell"},
         {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
       ],
       "reads": {"pulse_keepers": "computed"},
@@ -318,7 +318,7 @@
       "inputs": [{"kind": "input", "input": {"tag": "Workspace_agent_signal", "agent": "a1"}}],
       "frames": [
         {"kind": "notice", "topic": "ide_presence"},
-        {"kind": "notice", "topic": "runtime_resolved", "via": "shell"}
+        {"kind": "notice", "topic": "shell", "via": "shell"}
       ],
       "reads": {}
     }

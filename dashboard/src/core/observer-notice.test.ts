@@ -37,6 +37,9 @@ describe('readNotice', () => {
     ['the connector topic', topic('gate_connector'), ['gate_connectors']],
     ['the Add-on questions topic', topic('installation_asks'), ['lane_addon_asks']],
     ['the Keeper row topic', topic('keeper_row'), ['pulse_keepers']],
+    ['the Shell topic', topic('shell'), ['shell']],
+    ['the runtime document topic, which also names the models on the account list', topic('runtime_resolved'), ['runtime_resolved', 'provider_accounts']],
+    ['the account list topic', topic('provider_accounts'), ['provider_accounts']],
     ['the provider standing dataset, which no Keeper row reads', dataset('provider_standing'), []],
     ['a change no read here answers to', topic('keeper_queue'), []],
     // The raw events go out beside the topic of the same commit, so they name no read of their own.
@@ -63,6 +66,9 @@ describe('noticeNamesFor', () => {
     ['the connectors', ['gate_connectors'], ['gate_connector']],
     ['the Add-on questions', ['lane_addon_asks'], ['installation_asks']],
     ['the Pulse Keeper rows', ['pulse_keepers'], ['keeper_row']],
+    ['the Shell', ['shell'], ['shell']],
+    ['the runtime document', ['runtime_resolved'], ['runtime_resolved']],
+    ['the account list', ['provider_accounts'], ['provider_accounts', 'runtime_resolved']],
     // Topics and datasets alike.
     ['the goals', ['goals'], ['backlog', 'goals', 'verification_requests']],
   ])('names the notices that name %s', (_label, reads, names) => {

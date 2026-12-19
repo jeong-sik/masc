@@ -33,6 +33,7 @@ import { decodeReviewObservation, type ReviewObservation } from '../../lib/revie
 import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { apiGet, apiMutateText, type ApiError } from '../../core/transport'
+import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
@@ -176,7 +177,8 @@ export async function readWorkspacePrecondition(
         runtime_instance_id: extractRuntimeInstanceId(res.value),
       })
     },
-    { ttlMs: 30_000, topics: ['workspace', 'config'] },
+    // A Worker's paths come from the Shell, so a Shell notice marks them stale.
+    { ttlMs: 30_000, topics: isAdmin ? ['workspace', 'config'] : ['workspace', 'config', ...noticeNamesFor(['shell'])] },
   )
 
   let obs: Awaited<typeof sharedFetch> | null = null

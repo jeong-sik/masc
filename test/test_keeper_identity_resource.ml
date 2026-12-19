@@ -329,19 +329,26 @@ let position ~needle haystack =
   scan 0
 ;;
 
-(* A call that did not answer: a policy rejection that proves no effect. Its
-   words are what each case checks. *)
-let refused execution =
+(* A call that did not answer, with the class it was recorded under. Every
+   failure of a read proves no effect. Its words are what each case checks. *)
+let failed_with ~class_ execution =
   ( match execution.Execution.disposition with
-    | Tool_result.Failed Tool_result.Policy_rejection -> ()
-    | Tool_result.Failed class_ ->
+    | Tool_result.Failed recorded when recorded = class_ -> ()
+    | Tool_result.Failed other ->
         Alcotest.failf "it failed with another class: %s: %s"
-          (Tool_result.tool_failure_class_to_string class_) execution.Execution.raw_output
+          (Tool_result.tool_failure_class_to_string other) execution.Execution.raw_output
     | Tool_result.Completed () | Tool_result.Deferred () -> Alcotest.fail "the call was not refused" );
-  check (Alcotest.bool) "a refusal proves no effect" true
+  check (Alcotest.bool) "a failure of a read proves no effect" true
     (execution.Execution.failure_effect_disposition = Tool_result.Proven_pre_effect);
   execution.Execution.raw_output
 ;;
+
+(* masc refused it, and nothing of the read reached the service. *)
+let refused execution = failed_with ~class_:Tool_result.Policy_rejection execution
+
+(* The service or the way to it failed, or the document came back and could
+   not be kept. As a tool call's failure, this is a runtime failure. *)
+let failed_on_the_way execution = failed_with ~class_:Tool_result.Runtime_failure execution
 
 let completed execution =
   ( match execution.Execution.disposition with
@@ -386,7 +393,7 @@ let test_a_text_document_reaches_the_model_inline () =
   @@ fun base_path ->
   let answer =
     Identity_tools.read_answer_of_contents
-      [ Offer.Text { uri = "skill://x/guide"; mime_type = Some "text/markdown"; text = "# Guide\nRead me." } ]
+      [ Offer.Text { uri = "skill://x/guide"; mime_type = Some "text/markdown"; text = "# Guide\nRead me."; annotations = None } ]
   in
   check (Alcotest.bool) "the adapter makes an answer, not an error" false answer.Mcp_client.is_error;
   let output, blocks, retained = project ~base_path ~ceiling:inline_ceiling_bytes (Ok answer) in
@@ -413,7 +420,7 @@ let test_a_blob_document_is_kept_as_a_byte_artifact () =
   let answer =
     Identity_tools.read_answer_of_contents
       [ Offer.Blob
-          { uri = "skill://x/data.bin"; mime_type = Some "application/octet-stream"; base64 = "YmluYXJ5" } ]
+          { uri = "skill://x/data.bin"; mime_type = Some "application/octet-stream"; base64 = "YmluYXJ5"; annotations = None } ]
   in
   check (Alcotest.bool) "the adapter makes an answer, not an error" false answer.Mcp_client.is_error;
   let output, blocks, _ = project ~base_path ~ceiling:inline_ceiling_bytes (Ok answer) in
@@ -443,7 +450,7 @@ let test_a_long_document_gives_its_beginning_and_a_marker () =
   @@ fun base_path ->
   let answer =
     Identity_tools.read_answer_of_contents
-      [ Offer.Text { uri = "skill://x/guide"; mime_type = None; text = long_document } ]
+      [ Offer.Text { uri = "skill://x/guide"; mime_type = None; text = long_document; annotations = None } ]
   in
   let output, blocks, _ = project ~base_path ~ceiling:256 (Ok answer) in
   let marker = output.Agent_core.Types.content in
@@ -677,11 +684,125 @@ let test_a_failed_read_never_speaks_of_an_effect () =
   let provider, account = attached ~base_path () in
   project_token ~base_path ~provider ~account "the-keepers-token";
   let transports, _ = recording (publishing_service ~read_error:"Unknown resource URI" ()) () in
-  let message = refused (handle ~base_path ~transports (read "skill://x/missing")) in
+  let message = failed_on_the_way (handle ~base_path ~transports (read "skill://x/missing")) in
   check (Alcotest.bool) "the service's words reach the model" true
     (contains ~needle:"Unknown resource URI" message);
   check (Alcotest.bool) "and say nothing about an effect or a state to check" false
-    (contains ~needle:"check its state" message)
+    (contains ~needle:"check its state" message);
+  (* A document that came back and could not be read is described the same
+     way: its blob is not base64, so nothing of it can be kept. *)
+  let broken =
+    `Assoc
+      [ "contents"
+      , `List [ `Assoc [ "uri", `String "skill://x/broken"; "blob", `String "not base64" ] ] ]
+  in
+  let transports, _ = recording (publishing_service ~contents:broken ()) in
+  let message = failed_on_the_way (handle ~base_path ~transports (read "skill://x/broken")) in
+  check (Alcotest.bool) "it says the document could not be kept" true
+    (contains ~needle:"could not be kept or read" message);
+  check (Alcotest.bool) "and says nothing of an effect or a state to check" false
+    (contains ~needle:"check its state" message || contains ~needle:"effect is unknown" message)
+;;
+
+(* The token is already inside the renewal window when the read is called, so
+   it is renewed first. The service then refuses that one too: the second
+   renewal has to start from the credential the first one published. Started
+   from the one captured before it, it is refused as superseded and the model
+   is told to attach again while a refresh token sits unused. *)
+let test_a_refusal_after_a_proactive_renewal_is_cleared_by_one_more () =
+  with_base_path
+  @@ fun base_path ->
+  let provider, account = attached ~base_path () in
+  project_token ~base_path ~provider ~account "stale-token";
+  (match
+     Projection.set_env_entry ~base_path ~keeper_name:keeper ~scope:Projection.Keeper_secret
+       ~name:(Provider.places provider ~account).Provider.expiry_env ~value:"100"
+   with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "could not store an expiry: %s" message);
+  (match
+     Projection.set_file_entry ~base_path ~keeper_name:keeper ~scope:Projection.Keeper_secret
+       ~container_path:provider.Provider.refresh_token_file ~value:"the-refresh-token"
+   with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "could not store a refresh token: %s" message);
+  (match
+     Store.save_binding
+       ~path:
+         (Identity_tools.client_binding_path ~base_path ~keeper_name:keeper
+            ~provider_id:provider.Provider.id ~account)
+       (Store.Bound_to_registered
+          { Store.Registered.client_id = "client-abc"; client_secret = None; secret_expires_at = None })
+   with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "could not record the login's client: %s" message);
+  (* The handshake takes any token; a read is answered only with the second
+     renewed one, so the proactive one is refused after it was sent. *)
+  let refuses headers method_ =
+    String.equal method_ "resources/read"
+    && List.assoc_opt "Authorization" headers <> Some "Bearer the-second-one"
+  in
+  let transports, sent = recording (publishing_service ~refuses ()) () in
+  let renewals = ref 0 in
+  let token_post ~url:_ ~headers:_ ~body:_ =
+    incr renewals;
+    let access_token = if !renewals = 1 then "the-first-one" else "the-second-one" in
+    Ok
+      (200,
+       Printf.sprintf {|{"access_token":%S,"refresh_token":"rotated","expires_in":28800}|} access_token)
+  in
+  let discover ~mcp_url:_ =
+    Ok
+      { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
+      ; issuer = "https://auth.example.com"
+      ; authorize_url = "https://auth.example.com/authorize"
+      ; token_url = "https://auth.example.com/oauth/token"
+      ; registration_url = None
+      ; revocation_endpoint = None
+      ; scopes_supported = []
+      ; token_endpoint_auth_methods_supported = []
+      ; iss_parameter_supported = false
+      ; supports_public_cimd = false
+      ; supports_pkce_s256 = true
+      }
+  in
+  let transports = { transports with Identity_tools.token_post; discover } in
+  let execution = completed (handle ~base_path ~transports (read "skill://x/guide")) in
+  check (Alcotest.int) "two renewals: one before the read, one after the refusal" 2 !renewals;
+  check (Alcotest.int) "the read was sent twice: once refused, once answered" 2
+    (count sent "resources/read");
+  check (Alcotest.bool) "the answer is the document" true
+    (contains ~needle:"the guide" execution.Execution.raw_output)
+;;
+
+(* The accounts a read may name are the ones whose catalog reads, as they are
+   for a tool call. One of two accounts has a catalog that does not read: a
+   read that names it is refused, and with one account left no name is
+   needed. *)
+let test_an_account_whose_catalog_does_not_read_is_not_read () =
+  with_base_path
+  @@ fun base_path ->
+  let provider, account = attached ~base_path () in
+  let work = account_or_fail "work" in
+  save_catalog ~base_path ~provider ~tools:[ tool "getJiraIssue" ] ~account:work ();
+  write_file
+    (Identity_tools.catalog_path ~base_path ~keeper_name:keeper
+       ~provider_id:provider.Provider.id ~account:work)
+    "{ this is not json";
+  project_token ~base_path ~provider ~account "the-default-token";
+  let transports, sent = recording (publishing_service ()) () in
+  let as_work =
+    `Assoc
+      [ ("provider", `String "atlassian"); ("action", `String "read")
+      ; ("uri", `String "skill://x/guide"); ("account", `String "work") ]
+  in
+  let message = refused (handle ~base_path ~transports as_work) in
+  check (Alcotest.bool) "a read that names it is refused" true
+    (contains ~needle:"\"work\" is not one this tool can use; name one of: default" message);
+  check (Alcotest.int) "and opens no session" 0 (List.length !sent);
+  let execution = completed (handle ~base_path ~transports (read "skill://x/guide")) in
+  check (Alcotest.bool) "with one account left, a read needs no name" true
+    (contains ~needle:"the guide" execution.Execution.raw_output)
 ;;
 
 (* The service refuses the credential after the read was sent: nothing was
@@ -766,16 +887,20 @@ let () =
         [ Alcotest.test_case "a read reaches the service and answers with the document" `Quick
             test_a_read_reaches_the_service_and_answers_with_the_document
         ; Alcotest.test_case "a listing names every address" `Quick test_a_listing_names_every_address
-        ; Alcotest.test_case "a server that publishes no resources is refused before the request" `Quick
+        ; Alcotest.test_case "a server that publishes no resources is asked nothing but the session" `Quick
             test_a_server_that_publishes_no_resources_is_refused_before_the_request
         ; Alcotest.test_case "a read names its account when the Keeper holds several" `Quick
             test_a_read_names_its_account_when_the_keeper_holds_several
+        ; Alcotest.test_case "an account whose catalog does not read is not read" `Quick
+            test_an_account_whose_catalog_does_not_read_is_not_read
         ; Alcotest.test_case "text addressed to the assistant alone stays out of what a person reads" `Quick
             test_text_addressed_to_the_assistant_alone_stays_out_of_what_a_person_reads
         ; Alcotest.test_case "a failed read never speaks of an effect" `Quick
             test_a_failed_read_never_speaks_of_an_effect
         ; Alcotest.test_case "a refused credential after the read renews once and sends it again" `Quick
             test_a_refused_credential_after_the_read_is_renewed_once_and_the_read_sent_again
+        ; Alcotest.test_case "a refusal after a proactive renewal is cleared by one more" `Quick
+            test_a_refusal_after_a_proactive_renewal_is_cleared_by_one_more
         ] )
     ]
 ;;

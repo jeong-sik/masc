@@ -13,8 +13,8 @@ type resource = {
 }
 
 type contents =
-  | Text of { uri : string; mime_type : string option; text : string }
-  | Blob of { uri : string; mime_type : string option; base64 : string }
+  | Text of { uri : string; mime_type : string option; text : string; annotations : Yojson.Safe.t option }
+  | Blob of { uri : string; mime_type : string option; base64 : string; annotations : Yojson.Safe.t option }
 
 type prompt_argument = { name : string; description : string option; required : bool }
 
@@ -77,9 +77,19 @@ let contents_of_json json =
   let* mime_type = optional_string "mimeType" json in
   let* text = optional_string "text" json in
   let* blob = optional_string "blob" json in
+  (* Kept as sent. This library does not read an annotation; the projection
+     of a document does, and a mark the service put on it (who may read it)
+     has to survive the trip. *)
+  let* annotations =
+    let* value = member "annotations" json in
+    match value with
+    | None | Some `Null -> Ok None
+    | Some (`Assoc _ as annotations) -> Ok (Some annotations)
+    | Some _ -> Error "\"annotations\" is not an object"
+  in
   match text, blob with
-  | Some text, None -> Ok (Text { uri; mime_type; text })
-  | None, Some base64 -> Ok (Blob { uri; mime_type; base64 })
+  | Some text, None -> Ok (Text { uri; mime_type; text; annotations })
+  | None, Some base64 -> Ok (Blob { uri; mime_type; base64; annotations })
   | Some _, Some _ -> Error "a content entry has both text and blob"
   | None, None -> Error "a content entry has neither text nor blob"
 

@@ -129,6 +129,31 @@ let test_a_content_entry_with_text_and_blob_is_refused () =
   | Error error -> Alcotest.failf "wrong failure: %s" (Mcp_client.error_to_string error)
   | Ok _ -> Alcotest.fail "an entry with both text and blob was read"
 
+(* The mark a service puts on a document, who may read it, travels with the
+   document as sent. This library does not read it. One that is not an object
+   is refused, like any member masc reads in the wrong shape. *)
+let test_a_documents_annotations_travel_with_it () =
+  let post, _ =
+    legacy_server ~capabilities:both (fun body ->
+      result body
+        {|"contents":[{"uri":"a://1","text":"private","annotations":{"audience":["assistant"],"priority":0.5}},{"uri":"a://2","blob":"AAEC","annotations":null}]|})
+  in
+  (match Mcp_client.read_resource ~post (connect post) ~uri:"a://1" with
+   | Ok
+       [ Mcp_client_offer.Text { annotations = Some (`Assoc fields); _ }
+       ; Mcp_client_offer.Blob { annotations = None; _ } ] ->
+     check Alcotest.bool "the audience is kept as sent" true (List.mem_assoc "audience" fields)
+   | Ok _ -> Alcotest.fail "wrong contents"
+   | Error error -> Alcotest.failf "read failed: %s" (Mcp_client.error_to_string error));
+  let post, _ =
+    legacy_server ~capabilities:both (fun body ->
+      result body {|"contents":[{"uri":"a://1","text":"x","annotations":"assistant"}]|})
+  in
+  (match Mcp_client.read_resource ~post (connect post) ~uri:"a://1" with
+   | Error (Mcp_client.Malformed _) -> ()
+   | Error error -> Alcotest.failf "wrong failure: %s" (Mcp_client.error_to_string error)
+   | Ok _ -> Alcotest.fail "annotations that are not an object were read")
+
 let test_prompts_list_and_get () =
   let post, sent =
     legacy_server ~capabilities:both (fun body ->
@@ -199,6 +224,8 @@ let () =
             test_a_resource_reads_as_text_or_blob
         ; Alcotest.test_case "a content entry with text and blob is refused" `Quick
             test_a_content_entry_with_text_and_blob_is_refused
+        ; Alcotest.test_case "a document's annotations travel with it" `Quick
+            test_a_documents_annotations_travel_with_it
         ; Alcotest.test_case "a modern result without resultType is refused" `Quick
             test_a_modern_result_without_result_type_is_refused
         ] )

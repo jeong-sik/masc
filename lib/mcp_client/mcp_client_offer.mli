@@ -1,11 +1,10 @@
 (** What a server offers besides tools -- resources and prompts -- as read
     from its answers.
 
-    Only the members masc uses are read. Any other member, such as [size],
-    [annotations] or [_meta], is left alone: the specification lets a server
-    add them, and a reader that refused them would refuse a correct server.
-    A member masc does read and finds in the wrong shape is an error, never a
-    default. *)
+    Only the members masc uses are read. Any other member, such as [size]
+    or [_meta], is left alone: the specification lets a server add them, and
+    a reader that refused them would refuse a correct server. A member masc
+    does read and finds in the wrong shape is an error, never a default. *)
 
 type features = { resources : bool; prompts : bool }
 (** Whether the server declared the [resources] and [prompts] capabilities.
@@ -26,9 +25,12 @@ type resource = {
 }
 
 type contents =
-  | Text of { uri : string; mime_type : string option; text : string }
-  | Blob of { uri : string; mime_type : string option; base64 : string }
-      (** [base64] as the server sent it, not decoded. *)
+  | Text of { uri : string; mime_type : string option; text : string; annotations : Yojson.Safe.t option }
+  | Blob of { uri : string; mime_type : string option; base64 : string; annotations : Yojson.Safe.t option }
+      (** [base64] as the server sent it, not decoded. [annotations] as the
+          server sent it too, an object or absent: this library does not read
+          one, and the reader of a document reads it the way it reads the
+          annotations of a tool answer. *)
 
 type prompt_argument = { name : string; description : string option; required : bool }
 (** [required] is [false] when the server leaves it out, as the

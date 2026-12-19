@@ -1024,6 +1024,7 @@ type failure_tools =
    none. {!call_failure} and {!read_failure} are the two. *)
 let project (type e) ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts
       ~(describe_failure : failure_tools -> e -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result)
+      ~(describe_retained_failure : failure_tools -> string -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result)
       (answer : (Mcp_client.tool_result, e) result) =
   let roots = ref [] in
   let model_artifact = ref None in
@@ -1060,11 +1061,8 @@ let project (type e) ~base_path ~inline_ceiling_bytes ~accepts_image_input ~reta
         (compose (Printf.sprintf "[the service's %d-byte reply could not be stored: %s]"
           (String.length remote) detail))
   in
-  let received_failure detail =
-    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
-      ("the service returned an answer, but its model projection could not be retained: "
-       ^ detail ^ "; the effect is unknown, so check its state before retrying")
-  in
+  (* An answer that came back and could not be kept or projected. What that
+     means is the producer's: a call may have had an effect, a read has none. *)
   let scope_failure ~post_send ~credential (challenge : Mcp_client.scope_challenge) =
     let guidance =
       match credential with
@@ -1100,6 +1098,7 @@ let project (type e) ~base_path ~inline_ceiling_bytes ~accepts_image_input ~reta
       failed ~recoverable:false ~error_class base
   in
   let tools = { failed_with; scope_failure; failed } in
+  let received_failure detail = describe_retained_failure tools detail in
   let tool_result = match answer with
   | Ok (result : Mcp_client.tool_result) ->
     let raw = `Assoc
@@ -1377,9 +1376,15 @@ let call_failure (tools : failure_tools) (call_error : call_error) = match call_
    blocks beside native media. Storage or projection failure after receipt
    is nonrecoverable with unknown effect, never proof that the call had no
    effect. Transport error retry safety keeps its phase-based contract. *)
+let call_retained_failure (tools : failure_tools) detail =
+  tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
+    ("the service returned an answer, but its model projection could not be retained: "
+     ^ detail ^ "; the effect is unknown, so check its state before retrying")
+;;
+
 let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts answer =
   project ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts
-    ~describe_failure:call_failure answer
+    ~describe_failure:call_failure ~describe_retained_failure:call_retained_failure answer
 ;;
 
 (* Why a read of an attached provider's documents did not answer. A read
@@ -1387,12 +1392,13 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
    outcome to keep. *)
 type read_error =
   | Read_refused of string
-      (** Nothing was sent and the same call will not answer until something
+      (** No read was sent, and the same call will not answer until something
           outside it changes: this process has no clock to bound the request
           with, this Keeper holds no credential the service takes, or the
-          service publishes no resources. *)
+          service publishes no resources. Learning the last one opens a
+          session, which is a request of its own. *)
   | Read_unavailable of string
-      (** Nothing was sent, for a reason a later attempt may clear: a network
+      (** No read was sent, for a reason a later attempt may clear: a network
           blip, or a 5xx or 429 from the token endpoint while renewing. *)
   | Read_failed of { error : Mcp_client.error; credential : credential_place }
       (** The session did not open, the service answered and said no, or its
@@ -1440,25 +1446,38 @@ let read_failure (tools : failure_tools) (read_error : read_error) =
       } ->
     tools.failed_with ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
       ~compose:Fun.id (Mcp_client.error_to_string error)
+
+(* The same moment for a read: the document came back and could not be kept
+   or read. Nothing was changed on the service, so the words speak of no
+   effect and of no state to check. *)
+and read_retained_failure (tools : failure_tools) detail =
+  tools.failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
+    ("the service returned a document, but it could not be kept or read: " ^ detail
+     ^ "; nothing was changed on the service")
 ;;
 
 (* A [resources/read] answer in the shape {!project} reads. Every item
-   becomes the embedded resource block MCP defines for it, with its address
-   and media type: the document is named to the model, and a blob no runtime
-   shows natively is kept as a byte artifact under its own address. The
-   answer is not an error and carries no structured content. [text] is empty
-   and the output contract the empty one: nothing on this path reads
-   either. *)
+   becomes the embedded resource block MCP defines for it, with its address,
+   media type and annotations: the document is named to the model, the
+   service's audience mark on it is kept ({!Keeper_mcp_content} reads it as
+   it reads one on a tool answer), and a blob no runtime shows natively is
+   kept as a byte artifact under its own address. The answer is not an error
+   and carries no structured content. [text] is empty and the output contract
+   the empty one: nothing on this path reads either. *)
 let read_answer_of_contents (contents : Mcp_client_offer.contents list) : Mcp_client.tool_result =
   let mime_type = function
     | None -> []
     | Some mime_type -> [ "mimeType", `String mime_type ]
   in
+  let annotations = function
+    | None -> []
+    | Some annotations -> [ "annotations", annotations ]
+  in
   let embedded = function
-    | Mcp_client_offer.Text { uri; mime_type = mime; text } ->
-      `Assoc ([ "uri", `String uri; "text", `String text ] @ mime_type mime)
-    | Mcp_client_offer.Blob { uri; mime_type = mime; base64 } ->
-      `Assoc ([ "uri", `String uri; "blob", `String base64 ] @ mime_type mime)
+    | Mcp_client_offer.Text { uri; mime_type = mime; text; annotations = marks } ->
+      `Assoc ([ "uri", `String uri; "text", `String text ] @ mime_type mime @ annotations marks)
+    | Mcp_client_offer.Blob { uri; mime_type = mime; base64; annotations = marks } ->
+      `Assoc ([ "uri", `String uri; "blob", `String base64 ] @ mime_type mime @ annotations marks)
   in
   { Mcp_client.is_error = false
   ; text = ""
@@ -1509,6 +1528,7 @@ type read =
    the model reads by its address. *)
 let tool_result_of_read ~base_path ~inline_ceiling_bytes ~retain_artifacts answer =
   project ~base_path ~inline_ceiling_bytes ~accepts_image_input:false ~retain_artifacts
+    ~describe_retained_failure:read_retained_failure
     ~describe_failure:read_failure answer
 ;;
 
@@ -1795,7 +1815,11 @@ type 'e session_errors =
    it once. The credential is renewed first when its stored expiry is inside
    the declaration's window. The session is then opened with whatever is
    presented after that, and [request] receives it with the attachment that
-   stayed current. *)
+   stayed current. That ending attachment is returned beside the outcome: a
+   proactive renewal publishes a new credential revision, so a forced renewal
+   that follows has to start from the ending attachment. The one captured
+   before is no longer current then, and a refresh asked through it is
+   refused as superseded. *)
 let session_once (type e) ~(errors : e session_errors) ~attachment ~transports
       ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) ~request () =
   let base_path = config.Workspace.base_path in
@@ -1823,15 +1847,15 @@ let session_once (type e) ~(errors : e session_errors) ~attachment ~transports
              ~now:(Time_compat.now ()) ~access_token:stored_token ()))
   in
   match ready with
-  | Error error -> Error error
+  | Error error -> (Error error, attachment)
   | Ok (presented, attachment) ->
     (match connect_presented ~transports ~provider presented with
      (* A session that never came up carries proof the request was not sent.
         An error after the request was handed to the transport does not, and
         a tool call keeps the two apart because replay reads the phase as the
         effect's disposition. *)
-     | Error error -> Error (errors.session_open error (credential_place_of presented))
-     | Ok (client, post) -> request ~attachment ~presented ~client ~post)
+     | Error error -> (Error (errors.session_open error (credential_place_of presented)), attachment)
+     | Ok (client, post) -> (request ~attachment ~presented ~client ~post, attachment))
 ;;
 
 (* [session_once], and once more after a forced renewal when the service
@@ -1860,8 +1884,11 @@ let with_session (type e) ~(errors : e session_errors) ~transports ~(config : Wo
       Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
         ~keeper:keeper_name ~provider_id:provider.id ~account in
     match once attachment with
-    | Ok answer -> Ok answer
-    | Error error ->
+    | (Ok answer, _) -> Ok answer
+    | (Error error, attachment) ->
+        (* The attachment the first attempt ended with, not the one it
+           captured: when its first step renewed the credential, only that
+           one is still current. *)
         if not (errors.refused_credential error) then Error error
         else
           match provider.Provider.credential_source with
@@ -1873,7 +1900,7 @@ let with_session (type e) ~(errors : e session_errors) ~transports ~(config : Wo
                  ~now:(Time_compat.now ()) ()
              with
              | Error _ -> Error error
-             | Ok credential -> once credential.attachment)
+             | Ok credential -> fst (once credential.attachment))
 ;;
 
 (* A tool call's failures on the session path. [refused_credential] splits a
@@ -1988,9 +2015,9 @@ let read_session_errors : read_error session_errors =
 ;;
 
 (* One read of an attached provider's documents, as this Keeper's account
-   there. The session is the one a tool call opens, with the same renewal.
-   Nothing is sent to a server that did not declare [resources]: the answer
-   is the same refusal every time, so it is made before any request. *)
+   there. The session is the one a tool call opens, with the same renewal. A
+   server that did not declare [resources] is asked nothing but the session:
+   opening it is how masc learns that, and the read itself is not sent. *)
 let run_read ~transports ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) ~account
       (read : read) () =
   with_session ~errors:read_session_errors ~transports ~config ~keeper_name ~provider ~account
@@ -2410,9 +2437,12 @@ let offering_of_service (service : attached_service) =
     | [ _ ], [ (account, catalog) ] -> agent_tools ~provider ~account catalog
     | _, _ :: _ -> agent_tools_of_accounts ~provider catalogs
   in
+  (* An account whose catalog does not read comes first, in account order,
+     and what the offering itself could not use comes after: the order
+     [for_turn] has always reported. *)
   { offered = offering.offered
   ; unusable =
-      offering.unusable @ List.map (fun (account, problem) -> unusable_as account problem) unreadable
+      List.map (fun (account, problem) -> unusable_as account problem) unreadable @ offering.unusable
   }
 ;;
 
@@ -2449,8 +2479,11 @@ let for_turn ~base_path ~keeper_name =
    name from the model, so it is admitted when it is called. A read reaches
    a service on the same terms as its tools in the turn: attached with a
    catalog that reads, not switched off, and with at least one tool the
-   Keeper's profile keeps in the offering. The error says why the service
-   cannot be read and which services can, so the model can choose.
+   Keeper's profile keeps in the offering. The accounts it may name are the
+   ones whose catalog reads, as they are for a tool call: a read meant for an
+   account whose catalog does not read is refused, not sent as another. The
+   error says why the service cannot be read and which services can, so the
+   model can choose.
 
    [kept] narrows an attached service's offered tools to the ones the
    Keeper's profile keeps, and is asked only when something depends on it:
@@ -2462,6 +2495,14 @@ let read_admission ~base_path ~keeper_name ~kept ~provider_id =
     | Unreadable_declaration { id; _ } -> id
     | Unusable { provider; _ } | Switched_off provider | Not_attached provider
     | Attached { provider; _ } -> provider.Provider.id
+  in
+  (* The accounts a read may name, from the catalogs that read. [None] when
+     nothing reads. One account takes no name; several take the one named. *)
+  let readable_choice (service : attached_service) =
+    match List.map fst service.catalogs with
+    | [] -> None
+    | [ account ] -> Some (Only account)
+    | first :: rest -> Some (Named_by_call (first, rest))
   in
   (* Why an attached service cannot be read. [Ok None] when it can. *)
   let unreadable_reason (service : attached_service) =
@@ -2502,11 +2543,12 @@ let read_admission ~base_path ~keeper_name ~kept ~provider_id =
   in
   let refuse detail = Error (detail ^ " " ^ readable_sentence) in
   match List.find_opt (fun state -> String.equal (id_of_state state) provider_id) states with
-  | Some (Attached ({ provider; choice; _ } as service)) ->
-    (match unreadable_reason service with
-     | Ok None -> Ok (choice, provider)
-     | Ok (Some reason) -> refuse (Printf.sprintf "%s is attached, but %s" provider_id reason)
-     | Error problem -> refuse problem)
+  | Some (Attached ({ provider; _ } as service)) ->
+    (match (unreadable_reason service, readable_choice service) with
+     | Ok None, Some choice -> Ok (choice, provider)
+     | Ok (Some reason), _ -> refuse (Printf.sprintf "%s is attached, but %s" provider_id reason)
+     | Error problem, _ -> refuse problem
+     | Ok None, None -> refuse (Printf.sprintf "%s is attached, but this Keeper holds no catalog for it" provider_id))
   | Some (Unreadable_declaration { problem; _ }) ->
     refuse (Printf.sprintf "The declaration of %s cannot be read: %s" provider_id problem)
   | Some (Unusable { problem; _ }) ->

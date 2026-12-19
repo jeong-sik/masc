@@ -75,20 +75,26 @@ let refused message =
 ;;
 
 (* Why a failed read failed, in the classes a tool execution knows. The
-   projection already said whether the same call can answer later. *)
-let failure_class (error : Agent_core.Types.tool_error) =
-  match error.Agent_core.Types.error_class with
-  | Some Agent_core.Types.Transient -> Tool_result.Dependency_unavailable
-  | Some Agent_core.Types.Deterministic -> Tool_result.Policy_rejection
-  | Some Agent_core.Types.Unknown | None -> Tool_result.Runtime_failure
+   projection already said whether the same call can answer later. masc's own
+   refusal is a policy rejection. What the service or the way to it did is a
+   runtime failure or a dependency that did not answer, as it is for a tool
+   call ({!Keeper_identity_gate.call_failure_class}). The two share one error
+   class, so the read error is kept and read here, not inferred from that. *)
+let failure_class (read_error : Tools.read_error) =
+  match read_error with
+  | Tools.Read_refused _ -> Tool_result.Policy_rejection
+  | Tools.Read_unavailable _ -> Tool_result.Dependency_unavailable
+  | Tools.Read_failed _ -> Tool_result.Runtime_failure
 ;;
 
 (* A projected read as a tool execution. The model reads the blocks. The
    row, the telemetry and anything that prints a stage's result read
    [raw_output]: it is the same text with what the service addressed to the
    assistant alone removed, so a person reads there what a person may. Every
-   failure proves no effect: a read changes nothing on the service. *)
-let execution ~retained (projection : Tools.call_projection) =
+   failure proves no effect: a read changes nothing on the service.
+   [read_error] is the read's own failure when it had one; a document that
+   came back and could not be kept has none, and that is a runtime failure. *)
+let execution ~retained ~read_error (projection : Tools.call_projection) =
   let person text = Keeper_mcp_view.observed_text ~recorded:text projection.Tools.shared_view in
   let execution =
     match projection.Tools.tool_result with
@@ -97,7 +103,9 @@ let execution ~retained (projection : Tools.call_projection) =
         ~content_blocks:output.Agent_core.Types.content_blocks
         (person output.Agent_core.Types.content)
     | Error error ->
-      Keeper_tool_execution.failure ~class_:(failure_class error)
+      let class_ =
+        match read_error with Some read_error -> failure_class read_error | None -> Tool_result.Runtime_failure in
+      Keeper_tool_execution.failure ~class_
         ~effect_disposition:Tool_result.Proven_pre_effect (person error.Agent_core.Types.message)
   in
   let execution =
@@ -136,8 +144,10 @@ let handle ~(config : Workspace.config) ~keeper_name ?transports ?clock ~inline_
   | Error message -> refused message
   | Ok (provider, account, transports, read) ->
     let retained = ref [] in
-    Tools.run_read ~transports ~config ~keeper_name ~provider ~account read ()
+    let answer = Tools.run_read ~transports ~config ~keeper_name ~provider ~account read () in
+    let read_error = match answer with Error read_error -> Some read_error | Ok _ -> None in
+    answer
     |> Tools.tool_result_of_read ~base_path ~inline_ceiling_bytes:(inline_ceiling_bytes ())
          ~retain_artifacts:(fun roots -> retained := roots)
-    |> execution ~retained
+    |> execution ~retained ~read_error
 ;;

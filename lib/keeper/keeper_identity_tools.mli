@@ -461,12 +461,13 @@ type read =
 
 type read_error =
   | Read_refused of string
-      (** Nothing was sent and the same call will not answer until something
+      (** No read was sent, and the same call will not answer until something
           outside it changes: this process has no clock to bound the request
           with, this Keeper holds no credential the service takes, or the
-          service publishes no resources. *)
+          service publishes no resources. Learning the last one opens a
+          session, which is a request of its own. *)
   | Read_unavailable of string
-      (** Nothing was sent, for a reason a later attempt may clear: a network
+      (** No read was sent, for a reason a later attempt may clear: a network
           blip, or a 5xx or 429 from the token endpoint while renewing. *)
   | Read_failed of { error : Mcp_client.error; credential : credential_place }
       (** The session did not open, the service answered and said no, or its
@@ -491,9 +492,9 @@ val run_read :
     service refuses is renewed once and the read sent again wherever the
     refusal came from, because nothing was changed. No approval is asked and
     no catalog is compared: a read has no effect to authorize and no remote
-    schema to check. Nothing is sent to a server that did not declare
-    [resources]; the answer is the same refusal every time, so it is made
-    before any request.
+    schema to check. A server that did not declare [resources] is asked
+    nothing but the session: opening it is how masc learns that, and the
+    read itself is not sent.
 
     The answer has the shape a tool answer has
     ({!read_answer_of_contents}, {!read_answer_of_listing}), so that
@@ -501,12 +502,14 @@ val run_read :
 
 val read_answer_of_contents : Mcp_client_offer.contents list -> Mcp_client.tool_result
 (** A [resources/read] answer in the shape a projection reads. Every item
-    becomes the embedded resource block MCP defines for it, with its address
-    and media type: the document is named to the model, and a blob no runtime
-    shows natively is kept as a byte artifact under its own address. The
-    answer is not an error and carries no structured content. [text] is empty
-    and the output contract the empty one: nothing on this path reads
-    either. *)
+    becomes the embedded resource block MCP defines for it, with its address,
+    media type and the annotations the service put on it, so that a document
+    addressed to the assistant alone reaches the model and not a person, and
+    one addressed to a user alone reaches nobody's model: the document is
+    named to the model, and a blob no runtime shows natively is kept as a byte
+    artifact under its own address. The answer is not an error and carries no
+    structured content. [text] is empty and the output contract the empty
+    one: nothing on this path reads either. *)
 
 val read_answer_of_listing : Mcp_client_offer.resource list -> Mcp_client.tool_result
 (** A [resources/list] answer in the same shape: one text block holding every
@@ -605,10 +608,12 @@ val read_admission :
     name from the model has to be admitted when it is called. A read reaches
     a service on the same terms as its tools in the turn: attached with a
     catalog that reads, not switched off, and with at least one tool the
-    Keeper's profile keeps in the offering. [kept] narrows a service's
-    offered tools to that selection, and is asked only when something
-    depends on it. The error says why the service cannot be read and which
-    services can. *)
+    Keeper's profile keeps in the offering. The accounts the choice holds are
+    the ones whose catalog reads, as they are for a tool call: a read that
+    names an account whose catalog does not read is refused, not sent as
+    another. [kept] narrows a service's offered tools to that selection, and
+    is asked only when something depends on it. The error says why the
+    service cannot be read and which services can. *)
 
 type renewal_error =
   | Renew_transient of string

@@ -218,9 +218,12 @@ function readViewportWidth(): number {
 }
 
 // The screen's short side does not turn with the phone, and an on-screen keyboard
-// or a short window does not change it.
-function readScreenShortSide(): number {
-  return typeof window === 'undefined' ? 900 : Math.min(window.screen.width, window.screen.height)
+// or a short window does not change it. A browser that reports no screen size (0,
+// as jsdom and some embedded views do) gives null: unknown, so the width decides.
+function readScreenShortSide(): number | null {
+  if (typeof window === 'undefined') return null
+  const short = Math.min(window.screen.width, window.screen.height)
+  return Number.isFinite(short) && short > 0 ? short : null
 }
 
 function readInitialRailExpanded(): boolean {
@@ -234,12 +237,15 @@ function readInitialRailExpanded(): boolean {
 }
 
 export const viewportWidth = signal<number>(readViewportWidth())
-export const screenShortSide = signal<number>(readScreenShortSide())
+export const screenShortSide = signal<number | null>(readScreenShortSide())
 // The phone layout: a window narrower than a tablet, or a phone's screen held either
-// way (an iPhone on its side is 926×428; a tablet's short side is 744 or more). The
+// way (an iPhone on its side is 926×428; a tablet's short side is 744 or more). A page
+// zoomed so far that the screen's short side counts 500 CSS px or less gets it too. The
 // shell marks it as data-mobile, and phone CSS reads that mark, not a width of its own.
-export const isMobileViewport = computed<boolean>(() =>
-  viewportWidth.value < 768 || screenShortSide.value <= 500)
+export const isMobileViewport = computed<boolean>(() => {
+  const short = screenShortSide.value
+  return viewportWidth.value < 768 || (short !== null && short <= 500)
+})
 export const isCompactDesktop = computed<boolean>(() => viewportWidth.value <= 1440)
 
 export const railPreferredExpanded = signal<boolean>(readInitialRailExpanded())
@@ -1890,7 +1896,7 @@ export function resetShellStateForTests(): void {
   }
   batch(() => {
     viewportWidth.value = 1440
-    screenShortSide.value = 900
+    screenShortSide.value = null
     railPreferredExpanded.value = true
     activeOverlay.value = null
     commandPaletteOpen.value = false
